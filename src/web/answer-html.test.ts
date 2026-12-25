@@ -1,20 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { renderWikiHtml } from "../wiki/render.ts";
 import { formatAnswerHtml } from "./answer-html.ts";
-import { formatWebHtml } from "./web-format.ts";
 
 describe("formatAnswerHtml: headings", () => {
   test.each([
     ["a paragraph", "You may keep a book for three weeks.\n### Late returns\nA late book costs $1 a day.", "You may keep a book for three weeks.<h4>Late returns</h4>A late book costs $1 a day."],
     ["a paragraph and empty lines", "Three weeks.\n\n## Late\n\nA dollar.", "Three weeks.<h3>Late</h3>A dollar."],
     ["a list", "- One\n\n## Late\n- Two", "<ul><li>One</li></ul><h3>Late</h3><ul><li>Two</li></ul>"],
+    ["two paragraphs, which keep theirs", "One.\n\nTwo,\nover two lines.\n\n## Late\n\nThree.\n\nFour.", "One.\n\nTwo,\nover two lines.<h3>Late</h3>Three.\n\nFour."],
     ["inline code in the heading", "One\n## Use `card`\nTwo", "One<h3>Use <code>card</code></h3>Two"],
   ])("no line break on either side after %s", (_what, md, html) => {
     expect(formatAnswerHtml(md)).toBe(html);
   });
 
   test("a heading written in a code block keeps its lines", () => {
-    expect(formatAnswerHtml("```html\na\n<h2>x</h2>\nb\n```")).toBe(formatWebHtml("```html\na\n<h2>x</h2>\nb\n```"));
+    for (const heading of ["## Late", "<h3>Late</h3>"]) {
+      const shown = heading.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      expect(formatAnswerHtml(`\`\`\`\na\n\n\n${heading}\n\n\nb\n\`\`\``)).toBe(`<pre><code>a\n\n\n${shown}\n\n\nb</code></pre>`);
+    }
   });
 
   test("a wiki page keeps its line breaks", () => {
@@ -46,6 +49,9 @@ describe("a quote inside a list item", () => {
   const item = (md: string) => /<li>([\s\S]*)<\/li>/.exec(formatAnswerHtml(md))![1]!.replace(/\n/g, "");
   test.each([
     ["under the item's text", "- The rule says:\n  > Keep it for *three* weeks.", "The rule says:<blockquote>Keep it for <em>three</em> weeks.</blockquote>"],
+    ["with no space after the «>»", "- The rule says:\n  >Keep it.", "The rule says:<blockquote>Keep it.</blockquote>"],
+    ["further in than the text", "- The rule says:\n     > Keep it.", "The rule says:<blockquote>Keep it.</blockquote>"],
+    ["before a list of its own", "- The rule says:\n  > Keep it.\n  - A day late", "The rule says:<blockquote>Keep it.</blockquote><ul><li>A day late</li></ul>"],
     ["over two lines, with text after", "1. The rule says:\n   > Keep it.\n   > Bring it back.\n   So do that.", "The rule says:<blockquote>Keep it.<br>Bring it back.</blockquote>So do that."],
     ["after an empty line", "- The rule says:\n\n  > Keep it.", "The rule says:<blockquote>Keep it.</blockquote>"],
     ["after an empty line, with text after", "- The rule says:\n\n  > Keep it.\n  So do that.", "The rule says:<blockquote>Keep it.</blockquote><p>So do that.</p>"],
@@ -59,6 +65,7 @@ describe("a quote inside a list item", () => {
     ["that starts with bold text", "- > **Rule 2** is new.", "<blockquote><strong>Rule 2</strong> is new.</blockquote>"],
     ["that starts with a minus and a space", "- > - 5 things", "<blockquote>- 5 things</blockquote>"],
     ["that starts with a star and a space", "- > * 5 things", "<blockquote>* 5 things</blockquote>"],
+    ["that starts with spaces, a star and a space", "- >   * 5 things", "<blockquote>  * 5 things</blockquote>"],
     ["that starts with a dash of two signs", "- > -- 5 things", "<blockquote>-- 5 things</blockquote>"],
     ["that starts with a longer word", "- > cat 5 is a cable.", "<blockquote>cat 5 is a cable.</blockquote>"],
   ])("%s", (_what, md, html) => {
@@ -83,6 +90,7 @@ describe("a quote inside a list item", () => {
     ["> omtrent 21 dager", "&gt; omtrent 21 dager"],
     ["> about 21 days", "&gt; about 21 days"],
     ["> approx. 21 days", "&gt; approx. 21 days"],
+    ["> approx 21 days", "&gt; approx 21 days"],
     ["> ~21 days", "&gt; ~21 days"],
     ["> ≈ 21 days", "&gt; ≈ 21 days"],
     ["> −5 degrees", "&gt; −5 degrees"],

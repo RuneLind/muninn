@@ -460,6 +460,73 @@ describe("plainSums", () => {
     }
   });
 
+  // Each row holds a part of the reader that no other test here reaches.
+  test.each([
+    ["two digits in both parts of a fraction", "$\\frac{120}{12}$", "120 / 12"],
+    ["spaces inside both parts", "$\\frac{ 40 }{ 3 } \\times 2$", "40 / 3 × 2"],
+    ["every plus and minus in the top", "$\\frac{8 + 2}{3} + \\frac{8 - 2}{3} + \\frac{8 \\pm 2}{3}$", "(8 + 2) / 3 + (8 − 2) / 3 + (8 ± 2) / 3"],
+    ["a hyphen in a word", "$\\text{lunch- and tea} = 3 \\times 4$", "lunch- and tea = 3 × 4"],
+    ["bold with only a space in it", "$\\mathbf{ }3 \\times 4$", "3 × 4"],
+    ["bold after bold text on the line", "**a** and $2 \\times \\mathbf{3}$", "**a** and 2 × **3**"],
+    ["bold after bold text with a formula that stays", "**Sum $\\alpha$** is $2 \\times \\mathbf{3}$", "**Sum $\\alpha$** is 2 × **3**"],
+    ["a decimal further on in the line", "$3 \\times 4$ and 1.5 kr", "3 × 4 and 1.5 kr"],
+    ["a price right before it", "$5–$3 \\times 4$", "$5–3 × 4"],
+    ["`$$` lines with spaces after them, and a minus", "$$  \n3 \\times 4\n- 2\n$$  ", "3 × 4 − 2  "],
+    ["dashes after the second `$$`", "$$3 \\times\n4$$ ---", "3 × 4 ---"],
+    ["a quote on the line of a star item", "* > $$3 \\times\n  > 4$$", "* > 3 × 4"],
+    ["a quote on the line of a numbered item", "1. > $$3 \\times\n   > 4$$\n12. > $$3 \\times\n    > 4$$", "1. > 3 × 4\n12. > 3 × 4"],
+    ["a quote two spaces after its bullet", "-  > $$3 \\times\n   > 4$$", "-  > 3 × 4"],
+    ["the same backticks in a row that is no table", "| a ` b | `$3 \\times 4$` |", "| a ` b | `3 × 4` |"],
+    ["two formulas in italic lines", `_$3 \\times 4$ or ${RAW}_`, `_3 × 4 or ${NO}_`],
+    ["a word in italic lines that end far away", `_${RAW} ${"cups ".repeat(30)}_ _${"cups ".repeat(30)}${RAW}_`, `_${NO} ${"cups ".repeat(30)}_ _${"cups ".repeat(30)}${NO}_`],
+    ["two lines on each side", `__${RAW}__`, `__${NO}__`],
+    ["every way to write `<br>` after a division, in a table and outside it", `12 /<br />${RAW}\n12 /<BR>${RAW}\n\n| 12 /<br />${RAW} | 12 /<BR>${RAW} |`, `12 /<br />${YES}\n12 /<BR>${YES}\n\n| 12 /<br />${YES} | 12 /<BR>${YES} |`],
+    ["a cell that starts with bold text", `| **Sum** ${RAW} | 2 |`, `| **Sum** ${NO} | 2 |`],
+    ["a cell in a table under text", `Text\n\n| 2 | ${RAW} | 2 |`, `Text\n\n| 2 | ${NO} | 2 |`],
+    ["a cell in an indented row and in a quoted one", `  | 2 | ${RAW} | 2 |\n\n> | 2 | ${RAW} | 2 |`, `  | 2 | ${NO} | 2 |\n\n> | 2 | ${NO} | 2 |`],
+    ["the last cell of a row with no bar after it", `| 2 | ${RAW}\n2 b`, `| 2 | ${NO}\n2 b`],
+    ["a bar in a line under a table", `| a |\n\n2|${RAW}`, `| a |\n\n2|${YES}`],
+    ["other list markers before a fraction", `1) ${RAW}\n12. ${RAW}`, `1) ${NO}\n12. ${NO}`],
+    ["two signs that end a sentence", `${RAW}?!`, `${NO}?!`],
+    ["a label with a space and a colon on the line above, and a minus before the fraction", `Step 1 :\n− ${RAW}`, `Step 1 :\n− ${NO}`],
+    ["a division on the line above, before lines through and italic lines", `12 /\n~~${RAW}~~\n\n12 /\n_${RAW}_`, `12 /\n~~${YES}~~\n\n12 /\n_${YES}_`],
+    ...["**", "_", "~~"].map((m) => [`${m} and many spaces before a bracket`, `${m}${RAW}${m}${" ".repeat(300)}(3)`, `${m}${YES}${m}${" ".repeat(300)}(3)`]),
+    ...["kr", "km", "cm", "mm", "kg", "mg", "dl", "cl", "ml"].map((u) => [`the unit ${u}`, `3 ${u} ${RAW}, ${RAW} ${u} (3)`, `3 ${u} ${YES}, ${YES} ${u} (3)`]),
+    ...["[a]", "{a}", "5 %", "$x$", "12 /", "12 ÷", "12 ∕", "12 ⁄"].map((b) => [`a unit after ${b}`, `${b} kr ${RAW}`, `${b} kr ${YES}`]),
+    ["a unit between two fractions", `${RAW} kr ${RAW}`, `${YES} kr ${YES}`],
+  ])("changes a formula with %s", (_what, md, out) => {
+    expect(plainSums(md!)).toBe(out!);
+  });
+
+  test.each([
+    ["a fraction with no braces", "$\\frac12 \\times 3$"],
+    ["a fraction with one pair of braces", "$\\frac{1}2 \\times 3$"],
+    ["a sign it does not know with two braces, as a fraction has", "$\\binom{6}{3} \\times 2$"],
+    ["a brace alone", "$3 { 4 \\times 5$"],
+    ["one that would become an item with a star", "$$* 5 \\times 3$$"],
+    ["one that would become a numbered item with a bracket", "$$2) 5 \\times 3$$"],
+    ["one that would become an item with two digits", "$$12. 5 \\times 3$$"],
+    ["one that would become a smaller heading", "$$## 5 \\times 3$$"],
+    ["one that would become a quote in an item with a star", "* $> 5 \\%$"],
+    ["one before a decimal comma", "$3 \\times 4$,5"],
+    ["one after a number and a comma", "1,$3 \\times 4$"],
+    ["a letter and italic signs right against it", "x*$3 \\times 4$*"],
+    ["a times sign right between two formulas in brackets", "$(a)$\\times$(b)$"],
+    ["an item between `$$` with text after the second", "$$\n3 \\times\n- 4\n$$ b"],
+    // The second `$$` is the first thing on a line of another block.
+    ["a `$$` under the list that opens it", "- $$3 \\times 4\n$$"],
+    ["a `$$` under the quote that opens it", "> $$3 \\times 4\n$$"],
+  ])("leaves %s", (_what, md) => {
+    expect(plainSums(md)).toBe(md);
+  });
+
+  test.each([
+    ["three backticks after text", "Run this: ```bash\n$3 \\times 4$", "Run this: ```bash\n3 × 4"],
+    ["three backticks with one more on the line", "```a`b\n$3 \\times 4$", "```a`b\n3 × 4"],
+  ])("while an answer is written, %s open no fence", (_what, md, out) => {
+    expect(plainSums(md, { writing: true })).toBe(out);
+  });
+
   test("a formula between two backticks in different cells of a table under a line with bars is changed", () => {
     const md = "|---|---|\n| a \\| ` b | $3 \\times 4$ | c ` d |\n|---|---|\n|---|---|";
     expect(plainSums(md)).toBe(md.replace("$3 \\times 4$", "3 × 4"));

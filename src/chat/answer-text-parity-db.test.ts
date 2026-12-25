@@ -7,10 +7,11 @@
  */
 import { expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
+import { saveMessage } from "../db/messages.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import { ChatState, chatState } from "./state.ts";
 import { webFormatClientScript } from "./views/components/web-format-client.ts";
-import { conversation, newestTurn, openThread, plainThread, setupChatPage, startTurn, until, wikiThread } from "../test/chat-page.ts";
+import { bot, BOT, conversation, newestTurn, openThread, plainThread, setupChatPage, startTurn, until, USER, wikiThread } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -98,4 +99,18 @@ test("an answer on a wiki page's thread has that HTML too, live and after a relo
 
   expect(chatState.getConversation(conv)!.messages.filter((m) => m.sender === "bot").map((m) => m.text)).toEqual(ANSWERS.map((a) => formatAnswerHtml(a)));
   expect(shown(page)).toEqual(shown(await openThread(thread.id)));
+}, 60_000);
+
+test("the welcome text and a peer's message have no line break beside a heading, and their formulas as written", async () => {
+  const text = "Ask about the library.\n\n## Prices\n\nA box is $3 \\times 4$.";
+  const html = "Ask about the library.<h3>Prices</h3>A box is $3 \\times 4$.";
+  const thread = await plainThread();
+  bot.welcome = text;
+  try {
+    expect((await openThread(thread.id)).$(".chat-welcome")!.innerHTML).toBe(html);
+  } finally {
+    delete bot.welcome;
+  }
+  await saveMessage({ userId: USER, botName: BOT, role: "peer", content: text, platform: "web", threadId: thread.id, fromPeerId: "peer-1" });
+  expect((await openThread(thread.id)).$(".msg-peer .msg-body")!.innerHTML).toBe(html);
 }, 60_000);

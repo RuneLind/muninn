@@ -1,7 +1,7 @@
 /**
- * Where a heading stands, measured in a browser: in the chat it is nearer its
- * own text than the text above, and on a wiki page with the same text it keeps
- * the page's own margins. Only a browser shows it: the chat shows line breaks
+ * Where a heading and a quote stand, measured in a browser: in the chat a heading
+ * is nearer its own text than the text above, and on a wiki page with the same
+ * text it stands where the page's own margins put it. Only a browser shows it: the chat shows line breaks
  * as they are, so the space comes from the HTML and the CSS together.
  *
  * Boots its own muninn with a throwaway bot, whose model service is a
@@ -42,6 +42,18 @@ const ANSWERS = [
   "- The rule says:\n  > Keep it for three weeks.\n\n#### After that\n```\nreturn book\n```",
 ];
 
+/** The boxes that hold text of their own in an answer or on a wiki page, by the class of that text's element. */
+const BOXES: [string, (text: string) => string][] = [
+  ["callout-body", (t) => `<Callout title="Note">\n${t}\n</Callout>`],
+  ["tldr-body", (t) => `<Tldr>\n${t}\n</Tldr>`],
+  ["nm-body", (t) => `<NextMoves>\n<Lane who="Ann">\n${t}\n</Lane>\n</NextMoves>`],
+  ["query-body", (t) => `<Query id="Q-1" question="How many?">\n${t}\n</Query>`],
+  ["dt-body", (t) => `<DeltaTable>\n${t}\n\n| Box | May | June |\n|---|---|---|\n| Red | 1 | 2 |\n\n</DeltaTable>`],
+  ["annotated-code-notes", (t) => `<AnnotatedCode file="box.ts" lang="ts">\n\`\`\`ts\nconst box = 1;\n\`\`\`\n\n${t}\n</AnnotatedCode>`],
+];
+/** Every size of heading a text can have. */
+const SIZES = ["#", "##", "###", "####", "#####", "######"];
+
 let muninn: ChildProcess | undefined;
 let root = "";
 let sql: ReturnType<typeof postgres> | undefined;
@@ -72,6 +84,7 @@ test.beforeAll(async () => {
   writeFileSync(path.join(bots, BOT, "welcome.md"), "## Welcome\nAsk about the library.\n");
   mkdirSync(wiki);
   writeFileSync(path.join(wiki, "answers.md"), `# Answers\n\n${ANSWERS.join("\n\n")}\n`);
+  writeFileSync(path.join(wiki, "boxes.mdx"), `---\ntitle: Boxes\n---\n\n${BOXES.flatMap(([, box]) => [box("## Boxes\nRed."), box("Red ones.\n## Boxes\nRed.")]).join("\n\n")}\n`);
 
   sql = postgres(TEST_DB, { max: 2 });
   await clean();
@@ -149,11 +162,13 @@ async function headingGaps(page: Page, box: string): Promise<Gap[]> {
   }, box);
 }
 
-test("in the chat a heading is nearer its own text than the text above", async ({ page }) => {
-  for (const width of [1440, 390]) {
+test("in the chat a heading is nearer its own text than the text above, also when the text has 390 px", async ({ page }) => {
+  // The chat has no layout for a phone: its two side columns take 600 px, and a window of 390 px leaves the text none.
+  for (const [width, room] of [[1440, 840], [990, 390]] as const) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
     await expect(page.locator(".msg-bot")).toHaveCount(ANSWERS.length);
+    expect(await page.locator("#chatMessages").evaluate((el) => el.getBoundingClientRect().width)).toBeCloseTo(room, 0);
     const gaps = await headingGaps(page, ".msg-bot .msg-body");
     expect(gaps).toHaveLength(11);
     for (const g of gaps) if (g.above !== null) expect(g.below, `${g.heading} at ${width}`).toBeLessThan(g.above);
@@ -229,19 +244,14 @@ test("a heading that is first in a text stands at its top while the answer is wr
 test("a heading in a box in an answer has its space above, also right after plain text", async ({ page }) => {
   await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
   await expect(page.locator(".msg-bot")).toHaveCount(ANSWERS.length);
-  const boxes: [string, (text: string) => string][] = [
-    ["callout-body", (t) => `<Callout title="Note">\n${t}\n</Callout>`],
-    ["tldr-body", (t) => `<Tldr>\n${t}\n</Tldr>`],
-    ["nm-body", (t) => `<NextMoves>\n<Lane who="Ann">\n${t}\n</Lane>\n</NextMoves>`],
-    ["query-body", (t) => `<Query id="Q-1" question="How many?">\n${t}\n</Query>`],
-    ["dt-body", (t) => `<DeltaTable>\n${t}\n\n| Box | May | June |\n|---|---|---|\n| Red | 1 | 2 |\n\n</DeltaTable>`],
-    ["annotated-code-notes", (t) => `<AnnotatedCode file="box.ts" lang="ts">\n\`\`\`ts\nconst box = 1;\n\`\`\`\n\n${t}\n</AnnotatedCode>`],
-  ];
-  for (const [body, box] of boxes) {
+  for (const [body, box] of BOXES) {
     await put(page, `${body}-first`, "msg msg-bot web web-content", "", box("## Boxes\nRed."));
     await put(page, `${body}-later`, "msg msg-bot web web-content", "", box("Red ones.\n## Boxes\nRed."));
-    const [gap] = await headingGaps(page, `#${body}-later .${body}`);
-    expect.soft(gap!.below, body).toBeLessThan(gap!.above! / 2);
+    for (const mark of SIZES) {
+      await put(page, `${body}-${mark.length}`, "msg msg-bot web web-content", "", box(`Red ones.\n${mark} Boxes\nRed.`));
+      const [gap] = await headingGaps(page, `#${body}-${mark.length} .${body}`);
+      expect.soft(gap!.below, `${mark} in ${body}`).toBeLessThan(gap!.above! / 2);
+    }
     expect.soft(await topOf(page, `#${body}-first .${body}`, "heading"), body).toBeCloseTo(0, 0);
     const text = await topOf(page, `#${body}-later .${body}`, "text");
     expect.soft(text, `text in ${body}`).toBeGreaterThanOrEqual(0);
@@ -255,7 +265,40 @@ test("a heading in a box in an answer has its space above, also right after plai
   }
 });
 
-test("on a wiki page the same text has the page's own margins and line breaks", async ({ page }) => {
+/** For each element that `selector` finds: the pixels of space above and under it, to its neighbour's box or to the line a text stands in. */
+const spaceBeside = (page: Page, selector: string) => page.locator(selector).evaluateAll((els) => els.map((el) => {
+  const side = (which: "previousSibling" | "nextSibling") => {
+    let n: Node | null = el[which];
+    while (n && n.nodeType === 3 && !n.textContent!.trim()) n = n[which];
+    if (!n) return null;
+    if (n instanceof Element) {
+      const r = n.getBoundingClientRect();
+      return which === "previousSibling" ? r.bottom : r.top;
+    }
+    const range = document.createRange();
+    range.setStart(n, n.textContent!.search(/\S/));
+    range.setEnd(n, n.textContent!.trimEnd().length);
+    const lines = [...range.getClientRects()];
+    const lead = (parseFloat(getComputedStyle(n.parentElement!).lineHeight) - lines[0]!.height) / 2;
+    return which === "previousSibling" ? Math.max(...lines.map((l) => l.bottom)) + lead : Math.min(...lines.map((l) => l.top)) - lead;
+  };
+  const r = el.getBoundingClientRect();
+  const [above, below] = [side("previousSibling"), side("nextSibling")];
+  return { text: el.textContent!.trim(), above: above === null ? null : r.top - above, below: below === null ? null : below - r.bottom };
+}));
+
+test("a quote inside a bullet has a small space above and under it", async ({ page }) => {
+  await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
+  await expect(page.locator(".msg-bot")).toHaveCount(ANSWERS.length);
+  await put(page, "quote", "msg msg-bot web web-content", "", "- The rule says:\n  > Keep it for three weeks.\n  So bring it back.");
+  const [space] = await spaceBeside(page, "#quote li > blockquote");
+  for (const side of [space!.above!, space!.below!]) {
+    expect(side).toBeGreaterThan(3);
+    expect(side).toBeLessThan(7);
+  }
+});
+
+test("on a wiki page the same text stands where the page's own margins and line breaks put it", async ({ page }) => {
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=answers.md`);
   const headings = page.locator(".wiki-article :is(h3, h4)");
   await expect(headings).toHaveCount(10);
@@ -265,4 +308,23 @@ test("on a wiki page the same text has the page's own margins and line breaks", 
       breakAfter: h.nextSibling?.nodeType === 3 && h.nextSibling.textContent!.startsWith("\n"),
     })));
   expect(seen).toEqual(seen.map(() => ({ margins: ["20px", "8px"], breakAfter: true })));
+  // The heading's own margin above and under it, or the larger one of the table, quote or heading under it.
+  const space = await spaceBeside(page, ".wiki-article :is(h3, h4)");
+  expect(space.map((s) => [s.text, s.above === null ? null : Math.round(s.above), Math.round(s.below!)])).toEqual([
+    ["Opening hours", null, 8], ["Late returns", 20, 8], ["Where", 20, 8], ["Baking days", 20, 8], ["Pickup", 20, 8],
+    ["Boxes", 20, 12], ["What it does", 20, 8], ["Why", 20, 10], ["Rules", 20, 20], ["For children", 20, 8],
+  ]);
+});
+
+test("a heading in a box on a wiki page has no space above, first or after plain text", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=boxes.mdx`);
+  await expect(page.locator(".wiki-article h3")).toHaveCount(2 * BOXES.length);
+  for (const [body] of BOXES) {
+    const box = `.wiki-article .${body}`;
+    expect.soft(await topOf(page, `${box} >> nth=0`, "heading"), `first in ${body}`).toBeCloseTo(0, 0);
+    const [, later] = await spaceBeside(page, `${box} h3`);
+    expect.soft(Math.abs(later!.above!), `after text in ${body}`).toBeLessThan(1);
+    // As a flow-root the box would also keep the margins of what stands last in it.
+    expect.soft(await page.locator(box).evaluateAll((els) => els.map((el) => getComputedStyle(el).display)), body).toEqual(["block", "block"]);
+  }
 });

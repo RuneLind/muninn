@@ -1903,8 +1903,8 @@ const CHAT_SCRIPT = `
     } else if (isPeerMsg) {
       div.className = 'msg msg-peer';
       // Peer (hivemind) text arrives as raw markdown — it's never the
-      // assistant role, so the server-side formatWebHtml pass skips it.
-      // Format it here like bot messages so it renders as rich HTML.
+      // assistant role, so the server's formatAnswerHtml pass skips it.
+      // Format it here as rich HTML; its formulas stay as written.
       body.className = 'msg-body web-content';
       body.innerHTML = sanitizeHtml(formatWebHtml(msg.text, { tightHeadings: true }), true);
       enhanceCodeTabs(body); enhanceCodeBlocks(body);
