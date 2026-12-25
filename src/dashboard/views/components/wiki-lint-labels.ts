@@ -24,7 +24,7 @@ export const LINT_LABELS: Record<LintCheck, string> = {
   "question-no-recommendation": "Open question cards with no recommendation",
   "question-no-card": "Open questions on a live plan with no card",
   "role-key": "Lane roles and question targets outside roleKeys",
-  "case-board-labels": "<CaseBoard labels=> entries that name no case status",
+  "case-board-labels": "<CaseBoard> attributes the reader cannot use",
   "effort-unknown": "effort: values that name no effort in the work map",
   "effort-label": "effort_label: values no effort reads (a second label, no effort:, or another effort's name)",
   "log-kind": "log.md entries whose kind is outside logKinds",

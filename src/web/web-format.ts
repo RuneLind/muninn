@@ -40,6 +40,7 @@ import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
+  CASE_LIMIT_NO_SRC,
   CASEBOARD_NO_SRC,
   DIAGRAM_NO_SRC,
   STEPS_NO_SRC,
@@ -85,6 +86,7 @@ import { questionLabels, type QuestionLanguage } from "../format/question-labels
 import { laneCountText, laneSumPhrase, laneUnit, laneWords, type LaneCount } from "../format/lane-roles.ts";
 import { leadSentence } from "../format/lead-sentence.ts";
 import {
+  decodeEntities,
   isMoreBlock,
   markStatePhrases,
   MORE_LABELS,
@@ -132,10 +134,14 @@ import {
   caseNoteHead,
   caseStatusLabel,
   groupCases,
+  CASEBOARD_NONE,
   parseCaseBoard,
+  oneLine,
   parseCaseLabels,
   type BoardCase,
   type CaseDotsViewRenderer,
+  type CaseLimitAttrs,
+  type CaseLimitViewRenderer,
   type CaseLabels,
 } from "../format/case-board.ts";
 import {
@@ -345,6 +351,9 @@ export function formatWebHtml(
      *  passes `caseDotsViewHtml`), passed in like `chartView`. Absent ⇒ the
      *  board's rows alone. */
     caseDotsView?: CaseDotsViewRenderer;
+    /** With `views`: the `<CaseBoard view="limit">` picture (`renderWikiHtml`
+     *  passes `caseLimitViewHtml`). Absent ⇒ the board's rows alone. */
+    caseLimitView?: CaseLimitViewRenderer;
     /** With `views` and `itemDates`: the timeline lanes after the decision
      *  views (`renderWikiHtml` passes `timelineLanesHtml`). Absent ⇒ none. */
     timelineLanes?: TimelineLanesRenderer;
@@ -388,11 +397,13 @@ export function formatWebHtml(
   const prevSystemMapCount = currentSystemMapCount;
   const prevCaseKorts = currentCaseKorts;
   const prevCaseDotsView = currentCaseDotsView;
+  const prevCaseLimitView = currentCaseLimitView;
   const prevCaseDotsPending = currentCaseDotsPending;
   currentCaseDotsPending = [];
   currentViews = opts?.views === true;
   currentCheckSlot = opts?.checkSlot;
   currentCaseDotsView = currentViews && text.includes("<CaseBoard") ? (opts?.caseDotsView ?? null) : null;
+  currentCaseLimitView = currentViews && text.includes("<CaseBoard") ? (opts?.caseLimitView ?? null) : null;
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
   currentQuestionTableView = currentViews && text.includes("<Question") ? (opts?.questionTableView ?? null) : null;
   currentStoryView = currentViews && text.includes("<Story") ? (opts?.storyView ?? null) : null;
@@ -568,6 +579,7 @@ export function formatWebHtml(
     currentStepsView = prevStepsView;
     currentCaseKorts = prevCaseKorts;
     currentCaseDotsView = prevCaseDotsView;
+    currentCaseLimitView = prevCaseLimitView;
     currentCaseDotsPending = prevCaseDotsPending;
   }
 }
@@ -715,15 +727,17 @@ let currentTryRuleView: TryRuleViewRenderer | null = null;
 
 /** `opts.caseDotsView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
 let currentCaseDotsView: CaseDotsViewRenderer | null = null;
-/** The dots views asked for so far, each left in the output as a
+/** `opts.caseLimitView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
+let currentCaseLimitView: CaseLimitViewRenderer | null = null;
+/** The dots and limit views asked for so far, each left in the output as a
  *  `\x00CASEDOTS<i>\x00` sentinel and drawn by {@link fillCaseDots} once the
  *  page is rendered: a `<Lane>` or `<More>` renders its children twice and
  *  keeps one copy, so only a board in the final output takes an ordinal. */
-let currentCaseDotsPending: Array<(nth: number) => { file: string; html: string }> = [];
+let currentCaseDotsPending: Array<(nth: number) => { file: string; html: string; drawn?: boolean }> = [];
 const CASE_DOTS_SENTINEL = /\x00CASEDOTS(\d+)\x00/g;
 
-/** Draw each dots view left in `html`, in page order: the second board drawn
- *  from one src is «(2)», and a board drawing no squares takes no number. */
+/** Draw each case picture left in `html`, in page order: the second board drawn
+ *  from one src is «(2)», and a board drawing no picture takes no number. */
 function fillCaseDots(html: string, pending: typeof currentCaseDotsPending): string {
   if (!pending.length) return html;
   const seen = new Map<string, number>();
@@ -731,7 +745,7 @@ function fillCaseDots(html: string, pending: typeof currentCaseDotsPending): str
     const draw = pending[Number(i)];
     if (!draw) return "";
     const probe = draw(1);
-    if (!probe.html) return "";
+    if (!probe.html || probe.drawn === false) return probe.html;
     const nth = (seen.get(probe.file) ?? 0) + 1;
     seen.set(probe.file, nth);
     return nth === 1 ? probe.html : draw(nth).html;
@@ -817,6 +831,9 @@ export function readerCellBold(raw: string): boolean {
 
 /** {@link readerCellText}, each wikilink of the call in progress as its text. */
 const linkedCellText = (raw: string): string => peekText(readerCellText(raw)).trim();
+
+/** A text of the page in words, for an attribute: on one line, or the paragraph pass would write `<br><br>` into it. Other white space stays, so a text without signs comes back as written. */
+const attrWords = (raw: string): string => oneLine(decodeEntities(peekText(htmlText(withoutFactChrome(renderInlineWith(raw, false))))).replace(/<br\b[^>]*>/gi, "\n"));
 
 /** A card's body: `plain`, the blocks as written, or on the reader's page
  *  render the same blocks with the answer table as boxes. */
@@ -1036,6 +1053,8 @@ function uniqueBlockAnchors(html: string): string {
 const CASEBOARD_RE = /<section class="caseboard">[\s\S]*?<\/section>/g;
 const CASE_ROW_RE = /<div class="cb-row" id="([^"]+)">([\s\S]*?)<a class="cb-id" href="#\1">/g;
 
+const CASE_LINK_RE = /<a class="cbl-ref" href="#([^"]+)">/g;
+
 /** A second `CaseBoard` on the page repeating an anchor of an earlier one:
  *  the repeat gets the first free `-2`, `-3` past every anchor either board
  *  holds. Within one board the anchors are already unique, in file order
@@ -1045,15 +1064,18 @@ function uniqueCaseAnchors(html: string): string {
   const taken = new Set<string>();
   return html.replace(CASEBOARD_RE, (board) => {
     const own = new Set([...board.matchAll(CASE_ROW_RE)].map((m) => m[1]!));
+    const renamed = new Map<string, string>();
     const out = board.replace(CASE_ROW_RE, (m, slug: string, between: string) => {
       if (!taken.has(slug)) return m;
       let k = 2;
       while (taken.has(`${slug}-${k}`) || own.has(`${slug}-${k}`)) k++;
       own.add(`${slug}-${k}`);
+      renamed.set(slug, `${slug}-${k}`);
       return `<div class="cb-row" id="${slug}-${k}">${between}<a class="cb-id" href="#${slug}-${k}">`;
     });
     for (const a of own) taken.add(a);
-    return out;
+    // The limit view's links to this board's own rows follow.
+    return renamed.size ? out.replace(CASE_LINK_RE, (m, slug: string) => (renamed.has(slug) ? `<a class="cbl-ref" href="#${renamed.get(slug)}">` : m)) : out;
   });
 }
 
@@ -1118,9 +1140,9 @@ function caseLineHtml(c: BoardCase): string {
 }
 
 /** A `<CaseBoard src labels>`: the count strip, then the rows grouped by status. */
-function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBoardView): string {
+function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBoardView, limitAttrs: CaseLimitAttrs): string {
   const section = (inner: string) => `<section class="caseboard">${inner}</section>`;
-  if (!src) return section(blockNote("cb-unavailable", CASEBOARD_NO_SRC));
+  if (!src) return section(blockNote("cb-unavailable", view === "limit" && currentCaseLimitView ? CASE_LIMIT_NO_SRC[currentLanguage] : CASEBOARD_NO_SRC));
   const file = lookupPageFile(currentPageFiles, src, "yaml");
   if (!file.ok) return section(blockNote("cb-unavailable", pageFileFailureText(file.reason, src, "Cases")));
   const board = parseCaseBoard(file.text);
@@ -1131,7 +1153,7 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     ? parts
         .map(([n, s]) => `<span class="cb-count cb-count-${s}"><span class="cb-n">${formatCount(n)}</span> ${escapeHtml(caseStatusLabel(s, labels))}</span>`)
         .join(`<span class="cb-sep"> · </span>`)
-    : `<span class="cb-count">0 cases</span>`;
+    : `<span class="cb-count">${CASEBOARD_NONE}</span>`;
   const notes =
     (board.total > board.cases.length
       ? blockNote("cb-truncated", `showing ${formatCount(board.cases.length)} of ${formatCount(board.total)} cases`)
@@ -1144,13 +1166,17 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     )
     .join("");
   let dots = "";
-  if (view === "dots" && currentCaseDotsView) {
-    const view = currentCaseDotsView;
+  const [dotsView, limitView] = [currentCaseDotsView, currentCaseLimitView];
+  // With no case there is no row either, and the strip has said so.
+  if (view === "dots" ? dotsView : view === "limit" && board.total > 0 && limitView) {
     // The src as written, not its basename: `a/x.yaml` and `b/x.yaml` are two files.
     const file = src;
     const language = currentLanguage;
     dots = `\x00CASEDOTS${currentCaseDotsPending.length}\x00`;
-    currentCaseDotsPending.push((nth) => ({ file, html: view(board.cases, labels, { language, file, nth }) }));
+    currentCaseDotsPending.push((nth) => {
+      const at = { language, file, nth, printed: peekText, words: attrWords };
+      return { file, ...(view === "dots" ? { html: dotsView!(board.cases, labels, at) } : limitView!(board, labels, limitAttrs, at)) };
+    });
   }
   return section(`<p class="cb-strip">${strip}</p>${notes}${dots}${groups}`);
 }
@@ -2990,7 +3016,7 @@ const webRenderer: BlockRenderer = {
       }
       case "CaseBoard": {
         // Self-closing in the authoring rule; a body, if written, follows the board.
-        const board = caseBoardHtml((attrs.src ?? "").trim(), attrs.labels, readCaseBoardView(attrs.view).value);
+        const board = caseBoardHtml((attrs.src ?? "").trim(), attrs.labels, readCaseBoardView(attrs.view).value, attrs);
         return rawChildren.some((b) => !isBlankTextBlock(b)) ? `${board}${children}` : board;
       }
       case "DeltaTable":

@@ -4,17 +4,17 @@
  * passes it to `formatWebHtml` as `caseDotsView`, so the chat bundle never
  * carries it. The squares are buttons named by case id and status; one tab
  * stop for the set (the arrow keys move between squares), and pressing one
- * says its `kort:` in a polite live line. The client half is
- * `wiki-visuals.ts`.
+ * says its id, status and `kort:` in a polite live line. The client half is
+ * `installCasePictures` (`wiki-case-picture.ts`).
  */
 
-import { caseKort, caseStatusLabel, groupCases, type BoardCase, type CaseDotsBoard, type CaseLabels, type CaseStatus } from "./case-board.ts";
+import { caseKort, caseStatusLabel, groupCases, setApart, type BoardCase, type CaseDotsBoard, type CaseLabels, type CaseStatus } from "./case-board.ts";
 import { escapeHtml } from "./markdown-core.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { visibleText } from "./report-top.ts";
 
 /** A glyph per status, so a square never rests on its colour alone. */
-const GLYPH: Record<CaseStatus | "unknown", string> = { hold: "‖", wait: "…", wrong: "✕", none: "–", ok: "✓", unknown: "?" };
+export const CASE_GLYPH: Record<CaseStatus | "unknown", string> = { hold: "‖", wait: "…", wrong: "✕", none: "–", ok: "✓", unknown: "?" };
 
 /** The group's name, in the wiki's language; the board's `src` and an ordinal tell two boards apart. */
 const GROUP_NAME: Record<CaseDotsBoard["language"], string> = { en: "Cases by status", no: "Saker etter status" };
@@ -25,12 +25,14 @@ export function caseDotsViewHtml(cases: readonly BoardCase[], labels: CaseLabels
   const groups = groupCases([...cases])
     .map((g) => {
       const label = caseStatusLabel(g.status, labels);
-      const glyph = GLYPH[g.status];
+      const said = setApart(board.words(label));
+      const glyph = CASE_GLYPH[g.status];
       const dots = g.cases
         .map((c) => {
-          const name = `${c.id}: ${label}`;
-          const kort = visibleText(caseKort(c));
-          const say = kort ? `${c.id} — ${label}: ${kort}` : `${c.id} — ${label}`;
+          const id = setApart(c.id);
+          const name = `${id}: ${said}`;
+          const kort = setApart(visibleText(caseKort(c)));
+          const say = kort ? `${id} — ${said}: ${kort}` : `${id} — ${said}`;
           const tab = first ? "0" : "-1";
           first = false;
           return (
@@ -41,7 +43,7 @@ export function caseDotsViewHtml(cases: readonly BoardCase[], labels: CaseLabels
         .join("");
       return (
         `<div class="cb-dots-group" data-status="${g.status}"><span class="cb-dots-label"><span aria-hidden="true">${glyph} </span>` +
-        `${escapeHtml(label)} · ${g.cases.length}</span><span class="cb-dots-row">${dots}</span></div>`
+        `${setApart(escapeHtml(label), board.printed(label))} · ${g.cases.length}</span><span class="cb-dots-row">${dots}</span></div>`
       );
     })
     .join("");

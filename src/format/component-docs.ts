@@ -139,8 +139,13 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
   },
   Query: { doc: "One prod query with its SQL, CSV result and answer.", teach: WIKI },
   CaseBoard: {
-    doc: 'Tracked cases from a YAML file beside the page; `view="dots"` adds one square per case, by status, above the rows on the wiki reader.',
+    doc: 'Tracked cases from a YAML file beside the page; `view="dots"` adds one square per case, by status, above the rows on the wiki reader; `view="limit"` marks each case along an axis, with a line to drag.',
     teach: WIKI,
+    attrs: {
+      number: { doc: 'With `view="limit"`: the field of each case that holds a number.' },
+      limit: { doc: 'With `view="limit"`: where the line stands at first, a number.' },
+      unit: { doc: 'With `view="limit"`: the word written after the numbers.' },
+    },
   },
   DeltaTable: {
     doc: "Run-to-run numbers with a computed delta column.",

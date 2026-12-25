@@ -99,7 +99,7 @@ const VALID: Partial<Record<ComponentName, Record<string, readonly Val[]>>> = {
   AnnotatedCode: { lang: ["ts", (f) => f] },
   Lane: { role: [undefined] },
   Query: { csv: ["q.csv"], sql: ["q.sql"], run: ["2026-10-01"] },
-  CaseBoard: { src: ["cases.yaml"], labels: [(f) => `hold:${f},wait:${f}`, undefined] },
+  CaseBoard: { src: ["cases.yaml"], labels: [(f) => `hold:${f},wait:${f}`, undefined], number: ["days"], limit: ["2"], unit: [(f) => f] },
   DeltaTable: { src: ["runs.csv", "runs.csv", undefined], better: ["lower", "higher", (f) => `${f}=lower`], decimal: ["dot", "comma", undefined] },
   StatusRows: { tones: [(f) => `Status=good;${f}=warn`, "Status=info;Owner=muted"] },
   Diagram: { src: ["x.architecture.json", "x.workflow.json", "x.lifecycle.json"] },
@@ -231,7 +231,7 @@ function files(fill: string): PageFiles {
     `  note: ${yamlString(fill)}`,
     `  kort: ${yamlString(fill)}`,
     `  refs: [${yamlString(fill)}]`,
-    ...["hold", "wait", "wrong", "none", "ok"].flatMap((s, i) => [`- id: ${String.fromCharCode(66 + i)}`, `  status: ${s}`, `  owner: ${yamlString(fill)}`, `  kort: ${yamlString(fill)}`]),
+    ...["hold", "wait", "wrong", "none", "ok"].flatMap((s, i) => [`- id: ${String.fromCharCode(66 + i)}`, `  status: ${s}`, `  owner: ${yamlString(fill)}`, `  kort: ${yamlString(fill)}`, ...(i ? [`  days: ${i}`] : [])]),
   ].join("\n");
   const cell = `"${fill.replaceAll('"', '""')}"`;
   return {
@@ -606,6 +606,7 @@ function realViewMarks(name: ComponentName, setup: Setup): string[] {
     case "Chart":
       return [`<section class="vc vc-kind-${a("kind")}"`];
     case "CaseBoard":
+      if (a("view") === "limit") return ['<div class="cbl"', '<div class="cb-row"'];
       return a("view") === "dots" ? ['<div class="cb-dots"', '<div class="cb-row"'] : ['<div class="cb-row"'];
     case "StatusRows":
       return a("view") === "tiles" ? ['<section class="status-rows sr-tiles">', '<span class="sr-big">'] : ['<div class="sr-grid">'];
