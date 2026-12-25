@@ -62,6 +62,7 @@ describe("which notes count", () => {
     ["a table", "> | a | Not settled yet |"],
     ["the lines around a code fence", "> Not settled\n> ```md\n> yet\n> ```"],
     ["struck-out text over two lines", "> It is ~~not\n> settled~~ yet"],
+    ["a link to a page", "> It is [[Bread|not settled yet]]"],
     ["a word with a control sign the reader takes away", "> Not sett\x01led yet"],
   ])("the words in %s inside the note count", (_where, lines) => {
     expect(topics(`> [!warning] Yeast\n${lines}`)).toEqual(["Yeast"]);
@@ -118,6 +119,9 @@ describe("the notes are the ones the reader draws", () => {
   const item = (sign: string, note = A) => `${sign} ${note.replaceAll("\n", `\n${" ".repeat(sign.length + 1)}`)}`;
   const deeper = (md: string) => md.replaceAll(/^(?=.)/gm, "  ");
   const labels = (note: string) => `- **Rye:** dark\n${note}\n- **Oat:** light\n- **Bran:** rough`;
+  const CARD = '<Question id="Q1" to="fag">\n\nRye or oat?\n\n</Question>';
+  /** A lane where the item `ticked` stands before one with a note under it. */
+  const lane = (ticked: string, note = A) => `<NextMoves>\n<Lane kind="waiting" who="fag">\n\n- [ ] ${ticked}\n- Bread\n${deeper(note)}\n\n</Lane>\n</NextMoves>`;
   test.each([
     ["on the item's own line", `${item("-")}\n\n${B}`, ["A", "B"]],
     ["on a line under it", `- one\n${deeper(A)}\n\n${B}`, ["A", "B"]],
@@ -151,6 +155,13 @@ describe("the notes are the ones the reader draws", () => {
     ["beside a bold label, the list in a card", `<Callout>\n\n${labels(deeper(A))}\n\n</Callout>\n\n${B}`, ["A", "B"]],
     ["in a lane", `<NextMoves>\n<Lane kind="you">\n\n- one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["A", "B"]],
     ["in a lane's list with boxes to tick", `<NextMoves>\n<Lane kind="you">\n\n- [ ] one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["B"]],
+    ["in a lane whose only ticked item is the id of a card it holds", `${lane("**Q1**")}\n\n${CARD}\n\n${B}`, ["A", "B"]],
+    ["the same, and a ticked item that says more", `${lane("**Q1**\n- [ ] **Q1** with the baker")}\n\n${CARD}\n\n${B}`, ["B"]],
+    ["the same, the card decided", `${lane("**Q1**")}\n\n${CARD}\n\n<DecisionLog>\n\n- **D1** (answers Q1) Rye.\n- ~~**Q1** Rye or oat?~~\n\n</DecisionLog>\n\n${B}`, ["B"]],
+    ["the same, the id a link to a page", `${lane("[[Q1]]")}\n\n${CARD}\n\n${B}`, ["B"]],
+    ["in two lanes that name one card, the later drawn first, under the summary", `<Tldr>\n\nBread.\n\n</Tldr>\n\n<Callout>\n\n${lane("Q1")}\n\n</Callout>\n\n${lane("Q1", C)}\n\n${CARD}\n\n${B}`, ["C", "B"]],
+    ["beside a bold label that its fact-check mark makes too long", `${labels(deeper(A)).replace("Rye", `<Fact v="ok" n="1">${"Rye ".repeat(15)}</Fact>`)}\n\n${B}`, ["A", "B"]],
+    ["beside a bold label that only a link's signs make too long", `${labels(deeper(A)).replace("Rye", `[[Rye|${"_r_ ".repeat(18)}]]`)}\n\n${B}`, ["A", "B"]],
     ["in the second list of a rule tree, whose first is the tree", `<RuleTree>\n\n- Is it rye?\n${deeper(A)}\n\nText\n\n${item("-", C)}\n\n</RuleTree>\n\n${B}`, ["C", "B"]],
     ["in a lane on its own, its list with boxes to tick", `<Lane kind="you">\n\n- [ ] one\n${deeper(A)}\n\n</Lane>\n\n${B}`, ["A", "B"]],
   ])("a note in a list: %s", (_shape, raw, names) => {

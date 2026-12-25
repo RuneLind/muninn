@@ -2054,8 +2054,12 @@ function planMovedStubs(
  *  sentinel reads as the link's text, and no NUL survives (a literal one
  *  reaches a list item as written). */
 function peekText(item: string): string {
+  return linksAs(currentLinkTexts, item);
+}
+
+function linksAs(links: readonly string[] | undefined, item: string): string {
   return item
-    .replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => currentLinkTexts?.[Number(i)] ?? "")
+    .replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => links?.[Number(i)] ?? "")
     .replace(/\x00/g, "");
 }
 
@@ -2101,19 +2105,31 @@ function renderedLaneOrder<T extends { kind: NextMovesLane["kind"] }>(lanes: T[]
 /** Each lane kind's icon in the compact head (D36). */
 const LANE_ICONS: Record<NextMovesLane["kind"], string> = { waiting: "⏳", you: "✋", draft: "✉", blocked: "⛔" };
 
-/** A lane's body as the grid renders it: a task list through the checklist
- *  marks. `taken` are the ids of the cards the lane holds: a top-level item
- *  that is only those ids (D2) is not rendered, since the card under it
- *  stands for it. The lane's counts still read it. */
-function laneBodyHtml(lane: NextMovesLane, taken: readonly string[] = []): string {
-  return lane.children
-    .map((raw) => {
-      const b = taken.length && (raw.type === "ul" || raw.type === "ol") ? withoutIdOnlyItems(raw, taken) : raw;
-      if (b === null) return "";
-      return (b.type === "ul" || b.type === "ol") && isTaskList(b)
+/** The ids of the cards a lane holds. */
+const heldIds = (held: readonly ComponentBlock[]): string[] => held.map((q) => parseQuestionAttrs(q.attrs).id!);
+
+/** Per waiting lane (its `children`), the ids of the cards the page render puts in it. */
+export function laneCardIds(blocks: Block[]): Map<Block[], string[]> {
+  const drawn = answerFirstOrder(blocks)?.blocks ?? blocks;
+  return new Map(Array.from(waitingLaneCards(drawn, questionPage(drawn, undefined)).byLane, ([lane, held]) => [lane, heldIds(held)]));
+}
+
+/** What a lane draws of its body. `taken` are the ids of the cards it holds: a
+ *  top-level item that is only those ids (D2) is not drawn, since the card
+ *  under it stands for it. The lane's counts still read it. */
+export function laneBlocks(children: readonly Block[], taken: readonly string[]): Block[] {
+  return children.flatMap((b) => (taken.length && (b.type === "ul" || b.type === "ol") ? (withoutIdOnlyItems(b, taken) ?? []) : b));
+}
+
+/** A lane's body as the grid renders it ({@link laneBlocks}): a task list
+ *  through the checklist marks. */
+function laneBodyHtml(lane: NextMovesLane, taken: readonly string[]): string {
+  return laneBlocks(lane.children, taken)
+    .map((b) =>
+      (b.type === "ul" || b.type === "ol") && isTaskList(b)
         ? checklistHtml(taskListRows(b), b.type === "ol", b.type === "ol" ? b.start : 1, b.type === "ol" ? b.values : undefined)
-        : renderBlocks([b], webRenderer);
-    })
+        : renderBlocks([b], webRenderer),
+    )
     .filter((html) => html !== "")
     .join("\n");
 }
@@ -2329,7 +2345,7 @@ function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): str
     const action =
       lane.kind === "waiting" && qids.length ? words.action.questions : lane.kind === "blocked" ? words.action.see : words.action.seeAll;
     const held = currentLaneCards?.byLane.get(lane.children) ?? [];
-    const taken = held.map((q) => parseQuestionAttrs(q.attrs).id!);
+    const taken = heldIds(held);
     const cards = held
       .map((q) => {
         const id = parseQuestionAttrs(q.attrs).id!;
@@ -2688,6 +2704,10 @@ function hiddenSep(sep: string): string {
   return `${m[1] ? " " : ""}<span class="lg-c">${escapeHtml(m[2]!)}</span>${m[3] ? " " : ""}`;
 }
 
+/** A list's bold label as the text it shows, which the label grid's limit counts. A wikilink
+ *  counts as its own text, unpadded; `links` are the texts, outside a render. */
+export const gridLabelText = (label: string, links = currentLinkTexts): string => linksAs(links, htmlText(renderInline(label))).replace(/\s+/g, " ");
+
 /** One labelled row. A command that is one code span renders as a one-line
  *  code block, so the reader's copy button reaches it; anything under the
  *  entry follows as written. (A fence cannot sit this deep; one directly under
@@ -2727,8 +2747,7 @@ const webRenderer: BlockRenderer = {
       ? labelGridItems(
           items,
           (k) => (nest.children[k] ?? []).some((c) => c.kind === "list"),
-          // A wikilink counts as its own text, unpadded: the cap reads what the label shows.
-          (label) => peekText(htmlText(renderInline(label))).replace(/\s+/g, " "),
+          (label) => gridLabelText(label),
         )
       : null;
     if (grid) return labelGridHtml(grid, nest);

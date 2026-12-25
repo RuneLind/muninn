@@ -58,7 +58,8 @@ const DATE: [name: string, write: (d: string, m: string, y: string, sign: string
   ["yyyymmdd", (d, m, y, sign) => [`20${y}`, m, d].join(sign)],
 ];
 const FIVE: [name: string, write: (five: string) => string][] = [
-  ["nnnnn", (n) => n], ["nnn nn", (n) => `${n.slice(0, 3)} ${n.slice(3)}`], ["nnn/nn", (n) => `${n.slice(0, 3)}/${n.slice(3)}`],
+  ["nnnnn", (n) => n], ["n nnnn", (n) => `${n.slice(0, 1)} ${n.slice(1)}`], ["nn nnn", (n) => `${n.slice(0, 2)} ${n.slice(2)}`], ["nnnn n", (n) => `${n.slice(0, 4)} ${n.slice(4)}`],
+  ["nnn nn", (n) => `${n.slice(0, 3)} ${n.slice(3)}`], ["nnn/nn", (n) => `${n.slice(0, 3)}/${n.slice(3)}`],
 ];
 const partsOf = (n: string) => [n.slice(0, 2), n.slice(2, 4), n.slice(4, 6), n.slice(6)] as const;
 
@@ -96,7 +97,8 @@ describe("the table: each way to write the date, what stands between, and each w
     const five = fiveFor(date);
     const texts = BETWEEN.filter((sign) => sign !== "" && sign !== "\u200b").map((sign) => `${write(d, m, y).replaceAll("/", sign)}/${five}`);
     expect(texts.filter((text) => !hasLongNumber(text))).toEqual([]);
-    expect(hasLongNumber(`${write(d, m, y)}/${five.slice(0, 3)}/${five.slice(3)}`)).toBe(false);
+    // The five written in two parts, wherever they are cut: not read.
+    expect([1, 2, 3, 4].filter((cut) => hasLongNumber(`${write(d, m, y)}/${five.slice(0, cut)}/${five.slice(cut)}`))).toEqual([]);
   });
 
   test("passes: a date that needs letters or another country's order read, a digit more at an end, a year of no birth", () => {
