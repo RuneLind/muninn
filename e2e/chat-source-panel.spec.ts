@@ -1120,7 +1120,8 @@ test("the drawer at 1000 px: the page goes back to its card there, and Escape ta
   expect((await litNow(page)).numbers).toEqual([`${a.id} 4`]);
   await page.keyboard.press("Escape");
   expect(await layers()).toEqual([false, "false", 0]);
-  await expect(mark(page, a, 4)).toBeFocused();
+  // The card had no focus to give away.
+  await expect(drawer).toBeFocused();
   // A number pressed beside the open drawer: its card is the one under the paragraph.
   await drawer.click();
   await mark(page, a, 1).click();
@@ -1244,12 +1245,13 @@ test("Escape at 390 px: the page, then the card, from the frame, the head, the n
     if (from === "nothing") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.keyboard.press("Escape");
     expect([from, ...await layers()]).toEqual([from, false, 1]);
-    await expect(showIn(card)).toBeFocused();
+    // What had no focus gives none away.
+    if (from === "nothing") expect(await focusNow(page)).toBe("nothing");
+    else await expect(showIn(card)).toBeFocused();
     if (from === "head") await mark(page, a, 1).focus();
-    if (from === "nothing") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.keyboard.press("Escape");
     expect([from, ...await layers()]).toEqual([from, false, 0]);
-    await expect(mark(page, a, 1)).toBeFocused();
+    expect([from, await focusNow(page)]).toEqual([from, from === "nothing" ? "nothing" : "number 1"]);
     expect((await litNow(page)).numbers).toEqual([]);
   }
   // Another control of the answer.
@@ -1333,6 +1335,359 @@ test("a drawing enlarged over the page: Escape closes the drawing, and the next 
   await putIn(page, '<div class="fc-card">Evidence</div>');
   await page.keyboard.press("Escape");
   await expect(over(page)).toBeHidden();
+});
+
+// ── Every stop on the page, forwards and backwards ──
+
+const headLink = (page: Page) => over(page).getByRole("link", { name: "Open the page in a new tab" });
+/** What has the focus: in the frame, or on the chat page. */
+const focusNow = async (page: Page): Promise<string> => {
+  const at = await page.evaluate(() => {
+    const n = document.activeElement!;
+    const slot = n.closest(".src-slot");
+    if (slot) return `number ${[...slot.closest(".msg-body")!.querySelectorAll(".src-slot")].indexOf(slot)}`;
+    return n === document.body ? "nothing" : n.matches("iframe") ? "frame" : n.matches(".src-tab") ? "head" : n.id || n.className || n.tagName;
+  });
+  return at === "frame" ? (await frameFocus(page)).is : at;
+};
+const tabs = async (page: Page, key: string, until: string): Promise<string[]> => {
+  const seen: string[] = [];
+  while (seen.length < 25 && seen.at(-1) !== until) {
+    await page.keyboard.press(key);
+    seen.push(await focusNow(page));
+  }
+  return seen;
+};
+const href = "https://map.example.invalid/plan";
+const SPRING = "The list is made new every spring.";
+for (const { what, index, from = SPRING, to, own, link, answer = 3, file = "concepts/Rules.mdx" } of [
+  { what: "in plain text", index: 5, to: SPRING },
+  { what: "that opens with a link", index: 5, to: `[The list](${href}) is made new every spring.`, own: "The list", link: true },
+  { what: "with a link in the middle", index: 5, to: `The list is [made new](${href}) every spring.`, own: "made new" },
+  { what: "that is a table row of links", index: 4, from: "| Town 48 | 49 days |", to: `| [Town 48](${href}) | [49 days](${href}) |`, own: "Town 48", link: true },
+  { what: "in a fold's title", index: 5, to: `<Fold title="${SPRING}">\n\nMore of it.\n\n</Fold>`, own: SPRING },
+  { what: "in a closed fold", index: 1, from: "", to: "" },
+  { what: "in a tab that is not shown", index: 1, from: "", to: "", answer: 2, file: "concepts/Journey.mdx" },
+] as { what: string; index: number; from?: string; to: string; own?: string; link?: true; answer?: number; file?: string }[]) {
+  test(`Tab and Shift+Tab reach everything on the page, with a sentence ${what}`, async ({ page, context }) => {
+    await context.route("https://map.example.invalid/**", (r) => r.fulfill({ body: "map" }));
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await openAnswered(page);
+    const was = PARCEL_PAGES[file]!;
+    const [title, ...rest] = was.replace(from, to).split("\n");
+    writeFileSync(path.join(wiki, file), `${title}\n\nSee [before](https://map.example.invalid/1).\n${rest.join("\n")}\n\nSee [after](https://map.example.invalid/2).\n`);
+    try {
+      await showPage(page, answers[answer]!, index);
+      await markedPlace(page);
+      await headLink(page).focus();
+      await page.keyboard.press("Tab");
+      expect(await focusNow(page)).toBe("sentence");
+      await expect(marks(page).first()).toBeInViewport();
+      expect((await tabs(page, "Tab", "after")).at(-1)).toBe("after");
+      // The reader writes its length behind a fold's title.
+      const back = (await tabs(page, "Shift+Tab", "head")).map((n) => n.replace(/\d+ chars.*$/, ""));
+      expect(back.at(-1)).toBe("head");
+      expect(back).toContain("before");
+      if (own) expect(back).toContain(own);
+      // From the sentence itself it goes back at once.
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(headLink(page)).toBeFocused();
+
+      // Enter does what a press on the sentence does.
+      await page.keyboard.press("Tab");
+      const fold = inFrame(page).locator("details").filter({ has: page.locator("summary mark.src-place") });
+      const opened = context.waitForEvent("page", { timeout: link ? 5_000 : 700 }).catch(() => null);
+      const isOpen = own === SPRING && await fold.evaluate((n: HTMLDetailsElement) => n.open);
+      await page.keyboard.press("Enter");
+      const tab = await opened;
+      expect(tab?.url()).toBe(link ? href : undefined);
+      if (own === SPRING) expect(await fold.evaluate((n: HTMLDetailsElement) => n.open)).toBe(!isOpen);
+      await page.bringToFront();
+      expect(await focusNow(page)).toBe("sentence");
+    } finally {
+      writeFileSync(path.join(wiki, file), was);
+    }
+  });
+}
+
+test("Tab from the head: back to the sentence after a scroll, and the browser's own when there is nothing to go to", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 420 });
+  await openRules(page);
+  await mark(page, answers[3]!, 4).click();
+  await markedPlace(page);
+  await inFrame(page).locator("#articleWrap").evaluate((n) => { n.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); n.scrollTop = 0; });
+  await expect(marks(page).first()).not.toBeInViewport();
+  await headLink(page).focus();
+  await page.keyboard.press("Tab");
+  expect(await focusNow(page)).toBe("sentence");
+  await expect(marks(page).first()).toBeInViewport();
+  // A place that stays hidden cannot take the focus.
+  await headLink(page).focus();
+  await inFrame(page).locator(".wiki-article").evaluate((n) => { n.style.display = "none"; });
+  await page.keyboard.press("Tab");
+  await expect(headLink(page)).not.toBeFocused();
+  // Another site in the frame.
+  await inFrame(page).locator("body").evaluate((_, to) => location.replace(to), OUT);
+  await expect(inFrame(page).getByRole("button", { name: "Log in" })).toBeVisible();
+  await headLink(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(inFrame(page).getByRole("button", { name: "Log in" })).toBeFocused();
+});
+
+test("a Tab that waits: not when the reader has moved on, and not for a page that fails", async ({ page }) => {
+  await openAnswered(page);
+  let held: Route | undefined;
+  await once(page, PANEL, async (r) => { held = r; });
+  await showPage(page, answers[4]!, 1);
+  await expect.poll(() => !!held).toBe(true);
+  await headLink(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(headLink(page)).toBeFocused();
+  await page.locator("#chatInput").focus();
+  await held!.continue();
+  await markedPlace(page);
+  await page.waitForTimeout(200);
+  expect(await focusNow(page)).toBe("chatInput");
+  await page.getByRole("button", { name: "All sources" }).click();
+
+  // The page fails while the focus is in its frame: it goes to the head, and Tab from there is the browser's.
+  held = undefined;
+  await once(page, PANEL, async (r) => { held = r; });
+  await showPage(page, answers[4]!, 1);
+  await expect.poll(() => !!held).toBe(true);
+  await page.locator(".src-over iframe").click();
+  expect(await page.evaluate(() => document.activeElement!.tagName)).toBe("IFRAME");
+  await held!.fulfill({ status: 500, body: "no" });
+  await expect(page.locator(".src-over-line")).toHaveText(/could not be opened/);
+  await expect(headLink(page)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(headLink(page)).not.toBeFocused();
+});
+
+// ── One Escape, one layer, from the frame as from the chat page ──
+
+/** Puts the focus there without a press, which would close a menu. */
+async function standIn(page: Page, where: "frame" | "head" | "number" | "nothing", number: ReturnType<typeof mark>): Promise<void> {
+  if (where === "frame") await inFrame(page).locator(".wiki-article").evaluate((n) => { n.tabIndex = -1; n.focus(); });
+  else if (where === "head") await headLink(page).focus();
+  else if (where === "number") await number.focus();
+  else await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+}
+
+test("Escape with something of the site's open takes that first, wherever the focus is", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAnswered(page);
+  const a = answers[3]!;
+  const tools = page.locator("details.nav-dropdown").first();
+  const theme = page.locator("#themeMenu");
+  const doc = page.locator("#docOverlay");
+  for (const where of ["frame", "head", "number", "nothing"] as const) {
+    for (const [what, open, isOpen] of [
+      ["Tools", () => tools.locator("summary").press("Enter"), async () => (await tools.getAttribute("open")) !== null],
+      ["document", () => page.evaluate(() => document.getElementById("docOverlay")!.classList.add("visible")), () => doc.isVisible()],
+    ] as const) {
+      await showPage(page, a, 1);
+      await markedPlace(page);
+      await open();
+      await standIn(page, where, mark(page, a, 1));
+      expect([where, what, await isOpen()]).toEqual([where, what, true]);
+      await page.keyboard.press("Escape");
+      expect([where, what, await isOpen(), await over(page).isVisible()]).toEqual([where, what, false, true]);
+      await page.keyboard.press("Escape");
+      expect([where, what, await over(page).isVisible()]).toEqual([where, what, false]);
+    }
+  }
+  // A press in the page is a press beside the menus.
+  await showPage(page, a, 1);
+  await markedPlace(page);
+  await putIn(page, `<a href="/wiki?relPath=index.md">out</a>`);
+  for (const [open, menu] of [[page.locator("#themeToggle"), theme], [tools.locator("summary"), tools.locator("summary + *")]] as const) {
+    await open.click();
+    await expect(menu).toBeVisible();
+    // A link too, whose click the reader keeps to itself.
+    await inFrame(page).locator("#probe a").click();
+    await page.bringToFront();
+    await expect(menu).toBeHidden();
+    await expect(over(page)).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  await expect(over(page)).toBeHidden();
+  // The theme menu with the focus in it.
+  await showPage(page, a, 1);
+  await page.locator("#themeToggle").click();
+  await page.keyboard.press("Escape");
+  await expect(theme).toBeHidden();
+  await expect(over(page)).toBeVisible();
+});
+
+test("Escape in a field: the page's own, the chat box, and a field in a drawer", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  try {
+    const a = await openRules(page, '\n## Tree\n\n<RuleTree title="Can it be sent?" outcomes="Send=good;Keep=no">\n\n- Is it small?\n  - *Yes:* → Send — CASE-1\n  - *No:* → Keep — CASE-2\n\n</RuleTree>\n');
+    const field = inFrame(page).locator(".wiki-article select").first();
+    await field.focus();
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
+    await expect(over(page)).toBeVisible();
+    await page.locator("#chatInput").focus();
+    await page.keyboard.press("Escape");
+    await expect(over(page)).toBeVisible();
+    // A card of the reader's own that closes with this Escape takes it.
+    await putIn(page, '<div class="fc-card" tabindex="-1">Evidence</div>');
+    await inFrame(page).locator(".fc-card").evaluate((n) => {
+      n.ownerDocument.addEventListener("keydown", (e) => { if (e.key === "Escape") n.remove(); });
+      n.focus();
+    });
+    await page.keyboard.press("Escape");
+    await expect(inFrame(page).locator(".fc-card")).toHaveCount(0);
+    await expect(over(page)).toBeVisible();
+    await inFrame(page).locator(".wiki-article").evaluate((n) => { n.tabIndex = -1; n.focus(); });
+    await page.keyboard.press("Escape");
+    await expect(over(page)).toBeHidden();
+
+    // On a wide window a number has no layer of its own.
+    await mark(page, a, 2).focus();
+    await page.keyboard.press("Escape");
+    await expect(mark(page, a, 2)).toBeFocused();
+
+    await page.setViewportSize({ width: 1000, height: 800 });
+    const drawer = page.locator("#sideBtn");
+    await drawer.click();
+    await page.locator(".sim-inspector").evaluate((n) => { n.insertAdjacentHTML("beforeend", '<input id="probeField">'); document.getElementById("probeField")!.focus(); });
+    expect(await focusNow(page)).toBe("probeField");
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveAttribute("aria-expanded", "false");
+    await expect(drawer).toBeFocused();
+  } finally {
+    writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!);
+  }
+});
+
+test("a card that several claims share keeps the pressed number when its page is opened and closed", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAnswered(page);
+  const a = answers[0]!;
+  await mark(page, a, 2).click();
+  expect((await litNow(page)).cards).toEqual(["[1,2]"]);
+  await showIn(lit(page)).click();
+  await markedPlace(page);
+  expect((await litNow(page)).numbers).toEqual([`${a.id} 2`]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(mark(page, a, 2)).toBeFocused();
+});
+
+// ── The focus moves only when what goes away had it ──
+
+/** How far down the chat stands, and where the pressed number is. */
+const chatAt = (page: Page, number: ReturnType<typeof mark>) => number.evaluate((n) => {
+  const chat = document.getElementById("chatMessages")!.getBoundingClientRect();
+  const at = n.getBoundingClientRect();
+  return { y: Math.round(at.top), seen: at.top >= chat.top - 1 && at.bottom <= chat.bottom + 1 };
+});
+const scrollChat = (page: Page, where: "near" | "far", number: ReturnType<typeof mark>) =>
+  where === "near" ? number.evaluate((n) => n.scrollIntoView({ block: "center" })) : page.locator("#chatMessages").evaluate((n) => { n.scrollTop = n.scrollHeight; });
+
+for (const width of [390, 1000]) {
+  test(`a card put away at ${width} px: the focus follows only from the card`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 600 });
+    await openAnswered(page);
+    const a = answers[1]!;
+    const number = mark(page, a, 2);
+    const card = page.locator(".is-inline");
+    const text = answers[5]!;
+    for (const [focus, where, way] of [
+      ["card", "near", "Escape"], ["card", "far", "Escape"], ["card", "near", "×"], ["card", "near", "again"],
+      ["number", "near", "Escape"], ["number", "far", "Escape"], ["nothing", "near", "Escape"], ["nothing", "far", "Escape"],
+      ["nothing", "near", "×"], ["chatInput", "far", "Escape"],
+    ] as const) {
+      const name = [focus, where, way];
+      await number.click();
+      await expect(card).toBeFocused();
+      if (focus === "number") await number.focus();
+      if (focus === "chatInput") await page.locator("#chatInput").focus();
+      await scrollChat(page, where, number);
+      if (focus === "nothing") {
+        if (where === "far") await bubble(page, text.id).locator(".msg-body").click({ position: { x: 2, y: 2 } });
+        else await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+      }
+      // The test's own mouse scrolls a number into its way first.
+      if (way === "again") await number.hover();
+      const before = await chatAt(page, number);
+      expect([...name, before.seen]).toEqual([...name, where === "near"]);
+      const reading = await readingAt(page);
+      if (way === "Escape") await page.keyboard.press("Escape");
+      else if (way === "again") await number.click();
+      // Sent by hand, so that the press does not take the focus itself.
+      else await card.getByRole("button", { name: "Close" }).dispatchEvent("click");
+      const after = await chatAt(page, number);
+      if (focus === "chatInput") {
+        expect([...name, await focusNow(page), await card.count(), after.y]).toEqual([...name, "chatInput", 1, before.y]);
+        await number.focus();
+        await page.keyboard.press("Escape");
+        continue;
+      }
+      expect([...name, await card.count(), await focusNow(page)]).toEqual([...name, 0, focus === "nothing" ? "nothing" : "number 2"]);
+      if (focus === "card") expect([...name, after.seen]).toEqual([...name, true]);
+      if (where === "near") expect([...name, after.y]).toEqual([...name, before.y]);
+      if (where === "far" && focus !== "card") expect([...name, ...await readingAt(page)]).toEqual([...name, ...reading]);
+    }
+  });
+}
+
+test("a page put away at 1440 px: the focus follows only from the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await openAnswered(page);
+  const a = answers[1]!;
+  const number = mark(page, a, 2);
+  for (const [focus, where, way] of [
+    ["frame", "near", "Escape"], ["frame", "far", "Escape"], ["head", "far", "back"], ["nothing", "far", "back"],
+    ["nothing", "near", "Escape"], ["nothing", "far", "Escape"], ["number", "far", "Escape"],
+  ] as const) {
+    const name = [focus, where, way];
+    await showPage(page, a, 1);
+    await markedPlace(page);
+    // The page that is open is the number's own now.
+    await number.click();
+    await markedPlace(page);
+    await scrollChat(page, where, number);
+    if (focus === "frame") await inFrame(page).locator(".wiki-article").click({ position: { x: 3, y: 3 } });
+    if (focus === "nothing") await bubble(page, answers[where === "far" ? 5 : 1]!.id).locator(".msg-body").click({ position: { x: 2, y: 2 } });
+    if (focus === "number") await number.evaluate((n) => n.focus({ preventScroll: true }));
+    const before = await chatAt(page, number);
+    expect([...name, before.seen]).toEqual([...name, where === "near"]);
+    const reading = await readingAt(page);
+    if (way === "Escape") await page.keyboard.press("Escape");
+    else await page.getByRole("button", { name: "All sources" }).dispatchEvent("click");
+    await expect(over(page)).toBeHidden();
+    const after = await chatAt(page, number);
+    expect([...name, await focusNow(page)]).toEqual([...name, focus === "nothing" ? "nothing" : "number 2"]);
+    if (focus === "frame" || focus === "head") expect([...name, after.seen]).toEqual([...name, true]);
+    else expect([...name, ...await readingAt(page)]).toEqual([...name, ...reading]);
+    if (where === "near") expect([...name, after.y]).toEqual([...name, before.y]);
+  }
+});
+
+test("a drawer put away: the focus goes to its button only from the drawer", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openAnswered(page);
+  for (const id of ["threadsBtn", "sideBtn"]) {
+    const toggle = page.locator(`#${id}`);
+    for (const focus of ["drawer", "nothing", "number"] as const) {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      if (focus === "drawer") await page.locator(id === "sideBtn" ? ".sim-inspector" : ".sim-sidebar").locator("button:visible, .src-card").first().evaluate((n) => (n as HTMLElement).focus());
+      if (focus === "nothing") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+      if (focus === "number") await mark(page, answers[1]!, 2).evaluate((n) => n.focus({ preventScroll: true }));
+      const reading = await readingAt(page);
+      await page.keyboard.press("Escape");
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect([id, focus, await focusNow(page)]).toEqual([id, focus, focus === "drawer" ? id : focus === "number" ? "number 2" : "nothing"]);
+      expect(await readingAt(page)).toEqual(reading);
+    }
+  }
 });
 
 test("a chosen answer stays when a new one comes, and the answer never moves", async ({ page }) => {
