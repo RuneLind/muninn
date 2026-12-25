@@ -27,11 +27,14 @@ const NUDGE = 0.02;
 const ROOM = 0.005;
 const NOISE = 1e-9;
 
-/** What a row's value is measured in. `any`: one of several, until something settles it.
- *  `open`: a number with no unit that can be a percentage, such as a share, or 0. */
-type Kind = { units: readonly string[]; percent: boolean; open?: boolean };
+/** What a row's value is measured in: one of `units`, until something settles it.
+ *  `open`: with no unit it can be a percentage or not, such as a share; `percent` is
+ *  then the guess until an example writes it. `zero`: a 0, which takes no side.
+ *  `from`: the rows that are 0 it is added to or compared with. */
+type Kind = { units: readonly string[]; percent: boolean; open?: boolean; zero?: boolean; from?: readonly number[] };
 const PLAIN: Kind = { units: [], percent: false };
 const OPEN: Kind = { ...PLAIN, open: true };
+const ZERO: Kind = { ...PLAIN, zero: true };
 
 export interface TryRuleRow {
   name: string;
@@ -210,8 +213,8 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
       if (!n) return;
       const c = columns[i]!;
       const unit = n.unit?.text ?? "";
-      if (kinds.accepts(c, unit)) return kinds.settle(c, unit);
-      const want = kinds.of(c);
+      if (kinds.accepts(c, unit, n.value)) return kinds.write(c, unit);
+      const want = kinds.of(c, unit);
       const name = want.units[0] ?? (want.percent ? "%" : "");
       inExample(row, `has «${cells[row]![i]}» for «${names[c]}», ${name ? `and the rule gives it in ${name}` : "and the rule gives it with no unit"}`, `har «${cells[row]![i]}» for «${names[c]}», ${name ? `og regelen gir det i ${name}` : "og regelen gir det uten enhet"}`);
     });
@@ -459,6 +462,8 @@ type Placed = Pick<TryRule, "tables" | "at">;
 function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber; to: WrittenNumber }, fault: (row: number, en: string, no: string) => void) {
   const ofNumber = (n: WrittenNumber): Kind => (!n.unit ? PLAIN : n.unit.text === "%" ? { units: [], percent: true } : { units: [n.unit.text], percent: false });
   const kinds: Kind[] = [];
+  /** The rows that are 0 beside a percentage, and beside a number that is none: an example's own number has to fit there. */
+  const beside = { percent: new Set<number>(), plain: new Set<number>() };
   /** Tells `part` that it is in `unit`. */
   const tell = (part: Part, unit: string): void => {
     if (part.kind === "row") settle(part.row, unit);
@@ -477,8 +482,12 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
   };
   const like = (row: number, a: Kind, b: Kind, both: readonly Part[]): Kind => {
     if (a.units.length === 0 && b.units.length === 0) {
+      for (const [x, y] of [[a, b], [b, a]] as const) if (y.percent || !(y.open || y.zero)) x.from?.forEach((r) => beside[y.percent ? "percent" : "plain"].add(r));
+      const from = [...(a.from ?? []), ...(b.from ?? [])];
+      if (a.zero || b.zero) return { ...(a.zero ? b : a), from };
       if (a.percent !== b.percent && !(a.percent ? b : a).open) fault(row, "puts % and a number with no unit together: 7 % of a sum is written 7 % × the sum, and 1 is written 100 %", "legger sammen % og et tall uten enhet: 7 % av en sum skrives 7 % × summen, og 1 skrives 100 %");
-      return { units: [], percent: a.percent || b.percent, open: a.open && b.open };
+      const percent = a.percent || b.percent;
+      return { units: [], percent, open: percent ? a.open || b.open : a.open && b.open, from };
     }
     if (a.units.length === 0 || b.units.length === 0) {
       if (a.percent || b.percent) {
@@ -496,14 +505,14 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
     return { units: shared, percent: false };
   };
   const ofPart = (row: number, p: Part): Kind => {
-    if (p.kind === "number") return p.number.value === 0 && !p.number.unit ? OPEN : ofNumber(p.number);
+    if (p.kind === "number") return p.number.value === 0 && !p.number.unit ? ZERO : ofNumber(p.number);
     if (p.kind === "row") return kinds[p.row]!;
     if (p.kind === "brackets") return ofPart(row, p.inner);
     const [a, b] = [ofPart(row, p.a), ofPart(row, p.b)];
     if (p.kind === "pick" || p.sign === "+" || p.sign === "−") return like(row, a, b, [p.a, p.b]);
     if (p.sign === "/" && a.units.length === 1 && b.units[0] === a.units[0] && b.units.length === 1) return OPEN;
     // `2 × 7 %` is a percentage and `7 % × Loaves` is not: only plain numbers multiplied are surely plain.
-    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: a.percent && b.percent, open: p.sign === "/" || a.percent || b.percent || a.open || b.open };
+    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: p.sign === "×" && a.percent && b.percent, open: p.sign === "/" || [a, b].some((k) => k.percent || k.open || (k.zero && !k.from?.length)) };
     return { units: [...new Set([...a.units, ...b.units])], percent: false };
   };
   rows.forEach((r, i) => {
@@ -511,7 +520,7 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
       const [from, to] = [ofNumber(slider.from), ofNumber(slider.to)];
       if (from.units[0] !== to.units[0] || from.percent !== to.percent) fault(i, "has two units in its range", "har to enheter i området");
       kinds.push(from);
-    } else if (r.number) kinds.push(ofNumber(r.number));
+    } else if (r.number) kinds.push(r.number.value === 0 && !r.number.unit ? { ...ZERO, from: [i] } : ofNumber(r.number));
     else {
       let kind = ofPart(i, r.sum!.part);
       for (const e of r.sum!.endings) if (e.least) kind = like(i, kind, ofPart(i, e.least), [r.sum!.part, e.least]);
@@ -519,15 +528,21 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
     }
   });
   return {
-    of: (row: number) => kinds[row]!,
-    /** Whether a value of `row` can be written with `unit`. A share can be written with a % or without. */
-    accepts: (row: number, unit: string): boolean => {
+    /** What `row` is measured in, for a value written with `unit` that is not. */
+    of: (row: number, unit: string): Kind => (kinds[row]!.zero && beside.percent.has(row) && unit !== "%" ? { units: [], percent: true } : kinds[row]!),
+    /** Whether `value` of `row` can be written with `unit`. A share can be written with a % or without. */
+    accepts: (row: number, unit: string, value: number): boolean => {
       const kind = kinds[row]!;
       if (kind.units.length > 0) return kind.units.includes(unit);
       const percent = unit === "%";
+      if (rows[row]!.number && kind.zero && (percent || unit === "") && beside.percent.has(row)) return value === 0 || !beside[percent ? "plain" : "percent"].has(row);
       return (unit === "" || percent) && (!rows[row]!.sum ? kind.percent === percent : true);
     },
-    settle,
+    /** An example writes a value of `row` with `unit`: where it can be either, one % makes it a percentage. */
+    write: (row: number, unit: string): void => {
+      if (unit === "" && kinds[row]!.open) kinds[row] = { ...kinds[row]!, percent: false };
+      else if (!rows[row]!.number) settle(row, unit);
+    },
     /** Settles what is still open: the answer's unit, else the one the slider does not have. */
     finish: (answer: number, input: number) => {
       const [wanted, dragged] = [kinds[answer]!.units, kinds[input]!.units];

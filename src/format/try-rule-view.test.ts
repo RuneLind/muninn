@@ -119,6 +119,25 @@ describe("the picture", () => {
     expect([...words(s, ".vc-btn"), ...words(s, ".try-examples > span")]).toEqual(["Tegning", "Tabell", "Eksempler:"]);
   });
 
+  test("one stretch of 0 that two parts give in turn: each stop says the part that decides there", () => {
+    const s = open(reader(block("", ["Days | 0–20", "Up | Days − 15", "Down | 5 − Days", "**Fee** | the lower of Up and Down, at least 0"], "Example | Days | Up | Down | Fee", ["Early | 2 | -13 | 3 | 0", "Late | 18 | 3 | -13 | 0"]))).querySelector("section.try")!;
+    expect(words(s, ".try-list li")).toEqual(["0 to 20: Fee 0"]);
+    const r = tryRuleReader(dataOf(s), formatNumber);
+    expect([2, 10, 11, 18].map((stop) => [r.field(0, stop), r.sentence(0, stop)])).toEqual([
+      [0, "Up decides: 2 − 15. Down would have given 3."],
+      [0, "Up decides: 10 − 15. Down would have given 0."],
+      [0, "Down decides: 5 − 11. Up would have given 0."],
+      [0, "Down decides: 5 − 18. Up would have given 3."],
+    ]);
+  });
+
+  test("the answer's line has the answer at a border, also where a part with no stop of its own decides", () => {
+    const s = open(reader(block("", ["Days | 0–20", "Low | Days × 10", "Middle | Days × 5 + 24.4", "**Fee** | the lower of Low and (the lower of Middle and 49)"], "Example | Days | Middle | Fee", ["Early | 2 | 34.4 | 20", "Late | 18 | 114.4 | 49"]))).querySelector("section.try")!;
+    expect(words(s, ".try-list li")).toEqual(["0 to 4.9: Low", "4.9 to 20: 49"]);
+    // Low ends at 4.88 with 48.8, and 49 begins at 4.92: the line goes by 48.8.
+    expect(s.querySelector(".try-line")!.getAttribute("d")).toBe("M0 1000L244 390L250 388L1000 388");
+  });
+
   test("a rule with no «lower of» has one field, one line and no names of lines", () => {
     const s = open(reader(block("", ["Books | 0–12", "Each | $4", "**To pay** | Each × Books"], "Example | Books | To pay", ["Two | 2 | $8"]))).querySelector("section.try")!;
     expect(s.getAttribute("aria-label")).toBe("Try the rule");

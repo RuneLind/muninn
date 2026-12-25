@@ -200,14 +200,14 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
     const row = (i: number) => add(set.stops.map((s) => s.rows[i]!), rule.rows[i]!.unit);
     const own = (i: number) => noBreak(set.own.find((o) => o.row === i)?.text ?? rule.rows[i]!.text);
     const lines = parts.map((_, k) => add(set.stops.map((s) => s.parts[k]!), answerUnit));
-    const z = set.fields.map((f): [number, number] => {
-      const how = howOf(rule, parts[f.part]!, hasChoice, own, row);
-      const others = parts.flatMap((p, k) => (k === f.part ? [] : [" ", labelOf(rule, p), L.others, lines[k]!, "."]));
-      const [before, after] = (hasChoice ? L.decides(labelOf(rule, parts[f.part]!), "\0") : L.worked("\0")).split("\0") as [string, string];
+    const z = set.fields.flatMap((f, i) => f.by.map(({ first, part }): [number, number, number] => {
+      const how = howOf(rule, parts[part]!, hasChoice, own, row);
+      const others = parts.flatMap((p, k) => (k === part ? [] : [" ", labelOf(rule, p), L.others, lines[k]!, "."]));
+      const [before, after] = (hasChoice ? L.decides(labelOf(rule, parts[part]!), "\0") : L.worked("\0")).split("\0") as [string, string];
       const t = placeOf(data.t, joined([before, ...how, after, ...others]));
-      said.set(f.part, [...(said.get(f.part) ?? []), t]);
-      return [f.first, t];
-    });
+      said.set(part, [...(said.get(part) ?? []), t]);
+      return [first, t, i];
+    }));
     data.s.push({ y: axisOf(set, parts.length).ends, a: add(set.stops.map((s) => s.answer), answerUnit), z });
   }
   data.e = rule.examples.map((e, i) => {
@@ -298,7 +298,7 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
   const byStop = new Map(stops.map((x, i) => [x, set.stops[i]!]));
   const at = xs.map((x) => byStop.get(x)?.parts ?? set.partsAt(x));
   const lines = parts.map((_, k) => xs.map((x, i): Point => [X(x), Y(at[i]![k]!)]));
-  const answerLine = xs.map((x, i): Point => [X(x), Y(byStop.get(x)?.answer ?? at[i]![set.fields.findLast((f) => f.from <= x)!.part]!)]);
+  const answerLine = xs.map((x): Point => [X(x), Y(byStop.get(x)?.answer ?? set.answerAt(x))]);
   const svg =
     `<svg viewBox="0 0 ${BOX} ${BOX}" preserveAspectRatio="none" aria-hidden="true">` +
     (hasChoice ? lines.map((p, k) => `<path class="try-part try-p${k % PATTERNS}" d="${pathOf(p)}"/>`).join("") : "") +

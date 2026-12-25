@@ -355,7 +355,7 @@ describe("a rule that is drawn", () => {
     expect([two.hasChoice, two.sets[0]!.fields.length]).toEqual([false, 1]);
   });
 
-  const named = (w: WorkedRule) => w.sets[0]!.fields.map((f) => [f.nothing ? 0 : w.parts[f.part]!.text, f.first, Number(f.from.toPrecision(6))]);
+  const named = (w: WorkedRule) => w.sets[0]!.fields.map((f) => [f.nothing ? 0 : w.parts[f.part]!.text.trim(), f.first, Number(f.from.toFixed(4))]);
   test("a part that takes over before the first step, from an answer of 0, keeps the stretch ahead of it", () => {
     const w = worked(block(["Income | 0–200 000 kr", "Allowance | 400 kr", "**Deduct** | the lower of Income and Allowance"], ["A year | 50 000 kr | 400 kr"], "Example | Income | Deduct"));
     expect(named(w)).toEqual([["Income", 0, 0], ["Allowance", 1, 400]]);
@@ -378,43 +378,139 @@ describe("a rule that is drawn", () => {
     expect(named(w)).toEqual([["Part", 0, 0]]);
   });
 
-  test("at every stop of many rules the stretch names a part that gives the answer, and says 0 where it is 0", () => {
+  /** The rule with these sums, the last one the answer, and 12 examples that write every row's value. */
+  const withExamples = (from: number, to: number, rows: [name: string, sum: string][], at = (i: number) => from + Math.round(((to - from) * i) / 11)) => {
+    const names = ["Days", ...rows.map(([name]) => name)];
+    const sums = rows.map(([, sum], i) => parseSum(sum, names, i + 1));
+    for (const n of sums.flatMap(numbersIn)) settleNumber(n, ".");
+    const examples = Array.from({ length: 12 }, (_, i) => {
+      const values = [at(i)];
+      for (const s of sums) values.push(sumValue(s, values));
+      return `E${i}x | ${values.map((v) => Number(v.toFixed(4))).join(" | ")}`;
+    });
+    return block([`Days | ${from}–${to}`, ...rows.map(([name, sum], i) => `${i === rows.length - 1 ? `**${name}**` : name} | ${sum}`)], examples, `Example | ${names.join(" | ")}`);
+  };
+  // Worked out by hand: each stretch's name (0 where the answer is 0), its first stop, and where it begins.
+  test.each<[string, [number, number], [string, string][], (string | number)[][]]>([
+    ["a falling line is 0 from the stop where it gets there", [0, 20], [["Left", "5 − Days"], ["A", "the higher of Left and 0"]], [["Left", 0, 0], [0, 5, 5]]],
+    ["a rising line leaves 0 after the last stop with 0", [0, 20], [["Left", "Days − 5"], ["A", "the higher of Left and 0"]], [[0, 0, 0], ["Left", 6, 5]]],
+    ["two parts that round down to 0 are one stretch of 0", [0, 20], [["Low", "Days × 0.1"], ["High", "Days × 0.05 + 0.4"], ["A", "the higher of Low and High, rounded down"]], [[0, 0, 0], ["Low", 10, 10]]],
+    ["two parts that are under the floor in turn are one stretch of 0", [0, 20], [["Up", "Days − 15"], ["Down", "5 − Days"], ["A", "the lower of Up and Down, at least 0"]], [[0, 0, 0]]],
+    ["0 at both ends", [0, 20], [["Up", "Days − 5"], ["Down", "15 − Days"], ["A", "the lower of Up and Down, at least 0"]], [[0, 0, 0], ["Up", 6, 5], ["Down", 11, 10], [0, 15, 15]]],
+    ["one stop alone with 0 goes with its part", [0, 20], [["Up", "Days − 10"], ["A", "the lower of Up and 5"]], [["Up", 0, 0], ["5", 16, 15]]],
+    ["two equal parts that pass 0", [0, 12], [["A", "the lower of Days × 0.1 − 0.3 and (Days / 10 − 0.3)"]], [["Days × 0.1 − 0.3", 0, 0]]],
+    ["two equal parts that pass 0, the other way round", [0, 12], [["A", "the higher of Days / 10 − 0.3 and (Days × 0.1 − 0.3)"]], [["Days / 10 − 0.3", 0, 0]]],
+    ["two parts that differ between the stops alone", [0, 5000], [["Part", "Days, rounded down"], ["A", "the higher of Part and Days"]], [["Part", 0, 0]]],
+    ["two parts that meet at a stop: the first of them has it", [0, 20], [["A", "the lower of Days × 2 and 20"]], [["Days × 2", 0, 0], ["20", 11, 10]]],
+    ["the same with the parts in the other order", [0, 20], [["A", "the lower of 20 and Days × 2"].map((t) => t.replace("Days × 2", "(Days × 2)")) as [string, string]], [["Days × 2", 0, 0], ["20", 11, 10]]],
+    ["below 0 on the slider", [-10, 10], [["Down", "0 − Days"], ["A", "the higher of Down and Days"]], [["Down", 0, -10], ["Days", 11, 0]]],
+    ["a part that decides between two stops alone is not shown", [0, 20], [["Low", "Days × 10"], ["Middle", "Days × 5 + 24.4"], ["A", "the lower of Low and (the lower of Middle and 49)"]], [["Low", 0, 0], ["49", 5, 4.88]]],
+    ["a part that is as good again at the one place in the middle of two stops", [0, 7600], [["One", "Days × 1.6 − 15"], ["Two", "Days × 0.1"], ["Three", "1 − Days × 3"], ["A", "the higher of One and (the lower of Two and Three)"]], [["Two", 0, 0], ["One", 1, 0.3226]]],
+    ["an answer that touches 0 in the middle of two stops, before it stays there", [0, 7600], [["Down", "10 − Days"], ["Up", "Days − 10"], ["End", "18.5 − Days"], ["A", "the lower of End and (the higher of Down and Up), at least 0"]], [["Down", 0, 0], [0, 1, 18.5]]],
+    ["one part at every stop, where another part is as good at first", [0, 20], [["Up", "Days / 4 + 3"], ["A", "the higher of 3 and Up"]], [["Up", 0, 0]]],
+  ])("the stretches: %s", (_, [from, to], rows, want) => {
+    expect(named(worked(withExamples(from, to, rows)))).toEqual(want);
+  });
+  test("12 stretches are drawn, and 13 are not", () => {
+    // Each seven days go up in one step, and a line three days behind crosses it: two stretches a week.
+    const weeks = (to: number) => read(withExamples(0, to, [["Weeks", "Days / 7, rounded down"], ["Pages", "the lower of Weeks × 7 and (Days − 3)"]]));
+    const [most, more] = [weeks(41), weeks(42)];
+    expect("faults" in most ? most.faults.map((f) => f.en) : most.sets[0]!.fields.length).toBe(12);
+    expect("faults" in more ? more.faults.map((f) => f.en) : more.sets[0]!.fields.length).toEqual(["the row «Pages» changes more than 12 times which part decides, and that is no picture"]);
+  });
+
+  test("the stretches of many rules, held against a check that knows only what the rule says", () => {
     let seed = 7;
     const upTo = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    const NAMES = ["Days", "Part", "Answer"];
-    const wrong = { part: [] as string[], zero: [] as string[] };
-    let drawn = 0;
-    let zeros = 0;
-    for (let k = 0; k < 1500; k++) {
-      const long = [12, 40, 300, 5000, 200000][upTo(5)]!;
-      const few = () => `${upTo([long, 60][upTo(2)]!) + 1}`;
-      const line = () => [`Days × ${(upTo(300) + 1) / 100} − ${upTo(long)}`, few(), `Days / ${upTo(20) + 1}`, "Days"][upTo(4)]!;
-      const higher = upTo(3) === 0;
-      const sums = [upTo(2) ? few() : `Days × ${(upTo(90) + 1) / 100}`, `the ${higher ? "higher" : "lower"} of ${upTo(2) ? `Part and (${line()})` : `${line()} and Part`}${upTo(2) ? ", at least 0" : ""}${upTo(2) ? ", rounded down" : ""}`];
-      const parsed = sums.map((s, i) => parseSum(s, NAMES, i + 1));
-      for (const n of parsed.flatMap(numbersIn)) settleNumber(n, ".");
-      const examples = Array.from({ length: 12 }, (_, i) => {
-        const x = upTo(3) ? upTo(long + 1) : upTo(Math.min(long, 40) + 1);
-        const values = [x];
-        for (const s of parsed) values.push(sumValue(s, values));
-        return `E${i}x | ${x} | ${values.at(-1)!.toFixed(2)}`;
-      });
-      const w = read(block([`Days | 0–${long}`, ...sums.map((s, i) => `${i === 1 ? "**Answer**" : NAMES[i + 1]} | ${s}`)], examples, "Example | Days | Answer"));
+    type Line = [text: string, value: (x: number) => number];
+    const down = (x: number) => Math.floor(x + 1e-9);
+    const wrong: string[] = [];
+    const seen = { drawn: 0, zeroInside: 0, zeroRuns: 0, single: 0, three: 0, falling: 0 };
+    for (let k = 0; k < 1200; k++) {
+      const long = [12, 20, 40, 300, 5000, 200000][upTo(6)]!;
+      const from = upTo(3) ? 0 : -upTo(long);
+      const c = () => upTo([long, 20][upTo(2)]!) + 1;
+      const line = (): Line => {
+        const [a, b, by] = [(upTo(300) + 1) / 100, c(), upTo(20) + 1];
+        return ([
+          [`Days × ${a} − ${b}`, (x) => x * a - b],
+          [`${b} − Days × ${a}`, (x) => b - x * a],
+          [`${b} − Days`, (x) => b - x],
+          [`${b}`, () => b],
+          ["0", () => 0],
+          [`Days / ${by}`, (x) => x / by],
+          [`Days × ${by} / ${by * 10}`, (x) => x / 10],
+          ["Days × 0.1", (x) => x / 10],
+          ["Days / 4, rounded down", (x) => down(x / 4)],
+        ] as Line[])[upTo(9)]!;
+      };
+      const lines = Array.from({ length: 2 + upTo(3) }, line);
+      const NAMES = ["One", "Two", "Three", "Four"];
+      const higher = lines.map(() => upTo(2) === 0);
+      // The first with the rest as one: «the lower of One and (the higher of Two and Three)».
+      const all = (i: number): string => (i === lines.length - 1 ? NAMES[i]! : `the ${higher[i] ? "higher" : "lower"} of ${NAMES[i]} and ${all(i + 1)}`);
+      const pick = (x: number, i = 0): number => (i === lines.length - 1 ? lines[i]![1](x) : Math[higher[i] ? "max" : "min"](lines[i]![1](x), pick(x, i + 1)));
+      const [floor, rounds] = [[null, 0, 0, 3][upTo(4)]!, upTo(3) === 0];
+      const answer = (x: number) => {
+        const least = Math.max(pick(x), floor ?? -Infinity);
+        return rounds ? down(least) : least;
+      };
+      const rows = [...lines.map(([text], i): [string, string] => [NAMES[i]!, text]), ["Answer", `${all(0)}${floor === null ? "" : `, at least ${floor}`}${rounds ? ", rounded down" : ""}`] as [string, string]];
+      const w = read(withExamples(from, from + long, rows, () => from + upTo(long + 1)));
       if ("faults" in w) continue;
-      drawn++;
-      const { stops, fields, partsAt } = w.sets[0]!;
-      const answerAt = (x: number) => Math[higher ? "max" : "min"](...partsAt(x));
-      stops.forEach(({ answer, parts }, i) => {
-        const f = fields.findLast((o) => o.first <= i)!;
-        const zeroBeside = [i - 1, i + 1].some((j) => stops[j]?.answer === 0 && answerAt((w.stops[i]! + w.stops[j]!) / 2) === 0);
-        if (f.nothing) zeros++;
-        const said = `Part ${sums[0]}, ${sums[1]}, at ${w.stops[i]}: ${w.parts[f.part]!.text} gives ${parts[f.part]}, the answer is ${answer}`;
-        if (Math.abs(parts[f.part]! - answer) > 1e-6) wrong.part.push(said);
-        if (f.nothing ? answer !== 0 : answer === 0 && zeroBeside) wrong.zero.push(said);
+      seen.drawn++;
+      const { stops: xs } = w;
+      const { fields, stops } = w.sets[0]!;
+      const say = (what: string) => wrong.push(`${what}: ${rows.map((r) => r.join(" | ")).join("; ")}, ${from} to ${from + long}, ${JSON.stringify(named(w))}`);
+      const most = (values: number[]) => Math.max(...values.map(Math.abs)) * 1e-10;
+      const room = { pick: most(xs.map((x) => pick(x))), answer: most(xs.map(answer)) };
+      const zero = xs.map((x) => Math.abs(answer(x)) <= room.answer);
+      const inRun = zero.map((z, i) => z && (zero[i - 1] === true || zero[i + 1] === true));
+      const gives = (x: number) => lines.flatMap(([, f], p) => (Math.abs(f(x) - pick(x)) <= room.pick ? [p] : []));
+      const givesAt = xs.map(gives);
+      const fieldAt = (i: number) => fields.findLast((f) => f.first <= i)!;
+      if (xs.some((x, i) => Math.abs(stops[i]!.answer - answer(x)) > room.answer + 1e-9)) say("a value");
+      xs.forEach((x, i) => {
+        const f = fieldAt(i);
+        if (f.nothing !== inRun[i]) say(`0 at ${x}`);
+        if (!givesAt[i]!.includes(f.by.findLast((b) => b.first <= i)!.part) || (!f.nothing && f.by.length > 1)) say(`the part in the sentence at ${x}`);
+        if (!f.nothing && !givesAt[i]!.includes(f.part)) say(`the part at ${x}`);
       });
+      // Two neighbours are one stretch when both are 0, or when both have one part's name.
+      if (fields.some((f, i) => i > 0 && (f.nothing ? fields[i - 1]!.nothing : !fields[i - 1]!.nothing && fields[i - 1]!.part === f.part))) say("two alike beside each other");
+      if (fields[0]!.from !== xs[0] || fields.at(-1)!.to !== xs.at(-1) || fields.some((f, i) => i > 0 && f.from !== fields[i - 1]!.to)) say("the ends");
+      // Each border stands between the last stop of one stretch and the first of the next.
+      if (fields.some((f, i) => i > 0 && !(f.from >= xs[f.first - 1]! && f.from <= xs[f.first]!))) say("a border's place");
+      // Just before it the stretch ahead still holds, and just after it no more.
+      const off = long * 1e-7;
+      fields.slice(1).forEach((f, i) => {
+        const [last, next, before] = [xs[f.first - 1]!, xs[f.first]!, fields[i]!];
+        const zeroAt = (x: number, exact: boolean) => Math.abs(exact ? Math.max(pick(x), floor ?? -Infinity) : answer(x)) <= room.answer;
+        const edge = before.nothing ? last : next;
+        const side = before.nothing || f.nothing ? (x: number) => zeroAt(x, zeroAt(edge, true)) === before.nothing : (x: number) => gives(x).includes(before.part);
+        if ((f.from - off > last && !side(f.from - off)) || (f.from + off < next && side(f.from + off))) say(`the border ${f.from}`);
+      });
+      // The fewest: by trying every way to cut each run of stops that is not 0.
+      const fewest = [0];
+      for (let end = 1; end <= xs.length; end++) {
+        let best = Infinity;
+        let common = lines.map((_, p) => p);
+        for (let i = end - 1; i >= 0 && inRun[i] === inRun[end - 1]; i--) {
+          if (!inRun[i]) common = common.filter((p) => givesAt[i]!.includes(p));
+          if (common.length === 0) break;
+          best = Math.min(best, fewest[i]! + 1);
+        }
+        fewest.push(best);
+      }
+      if (fields.length !== fewest.at(-1)) say(`${fewest.at(-1)} would do`);
+      if (fields.some((f, i) => f.nothing && i > 0 && i < fields.length - 1)) seen.zeroInside++;
+      if (inRun.includes(true)) seen.zeroRuns++;
+      if (zero.some((z, i) => z && !inRun[i])) seen.single++;
+      if (fields.length > 2) seen.three++;
+      if (stops.at(-1)!.answer < stops[0]!.answer) seen.falling++;
     }
-    expect(wrong).toEqual({ part: [], zero: [] });
-    expect([drawn > 300, zeros > 1000]).toEqual([true, true]);
+    expect(wrong.slice(0, 5)).toEqual([]);
+    expect(Object.entries(seen).filter(([, n]) => n < 10)).toEqual([]);
   });
 
   test("one choice inside another is one choice of three, and what stands around it counts in each line", () => {
@@ -545,6 +641,81 @@ describe("a percentage beside a number that is none", () => {
     ["100 % − 3 %", "97 %", "97 %"],
   ])("%s is drawn", (sum, eight, twelve) => {
     expect(faults(block(["Loaves | 0–12", `**Total** | ${sum}`], [`Eight | 8 | ${eight}`, `All | 12 | ${twelve}`], "Example | Loaves | Total"))).toEqual([]);
+  });
+});
+
+describe("whether a value is written with %", () => {
+  const drawn = (rows: string[], head: string, examples: string[]) => {
+    const r = read(block(rows, examples, `Example | ${head}`));
+    return "faults" in r ? r.faults.map((f) => f.en) : r.rule.rows.map((x) => x.unit);
+  };
+  const total = (sum: string, eight: string, twelve: string) => drawn(["Loaves | 0–12", `**Total** | ${sum}`], "Loaves | Total", [`Eight | 8 | ${eight}`, `All | 12 | ${twelve}`]);
+  test.each([
+    ["Loaves / 4 + 10 %", "2.1", "3.1", ""],
+    ["Loaves / 4 + 10 %", "210 %", "310 %", "%"],
+    ["10 % + Loaves / 4", "2.1", "3.1", ""],
+    ["Loaves × 50 % + 10 %", "4.1", "6.1", ""],
+    ["Loaves × 50 % + 10 %", "410 %", "610 %", "%"],
+    // One example with % is enough, wherever it stands.
+    ["Loaves / 4 + 10 %", "2.1", "310 %", "%"],
+    ["Loaves / 4 + 10 %", "210 %", "3.1", "%"],
+    ["the lower of Loaves / 20 and 50 %", "0.4", "0.5", ""],
+    ["10 % − Loaves × 1 %, at least 0", "0.02", "0", ""],
+    ["2 × 5 % + 3 %", "0.13", "0.13", ""],
+    ["10 % × 5 % × 100", "0.5", "0.5", ""],
+    ["Loaves / 4", "2", "300 %", "%"],
+    // A share of two percentages, as `$2 / $4`.
+    ["10 % / 5 %", "2", "2", ""],
+    ["10 % / 5 %", "200 %", "200 %", "%"],
+    ["10 % / 5 % + 3 %", "203 %", "203 %", "%"],
+    ["10 % / 5 % + 3 %", "2.03", "2.03", ""],
+    ["the lower of Loaves / 2 and (10 % / 1 %)", "4", "6", ["the row «Total» has the number 10 %, and no example tries it: write one where it changes the answer", "the row «Total» has the number 1 %, and no example tries it: write one where it changes the answer"]],
+    ["the lower of Loaves and (10 % / 1 %)", "8", "10", ""],
+    // Nothing here but percentages.
+    ["100 % − 3 %", "0.97", "0.97", "%"],
+    ["10 % + 0", "0.1", "0.1", "%"],
+  ])("%s with %s and %s", (sum, eight, twelve, want) => {
+    expect(total(sum, eight, twelve)).toEqual(typeof want === "string" ? ["", want] : want);
+  });
+  const put = "the row «Total» puts % and a number with no unit together: 7 % of a sum is written 7 % × the sum, and 1 is written 100 %";
+  test.each(["(Loaves / 4 + 10 %) + Loaves", "the lower of Loaves and (10 % × 5 %)", "10 % / 5 % + Loaves + 3 %"])("%s is still refused", (sum) => {
+    expect(total(sum, "10.1", "15.1")).toEqual([put]);
+  });
+  test("a row no example has stays as it was, and one that an example has follows it", () => {
+    const rows = ["Loaves | 0–12", "Part | Loaves / 4 + 10 %", "**Total** | the lower of Part and 300 %"];
+    expect(drawn(rows, "Loaves | Total", ["Eight | 8 | 2.1", "All | 12 | 3"])).toEqual(["", "%", ""]);
+    expect(drawn(rows, "Loaves | Part | Total", ["Eight | 8 | 2.1 | 210 %", "All | 12 | 3.1 | 300 %"])).toEqual(["", "", "%"]);
+  });
+
+  test("a 0 with no unit fits beside anything, also as a row of its own", () => {
+    const floor = (sum: string, more = "") => ["Loaves | 0–12", "Floor | 0", ...(more ? [more] : []), `**Total** | ${sum}`];
+    expect(drawn(floor("Loaves × 1 % − 5 %, at least Floor"), "Loaves | Total", ["Two | 2 | 0 %", "All | 12 | 7 %"])).toEqual(["", "", "%"]);
+    expect(drawn(floor("the higher of Floor and (7 % − Loaves × 1 %)"), "Loaves | Total", ["Two | 2 | 5 %", "All | 12 | 0 %"])).toEqual(["", "", "%"]);
+    expect(drawn(floor("10 % − 4 %, at least Low", "Low | Floor − 1 %"), "Loaves | Low | Total", ["Two | 2 | -1 % | 6 %"])).toEqual(["", "", "%", "%"]);
+    // It makes nothing a percentage, and nothing a plain number.
+    expect(drawn(floor("Loaves + Floor + 10 %"), "Loaves | Total", ["Two | 2 | 2.1"])).toEqual([put]);
+    // Multiplied, a row can have an example's own number, and is then no 0.
+    expect(drawn(floor("Floor × Loaves + 10 %"), "Loaves | Total", ["Two | 2 | 0.1"])).toEqual([put]);
+    expect(drawn(floor("0 × Loaves + 10 %, at least Floor"), "Loaves | Total", ["Two | 2 | 10 %"])).not.toContain(put);
+    expect(drawn(floor("Loaves + $2 × Loaves + Floor"), "Loaves | Total", ["Two | 2 | $6"])).toEqual(["", "", "$"]);
+  });
+  test("an example's own number for such a row is written as the numbers beside it", () => {
+    const own = (sum: string, floor: string, answer: string, other: string) => drawn(["Loaves | 0–12", "Floor | 0", `**Total** | ${sum}, at least Floor`], "Loaves | Floor | Total", ["None | 2 | | " + other, `Own | 2 | ${floor} | ${answer}`, "All | 12 | | 7"]).slice(0, 1);
+    const percent = "Loaves × 1 % − 5 %";
+    expect(own(percent, "5", "500 %", "0 %")).toEqual(["the example «Own» has «5» for «Floor», and the rule gives it in %"]);
+    expect(own("Loaves − 5", "5 %", "0.05", "0")).toEqual(["the example «Own» has «5 %» for «Floor», and the rule gives it with no unit"]);
+    expect(own("Loaves − 5", "5", "5", "0")).toEqual([""]);
+    const all = (floor: string, answer: string) => drawn(["Loaves | 0–12", "Floor | 0", `**Total** | ${percent}, at least Floor`], "Loaves | Floor | Total", ["None | 2 | | 0 %", `Own | 2 | ${floor} | ${answer}`, "All | 12 | | 7 %"]);
+    expect(all("5 %", "5 %")).toHaveLength(3);
+    expect(all("0", "0 %")).toHaveLength(3);
+    // One example with 5 % and one with 0: a 0 is the same in both.
+    expect(drawn(["Loaves | 0–12", "Floor | 0", `**Total** | ${percent}, at least Floor`], "Loaves | Floor | Total", ["Own | 2 | 5 % | 5 %", "None | 2 | 0 | 0 %", "Blank | 3 | | 0 %", "All | 12 | | 7 %"])).toHaveLength(3);
+    // Beside both, no number but 0 is right in both places.
+    const both = (floor: string) => drawn(["Loaves | 0–12", "Floor | 0", "Rest | Loaves − 5, at least Floor", `**Total** | ${percent}, at least Floor`], "Loaves | Floor | Total", [`Own | 2 | ${floor} | 0 %`]);
+    expect([both("5"), both("5 %")]).toEqual([["the example «Own» has «5» for «Floor», and the rule gives it in %"], ["the example «Own» has «5 %» for «Floor», and the rule gives it with no unit"]]);
+    // Also through a share beside it.
+    expect(drawn(["Loaves | 0–12", "Floor | 0", "Low | Floor + Loaves / 100 + Loaves / 50", "**Total** | Low + 10 %"], "Loaves | Floor | Total", ["Own | 2 | 5 | 516 %", "All | 12 | | 46 %"])).toEqual(["the example «Own» has «5» for «Floor», and the rule gives it in %"]);
+    expect(drawn(["Loaves | 0–12", "Floor | 0", "Low | Loaves / 100 + Floor", "**Total** | Low + 10 %"], "Loaves | Floor | Total", ["Own | 2 | 5 | 512 %", "All | 12 | | 22 %"])).toEqual(["the example «Own» has «5» for «Floor», and the rule gives it in %"]);
   });
 });
 

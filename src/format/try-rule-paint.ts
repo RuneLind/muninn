@@ -24,8 +24,8 @@ export interface TryRuleData {
   /** Series, each `[format, values]`; the values as {@link tryRuleReader} unpacks them. The first is the slider's. */
   v: [number, string][];
   f: NumberFormat[];
-  /** Per set of numbers: the axis's ends, the answer's series, and `[first stop, sentence]` per field. */
-  s: { y: [number, number]; a: number; z: [number, number][] }[];
+  /** Per set of numbers: the axis's ends, the answer's series, and `[first stop, sentence, field]` along the slider. */
+  s: { y: [number, number]; a: number; z: [number, number, number][] }[];
   /** The sentences: text, and the series whose value stands there. */
   t: (string | number)[][];
   /** Per example: its stop, its set, and the line that names the numbers it changed. */
@@ -67,13 +67,13 @@ export function tryRuleReader(data: TryRuleData, format: typeof formatNumber): T
   const formatOf = (k: number) => data.f[data.v[k]![0]]!;
   const value = (k: number, stop: number) => series[k]![stop]! / 10 ** formatOf(k).d;
   const show = (k: number, stop: number) => format(series[k]![stop]!, formatOf(k));
-  const field = (set: number, stop: number) => data.s[set]!.z.filter(([first]) => first <= stop).length - 1;
+  const place = (set: number, stop: number) => data.s[set]!.z.filter(([first]) => first <= stop).at(-1)!;
   return {
     stops: series[0]!.map((_, i) => value(0, i)),
     value,
     show,
-    field,
-    sentence: (set, stop) => data.t[data.s[set]!.z[field(set, stop)]![1]]!.map((p) => (typeof p === "number" ? show(p, stop) : p)).join(""),
+    field: (set, stop) => place(set, stop)[2],
+    sentence: (set, stop) => data.t[place(set, stop)[1]]!.map((p) => (typeof p === "number" ? show(p, stop) : p)).join(""),
   };
 }
 

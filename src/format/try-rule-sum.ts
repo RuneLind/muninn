@@ -256,15 +256,6 @@ export function choices(pick: Pick): Part[] {
 /** One number, but for the noise of binary fractions. */
 export const alike = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
 
-/** The one the choice falls on with `rows`: its place in {@link choices}. Of two alike, the first. */
-export function chosen(pick: Pick, rows: readonly number[]): number {
-  const [a, b] = [bare(pick.a), bare(pick.b)];
-  const [x, y] = [valueOf(a, rows), valueOf(b, rows)];
-  const second = !alike(x, y) && pick.higher === y > x;
-  const inside = (p: Part) => (p.kind === "pick" ? chosen(p, rows) : 0);
-  return second ? (a.kind === "pick" ? choices(a).length : 1) + inside(b) : inside(a);
-}
-
 /** The one choice in a sum, or null when it has none, or two apart from each other. */
 export function choiceIn(part: Part): Pick | null {
   const all = (p: Part): Pick[] => (p.kind === "pick" ? [p] : p.kind === "brackets" ? all(p.inner) : p.kind === "sum" ? [...all(p.a), ...all(p.b)] : []);
