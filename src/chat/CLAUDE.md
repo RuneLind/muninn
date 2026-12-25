@@ -80,6 +80,7 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 | `turn-over-cli-db.test.ts` | Integration | A turn's events name it, and a `claude` that ignores the stop adds none after its end |
 | `chat-config.test.ts` | Unit | User loading, config file migration |
 | `pending-messages.test.ts` | Unit | Set/consume/expire pending messages |
+| `source-checks-db.test.ts` | Integration | The check of an answer from the turn to the marks on the page, with a real tool server and a stand-in model: restarts, reloads, lost connections, a full queue, other users |
 | `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the places that make an answer's HTML, on a wiki page's thread too |
 | `integration.test.ts` | Integration | Full round-trip with real Claude (slow, requires API key) |
 

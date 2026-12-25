@@ -60,6 +60,6 @@ test("an answer on a wiki page's thread has that HTML too, live and after a relo
   const shown = (p: typeof page) => p.all(".msg-bot .msg-body").map((e) => e.innerHTML);
   await until("the answers are on the page", () => shown(page).length === ANSWERS.length);
 
-  expect(chatState.getConversation(conv)!.messages.filter((m) => m.sender === "bot").map((m) => m.text)).toEqual(ANSWERS.map(formatAnswerHtml));
+  expect(chatState.getConversation(conv)!.messages.filter((m) => m.sender === "bot").map((m) => m.text)).toEqual(ANSWERS.map((answer) => formatAnswerHtml(answer)));
   expect(shown(page)).toEqual(shown(await openThread(thread.id)));
 }, 60_000);
