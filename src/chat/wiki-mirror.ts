@@ -3,9 +3,9 @@
  * (`src/wiki/discuss-engine.ts`) sits below `src/chat/`, so each entry point
  * builds the mirror here and passes it in: the user message, the deltas, the
  * tool lines and the stored answer go to chat state with the thread's id, so a
- * popped-out /chat watches a pane turn live. The conversation-wide `status`
- * event carries no `threadId` and is never published: /chat shows no typing
- * indicator for a wiki turn, only the streamed text and tool lines.
+ * popped-out /chat watches a pane turn live. No `status` event is published:
+ * /chat shows no typing indicator for a wiki turn, only the streamed text and
+ * tool lines, and learns from the thread read whether one still runs.
  *
  * Also /chat's own entry point: `POST /chat/conversations/:id/messages` on a
  * `kind = 'wiki'` thread runs {@link runWikiThreadTurnFromChat}, never
@@ -29,14 +29,29 @@ export async function chatUsersFor(botName: string): Promise<{ id: string; name:
 export function chatWikiMirror(): DiscussMirrorFactory {
   return async ({ userId, botName, threadId }) => {
     const conv = await chatState.findOrCreateBotConversation({ botName, userId });
+    let turnId: string | undefined;
+    // One mirror serves one turn. A connector can write on after its answer, and
+    // nothing would take that text off the page again.
+    let over = false;
     return {
-      userMessage: (m) => chatState.addMessage(conv.id, { id: m.id, timestamp: m.createdAt, sender: "user", text: m.text, threadId }),
-      delta: (text) => chatState.publishTextDelta(conv.id, text, threadId),
+      userMessage: (m) => {
+        turnId = m.id;
+        chatState.addMessage(conv.id, { id: m.id, timestamp: m.createdAt, sender: "user", text: m.text, threadId });
+      },
+      delta: (text) => {
+        if (!over) chatState.publishTextDelta(conv.id, text, threadId, turnId);
+      },
       // The pane's words for the call (`label: detail`), which /chat's tool line splits.
-      tool: (t) => chatState.publishToolStatus(conv.id, toolLineText(t), threadId, t.name, t.displayName),
+      tool: (t) => {
+        if (!over) chatState.publishToolStatus(conv.id, toolLineText(t), threadId, t.name, t.displayName, turnId);
+      },
       answer: (m) => {
-        chatState.publishStreamClear(conv.id, threadId);
-        chatState.addMessage(conv.id, { id: m.id ?? crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: m.text, threadId, model: m.model });
+        over = true;
+        chatState.publishStreamClear(conv.id, threadId, turnId);
+        chatState.addMessage(conv.id, {
+          id: m.id ?? crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: m.text, threadId, model: m.model, turnId,
+          ...(m.id ? {} : { unstored: true as const }),
+        });
       },
     };
   };

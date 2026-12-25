@@ -3,6 +3,7 @@ import path from "node:path";
 import { Window } from "happy-dom";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
 import { CHAT_WIKI_CLOSED_MODEL_TEXT, CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
+import { threadReadMergeScript } from "./thread-read-merge.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { EXPLAIN_QUESTION, STORED_EDIT_MARKER, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-discuss-state.ts";
@@ -26,7 +27,7 @@ import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-disc
 async function appendBlockSource(): Promise<string> {
   const src = await Bun.file(path.join(import.meta.dir, "..", "page.ts")).text();
   const start = src.indexOf("  function peerLabelForMessage(msg) {");
-  const end = src.indexOf("  // Remove all intermediate messages");
+  const end = src.indexOf("  function scrollToBottom() {");
   if (start === -1 || end === -1 || end <= start) throw new Error("chat page markers moved — update this extraction");
   return src.slice(start, end);
 }
@@ -248,7 +249,8 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "var RESEARCH_MARKER = '<!-- research-card -->'; var isResearchThread = false; var devRun = null; var devRunEvents = {};" +
     "var pendingHandoffRoles = []; var pendingOrchestrate = false; var awaitingSpecReview = false;" +
     "var specGenerated = false; var specApproved = false; var researchIssueKey = null; var reportExists = false;" +
-    "var streamingRawText = ''; var streamingRafPending = false; var activeToolContainer = null; var activeToolCount = 0;" +
+    "var TURN_BLOCKS = '.msg-streaming'; function turnBlocks(){ return []; } function runningTurns(){ return {}; }" +
+    "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){}" +
     "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "function sanitizeHtml(h){ return h; } function enhanceCodeTabs(){} function enhanceCodeBlocks(){}" +
     "function augmentIndexLinks(){} function augmentIssueLinks(){} function renderSlackMrkdwn(s){ return s; }" +
@@ -257,6 +259,9 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
     "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
+    "function stampModel(){} function endTurnView(){} function setChatStatusText(){} function threadStatusOf(){ return ''; } function showThreadStatus(){}" +
+    "function keepPlace(change){ change(); } function showChatTransientError(){} var catchUpErrorShown = false; function remakeConversation(){ return Promise.resolve(null); }" +
+    threadReadMergeScript() +
     "var conversations = { c1: { type: 'web', messages: [] }, c2: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
     "var authedFetch = ctx.authedFetch;" +
     (opts.realSelect

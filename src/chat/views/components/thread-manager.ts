@@ -457,16 +457,17 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(unsentMessage);
+    var unsent = unsentMessages;
+    unsentMessages = [];
+    unsent.forEach(returnUnsent);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of
   // its own thread: now if that thread is shown, else when it is next opened.
-  var unsentMessage = null;
+  var unsentMessages = [];
   function returnUnsent(send) {
-    if (activeThreadId !== send.threadId) { unsentMessage = send; return; }
-    unsentMessage = null;
-    returnToBox(send);
+    if (activeThreadId !== send.threadId) unsentMessages.push(send);
+    else returnToBox(send);
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────
