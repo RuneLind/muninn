@@ -1259,7 +1259,7 @@ function drawStart(): void {
     (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale">Stale</button>` : "") +
     "</div>" +
     `<div id="startBody">${startBodyHtml()}</div></div>`;
-  const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url) });
+  const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
   const putSideBack = holdStartSide(startSideDeps());
   document.getElementById("articleWrap")!.innerHTML = html;
   putBoxBack();

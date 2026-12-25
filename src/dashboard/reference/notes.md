@@ -94,7 +94,7 @@ Tracks in-flight requests in a `Map<requestId, RequestProgress>` (concurrent req
 1. `startRequest()` — creates RequestProgress keyed by a fresh requestId
 2. `toolStart(requestId, …)`/`toolEnd(requestId, …)` — records tool calls with timing
 3. `completeRequest(requestId, …)` — marks done, auto-clears that request after 30s (5s for an `extractor` run)
-4. Phases: `idle`, `receiving`, `transcribing`, `building_prompt`, `calling_claude`, `saving_response`, `sending_telegram`, `sending_slack`, `synthesizing_voice`, `running_task`, `checking_goals`, `running_watcher`
+4. Phases: `idle`, `receiving`, `transcribing`, `building_prompt`, `calling_claude`, `saving_response`, `sending_telegram`, `sending_slack`, `sending_web`, `synthesizing_voice`, `running_task`, `checking_goals`, `running_watcher`
 
 ### Activity Log (`src/observability/activity-log.ts`)
 
@@ -220,12 +220,16 @@ The reader's top bar and article head, one markup for both lenses ("A — quiet 
 A bot's `startPage` block (`src/bots/start-page.ts`) puts a box on one wiki's first page: up to four pages while you type, and «Ask the bot».
 
 - **Finding the block.** `startPageFor` (`src/bots/start-page-lookup.ts`) reads the bots again only when a bot folder or config changed. It runs for read-only wikis too, where `serveWikiPage` otherwise loads no bots.
-- **The index.** `start-search-service.ts` keeps one per wiki root, built when somebody opens the first page or searches, one build at a time, and again when a page's time or names changed. The old one answers meanwhile. After a failed build it waits 30 s.
+- **A wrong setting.** A `startPage.wiki` that is not served here is warned of at start and at the next page load after a config changed; a folder the wiki has no page in, when somebody opens the first page or searches (`src/dashboard/routes/wiki-start-search.ts`). Each once. With no page in any folder the route answers 503.
+- **The index.** `start-search-service.ts` keeps one per wiki root, built when somebody opens the first page or searches, one build at a time, and again when a page's time or names changed. The old one answers meanwhile. After a build that failed, or found a listed page gone (the folder is swapped now and then), it tries again after 30 s; until then the index with the fewest pages missing answers.
 - **Trap: memory.** A string cut from a page keeps the whole page in memory, and so does a `for … of` over an array in an async function that has finished with it. The build copies what it keeps (`ownCopy`) and loops by number.
-- **Trap: the word lists.** «to» counts as a word because it is two in Norwegian, and «See also» is only pushed down in Norwegian. Both were measured against real questions: run such a set before changing a list or a weight.
+- **Trap: time inside one paragraph.** The build pauses between passages, not inside one, so a pattern that starts over at each `[` or space holds the server for seconds on one odd page. The rule is 200 ms for any page of 100 KB; `start-search.test.ts` has the pages to try a new pattern on.
+- **Trap: the word lists.** «to» counts as a word because it is two in Norwegian, and «See also» is only pushed down in Norwegian. Both were measured against real questions: run such a set before changing a list or a weight. A small word gives a question nothing at all, so a word that changes what is asked («without», «før») stays out of the lists.
 - **The route.** `POST /api/wiki/start-search`, scanned as chat text is, never logged. It sits in the `wiki-answers` group, since the read group is GET-only.
 - **Trap: the redraw.** `renderStart` replaces the whole first page on every tab switch and page-set refresh. The box is one element that `holdStartBox` takes out before and puts back after, with its focus; whatever is drawn late «under the heading» goes after `#wikiStartBox`.
-- **To the chat.** The question goes in session storage (`START_QUESTION_KEY`), never in the address, so a link cannot make anybody ask something. `src/chat/views/components/start-question.ts` removes it as it reads it.
+- **What stays in the browser.** A text with a long number (`hasLongNumber`, two rules) or over `START_QUESTION_MAX` is neither searched nor sent, and the box says why. The field has no `maxlength`: it cuts a pasted text without a word.
+- **To the chat.** The box posts the question to `POST /chat/questions` (`src/chat/routes.ts`), which makes the conversation and answers 202 when the question is stored, and only then opens `/chat` on that thread. The question is never in an address or in the browser's storage, so a link cannot make anybody ask something. Until an answer comes it stands in the box, closed. After a 202 with a `threadId` the box is open and empty, says the question is sent and links to the conversation, while the browser is on its way there: a reader who stops it, or comes back, meets a box that works. After any other answer the box is open with the question in it and says why. Only an answer with a `code` is the route's own «no» (a 401 is «logged out» whatever its body); after anything else (no answer in 30 s, the network, a proxy's page, a 2xx with no conversation) nobody knows whether it was sent, and the line says that.
+- **A reader who has gone on.** When another view is in the pane, or a page is on its way (`viewIsLive`), the answer does not take the reader to the chat: `#wikiStartNote`, the last row of the article's pane, says the same line, with the way to the chat or back to the box. It is emptied when the first page is drawn again.
 
 ## The side panel on a wiki's first page (`wiki-start-side.ts`, `src/wiki/open-notes.ts`)
 

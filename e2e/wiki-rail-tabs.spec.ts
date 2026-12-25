@@ -800,6 +800,8 @@ test.describe("Wiki rail: tabs", () => {
       // Four refreshes move the clock on by two minutes, and `others` holds Latest's day labels.
       await page.clock.install({ time: clearOfMidnight() });
       await open(page, NEXT);
+      // The tabs come with the work map, after the pages.
+      await expect(tabRow(page)).toBeVisible();
       const others = async () => {
         const out: string[] = [await tabRow(page).innerText()];
         for (const t of ["efforts", "latest"]) {

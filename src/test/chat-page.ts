@@ -89,8 +89,6 @@ export interface Call { method: string; url: string; body: Record<string, unknow
 export interface PageOptions {
   url?: string;
   storage?: Record<string, string>;
-  /** The tab's session storage: the page writes to and removes from this object, so a second page with it is a reload. */
-  session?: Map<string, string>;
   /** An answer of the test's own in place of the server's; "hang" never answers,
    *  until the page's own time limit ends it; a promise of nothing holds the
    *  request back, and then the server answers. */
@@ -111,12 +109,6 @@ export async function openPage(opts: PageOptions = {}) {
   const opened = script.replace("var conversations = {};", "var conversations = window.conversationsForTest = {};");
   if (opened === script) throw new Error("the page's conversations are declared in another way: fix this hook");
   for (const [k, v] of Object.entries(opts.storage ?? {})) win.localStorage.setItem(k, v);
-
-  if (opts.session) {
-    for (const [k, v] of opts.session) win.sessionStorage.setItem(k, v);
-    const remove = win.sessionStorage.removeItem.bind(win.sessionStorage);
-    Object.defineProperty(win.sessionStorage, "removeItem", { value: (k: string) => { remove(k); opts.session!.delete(k); } });
-  }
 
   const app = new Hono();
   app.get("/api/users", (c) => c.json({ users: [{ userId: USER, username: "Kari" }] }));
@@ -147,6 +139,8 @@ export async function openPage(opts: PageOptions = {}) {
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */
     kept: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { messages: { text: string }[] }>).flatMap((c) => c.messages.map((m) => m.text)),
+    /** The running text the page keeps, of every thread and turn. */
+    keptText: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { turnText?: Record<string, Record<string, string>> }>).flatMap((c) => Object.values(c.turnText ?? {}).flatMap(Object.values)),
     bubbles: () => [...win.document.querySelectorAll("#chatMessages .msg .msg-body")].map((e) => e.textContent.trim()),
     thinking: () => !!win.document.querySelector(".typing-indicator") || win.document.querySelector("#chatStatus")!.textContent !== "",
     box: () => win.document.querySelector("#chatInput") as unknown as HTMLTextAreaElement,

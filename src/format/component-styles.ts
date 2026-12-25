@@ -60,6 +60,14 @@ export function componentBlockCss(scope: string): string {
     ${scope} .callout-resolved-date { font-variant-numeric: tabular-nums; }
     ${scope} .callout-resolved-title { font-weight: 600; }
     ${scope} .callout-resolved > .callout-body { margin-top: 0.6rem; }
+    /* A heading after plain text is its box's :first-child too, so the box's rule takes the
+       space above it. The chat sets these two variables and gets it back there; a heading that
+       is first still stands at the top, since the empty line takes the space in. Unset: as before. */
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) { display: var(--box-body-display, block); }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes)::before {
+      content: ""; display: block; margin: calc(-1 * var(--box-heading-space, 0px)) 0 var(--box-heading-space, 0px);
+    }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) > :is(h2, h3, h4, h5, h6):first-child { margin-top: var(--box-heading-space, 0px); }
     ${scope} .verdict { font-weight: 600; }
     ${scope} .verdict-yes { color: var(--status-success); }
     ${scope} .verdict-no { color: var(--status-error); }
@@ -1499,8 +1507,9 @@ export function questionTableCss(scope: string): string {
     ${scope} .qp-cell { min-width: 0; }
     ${scope} .qp-cell > .qt-what { display: inline; font-size: 1em; }
     ${scope} .qp-total { background: var(--bg-panel); }
+    /* The scroll margin holds the focus ring. */
     ${scope} .qp-tick {
-      grid-column: 1; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
+      grid-column: 1; scroll-margin: 5px; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
       font: inherit; font-size: 0.85em; line-height: 1; color: var(--on-accent); background: var(--bg-panel); border: 2px solid var(--text-muted);
     }
     ${scope} .qp-tick[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); }
@@ -1516,7 +1525,62 @@ export function questionTableCss(scope: string): string {
     ${scope} .qp-out ul { display: inline; margin: 0; padding: 0; list-style: none; }
     ${scope} .qp-out li { display: inline; margin: 0; }
     ${scope} .qp-out li:not(:last-child)::after { content: " · "; color: var(--text-soft); }
+    ${scope} .qp-needs { color: var(--text-primary); overflow-wrap: anywhere; }
+    ${scope} .qp-needs p { margin: 0 0 0.5rem; padding: 0.35rem 0.7rem; border-left: 3px solid var(--status-warning); border-radius: 0 6px 6px 0; background: var(--tint-warning); }
+    ${scope} .qp-add { font: inherit; font-size: 0.9em; padding: 0.1rem 0.6rem; border-radius: 6px; cursor: pointer; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--text-muted); }
+    ${scope} .qp-add:focus-visible, ${scope} .qv-step:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qv { margin-top: 1rem; padding-top: 0.7rem; border-top: 1px solid var(--border-secondary); color: var(--text-primary); }
+    ${scope} .qv p { margin: 0; }
+    ${scope} .qv [hidden] { display: none; }
+    ${scope} .qv-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2rem 1rem; }
+    ${scope} .qv-title, ${scope} .qv-h { font-weight: 600; }
+    ${scope} .qv-keys { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qv-dot { display: inline-block; width: 0.75rem; height: 0.75rem; box-sizing: border-box; border-radius: 3px; border: 2px solid var(--text-muted); vertical-align: -0.05rem; }
+    /* Its own box scrolls sideways when the steps do not fit, never the page. The
+       padding keeps a step's focus ring inside it, and the last column is the shadow's. */
+    ${scope} .qv-strip {
+      display: grid; grid-template-columns: minmax(5.25rem, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr)) 0.75rem;
+      position: relative; isolation: isolate; column-gap: 0.35rem; margin: 0.5rem 0 0.7rem; padding: 0.3rem 0 0.5rem; overflow-x: auto; scroll-padding-left: 9rem; border-radius: 8px;
+      background: var(--bg-surface); border: 1px solid var(--border-secondary);
+    }
+    ${scope} .qv-lane { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: stretch; padding: 0.35rem 0; }
+    ${scope} .qv-lane + .qv-lane { border-top: 1px dashed var(--border-secondary); }
+    /* The names stay while the steps scroll under them. */
+    ${scope} .qv-who { position: sticky; left: 0; z-index: 3; grid-column: 1; grid-row: 1; display: flex; align-items: center; box-sizing: border-box; max-width: 8.5rem; margin: -0.3rem 0.75rem -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: anywhere; }
+    /* An edge that hides steps is shaded, over the steps. Each lane's two shadows stay at the edges, and
+       a plain cover scrolls with the steps: before the first and after the last it lies on the shadow. */
+    ${scope} :is(.qv-lane, .qv-strip)::before, ${scope} :is(.qv-lane, .qv-strip)::after { content: ""; box-sizing: border-box; width: 0.75rem; pointer-events: none; }
+    ${scope} .qv-lane::before, ${scope} .qv-lane::after { position: sticky; z-index: 1; grid-row: 1; margin: -0.35rem 0; background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent); }
+    ${scope} .qv-lane::before { left: 0; grid-column: 1; width: auto; background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent) right / 0.75rem 100% no-repeat; }
+    ${scope} .qv-lane::after { right: 0; grid-column: 1 / -1; justify-self: end; }
+    ${scope} .qv-strip::before, ${scope} .qv-strip::after { position: absolute; z-index: 2; inset-block: 0; right: 0; background: var(--bg-surface); }
+    ${scope} .qv-strip::before { grid-column: 1 / 2; }
+    ${scope} .qv-strip::after { grid-column: -2 / -1; }
+    ${scope} .qv-step {
+      grid-row: 1; min-width: 0; box-sizing: border-box; padding: 0.3rem 0.45rem; border-radius: 6px; font-size: 0.85em; line-height: 1.3;
+      overflow-wrap: break-word; border: 2px solid var(--text-muted); background: var(--bg-panel);
+    }
+    ${scope} .qv-on { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+    ${scope} .qv-on :is(a, code) { color: inherit; background: none; }
+    ${scope} .qv-changed { display: block; font-size: 0.85em; }
+    ${scope} .qv-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.7rem 1.2rem; }
+    ${scope} .qv-n { font-weight: 400; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    ${scope} .qv-list ul { margin: 0.2rem 0 0; padding: 0; list-style: none; }
+    ${scope} .qv-list li { margin: 0; padding: 0.3rem 0.45rem; border-radius: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+    ${scope} .qv-list li .qv-name { font-weight: 600; }
+    ${scope} .qv-by { font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qv-text { display: block; font-size: 0.92em; }
+    ${scope} [data-qv-list="on"] .qv-was, ${scope} .qv-to { color: var(--text-soft); }
+    ${scope} .qv-cause { color: var(--text-soft); }
+    ${scope} .qv-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre; }
+    ${scope} .qv-list .qv-none { padding: 0.3rem 0.45rem; color: var(--text-soft); }
+    ${scope} :is(.qp-row, .qv-list li).qv-lit { background: var(--tint-neutral); box-shadow: inset 3px 0 0 var(--accent); }
+    ${scope} .qv-step.qv-lit { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent-light); }
+    /* On a phone the two lists say it all. */
+    @media (max-width: 480px) { ${scope} .qv-strip, ${scope} .qv-keys { display: none; } }
     @media (forced-colors: active) {
+      ${scope} .qv-on { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+      ${scope} .qv-lit { outline: 2px solid Highlight; }
       ${scope} .qt-chosen { border-color: Highlight; }
       ${scope} .qp-tick[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
     }

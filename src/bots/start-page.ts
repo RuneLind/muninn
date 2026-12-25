@@ -25,15 +25,6 @@ export const START_QUESTION_MAX = 300;
 const OPEN_NOTE_MIN = 3;
 const OPEN_NOTE_MAX = 100;
 
-/** Where the box leaves the question for the chat: session storage, never the address. */
-export const START_QUESTION_KEY = "muninn.startQuestion";
-export interface StartQuestion {
-  bot: string;
-  q: string;
-  /** When it was asked: the chat sends no old one. */
-  at: number;
-}
-
 const REFUSED = Symbol("refused");
 type Read = (value: unknown) => unknown;
 type Shown = (text: string) => string;

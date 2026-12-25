@@ -15,6 +15,23 @@ const SECOND = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
 const checkDigit = (digits: readonly number[], weights: readonly number[]): number =>
   (11 - (weights.reduce((sum, w, i) => sum + w * digits[i]!, 0) % 11)) % 11;
 
+const checked = (d: readonly number[]): boolean => checkDigit(d, FIRST) === d[9] && checkDigit(d, SECOND) === d[10];
+
+/** Added to the month: nothing, 40 in an H-number, 80 or 65 in a synthetic test number. */
+const MONTH_PLUS = [0, 40, 80, 65];
+const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/**
+ * Are these eleven digits such a number, its date judged too? For a caller that joins digits whatever signs stand between.
+ * The weights are Skatteetaten's (skatteetaten.github.io/folkeregisteret-api-dokumentasjon/nytt-fodselsnummer-fra-2032/),
+ * and so is a test number's month + 80 (…/test-for-konsumenter/). A D-number has 40 more on the day.
+ */
+export function isDatedIdentityNumber(d: readonly number[]): boolean {
+  const day = (d[0]! * 10 + d[1]!) % 40;
+  const month = d[2]! * 10 + d[3]!;
+  return day > 0 && d[0]! < 8 && MONTH_PLUS.some((plus) => day <= (DAYS[month - plus - 1] ?? 0)) && checked(d);
+}
+
 /** Between two groups: nothing, a space, or a dot or a dash with or without one. */
 const GAP = String.raw`(?: ?[.\p{Pd}\u2212] ?| )`;
 /** `ddmmyy ddddd`, the date as `dd.mm.yy` and the last five as `ddd dd`. */
@@ -83,7 +100,7 @@ export function holdsIdentityNumber(text: string): boolean {
     // The lookahead lets candidates overlap: a wrong one never hides the next.
     for (const m of read.matchAll(WRITTEN)) {
       const d = m[1]!.replace(/\D/g, "").split("").map(Number);
-      if (checkDigit(d, FIRST) === d[9] && checkDigit(d, SECOND) === d[10]) return true;
+      if (checked(d)) return true;
     }
   }
   return false;

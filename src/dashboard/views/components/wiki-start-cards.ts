@@ -47,7 +47,8 @@ import {
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
-import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, batchReplies, initInbox, loadInbox, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, batchReplies, initInbox, keepInboxStrip, paintInboxPicture, loadInbox, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
+import { pictureFocus } from "./wiki-package-picture.ts";
 import type { InboxCard } from "../../routes/wiki-decision-inbox.ts";
 import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
@@ -864,7 +865,7 @@ let stripView: StripView = { open: null, expanded: false };
 const whyObserved = new WeakSet<HTMLElement>();
 
 /** A card control to re-focus after a repaint, by what survives one. */
-type FocusKey = { sel: string } | { doneAt: number } | { why: string } | { link: string; nth: number } | { href: string; nth: number } | { heading: true };
+type FocusKey = { sel: string } | { doneAt: number } | { why: string } | { link: string; nth: number } | { href: string; nth: number } | { heading: true } | { picture: (drawn: Element) => HTMLElement[]; card: string };
 /** A control that could not take focus back (↻ disabled while running): focus
  *  waits on the card's heading, and the next paint tries the control again.
  *  Only while the heading has it: a reader who left it is not taken back. */
@@ -1075,6 +1076,10 @@ function focusCandidates(el: HTMLElement, key: FocusKey): (HTMLElement | null | 
   // A control in a shut board column takes no focus: the column's head does.
   // A themes lane is not one: there focus parks on the heading and the next paint retries.
   const orFold = (t: HTMLElement | null | undefined) => [t, t?.closest(".wiki-wm-col")?.querySelector<HTMLElement>(":scope > summary"), heading];
+  if ("picture" in key) {
+    const drawn = el.querySelector(`[data-wi-key="${CSS.escape(key.card)}"] .wiki-wi-detail section.qp`);
+    return [...(drawn ? key.picture(drawn) : []), heading];
+  }
   if ("sel" in key) return orFold(el.querySelector<HTMLElement>(key.sel));
   if ("link" in key) return orFold(cardLinks(el, key.link)[key.nth]);
   if ("href" in key) return orFold(hrefLinks(el, key.href)[key.nth]);
@@ -1107,6 +1112,8 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
     const choice = active.getAttribute("data-wi-choice");
     return { sel: `${wiKey != null ? `[data-wi-key="${CSS.escape(wiKey)}"] ` : ""}[data-wi-act="${wiAct}"]${choice !== null ? `[data-wi-choice="${CSS.escape(choice)}"]` : ""}` };
   }
+  const picture = active.closest(".wiki-wi-detail section.qp");
+  if (wiKey != null && picture) return { picture: pictureFocus(active, picture), card: wiKey };
   const wiLane = active.tagName === "SUMMARY" ? active.parentElement?.getAttribute("data-wi-lane") : null;
   if (wiLane) return { sel: `[data-wi-lane="${wiLane}"] > summary` };
   const noteKey = active.getAttribute("data-wi-note");
@@ -1137,8 +1144,9 @@ function hrefLinks(el: HTMLElement, href: string): HTMLElement[] {
 /** Re-focus `key` in the freshly painted card, by the fallback chain. A control
  *  still there but disabled leaves focus parked on the heading for the next paint. */
 function resolveFocus(el: HTMLElement, key: FocusKey): void {
-  const t = focusFirst(focusCandidates(el, key));
-  const wanted = "sel" in key ? el.querySelector<HTMLElement>(key.sel) : null;
+  const candidates = focusCandidates(el, key);
+  const t = focusFirst(candidates);
+  const wanted = "sel" in key ? el.querySelector<HTMLElement>(key.sel) : "picture" in key ? candidates[0] : null;
   if (t && wanted && t !== wanted && !wanted.closest(".wiki-wm-col")) {
     pendingFocus = key;
     t.setAttribute(PARKED_ATTR, "");
@@ -1294,8 +1302,10 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el);
   pendingFocus = null;
   const caret = caretIn(el);
+  keepInboxStrip();
   el.innerHTML = html;
   paintedCardHtml = html;
+  paintInboxPicture(true);
   // Outside `html`: the line's own landing places it, so it never repaints the card under a press or a selection.
   placeBootLine(el);
   bootLineWaiting = false;

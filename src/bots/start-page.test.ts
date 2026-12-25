@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,8 @@ describe("parseStartPage", () => {
 describe("the bots' blocks", () => {
   const dirs: string[] = [];
   const before = process.env.MUNINN_BOTS_DIR;
-  afterEach(() => {
+  afterEach(async () => {
+    await reset();
     if (before === undefined) delete process.env.MUNINN_BOTS_DIR;
     else process.env.MUNINN_BOTS_DIR = before;
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -68,6 +70,33 @@ describe("the bots' blocks", () => {
     writeFileSync(join(root, name, "CLAUDE.md"), "x");
     writeFileSync(join(root, name, "config.json"), JSON.stringify({ model: "kept", startPage }));
   };
+
+  /** The warnings from here on, as they are read. */
+  const warnings = async () => {
+    const lines: string[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => void (r.level === "warning" && lines.push(r.message.join(""))) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+      reset: true,
+    });
+    return lines;
+  };
+
+  test("the log names the bot and each wrong or unknown field", async () => {
+    const root = testTempDirSync(join(tmpdir(), "start-page-"));
+    dirs.push(root);
+    process.env.MUNINN_BOTS_DIR = root;
+    const lines = await warnings();
+    write(root, "ola", GOOD);
+    discoverAllBots();
+    expect(lines).toEqual([]);
+    write(root, "ola", { ...GOOD, folders: "concepts", heading: 1, exmaples: ["a"] });
+    discoverAllBots();
+    expect(lines).toEqual([
+      'Bot "ola" config.json "startPage" has unknown keys: exmaples (possible typo?)',
+      'Bot "ola" config.json: "startPage.folders" must be a list of folders inside the wiki; "startPage.heading" must be a text. The block is not used',
+    ]);
+  });
 
   test("a wrong block never stops the bot, and an edit shows on the next look", () => {
     const root = testTempDirSync(join(tmpdir(), "start-page-"));
@@ -84,9 +113,11 @@ describe("the bots' blocks", () => {
     expect(startPageFor(undefined)).toBeUndefined();
   });
 
-  test("of two bots that name one wiki the first wins", () => {
+  test("of two bots that name one wiki the first wins, and the log says so", async () => {
+    const lines = await warnings();
     const page = { ...GOOD, examples: [] } as StartPageConfig;
     const bots = [{ name: "none" }, { name: "first", startPage: page }, { name: "second", startPage: { ...page, wiki: "LIBRARY" } }];
     expect([...startPagesOf(bots)].map(([wiki, hit]) => [wiki, hit.bot])).toEqual([["library", "first"]]);
+    expect(lines).toEqual(['Bots "first" and "second" both have a startPage for wiki "LIBRARY": "first" is used']);
   });
 });

@@ -8,6 +8,9 @@
  * in, which keeps the index small. Pure: the pages come in through
  * {@link StartPage}, and `start-search-service.ts` keeps one index per wiki.
  */
+import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../format/question-labels.ts";
+import { stripSentinelLines } from "./decision-text.ts";
+import { FACTCHECK_SENTINEL_START } from "./factcheck-context.ts";
 
 /** One page, its text read only when the build reaches it. */
 export interface StartPage {
@@ -32,6 +35,8 @@ export interface StartHit {
 export interface StartIndex {
   search(query: string, limit?: number): StartHit[];
   pages: number;
+  /** Pages that were gone when the build came to them. */
+  missed: number;
   passages: number;
   /** The longest the build held the event loop, in ms. */
   longestStepMs: number;
@@ -46,24 +51,69 @@ const ENTRIES_PER_LOOK = 16_384;
 
 // ── Words ─────────────────────────────────────────────────────────────
 
-// «to» is left out: it is two in Norwegian, a word that counts.
-const ENGLISH_SMALL =
-  "the and of are was with from that this what when where which who how why does can not has have you your they their there about into only is it in be do did an my we our many much times long get should would will";
-/** Too common to tell two passages apart. */
-const SMALL_IN_TEXT = new Set(
-  ("og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når denne dette disse også bare vil blir ble være var men så da der hvor hva hvilken hvilke samme egen seg sin sitt sine man må under over mot mellom uten før inn ut opp ned alle hver " +
-    ENGLISH_SMALL).split(" "),
+/** Words too common to count: in a text to tell two passages apart, in a question to be what it asks about. */
+interface SmallWords {
+  inText: ReadonlySet<string>;
+  inQuestion: ReadonlySet<string>;
+}
+const list = (...lines: string[]) => lines.join(" ").split(" ");
+// The classes a language adds no word to, written out whole, and the few words people ask with. A word that changes
+// what is asked is left out on purpose: «without», «before», «after», «between», «against», «under», «over», «until»,
+// «since», «unless», and in Norwegian «uten», «før», «mellom», «mot», «under», «over», «siden», «andre».
+const ENGLISH = list(
+  "the a an no and nor but so as because than then while though although whether of with from into about in at only not there here",
+  "i me my mine myself you your yours yourself yourselves he him his himself she her hers herself it its itself we us our ours ourselves",
+  "they them their theirs themselves one ones this that these those what which who whom whose when where why how",
+  "someone somebody something anyone anybody anything everyone everybody everything some any all each every both either neither none",
+  "am is are was were be been being do does did doing done have has had having can cannot could may might must shall should will would ought get got",
+  "ll ve re don didn doesn isn aren wasn weren hasn hadn couldn shouldn wouldn mustn mightn needn won ain",
+  "many much times long way ways need needs want wants please know tell possible happens mean",
 );
-/** Too common in a question to be what it asks about. */
-const SMALL_IN_QUESTION = new Set(
-  ("og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når hva hvem hvor hvilke hvilken hvordan hvorfor bare gjelder får jeg man du vi min mitt sin sitt være blir vil må finnes lenge lang mye mange hver kaller " +
-    ENGLISH_SMALL).split(" "),
+const NORWEGIAN_IN_TEXT = list(
+  "og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når denne dette disse også bare vil blir ble være var men så da der hvor hva hvilken hvilke samme egen seg sin sitt sine man må under over mot mellom uten før inn ut opp ned alle hver",
 );
+const NORWEGIAN_IN_QUESTION = list(
+  "en et ei og eller men for så om hvis dersom fordi når da mens som at enn både enten verken hverken i på av til med fra ved etter ikke bare også der her",
+  "jeg meg min mi mitt mine du deg din di ditt dine han ham hans hun henne hennes den det dens dets vi oss vår vårt våre dere deres de dem man seg sin si sitt sine selv",
+  "denne dette disse noen noe ingen ingenting alle alt hver hvert enhver begge slik",
+  "hva hvem hvor hvilken hvilket hvilke hvordan hvorfor",
+  "er var være vært blir ble bli blitt har ha hadde hatt kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde får få fikk fått gjør gjøre gjorde gjort",
+  "gjelder finnes fins lenge lang mye mange kaller trenger trenge vet vite ønsker ønske lurer gjerne vennligst skjer betyr mulig måte nå",
+  // Nynorsk, where it is written another way.
+  "eg ein eit ikkje dei dykk dykkar me ho hennar vere vore vert vart hev viss korleis kva kven kvar kvifor nokon noko ingen treng veit",
+);
+/** Small in one language, a word that counts in the other: «to» is two in Norwegian, «by» a town, «haven» the
+ *  garden («haven't»), «like» equal. */
+const ONLY_ENGLISH = list("to or on by if haven like");
+const ONLY_NORWEGIAN = new Set(list("bare den inn man men sin alt dine fins ham mens oss vet"));
+const inEnglish = (norwegian: string[]) => new Set([...ENGLISH, ...ONLY_ENGLISH, ...norwegian.filter((w) => !ONLY_NORWEGIAN.has(w))]);
+/** Per wiki language. Both lists hold the other language's words too: a question may be asked in either. */
+const SMALL: Record<QuestionLanguage, SmallWords> = {
+  no: { inText: new Set([...NORWEGIAN_IN_TEXT, ...ENGLISH]), inQuestion: new Set([...NORWEGIAN_IN_QUESTION, ...ENGLISH]) },
+  en: { inText: inEnglish(NORWEGIAN_IN_TEXT), inQuestion: inEnglish(NORWEGIAN_IN_QUESTION) },
+};
+/** «IT» is not «it»: a small word in capitals means something else. */
+const inCapitals = (written: string) => written.length > 1 && written === written.toUpperCase() && written !== written.toLowerCase();
 
-/** The words of a question or a text that carry its meaning: words, codes («A12») and numbers. */
-export function contentWords(text: string): string[] {
-  const all = text.toLowerCase().normalize("NFC").match(/\p{L}+\d*|\d+/gu) ?? [];
-  return all.filter((w) => (w.length > 1 || /\d/.test(w)) && !SMALL_IN_QUESTION.has(w));
+/** `normalize("NFC")` puts a run of marks on one letter in order, in quadratic time: only the first 30 are kept. */
+const nfc = (text: string) => text.replace(/(\p{M}{30})\p{M}+/gu, "$1").normalize("NFC");
+
+const writtenWords = (text: string): string[] => text.normalize("NFC").match(/\p{L}+\d*|\d+/gu) ?? [];
+
+/** The words of a text that carry its meaning: words, codes («A12») and numbers. */
+function contentWords(text: string, small: SmallWords): string[] {
+  const out: string[] = [];
+  for (const written of writtenWords(text)) {
+    const w = written.toLowerCase();
+    if (small.inQuestion.has(w) ? inCapitals(written) : w.length > 1 || /\d/.test(w)) out.push(w);
+  }
+  return out;
+}
+
+/** The words of a page's name; a name that is one small word keeps it. */
+function nameWords(name: string, small: SmallWords): string[] {
+  const all = writtenWords(name);
+  return all.length === 1 ? [all[0]!.toLowerCase()] : contentWords(name, small);
 }
 
 /** The same word: equal, or one begins the other, or two long words that differ
@@ -76,12 +126,18 @@ export function sameWord(a: string, b: string): boolean {
   return shorter > 6 && a.slice(0, shorter - 2) === b.slice(0, shorter - 2);
 }
 
-/** The four-letter pieces of a text, each with how often it stands there. */
-function pieces(text: string): Map<string, number> {
+/** The four-letter pieces of a text, each with how often it stands there. A small word that `counts` is one
+ *  piece, in capitals, so it meets no other word's. In a question the small words that do not count give none. */
+function pieces(text: string, small: SmallWords, counts: (written: string) => boolean, isQuestion = false): Map<string, number> {
   const out = new Map<string, number>();
   const add = (piece: string) => out.set(piece, (out.get(piece) ?? 0) + 1);
-  for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
-    if (word.length <= 2 || SMALL_IN_TEXT.has(word)) continue;
+  for (const written of text.match(/\p{L}+/gu) ?? []) {
+    const word = written.toLowerCase();
+    if (small.inQuestion.has(word)) {
+      if (counts(written)) add(word.toUpperCase());
+      else if (isQuestion) continue;
+    }
+    if (word.length <= 2 || small.inText.has(word)) continue;
     const padded = ` ${word} `;
     for (let i = 0; i + 4 <= padded.length; i++) add(padded.slice(i, i + 4));
   }
@@ -96,24 +152,105 @@ function numbersIn(text: string): Set<string> {
 
 // ── Passages ──────────────────────────────────────────────────────────
 
+// A pattern looks through the rest of the text again from every «[» that nothing closes, so a page
+// of them held the server for many seconds. These walk the text once.
+
+/** Where `sign` stands next, or Infinity. For places asked in rising order: the text is read once in all. */
+function nextOf(text: string, sign: string): (from: number) => number {
+  let at = text.indexOf(sign);
+  return (from) => {
+    if (at !== -1 && at < from) at = text.indexOf(sign, from);
+    return at === -1 ? Infinity : at;
+  };
+}
+
+/** Every `[[…]]` replaced by `shown(start, end)`, the places of its signs; null leaves it as written. */
+function wikiLinksOf(text: string, shown: (start: number, end: number) => string | null, embeds = false): string {
+  const opens = nextOf(text, "[[");
+  const closes = nextOf(text, "]");
+  let out = "";
+  let from = 0;
+  for (let i = opens(0); i !== Infinity; ) {
+    const end = closes(i + 2);
+    if (end === Infinity) break;
+    const words = text[end + 1] === "]" ? shown(i, end) : null;
+    if (words === null) {
+      i = opens(i + 1);
+      continue;
+    }
+    out += text.slice(from, embeds && i > from && text[i - 1] === "!" ? i - 1 : i) + words;
+    from = end + 2;
+    i = opens(from);
+  }
+  return out + text.slice(from);
+}
+
+/** `[[page|label]]`, and `![[…]]` with `embeds`, as the label. */
+function labelsOf(text: string, embeds: boolean): string {
+  const bar = nextOf(text, "|");
+  return wikiLinksOf(text, (start, end) => {
+    const label = bar(start + 2) + 1;
+    return label > start + 3 && label < end ? text.slice(label, end) : null;
+  }, embeds);
+}
+
+/** `[[page#heading]]` as what stands last in it. */
+const targetsOf = (text: string) =>
+  wikiLinksOf(text, (start, end) => (end > start + 2 ? (text.slice(start + 2, end).split("#").pop() ?? "") : null));
+
+/** `[text](address)` as its text; the address may hold parentheses, one deep. */
+function linkTextsOf(text: string): string {
+  const opens = nextOf(text, "[");
+  const closes = nextOf(text, "]");
+  const first = { open: nextOf(text, "("), close: nextOf(text, ")") };
+  const later = { open: nextOf(text, "("), close: nextOf(text, ")") };
+  // Once an address has no end, every «)» from there on closes a pair inside it, for a later address
+  // too: that one ends at its first parenthesis or not at all, so `later` never has to go back.
+  const addressEnd = (start: number): number => {
+    let at = first.close(start);
+    if (at < first.open(start)) return at;
+    for (;;) {
+      const inside = at + 1;
+      at = later.close(inside);
+      if (at === Infinity || at < later.open(inside)) return at;
+    }
+  };
+  let out = "";
+  let from = 0;
+  for (let i = opens(0); i !== Infinity; ) {
+    const label = closes(i + 1);
+    if (label === Infinity) break;
+    const end = text[label + 1] === "(" ? addressEnd(label + 2) : Infinity;
+    if (end !== Infinity) {
+      out += text.slice(from, i) + text.slice(i + 1, label);
+      from = end + 1;
+      i = opens(from);
+    } else i = opens(i + 1);
+  }
+  return out + text.slice(from);
+}
+
 /** Markdown as the words a reader sees. */
 function plainText(md: string): string {
-  return md
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-    .replace(/\[\[([^\]]+)\]\]/g, (_, target: string) => target.split("#").pop() ?? "")
-    .replace(/\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
+  // After the last «>» no tag ends, and none is looked for.
+  const tagsEnd = md.lastIndexOf(">") + 1;
+  const untagged = md.slice(0, tagsEnd).replace(/<\/?[a-z][^>]*>/gi, "") + md.slice(tagsEnd);
+  return linkTextsOf(targetsOf(labelsOf(untagged, true)))
     .replace(/[*`]/g, "")
     .replace(/\\([*_|])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
 
+/** `stripSentinelLines` reads the whole page again for every block. A page the reader wrote has one;
+ *  one with more than this many keeps its marker lines in the search. */
+const FACT_CHECKS_MAX = 5;
+const factCheckBlocks = (raw: string) => raw.split("\n").filter((line) => line.trim() === FACTCHECK_SENTINEL_START).length;
+
 const withoutFrontmatter = (raw: string) => raw.replace(/^---\n[\s\S]*?\n---\n/, "");
 
 interface Passage {
-  /** The headings above it, outermost first, without the page's title: its first
-   *  heading, of whatever level. */
+  /** The headings above it, outermost first, without the page's title: its first `#` heading. */
   headings: string[];
   text: string;
 }
@@ -122,6 +259,7 @@ interface Passage {
  *  paragraph of a callout. Code blocks and a table's header row are left out. */
 function* passagesOf(raw: string): Generator<Passage> {
   const path: string[] = [];
+  let titled = false;
   let buffer: string[] = [];
   let quoted = false;
   let inCode = false;
@@ -130,7 +268,7 @@ function* passagesOf(raw: string): Generator<Passage> {
     const text = plainText(buffer.join("\n"));
     buffer = [];
     quoted = false;
-    return text.length > 12 ? [{ headings: path.filter(Boolean).slice(1), text }] : [];
+    return text.length > 12 ? [{ headings: path.filter(Boolean), text }] : [];
   };
   for (const line of withoutFrontmatter(raw).split("\n")) {
     if (line.startsWith("```")) {
@@ -139,12 +277,15 @@ function* passagesOf(raw: string): Generator<Passage> {
       continue;
     }
     if (inCode) continue;
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const heading = /^(#{1,6})\s+(\S.*)?$/.exec(line);
     if (heading) {
       yield* take();
       const depth = heading[1]!.length;
       path.length = Math.min(path.length, depth - 1);
-      path[depth - 1] = plainText(heading[2]!);
+      const words = plainText(heading[2] ?? "");
+      const isTitle: boolean = depth === 1 && words !== "" && !titled;
+      titled ||= isTitle;
+      path[depth - 1] = isTitle ? "" : words;
       inTable = false;
       continue;
     }
@@ -186,20 +327,25 @@ function* passagesOf(raw: string): Generator<Passage> {
 }
 
 function tableCells(line: string): string[] {
-  return line
-    .replace(/\\\|/g, "\u0000")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+  return labelsOf(line.replace(/\\\|/g, "\u0000"), false)
     .split("|")
     .slice(1, -1)
     .map((cell) => cell.replace(/\u0000/g, "|").trim());
 }
 
 /** Under these a developer or a list of links would look, not somebody with a
- *  question: a whole chapter by its first heading is left out of the search.
+ *  question: a chapter is left out of the search when its whole heading is one of
+ *  these. «History of the hall» says more, and is searched.
  *  «See also» is not here: leaving it out changed the measured answers. */
-const LEFT_OUT = /Kilder|For utviklere|^Kode|Kode-|Se også|Implementasjon|historikk|Relaterte|^Sources|For developers|^Code\b|Implementation|^History|Changelog|^Related/i;
-/** The same kind of heading further in only pushes the passage down. */
-const PUSHED_DOWN = /Kilder i koden|For utviklere|^Kode|Se også|^Kilder|Implementasjonshistorikk|Sources in the code|For developers|^Code\b|^Sources|Implementation history/;
+const LEFT_OUT = new Set([
+  "kilder", "kilder i koden", "for utviklere", "kode", "i kode-wikien", "se også", "implementasjon", "historikk",
+  "implementasjonshistorikk", "versjonshistorikk", "relaterte", "relaterte sider",
+  "sources", "sources in the code", "for developers", "code", "implementation", "history",
+  "implementation history", "version history", "changelog", "change log", "related", "related pages",
+]);
+const leftOut = (heading: string) => LEFT_OUT.has(heading.toLowerCase().replace(/:$/, ""));
+/** The same kind of heading further in, or with more words, only pushes the passage down. */
+const PUSHED_DOWN = /Kilder i koden|For utviklere|Se også|Implementasjonshistorikk|Sources in the code|For developers|Implementation history/;
 const PUSH_DOWN = 0.06;
 
 /** The page's first ordinary paragraph. */
@@ -218,7 +364,7 @@ const SHOWN_CHARS = 170;
 /** A stretch of the text around the first typed word, escaped, with every typed word marked. */
 export function markWords(text: string, typed: readonly string[]): string {
   const found = [...text.matchAll(/\p{L}+\d*|\d+/gu)]
-    .filter((m) => typed.some((w) => sameWord(m[0].toLowerCase(), w)))
+    .filter((m) => typed.some((w) => m[0] === w || sameWord(m[0].toLowerCase(), w)))
     .map((m) => ({ start: m.index, end: m.index + m[0].length }));
   const first = found[0]?.start ?? 0;
   const from = first > 60 ? text.indexOf(" ", first - 45) + 1 : 0;
@@ -246,6 +392,9 @@ const sum = (values: Iterable<number>) => {
 };
 
 interface Held {
+  small: SmallWords;
+  /** The small words that are the whole name of a page. */
+  smallNames: Set<string>;
   pages: { relPath: string; title: string; lead: string; names: string[][] }[];
   /** On how many pages a word stands. */
   pagesWithWord: Map<string, number>;
@@ -271,6 +420,7 @@ const rarity = (passages: number, withPiece: number) => Math.log(1 + (passages |
 export async function buildStartIndex(
   pages: readonly StartPage[],
   pause: () => Promise<void> = () => Bun.sleep(0),
+  language: QuestionLanguage = DEFAULT_QUESTION_LANGUAGE,
 ): Promise<StartIndex> {
   let stepStart = performance.now();
   let longestStepMs = 0;
@@ -284,6 +434,7 @@ export async function buildStartIndex(
     stepStart = performance.now();
   };
 
+  const small = SMALL[language];
   const kept: Held["pages"] = [];
   const pagesWithWord = new Map<string, number>();
   const pageOf: number[] = [];
@@ -293,6 +444,7 @@ export async function buildStartIndex(
   const passagesWithNumber = new Map<string, number[]>();
   // One entry per piece per passage, sorted by piece below.
   const pieceIds = new Map<string, number>();
+  const inCapitalsIds = new Set<number>();
   let entryPiece: number[] = [];
   let entryPassage: number[] = [];
   let entryCount: number[] = [];
@@ -302,32 +454,37 @@ export async function buildStartIndex(
     const text = await page.read();
     stepStart = performance.now();
     if (text === null) continue;
-    const raw = text.replace(/\r\n/g, "\n").normalize("NFC");
+    // The reader hides these comment lines and no other: any other comment it prints as written.
+    const written = nfc(text.replace(/\r\n/g, "\n"));
+    const raw = factCheckBlocks(written) > FACT_CHECKS_MAX ? written : stripSentinelLines(written);
     const p = kept.length;
     kept.push({
       relPath: page.relPath,
       title: page.title,
       lead: ownCopy(leadOf(raw)),
-      names: page.names.map(contentWords).filter((n) => n.length > 0),
+      names: page.names.map((n) => nameWords(nfc(n), small)).filter((n) => n.length > 0),
     });
     const wordsHere = new Set<string>();
     for (const passage of passagesOf(raw)) {
-      if (LEFT_OUT.test(passage.headings[0] ?? "")) continue;
+      if (leftOut(passage.headings[0] ?? "")) continue;
       const i = pageOf.length;
       const headingPath = passage.headings.join(HEADING_SEP);
       pageOf.push(p);
       headingOf.push(ownCopy(headingPath));
       textOf.push(ownCopy(passage.text));
       pushDown.push(PUSHED_DOWN.test(headingPath) ? PUSH_DOWN : 0);
-      for (const w of contentWords(`${headingPath} ${passage.text}`)) wordsHere.add(w);
+      for (const w of contentWords(`${headingPath} ${passage.text}`, small)) wordsHere.add(w);
       for (const n of numbersIn(passage.text)) {
         const list = passagesWithNumber.get(n);
         if (list) list.push(i);
         else passagesWithNumber.set(ownCopy(n), [i]);
       }
-      for (const [piece, count] of pieces(`${passage.headings.at(-1) ?? ""} ${passage.text}`)) {
+      for (const [piece, count] of pieces(`${passage.headings.at(-1) ?? ""} ${passage.text}`, small, inCapitals)) {
         let id = pieceIds.get(piece);
-        if (id === undefined) pieceIds.set(ownCopy(piece), (id = pieceIds.size));
+        if (id === undefined) {
+          pieceIds.set(ownCopy(piece), (id = pieceIds.size));
+          if (inCapitals(piece)) inCapitalsIds.add(id);
+        }
         entryPiece.push(id);
         entryPassage.push(i);
         entryCount.push(Math.min(count, 255));
@@ -361,6 +518,8 @@ export async function buildStartIndex(
 
   const lengths = new Float64Array(passages);
   for (let g = 0, seen = 0; g < pieceIds.size; g++) {
+    // A small word in capitals does not make a passage longer: most questions do not ask about it.
+    if (inCapitalsIds.has(g)) continue;
     const weight = rarity(passages, firstEntry[g + 1]! - firstEntry[g]!);
     for (let e = firstEntry[g]!; e < firstEntry[g + 1]!; e++) lengths[where[e]!]! += ((1 + Math.log(counts[e]!)) * weight) ** 2;
     seen += firstEntry[g + 1]! - firstEntry[g]!;
@@ -376,20 +535,22 @@ export async function buildStartIndex(
   }
   endStep();
 
+  const smallNames = new Set(kept.flatMap((p) => p.names).filter((n) => n.length === 1 && small.inQuestion.has(n[0]!)).map((n) => n[0]!));
   const held: Held = {
+    small, smallNames,
     pages: kept, pagesWithWord, pageOf, headingOf, textOf, pushDown, passagesWithNumber,
     pieceIds, firstEntry, where, counts, lengths, averageLength,
   };
-  return { search: (query, limit) => searchIn(held, query, limit), pages: kept.length, passages, longestStepMs };
+  return { search: (query, limit) => searchIn(held, query, limit), pages: kept.length, missed: pages.length - kept.length, passages, longestStepMs };
 }
 
 /** The passages closest to the question, best first. */
-function closest(ix: Held, query: string, limit: number): { i: number; score: number }[] {
+function closest(ix: Held, query: string, smallAsked: ReadonlySet<string>, limit: number): { i: number; score: number }[] {
   const { firstEntry, where, counts, lengths, averageLength, pushDown } = ix;
   const passages = ix.pageOf.length;
   const dot = new Float64Array(passages);
   let squares = 0;
-  for (const [piece, count] of pieces(query)) {
+  for (const [piece, count] of pieces(query, ix.small, (written) => smallAsked.has(written.toLowerCase()), true)) {
     const id = ix.pieceIds.get(piece);
     const from = id === undefined ? 0 : firstEntry[id]!;
     const to = id === undefined ? 0 : firstEntry[id + 1]!;
@@ -413,18 +574,40 @@ function closest(ix: Held, query: string, limit: number): { i: number; score: nu
     .slice(0, limit);
 }
 
-function searchIn(ix: Held, query: string, limit = START_HITS): StartHit[] {
-  const { pages, pageOf, headingOf, textOf } = ix;
-  const typed = [...new Set(contentWords(query))];
+/** The small words the question does ask about: written in capitals, or a page's name when
+ *  nothing else is asked. In a question all in capitals the capitals say nothing. */
+function smallWordsAsked(ix: Held, query: string, nothingElse: boolean): Set<string> {
+  const written = writtenWords(query);
+  const capitalsTell = written.length === 1 || /\p{Ll}/u.test(query);
+  const asked = written.filter((word) => {
+    const w = word.toLowerCase();
+    if (!ix.small.inQuestion.has(w)) return false;
+    return (nothingElse && ix.smallNames.has(w)) || (capitalsTell && inCapitals(word));
+  });
+  return new Set(asked.map((w) => w.toLowerCase()));
+}
+
+function searchIn(ix: Held, asked: string, limit = START_HITS): StartHit[] {
+  const { pages, pageOf, headingOf, textOf, small } = ix;
+  // Once, first: a letter in two parts splits the word in every step below.
+  const query = nfc(asked);
+  const plain = [...new Set(contentWords(query, small))].filter((w) => !small.inQuestion.has(w));
+  const smallAsked = smallWordsAsked(ix, query, plain.length === 0);
+  const typed = [...plain, ...smallAsked];
   if (typed.length === 0) return [];
+  // «IT» is marked where it stands in capitals, not at every «it».
+  const marked = [...plain, ...[...smallAsked].map((w) => w.toUpperCase())];
   const weights = new Map<string, number>(typed.map((w) => [w, 0]));
   for (const [word, n] of ix.pagesWithWord) {
     for (const w of typed) if (sameWord(word, w)) weights.set(w, Math.max(weights.get(w)!, n));
   }
   for (const [w, n] of weights) weights.set(w, Math.log(1 + pages.length / (n || 0.5)));
-  const total = sum(weights.values());
+  const weightOf = (words: string[]) => sum(words.map((w) => weights.get(w)!));
+  // A small word adds to a page's share and is not needed for it: «is it NOT allowed» asks what «is it allowed» does.
+  const needed = plain.length > 0 ? plain : typed;
+  const total = weightOf(needed);
   /** The share of the question that these of its words make up. */
-  const share = (words: string[]) => sum(words.map((w) => weights.get(w)!)) / total;
+  const share = (words: string[]) => weightOf(words) / total;
 
   const inName = pages.map(({ names }) =>
     Math.max(
@@ -440,9 +623,9 @@ function searchIn(ix: Held, query: string, limit = START_HITS): StartHit[] {
 
   const best = new Map<number, { i: number; score: number; cover: number }>();
   const passagesHit = new Map<number, number>();
-  for (const { i, score: closeness } of closest(ix, query, 60)) {
+  for (const { i, score: closeness } of closest(ix, query, smallAsked, 60)) {
     const p = pageOf[i]!;
-    const words = [...new Set(contentWords(`${headingOf[i]} ${textOf[i]}`))];
+    const words = [...new Set(contentWords(`${headingOf[i]} ${textOf[i]}`, small))];
     const cover = share(typed.filter((w) => words.some((x) => sameWord(x, w))));
     const score = closeness * (0.35 + 0.65 * cover);
     passagesHit.set(p, (passagesHit.get(p) ?? 0) + 1);
@@ -450,7 +633,7 @@ function searchIn(ix: Held, query: string, limit = START_HITS): StartHit[] {
   }
 
   // A page shows only when its name or one passage holds most of the question.
-  const enough = typed.length > 2 ? 0.5 : 0.6;
+  const enough = needed.length > 2 ? 0.5 : 0.6;
   return pages
     .map((_, p) => ({
       p,
@@ -464,13 +647,13 @@ function searchIn(ix: Held, query: string, limit = START_HITS): StartHit[] {
     .map(({ p, passage }) => {
       const page = pages[p]!;
       // The name says it all: the page's first lines tell more than a passage that happens to hold the word.
-      const named = page.names.some((name) => typed.every((w) => name.some((x) => sameWord(x, w) && Math.abs(x.length - w.length) < 4)));
+      const named = page.names.some((name) => needed.every((w) => name.some((x) => sameWord(x, w) && Math.abs(x.length - w.length) < 4)));
       const shown = !named && passage && passage.cover >= 0.5 ? passage.i : null;
       return {
         relPath: page.relPath,
         title: page.title,
         heading: shown === null ? "" : headingOf[shown]!.split(HEADING_SEP).pop()!,
-        html: markWords(shown === null ? page.lead : textOf[shown]!, typed),
+        html: markWords(shown === null ? page.lead : textOf[shown]!, marked),
       };
     });
 }

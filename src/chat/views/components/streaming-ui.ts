@@ -1,6 +1,6 @@
 // Streaming UI functions — exported as a JS string for browser injection via streamingUiScript().
 // Injected INSIDE the CHAT_SCRIPT IIFE — has access to IIFE-scoped variables
-// (chatMessages, chatStatus, activeConvId, conversations, scrollToBottom, formatWebHtml,
+// (chatMessages, chatStatus, activeConvId, conversations, scrollToBottom, formatAnswerHtml,
 //  sanitizeHtml, escapeHtml, fmtNum, bots, selectedBot, lastResponseMeta,
 //  updateInspectorContextUsage, updateInspectorToolUsage, loadToolUsageStats,
 //  augmentIndexLinks, fmtMs, etc.).
@@ -52,7 +52,10 @@ export function streamingUiScript(): string {
 
   // ── Streaming bubble helpers ─────────────────────────────────────────
 
-  function appendStreamingDelta(delta, turn) {
+  // Draws a turn's running text, all of it. A live part is followed to the end
+  // of the list; what a read brings leaves a reader who has scrolled up.
+  function showStreamingText(text, turn, live) {
+    if (!text) return;
     var bubble = turnBlocks('.msg-streaming', turn || '')[0];
     var conv = conversations[activeConvId];
     var isWeb = conv && conv.type === 'web';
@@ -64,19 +67,21 @@ export function streamingUiScript(): string {
       bubble._raw = '';
       addTurnBlock(bubble, turn);
     }
-    bubble._raw += delta;
+    if (bubble._raw === text) return;
+    bubble._raw = text;
     if (isWeb) {
       if (!bubble._drawing) {
         bubble._drawing = true;
         requestAnimationFrame(function() {
           bubble._drawing = false;
-          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(formatWebHtml(bubble._raw), true);
-          scrollToBottom();
+          var follow = live || listAtEnd();
+          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(formatAnswerHtml(bubble._raw, { writing: true }), true);
+          if (follow) scrollToBottom();
         });
       }
     } else {
-      bubble.textContent += delta;
-      scrollToBottom();
+      bubble.textContent = text;
+      if (live) scrollToBottom();
     }
   }
 
@@ -95,7 +100,7 @@ export function streamingUiScript(): string {
     var isWeb = bubble.classList.contains('web');
     // Finalize HTML content
     if (isWeb) {
-      bubble.innerHTML = sanitizeHtml(formatWebHtml(bubble._raw), true);
+      bubble.innerHTML = sanitizeHtml(formatAnswerHtml(bubble._raw), true);
       enhanceCodeTabs(bubble); enhanceCodeBlocks(bubble);
       augmentIndexLinks(bubble);
       augmentIssueLinks(bubble);
