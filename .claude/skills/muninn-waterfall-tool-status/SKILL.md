@@ -119,7 +119,7 @@ Active tools pulse (CSS animation), completed tools are solid. The panel updates
 ### Auto-clear behavior
 
 - On completion: `agentStatus.completeRequest()` schedules `clearRequest()` after 30s
-- On /chat a completed frame hides the strip at once, and so does the answer to the run's question (`stripTurn`, by the run's `turnId`), whichever comes first; no late frame of that run shows it again, unless a status or a snapshot says that its question runs after all. The run of another question keeps it
+- On /chat a completed frame hides the strip at once, and so does the answer to the run's question (`stripTurn`, by the run's `turnId`), whichever comes first; no late frame of that run shows it again, unless a status or a snapshot says that its question runs after all. An answer to another question leaves it, but the strip shows only the user's newest run (`primaryRequest`), so a newer run that has finished takes the place of an older one until the 30s clear
 - On /chat it is away while the page holds text of the run's turn (`turnText`, which the next tool's `stream_clear` empties), whichever thread it is in, and the × button hides it for the whole run (`requestId` and `startedAt`)
 - A run with no `turnId` (Telegram, Slack, a message from another agent) ends with its own completed frame; no answer on the page ends it
 - On the main dashboard it stays until × or the 30s clear

@@ -78,8 +78,8 @@ async function openChat(page: Page, rows: Row[], bot: object = {}): Promise<Chat
     ask: async (id, at) => {
       const text = `Question ${id}`;
       rows.push(row(id, "user", text, at));
-      chat.event({ type: "status", status: "Thinking...", turnId: id });
       chat.event({ type: "message", message: row(id, "user", text, at) });
+      chat.event({ type: "status", status: "Thinking...", turnId: id });
       await expect(page.locator(".msg-user", { hasText: text })).toBeVisible();
     },
     answer: (turnId, at, text = `Answer to ${turnId}. ${WORDS.repeat(3)}`) => {
@@ -699,6 +699,7 @@ test("the strip's × holds for the run, and the next run shows it", async ({ pag
   await chat.steps(run(1, 1));
   await page.locator(".rp-dismiss").click();
   await expect(strip(page)).not.toHaveClass(/visible/);
+  chat.tool("q1");
   await chat.steps(run(1, 2));
   await settle(page);
   await expect(strip(page)).not.toHaveClass(/visible/);
