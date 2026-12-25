@@ -63,7 +63,7 @@ const list = (...lines: string[]) => lines.join(" ").split(" ");
 // - how much («more», «mindre»), and «annen», «annet», «andre», «anna», «annan»: «annet ledd» is a paragraph's part
 // «not», «no», «only», «ikke», «ingen», «bare» are small: the page that answers is the one about the thing itself.
 const ENGLISH = list(
-  "the a an no not none nor only just and but so yet as because than then while whereas though although lest whether",
+  "the a an no not none nor only just and but so yet as because than then while whereas though although whether",
   "of with from into about in at for there here now thus hence therefore also too",
   "i me my mine myself you your yours yourself yourselves he him his himself she her hers herself it its itself oneself",
   "we us our ours ourselves they them their theirs themselves themself one ones own this that these those such",

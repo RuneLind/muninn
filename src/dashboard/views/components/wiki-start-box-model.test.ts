@@ -157,5 +157,6 @@ describe("a question with numbers goes through", () => {
 test("a long text of digits and signs is read fast", () => {
   const started = performance.now();
   expect(hasLongNumber("1/".repeat(100_000))).toBe(false);
-  expect(performance.now() - started).toBeLessThan(600);
+  // About 0.2 s here, and a CI machine is slower.
+  expect(performance.now() - started).toBeLessThan(3_000);
 });

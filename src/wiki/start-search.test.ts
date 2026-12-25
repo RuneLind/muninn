@@ -192,7 +192,7 @@ describe("the search", () => {
       modal: "can cannot could may might must shall should will would ought able",
       contracted: "ll ve re don doesn didn isn aren wasn weren hasn haven hadn couldn shouldn wouldn mustn mightn needn oughtn shan won ain",
       "contracted, no apostrophe": "dont doesnt didnt isnt arent wasnt werent hasnt havent hadnt cant couldnt shouldnt wouldnt mustnt neednt wont",
-      "conjunctions and subjunctions": "and or but so yet if as because than while whereas though although lest",
+      "conjunctions and subjunctions": "and or but so yet if as because than while whereas though although",
       pointing: "here there now then thus hence therefore also too",
       prepositions: "of with from into about in at to on by for",
       asking: "need needs needed want wants wanted wish wishes wished like know knows knew known tell tells told wonder wonders wondered wondering please happen happens happened happening mean means meant possible way ways long often times",
@@ -244,6 +244,7 @@ describe("the search", () => {
       "says how much": "mer mest mindre flere færre nok",
       "says that a thing goes on or comes back": "fortsatt allerede igjen alltid aldri",
       "names a thing in rules (gjeld is a debt)": "lov gjeld",
+      "has been read; an English conjunction": "lest",
     },
     nynorsk: {
       "says when, where or on what condition": "utan før etter mellom mot imot under over inntil sidan innan innanfor utanfor gjennom hos blant",
