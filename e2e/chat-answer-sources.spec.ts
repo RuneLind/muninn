@@ -3,8 +3,8 @@
  * answer and move no line of it, at a wide and a narrow window; the room for a
  * mark stays on the line of its claim's last word; a reload in the
  * middle of the check and after it shows the same; a copied answer has no marks
- * in it. And the admins' page over the checks. Layout and copying are what a
- * unit test cannot see.
+ * in it. And the admins' page over the checks, and a real shutdown in the middle
+ * of a check. Layout, copying and the exit are what a unit test cannot see.
  *
  * Boots its own muninn with one invented wiki, a bot that reads it through a
  * real tool server, and a model service of the test's own.
@@ -75,18 +75,12 @@ async function clean(): Promise<void> {
   await sql!`DELETE FROM users WHERE id = ${USER}`;
 }
 
-test.beforeAll(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-sources-"));
-  const { wiki, bots, botDir } = writeLibrary(root, BOT);
-  await assertPortFree(e2ePort("chat-answer-sources/fake"));
-  model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
-  model.rules = [LOANS, ROOMS, RULES];
-  writeFileSync(path.join(botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
+let bots = "";
+let wiki = "";
+/** All that the running muninn wrote to its console. */
+let said = "";
 
-  sql = postgres(TEST_DB, { max: 2 });
-  await clean();
-  await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'e2e-sources', 'E2E Sources', 'web')`;
-
+async function start(): Promise<void> {
   await assertPortFree(PORT);
   muninn = spawn("bun", ["run", "src/index.ts"], {
     cwd: path.resolve(import.meta.dirname, ".."),
@@ -102,9 +96,27 @@ test.beforeAll(async () => {
       WIKI_READONLY_ROOTS: wiki,
       WIKI_MODEL_ROOTS: wiki,
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  said = "";
+  for (const out of [muninn.stdout!, muninn.stderr!]) out.on("data", (d) => (said += d));
   await waitForOwnServer(muninn, `${BASE}/api/live`);
+}
+
+test.beforeAll(async () => {
+  root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-sources-"));
+  const library = writeLibrary(root, BOT);
+  ({ wiki, bots } = library);
+  await assertPortFree(e2ePort("chat-answer-sources/fake"));
+  model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
+  model.rules = [LOANS, ROOMS, RULES];
+  writeFileSync(path.join(library.botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
+
+  sql = postgres(TEST_DB, { max: 2 });
+  await clean();
+  await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'e2e-sources', 'E2E Sources', 'web')`;
+
+  await start();
 });
 
 test.afterAll(async () => {
@@ -310,4 +322,26 @@ test("the admins' page: the numbers, and a red mark opened by keyboard", async (
     await page.setViewportSize({ width, height: 900 });
     await noSidewaysScroll(page);
   }
+});
+
+// Last: it stops the server that the other tests use.
+test("a shutdown in the middle of a check does not wait for it, and the answer reads as not checked afterwards", async ({ page }) => {
+  const release = holdCheck();
+  const thread = await newThread("shutdown");
+  await open(page, thread);
+  await ask(page, LOANS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  const gone = new Promise((r) => muninn!.once("exit", r));
+  const from = Date.now();
+  muninn!.kill("SIGTERM");
+  await gone;
+  // Waiting for the memory readings takes up to 10 seconds.
+  expect(Date.now() - from).toBeLessThan(5_000);
+  expect(said).toContain("Shutting down");
+  expect(said).not.toMatch(/ERR|Source check|write span/);
+
+  release();
+  await start();
+  await open(page, thread);
+  await expect(note(page)).toHaveAttribute("data-state", "none");
 });

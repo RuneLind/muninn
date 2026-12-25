@@ -5,19 +5,21 @@
  *
  * Its own process: it mocks the embedding module.
  */
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { extractionTrackerStats, runTrackedExtraction, waitForPendingExtractions } from "../ai/extraction-tracker.ts";
+import { runTrackedExtraction, waitForPendingExtractions } from "../ai/extraction-tracker.ts";
 import { disconnectAll } from "../ai/mcp-tool-caller.ts";
 import type { Identity } from "../auth/introspect.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
-import type { SourceCheckUpdate } from "../core/source-check.ts";
+import { sourceCheckQueue, type SourceCheckUpdate } from "../core/source-check.ts";
 import * as checksDb from "../db/answer-source-checks.ts";
 import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { getDb } from "../db/client.ts";
+import * as messagesDb from "../db/messages.ts";
 import { createConnector } from "../db/connectors.ts";
 import { setBotDefaultUser } from "../db/chat-preferences.ts";
 import { birthDevRun, insertHandoff, updateDevRun } from "../db/dev-runs.ts";
@@ -71,7 +73,7 @@ let letGo = () => {};
 // A check of one test must not write into the tables of the next.
 afterEach(() => {
   letGo();
-  return waitForPendingExtractions(10_000);
+  return sourceCheckQueue.waitForPending(10_000);
 });
 afterAll(async () => {
   unsubscribe();
@@ -217,9 +219,9 @@ test("a full queue: stored and shown as failed, and the answer came as always", 
   const thread = await plainThread();
   const page = await openThread(thread.id);
   const { promise, resolve } = Promise.withResolvers<void>();
-  while (runTrackedExtraction(() => promise));
-  expect(extractionTrackerStats().active).toBeGreaterThan(0);
+  while (sourceCheckQueue.run(() => promise));
   try {
+    expect(sourceCheckQueue.stats()).toEqual({ active: 4, queued: 20 });
     await ask(LOANS.question, thread.id);
     await shows(page, "failed");
     expect(states()).toEqual(["running", "failed"]);
@@ -430,10 +432,10 @@ test.each([
 ])("a check that waited for its turn, with %s", async (_what, waited, asked) => {
   const thread = await plainThread();
   const others = Promise.withResolvers<void>();
-  while (extractionTrackerStats().active < 4) runTrackedExtraction(() => others.promise);
+  while (sourceCheckQueue.stats().active < 4) sourceCheckQueue.run(() => others.promise);
   hold("places");
   await ask(LOANS.question, thread.id);
-  await until("the check waits", () => states().length === 1 && extractionTrackerStats().queued === 1);
+  await until("the check waits", () => states().length === 1 && sourceCheckQueue.stats().queued === 1);
   const now = performance.now.bind(performance);
   const clock = spyOn(performance, "now").mockImplementation(() => now() + waited);
   try {
@@ -524,6 +526,54 @@ test("the answer is deleted while it is checked: nothing is stored, and a stored
   expect(await rows()).toMatchObject([{ question_id: null, state: "done" }]);
   await getDb()`DELETE FROM messages WHERE role = 'assistant'`;
   expect(await rows()).toHaveLength(0);
+});
+
+/** Four checks that wait for the model, so the next one waits for its turn. */
+async function fourChecks(): Promise<{ release: () => void }> {
+  const release = hold("places");
+  const thread = await plainThread("busy");
+  for (let n = 1; n <= 4; n++) {
+    await ask(LOANS.question, thread.id);
+    await until(`${n} checks run`, () => placesAsked().length === n);
+  }
+  return { release };
+}
+const placesAsked = () => model.requests.filter((r) => r.kind === "places");
+
+test("four checks at work: a memory reading runs at once", async () => {
+  await fourChecks();
+  let read = false;
+  runTrackedExtraction(async () => void (read = true));
+  await sleep(30);
+  expect(read).toBe(true);
+});
+
+test("four checks at work: a shutdown's wait for the memory readings is over at once", async () => {
+  await fourChecks();
+  const from = performance.now();
+  await waitForPendingExtractions(2_000);
+  expect(performance.now() - from).toBeLessThan(500);
+});
+
+test.each([
+  ["with its thread", (threadId: string, app: Hono) => app.request(`/chat/threads/${threadId}`, { method: "DELETE" })],
+  ["by the 90-day delete", async (threadId: string) => {
+    await getDb()`UPDATE messages SET created_at = now() - interval '91 days' WHERE thread_id = ${threadId}`;
+    await cleanupOldMessages(90);
+  }],
+  ["alone", (threadId: string) => getDb()`DELETE FROM messages WHERE thread_id = ${threadId} AND role = 'assistant'`],
+])("an answer deleted %s while its check waits for its turn: the model gets nothing of it", async (_what, remove) => {
+  const { release } = await fourChecks();
+  const thread = await plainThread("gone");
+  await ask(ROOMS.question, thread.id);
+  await until("the fifth check waits", () => states().length === 5);
+  await remove(thread.id, await app());
+  expect(await answerRows(thread.id)).toHaveLength(0);
+  release();
+  await ended(5);
+  expect(model.requests.filter((r) => r.kind !== "answer" && r.prompt.includes(ROOMS.question))).toEqual([]);
+  expect(checks().filter((e) => e.threadId === thread.id).map((e) => e.state)).toEqual(["running", "none"]);
+  expect(await rows()).toHaveLength(4);
 });
 
 test("the 90-day delete takes the check with its answer", async () => {
@@ -679,7 +729,7 @@ test.each([...HIVEMIND_TURNS, ...OWN_TURNS])("%s: the server says that it is not
   expect(drawn(page)).toEqual(drawn(await openThread(thread.id)));
   expect(states()).toEqual(["none"]);
   expect(events.findIndex((e) => e.type === "source_check")).toBeGreaterThan(events.findIndex((e) => e.type === "message" && e.message.sender === "bot"));
-  await waitForPendingExtractions(10_000);
+  await sourceCheckQueue.waitForPending(10_000);
   expect(model.requests.filter((r) => r.kind !== "answer")).toEqual([]);
   expect(await rows()).toHaveLength(0);
 });
@@ -764,4 +814,45 @@ test("the first load from the database leaves room for marks only for the bots i
   // `raw=true` is the text the copy button and the export take.
   expect((await read(thread.id, "&raw=true")).at(-1)).toMatchObject({ text: ROOMS.answer });
   expect("sourceCheck" in (await read(thread.id, "&raw=true")).at(-1)!).toBe(false);
+});
+
+test("the answer cannot be looked up when the check's turn comes: the model is not asked, and the answer reads as not checked", async () => {
+  const lookup = spyOn(messagesDb, "getMessageById").mockRejectedValue(new Error("connection lost"));
+  try {
+    await ask(LOANS.question, (await plainThread()).id);
+    await ended();
+    expect(states()).toEqual(["running", "none"]);
+    expect(model.requests.filter((r) => r.kind !== "answer")).toEqual([]);
+    expect(await rows()).toHaveLength(0);
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+// Last: a stopped queue stays stopped.
+test("a shutdown: the check that waits never starts, a new answer is not checked, and a result that comes too late leaves no error in the log", async () => {
+  const errors: LogRecord[] = [];
+  await configure({ sinks: { errors: (r) => void errors.push(r) }, loggers: [{ category: ["muninn"], sinks: ["errors"], lowestLevel: "error" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "fatal" }], reset: true });
+  const stored = spyOn(checksDb, "insertAnswerSourceCheck").mockRejectedValue(Object.assign(new Error("closed"), { code: "CONNECTION_ENDED" }));
+  try {
+    const { release } = await fourChecks();
+    const thread = await plainThread("late");
+    await ask(ROOMS.question, thread.id);
+    await until("the fifth check waits", () => sourceCheckQueue.stats().queued === 1);
+    sourceCheckQueue.stop();
+    release();
+    await until("the four have ended", () => sourceCheckQueue.stats().active === 0);
+    expect(stored).toHaveBeenCalledTimes(4);
+    expect(placesAsked()).toHaveLength(4);
+
+    await ask(ROOMS.question, thread.id);
+    await ended(5);
+    expect(states().slice(5)).toEqual(["none", "none", "none", "none", "none"]);
+    expect(placesAsked()).toHaveLength(4);
+    expect(stored).toHaveBeenCalledTimes(4);
+    expect(errors.map((e) => e.rawMessage)).toEqual([]);
+  } finally {
+    stored.mockRestore();
+    await reset();
+  }
 });

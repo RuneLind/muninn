@@ -9,15 +9,15 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { waitForPendingExtractions } from "../../ai/extraction-tracker.ts";
 import { disconnectAll } from "../../ai/mcp-tool-caller.ts";
 import { __resetAuditDedupForTest } from "../../auth/audit.ts";
-import type { AuthConfig } from "../../auth/mode.ts";
+import { parseAuthMode, type AuthConfig, type AuthMode } from "../../auth/mode.ts";
 import { __setAuthPolicyForTest } from "../../auth/policy.ts";
 import { createZoneMiddleware } from "../../auth/zone-middleware.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { chatState } from "../../chat/state.ts";
 import type { Config } from "../../config.ts";
+import { sourceCheckQueue } from "../../core/source-check.ts";
 import { insertAnswerSourceCheck, type SourceCheckReport } from "../../db/answer-source-checks.ts";
 import { getDb } from "../../db/client.ts";
 import { saveMessage } from "../../db/messages.ts";
@@ -59,7 +59,7 @@ beforeEach(async () => {
   for (const id of [MATE, BOSS]) await ensureUser({ id, username: id, platform: "entra" });
 });
 afterAll(async () => {
-  await waitForPendingExtractions(5_000);
+  await sourceCheckQueue.waitForPending(5_000);
   await disconnectAll();
   model.stop();
   __setAuthPolicyForTest(null);
@@ -67,14 +67,15 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function as(userId: string, role: "user" | "admin"): Hono {
+function as(userId: string, role: "user" | "admin", mode: AuthMode = "entra"): Hono {
   const app = new Hono();
-  app.use("*", async (c, next) => {
+  // Without a login there is nobody on the request.
+  if (mode !== "off") app.use("*", async (c, next) => {
     c.set("identity", { userId, displayName: userId, navIdent: null, oid: userId, provider: "entra", expiresAt: null });
     c.set("role", role);
     await next();
   });
-  app.use("*", createZoneMiddleware({ mode: "entra" } as AuthConfig));
+  app.use("*", createZoneMiddleware({ mode } as AuthConfig));
   app.route("/chat", createChatRoutes([bot], config, {}));
   app.route("/", createDashboardRoutes(config));
   return app;
@@ -185,4 +186,32 @@ test("the numbers of a period", async () => {
 
 test("no checks at all: empty numbers, and no share of nothing", async () => {
   expect(await report(as(BOSS, "admin"), 7)).toEqual({ outcomes: [], longAnswers: 0, medianMs: null, slowestMs: null, marks: {}, answersWithRed: 0, redCount: 0, reds: [] });
+});
+
+test.each([["not set", undefined, false], ["off", "off", false], ["local", "local", false], ["entra", "entra", true]])("MUNINN_AUTH %s: the page says that reading is logged exactly when a row is written", async (_what, setting, logged) => {
+  const mode = parseAuthMode({ MUNINN_AUTH: setting });
+  const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "Three weeks." });
+  await insertAnswerSourceCheck({ messageId, questionId: null, earlierId: null, model: "m", ms: 1, claimsVersion: 1, state: "done", reason: null, claims: [] });
+  await getDb()`TRUNCATE activity_log`;
+  __setAuthPolicyForTest({ mode, authenticating: mode !== "off" });
+  const profile = process.env.MUNINN_PROFILE;
+  try {
+    const boss = as(BOSS, "admin", mode);
+    for (const url of ["/api/answer-checks", `/api/answer-checks/${messageId}`]) expect((await boss.request(url)).status).toBe(200);
+    if (logged) await until("the trail is written", async () => (await trail()).length === 2);
+    else await Bun.sleep(50);
+    expect(await trail()).toHaveLength(logged ? 2 : 0);
+    for (const [name, sentence, intro] of [
+      ["default", "Reading another person's answer is logged.", "This page says how that goes."],
+      ["nais", "Å lese andres svar blir logget.", "Her ser du hvordan det går."],
+    ] as const) {
+      process.env.MUNINN_PROFILE = name;
+      const html = await (await boss.request("/answer-checks")).text();
+      expect([name, html.includes(sentence), html.includes(intro)]).toEqual([name, logged, true]);
+    }
+  } finally {
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
+    __setAuthPolicyForTest({ mode: "entra", authenticating: true });
+  }
 });

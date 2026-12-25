@@ -20,10 +20,82 @@ const MAX_CONCURRENT = positiveIntEnv("EXTRACTION_MAX_CONCURRENT", 4);
 // detection — never a user-facing reply — so shedding is the safe failure mode.
 const MAX_QUEUE = positiveIntEnv("EXTRACTION_MAX_QUEUE", 200);
 
-// `pending` is the single source of truth for the in-flight count — its size
-// gates new starts, so no separate counter can drift out of sync with it.
-const queue: Array<() => void> = [];
-const pending = new Set<Promise<void>>();
+export interface TaskQueue {
+  /** `false`: the queue is full or stopped, and the task will never run. */
+  run(task: () => Promise<void>): boolean;
+  /** Waits until all tasks have ended, or the timeout elapses. */
+  waitForPending(timeoutMs: number): Promise<void>;
+  /** Drops the tasks that wait and takes no more. One that runs is left alone. */
+  stop(): void;
+  readonly stopped: boolean;
+  stats(): { active: number; queued: number };
+}
+
+/** A queue for background tasks. `what` names one task in the log. */
+export function createTaskQueue({ what, maxActive, maxQueued }: { what: string; maxActive: number; maxQueued: number }): TaskQueue {
+  // `pending` is the single source of truth for the in-flight count — its size
+  // gates new starts, so no separate counter can drift out of sync with it.
+  const queue: Array<() => void> = [];
+  const pending = new Set<Promise<void>>();
+  let stopped = false;
+
+  function start(task: () => Promise<void>): void {
+    // `Promise.resolve().then(task)` defers the task to a microtask and turns a
+    // synchronous throw into a rejection, so the `.catch` below always catches it.
+    const p: Promise<void> = Promise.resolve()
+      .then(task)
+      .catch((err) => {
+        log.error(`Tracked ${what} failed: {error}`, {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        pending.delete(p);
+        const next = queue.shift();
+        if (next) next();
+      });
+    pending.add(p);
+  }
+
+  return {
+    run(task) {
+      if (stopped) return false;
+      if (pending.size >= maxActive) {
+        if (queue.length >= maxQueued) {
+          log.warn(`${what[0]!.toUpperCase()}${what.slice(1)} queue full ({max}) — dropping ${what} under load`, { max: maxQueued });
+          return false;
+        }
+        queue.push(() => start(task));
+        return true;
+      }
+      start(task);
+      return true;
+    },
+    async waitForPending(timeoutMs) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pending.size === 0 && queue.length === 0) return;
+        await Bun.sleep(100);
+      }
+      if (pending.size > 0 || queue.length > 0) {
+        log.warn(`Shutdown: timed out with {active} active + {queued} queued ${what}s`, {
+          active: pending.size,
+          queued: queue.length,
+        });
+      }
+    },
+    stop() {
+      stopped = true;
+      queue.length = 0;
+    },
+    get stopped() {
+      return stopped;
+    },
+    stats: () => ({ active: pending.size, queued: queue.length }),
+  };
+}
+
+const extractions = createTaskQueue({ what: "extraction", maxActive: MAX_CONCURRENT, maxQueued: MAX_QUEUE });
 
 /**
  * Run a fire-and-forget extraction task under a concurrency cap, tracking it so
@@ -37,34 +109,7 @@ const pending = new Set<Promise<void>>();
  * `false` means the queue was full and the task will never run.
  */
 export function runTrackedExtraction(task: () => Promise<void>): boolean {
-  if (pending.size >= MAX_CONCURRENT) {
-    if (queue.length >= MAX_QUEUE) {
-      log.warn("Extraction queue full ({max}) — dropping extraction under load", { max: MAX_QUEUE });
-      return false;
-    }
-    queue.push(() => start(task));
-    return true;
-  }
-  start(task);
-  return true;
-}
-
-function start(task: () => Promise<void>): void {
-  // `Promise.resolve().then(task)` defers the task to a microtask and turns a
-  // synchronous throw into a rejection, so the `.catch` below always catches it.
-  const p: Promise<void> = Promise.resolve()
-    .then(task)
-    .catch((err) => {
-      log.error("Tracked extraction failed: {error}", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    })
-    .finally(() => {
-      pending.delete(p);
-      const next = queue.shift();
-      if (next) next();
-    });
-  pending.add(p);
+  return extractions.run(task);
 }
 
 /**
@@ -73,21 +118,11 @@ function start(task: () => Promise<void>): void {
  * schedule writes complete before the DB pool closes. Mirrors
  * `waitForPendingTicks` in the scheduler runner.
  */
-export async function waitForPendingExtractions(timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (pending.size === 0 && queue.length === 0) return;
-    await Bun.sleep(100);
-  }
-  if (pending.size > 0 || queue.length > 0) {
-    log.warn("Shutdown: timed out with {active} active + {queued} queued extractions", {
-      active: pending.size,
-      queued: queue.length,
-    });
-  }
+export function waitForPendingExtractions(timeoutMs: number): Promise<void> {
+  return extractions.waitForPending(timeoutMs);
 }
 
 /** Diagnostic snapshot of the tracker — used by tests. */
 export function extractionTrackerStats(): { active: number; queued: number } {
-  return { active: pending.size, queued: queue.length };
+  return extractions.stats();
 }

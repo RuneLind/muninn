@@ -1,5 +1,6 @@
 import { test, expect, afterEach } from "bun:test";
 import {
+  createTaskQueue,
   runTrackedExtraction,
   waitForPendingExtractions,
   extractionTrackerStats,
@@ -113,4 +114,27 @@ test("says whether the task was taken: false once the queue is full, and that ta
   d.resolve();
   await waitForPendingExtractions(2000);
   expect(ran).toBe(204);
+});
+
+test("a queue of its own: another one's tasks take no place in it, and once stopped it starts nothing more", async () => {
+  const own = createTaskQueue({ what: "test", maxActive: 1, maxQueued: 1 });
+  const d = deferred();
+  const ran: string[] = [];
+  const task = (name: string) => async () => {
+    ran.push(name);
+    await d.promise;
+  };
+  for (let i = 0; i < 4; i++) runTrackedExtraction(() => d.promise);
+  expect(["runs", "waits", "refused"].map((n) => own.run(task(n)))).toEqual([true, true, false]);
+  await Bun.sleep(10);
+  expect(ran).toEqual(["runs"]);
+
+  own.stop();
+  expect(own.stats()).toEqual({ active: 1, queued: 0 });
+  expect(own.run(task("late"))).toBe(false);
+  d.resolve();
+  await own.waitForPending(2000);
+  await Bun.sleep(10);
+  expect(ran).toEqual(["runs"]);
+  expect(own.stats()).toEqual({ active: 0, queued: 0 });
 });

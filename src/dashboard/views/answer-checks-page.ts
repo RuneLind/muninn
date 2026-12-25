@@ -1,4 +1,6 @@
 import { MAX_CHECKED_CLAIMS } from "../../answer-sources/limits.ts";
+import { auditingEnabled } from "../../auth/audit.ts";
+import { authMode } from "../../auth/policy.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { escJsonScript } from "../../utils/escape-html.ts";
 import { SHARED_STYLES, answerChecksLabel, renderNav } from "./shared-styles.ts";
@@ -7,7 +9,7 @@ export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 
 const TEXTS = {
   nb: {
-    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går. Å lese andres svar blir logget.",
+    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går.",
     period: "Periode",
     days: "dager",
     checks: "Sjekker",
@@ -47,7 +49,7 @@ const TEXTS = {
     loading: "Henter …",
   },
   en: {
-    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes. Reading another person's answer is logged.",
+    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes.",
     period: "Period",
     days: "days",
     checks: "Checks",
@@ -87,6 +89,8 @@ const TEXTS = {
     loading: "Loading …",
   },
 };
+
+const READS_LOGGED = { nb: "Å lese andres svar blir logget.", en: "Reading another person's answer is logged." };
 
 /** The page is a shell; its script fills it, with text only, never HTML from a row. */
 export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingProfile()): string {
@@ -132,7 +136,7 @@ export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingPr
   ${renderNav("answer-checks", { profile })}
   <main class="ac-page">
     <h2>${title}</h2>
-    <p class="ac-intro">${t.intro}</p>
+    <p class="ac-intro">${t.intro}${auditingEnabled(authMode()) ? ` ${READS_LOGGED[lang]}` : ""}</p>
     <div class="ac-period" role="group" aria-label="${t.period}">
       ${ANSWER_CHECK_DAYS.map((d, i) => `<button type="button" data-days="${d}" aria-pressed="${i === 0}">${d} ${t.days}</button>`).join("\n      ")}
     </div>

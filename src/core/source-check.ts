@@ -5,17 +5,22 @@
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
-import { runTrackedExtraction } from "../ai/extraction-tracker.ts";
+import { createTaskQueue } from "../ai/extraction-tracker.ts";
 import { checkAnswerSources, type AnswerSourcesResult } from "../answer-sources/check.ts";
 import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
 import { shownMarks, type ShownMark } from "../answer-sources/shown.ts";
 import { insertAnswerSourceCheck } from "../db/answer-source-checks.ts";
+import { getMessageById } from "../db/messages.ts";
 import { CLAIMS_VERSION } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
 import { plainSums } from "../web/plain-sums.ts";
 
 const log = getLog("core", "source-check");
+
+/** Not the memory readings' queue: a check can hold its place for the whole of its
+ *  limit. Few may wait, because the wait takes from that limit too. */
+export const sourceCheckQueue = createTaskQueue({ what: "source check", maxActive: 4, maxQueued: 20 });
 
 export interface SourceCheckUpdate {
   /** The answer's row. */
@@ -61,7 +66,7 @@ export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate
   }
 }
 
-/** Returns at once; the check runs in the background queue. */
+/** Returns at once; the check runs in {@link sourceCheckQueue}. */
 export function startSourceCheck(turn: CheckedTurn): void {
   const answeredAt = performance.now();
   const { hook, config, userId, messageId } = turn;
@@ -71,6 +76,12 @@ export function startSourceCheck(turn: CheckedTurn): void {
   const props = { botName: bot.name, userId, messageId };
 
   const tell = (update: Omit<SourceCheckUpdate, "messageId">): void => tellSourceCheck(hook, { messageId, ...update });
+
+  /** The database's code only: its message can quote the row, which holds the claims.
+   *  Nothing at a shutdown, which waits for no check before it closes the pool. */
+  const logDbError = (message: string, err: unknown): void => {
+    if (!sourceCheckQueue.stopped) log.error(message, { ...props, code: (err as { code?: string }).code ?? "unknown" });
+  };
 
   const finish = async (outcome: Outcome): Promise<void> => {
     let stored = false;
@@ -87,8 +98,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
         claimsVersion: outcome.claimsVersion,
       });
     } catch (err) {
-      // The database's code only: its message can quote the row, which holds the claims.
-      log.error("Source check not stored: {code}", { ...props, code: (err as { code?: string }).code ?? "unknown" });
+      logDbError("Source check not stored: {code}", err);
     }
     // Every later read finds no row, so this is what it says.
     if (!stored) return tell({ state: "none" });
@@ -99,8 +109,19 @@ export function startSourceCheck(turn: CheckedTurn): void {
   const notMade = (reason: "queue" | "time_up"): Outcome =>
     ({ status: "failed", reason, model: bot.model ?? config.claudeModel, ms: 0, claimsVersion: CLAIMS_VERSION });
 
+  /** False also when we cannot tell: a deleted text must not reach the model. */
+  const answerIsThere = (): Promise<boolean> => getMessageById(messageId).then(
+    (row) => row !== null,
+    (err) => {
+      logDbError("Source check not made, its answer could not be looked up: {code}", err);
+      return false;
+    },
+  );
+
+  if (sourceCheckQueue.stopped) return tell({ state: "none" });
   tell({ state: "running" });
-  const taken = runTrackedExtraction(async () => {
+  const taken = sourceCheckQueue.run(async () => {
+    if (!(await answerIsThere())) return tell({ state: "none" });
     // The page counts from the answer, so the wait for a place is part of the time.
     const limitMs = SOURCE_CHECK_LIMIT_MS - (performance.now() - answeredAt);
     if (limitMs <= 0) return finish(notMade("time_up"));
