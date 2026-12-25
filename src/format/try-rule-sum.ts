@@ -3,7 +3,8 @@
  * brackets, «the lower of … and …», «the higher of … and …», and at the end
  * «, at least …» and «, rounded down». Read by hand, one character after the
  * other, so a long row costs its length and no more. A name in a sum is a row
- * above it: there is no order to work out, and no circle.
+ * above it: there is no order to work out, and no circle. A sign after the
+ * second part of a choice is refused: brackets say what it belongs to.
  */
 
 import { scanNumber, WORD_CHAR, type WrittenNumber } from "./try-rule-number.ts";
@@ -120,7 +121,17 @@ export function parseSum(text: string, names: readonly string[], self: number): 
         // A sign that lacks before the «and», and not the «and».
         if (!joint && (pastX() || ((nameAt(i) || scanNumber(text, i)) && /\s(and|og)\s/i.test(text.slice(i))))) throw unread(true);
         if (!joint) throw new SumFault({ en: `needs «and» and a second part after «${said} ${cut(a.text)}»`, no: `trenger «og» og en del til etter «${said} ${cut(a.text)}»` });
-        const b = added();
+        skip();
+        const second = i;
+        const b = one();
+        const end = i;
+        // `the lower of A and B + C`: the sum can stand in the choice or after it.
+        if (signed(Object.keys(SIGNS), one)) {
+          while (signed(Object.keys(SIGNS), one));
+          if (pastX() || nameAt(i) || scanNumber(text, i)) throw unread(true);
+          const ways = [`${text.slice(from, second)}(${text.slice(second, i).trimEnd()})`, `(${text.slice(from, end)})${text.slice(end, i).trimEnd()}`];
+          throw new SumFault({ en: `can be read in two ways: write «${ways[0]}» or «${ways[1]}»`, no: `kan leses på to måter: skriv «${ways[0]}» eller «${ways[1]}»` });
+        }
         return { kind: "pick", higher, words: said, joint, a, b, text: text.slice(from, i).trim() };
       });
     }
@@ -137,15 +148,24 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     if (!n.number.unit?.pre && isX(n.number.unit?.text)) afterX = text.length - text.slice(i).trimStart().length;
     return { kind: "number", number: n.number, text: n.number.text };
   };
+  /** One of `signs` and the part after it, or null when none stands here. */
+  const signed = (signs: readonly string[], next: () => Part): { sign: string; b: Part } | null => {
+    const sign = eat(signs);
+    if (!sign) return null;
+    const at = i - sign.length;
+    skip();
+    // A name can start with a sign.
+    if (Object.hasOwn(SIGNS, text[i] ?? "") && !nameAt(i)) throw new SumFault({ en: `has two signs in a row, «${cut(text.slice(at))}»: take one away, or put a number below 0 in brackets`, no: `har to tegn etter hverandre, «${cut(text.slice(at))}»: ta bort det ene, eller sett et tall under 0 i parentes` });
+    return { sign, b: next() };
+  };
   const chain = (next: () => Part, signs: readonly string[]) => (): Part => {
     skip();
     const from = i;
     let a = next();
     for (;;) {
-      const sign = eat(signs);
-      if (!sign) return a;
-      const b = next();
-      a = { kind: "sum", sign: SIGNS[sign]!, a, b, text: text.slice(from, i) };
+      const s = signed(signs, next);
+      if (!s) return a;
+      a = { kind: "sum", sign: SIGNS[s.sign]!, a, b: s.b, text: text.slice(from, i) };
     }
   };
   const multiplied = chain(one, ["×", "*", "/"]);

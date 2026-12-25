@@ -8,6 +8,7 @@
  */
 
 import { workOutRule } from "../format/try-rule-stops.ts";
+import { readerCellBold } from "../web/web-format.ts";
 import { componentsAsRead } from "./lint-story.ts";
 import type { LintFinding } from "./lint.ts";
 import type { WikiPageMeta } from "./store.ts";
@@ -18,7 +19,7 @@ export function checkTryRules(page: Pick<WikiPageMeta, "relPath">, rawContent: s
   if (!rawContent.includes("<TryRule")) return [];
   const { blocks, text, lineOf } = componentsAsRead(rawContent, "TryRule");
   return blocks.flatMap((block) => {
-    const read = workOutRule(block.children, text);
+    const read = workOutRule(block.children, text, readerCellBold);
     if (!("faults" in read)) return [];
     const title = text(block.attrs.title ?? "");
     return read.faults.map(({ en, table, row }): LintFinding => {

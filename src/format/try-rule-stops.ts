@@ -68,8 +68,8 @@ export function sliderStops(rule: Pick<TryRule, "range" | "examples" | "decimals
 }
 
 /** The rule in a `<TryRule>` body, worked out, or everything that keeps it from being drawn. */
-export function workOutRule(children: readonly Block[], text: (raw: string) => string, language: QuestionLanguage = "en"): WorkedRule | { faults: TryRuleFault[] } {
-  const rule = readTryRule(children, text, language);
+export function workOutRule(children: readonly Block[], text: (raw: string) => string, bold: (raw: string) => boolean, language: QuestionLanguage = "en"): WorkedRule | { faults: TryRuleFault[] } {
+  const rule = readTryRule(children, text, bold, language);
   if ("faults" in rule) return rule;
   const stops = sliderStops(rule);
   const { name, sum: answer } = rule.rows[rule.answer]!;

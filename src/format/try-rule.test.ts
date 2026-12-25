@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { readerCellText } from "../web/web-format.ts";
+import { readerCellBold, readerCellText } from "../web/web-format.ts";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
 import { decimalSign, scanNumber, settleNumber, type WrittenNumber } from "./try-rule-number.ts";
 import { workOutRule, type WorkedRule } from "./try-rule-stops.ts";
@@ -16,7 +16,7 @@ const table = (head: string, rows: string[]) => [`| ${head} |`, `|${"---|".repea
 const RULE = ["Weight | 0–20 kg", "Price per kg | $3", "Ceiling | $40", "By weight | Price per kg × Weight", "**Postage** | the lower of By weight and Ceiling"];
 const EXAMPLES = ["A small box | 5 kg | $15", "A heavy box | 18 kg | $40"];
 const block = (rule = RULE, examples = EXAMPLES, head = "Example | Weight | Postage") => `<TryRule title="What does the parcel cost?">\n\n${table("Name | Rule", rule)}\n\n${table(head, examples)}\n\n</TryRule>\n`;
-const read = (md: string, language: "en" | "no" = "en") => workOutRule(componentBlocks(parseBlocks(md), "TryRule")[0]!.children, readerCellText, language);
+const read = (md: string, language: "en" | "no" = "en") => workOutRule(componentBlocks(parseBlocks(md), "TryRule")[0]!.children, readerCellText, readerCellBold, language);
 const faults = (md: string) => {
   const r = read(md);
   return "faults" in r ? r.faults : [];
@@ -234,6 +234,64 @@ describe("sums", () => {
     // Both ways out are read.
     for (const way of ["Price × Weight, at least ($3 − $2)", "Postage − $2"]) expect(told(way, ["Weight", "Price", "Postage", "To pay"])).toEqual([]);
   });
+  test.each([
+    ["the lower of Price and Ceiling + $1", "the lower of Price and (Ceiling + $1)", "(the lower of Price and Ceiling) + $1", "lower of"],
+    ["The higher of Price and Ceiling − $1 × 2, at least 0", "The higher of Price and (Ceiling − $1 × 2)", "(The higher of Price and Ceiling) − $1 × 2", "higher of"],
+    ["the lower of Price and 40 % × Ceiling, rounded down", "the lower of Price and (40 % × Ceiling)", "(the lower of Price and 40 %) × Ceiling", "lower of"],
+    ["$2 + the lower of Price and Ceiling / 2", "the lower of Price and (Ceiling / 2)", "(the lower of Price and Ceiling) / 2", "lower of"],
+    ["($2 + the lower of Price and Ceiling / 2 ) × 3", "the lower of Price and (Ceiling / 2)", "(the lower of Price and Ceiling) / 2", "lower of"],
+    ["the lower of Price and the higher of $2 and Ceiling+$1", "the higher of $2 and (Ceiling+$1)", "(the higher of $2 and Ceiling)+$1", "higher of"],
+    ["det laveste av Price og Ceiling + $1", "det laveste av Price og (Ceiling + $1)", "(det laveste av Price og Ceiling) + $1", "laveste av"],
+    ["det høyeste av Price og Ceiling − $1, minst 0", "det høyeste av Price og (Ceiling − $1)", "(det høyeste av Price og Ceiling) − $1", "høyeste av"],
+  ])("a sign after the second part of a choice asks for brackets: %s", (text, last, whole, words) => {
+    const [en, no] = told(text);
+    expect(en).toBe(`can be read in two ways: write «${last}» or «${whole}»`);
+    expect(no).toBe(`kan leses på to måter: skriv «${last}» eller «${whole}»`);
+    expect(en).toContain(words);
+    // Both ways are read, and are two different sums.
+    const numbers = [last, whole].map((way) => {
+      const s = parseSum(way, BOX, 3);
+      settle(numbersIn(s));
+      return [[0.2, 40], [36, 40], [100, 40], [36, 0.5]].map(([price, ceiling]) => sumValue(s, [12, price!, ceiling!, 0]));
+    });
+    expect(numbers[0]).not.toEqual(numbers[1]);
+  });
+  test("a sign that lacks after such a choice is told first, and a choice inside the first part has its own two ways", () => {
+    for (const last of ["3 x Weight", "Price x Weight"]) expect(told(`the lower of Price and Ceiling + ${last}`)[0]).toBe("has the letter x before «Weight», where a sign belongs: write ×");
+    expect(told("the lower of Price and Ceiling + $1 Weight")[0]).toBe("has «Weight» with no sign before it, such as × or +");
+    expect(told("the lower of the higher of Price and $2 + $1 and Ceiling")[0]).toBe("can be read in two ways: write «the higher of Price and ($2 + $1)» or «(the higher of Price and $2) + $1»");
+  });
+  test.each([
+    ["the lower of Price + $1 and Ceiling", 37],
+    ["the lower of Price × 2 and Ceiling, at least $50", 50],
+    ["$1 + the lower of Price and Ceiling", 37],
+    ["the lower of Price and Ceiling, rounded down", 36],
+    ["the lower of Price and the higher of $2 and Ceiling", 36],
+    ["(the lower of Price and Ceiling) − $1", 35],
+  ])("a choice that reads in one way needs no brackets: %s", (text, want) => {
+    const s = parseSum(text, BOX, 3);
+    settle(numbersIn(s));
+    expect(sumValue(s, [12, 36, 40, 0])).toBe(want);
+  });
+  test.each([
+    ["Price -- 5", "-- 5"],
+    ["Price − −5", "− −5"],
+    ["Price + -5", "+ -5"],
+    ["Price × -5", "× -5"],
+    ["Price ** 2", "** 2"],
+    ["Price - - Weight", "- - Weight"],
+    ["the lower of Price and Ceiling -- 5", "-- 5"],
+  ])("two signs in a row are told: %s", (text, signs) => {
+    expect(told(text)).toEqual([`has two signs in a row, «${signs}»: take one away, or put a number below 0 in brackets`, `har to tegn etter hverandre, «${signs}»: ta bort det ene, eller sett et tall under 0 i parentes`]);
+  });
+  test("a minus before a number is read at the start and after a bracket, and a name can start with a sign", () => {
+    const value = (text: string, names = BOX) => {
+      const s = parseSum(text, names, names.length - 1);
+      settle(numbersIn(s));
+      return sumValue(s, [12, 36, 40, 0]);
+    };
+    expect([value("−5 + Price"), value("Price + (−5)"), value("Price × (-2)"), value("the higher of -5 and Weight"), value("Price - -off", ["Weight", "Price", "-off", "Postage"])]).toEqual([31, 31, -72, 12, -4]);
+  });
   test("20 brackets inside each other are read", () => {
     expect(sum(`${"(".repeat(20)}2${")".repeat(20)}`)).toBe(2);
   });
@@ -316,7 +374,7 @@ describe("a rule that is drawn", () => {
     expect(named(w)).toEqual([["2", 0, 0], ["Weeks", w.stops.length - 1, 12]]);
   });
   test("two parts that are one number along the slider are one stretch, whatever the noise of their fractions", () => {
-    const w = worked(block(["Days | 0–12", "Part | Days / 7", "**Answer** | the higher of Part and Days / 14 × 2"], ["Seven | 7 | 1", "Two | 12 | 1.71"], "Example | Days | Answer"));
+    const w = worked(block(["Days | 0–12", "Part | Days / 7", "**Answer** | the higher of Part and (Days / 14 × 2)"], ["Seven | 7 | 1", "Two | 12 | 1.71"], "Example | Days | Answer"));
     expect(named(w)).toEqual([["Part", 0, 0]]);
   });
 
@@ -332,7 +390,7 @@ describe("a rule that is drawn", () => {
       const few = () => `${upTo([long, 60][upTo(2)]!) + 1}`;
       const line = () => [`Days × ${(upTo(300) + 1) / 100} − ${upTo(long)}`, few(), `Days / ${upTo(20) + 1}`, "Days"][upTo(4)]!;
       const higher = upTo(3) === 0;
-      const sums = [upTo(2) ? few() : `Days × ${(upTo(90) + 1) / 100}`, `the ${higher ? "higher" : "lower"} of ${upTo(2) ? `Part and ${line()}` : `${line()} and Part`}${upTo(2) ? ", at least 0" : ""}${upTo(2) ? ", rounded down" : ""}`];
+      const sums = [upTo(2) ? few() : `Days × ${(upTo(90) + 1) / 100}`, `the ${higher ? "higher" : "lower"} of ${upTo(2) ? `Part and (${line()})` : `${line()} and Part`}${upTo(2) ? ", at least 0" : ""}${upTo(2) ? ", rounded down" : ""}`];
       const parsed = sums.map((s, i) => parseSum(s, NAMES, i + 1));
       for (const n of parsed.flatMap(numbersIn)) settleNumber(n, ".");
       const examples = Array.from({ length: 12 }, (_, i) => {
@@ -381,7 +439,7 @@ describe("a rule that is drawn", () => {
   });
 
   test("a unit that is also a row's name is a unit after a number, in both languages", () => {
-    const en = worked(block(["Days | 0–60 days", "Fee | $2", "**To pay** | Fee × (the higher of 0 days and Days − 14 days)"], ["Early | 13 days | $0", "Late | 20 days | $12", "On the day | 14 days | $0"], "Example | Days | To pay"));
+    const en = worked(block(["Days | 0–60 days", "Fee | $2", "**To pay** | Fee × (the higher of 0 days and (Days − 14 days))"], ["Early | 13 days | $0", "Late | 20 days | $12", "On the day | 14 days | $0"], "Example | Days | To pay"));
     expect(en.sets[0]!.stops[20]!.answer).toBe(12);
     const no = worked(block(["Dager | 0–60 dager", "Gebyr | 2 kr", "**Å betale** | Gebyr × (Dager − 14 dager), minst 0"], ["Tidlig | 13 dager | 0 kr", "Sent | 20 dager | 12 kr", "I tide | 14 dager | 0 kr"], "Eksempel | Dager | Å betale"), "no");
     expect(no.sets[0]!.stops[20]!.answer).toBe(12);
@@ -611,7 +669,7 @@ describe("a rule that is not drawn", () => {
   });
 
   test("a part that takes over again and again is no picture", () => {
-    const found = faults(block(["Days | 0–100 days", "Weeks | Days / 7, rounded down", "**Pages** | the lower of Weeks × 7 and Days − 3"], ["Ten | 10 days | | 7 days", "Two weeks | 14 days | 2 days | 11 days"], "Example | Days | Weeks | Pages"));
+    const found = faults(block(["Days | 0–100 days", "Weeks | Days / 7, rounded down", "**Pages** | the lower of Weeks × 7 and (Days − 3)"], ["Ten | 10 days | | 7 days", "Two weeks | 14 days | 2 days | 11 days"], "Example | Days | Weeks | Pages"));
     expect(found.map((f) => [f.row, f.en])).toEqual([[2, "the row «Pages» changes more than 12 times which part decides, and that is no picture"]]);
     expect(found[0]!.no).toStartWith("raden «Pages» skifter mer enn 12 ganger");
   });

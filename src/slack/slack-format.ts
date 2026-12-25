@@ -24,7 +24,7 @@ import {
   replaceMarkdownLinks,
   stripTagShapesNoNul,
 } from "../format/linear-scan.ts";
-import { statusRows } from "../format/report-top.ts";
+import { statusRows, visibleText } from "../format/report-top.ts";
 import { questionLeadText } from "../format/question.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { blockFileLine, parseQueryAttrs, queryLead, queryResultLine, renderCodeSpans } from "../format/query-block.ts";
@@ -186,8 +186,10 @@ const slackRenderer: BlockRenderer = {
         return children;
       // One plain line per row, other blocks in place.
       // The two tables as written, under the title: only the wiki reader draws a rule.
-      case "TryRule":
-        return attrs.title ? `*${renderInline(attrs.title)}*\n${children}` : children;
+      case "TryRule": {
+        const title = visibleText(attrs.title ?? "");
+        return title ? `*${slackLiteral(title)}*\n${children}` : children;
+      }
       // The edge table as written: only the wiki reader draws the map.
       case "SystemMap":
       // The two tables as written: only the wiki reader draws a story.

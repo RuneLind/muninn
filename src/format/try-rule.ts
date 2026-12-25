@@ -88,7 +88,6 @@ export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: number, own
 }
 
 const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
-const isBold = (raw: string) => /^(\*\*|__)(?=\S)[^]*\S\1$/.test(raw.trim());
 const shorter = (s: string) => (s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s);
 
 /** One value written as a table does, for a fault's sentence, with at least `decimals`. */
@@ -100,10 +99,10 @@ export function showValue(rule: Pick<TryRule, "format">, value: number, unit: st
 
 /**
  * The rule in a `<TryRule>` body, or everything that keeps it from being drawn.
- * `text` is a cell as the text the reader prints. `language` picks the decimal
- * sign when the tables write none.
+ * `text` is a cell as the text the reader prints, `isBold` whether it prints all
+ * of the cell in bold. `language` picks the decimal sign when the tables write none.
  */
-export function readTryRule(children: readonly Block[], text: (raw: string) => string, language: QuestionLanguage): TryRule | { faults: TryRuleFault[] } {
+export function readTryRule(children: readonly Block[], text: (raw: string) => string, isBold: (raw: string) => boolean, language: QuestionLanguage): TryRule | { faults: TryRuleFault[] } {
   const print = (raw: string) => text(raw).replace(UNSEEN, "").replace(/\s+/g, " ").normalize("NFC").trim();
   const placed = tablesOf(children, print);
   if ("faults" in placed) return placed;

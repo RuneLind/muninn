@@ -31,6 +31,8 @@ interface TryRuleViewInput {
   language: QuestionLanguage;
   /** A cell as the text the reader prints. */
   text: (raw: string) => string;
+  /** Whether the reader prints all of a cell in bold. */
+  bold: (raw: string) => boolean;
   blocks: (blocks: readonly Block[]) => string;
 }
 export type TryRuleViewRenderer = (input: TryRuleViewInput) => string;
@@ -84,7 +86,7 @@ const PATTERNS = 4;
 
 export function tryRuleViewHtml(input: TryRuleViewInput): string {
   const L: Labels = WORDS[input.language];
-  const worked = workOutRule(input.children, input.text, input.language);
+  const worked = workOutRule(input.children, input.text, input.bold, input.language);
   if ("faults" in worked) {
     const f = worked.faults[0]!;
     const title = input.title ? `<p class="try-title" ${RO}><strong>${escapeHtml(input.title)}</strong></p>` : "";

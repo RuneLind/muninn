@@ -264,6 +264,23 @@ describe("the browser's part", () => {
   });
 });
 
+describe("the name in bold", () => {
+  const NAMES = ["**Postage**", "***Postage***", "_**Postage**_", "** Postage **", "**`Postage`**", "**[[box\\|Postage]]**", "**Post** **age**", "__Postage__", "`**Postage**`", "**Postage", "*Postage*", "**Postage** (all)", "**Post** and **age**"];
+  test.each(NAMES)("%s is the answer exactly when the reader draws all of it in bold", (name) => {
+    const md = block("", [...PARCEL_RULE.slice(0, -1), `${name} | the lower of By weight and Ceiling`], `Example | Weight | ${name}`, ["A small box | 5 kg | $15", "A heavy box | 18 kg | $40"]);
+    const d = open(reader(md));
+    const cell = all(d, "table")[0]!.querySelector("tr:last-child td")!;
+    const bold = all(cell, "strong").map((e) => e.textContent).join("").replace(/\s/g, "") === cell.textContent!.replace(/\s/g, "");
+    expect([name, all(d, "section.try").length === 1]).toEqual([name, bold]);
+    if (!bold) expect(words(d, ".try-fault")[0]).toContain("has no row in bold");
+  });
+  test("a name with underscores beside the answer is no second answer", () => {
+    const d = open(reader(block("", ["Weight | 0–20 kg", "__proto__ | $3", "**Postage** | __proto__ × Weight"], "Example | Weight | Postage", ["A small box | 5 kg | $15"])));
+    expect(words(d, ".try-fault")).toEqual([]);
+    expect(all(d, "section.try")).toHaveLength(1);
+  });
+});
+
 describe("every other surface has the two tables", () => {
   test("a peek and Discuss leave the picture out and show the tables", () => {
     const d = open(reader(`## The post\n\n${PARCEL}`));
@@ -288,6 +305,30 @@ describe("every other surface has the two tables", () => {
     expect(formatTelegramHtml(PARCEL)).toStartWith("<b>What does the parcel cost?</b>\n");
     expect(formatSlackMrkdwn(PARCEL)).toStartWith("*What does the parcel cost?*\n");
     for (const out of [formatTelegramHtml(PARCEL.replace(/ title="[^"]*"/, "")), formatSlackMrkdwn(PARCEL.replace(/ title="[^"]*"/, ""))]) expect(out).not.toMatch(/undefined|<b><\/b>|\*\*/);
+  });
+  const titled = (title: string) => PARCEL.replace(/title="[^"]*"/, () => `title="${title}"`);
+  const bare = PARCEL.replace(/ title="[^"]*"/, "");
+  test("the title above the tables is the text the reader prints", () => {
+    const heads = (title: string) => [
+      /^<b>(.*)<\/b>\n/.exec(formatTelegramHtml(titled(title)))?.[1],
+      /^\*(.*)\*\n/.exec(formatSlackMrkdwn(titled(title)))?.[1],
+      /^<div[^>]*><strong>(.*?)<\/strong><\/div>/.exec(formatEmailHtml(titled(title)))?.[1],
+    ];
+    for (const title of ["A **bold** `code` title", "What does a [[box|parcel]] cost?", "***A*** [box](https://example.com) and [[Late]]", "What does <b>it</b> cost"]) {
+      const shown = words(open(reader(titled(title))), ".vc-caption")[0]!;
+      expect([title, ...heads(title)]).toEqual([title, shown, shown, shown]);
+    }
+  });
+  test.each([" ", "", "** **"])("a title with no text is no heading: «%s»", (title) => {
+    expect([formatTelegramHtml, formatSlackMrkdwn, formatEmailHtml].map((f) => f(titled(title)))).toEqual([formatTelegramHtml, formatSlackMrkdwn, formatEmailHtml].map((f) => f(bare)));
+    expect(formatEmailHtml(bare)).toStartWith("<table");
+  });
+  test("what is left of markup in a title is text on each surface", () => {
+    const quoted = titled("5 < 6 & <!channel> <img src=x onerror=go() 'a' _b &quot;b&quot; &lt;i&gt;");
+    const [telegram, slack, email] = [formatTelegramHtml, formatSlackMrkdwn, formatEmailHtml].map((f) => f(quoted).split("\n")[0]!.split("</div>")[0]!);
+    expect(telegram).toBe("<b>5 &lt; 6 &amp; &lt;img src=x onerror=go() 'a' _b &quot;b&quot; &lt;i&gt;</b>");
+    expect(slack).toBe("*5 &lt; 6 &amp; &lt;img src=x onerror=go() 'a' \uFF3Fb \"b\" &lt;i&gt;*");
+    expect(email).toEndWith("<strong>5 &lt; 6 &amp; &lt;img src=x onerror=go() 'a' _b &quot;b&quot; &lt;i&gt;</strong>");
   });
   test("the chat's bundle carries none of the view", async () => {
     const built = await Bun.build({ entrypoints: [new URL("../chat/views/components/web-format-browser.ts", import.meta.url).pathname], target: "browser" });

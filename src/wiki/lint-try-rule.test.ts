@@ -66,6 +66,10 @@ describe("lint check 34 (try-rule)", () => {
       expect(checkPageText({ relPath: "notes/post.mdx", culled: true }, text, []).filter((f) => f.check === "try-rule")).toEqual([]);
     }
   });
+  test("a name is in bold as the reader draws it, with a link in it or with underscores round it", () => {
+    expect(lint(change(18, "| **[[box\\|Postage]]** | the lower of By weight and Ceiling |"))).toEqual([]);
+    expect(lint(change(18, "| __Postage__ | the lower of By weight and Ceiling |"))).toEqual([[12, expect.stringContaining("has no row in bold")]]);
+  });
   test("a rule with no closing tag is text: no picture, and no finding", () => {
     const text = PAGE.slice(0, -1).join("\n");
     expect(checkPageText(page, text, []).filter((f) => f.check === "try-rule")).toEqual([]);

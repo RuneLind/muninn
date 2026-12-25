@@ -804,6 +804,13 @@ export function readerCellText(raw: string): string {
   return htmlText(withoutFactChrome(renderInlineWith(raw, false))).replace(/\s+/g, " ").trim();
 }
 
+/** Whether the reader prints all of `raw` in bold, read off its own render. */
+export function readerCellBold(raw: string): boolean {
+  const html = withoutFactChrome(renderInlineWith(raw, false));
+  const rest = html.replace(/<strong>.*?<\/strong>/gs, "");
+  return rest !== html && htmlText(rest).trim() === "";
+}
+
 /** {@link readerCellText}, each wikilink of the call in progress as its text. */
 const linkedCellText = (raw: string): string => peekText(readerCellText(raw)).trim();
 
@@ -1316,6 +1323,7 @@ function tryRuleBlockHtml(attrs: Record<string, string>, rawChildren: Block[], c
       title: visibleText(peekText(attrs.title ?? "")).trim(),
       language: currentLanguage,
       text: linkedCellText,
+      bold: readerCellBold,
       blocks: (blocks) => renderBlocks([...blocks], webRenderer),
     }) ?? children
   );
