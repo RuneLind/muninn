@@ -54,6 +54,8 @@ const nb = {
   backToAnswer: "Tilbake til svaret",
   opening: "Åpner siden …",
   changed: "Fant ikke setningen her. Siden er trolig endret etter at svaret ble sjekket.",
+  gone: "Siden finnes ikke lenger i wikien.",
+  notNow: "Siden kunne ikke åpnes nå. Prøv igjen om litt.",
   refused: "Siden kan ikke vises her. Den åpnes i en ny fane.",
 };
 
@@ -97,6 +99,8 @@ const en: typeof nb = {
   backToAnswer: "Back to the answer",
   opening: "Opening the page …",
   changed: "The sentence was not found here. The page has probably changed since the answer was checked.",
+  gone: "The page is not in the wiki any more.",
+  notNow: "The page could not be opened now. Try again in a while.",
   refused: "The page cannot be shown here. It opens in a new tab.",
 };
 

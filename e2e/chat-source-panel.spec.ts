@@ -12,9 +12,9 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type FrameLocator, type Page } from "@playwright/test";
+import { test, expect, type FrameLocator, type Page, type Route } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
@@ -152,6 +152,13 @@ const mark = (page: Page, a: Answer, index: number) => bubble(page, a.id).locato
 const lit = (page: Page) => page.locator("#inspectorSources .src-card.is-on");
 const inFrame = (page: Page): FrameLocator => page.frameLocator(".src-over iframe");
 const marks = (page: Page) => inFrame(page).locator("mark.src-place");
+const PANEL = /\/wiki\?.*panel=1/;
+/** Presses a number, and then the button on its card. */
+async function showPage(page: Page, a: Answer, index: number): Promise<void> {
+  await mark(page, a, index).click();
+  await lit(page).getByRole("button", { name: /Show the place/ }).click();
+}
+const goTo = (page: Page, thread: string) => page.locator(".thread-item").getByText(thread, { exact: true }).click();
 const numbered = (c: CheckedClaim) => c.mark === "full" || c.mark === "half" || c.mark === "red";
 
 /** The place that is marked in the frame: its text, its heading, and whether it is on the screen. */
@@ -313,7 +320,8 @@ test("a page that was changed: the card stays, and one line says so", async ({ p
 });
 
 test("a server that refuses the frame: the card opens the page in a new tab, and says so", async ({ page, context }) => {
-  await context.route(/\/wiki\?.*panel=1/, async (route) => {
+  await newThread("elsewhere");
+  await context.route(PANEL, async (route) => {
     const res = await route.fetch();
     await route.fulfill({ response: res, headers: { ...res.headers(), "x-frame-options": "DENY" } });
   });
@@ -329,6 +337,144 @@ test("a server that refuses the frame: the card opens the page in a new tab, and
   // The next one does not try again.
   await mark(page, a, 4).click();
   await expect(lit(page).getByRole("button", { name: /Show the place/ })).toHaveCount(0);
+  // Until a thread is opened anew: a login that ran out looks the same, and it passes.
+  await context.unroute(PANEL);
+  await goTo(page, "elsewhere");
+  await expect(page.locator(".msg-bot")).toHaveCount(0);
+  await goTo(page, "answered");
+  await showPage(page, a, 1);
+  expect((await markedPlace(page)).text).toContain("A small parcel costs 40 kr");
+});
+
+const NOT_NOW = "The page could not be opened now. Try again in a while.";
+const once = (page: Page, url: RegExp, answer: (route: Route) => Promise<void>) => page.route(url, answer, { times: 1 });
+
+for (const [what, url, status, body] of [
+  ["the frame got a 502", PANEL, 502, "Bad gateway"],
+  ["the frame got a sign-in page", PANEL, 200, "<p>Sign in</p>"],
+  ["the reader's own read got a 500", /\/api\/wiki\/page\?/, 500, '{"error":"database is away"}'],
+  ["the reader's own read got a 401", /\/api\/wiki\/page\?/, 401, '{"error":"unauthorized"}'],
+  ["the reader's own read was cut", /\/api\/wiki\/page\?/, 0, ""],
+  ["the reader's list of pages got a 500", /\/api\/wiki\/pages\?/, 500, '{"error":"database is away"}'],
+] as const) {
+  test(`a page that could not be opened, ${what}: it says so, and the next press tries again`, async ({ page }) => {
+    await openAnswered(page);
+    const a = answers[0]!;
+    const fail = () => once(page, url, (r) => (status ? r.fulfill({ status, body, contentType: "text/html" }) : r.abort()));
+    await fail();
+    await showPage(page, a, 1);
+    await expect(page.locator(".src-over-line")).toHaveText(NOT_NOW);
+    await expect(page.locator(".src-over iframe")).toHaveCount(0);
+    await expect(page.locator(".src-over").getByRole("link", { name: "Open the page in a new tab" })).toBeVisible();
+    // The same number, with the page view still open.
+    await mark(page, a, 1).click();
+    await markedPlace(page);
+    await expect(page.locator(".src-over-line")).toBeEmpty();
+    await page.getByRole("button", { name: "All sources" }).click();
+    // And from the card, which has learnt nothing from it.
+    await fail();
+    await showPage(page, a, 4);
+    await expect(page.locator(".src-over-line")).toHaveText(NOT_NOW);
+    await page.getByRole("button", { name: "All sources" }).click();
+    await expect(lit(page).locator(".src-note")).toHaveCount(0);
+    await showPage(page, a, 4);
+    await markedPlace(page);
+  });
+}
+
+test("a slow page has fifteen seconds, and then it could not be opened", async ({ page }) => {
+  await page.clock.install();
+  await openAnswered(page);
+  const a = answers[0]!;
+  const held: Route[] = [];
+  await page.route(PANEL, async (r) => { held.push(r); });
+  await showPage(page, a, 1);
+  await expect.poll(() => held.length).toBe(1);
+  await page.clock.fastForward(9_000);
+  await page.clock.runFor(200);
+  await expect(page.locator(".src-over-line")).toHaveText("Opening the page …");
+  await expect(page.locator(".src-over").getByRole("link", { name: "Open the page in a new tab" })).toBeVisible();
+  await held[0]!.continue();
+  await markedPlace(page);
+  await page.getByRole("button", { name: "All sources" }).click();
+  await showPage(page, a, 4);
+  await expect.poll(() => held.length).toBe(2);
+  await page.clock.fastForward(15_000);
+  await expect(page.locator(".src-over-line")).toHaveText(NOT_NOW);
+  await expect(page.locator(".src-over iframe")).toHaveCount(0);
+});
+
+test("a page that is gone: the panel and the card say so", async ({ page }) => {
+  await openAnswered(page);
+  const file = path.join(wiki, "concepts/Changes.md");
+  const scan = () => page.request.get(`${BASE}/api/wiki/pages?wiki=${LIBRARY}&refresh=1`);
+  unlinkSync(file);
+  try {
+    await scan();
+    const a = answers[4]!;
+    await showPage(page, a, 0);
+    await expect(page.locator(".src-over-line")).toHaveText("The page is not in the wiki any more.");
+    await expect(page.locator(".src-over iframe")).toHaveCount(0);
+    await page.getByRole("button", { name: "All sources" }).click();
+    await expect(lit(page).locator("mark")).toHaveText("The blue van drives on Fridays.");
+    await expect(lit(page).locator(".src-note")).toHaveText("The page is not in the wiki any more.");
+  } finally {
+    writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!);
+    await scan();
+  }
+  await lit(page).getByRole("button", { name: /Show the place/ }).click();
+  expect((await markedPlace(page)).text).toBe("The blue van drives on Fridays.");
+});
+
+test("a page that is closed is taken away, and opened again it is a fresh one", async ({ page }) => {
+  await newThread("elsewhere too");
+  await openAnswered(page);
+  let loads = 0;
+  page.on("request", (r) => { if (PANEL.test(r.url())) loads++; });
+  const frames = page.locator(".src-over iframe");
+  const steps = await page.evaluate(() => history.length);
+  const a = answers[4]!;
+  await showPage(page, a, 0);
+  await markedPlace(page);
+  // Another card on the page that is open moves the mark only.
+  await mark(page, a, 1).click();
+  expect((await markedPlace(page)).text).toBe("The green van is out of use.");
+  expect(loads).toBe(1);
+  await page.getByRole("button", { name: "All sources" }).click();
+  await expect(frames).toHaveCount(0);
+
+  const file = path.join(wiki, "concepts/Changes.md");
+  writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!.replace("The green van is out of use.", "The green van is back."));
+  try {
+    await lit(page).getByRole("button", { name: /Show the place/ }).click();
+    await expect(page.locator(".src-over-line")).toHaveText(/^The sentence was not found here/);
+    await expect(inFrame(page).locator(".wiki-article")).toContainText("The green van is back.");
+  } finally {
+    writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!);
+  }
+  // A new choice of theme reaches the page that is open now.
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await expect(inFrame(page).locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.keyboard.press("Escape");
+  await expect(frames).toHaveCount(0);
+
+  // Closed while it is still on its way.
+  let held: Route | undefined;
+  await once(page, PANEL, async (r) => { held = r; });
+  await showPage(page, a, 0);
+  await expect.poll(() => !!held).toBe(true);
+  await page.getByRole("button", { name: "All sources" }).click();
+  await expect(frames).toHaveCount(0);
+  // Not awaited: the browser has let the request go, and then this never ends.
+  void held!.continue().catch(() => {});
+  await showPage(page, a, 0);
+  await markedPlace(page);
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+
+  // The thread is left with the page open. The list of threads is hidden then, so the press is sent by hand.
+  await page.locator(".thread-item", { hasText: "elsewhere too" }).dispatchEvent("click");
+  await expect(page.locator(".src-over")).toBeHidden();
+  await expect(frames).toHaveCount(0);
 });
 
 test("by keyboard: Enter goes to the card, Escape back to the number, also from inside the page", async ({ page }) => {

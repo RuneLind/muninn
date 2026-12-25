@@ -57,8 +57,8 @@ export function makeSourcePanel(host: Host) {
   let refused = false;
   /** How far down the side column was when the page came over it. */
   let sideAt = 0;
-  /** What was learnt of a place when its page was opened. */
-  const learnt = new Map<string, PageOutcome>();
+  /** What was learnt of a place when its page was opened. A load that failed says nothing of it. */
+  const learnt = new Map<string, "shown" | "changed" | "gone">();
   const placeOf = (card: SourceCard) => JSON.stringify([pageUrl(card.place, false), card.place.heading, card.place.around.sentence]);
 
   // ── The page beside the answer ──
@@ -77,9 +77,12 @@ export function makeSourcePanel(host: Host) {
     if (e.key === "Escape") { e.stopPropagation(); closePage(); }
   });
 
+  const said = (outcome: PageOutcome | undefined) =>
+    outcome === "changed" ? t.changed : outcome === "gone" ? t.gone : outcome === "failed" ? t.notNow : "";
+
   const cardHost: CardHost = {
     t,
-    note: (card) => (refused ? t.refused : learnt.get(placeOf(card)) === "changed" ? t.changed : ""),
+    note: (card) => (refused ? t.refused : said(learnt.get(placeOf(card)))),
     refused: () => refused,
     open: openPage,
   };
@@ -101,9 +104,9 @@ export function makeSourcePanel(host: Host) {
     });
     back.focus({ preventScroll: true });
     frame.show(card.place, title, (outcome) => {
-      learnt.set(placeOf(card), outcome);
-      line.textContent = outcome === "changed" ? t.changed : "";
-      if (outcome !== "refused") return;
+      line.textContent = said(outcome);
+      if (outcome === "failed") return;
+      if (outcome !== "refused") return void learnt.set(placeOf(card), outcome);
       // Every page comes from the same server: no other one will open either.
       refused = true;
       closePage(true);
@@ -128,7 +131,7 @@ export function makeSourcePanel(host: Host) {
 
   function closePage(toCard = false): void {
     if (!open) return;
-    frame.stop();
+    frame.close();
     keepMark(() => {
       open = null;
       over.hidden = true;
@@ -394,8 +397,10 @@ export function makeSourcePanel(host: Host) {
     refresh: () => draw(),
     /** The thread is left: nothing of it stays open. */
     left(): void {
+      // A login that ran out looks like a refusal, and it passes.
+      refused = false;
       if (open) {
-        frame.stop();
+        frame.close();
         open = null;
         over.hidden = true;
         coverPage();

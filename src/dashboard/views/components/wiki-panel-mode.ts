@@ -8,6 +8,8 @@ import { CULL_GO_ATTR } from "./wiki-cull-view.ts";
 import { SEL_BAR_ID, SEL_MENU_ID } from "./wiki-selection-menu-model.ts";
 
 export const WIKI_PANEL_CLASS = "wiki-panel";
+/** On the reader's line in place of a page it could not show: `gone` when the wiki has no such page, else `failed`. */
+export const WIKI_LOAD_ERROR_ATTR = "data-load-error";
 
 export function wikiPanelStyles(): string {
   const b = `body.${WIKI_PANEL_CLASS}`;

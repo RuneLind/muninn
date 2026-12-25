@@ -409,6 +409,7 @@ import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
 import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
+import { WIKI_LOAD_ERROR_ATTR } from "./wiki-panel-mode.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -1525,8 +1526,12 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry(target);
+  let status = 0;
   fetch(url)
-    .then((r) => r.json())
+    .then((r) => {
+      status = r.status;
+      return r.json();
+    })
     .then((data: WikiPageDetail) => {
       if (entry.superseded()) return;
       const view = data.error ? entry.fail() : entry.enter(data.meta.relPath || null);
@@ -1540,7 +1545,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
         document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state">${esc(data.error)}</div>`;
+          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${status === 404 ? "gone" : "failed"}">${esc(data.error)}</div>`;
         // The bar's lens switch is the previous page's; it goes with that article.
         removeLensSwitch(document.getElementById("wikiBreadcrumb"));
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
@@ -1729,7 +1734,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       removeGraph();
       consumeUrlLens();
       document.getElementById("articleWrap")!.innerHTML =
-        `<div class="wiki-empty-state">Failed to load page: ${esc(err.message)}</div>`;
+        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">Failed to load page: ${esc(err.message)}</div>`;
       removeLensSwitch(document.getElementById("wikiBreadcrumb"));
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
@@ -2344,7 +2349,8 @@ function applyPendingPages(): boolean {
  *  rendered successfully — a slow boot response must not bury a healed page. */
 function paintBootError(html: string): void {
   if (pagesRefresh.bootRendered) return;
-  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
+  document.getElementById("articleWrap")!.innerHTML =
+    `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${html}</div>`;
   // An open palette is still saying "Loading pages…".
   pagesLoadFailed = true;
   refreshFind();

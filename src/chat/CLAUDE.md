@@ -74,7 +74,8 @@ A press on a number shows the page's own sentence, and from there the page itsel
 - **Everything from a page or a model is set as text.** No `innerHTML` in these files.
 - **Who sees what.** Role `user` has the sources alone in the side column (`.sources-only`, set by the server): the Details and Agents panels and the trace link are hidden. Everybody else has a third tab, only where answers are checked.
 - **Under 1100 px** the side column is a drawer, the card stands under its paragraph and the page covers the chat. Under 800 px the list of threads is a drawer too. The frame has one place in the document, because moving it loads it again.
-- **The frame is `/wiki?…&panel=1`** (`wiki-panel-mode.ts`): the page alone, writing nothing to the browser's memory. Nothing but the mark is added to it. A server that refuses the frame makes every card a link to a new tab.
+- **The frame is `/wiki?…&panel=1`** (`wiki-panel-mode.ts`): the page alone, writing nothing to the browser's memory. Nothing but the mark is added to it. It lives only while the page view is open and shows a page; closed or failed, it is taken away, because a hidden reader goes on asking the server.
+- **Each outcome of opening a page says what happened** (`PageOutcome`). The reader marks a page it could not show with `data-load-error`: `gone` or `failed`. A failed load leaves no note on the card, and the next press tries again. Only a frame whose document the browser keeps from us is `refused`: then every card links to a new tab, until a thread is opened anew.
 - **A sentence is marked only where it surely stands:** under its stored heading, or, when that heading is gone, in the one place that has the words. `source-place.test.ts` holds the search to every piece `cutPage` can cut.
 
 ## ConversationType
