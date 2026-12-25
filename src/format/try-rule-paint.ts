@@ -168,7 +168,19 @@ export function wireTryRules(doc: Document, read: typeof tryRuleReader, format: 
   };
   // A finger that may be scrolling the page: nothing moves until it goes sideways
   // or is let go where it came down. `from` is the stop to go back to.
-  let finger: { id: number; area: Element; plot: HTMLElement; x: number; y: number; from: number; drags: boolean } | null = null;
+  let finger: { id: number; area: Element; plot: HTMLElement; x: number; y: number; from: number; drags: boolean; stops: boolean } | null = null;
+  // A page that coasts scrolls in every frame, at most 53 ms apart as measured. A finger
+  // that comes down within 150 ms of that `stops` the page, and is no tap.
+  const scrolled = new WeakMap<Node, number>();
+  doc.addEventListener("scroll", (e) => {
+    const page = e.target as Node;
+    scrolled.set(page, e.timeStamp);
+    if (finger && page.contains(finger.area)) finger.stops = true;
+  }, { capture: true, passive: true });
+  const coasts = (area: Element, now: number) => {
+    for (let at: Node | null = area; at; at = at.parentNode) if (now - (scrolled.get(at) ?? -Infinity) < 150) return true;
+    return false;
+  };
   // The picture's area stays in place while it is dragged in, and holds the pointer.
   doc.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch" && !e.isPrimary) {
@@ -180,7 +192,7 @@ export function wireTryRules(doc: Document, read: typeof tryRuleReader, format: 
     const plot = area ? plotOf(area) : null;
     if (!area || !plot || e.button !== 0) return;
     area.setPointerCapture(e.pointerId);
-    if (e.pointerType === "touch") finger = { id: e.pointerId, area, plot, x: e.clientX, y: e.clientY, from: stopNow(plot), drags: false };
+    if (e.pointerType === "touch") finger = { id: e.pointerId, area, plot, x: e.clientX, y: e.clientY, from: stopNow(plot), drags: false, stops: coasts(area, e.timeStamp) };
     else drag(area, plot, e.clientX);
   });
   doc.addEventListener("pointermove", (e) => {
@@ -200,7 +212,7 @@ export function wireTryRules(doc: Document, read: typeof tryRuleReader, format: 
   });
   doc.addEventListener("pointerup", (e) => {
     if (finger?.id !== e.pointerId) return;
-    if (!finger.drags) drag(finger.area, finger.plot, e.clientX);
+    if (!finger.drags && !finger.stops) drag(finger.area, finger.plot, e.clientX);
     finger = null;
   });
   // The browser took the finger, to scroll or for a gesture of its own.

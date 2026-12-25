@@ -101,6 +101,10 @@ const SEASON = rule(
   "Example | Weight | Postage",
   ["A small box | 5 kg | $15", "A heavy box | 18 kg | $40"],
 );
+// Names whose words are of unequal length: half of the name's width is not enough for two lines.
+const UNEVEN = ["Maximum reimbursement per year", "Høyeste foreldrebetaling per år", "Discounted neighbourhood price", "Of the internationalisation in it"];
+const uneven = (name: string) =>
+  rule(name, "Name | Rule", ["Weight | 0–20 kg", "Price per kg | $3", `${name} | $39`, "By weight | Price per kg × Weight", `**Postage** | the lower of By weight and ${name}`], "Example | Weight | Postage", ["A small box | 5 kg | $15", "A heavy box | 18 kg | $39"]);
 // A word that does not fit a phone, in every place a name is shown.
 const WORD = "Lagerplassfordelingsgrunnlagsendringskontroll";
 const WORDS = (cost: string) =>
@@ -123,6 +127,7 @@ const PAGES: Record<string, string> = {
   "notes/ferry.mdx": page("Ferry", FERRY),
   "notes/sale-end.mdx": page("Sale", SALE_END),
   "notes/season.mdx": page("Season", SEASON),
+  "notes/uneven.mdx": page("Uneven", UNEVEN.map(uneven).join("\n")),
 };
 const PAGES_NO: Record<string, string> = { "notes/loan.mdx": page("Lån", `${LOAN}${"\nMer om lån.\n".repeat(40)}`), "notes/rate.mdx": page("Rente", RATE), "notes/fee.mdx": page("Avgift", FEE), "notes/edge.mdx": page("Gebyr", EDGE), "notes/words.mdx": page("Ord", WORDS("15 kr")), "notes/words-fault.mdx": page("Ord", WORDS("16 kr").replace(WORD, WORD.repeat(3)).replace(`${WORD}en`, `${WORD.repeat(3)}en`)) };
 
@@ -364,6 +369,82 @@ test("no two texts of the picture touch, and each field has its name, from 320 t
   expect([...new Set(got)]).toEqual([]);
 });
 
+test("a name over a field has at most two lines and stays under the sentence, also when it decides and in a wider font", async ({ page: p }) => {
+  test.setTimeout(60_000);
+  await open(p, "notes/uneven.mdx");
+  /** Per rule and example: the lines of each name shown, and what is wrong with them. */
+  const look = () =>
+    p.evaluate(() => {
+      const rules = [...document.querySelectorAll<HTMLElement>("section.try")];
+      return [0, 1].map((example) =>
+        rules.map((el) => {
+          el.querySelectorAll<HTMLElement>(".try-example")[example]!.click();
+          const under = el.querySelector(".try-why")!.getBoundingClientRect().bottom;
+          return [...el.querySelectorAll<HTMLElement>(".try-name")].filter((n) => n.textContent && n.offsetHeight > 0).map((n) => {
+            const text = document.createRange();
+            text.selectNodeContents(n);
+            const tops = new Set([...text.getClientRects()].map((r) => Math.round(r.top)));
+            return { name: n.textContent!, lines: tops.size, wide: Math.round(text.getBoundingClientRect().width), high: n.offsetHeight, over: Math.min(n.getBoundingClientRect().top, ...tops) < under };
+          });
+        }),
+      );
+    });
+  const wrong: string[] = [];
+  const shown = new Set<string>();
+  for (const width of [648, 656, 680, 696, 704, 720, 1000, 1024, 1040, 1328, 1376, 1392, 1440, 1700]) {
+    await p.setViewportSize({ width, height: 900 });
+    const [first, last] = await look();
+    // Which part decides changes neither a name's lines nor its width.
+    if (JSON.stringify(first) !== JSON.stringify(last)) wrong.push(`${width}: not the same with each example`);
+    for (const n of [...first!, ...last!].flat()) {
+      shown.add(n.name);
+      if (n.lines > 2 || n.over) wrong.push(`${width}: ${n.name}, ${n.lines} lines${n.over ? ", over the sentence" : ""}`);
+    }
+  }
+  expect(wrong).toEqual([]);
+  expect([...shown].sort()).toEqual([...UNEVEN, "By weight"].sort());
+  // A font so wide that the names would take three lines: two are drawn.
+  await p.setViewportSize({ width: 1376, height: 900 });
+  await p.addStyleTag({ content: ".wiki-article .try-name { letter-spacing: 0.3em; }" });
+  const wide = (await look()).flat(2);
+  expect(wide.some((n) => n.lines > 2)).toBe(true);
+  expect(wide.filter((n) => n.high > 30 || n.over)).toEqual([]);
+});
+
+test("at the exact width the numbers need, either they or the list is shown, and whole", async ({ page: p }) => {
+  await p.setViewportSize({ width: 2560, height: 900 });
+  for (const [rel, title] of [["notes/close.mdx", "What does the crate cost?"], ["notes/uneven.mdx", UNEVEN[0]!]] as const) {
+    await open(p, rel);
+    const got = await ruleAt(p, title).evaluate((el: HTMLElement) => {
+      const draw = el.querySelector(".try-draw:not([hidden])")!;
+      const list = el.querySelector<HTMLElement>(".try-foot:not([hidden]) .try-list")!;
+      const texts = [...draw.querySelectorAll<HTMLElement>(".try-name, .try-border")];
+      const needOf = (e: HTMLElement) => parseFloat(e.style.getPropertyValue("--try-need"));
+      const area = () => draw.querySelector(".try-area")!.getBoundingClientRect().width;
+      el.style.maxWidth = "none";
+      const all = needOf(list);
+      const wrong: string[] = [];
+      const lists: string[] = [];
+      for (const need of new Set([all, ...texts.map(needOf)])) {
+        for (const off of [-0.5, -0.05, -1 / 64, 0, 1 / 64, 0.05, 0.5]) {
+          // A second time, because the room beside the picture is another on a phone's width.
+          for (let i = 0; i < 2; i++) el.style.width = `${el.getBoundingClientRect().width + need + off - area()}px`;
+          const at = `${need}${off < 0 ? "" : "+"}${off}, area ${area()}`;
+          if (Math.abs(area() - need - off) > 0.02) wrong.push(`${at}: not the width asked for`);
+          // Each is there whole, or not at all.
+          const parts = [...texts.map((e) => ({ e, has: e.matches(".try-name") ? e.clientHeight : e.clientWidth, whole: e.matches(".try-name") ? e.scrollHeight : e.scrollWidth })), { e: list, has: list.clientHeight, whole: list.scrollHeight }];
+          for (const { e, has, whole } of parts) if (has > 0 && has < whole) wrong.push(`${at}: ${has} of ${whole} px of ${e.textContent}`);
+          const there = parts.map((x) => x.has > 0);
+          if (there.at(-1) === there.slice(0, -1).every(Boolean)) wrong.push(`${at}: the list is ${there.at(-1) ? "there with" : "gone, and so are some of"} the numbers`);
+          if (need === all) lists.push(`${off > 0 ? "over" : "up to"}: ${there.at(-1)}`);
+        }
+      }
+      return { wrong, lists: [...new Set(lists)] };
+    });
+    expect(got, rel).toEqual({ wrong: [], lists: ["up to: true", "over: false"] });
+  }
+});
+
 /** A phone, with fingers: `[x, y]` each, in the page's px. */
 const phone = async (browser: Browser, url: string) => {
   const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -456,6 +537,78 @@ async function fingersInThePicture(browser: Browser, url: string) {
     await send("touchEnd");
     await says(s, "50 000 kr", "3 500 kr");
     expect((await box(area)).y).toBeCloseTo(r.y, 0);
+
+    // A tap right after it counts, also while something beside the picture's page scrolls.
+    await send("touchStart", at(0.2));
+    await send("touchEnd");
+    await says(s, "10 000 kr", "200 kr");
+    /** Scrolls the page, or a box of its own, a little in each frame until `stop()`, as after a swipe. */
+    const coast = (what: "page" | "box") =>
+      p.evaluate((what) => {
+        const w = window as unknown as { stop: () => void; downs: string[] };
+        const wrap = document.querySelector("#articleWrap");
+        let el = wrap && wrap.scrollHeight > wrap.clientHeight + 200 ? wrap : document.scrollingElement!;
+        if (what === "box") {
+          el = document.body.appendChild(document.createElement("div"));
+          el.setAttribute("style", "position:fixed;top:0;left:0;width:40px;height:40px;overflow:auto");
+          el.innerHTML = '<p style="height:9000px"></p>';
+        }
+        w.downs = [];
+        document.addEventListener("pointerdown", (e) => w.downs.push((e.target as Element).className), { once: true });
+        let [frame, by] = [0, 1];
+        const step = () => {
+          el.scrollTop += what === "box" ? 1 : (by = -by);
+          frame = requestAnimationFrame(step);
+        };
+        step();
+        w.stop = () => cancelAnimationFrame(frame);
+      }, what);
+    const stop = () => p.evaluate(() => (window as unknown as { stop: () => void }).stop());
+    const downs = () => p.evaluate(() => (window as unknown as { downs: string[] }).downs);
+    await coast("box");
+    await p.waitForTimeout(100);
+    await send("touchStart", at(0.6));
+    await send("touchEnd");
+    await says(s, "30 000 kr", "2 100 kr");
+    await stop();
+
+    // A finger that stops a page still moving is no tap, however long it stays; a drag to the side with it is one.
+    await coast("page");
+    await p.waitForTimeout(100);
+    // It stops at the finger: the page tells of no scrolling after it.
+    await p.evaluate(() => {
+      const w = window as unknown as { seen: number; stop: () => void };
+      w.seen = 0;
+      const silent = (e: Event) => e.stopImmediatePropagation();
+      addEventListener("pointerdown", () => (w.stop(), addEventListener("scroll", silent, true)), { capture: true, once: true });
+      addEventListener("pointerup", () => removeEventListener("scroll", silent, true), { once: true });
+    });
+    await send("touchStart", at(0.2));
+    await p.waitForTimeout(300);
+    await send("touchEnd");
+    expect(await downs()).toEqual(["try-area"]);
+    expect(await seen()).toBe(0);
+    await coast("page");
+    await p.waitForTimeout(100);
+    await send("touchStart", at(0.6));
+    await stop();
+    for (const share of [0.55, 0.45, 0.4]) await send("touchMove", at(share));
+    await send("touchEnd");
+    await says(s, "20 000 kr", "1 400 kr");
+    // Nor is one whose page the reader is told of only after the finger.
+    await p.waitForTimeout(300);
+    await p.evaluate(() => ((window as unknown as { seen: number }).seen = 0));
+    await send("touchStart", at(0.7));
+    await coast("page");
+    await p.waitForTimeout(100);
+    await stop();
+    await send("touchEnd");
+    expect(await seen()).toBe(0);
+    // Once it has stood still for a moment, a tap is a tap.
+    await p.waitForTimeout(300);
+    await send("touchStart", at(0.6));
+    await send("touchEnd");
+    await says(s, "30 000 kr", "2 100 kr");
   } finally {
     await context.close();
   }

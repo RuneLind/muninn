@@ -15,6 +15,7 @@ import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { formatNumber, tryRuleReader, wireTryRules, type NumberFormat, type TryRuleData } from "./try-rule-paint.ts";
+import { textWidthPx } from "./system-map-view.ts";
 import { packSeries } from "./try-rule-view.ts";
 
 // Invented rules only: a parcel service and a library.
@@ -196,6 +197,39 @@ describe("the picture", () => {
     expect(all(open(html), ".try-draw")).toHaveLength(12);
     expect(html.length).toBeLessThan(60_000);
     expect(Bun.gzipSync(html).length).toBeLessThan(6_000);
+  });
+});
+
+describe("the names over the fields", () => {
+  // Invented names of one to seven words, long and short words in every order the counter gives.
+  const EN = ["by", "neighbourhood", "price", "a", "reimbursement", "year", "of", "administrative", "fee", "in", "maximum"];
+  const NO = ["per", "foreldrebetaling", "sats", "i", "studentmedlemmer", "år", "og", "kontingent", "gebyr", "på", "høyeste"];
+  const names = [EN, NO].flatMap((words, l) => Array.from({ length: 21 }, (_, i) => `N${l}${i} ${Array.from({ length: i % 7 }, (_, k) => words[(i * 5 + k * (3 + (i % 4))) % words.length]).join(" ")}`.trim()));
+  const width = (text: string) => textWidthPx(text, 12);
+  /** The lines `name` takes as a browser fills them; a word wider than the line counts as two too many. */
+  const lines = (name: string, room: number) => {
+    let [count, line] = [1, ""];
+    for (const word of name.split(" ")) {
+      if (width(word) > room) return 3;
+      const longer = line ? `${line} ${word}` : word;
+      if (width(longer) > room) [count, line] = [count + 1, word];
+      else line = longer;
+    }
+    return count;
+  };
+
+  test("the width a name asks for gives it two lines, and it asks for no more than that", () => {
+    expect(new Set(names.map((n) => n.split(" ").length)).size).toBe(7);
+    const wrong: { over: string[]; more: string[] } = { over: [], more: [] };
+    for (const name of [...names, "Maximum reimbursement per year", "Høyeste foreldrebetaling per år", "Discounted neighbourhood price"]) {
+      const s = open(reader(PARCEL.replaceAll("Ceiling", name))).querySelector('.try-draw[data-try-set="0"]')!;
+      const style = all(s, ".try-name")[1]!.getAttribute("style")!;
+      const [share, need] = [/width:([\d.]+)%/, /--try-need:(\d+)px/].map((r) => Number(r.exec(style)![1])) as [number, number];
+      const room = (area: number) => (area * share) / 100 - 6;
+      if (lines(name, room(need + 1)) !== (name.includes(" ") ? 2 : 1)) wrong.over.push(name);
+      if (lines(name, room(need - 2)) !== 3) wrong.more.push(name);
+    }
+    expect(wrong).toEqual({ over: [], more: [] });
   });
 });
 

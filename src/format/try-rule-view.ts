@@ -72,8 +72,8 @@ const WORDS = {
 type Labels = (typeof WORDS)["en"];
 
 const RO = `${READER_ONLY_ATTR}=""`;
-/** The picture's area as the server guesses it, to place text: in a wide column, and the least and most it can be. */
-const AREA = { height: 190, wide: 440, least: 200, most: 1000 };
+/** The picture's area as the server guesses it, to place text: the least and most it can be. A name that needs more than `wide` is left to the list. */
+const AREA = { height: 190, wide: 500, least: 200, most: 1000 };
 /** The area's own coordinates: a stretched SVG, so the lines fit any width. */
 const BOX = 1000;
 const AXIS_PX = 11;
@@ -81,6 +81,9 @@ const FIELD_PX = 12;
 /** The borders' numbers are semibold, a little wider than `textWidthPx` says. */
 const BOLD = 1.1;
 const END = { px: 12, swatch: 24, line: 15, max: 150 };
+/** More than 0 where the area is wider than an element's `--try-need`, by so much that what it limits is there whole or
+ *  not at all. A browser counts in 1/64 px (1/60 in Firefox): the last term is no such number, so no width gives 0. */
+const ROOM = "(var(--try-area) - var(--try-need, 0px) - 0.0083px) * 9999999";
 /** Dash patterns, in turn, for the lines of the rule's parts. */
 const PATTERNS = 4;
 
@@ -313,8 +316,7 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
   // The fields, each with the name of what decides there, if it has room for it.
   const names = set.fields.map((f) => fieldName(rule, parts, hasChoice, f));
   // As for the numbers under the axis: the width the area needs before a name has its two lines.
-  const nameWidth = (s: string) => textWidthPx(s, FIELD_PX);
-  const needOf = (f: Field, name: string) => Math.ceil((Math.max(nameWidth(name) / 1.7, ...name.split(" ").map(nameWidth)) + 6) / (X(f.to) - X(f.from)));
+  const needOf = (f: Field, name: string) => Math.ceil((twoLinesPx(name) + 6) / (X(f.to) - X(f.from)));
   const fits = (f: Field, name: string) => needOf(f, name) <= AREA.wide;
   const needs = (px: number) => (px > 0 ? `--try-need:${px}px` : "");
   const place = (f: Field) => `left:${pct(X(f.from))};width:${pct(X(f.to) - X(f.from))}`;
@@ -375,6 +377,13 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
     : "";
   const left = Math.max(...tickText.map(axisWidth), past(0)) + 8;
   return { html, foot, gutters: [left, right, Math.max(8, past(1))] };
+}
+
+/** The narrowest a line can be for `name` to stand on two: the longer line at its best break. A lone word needs its whole width. */
+function twoLinesPx(name: string): number {
+  const words = name.split(" ");
+  const width = (from: number, to?: number) => textWidthPx(words.slice(from, to).join(" "), FIELD_PX);
+  return words.length < 2 ? width(0) : Math.min(...words.slice(1).map((_, i) => Math.max(width(0, i + 1), width(i + 1))));
 }
 
 function fieldName(rule: TryRule, parts: readonly Part[], hasChoice: boolean, f: Field): string {
@@ -460,9 +469,11 @@ export function tryRuleCss(scope: string): string {
     ${s} :is(.try-note, .try-why, div.try-room) { font-size: 0.9em; line-height: 1.5; font-variant-numeric: tabular-nums; color: var(--text-soft); }
     ${s} .try-draw, ${s} .try-range { display: grid; grid-template-columns: var(--try-l) minmax(0, 1fr) var(--try-r); }
     ${s} .try-draw[hidden], ${s} .try-foot[hidden], ${s} .try-note[hidden] { display: none; }
-    ${s} .try-band { grid-column: 2; position: relative; height: 2.6em; font-size: ${FIELD_PX}px; line-height: 1.25; color: var(--text-soft); }
-    ${s} .try-name { position: absolute; bottom: 3px; padding: 0 3px; box-sizing: border-box; text-align: center; overflow: hidden; max-height: calc((var(--try-area) - var(--try-need)) * 999); }
-    ${s} .try-name.try-now { color: var(--text-primary); font-weight: 600; }
+    ${s} .try-band { grid-column: 2; position: relative; height: calc(2.5em + 3px); font-size: ${FIELD_PX}px; line-height: 1.25; color: var(--text-soft); }
+    /* Two lines and no more, whatever the font: a third would stand on the sentence above. */
+    ${s} .try-name { position: absolute; bottom: 3px; padding: 0 3px; box-sizing: border-box; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: calc(${ROOM}); }
+    /* Drawn bolder, and no wider: a name with room for two lines keeps them. */
+    ${s} .try-name.try-now { color: var(--text-primary); -webkit-text-stroke: 0.4px currentColor; }
     ${s} .try-side { grid-column: 1; grid-row: 2; position: relative; font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
     ${s} .try-side span { position: absolute; right: 6px; transform: translateY(-50%); white-space: nowrap; }
     ${s} .try-area { grid-column: 2; grid-row: 2; position: relative; height: ${AREA.height}px; touch-action: pan-y; user-select: none; }
@@ -485,7 +496,7 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-swatch { width: 18px; height: 6px; }
     ${s} .try-ends .try-swatch { position: absolute; left: -${END.swatch - 4}px; top: calc(50% - 3px); }
     ${s} .try-under { grid-column: 2; grid-row: 3; position: relative; height: calc(1.7em + 4px); font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
-    ${s} .try-under span { position: absolute; top: 7px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; max-width: calc((var(--try-area) - var(--try-need, 0px)) * 999); }
+    ${s} .try-under span { position: absolute; top: 7px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; max-width: calc(${ROOM}); }
     ${s} .try-under .try-border { color: var(--text-primary); font-weight: 600; }
     ${s} .try-range, ${s} .try-examples, ${s} .try-own, ${s} .try .vc-ctl { display: none; }
     ${s} .try-range > * { grid-column: 2; }
@@ -513,7 +524,7 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-title { margin: 0.8rem 0 0.2rem; }
     @media screen {
       /* The names fit over the fields: where the borders' numbers do too, the list is for a screen reader. */
-      ${s} .try-all { margin: 0; overflow: hidden; max-height: calc((var(--try-need, 0px) - var(--try-area)) * 999); }
+      ${s} .try-all { margin: 0; overflow: hidden; max-height: calc(${ROOM} * -1); }
       /* Without its script the picture stands at the first example, over the tables. */
       :root:not(.try-js) ${s} .try > .vc-table { position: static !important; width: auto !important; height: auto !important; margin: 0 !important; clip-path: none !important; white-space: normal !important; overflow: auto !important; }
       .try-js ${s} .try-range { display: grid; }
