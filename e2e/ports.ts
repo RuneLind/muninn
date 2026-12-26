@@ -522,6 +522,11 @@ export const E2E_PORTS = {
   "chat-source-panel/nais": 3487,
   // The model service of that spec.
   "chat-source-panel/fake": 3475,
+  "chat-steps-and-header": 3490,
+  // The same chat on the shared instance, for an admin and for a teammate.
+  "chat-steps-and-header/nais": 3491,
+  // The model service of that spec.
+  "chat-steps-and-header/fake": 3492,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
 } as const;

@@ -173,10 +173,10 @@ test("the inspector's live tools are the running turn's, also when it began in t
 test("the inspector's last response is the one missed, not the one before it", async () => {
   const t = await plainThread();
   let last = 0;
-  const page = await openThread(t.id, { answer: (c) => (c.url.startsWith("/chat/context-usage/") ? Response.json(last ? { inputTokens: 10, outputTokens: last } : {}) : undefined) });
+  const page = await openThread(t.id, { answer: (c) => (c.url.startsWith("/chat/context-usage/") ? Response.json(last ? { messageId: `answer ${last}`, inputTokens: 10, outputTokens: last } : {}) : undefined) });
   const output = () => page.$("#insLastResponse")!.textContent!.match(/Output(\d+)/)?.[1];
   const turn = await startTurn("chat", t.id, "One?");
-  chatState.publishResponseMeta(await conversation(), { threadId: t.id, inputTokens: 10, outputTokens: 111, durationMs: 5, costUsd: 0, model: "m", numTurns: 1 });
+  chatState.publishResponseMeta(await conversation(), { threadId: t.id, messageId: "answer 111", inputTokens: 10, outputTokens: 111, durationMs: 5, costUsd: 0, model: "m", numTurns: 1 });
   await until("the live one", () => output() === "111");
   last = 222;
   const land = await missed(page, () => turn.end("First."));
