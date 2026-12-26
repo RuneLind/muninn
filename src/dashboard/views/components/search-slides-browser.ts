@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 /** Browser entrypoint of `/search/slides`. What comes from the server goes in as text, never as HTML. */
+import { SLIDE_KINDS, type SlideKind } from "../../../today/best-slide.ts";
 import type { SlideCard, SlideSearchAnswer } from "./slide-search-answer.ts";
 
 const PAGE = 48;
@@ -9,7 +10,9 @@ const WAIT_MS = 110;
 /** A pause this long ends a search: the next one gets its own step in the browser's history. */
 const PAUSE_MS = 1_500;
 
-const KINDS = [["", "All"], ["numbers", "With figures"], ["text", "Text"], ["code", "Code"], ["screen", "Screen recordings"]] as const;
+/** The kinds that have a chip. One with little text is seldom looked for. */
+const KIND_NAMES: Partial<Record<SlideKind, string>> = { numbers: "With figures", text: "Text", code: "Code", screen: "Screen recordings" };
+const KINDS = SLIDE_KINDS.filter((kind) => kind in KIND_NAMES);
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = byId<HTMLInputElement>("q");
@@ -29,7 +32,8 @@ const categoryName = (category: string) => (category === "ai" ? "AI" : category.
 
 const fromAddress = () => {
   const params = new URLSearchParams(location.search);
-  return { q: params.get("q") ?? "", kind: params.get("kind") ?? "", cat: params.get("cat") ?? "" };
+  const kind: string = KINDS.find((known) => known === params.get("kind")) ?? "";
+  return { q: params.get("q") ?? "", kind, cat: params.get("cat") ?? "" };
 };
 let search = fromAddress();
 let shown = PAGE;
@@ -53,7 +57,8 @@ function linkDocuments(): void {
   link.textContent = `Search summaries and transcripts for «${q}»`;
 }
 
-async function run(): Promise<void> {
+/** Whether its answer is on the page now. */
+async function run(): Promise<boolean> {
   const mine = ++asked;
   const address = location.pathname + paramsOf(search);
   if (address !== location.pathname + location.search) {
@@ -69,9 +74,16 @@ async function run(): Promise<void> {
     // Said below.
   }
   // A newer search has been asked for since.
-  if (mine !== asked) return;
+  if (mine !== asked) return false;
   if (answer) show(answer);
-  else byId("count").textContent = "The search did not answer. Type again to try once more.";
+  else {
+    byId("chips").replaceChildren();
+    byId("cards").replaceChildren();
+    byId("more").hidden = true;
+    byId("elsewhere").hidden = true;
+    byId("count").textContent = "The search did not answer. Type again to try once more.";
+  }
+  return answer !== null;
 }
 
 function show(answer: SlideSearchAnswer): void {
@@ -81,14 +93,20 @@ function show(answer: SlideSearchAnswer): void {
   byId("more").hidden = answer.hits.length >= answer.videos || shown >= MOST;
 }
 
-function showCount({ slides, videos, ofSlides, ofVideos, ms }: SlideSearchAnswer): void {
+function showCount({ slides, videos, ofSlides, ms, hits }: SlideSearchAnswer): void {
   const count = byId("count");
   const say = (first: string, rest: string) => count.replaceChildren(el("b", "", first), rest);
   if (ofSlides === 0) say("No slide has been read yet", "");
   else if (search.q.trim()) {
     const most = videos > MOST ? ` The best ${MOST} are shown.` : "";
     say(slides ? `${amount(slides, "slide")} in ${amount(videos, "video")}` : "No slide says that", ` · ${amount(ofSlides, "slide")} searched in ${ms < 1 ? "under 1" : Math.round(ms)} ms.${most}`);
-  } else say("Newest first", ` · one from each video. ${amount(ofSlides, "slide")} in ${amount(ofVideos, "video")}.`);
+  } else if (slides === 0) say("No slide is like that", "");
+  else {
+    const all = `${amount(slides, "slide")} in ${amount(videos, "video")}.`;
+    // Those with a date come first.
+    if (hits[0]?.date) say("Newest first", ` · one from each video. ${all}`);
+    else say("One from each video", ` · ${all}`);
+  }
 }
 
 function showChips({ kinds, categories }: SlideSearchAnswer): void {
@@ -98,23 +116,33 @@ function showChips({ kinds, categories }: SlideSearchAnswer): void {
     const button = el("button", "", label);
     button.type = "button";
     button.dataset.chip = `${part}:${value}`;
-    button.setAttribute("aria-pressed", String(search[part] === value));
     if (count !== undefined) button.append(" ", el("small", "", count.toLocaleString("en")));
     button.addEventListener("click", () => choose({ ...search, [part]: search[part] === value ? "" : value }));
     return button;
   };
-  const chosen = search.cat && !(search.cat in categories) ? { [search.cat]: 0 } : {};
-  const ofCategories = Object.entries({ ...categories, ...chosen }).sort(([, a], [, b]) => b - a);
+  const ofCategories = Object.entries(categories);
+  if (search.cat && !Object.hasOwn(categories, search.cat)) ofCategories.push([search.cat, 0]);
+  ofCategories.sort(([a, countA], [b, countB]) => countB - countA || (a < b ? -1 : 1));
   chips.replaceChildren(
-    ...KINDS.filter(([kind]) => !kind || kinds[kind] || search.kind === kind).map(([kind, label]) => chip("kind", kind, label, kind ? (kinds[kind] ?? 0) : undefined)),
+    chip("kind", "", "All"),
+    ...KINDS.filter((kind) => kinds[kind] || search.kind === kind).map((kind) => chip("kind", kind, KIND_NAMES[kind]!, kinds[kind] ?? 0)),
     ...(ofCategories.length > 0 ? [el("i")] : []),
     ...ofCategories.map(([category, count]) => chip("cat", category, categoryName(category), count)),
   );
+  pressChips();
   if (focused) [...chips.querySelectorAll("button")].find((button) => button.dataset.chip === focused)?.focus();
+}
+
+function pressChips(): void {
+  for (const button of byId("chips").querySelectorAll("button")) {
+    const [part, ...value] = button.dataset.chip!.split(":");
+    button.setAttribute("aria-pressed", String(search[part as "kind" | "cat"] === value.join(":")));
+  }
 }
 
 function choose(next: typeof search): void {
   search = next;
+  pressChips();
   shown = PAGE;
   newStep = true;
   void run();
@@ -152,6 +180,9 @@ function picture({ src, id, second, line, marks }: SlideCard, at: string): HTMLE
     inner.style.width = `${Math.min(1, shape) * 100}%`;
     inner.style.height = `${Math.min(1, 1 / shape) * 100}%`;
   });
+  img.addEventListener("error", () => {
+    for (const mark of inner.querySelectorAll("mark")) mark.remove();
+  });
   img.src = `/api/frames/${encodeURIComponent(src)}/${encodeURIComponent(id)}/${second}.jpg`;
   inner.append(img);
   for (const [left, top, width, height] of marks) {
@@ -165,7 +196,9 @@ function picture({ src, id, second, line, marks }: SlideCard, at: string): HTMLE
 
 let typing: ReturnType<typeof setTimeout> | undefined;
 let pause: ReturnType<typeof setTimeout> | undefined;
+let typed = false;
 field.addEventListener("input", () => {
+  typed = true;
   clearTimeout(typing);
   typing = setTimeout(() => {
     search = { ...search, q: field.value };
@@ -183,8 +216,9 @@ addEventListener("popstate", () => {
   search = fromAddress();
   shown = PAGE;
   field.value = search.q;
-  newStep = true;
+  newStep = false;
   void run();
+  newStep = true;
 });
 
 document.addEventListener("keydown", (e) => {
@@ -196,12 +230,17 @@ document.addEventListener("keydown", (e) => {
 byId("more").addEventListener("click", async () => {
   const before = byId("cards").children.length;
   shown = Math.min(shown + PAGE, MOST);
-  await run();
-  (byId("cards").children[before] as HTMLElement | undefined)?.focus({ preventScroll: true });
+  let moved = false;
+  const onMove = () => (moved = true);
+  document.addEventListener("focusin", onMove);
+  const answered = await run();
+  document.removeEventListener("focusin", onMove);
+  if (answered && !moved) (byId("cards").children[before] as HTMLElement | undefined)?.focus({ preventScroll: true });
 });
 
 field.value = search.q;
 if (innerWidth > 720) field.focus();
 void run().then(() => {
-  newStep = true;
+  // What is typed before the first answer belongs to it, until there is a pause.
+  if (!typed) newStep = true;
 });

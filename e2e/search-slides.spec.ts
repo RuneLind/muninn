@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { SlideSearchAnswer } from "../src/dashboard/views/components/slide-search-answer.ts";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
 import { contrastOf } from "./contrast.ts";
 import { e2eEnv } from "./e2e-env.ts";
@@ -130,6 +131,53 @@ const cards = (page: Page) => page.locator(".card");
 const count = (page: Page) => page.locator("#count");
 const field = (page: Page) => page.getByRole("searchbox", { name: "Search the slides" });
 const queryOf = (page: Page) => new URL(page.url()).search;
+const chip = (page: Page, name: string) => page.getByRole("button", { name });
+const chips = (page: Page) => page.locator("#chips button");
+
+/** Holds each answer to an address with this in it until the returned function is called. */
+async function hold(page: Page, part: string): Promise<() => void> {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route((url) => url.href.includes(part), async (route) => {
+    await held;
+    await route.continue();
+  });
+  return release;
+}
+
+/** Changes what the search answers. */
+const change = (page: Page, to: (answer: SlideSearchAnswer) => unknown) =>
+  page.route("**/api/slides/search?*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: to(await response.json()) });
+  });
+
+/** Lets a test wait until the page has read an answer and done what it does with it. */
+async function watchAnswers(page: Page): Promise<(part: string) => Promise<unknown>> {
+  await page.addInitScript(() => {
+    const read: string[] = ((window as unknown as { __read: string[] }).__read = []);
+    const json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const value = await json.call(this);
+      setTimeout(() => read.push(this.url));
+      return value;
+    };
+  });
+  return (part) => page.waitForFunction((part) => (window as unknown as { __read: string[] }).__read.some((url) => url.includes(part)), part);
+}
+
+/** The colours of the picture at these points from its top left. */
+async function coloursOf(page: Page, selector: string, points: [number, number][]): Promise<string[]> {
+  const png = (await page.locator(selector).first().screenshot()).toString("base64");
+  return page.evaluate(async ([png, points]) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const g = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    return points.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].join());
+  }, [png, points] as const);
+}
 
 test("it searches while you type, and a card leads to the video at that second", async ({ page }) => {
   await page.goto(`${BASE}/search/slides`);
@@ -148,7 +196,11 @@ test("it searches while you type, and a card leads to the video at that second",
   await expect(card).toHaveAccessibleDescription("«The harbour crane»");
   await expect(card.locator("img")).toHaveAttribute("alt", "Slide at 1:05: The harbour crane");
   await expect(card).toContainText("1:05 · 1 Mar 2026");
+  await expect(card).not.toContainText("more in this video");
+  await field(page).fill("crane");
+  await expect(cards(page).filter({ hasText: "Cranes of the harbour" })).toContainText("1 more in this video");
   await field(page).fill("snow");
+  await expect(cards(page)).toHaveCount(1);
   await expect(cards(page)).toHaveAccessibleName("Lifting things, at 1:01:40");
 });
 
@@ -172,12 +224,8 @@ test("the mark lies over the word, also on a picture of another shape", async ({
 });
 
 test("a late answer does not replace a newer one", async ({ page }) => {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/slides/search?q=crane&*", async (route) => {
-    await held;
-    await route.continue();
-  });
+  const read = await watchAnswers(page);
+  const release = await hold(page, "search?q=crane&");
   await page.goto(`${BASE}/search/slides`);
   await expect(cards(page).first()).toBeVisible();
   const asked = page.waitForRequest(/q=crane&/);
@@ -185,12 +233,25 @@ test("a late answer does not replace a newer one", async ({ page }) => {
   await asked;
   await field(page).fill("harbour");
   await expect(count(page)).toContainText("1 slide in 1 video");
-  const late = page.waitForResponse(/q=crane&/);
   release();
-  await (await late).finished();
-  await page.waitForTimeout(100);
+  await read("q=crane&");
   await expect(count(page)).toContainText("1 slide in 1 video");
   await expect(cards(page)).toHaveCount(1);
+});
+
+test("a search that fails takes the old cards and chips away, and the next one brings them back", async ({ page }) => {
+  await page.route("**/api/slides/search?q=broken*", (route) => route.fulfill({ status: 500, body: "no" }));
+  await page.goto(`${BASE}/search/slides?q=quay`);
+  await expect(cards(page)).toHaveCount(48);
+  await field(page).fill("broken");
+  await expect(count(page)).toHaveText("The search did not answer. Type again to try once more.");
+  await expect(cards(page)).toHaveCount(0);
+  await expect(chips(page)).toHaveCount(0);
+  await expect(page.locator("#more")).toBeHidden();
+  await expect(page.locator("#elsewhere")).toBeHidden();
+  await field(page).fill("crane");
+  await expect(cards(page)).toHaveCount(3);
+  await expect(page.locator("#elsewhere")).toBeVisible();
 });
 
 test("the address keeps the search, and Back steps through searches, not letters", async ({ page }) => {
@@ -214,18 +275,106 @@ test("the address keeps the search, and Back steps through searches, not letters
   await expect(count(page)).toContainText("4 slides");
 });
 
+test("letters that come fast are one question, and one that waits when Back is pressed is dropped", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides`);
+  await expect(cards(page).first()).toBeVisible();
+  const asked: string[] = [];
+  page.on("request", (request) => request.url().includes("/api/slides/search") && asked.push(new URL(request.url()).searchParams.get("q") ?? ""));
+  const type = (...texts: string[]) =>
+    page.evaluate((texts) => {
+      const field = document.querySelector<HTMLInputElement>("#q")!;
+      for (const text of texts) {
+        field.value = text;
+        field.dispatchEvent(new Event("input"));
+      }
+    }, texts);
+  await type("c", "cr", "crane");
+  await expect(count(page)).toHaveText(/^4 slides/);
+  expect(asked).toEqual(["crane"]);
+  await page.evaluate(() => {
+    const field = document.querySelector<HTMLInputElement>("#q")!;
+    field.value = "cranes";
+    field.dispatchEvent(new Event("input"));
+    history.back();
+  });
+  await expect(count(page)).toContainText("Newest first");
+  // Longer than a letter waits, and begun after it.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(asked).toEqual(["crane", ""]);
+  await expect(field(page)).toHaveValue("");
+});
+
+test("what is typed before the first answer is no step of its own", async ({ page }) => {
+  const release = await hold(page, "search?n=");
+  await page.goto(`${BASE}/search/slides`);
+  const steps = await page.evaluate(() => history.length);
+  await field(page).fill("cra");
+  await expect.poll(() => queryOf(page)).toBe("?q=cra");
+  release();
+  await field(page).fill("crane");
+  await expect(count(page)).toHaveText(/^4 slides/);
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+});
+
+test("a chip shows the choice before the answer is there", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?q=crane`);
+  await expect(chips(page)).toHaveCount(3);
+  const release = await hold(page, "cat=ai");
+  await chip(page, "AI 2").click();
+  await expect(chip(page, "AI 2")).toHaveAttribute("aria-pressed", "true");
+  await expect(cards(page)).toHaveCount(3);
+  // The second press takes it off, although no answer has come.
+  await chip(page, "AI 2").click();
+  await expect(chip(page, "AI 2")).toHaveAttribute("aria-pressed", "false");
+  await expect(chip(page, "All")).toHaveAttribute("aria-pressed", "true");
+  expect(queryOf(page)).toBe("?q=crane");
+  release();
+});
+
+for (const kind of ["little", "nothing"]) {
+  test(`the kind «${kind}» in the address is none to choose`, async ({ page }) => {
+    await page.goto(`${BASE}/search/slides?q=crane&kind=${kind}`);
+    await expect(count(page)).toContainText("4 slides");
+    await expect(chip(page, "All")).toHaveAttribute("aria-pressed", "true");
+    expect(queryOf(page)).toBe("?q=crane");
+  });
+}
+
+test("a chosen category stays in view when nothing in it has the words", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?q=quay&cat=ai`);
+  await expect(count(page)).toContainText("No slide says that");
+  await expect(chip(page, "AI 0")).toHaveAttribute("aria-pressed", "true");
+  await expect(chips(page)).toHaveText(["All", "Career 15", "Entertainment 15", "Health 15", "Ships 15", "AI 0"]);
+});
+
+test("without words the line counts what is shown, and says «Newest first» only of videos with a date", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?cat=ai`);
+  await expect(count(page)).toHaveText("Newest first · one from each video. 2 slides in 2 videos.");
+  await change(page, (answer) => ({ ...answer, hits: answer.hits.map((hit) => ({ ...hit, date: null })) }));
+  await page.reload();
+  await expect(count(page)).toHaveText("One from each video · 2 slides in 2 videos.");
+});
+
+test("what the line says of no slides at all, and of more than are shown", async ({ page }) => {
+  await change(page, (answer) => ({ ...answer, videos: 201 }));
+  await page.goto(`${BASE}/search/slides?q=crane`);
+  await expect(count(page)).toContainText("The best 200 are shown.");
+  await change(page, (answer) => ({ ...answer, ofSlides: 0, slides: 0, videos: 0, hits: [] }));
+  await page.reload();
+  await expect(count(page)).toHaveText("No slide has been read yet");
+});
+
 test("a chip narrows the search, says how many, and a second press takes it off", async ({ page }) => {
   await page.goto(`${BASE}/search/slides?q=crane`);
-  const chip = (name: string) => page.getByRole("button", { name });
-  await expect(chip("All")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#chips button")).toHaveText(["All", "Ships 2", "AI 2"]);
-  await chip("AI 2").click();
+  await expect(chip(page, "All")).toHaveAttribute("aria-pressed", "true");
+  await expect(chips(page)).toHaveText(["All", "AI 2", "Ships 2"]);
+  await chip(page, "AI 2").click();
   await expect(count(page)).toContainText("2 slides in 2 videos");
-  await expect(chip("AI 2")).toHaveAttribute("aria-pressed", "true");
-  await expect(chip("AI 2")).toBeFocused();
-  await expect(chip("Ships 2")).toBeVisible();
+  await expect(chip(page, "AI 2")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip(page, "AI 2")).toBeFocused();
+  await expect(chip(page, "Ships 2")).toBeVisible();
   expect(queryOf(page)).toBe("?q=crane&cat=ai");
-  await chip("AI 2").click();
+  await chip(page, "AI 2").click();
   await expect(count(page)).toContainText("4 slides in 3 videos");
   await page.goBack();
   await expect(count(page)).toContainText("2 slides in 2 videos");
@@ -241,6 +390,59 @@ test("«Show more» after 48, and / puts the cursor in the field", async ({ page
   await page.keyboard.press("/");
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue("quay");
+  // In the field it is a letter like any other.
+  await field(page).fill("24");
+  await field(page).pressSequentially("/7");
+  await expect(field(page)).toHaveValue("24/7");
+  await field(page).fill("quay");
+  await expect(cards(page)).toHaveCount(48);
+});
+
+test("«Show more» leaves the cursor where it has been put since", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?q=quay`);
+  await expect(cards(page)).toHaveCount(48);
+  const release = await hold(page, "n=96");
+  await page.getByRole("button", { name: "Show more" }).click();
+  await field(page).focus();
+  release();
+  await expect(cards(page)).toHaveCount(60);
+  await expect(field(page)).toBeFocused();
+});
+
+test("a card without a picture has no rings, and an address that is none leads nowhere", async ({ page }) => {
+  await page.route("**/api/frames/**", (route) => route.abort());
+  await change(page, (answer) => ({ ...answer, hits: answer.hits.map((hit) => ({ ...hit, url: "javascript:alert(1)" })) }));
+  await page.goto(`${BASE}/search/slides?q=harbour`);
+  await expect(cards(page)).toHaveCount(1);
+  await expect(page.locator(".shot mark")).toHaveCount(0);
+  expect(await cards(page).getAttribute("href")).toBeNull();
+});
+
+test("a white slide has an edge on the light page, and the ring at hover is seen", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(`${BASE}/search/slides?q=quay`);
+  const img = page.locator(".card img").first();
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
+  const [edge, slide] = await coloursOf(page, ".shot", [[0, 60], [10, 60]]);
+  expect(slide).toBe("255,255,255");
+  expect(edge).not.toBe(slide);
+  await page.locator(".card").first().hover();
+  const accent = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = "var(--accent)";
+    const colour = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).join();
+    probe.remove();
+    return colour;
+  });
+  expect(await coloursOf(page, ".shot", [[0, 60], [1, 60]])).toEqual([accent, accent]);
+});
+
+test("the field stays in view, and pictures far down are not fetched yet", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?q=quay`);
+  await expect(cards(page)).toHaveCount(48);
+  expect(await page.locator(".card img").last().getAttribute("loading")).toBe("lazy");
+  await cards(page).last().scrollIntoViewIfNeeded();
+  await expect(field(page)).toBeInViewport();
 });
 
 test("nothing found, and the way to the same search in documents and back", async ({ page }) => {
@@ -259,43 +461,69 @@ test("nothing found, and the way to the same search in documents and back", asyn
   await expect(cards(page)).toHaveCount(1);
 });
 
-test("/search says how many slides say it too, and its results do not wait for that", async ({ page }) => {
+/** Searches from the field of `/search`. */
+async function searchDocuments(page: Page, q: string): Promise<void> {
+  await page.locator("#searchInput").fill(q);
+  await page.locator("#searchInput").press("Enter");
+}
+
+test("/search says how many slides say it too", async ({ page }) => {
+  const read = await watchAnswers(page);
+  const line = page.locator("#slidesLine a");
   await page.goto(`${BASE}/search`);
-  const line = page.locator("#slidesLine");
   await expect(line).toBeHidden();
-  const search = async (q: string) => {
-    await page.locator("#searchInput").fill(q);
-    await page.locator("#searchInput").press("Enter");
-  };
-  await search("crane");
-  await expect(line.getByRole("link")).toHaveText("4 slides in 3 videos say this too");
-  await expect(line.getByRole("link")).toHaveAttribute("href", "/search/slides?q=crane");
-  await search("harbour");
+  await searchDocuments(page, "crane");
+  await expect(line).toHaveText("4 slides in 3 videos say this too");
+  await expect(line).toHaveAttribute("href", "/search/slides?q=crane");
+  await searchDocuments(page, "harbour");
   await expect(line).toHaveText("1 slide in 1 video says this too");
-  const answered = page.waitForResponse(/slides\/search\?q=nowhere/);
-  await search("nowhere");
-  await answered;
+  await searchDocuments(page, "nowhere");
+  await read("slides/search?q=nowhere");
   await expect(page.locator(".result-card")).toContainText("About nowhere");
   await expect(line).toBeHidden();
 
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/slides/search?q=snow*", async (route) => {
-    await held;
-    await route.continue();
-  });
-  await search("snow");
+  const release = await hold(page, "slides/search?q=snow");
+  await searchDocuments(page, "snow");
   await expect(page.locator(".result-card")).toContainText("About snow");
-  await expect(line).toBeHidden();
-  await search("harbour");
+  await searchDocuments(page, "harbour");
   await expect(line).toHaveText("1 slide in 1 video says this too");
-  const late = page.waitForResponse(/slides\/search\?q=snow/);
   release();
-  await (await late).finished();
-  await page.waitForTimeout(100);
-  await expect(line.getByRole("link")).toHaveAttribute("href", "/search/slides?q=harbour");
+  await read("slides/search?q=snow");
+  await expect(line).toHaveAttribute("href", "/search/slides?q=harbour");
   await page.goto(`${BASE}/search?q=crane`);
   await expect(line).toHaveText("4 slides in 3 videos say this too");
+});
+
+for (const width of [1280, 375]) {
+  test(`/search at ${width} px: nothing moves when the line comes, changes and goes`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const read = await watchAnswers(page);
+    const line = page.locator("#slidesLine a");
+    const places = () => page.locator(".search-switch, #statsBar, #searchInput, .filters, #resultCount, .result-card").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
+    const release = await hold(page, "slides/search?q=crane");
+    await page.goto(`${BASE}/search?q=crane`);
+    await expect(page.locator(".result-card")).toContainText("About crane");
+    await expect(line).toBeHidden();
+    const before = await places();
+    expect(before).toHaveLength(6);
+    release();
+    await expect(line).toHaveText("4 slides in 3 videos say this too");
+    expect(await places()).toEqual(before);
+    for (const q of ["harbour", "nowhere"]) {
+      await searchDocuments(page, q);
+      await read(`slides/search?q=${q}`);
+      await expect(page.locator(".result-card")).toContainText(`About ${q}`);
+      expect(await places(), q).toEqual(before);
+    }
+  });
+}
+
+test("/search asks the slides also when huginn is down", async ({ page }) => {
+  await page.route("**/api/search/health", (route) => route.fulfill({ status: 503, body: "{}" }));
+  await page.goto(`${BASE}/search`);
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await searchDocuments(page, "crane");
+  await expect(page.locator("#slidesLine a")).toHaveText("4 slides in 3 videos say this too");
 });
 
 test("markup in a title or on a slide is shown as text", async ({ page }) => {
@@ -313,7 +541,7 @@ test("a phone: one column, nothing wider than the screen, targets to press", asy
   const lefts = await cards(page).evaluateAll((all) => all.map((c) => c.getBoundingClientRect().left));
   expect(new Set(lefts).size).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  const heights = await page.locator(".slides a, .slides button:visible, .slides input").evaluateAll((all) => all.filter((e) => !e.closest("p")).map((e) => e.getBoundingClientRect().height));
+  const heights = await page.locator(".slides a, .slides button:visible, .slides input").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().height));
   expect(heights.length).toBeGreaterThan(6);
   expect(Math.min(...heights)).toBeGreaterThanOrEqual(40);
   // Every chip is on one line then, which scrolls by itself.

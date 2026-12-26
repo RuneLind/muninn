@@ -72,3 +72,14 @@ test("the switch between documents and slides is there only where slides are kep
     expect(html).not.toContain("No slides are kept");
   }
 });
+
+test("a profile without the slides' own routes has no page for them and no switch", async () => {
+  const framesRoot = testTempDirSync(join(tmpdir(), "search-pages-"));
+  mkdirSync(join(framesRoot, "youtube", "aaaaaaaaaaa"), { recursive: true });
+  const app = new Hono();
+  registerSearchRoutes(app, { ...CONFIG, profile: "nais" }, { framesRoot });
+  const html = await (await app.request("/search")).text();
+  expect(html).not.toContain("/search/slides");
+  expect(html).not.toContain("/api/slides/search");
+  expect((await app.request("/search/slides")).status).toBe(404);
+});

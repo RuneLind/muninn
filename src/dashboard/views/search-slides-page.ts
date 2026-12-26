@@ -11,7 +11,7 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
     <h2>Slides</h2>
     <p class="lead">What was on the screen in the videos you have saved, found by the words and figures written there.</p>
     <div class="find">
-      <input id="q" type="search" placeholder="A word, a figure, a name on a slide" aria-label="Search the slides" maxlength="200" autocomplete="off" spellcheck="false">
+      <input id="q" type="search" placeholder="A word, a figure, a name on a slide" aria-label="Search the slides" maxlength="2000" autocomplete="off" spellcheck="false">
       <div class="chips" id="chips" role="group" aria-label="Which slides"></div>
     </div>
     <p class="count" id="count" role="status">Reading the slides…</p>
@@ -68,8 +68,10 @@ const pageStyles = `
     .card b { font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--text-primary); }
     .card span { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
     .card .said { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; outline: 1px solid var(--border-primary); outline-offset: -1px; }
-    .card:hover .shot { outline: 2px solid var(--accent); }
+    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; }
+    /* The edge lies on the picture: under it, a white slide has none. */
+    .shot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-secondary); pointer-events: none; }
+    .card:hover .shot::after { box-shadow: inset 0 0 0 2px var(--accent); }
     .shot > div { position: absolute; inset: 0; margin: auto; }
     .shot img { display: block; width: 100%; height: 100%; }
     /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
@@ -77,6 +79,7 @@ const pageStyles = `
     .more { display: block; margin: 28px auto 0; border-radius: 8px; }
     .more[hidden] { display: none; }
     .elsewhere { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--border-secondary); font-size: 14px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+    .elsewhere a { display: inline-flex; align-items: center; min-height: 40px; }
     @media (max-width: 720px) {
       .slides { padding: 14px 16px 96px; }
       .cards { grid-template-columns: minmax(0, 1fr); }

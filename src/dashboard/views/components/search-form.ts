@@ -198,7 +198,8 @@ export function searchFormScript(): string {
 
     function doSearch() {
       const wanted = formSearch();
-      if (!wanted.query || apiDown) return;
+      if (!wanted.query) return;
+      if (apiDown) return slidesSearch(wanted.query); // the slides need no huginn
       const address = searchAddress(wanted);
       if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
       shownAddress = address;

@@ -16,119 +16,248 @@ function search(videos: IndexedVideo[], question: Partial<SlideQuestion> | strin
   return searchSlides(buildSlideIndex(videos), { q: "", kind: "", category: "", n: 48, ...asked }, (v) => ({ category: null, date: null, ...facts[v.id] }));
 }
 
-/** Whether a search finds a slide with this one line on it. */
-const finds = (q: string, text: string) => search([video("v", text)], q).slides === 1;
+/** Slides on which a word stands so often that a rare look-alike is a misreading of it. */
+const common = (text: string) => video("common", ...Array.from({ length: 12 }, () => text));
+
+/** Whether a search finds a slide with this text, one line for each part between «/ ». */
+function finds(q: string, text: string, beside?: string): boolean {
+  const lines = text.split(" // ").map((part, i) => line(part, 40, 100 + 100 * i));
+  const videos = [video("v", lines), ...(beside ? [common(beside)] : [])];
+  return search(videos, q).hits.some((hit) => hit.video.id === "v");
+}
+/** A question, a slide, and what else stands on many slides. */
+const rows = (of: [q: string, text: string, beside?: string][]) => of.map(([q, text, beside = ""]): [string, string, string] => [q, text, beside]);
 const ids = ({ hits }: SlideAnswer) => hits.map((hit) => hit.video.id);
 
-describe("which words are the same", () => {
-  test.each([
-    ["harbour", "The HARBOUR crane"],
-    ["HARBOUR", "the harbour crane"],
+describe("when two words are the same", () => {
+  test.each(rows([
+    ["LLM", "LLMs"],
+    ["LLM", "llm-d"],
+    ["LLM", "1LM agents", "LLM"],
+    ["AI-first", "Al-first teams", "AI"],
+    ["open-ai", "Open-Al models", "AI"],
+    ["e-mail", "e-mails"],
+    ["GPT4", "GPT-4o"],
+    ["data center", "datacenters"],
+    ["all", "allow"],
+    ["iot", "IoT"],
+    ["iot", "lOT devices", "IoT"],
+    ["iot", "1OT devices", "IoT"],
+    ["infer", "inference"],
+    ["infer", "lnference cost", "inference"],
+    ["infer", "1nference cost", "inference"],
+    ["API", "APl keys", "API"],
+    ["API", "AP| keys", "API"],
+    ["skill", "one sk|ll", "skill"],
+    ["ai", "AI"],
+    ["ai", "𝗔𝗜 agents"],
+    ["ai", "AI™"],
+    ["ai", "a1 agents", "AI"],
+    ["11", "11"],
+    ["GPT5.5", "GPT-5.5"],
+    ["GPT5.5", "GPT 5.5"],
+    ["GPT5.5", "GPT5.5"],
+    ["GPT-5.5", "GPT5.5"],
+    ["GPT-5.5", "GPT 5.5"],
+    ["gpt 5.5", "GPT-5.5"],
+    ["gpt 5.5", "GPT5.5"],
+    ["gpt 5.5", "GPT here // 5.5 there"],
+    ["email", "e-mail"],
+    ["email", "email"],
+    ["email", "emails"],
+    ["e-mail", "e-mail"],
+    ["e-mail", "email"],
+    ["e-mail", "emails"],
+    ["realtime", "real-time"],
+    ["realtime", "real time"],
+    ["notable", "notable"],
+    ["notable", "not-able"],
+    ["fine-tuning", "finetuning"],
+    ["fine-tuning", "fine tuning"],
+    ["fine tuning", "finetuning"],
+    ["10 min", "10min"],
+    ["10 min", "10 min"],
+    ["10 min", "10-min"],
+    ["10min", "10min"],
+    ["10min", "10 min"],
+    ["10min", "10-min"],
+    ["100ms", "100 ms"],
+    ["100ms", "100ms"],
+    ["1.5 x", "1.5x"],
+    ["1.5 x", "1.5 x"],
+    ["500K", "500 K"],
+    ["500K", "500K"],
+    ["500K", "500 thousand"],
+    ["500 K", "500K"],
+    ["$5B", "$5 B"],
+    ["$5B", "$5bn"],
+    ["$5B", "$5 billion"],
+    ["20$", "$20"],
+    ["20$", "20 $"],
+    ["$20", "20$ each"],
+    ["20", "$20"],
+    ["10%", "10%"],
+    ["10%", "10–20%"],
+    ["20%", "10–20%"],
+    ["10%", "10 per cent"],
+    ["$10B", "$10-20B"],
+    ["$20B", "$10-20B"],
+    ["2020", "2019,2020"],
+    ["2019", "2019,2020"],
+    ["2", "1,2,3"],
+    ["orsted", "Ørsted"],
+    ["ørsted", "Orsted"],
+    ["strasse", "Straße"],
+    ["straße", "STRASSE"],
+    ["aere", "Ære"],
+    ["oeuvre", "Œuvre"],
+    ["lodz", "Łódź"],
+    ["đuro", "Duro"],
+    ["λογος", "ΛΌΓΟΣ"],
     ["creme brulee", "Crème brûlée"],
-    ["crème", "Creme"],
+    ["dont", "We don't know"],
     ["dont", "We don’t know"],
+    ["dont", "We don´t know"],
+    ["dont", "We don`t know"],
+    ["dont", "We don′t know"],
     ["don't", "We dont know"],
-    ["layoff", "More layoffs"],
-    ["lay", "More layoffs"],
-    ["layoffs", "More layoffs"],
-  ])("«%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
+    ["h100", "H100"],
+    ["h100", "H-100"],
+    ["24/7", "Open 24/7"],
+    ["cranes", "ships|cranes"],
+    ["ships", "ships|cranes"],
+    ["40%", "ships|40%"],
+    ["ships", "|ships|"],
+  ]))("«%s» finds «%s»", (q, text, beside) => expect(finds(q, text, beside)).toBe(true));
 
-  test.each([
+  test.each(rows([
+    ["LLM", "limits", "LLM"],
+    ["LLM", "limit"],
+    ["LLM", "1LM agents", "1LM agents"],
+    ["all", "alignment", "all"],
+    ["all", "Alice"],
+    ["iot", "a lot", "a lot"],
+    ["iot", "lot", "IoT lot"],
+    ["API", "apple", "API"],
+    ["ai", "aim"],
+    ["11", "Il"],
+    ["11", "ll"],
+    ["Il", "11"],
+    ["it", "$1T", "it"],
+    ["llm", "$11M", "LLM"],
+    ["GPT5.5", "GPT // 5.5"],
+    ["GPT5.5", "GPT, 5.5"],
+    ["GPT5.5", "GPT-5"],
+    ["GPT-5", "GPT-5.5"],
+    ["GPT-5", "GPT-55"],
+    ["GPT-5.5", "GPT is not 5.5"],
+    ["notable", "not able"],
+    ["breakout", "break out"],
+    ["realtimeline", "real time line"],
+    ["realtimeline", "real-time line"],
+    ["24/70", "70 of 24 ships"],
+    ["in form", "information"],
+    ["ill", "a iii", "ill"],
+    ["llm", "11m ships", "LLM"],
+    ["20k", "20kW"],
+    ["10 min", "100 min"],
+    ["10min", "100 min"],
+    ["100ms", "100"],
+    ["500K", "500"],
+    ["$5B", "€5B"],
+    ["$5B", "5B"],
+    ["20$", "20"],
+    ["10%", "10"],
+    ["247", "Open 24/7"],
+    ["70", "700"],
+    ["70", "7.0"],
+    ["1000", "10,000"],
+    ["1,000", "1.000"],
+    ["h100", "h of 100"],
+    ["h100", "h // 100"],
+    ["ins", "in-stock"],
+    ["codebase", "Claude Code baseline"],
+    ["today", "the day-to-day work"],
     ["layoffs", "One layoff"],
     ["offs", "More layoffs"],
-    ["la", "More layoffs"],
     ["harbour bridge", "The harbour crane"],
     ["???", "What???"],
-  ])("«%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
+  ]))("«%s» does not find «%s»", (q, text, beside) => expect(finds(q, text, beside)).toBe(false));
 
-  test("I, l, 1 and a bar inside a word are one letter, in the question and on the slide", () => {
-    for (const [q, text] of [
-      ["GoogleAI Studio", "GoogleAl Studio"],
-      ["googleal", "GoogleAI"],
-      ["iot", "lOT devices"],
-      ["iot", "1OT devices"],
-      ["API", "APl keys"],
-      ["API", "AP| keys"],
-      ["APl", "API keys"],
-      ["inference", "1nference cost"],
-      ["infer", "lnference cost"],
-      ["mai1", "mail"],
-    ] as const) {
-      expect(finds(q, text), `${q} / ${text}`).toBe(true);
-    }
-  });
-
-  test("a number stays a number", () => {
-    for (const [q, text] of [["11", "Il"], ["11", "ll"], ["Il", "11"], ["1", "I"], ["I", "1"], ["1t", "it"], ["it", "$1T"], ["is", "1s"], ["110", "ll0"], ["II", "ll"]] as const) {
-      expect(finds(q, text), `${q} / ${text}`).toBe(false);
-    }
-    expect(finds("11", "11")).toBe(true);
-    expect(finds("I", "I")).toBe(true);
-  });
-
-  test("a bar between two words keeps both, and a word glued to a 1 is still found", () => {
-    expect(finds("cranes", "ships|cranes")).toBe(true);
-    expect(finds("ships", "ships|cranes")).toBe(true);
-    expect(finds("40%", "ships|40%")).toBe(true);
-    expect(finds("harbour", "1harbour")).toBe(true);
-    expect(finds("bours", "har|bour")).toBe(false);
-  });
-
-  test("an exact word comes before one that only looks alike, however rare that is", () => {
-    const videos = [video("alike", "OpenMlnd"), video("exact", "OpenMind"), ...["a", "b", "c", "d", "e", "f"].map((id) => video(id, "OpenMind", "OpenMind"))];
-    expect(ids(search(videos, "openmind")).at(-1)).toBe("alike");
-    // And only a little: larger text makes up for it.
-    expect(ids(search([video("exact", "OpenMind"), video("alike", [line("OpenMlnd", 60)])], "openmind"))).toEqual(["alike", "exact"]);
-  });
-});
-
-describe("amounts", () => {
   test.each([
     ["$1 trillion", "$1T a year"],
     ["$1T", "$1 trillion a year"],
     ["$1tn", "$1T a year"],
-    ["$1T", "$1tn a year"],
     ["70 percent", "70% of ships"],
     ["70%", "70 percent of ships"],
-    ["70%", "70 % of ships"],
+    ["70 per cent", "70 % of ships"],
     ["1,000", "1000 ships"],
     ["1000", "1,000 ships"],
     ["70", "70% of ships"],
-    ["70", "$70 a day"],
     ["70", "70 billion ships"],
     ["$70", "$70 billion"],
+    ["¥500", "500 ¥"],
     ["trillion", "$1 trillion"],
-    ["1.5", "1.5x"],
-  ])("«%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
+  ])("amounts: «%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
 
-  test.each([
-    ["70", "700 ships"],
-    ["70", "170 ships"],
-    ["70", "7.0 ships"],
-    ["70%", "70 ships"],
-    ["$70", "70 ships"],
-    ["$70", "€70"],
-    ["$1T", "$1B a year"],
-    ["1,000", "1.000"],
-    ["10,000", "1000"],
-  ])("«%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
+  test("a misreading is read as the word that stands on four times as many slides, not on fewer", () => {
+    const slides = (count: number) => [video("v", "lOT"), video("w", ...Array.from({ length: count }, () => "IoT"))];
+    expect(ids(search(slides(4), "iot"))).toEqual(["w", "v"]);
+    expect(ids(search(slides(3), "iot"))).toEqual(["w"]);
+    // It is still what it says.
+    expect(ids(search(slides(4), "lot"))).toEqual(["v"]);
+  });
+
+  test("a word that stands nowhere is answered by a look-alike on one or two slides, not on more", () => {
+    expect(finds("openmind", "OpenMlnd")).toBe(true);
+    expect(search([video("v", "OpenMlnd", "OpenMlnd", "OpenMlnd")], "openmind").slides).toBe(0);
+    expect(search([video("v", "OpenMlnd"), video("w", "OpenMinds")], "openmind").hits.map((h) => h.video.id)).toEqual(["w"]);
+  });
 });
 
-describe("one letter", () => {
-  test("counts beside its neighbour in the question, and nowhere else", () => {
-    expect(finds("vitamin D", "Take vitamin D daily")).toBe(true);
-    expect(finds("vitamin D", "Vitamin C, plan D")).toBe(false);
-    expect(finds("phase 3", "Phase 3 begins")).toBe(true);
-    expect(finds("phase 3", "Phase 2, 3 ships")).toBe(false);
-  });
-  test("alone it is a whole word", () => {
-    expect(finds("d", "Plan D")).toBe(true);
-    expect(finds("d", "Dry dock")).toBe(false);
-    expect(search([video("v", "Plan D")], "d").hits[0]).toMatchObject({ line: "Plan D", marks: [[expect.any(Number), 100, expect.any(Number), 40]] });
-  });
+describe("one letter or digit", () => {
+  test.each([
+    ["vitamin D", "Take vitamin D daily", true],
+    ["vitamin D", "Vitamin C, plan D", false],
+    ["vitamin D", "Take vitamin // D daily", false],
+    ["phase 3", "Phase 3 begins", true],
+    ["phase 3", "Phase 2, 3 ships", false],
+    ["D vitamin", "vitamin D", false],
+    ["d vitamin", "Plan D // vitamin", false],
+    ["real-time D", "Real-time D print", true],
+    ["a crane", "a crane", true],
+    ["a crane", "a red crane", false],
+    ["d", "Plan D", true],
+    ["d", "Dry dock", false],
+  ])("«%s» on «%s»: %p", (q, text, found) => expect(finds(q, text)).toBe(found));
+
   test("it is marked only where it counts", () => {
-    const [hit] = search([video("v", [line("Plan D", 40, 10), line("Vitamin D", 40, 200)])], "vitamin d").hits;
+    const [hit] = search([video("v", [line("Plan D", 40, 10), line("Vitamin D", 40, 200), line("Vitamin", 40, 400)])], "vitamin d").hits;
     expect(hit!.marks.map(([, top]) => top)).toEqual([200]);
+  });
+});
+
+describe("all words", () => {
+  test("a word that is typed twice counts once", () => {
+    const videos = [video("v", "crane"), video("w", [line("crane"), line("ship")])];
+    expect(search(videos, "crane crane crane")).toEqual(search(videos, "crane"));
+  });
+
+  test("the first twelve different words count", () => {
+    const words = "alpha bravo carol delta early foxes green hotel india juice kites lemon";
+    expect(finds(`${words} alpha nowhere`, words)).toBe(true);
+    expect(finds("alpha alpha bravo carol delta early foxes green hotel india juice kites nowhere", words)).toBe(false);
+  });
+
+  test("a question is cut at 200 characters, between two words, without the spaces around it", () => {
+    const long = "crane ".repeat(32);
+    expect(finds(`${long}harbours`, "crane and harbours")).toBe(true);
+    expect(long.length + "harbourside".length).toBeGreaterThan(200);
+    expect(finds(`${long}harbourside`, "crane")).toBe(true);
+    expect(finds(`${"crane ".repeat(32)}  nowhere`.slice(0, 201), "crane")).toBe(true);
+    expect(finds(`${"crane ".repeat(32)} nowhere`, "crane")).toBe(false);
+    expect(finds(`${" ".repeat(250)}crane`, "crane")).toBe(true);
+    expect(finds(`${" ".repeat(250)}winch`, "crane")).toBe(false);
   });
 });
 
@@ -142,27 +271,60 @@ describe("the order", () => {
     expect(ids(search(videos, "red crane"))).toEqual(["c-row", "b-line", "a-spread"]);
   });
 
-  test("an amount with a written unit is one place in a row", () => {
-    const videos = [video("line", "ships for $1 trillion", "x"), video("row", "$1 trillion ships", "x")];
-    expect(ids(search(videos, "$1T ships"))).toEqual(["row", "line"]);
+  test("the same word twice in the question stands twice in the row", () => {
+    const videos = [video("a-line", "crane by crane"), video("b-row", "red crane by red")];
+    expect(ids(search(videos, "red crane by red"))).toEqual(["b-row"]);
+    expect(search([video("a-line", "by red crane"), video("b-row", "red by red crane")], "red by red").hits.map((h) => h.video.id)).toEqual(["b-row", "a-line"]);
   });
 
-  test("a whole word before a beginning, large text before small, a recorded screen a little later", () => {
-    expect(ids(search([video("begin", "cranes"), video("whole", "crane")], "crane"))).toEqual(["whole", "begin"]);
+  test("an amount with a written unit is one place in a row, and one word that is two is too", () => {
+    expect(ids(search([video("line", "ships for $1 trillion", "x"), video("row", "$1 trillion ships", "x")], "$1T ships"))).toEqual(["row", "line"]);
+    expect(ids(search([video("line", "tuning is fine models", "x"), video("row", "finetuning models", "x")], "fine tuning models"))).toEqual(["row", "line"]);
+  });
+
+  test("a whole word before a beginning, however rare that is", () => {
+    const often = Array.from({ length: 30 }, (_, i) => video(`crane${i}`, "crane"));
+    expect(ids(search([video("begin", "cranesbill"), ...often], "crane")).at(-1)).toBe("begin");
+  });
+
+  test("large text before small, a recorded screen a little later", () => {
     expect(ids(search([video("small", [line("crane", 20)]), video("large", [line("crane", 60)])], "crane"))).toEqual(["large", "small"]);
+    expect(ids(search([video("a-both", [line("crane", 20), line("crane", 50)]), video("b-middle", [line("crane", 40)])], "crane"))).toEqual(["a-both", "b-middle"]);
     const screen = Array.from({ length: 40 }, (_, i) => line(i ? `row ${i}` : "crane", i ? 10 : 40));
     expect(ids(search([video("screen", screen), video("slide", "crane")], "crane"))).toEqual(["slide", "screen"]);
   });
 
   test("a rare word is worth more than a common one", () => {
-    const common = ["a", "b", "c", "d"].map((id) => video(id, "crane"));
-    const videos = [...common, video("big-common", [line("crane", 60), line("winch", 30)]), video("big-rare", [line("crane", 30), line("winch", 60)])];
+    const often = ["a", "b", "c", "d"].map((id) => video(id, "crane"));
+    const videos = [...often, video("big-common", [line("crane", 60), line("winch", 30)]), video("big-rare", [line("crane", 30), line("winch", 60)])];
     expect(ids(search(videos, "crane winch"))).toEqual(["big-rare", "big-common"]);
   });
 
-  test("equals: the newest video, and in it the first slide", () => {
-    const answer = search([video("a-old", "crane"), video("b-new", "crane", "crane")], "crane", { "a-old": { date: "2026-01-01" }, "b-new": { date: "2026-02-01" } });
-    expect(answer.hits.map((h) => [h.video.id, h.second])).toEqual([["b-new", 10], ["a-old", 10]]);
+  test("a misread word comes after the word itself, although it is rare, and only a little", () => {
+    const often = Array.from({ length: 12 }, (_, i) => video(`exact${i}`, "OpenMind"));
+    expect(ids(search([video("alike", "OpenMlnd"), ...often], "openmind")).at(-1)).toBe("alike");
+    expect(ids(search([video("alike", [line("OpenMlnd", 60)]), ...often], "openmind"))[0]).toBe("alike");
+    // Also when only the beginning was asked for.
+    expect(ids(search([video("alike", "OpenMlnd"), ...often], "openmi")).at(-1)).toBe("alike");
+  });
+
+  test("a turned line is not large text", () => {
+    const upright: SlideLine = ["harbour crane", 10, 100, 30, 800];
+    expect(ids(search([video("a-turned", [upright]), video("b-large", [line("The harbour crane", 60)])], "crane"))).toEqual(["b-large", "a-turned"]);
+  });
+
+  test("equals: the newest video, and in it the first slide; without dates by their key", () => {
+    const videos = [video("b-new", "crane", "crane"), video("a-old", "crane")];
+    const dated = search(videos, "crane", { "a-old": { date: "2026-01-01" }, "b-new": { date: "2026-02-01" } });
+    expect(dated.hits.map((h) => [h.video.id, h.second])).toEqual([["b-new", 10], ["a-old", 10]]);
+    expect(ids(search(videos, "crane"))).toEqual(["a-old", "b-new"]);
+  });
+
+  test("the order of the videos changes nothing in the answer", () => {
+    const videos = [video("a", "crane"), video("b", "crane", "a crane"), video("c", "crane")];
+    const facts = { a: { category: "ships" }, b: { category: "ai" }, c: { category: "ai" } };
+    const [one, other] = [videos, videos.toReversed()].map((some) => JSON.stringify({ ...search(some, "crane", facts), hits: ids(search(some, "crane", facts)) }));
+    expect(one).toBe(other!);
   });
 });
 
@@ -173,29 +335,45 @@ describe("the answer", () => {
     expect(answer.hits.map((h) => [h.video.id, h.second, h.more])).toEqual([["v", 20, 2], ["w", 10, 0]]);
   });
 
-  test("at most n cards, and all are counted", () => {
-    const answer = search(["a", "b", "c"].map((id) => video(id, "crane")), { q: "crane", n: 2 });
-    expect(answer.hits).toHaveLength(2);
-    expect(answer.videos).toBe(3);
+  test("at most n cards, also none, and all are counted", () => {
+    const videos = ["a", "b", "c"].map((id) => video(id, "crane"));
+    for (const n of [2, 0]) {
+      const answer = search(videos, { q: "crane", n });
+      expect(answer.hits).toHaveLength(n);
+      expect(answer.videos).toBe(3);
+    }
   });
 
-  test("the line that answers has most of the words, and is cut around them", () => {
-    const lines = [line("crane", 90), line("a crane in the harbour")];
-    expect(search([video("v", lines)], "harbour crane").hits[0]!.line).toBe("a crane in the harbour");
-    const long = `${"word ".repeat(30)}and then the crane ${"tail ".repeat(20)}`;
-    const said = search([video("v", long)], "crane").hits[0]!.line;
-    expect(said).toMatch(/^…word .*crane.*tail…$/);
-    expect(said.length).toBeLessThanOrEqual(90);
-    expect(search([video("v", `crane ${"tail ".repeat(30)}`)], "crane").hits[0]!.line).toMatch(/^crane .*tail…$/);
+  test("the line that answers has most of the words, then a row of them, then the largest text", () => {
+    const said = (q: string, ...lines: SlideLine[]) => search([video("v", lines)], q).hits[0]!.line;
+    expect(said("harbour crane", line("crane", 90), line("a crane in the harbour"))).toBe("a crane in the harbour");
+    expect(said("harbour crane", line("a crane in the harbour", 90), line("a harbour crane"))).toBe("a harbour crane");
+    expect(said("crane", line("crane one"), line("crane two", 60), line("crane three"))).toBe("crane two");
+  });
+
+  test("a long line is cut around the word, also one without spaces", () => {
+    const said = (q: string, text: string) => search([video("v", text)], q).hits[0]!.line;
+    const middle = said("crane", `${"word ".repeat(30)}and then the crane ${"tail ".repeat(20)}`);
+    expect(middle).toMatch(/^…word .*crane.*tail…$/);
+    expect(middle.length).toBeLessThanOrEqual(86);
+    expect(said("crane", `crane ${"tail ".repeat(30)}`)).toMatch(/^crane .*tail…$/);
+    for (const text of [`${"x/".repeat(60)}crane${"/x".repeat(60)}`, `a ${"x/".repeat(60)}crane end`, `${"x/".repeat(38)}cranes${"/x".repeat(60)}`]) {
+      const cut = said("crane", text);
+      expect(cut).toContain("crane");
+      expect(cut.length).toBeLessThanOrEqual(86);
+    }
+    // These letters are two characters long each, and none is cut in half.
+    expect(said("xaa", `x${"𝗮".repeat(100)}`).isWellFormed()).toBe(true);
   });
 
   test("kinds are counted in the chosen category, categories in the chosen kind", () => {
     const code = [line("const crane = 1;"), line("import crane;"), line("return crane;"), line("npm install crane")];
     const videos = [video("a", "crane", code), video("b", "crane"), video("c", "crane")];
-    const facts = { a: { category: "ai" }, b: { category: "ships" } };
-    expect(search(videos, "crane", facts)).toMatchObject({ slides: 4, kinds: { little: 3, code: 1 }, categories: { ai: 2, ships: 1 } });
+    const facts = { a: { category: "ai" }, b: { category: "constructor" } };
+    expect(search(videos, "crane", facts)).toMatchObject({ slides: 4, kinds: { little: 3, code: 1 } });
+    expect(search(videos, "crane", facts).categories).toEqual({ ai: 2, constructor: 1 });
     const ofAi = search(videos, { q: "crane", category: "ai" }, facts);
-    expect(ofAi).toMatchObject({ slides: 2, videos: 1, kinds: { little: 1, code: 1 }, categories: { ai: 2, ships: 1 } });
+    expect(ofAi).toMatchObject({ slides: 2, videos: 1, kinds: { little: 1, code: 1 }, categories: { ai: 2, constructor: 1 } });
     const ofCode = search(videos, { q: "crane", kind: "code" }, facts);
     expect(ofCode).toMatchObject({ slides: 1, videos: 1, kinds: { little: 3, code: 1 }, categories: { ai: 1 } });
     expect(ofCode.hits[0]!.second).toBe(20);
@@ -204,7 +382,7 @@ describe("the answer", () => {
   test("without words: the newest videos, the best slide of each", () => {
     const figures = [line("Ships 2021"), line("40% more"), line("55% more"), line("70% more"), line("85% more")];
     const code = Array.from({ length: 8 }, (_, i) => line(`const crane${i} = lift(${i});`, 12));
-    const videos = [video("old", "crane"), video("new", "crane", figures, code), video("undated", "crane"), video("silent", [])];
+    const videos = [video("old", "crane"), video("new", "crane", figures, code), video("undated", code), video("silent", [])];
     const answer = search(videos, "  ", { old: { date: "2026-01-01" }, new: { date: "2026-02-01" } });
     expect(answer.hits.map((h) => [h.video.id, h.second, h.line, h.marks])).toEqual([["new", 20, "", []], ["old", 10, "", []], ["undated", 10, "", []]]);
   });
@@ -221,13 +399,28 @@ describe("where the words stand on the picture", () => {
     expect(marks("Café élan vital", "elan")).toEqual([[315, 200, 179, 40]]);
     expect(marks("aaa'a crane", "crane")).toEqual(marks("aaa.a crane", "crane"));
   });
-  test("neighbours share one box, words apart have one each", () => {
+  test("neighbours share one box, words apart have one each, and a word in parts has one", () => {
     expect(marks("red crane here", "red crane")).toHaveLength(1);
+    expect(marks("red crane here", "crane red")).toHaveLength(1);
     expect(marks("red big crane", "red crane")).toHaveLength(2);
+    expect(marks("aa real time aa", "realtime")).toEqual(marks("aa real time aa", "real time"));
+  });
+  test("only the row is marked when the words stand in one", () => {
+    const videos = [video("v", [line("in the harbour, in the loop", 40, 10), line("The human in the loop is in the", 40, 200)])];
+    const hit = search(videos, "human in the loop").hits[0]!;
+    expect(hit.marks.map(([, top]) => top)).toEqual([200]);
+    expect(hit.line).toBe("The human in the loop is in the");
+  });
+  test("an upright line is marked whole, once", () => {
+    const upright: SlideLine = ["harbour crane, crane", 10, 100, 30, 800];
+    expect(search([video("v", [upright])], "crane").hits[0]!.marks).toEqual([[10, 100, 30, 800]]);
   });
   test("a written unit asked for alone is marked alone", () => {
     const [[left, , width]] = marks("$1 trillion", "trillion") as [[number, number, number, number]];
     expect(left).toBeGreaterThan(200);
     expect(left + width).toBe(700);
+  });
+  test("no more than 24", () => {
+    expect(search([video("v", Array.from({ length: 40 }, (_, i) => line("crane", 10, i * 20)))], "crane").hits[0]!.marks).toHaveLength(24);
   });
 });

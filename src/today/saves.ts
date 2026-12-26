@@ -40,6 +40,14 @@ export function savedVideo(url: string): SavedVideo | null {
   return vimeo && isFrameId(VIMEO_FRAME_SOURCE, vimeo.id) ? { source: VIMEO_FRAME_SOURCE, id: vimeo.id, url: vimeoWatchUrl(vimeo) } : null;
 }
 
+/** The video with this id, by the address that the id alone gives. */
+export const videoOf = (source: FrameSource, id: string): SavedVideo => ({ source, id, url: source === VIMEO_FRAME_SOURCE ? vimeoWatchUrl({ id }) : youtubeWatchUrl(id) });
+
+/** The video at that second. */
+export function watchUrl({ source, url }: Pick<SavedVideo, "source" | "url">, second: number): string {
+  return source === VIMEO_FRAME_SOURCE ? `${url}#t=${second}s` : `${url}&t=${second}s`;
+}
+
 export const videoKey = ({ source, id }: SavedVideo): string => `${source.name}/${id}`;
 
 /** The saves whose page was added from `from` up to `to`. A page that cannot be read costs only itself:

@@ -27,7 +27,7 @@ export async function renderSearchPage({ slides }: { slides: boolean }): Promise
 </head>
 <body>
   ${renderNav("search")}
-  ${slides ? `<div class="search-switch-row">${searchSwitchHtml("documents")}</div>` : ""}
+  ${slides ? `<div class="search-switch-row">${searchSwitchHtml("documents")}${slidesLineHtml}</div>` : ""}
 
   <div class="error-banner" id="errorBanner">
     Knowledge API is not available. This feature requires an external knowledge/vector search server.
@@ -41,8 +41,6 @@ export async function renderSearchPage({ slides }: { slides: boolean }): Promise
   ${docPanelHtml()}
 
   ${MARKED_SCRIPT}
-
-  ${slides ? slidesLineHtml : ""}
 
   ${searchResultsHtml()}
 
