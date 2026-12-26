@@ -2,18 +2,21 @@
  * The text on kept slides, in `text.json` beside them
  * (`~/.muninn/frames/<source>/<id>/`), read by macOS's own text reader.
  *
- *   {"v":1,"slides":{"190":[["The harbour crane",31,142,619,42]],"535":[]}}
+ *   {"v":1,"slides":{"190":{"bytes":48211,"lines":[["The harbour crane",31,142,619,42]]},
+ *                    "535":{"bytes":20110,"lines":[]}}}
  *
- * Per second the lines on that slide, each with its box (left, top, width,
- * height) in thousandths of the picture. `[]` is a slide that was read and has
- * no text; a second without an entry has not been read.
+ * Per second the size of the picture that was read, and the lines on it, each
+ * with its box (left, top, width, height) in thousandths of the picture. `[]`
+ * is a slide that was read and has no text. An entry counts only while the
+ * slide has that size: another picture may be kept at the same second. The size
+ * and not the time, which a copy of the folder changes.
  *
  * Reading happens only after {@link startSlideTextReader}, which `src/index.ts`
  * calls on a Mac, or from `scripts/read-slides.ts`. So a test that runs a whole
  * capture never starts the Mac's reader.
  */
 
-import { readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTaskQueue } from "../ai/extraction-tracker.ts";
 import { getLog } from "../logging.ts";
@@ -40,14 +43,18 @@ export interface ReadLine {
 /** Reads pictures: one entry per path, in order, `null` for one it could not read. */
 export type ReadPictures = (paths: string[]) => Promise<(ReadLine[] | null)[]>;
 
+/** A place on the picture in thousandths. The Mac's reader gives boxes that reach over the edge. */
+const thousandths = (x: number) => Math.min(1000, Math.max(0, Math.round(x * 1000)));
+
 /** The lines kept of what the reader found on one slide. */
 export function slideLines(read: readonly ReadLine[]): SlideLine[] {
   return read
     .filter(({ t, c }) => c >= MIN_CONFIDENCE && /[\p{L}\p{N}]/u.test(t))
-    .map(({ t, b }) => {
-      const [left, top, width, height] = b.map((x) => Math.round(x * 1000)) as [number, number, number, number];
+    .map(({ t, b: [x, y, w, h] }) => {
+      const left = thousandths(x);
+      const top = thousandths(y);
       // The Mac's reader takes the capital I of «AI» for an l.
-      return [t.replace(/(?<![\p{L}\p{N}])Al(?![\p{L}\p{N}])/gu, "AI"), left, top, width, height];
+      return [t.replace(/(?<![\p{L}\p{N}])Al(?![\p{L}\p{N}])/gu, "AI"), left, top, thousandths(x + w) - left, thousandths(y + h) - top];
     });
 }
 
@@ -67,6 +74,21 @@ async function slideSeconds(dir: string): Promise<number[]> {
   return names.map(slideSecond).filter((sec) => sec !== null).sort((a, b) => a - b);
 }
 
+/** A slide's size in bytes, or null when it is not there. */
+const slideBytes = (path: string): Promise<number | null> => stat(path).then((s) => s.size, () => null);
+
+/** What `text.json` holds for one slide. */
+interface SlideEntry {
+  /** The size of the picture the lines were read from. */
+  bytes: number;
+  lines: SlideLine[];
+}
+
+function isSlideEntry(value: unknown): value is SlideEntry {
+  const { bytes, lines } = (value ?? {}) as Partial<Record<keyof SlideEntry, unknown>>;
+  return typeof bytes === "number" && Array.isArray(lines) && lines.every(isSlideLine);
+}
+
 function isSlideLine(value: unknown): value is SlideLine {
   return (
     Array.isArray(value) &&
@@ -76,36 +98,47 @@ function isSlideLine(value: unknown): value is SlideLine {
   );
 }
 
+/** The entries of `text.json` that are of the slides on disk now. See {@link loadSlideText}. */
+async function loadEntries(source: FrameSource, id: string, root: string): Promise<[sec: number, entry: SlideEntry][]> {
+  let dir: string;
+  let file: { v?: unknown; slides?: unknown } | null;
+  try {
+    // Throws for an id that is none.
+    dir = frameDirFor(source, id, root);
+    file = JSON.parse(await readFile(join(dir, TEXT_FILE), "utf8"));
+  } catch {
+    return [];
+  }
+  const slides = file?.v === VERSION ? file.slides : null;
+  if (typeof slides !== "object" || slides === null || Array.isArray(slides)) return [];
+  const entries: [number, SlideEntry][] = [];
+  for (const [key, entry] of Object.entries(slides)) {
+    const sec = slideSecond(`${key}.jpg`);
+    if (sec === null || !isSlideEntry(entry)) return [];
+    entries.push([sec, entry]);
+  }
+  const sizes = await Promise.all(entries.map(([sec]) => slideBytes(join(dir, `${sec}.jpg`))));
+  return entries.filter(([, entry], i) => entry.bytes === sizes[i]);
+}
+
 /**
- * The lines on a video's slides, by second. Empty when `text.json` is missing,
- * broken or of another shape or version. Never throws.
+ * The lines on a video's slides, by second. A slide that is gone, or is another
+ * picture than the one that was read, has none. Empty when `text.json` is
+ * missing, broken or of another shape or version. Never throws.
  */
 export async function loadSlideText(
   source: FrameSource,
   id: string,
   root: string = framesRootDir(),
 ): Promise<Map<number, SlideLine[]>> {
-  const out = new Map<number, SlideLine[]>();
-  let file: { v?: unknown; slides?: unknown } | null;
-  try {
-    // `frameDirFor` throws for an id that is none.
-    file = JSON.parse(await readFile(join(frameDirFor(source, id, root), TEXT_FILE), "utf8"));
-  } catch {
-    return out;
-  }
-  const slides = file?.v === VERSION ? file.slides : null;
-  if (typeof slides !== "object" || slides === null || Array.isArray(slides)) return out;
-  for (const [key, lines] of Object.entries(slides)) {
-    const sec = slideSecond(`${key}.jpg`);
-    if (sec === null || !Array.isArray(lines) || !lines.every(isSlideLine)) return new Map();
-    out.set(sec, lines);
-  }
-  return out;
+  return new Map((await loadEntries(source, id, root)).map(([sec, { lines }]) => [sec, lines]));
 }
 
 export interface SlidePicture {
   sec: number;
   path: string;
+  /** Its size, measured before it is read. */
+  bytes: number;
 }
 
 /** The slides of one video that have no text yet, in the order of the talk. */
@@ -113,40 +146,47 @@ export async function slidesWithoutText(source: FrameSource, id: string, root: s
   if (!isFrameId(source, id)) return [];
   const dir = frameDirFor(source, id, root);
   const known = await loadSlideText(source, id, root);
-  return (await slideSeconds(dir)).filter((sec) => !known.has(sec)).map((sec) => ({ sec, path: join(dir, `${sec}.jpg`) }));
+  const slides: SlidePicture[] = [];
+  for (const sec of await slideSeconds(dir)) {
+    if (known.has(sec)) continue;
+    const path = join(dir, `${sec}.jpg`);
+    const bytes = await slideBytes(path);
+    if (bytes !== null) slides.push({ sec, path, bytes });
+  }
+  return slides;
 }
 
 /**
- * Put what was read of one video into its `text.json`, beside the entries that
- * are there, less those whose slide is gone. Answers how many slides got text
- * and how many are still on disk but could not be read.
+ * Put what was read of one video into its `text.json`: `answers` holds the
+ * reader's answer to each of `slides`, in order. Returns how many slides got
+ * text and how many are still on disk but could not be read.
  *
  * The folder is never made here. A delete removes it, and this may run after:
- * a folder that is gone, or has no slide left, gets no file.
+ * a folder that is gone gets no file.
  */
 export async function storeSlideText(
   source: FrameSource,
   id: string,
-  read: ReadonlyMap<number, ReadLine[] | null>,
+  slides: readonly SlidePicture[],
+  answers: readonly (ReadLine[] | null)[],
   root: string = framesRootDir(),
 ): Promise<{ stored: number; unread: number }> {
-  const dir = frameDirFor(source, id, root);
-  const known = await loadSlideText(source, id, root);
-  const slides: Record<string, SlideLine[]> = {};
-  let stored = 0;
+  const read: [number, SlideEntry][] = [];
   let unread = 0;
-  for (const sec of await slideSeconds(dir)) {
-    const lines = read.get(sec);
-    const kept = lines ? slideLines(lines) : known.get(sec);
-    if (lines) stored++;
-    else if (lines === null) unread++;
-    if (kept) slides[sec] = kept;
+  for (const [i, { sec, path, bytes }] of slides.entries()) {
+    const lines = answers[i];
+    if (lines) read.push([sec, { bytes, lines: slideLines(lines) }]);
+    else if ((await slideBytes(path)) !== null) unread++;
   }
+  const stored = read.length;
   if (stored === 0) return { stored, unread };
-  const tmp = join(dir, `${TEXT_FILE}.${process.pid}.tmp`);
+  // The known entries go last: one that has come meanwhile is of the picture there now.
+  const entries = Object.fromEntries([...read, ...(await loadEntries(source, id, root))]);
+  const file = join(frameDirFor(source, id, root), TEXT_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    await writeFile(tmp, JSON.stringify({ v: VERSION, slides }));
-    await rename(tmp, join(dir, TEXT_FILE));
+    await writeFile(tmp, JSON.stringify({ v: VERSION, slides: entries }));
+    await rename(tmp, file);
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { stored: 0, unread: 0 };
@@ -190,25 +230,32 @@ export async function readSlideText(
   const missing = await slidesWithoutText(source, id, root);
   if (missing.length === 0) return { stored: 0, unread: 0 };
   const answers = await read(missing.map((slide) => slide.path));
-  return storeSlideText(source, id, new Map(missing.map((slide, i) => [slide.sec, answers[i] ?? null])), root);
+  return storeSlideText(source, id, missing, answers, root);
 }
 
 /**
  * From now on, read the text of slides as captures keep them: in the
- * background, one video at a time. Returns a function that ends it.
+ * background, one video at a time. Returns a function that ends it: no reader
+ * is started after that.
  *
  * A failure costs only the text. What is missing is read the next time slides
  * of that video are kept, or by `scripts/read-slides.ts`.
  */
 export function startSlideTextReader(read: ReadPictures = readWithMac): () => void {
   const queue = createTaskQueue({ what: "slide text reading", maxActive: 1, maxQueued: 500 });
+  // The end may come while a video's slides are being listed. The throw is not
+  // logged: the queue has stopped.
+  const readUnlessStopped: ReadPictures = async (paths) => {
+    if (queue.stopped) throw new Error("stopped");
+    return read(paths);
+  };
   // Every event is queued, so a video whose slides are kept while it is read is
   // read once more; a second reading with nothing missing starts no reader.
   const off = onFramesKept(({ source, id, root }) => {
     queue.run(async () => {
       let problem: string;
       try {
-        const { unread } = await readSlideText(source, id, read, root);
+        const { unread } = await readSlideText(source, id, readUnlessStopped, root);
         if (unread === 0) return;
         problem = `${unread} slide(s) could not be read`;
       } catch (err) {

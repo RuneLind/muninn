@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -18,6 +18,7 @@ import {
   startSlideTextReader,
   type ReadLine,
   type ReadPictures,
+  type SlideLine,
 } from "./slide-text.ts";
 
 const S = VIMEO_FRAME_SOURCE;
@@ -31,8 +32,10 @@ function video(root: string, id: string, secs: number[], textFile?: string): str
   return dir;
 }
 
+/** A `text.json` with a good entry for slide 5 and this one. */
+const entries = (entry: string) => `{"v":1,"slides":{"5":{"bytes":1,"lines":[]},${entry}}}`;
 const line = (t: string, c = 1): ReadLine => ({ t, c, b: [0.1, 0.2, 0.3, 0.04] });
-const stored = (t: string) => [t, 100, 200, 300, 40];
+const stored = (t: string): SlideLine => [t, 100, 200, 300, 40];
 /** A reader that finds the file's own name on every slide. */
 const namesOnSlides: ReadPictures = async (paths) => paths.map((p) => [line(basename(p, ".jpg"))]);
 const fileOf = (dir: string) => JSON.parse(readFileSync(join(dir, "text.json"), "utf8"));
@@ -65,30 +68,51 @@ async function withWarnings(run: (warnings: LogRecord[]) => Promise<void>): Prom
 describe("loadSlideText", () => {
   test("gives the lines by second", async () => {
     const root = tempRoot();
-    video(root, "1", [], '{"v":1,"slides":{"190":[["The harbour crane",31,142,619,42]],"535":[]}}');
+    video(root, "1", [190, 535], '{"v":1,"slides":{"190":{"bytes":1,"lines":[["The harbour crane",31,142,619,42]]},"535":{"bytes":1,"lines":[]}}}');
     expect([...(await loadSlideText(S, "1", root))]).toEqual([[190, [["The harbour crane", 31, 142, 619, 42]]], [535, []]]);
   });
 
+  test("gives nothing for a slide that is gone or is another picture", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10, 20, 30]);
+    await readSlideText(S, "1", namesOnSlides, root);
+    rmSync(join(dir, "10.jpg"));
+    writeFileSync(join(dir, "20.jpg"), "another picture");
+    expect([...(await loadSlideText(S, "1", root)).keys()]).toEqual([30]);
+  });
+
+  test("counts for the same pictures in a copy of the folder", async () => {
+    const root = tempRoot();
+    video(root, "1", [10]);
+    await readSlideText(S, "1", namesOnSlides, root);
+    const copy = join(tempRoot(), "copy");
+    cpSync(root, copy, { recursive: true });
+    utimesSync(join(copy, "vimeo", "1", "10.jpg"), 1, 1);
+    expect([...(await loadSlideText(S, "1", copy))]).toEqual([[10, [stored("10")]]]);
+  });
+
   test.each([
-    ["broken", '{"v":1,"slides":{"190":[['],
+    ["broken", '{"v":1,"slides":{"5":{'],
     ["no object", "null"],
-    ["a later version", '{"v":2,"slides":{"190":[]}}'],
+    ["a later version", '{"v":2,"slides":{"5":{"bytes":1,"lines":[]}}}'],
     ["no slides", '{"v":1}'],
-    ["slides in a list", '{"v":1,"slides":[[]]}'],
-    ["a key that is no slide", '{"v":1,"slides":{"190":[],"0190":[]}}'],
-    ["lines of another shape", '{"v":1,"slides":{"190":[["crane",1,2,3]]}}'],
-    ["a box that is no number", '{"v":1,"slides":{"190":[["crane",1,2,3,"4"]]}}'],
-    ["lines that are no list", '{"v":1,"slides":{"190":"crane"}}'],
+    ["slides in a list", '{"v":1,"slides":[{"bytes":1,"lines":[]}]}'],
+    ["a key that is no slide", entries('"0190":{"bytes":1,"lines":[]}')],
+    ["an entry that is null", entries('"190":null')],
+    ["a size that is no number", entries('"190":{"bytes":"1","lines":[]}')],
+    ["lines of another shape", entries('"190":{"bytes":1,"lines":[["crane",1,2,3]]}')],
+    ["a box that is no number", entries('"190":{"bytes":1,"lines":[["crane",1,2,3,"4"]]}')],
+    ["lines that are no list", entries('"190":{"bytes":1,"lines":"crane"}')],
   ])("is empty for a file that is wrong: %s", async (_what, text) => {
     const root = tempRoot();
-    video(root, "1", [], text);
+    video(root, "1", [0, 5, 190], text);
     expect((await loadSlideText(S, "1", root)).size).toBe(0);
   });
 
   test("is empty without a file, without a folder and for an id that is none", async () => {
     const root = tempRoot();
     video(root, "1", [5]);
-    writeFileSync(join(root, "text.json"), '{"v":1,"slides":{"5":[]}}');
+    writeFileSync(join(root, "text.json"), entries('"190":{"bytes":1,"lines":[]}'));
     for (const id of ["1", "2", ".."]) expect((await loadSlideText(S, id, root)).size).toBe(0);
   });
 });
@@ -103,6 +127,12 @@ describe("slideLines", () => {
     expect(slideLines([{ t: "a", c: 1, b: [0.0304, 0.1416, 0.6186, 0.04249] }])).toEqual([["a", 30, 142, 619, 42]]);
   });
 
+  test("holds the box inside the picture", () => {
+    const over = (b: ReadLine["b"]) => slideLines([{ t: "a", c: 1, b }])[0]!.slice(1);
+    expect(over([-0.04, -0.04, 1.08, 1.08])).toEqual([0, 0, 1000, 1000]);
+    expect(over([-0.04, 0.9, 0.5, 0.141])).toEqual([0, 900, 460, 100]);
+  });
+
   test("reads the word Al as AI, and no part of a word", () => {
     const read = ["Al agents", "with Al.", "GenAl", "Also Alé", "AI"].map((t) => line(t));
     expect(slideLines(read).map(([text]) => text)).toEqual(["AI agents", "with AI.", "GenAl", "Also Alé", "AI"]);
@@ -112,13 +142,20 @@ describe("slideLines", () => {
 describe("readSlideText", () => {
   test("reads only what is missing, keeps the rest and drops an entry whose slide is gone", async () => {
     const root = tempRoot();
-    const dir = video(root, "1", [10, 20, 30], '{"v":1,"slides":{"20":[["kept",1,2,3,4]],"99":[["gone",1,2,3,4]]}}');
+    const dir = video(root, "1", [10, 20, 30], '{"v":1,"slides":{"20":{"bytes":1,"lines":[["kept",1,2,3,4]]},"99":{"bytes":1,"lines":[["gone",1,2,3,4]]}}}');
     writeFileSync(join(dir, "040.jpg"), "x");
     const asked: string[][] = [];
     const answer = await readSlideText(S, "1", (paths) => (asked.push(paths), namesOnSlides(paths)), root);
     expect(asked).toEqual([[join(dir, "10.jpg"), join(dir, "30.jpg")]]);
     expect(answer).toEqual({ stored: 2, unread: 0 });
-    expect(fileOf(dir)).toEqual({ v: 1, slides: { "10": [stored("10")], "20": [["kept", 1, 2, 3, 4]], "30": [stored("30")] } });
+    expect(fileOf(dir)).toEqual({
+      v: 1,
+      slides: {
+        "10": { bytes: 1, lines: [stored("10")] },
+        "20": { bytes: 1, lines: [["kept", 1, 2, 3, 4]] },
+        "30": { bytes: 1, lines: [stored("30")] },
+      },
+    });
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
     expect(await slidesWithoutText(S, "1", root)).toEqual([]);
   });
@@ -129,7 +166,7 @@ describe("readSlideText", () => {
     let calls = 0;
     const read: ReadPictures = async () => (calls++, [[line("--")]]);
     await readSlideText(S, "1", read, root);
-    expect(fileOf(dir)).toEqual({ v: 1, slides: { "10": [] } });
+    expect(fileOf(dir)).toEqual({ v: 1, slides: { "10": { bytes: 1, lines: [] } } });
     await readSlideText(S, "1", read, root);
     expect(calls).toBe(1);
   });
@@ -138,8 +175,56 @@ describe("readSlideText", () => {
     const root = tempRoot();
     const dir = video(root, "1", [10, 20]);
     expect(await readSlideText(S, "1", async () => [null, [line("b")]], root)).toEqual({ stored: 1, unread: 1 });
-    expect(fileOf(dir).slides).toEqual({ "20": [stored("b")] });
+    expect(fileOf(dir).slides).toEqual({ "20": { bytes: 1, lines: [stored("b")] } });
     expect((await slidesWithoutText(S, "1", root)).map((s) => s.sec)).toEqual([10]);
+  });
+
+  test("another picture kept at the same second is read anew", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10]);
+    await readSlideText(S, "1", async () => [[line("old")]], root);
+    writeFileSync(join(dir, "10.jpg"), "another picture");
+    expect((await loadSlideText(S, "1", root)).has(10)).toBe(false);
+    await readSlideText(S, "1", async () => [[line("new")]], root);
+    expect((await loadSlideText(S, "1", root)).get(10)).toEqual([stored("new")]);
+  });
+
+  test("a video deleted and kept anew while it is read does not get the old text", async () => {
+    const root = tempRoot();
+    video(root, "1", [10]);
+    const read: ReadPictures = async () => {
+      await removeKeptFrames(S, "1", root);
+      const work = tempRoot();
+      writeFileSync(join(work, "10.jpg"), "another picture");
+      await keepReferencedFrames("![Slide](/api/frames/vimeo/1/10.jpg)", S, "1", [{ path: join(work, "10.jpg"), tSeconds: 10 }], root);
+      return [[line("old")]];
+    };
+    await readSlideText(S, "1", read, root);
+    expect((await loadSlideText(S, "1", root)).has(10)).toBe(false);
+    await readSlideText(S, "1", async () => [[line("new")]], root);
+    expect((await loadSlideText(S, "1", root)).get(10)).toEqual([stored("new")]);
+  });
+
+  test("a late answer does not replace the text of the picture that is there now", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10]);
+    const read: ReadPictures = async () => {
+      writeFileSync(join(dir, "10.jpg"), "another picture");
+      await readSlideText(S, "1", async () => [[line("new")]], root);
+      return [[line("old")]];
+    };
+    await readSlideText(S, "1", read, root);
+    expect((await loadSlideText(S, "1", root)).get(10)).toEqual([stored("new")]);
+  });
+
+  test("a slide deleted while it is read does not count as unread", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10, 20]);
+    const read: ReadPictures = async () => {
+      rmSync(join(dir, "10.jpg"));
+      return [null, [line("b")]];
+    };
+    expect(await readSlideText(S, "1", read, root)).toEqual({ stored: 1, unread: 0 });
   });
 
   test("a folder deleted while it is read does not come back", async () => {
@@ -211,6 +296,21 @@ describe("startSlideTextReader", () => {
     });
     expect(readdirSync(dir)).toEqual(["10.jpg"]);
     expect(Object.keys(fileOf(next).slides)).toEqual(["10"]);
+  });
+
+  test("a video whose slides are being listed when the end comes is not read", async () => {
+    const root = tempRoot();
+    video(root, "1", [10]);
+    await withWarnings(async (warnings) => {
+      let calls = 0;
+      const stop = startSlideTextReader(async (paths) => (calls++, namesOnSlides(paths)));
+      keep(root, "1");
+      await Promise.resolve(); // the queue has started on the video
+      stop();
+      await Bun.sleep(50);
+      expect(calls).toBe(0);
+      expect(warnings).toEqual([]);
+    });
   });
 
   test("after its end nothing is read, and a reader that is killed is not reported", async () => {

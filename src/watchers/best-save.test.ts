@@ -292,7 +292,7 @@ describe("it never costs a digest", () => {
     ["the earlier photos cannot be read", () => spies.push(spyOn(messages, "listMessagesSince").mockImplementation(broken))],
     ["the saves cannot be read", () => spies.push(spyOn(proposals, "listSourcePagesAdded").mockImplementation(broken))],
     ["a page is a folder", () => mkdir(join(wikiDir, "sources", "Cranes.md"), { recursive: true })],
-    ["the picture is gone", () => Bun.file(join(root, "youtube", "Cranes_____", "754.jpg")).delete()],
+    ["the picture goes away before it is read", () => (photo = () => Bun.file(join(root, "youtube", "Cranes_____", "754.jpg")).delete())],
     ["Telegram refuses the photo", () => (photo = broken)],
   ])("%s: one warning without the title, and the digest", async (name, breakIt) => {
     await save("Cranes", { page: name === "a page is a folder" ? null : undefined });
