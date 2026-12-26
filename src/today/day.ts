@@ -88,7 +88,7 @@ export interface DayMail {
 export interface DayAlerts {
   urgent: DayMail[];
   mails: DayMail[];
-  /** Mails about failed test runs. */
+  /** Held mails about failed test runs, by GitHub's own subject line. An urgent one is in `urgent`. */
   failedRuns: number;
   /** What other watchers found, by the watcher's name. */
   others: { from: string; text: string }[];

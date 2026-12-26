@@ -139,6 +139,8 @@ describe("the news", () => {
       ["docs/files", "files"],
       ["docs/end/overview", "end/overview"],
       ["docs/en/tool-use/index.md", "tool-use"],
+      ["docs/quay/INDEX.HTM", "quay"],
+      ["docs/quay.md/lamps.mdx", "quay/lamps"],
       ["docs/files/index", "files"],
       ["docs/en//quay///lamps", "quay/lamps"],
       ["docs/quay/b%C3%A5t%20one", "quay/båt one"],
@@ -147,9 +149,10 @@ describe("the news", () => {
     ])("gets its place: %s", (path, place) => expect(named(path)).toBe(`Docs page «Overview», ${place}`));
     test.each(["docs", "docs/", "docs/en", "docs/en/", "docs/en/index.html", "docs/index", "blog/files/overview", "blog?at=/docs/files", "blog#/docs/files"])("stands alone when nothing is left of it: %s", (path) => expect(named(path)).toBe("Overview"));
     test("stands alone without an address, and so does one of more than two words", () => {
-      for (const url of [null, "", "files", "/docs/files", "https://", "https://example.com?at=/docs/files", "ftp://example.com/docs/files"]) expect(item("Overview", url)).toEndWith("<bdi>Overview</bdi>" + (url ? "</a>" : ""));
+      for (const url of [null, "", "files", "/docs/files", "https://", "https://example.com?at=/docs/files", "ftp://example.com/docs/files", "https://example.com/docs/en"]) expect(item("Overview", url)).toEndWith("<bdi>Overview</bdi>" + (url ? "</a>" : ""));
       expect(named("docs/en/quay/files", "Tool use")).toBe("Docs page «Tool use», quay/files");
       expect(named("docs/en/quay/files", "Files and lamps")).toBe("Files and lamps");
+      expect(item("Overview", "http://example.com/docs/files")).toContain("Docs page «");
     });
     test("the name and the place keep to themselves, and are escaped once", () => {
       const rtl = "\u05d2\u05e9\u05e8 &<b>";
@@ -176,9 +179,9 @@ describe("what waits", () => {
   });
   test("a sender, a text and a draft's name each keep to themselves, whichever way they are written", () => {
     const rtl = "Quay \u202e4\u202c";
-    const h = html({ drafts: [{ name: rtl, drafts: 2 }], ...alerts({ urgent: [{ sender: rtl, text: "Storm" }], mails: [{ sender: "Ann", text: rtl }, { sender: "", text: rtl }] }) });
+    const h = html({ drafts: [{ name: rtl, drafts: 2 }], ...alerts({ urgent: [{ sender: rtl, text: "Storm" }], mails: [{ sender: "Ann", text: rtl }, { sender: "", text: rtl }], others: [{ from: rtl, text: "Two pages" }] }) });
     expect(h).toContain(`<b class="day-urgent">Urgent.</b> <b><bdi>${rtl}</bdi>.</b> <bdi>Storm</bdi></li>`);
-    expect(h).toContain(`<li><b><bdi>Ann</bdi>.</b> <bdi>${rtl}</bdi></li><li><bdi>${rtl}</bdi></li>`);
+    expect(h).toContain(`<li><b><bdi>Ann</bdi>.</b> <bdi>${rtl}</bdi></li><li><bdi>${rtl}</bdi></li><li><b><bdi>${rtl}</bdi>.</b> <bdi>Two pages</bdi></li>`);
     expect(h).toContain(`«<bdi>${rtl}</bdi>» (2 drafts).`);
   });
   test("what could not be read is said, and the rest stands", () => {

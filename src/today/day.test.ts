@@ -200,6 +200,18 @@ describe("what was saved", () => {
     expect(saves!.lead).toMatchObject({ title: "Cranes", url: null, slide: null });
     expect(saves!.also).toMatchObject([{ title: "Tides as it was called", url: null, slide: null }]);
   });
+  test("a stored title of spaces is no title, and spaces around a link do not count", async () => {
+    const row = saved("Tides", { status: "draft", doc: { ...saved("Tides").doc!, title: "  ", url: " https://www.youtube.com/watch?v=Tides______ " } });
+    expect((await day({ rows: [row], slidesOf: { Tides______: { 5: ["Low tide", "one"] } } }, { wanted: "2026-06-10" })).saves!.also)
+      .toMatchObject([{ title: "Tides", url: "https://www.youtube.com/watch?v=Tides______", slide: { second: 5 } }]);
+  });
+  test("a save filed under entertainment does not lead, however many figures it has", async () => {
+    const fun = saved("Lamps", { doc: { ...saved("Lamps").doc!, docId: "entertainment/Lamps.md" } });
+    const rows = [fun, saved("Cranes")];
+    const slides = { 5: ["Light", "one"] };
+    const got = await day({ rows, pages: { ...page("Lamps", `Lamps burn. ${twenty}`), ...page("Cranes") }, slidesOf: { Lamps______: slides, Cranes_____: slides } }, { wanted: "2026-06-10" });
+    expect(got.saves!.lead!.title).toBe("Cranes");
+  });
   test("a title is plain text of at most 200 characters, cut at a word", async () => {
     const titles = async (title: string) => {
       const { saves } = await day({ rows: [saved("Cranes"), { ...saved("Waits"), status: "draft", doc: { ...saved("Waits").doc!, title } }], pages: { "sources/Cranes.md": `# ${title}\n\nText.\n` } }, { wanted: "2026-06-10" });
@@ -375,6 +387,10 @@ describe("the other alerts", () => {
     const { mails } = await sentMails("**Fra:** Harbour Office <post@example.org> — Storm at nine", '**Fra:** "Ann" <ann@example.org> — Berth 4', "**Fra:** <bo@example.org> — Berth 5", "**Fra:** cy@example.org — Berth 6",
       '**Fra:** "" <di@example.org> — Berth 7', "**Fra:** Harbour <ed@example.org> (via Tide) — Berth 8", "**Fra:** <fi@example.org> (via Tide) — Berth 9");
     expect(mails.map((m) => m.sender)).toEqual(["Harbour Office", "Ann", "bo@example.org", "cy@example.org", "di@example.org", "Harbour (via Tide)", "fi@example.org (via Tide)"]);
+  });
+  test("the sender ends at the first dash, long or short", async () => {
+    expect((await sentMails("**Fra:** Harbour Office — Storm at nine — and at ten", "**Fra:** Ann – Berth 4", "**Fra:** Bo-Tide — High water")).mails)
+      .toEqual([{ sender: "Harbour Office", text: "Storm at nine — and at ten" }, { sender: "Ann", text: "Berth 4" }, { sender: "Bo-Tide", text: "High water" }]);
   });
   test("the oldest messages are HTML and are read as the others", async () => {
     expect(await sentMails("🔴 <b>Fra:</b> Harbour Office — Storm at <b>nine</b>", "<b>From:</b> Tide <tide@example.org> — High water", "<b>Fra:</b> GitHub — PR CI failed", "**Fra:** Ann — the <b> tag")).toEqual({
