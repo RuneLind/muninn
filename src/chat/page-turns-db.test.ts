@@ -119,6 +119,22 @@ describe("two turns in one thread", () => {
   });
 });
 
+test("the inspector keeps the last response when an empty answer about the time before the turn comes after it", async () => {
+  const [other, t] = [await plainThread("other"), await plainThread("slow")];
+  const page = await openThread(other.id);
+  page.holdAnswer = (c) => c.url.startsWith("/chat/context-usage/");
+  page.pickThread(t.id);
+  await until("the empty answer is held", () => page.heldAnswers.length === 1);
+  page.holdAnswer = null;
+  chatState.publishResponseMeta(await conversation(), { threadId: t.id, inputTokens: 222, outputTokens: 222, durationMs: 1, costUsd: 0, model: "m", numTurns: 3 });
+  const shown = () => page.$("#insContextUsage")!.textContent! + page.$("#insLastResponse")!.textContent!;
+  await until("the turn's own", () => shown().includes("Turns"));
+  const own = shown();
+  page.heldAnswers[0]!();
+  await sleep(20);
+  expect(shown()).toBe(own);
+});
+
 /** What each turn is after the read: "~" has streaming text of its own on screen, "=" a text set aside. Then: dots or none. */
 const DOTS: [turns: string, dots: boolean][] = [
   ["", false],

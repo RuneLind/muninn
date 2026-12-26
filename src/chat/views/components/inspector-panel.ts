@@ -394,7 +394,7 @@ export function inspectorPanelScript(): string {
           if (!live && (!activeConvId || !lastResponseMeta[activeConvId])) {
             renderLastResponseCard(syntheticMeta);
           }
-        } else {
+        } else if (!lastResponseMeta[activeConvId]) {  // else it was asked before the first answer was stored
           updateInspectorContextUsage(null);
           if (!live) renderLastResponseCard(null);
         }

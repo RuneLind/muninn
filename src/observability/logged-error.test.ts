@@ -56,3 +56,11 @@ test("an error with a part that cannot be read", () => {
     expect(on(profile, () => loggedError(error))).toBe(profile !== "nais" && error === bare ? WORDS : "a thrown object");
   }
 });
+
+test("an error nothing caught says why, also when its stack was made without the message", () => {
+  const whole = new Error("no such mode");
+  const bare = new TypeError("no such mode");
+  bare.stack = "TypeError\n    at start (/app/src/index.ts:1:1)";
+  const none = Object.assign(new Error("no such mode"), { stack: undefined });
+  expect(on("default", () => [loggedThrow(whole), loggedThrow(bare), loggedThrow(none)])).toEqual([whole.stack!, `TypeError: no such mode\n${bare.stack}`, "Error: no such mode"]);
+});
