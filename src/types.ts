@@ -58,6 +58,8 @@ export interface ToolCall {
    * instant, not to a real result, and `output` is necessarily undefined.
    */
   unterminated?: boolean;
+  /** No tool has this name: the model wrote it. Only `openai-compat` says so. */
+  unknown?: true;
   /**
    * Tool result captured from the connector. JSON-stringified, capped at 16 KB.
    * If the original exceeded the cap, the value is `{"_truncated":true,"_originalBytes":N,"head":"..."}`.

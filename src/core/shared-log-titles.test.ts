@@ -86,7 +86,7 @@ const slack = () => {
   const client = {
     users: { info: async () => ({ user: { id: "U1", name: "ola" } }) },
     chat: { postMessage: async () => ({ ts: "1", channel: "C1" }), update: nothing, delete: nothing },
-    conversations: { info: async () => ({ channel: { name: "help" } }), replies: async () => ({ messages: [] }), history: async () => ({ messages: [] }) },
+    conversations: { list: async () => ({ channels: [{ id: "C0HELP", name: "help" }] }), info: async () => ({ channel: { name: "help" } }), replies: async () => ({ messages: [] }), history: async () => ({ messages: [] }) },
     assistant: { threads: { setStatus: nothing } },
   };
   const events: ((a: object) => Promise<void>)[] = [];
@@ -142,13 +142,42 @@ const LINES: [string, (lines: readonly string[]) => Promise<unknown>, there: str
     const s = slack();
     expect(await handleThreadFollowUp(s.app, s.client, BOT, nothing, () => true, "U1", WROTE, "C1", "1")).toBe(true);
   }, `Thread follow-up from ola (U1) in #help: "${CUT}"`, `Thread follow-up from ola (U1) in #help: "${LONG}"`],
-  ["a post to a channel", () => makePostToChannel(slack().client, "ola")("C1", WROTE), `resolved="C1", message="${WROTE.slice(0, 100)}"`, `resolved="C1", message="${LONG}"`],
+  ["a post to a channel", () => makePostToChannel(slack().client, "ola")("C1", WROTE), `resolved="C1", message="${WROTE.slice(0, 100)}"`, `resolved="(2 characters)", message="${LONG}"`],
+  ["a post to a channel that is not there", () => makePostToChannel(slack().client, "ola")(`#${TITLE}`, "hi"), `channel="#${TITLE}" → resolved="${TITLE}"`, `channel="(${TITLE.length + 1} characters)" → resolved="${SHORT}"`],
+  ["a post to a name that looks like a channel's id", () => makePostToChannel(slack().client, "ola")("CZEPPELIN", "hi"), 'channel="CZEPPELIN" → resolved="CZEPPELIN"', 'channel="(9 characters)" → resolved="(9 characters)"'],
 ];
 
 test.each(LINES)("%s: its words are in the log elsewhere and not on the shared instance", async (_, run, there, here) => {
   expect(await loggedOn("default", run)).toContain(there);
   const shared = await loggedOn("nais", run);
   expect(shared).toContain(here);
+  expect(shared).not.toMatch(/zeppelin/i);
+});
+
+test.each(["default", "nais"] as const)("a post to a channel Slack has names it: %s", async (profile) => {
+  // Asked for, then from the cache.
+  for (const channel of ["#help", "help"]) {
+    expect(await loggedOn(profile, () => makePostToChannel(slack().client, "ola")(channel, "hi"))).toContain(`channel="${channel}" → resolved="C0HELP"`);
+  }
+});
+
+/** What the model answers is JSON, so a title or an id can be anything: the value, and how a line and its property show it. */
+const ODD: [unknown, string, string][] = [[42, "42", "42"], [{ of: TITLE }, "[object Object]", "{"], [[TITLE], TITLE, "["]];
+const odd = ODD.flatMap(([value, text, property]) => ([
+  [`Goal detected: "${text}"`, `title: ${property}`, "title", goal({ action: "new", title: value })],
+  [`Goal completion detected for "" (id: ${text})`, `goalId: ${property}`, "goalId", goal({ action: "completed", completed_goal_id: value })],
+  [`Scheduled task detected: "${text}"`, `title: ${property}`, "title", schedule({ title: value }, null)],
+  [`Scheduled task skipped (duplicate): "${text}"`, `title: ${property}`, "title", schedule({ title: value }, FOUND)],
+  [`Scheduled task updated (duplicate detected): "${text}"`, `title: ${property}`, "title", schedule({ title: value, prompt: "q" }, FOUND)],
+  [`Scheduled task rescheduled (duplicate detected): "${text}"`, `title: ${property}`, "title", schedule({ title: value, hour: 9 }, FOUND)],
+] as [string, string, string, (lines: readonly string[]) => Promise<unknown>][]).map((line) => [...line, typeof value] as const));
+test.each(odd)("%s, with the property %s: on the shared instance only its kind", async (line, property, key, run, kind) => {
+  const there = await loggedOn("default", run);
+  expect(there).toContain(line);
+  expect(there).toContain(property);
+  const shared = await loggedOn("nais", run);
+  expect(shared).toContain(line.slice(0, line.indexOf('"')));
+  expect(shared).toContain(`${key}: "(no text: ${kind})"`);
   expect(shared).not.toMatch(/zeppelin/i);
 });
 

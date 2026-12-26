@@ -84,8 +84,9 @@ describe("a channel post that fails", () => {
 
   test("on nais the log says what kind of error it was, with no word of the post", async () => {
     const { log, reply } = await post("nais");
-    expect(log).toMatch(/Failed to post to #team: Error slack_webapi_platform_error src\/core\/response-handler\.test\.ts:\d+ /);
-    expect(log).toContain('Posting to channel #team: "(12 characters)"');
+    expect(log).toMatch(/Failed to post to \(5 characters\): Error slack_webapi_platform_error src\/core\/response-handler\.test\.ts:\d+ /);
+    expect(log).toContain('Posting to channel (5 characters): "(12 characters)"');
+    expect(log).not.toContain("#team");
     expect(log).not.toContain("Nordmann");
     expect(reply).toContain("no channel for: Hei Nordmann");
   });

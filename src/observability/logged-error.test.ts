@@ -1,0 +1,58 @@
+/** A log line never throws, whatever it is given: elsewhere it holds the value, on the shared
+ *  instance no word of it. */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { MUNINN_PROFILES, type MuninnProfile } from "../config.ts";
+import { loggedError, loggedPath, loggedText, loggedThrow, loggedTitle, markServing } from "./logged-error.ts";
+
+const WORDS = "Kari Zeppelin";
+const bad = { note: WORDS, toString() { throw new Error(WORDS); } };
+/** Each value with what `String` makes of it, or nothing where `String` throws. */
+const ODD: [string, unknown, string | undefined][] = [
+  ["a number", 42, "42"], ["zero", 0, "0"], ["null", null, "null"], ["undefined", undefined, "undefined"], ["a boolean", true, "true"],
+  ["an object", { note: WORDS }, "[object Object]"], ["an array", [WORDS], WORDS], ["an empty array", [], ""],
+  ["one whose toString throws", bad, undefined], ["one with no toString", Object.create(null), undefined], ["a symbol", Symbol(WORDS), `Symbol(${WORDS})`],
+];
+
+const before = process.env.MUNINN_PROFILE;
+beforeAll(markServing);
+afterAll(() => {
+  if (before === undefined) delete process.env.MUNINN_PROFILE;
+  else process.env.MUNINN_PROFILE = before;
+});
+const on = <T>(profile: MuninnProfile, say: () => T): T => {
+  process.env.MUNINN_PROFILE = profile;
+  return say();
+};
+const asAny = (value: unknown) => value as string;
+
+test.each(ODD)("a text or a title that is %s", (_, value) => {
+  const kind = `(no text: ${typeof value})`;
+  for (const profile of MUNINN_PROFILES) {
+    const shared = profile === "nais";
+    expect(on(profile, () => loggedText(value))).toBe(shared ? kind : value);
+    expect(on(profile, () => loggedText(value, 80, "..."))).toBe(shared ? kind : value);
+    expect(on(profile, () => loggedTitle(value, "id-1"))).toBe(shared ? `id-1 ${kind}` : value);
+    expect(on(profile, () => loggedTitle("Kari", asAny(value)))).toBe(shared ? `${kind} (4 characters)` : "Kari");
+    expect(on(profile, () => loggedPath(asAny(value)))).toBe(asAny(shared ? kind : value));
+  }
+});
+
+test.each(ODD)("a thrown value that is %s", (_, value, text) => {
+  const kind = `a thrown ${typeof value}`;
+  for (const profile of MUNINN_PROFILES) {
+    for (const say of [() => loggedError(value), () => loggedThrow(value)]) expect(on(profile, say)).toBe(profile === "nais" ? kind : text ?? kind);
+  }
+});
+
+test("a text is cut, and marked only where it was cut", () => {
+  expect(on("default", () => [loggedText("abcd"), loggedText("abcd", 3), loggedText("abcd", 3, "..."), loggedText("abcd", 4, "...")])).toEqual(["abcd", "abc", "abc...", "abcd"]);
+  expect(on("nais", () => loggedText("abcd", 3, "..."))).toBe("(4 characters)");
+});
+
+test("an error with a part that cannot be read", () => {
+  const broken = Object.defineProperty(new Error(WORDS), "message", { get() { throw new Error(WORDS); } });
+  const bare = Object.assign(new Error(WORDS), { constructor: undefined });
+  for (const error of [broken, bare]) for (const profile of MUNINN_PROFILES) {
+    expect(on(profile, () => loggedError(error))).toBe(profile !== "nais" && error === bare ? WORDS : "a thrown object");
+  }
+});

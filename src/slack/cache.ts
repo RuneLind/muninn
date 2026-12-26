@@ -98,7 +98,10 @@ export async function resolveChannelId(client: WebClient, channelName: string): 
 export function makePostToChannel(client: WebClient, botName: string) {
   return async (channel: string, message: string) => {
     const channelId = await resolveChannelId(client, channel);
-    log.info("postToChannel: channel=\"{channel}\" → resolved=\"{channelId}\", message=\"{preview}\"", { botName, channel, channelId, preview: loggedText(message, 100) });
+    // The model wrote the channel: its name is in the log when Slack has one of that name.
+    const known = channelIdCache.get(channel.replace(/^#/, ""))?.id === channelId;
+    const named = (text: string) => (known ? text : loggedText(text));
+    log.info("postToChannel: channel=\"{channel}\" → resolved=\"{channelId}\", message=\"{preview}\"", { botName, channel: named(channel), channelId: named(channelId), preview: loggedText(message, 100) });
     const result = await client.chat.postMessage({ channel: channelId, text: message });
     log.info("postToChannel: success, ts={ts}, channel={ch}", { botName, ts: result.ts, ch: result.channel });
   };

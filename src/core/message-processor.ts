@@ -22,7 +22,7 @@ import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./sourc
 import { ShownText } from "./shown-text.ts";
 import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
 export { extractChannelPosts } from "./response-handler.ts";
@@ -280,7 +280,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     await attachToolSpans(t, result.toolCalls, !!config.tracingCaptureToolOutputs);
 
-    const toolInfo = toolCount > 0 ? `, ${toolCount} tools: ${result.toolCalls!.map(tc => tc.displayName).join(", ")}` : "";
+    const toolInfo = toolCount > 0 ? `, ${toolCount} tools: ${result.toolCalls!.map(tc => tc.unknown ? loggedText(tc.displayName) : tc.displayName).join(", ")}` : "";
     log.info("Claude responded in {ms}ms ({numTurns} turns{toolInfo})", { ...props, ms: Math.round(t.summary().claude ?? 0), numTurns: result.numTurns, toolInfo });
 
     // Save assistant response to DB

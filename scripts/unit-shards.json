@@ -56,6 +56,7 @@
       "src/core/tool-spans.test.ts",
       "src/core/fenced-one-shot.test.ts",
       "src/core/process-error.test.ts",
+      "src/observability/logged-error.test.ts",
       "src/core/source-check-log.test.ts",
       "src/core/response-handler.test.ts",
       "src/core/traced-one-shot.test.ts",
