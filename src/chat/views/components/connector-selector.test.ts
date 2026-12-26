@@ -300,7 +300,7 @@ async function pageHarness(opts: {
       hidden: false, disabled: false, placeholder: "Type a message...", dataset: {},
       classList: { add: () => {}, remove: () => {}, toggle: () => {} },
       appendChild: () => {}, ...boxAttributes, dispatchEvent: () => {},
-      querySelector: (s: string) => (s === ".chat-title" ? title : null), querySelectorAll: () => [],
+      querySelector: (s: string) => (s === ".chat-title" ? title : null), querySelectorAll: () => [], contains: () => false,
     };
   };
   const byIdEl = (id: string) => {

@@ -79,6 +79,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       <div class="sidebar-header">
         <h3>Threads</h3>
         <button class="new-thread-btn" id="newThreadBtn">+ New Thread</button>
+        <button type="button" class="drawer-shut">&times;</button>
       </div>
       <div class="thread-list" id="threadList">
         <div class="empty-state">Select a bot</div>
@@ -117,6 +118,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
     <!-- Right: Inspector (Details / Agents / Sources tabs) -->
     <div class="sim-inspector">
       <div class="ins-tabs" id="inspectorTabs"></div>
+      <button type="button" class="drawer-shut">&times;</button>
       <div class="ins-body">
         <div id="inspectorDetailsTab">
           <div id="inspectorContent">
@@ -760,10 +762,13 @@ const CHAT_SCRIPT = `
   ${wikiThreadBarScript()}
 
   function clearChat() {
+    var had = document.activeElement;
     chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
     sourcePanel.left();
     chatInput.disabled = true;
     chatSend.disabled = true;
+    // What had the focus went with the thread, or takes no key now.
+    if (had !== document.body && (document.activeElement === document.body || document.activeElement.disabled)) sourcePanel.focusThreads();
     chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
     document.getElementById('chatDescription').textContent = '';
     renderWikiBar(null, null, false);
@@ -2079,7 +2084,8 @@ const CHAT_SCRIPT = `
   }
 
   // Changes the message list under a reader who did not ask for it: one at the
-  // end follows it, one who has scrolled up keeps the line they are on.
+  // end follows it, one who has scrolled up keeps the line they are on
+  // (textAtTop, text-at-top.ts, which the source panel asks too).
   // \`calm\`: a change that adds no height does not take the reader the last bit down,
   // and with 'still' none does.
   function keepPlace(change, calm) {
@@ -2089,8 +2095,13 @@ const CHAT_SCRIPT = `
     var top = chatMessages.getBoundingClientRect().top;
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
+    // The text at the top edge, or, when that is drawn anew, the message it is in.
+    var text = textAtTop(chatMessages);
+    var textWas = text();
     change();
+    var textIs = textWas === undefined ? undefined : text();
     if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
+    else if (textIs !== undefined) chatMessages.scrollTop += textIs - textWas;
     else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
     else chatMessages.scrollTop = was;
   }
@@ -2099,6 +2110,8 @@ const CHAT_SCRIPT = `
   ${knowledgeLinksScript()}
 
   ${docPanelScript()}
+  // The window's own markup calls it by name, and this script keeps its names to itself.
+  window.closeDocPanel = closeDocPanel;
 
   // Event listeners
   chatSend.onclick = sendMessage;

@@ -619,8 +619,10 @@ let allPages: WikiListing[] = [];
 let pagesLoaded = false;
 /** Why the boot request for the listing failed, as the first page says it (HTML); null while it has not. */
 let pagesError: string | null = null;
-/** The listing has not come, on a wiki with the first page's panel. False on any other wiki, also while its listing is late. */
-const waitsForPages = (): boolean => hasStartSide() && !pagesLoaded;
+/** What the address asks for is drawn before the listing: the first page's panel, and a page beside a chat answer. */
+const drawsBeforePages = (): boolean => hasStartSide() || wikiPanelFlag();
+/** The listing has not come, where that is so. False on any other wiki, also while its listing is late. */
+const waitsForPages = (): boolean => drawsBeforePages() && !pagesLoaded;
 /** The server's index-scan instant from `/api/wiki/pages`, kept solely to anchor the
  *  recency reads' `now` (see `recencyNow`). Null until the listing lands / on a
  *  degraded response. */
@@ -1597,7 +1599,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
     .then((data: WikiPageDetail) => {
       if (entry.superseded()) return;
       // Asked for before the page list, so only the answer tells that this page is an explainer.
-      if (hasStartSide() && data.meta?.type === "explainer") {
+      if (drawsBeforePages() && data.meta?.type === "explainer") {
         loadExplainer(data.meta, push);
         return;
       }
@@ -2372,7 +2374,7 @@ function drawUnderFirstList(): void {
  *  list heals beside a permanent error message. */
 function bootRender(applied: PendingPages): void {
   // With the first page's panel the reader may already be in the page: what is redrawn under them keeps the focus.
-  const late = hasStartSide();
+  const late = drawsBeforePages();
   const keeping = late ? keepingFocus : (paint: () => void) => paint();
   keeping(() => setPagesData(applied.data, true));
   markApplied(pagesRefresh, applied);
@@ -2462,7 +2464,7 @@ function paintBootError(html: string): void {
   // An open palette is still saying "Loading pages…".
   pagesError = html;
   // The first page's panel stands before the list: a page or the quiz opened from it stays.
-  if (!hasStartSide() || ((shownView() ?? "start") === "start" && currentViewState() === "start")) {
+  if (!drawsBeforePages() || ((shownView() ?? "start") === "start" && currentViewState() === "start")) {
     if (document.getElementById(START_SIDE_ID)) paintStartWithoutPages();
     else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${html}</div>`;
   }
@@ -2519,7 +2521,7 @@ function handlePagesResponse(
     // leave the fold and the header showing the state before the click.
     // So does the first listing under a page opened from the first page's panel:
     // the rail has nothing to keep, and `bootRender` draws again only what reads the listing.
-    view: force || (hasStartSide() && !pagesRefresh.bootRendered) ? "start" : currentViewState(),
+    view: force || (drawsBeforePages() && !pagesRefresh.bootRendered) ? "start" : currentViewState(),
     seq,
     fingerprint,
     // The mirror line paints from every fresh response, not only an adopted one:
@@ -3497,6 +3499,8 @@ export function boot(): { dispose(): void } {
       adoptJiraFilter(true);
       if (opensFirstPage()) renderStart();
     }
+    const beside = wikiPanelFlag() && new URLSearchParams(location.search).get("relPath");
+    if (beside) loadPageByRelPath(beside, false);
   }
 
   return {

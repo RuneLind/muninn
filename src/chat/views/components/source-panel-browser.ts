@@ -15,6 +15,7 @@ import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, without
 import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { FIELDS, pageFrame, type PageOutcome } from "./source-panel-page.ts";
 import { SOURCE_PANEL_NARROW, THREADS_NARROW } from "./source-panel-styles.ts";
+import { textAtTop } from "./text-at-top.ts";
 import { checkLine, PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
 
 /** One answer's check, as `source-checks.ts` keeps it. */
@@ -183,6 +184,14 @@ export function makeSourcePanel(host: Host) {
     (node ?? document.getElementById("chatInput"))?.focus({ preventScroll: true });
   }
 
+  /** Nothing the reader was at is left: «+ New Thread», the button that opens the list it stands in, or an open drawer's own. */
+  function focusThreads(): void {
+    for (const node of [document.getElementById("newThreadBtn"), document.getElementById("threadsBtn"), ...layout.querySelectorAll<HTMLElement>(".drawer-shut")]) {
+      node?.focus({ preventScroll: true });
+      if (node && document.activeElement === node) return;
+    }
+  }
+
   function hidePage(): void {
     frame.close();
     keepMark(() => {
@@ -318,10 +327,12 @@ export function makeSourcePanel(host: Host) {
     const box = chat.getBoundingClientRect();
     const seen = (n: Element) => n.getBoundingClientRect().bottom > box.top && n.getBoundingClientRect().top < box.bottom;
     const slot = pressed && slotOf(pressed);
-    const anchor = slot && seen(slot) ? slot : [...chat.querySelectorAll(".src-slot")].find(seen) ?? answers().find(seen);
-    const was = anchor?.getBoundingClientRect().top;
+    const anchor = slot && seen(slot) ? slot : [...chat.querySelectorAll(".src-slot")].find(seen);
+    const at = anchor ? () => anchor.getBoundingClientRect().top : textAtTop(chat);
+    const was = at();
     change();
-    if (anchor && was !== undefined) chat.scrollTop += anchor.getBoundingClientRect().top - was;
+    const is = at();
+    if (was !== undefined && is !== undefined) chat.scrollTop += is - was;
   }
 
   /** The card under the paragraph: drawn again when it would say something else, taken away when it has nothing to say. */
@@ -350,7 +361,10 @@ export function makeSourcePanel(host: Host) {
     if (part !== null) focusPart(inline, part);
   }
 
-  /** Makes all that the panel shows fit the answers and checks that are there now. */
+  /**
+   * Makes all that the panel shows fit the answers and checks that are there now.
+   * Called under `keepPlace` (`page.ts`), which has the last word on where the text stands.
+   */
   function renew(): void {
     if (pressed && !slotOf(pressed)?.querySelector("button")) {
       const { id } = pressed;
@@ -475,6 +489,9 @@ export function makeSourcePanel(host: Host) {
   /** The column of a drawer opened with the keyboard: it has the keyboard to itself until it closes. */
   let keyboardIn: HTMLElement | null = null;
   for (const { name, column, button: toggle, text } of drawers) {
+    const shut = column.querySelector<HTMLElement>(".drawer-shut");
+    shut?.setAttribute("aria-label", t.close);
+    shut?.addEventListener("click", () => shutDrawers());
     if (!toggle) continue;
     toggle.textContent = text;
     toggle.setAttribute("aria-expanded", "false");
@@ -489,7 +506,7 @@ export function makeSourcePanel(host: Host) {
       keyboardIn = column;
       column.setAttribute("aria-label", text);
       coverPage();
-      const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled, select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
+      const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled:not(.drawer-shut), select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
       if (first === column || first.matches("h3")) first.tabIndex = -1;
       first.focus();
     });
@@ -589,6 +606,7 @@ export function makeSourcePanel(host: Host) {
     drawLine,
     lineRoom,
     shutDrawers,
+    focusThreads,
     /** An answer's check was drawn, or the thread was. */
     renew,
     /** The thread is left. Called when its answers are off the screen, or marked as old. */
@@ -605,4 +623,4 @@ export function makeSourcePanel(host: Host) {
   };
 }
 
-Object.assign(globalThis, { makeSourcePanel });
+Object.assign(globalThis, { makeSourcePanel, textAtTop });

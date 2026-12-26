@@ -43,9 +43,9 @@ describe("docPanelHtml askFollowUp", () => {
 // isSafeLinkHref allows it (arch review 2026-11-16, F70).
 describe("openDocPanel: the source link is gated", () => {
   async function open(webUrl: string, fetchedUrl: string): Promise<{ before: string; after: string }> {
-    const els: Record<string, { innerHTML: string; textContent: string; href: string; classList: { add(): void; contains(): boolean } }> = {};
+    const els: Record<string, { innerHTML: string; textContent: string; href: string; classList: { add(): void; contains(): boolean }; focus(): void }> = {};
     const el = (id: string) =>
-      (els[id] ??= { innerHTML: "", textContent: "", href: "", classList: { add() {}, contains: () => false } });
+      (els[id] ??= { innerHTML: "", textContent: "", href: "", classList: { add() {}, contains: () => false }, focus() {} });
     const doc = { getElementById: el, addEventListener: () => {}, body: { style: {} } };
     let resolve!: () => void;
     const done = new Promise<void>((r) => (resolve = r));
