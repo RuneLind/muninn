@@ -411,10 +411,10 @@ are off by default and most deletes have nothing to remove (a 200-row
 collection read for a video that kept no frames is the wide read this module
 avoids elsewhere) — scoped to the SOURCE's own directory, or a YouTube capture's
 kept frames would re-open that read on every Vimeo delete. The id is
-charset-gated before anything is removed, so the video's own path is always
-`<root>/vimeo/<digits>`; the delete also removes the
-`<digits>.<uuid>.removed` folders that stopped deletes left there, and nothing
-else. **Accepted consequence:** a source-drafted
+charset-gated before anything is removed, so the path is always
+`<root>/vimeo/<digits>`. A `<digits>.<uuid>.removed` folder that a stopped
+delete left is removed at the next start (`removeLeftFrameFolders`), never by
+another delete. **Accepted consequence:** a source-drafted
 wiki page that quoted the capture's slides (`![Slide at …](/api/frames/vimeo/…)`)
 outlives the vimeo document, and its images break when the document is
 deleted — the frames were only ever served by muninn's UI for the capture,

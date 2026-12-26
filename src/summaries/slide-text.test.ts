@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
-import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -17,6 +17,7 @@ import {
   slideLines,
   slidesWithoutText,
   startSlideTextReader,
+  storeSlideText,
   type ReadLine,
   type ReadPictures,
   type SlideLine,
@@ -208,12 +209,24 @@ describe("readSlideText", () => {
     expect(Object.keys(fileOf(dir).slides)).toEqual(["10"]);
   });
 
+  /** One answer; `act` runs when it is taken, after everything on disk was looked at. */
+  const answerAfter = (act: () => void): ReadLine[][] =>
+    Object.defineProperty([], 0, { get: () => (act(), [line("late")]) });
+
   test("a write that fails is an error, and leaves no temporary file", async () => {
     const root = tempRoot();
     const dir = video(root, "1", [10]);
-    mkdirSync(join(dir, "text.json", "in the way"), { recursive: true });
-    await expect(readSlideText(S, "1", namesOnSlides, root)).rejects.toThrow();
+    const answers = answerAfter(() => mkdirSync(join(dir, "text.json", "in the way"), { recursive: true }));
+    await expect(storeSlideText(S, "1", await slidesWithoutText(S, "1", root), answers, root)).rejects.toThrow();
     expect(readdirSync(dir).sort()).toEqual(["10.jpg", "text.json"]);
+  });
+
+  test("a folder deleted just before the write does not come back", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10]);
+    const answers = answerAfter(() => rmSync(dir, { recursive: true }));
+    expect(await storeSlideText(S, "1", await slidesWithoutText(S, "1", root), answers, root)).toEqual({ stored: 0, unread: 0 });
+    expect(existsSync(dir)).toBe(false);
   });
 
   test("a slide whose picture is gone is not read, and an id that is none has no slides", async () => {
@@ -258,18 +271,67 @@ describe("readSlideText", () => {
       await readSlideText(S, "1", async () => [[line("new")]], root);
       return [[line("old")]];
     };
-    await readSlideText(S, "1", read, root);
+    // Neither: the slide has text.
+    expect(await readSlideText(S, "1", read, root)).toEqual({ stored: 0, unread: 0 });
     expect((await loadSlideText(S, "1", root)).get(10)).toEqual([stored("new")]);
   });
 
-  test("a slide deleted while it is read does not count as unread", async () => {
+  test("a slide deleted while it is read is in neither number, and gets no entry", async () => {
+    for (const answer of [null, [line("a")]]) {
+      const root = tempRoot();
+      const dir = video(root, "1", [10, 20]);
+      const read: ReadPictures = async () => {
+        rmSync(join(dir, "10.jpg"));
+        return [answer, [line("b")]];
+      };
+      expect(await readSlideText(S, "1", read, root)).toEqual({ stored: 1, unread: 0 });
+      expect(Object.keys(fileOf(dir).slides)).toEqual(["20"]);
+    }
+  });
+
+  test("a slide replaced while it is read counts as unread, and gets no entry", async () => {
     const root = tempRoot();
     const dir = video(root, "1", [10, 20]);
-    const read: ReadPictures = async () => {
-      rmSync(join(dir, "10.jpg"));
-      return [null, [line("b")]];
+    const read: ReadPictures = async (paths) => {
+      writeFileSync(join(dir, "10.jpg"), "another picture");
+      return namesOnSlides(paths);
     };
-    expect(await readSlideText(S, "1", read, root)).toEqual({ stored: 1, unread: 0 });
+    expect(await readSlideText(S, "1", read, root)).toEqual({ stored: 1, unread: 1 });
+    expect(Object.keys(fileOf(dir).slides)).toEqual(["20"]);
+  });
+
+  test("a slide that cannot be looked at is an error, not a slide that is gone", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10]);
+    symlinkSync("20.jpg", join(dir, "20.jpg")); // a link to itself
+    await expect(slidesWithoutText(S, "1", root)).rejects.toThrow("ELOOP");
+  });
+
+  test("nothing is written when it cannot be seen whether a known entry still counts", async () => {
+    const root = tempRoot();
+    const before = '{"v":1,"slides":{"20":{"bytes":1,"lines":[]},"30":{"bytes":1,"lines":[["kept",1,2,3,4]]}}}';
+    const dir = video(root, "1", [10, 20, 30], before);
+    const read: ReadPictures = async (paths) => {
+      rmSync(join(dir, "20.jpg"));
+      symlinkSync("20.jpg", join(dir, "20.jpg"));
+      return namesOnSlides(paths);
+    };
+    await expect(readSlideText(S, "1", read, root)).rejects.toThrow("ELOOP");
+    expect(readFileSync(join(dir, "text.json"), "utf8")).toBe(before);
+    expect(await loadSlideText(S, "1", root)).toEqual(new Map([[30, [["kept", 1, 2, 3, 4]]]]));
+  });
+
+  // Root reads whatever the permissions say.
+  test.skipIf(process.getuid?.() === 0)("nothing is written over a file that cannot be read", async () => {
+    const root = tempRoot();
+    const before = '{"v":1,"slides":{"20":{"bytes":1,"lines":[]}}}';
+    const file = join(video(root, "1", [10, 20], before), "text.json");
+    const read: ReadPictures = async (paths) => (chmodSync(file, 0), namesOnSlides(paths));
+    await expect(readSlideText(S, "1", read, root)).rejects.toThrow("EACCES");
+    await expect(slidesWithoutText(S, "1", root)).rejects.toThrow("EACCES");
+    expect((await loadSlideText(S, "1", root)).size).toBe(0);
+    chmodSync(file, 0o600);
+    expect(readFileSync(file, "utf8")).toBe(before);
   });
 
   test("a folder deleted while it is read does not come back", async () => {

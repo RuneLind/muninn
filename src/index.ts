@@ -280,12 +280,15 @@ try {
 // idempotent and a no-op once done, not because it is unreachable from a test.
 // A no-op unless the old root exists and its new place does not, and skipped
 // before any $HOME probe on `nais`, where no capture vertical is registered.
+// Then clear what stopped deletes left there, before the server takes a new one.
 try {
-  const { migrateLegacyVimeoFramesRoot } = await import("./summaries/frames.ts");
+  const { migrateLegacyVimeoFramesRoot, removeLeftFrameFolders } = await import("./summaries/frames.ts");
   const { resolveServingProfile } = await import("./config.ts");
-  await migrateLegacyVimeoFramesRoot(config.profile ?? resolveServingProfile());
+  const profile = config.profile ?? resolveServingProfile();
+  await migrateLegacyVimeoFramesRoot(profile);
+  await removeLeftFrameFolders(profile);
 } catch (err) {
-  log.warn("Failed to migrate the Vimeo frames root: {error}", {
+  log.warn("Failed to migrate or clean the frames root: {error}", {
     error: err instanceof Error ? err.message : String(err),
   });
 }

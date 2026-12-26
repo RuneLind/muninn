@@ -615,9 +615,7 @@ function samePath(a: string, b: string): boolean {
  * Remove every kept frame of ONE video — the `/summaries` Delete's counterpart
  * to {@link keepReferencedFrames}. The id is charset-gated, so the video's own
  * path is always `<root>/<source>/<id>` and never anything a document's url
- * could steer. It also removes the folders that earlier deletes of the same
- * source moved aside and did not empty ({@link removeLeftFolders}), and nothing
- * else. An id that fails the gate removes nothing, WARNS (the module docblock
+ * could steer. An id that fails the gate removes nothing, WARNS (the module docblock
  * promises a reader or writer says so, and a delete that silently removed
  * nothing is the one outcome nothing else in the process would report) and
  * returns false. A missing directory is not an error (a transcript-only capture
@@ -635,7 +633,6 @@ export async function removeKeptFrames(
   }
   const removed = await removeVideoFolder(frameDirFor(source, id, root));
   if (removed) log.info("Removed the kept frames of {source} video {id}", { source: source.name, id });
-  await removeLeftFolders(source, root);
   return removed;
 }
 
@@ -660,10 +657,16 @@ async function removeVideoFolder(dir: string): Promise<boolean> {
 const MOVED_ASIDE_RE = /^([^.]+)\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.removed$/;
 
 /**
- * Remove the folders that deletes of this source moved aside and did not empty.
- * One of them may be another delete's, at work now: both then remove it.
- * Never throws.
+ * Remove the folders that deletes moved aside and did not empty: muninn was
+ * stopped halfway, or the removal failed. `src/index.ts` calls this once, before
+ * the server takes requests, because such a folder may later be one that a
+ * delete is emptying. Not on `nais`, as {@link framesRootMigrationRuns}. Never throws.
  */
+export async function removeLeftFrameFolders(profile: string, root: string = framesRootDir()): Promise<void> {
+  if (!framesRootMigrationRuns(profile)) return;
+  for (const source of FRAME_SOURCES) await removeLeftFolders(source, root);
+}
+
 async function removeLeftFolders(source: FrameSource, root: string): Promise<void> {
   const dir = join(root, source.name);
   const warn = (name: string, err: unknown) =>
