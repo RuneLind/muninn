@@ -8,7 +8,7 @@ import { recordToolSpan } from "./tool-span.ts";
 import { callTool } from "../mcp-tool-caller.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { getLog } from "../../logging.ts";
-import { loggedError } from "../../observability/logged-error.ts";
+import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { doStreamRequest } from "./openai-compat-stream.ts";
 import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
 import { TurnRetry } from "./openai-compat-retry.ts";
@@ -209,13 +209,15 @@ export async function executePrompt(
       onProgress?.({ type: "tool_start", id: tc.id, name: tc.name, displayName, input });
 
       let rawResult: unknown;
+      const serverName = toolServerMap.get(tc.name);
+      // A name no loaded server has can be any text the model wrote. A tool of a server that is down counts too.
+      const loggedTool = serverName ? tc.name : loggedText(tc.name);
       try {
-        const serverName = toolServerMap.get(tc.name);
         if (!serverName) {
           rawResult = { error: `Unknown tool: ${tc.name}` };
           log.warn("Model called unknown tool {tool}", {
             botName: botConfig.name,
-            tool: tc.name,
+            tool: loggedTool,
           });
         } else {
           const args = JSON.parse(tc.arguments);
@@ -225,7 +227,7 @@ export async function executePrompt(
         rawResult = { error: e instanceof Error ? e.message : String(e) };
         log.warn("Tool call {tool} failed: {error}", {
           botName: botConfig.name,
-          tool: tc.name,
+          tool: loggedTool,
           error: loggedError(e),
         });
       }
@@ -245,6 +247,7 @@ export async function executePrompt(
         botName: botConfig.name,
         turn: activeTurn,
       });
+      if (!serverName) toolCall.unknown = true;
       const toolDurationMs = toolCall.durationMs;
 
       onProgress?.(toolEndEvent);
@@ -259,7 +262,7 @@ export async function executePrompt(
 
       log.info("Tool {tool} completed in {ms}ms", {
         botName: botConfig.name,
-        tool: tc.name,
+        tool: loggedTool,
         ms: toolDurationMs,
       });
     }

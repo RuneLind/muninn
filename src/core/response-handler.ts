@@ -99,8 +99,10 @@ export async function handleChannelPosts(
   }
   const failedPosts: string[] = [];
   for (const post of posts) {
+    // The model wrote it, and only `postToChannel` finds out if there is such a channel.
+    const channel = loggedText(post.channel);
     try {
-      log.info("Posting to channel {channel}: \"{preview}\"", { ...props, channel: post.channel, preview: loggedText(post.message, 80) });
+      log.info("Posting to channel {channel}: \"{preview}\"", { ...props, channel, preview: loggedText(post.message, 80) });
       await ctx.postToChannel(post.channel, formatSlackMrkdwn(post.message));
       activityLog.push("slack_channel_post", post.message, {
         userId: ctx.userId, username: ctx.username, botName: ctx.botName,
@@ -108,7 +110,7 @@ export async function handleChannelPosts(
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      log.error("Failed to post to {channel}: {error}", { ...props, channel: post.channel, error: loggedError(err) });
+      log.error("Failed to post to {channel}: {error}", { ...props, channel, error: loggedError(err) });
       failedPosts.push(`${post.channel}: ${errMsg}`);
     }
   }

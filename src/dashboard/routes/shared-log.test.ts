@@ -7,8 +7,12 @@ import path from "node:path";
 import { Hono } from "hono";
 import { checkPromptResolved } from "../../ai/one-shot.ts";
 import { createChatRoutes } from "../../chat/routes.ts";
+import type { BotConfig } from "../../bots/config.ts";
+import * as chatConfig from "../../chat/chat-config.ts";
 import type { Config } from "../../config.ts";
+import * as devRuns from "../../db/dev-runs.ts";
 import * as memories from "../../db/memories.ts";
+import * as messages from "../../db/messages.ts";
 import * as threads from "../../db/threads.ts";
 import { loggedPath } from "../../observability/logged-error.ts";
 import { loggedOn } from "../../test/logged.ts";
@@ -55,6 +59,25 @@ const deleted = async (app: Hono, url: string) => {
     row.mockRestore();
   }
 };
+/** Saves a report or a spec under `key`, as the page does after an answer. */
+const saved = async (what: "reports" | "specs", key: string) => {
+  const spies = [spyOn(messages, "getSimMessages").mockResolvedValue([]), spyOn(devRuns, "linkSpecToDevRun").mockResolvedValue(null)];
+  try {
+    const app = createChatRoutes([{ name: "ola", dir: path.join(bots, "ola") } as BotConfig], CONFIG);
+    expect((await app.request(`/${what}/ola/u1/${key}`, { method: "POST", body: JSON.stringify({ content: "x", status: "spec_draft" }) })).status).toBe(201);
+  } finally {
+    spies.forEach((s) => s.mockRestore());
+  }
+};
+/** An admin makes a user with this name. */
+const made = async (username: unknown) => {
+  const row = spyOn(chatConfig, "addChatUser").mockResolvedValue(undefined as never);
+  try {
+    expect((await served(registerDataRoutes).request("/api/users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userId: "u1", username, botName: "ola" }) })).status).toBe(201);
+  } finally {
+    row.mockRestore();
+  }
+};
 const q = new URLSearchParams({ q: ASKED });
 
 const LINES: [string, () => Promise<unknown>, string][] = [
@@ -76,6 +99,10 @@ const LINES: [string, () => Promise<unknown>, string][] = [
   }, `q=(${ASKED.length} characters)`],
   ["a conversation deleted in the chat", () => deleted(createChatRoutes([], CONFIG), `/threads/${ID}`), `Deleted thread ${ID} ((${ASKED.length} characters)) for user u1`],
   ["a conversation deleted on the dashboard", () => deleted(served(registerDataRoutes), `/api/threads/${ID}`), `Deleted thread ${ID} ((${ASKED.length} characters)) for user u1`],
+  ["a report on a Jira issue", () => saved("reports", "ZEPPELIN-1"), "/ola/reports/u1/(10 characters).md"],
+  ["a spec for a Jira issue", () => saved("specs", "ZEPPELIN-1"), "/ola/specs/u1/(10 characters).md"],
+  ["a spec with no run to link", () => saved("specs", "ZEPPELIN-1"), "no dev_run to link (10 characters)"],
+  ["a user an admin makes", () => made("Kari Zeppelin"), "Created user u1 ((13 characters)) for bot ola"],
   ["a prompt with a hole in it", async () => checkPromptResolved(`${ASKED} undefined/`), `Prompt head: (${ASKED.length + 11} characters)`],
 ];
 
@@ -83,6 +110,17 @@ test.each(LINES)("%s: its words are in the log elsewhere and not on the shared i
   const [there, here] = [await loggedOn("default", run), await loggedOn("nais", run)];
   expect([has(there), has(here)]).toEqual([true, false]);
   expect(here).toContain(says);
+});
+
+test("a user whose name is no text is made, and the line says the name elsewhere and its kind on the shared instance", async () => {
+  const there = await loggedOn("default", () => made(7));
+  expect(there).toContain("Created user u1 (7) for bot ola");
+  expect(there).toContain("username: 7,");
+  expect(await loggedOn("nais", () => made(["Kari Zeppelin"]))).toContain("Created user u1 ((no text: object)) for bot ola");
+});
+
+test.each(["reports", "specs"] as const)("the shared log names the file of one of the %s with no Jira key: it is the start of the conversation's id", async (what) => {
+  expect(await loggedOn("nais", () => saved(what, "research-1111aaaa"))).toContain(`/ola/${what}/u1/research-1111aaaa.md `);
 });
 
 test.each([

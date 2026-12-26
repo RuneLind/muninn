@@ -22,7 +22,7 @@ import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./sourc
 import { ShownText } from "./shown-text.ts";
 import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
 export { extractChannelPosts } from "./response-handler.ts";
@@ -187,8 +187,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   const requestId = agentStatus.startRequest(botConfig.name, "receiving", username, { userId, turnId: params.userMessageId });
   // THIS PIPELINE's one log line carrying message CONTENT — an 80-char preview
   // plus the username. (The Slack handlers, `voice-handler.ts` and
-  // `response-handler.ts` log previews of their own; they are not reached from
-  // here and are a follow-up.) On a personal instance that is the operator
+  // `response-handler.ts` log previews of their own, through `loggedText`.) On a personal instance that is the operator
   // reading their own chat; on the nais profile the pod's stdout is a shared log
   // aggregator and the previews are colleagues' messages, so the line drops to
   // `debug` (off by default) there.
@@ -281,7 +280,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     await attachToolSpans(t, result.toolCalls, !!config.tracingCaptureToolOutputs);
 
-    const toolInfo = toolCount > 0 ? `, ${toolCount} tools: ${result.toolCalls!.map(tc => tc.displayName).join(", ")}` : "";
+    const toolInfo = toolCount > 0 ? `, ${toolCount} tools: ${result.toolCalls!.map(tc => tc.unknown ? loggedText(tc.displayName) : tc.displayName).join(", ")}` : "";
     log.info("Claude responded in {ms}ms ({numTurns} turns{toolInfo})", { ...props, ms: Math.round(t.summary().claude ?? 0), numTurns: result.numTurns, toolInfo });
 
     // Save assistant response to DB

@@ -1,6 +1,7 @@
 import { test, expect, describe, mock, beforeEach, afterEach } from "bun:test";
 import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
+import { loggedOn } from "../test/logged.ts";
 
 // Mock all dependencies
 const mockExecuteClaudePrompt = mock(() => Promise.resolve({
@@ -595,4 +596,15 @@ describe("the inbound message preview log line", () => {
     // observable at info, it just says nothing about what was said.
     expect(records.some((r) => r.level === "info")).toBe(true);
   });
+});
+
+test.each([["default", "2 tools: search (wiki), Kari Zeppelin)"], ["nais", "2 tools: search (wiki), (13 characters))"]] as const)("the line about an answer names the tools it called; a name no tool has is text the model wrote: %s", async (profile, says) => {
+  const answered = await mockExecuteClaudePrompt();
+  const call = { id: "1", name: "x", durationMs: 1, startOffsetMs: 0 };
+  mockExecuteClaudePrompt.mockResolvedValueOnce({ ...answered, toolCalls: [{ ...call, displayName: "search (wiki)" }, { ...call, displayName: "Kari Zeppelin", unknown: true }] } as never);
+  const log = await loggedOn(profile, () => processMessage({
+    text: "hi", userId: "U123", username: "testuser", platform: "slack_dm", botConfig, config: { ...config, profile }, say: mock(() => Promise.resolve()),
+  }));
+  expect(log).toContain(says);
+  expect(log.includes("Zeppelin")).toBe(profile === "default");
 });

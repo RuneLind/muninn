@@ -13,7 +13,7 @@ import { Tracer } from "../tracing/index.ts";
 import { getActiveThreadId } from "../db/threads.ts";
 import { setTelegramMessageId } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "voice");
 
@@ -82,7 +82,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
     }
     t.end("stt");
     log.info("Voice from {username}: \"{preview}\" (STT: {sttMs}ms)", {
-      ...props, preview: text.slice(0, 80) + (text.length > 80 ? "..." : ""), sttMs: Math.round(t.summary().stt ?? 0),
+      ...props, preview: loggedText(text, 80, "..."), sttMs: Math.round(t.summary().stt ?? 0),
     });
 
     // Resolve thread

@@ -7,6 +7,7 @@ Cross-cutting runtime observability singletons. These are imported by **core, sc
 | File | Role |
 |---|---|
 | `activity-log.ts` | `activityLog` singleton — in-memory event ring buffer with DB write-through and pub/sub |
+| `logged-error.ts` | What a log line may say on the shared instance, where others read the log: an error as `loggedError(err)`, a text a person wrote as `loggedText(…)`, a row's title in a line without the row's id as `loggedTitle(title, id)`, the path of a call as `loggedPath(…)`. None of them throws, whatever the value: JSON from a model or a page can hold a number where a type says text. `error-text-log-guard.test.ts` sees raw error text only, not a title or a message |
 | `agent-status.ts` | `agentStatus` singleton — tracks every in-flight run (phase, tools, tokens) + a per-user phase indicator + connector label helpers. Both read sides take an optional **viewer**; the `/agents` registry read side deliberately does not |
 
 ## Activity Log (`activity-log.ts`)

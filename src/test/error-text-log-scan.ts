@@ -30,7 +30,7 @@ const COMPARES = new Set(["instanceof", "in", "===", "!==", "==", "!=", "<", ">"
 const LEVELS = new Set(["trace", "debug", "info", "warn", "warning", "error", "fatal", "log"]);
 /** What an array method hands each entry to. */
 const LIST_METHODS = /^(?:map|filter|flatMap|forEach|some|every|find\w*|reduce\w*|sort|toSorted)$/;
-const HELPERS = new Set(["loggedError", "loggedText", "loggedThrow", "loggedPath"]);
+const HELPERS = new Set(["loggedError", "loggedText", "loggedTitle", "loggedThrow", "loggedPath"]);
 
 /** Where a turn from the web, Slack or Telegram runs, and what runs for it when it is over. */
 export const TURN_PATHS: readonly string[] = [
@@ -40,13 +40,13 @@ export const TURN_PATHS: readonly string[] = [
 ];
 const routeFile = (name: string) => `src/dashboard/routes/${name}.ts`;
 /** The files whose routes the `nais` profile registers (`src/dashboard/route-groups.ts`), the readiness
- *  probe, and what of the wiki code is given a reader's words there. */
+ *  probe, the login in front of them, and what of the wiki code is given a reader's words there. */
 export const ROUTE_PATHS: readonly string[] = [
   ...["agents-routes", "answer-checks-routes", "data-routes", "graph-routes", "indexing-routes", "jira-routes", "jira-thread-run",
     "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
     "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "wiki-start-side", "wiki-work-map"].map(routeFile),
-  "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
+  "src/auth/", "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
 ];
 const TEXT_FIELDS = new Set(["message", "stack"]);
 export const ERROR_NAMES: ReadonlySet<string> = new Set(["e", "err", "error", "ex", "exception", "reason", "cause", "stderr", "detail", "errorMessage", "errMsg", "errorText"]);
