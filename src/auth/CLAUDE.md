@@ -1017,8 +1017,8 @@ is the one surface the user zone is written around.
 2. **The open zone** — `/api/live`, `/api/ready`, `/favicon.svg`, `/favicon.ico`,
    `/theme-lab.js`, `/marked.min.js`. The first two are additionally in
    `AUTH_EXCLUDED_PATHS`; the favicons and the two scripts authenticate like
-   everything else and merely need no role (the lab is client-only and writes
-   nothing but the viewer's localStorage; marked is the npm package's own file).
+   everything else and merely need no role (the lab writes only the viewer's
+   localStorage).
 3. **The user zone** — `/chat` and `/chat/*`, the `/simulator` compat redirects,
    `/` (role-aware in the HANDLER: a `user` is 302'd to `/chat`, or to the wiki
    under `MUNINN_PROFILE=nais`: `startWikiHref`), and the
