@@ -8,7 +8,7 @@
 import { READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
 import type { PageSlides } from "../../../summaries/slide-video.ts";
 import { clock, el, slidePicture } from "./slide-picture.ts";
-import type { SlideVideoAnswer } from "./slide-video-answer.ts";
+import { slideVideo } from "./slide-video-answer.ts";
 import { openSlides } from "./slide-viewer.ts";
 
 export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefined, title: string): void {
@@ -38,17 +38,11 @@ export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefine
 }
 
 /** An answer that comes after the reader has left writes on a row that is no longer on screen. */
-async function nameSlides({ src, id, seconds }: PageSlides, shots: HTMLElement): Promise<void> {
-  try {
-    const res = await fetch(`/api/slides/video/${encodeURIComponent(src)}/${encodeURIComponent(id)}`);
-    if (!res.ok) return;
-    const names = new Map(((await res.json()) as SlideVideoAnswer).slides.map(({ second, name }) => [second, name]));
-    for (const [i, second] of seconds.entries()) {
-      const name = names.get(second);
-      if (name) shots.children[i]!.querySelector(".page-slides-name")!.textContent = name;
-    }
-  } catch {
-    // The slides go by their numbers.
+async function nameSlides(slides: PageSlides, shots: HTMLElement): Promise<void> {
+  const names = new Map((await slideVideo(slides))?.slides.map(({ second, name }) => [second, name]));
+  for (const [i, second] of slides.seconds.entries()) {
+    const name = names.get(second);
+    if (name) shots.children[i]!.querySelector(".page-slides-name")!.textContent = name;
   }
 }
 

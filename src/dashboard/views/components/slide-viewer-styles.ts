@@ -11,6 +11,8 @@ export function slideViewerStyles(): string {
     .slide-viewer { --sv-pad: 20px; width: min(1240px, 100vw - 32px, max(560px, (100dvh - 300px) * 16 / 9 + 360px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
     .slide-viewer::backdrop { background: rgba(10, 8, 6, .62); }
     .slide-viewer h2, .slide-viewer h3, .slide-viewer p { margin: 0; }
+    .slide-viewer [hidden] { display: none; }
+    .slide-viewer[data-rest="waiting"] .sv-ends, .slide-viewer[data-rest="waiting"].sv-one .sv-thumbs { visibility: hidden; }
     .slide-viewer :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
     .sv-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 16px; padding: 16px 12px 12px var(--sv-pad); background: var(--bg-panel); }
     .sv-head > div { min-width: 0; overflow-wrap: anywhere; }
@@ -20,14 +22,15 @@ export function slideViewerStyles(): string {
     .sv-close:hover { background: var(--bg-hover); }
     .sv-main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 0 var(--sv-pad); }
     .sv-stage { touch-action: pan-y pinch-zoom; }
-    /* As tall as the picture: what was said takes the room that is left, and scrolls. */
-    .sv-side { display: flex; flex-direction: column; min-height: 0; overflow-wrap: anywhere; }
+    /* As tall as the picture: what was said takes the room that is left, and scrolls. Beside a small picture there is still room for the texts that come later. */
+    .sv-side { display: flex; flex-direction: column; min-height: 290px; overflow-wrap: anywhere; }
     .sv-side b { font-size: 12px; font-weight: 600; color: var(--text-muted); }
     .sv-side > p { margin-bottom: 14px; }
     .sv-side .sv-said { flex: 1 1 0; min-height: 5em; margin-bottom: 8px; padding-bottom: 1.2em; overflow-y: auto; mask-image: linear-gradient(#000 calc(100% - 1.8em), transparent); }
-    .sv-side .sv-go { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+    .sv-side .sv-go { display: flex; flex-wrap: wrap; gap: 8px; margin: auto 0 0; }
     .sv-time span { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .sv-time h3 { margin-bottom: 14px; font-size: 16px; font-weight: 650; line-height: 1.35; color: var(--text-primary); }
+    .slide-viewer[data-rest="missing"] h3:empty { display: none; }
     .sv-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
     .sv-btn:hover { background: var(--accent-hover); }
     .sv-quiet { background: none; color: var(--text-secondary); border-color: var(--border-secondary); }
@@ -44,8 +47,18 @@ export function slideViewerStyles(): string {
       .slide-viewer { --sv-pad: 16px; width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
       .sv-head h2 { font-size: 16px; }
       .sv-main { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      /* The texts push down what is below them, so the buttons stand above, and the small pictures come with the texts. */
+      .sv-side { min-height: 0; }
+      .sv-side > :not(.sv-time, .sv-go) { order: 1; }
+      .sv-side .sv-go { margin: 0 0 14px; }
+      .slide-viewer[data-rest="waiting"] .sv-thumbs { visibility: hidden; }
+      /* Two lines: a name that comes moves nothing. */
+      .sv-time h3 { min-height: 2.7em; }
       .sv-side .sv-said { flex: none; margin-bottom: 14px; padding-bottom: 0; overflow: visible; mask-image: none; }
       .sv-btn { min-height: 44px; }
+    }
+    @media (max-width: 500px) {
+      .sv-head p { min-height: 3em; }
     }
 `;
 }

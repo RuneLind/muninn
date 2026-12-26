@@ -16,13 +16,13 @@ const HOSTILE = `<img src=x onerror="alert(1)">`;
 const huginn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (asked.push(new URL(req.url).pathname), Response.json({ text: "", metadata: { author: HOSTILE, duration_sec: 90 } })) });
 const asked: string[] = [];
 
-function setup(docId: string | null, url = "https://vimeo.com/77/abcdef1234") {
+function setup(docId: string | null, title = HOSTILE) {
   const framesRoot = testTempDirSync(join(tmpdir(), "slide-video-route-"));
   mkdirSync(join(framesRoot, "vimeo", "77"), { recursive: true });
   writeFileSync(join(framesRoot, "vimeo", "77", "5.jpg"), "picture");
   mkdirSync(join(framesRoot, "vimeo", "78"));
   const app = new Hono();
-  const known = docId === null ? new Map() : new Map([["vimeo/77", { title: HOSTILE, author: null, date: null, category: null, url, docId }]]);
+  const known = docId === null ? new Map() : new Map([["vimeo/77", { title, author: null, date: null, category: null, url: "https://vimeo.com/77/abcdef1234", docId }]]);
   const shared: Pick<SlideVideoDeps, "slideIndex" | "slideVideos"> = { slideIndex: async () => buildSlideIndex([]), slideVideos: async () => known };
   registerSlideVideoRoute(app, { knowledgeApiUrl: huginn.url.origin } as Config, shared, { framesRoot, pageOf: async () => null });
   asked.length = 0;
@@ -42,9 +42,10 @@ test("the video at each second, and what huginn's document says, passed on as it
   expect(asked).toEqual(["/api/document/vimeo-summaries/talks/A%20%231.md"]);
 });
 
-test("a video nobody knows more of is named by where it is from", async () => {
-  expect(await (await setup(null)("vimeo/77")).json()).toMatchObject({ title: "Video from Vimeo", length: null, slides: [{ url: "https://vimeo.com/77#t=5s" }] });
+test("it says when it does not know the title, and an empty one is none", async () => {
+  expect(await (await setup(null)("vimeo/77")).json()).toMatchObject({ title: null, length: null, slides: [{ url: "https://vimeo.com/77#t=5s" }] });
   expect(asked).toEqual([]);
+  expect(await (await setup("talks/a.md", "  ")("vimeo/77")).json()).toMatchObject({ title: null });
 });
 
 test("a document's id cannot lead anywhere else", async () => {

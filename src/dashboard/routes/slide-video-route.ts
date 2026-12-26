@@ -44,7 +44,7 @@ export function registerSlideVideoRoute(
     const { url, title, slides, ...facts } = video;
     return c.json({
       ...facts,
-      title: title ?? `Video from ${getSummarySource(name)?.label ?? name}`,
+      title: title?.trim() || null,
       slides: slides.map((slide) => ({ ...slide, url: watchUrl({ source: source.name, id }, url, slide.second) })),
     } satisfies SlideVideoAnswer);
   });

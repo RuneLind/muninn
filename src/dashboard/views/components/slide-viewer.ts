@@ -12,7 +12,7 @@
 import { readerFormatDuration } from "../../../summaries/reader-article.ts";
 import type { Mark } from "../../../summaries/slide-search.ts";
 import { clock, day, el, slidePicture, type SlideAt } from "./slide-picture.ts";
-import type { SlideVideoAnswer } from "./slide-video-answer.ts";
+import { slideVideo, type SlideVideoAnswer } from "./slide-video-answer.ts";
 
 const STATE_KEY = "slideViewer";
 /** So far a finger moves sideways to turn to the next slide. */
@@ -22,12 +22,15 @@ export interface OpenedSlide extends SlideAt {
   title: string;
   /** The words that were searched for, on this slide. */
   marks?: Mark[];
+  /** The video at that second, when the page has it. */
+  url?: string;
 }
 
-/** What is known of the video: at first only which slides there are, and perhaps only one of them. */
+/** What is known of the video: at first only which slides there are, or only the one it was opened at. */
 interface Shown extends Partial<Omit<SlideVideoAnswer, "slides">> {
-  title: string;
-  slides: (SlideVideoAnswer["slides"][number] | { second: number; name?: string; section?: null; said?: null; url?: undefined })[];
+  slides: (Pick<SlideVideoAnswer["slides"][number], "second"> & Partial<SlideVideoAnswer["slides"][number]>)[];
+  /** Only the one is known. */
+  one?: boolean;
 }
 
 interface Parts {
@@ -36,15 +39,17 @@ interface Parts {
   facts: HTMLElement;
   close: HTMLButtonElement;
   stage: HTMLElement;
-  side: HTMLElement;
   time: HTMLElement;
+  play: HTMLAnchorElement;
+  page: HTMLAnchorElement;
+  ends: HTMLElement;
   track: HTMLElement;
   thumbs: HTMLElement;
 }
 
 let parts: Parts | null = null;
 let opened: OpenedSlide | null = null;
-let video: Shown = { title: "", slides: [] };
+let video: Shown = { slides: [] };
 let now = 0;
 let asked = 0;
 /** The address the viewer was last opened at, until the history goes anywhere else. */
@@ -54,15 +59,13 @@ let atStep = false;
 /** The viewer is closed, and its step in the history is on its way out. */
 let leaving = false;
 
-const link = (href: string, text: string, className: string): HTMLAnchorElement => {
-  const made = el("a", className, text);
-  if (/^https?:\/\//.test(href)) {
-    made.target = "_blank";
-    made.rel = "noopener noreferrer";
-    made.href = href;
-  } else if (/^\/(?!\/)/.test(href)) made.href = href;
-  return made;
-};
+/** The link stays the same element, or a focus or a press on it would be lost. Without a good address it is not shown. */
+function lead(link: HTMLAnchorElement, href: string | null | undefined, good: RegExp, text: string): void {
+  link.hidden = !href || !good.test(href);
+  if (link.hidden) link.removeAttribute("href");
+  else link.href = href!;
+  link.textContent = text;
+}
 
 const button = (className = "", text = ""): HTMLButtonElement => Object.assign(el("button", className, text), { type: "button" as const });
 
@@ -78,8 +81,8 @@ export function installSlideViewer(): void {
 }
 
 /** Opens the viewer at a slide. `from` gets the focus back; `seconds` are the video's slides, when the page knows them. */
-export function openSlides({ src, id, second, title, marks }: OpenedSlide, from: HTMLElement, seconds?: readonly number[]): void {
-  const slide = { src, id, second, title, marks };
+export function openSlides({ src, id, second, title, marks, url }: OpenedSlide, from: HTMLElement, seconds?: readonly number[]): void {
+  const slide = { src, id, second, title, marks, url };
   // Safari does not focus what is clicked, and the dialog gives the focus back to what had it.
   from.focus({ preventScroll: true });
   // For Safari, where `stayPut` comes too late: it has scrolled before `popstate`.
@@ -136,45 +139,49 @@ function stayPut(): void {
   setTimeout(() => (history.scrollRestoration = "auto"));
 }
 
-function show(slide: OpenedSlide, at: number, seconds: readonly number[] = [at]): void {
+function show(slide: OpenedSlide, at: number, seconds?: readonly number[]): void {
   parts ??= build();
   opened = slide;
   here = location.href;
   atStep = true;
-  video = { title: slide.title, slides: seconds.map((second) => ({ second })) };
-  now = Math.max(0, seconds.indexOf(at));
+  const slides = (seconds ?? [at]).map((second) => ({ second, url: second === slide.second ? slide.url : undefined }));
+  video = { slides, one: !seconds };
+  now = Math.max(0, slides.findIndex(({ second }) => second === at));
   parts.stage.replaceChildren();
-  fill("");
+  fill("", "waiting");
   if (!parts.dialog.open) parts.dialog.showModal();
   parts.close.focus({ preventScroll: true });
   goTo(now);
   void load(slide);
 }
 
-async function load({ src, id }: OpenedSlide): Promise<void> {
+async function load(slide: OpenedSlide): Promise<void> {
   const mine = ++asked;
-  let answer: SlideVideoAnswer | null = null;
-  try {
-    const res = await fetch(`/api/slides/video/${encodeURIComponent(src)}/${encodeURIComponent(id)}`);
-    if (res.ok) answer = (await res.json()) as SlideVideoAnswer;
-  } catch {
-    // Said below.
-  }
+  const answer = await slideVideo(slide);
   if (mine !== asked || !parts!.dialog.open) return;
-  if (!answer) return fill("The rest about this video did not load. Close and open to try again.");
+  if (!answer) return fill("The rest about this video did not load. Close and open to try again.", "missing");
   const second = video.slides[now]!.second;
   video = answer;
   now = Math.max(0, answer.slides.findIndex((s) => s.second === second));
   const { author, date, length, slides } = answer;
   const facts = [author, date && day(date), length && readerFormatDuration(length), `${slides.length} slide${slides.length === 1 ? "" : "s"}`];
-  fill(facts.filter(Boolean).join(" · "));
+  fill(facts.filter(Boolean).join(" · "), "here");
   goTo(now);
 }
 
-/** What stays the same from slide to slide. */
-function fill(facts: string): void {
-  const { title, facts: line, track, thumbs } = parts!;
-  title.textContent = video.title;
+/** The title it was opened with, so that a late answer does not change it. A card may have the stand-in for its title. */
+function titleOf({ src, title }: OpenedSlide): string {
+  const standIn = `Video from ${src === "vimeo" ? "Vimeo" : "YouTube"}`;
+  return [title, video.title].find((known) => known?.trim() && known !== standIn) ?? standIn;
+}
+
+/** What stays the same from slide to slide. `rest` is what the answer adds: until it is here its room is kept, unseen. */
+function fill(facts: string, rest: "waiting" | "here" | "missing"): void {
+  const { dialog, title, facts: line, ends, track, thumbs } = parts!;
+  dialog.dataset.rest = rest;
+  dialog.classList.toggle("sv-one", video.one === true);
+  ends.hidden = thumbs.hidden = rest === "missing" && video.one === true;
+  title.textContent = titleOf(opened!);
   line.textContent = facts;
   const last = video.slides.at(-1)!.second;
   // Without a known length the last slide stands near the end.
@@ -200,27 +207,26 @@ function fill(facts: string): void {
   if (focused) (thumbs.children[now] as HTMLElement).focus({ preventScroll: true });
 }
 
-const nameOf = (i: number) => video.slides[i]!.name || `Slide ${i + 1} of ${video.slides.length}`;
+const nameOf = (i: number) => video.slides[i]!.name || (video.one ? "" : `Slide ${i + 1} of ${video.slides.length}`);
 
 function goTo(i: number): void {
   now = (i + video.slides.length) % video.slides.length;
-  const { stage, side, time, track, thumbs } = parts!;
+  const { stage, time, play, page, track, thumbs } = parts!;
   const { second, section, said, url } = video.slides[now]!;
   if (stage.dataset.second !== String(second) || !stage.firstChild) {
     stage.dataset.second = String(second);
     stage.replaceChildren(slidePicture({ ...opened!, second }, `Slide at ${clock(second)}`, second === opened!.second ? opened!.marks : []));
   }
   time.replaceChildren(el("span", "", clock(second)), el("h3", "", nameOf(now)));
-  const go = el("p", "sv-go");
-  if (url) go.append(link(url, `Play from ${clock(second)}`, "sv-btn"));
+  lead(play, url, /^https?:\/\//, `Play from ${clock(second)}`);
   // On `/wiki` it was opened from that page's own row.
-  if (video.page && location.pathname !== "/wiki") go.append(link(video.page, "Wiki page", "sv-btn sv-quiet"));
+  lead(page, location.pathname === "/wiki" ? null : video.page, /^\/(?!\/)/, "Wiki page");
   // The time stays where it is, or a screen reader would not hear it change.
-  while (time.nextSibling) time.nextSibling.remove();
-  side.append(
+  const go = play.parentElement!;
+  while (time.nextSibling !== go) time.nextSibling!.remove();
+  time.after(
     ...(section ? [el("b", "", "In the summary, under"), el("p", "", section)] : []),
     ...(said ? [el("b", "", "Said around then"), el("p", "sv-said", said)] : []),
-    go,
   );
   for (const row of [track, thumbs]) {
     for (const [k, mark] of [...row.children].entries()) mark.setAttribute("aria-current", String(k === now));
@@ -253,7 +259,12 @@ function build(): Parts {
   const side = el("div", "sv-side");
   const time = el("div", "sv-time");
   time.setAttribute("aria-live", "polite");
-  side.append(time);
+  const go = el("p", "sv-go");
+  const [play, page] = [el("a", "sv-btn"), el("a", "sv-btn sv-quiet")];
+  play.target = "_blank";
+  play.rel = "noopener noreferrer";
+  go.append(play, page);
+  side.append(time, go);
   const track = el("div", "sv-track");
   // The small pictures below lead to the same slides, with names and with the keyboard.
   track.setAttribute("aria-hidden", "true");
@@ -300,7 +311,7 @@ function build(): Parts {
   });
   turnByFinger(stage);
   document.body.append(dialog);
-  return { dialog, title, facts, close, stage, side, time, track, thumbs };
+  return { dialog, title, facts, close, stage, time, play, page, ends, track, thumbs };
 }
 
 /** A finger that moves sideways across the picture turns to the next slide. Up and down is the browser's: it scrolls. */
