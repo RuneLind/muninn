@@ -359,6 +359,31 @@ describe("GET /api/wiki/html", () => {
     }
   });
 
+  test("/api/wiki/page sends a video's slides only to one who may fetch the pictures", async () => {
+    const frames = await testTempDir(path.join(tmpdir(), "wiki-page-slides-"));
+    await Bun.write(path.join(frames, "youtube/aaaaaaaaaaa/65.jpg"), "picture");
+    await Bun.write(path.join(root, "concepts/Video Page.mdx"), "---\ntitle: Video Page\nurl: https://youtu.be/aaaaaaaaaaa\n---\n\nBody.\n");
+    __resetWikiCacheForTest();
+    const slides = async (role?: "admin" | "user", profile: "default" | "nais" = "default") => {
+      const a = new Hono();
+      if (role) a.use(async (c, next) => (c.set("role" as never, role as never), await next()));
+      registerWikiRoutes(a, { profile } as Parameters<typeof registerWikiRoutes>[1], undefined, frames);
+      const res = await a.request("/api/wiki/page?relPath=" + encodeURIComponent("concepts/Video Page.mdx"));
+      return ((await res.json()) as { slides?: object }).slides;
+    };
+    try {
+      expect(await slides()).toEqual({ src: "youtube", id: "aaaaaaaaaaa", seconds: [65] });
+      expect(await slides("admin")).toBeDefined();
+      expect(await slides("user")).toBeUndefined();
+      __setReadonlyWikiRootsForTest([root]);
+      expect(await slides("admin")).toBeDefined();
+      expect(await slides("admin", "nais")).toBeUndefined();
+    } finally {
+      __setReadonlyWikiRootsForTest(undefined);
+      __resetWikiCacheForTest();
+    }
+  });
+
   // Discuss P3: the tab's flag is the rules file at the wiki root, the tool
   // half registered and an admin viewer — all four cases of file × role.
   test("/api/wiki/page discussAgent: a .wiki-agent.md and an admin viewer, where the route is", async () => {

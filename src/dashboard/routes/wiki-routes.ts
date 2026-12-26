@@ -279,7 +279,9 @@ import { streamResearchSSE } from "./research-sse.ts";
 import { parseResearchHistory } from "../../research/history-param.ts";
 import { countDraftWikiProposals } from "../../db/wiki-proposals.ts";
 import { fetchKnowledgeApi, KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
+import { framesRootDir } from "../../summaries/frames.ts";
 import { listCollections } from "../../summaries/list-collections.ts";
+import { pageSlides } from "../../summaries/slide-video.ts";
 import {
   buildReindexResponse,
   buildReindexStatusResponse,
@@ -1416,8 +1418,9 @@ export function registerWikiRoutes(
   app: Hono,
   config: Config,
   provenanceCtxOverride?: ProvenanceContext,
+  framesRoot?: string,
 ): void {
-  registerWikiReadRoutes(app, config, provenanceCtxOverride);
+  registerWikiReadRoutes(app, config, provenanceCtxOverride, framesRoot);
   registerWikiToolRoutes(app, config, provenanceCtxOverride);
 }
 
@@ -1448,6 +1451,7 @@ export function registerWikiReadRoutes(
    *  throwing ledger so a page-route assertion never depends on whether a real
    *  claude-usage happens to be listening on this machine. */
   provenanceCtxOverride?: ProvenanceContext,
+  framesRoot = framesRootDir(),
 ): void {
   // Built per registration, not per request: `defaultSessionLedgerDeps` closes
   // over the resolved claude-usage base URL. It is stateless, so the tool half
@@ -1937,6 +1941,9 @@ export function registerWikiReadRoutes(
     // over the bound or unreadable: those it refuses with 422/503).
     const agentRulesOk = tools && (c.get("role") ?? "admin") === "admin" && (await readWikiAgentRules(path.resolve(resolveWikiRoot(entry?.root)))).state === "ok";
 
+    // Only for those who may fetch the pictures: their routes are dropped with the tools and in the admin zone.
+    const slides = tools && (c.get("role") ?? "admin") === "admin" ? await pageSlides(meta.url, markdown, framesRoot) : null;
+
     return c.json({
       // The two callers that opt fields in — see `toListing`. Deliberately NOT
       // `listings()` below, whose arrays are the link-heavy pages' bulk.
@@ -1959,6 +1966,8 @@ export function registerWikiReadRoutes(
       ...(twins.length ? { twins } : {}),
       // Absent on a page with no effort and no open issue.
       ...(areasLine ? { areas: areasLine } : {}),
+      // The row of a video's slides. Known here, so the reader makes room for it before it shows the text.
+      ...(slides ? { slides } : {}),
       ...(liveFacts ? { facts: liveFacts } : {}),
       // The lens switch's inputs: language, id nouns, the page's default lens
       // (`WIKI_DEFAULT_LENS`, else the file's) and the Agent flag (D2, D24).

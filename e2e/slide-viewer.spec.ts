@@ -1,0 +1,565 @@
+/**
+ * The slide viewer on `/search/slides`, and the row «Slides from the video» on
+ * a wiki page that is about a video.
+ *
+ * Unit tests cover the names, the texts and the route. Only a browser shows
+ * that Back, Forward and a reload treat an open viewer as a step, that the
+ * focus comes back, that a finger turns the slides and still scrolls, and that
+ * the row moves nothing on the page.
+ *
+ * It boots its own muninn, because the slides are read from the home folder:
+ * HOME is a folder made here, with pictures drawn by the browser. huginn is a
+ * stub in this process.
+ */
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
+import { contrastOf } from "./contrast.ts";
+import { e2eEnv } from "./e2e-env.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { e2ePort } from "./ports.ts";
+
+const PORT = e2ePort("slide-viewer");
+const HUGINN_PORT = e2ePort("slide-viewer/huginn");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const HOSTILE = `<img src=x onerror="window.__ran=1"> tour`;
+const LONG = "Sentence about the quay. ".repeat(60);
+
+interface Tour {
+  id: string;
+  title: string;
+  /** Second and headline. */
+  slides: [number, string][];
+  sections?: Record<number, string>;
+  length?: number;
+}
+
+const HARBOUR: Tour = {
+  id: "harborTour1",
+  title: "A tour of the harbour",
+  slides: [[60, "The harbour crane"], [600, "x9 zz"], ...Array.from({ length: 10 }, (_, i): [number, string] => [1200 + i * 60, `The crane at quay ${i}${i === 5 ? " and the winch at the quay" : ""}`])],
+  sections: { 60: "Cranes and winches" },
+  length: 2400,
+};
+const WINCH: Tour = { id: "winchTour_2", title: "All about winches", slides: [[5, "Winch and rope"], [90, "Rope and winch"]] };
+const NASTY: Tour = { id: "nastyTour_3", title: HOSTILE, slides: [[7, "Nasty lines"]], sections: { 7: HOSTILE } };
+const TOURS = [HARBOUR, WINCH, NASTY];
+
+const watch = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+const source = (id: string, body: string) => `---\ntitle: "Page ${id}"\ntype: source\nurl: ${watch(id)}\n---\n\n${body}`;
+const PAGES: Record<string, string> = {
+  "sources/harbour.md": source(HARBOUR.id, `The lead of the page. ${LONG}\n\n## First section\n\nMore, and [the winches](winches.md).\n\n${Array.from({ length: 12 }, (_, i) => `## Part ${i}\n\n${LONG}\n`).join("\n")}\n\nBack to [[winches]].\n`),
+  "sources/winches.md": source(WINCH.id, "The lead.\n\n## First section\n\nText.\n"),
+  "sources/shows-one.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
+  "sources/no-slides.md": source("nothingKept", "Text.\n\n## First section\n\nText.\n"),
+  "concepts/hub.md": `---\ntitle: Hub\ntype: concept\nsources:\n  - ${watch(HARBOUR.id)}\n---\n\nSee ${watch(HARBOUR.id)}.\n\n## First section\n\nText.\n`,
+};
+
+let scratch: string;
+let huginn: Server;
+let muninn: ChildProcess;
+
+const clock = (s: number) => [s / 3600, (s / 60) % 60, s % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":");
+function savedText({ id, title, slides, sections = {}, length }: Tour) {
+  const summary = slides.map(([second]) => `${sections[second] ? `## ${sections[second]}\n\n` : ""}![Slide](/api/frames/youtube/${id}/${second}.jpg)`).join("\n\n");
+  const transcript = Array.from({ length: 20 }, (_, i) => `### [${clock(i * 120)}]\n\n${Array.from({ length: 200 }, (_, k) => `word${i}x${k}`).join(" ")}`).join("\n\n");
+  return { text: `# ${title}\n\n${summary}\n\nWinch and rope, crane at the quay, lines.\n\n## Transcript\n\n${transcript}\n`, metadata: { author: "A. Pilot", duration_sec: length } };
+}
+
+function startHuginn(): Promise<Server> {
+  const server = createServer((req, res) => {
+    const url = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+    res.writeHead(200, { "content-type": "application/json" });
+    const tour = TOURS.find(({ id }) => url === `/api/document/youtube-summaries/ships/${id}.md`);
+    if (tour) res.end(JSON.stringify(savedText(tour)));
+    else if (url === "/api/collection/youtube-summaries/documents") res.end(JSON.stringify({ documents: TOURS.map(({ id, title }) => ({ id: `ships/${id}.md`, title, date: "2026-03-01", url: watch(id) })) }));
+    else res.end(JSON.stringify({ documents: [], collections: [], status: "ok" }));
+  });
+  return new Promise((resolve) => server.listen(HUGINN_PORT, "127.0.0.1", () => resolve(server)));
+}
+
+/** A picture with the text at its top; every other one is light. */
+async function draw(page: Page, text: string, dark: boolean) {
+  const { data, width } = await page.evaluate(([text, dark]) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+    const g = canvas.getContext("2d")!;
+    g.fillStyle = dark ? "#101014" : "#ffffff";
+    g.fillRect(0, 0, 1280, 720);
+    g.fillStyle = dark ? "#ffffff" : "#101014";
+    g.font = "80px sans-serif";
+    g.fillText(text, 128, 200);
+    return { data: canvas.toDataURL("image/jpeg").split(",")[1]!, width: g.measureText(text).width };
+  }, [text, dark] as const);
+  return { picture: Buffer.from(data, "base64"), line: [text, 100, 185, Math.round(width / 1.28), 100] };
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(90_000);
+  await assertPortFree(PORT);
+  scratch = mkdtempSync(path.join(tmpdir(), "e2e-slide-viewer-"));
+  const bot = path.join(scratch, "bots", "slidebot");
+  const wiki = path.join(scratch, "wiki");
+  mkdirSync(bot, { recursive: true });
+  writeFileSync(path.join(bot, "CLAUDE.md"), "# Slide bot\n");
+  writeFileSync(path.join(bot, "config.json"), JSON.stringify({ wikiDir: wiki }));
+  for (const [file, text] of Object.entries(PAGES)) {
+    mkdirSync(path.dirname(path.join(wiki, file)), { recursive: true });
+    writeFileSync(path.join(wiki, file), text);
+  }
+  const page = await browser.newPage();
+  for (const { id, slides } of TOURS) {
+    const dir = path.join(scratch, "home", ".muninn", "frames", "youtube", id);
+    mkdirSync(dir, { recursive: true });
+    const read: Record<string, object> = {};
+    for (const [i, [second, text]] of slides.entries()) {
+      const { picture, line } = await draw(page, text, i % 2 === 0);
+      writeFileSync(path.join(dir, `${second}.jpg`), picture);
+      read[second] = { bytes: picture.length, lines: [line] };
+    }
+    writeFileSync(path.join(dir, "text.json"), JSON.stringify({ v: 1, slides: read }));
+  }
+  await page.close();
+  huginn = await startHuginn();
+  muninn = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      HOME: path.join(scratch, "home"),
+      DATABASE_URL: TEST_DATABASE_URL,
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      MUNINN_BOTS_DIR: path.join(scratch, "bots"),
+      KNOWLEDGE_API_URL: `http://127.0.0.1:${HUGINN_PORT}`,
+      CLAUDE_USAGE_URL: "http://127.0.0.1:9",
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(muninn, `${BASE}/api/live`);
+});
+
+test.afterAll(async () => {
+  muninn?.kill();
+  await new Promise((resolve) => (huginn ? huginn.close(resolve) : resolve(null)));
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+});
+
+const viewer = (page: Page) => page.getByRole("dialog");
+const heading = (page: Page) => viewer(page).getByRole("heading", { level: 3 });
+const close = (page: Page) => viewer(page).getByRole("button", { name: "Close" });
+const current = (page: Page) => viewer(page).locator(".sv-thumbs [aria-current=true]");
+const facts = (page: Page) => viewer(page).locator(".sv-head p");
+const card = (page: Page, title: string) => page.locator(".card", { hasText: title });
+
+async function openHarbour(page: Page): Promise<Locator> {
+  await page.goto(`${BASE}/search/slides?q=harbour`);
+  const found = card(page, HARBOUR.title);
+  await found.click();
+  await expect(facts(page)).toContainText("12 slides");
+  return found;
+}
+
+/** Holds every answer about `id` until it is released. */
+async function hold(page: Page, id: string): Promise<() => Promise<void>> {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const route = `**/api/slides/video/youtube/${id}`;
+  await page.route(route, async (r) => {
+    await held;
+    await r.continue();
+  });
+  return async () => {
+    const late = page.waitForResponse((res) => res.url().endsWith(`/video/youtube/${id}`));
+    release();
+    await (await late).finished();
+    await page.waitForTimeout(100);
+  };
+}
+
+/** A closed viewer takes its step in the history with it, a moment later. */
+const stepIsGone = (page: Page) => expect.poll(() => page.evaluate(() => "slideViewer" in ((history.state as object | null) ?? {}))).toBe(false);
+
+const countOf = (page: Page, part: string) => {
+  const seen: string[] = [];
+  page.on("request", (req) => void (req.url().includes(part) && seen.push(req.url())));
+  return seen;
+};
+
+test.describe("the viewer", () => {
+  test("shows the slide with the words marked, what was said, where it stands, and the ways on", async ({ page }) => {
+    await openHarbour(page);
+    await expect(viewer(page)).toHaveAccessibleName(HARBOUR.title);
+    await expect(facts(page)).toHaveText("A. Pilot · 1 Mar 2026 · 40 min · 12 slides");
+    await expect(heading(page)).toHaveText("The harbour crane");
+    await expect(viewer(page).locator(".sv-time")).toContainText("1:00");
+    const side = viewer(page).locator(".sv-side");
+    await expect(side).toContainText("In the summary, underCranes and winches");
+    // A slide after one minute is in the middle of a piece of two.
+    await expect(side.locator(".sv-said")).toContainText(/^… word0x9\d .*word0x100 .*…$/);
+    const play = viewer(page).getByRole("link", { name: "Play from 1:00" });
+    await expect(play).toHaveAttribute("href", `${watch(HARBOUR.id)}&t=60s`);
+    await expect(play).toHaveAttribute("target", "_blank");
+    await expect(play).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(viewer(page).getByRole("link", { name: "Wiki page" })).toHaveAttribute("href", "/wiki?wiki=slidebot&relPath=sources%2Fharbour.md");
+    await expect(viewer(page).locator(".sv-stage img")).toHaveJSProperty("naturalWidth", 1280);
+    await expect(viewer(page).locator(".sv-stage mark")).toHaveCount(1);
+    await expect(current(page)).toHaveAccessibleName("The harbour crane, at 1:00");
+    await expect(viewer(page).getByRole("group", { name: "The video's slides" }).getByRole("button")).toHaveCount(12);
+    const places = await viewer(page).locator(".sv-track i").evaluateAll((marks) => marks.map((m) => (m as HTMLElement).style.left));
+    expect(places.slice(0, 3)).toEqual(["2.5%", "25%", "50%"]);
+    await expect(viewer(page).locator(".sv-ends > span").last()).toHaveText("40:00");
+  });
+
+  test("the keys go through all slides and around, and only the first keeps its marks", async ({ page }) => {
+    await openHarbour(page);
+    await page.keyboard.press("ArrowRight");
+    await expect(heading(page)).toHaveText("Slide 2 of 12");
+    await expect(viewer(page).locator(".sv-stage img")).toHaveAttribute("src", /\/600\.jpg$/);
+    await expect(viewer(page).locator("mark")).toHaveCount(0);
+    await expect(current(page)).toHaveAccessibleName("Slide 2 of 12, at 10:00");
+    await expect(current(page)).toHaveCount(1);
+    await expect(viewer(page).getByRole("link", { name: "Play from 10:00" })).toBeVisible();
+    await expect(viewer(page).locator(".sv-side")).toContainText("In the summary, underCranes and winches");
+    await page.keyboard.press("ArrowLeft");
+    await expect(viewer(page).locator(".sv-stage mark")).toHaveCount(1);
+    await page.keyboard.press("ArrowLeft");
+    await expect(heading(page)).toHaveText("The crane at quay 9");
+    await expect(current(page)).toBeInViewport({ ratio: 0.9 });
+    for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight");
+    await expect(heading(page)).toHaveText("The crane at quay 9");
+  });
+
+  test("a small picture or a place on the length leads to its slide, and the focus follows the keys", async ({ page }) => {
+    await openHarbour(page);
+    await viewer(page).getByRole("button", { name: "The crane at quay 0, at 20:00" }).click();
+    await expect(heading(page)).toHaveText("The crane at quay 0");
+    await page.keyboard.press("ArrowRight");
+    await expect(current(page)).toBeFocused();
+    await expect(current(page)).toHaveAccessibleName("The crane at quay 1, at 21:00");
+    const track = (await viewer(page).locator(".sv-track").boundingBox())!;
+    await page.mouse.click(track.x + track.width * 0.22, track.y + 5);
+    await expect(heading(page)).toHaveText("Slide 2 of 12");
+  });
+
+  test("Escape, the cross and a click outside close it; the focus and the search are as they were", async ({ page }) => {
+    const found = await openHarbour(page);
+    const searches = countOf(page, "/api/slides/search");
+    const address = page.url();
+    await expect(close(page)).toBeFocused();
+    const ways = [
+      () => page.keyboard.press("Escape"),
+      () => close(page).click(),
+      () => page.mouse.click(5, 5),
+      () => page.goBack(),
+    ];
+    for (const way of ways) {
+      if (!(await viewer(page).isVisible())) await found.click();
+      await expect(viewer(page)).toBeVisible();
+      await way();
+      await expect(viewer(page)).toBeHidden();
+      await expect(found).toBeFocused();
+      expect(page.url()).toBe(address);
+      // So Back leaves the page it was opened on.
+      await stepIsGone(page);
+    }
+    expect(searches).toEqual([]);
+    await page.goBack();
+    expect(page.url()).toBe("about:blank");
+  });
+
+  test("a click between its parts, and a drag that ends outside, do not close it", async ({ page }) => {
+    await openHarbour(page);
+    const box = (await viewer(page).boundingBox())!;
+    await page.mouse.click(box.x + 3, box.y + box.height / 2);
+    const said = (await viewer(page).locator(".sv-said").boundingBox())!;
+    await page.mouse.move(said.x + 20, said.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(5, 5);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    await expect(viewer(page)).toBeVisible();
+  });
+
+  test("Forward opens it again, and a reload opens the slide on screen, with the marks on theirs", async ({ page }) => {
+    await openHarbour(page);
+    await page.goBack();
+    await expect(viewer(page)).toBeHidden();
+    await page.goForward();
+    await expect(heading(page)).toHaveText("The harbour crane");
+    await expect(viewer(page).locator(".sv-stage mark")).toHaveCount(1);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => page.evaluate(() => (history.state as { slideViewer: { at: number } }).slideViewer.at)).toBe(600);
+    await page.reload();
+    await expect(viewer(page)).toBeVisible();
+    await expect(facts(page)).toContainText("12 slides");
+    await expect(heading(page)).toHaveText("Slide 2 of 12");
+    await expect(viewer(page).locator("mark")).toHaveCount(0);
+    await page.keyboard.press("ArrowLeft");
+    await expect(viewer(page).locator(".sv-stage mark")).toHaveCount(1);
+    await page.goBack();
+    await expect(viewer(page)).toBeHidden();
+    await expect(page.locator("#count")).toContainText("1 slide in 1 video");
+  });
+
+  test("two steps back from an open viewer show the page's own step", async ({ page }) => {
+    await page.goto(`${BASE}/search/slides`);
+    await expect(page.locator(".card")).toHaveCount(3);
+    await page.waitForTimeout(100); // a search under way would write its address in the same step
+    await page.locator("#chips button", { hasText: "Ships" }).click();
+    await expect.poll(() => page.url()).toContain("cat=ships");
+    await expect(page.locator("#chips button", { hasText: "Ships" })).toHaveAttribute("aria-pressed", "true");
+    await page.locator(".card").first().click();
+    await expect(viewer(page)).toBeVisible();
+    await page.evaluate(() => history.go(-2));
+    await expect(viewer(page)).toBeHidden();
+    await expect.poll(() => page.url()).toBe(`${BASE}/search/slides`);
+    await expect(page.locator("#chips button", { hasText: "Ships" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("with Cmd or Ctrl, or the middle button, a card is a link to the video", async ({ page, context }) => {
+    await context.route("https://www.youtube.com/**", (route) => route.fulfill({ body: "the video" }));
+    await page.goto(`${BASE}/search/slides?q=harbour`);
+    for (const how of [{ modifiers: ["ControlOrMeta" as const] }, { button: "middle" as const }]) {
+      const opens = context.waitForEvent("page");
+      await card(page, HARBOUR.title).click(how);
+      const tab = await opens;
+      await tab.waitForURL(`${watch(HARBOUR.id)}&t=60s`);
+      await tab.close();
+      await expect(viewer(page)).toBeHidden();
+    }
+  });
+
+  test("the picture is there before the answer, and a late answer does not fill the next video", async ({ page }) => {
+    const release = await hold(page, HARBOUR.id);
+    await page.goto(`${BASE}/search/slides`);
+    await card(page, HARBOUR.title).click();
+    await expect(viewer(page)).toHaveAccessibleName(HARBOUR.title);
+    await expect(viewer(page).locator(".sv-stage img")).toHaveJSProperty("naturalWidth", 1280);
+    await expect(facts(page)).toHaveText("");
+    await close(page).click();
+    await card(page, WINCH.title).click();
+    await expect(facts(page)).toHaveText("A. Pilot · 1 Mar 2026 · 2 slides");
+    await release();
+    await expect(viewer(page)).toHaveAccessibleName(WINCH.title);
+    await expect(viewer(page).locator(".sv-thumbs button")).toHaveCount(2);
+    // Nobody knows how long this one is.
+    await expect(viewer(page).locator(".sv-ends > span").last()).toHaveText("");
+  });
+
+  test("when the rest does not load, the slide is still there and it says so", async ({ page }) => {
+    await page.route("**/api/slides/video/**", (route) => route.fulfill({ status: 500 }));
+    await page.goto(`${BASE}/search/slides?q=harbour`);
+    await card(page, HARBOUR.title).click();
+    await expect(facts(page)).toContainText("did not load");
+    await expect(viewer(page).locator(".sv-stage img")).toHaveJSProperty("naturalWidth", 1280);
+  });
+
+  test("markup in a title or a heading is shown as text", async ({ page }) => {
+    await page.goto(`${BASE}/search/slides?q=nasty`);
+    await page.locator(".card").click();
+    await expect(viewer(page)).toHaveAccessibleName(HOSTILE);
+    await expect(viewer(page).locator(".sv-side")).toContainText("onerror");
+    await expect(viewer(page).locator("img")).toHaveCount(2);
+    expect(await page.evaluate(() => (window as { __ran?: number }).__ran)).toBeUndefined();
+  });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`${colorScheme}: every text can be read`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await openHarbour(page);
+      for (const text of ["h2", "h3", ".sv-head p", ".sv-time span", ".sv-side > b", ".sv-side > p", ".sv-said", ".sv-btn", ".sv-quiet", ".sv-ends > span", ".sv-thumbs button[aria-current=true] > span", ".sv-thumbs button[aria-current=false] > span", ".sv-close"]) {
+        expect(await contrastOf(viewer(page).locator(text).first()), text).toBeGreaterThanOrEqual(4.5);
+      }
+      // The picture, the length and the small pictures stand in the window without scrolling.
+      expect(await viewer(page).evaluate((d) => d.scrollHeight - d.clientHeight)).toBeLessThanOrEqual(1);
+    });
+  }
+});
+
+/** One finger, as the browser itself sees it: it decides whether the page scrolls. */
+async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (i: number) => [{ x: from[0] + ((to[0] - from[0]) * i) / 8, y: from[1] + ((to[1] - from[1]) * i) / 8 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+  for (let i = 1; i <= 8; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+}
+
+const smallestTarget = (all: Locator) => all.evaluateAll((els) => Math.min(...els.map((e) => Math.min(e.getBoundingClientRect().height, e.getBoundingClientRect().width))));
+const smallestText = (root: Locator) =>
+  root.evaluate((r) => Math.min(...[...r.querySelectorAll<HTMLElement>("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize))));
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 375, height: 700 }, hasTouch: true, isMobile: true });
+
+  test("the viewer fills the screen; a finger sideways turns, up and down scrolls", async ({ page }) => {
+    await openHarbour(page);
+    const box = (await viewer(page).boundingBox())!;
+    expect([box.x, box.y, box.width, box.height].map(Math.round)).toEqual([0, 0, 375, 700]);
+    expect(await smallestTarget(viewer(page).locator("button, a, .sv-track"))).toBeGreaterThanOrEqual(40);
+    expect(await smallestText(viewer(page))).toBeGreaterThanOrEqual(12);
+    expect(await viewer(page).evaluate((d) => d.scrollWidth)).toBe(375);
+    const stage = (await viewer(page).locator(".sv-stage").boundingBox())!;
+    const [left, right, middle] = [stage.x + 40, stage.x + stage.width - 40, stage.y + stage.height / 2];
+    await drag(page, [right, middle], [left, middle + 10]);
+    await expect(heading(page)).toHaveText("Slide 2 of 12");
+    await drag(page, [left, middle], [right, middle]);
+    await expect(heading(page)).toHaveText("The harbour crane");
+    await drag(page, [left + 60, middle], [left + 30, middle]);
+    await expect(heading(page)).toHaveText("The harbour crane");
+    await drag(page, [left + 60, middle + 60], [left + 10, middle - 140]);
+    await expect.poll(() => viewer(page).evaluate((d) => d.scrollTop)).toBeGreaterThan(50);
+    await expect(heading(page)).toHaveText("The harbour crane");
+    await expect(close(page)).toBeInViewport();
+  });
+
+  test("the row on a wiki page scrolls by itself, and the page is no wider than the screen", async ({ page }) => {
+    await page.goto(wikiPage("sources/harbour.md"));
+    const row = rowOf(page);
+    await expect(row.getByRole("button")).toHaveCount(12);
+    await row.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    expect(await page.locator("#articleWrap").evaluate((w) => w.scrollWidth - w.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await smallestTarget(row.getByRole("button"))).toBeGreaterThanOrEqual(40);
+    expect(await smallestText(row)).toBeGreaterThanOrEqual(12);
+    const shots = (await row.locator(":scope > div").boundingBox())!;
+    await drag(page, [300, shots.y + 60], [60, shots.y + 60]);
+    await expect.poll(() => row.locator(":scope > div").evaluate((d) => d.scrollLeft)).toBeGreaterThan(100);
+    await expect(viewer(page)).toBeHidden();
+    await row.getByRole("button").nth(1).tap();
+    await expect(viewer(page)).toBeVisible();
+  });
+});
+
+const wikiPage = (relPath: string) => `${BASE}/wiki?wiki=slidebot&relPath=${encodeURIComponent(relPath)}`;
+const rowOf = (page: Page) => page.getByRole("region", { name: "Slides from the video" });
+const firstSection = (page: Page) => page.locator(".wiki-article").getByRole("heading", { name: "First section" });
+const paneTop = (page: Page) => page.locator("#articleWrap").evaluate((w) => w.scrollTop);
+const topOf = async (l: Locator) => Math.round((await l.boundingBox())!.y);
+
+test.describe("the row on a wiki page", () => {
+  test("stands before the first section, with times and names, and opens the viewer", async ({ page }) => {
+    await page.goto(wikiPage("sources/harbour.md"));
+    const row = rowOf(page);
+    await expect(row).toContainText("12, in order. Open one to see what was said.");
+    await expect(row.getByRole("button").nth(0)).toHaveAccessibleName("1:00 The harbour crane");
+    await expect(row.getByRole("button").nth(1)).toHaveAccessibleName("10:00 Slide 2");
+    expect(await row.evaluate((r) => [r.previousSibling?.textContent?.includes("Sentence about the quay."), r.nextElementSibling?.textContent?.includes("First section")])).toEqual([true, true]);
+    const reads = countOf(page, "/api/wiki/page?");
+    await row.getByRole("button").nth(2).click();
+    await expect(heading(page)).toHaveText("The crane at quay 0");
+    await expect(viewer(page)).toHaveAccessibleName(HARBOUR.title);
+    // The reader's own keys do nothing under it.
+    await page.keyboard.press("h");
+    await page.keyboard.press("ArrowRight");
+    await expect(heading(page)).toHaveText("The crane at quay 1");
+    await page.goBack();
+    await expect(viewer(page)).toBeHidden();
+    await expect(row.getByRole("button").nth(2)).toBeFocused();
+    await expect(firstSection(page)).toBeVisible();
+    await page.goForward();
+    await expect(viewer(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(viewer(page)).toBeHidden();
+    await stepIsGone(page);
+    expect(reads).toEqual([]);
+    expect(readFileSync(path.join(scratch, "wiki", "sources/harbour.md"), "utf8")).toBe(PAGES["sources/harbour.md"]!);
+    await page.goForward();
+    await expect(viewer(page)).toBeVisible();
+    await page.reload();
+    await expect(heading(page)).toHaveText("The crane at quay 0");
+    await expect(row.getByRole("button")).toHaveCount(12);
+  });
+
+  test("Back from the viewer does not fetch the page again, also at an older kind of address", async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=slidebot&page=harbour`);
+    await rowOf(page).getByRole("button").first().click();
+    await expect(viewer(page)).toBeVisible();
+    const reads = countOf(page, "/api/wiki/page?");
+    await page.goBack();
+    await expect(viewer(page)).toBeHidden();
+    await page.waitForTimeout(100);
+    expect(reads).toEqual([]);
+    expect(page.url()).toContain("page=harbour");
+  });
+
+  test("not on a page that quotes a slide itself, that only names a video, or whose video has none", async ({ page }) => {
+    for (const relPath of ["sources/shows-one.md", "sources/no-slides.md", "concepts/hub.md"]) {
+      const asked = countOf(page, "/api/slides/video/");
+      await page.goto(wikiPage(relPath));
+      await expect(firstSection(page)).toBeVisible();
+      await expect(page.locator(".page-slides")).toHaveCount(0);
+      expect(asked).toEqual([]);
+    }
+  });
+
+  test("its room is there with the text: nothing moves when the names come", async ({ page }) => {
+    const release = await hold(page, HARBOUR.id);
+    await page.addInitScript(() => {
+      const w = window as { __rowWithText?: boolean };
+      new MutationObserver(() => {
+        if (document.querySelector(".wiki-article :is(h2, h3)")) w.__rowWithText ??= !!document.querySelector(".page-slides");
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto(wikiPage("sources/harbour.md"));
+    await expect(rowOf(page).getByRole("button").first()).toHaveAccessibleName("1:00 Slide 1");
+    expect(await page.evaluate(() => (window as { __rowWithText?: boolean }).__rowWithText)).toBe(true);
+    const [section, row] = [await topOf(firstSection(page)), (await rowOf(page).boundingBox())!];
+    await release();
+    // This name takes two lines.
+    await expect(rowOf(page).getByRole("button").nth(7)).toHaveAccessibleName("25:00 The crane at quay 5 and the winch at the quay");
+    expect(await topOf(firstSection(page))).toBe(section);
+    expect(await rowOf(page).boundingBox()).toEqual(row);
+  });
+
+  test("a late answer does not land on the page the reader went to", async ({ page }) => {
+    const release = await hold(page, HARBOUR.id);
+    await page.goto(wikiPage("sources/harbour.md"));
+    await page.locator(".wiki-article a", { hasText: "winches" }).first().click();
+    const names = rowOf(page).locator(".page-slides-name");
+    await expect(names).toHaveText(["Winch and rope", "Rope and winch"]);
+    await release();
+    await expect(names).toHaveText(["Winch and rope", "Rope and winch"]);
+    await expect(rowOf(page)).toHaveCount(1);
+  });
+
+  test("Back leads to the place the reader left, also before the names are there", async ({ page }) => {
+    await page.goto(wikiPage("sources/harbour.md"));
+    await expect(rowOf(page).getByRole("button").first()).toHaveAccessibleName("1:00 The harbour crane");
+    const last = page.locator(".wiki-article a", { hasText: "winches" }).last();
+    await last.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    const [scrolled, linkTop] = [await paneTop(page), await topOf(last)];
+    expect(scrolled).toBeGreaterThan(1_000);
+    const release = await hold(page, HARBOUR.id);
+    await last.click();
+    await expect(rowOf(page).getByRole("button")).toHaveCount(2);
+    await page.goBack();
+    await expect(rowOf(page).getByRole("button")).toHaveCount(12);
+    await expect.poll(() => paneTop(page)).toBe(scrolled);
+    await release();
+    expect(await paneTop(page)).toBe(scrolled);
+    expect(await topOf(last)).toBe(linkTop);
+  });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`${colorScheme}: its texts can be read`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(wikiPage("sources/harbour.md"));
+      await expect(rowOf(page).getByRole("button").first()).toHaveAccessibleName("1:00 The harbour crane");
+      for (const text of ["p b", "p", "button > span", ".page-slides-name"]) {
+        expect(await contrastOf(rowOf(page).locator(text).first()), text).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+});

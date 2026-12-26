@@ -25,7 +25,8 @@ export interface SlideSearchRouteOptions {
 
 const keyOf = ({ source, id }: IndexedVideo) => `${source}/${id}`;
 
-export function registerSlideSearchRoutes(app: Hono, config: Config, opts: SlideSearchRouteOptions = {}): void {
+/** Returns the index and the titles for the other route that reads them: there is one of each. */
+export function registerSlideSearchRoutes(app: Hono, config: Config, opts: SlideSearchRouteOptions = {}) {
   const slideIndex = createSlideIndex(opts.framesRoot ?? framesRootDir());
   const slideVideos = createSlideVideos(opts.videos ?? slideVideosDeps(config.knowledgeApiUrl, () => resolveSummarizerBot(discoverAllBots())));
 
@@ -67,8 +68,9 @@ export function registerSlideSearchRoutes(app: Hono, config: Config, opts: Slide
       hits: cards,
     } satisfies SlideSearchAnswer);
   });
+  return { slideIndex, slideVideos };
 }
 
-function watchUrl({ source, id }: IndexedVideo, url: string | undefined, second: number): string {
+export function watchUrl({ source, id }: Pick<IndexedVideo, "source" | "id">, url: string | undefined, second: number): string {
   return source === "vimeo" ? `${url ?? `https://vimeo.com/${id}`}#t=${second}s` : `https://www.youtube.com/watch?v=${id}&t=${second}s`;
 }

@@ -75,7 +75,7 @@ function slideSecond(name: string): number | null {
 }
 
 /** The seconds of a video's slides on disk; none when it has no folder. */
-async function slideSeconds(dir: string): Promise<number[]> {
+export async function slideSeconds(dir: string): Promise<number[]> {
   const names = await readdir(dir).catch(orIfMissing<string[]>([]));
   return names.map(slideSecond).filter((sec) => sec !== null).sort((a, b) => a - b);
 }

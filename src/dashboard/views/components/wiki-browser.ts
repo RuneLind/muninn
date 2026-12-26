@@ -140,6 +140,7 @@ import {
   toggleLens,
 } from "./wiki-lens.ts";
 import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
+import { placePageSlides } from "./wiki-page-slides.ts";
 import { documentCameBack, keepingText, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
@@ -1664,6 +1665,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         `<div class="${articleClass}"${currentPageHash ? ` ${WIKI_PAGE_HASH_ATTR}="${esc(currentPageHash)}"` : ""}>${data.html}</div>`;
       redrawHead = drawnAgain(articleHead(), (fresh) => fresh.firstElementChild!, headHtml);
       document.getElementById("articleWrap")!.scrollTop = 0;
+      placePageSlides(document.getElementById("articleWrap")!, data.slides, data.meta.title);
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.
       if (data.provenancePending && currentRelPath) void loadProvStrip(currentRelPath);

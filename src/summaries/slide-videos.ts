@@ -27,6 +27,8 @@ export interface SlideVideo extends VideoFacts {
   author: string | null;
   /** The video's own address, which for an unlisted one holds more than its id. */
   url: string;
+  /** The saved document in the source's collection; null for a video only the wiki knows. */
+  docId: string | null;
 }
 
 /** Videos by `<source>/<id>`. */
@@ -72,7 +74,7 @@ export function createSlideVideos({ list, pages, docs, now = Date.now, waitMs = 
       const video = savedVideo(url ?? "");
       if (!video) continue;
       const known = videos.get(videoKey(video));
-      videos.set(videoKey(video), { author: null, category: null, url: video.url, ...known, title, date: day(created) });
+      videos.set(videoKey(video), { author: null, category: null, url: video.url, docId: null, ...known, title, date: day(created) });
     }
     return { videos, complete: problems.length === 0 };
   }, now, waitMs);
@@ -95,7 +97,7 @@ function fromListing(doc: { id: string; url?: string; date?: string; title?: str
   if (!video) return null;
   const path = doc.id.split("/");
   const title = text(doc.title) ?? path.at(-1)!.replace(/\.md$/, "");
-  return [video, { title, author: text(doc.author), date: day(doc.date), category: path.length > 1 ? path[0]! : null, url: video.url }];
+  return [video, { title, author: text(doc.author), date: day(doc.date), category: path.length > 1 ? path[0]! : null, url: video.url, docId: doc.id }];
 }
 
 /** The newest document of each video. */

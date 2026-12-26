@@ -54,7 +54,7 @@ describe("decideZone", () => {
   });
 
   test("the slides and the search over them are for the same people", () => {
-    for (const path of ["/api/frames/youtube/aaaaaaaaaaa/1.jpg", "/api/slides/search", "/search/slides"]) {
+    for (const path of ["/api/frames/youtube/aaaaaaaaaaa/1.jpg", "/api/slides/search", "/api/slides/video/youtube/aaaaaaaaaaa", "/search/slides"]) {
       expect(asUser(path).allowed, path).toBe(false);
       expect(asAdmin(path).allowed, path).toBe(true);
     }

@@ -1,4 +1,6 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { slideViewerStyles } from "./components/slide-viewer-styles.ts";
+import { pageSlidesStyles } from "./components/wiki-page-slides.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
@@ -4353,6 +4355,8 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     }
     ${agentPresenceStyles()}
     ${shareDialogStyles()}
+    ${slideViewerStyles()}
+    ${pageSlidesStyles()}
     ${walkthroughStyles()}
     ${stepDoneStyles()}
     ${discussHandoffStyles()}

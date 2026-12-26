@@ -1,0 +1,181 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testTempDirSync } from "../test/temp-dir.ts";
+import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "./frames.ts";
+import { indexSlide, buildSlideIndex } from "./slide-search.ts";
+import { loadSlideVideo, pageSlides, saidAround, sectionsOf, type SlideVideoDeps } from "./slide-video.ts";
+
+const ID = "aaaaaaaaaaa";
+const KEY = `youtube/${ID}`;
+const URL = `https://www.youtube.com/watch?v=${ID}`;
+
+function frames(...files: string[]): string {
+  const root = testTempDirSync(join(tmpdir(), "slide-video-"));
+  for (const file of files) {
+    mkdirSync(join(root, file, ".."), { recursive: true });
+    writeFileSync(join(root, file), "picture");
+  }
+  return root;
+}
+
+/** Words that say where they stand: `w0 w1 …`, each four characters and a space. */
+const spoken = (n: number, letter = "w") => Array.from({ length: n }, (_, i) => letter + String(i).padStart(3, "0")).join(" ");
+const piece = (time: string, text: string) => `### [${time}]\n\n${text}\n\n`;
+const firstWord = (said: string | null) => said!.replace("… ", "").split(" ")[0]!;
+
+describe("what was said around a slide", () => {
+  // 240 words in two minutes: two words a second.
+  const said = saidAround(piece("00:00:00", spoken(240)) + piece("00:02:00", spoken(240, "x")) + piece("00:04:00", spoken(240, "y")));
+
+  test("the place in the piece follows the clock, a little before it and about 480 characters", () => {
+    const text = said(60)!;
+    expect(firstWord(text)).toBe("w108"); // word 120 is spoken then, and 60 characters are 12 words
+    expect(text.length).toBeGreaterThan(470);
+    expect(text.length).toBeLessThan(495);
+    expect(text).toMatch(/^… w\d{3} .* w\d{3} …$/);
+  });
+
+  test("the first piece starts with its first word, and the last ends with its last", () => {
+    expect(said(0)).toStartWith("w000 ");
+    expect(said(0)).toEndWith(" …");
+    expect(said(359)).toEndWith(" y239");
+    expect(said(4000)).toEndWith(" y239");
+  });
+
+  test("near the end of a piece it goes on into the next", () => {
+    const text = said(119)!;
+    expect(firstWord(text)).toStartWith("w2");
+    expect(text).toContain("w239 x000");
+    expect(firstWord(said(120))).toStartWith("w2");
+    expect(said(120)).toContain(" x050");
+  });
+
+  test("a piece shorter than two minutes is spoken in its own time", () => {
+    const short = saidAround(piece("00:00:00", spoken(240)) + piece("00:01:00", spoken(240, "x")));
+    expect(firstWord(short(30))).toBe("w108");
+    expect(firstWord(short(90))).toBe("x048"); // the last piece may last two minutes
+  });
+
+  test("two pieces with one time, and hours", () => {
+    expect(saidAround(piece("00:00:05", "one") + piece("00:00:05", "two"))(5)).toBe("one two");
+    expect(saidAround(piece("00:59:00", spoken(240)) + piece("01:00:00", spoken(240, "x")))(3660)).toStartWith("… x108 ");
+  });
+
+  test("before the first piece, and without pieces, nothing is known", () => {
+    expect(saidAround(piece("00:02:00", "later"))(60)).toBeNull();
+    expect(saidAround("A text without times.")(60)).toBeNull();
+    expect(saidAround("")(0)).toBeNull();
+    expect(saidAround(piece("00:00:00", ""))(0)).toBeNull();
+  });
+
+  test("the sign for another speaker is not a word", () => expect(saidAround(piece("00:00:00", ">> Hello\n>> there"))(0)).toBe("Hello there"));
+});
+
+describe("the heading whose part shows a slide", () => {
+  const quote = (sec: number, id = ID) => `![Slide](/api/frames/youtube/${id}/${sec}.jpg)`;
+  const of = (...lines: string[]) => Object.fromEntries(sectionsOf(lines.join("\n"), YOUTUBE_FRAME_SOURCE, ID));
+
+  test("is the nearest above it, as plain text", () => {
+    expect(of(quote(1), "## Cranes", "text", quote(2), "### [00:02:05] The **big** `winch`", quote(3), "#### Smaller", quote(4), "## Quays", quote(5), quote(2))).toEqual({
+      2: "Cranes",
+      3: "The big winch",
+      4: "The big winch",
+      5: "Quays",
+    });
+  });
+
+  test("not in the appendix of pictures, not in code, and not of another video", () => {
+    expect(of("## Visual reference", quote(1), "### More", quote(2), "## Quays", quote(3), quote(4, "bbbbbbbbbbb"), "```", "## Code", "```", quote(5))).toEqual({ 3: "Quays", 5: "Quays" });
+  });
+
+  test("the older address of a Vimeo slide counts", () => {
+    expect([...sectionsOf("## Cranes\n![Slide](/api/vimeo/frames/77/9.jpg)", VIMEO_FRAME_SOURCE, "77")]).toEqual([[9, "Cranes"]]);
+  });
+});
+
+const TEXT = `# Cranes\n\n## Loading\n\n![Slide](/api/frames/youtube/${ID}/65.jpg)\n\n## Transcript\n\n${piece("00:00:00", "The zorble lifts")}`;
+
+function setup(deps: Partial<SlideVideoDeps> = {}) {
+  const asked: string[] = [];
+  const load = (id = ID, source = YOUTUBE_FRAME_SOURCE) =>
+    loadSlideVideo(source, id, {
+      framesRoot: frames(`youtube/${ID}/700.jpg`, `youtube/${ID}/65.jpg`, `youtube/${ID}/notes.txt`),
+      slideIndex: async () => buildSlideIndex([{ source: "youtube", id: ID, slides: [indexSlide(65, [["Zorble lifts", 100, 100, 400, 60]])] }]),
+      slideVideos: async () => new Map([[KEY, { title: "Cranes", author: null, date: "2026-03-01", category: "ships", url: URL, docId: "ships/Cranes.md" }]]),
+      document: async (_, docId) => (asked.push(docId), { text: TEXT, metadata: { author: "A. Author", duration_sec: "900" } }),
+      pageOf: async () => "/wiki?wiki=w&relPath=cranes.md",
+      ...deps,
+    });
+  return { load, asked };
+}
+
+describe("one video", () => {
+  test("its facts, and its slides in the order of the video", async () => {
+    const { load, asked } = setup();
+    expect(await load()).toEqual({
+      title: "Cranes",
+      author: "A. Author",
+      date: "2026-03-01",
+      length: 900,
+      page: "/wiki?wiki=w&relPath=cranes.md",
+      url: URL,
+      slides: [
+        { second: 65, name: "Zorble lifts", said: "The zorble lifts", section: "Loading" },
+        { second: 700, name: "", said: "The zorble lifts", section: null },
+      ],
+    });
+    expect(asked).toEqual(["ships/Cranes.md"]);
+  });
+
+  test("a word is known from the video's own document, and not without it", async () => {
+    const { load } = setup({ document: async () => ({}) });
+    expect((await load())!.slides[0]).toEqual({ second: 65, name: "", said: null, section: null });
+  });
+
+  test("a video that is not known, or without slides, is none", async () => {
+    expect(await setup().load("bbbbbbbbbbb")).toBeNull();
+    expect(await setup({ framesRoot: frames(`youtube/${ID}/text.json`) }).load()).toBeNull();
+  });
+
+  test("without huginn the slides come without its parts, and nothing waits longer than it may", async () => {
+    const never = () => new Promise<never>(() => {});
+    const fails = async () => Promise.reject(new Error("down"));
+    for (const deps of [{ slideVideos: never, pageOf: never }, { document: never }, { slideVideos: fails, pageOf: fails }, { document: fails }]) {
+      const started = performance.now();
+      const video = (await setup({ ...deps, waitMs: 60 }).load())!;
+      expect(performance.now() - started).toBeLessThan(400);
+      expect(video.slides.map((s) => s.second)).toEqual([65, 700]);
+      expect(video.slides.every((s) => s.said === null && s.section === null)).toBe(true);
+      expect(video.length).toBeNull();
+    }
+  });
+
+  test("the wait is one for all steps together", async () => {
+    const slow = <T>(value: T) => new Promise<T>((resolve) => setTimeout(resolve, 60, value));
+    const { load } = setup({ waitMs: 90, slideVideos: () => slow(new Map([[KEY, { title: "Cranes", author: null, date: null, category: null, url: URL, docId: "a.md" }]])), document: () => slow({ text: TEXT }) });
+    const video = (await load())!;
+    expect([video.title, video.slides[0]!.said]).toEqual(["Cranes", null]);
+  });
+});
+
+describe("the row on a page", () => {
+  const root = frames(`youtube/${ID}/9.jpg`, `youtube/${ID}/10.jpg`, "vimeo/77/5.jpg", "elsewhere/1.jpg");
+  symlinkSync(join(root, "elsewhere"), join(root, "youtube", "bbbbbbbbbbb"));
+
+  test("a page whose own address is a video with kept slides", async () => {
+    expect(await pageSlides(`${URL}&t=4s`, "Text", root)).toEqual({ src: "youtube", id: ID, seconds: [9, 10] });
+    expect(await pageSlides("https://vimeo.com/77/abcdef1234", "", root)).toEqual({ src: "vimeo", id: "77", seconds: [5] });
+  });
+
+  test("not another page, one without slides, or one that quotes a kept slide of it", async () => {
+    for (const url of [undefined, "https://example.com/watch?v=aaaaaaaaaaa", "https://youtu.be/ccccccccccc", "https://youtu.be/bbbbbbbbbbb", "https://youtu.be/.."]) {
+      expect(await pageSlides(url, "", root)).toBeNull();
+    }
+    expect(await pageSlides(URL, `![Slide](/api/frames/youtube/${ID}/9.jpg)`, root)).toBeNull();
+    expect(await pageSlides("https://vimeo.com/77", "![Slide](/api/vimeo/frames/77/5.jpg)", root)).toBeNull();
+    expect(await pageSlides(URL, "![Slide](/api/frames/youtube/ccccccccccc/9.jpg)", root)).not.toBeNull();
+    expect(await pageSlides(URL, `\`![Slide](/api/frames/youtube/${ID}/9.jpg)\``, root)).not.toBeNull();
+  });
+});

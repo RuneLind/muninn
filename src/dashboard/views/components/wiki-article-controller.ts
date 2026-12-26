@@ -22,6 +22,7 @@ import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { RELATED_HOP_ATTR, RELATED_HOP_BODY_ATTR, RELATED_ORDER_ATTR, relatedHopHtml, type RelatedHopResponse, type RelatedListing, relatedSectionHtml, type RelatedViewOptions } from "./wiki-related-view.ts";
 import { RELATED_HOP_LIMIT_DEFAULT } from "../../../wiki/related-constants.ts";
 import { provPendingHtml, provStripHtml, provUnavailableHtml, SESSION_COPY_FAIL, SESSION_COPY_IDLE, SESSION_COPY_OK, sessionCopyAriaLabel, STAMP_CONFIRM_LABEL, STAMP_LABEL } from "./wiki-provenance-view.ts";
+import type { PageSlides } from "../../../summaries/slide-video.ts";
 import { SHARE_BTN_ID } from "./wiki-share-dialog.ts";
 import { compactIssues, type IssueRow, relationsCount } from "../../../wiki/trackers/types.ts";
 import { connItemHtml, miniNodeHtml } from "./wiki-cull-view.ts";
@@ -109,6 +110,9 @@ export interface WikiPageDetail {
   /** An areas wiki's page line (plan muninn-fag-wiki-areas, P5): the efforts
    *  reaching the page and its open Jira issues. ABSENT with neither. */
   areas?: PageAreasLine;
+  /** The kept slides of the video the page is about. ABSENT on any other page,
+   *  on one that shows such a slide itself, and for who may not fetch them. */
+  slides?: PageSlides;
   /** Connections' issue rows, index-local half. ABSENT on a page with none and
    *  on every page of a wiki with no tracker. The deferred provenance block
    *  carries the whole row and replaces these when it lands. */

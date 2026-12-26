@@ -1,5 +1,6 @@
 import { makeBundledClientScript } from "./components/bundle-browser-iife.ts";
 import { searchSwitchHtml, searchSwitchStyles } from "./components/search-switch.ts";
+import { slideViewerStyles } from "./components/slide-viewer-styles.ts";
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 
 const slidesClientScript = makeBundledClientScript("components/search-slides-browser.ts", import.meta.dir);
@@ -30,6 +31,7 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
   <style>
     ${SHARED_STYLES}
     ${searchSwitchStyles()}
+    ${slideViewerStyles()}
     ${pageStyles}
   </style>
 </head>
@@ -68,12 +70,7 @@ const pageStyles = `
     .card b { font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--text-primary); }
     .card span { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
     .card .said { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; outline: 1px solid var(--border-primary); outline-offset: -1px; }
     .card:hover .shot { outline: 2px solid var(--accent); }
-    .shot > div { position: absolute; inset: 0; margin: auto; }
-    .shot img { display: block; width: 100%; height: 100%; }
-    /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
-    .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
     .more { display: block; margin: 28px auto 0; border-radius: 8px; }
     .more[hidden] { display: none; }
     .elsewhere { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--border-secondary); font-size: 14px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }

@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 /** Browser entrypoint of `/search/slides`. What comes from the server goes in as text, never as HTML. */
+import { clock, day, el, slidePicture } from "./slide-picture.ts";
 import type { SlideCard, SlideSearchAnswer } from "./slide-search-answer.ts";
+import { installSlideViewer, openSlides } from "./slide-viewer.ts";
 
 const PAGE = 48;
 /** The route gives no more than this. */
@@ -14,17 +16,7 @@ const KINDS = [["", "All"], ["numbers", "With figures"], ["text", "Text"], ["cod
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = byId<HTMLInputElement>("q");
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
-  const made = document.createElement(tag);
-  if (className) made.className = className;
-  if (text) made.textContent = text;
-  return made;
-}
-
 const amount = (n: number, what: string) => `${n.toLocaleString("en")} ${what}${n === 1 ? "" : "s"}`;
-const two = (n: number) => String(n).padStart(2, "0");
-const clock = (s: number) => (s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`);
-const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const categoryName = (category: string) => (category === "ai" ? "AI" : category.charAt(0).toUpperCase() + category.slice(1));
 
 const fromAddress = () => {
@@ -127,8 +119,14 @@ function card(hit: SlideCard, i: number): HTMLElement {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.setAttribute("aria-label", `${hit.title}, at ${at}`);
+  // With a modifier the browser does what it does with any link: a new tab.
+  link.addEventListener("click", (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openSlides(hit, link);
+  });
   const facts = [at, hit.author, hit.date && day(hit.date), hit.more && `${hit.more.toLocaleString("en")} more in this video`];
-  link.append(picture(hit, at), el("b", "", hit.title));
+  link.append(slidePicture(hit, `Slide at ${at}${hit.line ? `: ${hit.line}` : ""}`, hit.marks), el("b", "", hit.title));
   if (hit.line) {
     const said = el("span", "said", `«${hit.line}»`);
     said.id = `said-${i}`;
@@ -137,30 +135,6 @@ function card(hit: SlideCard, i: number): HTMLElement {
   }
   link.append(el("span", "", facts.filter(Boolean).join(" · ")));
   return link;
-}
-
-function picture({ src, id, second, line, marks }: SlideCard, at: string): HTMLElement {
-  const shot = el("div", "shot");
-  const inner = el("div");
-  const img = el("img");
-  img.loading = "lazy";
-  img.decoding = "async";
-  img.alt = `Slide at ${at}${line ? `: ${line}` : ""}`;
-  // The marks are placed on the picture, so their box takes its shape.
-  img.addEventListener("load", () => {
-    const shape = img.naturalWidth / img.naturalHeight / (16 / 9);
-    inner.style.width = `${Math.min(1, shape) * 100}%`;
-    inner.style.height = `${Math.min(1, 1 / shape) * 100}%`;
-  });
-  img.src = `/api/frames/${encodeURIComponent(src)}/${encodeURIComponent(id)}/${second}.jpg`;
-  inner.append(img);
-  for (const [left, top, width, height] of marks) {
-    const mark = el("mark");
-    Object.assign(mark.style, { left: `${left / 10}%`, top: `${top / 10}%`, width: `${width / 10}%`, height: `${height / 10}%` });
-    inner.append(mark);
-  }
-  shot.append(inner);
-  return shot;
 }
 
 let typing: ReturnType<typeof setTimeout> | undefined;
@@ -178,6 +152,7 @@ field.addEventListener("input", () => {
   }, PAUSE_MS);
 });
 
+installSlideViewer();
 addEventListener("popstate", () => {
   clearTimeout(typing);
   search = fromAddress();

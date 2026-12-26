@@ -26,7 +26,7 @@ function setup(deps: Partial<SlideVideosDeps> = {}) {
 
 test("huginn's list gives the title, date and category, and the wiki is not asked", async () => {
   const { ask, calls } = setup();
-  expect(await ask()).toEqual({ title: "Saved title", author: null, date: "2026-03-01", category: "ships", url: URL });
+  expect(await ask()).toEqual({ title: "Saved title", author: null, date: "2026-03-01", category: "ships", url: URL, docId: "ships/Saved title.md" });
   expect(calls).toEqual({ list: 1, wiki: 0 });
 });
 
@@ -78,7 +78,9 @@ test("huginn down: the wiki page's title, else that of the row it was drafted in
   const draft = { collection: "youtube-summaries", docId: "ships/Draft.md", title: "Drafted title", url: URL };
   const page = { title: "Page title", url: `${URL}&t=5`, created: "2026-05-05" };
   const withBoth = setup({ list: async () => down, docs: async () => [draft], pages: async () => [page, { title: "No address" }] });
-  expect(await withBoth.ask()).toEqual({ title: "Page title", author: null, date: "2026-05-05", category: "ships", url: URL });
+  expect(await withBoth.ask()).toEqual({ title: "Page title", author: null, date: "2026-05-05", category: "ships", url: URL, docId: "ships/Draft.md" });
+  const onlyPage = setup({ list: async () => down, pages: async () => [page] });
+  expect((await onlyPage.ask())!.docId).toBeNull();
   const withRow = setup({ list: async () => down, docs: async () => [draft] });
   expect(await withRow.ask()).toMatchObject({ title: "Drafted title", category: "ships", date: null });
   expect(await setup({ list: async () => down }).ask()).toBeUndefined();
