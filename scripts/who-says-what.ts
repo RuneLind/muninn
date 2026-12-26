@@ -40,7 +40,7 @@ import { isSafeDocId } from "../src/summaries/sources.ts";
 import { type ClaimRow, type Counts, renderPage, renderReport, renderStart } from "./who-says-what-page.ts";
 import {
   type HuginnDoc, type Prompt, type Source,
-  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, parseClaims, parseWays, readerPrompt, readSource, stands, waysPrompt,
+  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, parseClaims, parseWays, readerPrompt, readSource, sameWords, stands, waysPrompt,
 } from "./who-says-what-rules.ts";
 
 /** Where videos are saved; `x-articles` holds the videos posted on X beside articles, which have no transcript. */
@@ -199,7 +199,8 @@ export async function findDocuments(deps: Pick<TrialDeps, "search" | "readDoc">,
   for (const f of [...scores.values()].sort((a, b) => b.score - a.score)) {
     const doc = await deps.readDoc(f.collection, f.id);
     const source = doc && readSource(f.collection, f.id, doc);
-    const held = source ? words.filter((w) => stands(source.text, w)) : [];
+    // «Kite 4» finds «Kite 4.5» too: the trial chose its documents that way.
+    const held = source ? words.filter((w) => stands(source.text, w, true)) : [];
     if (!doc) leftOut.missing++;
     else if (!source) leftOut.noTranscript++;
     else if (source.url && urls.has(source.url)) leftOut.sameAddress++;
@@ -225,8 +226,9 @@ export async function readDocument(o: TrialOptions, s: Source, ask: (kind: strin
       id, status: "waiting", dropped: checkClaim(s, claim), claim, day: dayOnCard(s), readers: [],
       source: { collection: s.collection, id: s.id, title: s.title, author: s.author, url: href, second },
     };
-    if (rows.some((r) => r.id === id)) row.dropped.push("same-quote");
-    if (rows.filter((r) => r.claim.speaker === claim.speaker).length >= 3) row.dropped.push("over-three");
+    const taken = rows.filter((r) => r.status !== "dropped");
+    if (taken.some((r) => sameWords(r.claim.quote, claim.quote))) row.dropped.push("same-quote");
+    if (taken.filter((r) => sameWords(r.claim.speaker, claim.speaker)).length >= 3) row.dropped.push("over-three");
     rows.push(row);
     for (const model of [o.models.collect, o.models.last]) {
       if (row.dropped.length) break;

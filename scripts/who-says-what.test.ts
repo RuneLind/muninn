@@ -65,6 +65,20 @@ describe("the checks in code, both ways", () => {
     expect(checkClaim(s, { ...c, quote: "By then I am sure that she" })).toEqual(["quote-not-found"]);
     expect(checkClaim(s, { ...c, quote: "By then I am sure we won't fly." })).toEqual([]);
   });
+  test("a quote may not begin or end inside a number", () => {
+    const of = (said: string, quote: string) => checkClaim(talk(`x\n\n## Transcript\n\nThis is Nora Quill. ${said}`), claim({ quote, shownBy: { in: "transcript", words: "This is Nora Quill" }, short: "says so" }));
+    for (const [said, cut, whole] of [
+      ["Only 2.5 percent of all kites come back.", "5 percent of all kites come back", "2.5 percent of all kites come back"],
+      ["Only 2.5 percent of all kites come back.", ".5 percent of all kites come back", "Only 2.5 percent of all kites"],
+      ["This year we will sell 1,000 kites.", "This year we will sell 1", "This year we will sell 1,000"],
+      ["This year we will sell 1,000 kites.", "This year we will sell 1,", "This year we will sell 1,000 kites"],
+      ["In 2041, 5 percent of all kites come back by 2042. 7 do not.", "041, 5 percent of all kites", "5 percent of all kites come back by 2042."],
+      ["In 2041, 5 percent of all kites come back by 2042. 7 do not.", "2041, 5 percent of all kites come back by 20", "percent of all kites come back by 2042"],
+    ] as const) {
+      expect([cut, of(said, cut)]).toEqual([cut, ["quote-not-found"]]);
+      expect([whole, of(said, whole)]).toEqual([whole, []]);
+    }
+  });
   test("numbers in many forms", () => {
     const read: [string, (string | null)[]][] = [
       ["1.000.000", ["1000000"]], ["1,000,000", ["1000000"]], ["2 billion", ["2000000000"]], ["$2B", ["2000000000"]], ["$2.3bn", ["2300000000"]], ["two billion", ["2000000000"]],
@@ -158,6 +172,32 @@ describe("reading an answer", () => {
     for (const key of ["who", "sure", "says", "when"] as const) expect(read({ [key]: { ...allYes[key], proof: "Nora Quill said so in 2025" } })).toEqual(["proof"]);
     expect(read({ who: { ...yes, proof: "My guest today is Nora" } })).toEqual(["proof"]);
   });
+  test("a proof has two words or more, but a name of one word is a whole name", () => {
+    const s = talk(TALK.replace("Welcome to the show.", "Welcome to the show in the U.S. We don't stop."));
+    for (const key of ["sure", "says", "when"] as const) {
+      for (const proof of [undefined, "", ".", "a", "Mars", "U.S.", "don't"]) {
+        expect([proof, checkReader(s, claim(), JSON.stringify({ ...allYes, [key]: { ...yes, proof } }))]).toEqual([proof, ["proof"]]);
+      }
+      expect(checkReader(s, claim(), JSON.stringify({ ...allYes, [key]: { ...yes, proof: "the U.S." } }))).toEqual([]);
+    }
+    const who = (speaker: string, proof: string) => checkReader(s, claim({ speaker }), JSON.stringify({ ...allYes, who: { ...yes, proof } }));
+    expect(who("Nora", "Nora")).toEqual([]);
+    expect(who("Nora Quill", "Nora")).toEqual(["proof"]);
+    expect(who("Nora", "")).toEqual(["proof"]);
+  });
+  test("a proof does not come from the script's own words", () => {
+    const from = (s: Source, c: Claim, over: object) => checkReader(s, c, JSON.stringify({ ...allYes, ...over }));
+    const byTitle = [talk(TALK, { title: "Kites, with Nora Quill" }), claim({ shownBy: { in: "title", words: "Nora Quill" } })] as const;
+    const byAuthor = [talk(TALK, { author: "Otto Reed" }), claim({ speaker: "Otto Reed", shownBy: { in: "author", words: "Otto Reed" } })] as const;
+    expect(from(...byTitle, { sure: { ...yes, proof: "In the title." } })).toEqual(["proof"]);
+    expect(from(...byAuthor, { who: { ...yes, proof: "Otto Reed" }, sure: { ...yes, proof: "In the author field." } })).toEqual(["proof"]);
+    expect(from(...byTitle, { sure: { ...yes, proof: "Kites, with Nora Quill" } })).toEqual([]);
+    expect(from(...byAuthor, { who: { ...yes, proof: "Otto Reed" } })).toEqual([]);
+    // A name may well be «Empty»; the field without one is not.
+    const nobody = [talk(TALK, { author: "" }), claim({ speaker: "Empty", shownBy: { in: "transcript", words: "Empty" } })] as const;
+    expect(from({ ...nobody[0], text: `${nobody[0].text} ${"far ".repeat(2000)}Empty` }, nobody[1], { who: { ...yes, proof: "Empty" } })).toEqual([]);
+    expect(from(nobody[0], claim({ speaker: "Empty" }), { who: { ...yes, proof: "(empty)" } })).toEqual(["proof"]);
+  });
   test("and an answer that is not one whole object", () => {
     const whole = JSON.stringify(allYes);
     for (const raw of [whole + whole, whole.slice(0, -5), JSON.stringify({ ...allYes, when: undefined }), JSON.stringify({ ...allYes, sure: { ...yes, fits: "true" } })]) {
@@ -206,7 +246,31 @@ describe("a run", () => {
     const said = listed(...quotes.map((quote) => claim({ quote, short: "says so" })));
     const o = options({ documents: 1 });
     await runTrial(o, world((kind) => (kind === "collect" ? said : undefined)).deps);
-    expect(rowsOf(o).map((r) => r.dropped)).toEqual([[], ["same-quote"], [], ["over-three"], ["over-three"]]);
+    expect(rowsOf(o).map((r) => r.dropped)).toEqual([[], ["same-quote"], [], [], ["over-three"]]);
+  });
+  const SAID = ["Kites will fly over Mars by 2041.", "I think a kite could cross the sea", "Nobody pays for a kite of that size today.", "Then we will have to wait for the money."];
+  const droppedIn = async (claims: Claim[], read: (n: number) => string | undefined = () => undefined) => {
+    const o = options({ documents: 1 });
+    let n = 0;
+    const { asked, deps } = world((kind) => (kind === "collect" ? listed(...claims) : kind === "read" ? read(++n) : undefined));
+    await runTrial(o, deps);
+    return { dropped: rowsOf(o).map((r) => r.dropped), read: asked.filter((a) => a.startsWith("read")).length };
+  };
+  test("one sentence in other spellings is the same quote", async () => {
+    const quotes = ["Kites will fly over Mars by 2041.", "Kites will fly over Mars by 2041", "KITES will  fly over “Mars” by 2041", "Kite's will fly over Mars by 2041.", "Kites will fly over Mars by 2041. I think"];
+    expect(await droppedIn(quotes.map((quote, i) => claim({ quote, speaker: i < 4 ? "Nora Quill" : "Nora", short: "says so" })))).toEqual({ dropped: [[], ["same-quote"], ["same-quote"], ["same-quote"], []], read: 4 });
+  });
+  test("one name in other spellings is one person to the limit of three", async () => {
+    const names = ["Nora Quill", "NORA QUILL", "nora  quill", "Nora QUILL"];
+    expect((await droppedIn(SAID.map((quote, i) => claim({ quote, speaker: names[i]!, short: "says so" })))).dropped).toEqual([[], [], [], ["over-three"]]);
+    expect((await droppedIn(SAID.map((quote, i) => claim({ quote, speaker: ["Nora Quill", "Nora"][i % 2]!, short: "says so" })))).dropped).toEqual([[], [], [], []]);
+  });
+  test("a dropped claim takes no place from a good one, whether code or a reader dropped it", async () => {
+    const made = ["one", "two", "three"].map((w) => claim({ quote: `Kites will surely fly to Mars in year ${w}.`, short: "says so" }));
+    expect((await droppedIn([...made, claim()])).dropped).toEqual([["quote-not-found"], ["quote-not-found"], ["quote-not-found"], []]);
+    const no = JSON.stringify({ ...allYes, sure: { ...yes, fits: false } });
+    expect((await droppedIn(SAID.map((quote) => claim({ quote, short: "says so" })), (n) => (n === 1 ? no : undefined))).dropped).toEqual([["sure"], [], [], []]);
+    expect((await droppedIn([claim({ short: "says that kites will fly over Mars by 2042" }), claim()])).dropped).toEqual([["number-not-in-quote"], []]);
   });
   test("the second model is asked only about what the first let through", async () => {
     const { asked, deps } = world((kind, _n, model) => (kind === "read" && model === MODELS.collect ? JSON.stringify({ ...allYes, sure: { ...yes, fits: false } }) : undefined));
@@ -214,6 +278,10 @@ describe("a run", () => {
     expect((await runTrial(o, deps)).claims).toMatchObject({ dropped: 5, kept: 0, byRule: { sure: 5 } });
     expect(asked.filter((a) => a.endsWith(MODELS.last))).toEqual([]);
     expect(file(o, "report.md")).toContain("The run is finished.");
+  });
+  test("a search word may end inside a number, as in the trial", async () => {
+    const readDoc = async () => doc("x\n\n## Transcript\n\nWe flew the Kite 4.5 today.");
+    expect((await findDocuments({ search: async () => [{ collection: "youtube-summaries", id: "a" }], readDoc }, ["kites"], ["Kite 4"])).near).toHaveLength(1);
   });
   test("no document is an error, and neither an empty list nor one without the ways is kept", async () => {
     const o = options();

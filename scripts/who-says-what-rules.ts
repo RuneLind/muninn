@@ -90,26 +90,30 @@ function fold(text: string): Folded {
   return folded;
 }
 
-/** Every place where `words` stand in `text` as whole words. */
-export function places(text: string, words: string): { from: number; to: number }[] {
+/** Every place where `words` stand in `text` as whole words, and unless `partOfNumber` as whole numbers: «5 percent» does not stand in «2.5 percent». */
+export function places(text: string, words: string, partOfNumber = false): { from: number; to: number }[] {
   const needle = fold(words).s.trim();
   if (!needle) return [];
   const hay = fold(text);
   const inWord = (a: number) => /[\p{L}\p{N}]/u.test(hay.s[a - 1] ?? "") && /[\p{L}\p{N}]/u.test(hay.s[a] ?? "");
+  const inNumber = (a: number) => !partOfNumber && (/\d[.,]\d/.test(hay.s.slice(Math.max(0, a - 2), a + 1)) || /\d[.,]\d/.test(hay.s.slice(Math.max(0, a - 1), a + 2)));
+  const cut = (a: number) => inWord(a) || inNumber(a);
   const out: { from: number; to: number }[] = [];
   for (let k = hay.s.indexOf(needle); k >= 0; k = hay.s.indexOf(needle, k + 1)) {
     const end = k + needle.length;
-    if (!inWord(k) && !inWord(end)) out.push({ from: hay.from[k]!, to: hay.to[end - 1]! });
+    if (!cut(k) && !cut(end)) out.push({ from: hay.from[k]!, to: hay.to[end - 1]! });
   }
   return out;
 }
 /** The same for a name or a proof, which may be copied without the «'s» that follows it. A quote may not: «we won» does not stand in «we won't». */
-const placesOf = (text: string, words: string) => [...places(text, words), ...places(text, `${words}'s`)];
-export const stands = (text: string, words: string): boolean => placesOf(text, words).length > 0;
+const placesOf = (text: string, words: string, partOfNumber = false) => [...places(text, words, partOfNumber), ...places(text, `${words}'s`, partOfNumber)];
+export const stands = (text: string, words: string, partOfNumber = false): boolean => placesOf(text, words, partOfNumber).length > 0;
 /** The last place: a video often opens with a taste of what comes later, cut out of its talk. */
 export const quoteAt = (s: Source, quote: string) => places(s.text, quote).at(-1) ?? null;
 
 const tokens = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** One name or one quote, however it is spelled: case, spaces and marks do not count. */
+export const sameWords = (a: string, b: string): boolean => tokens(fold(a).s).join(" ") === tokens(fold(b).s).join(" ");
 export function holdsName(words: string, name: string): boolean {
   const held = new Set(tokens(words));
   const parts = tokens(name);
@@ -191,7 +195,7 @@ export const RULES = {
   sure: "A reader: the short version is more or less sure than the person",
   says: "A reader: the short version does not say just what the quote says",
   when: "A reader: it may be from another time than the day on the card",
-  proof: "A reader's proof does not stand in the text",
+  proof: "A reader's proof does not stand in the text, or is too short",
   unreadable: "A reader's answer was not one whole JSON object",
 } as const;
 export type Rule = keyof typeof RULES;
@@ -273,7 +277,7 @@ ${fence({ TITLE: toPromptLine(s.title), "AUTHOR FIELD": toPromptLine(s.author) |
   };
 }
 
-/** What a reader gets to see of the document. A proof must stand in one of these. */
+/** What a reader gets to see of the document. */
 function shownParts(s: Source, c: Claim) {
   const at = quoteAt(s, c.quote)!;
   const name = c.shownBy.in === "transcript" ? placesOf(s.text, c.shownBy.words)[0]! : null;
@@ -340,7 +344,13 @@ export function checkReader(s: Source, c: Claim, raw: string): Rule[] {
   if (answers.some(({ a }) => typeof a?.fits !== "boolean")) return ["unreadable"];
   const no = answers.filter(({ a }) => !a!.fits).map(({ key }) => key);
   if (no.length) return no;
-  const parts = Object.values(shownParts(s, c));
-  const good = answers.every(({ key, a }) => parts.some((p) => stands(p, str(a!.proof))) && (key !== "who" || holdsName(str(a!.proof), c.speaker)));
+  // What the script itself says where a field is empty, or where the name stands, proves nothing.
+  const shown = shownParts(s, c);
+  const parts = [shown.TITLE, s.author, shown.OPENING, c.shownBy.in === "transcript" ? shown["WHERE THE NAME STANDS"] : "", shown.PASSAGE];
+  const twoWords = (proof: string) => proof.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length >= 2;
+  const good = answers.every(({ key, a }) => {
+    const proof = str(a!.proof);
+    return (key === "who" ? holdsName(proof, c.speaker) : twoWords(proof)) && parts.some((p) => stands(p, proof));
+  });
   return good ? [] : ["proof"];
 }
