@@ -305,14 +305,16 @@ test("letters that come fast are one question, and one that waits when Back is p
 });
 
 test("what is typed before the first answer is no step of its own", async ({ page }) => {
+  const read = await watchAnswers(page);
   const release = await hold(page, "search?n=");
   await page.goto(`${BASE}/search/slides`);
   const steps = await page.evaluate(() => history.length);
   await field(page).fill("cra");
   await expect.poll(() => queryOf(page)).toBe("?q=cra");
   release();
+  await read("search?n=");
   await field(page).fill("crane");
-  await expect(count(page)).toHaveText(/^4 slides/);
+  await expect.poll(() => queryOf(page)).toBe("?q=crane");
   expect(await page.evaluate(() => history.length)).toBe(steps);
 });
 
@@ -395,6 +397,13 @@ test("«Show more» after 48, and / puts the cursor in the field", async ({ page
   await field(page).pressSequentially("/7");
   await expect(field(page)).toHaveValue("24/7");
   await field(page).fill("quay");
+  await expect(cards(page)).toHaveCount(48);
+  // A chip begins from the top too.
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(cards(page)).toHaveCount(60);
+  await chip(page, "Ships 15").click();
+  await expect(cards(page)).toHaveCount(15);
+  await chip(page, "Ships 15").click();
   await expect(cards(page)).toHaveCount(48);
 });
 
@@ -508,6 +517,7 @@ for (const width of [1280, 375]) {
     expect(before).toHaveLength(6);
     release();
     await expect(line).toHaveText("4 slides in 3 videos say this too");
+    await expect(line).toBeVisible();
     expect(await places()).toEqual(before);
     for (const q of ["harbour", "nowhere"]) {
       await searchDocuments(page, q);
