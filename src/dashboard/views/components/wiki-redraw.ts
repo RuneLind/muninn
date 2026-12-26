@@ -10,8 +10,9 @@
 const kindOf = (n: Node) => (n instanceof Element ? `${n.tagName} ${n.id} ${n.className}` : String(n.nodeType));
 
 /** Which child of `was` each child of `now` is, or -1 for a new one: the longest run of the same kinds. */
-function pairs(was: Node[], now: Node[]): number[] {
-  const same = was.map((a) => now.map((b) => kindOf(a) === kindOf(b)));
+function pairs(was: Node[], now: Node[], keyOf: (n: Node) => string): number[] {
+  const [a, b] = [was.map(keyOf), now.map(keyOf)];
+  const same = a.map((x) => b.map((y) => x === y));
   const best = Array.from({ length: was.length + 1 }, () => new Array<number>(now.length + 1).fill(0));
   for (let i = was.length - 1; i >= 0; i--)
     for (let j = now.length - 1; j >= 0; j--) best[i]![j] = same[i]![j] ? best[i + 1]![j + 1]! + 1 : Math.max(best[i + 1]![j]!, best[i]![j + 1]!);
@@ -25,8 +26,10 @@ function pairs(was: Node[], now: Node[]): number[] {
 }
 
 /** Call when `root` is newly drawn, before anything is done to it. The answer
- *  takes the same markup drawn again and changes `root` where the two differ. */
-export function holdDrawn(root: Element): (again: ParentNode) => void {
+ *  takes the same markup drawn again and changes `root` where the two differ.
+ *  `itemOf` names what an element of a list is about: two about different things are never the same one. */
+export function holdDrawn(root: Element, itemOf: (el: Element) => string | null = () => null): (again: ParentNode) => void {
+  const keyOf = (n: Node) => `${kindOf(n)} ${n instanceof Element ? (itemOf(n) ?? "") : ""}`;
   const drawn = root.cloneNode(true);
   const live = new Map<Node, Node>();
   const note = (a: Node, b: Node) => {
@@ -42,7 +45,7 @@ export function holdDrawn(root: Element): (again: ParentNode) => void {
       for (const { name } of was.attributes) if (!now.hasAttribute(name)) (el as Element).removeAttribute(name);
     } else if (now.nodeValue !== null && was.nodeValue !== now.nodeValue) el.nodeValue = now.nodeValue;
     const before = [...was.childNodes], after = [...now.childNodes];
-    const of = pairs(before, after);
+    const of = pairs(before, after, keyOf);
     before.forEach((c, i) => void (of.includes(i) || (live.get(c) as ChildNode).remove()));
     // A new one goes after the one it follows, wherever things were put in between.
     let last: Node | null = null;
