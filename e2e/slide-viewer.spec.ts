@@ -248,6 +248,19 @@ test.describe("the viewer", () => {
     await expect(heading(page)).toHaveText("Slide 2 of 12");
   });
 
+  test("«Play from …» and «Wiki page» keep the focus from slide to slide, so the keys go on", async ({ page }) => {
+    await openHarbour(page);
+    for (const name of [/^Play from/, "Wiki page"]) {
+      const link = viewer(page).getByRole("link", { name });
+      await link.focus();
+      for (const [key, slide] of [["ArrowRight", "Slide 2 of 12"], ["ArrowRight", "The crane at quay 0"], ["ArrowLeft", "Slide 2 of 12"], ["ArrowLeft", "The harbour crane"]] as const) {
+        await page.keyboard.press(key);
+        await expect(heading(page)).toHaveText(slide);
+        await expect(link).toBeFocused();
+      }
+    }
+  });
+
   test("Escape, the cross and a click outside close it; the focus and the search are as they were", async ({ page }) => {
     const found = await openHarbour(page);
     const searches = countOf(page, "/api/slides/search");
@@ -555,8 +568,8 @@ test.describe("until the answer is there", () => {
   const WINCH_AT = 1500;
   const winchName = HARBOUR.slides.find(([second]) => second === WINCH_AT)![1];
   const longFacts = { author: "A. Pilot of the Long Harbour" };
-  for (const [width, height] of [[1280, 720], [840, 480], [375, 700]] as const) {
-    test(`${width} wide: from the search, or after a reload, only what is known, and nothing moves when the rest comes`, async ({ page }) => {
+  for (const [width, height] of [[1280, 720], [840, 480], [375, 700], [812, 375], [568, 320], [932, 430]] as const) {
+    test(`${width}×${height}: from the search, or after a reload, only what is known, and nothing moves when the rest comes`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const release = await hold(page, HARBOUR.id, longFacts);
       await page.goto(`${BASE}/search/slides?q=winch+quay`);
@@ -574,7 +587,7 @@ test.describe("until the answer is there", () => {
       await page.reload();
       expect(await waits()).toEqual(before);
       // A finger or a key on the link is not lost to the answer.
-      await play(page).focus();
+      await play(page).evaluate((link) => link.focus({ preventScroll: true }));
       await release();
       await expect(facts(page)).toContainText("12 slides");
       await expect(heading(page)).toHaveText(winchName);
@@ -584,7 +597,7 @@ test.describe("until the answer is there", () => {
       expect(await places(page, parts)).toEqual(before);
     });
 
-    test(`${width} wide: from the row, nothing that is seen moves when the rest comes`, async ({ page }) => {
+    test(`${width}×${height}: from the row, nothing that is seen moves when the rest comes`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const release = await hold(page, HARBOUR.id, longFacts);
       await page.goto(wikiPage("sources/harbour.md"));
@@ -608,7 +621,7 @@ test.describe("until the answer is there", () => {
       expect(await places(page, parts)).toEqual(before);
     });
 
-    test(`${width} wide: when no answer comes, what is known stays, and no room is kept for the rest`, async ({ page }) => {
+    test(`${width}×${height}: when no answer comes, what is known stays, and no room is kept for the rest`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.route("**/api/slides/video/**", (route) => route.fulfill({ status: 500 }));
       await page.goto(`${BASE}/search/slides?q=harbour`);
@@ -712,6 +725,51 @@ test.describe("on a phone", () => {
     await expect(close(page)).toBeInViewport();
   });
 
+  for (const [width, height] of [[375, 740], [320, 568], [812, 375]] as const) {
+    test(`${width}×${height}: a small picture or a place on the length brings the large picture into view`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openHarbour(page);
+      const thumb = thumbs(page).nth(4);
+      const track = viewer(page).locator(".sv-track");
+      await scrollTo(page, 9_999);
+      if (height < 740) expect((await look(page)).whole).toBe(false);
+      await thumb.tap();
+      await expect(heading(page)).toHaveText("The crane at quay 2");
+      expect(await look(page)).toMatchObject({ whole: true, focusSeen: true });
+      const { left, right } = await thumb.evaluate((e) => e.getBoundingClientRect());
+      expect([left >= 0, right <= width]).toEqual([true, true]);
+      await scrollTo(page, 9_999);
+      await track.tap({ position: { x: 5, y: 20 } });
+      await expect(heading(page)).toHaveText("The harbour crane");
+      expect((await look(page)).whole).toBe(true);
+      // With the keyboard, by Enter and from slide to slide, the focus is never out of sight.
+      for (const key of ["Enter", "ArrowRight"]) {
+        await thumb.focus();
+        await page.keyboard.press(key);
+        await expect(heading(page)).toHaveText("The crane at quay 2");
+        expect(await look(page)).toMatchObject({ whole: true, focusSeen: true });
+        await page.keyboard.press("ArrowLeft");
+        await expect(heading(page)).toHaveText("The crane at quay 1");
+      }
+    });
+  }
+
+  test("a finger across the picture, or a late answer, leaves the reader's place", async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    const release = await hold(page, HARBOUR.id);
+    await page.goto(`${BASE}/search/slides?q=harbour`);
+    await card(page, HARBOUR.title).tap();
+    await scrollTo(page, 40);
+    expect((await look(page)).scrolled).toBe(40);
+    await release();
+    await expect(facts(page)).toContainText("12 slides");
+    expect((await look(page)).scrolled).toBe(40);
+    const stage = (await viewer(page).locator(".sv-stage").boundingBox())!;
+    await drag(page, [stage.x + 300, stage.y + 150], [stage.x + 100, stage.y + 150]);
+    await expect(heading(page)).toHaveText("Slide 2 of 12");
+    expect((await look(page)).scrolled).toBe(40);
+  });
+
   test("the row on a wiki page scrolls by itself, and the page is no wider than the screen", async ({ page }) => {
     await page.goto(wikiPage("sources/harbour.md"));
     const row = rowOf(page);
@@ -728,6 +786,63 @@ test.describe("on a phone", () => {
     await row.getByRole("button").nth(1).tap();
     await expect(viewer(page)).toBeVisible();
   });
+});
+
+const scrollTo = (page: Page, top: number) => viewer(page).evaluate((d, top) => void (d.scrollTop = top), top);
+/** What stands in the window below the head: the whole picture, and what has the focus. */
+const look = (page: Page) =>
+  viewer(page).evaluate((d) => {
+    const top = d.querySelector(".sv-head")!.getBoundingClientRect().bottom - 0.5;
+    const bottom = Math.min(innerHeight, d.getBoundingClientRect().bottom) + 0.5;
+    const shot = d.querySelector(".sv-stage .shot")!.getBoundingClientRect();
+    const focus = document.activeElement!.getBoundingClientRect();
+    return { whole: shot.top >= top && shot.bottom <= bottom, focusSeen: focus.top >= -0.5 && focus.bottom <= bottom, scrolled: Math.round(d.scrollTop) };
+  });
+
+test.describe("where there is little room", () => {
+  const LONG_TITLE = "How the harbour at the end of the long quay got its second crane, and what the pilots said about it afterwards, part two of three. ".repeat(3).trim();
+  for (const [width, height] of [[812, 375], [667, 375], [568, 320], [932, 430], [1280, 400], [820, 520], [320, 568]] as const) {
+    test(`${width}×${height}: the slide is seen whole and not small, under a low head, whatever the title`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      let title = HARBOUR.title;
+      await page.route("**/api/slides/search?**", async (route) => {
+        const response = await route.fetch();
+        const json = (await response.json()) as { hits: object[] };
+        await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, title })) } });
+      });
+      // A slide of 4:3 stands in the middle, with its mark on its word.
+      const narrow = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720"><rect width="960" height="720" fill="#246"/></svg>`;
+      for (const shape of [16 / 9, 4 / 3]) {
+        if (shape < 1.5) await page.route("**/api/frames/**/60.jpg", (route) => route.fulfill({ contentType: "image/svg+xml", body: narrow }));
+        for (title of [HARBOUR.title, LONG_TITLE]) {
+          await page.goto("about:blank");
+          await page.goto(`${BASE}/search/slides?q=harbour`);
+          await page.locator(".card").click();
+          await expect(facts(page)).toContainText("12 slides");
+          await expect(viewer(page)).toHaveAccessibleName(title);
+          await expect.poll(() => viewer(page).locator(".sv-stage img").evaluate((img) => Number((img.clientWidth / img.clientHeight).toFixed(1)))).toBe(Number(shape.toFixed(1)));
+          expect((await look(page)).whole).toBe(true);
+          const [head, shot, img, mark, cross] = await viewer(page).evaluate((d) => [".sv-head", ".sv-stage .shot", ".sv-stage img", ".sv-stage mark", ".sv-close"].map((part) => d.querySelector(part)!.getBoundingClientRect()));
+          expect(head!.height).toBeLessThan(height / 3);
+          expect(shot!.height).toBeGreaterThan(Math.min(height * 0.6, ((width - 34) * 9) / 16));
+          if (width <= 820) expect(shot!.left).toBeCloseTo(width - shot!.right, 0);
+          // Below it the time, or the length, begins: there is more to scroll to.
+          const [next, edge] = width <= 820 ? ([".sv-time span", height - 10] as const) : ([".sv-track i", height - 16] as const);
+          if (height <= 500) expect((await viewer(page).locator(next).first().boundingBox())!.y).toBeLessThan(edge);
+          expect(img!.left - shot!.left).toBeCloseTo(shot!.right - img!.right, 0);
+          // Of the mark's box, 2 px on each side are its room round the word.
+          expect((mark!.left + 2 - img!.left) / img!.width).toBeCloseTo(0.229, 2);
+          expect((mark!.top + 2 - img!.top) / img!.height).toBeCloseTo(0.185, 2);
+          expect(Math.min(cross!.width, cross!.height)).toBeGreaterThanOrEqual(44);
+          await expect(close(page)).toBeInViewport({ ratio: 1 });
+          const before = await places(page, [".sv-stage", ".sv-stage .shot"]);
+          await page.keyboard.press("ArrowRight");
+          await expect(heading(page)).toHaveText("Slide 2 of 12");
+          expect(await places(page, [".sv-stage", ".sv-stage .shot"])).toEqual(before);
+        }
+      }
+    });
+  }
 });
 
 const wikiPage = (relPath: string) => `${BASE}/wiki?wiki=slidebot&relPath=${encodeURIComponent(relPath)}`;

@@ -16,7 +16,7 @@ export function slideViewerStyles(): string {
     .slide-viewer :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
     .sv-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 16px; padding: 16px 12px 12px var(--sv-pad); background: var(--bg-panel); }
     .sv-head > div { min-width: 0; overflow-wrap: anywhere; }
-    .sv-head h2 { font-size: 20px; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; color: var(--text-primary); }
+    .sv-head h2 { font-size: 20px; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
     .sv-head p { min-height: 1.5em; margin-top: 3px; font-size: 13px; color: var(--text-muted); }
     .sv-close { flex: none; width: 44px; height: 44px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font-size: 16px; cursor: pointer; }
     .sv-close:hover { background: var(--bg-hover); }
@@ -47,6 +47,8 @@ export function slideViewerStyles(): string {
       .slide-viewer { --sv-pad: 16px; width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
       .sv-head h2 { font-size: 16px; }
       .sv-main { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      /* Never higher than the window less the head, whose title has four lines at most. */
+      .sv-stage { justify-self: center; width: min(100%, var(--sv-stage, (100dvh - 160px) * 16 / 9)); }
       /* The texts push down what is below them, so the buttons stand above, and the small pictures come with the texts. */
       .sv-side { min-height: 0; }
       .sv-side > :not(.sv-time, .sv-go) { order: 1; }
@@ -59,6 +61,17 @@ export function slideViewerStyles(): string {
     }
     @media (max-width: 500px) {
       .sv-head p { min-height: 3em; }
+    }
+    /* A phone turned sideways, or a low window: the head is as low as the cross, and the picture gets the height, less a little that shows what comes below it. */
+    @media (max-height: 500px) {
+      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; }
+      .sv-head { padding-block: 4px; }
+      .sv-head h2 { display: block; font-size: 16px; }
+      .sv-head h2, .sv-head p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+      .sv-head p { min-height: 0; }
+    }
+    @media (max-height: 500px) and (min-width: 821px) {
+      .slide-viewer { width: min(100vw - 32px, (100dvh - 110px) * 16 / 9 + 362px); }
     }
 `;
 }

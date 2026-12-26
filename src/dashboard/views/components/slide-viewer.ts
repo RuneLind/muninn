@@ -200,7 +200,7 @@ function fill(facts: string, rest: "waiting" | "here" | "missing"): void {
       const thumb = button();
       thumb.setAttribute("aria-label", `${nameOf(i)}, at ${clock(slide.second)}`);
       thumb.append(slidePicture({ ...opened!, second: slide.second }, ""), el("span", "", clock(slide.second)));
-      thumb.addEventListener("click", () => goTo(i));
+      thumb.addEventListener("click", () => choose(i));
       return thumb;
     }),
   );
@@ -237,6 +237,15 @@ function goTo(i: number): void {
   keepPlace(second);
 }
 
+/** A slide chosen below the picture, which may be out of sight from there. A focus that would be out of sight then goes to the picture. */
+function choose(i: number): void {
+  goTo(i);
+  const { dialog, stage, thumbs } = parts!;
+  dialog.scrollTop = 0;
+  const focused = document.activeElement!;
+  if (thumbs.contains(focused) && focused.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom) stage.focus({ preventScroll: true });
+}
+
 let keeping: ReturnType<typeof setTimeout> | undefined;
 /** So that a reload opens the slide on screen. After a pause, because browsers limit how often the history is written. */
 function keepPlace(at: number): void {
@@ -256,6 +265,7 @@ function build(): Parts {
   close.setAttribute("aria-label", "Close");
   close.addEventListener("click", () => dialog.close());
   const stage = el("div", "sv-stage");
+  stage.tabIndex = -1;
   const side = el("div", "sv-side");
   const time = el("div", "sv-time");
   time.setAttribute("aria-live", "polite");
@@ -280,7 +290,7 @@ function build(): Parts {
 
   track.addEventListener("click", (e) => {
     const away = [...track.children].map((mark) => Math.abs(mark.getBoundingClientRect().left + 2 - e.clientX));
-    goTo(away.indexOf(Math.min(...away)));
+    choose(away.indexOf(Math.min(...away)));
   });
   // The page's own keys and link handling stay out of the dialog.
   dialog.addEventListener("keydown", (e) => {
@@ -288,7 +298,7 @@ function build(): Parts {
     const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
     e.preventDefault();
-    goTo(now + by);
+    (thumbs.contains(document.activeElement) ? choose : goTo)(now + by);
   });
   let pressedOutside = false;
   const isOutside = ({ clientX: x, clientY: y }: MouseEvent) => {
