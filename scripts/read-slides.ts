@@ -87,9 +87,8 @@ async function readBatch(batch: Video[]): Promise<void> {
     const answers = await readWithMac(slides.map((s) => s.path));
     for (const video of batch) {
       const mine = answers.splice(0, video.slides.length);
-      const lines = new Map(video.slides.map((s, i) => [s.sec, mine[i] ?? null]));
       try {
-        const { stored, unread } = await storeSlideText(video.source, video.id, lines, root);
+        const { stored, unread } = await storeSlideText(video.source, video.id, video.slides, mine, root);
         read += stored;
         failed += unread;
       } catch (err) {
