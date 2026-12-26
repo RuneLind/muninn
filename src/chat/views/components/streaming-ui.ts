@@ -41,13 +41,11 @@ export function streamingUiScript(): string {
   function updateTypingIndicator(status) {
     var existing = chatMessages.querySelector('.typing-indicator');
     if (existing) existing.remove();
-    if (status && status.length > 0) {
-      var indicator = document.createElement('div');
-      indicator.className = 'typing-indicator';
-      indicator.innerHTML = '<span></span><span></span><span></span>';
-      chatMessages.appendChild(indicator);
-      scrollToBottom();
-    }
+    if (!status) return;
+    var indicator = document.createElement('div');
+    indicator.className = 'typing-indicator';
+    indicator.innerHTML = '<span></span><span></span><span></span>';
+    chatMessages.appendChild(indicator);
   }
 
   // ── Streaming bubble helpers ─────────────────────────────────────────
@@ -295,6 +293,7 @@ export function streamingUiScript(): string {
     // Store for inspector panel
     if (meta.conversationId) {
       lastResponseMeta[meta.conversationId] = meta;
+      contextUsageAsked++;  // what is on its way is from before this answer (loadContextUsage)
       updateInspectorContextUsage(meta);
       updateInspectorToolUsage();
       renderLastResponseCard(meta);

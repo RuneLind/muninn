@@ -1282,6 +1282,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: nowrap;
     }
     .ins-tool-time { color: var(--text-faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .ins-trace-link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent-light); }
     .ins-tool-subhead {
       font-size: 10.5px;
       text-transform: uppercase;
