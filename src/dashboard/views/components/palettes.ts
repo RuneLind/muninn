@@ -207,10 +207,10 @@ export const PALETTES: readonly Palette[] = [
       // Plain light's status colours taken a step toward black, just enough to
       // read at 4.5 on a 16 % chip of themselves over the deepest surface.
       "--status-success": "#006621",
-      "--status-error": "#aa181a",
-      "--status-warning": "#8f4300",
+      "--status-error": "#ab022b",
+      "--status-warning": "#6f5502",
       "--status-info": "#1c4fc0",
-      "--status-tool": "#88481b",
+      "--status-tool": "#993701",
       "--status-cyan": "#00607b",
       "--status-magenta": "#7a29c2",
 

@@ -155,9 +155,8 @@ describe("theme init script", () => {
   });
 });
 
-/** The resolved hex value of every token a base block declares. */
-function baseTokens(base: "light" | "dark"): Record<string, string> {
-  const css = themeTokenStyles();
+/** The value of every token `css` declares in its block for a base. */
+function baseTokens(base: "light" | "dark", css = themeTokenStyles()): Record<string, string> {
   const start = css.indexOf(`html[data-theme="${base}"] {`);
   // Comments quote token names ("--bg-inset: …"), so drop them before parsing.
   const block = css.slice(start, css.indexOf("}", start)).replace(/\/\*[\s\S]*?\*\//g, "");
@@ -181,13 +180,23 @@ const contrast = (a: string, b: string) => {
   const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (x! + 0.05) / (y! + 0.05);
 };
-/** OKLab lightness, the `l` the bold rule's `oklch(from currentColor …)` moves. */
-const okL = (hex: string) => {
+const oklab = (hex: string): [number, number, number] => {
   const [r, g, b] = rgb(hex).map(lin) as [number, number, number];
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+};
+/** OKLab lightness, the `l` the bold rule's `oklch(from currentColor …)` moves. */
+const okL = (hex: string) => oklab(hex)[0];
+/** Distance in OKLab, times 100. */
+const distance = (a: string, b: string) => {
+  const [p, q] = [oklab(a), oklab(b)];
+  return 100 * Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 };
 
 /** The two bases plus every palette, each as the token set the page computes. */
@@ -203,11 +212,12 @@ const chip = (ink: string, ground: string, share: number) => {
   return `#${rgb(ink).map((v, i) => Math.round((v * share + g[i]! * (1 - share)) * 255).toString(16).padStart(2, "0")).join("")}`;
 };
 
+const STATUS = ["success", "warning", "cyan", "tool", "error", "info", "magenta"].map((s) => `--status-${s}`);
+
 // Computed from the token values, so a new palette is held to it without a page.
 describe("small text reads on every surface", () => {
   const CHIP_GROUNDS = ["--bg-page", "--bg-panel", "--bg-surface", "--bg-card", "--bg-deep", "--bg-inset"];
   const SURFACES = [...CHIP_GROUNDS, "--bg-code-inline", "--tint-neutral"];
-  const STATUS = ["success", "warning", "cyan", "tool", "error", "info", "magenta"].map((s) => `--status-${s}`);
 
   for (const { id, tokens } of THEME_SETS) {
     // The bases leave the chat tokens unset (chat-styles.ts declares its own).
@@ -235,6 +245,42 @@ describe("small text reads on every surface", () => {
 
     test(`${id}: --on-warning on the --status-warning fill at 4.5:1`, () => {
       expect(under("--on-warning", 4.5, [["--status-warning", tokens["--status-warning"]!]])).toEqual([]);
+    });
+  }
+});
+
+// Chips, bars and dots are told apart by their colour first.
+describe("coloured marks can be told apart", () => {
+  const MARKS = ["--accent", ...STATUS];
+  for (const { id, tokens } of THEME_SETS) {
+    test(`${id}: the accent and the status colours are at least 6 apart`, () => {
+      const close = MARKS.flatMap((a, i) => MARKS.slice(i + 1).map((b) => ({ a, b, d: distance(tokens[a]!, tokens[b]!) })))
+        .filter((p) => !(p.d >= 6))
+        .map((p) => `${p.a} and ${p.b}: ${p.d.toFixed(1)}`);
+      expect(close).toEqual([]);
+    });
+  }
+});
+
+// The chat page declares --bg-elevated itself, so the surface list above misses it in the bases.
+describe("the band on top of a chat message", () => {
+  const css = chatStyles();
+  const ruleOf = (selector: string) => css.match(new RegExp(`\\n    \\${selector} \\{([^}]*)\\}`))?.[1] ?? "";
+  const inkOf = (selector: string) => ruleOf(selector).match(/(?<![\w-])color: var\((--[\w-]+)\)/)?.[1];
+
+  test("is painted with --bg-elevated", () => {
+    expect(ruleOf(".msg-head")).toContain("background: var(--bg-elevated);");
+  });
+
+  for (const { id, base, tokens } of THEME_SETS) {
+    test(`${id}: its text reads at 4.5:1`, () => {
+      const all: Record<string, string> = { ...baseTokens(base, css), ...tokens };
+      const under = [".msg-head", ".msg-head-name", ".msg-head-model", ".msg-head-time"]
+        .map((sel) => ({ sel, ink: inkOf(sel) }))
+        .map(({ sel, ink }) => ({ sel, ink, ratio: contrast(all[ink!] ?? "", all["--bg-elevated"] ?? "") }))
+        .filter((r) => !(r.ratio >= 4.5))
+        .map((r) => `${r.sel} (${r.ink}): ${r.ratio.toFixed(2)}`);
+      expect(under).toEqual([]);
     });
   }
 });

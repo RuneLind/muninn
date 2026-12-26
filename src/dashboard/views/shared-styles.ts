@@ -184,10 +184,10 @@ const LIGHT_TOKENS = `
 
       /* Status colors */
       --status-success: #006b22;
-      --status-error: #b2191b;
-      --status-warning: #944600;
+      --status-error: #b4002d;
+      --status-warning: #755900;
       --status-info: #1d53c9;
-      --status-tool: #8b4a1c;
+      --status-tool: #a03b02;
       --status-cyan: #006480;
       --status-magenta: #7f2bcb;
 

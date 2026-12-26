@@ -323,13 +323,13 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       background: var(--bg-elevated);
       border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--bg-page));
       font-size: 11.5px;
-      color: var(--text-faint);
+      color: var(--text-soft);
     }
     .msg-head-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .msg-head-name { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .msg-head-model { font-family: var(--mono); color: var(--text-soft); }
     .msg-head-sep { opacity: .4; }
-    .msg-head-time { font-family: var(--mono); color: var(--text-faint); margin-left: auto; }
+    .msg-head-time { font-family: var(--mono); color: var(--text-soft); margin-left: auto; }
     .msg-body { white-space: pre-wrap; }
     .msg-feedback {
       display: flex;
