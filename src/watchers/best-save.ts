@@ -3,14 +3,16 @@
  * (`alertDigest.bestSave`). It never throws and never takes longer than {@link BEST_SAVE_LIMIT_MS},
  * because the digest waits for it. What is a save and which is best: `src/today/`.
  */
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Api } from "grammy";
+import { GrammyError, HttpError, type Api } from "grammy";
 import { sendTelegramPhoto } from "../bot/telegram-send.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { lastMessageAt, listMessagesSince } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
 import { loggedError } from "../observability/logged-error.ts";
 import { frameDirFor } from "../summaries/frames.ts";
+import { NEVER_SENT } from "../summaries/summarizer-shared.ts";
 import { captionVideoKey, saveCaption } from "../today/caption.ts";
 import { loadSaves, pickBestSave, videoKey } from "../today/saves.ts";
 import { saveProactive } from "./proactive-row.ts";
@@ -30,18 +32,18 @@ interface Told {
   at: number;
 }
 
-/** By bot and owner, what this process has sent, or may have: a row can fail, and a photo that was given
- *  up can have arrived. */
+/** By bot and owner, what this process has sent, or may have: a row can fail, and a photo whose
+ *  answer is missing can have arrived. */
 const sentHere = new Map<string, Told[]>();
 /** Overlapping ticks share one step, so there is one photo and it stays before the digest. */
 const running = new Map<string, Promise<void>>();
 
 type PhotoApi = Pick<Api, "sendPhoto">;
 
-/** `framesRoot` is only given by tests. */
-export function sendBestSave(api: PhotoApi, botConfig: BotConfig, userId: string, slotAt: number, now: number, framesRoot?: string): Promise<void> {
+/** `slotOf` gives the latest slot at a time, for this owner. `framesRoot` is only given by tests. */
+export function sendBestSave(api: PhotoApi, botConfig: BotConfig, userId: string, slotOf: (at: number) => number, now: number, framesRoot?: string): Promise<void> {
   const owner = `${botConfig.name} ${userId}`;
-  const step = running.get(owner) ?? withinLimit(botConfig.name, userId, (signal) => findAndSend(api, botConfig, userId, slotAt, now, signal, framesRoot)).finally(() => running.delete(owner));
+  const step = running.get(owner) ?? withinLimit(botConfig.name, userId, (signal) => findAndSend(api, botConfig, userId, slotOf, now, signal, framesRoot)).finally(() => running.delete(owner));
   running.set(owner, step);
   return step;
 }
@@ -64,9 +66,10 @@ async function withinLimit(botName: string, userId: string, work: (signal: Abort
   }
 }
 
-async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig, userId: string, slotAt: number, now: number, signal: AbortSignal, framesRoot?: string): Promise<void> {
+async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig, userId: string, slotOf: (at: number) => number, now: number, signal: AbortSignal, framesRoot?: string): Promise<void> {
   if (!wikiDir) return;
   const owner = `${botName} ${userId}`;
+  const slotAt = slotOf(now);
   const lastDigestAt = await lastMessageAt(userId, botName, "watcher:digest");
   const rows = await listMessagesSince(userId, botName, SOURCE, now - TOLD_MS);
   const here = (sentHere.get(owner) ?? []).filter((t) => t.at >= now - TOLD_MS);
@@ -74,22 +77,23 @@ async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig,
   // One a slot: a refused digest is tried again every minute, and each try would send the next best.
   if ((lastDigestAt ?? 0) >= slotAt || told.some((t) => t.at >= slotAt)) return;
 
-  const from = lastDigestAt === null ? now - FIRST_WINDOW_MS : Math.max(lastDigestAt, now - MAX_WINDOW_MS);
+  // From the slot, not the digest: a page added while a digest was refused has not been looked at.
+  const from = lastDigestAt === null ? now - FIRST_WINDOW_MS : Math.max(slotOf(lastDigestAt), now - MAX_WINDOW_MS);
   const saves = await loadSaves(botName, wikiDir, from, now, framesRoot);
   const pick = pickBestSave(saves.filter((s) => !told.some((t) => t.video === videoKey(s.video))));
   if (!pick) return log.debug("No save to send to {userId}", { botName, userId });
   const { video } = pick.save;
   const caption = saveCaption(pick.save, pick.second);
-  const photo = join(frameDirFor(video.source, video.id, framesRoot), `${pick.second}.jpg`);
+  const name = `${pick.second}.jpg`;
+  const bytes = await readFile(join(frameDirFor(video.source, video.id, framesRoot), name));
   if (signal.aborted) return;
 
   sentHere.set(owner, [...here, { video: videoKey(video), at: now }]);
   let messageId: number;
   try {
-    messageId = await sendTelegramPhoto(api, userId, photo, caption, { botName, name: "best save" }, { silent: true, signal });
+    messageId = await sendTelegramPhoto(api, userId, { name, bytes }, caption, { botName, name: "best save" }, { silent: true, signal });
   } catch (err) {
-    // Refused, so it did not arrive and may be tried again. After the limit nobody knows.
-    if (!signal.aborted) sentHere.set(owner, here);
+    if (didNotArrive(err)) sentHere.set(owner, here);
     throw err;
   }
   log.info("Best save sent to {userId}", { botName, userId });
@@ -100,7 +104,14 @@ async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig,
   }
 }
 
-/** A file error's text holds its path, and a page's path is its title. */
+/** Whether the photo may be tried again. An answer that is lost, unreadable or given up tells nothing.
+ *  On a reused connection {@link NEVER_SENT} can be wrong, which gives one photo too many. */
+function didNotArrive(err: unknown): boolean {
+  if (err instanceof GrammyError) return err.error_code < 500;
+  return err instanceof HttpError && NEVER_SENT.has(String((err.error as { code?: unknown } | null)?.code));
+}
+
+/** A file error's text holds its path, and that names the video. */
 function withoutPath(err: unknown): string {
   const { code, path } = (err ?? {}) as NodeJS.ErrnoException;
   return path === undefined ? loggedError(err) : `${code ?? "error"} on a file`;

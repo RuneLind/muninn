@@ -1,9 +1,9 @@
 /** `alertDigest.bestSave` through the digest step: the real test database, made-up pages and slides, a stand-in for Telegram. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GrammyError, type Api, type InputFile } from "grammy";
+import { GrammyError, HttpError, type Api, type InputFile } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import { getDb } from "../db/client.ts";
 import * as heldAlerts from "../db/held-alerts.ts";
@@ -19,6 +19,7 @@ import { makeWatcher } from "../test/fixtures.ts";
 import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import * as saves from "../today/saves.ts";
 import { BEST_SAVE_LIMIT_MS } from "./best-save.ts";
 import { COMPARE_LIMIT_MS } from "./digest-stories.ts";
 import { sendDueDigests } from "./digest-sender.ts";
@@ -40,6 +41,8 @@ const bot = (alertDigest: Partial<BotConfig["alertDigest"]> = { bestSave: true }
 interface Sent { photo?: string; text: string; silent: boolean }
 let sent: Sent[];
 let photo: (signal?: AbortSignal) => Promise<void>;
+/** Runs when the photo has arrived, before the call has its answer. */
+let arrived: () => void;
 let message: () => void;
 const api = {
   sendMessage: async (_: string, text: string, opts?: { disable_notification?: boolean }) => {
@@ -48,11 +51,16 @@ const api = {
   },
   sendPhoto: async (_: string, file: InputFile, opts: { caption: string; disable_notification?: boolean }, signal?: AbortSignal) => {
     await photo(signal);
-    for await (const _chunk of (await file.toRaw()) as AsyncIterable<Uint8Array>); // grammY reads the file only when it sends
-    return { message_id: 700 + sent.push({ photo: (file as unknown as { filename: string }).filename, text: opts.caption, silent: opts.disable_notification === true }) };
+    for await (const _chunk of (await file.toRaw()) as AsyncIterable<Uint8Array>); // as grammY does when it sends
+    const message_id = 700 + sent.push({ photo: (file as unknown as { filename: string }).filename, text: opts.caption, silent: opts.disable_notification === true });
+    arrived();
+    return { message_id };
   },
 } as unknown as Api;
-const refusal = () => new GrammyError("Call failed!", { ok: false, error_code: 400, description: "invented" }, "sendMessage", {});
+const refusal = (error_code = 400) => new GrammyError("Call failed!", { ok: false, error_code, description: "invented" }, "sendMessage", {});
+/** As grammY gives a call without an answer it can read. */
+const noAnswer = (inner: Error) => new HttpError("Network request failed!", inner);
+const socketError = (code: string) => noAnswer(Object.assign(new Error("invented"), { code }));
 
 beforeEach(() => {
   const dir = testTempDirSync(join(tmpdir(), "muninn-best-save-"));
@@ -60,6 +68,7 @@ beforeEach(() => {
   botName = `harbourbot${++botNo}`; // what the step remembers is by bot
   sent = [];
   photo = async () => {};
+  arrived = () => {};
   message = () => {};
 });
 const spies: { mockRestore(): void }[] = [];
@@ -192,7 +201,7 @@ describe("what counts as saved", () => {
     await save("Cranes", saved);
     const log = await loggedOn("default", () => digest());
     expect(order()).toEqual(["digest"]);
-    expect(log).not.toMatch(/best save/i);
+    expect(log).not.toMatch(/best save|could not be read/i);
   });
   test("a page that is gone does not hide the next", async () => {
     await save("Tides", { page: null, text: { 3600: ["the tide"] } });
@@ -212,12 +221,24 @@ describe("the window", () => {
     ["24 hours with no digest before", null, NOW - 23 * H, true],
     ["not more than 24 hours then", null, NOW - 25 * H, false],
     ["nothing after now", null, NOW + 1000, false],
+    ["from the slot of the last digest, not from when it was sent", june(10, "08:20"), june(10, "08:10"), true],
+    ["not from before that slot", june(10, "08:20"), june(10, "07:59"), false],
   ])("%s", async (_, lastDigest, at, sentIt) => {
     if (lastDigest !== null) await told("watcher:digest", lastDigest);
     await told("watcher:health", NOW - 2 * H);
     await save("Cranes", { at });
     await digest();
     expect(order()).toEqual(sentIt ? ["Cranes", "digest"] : ["digest"]);
+  });
+  test("a page added while the digest was refused goes out in the next slot", async () => {
+    await save("Cranes");
+    message = () => { throw refusal(); };
+    await digest();
+    await save("Tides", { at: june(10, "13:05") });
+    message = () => {};
+    await step(june(10, "13:10"));
+    await digest(june(10, "20:00"));
+    expect(order()).toEqual(["Cranes", "digest", "Tides", "digest"]);
   });
   test("another bot's digest does not count", async () => {
     await told("watcher:digest", NOW - H);
@@ -274,13 +295,36 @@ describe("once", () => {
     expect(order()).toEqual(["Cranes", "digest"]);
   });
 
-  test("a photo Telegram refused did not arrive, so it goes with the next try", async () => {
+  test.each<[string, () => Error]>([
+    ["Telegram refused it", refusal],
+    ["Telegram asked for a wait", () => refusal(429)],
+    ["nobody listens", () => socketError("ConnectionRefused")],
+    ["no socket", () => socketError("FailedToOpenSocket")],
+  ])("a photo that surely did not arrive goes with the next try: %s", async (_, error) => {
     await save("Cranes");
-    photo = async () => { throw refusal(); };
-    message = () => { throw refusal(); };
+    photo = async () => { throw error(); };
+    message = () => { throw error(); };
     await digest();
-    [photo, message] = [async () => {}, () => {}];
     await step(NOW + 60_000);
+    [photo, message] = [async () => {}, () => {}];
+    await step(NOW + 120_000);
+    expect(order()).toEqual(["Cranes", "digest"]);
+  });
+
+  test.each<[string, () => Error]>([
+    ["the connection closed", () => socketError("ECONNRESET")],
+    ["a 502 as a web page", () => noAnswer(new SyntaxError("invented"))],
+    ["a 502 from Telegram", () => refusal(502)],
+  ])("a photo that may have arrived is not sent again: %s", async (_, error) => {
+    await save("Cranes");
+    arrived = () => { throw error(); };
+    message = () => { throw error(); };
+    await digest();
+    await step(NOW + 60_000);
+    await step(NOW + 120_000);
+    expect(order()).toEqual(["Cranes"]);
+    message = () => {};
+    await step(NOW + 180_000);
     expect(order()).toEqual(["Cranes", "digest"]);
   });
 });
@@ -291,16 +335,47 @@ describe("it never costs a digest", () => {
     ["the last digest cannot be read", () => spies.push(spyOn(messages, "lastMessageAt").mockImplementation(broken))],
     ["the earlier photos cannot be read", () => spies.push(spyOn(messages, "listMessagesSince").mockImplementation(broken))],
     ["the saves cannot be read", () => spies.push(spyOn(proposals, "listSourcePagesAdded").mockImplementation(broken))],
-    ["a page is a folder", () => mkdir(join(wikiDir, "sources", "Cranes.md"), { recursive: true })],
-    ["the picture goes away before it is read", () => (photo = () => Bun.file(join(root, "youtube", "Cranes_____", "754.jpg")).delete())],
     ["Telegram refuses the photo", () => (photo = broken)],
-  ])("%s: one warning without the title, and the digest", async (name, breakIt) => {
-    await save("Cranes", { page: name === "a page is a folder" ? null : undefined });
+  ])("%s: one warning without the title, and the digest", async (_, breakIt) => {
+    await save("Cranes");
     await breakIt();
     const log = await loggedOn("default", () => digest());
     expect(order()).toEqual(["digest"]);
     expect(log.match(/is left out/g)).toHaveLength(1);
     expect(log).not.toContain("Cranes");
+  });
+
+  test("the picture goes away before it is read: one warning, no call to Telegram, and nothing noted as sent", async () => {
+    await save("Cranes");
+    const picture = join(root, "youtube", "Cranes_____", "754.jpg");
+    const real = saves.loadSaves;
+    const load = spyOn(saves, "loadSaves").mockImplementation(async (...a) => { const found = await real(...a); await rm(picture); return found; });
+    spies.push(load);
+    let asked = 0;
+    photo = async () => void asked++;
+    message = () => { throw refusal(); };
+    const log = await loggedOn("default", () => digest());
+    expect(asked).toBe(0);
+    expect(log.match(/is left out/g)).toHaveLength(1);
+    expect(log).not.toContain("Cranes");
+    load.mockRestore();
+    await slides("Cranes".padEnd(11, "_"), { 754: ["the tide"] });
+    message = () => {};
+    await step(NOW + 60_000);
+    expect(order()).toEqual(["Cranes", "digest"]);
+  });
+
+  test("pages that cannot be read cost only themselves: one warning for all, without a title", async () => {
+    for (const name of ["Tides", "Locks"]) {
+      await save(name, { page: null });
+      await mkdir(join(wikiDir, "sources", `${name}.md`), { recursive: true });
+    }
+    await save("Cranes");
+    const log = await loggedOn("default", () => digest());
+    expect(order()).toEqual(["Cranes", "digest"]);
+    expect(log.match(/could not be read/g)).toHaveLength(1);
+    expect(log).toContain("2 page(s) of saved videos could not be read: EISDIR ");
+    expect(log).not.toMatch(/Tides|Locks/);
   });
 
   /** The step's own limit passes in 300 ms instead of 3 s. */

@@ -138,8 +138,7 @@ async function sendDigest(api: DigestApi, botConfig: BotConfig, userId: string, 
   const tasks = slots ? await orLogged(`${botName} briefings ${userId}`, [], () => getScheduledTasksForUser(userId, botName)) : [];
   if (slots && botConfig.alertDigest?.bestSave) {
     const before = clock();
-    const slot = latestSlot(slots, timeZone, before);
-    if (!inQuietHours(settings, new Date(before))) await sendBestSave(api, botConfig, userId, slot, before, framesRoot);
+    if (!inQuietHours(settings, new Date(before))) await sendBestSave(api, botConfig, userId, (at) => latestSlot(slots, timeZone, at), before, framesRoot);
   }
   // After the reads and right before the claim: an earlier send may have passed a slot or run into quiet hours.
   const now = clock();
