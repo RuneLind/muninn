@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loggedOn } from "../test/logged.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "./frames.ts";
 import { indexSlide, buildSlideIndex } from "./slide-search.ts";
-import { loadSlideVideo, pageSlides, saidAround, sectionsOf, type SlideVideoDeps } from "./slide-video.ts";
+import { loadSlideVideo, pageSlides, saidAround, sectionsOf, type SavedDocument, type SlideVideoDeps } from "./slide-video.ts";
 
 const ID = "aaaaaaaaaaa";
 const KEY = `youtube/${ID}`;
@@ -56,6 +57,40 @@ describe("what was said around a slide", () => {
     const short = saidAround(piece("00:00:00", spoken(240)) + piece("00:01:00", spoken(240, "x")));
     expect(firstWord(short(30))).toBe("w108");
     expect(firstWord(short(90))).toBe("x048"); // the last piece may last two minutes
+  });
+
+  describe("the last piece is spoken until the video ends", () => {
+    // From 2:00: 240 words, so half of them are said at x120.
+    const from = (length: number | undefined, start = "00:02:00") => saidAround((start === "00:00:00" ? "" : piece("00:00:00", spoken(240))) + piece(start, spoken(240, "x")), length);
+    test.each([
+      // length, slide, first word
+      ["known, at its start", 180, 120, "w228"],
+      ["known, in the middle", 180, 150, "x108"],
+      ["known, near the end", 180, 175, "x208"],
+      ["known, at the end", 180, 180, "x228"],
+      ["known, after the end", 180, 900, "x228"],
+      ["not known, at its start", undefined, 120, "w228"],
+      ["not known, in the middle of the two minutes", undefined, 180, "x108"],
+      ["not known, at 55 s", undefined, 175, "x098"],
+      ["not known, after the two minutes", undefined, 900, "x228"],
+      ["no number", NaN, 180, "x108"],
+      ["too short: before the piece", 90, 180, "x108"],
+      ["too short: the piece's own start", 120, 180, "x108"],
+      ["too short: before the slide", 130, 180, "x228"],
+      ["too long", 9_000, 180, "x108"],
+    ])("%s", (_, length, second, word) => {
+      const text = from(length)(second)!;
+      expect(firstWord(text)).toBe(word);
+      if (word.startsWith("x2")) expect(text).toEndWith(" x239");
+    });
+
+    test("also when it is the only one", () => {
+      expect(firstWord(from(60, "00:00:00")(30))).toBe("x108");
+      expect(from(60, "00:00:00")(70)).toEndWith(" x239");
+      expect(firstWord(from(0, "00:00:00")(60))).toBe("x108");
+    });
+
+    test("and the length says nothing of an earlier piece", () => expect(firstWord(from(30)(60))).toBe("w108"));
   });
 
   test("two pieces with one time, and hours", () => {
@@ -111,6 +146,17 @@ function setup(deps: Partial<SlideVideoDeps> = {}) {
   return { load, asked };
 }
 
+/** What `run` gives, and each line it logs. */
+async function logged<T>(run: () => Promise<T>): Promise<{ result: T; lines: string[] }> {
+  let result!: T;
+  let lines: string[] = [];
+  await loggedOn("default", async (soFar) => {
+    result = await run();
+    lines = [...soFar];
+  });
+  return { result, lines };
+}
+
 describe("one video", () => {
   test("its facts, and its slides in the order of the video", async () => {
     const { load, asked } = setup();
@@ -140,8 +186,6 @@ describe("one video", () => {
   });
 
   test("without huginn the slides come without its parts, and nothing waits longer than it may", async () => {
-    const never = () => new Promise<never>(() => {});
-    const fails = async () => Promise.reject(new Error("down"));
     for (const deps of [{ slideVideos: never, pageOf: never }, { document: never }, { slideVideos: fails, pageOf: fails }, { document: fails }]) {
       const started = performance.now();
       const video = (await setup({ ...deps, waitMs: 60 }).load())!;
@@ -150,6 +194,60 @@ describe("one video", () => {
       expect(video.slides.every((s) => s.said === null && s.section === null)).toBe(true);
       expect(video.length).toBeNull();
     }
+  });
+
+  const never = () => new Promise<never>(() => {});
+  const fails = async () => Promise.reject(new Error("down"));
+  const thrown = () => {
+    throw new Error("down");
+  };
+
+  test.each([
+    ["never answers", never, "no answer in time"],
+    ["fails", fails, "down"],
+    ["throws", thrown, "down"],
+  ])("a slide index that %s costs only the names", async (_, slideIndex, said) => {
+    const whole = (await setup().load())!;
+    const started = performance.now();
+    const { result, lines } = await logged(() => setup({ slideIndex, waitMs: 60 }).load());
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(result).toEqual({ ...whole, slides: whole.slides.map((slide) => ({ ...slide, name: "" })) });
+    expect(lines).toEqual([expect.stringContaining(`come without the names: ${said}`)]);
+  });
+
+  test("a lookup that throws at once costs only its own part", async () => {
+    expect(await setup({ pageOf: thrown }).load()).toMatchObject({ title: "Cranes", page: null, length: 900 });
+    expect(await setup({ document: thrown }).load()).toMatchObject({ title: "Cranes", length: null, slides: [{ second: 65, said: null }, { second: 700 }] });
+    expect(await setup({ slideVideos: thrown }).load()).toMatchObject({ title: null, slides: [{ second: 65 }, { second: 700 }] });
+  });
+
+  test("the last words are found by the length the document gives", async () => {
+    const text = `## Transcript\n\n${piece("00:11:00", spoken(240))}`;
+    const said = async (duration_sec: unknown) => firstWord((await setup({ document: async () => ({ text, metadata: { duration_sec } }) }).load())!.slides[1]!.said);
+    expect(await said(720)).toBe("w148"); // 40 s of 60
+    expect(await said("720")).toBe("w148");
+    expect(await said(undefined)).toBe("w068"); // 40 s of 120
+  });
+
+  test.each([
+    ["a number", 5],
+    ["a list", ["x"]],
+    ["an object", { a: "## Transcript" }],
+    ["null", null],
+  ])("a document whose text is %s counts as one without text", async (_, text) => {
+    const { result, lines } = await logged(() => setup({ document: async () => ({ text, metadata: { author: "A. Author", duration_sec: 900 } }) }).load());
+    expect(result).toMatchObject({ title: "Cranes", author: "A. Author", date: "2026-03-01", length: 900, url: URL });
+    expect(result!.slides).toEqual([65, 700].map((second) => ({ second, name: "", said: null, section: null })));
+    expect(lines).toEqual([]);
+  });
+
+  test("facts that are neither text nor number are not known, and the text still counts", async () => {
+    for (const metadata of [null, 5, "x", ["x"], { author: 5, duration_sec: [90] }, { author: { name: "x" }, duration_sec: "long" }, { author: " ", duration_sec: -4 }]) {
+      const { result, lines } = await logged(() => setup({ document: async () => ({ text: TEXT, metadata }) as SavedDocument }).load());
+      expect(result).toMatchObject({ title: "Cranes", author: null, length: null, slides: [{ name: "Zorble lifts", said: "The zorble lifts", section: "Loading" }, {}] });
+      expect(lines).toEqual([]);
+    }
+    for (const doc of [null, 5, "x", ["x"]]) expect(await setup({ document: async () => doc as SavedDocument }).load()).toMatchObject({ title: "Cranes", length: null });
   });
 
   test("the wait is one for all steps together", async () => {

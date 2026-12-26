@@ -697,7 +697,7 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 
 `GET /api/slides/video/:source/:id` (`routes/slide-video-route.ts`) feeds the viewer (`views/components/slide-viewer.ts`) on `/search/slides` and on a wiki page.
 
-- `slide-video.ts` puts one video together. All its lookups share one wait of 2 s; without huginn the slides come without what was said and without a heading.
+- `slide-video.ts` puts one video together. All its lookups share one wait of 2 s, and what is late or fails is left out: without the search's index the names; without huginn's document what was said, the headings, author, length and some names.
 - `slide-name.ts` is the headline. A broken name is worse than none, so in doubt a slide goes by its number and time. Its test has a line for each rule.
 - The viewer is one step in the browser's history. `installSlideViewer()` must run before the page's own `popstate` listener: it stops the event for its own steps, and `window` calls its listeners in the order they came.
 - The row «Slides from the video» (`views/components/wiki-page-slides.ts`) is drawn by the reader and never written to the page's file. `/api/wiki/page` sends its seconds with the page (`pageSlides`), so its room is there from the start; the names come later. The HTML export removes it (`CHROME_SELECTORS`).

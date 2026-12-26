@@ -1,7 +1,9 @@
 /**
  * One video's kept slides in order, each with its name, what was said around
- * it and the heading in the summary whose part shows it. The slides are on this
- * disk; the last two are in huginn's saved document and are left out without it.
+ * it and the heading in the summary whose part shows it. Only the slides must
+ * be there, on this disk. The names need the slides' index. What was said, the
+ * headings, the author, the length and some of the names need huginn's saved
+ * document.
  */
 import { lstat } from "node:fs/promises";
 import { plainText } from "../format/claims.ts";
@@ -11,7 +13,7 @@ import { savedVideo, videoKey } from "../today/saves.ts";
 import { frameAddressRegExp, frameDirFor, parseFrameAddress, referencedFrameSeconds, type FrameSource, type FrameSourceName } from "./frames.ts";
 import { readerDurationSec } from "./reader-article.ts";
 import { commonWords, slideName, wordsOf } from "./slide-name.ts";
-import type { SlideIndex } from "./slide-search.ts";
+import { buildSlideIndex, type SlideIndex } from "./slide-search.ts";
 import { slideSeconds } from "./slide-text.ts";
 import type { SlideVideos } from "./slide-videos.ts";
 import { mapProseLines, splitTranscript } from "./transcript-split.ts";
@@ -20,6 +22,7 @@ import { VISUAL_REFERENCE_HEADING_RE } from "./visual-detail.ts";
 const log = getLog("summaries", "slide-video");
 
 const WAIT_MS = 2_000;
+const NO_INDEX = buildSlideIndex([]);
 /** The transcript is saved in pieces this long, each under its start time. */
 const PIECE_SEC = 120;
 const PIECE_RE = /^### \[(\d{1,2}):(\d{2}):(\d{2})\]\s*$/gm;
@@ -56,7 +59,7 @@ export interface PageSlides {
 }
 
 export interface SavedDocument {
-  text?: string;
+  text?: unknown;
   metadata?: Record<string, unknown>;
 }
 
@@ -90,19 +93,24 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
   if (seconds.length === 0) return null;
   const key = `${source.name}/${id}`;
   const until = Date.now() + (deps.waitMs ?? WAIT_MS);
-  const inTime = <T, E>(asked: Promise<T>, otherwise: E) => within(until - Date.now(), asked, otherwise);
-  const saved = inTime(deps.slideVideos([key]), null).then(async (videos) => {
+  const inTime = <T, E>(part: string, ask: () => Promise<T>, otherwise: E) => within(until - Date.now(), part, ask, otherwise);
+  const saved = inTime("the title", () => deps.slideVideos([key]), null).then(async (videos) => {
     const facts = videos?.get(key);
-    const doc = facts?.docId ? await inTime(deps.document(source, facts.docId, Math.max(1, until - Date.now())), null) : null;
+    const docId = facts?.docId;
+    const doc = docId ? await inTime("the saved document", () => deps.document(source, docId, Math.max(1, until - Date.now())), null) : null;
     return { facts, doc };
   });
-  const [{ facts, doc }, page, index] = await Promise.all([saved, inTime(deps.pageOf(key), null), deps.slideIndex()]);
+  const [{ facts, doc }, page, index] = await Promise.all([
+    saved,
+    inTime("the wiki page", () => deps.pageOf(key), null),
+    inTime("the names", deps.slideIndex, NO_INDEX),
+  ]);
 
-  const text = doc?.text ?? "";
+  const text = typeof doc?.text === "string" ? doc.text : "";
   const { body, transcript } = splitTranscript(text);
   const sections = sectionsOf(body, source, id);
   const length = readerDurationSec(doc?.metadata?.duration_sec);
-  const said = saidAround(transcript ?? "");
+  const said = saidAround(transcript ?? "", length);
   const common = commonWords(index);
   const own = wordsOf(`${facts?.title ?? ""} ${text}`);
   const lines = new Map(index.videos.find((v) => v.source === source.name && v.id === id)?.slides.map((slide) => [slide.second, slide.lines]));
@@ -123,21 +131,26 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
   };
 }
 
-async function within<T, E>(ms: number, asked: Promise<T>, otherwise: E): Promise<T | E> {
+/** What `ask` gives, or `otherwise` when it fails or is not there in time. */
+async function within<T, E>(ms: number, part: string, ask: () => Promise<T>, otherwise: E): Promise<T | E> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<E>((resolve) => (timer = setTimeout(resolve, Math.max(0, ms), otherwise)));
-  const answer = asked.catch((err) => {
-    log.warn("Something is missing beside a video's slides: {error}", { error: loggedError(err) });
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), Math.max(0, ms))));
+  try {
+    return await Promise.race([ask(), late]);
+  } catch (err) {
+    log.warn("A video's slides come without {part}: {error}", { part, error: loggedError(err) });
     return otherwise;
-  });
-  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
  * Returns what was said around a second. A piece has no times inside it, so the
- * place is worked out from the clock, as if the speaker keeps one speed.
+ * place is worked out from the clock, as if the speaker keeps one speed. The
+ * last piece ends with the video, when `length` is a time after its start.
  */
-export function saidAround(transcript: string): (second: number) => string | null {
+export function saidAround(transcript: string, length = NaN): (second: number) => string | null {
   const heads = [...transcript.matchAll(PIECE_RE)];
   let all = "";
   const pieces = heads.map((head, i) => {
@@ -151,12 +164,13 @@ export function saidAround(transcript: string): (second: number) => string | nul
     const k = pieces.findLastIndex((piece) => piece.from <= second);
     if (k < 0 || !all) return null;
     const { from, start, size } = pieces[k]!;
-    const lasts = Math.min(PIECE_SEC, (pieces[k + 1]?.from ?? Infinity) - from);
+    const end = pieces[k + 1]?.from ?? (length > from ? length : Infinity);
+    const lasts = Math.min(PIECE_SEC, end - from);
     const place = start + size * Math.min(1, (second - from) / lasts);
     const begin = all.lastIndexOf(" ", place - SAID_BEFORE) + 1;
     const space = all.indexOf(" ", place + SAID_AFTER);
-    const end = space < 0 ? all.length : space;
-    return `${begin > 0 ? "… " : ""}${all.slice(begin, end).trim()}${end < all.length ? " …" : ""}`;
+    const stop = space < 0 ? all.length : space;
+    return `${begin > 0 ? "… " : ""}${all.slice(begin, stop).trim()}${stop < all.length ? " …" : ""}`;
   };
 }
 
