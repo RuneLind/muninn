@@ -4,6 +4,7 @@ src/ai/connectors/mcp-health.ts 1 a probe of whether an MCP server answers; the 
 src/ai/embeddings.ts 1 the load of the embedding model at start-up, which is given no text of anybody
 src/ai/haiku-direct.ts 1 no error: the name of the rule that chose the backend, at boot
 src/ai/mcp-status.ts 2 the same probe of every MCP server, with fixed arguments
+src/dashboard/health.ts 1 the readiness probe, `SELECT 1`, which is given no text of anybody
 src/dashboard/routes/wiki-routes.ts 33 the `wiki` group (Ask, Explain, reindex), which the shared instance does not register
 src/dashboard/routes/wiki-work-map.ts 1 the GitHub check, in the same group
 src/index.ts 19 boot, before any turn, and a bot's connection to Telegram or Slack

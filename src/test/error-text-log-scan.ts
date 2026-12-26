@@ -17,8 +17,8 @@
  * Not seen: an error's text under another name out of a function or a parameter; one put on an object
  * or in a list after it was made; a log method under another name (`const { warn } = log`);
  * `log.with(…)`; a named handler in `.catch(handler)`; a text from the turn that is no error; and a route
- * file registered from inside a file on `ROUTE_PATHS`, as `data-routes.ts` does with `answer-checks-routes.ts`,
- * unless it is put there by hand.
+ * file registered from inside a file on these lists, as `data-routes.ts` does with `answer-checks-routes.ts`,
+ * unless it is put on one by hand. What `src/dashboard/routes.ts` itself imports, the guard's test checks.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,14 +39,14 @@ export const TURN_PATHS: readonly string[] = [
   "src/index.ts", "src/wiki/discuss-engine.ts", "src/wiki/store.ts",
 ];
 const routeFile = (name: string) => `src/dashboard/routes/${name}.ts`;
-/** The files whose routes the `nais` profile registers (`src/dashboard/route-groups.ts`), and what of
- *  the wiki code is given a reader's words there. */
+/** The files whose routes the `nais` profile registers (`src/dashboard/route-groups.ts`), the readiness
+ *  probe, and what of the wiki code is given a reader's words there. */
 export const ROUTE_PATHS: readonly string[] = [
   ...["agents-routes", "answer-checks-routes", "data-routes", "graph-routes", "indexing-routes", "jira-routes", "jira-thread-run",
     "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
     "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "wiki-start-side", "wiki-work-map"].map(routeFile),
-  "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
+  "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
 ];
 const TEXT_FIELDS = new Set(["message", "stack"]);
 export const ERROR_NAMES: ReadonlySet<string> = new Set(["e", "err", "error", "ex", "exception", "reason", "cause", "stderr", "detail", "errorMessage", "errMsg", "errorText"]);
@@ -232,9 +232,11 @@ export function parseExceptions(text: string): Map<string, { count: number; reas
   return out;
 }
 
+export const isUnder = (file: string, paths: readonly string[]): boolean => paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
+
 export function scanTurn(root: string, paths: readonly string[] = [...TURN_PATHS, ...ROUTE_PATHS]): Map<string, Site[]> {
   const out = new Map<string, Site[]>();
-  for (const file of sourceFiles(root, ["src"]).filter((f) => paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)))) {
+  for (const file of sourceFiles(root, ["src"]).filter((f) => isUnder(f, paths))) {
     const sites = scanSource(file, readFileSync(path.join(root, file), "utf8"));
     if (sites.length) out.set(file, sites);
   }
