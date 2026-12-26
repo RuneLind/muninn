@@ -148,23 +148,24 @@ describe("buildAlertDigest: failed test runs", () => {
     const { lines, count } = digest([
       ...times(2, "Show the tide table"), ...times(3, "Keep the harbour list short"), failed("Paint the crane"), ...times(2, "main", { pr: false }),
     ]);
-    expect(lines.slice(3)).toEqual(["🟡 Tests failed 8 times: main (2), «Keep the harbour list short» (3), «Show the tide table» (2), «Paint the crane»"]);
+    expect(lines.slice(3)).toEqual(["🟡 Tests failed 8 times in harbour: main (2), «Keep the harbour list short» (3), «Show the tide table» (2), «Paint the crane»"]);
     expect(count).toEqual({ line: 8, more: 0, repeat: 0 });
   });
 
   test("one alone, and the mark of the most urgent", () => {
-    expect(mailLines([failed("Show the tide table")])).toEqual(["🟡 Tests failed once: «Show the tide table»"]);
-    expect(mailLines([failed("main", { pr: false, urgency: "low" })])).toEqual(["• Tests failed once: main"]);
-    expect(mailLines([failed("main", { pr: false }), failed("main", { pr: false, urgency: "high" })])).toEqual(["🔴 Tests failed 2 times: main (2)"]);
+    expect(mailLines([failed("Show the tide table")])).toEqual(["🟡 Tests failed once in harbour: «Show the tide table»"]);
+    expect(mailLines([failed("main", { pr: false, urgency: "low" })])).toEqual(["• Tests failed once in harbour: main"]);
+    expect(mailLines([failed("main", { pr: false }), failed("main", { pr: false, urgency: "high" })])).toEqual(["🔴 Tests failed 2 times in harbour: main (2)"]);
   });
 
   test("nine ordinary mails: seven, then the line, then the rest", () => {
     const { lines, count } = digest([...times(3, "main", { pr: false }), ...Array.from({ length: 9 }, (_, k) => row({ body: `Fra: Berth no ${k}` }))]);
-    expect(lines.slice(3)).toEqual([...Array.from({ length: 7 }, (_, k) => `• Berth no ${k}`), "🟡 Tests failed 3 times: main (3)", "+2 more"]);
+    expect(lines.slice(3)).toEqual([...Array.from({ length: 7 }, (_, k) => `• Berth no ${k}`), "🟡 Tests failed 3 times in harbour: main (3)", "+2 more"]);
     expect(count).toEqual({ line: 10, more: 2, repeat: 0 });
   });
 
-  test("from two repositories, each name has its own; from two owners of one name, the owner too", () => {
+  test("one repository stands in the head; from two, each name has its own; from two owners of one name, the owner too", () => {
+    expect(mailLines([failed("main", { pr: false, repo: "example/quay" })])).toEqual(["🟡 Tests failed once in quay: main"]);
     expect(mailLines([failed("main", { pr: false }), failed("main", { pr: false, repo: "example/quay" }), ...times(2, "Paint the crane", { repo: "example/quay" })])).toEqual([
       "🟡 Tests failed 4 times: harbour main, quay main, quay «Paint the crane» (2)",
     ]);
@@ -175,9 +176,9 @@ describe("buildAlertDigest: failed test runs", () => {
 
   test("what does not fit is counted, and a long name is cut", () => {
     const [line] = mailLines([...times(2, "main", { pr: false }), ...Array.from({ length: 12 }, (_, k) => failed(`${k} ${"quay and crane ".repeat(9)}`))]);
-    expect(line).toMatch(/^🟡 Tests failed 14 times: main \(2\), «0 quay [^»]*…», «1 quay [^»]*…», «2 quay [^»]*…» and 9 more$/);
+    expect(line).toMatch(/^🟡 Tests failed 14 times in harbour: main \(2\), «0 quay [^»]*…», «1 quay [^»]*…» and 10 more$/);
     const title = "Read the tide table before the crane is moved to the other quay today";
-    expect(mailLines([failed(title), failed(`${title}, too`)])).toEqual([`🟡 Tests failed 2 times: «${title}», «${title}, too»`]);
+    expect(mailLines([failed(title), failed(`${title}, too`)])).toEqual([`🟡 Tests failed 2 times in harbour: «${title}», «${title}, too»`]);
     // `digest` checks the length: some of these fill the line to its last place.
     for (let n = 20; n < 60; n++) mailLines(Array.from({ length: 9 }, (_, k) => failed(`${k}${"x".repeat(n)}`)));
     const [alone] = mailLines([failed("crane ".repeat(60))]);
@@ -185,19 +186,41 @@ describe("buildAlertDigest: failed test runs", () => {
     expect(alone!.length).toBeGreaterThan(230);
   });
 
+  test("titles that read alike once cut are one name with their sum, never one of them in full", () => {
+    const long = `Read the tide table ${"before the crane is moved ".repeat(5)}`; // 150 characters
+    const cut = (max: number) => `«${long.slice(0, max - 1).trimEnd()}…»`;
+    expect(mailLines([failed(`${long}north`), failed(`${long}south`)])).toEqual([`🟡 Tests failed 2 times in harbour: ${cut(90)} (2)`]);
+    expect(mailLines([...times(2, "Paint the crane"), ...times(2, `${long}north`), failed(`${long}south`)])).toEqual([
+      `🟡 Tests failed 5 times in harbour: ${cut(60)} (3), «Paint the crane» (2)`,
+    ]);
+    // Another kind or another repository is another name.
+    expect(mailLines([failed(`${long}north`), failed(`${long}south`, { pr: false }), failed("main", { pr: false })])).toEqual([
+      `🟡 Tests failed 3 times in harbour: ${cut(60).slice(1, -1)}, main, ${cut(60)}`,
+    ]);
+    expect(mailLines([failed(`${long}north`), failed(`${long}south`, { repo: "example/quay" }), failed("main", { pr: false })])).toEqual([
+      `🟡 Tests failed 3 times: harbour main, harbour ${cut(60)}, quay ${cut(60)}`,
+    ]);
+    const others = Array.from({ length: 4 }, (_, k) => times(2, `${k} ${long}`)).flat();
+    expect(mailLines([...others, ...Array.from({ length: 3 }, (_, k) => failed(`${long}${k}`))])[0]).toMatch(/^🟡 Tests failed 11 times in harbour: «Read [^»]*…» \(3\), «0 [^»]*…» \(2\) and 6 more$/);
+  });
+
   test("a title keeps its own dashes and brackets, and a workflow its attempt", () => {
     expect(mailLines([failed("Berth 7 - the crane (part 2)", { workflow: "ci, Attempt #2" }), failed("Berth 7 - the crane (part 2)", { workflow: "Nightly tests" })])).toEqual([
-      "🟡 Tests failed 2 times: «Berth 7 - the crane (part 2)» (2)",
+      "🟡 Tests failed 2 times in harbour: «Berth 7 - the crane (part 2)» (2)",
     ]);
   });
 
   test("a title that tries to be formatting is text, alone and together with the next", () => {
-    expect(mailLines([failed("[win](https://example.com/a) **big** <b>`x`</b>")])).toEqual(["🟡 Tests failed once: «(win)(example.com) big x»"]);
-    expect(mailLines([failed("*a"), failed("b*"), failed("<b></b>")])).toEqual([expect.stringMatching(/^🟡 Tests failed 3 times: «\*?a», «b\*?», «untitled»$/)]);
+    expect(mailLines([failed("[win](https://example.com/a) **big** <b>`x`</b>")])).toEqual(["🟡 Tests failed once in harbour: «(win)(example.com) big x»"]);
+    expect(mailLines([failed("*a"), failed("b*"), failed("<b></b>")])).toEqual([expect.stringMatching(/^🟡 Tests failed 3 times in harbour: «\*?a», «b\*?», «untitled»$/)]);
   });
 
   for (const [name, over] of <[string, Partial<DigestAlert>][]>[
     ["a deploy", { subject: "[example/harbour] Run failed: Deploy - main (a1b2c3d)" }],
+    ["a deploy that tests too: Deploy to test", { subject: "[example/harbour] Run failed: Deploy to test - main (a1b2c3d)" }],
+    ["a deploy that tests too: Test and deploy", { subject: "[example/harbour] Run failed: Test and deploy - main (a1b2c3d)" }],
+    ["a deploy that tests too: Build, test and deploy to prod", { subject: "[example/harbour] Run failed: Build, test and deploy to prod - main (a1b2c3d)" }],
+    ["a deploy that tests too: Test deployments", { subject: "[example/harbour] Run failed: Test deployments - main (a1b2c3d)" }],
     ["a workflow that only holds the letters", { subject: "[example/harbour] Run failed: Latest news - main (a1b2c3d)" }],
     ["a deploy whose branch is named for tests", { subject: "[example/harbour] Run failed: Deploy - tests - main (a1b2c3d)" }],
     ["a subject with more after it", { subject: "[example/harbour] Run failed: CI - main (a1b2c3d) again" }],
@@ -206,8 +229,13 @@ describe("buildAlertDigest: failed test runs", () => {
     ["no sender", { sender: null }],
   ]) test(`stays an ordinary line: ${name}`, () => expect(mailLines([failed("main", { pr: false, body: "Fra: Crane Co", ...over })])).toEqual(["🟡 Crane Co"]));
 
+  test("a test run counts whatever its branch or title says", () => {
+    expect(mailLines([failed("main", { pr: false, workflow: "Undeployed tests" })])).toEqual(["🟡 Tests failed once in harbour: main"]);
+    expect(mailLines([failed("deploy-fix", { pr: false }), failed("Deploy - the crane", { workflow: "Tests" })])).toEqual(["🟡 Tests failed 2 times in harbour: deploy-fix, «Deploy - the crane»"]);
+  });
+
   test("the bare address is GitHub too", () => {
-    expect(mailLines([failed("main", { pr: false, sender: "Notifications@GitHub.com" })])).toEqual(["🟡 Tests failed once: main"]);
+    expect(mailLines([failed("main", { pr: false, sender: "Notifications@GitHub.com" })])).toEqual(["🟡 Tests failed once in harbour: main"]);
   });
 });
 

@@ -181,6 +181,7 @@ function failedTestRun({ watcherType, sender, subject }: DigestAlert): FailedRun
   const workflow = run.slice(0, Math.max(split, 0)).replace(/, Attempt #\d+$/, "");
   const title = run.slice(split + 3).trim();
   if (!title || !/^ci$|(?<![\p{L}\p{N}])tests?(?![\p{L}\p{N}])/iu.test(workflow)) return null;
+  if (/(?<![\p{L}\p{N}])deploy/iu.test(workflow)) return null; // "Test and deploy": what failed can be the deploy
   return { repo, title, branch: pr === "R" };
 }
 
@@ -190,23 +191,27 @@ const RUN_NAME = 60;
 /** All of a digest's failed test runs as one line: branches first, then by how often. */
 function failedRunsLine(runs: ReadonlyMap<DigestAlert, FailedRun>): string {
   const all = [...runs.values()];
-  const names = [...Map.groupBy(all, (r) => JSON.stringify([r.branch, r.repo, r.title])).values()]
+  const keyOf = (r: FailedRun) => JSON.stringify([r.branch, r.repo, r.title]);
+  const titles = new Set(all.map(keyOf)).size;
+  const most = titles === 1 ? MAX_LINE : titles === 2 ? 1.5 * RUN_NAME : RUN_NAME;
+  // Cut before they are counted: two titles that read alike on the line are one name.
+  const cut = all.map((r) => ({ ...r, title: lineText(r.title, most) || "untitled" }));
+  const names = [...Map.groupBy(cut, keyOf).values()]
     .sort(([a, ...as], [b, ...bs]) => Number(b!.branch) - Number(a!.branch) || bs.length - as.length);
   const repos = new Set(all.map((r) => r.repo));
   const short = (repo: string) => repo.split("/")[1]!;
   // Two owners can each have a repository of one name.
   const repoName = new Set([...repos].map(short)).size === repos.size ? short : (repo: string) => repo;
 
-  let line = `${markOf([...runs.keys()])}Tests failed ${all.length === 1 ? "once" : `${all.length} times`}: `;
+  let line = `${markOf([...runs.keys()])}Tests failed ${all.length === 1 ? "once" : `${all.length} times`}${repos.size === 1 ? ` in ${short(all[0]!.repo)}` : ""}: `;
   let rest = all.length;
-  const most = names.length === 1 ? MAX_LINE : names.length === 2 ? 1.5 * RUN_NAME : RUN_NAME;
   for (const [i, same] of names.entries()) {
     const { repo, title, branch } = same[0]!;
     const before = (i > 0 ? ", " : "") + (repos.size > 1 ? `${repoName(repo)} ` : "") + (branch ? "" : "«");
     const after = (branch ? "" : "»") + (same.length > 1 ? ` (${same.length})` : "");
     const left = rest - same.length;
     const room = MAX_LINE - line.length - before.length - after.length - (left > 0 ? ` and ${left} more`.length : 0);
-    const name = lineText(title, Math.max(RUN_NAME, Math.min(room, most))) || "untitled";
+    const name = lineText(title, Math.max(RUN_NAME, room));
     if (name.length > room) break;
     line += before + name + after;
     rest = left;
