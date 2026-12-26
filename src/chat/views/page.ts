@@ -762,6 +762,12 @@ const CHAT_SCRIPT = `
   // ── A wiki thread's page bar, chip and Continue (from wiki-thread-bar.ts) ──
   ${wikiThreadBarScript()}
 
+  // No thread to send to: the field that clearChat left open to a writer closes when they leave it.
+  // Another window is no leaving: the field is still the active element then.
+  chatInput.addEventListener('blur', function() {
+    if (!activeThreadId && document.activeElement !== chatInput) chatInput.disabled = true;
+  });
+
   function clearChat() {
     var had = document.activeElement;
     chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';

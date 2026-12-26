@@ -171,15 +171,11 @@ export function threadManagerScript(): string {
       if (wanted) leaveThreadModal();
       // Created for another bot or user than the page now shows: listed there.
       if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
-      madeThreads.push(data.thread);
-      // The list is not read yet, and the read brings it: alone it could be picked before there is a conversation.
-      if (!wanted && threads.length === 0 && threadListGen === threadPickGen) return;
-      threads = listThread(threads, data.thread);
-      renderThreadList();
-      if (!wanted) return;
+      if (!wanted) { relistQuietly(); return; }
       // Made is chosen: the list it was made from closes, as when a thread in it is picked.
       sourcePanel.shutDrawers();
-      loadThreads(data.thread.id);
+      // Another thread was picked before the read came: the read was dropped, and with it this one's row.
+      loadThreads(data.thread.id).then(function() { if (!findThread(data.thread.id)) relistQuietly(); });
     }).catch(function() { refused('Failed to create thread'); });
   }
 
@@ -213,21 +209,6 @@ export function threadManagerScript(): string {
   var threadListFailed = false;
   var threadListLink = undefined;  // the linked thread a retry still has to open
   var deletedThreads = {};         // a read sent before the delete still lists it
-  var madeThreads = [];            // a read sent before the answer to «Create» may lack it
-
-  /** The list with what an answer to «Create» tells of its thread. That is no whole row: a name in
-   *  use gives the thread that has it, without what only a read of the list knows. */
-  function listThread(list, made) {
-    if (deletedThreads[made.id]) return list;
-    var known = list.find(function(t) { return t.id === made.id; });
-    var conn = connectors.find(function(c) { return c.id === made.connectorId; });
-    var row = Object.assign({}, known || made, {
-      description: made.description,
-      connectorId: made.connectorId,
-      connectorName: conn ? conn.name : known && known.connectorName,
-    });
-    return known ? list.map(function(t) { return t === known ? row : t; }) : [row].concat(list);
-  }
 
   // A bot or user switch: nothing of the old pair stays to be picked or sent to.
   function leaveThreads() {
@@ -242,13 +223,11 @@ export function threadManagerScript(): string {
 
   /** The server's list, or null when it could not be read. */
   async function readThreads() {
-    var from = madeThreads.length;
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
       if (!res.ok) return null;
       var data = await res.json();
-      var listed = (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
-      return madeThreads.slice(from).reduce(listThread, listed);
+      return (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
     } catch { return null; }
   }
 
@@ -305,6 +284,19 @@ export function threadManagerScript(): string {
       renderThreadList();
     }
     setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
+  }
+
+  // For a thread that was made and not opened: its row comes, and nothing else happens. Dropped when
+  // the list or a row of it (its count, its model) changed meanwhile: the next read brings the thread.
+  async function relistQuietly() {
+    var known = threads;
+    var was = JSON.stringify(known);
+    var idle = function() { return !threadListFailed && threadListGen !== threadPickGen; };
+    var listed = idle() ? await readThreads() : null;
+    if (!listed || !idle() || threads !== known || JSON.stringify(known) !== was) return;
+    // The list leaves out a closed wiki thread that is open here (lookUpLinkedThread).
+    threads = listed.concat(known.filter(function(t) { return !listed.some(function(l) { return l.id === t.id; }); }));
+    renderThreadList();
   }
 
   // Also for a bot clicked again whose users could not be read: neither opened the link.
