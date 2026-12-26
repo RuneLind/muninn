@@ -170,7 +170,7 @@ interface FailedRun {
 
 /** GitHub's mail about a failed test run, or null. The title is the sender's text and can hold
  *  ` - ` and brackets, so the workflow ends at the first ` - ` and the commit is the last bracket. */
-function failedTestRun({ watcherType, sender, subject }: DigestAlert): FailedRun | null {
+export function failedTestRun({ watcherType, sender, subject }: Pick<DigestAlert, "watcherType" | "sender" | "subject">): FailedRun | null {
   if (watcherType !== "email" || !subject || !sender) return null;
   if ((/<([^<>]*)>\s*$/.exec(sender)?.[1] ?? sender).trim().toLowerCase() !== "notifications@github.com") return null;
   const [start, repo, pr] = /^\[([\w.-]+\/[\w.-]+)\] (PR r|R)un failed: /.exec(subject) ?? [];

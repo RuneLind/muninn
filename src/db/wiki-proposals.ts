@@ -1142,21 +1142,25 @@ export async function listOtherRowsForAutoAdd(botName: string, excludeId: string
 export interface AddedSourcePage {
   targetPath: string;
   doc: WikiProposalSourceDoc | null;
+  /** With `by: "saved"`, when it was saved. */
   addedAt: number;
+  status: WikiProposalStatus;
 }
 
 /** The source pages added to the bot's own wiki from `from` up to `to`, newest first. A page that was
- *  undone is not `applied` any more. */
-export async function listSourcePagesAdded(botName: string, from: number, to: number): Promise<AddedSourcePage[]> {
+ *  undone is not `applied` any more. With `by: "saved"` it is what was saved in that time instead, also
+ *  what has no page: its draft waits or was refused. */
+export async function listSourcePagesAdded(botName: string, from: number, to: number, by: "added" | "saved" = "added"): Promise<AddedSourcePage[]> {
   const sql = getDb();
+  const at = by === "saved" ? sql`created_at` : sql`resolved_at`;
   const rows = await sql`
-    SELECT target_path, source_docs->0 AS doc, resolved_at FROM wiki_proposals
+    SELECT target_path, source_docs->0 AS doc, status, ${at} AS at FROM wiki_proposals
     WHERE bot_name = ${botName} AND wiki_name IS NULL
-      AND kind = 'source' AND mode = 'create' AND status = 'applied'
-      AND resolved_at >= ${new Date(from)} AND resolved_at < ${new Date(to)}
-    ORDER BY resolved_at DESC
+      AND kind = 'source' AND mode = 'create' AND ${by === "saved" ? sql`TRUE` : sql`status = 'applied'`}
+      AND ${at} >= ${new Date(from)} AND ${at} < ${new Date(to)}
+    ORDER BY ${at} DESC
   `;
-  return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.resolved_at).getTime() }));
+  return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.at).getTime(), status: r.status }));
 }
 
 /** CAS `draft → approved` with no click: the claim and the mark are one

@@ -176,7 +176,7 @@ export async function assembleAttention(
       tone: "warning",
       text: `Watcher "${label}" (${w.botName})${overdue ? ` hasn't run in ${overdue}` : " is overdue"}`,
       actionLabel: "Configure →",
-      actionHref: "/#schedules-watchers",
+      actionHref: "/status#schedules-watchers",
     });
   }
 
@@ -240,4 +240,12 @@ export async function assembleAttention(
     items: items.slice(0, MAX_ITEMS),
     ...(errors.length > 0 ? { errors } : {}),
   };
+}
+
+/** How many things about muninn itself need a look. Drafts wait for a person, which is no fault of it. Throws
+ *  when a source was not read and nothing was found, so that nobody is told all is well. */
+export function countProblems({ items, errors }: AttentionOverview): number {
+  const found = items.filter((i) => i.kind !== "gardener_drafts").length;
+  if (found === 0 && errors) throw new Error("not every source could be read");
+  return found;
 }

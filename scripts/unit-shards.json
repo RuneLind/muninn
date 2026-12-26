@@ -132,6 +132,7 @@
       "src/dashboard/models-overview.test.ts",
       "src/dashboard/models-runtime.test.ts",
       "src/dashboard/home-attention.test.ts",
+      "src/dashboard/views/day-page.test.ts",
       "src/dashboard/indexing-overview.test.ts",
       "src/dashboard/indexing-detail.test.ts",
       "src/research/mcp-server.test.ts",
@@ -358,7 +359,8 @@
       "src/chat/page-start-db.test.ts",
       "src/memory/extractor-log.test.ts",
       "src/watchers/digest-sender-stories.test.ts",
-      "src/watchers/best-save.test.ts"
+      "src/watchers/best-save.test.ts",
+      "src/dashboard/day-routes-db.test.ts"
     ],
     [
       "unit-3",

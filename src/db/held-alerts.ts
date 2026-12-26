@@ -251,6 +251,23 @@ export async function listPostsListedSince(botName: string, userId: string, sinc
   return rows.map((r) => ({ headline: r.headline as string | null, url: r.url as string }));
 }
 
+/** A row whatever became of it. `placement` is null until it is sent. */
+export interface QueuedAlert extends ClaimedAlert {
+  placement: AlertPlacement | null;
+}
+
+/** All that was queued from `from` up to `to`, oldest first; for every owner when `userId` is null. */
+export async function listAlertsQueued(botName: string, userId: string | null, from: number, to: number): Promise<QueuedAlert[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT * FROM held_alerts
+    WHERE bot_name = ${botName} AND (${userId}::text IS NULL OR user_id = ${userId})
+      AND queued_at >= ${new Date(from)} AND queued_at < ${new Date(to)}
+    ORDER BY queued_at, id
+  `;
+  return rows.map((r) => ({ ...rowToClaimed(r), placement: r.placement }));
+}
+
 /** A failed row as its notice describes it. Rows of one failed digest share `failedAt`. */
 export interface FailedAlert {
   id: number;

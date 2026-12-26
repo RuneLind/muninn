@@ -9,7 +9,12 @@ import { readiness } from "./health.ts";
 import { renderDashboardPage } from "./views/page.ts";
 import { FAVICON_SVG, FAVICON_HEADERS } from "./views/favicon.ts";
 import { getDashboardBuildHash } from "./dashboard-build-hash.ts";
-import { assembleAttention } from "./home-attention.ts";
+import { assembleAttention, countProblems } from "./home-attention.ts";
+import { dayBot } from "./day-bot.ts";
+import { renderDayPage } from "./views/day-page.ts";
+import { assembleDay, daySources } from "../today/day.ts";
+import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
+import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { registerDataRoutes } from "./routes/data-routes.ts";
 import { registerTracesRoutes } from "./routes/traces-routes.ts";
 import { registerMemsearchRoutes } from "./routes/memsearch-routes.ts";
@@ -44,7 +49,7 @@ import { registerJiraRoutes } from "./routes/jira-routes.ts";
  * Every dashboard route, minus whatever the serving profile drops (the drop
  * list and its rationale: `./route-groups.ts`).
  *
- * The INLINE routes below (`/`, the two health paths, the favicons, the theme
+ * The INLINE routes below (`/`, `/status`, the two health paths, the favicons, the theme
  * lab script, marked, the build hash, `/api/attention`) are profile-independent and always present —
  * they are the instance itself, not a feature. So is the `/chat` slice, which
  * is mounted separately in `src/index.ts` and is therefore not filterable here
@@ -73,8 +78,18 @@ export function createDashboardRoutes(config: Config): Hono {
   const userLanding = servesWikiReadSliceOnly(profile) ? "/wiki" : "/chat";
   app.get("/", async (c) => {
     if (sessionRole(c) === "user") return c.redirect(startWikiHref(profile) ?? userLanding, 302);
-    return c.html(await renderDashboardPage());
+    const asked = c.req.query("bot");
+    const bot = dayBot(profile, asked);
+    if (!bot) return c.html(await renderDashboardPage());
+    const day = await assembleDay(
+      { bot, wanted: c.req.query("day"), now: Date.now(), newsDays: heldAlertDays(config) },
+      { ...daySources, problems: async () => countProblems(await assembleAttention()) },
+    );
+    const wiki = getWikiRegistry().find((w) => w.root === bot.wikiDir)?.name ?? bot.name;
+    return c.html(renderDayPage(day, { wiki, bot: bot.name === asked ? asked : undefined }));
   });
+  // The old first page: at `/` too, where that does not show the day.
+  app.get("/status", async (c) => c.html(await renderDashboardPage()));
 
   /**
    * The open zone: the only two routes an authenticating instance answers with

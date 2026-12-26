@@ -7,6 +7,7 @@ import { LAST_WIKI_KEY } from "./components/wiki-home.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import { escHtml } from "../../utils/escape-html.ts";
+import { dayBot } from "../day-bot.ts";
 
 /** Dark palette — the default, and the forced value under html[data-theme="dark"]. */
 const DARK_TOKENS = `
@@ -649,7 +650,7 @@ export const HEADER_HIDDEN_CLASS = "header-hidden";
 export const HEADER_HINT_CLASS = "header-hint";
 export const HEADER_HINT_TEXT = "Header hidden — press ⇧M to show it";
 
-type NavPage = "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks";
+type NavPage = "today" | "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks";
 
 /**
  * Which route GROUP each nav destination belongs to — the whole reason the nav
@@ -658,11 +659,11 @@ type NavPage = "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-de
  * pages a nais pod serves its users. Mapping EVERY link (not just today's dropped ones)
  * means a change to `NAIS_DROPPED_ROUTE_GROUPS` updates the nav by itself.
  *
- * `dashboard` and `chat` map to nothing: `/` is inline in the route factory and
- * `/chat` is a separately-mounted sub-app, so neither is droppable.
+ * `today`, `dashboard` and `chat` map to nothing: `/` and `/status` are inline in the
+ * route factory and `/chat` is a separately-mounted sub-app, so none is droppable.
  */
 const NAV_PAGE_GROUP: Record<NavPage, RouteGroup | null> = {
-  dashboard: null, chat: null,
+  today: null, dashboard: null, chat: null,
   agents: "agents", traces: "traces", research: "research", search: "search",
   summaries: "summaries", wiki: "wiki-read", graph: "graph", plans: "plans",
   jira: "jira", logs: "logs", "mcp-debug": "tools", serena: "tools",
@@ -681,6 +682,8 @@ export function renderNav(
     profile?: MuninnProfile;
     /** The viewer's role (`sessionRole(c)`); null or absent is auth off. */
     role?: AuthRole | null;
+    /** Whether `/` shows the day here (`dayBot`); the old page is then only at `/status`. */
+    day?: boolean;
     /** Where the fag quiz is (`quizNavHref`), shown to role `user` only; null
      *  or absent when no served wiki has one. */
     quizHref?: string | null;
@@ -702,6 +705,7 @@ export function renderNav(
     const group = NAV_PAGE_GROUP[page];
     return group === null || !dropped.has(group);
   };
+  const day = linksForRole && (options?.day ?? dayBot(profile) !== null);
   /** A top-level link, or nothing at all when its group was not registered. */
   const link = (page: NavPage, href: string, label: string): string =>
     shown(page) ? `<a href="${href}" class="nav-link${activePage === page ? " active" : ""}">${label}</a>` : "";
@@ -882,7 +886,8 @@ ${wikiNavRewrite}      // Close the Tools ▾ dropdown on outside-click / Escape
         ${userLink("/chat", "Chat", activePage === "chat")}
         ${options?.quizHref ? userLink(options.quizHref, "Quiz") : ""}
       </nav>` : !linksForRole ? "" : `<nav>
-        ${link("dashboard", "/", "Dashboard")}
+        ${day ? `${link("today", "/", "Today")}
+        ${link("dashboard", "/status", "Status")}` : link("dashboard", "/", "Dashboard")}
         ${link("agents", "/agents", "Agents")}
         ${link("traces", "/traces", "Traces")}
         <span class="nav-sep" aria-hidden="true"></span>

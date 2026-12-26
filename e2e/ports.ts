@@ -531,6 +531,8 @@ export const E2E_PORTS = {
   "gardener-shelf/fake": 8801,
   // The numbers and the Activity list of the dashboard's first page.
   "home-counts": 3489,
+  // The page for a day, with a bot, a wiki and slides of its own.
+  "day-page": 3493,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

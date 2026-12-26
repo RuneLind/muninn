@@ -14,6 +14,7 @@ import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import {
   insertWikiProposal,
+  listSourcePagesAdded,
   getWikiProposalById,
   listWikiProposalsByStatus,
   listAllWikiProposals,
@@ -1346,4 +1347,23 @@ describe("page hashes of a row added with no click", () => {
     expect(await hashesOf(id)).toEqual(["h1", "h2"]);
     expect((await getWikiProposalById(unmarked))!.autoMeta).toBeNull();
   });
+});
+
+test("listSourcePagesAdded: by when a page was added, or by when it was saved, then also what has no page", async () => {
+  const day = (d: number) => Date.UTC(2026, 5, 1) + d * 86_400_000;
+  const seed = async (name: string, status: WikiProposalStatus, saved: number, added: number | null, over: Partial<InsertWikiProposalParams> = {}) => {
+    const row = (await insertWikiProposal(makeProposal({ topicKey: `day-${name}`, targetPath: `sources/${name}.md`, kind: "source", mode: "create", status, ...over })))!;
+    await getDb()`UPDATE wiki_proposals SET created_at = ${new Date(day(saved))}, resolved_at = ${added === null ? null : new Date(day(added))} WHERE id = ${row.id}`;
+  };
+  await seed("both", "applied", 9.5, 9.6);
+  await seed("saved-before", "applied", 5, 9.2);
+  await seed("added-after", "applied", 9.1, 12);
+  await seed("waits", "draft", 9, null);
+  await seed("refused", "rejected", 9.3, 9.4);
+  await seed("next-day", "draft", 10, null);
+  await seed("a-topic", "applied", 9.5, 9.5, { kind: "concept", targetPath: "concepts/a-topic.md" });
+  const bot = makeProposal().botName;
+  const names = async (by?: "added" | "saved") => (await listSourcePagesAdded(bot, day(9), day(10), by)).map((r) => [r.targetPath.slice(8, -3), r.status, Math.round((r.addedAt - day(0)) / 8_640_000) / 10]);
+  expect(await names()).toEqual([["both", "applied", 9.6], ["saved-before", "applied", 9.2]]);
+  expect(await names("saved")).toEqual([["both", "applied", 9.5], ["refused", "rejected", 9.3], ["added-after", "applied", 9.1], ["waits", "draft", 9]]);
 });

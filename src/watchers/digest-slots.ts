@@ -44,6 +44,17 @@ export function startOfLocalDay(timeZone: string, now: number): number {
   return localTime(localDate(now, timeZone), 0, 0, timeZone);
 }
 
+/** The date at `at`, as "2026-12-25". */
+export function localDay(at: number, timeZone: string): string {
+  return new Date(wallClock(at, timeZone)).toISOString().slice(0, 10);
+}
+
+/** Midnight at the start of a "2026-12-25". */
+export function startOfDay(day: string, timeZone: string): number {
+  const [year, month, date] = day.split("-").map(Number);
+  return localTime({ year: year!, month: month!, day: date! }, 0, 0, timeZone);
+}
+
 /** Whether `task` is a briefing set for the 15 minutes from the slot, on that weekday. It reads
  *  the set time, never `nextRunAt`: the briefing has run earlier in the same tick and moved it. */
 export function briefingFollows(slotAt: number, task: ScheduledTask): boolean {
