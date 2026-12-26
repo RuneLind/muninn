@@ -1,10 +1,14 @@
-/** The day put together from made-up rows: no database, no wiki folder, no model. */
+/** The day put together from made-up rows: no database, no wiki folder, no model. One test reads slide files. */
 import { afterEach, describe, expect, jest, test } from "bun:test";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { QueuedAlert } from "../db/held-alerts.ts";
 import type { SentAlerts } from "../db/messages.ts";
 import type { AddedSourcePage } from "../db/wiki-proposals.ts";
-import type { SlideLine } from "../summaries/slide-text.ts";
+import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
 import { loggedOn } from "../test/logged.ts";
+import { testTempDirSync } from "../test/temp-dir.ts";
 import { assembleDay, rememberVectors, type DayRequest, type DaySources } from "./day.ts";
 
 const oslo = (text: string, offset = "+02:00") => Date.parse(`${text}:00${offset}`);
@@ -132,24 +136,45 @@ describe("what was saved", () => {
     ]);
     expect((await day({ rows: rows.slice(0, 2) }, { wanted: "2026-06-10" })).saves).toMatchObject({ lead: null, also: { length: 2 } });
   });
-  test("a page or a slide file that cannot be read costs only itself, and the log has its kind and never a name", async () => {
-    const rows = ["Cranes", "Tides", "Lamps"].map((name) => saved(name));
-    const pages = { ...page("Cranes"), ...page("Tides"), ...page("Lamps") };
+  // Root reads whatever the permissions say.
+  test.skipIf(process.getuid?.() === 0)("a page or a slide file that cannot be read costs only itself, and the log has its kind and never a name", async () => {
+    const names = ["Cranes", "Tides", "Lamps", "Kites", "Quays"];
+    const rows = names.map((name) => saved(name));
+    const pages = Object.assign({}, ...names.map((name) => page(name))) as Record<string, string>;
+    const root = testTempDirSync(join(tmpdir(), "day-slides-"));
+    const slideFile = (name: string, text: string) => {
+      const dir = join(root, "youtube", name.padEnd(11, "_"));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "5.jpg"), "x");
+      writeFileSync(join(dir, "text.json"), text);
+      return join(dir, "text.json");
+    };
+    const good = JSON.stringify({ v: 1, slides: { 5: { bytes: 1, lines: ["Light", "one", "two"].map(line) } } });
+    slideFile("Lamps", good);
+    chmodSync(slideFile("Cranes", good), 0);
+    slideFile("Kites", good.slice(0, -5));
     const secret = (path: string) => Object.assign(new Error(`EACCES: ${path}`), { code: "EACCES" });
     let got: Awaited<ReturnType<typeof day>>;
     const log = await loggedOn("default", async () => {
       got = await day({
-        rows, pages, slidesOf: { Lamps______: { 5: ["Light"] } },
+        rows, pages,
         page: async (path) => { if (path.includes("Tides")) throw secret(path); return pages[path.replace("/wiki/", "")]!; },
-        slides: async (_, id) => { if (id.startsWith("Cranes")) throw secret(id); return new Map(); },
+        slides: (source, id, _, failed) => loadSlideText(source, id, root, failed),
       }, { wanted: "2026-06-10" });
     });
-    const all = [got!.saves!.lead!, ...got!.saves!.also].map(({ title, noPage }) => ({ title, noPage }));
-    expect(all).toHaveLength(3);
-    expect(all).toContainEqual({ title: "Tides as it was called", noPage: "gone" });
-    expect(all).toContainEqual({ title: "Cranes", noPage: null });
-    expect(log.split("\n").filter((l) => l.includes("could not be read"))).toEqual([expect.stringContaining("2 page(s) or slide file(s) of the day's saves could not be read: Error EACCES")]);
-    expect(log).not.toMatch(/Tides|Cranes|wiki\//);
+    const all = [got!.saves!.lead!, ...got!.saves!.also].map(({ title, noPage, slide }) => ({ title, noPage, slide: slide?.second }));
+    expect(all.toSorted((a, b) => a.title.localeCompare(b.title))).toEqual([
+      { title: "Cranes", noPage: null, slide: undefined },
+      { title: "Kites", noPage: null, slide: undefined },
+      { title: "Lamps", noPage: null, slide: 5 },
+      { title: "Quays", noPage: null, slide: undefined },
+      { title: "Tides as it was called", noPage: "gone", slide: undefined },
+    ]);
+    const said = log.split("\n").filter((l) => l.includes("could not be read"));
+    expect(said).toEqual([expect.stringContaining("3 page(s) or slide file(s) of the day's saves could not be read: ")]);
+    expect(said[0]).toContain("Error EACCES");
+    expect(said[0]).toContain("SyntaxError");
+    expect(log).not.toMatch(new RegExp([...names, "wiki/", root].join("|")));
   });
   test("a title is plain text of at most 200 characters, cut at a word", async () => {
     const titles = async (title: string) => {
@@ -388,7 +413,8 @@ describe("a source that fails costs its own part", () => {
   ] as const;
   afterEach(() => void jest.useRealTimers());
 
-  test.each(cases)("%s, and the log has the error's kind, never its text", async (source, gone) => {
+  // The reader of slides never throws: what it does instead is tested with the saves.
+  test.each(cases.filter(([source]) => source !== "slides"))("%s, and the log has the error's kind, never its text", async (source, gone) => {
     const log = await loggedOn("default", async () => expect(unread(await day({ ...full, [source]: broken }, { wanted: "2026-06-10" }))).toEqual([...gone]));
     expect(log).toContain("could not be read: Error 57014");
     expect(log).not.toContain(SECRET);

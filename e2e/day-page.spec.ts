@@ -186,6 +186,26 @@ test("the day links and the arrow keys go one day at a time, but not from a fiel
   await atDay(page, BROKEN);
 });
 
+test("an arrow key that is held goes one day, not one for each repeat", async ({ page }) => {
+  await open(page, FULL);
+  await page.keyboard.down("ArrowLeft");
+  await atDay(page, BROKEN);
+  // The page answers a key press before the next line runs. So a repeat that is followed has taken the first mark
+  // away by then, or the whole page, however slow the machine is; the second mark says that the repeat came.
+  await page.evaluate(() => {
+    const marks = document.body.dataset;
+    marks.same = "yes";
+    document.addEventListener("click", () => delete marks.same, true);
+    document.addEventListener("keydown", (e) => { if (e.repeat) marks.repeated = "yes"; }, true);
+  });
+  await page.keyboard.down("ArrowLeft");
+  expect(await page.evaluate(() => ({ ...document.body.dataset }))).toEqual({ same: "yes", repeated: "yes" });
+  await atDay(page, BROKEN);
+  await page.keyboard.up("ArrowLeft");
+  await page.keyboard.press("ArrowRight");
+  await atDay(page, FULL);
+});
+
 test("a key of the browser, an open menu or a dialog keeps the day", async ({ page }) => {
   await open(page, FULL);
   const stays = async (key: string) => {

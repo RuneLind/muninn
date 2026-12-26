@@ -3,7 +3,7 @@ import type { Day, DayMail, DayNews, DaySave, DayStory } from "../../today/day.t
 import { escAttr, escHtml, escJsonScript } from "../../utils/escape-html.ts";
 import { formatDuration } from "../../youtube/discover.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
-import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
+import { MODAL_SELECTOR, modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./components/wiki-panes.ts";
 import { renderNav, SHARED_STYLES } from "./shared-styles.ts";
 
 /** Lines of news before the rest goes in a fold. */
@@ -63,10 +63,10 @@ const keyScript = `
       var MODAL_SELECTOR = ${JSON.stringify(MODAL_SELECTOR)};
       var modalOpen = ${modalOpen.toString()};
       var navMenuOpen = ${navMenuOpen.toString()};
+      var readerKeyRefused = ${readerKeyRefused.toString()};
+      var readerKeyEventOf = ${readerKeyEventOf.toString()};
       document.addEventListener('keydown', function (e) {
-        if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-        if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
-        if (navMenuOpen(document) || modalOpen(document)) return;
+        if (e.defaultPrevented || e.shiftKey || navMenuOpen(document) || readerKeyRefused(readerKeyEventOf(e))) return;
         var rel = e.key === 'ArrowLeft' ? 'prev' : e.key === 'ArrowRight' ? 'next' : null;
         var link = rel && document.querySelector('.day-links a[rel="' + rel + '"]');
         if (link) link.click();
@@ -174,11 +174,14 @@ function siteOf(url: string | null): string {
 }
 
 function newsHtml({ news, newsKeptDays, alerts }: Day): string {
+  const { urgent, mails, failedRuns, unlisted, sentUnread } = alerts;
+  const more = (news?.fresh.length ?? 0) + (news?.told.length ?? 0) + (news?.anthropic.length ?? 0) + urgent.length + mails.length + failedRuns > 0 ? "more " : "";
   return [
     news ? storiesHtml(news) + anthropicHtml(news) : note("The news of this day could not be read."),
     newsKeptDays === null ? "" : note(`News is kept for ${plural(newsKeptDays, "day")}.`),
-    alerts.unlisted === 0 ? "" : note(`${plural(alerts.unlisted, "more alert")} went out on this day and ${alerts.unlisted === 1 ? "is" : "are"} not listed here.`),
-  ].join("");
+    sentUnread ? news && note("Other alerts of this day could not be read.")
+      : unlisted > 0 && note(`${plural(unlisted, `${more}alert`)} went out on this day and ${unlisted === 1 ? "is" : "are"} not listed here.`),
+  ].filter(Boolean).join("");
 }
 
 const list = (items: readonly string[]) => `<ul class="day-list">${items.join("")}</ul>`;

@@ -96,10 +96,26 @@ describe("the news", () => {
     expect(text({ news: { ...empty, fresh: [story("new")], compared: false } })).toContain("The headlines were not compared, so a story can stand twice here");
     expect(text({ news: { ...empty, fresh: [story("new")] } })).not.toContain("not compared");
   });
-  test("how many more alerts went out", () => {
-    expect(text(alerts({ unlisted: 14 }))).toContain("14 more alerts went out on this day and are not listed here.");
-    expect(text(alerts({ unlisted: 1 }))).toContain("1 more alert went out on this day and is not listed here.");
-    expect(text({})).not.toContain("went out");
+  test("how many alerts are not listed, and «more» only below news or mails that are", () => {
+    const line = (over: Partial<Day>) => /\d+ [a-z ]+ went out[^.]*\./.exec(text(over))?.[0];
+    const mail = { sender: "Ann", text: "Berth 4" };
+    expect(line(alerts({ unlisted: 14 }))).toBe("14 alerts went out on this day and are not listed here.");
+    expect(line(alerts({ unlisted: 1 }))).toBe("1 alert went out on this day and is not listed here.");
+    expect(line({})).toBeUndefined();
+    for (const news of [{ fresh: [story("new")] }, { told: [story("old")] }, { anthropic: [{ headline: "post", url: null }] }])
+      expect(line({ news: { ...empty, ...news }, ...alerts({ unlisted: 14 }) })).toBe("14 more alerts went out on this day and are not listed here.");
+    for (const mails of [{ urgent: [mail] }, { mails: [mail] }, { failedRuns: 1 }])
+      expect(line(alerts({ unlisted: 1, ...mails }))).toBe("1 more alert went out on this day and is not listed here.");
+  });
+  test("one line when the alerts sent at once could not be read, and none beside news that could not", () => {
+    const unread = "Other alerts of this day could not be read.";
+    const said = text({ news: { ...empty, fresh: [story("new")] }, ...alerts({ sentUnread: true, unlisted: 2 }) });
+    expect(said).toContain(unread);
+    expect(said).not.toContain("went out");
+    expect(text(alerts({ heldUnread: true }))).not.toContain(unread);
+    const neither = text({ news: null, ...alerts({ heldUnread: true, sentUnread: true }) });
+    expect(neither).toContain("The news of this day could not be read.");
+    expect(neither).not.toContain(unread);
   });
   test("a short name on a docs page gets its place", () => {
     const named = (headline: string, url: string) => text({ news: { ...empty, anthropic: [{ headline, url }] } });
@@ -150,7 +166,7 @@ test("a part that could not be read says so, a day with no save too, and an empt
   expect(unread).toMatch(/What was saved on this day could not be read\. .*The news of this day could not be read\./);
   expect(unread).not.toContain("Nothing was");
   const old = text({ newsKeptDays: 90, ...alerts({ unlisted: 2 }) });
-  expect(old).toContain("Nothing was saved on this day. News is kept for 90 days. 2 more alerts went out");
+  expect(old).toContain("Nothing was saved on this day. News is kept for 90 days. 2 alerts went out");
 });
 
 test("every value is text, never markup", () => {

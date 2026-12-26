@@ -312,7 +312,7 @@ async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, w
   const video = savedVideo(doc?.url ?? "");
   const [markdown, slides] = await Promise.all([
     status === "applied" ? inTime(sources.page(join(wikiDir, targetPath))).catch(failed) : null,
-    video ? inTime(sources.slides(video.source, video.id)).catch(failed) : null,
+    video ? inTime(sources.slides(video.source, video.id, undefined, failed)).catch(failed) : null,
   ]);
   const second = slides ? bestSlide(slides) : null;
   const slide = video && second !== null ? { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second) } : null;
