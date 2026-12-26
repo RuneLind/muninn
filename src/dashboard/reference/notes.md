@@ -114,7 +114,7 @@ Tracks in-flight requests in a `Map<requestId, RequestProgress>` (concurrent req
 ## Common Pitfalls
 
 1. **SSE format**: Events must be `data: JSON\n\n` — missing double newline breaks the stream.
-2. **Agent status waterfall is single-pane**: the data layer tracks all concurrent requests (per-`requestId` Map), but the `request_progress` SSE event (on `/api/events` and `/chat/events`) carries only the primary (most-recently-started) request, so the overlay shows one at a time.
+2. **Agent status waterfall is single-pane**: the data layer tracks all concurrent requests (per-`requestId` Map), but the `request_progress` SSE event (on `/api/events` and `/chat/events`) carries only the primary request (the most-recently-started; for a viewer's own runs, one still going first), so the overlay shows one at a time.
 3. **Component pattern**: a component exports only the parts it has (`*Styles`, `*Html`, `*Script`); a page imports and concatenates the ones that exist.
 4. **MCP connection cleanup**: Always call `disconnectServer()` or `disconnectAll()` — leaked stdio processes stay alive.
 
