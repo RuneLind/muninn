@@ -50,8 +50,8 @@ const disconnectEpochs = new Map<string, number>();
 /** Clients this module closed to replace them: their pending calls may retry on the replacement. */
 const replacedClients = new WeakSet<Client>();
 
-/** Marks the MCP SDK's own timeout for the log. A server can answer -32001 for something else, but
- *  only the SDK's has `timeout` beside it. */
+/** Marks the MCP SDK's own timeout for the log. A server can answer -32001 for something else; the
+ *  SDK's is known by the `timeout` beside it. */
 function markTimeout(e: unknown): never {
   const timedOut = e instanceof McpError && e.code === ErrorCode.RequestTimeout && (e.data as { timeout?: unknown } | undefined)?.timeout !== undefined;
   throw timedOut ? Object.assign(e, { [LOG_CODES]: ["timed_out"] }) : e;

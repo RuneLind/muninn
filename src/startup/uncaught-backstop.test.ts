@@ -7,7 +7,7 @@
  * backstop and where it marks boot complete (after the scheduler start).
  */
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -129,11 +129,15 @@ await (await import(${JSON.stringify(path.resolve(import.meta.dir, "../ai/embedd
   });
 
   test("a start that a wrong database URL stops says what is wrong with it", async () => {
-    // The real entry: it ends at `initDb`, before it connects to anything.
+    // The real entry: it ends at `initDb`, before it connects to anything. Its one bot is made
+    // here, so none of this checkout's could start if it ever went on.
+    const bots = path.join(dir, "bots");
+    mkdirSync(path.join(bots, "test"), { recursive: true });
+    writeFileSync(path.join(bots, "test", "CLAUDE.md"), "A bot.");
     const r = await runProc([process.execPath, "--no-env-file", INDEX], 20_000, "start-child", {
       processGroup: true,
       cwd: path.resolve(import.meta.dir, "../.."),
-      env: { PATH: process.env.PATH, HOME: dir, LOG_DIR: dir, MUNINN_PROFILE: "nais", DASHBOARD_PORT: "3977", DATABASE_URL: "postgresql://x@127.0.0.1:5435/x_test?sslmode=verify" },
+      env: { PATH: process.env.PATH, HOME: dir, LOG_DIR: dir, MUNINN_PROFILE: "nais", DASHBOARD_PORT: "3977", MUNINN_BOTS_DIR: bots, DATABASE_URL: "postgresql://x@127.0.0.1:5435/x_test?sslmode=verify" },
     });
     expect(r.stderr).toContain('Uncaught exception: Error: Unsupported sslmode="verify"');
     expect(r.exitCode).toBe(1);
