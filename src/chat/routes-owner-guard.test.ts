@@ -367,6 +367,50 @@ describe("GET /chat/events — the user-scoped stream", () => {
     agentStatus.clearRequest();
   });
 
+  test("two people's open streams: neither gets a frame for the other's turn, and one's own ends with the null that takes the strip down", async () => {
+    agentStatus.clearRequest();
+    const { app } = await appWithBot();
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: app.fetch });
+    const stop = new AbortController();
+    const text: Record<string, string> = { a: "", b: "" };
+    const listen = async (who: string) => {
+      const res = await fetch(`http://127.0.0.1:${server.port}/events?viewer=user-${who}`, { signal: stop.signal });
+      const decoder = new TextDecoder();
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) text[who] += decoder.decode(chunk, { stream: true });
+    };
+    const frames = (who: string) => [...text[who]!.matchAll(/event: request_progress\ndata: (.*)\n/g)].map((m) => (JSON.parse(m[1]!) as { requestId: string } | null)?.requestId ?? null);
+    const until = async (done: () => boolean) => { while (!done()) await Bun.sleep(5); };
+    /** A turn as the pipeline tells of it: 5 progress frames, the last when the run is taken away. */
+    const turn = (who: string) => {
+      const id = agentStatus.startRequest("testbot", "receiving", who, { userId: `user-${who}` });
+      agentStatus.setForRequest(id, "calling_claude", "Search");
+      agentStatus.toolStart(id, "search", "Search");
+      agentStatus.toolEnd(id, "search", "Search");
+      agentStatus.completeRequest(id, {});
+      agentStatus.set("idle", undefined, undefined, { userId: `user-${who}` });
+      agentStatus.clearRequest(id);
+      return id;
+    };
+    const streams = Promise.allSettled([listen("a"), listen("b")]);
+    try {
+      await until(() => frames("a").length > 0 && frames("b").length > 0);
+      const opened = text.a!;
+      const b = turn("b");
+      await until(() => frames("b").length >= 6);
+      const a = turn("a");
+      await until(() => frames("a").length >= 6);
+      // The stream keeps the order, so what A got before its own first frame is what B's turn sent it.
+      expect(text.a!.slice(opened.length, text.a!.indexOf(a))).toBe('event: request_progress\ndata: {"requestId":"');
+      expect(frames("a")).toEqual([null, a, a, a, a, null]);
+      expect(frames("b")).toEqual([null, b, b, b, b, null]);
+    } finally {
+      stop.abort();
+      await streams;
+      await server.stop(true);
+      agentStatus.clearRequest();
+    }
+  });
+
   test("a claimed viewer that differs from the session is 403", async () => {
     const { app: chat } = await appWithBot();
     const app = new Hono();
