@@ -27,7 +27,7 @@ export interface Counts {
   documents: { found: number; noTranscript: number; missing: number; sameAddress: number; nothingNear: number; overLimit: number; withClaims: number; withoutClaims: number; unreadable: number; notRead: number };
   /** `collected` is `kept`, `dropped` and `waiting` together; `broken` had a part missing and is not among them. */
   claims: { collected: number; kept: number; dropped: number; waiting: number; broken: number; byRule: Partial<Record<Rule, number>> };
-  /** `--documents` as this run was given it, and the largest this folder was run with. */
+  /** `--documents` as this run was given it, and how many documents it was to read. */
   documentsOption: { given: number; used: number };
   characters: number;
   money: { calls: number; withoutPrice: number; overThought: number; usd: number; usdThisRun: number; maxUsd: number; limitReached: boolean };
@@ -36,6 +36,8 @@ export interface Counts {
 
 const NAMES = "A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.";
 export const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+/** Said when a run reads more than it was asked to; else nothing. */
+export const raised = ({ given, used }: Counts["documentsOption"]) => (given < used ? `This folder holds answers up to document ${used} of its list. This run was given \`--documents ${given}\` and used ${used}, so that no claim is lost.` : "");
 const are = (n: number, noun: string) => `${many(n, noun)} ${n === 1 ? "is" : "are"}`;
 
 export function renderPage(c: Counts, rows: ClaimRow[]): string {
@@ -99,7 +101,7 @@ ${c.stoppedBy ? `**The run is not finished.**\n\n${c.stoppedBy.map((r) => `- ${r
 - Read, without a claim: ${d.withoutClaims}
 - Read, but the answer could not be used: ${d.unreadable}
 - Not read yet: ${d.notRead}
-${n.given < n.used ? `\nThis folder has been run with \`--documents ${n.used}\`. This run was given ${n.given} and used ${n.used}, so that no claim is lost.\n` : ""}
+${raised(n) && `\n${raised(n)}\n`}
 Characters read: ${c.characters}
 
 ## Claims

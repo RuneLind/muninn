@@ -10,12 +10,12 @@
  * The same command goes on after a stop, with a higher `--max-usd` when the limit stopped
  * it: the limit is for the folder, not for one run. Answers are kept under
  * `<folder>/calls/`, named by their prompt, and the texts in `<folder>/documents.json`.
- * The page, the claims and the report are always made from those two; a file there that
- * cannot be read counts as not there, and its call or the search is made again. The folder
- * keeps the largest `--documents` it was run with, and a smaller one is read as that, so
- * that no claim is lost. While a run goes on, `report.md` only says when it began. Prices are in
- * `<folder>/money.jsonl`; a call with no price there counts as the most it was thought to
- * cost. `--collections` is huginn's collection folder: the search answers with parts only.
+ * The page, the claims and the report are always made from those two. An answer that cannot
+ * be read is asked for again; with a list that cannot be read, the folder is refused. A run
+ * reads at least as far down the list as the folder holds answers, whatever `--documents`
+ * says, so that no claim is lost. While a run goes on, `report.md` only says when it
+ * began. Prices are in `<folder>/money.jsonl`; a call with no price there counts as the
+ * most it was thought to cost. `--collections` is huginn's collection folder: the search answers with parts only.
  * To stop a run without losing the calls under way, `kill` the process id it prints:
  * Ctrl-C reaches the `claude` programs too, and their answers are lost.
  * The bot must run on claude-cli or claude-sdk: the others give no price for a call.
@@ -26,7 +26,7 @@
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -37,7 +37,7 @@ import { type Config, loadConfig } from "../src/config.ts";
 import { type FencedOneShotOptions, runFencedOneShot } from "../src/core/fenced-one-shot.ts";
 import { closeDb, initDb } from "../src/db/client.ts";
 import { isSafeDocId } from "../src/summaries/sources.ts";
-import { type ClaimRow, type Counts, many, type Reason, renderPage, renderReport, renderStart } from "./who-says-what-page.ts";
+import { type ClaimRow, type Counts, many, raised, type Reason, renderPage, renderReport, renderStart } from "./who-says-what-page.ts";
 import {
   type HuginnDoc, type Prompt, type Source,
   checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, parseClaims, parseWays, readerPrompt, readSource, sameWords, stands, waysPrompt,
@@ -47,6 +47,8 @@ import {
 const COLLECTIONS = ["youtube-summaries", "vimeo-summaries", "tiktok-summaries", "x-articles"];
 const AT_ONCE = 3;
 const FAILURES_IN_A_ROW = 3;
+/** On Linux a call that Ctrl-C ends can fail before this process has run its own handler for it. */
+const SIGNAL_ARRIVES_MS = 50;
 const MAX_OUTPUT_TOKENS = 8000;
 
 /** USD per million tokens, input and output, from Anthropic's price page 2026-12-26. */
@@ -165,6 +167,7 @@ export class Calls {
       this.failed.all++;
       this.failed.last = message(err).replace(/\s+/g, " ").trim();
       if (++this.failed.inARow >= FAILURES_IN_A_ROW) this.failed.ended = true;
+      await Bun.sleep(SIGNAL_ARRIVES_MS);
       throw err;
     } finally {
       this.underWay--;
@@ -203,7 +206,7 @@ interface Found {
   leftOut: Pick<Counts["documents"], "found" | "noTranscript" | "missing" | "sameAddress" | "nothingNear">;
 }
 
-const isWhole = (f: Found | null) => typeof f?.leftOut?.found === "number" && Array.isArray(f.near) && f.near.length > 0
+const isWhole = (f: Found | null): f is Found => typeof f?.leftOut?.found === "number" && Array.isArray(f.near) && f.near.length > 0
   && f.near.every((s) => s && [s.collection, s.id, s.title, s.url, s.author, s.cameOut, s.saved, s.text].every((v) => typeof v === "string") && Array.isArray(s.stamps));
 
 /** Search each way of asking, and rank by the places in the searches and by how rare the search words are that a document holds. */
@@ -265,8 +268,8 @@ export async function readDocument(o: TrialOptions, s: Source, ask: (kind: strin
   return { rows, broken: parsed?.broken ?? 0, state: answer === null ? "notRead" as const : !parsed ? "unreadable" as const : rows.length ? "withClaims" as const : "withoutClaims" as const };
 }
 
-/** What the folder was run with, or null for one that is new or empty. Any other is refused, and nothing in it is changed. */
-function lastRun(o: TrialOptions): { question: string; documents?: number } | null {
+/** The folder's list of documents, or null when it has none yet. A folder this run cannot go on in is refused, and nothing in it is changed. */
+function lastList(o: TrialOptions): Found | null {
   const run = path.join(o.out, "question.json");
   if (!existsSync(run)) {
     // A run that is just beginning, or was cut off there, has only these.
@@ -274,10 +277,20 @@ function lastRun(o: TrialOptions): { question: string; documents?: number } | nu
     if (others.length) throw new Error(`${o.out} holds other files and no run. Name another folder with --out.`);
     return null;
   }
-  const had = load<{ question: string; documents?: number }>(run);
-  if (!had?.question) throw new Error(`${run} cannot be read, so which question the folder is for is not known. Name another folder with --out.`);
-  if (had.question !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
-  return had;
+  const question = load<{ question: unknown }>(run)?.question;
+  if (typeof question !== "string") throw new Error(`${run} cannot be read, so which question the folder is for is not known. Name another folder with --out.`);
+  if (question !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
+  const answers = path.join(o.out, "calls");
+  if (existsSync(answers)) {
+    if (!statSync(answers).isDirectory()) throw new Error(`${answers} is not a folder, so no answer can be kept there. Move it away.`);
+    const odd = readdirSync(answers, { withFileTypes: true }).find((f) => !f.isFile());
+    if (odd) throw new Error(`${path.join(answers, odd.name)} is not a file, so no answer can be kept there. Move it away.`);
+  }
+  const list = path.join(o.out, "documents.json");
+  if (!existsSync(list)) return null;
+  const found = load<Found>(list);
+  if (!isWhole(found)) throw new Error(`${list} cannot be read. Delete it, and the documents are looked for again; the answers paid for are kept.`);
+  return found;
 }
 
 /** The system lets go of it when the process ends, however it ends. */
@@ -298,24 +311,23 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
   const started = performance.now();
   for (const m of Object.values(o.models)) if (!PRICES[m]) throw new Error(`The price of ${m} is not known here, so what a run costs could not be held.`);
   if (o.models.collect === o.models.last) throw new Error("The two readers must be two different models.");
-  lastRun(o);
+  lastList(o);
   mkdirSync(o.out, { recursive: true });
   const lock = lockFolder(o.out);
   try {
     // Again: another run may have begun and ended since.
-    const had = lastRun(o);
-    chmodSync(o.out, 0o700);
-    const given = o.documents;
-    o = { ...o, documents: Math.max(given, had?.documents ?? 0) };
-    save(path.join(o.out, "question.json"), { question: o.question, documents: o.documents });
+    let found = lastList(o);
+    const run = path.join(o.out, "question.json");
+    if (!existsSync(run)) save(run, { question: o.question });
     const calls = new Calls(o.out, o.maxUsd, deps.ask);
+    chmodSync(o.out, 0o700);
     signal?.addEventListener("abort", () => (calls.byHand = true));
-    const list = path.join(o.out, "documents.json");
-    let found = load<Found>(list);
-    if (!isWhole(found)) found = null;
+    /** Down to the last document that has an answer, or a run with fewer documents would lose claims. */
+    const enough = ({ near }: Found) => Math.max(o.documents, 1 + near.findLastIndex((s) => calls.kept("collect", o.models.collect, collectPrompt(o.question, s)) !== null));
+    const option = { given: o.documents, used: found ? enough(found) : o.documents };
 
     const write = async (ended: Reason | null): Promise<Counts> => {
-      const documents = found?.near.slice(0, o.documents) ?? [];
+      const documents = found?.near.slice(0, option.used) ?? [];
       // One after the other: `places` remembers one long text.
       const done: Awaited<ReturnType<typeof readDocument>>[] = [];
       /** What each call could cost that is still to be made. */
@@ -338,7 +350,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
           withClaims: states("withClaims"), withoutClaims: states("withoutClaims"), unreadable: states("unreadable"), notRead: states("notRead"),
         },
         claims: { collected: rows.length, kept: having("kept"), dropped: having("dropped"), waiting: having("waiting"), broken: done.reduce((n, d) => n + d.broken, 0), byRule },
-        documentsOption: { given, used: o.documents },
+        documentsOption: option,
         characters: documents.reduce((n, s, i) => n + (done[i]!.state === "notRead" ? 0 : s.text.length), 0),
         money: { ...calls.counts(), limitReached: !ended && left.some((max) => !calls.fits(max)) }, seconds: (performance.now() - started) / 1000,
       };
@@ -362,13 +374,15 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
         if (asked) {
           const now = await findDocuments(deps, [o.question, ...asked.ways], asked.words);
           found = now;
-          if (now.near.length) save(list, now);
+          option.used = enough(now);
+          if (now.near.length) save(path.join(o.out, "documents.json"), now);
           else ended = { why: "No document that can be read was found.", helps: "Put the question in other words, save videos about it, or check `--collections`: the counts below say why documents were left out." };
         } else if (answer !== null) {
           ended = { why: "The answer with other ways of putting the question could not be read, so no documents were chosen.", helps: "Put the question in other words, in a folder of its own." };
         }
       }
-      const documents = found?.near.slice(0, o.documents) ?? [];
+      const documents = found?.near.slice(0, option.used) ?? [];
+      if (raised(option)) deps.say(raised(option));
       if (found && !ended) deps.say(`${documents.length} documents to read, ${documents.reduce((n, s) => n + s.text.length, 0)} characters, of ${found.leftOut.found} found.`);
       let next = 0;
       const worker = async () => {
@@ -449,6 +463,7 @@ async function main(): Promise<number> {
     say: (line) => console.log(line),
   };
   if (v["dry-run"]) {
+    if (existsSync(path.join(o.out, "documents.json"))) console.log(`${o.out} holds a list of documents already. What follows is for a new folder.`);
     const { near, leftOut } = await findDocuments(deps, [question], (question.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 4 || /\p{Lu}/u.test(w.slice(1))));
     const chosen = near.slice(0, documents);
     for (const s of chosen) console.log(`${String(s.text.length).padStart(7)} characters  ${s.title}`);
