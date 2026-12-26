@@ -495,27 +495,27 @@ describe("a run", () => {
     const o = options({ maxUsd: 0.15 });
     const c = await runTrial(o, world().deps);
     expect(c.money.limitReached).toBe(true);
-    expect(file(o, "report.md")).toContain("could cost $0.10. A higher `--max-usd` is needed: answers already paid for are used again.");
+    expect(file(o, "report.md")).toContain("is used, and the cheapest call that does not fit needs a limit of $0.16. A higher `--max-usd` is needed: answers already paid for are used again.");
     expect(file(o, "report.md")).not.toContain("he same command");
   });
   test("a limit that holds each call by itself does not end the run, whatever is held beside it", async () => {
     const o = options({ maxUsd: 0.36 });
     expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 }, money: { limitReached: false } });
   });
-  test("what does not fit is left out, the rest goes on, and the reason names what is used and the cheapest call left", async () => {
+  test("what does not fit is left out, the rest goes on, and the reason names what is used and the limit that the cheapest call left needs", async () => {
     // Collecting from the long one could cost $0.42, the last reader $0.21, the first $0.11. The answers cost $0.01.
     const more: Record<string, HuginnDoc> = { long: doc(`${TALK} kite ${"wind ".repeat(40_000)}`, {}, "https://e.org/long"), ...DOCS };
     const o = options({ maxUsd: 0.4 });
     const deps = { ...world().deps, search: async () => Object.keys(more).map((id) => ({ collection: "youtube-summaries", id })), readDoc: async (_c: string, id: string) => more[id] ?? null };
     const c = await runTrial(o, deps);
     expect(c).toMatchObject({ documents: { notRead: 1 }, claims: { kept: 5 }, money: { limitReached: true } });
-    expect(why(c)).toBe("The money is short: $0.16 of $0.40 is used, and the cheapest call that does not fit could cost $0.42.");
+    expect(why(c)).toBe("The money is short: $0.16 of $0.40 is used, and the cheapest call that does not fit needs a limit of $0.58.");
     expect(file(o, "report.md")).toContain(`- ${why(c)} A higher `);
-    expect(why(await runTrial(options({ maxUsd: 0.25 }), deps))).toEndWith("could cost $0.21.");
+    expect(why(await runTrial(options({ maxUsd: 0.25 }), deps))).toEndWith("needs a limit of $0.32.");
 
     const p = options({ documents: 1, maxUsd: 0.2 });
     const two = world((kind) => (kind === "collect" ? listed(claim(), claim({ quote: "Nobody pays for a kite of that size today.", short: "says so" })) : undefined));
-    expect(why(await runTrial(p, two.deps))).toBe("The money is short: $0.04 of $0.20 is used, and the cheapest call that does not fit could cost $0.21.");
+    expect(why(await runTrial(p, two.deps))).toBe("The money is short: $0.04 of $0.20 is used, and the cheapest call that does not fit needs a limit of $0.25.");
     expect(two.asked.slice(2)).toEqual([`read ${MODELS.collect}`, `read ${MODELS.collect}`]);
   });
   test("a call that waits for money ends when the run is stopped by hand", async () => {
@@ -599,10 +599,20 @@ describe("a run", () => {
       expect(top(p).slice(2)).toEqual([`- 2 calls failed. The last one said: "no login". The same command asks them again: ${PAID}`]);
       const q = options({ documents: 3 });
       await runTrial(q, world(fail(2, 3, 4)).deps);
-      expect(top(q).slice(2)).toEqual([`- 3 calls failed one after another, which ended the run. The last one said: "no login". The same command asks them again: ${PAID}`]);
+      expect(top(q).slice(2)).toEqual([`- 3 calls failed. The last one said: "no login". The same command asks them again: ${PAID}`]);
       const r = options();
       await runTrial(r, world(async (_k, n) => { if (n === 1) return undefined; await Bun.sleep(n === 3 || n === 4 ? 80 : 0); throw new Error(`line ${n}`); }).deps);
-      expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- \d calls failed, 3 of them one after another, which ended the run\. The last one said: "line \d"\. /)]);
+      expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- [45] calls failed\. The last one said: "line \d"\. /)]);
+    });
+    test("the last message is cut at 300 characters, and an empty one is left out", async () => {
+      const said = async (text: string) => [
+        why(await runTrial(options({ documents: 1 }), world((kind) => { if (kind === "collect") throw new Error(text); return undefined; }).deps)),
+        why(await runTrial(options(), { ...world().deps, search: async () => { throw new Error(text); } })),
+      ];
+      const kites = "🪁".repeat(299);
+      expect(await said(`${kites}🪁`)).toEqual([`1 call failed. The last one said: "${kites}🪁".`, `The run ended on an error: "${kites}🪁".`]);
+      expect(await said(`${kites}🪁🪁`)).toEqual([`1 call failed. The last one said: "${kites}…".`, `The run ended on an error: "${kites}…".`]);
+      expect(await said(" \n")).toEqual(["1 call failed.", "The run ended on an error."]);
     });
     test("the call that asks for the ways: a failure is a failed call, and the same command helps", async () => {
       const o = options();
@@ -623,7 +633,7 @@ describe("a run", () => {
       await runTrial(o, world(fail(2)).deps);
       expect(top(o).slice(2)).toEqual([
         `- 1 call failed. The last one said: "no login". The same command with a higher \`--max-usd\` asks it again: ${PAID}`,
-        `- The money is short: $0.11 of $0.20 is used, and the cheapest call that does not fit could cost $0.10. A higher \`--max-usd\` is needed: ${PAID}`,
+        `- The money is short: $0.11 of $0.20 is used, and the cheapest call that does not fit needs a limit of $0.21. A higher \`--max-usd\` is needed: ${PAID}`,
       ]);
     });
     test("a failed call that still fits asks for no more money, and is not the one that is too dear", async () => {
@@ -631,26 +641,26 @@ describe("a run", () => {
       const o = options({ maxUsd: 0.4 });
       const ask = world(fail(2)).deps;
       await runTrial(o, { ...ask, search: async () => ["a", "long"].map((id) => ({ collection: "youtube-summaries", id })), readDoc: async (_c, id) => (id === "long" ? long : DOCS.a!) });
-      expect(top(o).join()).toContain("the cheapest call that does not fit could cost $0.42.");
+      expect(top(o).join()).toContain("the cheapest call that does not fit needs a limit of $0.53.");
     });
-    test("the price is never one that would fit, as the two are shown", async () => {
-      const prompt = (s: Source) => mayCost(MODELS.collect, collectPrompt("When will kites fly?", s));
-      const max = prompt(readSource("youtube-summaries", "a", DOCS.a!)!);
-      for (const used of [0.004, 0.0049, 0.005, 0.0051, 0.01]) {
-        for (const short of [0.0001, 0.004]) {
-          const o = options({ documents: 1, maxUsd: Math.max(used + max - short, 0.12) });
-          const usd = o.maxUsd - max + short;
-          await runTrial(o, { ...world().deps, ask: async (...a) => ({ ...(await world().deps.ask(...a)), usd }) });
-          const [, now, limit, price] = /\$([\d.]+) of \$([\d.]+) is used, and the cheapest call that does not fit could cost \$([\d.]+)\. /.exec(top(o).join())!.map(Number);
-          expect(price!).toBeGreaterThanOrEqual(max);
-          expect(Math.round((now! + price!) * 100)).toBeGreaterThan(Math.round(limit! * 100));
-        }
+    test("a run with the limit that is told makes the call, and one with a cent less does not", async () => {
+      const max = mayCost(MODELS.collect, collectPrompt("When will kites fly?", readSource("youtube-summaries", "a", DOCS.a!)!));
+      // Used and price together. The sum times a hundred comes out as 69 for the second, and above 110 for the third.
+      for (const [sum, limit] of [[0.2243, 0.23], [0.69 + 1e-16, 0.7], [1.1, 1.1], [0.304, 0.31]] as const) {
+        const o = options({ documents: 1, maxUsd: sum - 0.004 });
+        await runTrial(o, { ...world().deps, ask: async (...a) => ({ ...(await world().deps.ask(...a)), usd: sum - max }) });
+        const told = Number(/needs a limit of \$([\d.]+)\. /.exec(top(o).join())![1]);
+        expect(told).toBe(limit);
+        const [less, enough] = [world(), world()];
+        await runTrial({ ...o, maxUsd: Number((told - 0.01).toFixed(2)) }, less.deps);
+        await runTrial({ ...o, maxUsd: told }, enough.deps);
+        expect([less.asked, enough.asked[0]]).toEqual([[], `collect ${MODELS.collect}`]);
       }
     });
     test("a run that ends early says what helps, and it does", async () => {
       const o = options();
       await runTrial(o, { ...world().deps, search: async () => [] });
-      expect(top(o).slice(2)).toEqual(["- The search found no document. Put the question in other words in a folder of its own (`--out`), save videos about it, or check `--collections`."]);
+      expect(top(o).slice(2)).toEqual(["- The search found no document. Put the question in other words in a folder of its own (`--out`), or save videos about it."]);
       const unused = options();
       await runTrial(unused, { ...world().deps, readDoc: async () => null });
       expect(top(unused).slice(2)).toEqual(["- No document that the search found can be used. Put the question in other words in a folder of its own (`--out`), save videos about it, or check `--collections`. The counts below say why documents were left out."]);
@@ -667,12 +677,15 @@ describe("a run", () => {
       expect(again.asked[0]).toBe(`ways ${MODELS.collect}`);
       const q = options();
       await runTrial(q, { ...world().deps, search: async () => { throw new Error("nobody answers"); } });
-      expect(top(q).slice(2)).toEqual(['- The run ended on an error: "nobody answers". Put that right first: the same command alone does not help.']);
+      expect(top(q).slice(2)).toEqual(['- The run ended on an error: "nobody answers". The same command tries again: answers already paid for are used again. If it ends the same way, that has to be put right first.']);
+      const later = world();
+      expect((await runTrial(q, later.deps)).stoppedBy).toBeNull();
+      expect(later.asked[0]).toBe(`collect ${MODELS.collect}`);
       const r = options();
       mkdirSync(path.join(r.out, "documents.json.part"));
       writeFileSync(path.join(r.out, "question.json"), JSON.stringify({ question: r.question }));
       await runTrial(r, world().deps);
-      expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- The run ended on an error: ".*documents\.json.*"\. Put that right first/)]);
+      expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- The run ended on an error: ".*documents\.json.*"\. The same command tries again: /)]);
       expect(file(r, "page.html")).toContain("5 documents are not read yet");
     });
     test("a stop by hand is no reason where the run ended on something else", async () => {
@@ -803,8 +816,20 @@ describe("money", () => {
   test("three failures one after another end the run", async () => {
     const c = calls(testTempDirSync("who-money-"), 9, async () => { throw new Error("no login"); });
     for (const user of ["1", "2", "3"]) await c.ask("read", MODELS.collect, { ...prompt, user }).catch(() => {});
-    expect([c.stopped, c.failed]).toEqual([true, { all: 3, inARow: 3, ended: true, last: "no login" }]);
+    expect([c.stopped, c.failed]).toEqual([true, { all: 3, last: "no login" }]);
     expect(c.counts().usd).toBeCloseTo(3 * each, 4);
+  });
+  test("an answer between two failures starts the count anew, and one that comes after the end does not", async () => {
+    let good = false;
+    const c = calls(testTempDirSync("who-money-"), 9, async (_k, _m, p) => { if (p.user === "late") await Bun.sleep(400); else if (!good) throw new Error("no login"); return { text: "x", usd: 0 }; });
+    const ask = async (user: string, answers = false) => { good = answers; await c.ask("read", MODELS.collect, { ...prompt, user }).catch(() => {}); };
+    for (const user of ["1", "2"]) await ask(user);
+    await ask("3", true);
+    for (const user of ["4", "5"]) await ask(user);
+    expect(c.stopped).toBe(false);
+    const late = c.ask("read", MODELS.collect, { ...prompt, user: "late" });
+    await ask("6");
+    expect([c.stopped, await late, c.stopped]).toEqual([true, "x", true]);
   });
   test("answers without their money file are refused, and a dearer call is told", async () => {
     const dir = testTempDirSync("who-money-");

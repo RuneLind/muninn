@@ -78,6 +78,8 @@ export interface TrialOptions {
 
 class Stop extends Error {}
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+/** On one line, with at most 300 characters. */
+const short = (err: unknown) => message(err).replace(/\s+/g, " ").trim().replace(/^(.{299}).{2,}$/u, "$1…");
 
 function save(file: string, data: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -99,8 +101,9 @@ export class Calls {
   private prices = new Map<string, { max: number; usd?: number }>();
   private startedWith: number;
   byHand = false;
-  /** The calls of this run that failed. `ended` stays true once enough of them came one after another. */
-  readonly failed = { all: 0, inARow: 0, ended: false, last: "" };
+  /** The calls of this run that failed, and what the last one said. */
+  readonly failed = { all: 0, last: "" };
+  private inARow = 0;
   private underWay = 0;
   /** Called when a call is done. */
   private waiting: (() => void)[] = [];
@@ -126,9 +129,9 @@ export class Calls {
   private used = () => [...this.prices.values()].reduce((sum, p) => sum + (p.usd ?? p.max), 0);
   /** No new call starts, and answers that are kept can still be read. */
   get stopped(): boolean {
-    return this.byHand || this.failed.ended;
+    return this.byHand || this.inARow >= FAILURES_IN_A_ROW;
   }
-  fits = (max: number) => this.used() + max <= this.maxUsd;
+  fits = (max: number, limit = this.maxUsd) => this.used() + max <= limit;
   counts(): Omit<Counts["money"], "limitReached"> {
     const all = [...this.prices.values()];
     return {
@@ -161,12 +164,13 @@ export class Calls {
       const { text, usd } = await this.askModel(kind, model, p);
       if (usd !== null) note({ max, usd });
       if (keep(text)) save(this.file(kind, model, p), { kind, model, text, usd, prompt: p });
-      this.failed.inARow = 0;
+      // An answer that comes after the end does not open the run again.
+      if (!this.stopped) this.inARow = 0;
       return text;
     } catch (err) {
       this.failed.all++;
-      this.failed.last = message(err).replace(/\s+/g, " ").trim();
-      if (++this.failed.inARow >= FAILURES_IN_A_ROW) this.failed.ended = true;
+      this.failed.last = short(err);
+      this.inARow++;
       await Bun.sleep(SIGNAL_ARRIVES_MS);
       throw err;
     } finally {
@@ -186,15 +190,13 @@ function whyCallsAreLeft(calls: Calls, left: number[]): Reason[] {
   const command = `The same command${tooDear.length ? " with a higher `--max-usd`" : ""}`;
   const why: Reason[] = [];
   if (calls.byHand) why.push({ why: "It was stopped by hand.", helps: `${command} goes on where it stopped: ${PAID}` });
-  if (failed.all) {
-    const inARow = failed.ended ? `${failed.all > FAILURES_IN_A_ROW ? `, ${FAILURES_IN_A_ROW} of them` : ""} one after another, which ended the run` : "";
-    why.push({ why: `${many(failed.all, "call")} failed${inARow}. The last one said: "${failed.last}".`, helps: `${command} asks ${failed.all === 1 ? "it" : "them"} again: ${PAID}` });
-  }
+  if (failed.all) why.push({ why: `${many(failed.all, "call")} failed.${failed.last && ` The last one said: "${failed.last}".`}`, helps: `${command} asks ${failed.all === 1 ? "it" : "them"} again: ${PAID}` });
   if (tooDear.length) {
-    const cents = (n: number) => Math.round(n * 100);
-    // Rounded up, and never to a price that would fit beside what is used, as the two are shown.
-    const price = Math.max(Math.ceil(Math.min(...tooDear) * 100), cents(maxUsd) - cents(usd) + 1);
-    why.push({ why: `The money is short: $${usd.toFixed(2)} of $${maxUsd.toFixed(2)} is used, and the cheapest call that does not fit could cost $${(price / 100).toFixed(2)}.`, helps: `A higher \`--max-usd\` is needed: ${PAID}` });
+    const cheapest = Math.min(...tooDear);
+    const cents = Math.floor((usd + cheapest) * 100);
+    // Asked of `fits`, because 0.1 + 0.2 is more than 0.3 here.
+    const limit = (calls.fits(cheapest, cents / 100) ? cents : cents + 1) / 100;
+    why.push({ why: `The money is short: $${usd.toFixed(2)} of $${maxUsd.toFixed(2)} is used, and the cheapest call that does not fit needs a limit of $${limit.toFixed(2)}.`, helps: `A higher \`--max-usd\` is needed: ${PAID}` });
   }
   return why;
 }
@@ -380,7 +382,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
             const some = now.leftOut.found > 0;
             ended = {
               why: some ? "No document that the search found can be used." : "The search found no document.",
-              helps: `Put the question in other words in a folder of its own (\`--out\`), save videos about it, or check \`--collections\`.${some ? " The counts below say why documents were left out." : ""}`,
+              helps: `Put the question in other words in a folder of its own (\`--out\`), ${some ? "save videos about it, or check `--collections`. The counts below say why documents were left out." : "or save videos about it."}`,
             };
           }
         } else if (answer !== null) {
@@ -400,7 +402,8 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
       };
       await Promise.all(Array.from({ length: AT_ONCE }, worker));
     } catch (err) {
-      ended = { why: `The run ended on an error: "${message(err).replace(/\s+/g, " ").trim()}".`, helps: "Put that right first: the same command alone does not help." };
+      const said = short(err);
+      ended = { why: `The run ended on an error${said && `: "${said}"`}.`, helps: `The same command tries again: ${PAID} If it ends the same way, that has to be put right first.` };
     }
     return await write(ended);
   } finally {
