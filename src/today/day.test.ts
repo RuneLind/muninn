@@ -365,19 +365,27 @@ describe("the other alerts", () => {
     });
   });
   const sentMails = (...mails: string[]) => alerts({ sent: [message("email", mails.map((m) => ` ${m}`).join("\n\n"))] });
-  for (const text of [
-    "GitHub — CI feilet på main", "GitHub — CI-kjøring feilet for «Lamps»", "GitHub — PR CI failed", "Quay — CI failure on main", "Quay — CI-feil i harbour",
-    "Quay — the PR-CI fails", "Quay — ci: 2 failures", "GitHub — tests failed on main", "GitHub — typecheck fail", "GitHub — en kjøring feiler", "GitHub — bygg feilet", "GitHub — the build failed", "Harbour CI — main failed", "Quay — [quay/2048] run failed",
-    "Quay — [quay/harbour] kjøringen feilet", "Quay — a failing workflow in quay/harbour", "Ann <notifications@github.com> — PR run failed: Lamps",
-  ]) test(`a sent mail about a failed test run: ${text}`, async () => expect(await sentMails(`**Fra:** ${text}`)).toEqual({ ...none, failedRuns: 1 }));
-  for (const [sender, text] of [
-    ["Pay Office", "Payroll run failed for you"], ["Pay Office", "The run failed 12/6, see https://pay.example/runs"], ["Quay", "The run failed under piers/north/two"], ["GitHub", "The release failed in CI"],
-    ["GitHub", "CI failed: Deployment to quay"], ["GitHub", "Publishing failed after the tests"], ["GitHub", "CI job deploy_quay failed"], ["GitHub", "CI passed on main"], ["GitHub", "CI has no failsafe"],
-    ["GitHub", "Your payment failed"], ["Quay", "Påci feilet"], ["GitHub", "testså feilet"], ["GitHub", "tests åfeil"],
-  ] as const) test(`a sent mail about something else: ${sender} — ${text}`, async () => expect(await sentMails(`**Fra:** ${sender} — ${text}`)).toEqual({ ...none, mails: [{ sender, text }] }));
-  test("an address decides only that a mail is GitHub's", async () => {
-    expect((await sentMails("**Fra:** Tide <post@ci.example.org> — The pump failed")).failedRuns).toBe(0);
-    expect((await sentMails("**Fra:** Tide <post@release.example.org> — CI failed")).failedRuns).toBe(1);
+  test.each([
+    "GitHub — PR CI failed", "Quay — ci fail", "Quay — the PR-CI fails", "Quay — CI is failing", "Quay — CI failure on main", "Quay — CI failures on main", "Quay — CI-feil i harbour", "GitHub — CI feilet på main", "Quay — CI feiler", "Quay — CI feila", "Quay — CI feilede", "GitHub — CI er rød", "GitHub — CI rødt på main", "GitHub — CI is red",
+    "GitHub — PR run failed", "GitHub — both runs failed", "GitHub — en kjøring feilet", "Quay — [quay/harbour] kjøringen feilet", "GitHub — to kjøringer feilet", "GitHub — kjøringene feilet", "GitHub — the workflow failed", "GitHub — the test failed", "GitHub — tests failed on main", "GitHub — testene feilet",
+    "GitHub — typecheck fail", "GitHub — the build failed", "GitHub — et bygg feilet", "GitHub — bygget feilet", "GitHub — test job failed", "GitHub — a job failed", "GitHub — 10 jobs failed", "GitHub — en jobb feilet", "GitHub — jobben feilet",
+    "GitHub — CI-kjøring feilet for «Lamps»", "Ann Pier — CI-kjøringen for harbour-PR-en «Move the crane: north, then south» (5e6eca4) feilet", 'Ann Pier — CI for "Fix the lamp." failed', "Ann Pier — CI for “Fix the lamp.” failed", "GitHub — tests (north, south) failed",
+    "Quay — [quay-2.0/harbour-4.io] run failed", "Quay — «Lamps» [quay/harbour] run failed", "[quay/release-lamps] Run failed: CI - main (abc1234)", "GitHub — PR run failed: CI - Publish the tide table (abc1234)", "[quay/harbour] PR run failed: CI - Release the lock (abc1234)",
+    "GitHub — typecheck + test failed on main branch", "GitHub — harbour typecheck/test and lint failures", "GitHub — CI failed after the last run passed", "GitHub — CI failed on pådeploy", "GitHub — test_lamps failed",
+    "Ann <notifications@github.com> — PR run failed: Lamps", "Tide Office <post@github.com> — The test failed", "no-reply@release.example.org — CI failed", "Tide <post@release.example.org> — CI failed",
+  ])("a sent mail about a failed test run: %s", async (text) => expect(await sentMails(`**Fra:** ${text}`)).toEqual({ ...none, failedRuns: 1 }));
+  test.each([
+    ["GitHub", "Review requested: Fix failing tests"], ["GitHub", "PR merged: Fix CI failures"], ["GitHub", "CI passed, 0 failures"], ["GitHub", "CI passes again after the failed run"], ["GitHub", "CI fixed after three failed runs"],
+    ["GitHub", "CI passed after a failure"], ["GitHub", "CI is passing after a failure"], ["GitHub", "The tests pass after a failure"], ["GitHub", "Fix CI failures"], ["GitHub", "Ann fixes CI failures"], ["GitHub", "CI bestått etter en feil"], ["GitHub", "CI er grønn etter en feil"], ["GitHub", "CI er grønt etter en feil"], ["GitHub", "CI is green after a failure"],
+    ["GitHub", "No CI failures this week"], ["GitHub", "Ingen CI-feil"], ["GitHub", "CI har 0 feil"], ["GitHub", "CI passed on main"], ["GitHub", "CI has no failsafe"],
+    ["GitHub", "New workflow; it failed"], ["GitHub", "New workflow, it failed"], ["GitHub", "New workflow. It failed"], ["GitHub", "New workflow! It failed"], ["GitHub", "New workflow? It failed"], ["GitHub", "New workflow: it failed"], ["GitHub", "A failing workflow"], ["GitHub", "The lamp «CI failed» is new"], ["GitHub", "Your payment failed"],
+    ["GitHub", "Release build failed on main"], ["GitHub", "Deploy workflow failed on main"], ["GitHub", "Publishing after the tests failed"], ["GitHub", "Utrullingen av bygget feilet"], ["GitHub", "Deploykjøringen feilet"], ["GitHub", "The release failed in CI"], ["GitHub", "CI job deploy_quay failed"], ["GitHub", "CI job quay_deploy failed"], ["GitHub", "CI - deploy job failed"],
+    ["", "[quay/harbour] Run failed: Deploy to prod"], ["", "[quay/harbour] Run failed: Deploy - main (abc1234)"], ["GitHub", "CI failed: Deployment to quay"],
+    ["Reading List", "New paper: CI and why it fails"], ["CI Weekly", "Why builds fail"], ["Test/Co", "Payment failed"], ["Pay Office", "Payroll run and/or test failed"], ["Pay Office", "Payroll run failed for you"], ["Quay", "The run failed in quay/harbour"], ["Quay", "The run failed, see https://github.com/quay"],
+    ["post@ci.example.org", "The pump failed"], ["Quay", "Påci feilet"], ["GitHub", "testså feilet"], ["GitHub", "tests åfeil"], ["GitHub", "tests feilå"], ["GitHub", "CI2 failed"], ["Quay", "The run in [quay/harbour] failed"], ["Quay", "[harbour] The run failed"],
+  ])("a sent mail about something else: %s — %s", async (sender, text) => expect(await sentMails(`**Fra:** ${sender && `${sender} — `}${text}`)).toEqual({ ...none, mails: [{ sender, text }] }));
+  test("an address says only whether a mail is GitHub's", async () => {
+    for (const mail of ["Tide <post@ci.example.org> — The pump failed", "Tide Office <post@github.com> — Payment failed, build minutes paused"]) expect((await sentMails(`**Fra:** ${mail}`)).failedRuns).toBe(0);
   });
   test("a sender is shown without an address, unless there is nothing else", async () => {
     const { mails } = await sentMails("**Fra:** Harbour Office <post@example.org> — Storm at nine", '**Fra:** "Ann" <ann@example.org> — Berth 4', "**Fra:** <bo@example.org> — Berth 5", "**Fra:** cy@example.org — Berth 6",
