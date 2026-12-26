@@ -1,0 +1,101 @@
+/** Which posts are one story, on invented headlines with hand-made vectors. No database, no model. */
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type { DigestAlert } from "./alert-digest.ts";
+import { findStories, type EarlierLine, type Embed } from "./digest-stories.ts";
+
+const post = (id: number, headline: string | null, over: Partial<DigestAlert> = {}): DigestAlert => ({
+  id, claimedAt: 0, watcherType: "x", watcherName: "Boat posts", sender: null, subject: null, headline,
+  url: `https://example.com/p/${id}`, score: null, urgency: "low", body: "", queuedAt: id, ...over,
+});
+/** A unit vector whose dot product with "up" is `n`. */
+const at = (n: number) => [n, Math.sqrt(1 - n * n), 0];
+const embedOf = (vectors: Record<string, number[]>): Embed => async (text) => vectors[text] ?? [0, 0, 1];
+const ids = async (rows: DigestAlert[], earlier: EarlierLine[], embed: Embed) =>
+  (await findStories(rows, earlier, embed)).map((s) => [s.posts.map((p) => p.id).sort(), s.told]);
+
+describe("posts of one digest", () => {
+  test("are one story at 0.72, not at 0.719", async () => {
+    const rows = [post(1, "up"), post(2, "lift")];
+    expect(await ids(rows, [], embedOf({ up: at(1), lift: at(0.72) }))).toEqual([[[1, 2], false]]);
+    expect(await ids(rows, [], embedOf({ up: at(1), lift: at(0.719) }))).toEqual([[[1], false], [[2], false]]);
+  });
+
+  test("a chain of half-alike posts stays apart: every pair must reach 0.68", async () => {
+    const rows = [post(1, "a"), post(2, "b"), post(3, "c")];
+    /** `b` between the two others: 0.75 to `a`, 0.73 to `c`, and `a` to `c` as given. */
+    const chain = (ac: number) => {
+      const y = Math.sqrt(1 - 0.75 ** 2), cy = (0.73 - 0.75 * ac) / y;
+      return embedOf({ a: [1, 0, 0], b: [0.75, y, 0], c: [ac, cy, Math.sqrt(1 - ac * ac - cy * cy)] });
+    };
+    expect(await ids(rows, [], chain(0.67))).toEqual([[[1, 2], false], [[3], false]]);
+    expect(await ids(rows, [], chain(0.69))).toEqual([[[1, 2, 3], false]]);
+  });
+
+  test("the most alike are joined first", async () => {
+    const vectors = embedOf({ a: at(1), b: at(0.73), c: at(0.9) }); // `a` and `c` are the closest pair, and `b` is not near enough to join them
+    const other: Embed = async (t) => (t === "b" ? [0.73, -Math.sqrt(1 - 0.73 ** 2), 0] : vectors(t));
+    expect(await ids([post(1, "a"), post(2, "b"), post(3, "c")], [], other)).toEqual([[[1, 3], false], [[2], false]]);
+  });
+
+  test("the same link is the same story in other words, and wins over an alike headline", async () => {
+    const link = { url: "http://www.example.com/p/1/?utm_source=x" };
+    expect(await ids([post(1, "up"), post(2, "down", link)], [], embedOf({}))).toEqual([[[1, 2], false]]);
+    const vectors = embedOf({ up: [1.00001, 0, 0], "up again": [1, 0, 0], down: at(0) }); // rounding can give more than 1
+    expect(await ids([post(1, "up"), post(2, "down", link), post(3, "up again")], [], vectors)).toEqual([[[1, 2], false], [[3], false]]);
+  });
+});
+
+describe("a story told before", () => {
+  test("by an earlier line alike at 0.72, or with its link, through any of its posts", async () => {
+    const vectors = embedOf({ up: at(1), lift: at(0.72), "lift less": at(0.719) });
+    expect(await ids([post(1, "up")], [{ headline: "lift", url: "https://example.com/old" }], vectors)).toEqual([[[1], true]]);
+    expect(await ids([post(1, "up")], [{ headline: "lift less", url: "https://example.com/old" }], vectors)).toEqual([[[1], false]]);
+    expect(await ids([post(1, "other"), post(2, "up")], [{ headline: null, url: "https://example.com/p/2#top" }], vectors)).toEqual([[[1], false], [[2], true]]);
+    expect(await ids([post(1, "up"), post(2, "lift")], [{ headline: "words", url: "https://example.com/p/2" }], vectors)).toEqual([[[1, 2], true]]);
+  });
+});
+
+describe("the model", () => {
+  let spies: { mockRestore(): void }[] = [];
+  afterEach(() => { for (const s of spies.splice(0)) s.mockRestore(); });
+  const rows = [post(1, "up"), post(2, "up too"), post(3, "down", { url: "https://example.com/p/1" })];
+
+  test("is not asked without an X post with a headline, nor when there is nothing to compare one with", async () => {
+    let asked = 0;
+    const embed: Embed = async () => (asked++, [1]);
+    expect(await findStories([post(1, "Mail", { watcherType: "email" }), post(2, null), post(3, " ")], [{ headline: "up", url: null }], embed)).toEqual([]);
+    expect((await findStories([post(1, "up")], [], embed)).length).toBe(1);
+    expect(asked).toBe(0);
+  });
+
+  for (const [name, embed] of <[string, Embed][]>[
+    ["throws", () => { throw new Error("invented"); }],
+    ["fails", async () => { throw new Error("invented"); }],
+    ["has no vector for one of them", async (t) => (t === "down" ? null : [1])],
+  ]) test(`${name}: links alone decide`, async () => expect(await ids(rows, [], embed)).toEqual([[[1, 3], false], [[2], false]]));
+
+  test("lacks one vector: the others are not compared either", async () => {
+    const embed: Embed = async (t) => (t === "down" ? null : [1]);
+    expect((await ids([post(1, "up"), post(2, "up too"), post(3, "down")], [], embed)).length).toBe(3);
+  });
+
+  test("never answers: links alone decide after 20 seconds, and it is asked no more", async () => {
+    const waits: unknown[] = [];
+    spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) => (waits.push(ms), queueMicrotask(fn), 0)) as unknown as typeof setTimeout));
+    let asked = 0;
+    let answer = (_: number[]) => {};
+    expect(await ids(rows, [], () => (asked++, new Promise((resolve) => (answer = resolve))))).toEqual([[[1, 3], false], [[2], false]]);
+    answer([1]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([asked, waits]).toEqual([1, [20_000]]);
+  });
+
+  test("a comparison that ends leaves no timer behind", async () => {
+    const [set, clear] = [spyOn(globalThis, "setTimeout"), spyOn(globalThis, "clearTimeout")];
+    spies.push(set, clear);
+    await findStories(rows, [], embedOf({}));
+    expect(set.mock.results.map((r) => r.value as unknown)).toEqual(clear.mock.calls.map(([t]) => t as unknown));
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+});

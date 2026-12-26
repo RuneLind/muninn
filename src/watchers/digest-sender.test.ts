@@ -254,6 +254,109 @@ describe("what a digest lists", () => {
   });
 });
 
+describe("a story is told once", () => {
+  const slots = ["08:00", "13:00", "20:00"];
+  const ONCE = bot({ alertDigest: { slots, oncePerStory: true } });
+  /** Headlines with the same first word are alike. */
+  const byFirstWord = async (text: string) => ["crane", "tide", "berth"].map((w) => Number(text.toLowerCase().startsWith(w)));
+  const post = (id: string, headline: string, over: Partial<AlertToHold> = {}) => alert(id, { headline, url: `https://example.com/${id}`, ...over });
+  const slot = async (time: string, posts: AlertToHold[], { b = ONCE, embed = byFirstWord as Parameters<typeof sendDueDigests>[3], day = 10, type = "x" as string } = {}) => {
+    const now = june(day, time);
+    await hold(now - 60_000, posts, { type } as Parameters<typeof makeWatcher>[0]);
+    return sendDueDigests(api, b, () => now, embed);
+  };
+  const placements = async () => (await rows()).map((r) => r.placement);
+  /** Move what has been sent to this many days before the 10th at 13:00. */
+  const sentDaysAgo = (days: number) => getDb()`UPDATE held_alerts SET sent_at = ${new Date(june(10, "13:00") - days * 86_400_000)}`;
+  let logged: string[];
+  beforeEach(async () => {
+    logged = [];
+    await logInto(logged);
+  });
+  afterEach(() => reset());
+
+  test("another post about it is left out of the next message, with a word", async () => {
+    await slot("08:00", [post("a", "Crane is up")]);
+    await slot("13:00", [post("b", "Crane now standing"), post("c", "Tide is high")]);
+    expect(sent[1]!.text).toContain("Tide is high");
+    expect(sent[1]!.text).not.toContain("Crane");
+    expect(sent[1]!.text).toEndWith("Left out: 1 story you have had before");
+    expect(await placements()).toEqual(["line", "repeat", "line"]);
+    expect(logged).toEqual([]);
+  });
+
+  test("without the switch it is a line again", async () => {
+    await slot("08:00", [post("a", "Crane is up")], { b: bot() });
+    await slot("13:00", [post("b", "Crane now standing")], { b: bot() });
+    expect(sent[1]!.text).toContain("Crane now standing");
+    expect(await placements()).toEqual(["line", "line"]);
+  });
+
+  for (const [days, told] of [[6, true], [8, false]] as const) {
+    test(`a line from ${days} days ago ${told ? "told" : "no longer counts as telling"} it`, async () => {
+      await slot("08:00", [post("a", "Crane is up")]);
+      await sentDaysAgo(days);
+      await slot("13:00", [post("b", "Crane now standing")]);
+      expect(await placements()).toEqual(["line", told ? "repeat" : "line"]);
+      expect(sent.length).toBe(told ? 1 : 2);
+    });
+  }
+
+  for (const placement of ["more", "repeat"]) {
+    test(`a post that was only «${placement}» has not told it`, async () => {
+      await slot("08:00", [post("a", "Crane is up")]);
+      await getDb()`UPDATE held_alerts SET placement = ${placement}`;
+      await slot("13:00", [post("b", "Crane now standing")]);
+      expect(await placements()).toEqual([placement, "line"]);
+    });
+  }
+
+  test("only stories told before: nothing is sent and the rows are closed", async () => {
+    await slot("08:00", [post("a", "Crane is up")]);
+    expect(await slot("13:00", [post("b", "Crane now standing"), post("c", "Crane at last")])).toEqual({ digests: 0, notices: 0, failed: 0 });
+    expect(sent.length).toBe(1);
+    expect((await states()).map((s) => s.slice(1, 3))).toEqual([[true, false], [true, false], [true, false]]);
+  });
+
+  test("no X post due: the model is not asked", async () => {
+    let asked = 0;
+    const embed = async () => (asked++, [1]);
+    await slot("08:00", [post("a", "Crane is up"), post("b", "Tide is high")], { type: "news", embed });
+    expect([asked, sent.length]).toEqual([0, 1]);
+  });
+
+  /** Two posts about one story and an old one by its link: links alone still find the last. */
+  const withoutVectors = async (embed: Parameters<typeof sendDueDigests>[3]) => {
+    await slot("08:00", [post("a", "Crane is up")]);
+    await sentDaysAgo(2);
+    const result = await slot("13:00", [post("b", "Crane now standing"), post("c", "Tide is high"), post("d", "Mast", { url: "https://example.com/a" })], { embed });
+    expect(result).toEqual({ digests: 1, notices: 0, failed: 0 });
+    expect(sent[1]!.text).toMatch(/Crane now standing[\s\S]*Tide is high[\s\S]*Left out: 1 story/);
+    expect(await placements()).toEqual(["line", "line", "line", "repeat"]);
+    expect((await states()).map((s) => s.slice(1))).toEqual(Array.from({ length: 4 }, () => [true, false, true, 0]));
+  };
+  for (const [name, embed] of [["throws", async () => { throw new Error("invented"); }], ["gives null", async () => null]] as const) {
+    test(`a model that ${name} costs the comparison, never the message`, async () => {
+      await withoutVectors(embed);
+      expect(logged).toEqual([expect.stringContaining("links alone")]);
+    });
+  }
+
+  test("a model that never answers is given up after 20 seconds", async () => {
+    const real = globalThis.setTimeout;
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...args: []) => real(fn, ms === 20_000 ? 0 : ms, ...args)) as typeof setTimeout);
+    await withoutVectors(() => new Promise(() => {})).finally(() => spy.mockRestore());
+    expect(logged).toEqual([expect.stringContaining("no answer from the model in 20 s")]);
+  });
+
+  test("earlier lines that cannot be read cost their stories, never the message", async () => {
+    await slot("08:00", [post("a", "Crane is up")]);
+    const read = spyOn(heldAlerts, "listPostsListedSince").mockRejectedValue(new Error("invented"));
+    const result = await slot("13:00", [post("b", "Crane now standing")]).finally(() => read.mockRestore());
+    expect([result.failed, sent.length, logged]).toEqual([0, 2, [expect.stringContaining("could not be read")]]);
+  });
+});
+
 describe("the sound", () => {
   const briefing = (over: Parameters<typeof makeScheduledTask>[0] = {}) =>
     saveScheduledTask(makeScheduledTask({ userId: USER, botName: "harbourbot", taskType: "briefing", ...over }));

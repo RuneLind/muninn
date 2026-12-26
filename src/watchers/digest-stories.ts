@@ -1,0 +1,88 @@
+/**
+ * Which X posts of a digest tell one story, and which stories the owner has had. No database:
+ * the caller reads the earlier lines. Two posts are one story when they have the same link or
+ * their headlines are alike, by the vectors of a small local model.
+ */
+import { generateEmbedding } from "../ai/embeddings.ts";
+import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
+import { linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
+
+const log = getLog("watchers", "digest");
+
+/** Two headlines this alike tell one story. */
+const SAME_STORY = 0.72;
+/** What every pair of a story must reach, so that a chain of half-alike posts does not become one. */
+const NEAR_STORY = 0.68;
+/** Above any likeness of two vectors, so posts with one link are always joined first. */
+const SAME_LINK = 2;
+/** For all the vectors of one digest. A claim is given up after ten minutes. */
+const COMPARE_LIMIT_MS = 20_000;
+
+/** A text's vector of length 1, or null when the model has none. */
+export type Embed = (text: string) => Promise<number[] | null>;
+
+/** A post that was a line in an earlier digest. */
+export interface EarlierLine {
+  headline: string | null;
+  url: string | null;
+}
+
+/** Only an X row with a headline has a story to compare. */
+export const hasStory = (r: DigestAlert): r is DigestAlert & { headline: string } => r.watcherType === "x" && !!r.headline?.trim();
+
+/** The stories among `rows`. Never throws because of `embed`: without every vector, links alone decide. */
+export async function findStories(rows: readonly DigestAlert[], earlier: readonly EarlierLine[], embed: Embed = generateEmbedding): Promise<DigestStory[]> {
+  const posts = rows.filter(hasStory);
+  if (posts.length === 0) return [];
+  const vectors = posts.length + earlier.length > 1 ? await vectorsOf([...posts, ...earlier], embed) : new Map<string, number[]>();
+  const alike = (a: EarlierLine, b: EarlierLine): number => {
+    if (a.url && b.url && linkKey(a.url) === linkKey(b.url)) return SAME_LINK;
+    const [v, w] = [vectors.get(a.headline ?? ""), vectors.get(b.headline ?? "")];
+    return v && w ? v.reduce((sum, x, i) => sum + x * w[i]!, 0) : 0;
+  };
+
+  const pairs = posts
+    .flatMap((a, i) => posts.slice(i + 1).map((b) => ({ a, b, likeness: alike(a, b) })))
+    .filter((p) => p.likeness >= SAME_STORY)
+    .sort((p, q) => q.likeness - p.likeness);
+  const storyOf = new Map(posts.map((p) => [p, [p]]));
+  for (const { a, b } of pairs) {
+    const [A, B] = [storyOf.get(a)!, storyOf.get(b)!];
+    if (A === B || !A.every((x) => B.every((y) => alike(x, y) >= NEAR_STORY))) continue;
+    A.push(...B);
+    for (const y of B) storyOf.set(y, A);
+  }
+  return [...new Set(storyOf.values())].map((story) => ({
+    posts: story,
+    told: story.some((p) => earlier.some((line) => alike(p, line) >= SAME_STORY)),
+  }));
+}
+
+/** Each headline's vector; none at all when one is missing, fails or the limit passes. */
+async function vectorsOf(lines: readonly EarlierLine[], embed: Embed): Promise<Map<string, number[]>> {
+  const vectors = new Map<string, number[]>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let over = false;
+  const all = async () => {
+    for (const headline of new Set(lines.map((l) => l.headline).filter((h) => h?.trim()) as string[])) {
+      if (over) return;
+      const vector = await embed(headline);
+      if (!vector) throw new Error("the model gave no vector");
+      vectors.set(headline, vector);
+    }
+  };
+  try {
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer from the model in ${COMPARE_LIMIT_MS / 1000} s`)), COMPARE_LIMIT_MS);
+    });
+    await Promise.race([all(), limit]);
+    return vectors;
+  } catch (err) {
+    log.warn("Alert digest: headlines not compared, stories go by their links alone: {error}", { error: loggedError(err) });
+    return new Map();
+  } finally {
+    over = true;
+    clearTimeout(timer);
+  }
+}

@@ -27,8 +27,17 @@ export type DigestAlert = AlertClaim &
     "watcherType" | "watcherName" | "sender" | "subject" | "headline" | "url" | "score" | "urgency" | "body" | "queuedAt"
   >;
 
+/** X posts that tell one story, in any order. */
+export interface DigestStory {
+  posts: readonly DigestAlert[];
+  /** A line of an earlier digest told it. */
+  told: boolean;
+}
+
 export interface DigestInput {
   rows: readonly DigestAlert[];
+  /** What {@link rows} holds of X posts with a headline, by story. Absent: each post stands alone. */
+  stories?: readonly DigestStory[];
   /** Links that were a line in an earlier digest today. */
   listedUrls: ReadonlySet<string>;
   slotAt: number; // epoch ms
@@ -40,68 +49,96 @@ export interface AlertDigest {
   markdown: string | null;
   /** Every input row in input order, as `markHeldAlertsSent` takes them. */
   placed: (AlertClaim & { placement: AlertPlacement })[];
+  /** Stories left out because the owner has had them. */
+  toldBefore: number;
+}
+
+/** What one line stands for. */
+interface Entry {
+  /** The rows the line tells; without a line, each counts in "+N more". */
+  rows: readonly DigestAlert[];
+  line: () => string;
 }
 
 /** A null type takes every type no other group names. */
-const GROUPS: readonly { type: string | null; heading: string; cap: number; byScore: boolean }[] = [
-  { type: "email", heading: "\u{1F4E8} **Mail**", cap: 8, byScore: false },
-  { type: "x", heading: "\u{1D54F} **X**", cap: 5, byScore: true },
-  { type: "anthropic", heading: "\u{1F9E0} **Anthropic**", cap: 4, byScore: true },
-  { type: null, heading: "\u{1F514} **Other**", cap: 4, byScore: false },
+const GROUPS: readonly { type: string | null; heading: string; cap: number; scored: boolean }[] = [
+  { type: "email", heading: "\u{1F4E8} **Mail**", cap: 8, scored: false },
+  { type: "x", heading: "\u{1D54F} **X**", cap: 5, scored: true },
+  { type: "anthropic", heading: "\u{1F9E0} **Anthropic**", cap: 4, scored: true },
+  { type: null, heading: "\u{1F514} **Other**", cap: 4, scored: false },
 ];
 
 /** The heading a watcher type's alerts get in a digest. */
 export const digestHeading = (watcherType: string) => (GROUPS.find((g) => g.type === watcherType) ?? GROUPS.at(-1)!).heading;
 
-export function buildAlertDigest({ rows, listedUrls, slotAt, timeZone }: DigestInput): AlertDigest {
+export function buildAlertDigest({ rows, stories = [], listedUrls, slotAt, timeZone }: DigestInput): AlertDigest {
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const seen = new Set([...listedUrls].map(linkKey));
+  const [left, fresh] = [[] as DigestStory[], [] as DigestStory[]];
+  for (const s of stories) (s.told || s.posts.some((p) => p.url && seen.has(linkKey(p.url))) ? left : fresh).push(s);
+  /** A new story's best post speaks for it; the others are repeats of it. */
+  const postsOf = new Map(fresh.map((s) => [[...s.posts].sort(byScore)[0]!, s.posts.length]));
+  const inStory = new Set(stories.flatMap((s) => s.posts));
   /** The first copy of a link in group and line order; every later one is a repeat. */
   const isNew = ({ url }: DigestAlert) => !url || (!seen.has(linkKey(url)) && !!seen.add(linkKey(url)));
-  const groups = GROUPS.map((g) => ({ ...g, rows: sortGroup(g, rows).filter(isNew), lines: [] as string[] })).filter((g) => g.rows.length > 0);
+  const groups = GROUPS.map((g) => {
+    const kept = sortGroup(g, rows).filter((r) => (postsOf.has(r) || !inStory.has(r)) && isNew(r));
+    const alone = (r: DigestAlert): Entry => ({ rows: [r], line: () => alertLine(r, clock, postsOf.get(r)) });
+    const runs = new Map(kept.map((r) => [r, failedTestRun(r)] as const).filter((e): e is [DigestAlert, FailedRun] => e[1] !== null));
+    const entries = kept.filter((r) => !runs.has(r)).map(alone);
+    // Last among the lines, but never past the cap.
+    if (runs.size > 0) entries.splice(g.cap - 1, 0, { rows: [...runs.keys()], line: () => failedRunsLine(runs) });
+    return { ...g, entries, lines: [] as string[] };
+  }).filter((g) => g.entries.length > 0);
   const compose = () =>
     [
       `**Alerts ${clock.format(slotAt)}**`,
       ...groups.map((g) => {
-        const more = g.rows.length - g.lines.length;
+        const more = g.entries.slice(g.lines.length).reduce((n, e) => n + e.rows.length, 0);
         return [g.heading, ...g.lines, ...(more > 0 ? [`+${more} more`] : [])].join("\n");
       }),
+      ...(left.length > 0 ? [`Left out: ${left.length} ${left.length === 1 ? "story" : "stories"} you have had before`] : []),
     ].join("\n\n");
 
   // Every group starts as its heading and "+N more", so a line is only ever added to a digest that counts every row.
   for (const g of groups) {
-    for (const row of g.rows.slice(0, g.cap)) {
-      g.lines.push(alertLine(row, clock));
+    for (const entry of g.entries.slice(0, g.cap)) {
+      g.lines.push(entry.line());
       if (formatTelegramHtmlChunks(compose()).length === 1) continue;
       g.lines.pop();
       break;
     }
   }
 
-  const listed = new Set(groups.flatMap((g) => g.rows.slice(0, g.lines.length)));
-  const kept = new Set(groups.flatMap((g) => g.rows));
+  const listed = new Set(groups.flatMap((g) => g.entries.slice(0, g.lines.length).flatMap((e) => e.rows)));
+  const kept = new Set(groups.flatMap((g) => g.entries.flatMap((e) => e.rows)));
   const placement = (r: DigestAlert): AlertPlacement => (listed.has(r) ? "line" : kept.has(r) ? "more" : "repeat");
   return {
     markdown: groups.length > 0 ? compose() : null,
     placed: rows.map((r) => ({ id: r.id, claimedAt: r.claimedAt, placement: placement(r) })),
+    toldBefore: left.length,
   };
 }
 
 /** No score sorts last; finite, so two of them differ by 0 and not NaN. */
 const scoreOf = (r: DigestAlert) => r.score ?? -Number.MAX_VALUE;
 
-const linkKey = (url: string) => normalizeDestinationUrl(url) ?? url;
+const byScore = (a: DigestAlert, b: DigestAlert) => scoreOf(b) - scoreOf(a);
+
+/** What a link points at: two links with one key are one. */
+export const linkKey = (url: string) => normalizeDestinationUrl(url) ?? url;
 
 function sortGroup(g: (typeof GROUPS)[number], rows: readonly DigestAlert[]): DigestAlert[] {
   const named = (type: string) => GROUPS.some((o) => o.type === type);
   return rows
     .filter((r) => (g.type === null ? !named(r.watcherType) : r.watcherType === g.type))
-    .sort((a, b) => (g.byScore ? scoreOf(b) - scoreOf(a) : a.queuedAt - b.queuedAt));
+    .sort(g.scored ? byScore : (a, b) => a.queuedAt - b.queuedAt);
 }
 
 /** One row as one line. The mark also keeps the block parser from reading the text as a heading or a list. */
-function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat): string {
-  const mark = row.urgency === "high" ? "\u{1F534} " : row.urgency === "medium" ? "\u{1F7E1} " : "• ";
+function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat, posts = 1): string {
+  const mark = markOf([row]);
+  const tail = posts > 1 ? ` (${posts} posts)` : "";
   // An X or Anthropic body can be one block about many posts, so it is never the line.
   const isBlock = row.watcherType === "x" || row.watcherType === "anthropic";
   const texts =
@@ -110,10 +147,68 @@ function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat): string {
       : [row.headline ?? "", isBlock ? "" : row.body];
   let text = "";
   for (const raw of [...texts, `${row.watcherName}, queued ${clock.format(row.queuedAt)}`]) {
-    text = lineText(raw, MAX_LINE - mark.length);
+    text = lineText(raw, MAX_LINE - mark.length - tail.length);
     if (/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) break;
   }
-  return mark + (row.url ? `[${text}](${linkTarget(row.url)})` : text);
+  return mark + (row.url ? `[${text}](${linkTarget(row.url)})` : text) + tail;
+}
+
+/** The highest urgency among the rows. */
+const markOf = (rows: readonly DigestAlert[]) =>
+  rows.some((r) => r.urgency === "high") ? "\u{1F534} " : rows.some((r) => r.urgency === "medium") ? "\u{1F7E1} " : "• ";
+
+interface FailedRun {
+  repo: string; // owner/name
+  title: string;
+  /** A run on a branch, not on a pull request. */
+  branch: boolean;
+}
+
+/** GitHub's mail about a failed test run, or null. The title is the sender's text and can hold
+ *  ` - ` and brackets, so the workflow ends at the first ` - ` and the commit is the last bracket. */
+function failedTestRun({ watcherType, sender, subject }: DigestAlert): FailedRun | null {
+  if (watcherType !== "email" || !subject || !sender) return null;
+  if ((/<([^<>]*)>\s*$/.exec(sender)?.[1] ?? sender).trim().toLowerCase() !== "notifications@github.com") return null;
+  const [start, repo, pr] = /^\[([\w.-]+\/[\w.-]+)\] (PR r|R)un failed: /.exec(subject) ?? [];
+  const end = / \([0-9a-f]{7,40}\)$/.exec(subject)?.index;
+  if (!start || !repo || end === undefined) return null;
+  const run = subject.slice(start.length, end);
+  const split = run.indexOf(" - ");
+  const workflow = run.slice(0, Math.max(split, 0)).replace(/, Attempt #\d+$/, "");
+  const title = run.slice(split + 3).trim();
+  if (!title || !/^ci$|(?<![\p{L}\p{N}])tests?(?![\p{L}\p{N}])/iu.test(workflow)) return null;
+  return { repo, title, branch: pr === "R" };
+}
+
+/** Room every name on the failed-run line can count on; one or two names may take more. */
+const RUN_NAME = 60;
+
+/** All of a digest's failed test runs as one line: branches first, then by how often. */
+function failedRunsLine(runs: ReadonlyMap<DigestAlert, FailedRun>): string {
+  const all = [...runs.values()];
+  const names = [...Map.groupBy(all, (r) => JSON.stringify([r.branch, r.repo, r.title])).values()]
+    .sort(([a, ...as], [b, ...bs]) => Number(b!.branch) - Number(a!.branch) || bs.length - as.length);
+  const repos = new Set(all.map((r) => r.repo));
+  const short = (repo: string) => repo.split("/")[1]!;
+  // Two owners can each have a repository of one name.
+  const repoName = new Set([...repos].map(short)).size === repos.size ? short : (repo: string) => repo;
+
+  let line = `${markOf([...runs.keys()])}Tests failed ${all.length === 1 ? "once" : `${all.length} times`}: `;
+  let rest = all.length;
+  const most = names.length === 1 ? MAX_LINE : names.length === 2 ? 1.5 * RUN_NAME : RUN_NAME;
+  for (const [i, same] of names.entries()) {
+    const { repo, title, branch } = same[0]!;
+    const before = (i > 0 ? ", " : "") + (repos.size > 1 ? `${repoName(repo)} ` : "") + (branch ? "" : "«");
+    const after = (branch ? "" : "»") + (same.length > 1 ? ` (${same.length})` : "");
+    const left = rest - same.length;
+    const room = MAX_LINE - line.length - before.length - after.length - (left > 0 ? ` and ${left} more`.length : 0);
+    const name = lineText(title, Math.max(RUN_NAME, Math.min(room, most))) || "untitled";
+    if (name.length > room) break;
+    line += before + name + after;
+    rest = left;
+  }
+  // Each name is clean alone, but two of them can make formatting together.
+  return plain(rest > 0 ? `${line} and ${rest} more` : line);
 }
 
 /** A model's or a sender's text as at most `max` characters of one line that renders as written. */

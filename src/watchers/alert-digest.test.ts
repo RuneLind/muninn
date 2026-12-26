@@ -133,6 +133,148 @@ describe("buildAlertDigest: links listed once", () => {
   });
 });
 
+describe("buildAlertDigest: failed test runs", () => {
+  const HARBOUR = "example/harbour";
+  let sha = 0xa000000;
+  const failed = (title: string, { pr = true, repo = HARBOUR, workflow = "CI", ...over }: Partial<DigestAlert> & { pr?: boolean; repo?: string; workflow?: string } = {}) =>
+    row({
+      sender: "Kim Dock <notifications@github.com>", urgency: "medium", body: `**Fra:** GitHub — ${title}`,
+      subject: `[${repo}] ${pr ? "PR run" : "Run"} failed: ${workflow} - ${title} (${(sha++).toString(16)})`, ...over,
+    });
+  const times = (n: number, title: string, over?: Parameters<typeof failed>[1]) => Array.from({ length: n }, () => failed(title, over));
+  const mailLines = (rows: DigestAlert[]) => digest(rows).lines.slice(3);
+
+  test("share one line, branches first, then by count; every mail is told", () => {
+    const { lines, count } = digest([
+      ...times(2, "Show the tide table"), ...times(3, "Keep the harbour list short"), failed("Paint the crane"), ...times(2, "main", { pr: false }),
+    ]);
+    expect(lines.slice(3)).toEqual(["🟡 Tests failed 8 times: main (2), «Keep the harbour list short» (3), «Show the tide table» (2), «Paint the crane»"]);
+    expect(count).toEqual({ line: 8, more: 0, repeat: 0 });
+  });
+
+  test("one alone, and the mark of the most urgent", () => {
+    expect(mailLines([failed("Show the tide table")])).toEqual(["🟡 Tests failed once: «Show the tide table»"]);
+    expect(mailLines([failed("main", { pr: false, urgency: "low" })])).toEqual(["• Tests failed once: main"]);
+    expect(mailLines([failed("main", { pr: false }), failed("main", { pr: false, urgency: "high" })])).toEqual(["🔴 Tests failed 2 times: main (2)"]);
+  });
+
+  test("nine ordinary mails: seven, then the line, then the rest", () => {
+    const { lines, count } = digest([...times(3, "main", { pr: false }), ...Array.from({ length: 9 }, (_, k) => row({ body: `Fra: Berth no ${k}` }))]);
+    expect(lines.slice(3)).toEqual([...Array.from({ length: 7 }, (_, k) => `• Berth no ${k}`), "🟡 Tests failed 3 times: main (3)", "+2 more"]);
+    expect(count).toEqual({ line: 10, more: 2, repeat: 0 });
+  });
+
+  test("from two repositories, each name has its own; from two owners of one name, the owner too", () => {
+    expect(mailLines([failed("main", { pr: false }), failed("main", { pr: false, repo: "example/quay" }), ...times(2, "Paint the crane", { repo: "example/quay" })])).toEqual([
+      "🟡 Tests failed 4 times: harbour main, quay main, quay «Paint the crane» (2)",
+    ]);
+    expect(mailLines([failed("main", { pr: false }), failed("main", { pr: false, repo: "guest/harbour" })])).toEqual([
+      "🟡 Tests failed 2 times: example/harbour main, guest/harbour main",
+    ]);
+  });
+
+  test("what does not fit is counted, and a long name is cut", () => {
+    const [line] = mailLines([...times(2, "main", { pr: false }), ...Array.from({ length: 12 }, (_, k) => failed(`${k} ${"quay and crane ".repeat(9)}`))]);
+    expect(line).toMatch(/^🟡 Tests failed 14 times: main \(2\), «0 quay [^»]*…», «1 quay [^»]*…», «2 quay [^»]*…» and 9 more$/);
+    const title = "Read the tide table before the crane is moved to the other quay today";
+    expect(mailLines([failed(title), failed(`${title}, too`)])).toEqual([`🟡 Tests failed 2 times: «${title}», «${title}, too»`]);
+    // `digest` checks the length: some of these fill the line to its last place.
+    for (let n = 20; n < 60; n++) mailLines(Array.from({ length: 9 }, (_, k) => failed(`${k}${"x".repeat(n)}`)));
+    const [alone] = mailLines([failed("crane ".repeat(60))]);
+    expect(alone).toEndWith("…»");
+    expect(alone!.length).toBeGreaterThan(230);
+  });
+
+  test("a title keeps its own dashes and brackets, and a workflow its attempt", () => {
+    expect(mailLines([failed("Berth 7 - the crane (part 2)", { workflow: "ci, Attempt #2" }), failed("Berth 7 - the crane (part 2)", { workflow: "Nightly tests" })])).toEqual([
+      "🟡 Tests failed 2 times: «Berth 7 - the crane (part 2)» (2)",
+    ]);
+  });
+
+  test("a title that tries to be formatting is text, alone and together with the next", () => {
+    expect(mailLines([failed("[win](https://example.com/a) **big** <b>`x`</b>")])).toEqual(["🟡 Tests failed once: «(win)(example.com) big x»"]);
+    expect(mailLines([failed("*a"), failed("b*"), failed("<b></b>")])).toEqual([expect.stringMatching(/^🟡 Tests failed 3 times: «\*?a», «b\*?», «untitled»$/)]);
+  });
+
+  for (const [name, over] of <[string, Partial<DigestAlert>][]>[
+    ["a deploy", { subject: "[example/harbour] Run failed: Deploy - main (a1b2c3d)" }],
+    ["a workflow that only holds the letters", { subject: "[example/harbour] Run failed: Latest news - main (a1b2c3d)" }],
+    ["a deploy whose branch is named for tests", { subject: "[example/harbour] Run failed: Deploy - tests - main (a1b2c3d)" }],
+    ["a subject with more after it", { subject: "[example/harbour] Run failed: CI - main (a1b2c3d) again" }],
+    ["a reply", { subject: "Re: [example/harbour] Run failed: CI - main (a1b2c3d)" }],
+    ["another sender", { sender: "notifications@github.com <kim@example.com>" }],
+    ["no sender", { sender: null }],
+  ]) test(`stays an ordinary line: ${name}`, () => expect(mailLines([failed("main", { pr: false, body: "Fra: Crane Co", ...over })])).toEqual(["🟡 Crane Co"]));
+
+  test("the bare address is GitHub too", () => {
+    expect(mailLines([failed("main", { pr: false, sender: "Notifications@GitHub.com" })])).toEqual(["🟡 Tests failed once: main"]);
+  });
+});
+
+describe("buildAlertDigest: stories", () => {
+  const tail = "Left out: 1 story you have had before";
+
+  test("several posts are one line: the best one's, with their number; the others are repeats", () => {
+    const [a, b, c, d] = [post(1, { score: 0.2 }), post(2, { score: 0.9 }), post(3, { score: 0.5 }), post(4, { score: 0.7 })];
+    const { html, placements } = digest([a, b, c, d], { stories: [{ posts: [a, b, c], told: false }, { posts: [d], told: false }] });
+    expect(html).toEndWith('<b>X</b>\n• <a href="https://example.com/p/2">Post 2</a> (3 posts)\n• <a href="https://example.com/p/4">Post 4</a>');
+    expect(placements).toEqual(["repeat", "line", "repeat", "line"]);
+  });
+
+  test("a story told before is left out and counted once, on the last line", () => {
+    const [a, b, c, d] = [post(1), post(2), post(3), post(4)];
+    const stories = [{ posts: [a, b], told: true }, { posts: [c], told: false }, { posts: [d], told: true }];
+    const { html, placements } = digest([a, b, c, d, row({ watcherType: "news", body: "Tide" })], { stories });
+    expect(html).toEndWith("• Tide\n\nLeft out: 2 stories you have had before");
+    expect(placements).toEqual(["repeat", "repeat", "line", "repeat", "line"]);
+    expect(digest([a, c], { stories: [{ posts: [a], told: true }, stories[1]!] }).html).toEndWith(`\n\n${tail}`);
+  });
+
+  test("a link listed earlier today, in any group, is a story told before", () => {
+    const [a, b] = [post(1), post(2)];
+    const { html, placements } = digest([a, b], { listedUrls: new Set([a.url!]), stories: [{ posts: [a], told: false }, { posts: [b], told: false }] });
+    expect(placements).toEqual(["repeat", "line"]);
+    expect(html).toEndWith(tail);
+  });
+
+  test("«+N more» counts stories", () => {
+    const posts = Array.from({ length: 14 }, (_, k) => post(k, { score: -k }));
+    const stories = Array.from({ length: 7 }, (_, k) => ({ posts: [posts[k]!, posts[k + 7]!], told: false }));
+    const { lines, count } = digest(posts, { stories });
+    expect(lines.at(-1)).toBe("+2 more");
+    expect(count).toEqual({ line: 5, more: 2, repeat: 7 });
+  });
+
+  test("only stories told before: nothing to send, and it says how many", () => {
+    const [a, b] = [post(1), post(2)];
+    const built = buildAlertDigest({ rows: [a, b], stories: [{ posts: [a, b], told: true }], listedUrls: new Set(), slotAt: SLOT, timeZone: "Europe/Oslo" });
+    expect([built.markdown, built.toldBefore, built.placed.map((p) => p.placement)]).toEqual([null, 1, ["repeat", "repeat"]]);
+  });
+
+  test("a full message has room for the last line, and a story's number stays within its line", () => {
+    const long = (k: number) => `${k} ${"quay and crane ".repeat(30)}`;
+    let withTail = 0;
+    for (let pad = 0; pad < 240; pad += 7) {
+      const xs = Array.from({ length: 8 }, (_, k) => post(k, { headline: long(k) }));
+      const { html, lines } = digest(
+        [
+          ...Array.from({ length: 9 }, () => row({ body: long(1) })), ...xs, row({ watcherType: "news", body: "a".repeat(pad) }),
+          ...Array.from({ length: 6 }, (_, k) => post(k, { watcherType: "anthropic", url: `https://example.com/a/${k}`, headline: long(k) })),
+        ],
+        { stories: [{ posts: [xs[0]!], told: true }, { posts: xs.slice(1, 3), told: false }, ...xs.slice(3).map((x) => ({ posts: [x], told: false }))] },
+      );
+      expect(lines.some((l) => l.endsWith("…</a> (2 posts)"))).toBe(true);
+      withTail += Number(html.endsWith(tail));
+    }
+    expect(withTail).toBe(35);
+  });
+
+  test("without stories, posts about one thing each keep their line, as before", () => {
+    const { html } = digest([post(1, { headline: "The crane is up" }), post(2, { headline: "The crane is up!" })]);
+    expect(html).toBe('<b>Alerts 13:00</b>\n\n𝕏 <b>X</b>\n• <a href="https://example.com/p/1">The crane is up</a>\n• <a href="https://example.com/p/2">The crane is up!</a>');
+  });
+});
+
 describe("buildAlertDigest: line text", () => {
   const lineOf = (over: Partial<DigestAlert>) => digest([row(over)]).lines.at(-1)!;
   /** A text of the Other group, as it reads once rendered. */
