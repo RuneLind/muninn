@@ -32,8 +32,7 @@ export function sumFactcheckStyles(): string {
     .sum-fc-meta { font-size: 12px; color: var(--text-secondary); }
     .sum-fc-stale {
       font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
-      /* Darkened toward --text-primary: plain --status-warning on its own
-         tint measured 2.48:1 in the light theme. */
+      /* Darkened toward --text-primary, because it lies on its own tint. */
       color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary));
       border: 1px solid color-mix(in srgb, var(--status-warning) 45%, transparent);
       background: color-mix(in srgb, var(--status-warning) 14%, transparent);

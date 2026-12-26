@@ -1368,7 +1368,7 @@ export function chartViewCss(scope: string): string {
     ${scope} .vc-bar { display: block; min-width: 0; }
     ${scope} .vc-num { font-size: 0.85em; color: var(--text-soft); font-variant-numeric: tabular-nums; min-width: 0; }
     ${scope} .vc-svg { display: block; width: 100%; height: 1.1rem; overflow: visible; }
-    ${scope} .vc-track { fill: none; stroke: var(--text-muted); stroke-width: 1px; }
+    ${scope} .vc-track { fill: none; stroke: var(--text-faint); stroke-width: 1px; }
     ${scope} .vc-value { fill: var(--accent); }
     ${scope} .vc-band { fill: var(--tone-warn); }
     ${scope} .vc-hold { fill: none; stroke: var(--accent); stroke-width: 1.5px; stroke-dasharray: 3 2; }
@@ -1377,7 +1377,7 @@ export function chartViewCss(scope: string): string {
     ${scope} .vc-zero { stroke: var(--text-secondary); stroke-width: 1px; }
     ${scope} .vc-point { stroke: var(--accent); stroke-width: 3px; }
     ${scope} .vc-span { stroke: var(--accent); stroke-width: 8px; }
-    ${scope} .vc-rule { grid-column: 1 / -1; border-top: 1px solid var(--text-muted); }
+    ${scope} .vc-rule { grid-column: 1 / -1; border-top: 1px solid var(--text-faint); }
     ${scope} .vc-total { font-weight: 600; }
     ${scope} .vc-gap { color: var(--tone-warn); }
     ${scope} .vc-verdict { display: block; font-weight: 600; }
@@ -1391,7 +1391,7 @@ export function chartViewCss(scope: string): string {
     ${scope} .vc-steps { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-rows: 9rem auto; column-gap: 0.4rem; }
     ${scope} .vc-yaxis { position: relative; font-size: 0.75em; color: var(--text-soft); min-width: 2.5rem; }
     ${scope} .vc-ylab { position: absolute; inset-inline-end: 0; transform: translateY(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
-    ${scope} .vc-area { min-width: 0; border-inline-start: 1px solid var(--text-muted); border-block-end: 1px solid var(--text-muted); }
+    ${scope} .vc-area { min-width: 0; border-inline-start: 1px solid var(--text-faint); border-block-end: 1px solid var(--text-faint); }
     ${scope} .vc-area .vc-svg { height: 100%; }
     ${scope} .vc-xaxis { grid-column: 2; position: relative; height: 1.4em; font-size: 0.75em; color: var(--text-soft); }
     ${scope} .vc-xlab { position: absolute; top: 0.15em; transform: translateX(-50%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
@@ -1509,7 +1509,7 @@ export function questionTableCss(scope: string): string {
     /* The scroll margin holds the focus ring. */
     ${scope} .qp-tick {
       grid-column: 1; scroll-margin: 5px; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
-      font: inherit; font-size: 0.85em; line-height: 1; color: var(--on-accent); background: var(--bg-panel); border: 2px solid var(--text-muted);
+      font: inherit; font-size: 0.85em; line-height: 1; color: var(--on-accent); background: var(--bg-panel); border: 2px solid var(--text-faint);
     }
     ${scope} .qp-tick[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); }
     ${scope} .qp-tick[aria-pressed="true"]::before { content: "✓"; }
@@ -1676,10 +1676,10 @@ export function ruleTreeCss(scope: string): string {
     ${s} .rt-kort[hidden] { display: none; }
     ${s} .rt-list { list-style: none; margin: 0; padding: 0; }
     ${s} ol.rt-list { list-style: decimal inside; }
-    ${s} .rt-list .rt-list { margin-inline-start: 0.55rem; padding-inline-start: 0.9rem; border-inline-start: 1px solid var(--text-muted); }
+    ${s} .rt-list .rt-list { margin-inline-start: 0.55rem; padding-inline-start: 0.9rem; border-inline-start: 1px solid var(--text-faint); }
     ${s} .rt-node { position: relative; margin: 0.3rem 0; }
     ${s} .rt-list .rt-list > .rt-node::before {
-      content: ""; position: absolute; inset-inline-start: -0.9rem; top: 0.8em; width: 0.7rem; border-top: 1px solid var(--text-muted);
+      content: ""; position: absolute; inset-inline-start: -0.9rem; top: 0.8em; width: 0.7rem; border-top: 1px solid var(--text-faint);
     }
     ${s} .rt-row {
       display: inline-block; max-width: 100%; box-sizing: border-box; padding: 0.1rem 0.45rem; border-radius: 6px;
@@ -1691,7 +1691,7 @@ export function ruleTreeCss(scope: string): string {
     ${s} .rt-tone-warn > .rt-row { border-inline-start-color: var(--tone-warn); background: var(--tint-warning); }
     ${s} .rt-tone-info > .rt-row { border-inline-start-color: var(--tone-info); background: var(--tint-info); }
     ${s} .rt-tone-muted > .rt-row { border-inline-start-color: var(--text-soft); background: var(--tint-neutral); }
-    ${s} .rt-case { display: inline-block; max-width: 100%; padding: 0 0.3rem; border: 1px solid var(--text-muted); border-radius: 4px; font-size: 0.85em; }
+    ${s} .rt-case { display: inline-block; max-width: 100%; padding: 0 0.3rem; border: 1px solid var(--text-faint); border-radius: 4px; font-size: 0.85em; }
     /* The pick is screen-only: print shows the tree unpicked, as it hides the picker. */
     @media not print {
       ${s} .rt-picked .rt-off > .rt-row { color: var(--text-soft); border-style: dashed; background: none; }

@@ -918,14 +918,14 @@ function buildWikiPageCss(): string {
        (a 16.25px line box) so the row reads as one line when the title is one. */
     /* The type ICON: one fixed 14px lead column on every row (wiki-type-icon.ts),
        centred on the title's first 16.25px line. Coloured with the type dot's
-       own tokens, so plan/archive stay dim and explainer amber. */
-    .wiki-type-icon { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1px; color: var(--text-disabled); }
+       own tokens, but a grey one is stronger than the dot: no word stands beside it. */
+    .wiki-type-icon { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1px; color: var(--text-faint); }
     .wiki-type-icon.ti-concept { color: var(--accent); }
     .wiki-type-icon.ti-entity { color: var(--status-cyan); }
     .wiki-type-icon.ti-source { color: var(--status-info); }
     .wiki-type-icon.ti-analysis { color: var(--status-magenta); }
     .wiki-type-icon.ti-explainer { color: var(--status-warning); }
-    .wiki-type-icon.ti-note { color: var(--text-disabled); }
+    .wiki-type-icon.ti-note { color: var(--text-faint); }
     .wiki-list-item .wiki-list-meta { margin-top: 2px; }
     .wiki-list-item .wiki-status { margin-top: 1px; }
     .wiki-list-item .wiki-followup-flag { margin-top: 2px; }
@@ -2189,8 +2189,7 @@ function buildWikiPageCss(): string {
 
     /* Connections' issue section (tracker wikis only). Each status pill paints
        its own opaque ground; every pill ink measures >= 5.3:1 on it in both
-       themes (e2e/wiki-tracker-connections.spec.ts), where --status-* and
-       --text-muted measured 3.0-4.52:1. */
+       themes (e2e/wiki-tracker-connections.spec.ts). */
     .wiki-conn-issues .wiki-conn-title { display: flex; align-items: center; gap: 8px; }
     .wiki-issue-row {
       padding: 6px 8px; margin: 0 0 6px; border-radius: 6px;
@@ -2472,10 +2471,9 @@ function buildWikiPageCss(): string {
        Every colour is a page token, so both themes follow one set of
        declarations. The text a reader must READ sits at --text-muted or above
        (measured ≥ 4.5:1 in both themes, the provenance strip's own floor), and
-       a timeline DATE is such text: it appears nowhere else on the step, so the
-       --text-faint it shipped at (2.50:1 dark, 2.62:1 light) was a number the
-       reader is asked for and cannot make out. --text-faint is left to the
-       strip's \`·\` separators, which are decoration and carry aria-hidden. */
+       a timeline DATE is such text: it appears nowhere else on the step.
+       --text-faint is left to the strip's \`·\` separators, which are decoration and carry
+       aria-hidden. */
     .wiki-series-head {
       margin-top: 8px; padding-top: 7px;
       border-top: 1px solid var(--border-primary);

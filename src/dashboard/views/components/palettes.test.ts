@@ -471,6 +471,8 @@ describe("a grey mark is weaker than a coloured one", () => {
     card: source("./wiki-head-card.ts"),
     header: source("./wiki-quiet-header.ts"),
     format: source("../../../format/component-styles.ts"),
+    tryRule: source("../../../format/try-rule-view.ts"),
+    limit: source("../../../format/case-limit-view.ts"),
     story: source("../../../format/story-view.ts"),
     trace: source("./search-trace-detail.ts"),
     memory: source("./memory-panel.ts"),
@@ -480,23 +482,35 @@ describe("a grey mark is weaker than a coloured one", () => {
     chat: chatStyles(),
     diagram: diagramClassStyles("${s}"),
   };
-  /** Mark, the coloured token beside it, and the surface when it is not the panel. */
-  const GREY_MARKS: [keyof typeof css, string, string, string?][] = [
-    ["card", ".wiki-hc-cell", "--accent-light"],
+  type Beside = { on?: string; over?: Record<string, number>; why?: string };
+  /** How much stronger than --accent the grey may be. */
+  const NEXT_IS_TOO_PALE = { over: { light: 0.3, dark: 0.8 }, why: "the next paler grey is at 3.1 to 3.7; main has 0.9 more in Dark" };
+  /** The same against --accent-hover, which fills the marks that are on. */
+  const DARK_FILL = { over: { dark: 1.8 }, why: "the fill is dark in Dark; main has 1.8 to 2.0 more" };
+  /** Mark, the coloured token it stands beside, the surface when it is not the panel, and how much stronger it may be. */
+  const GREY_MARKS: [keyof typeof css, string, string, Beside?][] = [
+    ["card", ".wiki-hc-cell", "--accent", NEXT_IS_TOO_PALE],
     ["card", ".wiki-hc-spark i.lvl-0", "--accent-light"],
-    ["format", ".pc-dot", "--accent-light"],
+    ["format", ".pc-dot", "--accent", NEXT_IS_TOO_PALE],
     ["format", ".pc-stop::before", "--accent"],
+    ["format", ".rt-list .rt-list", "--tone-warn"],
+    ["format", ".rt-list .rt-list > .rt-node::before", "--tone-warn"],
     ["format", ".rt-leaf > .rt-row", "--tone-warn"],
-    ["format", ".qv-dot", "--accent-light"],
-    ["format", ".qv-step", "--accent-light"],
+    ["format", ".rt-case", "--accent-hover", DARK_FILL],
+    ["format", ".qp-tick", "--accent-hover", { on: "--bg-surface", ...DARK_FILL }],
+    ["format", ".qv-dot", "--accent-hover", DARK_FILL],
+    ["format", ".qv-step", "--accent-hover", { on: "--bg-surface", ...DARK_FILL }],
+    ["format", ".vc-track", "--accent", NEXT_IS_TOO_PALE],
+    ["format", ".vc-rule", "--accent", NEXT_IS_TOO_PALE],
+    ["format", ".vc-area", "--accent", NEXT_IS_TOO_PALE],
+    ["tryRule", ".try-field", "--accent", { on: "--bg-surface", ...NEXT_IS_TOO_PALE }],
+    ["limit", ".cbl-marks", "--accent", NEXT_IS_TOO_PALE],
     ["story", ".st-lines path, ${s} .st-line path", "--accent"],
     ["story", ".st-lines .st-head", "--accent"],
     ["story", '${off(".st-box", " > rect")}', "--accent"],
     ["header", ".wiki-sl-dot", "--accent"],
     ["wiki", ".wiki-status-dot", "--accent"],
     ["wiki", ".wiki-shelf-dot.st-quiet", "--tone-good"],
-    ["wiki", ".wiki-type-icon", "--accent"],
-    ["wiki", ".wiki-type-icon.ti-note", "--accent"],
     ["wiki", ".wiki-type-dot", "--accent"],
     ["wiki", ".wiki-atlas-swatch", "--accent"],
     ["wiki", ".type-note", "--accent"],
@@ -505,32 +519,81 @@ describe("a grey mark is weaker than a coloured one", () => {
     ["wiki", ".wiki-atlas-step.ghost .wiki-atlas-num", "--accent"],
     ["wiki", ".wiki-atlas-gap", "--accent"],
     ["memory", ".mg-goal-dot.cancelled", "--accent"],
-    ["gardener", ".gard-backlog .bk-meter-fill", "--accent"],
+    ["gardener", ".gard-backlog .bk-meter-fill", "--accent", { on: "--bg-inset" }],
     ["ledger", ".lg-slept", "--status-error"],
-    ["trace", ".stt-conf-noise", "--status-cyan", "--bg-inset"],
-    ["trace", ".stt-conf-leg-noise::before", "--status-cyan", "--bg-inset"],
+    ["trace", ".stt-conf-noise", "--status-cyan", { on: "--bg-inset" }],
+    ["trace", ".stt-conf-leg-noise::before", "--status-cyan", { on: "--bg-inset" }],
     ["bench", ".lw-bar.kind-event", "--accent"],
     ["chat", ".thread-item-dot", "--accent"],
-    ["chat", ".jira-card-pending", "--accent-light", "--bg-surface"],
-    ["diagram", ".a-default", "--status-magenta", "--bg-surface"],
-    ["diagram", ".m-default", "--status-magenta", "--bg-surface"],
-    ["diagram", ".c-external", "--status-magenta", "--bg-surface"],
-    ["diagram", ".s-external", "--status-magenta", "--bg-surface"],
+    ["chat", ".jira-card-pending", "--accent", { on: "--bg-surface", ...NEXT_IS_TOO_PALE }],
+    ["diagram", ".a-default", "--status-magenta", { on: "--bg-surface" }],
+    ["diagram", ".m-default", "--status-magenta", { on: "--bg-surface" }],
+    ["diagram", ".c-external", "--status-magenta", { on: "--bg-surface" }],
+    ["diagram", ".s-external", "--status-magenta", { on: "--bg-surface" }],
   ];
-  /** The grey a rule paints its mark with. */
-  const greyOf = (text: string, selector: string) => {
-    const body = new RegExp(`\\n\\s*(?:\\$\\{\\w+\\} )?${RegExp.escape(selector)} ?\\{([^}]*)`).exec(`\n${text}`)?.[1] ?? "";
-    const grey = /(?:background|border(?:-[a-z-]+)?|stroke|fill|color|--sc): (?:[\d.]+px [a-z]+ )?var\((--text-[a-z]+)\)/.exec(body)?.[1];
-    if (!grey) throw new Error(`no grey in ${selector} {${body}`);
-    return grey;
+  /** The greys a mark is painted with. Of several rules with this selector the last wins, as in the browser. */
+  const greysOf = (text: string, selector: string) => {
+    const own = text.replace(/\n {4}@media \(forced-colors: active\) \{[\s\S]*?\n {4}\}/g, "");
+    const rules = [...`\n${own}`.matchAll(new RegExp(`\\n\\s*(?:\\$\\{\\w+\\} )?${RegExp.escape(selector)} ?\\{([^}]*)`, "g"))].map((m) => m[1]!).join(";");
+    const painted = new Map<string, string>();
+    for (const [, property, value] of rules.matchAll(/(?<![\w-])((?:background|border|stroke|fill|color|--sc)(?:-[a-z-]+)?): ([^;]+)/g)) {
+      const name = property!.replace(/-color$/, "");
+      if (/-(radius|width|style)$/.test(name)) continue;
+      if (name === "border") for (const side of [...painted.keys()]) if (side.startsWith("border-")) painted.delete(side);
+      painted.set(name, /^(?:[\d.]+px [a-z]+ )?var\((--text-(?:muted|dim|faint|disabled))\)/.exec(value!)?.[1] ?? "");
+    }
+    // `color` paints an icon; beside another grey it is the letters.
+    const letters = painted.get("color");
+    painted.delete("color");
+    const greys = [...new Set(painted.values())].filter(Boolean);
+    if (greys.length === 0 && letters) greys.push(letters);
+    if (greys.length === 0) throw new Error(`no grey in ${selector} {${rules}}`);
+    return greys;
   };
+
+  test("the last rule of a selector wins, and each side of a border counts", () => {
+    expect(greysOf(".a { background: var(--text-faint); }\n.b { x: y }\n.a { background: var(--text-muted); }", ".a")).toEqual(["--text-muted"]);
+    expect(greysOf(".a { border-left: 1px solid var(--text-faint); border-bottom: 1px solid var(--text-muted); }", ".a")).toEqual(["--text-faint", "--text-muted"]);
+    expect(() => greysOf(".a { border-left: 1px solid var(--text-faint); }\n.a { border-color: var(--accent); }", ".a")).toThrow();
+  });
 
   for (const { id, tokens } of THEME_SETS) {
     test(`${id}: beside the colour it was weaker than`, () => {
-      expect(GREY_MARKS.flatMap(([file, selector, than, ground = "--bg-panel"]) => {
-        const [grey, coloured] = [greyOf(css[file], selector), than].map((t) => contrastRatio(colorOf(tokens, t), colorOf(tokens, ground)));
-        return grey! < coloured! ? [] : [`${selector}: ${grey!.toFixed(2)}, ${than} ${coloured!.toFixed(2)}`];
+      expect(GREY_MARKS.flatMap(([file, selector, than, { on = "--bg-panel", over = {} } = {}]) => {
+        const strength = (token: string) => contrastRatio(colorOf(tokens, token), colorOf(tokens, on));
+        const more = over[id] ?? 0;
+        return greysOf(css[file], selector).map(strength).filter((grey) => !(grey < strength(than) + more))
+          .map((grey) => `${selector}: ${grey.toFixed(2)}, ${than} ${strength(than).toFixed(2)}${more ? ` and ${more} more` : ""}`);
       })).toEqual([]);
+    });
+
+    // Not an idle dot: the icon alone says what kind of page the row is.
+    test(`${id}: the grey icon of a page's type at 3:1 on the open page's row`, () => {
+      const share = /var\(--accent\) (\d+)%, transparent/.exec(ruleOf(wiki, ".wiki-list-item.active"))![1]!;
+      const ground = chip(tokens, "--accent", Number(share) / 100, "--bg-panel");
+      expect(under(3, [".wiki-type-icon", ".wiki-type-icon.ti-note"].flatMap((name) => greysOf(wiki, name).map((grey) => ({ name, ink: colorOf(tokens, grey), ground }))))).toEqual([]);
+    });
+  }
+});
+
+describe("the dot after a worked date", () => {
+  const wiki = source("../wiki-page.ts");
+  const AMBER: Record<PaletteBase, string> = { light: "#b45309", dark: "#fbbf24" };
+
+  test("is painted with --wiki-prov-warn, in the list and on a related page", () => {
+    for (const dot of [".wiki-list-meta.changed-since::after", ".wiki-rel-meta .wiki-rel-age.changed-since::after"]) {
+      expect(ruleOf(wiki, dot)).toContain("color: var(--wiki-prov-warn);");
+    }
+  });
+
+  for (const { id, base, tokens } of THEME_SETS) {
+    test(`${id}: keeps its amber`, () => {
+      const system = base === "light" ? "@media (prefers-color-scheme: light) { :root" : "\n    :root";
+      const set = [system, `html[data-theme="${base}"]`].map((sel) => {
+        const value = wiki.split(`${sel} { --wiki-prov-warn: `)[1]!.split(";", 1)[0]!;
+        return colorOf({ "--wiki-prov-warn": value, ...tokens }, "--wiki-prov-warn");
+      });
+      expect(set).toEqual([parseHex(AMBER[base]), parseHex(AMBER[base])]);
     });
   }
 });

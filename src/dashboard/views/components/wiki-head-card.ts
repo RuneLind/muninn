@@ -564,7 +564,7 @@ export function headCardCss(): string {
     .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
     .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
     /* A state with no colour of its own (proposed, ready, superseded, abandoned, none) is
-       --text-faint, so it does not outshine the states that have one. */
+       --text-faint. */
     .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-faint); }
     .wiki-hc-cell.plan-in-flight { background: var(--accent); }
     .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
