@@ -34,13 +34,13 @@ export function tracesListStyles(): string {
       font-size: 11px;
       font-weight: 500;
     }
-    .badge-ok { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--status-success); }
-    .badge-error { background: color-mix(in srgb, var(--status-error) 15%, transparent); color: var(--status-error); }
+    .badge-ok { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--ink-success); }
+    .badge-error { background: color-mix(in srgb, var(--status-error) 15%, transparent); color: var(--ink-error); }
     .badge-name { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
-    .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--status-warning); }
+    .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
 
     .tokens { color: var(--text-muted); font-size: 12px; }
-    .badge-tools { background: color-mix(in srgb, var(--status-tool) 15%, transparent); color: var(--status-tool); margin-left: 6px; }
+    .badge-tools { background: color-mix(in srgb, var(--status-tool) 15%, transparent); color: var(--ink-tool); margin-left: 6px; }
     .backend-cell { font-size: 12px; color: var(--text-muted); }
     .backend-connector { color: var(--accent-light); font-weight: 500; }
     .backend-model { color: var(--text-dim); }

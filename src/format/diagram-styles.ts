@@ -83,7 +83,7 @@ const RULES: readonly (readonly [string, string])[] = [
   ],
   [
     ".c-external",
-    "fill: color-mix(in srgb, var(--text-muted) 10%, var(--bg-surface)); stroke: var(--text-muted)"
+    "fill: color-mix(in srgb, var(--text-muted) 10%, var(--bg-surface)); stroke: var(--text-faint)"
   ],
   [
     ".t-primary",
@@ -99,31 +99,31 @@ const RULES: readonly (readonly [string, string])[] = [
   ],
   [
     ".t-frontend",
-    "fill: color-mix(in srgb, var(--status-cyan) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-cyan) 55%, var(--text-primary))"
   ],
   [
     ".t-backend",
-    "fill: color-mix(in srgb, var(--status-success) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-success) 55%, var(--text-primary))"
   ],
   [
     ".t-database",
-    "fill: color-mix(in srgb, var(--status-magenta) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-magenta) 55%, var(--text-primary))"
   ],
   [
     ".t-cloud",
-    "fill: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary))"
   ],
   [
     ".t-security",
-    "fill: color-mix(in srgb, var(--status-error) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-error) 55%, var(--text-primary))"
   ],
   [
     ".t-messagebus",
-    "fill: color-mix(in srgb, var(--status-tool) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-tool) 55%, var(--text-primary))"
   ],
   [
     ".t-external",
-    "fill: color-mix(in srgb, var(--text-muted) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--text-faint) 55%, var(--text-primary))"
   ],
   [
     ".semantic-sigil",
@@ -163,11 +163,11 @@ const RULES: readonly (readonly [string, string])[] = [
   ],
   [
     ".s-external",
-    "color: var(--text-muted)"
+    "color: var(--text-faint)"
   ],
   [
     ".a-default",
-    "stroke: var(--text-muted); fill: none"
+    "stroke: var(--text-faint); fill: none"
   ],
   [
     ".a-emphasis",
@@ -183,7 +183,7 @@ const RULES: readonly (readonly [string, string])[] = [
   ],
   [
     ".m-default",
-    "fill: var(--text-muted)"
+    "fill: var(--text-faint)"
   ],
   [
     ".m-emphasis",

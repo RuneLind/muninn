@@ -82,7 +82,7 @@ export function searchResultsStyles(): string {
       font-size: 11px;
       font-weight: 500;
     }
-    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--status-cyan); }
+    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
 
     .result-title {
       font-size: 14px;

@@ -91,7 +91,7 @@ export async function renderIndexingPage(): Promise<string> {
     .rel-dim { color: var(--text-soft); }
 
     /* Running badge (duration column) — reuses the shared pulse dot, tinted info. */
-    .run-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--status-info); }
+    .run-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-info); }
     .run-badge .pulse-dot { width: 7px; height: 7px; background: var(--status-info); }
 
     /* --- Expanded detail panel ---------------------------------------------- */
@@ -132,7 +132,7 @@ export async function renderIndexingPage(): Promise<string> {
     .bars-legend .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
     .bars-legend .md { color: var(--text-dim); }
 
-    .err-note { color: var(--status-warning); font-size: 12px; margin: 8px 0; }
+    .err-note { color: var(--ink-warning); font-size: 12px; margin: 8px 0; }
     .empty-msg { color: var(--text-faint); padding: 18px; text-align: center; }
   </style>
 </head>

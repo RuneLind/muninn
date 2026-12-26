@@ -43,7 +43,7 @@ export function agentsLedgerStyles(): string {
     .lg-row > * { border-top: 1px solid var(--border-subtle); }
     .lg-job { color: var(--text-primary); }
     .lg-sub { font-size: 11px; color: var(--text-muted); }
-    .lg-bad { color: var(--status-error); font-weight: 600; }
+    .lg-bad { color: var(--ink-error); font-weight: 600; }
     .lg-table .lg-strip td { padding-top: 0; white-space: normal; }
     .lg-cells { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px; }
     .lg-cell { display: inline-block; width: 7px; height: 16px; border-radius: 2px; box-sizing: border-box; background: color-mix(in srgb, var(--text-muted) 40%, transparent); }
@@ -53,7 +53,7 @@ export function agentsLedgerStyles(): string {
     .lg-empty { background: none; border: 1.5px solid var(--status-warning); }
     .lg-skipped { height: 5px; }
     .lg-step { background: var(--status-warning); }
-    .lg-slept { background: none; border: 1.5px solid var(--text-dim); height: 10px; }
+    .lg-slept { background: none; border: 1.5px solid var(--text-disabled); height: 10px; }
     .lg-failed { background: var(--status-error); }
     .lg-unfinished { background: none; border: 1.5px dashed var(--status-info); }
     .lg-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 11px; color: var(--text-muted); }

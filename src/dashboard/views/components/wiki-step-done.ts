@@ -722,13 +722,13 @@ export function stepDoneStyles(): string {
     }
     .wiki-step-done-acts .wiki-step-done-go { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
     .wiki-step-done-acts button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
-    .wiki-step-done-err { color: var(--status-error); font-weight: 500; }
+    .wiki-step-done-err { color: var(--ink-error); font-weight: 500; }
     .wiki-step-done-err[hidden], .wiki-step-done-acts button[hidden] { display: none; }
     .${STEP_DONE_NOTE_CLASS} {
       margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px;
       border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-primary);
     }
-    .${STEP_DONE_NOTE_CLASS}[role="alert"] { color: var(--status-error); font-weight: 500; }
+    .${STEP_DONE_NOTE_CLASS}[role="alert"] { color: var(--ink-error); font-weight: 500; }
     /* The slot is a fixed box from first paint: it wraps with the row when
        Done goes in and never again, so a chip landing, or none, moves nothing
        (e2e/wiki-step-checks.spec.ts, thirty rows at five widths). The chip is

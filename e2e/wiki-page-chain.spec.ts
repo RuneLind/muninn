@@ -147,7 +147,7 @@ test.describe("<PageChain>: the path (D5)", () => {
     expect(await dotColour(page, 0)).toBe(await token(page, "--status-success"));
     expect(await dotColour(page, 1)).toBe(await token(page, "--accent"));
     expect(await dotColour(page, 2)).toBe(await token(page, "--status-warning"));
-    expect(await dotColour(page, 3)).toBe(await token(page, "--text-muted"));
+    expect(await dotColour(page, 3)).toBe(await token(page, "--text-faint"));
     // Only the dot takes the colour: no rail rule for a state class tints the stop (`.plan-shipped` does).
     for (let i = 0; i < 4; i++) expect(await stops(page).nth(i).evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
     // The open page: marked, no link to itself. The `[label](path)` item is a link like the wikilinks.
@@ -175,7 +175,7 @@ test.describe("<PageChain>: the path (D5)", () => {
     await expect(missing).toHaveClass(/\bpc-missing\b/);
     await expect(missing.locator(".pc-label")).toHaveText("Borte");
     await expect(missing.locator("a")).toHaveCount(0);
-    expect(await dotColour(page, 4)).toBe(await token(page, "--text-muted"));
+    expect(await dotColour(page, 4)).toBe(await token(page, "--text-faint"));
   });
 
   test("at 390 px the path turns vertical: each date under its dot's bottom, beside it; the connector unbroken and readable on the dark panel", async ({ page }) => {

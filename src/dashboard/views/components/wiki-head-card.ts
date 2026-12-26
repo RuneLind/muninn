@@ -530,7 +530,7 @@ export function headCardCss(): string {
     .wiki-hc-spark { display: inline-flex; align-items: flex-end; gap: 1px; height: 14px; }
     /* Heights by shade; a session day carries an underline in the accent. */
     .wiki-hc-spark i { display: block; width: 3px; border-radius: 1px; background: var(--accent-light); }
-    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-muted); }
+    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-faint); }
     .wiki-hc-spark i.lvl-1 { height: 4px; } .wiki-hc-spark i.lvl-2 { height: 7px; }
     .wiki-hc-spark i.lvl-3 { height: 10px; } .wiki-hc-spark i.lvl-4 { height: 14px; }
     .wiki-hc-spark i.sess { box-shadow: 0 2px 0 var(--accent); }
@@ -564,8 +564,8 @@ export function headCardCss(): string {
     .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
     .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
     /* A state with no colour of its own (proposed, ready, superseded, abandoned, none) is
-       --text-muted, which holds 4.5:1 as text and so 3:1 as a graphic. */
-    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-muted); }
+       --text-faint. */
+    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-faint); }
     .wiki-hc-cell.plan-in-flight { background: var(--accent); }
     .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
     .wiki-hc-cell.plan-shipped { background: var(--status-success); }

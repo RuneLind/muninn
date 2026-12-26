@@ -47,7 +47,7 @@ export function connectorPanelStyles(): string {
       background: var(--bg-surface);
     }
     .connector-card-actions button.delete-btn:hover {
-      color: var(--status-error);
+      color: var(--ink-error);
       background: color-mix(in srgb, var(--status-error) 10%, transparent);
     }
     .connector-card-desc {
@@ -66,15 +66,15 @@ export function connectorPanelStyles(): string {
     }
     .connector-type-badge.claude-cli {
       background: color-mix(in srgb, var(--status-info) 15%, transparent);
-      color: var(--status-info);
+      color: var(--ink-info);
     }
     .connector-type-badge.copilot-sdk {
       background: color-mix(in srgb, var(--status-magenta) 15%, transparent);
-      color: var(--status-magenta);
+      color: var(--ink-magenta);
     }
     .connector-type-badge.openai-compat {
       background: color-mix(in srgb, var(--status-success) 15%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
     }
     .connector-card-fields {
       display: grid;

@@ -122,7 +122,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      border: 1.5px solid var(--text-faint);
+      border: 1.5px solid var(--text-disabled);
       box-sizing: border-box;
       flex-shrink: 0;
     }
@@ -333,13 +333,13 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       background: var(--bg-elevated);
       border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--bg-page));
       font-size: 11.5px;
-      color: var(--text-faint);
+      color: var(--text-soft);
     }
     .msg-head-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .msg-head-name { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .msg-head-model { font-family: var(--mono); color: var(--text-soft); }
     .msg-head-sep { opacity: .4; }
-    .msg-head-time { font-family: var(--mono); color: var(--text-faint); margin-left: auto; }
+    .msg-head-time { font-family: var(--mono); color: var(--text-soft); margin-left: auto; }
     .msg-body { white-space: pre-wrap; }
     .msg-feedback {
       display: flex;
@@ -423,8 +423,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .je-note { font-size: 11px; color: var(--text-muted); line-height: 1.45; }
     .je-msgwrap { min-height: 0; }
     .je-msg { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
-    .je-msg-err { color: var(--status-error); }
-    a.je-msg-ok, .je-msg-ok { color: var(--status-success); }
+    .je-msg-err { color: var(--ink-error); }
+    a.je-msg-ok, .je-msg-ok { color: var(--ink-success); }
 
     /* ── The Jira draft card ───────────────────────────────────────────────── */
     /* Appended UNDER the bot bubble whose turn produced it — the message itself
@@ -443,7 +443,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: normal;
     }
     .jira-card-failed { border-left-color: var(--status-error); }
-    .jira-card-pending { border-left-color: var(--text-muted); }
+    .jira-card-pending { border-left-color: var(--text-faint); }
     .jira-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     .jira-card-title { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .jira-card-kind {
@@ -472,7 +472,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border-bottom: 1px solid var(--border-primary);
       padding: 8px 0;
     }
-    .jira-card-error { font-size: 12.5px; line-height: 1.5; color: var(--status-error); }
+    .jira-card-error { font-size: 12.5px; line-height: 1.5; color: var(--ink-error); }
     .jira-card-hint { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
     .jira-card-badges { display: flex; flex-wrap: wrap; gap: 6px; }
     .jira-card-badge {
@@ -481,17 +481,17 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .jira-card-badge-ok {
       border-color: color-mix(in srgb, var(--status-success) 45%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
     }
     /* --status-warning, from shared-styles.ts. There is no --status-warn: with
        that name the fallback did all the work and the badge ignored the theme. */
     .jira-card-badge-warn {
       border-color: color-mix(in srgb, var(--status-warning) 45%, transparent);
-      color: var(--status-warning);
+      color: var(--ink-warning);
     }
     .jira-card-badge-err {
       border-color: color-mix(in srgb, var(--status-error) 45%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
     }
     .jira-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .jira-card-btn {
@@ -499,10 +499,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       padding: 3px 10px; cursor: pointer; background: var(--bg-panel); color: var(--text-secondary);
     }
     .jira-card-btn:hover { border-color: var(--accent); color: var(--accent-light, var(--accent)); }
-    .jira-card-saved { font-size: 12px; color: var(--status-success); font-weight: 600; }
+    .jira-card-saved { font-size: 12px; color: var(--ink-success); font-weight: 600; }
     .jira-card-msg { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; }
-    .jira-card-msg-err { color: var(--status-error); }
-    .jira-card-msg-ok { color: var(--status-success); }
+    .jira-card-msg-err { color: var(--ink-error); }
+    .jira-card-msg-ok { color: var(--ink-success); }
 
     /* The one thread-level notice for drafts no bubble can carry. */
     .jira-card-notice {
@@ -663,18 +663,18 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     /* status palette — reused by both the run-status badge and per-handoff badge */
     .dev-run-status-neutral, .dev-run-hstatus-neutral, .dev-run-spec-draft { color: var(--text-dim, var(--text-muted)); }
     .dev-run-status-info, .dev-run-hstatus-info, .dev-run-spec-approved { color: var(--accent-light, var(--accent)); }
-    .dev-run-status-warn { color: var(--status-warn, #f59e0b); }
-    .dev-run-status-green, .dev-run-hstatus-green, .dev-run-spec-verified { color: var(--status-success, #4ade80); }
-    .dev-run-status-red, .dev-run-hstatus-red { color: var(--status-error, #ef4444); }
+    .dev-run-status-warn { color: var(--ink-warning); }
+    .dev-run-status-green, .dev-run-hstatus-green, .dev-run-spec-verified { color: var(--ink-success, #4ade80); }
+    .dev-run-status-red, .dev-run-hstatus-red { color: var(--ink-error, #ef4444); }
     .dev-run-stale {
-      color: var(--status-warn, #f59e0b);
-      border-color: color-mix(in srgb, var(--status-warn, #f59e0b) 50%, transparent);
+      color: var(--ink-warning);
+      border-color: color-mix(in srgb, var(--status-warning) 50%, transparent);
     }
     .dev-run-exhausted {
       margin-top: 6px;
       font-size: 12px;
       font-weight: 600;
-      color: var(--status-error, #ef4444);
+      color: var(--ink-error, #ef4444);
     }
     .dev-run-resend {
       padding: 2px 10px;
@@ -781,7 +781,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-wiki-earlier-item.current { color: var(--text-muted); cursor: default; }
     .chat-wiki-earlier-more { font-size: 11px; color: var(--text-muted); }
     .chat-wiki-closed { margin-top: 4px; color: var(--text-muted); }
-    .chat-wiki-error { margin-top: 4px; color: var(--status-error, #e5534b); }
+    .chat-wiki-error { margin-top: 4px; color: var(--ink-error, #e5534b); }
     .chat-wiki-error[hidden] { display: none; }
     .chat-explain-chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border-primary); background: var(--bg-surface); color: var(--text-primary); text-decoration: none; vertical-align: bottom; }
     .chat-explain-chip:hover { border-color: var(--accent, #58a6ff); }
@@ -792,7 +792,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       padding: 8px 12px;
       border-radius: 8px;
       font-size: 13px;
-      color: var(--status-error, #e5534b);
+      color: var(--ink-error, #e5534b);
       border: 1px solid color-mix(in srgb, var(--status-error, #e5534b) 45%, transparent);
       background: color-mix(in srgb, var(--status-error, #e5534b) 10%, transparent);
     }
@@ -1088,7 +1088,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-info-label { color: var(--text-faint); }
     .ins-info-value { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
     .ins-info-value-mono { font-family: var(--mono); font-size: 12px; }
-    .ins-info-value-cache { color: var(--status-success); }
+    .ins-info-value-cache { color: var(--ink-success); }
     .ins-info-value-cost { color: var(--accent-light); }
     .ins-info-detail {
       color: var(--text-faint);
@@ -1196,10 +1196,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     /* Tints via color-mix over the status color (like .ins-tag) so they adapt to
        both themes — fixed --tint-* vars are dark-only and break on light theme. */
     .agt-b-neutral { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text-muted); }
-    .agt-b-info { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--status-info); }
-    .agt-b-warn { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--status-warning); }
-    .agt-b-green { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--status-success); }
-    .agt-b-red { background: color-mix(in srgb, var(--status-error) 16%, transparent); color: var(--status-error); }
+    .agt-b-info { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--ink-info); }
+    .agt-b-warn { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
+    .agt-b-green { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
+    .agt-b-red { background: color-mix(in srgb, var(--status-error) 16%, transparent); color: var(--ink-error); }
     .agt-row {
       background: var(--bg-surface);
       border: 1px solid var(--border-primary);
@@ -1218,7 +1218,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: nowrap;
       flex: 1;
     }
-    .agt-latest { font-size: 11.5px; color: var(--status-cyan); margin-top: 6px; line-height: 1.4; }
+    .agt-latest { font-size: 11.5px; color: var(--ink-cyan); margin-top: 6px; line-height: 1.4; }
     .agt-latest.muted { color: var(--text-dim); font-style: italic; }
     .agt-pip {
       width: 6px;
@@ -1268,10 +1268,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border-radius: 4px;
       margin-right: 5px;
     }
-    .tl-kind.tl-discovery { color: var(--status-cyan); background: color-mix(in srgb, var(--status-cyan) 16%, transparent); }
+    .tl-kind.tl-discovery { color: var(--ink-cyan); background: color-mix(in srgb, var(--status-cyan) 16%, transparent); }
     .tl-kind.tl-decision { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 16%, transparent); }
-    .tl-kind.tl-blocker { color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 16%, transparent); }
-    .tl-kind.tl-milestone { color: var(--status-success); background: color-mix(in srgb, var(--status-success) 16%, transparent); }
+    .tl-kind.tl-blocker { color: var(--ink-warning); background: color-mix(in srgb, var(--status-warning) 16%, transparent); }
+    .tl-kind.tl-milestone { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 16%, transparent); }
     .tl-meta { font-family: var(--mono); font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
     .tl-empty { color: var(--text-faint); font-size: 12px; font-style: italic; padding: 6px 0; }
 
@@ -1388,7 +1388,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-mcp-collerr {
       padding: 4px 6px;
       font-size: 11px;
-      color: var(--status-warning);
+      color: var(--ink-warning);
       background: color-mix(in srgb, var(--status-warning) 9%, transparent);
       border-radius: 4px;
       margin-bottom: 6px;
@@ -1399,7 +1399,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       padding: 7px 9px;
       font-size: 11.5px;
       line-height: 1.4;
-      color: var(--status-error);
+      color: var(--ink-error);
       background: color-mix(in srgb, var(--status-error) 9%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-error) 22%, transparent);
       border-radius: 6px;
