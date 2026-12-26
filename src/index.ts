@@ -682,7 +682,7 @@ async function shutdown() {
   // Before the kill below, so that the next video in line starts no new reader.
   stopSlideTextReader?.();
   // Media children run in their own process groups, out of reach of the
-  // terminal's Ctrl-C: kill them first, before the waits below.
+  // terminal's Ctrl-C: kill them before the waits below.
   killLiveProcessGroups();
   stopScheduler();
   stopStaleHandoffSweep();

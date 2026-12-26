@@ -7,7 +7,7 @@
  *
  * Per second the size of the picture that was read, and the lines on it, each
  * with its box (left, top, width, height) in thousandths of the picture. `[]`
- * is a slide that was read and has no text. An entry counts only while the
+ * is a slide on which the reader found none. An entry counts only while the
  * slide has that size: another picture may be kept at the same second. The size
  * and not the time, which a copy of the folder changes.
  *
@@ -46,6 +46,16 @@ export type ReadPictures = (paths: string[]) => Promise<(ReadLine[] | null)[]>;
 /** A place on the picture in thousandths. The Mac's reader gives boxes that reach over the edge. */
 const thousandths = (x: number) => Math.min(1000, Math.max(0, Math.round(x * 1000)));
 
+/**
+ * The Mac's reader takes a capital I at the end of a word for a small l:
+ * on 5,365 saved slides «OpenAl» stood 383 times and «OpenAI» 71. Only forms
+ * that are nearly always wrong are put right; «Il» and «El» are words.
+ */
+const withCapitalI = (text: string) =>
+  text
+    .replace(/(?<![\p{Lu}\p{N}])Al(?=s?(?![\p{L}\p{N}]))/gu, "AI")
+    .replace(/(?<![\p{L}\p{N}])([UC])l(?![\p{L}\p{N}])/gu, "$1I");
+
 /** The lines kept of what the reader found on one slide. */
 export function slideLines(read: readonly ReadLine[]): SlideLine[] {
   return read
@@ -53,8 +63,7 @@ export function slideLines(read: readonly ReadLine[]): SlideLine[] {
     .map(({ t, b: [x, y, w, h] }) => {
       const left = thousandths(x);
       const top = thousandths(y);
-      // The Mac's reader takes the capital I of «AI» for an l.
-      return [t.replace(/(?<![\p{L}\p{N}])Al(?![\p{L}\p{N}])/gu, "AI"), left, top, thousandths(x + w) - left, thousandths(y + h) - top];
+      return [withCapitalI(t), left, top, thousandths(x + w) - left, thousandths(y + h) - top];
     });
 }
 
@@ -181,6 +190,7 @@ export async function storeSlideText(
   const stored = read.length;
   if (stored === 0) return { stored, unread };
   // The known entries go last: one that has come meanwhile is of the picture there now.
+  // Two processes that write at once can still lose an entry; the next run reads it again.
   const entries = Object.fromEntries([...read, ...(await loadEntries(source, id, root))]);
   const file = join(frameDirFor(source, id, root), TEXT_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
@@ -201,10 +211,14 @@ const READER_START_MS = 5 * 60_000;
 const READER_PER_PICTURE_MS = 2_000;
 
 /** The real reader. Only a Mac has it. */
-export const readWithMac: ReadPictures = async (paths) => {
+export const readWithMac: ReadPictures = (paths) =>
+  readWithProgram(["/usr/bin/osascript", "-l", "JavaScript", READER_SCRIPT], paths, READER_START_MS + paths.length * READER_PER_PICTURE_MS);
+
+/** Runs `program` with the paths after it. It prints one JSON line per picture. */
+export async function readWithProgram(program: string[], paths: string[], timeoutMs: number): ReturnType<ReadPictures> {
   const { stdout, stderr, exitCode } = await runProc(
-    ["/usr/bin/osascript", "-l", "JavaScript", READER_SCRIPT, ...paths],
-    READER_START_MS + paths.length * READER_PER_PICTURE_MS,
+    [...program, ...paths],
+    timeoutMs,
     "slide text reader",
     // The caller reports the timeout, once.
     { processGroup: true, quietTimeout: true },
@@ -218,7 +232,7 @@ export const readWithMac: ReadPictures = async (paths) => {
   } catch {
     throw new Error("the reader's answer is not JSON");
   }
-};
+}
 
 /** Read the slides of one video that have no text yet. */
 export async function readSlideText(
