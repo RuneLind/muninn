@@ -3,9 +3,13 @@
  * timer, an event listener or an abort listener (architecture review 2026-11,
  * F47). The `unhandledRejection` handler beside it covers promises only.
  *
- * After boot: log at error with the stack and keep running, the rejection
+ * After boot: log at error and keep running, the rejection
  * backstop's policy (a single background failure must never take down the bot).
  * Before boot: log and exit 1, so a boot that fails still stops the process.
+ *
+ * What the line says is `loggedThrow`'s matter: the stack, but on the shared
+ * instance only until the server takes requests (`markServing`), which is some
+ * seconds before boot is complete. After that a turn's text could be in it.
  *
  * Measured on Bun 1.3.10: once an `uncaughtException` handler is installed, a
  * top-level throw in the main module and a rejected top-level await are both

@@ -9,6 +9,9 @@ import { parseExceptions, scanSource, scanTurn, TURN_PATHS } from "./error-text-
 
 const ROOT = path.join(import.meta.dir, "..", "..");
 const ALLOWLIST = "scripts/error-text-log-allowlist.txt";
+const WHAT_TO_DO = `A log call with an error's text in it: write loggedError(err) for the error, or loggedText(text) for another text of the turn (src/observability/logged-error.ts).
+Change the count in ${ALLOWLIST} only when a call was removed, or when nothing of a chat turn can be in the text or the scan is wrong about it; say which in its reason. A raised count also hides the next call in that file.
+`;
 const caught = (body: string) => `const log = getLog("a");\ntry { f(); } catch (err) { ${body} }`;
 
 const WRITES: [string, string][] = [
@@ -31,6 +34,11 @@ const WRITES: [string, string][] = [
   ["what a child process wrote", `log.warn("x", { out: done.stderr.slice(0, 300) });`],
   ["other loggers", caught(`getLog("b").error("x", { m: err.message });\nopts.log.error("x", { m: err.message });\nconsole.error(err);\nlog[level]("x", { m: err.message });\nconst own = getLog("c");\nown.warn("x", { m: err.message });`)],
   ["a text in only one branch", caught(`log.error("x", { error: known ? "known" : err.message });`)],
+  ["what a callback on a list makes of it", caught(`log.warn("x", { all: errors.map((e) => e.body) });\nlog.warn("x", { all: err.errors.map((e) => e.body) });\nlist.forEach((e) => log.warn("x", { e }));\nlog.warn("x", { all: list.map((e) => String(e)) });\nlog.warn("x", { all: list.map((e) => e.toString()) });\nlog.warn("x", { all: list.map((e) => e.message) });`)],
+  ["a text in a list the callback is given", `f().catch((x) => [x].forEach((e) => log.warn("x", { body: e.body })));`],
+  ["a field of what another callback is given", `bus.on("failed", (e) => log.warn("x", { body: e.body }));`],
+  ["a parameter whose type can hold a text", `const say = (reason: string | null) => log.error("x", { reason });\nconst tell = (reason: "idle" | string) => log.error("x", { reason });\nconst ask = (detail?: Detail) => log.error("x", { detail });`],
+  ["an error behind a test on it", caught(`log.warn("x", { why: !err || err.body });\nlog.warn("x", { why: Boolean(err) && err.body });`)],
   ["one raw property beside a clean one", caught(`log.error("x", { error: loggedError(err), stack: err.stack });`)],
 ];
 
@@ -40,6 +48,9 @@ const CLEAN: [string, string][] = [
   ["the error's class, code and status", caught(`log.error("x", { name: err.name, code: err.code, status: err.status, size: err.message.length });`)],
   ["a test on the error", caught(`log.error("x", { busy: err instanceof BusyError, kind: err instanceof BusyError ? "busy" : "other", said: err.message !== "" });`)],
   ["a function that returns a number", `const rows = (err: unknown): number => 0;\nfunction late(err: unknown): boolean { return false; }\n${caught(`log.error("x", { n: rows(err), late: late(err) });`)}`],
+  ["a test on the error with ! or Boolean()", caught(`log.error("x", { failed: !!err, ok: !err, had: Boolean(err) });`)],
+  ["a parameter whose type is a number, a boolean or fixed words", `const stop = (reason: "idle" | "done", detail: number, cause?: boolean | null | 3) => log.info("x", { reason, detail, cause });`],
+  ["a field of an entry in a list", `log.info("x", { ids: entries.filter((e) => e.on).map((e) => e.id), names: entries.map((e) => e.name) });\nentries.forEach((e) => log.info("x", { id: e.id }));`],
   ["the user's message object", `bot.on("text", ({ message }) => log.info("x", { user: message.user }));\nconst { voice } = ctx.message;\nlog.info("x", { s: voice.duration, chat: ctx.message.chat });`],
   ["a value from a call whose error is caught apart", `const got = await f().catch((err) => { log.warn("x", { error: loggedError(err) }); return null; });\nlog.info("x", { got });`],
   ["another object's method of the same name", caught(`activity.push("error", err.message);\ntracer.error(err);\nMath.log(err.count);`)],
@@ -80,6 +91,6 @@ describe("the code a chat turn goes through", () => {
       const may = allowed.get(file)?.count ?? 0;
       return sites.length === may ? [] : [`${file}: ${sites.length} found, ${may} allowed. ${sites.map((s) => `:${s.line} ${s.text}`).join(", ")}`];
     });
-    expect(wrong, "take the text from loggedError, loggedText or loggedThrow (src/observability/logged-error.ts)").toEqual([]);
+    expect(wrong, WHAT_TO_DO).toEqual([]);
   });
 });

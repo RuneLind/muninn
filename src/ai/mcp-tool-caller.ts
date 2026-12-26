@@ -5,7 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { LOG_CODES, loggedError } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
@@ -50,28 +50,18 @@ const disconnectEpochs = new Map<string, number>();
 /** Clients this module closed to replace them: their pending calls may retry on the replacement. */
 const replacedClients = new WeakSet<Client>();
 
-/** A lost or silent server, with a code for the log that may not have the text (`loggedError`). */
-class McpServerError extends Error {
-  constructor(message: string, readonly code: "timed_out" | "connection_closed" | "not_connected", options?: ErrorOptions) {
-    super(message, options);
-    this.name = "McpServerError";
-  }
-}
-
-/** The MCP SDK gives both as a number. A server can answer -32001 for something else, but
- *  only the SDK's own timeout has `timeout` beside it. */
-function withServerCode(e: unknown): unknown {
-  if (!(e instanceof McpError)) return e;
-  if (e.code === ErrorCode.ConnectionClosed) return new McpServerError(e.message, "connection_closed", { cause: e });
-  const timedOut = e.code === ErrorCode.RequestTimeout && (e.data as { timeout?: unknown } | undefined)?.timeout !== undefined;
-  return timedOut ? new McpServerError(e.message, "timed_out", { cause: e }) : e;
+/** Marks the MCP SDK's own timeout for the log. A server can answer -32001 for something else, but
+ *  only the SDK's has `timeout` beside it. */
+function markTimeout(e: unknown): never {
+  const timedOut = e instanceof McpError && e.code === ErrorCode.RequestTimeout && (e.data as { timeout?: unknown } | undefined)?.timeout !== undefined;
+  throw timedOut ? Object.assign(e, { [LOG_CODES]: ["timed_out"] }) : e;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
     promise,
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new McpServerError(`${label} timed out after ${ms}ms`, "timed_out")), ms),
+      setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms}ms`), { code: "timed_out" })), ms),
     ),
   ]);
 }
@@ -219,7 +209,7 @@ export async function callTool(
   const key = connectionKey(botName, serverName);
   const conn = connections.get(key);
   if (!conn) {
-    throw new McpServerError(`Not connected to ${serverName} for bot ${botName}`, "not_connected");
+    throw Object.assign(new Error(`Not connected to ${serverName} for bot ${botName}`), { code: "not_connected" });
   }
 
   log.info("Calling tool {tool} on {server}", {
@@ -229,8 +219,7 @@ export async function callTool(
   });
 
   const call = (client: Client) =>
-    withTimeout(client.callTool({ name: toolName, arguments: args }), CALL_TIMEOUT_MS, `Tool call ${toolName}`)
-      .catch((e) => { throw withServerCode(e); });
+    withTimeout(client.callTool({ name: toolName, arguments: args }), CALL_TIMEOUT_MS, `Tool call ${toolName}`).catch(markTimeout);
 
   try {
     return await call(conn.client);
@@ -315,7 +304,7 @@ function isDeadHttpSession(conn: ActiveConnection, e: unknown): boolean {
 
 /** A call cut off because another call's reconnect closed this client on purpose. */
 function wasReplaced(conn: ActiveConnection, e: unknown): boolean {
-  return replacedClients.has(conn.client) && e instanceof McpServerError && e.code === "connection_closed";
+  return replacedClients.has(conn.client) && e instanceof McpError && e.code === ErrorCode.ConnectionClosed;
 }
 
 export async function disconnectServer(botName: string, serverName: string): Promise<void> {

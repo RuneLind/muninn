@@ -9,11 +9,14 @@
  *  - `.message` and `.stack` of anything;
  *  - a caught value (`catch (x)`, `.catch((x) => …)`, the second argument of `.then`, a handler of `.on("uncaught…")`);
  *  - a parameter, field or destructured name in `ERROR_NAMES`.
- * No text of an error: what a helper is given, a condition, an error's fields in `FACT_FIELDS`, and the
- * result of a function of the same file declared to return a number or a boolean.
+ * No text of an error: what a helper is given, a condition, `!x`, `Boolean(x)`, an error's fields in
+ * `FACT_FIELDS`, the result of a function of the same file declared to return a number or a boolean, a
+ * parameter whose type is a number, a boolean or fixed words, and a field of an entry in a list
+ * (`list.map((e) => e.id)`) that is not named as a list of errors.
  *
- * Not seen: an error's text under another name out of a function or a parameter, and a text from
- * the turn that is no error.
+ * Not seen: an error's text under another name out of a function or a parameter; one put on an object
+ * or in a list after it was made; a log method under another name (`const { warn } = log`);
+ * `log.with(…)`; a named handler in `.catch(handler)`; and a text from the turn that is no error.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -23,6 +26,8 @@ import { sourceFiles } from "./layers.ts";
 const COMPARES = new Set(["instanceof", "in", "===", "!==", "==", "!=", "<", ">", "<=", ">="]);
 /** What a log call's method is named. */
 const LEVELS = new Set(["trace", "debug", "info", "warn", "warning", "error", "fatal", "log"]);
+/** What an array method hands each entry to. */
+const LIST_METHODS = /^(?:map|filter|flatMap|forEach|some|every|find\w*|reduce\w*|sort|toSorted)$/;
 const HELPERS = new Set(["loggedError", "loggedText", "loggedThrow"]);
 
 /** Where a turn from the web, Slack or Telegram runs, and what runs for it when it is over. */
@@ -72,6 +77,24 @@ function isCaughtParam(p: ts.ParameterDeclaration): boolean {
     || (method === "on" && ts.isStringLiteralLike(args[0]!) && /^(?:uncaught|unhandled|error$)/.test(args[0].text));
 }
 
+/** The type is a number, a boolean or fixed words: nothing in it is an error's text. */
+function holdsNoText(t: ts.TypeNode | undefined): boolean {
+  if (!t) return false;
+  if (ts.isUnionTypeNode(t)) return t.types.every(holdsNoText);
+  return ts.isLiteralTypeNode(t) || t.kind === ts.SyntaxKind.NumberKeyword || t.kind === ts.SyntaxKind.BooleanKeyword;
+}
+
+/** The list whose method hands this callback its entries. */
+function listOf(p: ts.ParameterDeclaration): ts.Expression | null {
+  const call = p.parent.parent;
+  if (!isFn(p.parent) || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return null;
+  return LIST_METHODS.test(call.expression.name.text) ? call.expression.expression : null;
+}
+
+/** `e.id`: a field is read, not the value itself and not a method of it. */
+const readsField = (use: ts.Identifier): boolean =>
+  ts.isPropertyAccessExpression(use.parent) && !(ts.isCallExpression(use.parent.parent) && use.parent.parent.expression === use.parent);
+
 /** The expressions a name in this file stands for at `use`, and whether it is an error by itself. */
 function resolve(use: ts.Identifier): { caught: boolean; from: ts.Expression[] } | null {
   for (let scope: ts.Node | undefined = use.parent; scope; scope = scope.parent) {
@@ -85,7 +108,10 @@ function resolve(use: ts.Identifier): { caught: boolean; from: ts.Expression[] }
       } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === use.text) {
         found = { caught: false, from: n.initializer ? [n.initializer] : [] };
       } else if (ts.isParameter(n) && ts.isIdentifier(n.name) && n.name.text === use.text) {
-        found = { caught: isCaughtParam(n) || ERROR_NAMES.has(use.text), from: [] };
+        const list = listOf(n);
+        // A field of a list's entry is an error's only when the list is one of errors.
+        const entry = list && readsField(use) && !/err|fail|exception|reason|cause|reject/i.test(list.getText());
+        found = { caught: isCaughtParam(n) || (ERROR_NAMES.has(use.text) && !entry && !holdsNoText(n.type)), from: list ? [list] : [] };
       } else if (ts.isVariableDeclaration(n) || ts.isParameter(n)) {
         if (!ts.isIdentifier(n.name)) n.name.elements.forEach((el) => look(el));
       } else if (ts.isBindingElement(n) && !ts.isIdentifier(n.name)) n.name.elements.forEach((el) => look(el));
@@ -129,7 +155,8 @@ function errorText(e: ts.Node, seen: Set<ts.Node> = new Set()): ts.Node | null {
   seen.add(e);
   const down = (n: ts.Node | undefined) => (n ? errorText(n, seen) : null);
   if (ts.isTypeNode(e) || ts.isTypeOfExpression(e)) return null;
-  if (ts.isCallExpression(e) && ts.isIdentifier(e.expression) && (HELPERS.has(e.expression.text) || givesNoText(e.expression))) return null;
+  if (ts.isCallExpression(e) && ts.isIdentifier(e.expression) && (HELPERS.has(e.expression.text) || e.expression.text === "Boolean" || givesNoText(e.expression))) return null;
+  if (ts.isPrefixUnaryExpression(e)) return null; // !x, -x
   if (ts.isBinaryExpression(e) && COMPARES.has(e.operatorToken.getText())) return null;
   if (ts.isConditionalExpression(e)) return down(e.whenTrue) ?? down(e.whenFalse);
   if (ts.isPropertyAccessExpression(e)) {
@@ -147,6 +174,7 @@ function errorText(e: ts.Node, seen: Set<ts.Node> = new Set()): ts.Node | null {
     for (const from of what?.from ?? []) if (down(from)) return e;
     return null;
   }
+  if (ts.isArrowFunction(e) && !ts.isBlock(e.body)) return down(e.body);
   let hit: ts.Node | null = null;
   if (ts.isFunctionLike(e) && "body" in e && e.body && ts.isBlock(e.body as ts.Node)) {
     // Only what a callback returns reaches the line; what else it does with an error has its own log call.

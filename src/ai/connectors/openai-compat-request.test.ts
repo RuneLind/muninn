@@ -503,20 +503,20 @@ describe("executePrompt — on nais, a tool call that fails because of its serve
     // The MCP SDK gives a call 60 s; from the model's call on, that is no time.
     beforeCall = async () => void (globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 60_000 ? 50 : ms)) as never);
     try {
-      expect(await line(setup("await new Promise(() => {});"))).toMatch(/^McpServerError timed_out src\/ai\/mcp-tool-caller\.ts:\d+, caused by McpError -32001$/);
+      expect(await line(setup("await new Promise(() => {});"))).toBe("McpError -32001 timed_out");
     } finally {
       globalThis.setTimeout = real;
     }
   }, 15_000);
 
   test("one whose server dies during the call", async () => {
-    expect(await line(setup("process.exit(1);"))).toMatch(/^McpServerError connection_closed src\/ai\/mcp-tool-caller\.ts:\d+, caused by McpError -32000$/);
+    expect(await line(setup("process.exit(1);"))).toBe("McpError -32000");
   }, 15_000);
 
   test("one whose server is no longer connected", async () => {
     const b = setup("return { content: [] };");
     beforeCall = () => disconnectServer(b.name, "t");
-    expect(await line(b)).toMatch(/^McpServerError not_connected src\/ai\/mcp-tool-caller\.ts:\d+$/);
+    expect(await line(b)).toMatch(/^Error not_connected src\/ai\/mcp-tool-caller\.ts:\d+$/);
   }, 15_000);
 });
 

@@ -14,7 +14,7 @@ import {
   wikiToolsRegistered,
 } from "./dashboard/route-groups.ts";
 import { activityLog } from "./observability/activity-log.ts";
-import { loggedThrow } from "./observability/logged-error.ts";
+import { loggedThrow, markServing } from "./observability/logged-error.ts";
 import { warmupEmbeddings } from "./ai/embeddings.ts";
 import { startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
 import { startSnapshotSweeper } from "./ai/snapshots.ts";
@@ -510,6 +510,7 @@ const server = Bun.serve<import("./chat/index.ts").ChatWsData>({
   },
   websocket: chat.chatWebSocket,
 });
+markServing();
 
 log.info("Dashboard: http://localhost:{port}", { port: server.port });
 activityLog.push("system", `Dashboard running on http://localhost:${server.port}`);

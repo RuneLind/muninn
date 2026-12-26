@@ -69,7 +69,7 @@ describe("on the shared instance, what nothing caught", () => {
   const LOGGED_ERROR = path.resolve(import.meta.dir, "../observability/logged-error.ts");
 
   /** A child with both handlers, the rejection one as `src/index.ts` has it, writing whole records. */
-  async function runShared(name: string, profile: string, body: string) {
+  async function runShared(name: string, profile: string, body: string, start = "logged.markServing();") {
     const sf = await parseIndex();
     const rejection = sf.statements.find((s) => s.getText(sf).startsWith('process.on("unhandledRejection"'))!.getText(sf);
     const file = path.join(dir, `${name}.ts`);
@@ -87,6 +87,7 @@ await configure({
 });
 const log = getLogger(["muninn", "core"]);
 installUncaughtBackstop(log).markBooted();
+${start}
 ${rejection}
 ${body}
 setTimeout(() => process.stdout.write("LATER\\n"), 80);
@@ -106,7 +107,30 @@ setTimeout(() => process.stdout.write("LATER\\n"), 80);
     expect(nais.stdout).toContain("LATER");
     const elsewhere = await runShared(`${name.replace(" ", "-")}-elsewhere`, "default", body);
     expect(elsewhere.stdout).toMatch(new RegExp(`LOG ${line}: TypeError: no code for Nordmann\\n`));
+    // Before the server takes requests nothing of a turn exists, and an operator needs the words.
+    const starting = await runShared(`${name.replace(" ", "-")}-starting`, "nais", body, "");
+    expect(starting.stdout).toMatch(new RegExp(`LOG ${line}: TypeError: no code for Nordmann\\n +at `));
   });
+
+  test("an embedding model that cannot be loaded says why", async () => {
+    const r = await runShared("embeddings", "nais", `
+Bun.plugin({ name: "no-model", setup: (b) => void b.module("@huggingface/transformers", () => ({
+  loader: "object", exports: { pipeline: async () => { throw new Error("no way to huggingface.co"); } },
+})) });
+await (await import(${JSON.stringify(path.resolve(import.meta.dir, "../ai/embeddings.ts"))})).warmupEmbeddings();`);
+    expect(r.stdout).toContain("LOG Failed to load embedding model: no way to huggingface.co ");
+  });
+
+  test("a start that a wrong database URL stops says what is wrong with it", async () => {
+    // The real entry: it ends at `initDb`, before it connects to anything.
+    const r = await runProc([process.execPath, "--no-env-file", INDEX], 20_000, "start-child", {
+      processGroup: true,
+      cwd: path.resolve(import.meta.dir, "../.."),
+      env: { PATH: process.env.PATH, HOME: dir, LOG_DIR: dir, MUNINN_PROFILE: "nais", DASHBOARD_PORT: "3977", DATABASE_URL: "postgresql://x@127.0.0.1:5435/x_test?sslmode=verify" },
+    });
+    expect(r.stderr).toContain('Uncaught exception: Error: Unsupported sslmode="verify"');
+    expect(r.exitCode).toBe(1);
+  }, 25_000);
 });
 
 // --- src/index.ts, read from its parsed source (never by starting muninn) ---
@@ -205,6 +229,14 @@ describe("src/index.ts: the scheduler start is part of boot", () => {
 describe("src/index.ts: backstop wiring (parsed source)", () => {
   test("calls markBooted() exactly once", async () => {
     expect(markBootedCalls(await parseIndex()).length).toBe(1);
+  });
+
+  test("marks the server as taking requests right after `Bun.serve`, and nowhere else", async () => {
+    const stmts = [...(await parseIndex()).statements];
+    const serve = stmts.findIndex((s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.initializer && callName(d.initializer) === "serve"));
+    expect(serve).toBeGreaterThan(-1);
+    const marks = stmts.flatMap((s, i) => [s, ...descendants(s)].filter((d) => callName(d) === "markServing").map(() => i));
+    expect(marks).toEqual([serve + 1]);
   });
 
   test("marks boot complete as the last statement of the scheduler-start timer", async () => {

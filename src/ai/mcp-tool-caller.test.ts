@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { loggedOn } from "../test/logged.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 function alive(pid: number): boolean {
   try {
@@ -260,13 +261,19 @@ test("on nais, what a server says when it has forgotten the session is not logge
   }
 }, 15_000);
 
-test("a server's own -32001 answer is not called a timeout", async () => {
+test.each([
+  [-32001, undefined],
+  [-32000, { timeout: 1 }],
+])("a server's own %i answer is not called a timeout or a lost connection", async (code, data) => {
   // The call is the client's third request, after `initialize` and `tools/list`.
-  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: { status: 200, body: { ...sessionNotFound, id: 2 }, times: 1 } });
+  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: { status: 200, body: { jsonrpc: "2.0", id: 2, error: { code, message: "Ola Nordmann", data } }, times: 1 } });
   const bot = `caller-test-${crypto.randomUUID()}`;
   try {
     await connectToServer(bot, "t", { type: "http", url: srv.url });
-    await expect(callTool(bot, "t", "ping", {})).rejects.toMatchObject({ name: "McpError", code: -32001 });
+    const e = await callTool(bot, "t", "ping", {}).catch((err: unknown) => err);
+    let said = "";
+    await loggedOn("nais", () => void (said = loggedError(e)));
+    expect(said).toBe(`McpError ${code}`);
   } finally {
     await disconnectServer(bot, "t");
     await srv.server.stop(true);
@@ -350,8 +357,12 @@ test("a call still waiting on the old client when the reconnect closes it retrie
   const bot = `caller-test-${crypto.randomUUID()}`;
   const second = await connectThenRestart(bot, { unknownStatus: 404, unknownDelaysMs: [0, 300] });
   try {
-    const results = await Promise.allSettled([1, 2].map(() => callTool(bot, "t", "ping", {})));
+    let results: PromiseSettledResult<unknown>[] = [];
+    const log = await loggedOn("default", async () => {
+      results = await Promise.allSettled([1, 2].map(() => callTool(bot, "t", "ping", {})));
+    });
     expect(results.map((r) => (r.status === "fulfilled" ? "ok" : String(r.reason)))).toEqual(["ok", "ok"]);
+    expect(log).toContain("MCP session on t is gone (McpError: MCP error -32000: Connection closed), retrying once");
     expect(second.stats.initializes).toBe(1);
   } finally {
     await disconnectServer(bot, "t");

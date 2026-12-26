@@ -56,10 +56,14 @@ export function loggedError(error: unknown, text = error instanceof Error ? erro
   return resolveServingProfile() === "nais" ? factsWithCauses(error, 1) : text;
 }
 
-/** For an error nothing caught: elsewhere its stack, on the shared instance the facts with each
- *  place of the stack in muninn's source. */
+let serving = false;
+/** The server takes requests: from here on an error nothing caught can come from a turn. */
+export const markServing = (): void => void (serving = true);
+
+/** For an error nothing caught: its stack. On the shared instance, once a turn can exist, the facts
+ *  with each place of the stack in muninn's source. */
 export function loggedThrow(error: unknown): string {
-  if (resolveServingProfile() === "nais") return factsWithCauses(error, 10);
+  if (serving && resolveServingProfile() === "nais") return factsWithCauses(error, 10);
   return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
