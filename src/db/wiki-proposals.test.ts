@@ -1369,6 +1369,7 @@ describe("listSourcePagesAdded", () => {
     await seed("refused", "rejected", 9.3, 9.4);
     await seed("next-day", "draft", 10, null);
     await seed("a-topic", "applied", 9.5, 9.5, { kind: "concept", targetPath: "concepts/a-topic.md" });
+    await seed("in-another-wiki", "applied", 9.5, 9.5, { wikiName: "meadow" });
     expect(await names()).toEqual([["both", "applied", 9.6], ["saved-before", "applied", 9.2]]);
     expect(await names("saved")).toEqual([["both", "applied", 9.5], ["refused", "rejected", 9.3], ["added-after", "applied", 9.1], ["waits", "draft", 9]]);
   });

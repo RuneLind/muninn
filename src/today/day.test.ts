@@ -100,6 +100,11 @@ describe("the day's bounds are the owner's midnight", () => {
     expect(await zone("Harbour/Quay")).toBe("2026-06-11");
     expect((await day({ owner: async () => { throw new Error("away"); } }, at)).day).toBe("2026-06-11");
   });
+  test("the page is told the zone the day was made with", async () => {
+    const told = async (timeZone: string) => (await day({ owner: async () => ({ userId: "u1", timeZone }) })).timeZone;
+    expect(await told("Pacific/Auckland")).toBe("Pacific/Auckland");
+    expect(await told("Harbour/Quay")).toBe("Europe/Oslo");
+  });
 });
 
 describe("what was saved", () => {
@@ -137,6 +142,11 @@ describe("what was saved", () => {
     ]);
     expect((await day({ rows: rows.slice(0, 2) }, { wanted: "2026-06-10" })).saves).toMatchObject({ lead: null, also: { length: 2 } });
   });
+  test("a save with no page keeps its slide", async () => {
+    const rows = [saved("Waits", { status: "draft" }), saved("Gone")];
+    const { saves } = await day({ rows, slidesOf: { Waits______: { 5: ["Low tide"] }, Gone_______: { 9: ["High tide"] } } }, { wanted: "2026-06-10" });
+    expect(saves!.also.map((s) => [s.noPage, s.slide?.second])).toEqual([["waiting", 5], ["gone", 9]]);
+  });
   // Root reads whatever the permissions say.
   test.skipIf(process.getuid?.() === 0)("a page or a slide file that cannot be read costs only itself, and the log has its kind and never a name", async () => {
     const names = ["Cranes", "Tides", "Lamps", "Kites", "Quays"];
@@ -173,8 +183,8 @@ describe("what was saved", () => {
     ]);
     const said = log.split("\n").filter((l) => l.includes("could not be read"));
     expect(said).toEqual([expect.stringContaining("3 page(s) or slide file(s) of the day's saves could not be read: ")]);
-    expect(said[0]).toContain("Error EACCES");
-    expect(said[0]).toContain("SyntaxError");
+    // Two of the three are of one kind.
+    expect(said[0]!.match(/Error EACCES|SyntaxError/g)!.sort()).toEqual(["Error EACCES", "SyntaxError"]);
     expect(log).not.toMatch(new RegExp([...names, "wiki/", root].join("|")));
   });
   test("a stored title, link or id that is no text costs only itself", async () => {
@@ -206,8 +216,10 @@ describe("what was saved", () => {
     }
   });
   test("a link that is not http(s) is dropped", async () => {
-    const { saves } = await day({ rows: [saved("Waits", { status: "draft", url: "javascript:alert(1)" })] }, { wanted: "2026-06-10" });
-    expect(saves!.also[0]!.url).toBeNull();
+    for (const url of ["javascript:alert(1)", "ftp://example.com/tides"]) {
+      const { saves } = await day({ rows: [saved("Waits", { status: "draft", url })] }, { wanted: "2026-06-10" });
+      expect(saves!.also[0]!.url).toBeNull();
+    }
   });
 });
 
@@ -255,6 +267,17 @@ describe("the news", () => {
     expect(await told(before({ queuedAt: oslo("2026-06-02T23:59") }))).toEqual([]);
     // A line of a message sent on the day itself is no earlier one.
     expect(await told(before({ queuedAt: NOW - 120_000 }))).toEqual([]);
+  });
+  test("the seven days before begin at midnight, also when the clock was changed since", async () => {
+    const told = async (wanted: string, line: number, now: number) => {
+      const queued = [post("Cranes: first", { queuedAt: line, placement: "line" }), post("Cranes: again", { queuedAt: now })];
+      return (await day({ queued }, { wanted, now })).news!.told.length;
+    };
+    const [spring, autumn] = [oslo("2026-04-01T12:00"), oslo("2026-10-28T12:00", "+01:00")];
+    expect(await told("2026-04-01", oslo("2026-03-24T23:30", "+01:00"), spring)).toBe(0);
+    expect(await told("2026-04-01", oslo("2026-03-25T00:30", "+01:00"), spring)).toBe(1);
+    expect(await told("2026-10-28", oslo("2026-10-20T23:30"), autumn)).toBe(0);
+    expect(await told("2026-10-28", oslo("2026-10-21T00:30"), autumn)).toBe(1);
   });
   test("an earlier line without a headline tells no story", async () => {
     const url = at("ann", 1);
@@ -320,11 +343,11 @@ describe("the other alerts", () => {
 
   test("held mails by sender and subject; those about failed test runs are only counted", async () => {
     const failed = mailAlert("GitHub <notifications@github.com>", "[quay/harbour] Run failed: CI - main (abc1234)");
-    const queued = [mailAlert("Tide Office", "Storm", { urgency: "high" }), mailAlert('"Harbour Office" <office@example.com>', "Berth 4"), failed, failed, mailAlert("<ann@example.com>", null, { body: "**Fra:** Ann — about the _keeper_" }), mailAlert(null, null, { body: "**From** nobody" })];
+    const queued = [mailAlert("Tide Office", "Storm", { urgency: "high" }), mailAlert('"Harbour Office" <office@example.com>', "Berth 4"), failed, failed, mailAlert("<ann@example.com>", null, { body: "**Fra:** Ann — about the _keeper_" }), mailAlert(null, null, { body: "**From** nobody" }), mailAlert(null, "Berth 5", { body: "**Fra:** Bo — about the keys" })];
     expect(await alerts({ queued })).toEqual({
       ...none, failedRuns: 2,
       urgent: [{ sender: "Tide Office", text: "Storm" }],
-      mails: [{ sender: "Harbour Office", text: "Berth 4" }, { sender: "ann@example.com", text: "about the keeper" }, { sender: "", text: "From nobody" }],
+      mails: [{ sender: "Harbour Office", text: "Berth 4" }, { sender: "ann@example.com", text: "about the keeper" }, { sender: "", text: "From nobody" }, { sender: "Bo", text: "Berth 5" }],
     });
   });
   test("mails sent at once: the urgent ones apart, the failed test runs by their words, in the order they came", async () => {
@@ -366,9 +389,10 @@ describe("the other alerts", () => {
       mails: [{ sender: "Tide", text: "High water" }, { sender: "Ann", text: "the <b> tag" }],
     });
   });
-  test("a long text is cut at a word", async () => {
-    const { mails } = await alerts({ queued: [mailAlert("Ann", "harbour ".repeat(40))], sent: [message("email", ` **Fra:** Bo — ${"harbour ".repeat(40)}`, 30_000)] });
-    for (const { text } of mails) {
+  test("a long text is cut at a word, a long sender too, and what another watcher found", async () => {
+    const long = "harbour ".repeat(40);
+    const { mails, others } = await alerts({ queued: [mailAlert(long, long), alert({ watcherType: "news", body: long })], sent: [message("email", ` **Fra:** Bo — ${long}`, 30_000)] });
+    for (const text of [mails[0]!.sender, mails[0]!.text, mails[1]!.text, others[0]!.text]) {
       expect(text).toEndWith(" harbour…");
       expect(text.length).toBeWithin(150, 161);
     }
@@ -457,6 +481,12 @@ describe("a headline's vector", () => {
     const embed = rememberVectors(async (t) => (asked.push(t), t === "none" ? null : [1]), 2);
     for (const t of ["a", "b", "a", "c", "a", "b", "none", "none"]) await embed(t);
     expect(asked).toEqual(["a", "b", "c", "b", "none", "none"]);
+  });
+  test("is kept for hundreds of headlines", async () => {
+    let asked = 0;
+    const embed = rememberVectors(async () => (asked++, [1]));
+    for (let i = 0; i < 1_000; i++) await embed(`headline ${i % 500}`);
+    expect(asked).toBe(500);
   });
   test("is asked for once by two pages at a time, and again after an error", async () => {
     let asked = 0;

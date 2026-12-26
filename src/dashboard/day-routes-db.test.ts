@@ -74,10 +74,11 @@ const seed = async (botName: string, day: string, over: Partial<InsertWikiPropos
   const row = await insertWikiProposal({ botName, topicKey: `source:${day}${over.targetPath ?? "a"}`, kind: "source", mode: "create", targetPath: "sources/a.md", draft: "", sourceDocs: [doc], status: "draft", ...over });
   await getDb()`UPDATE wiki_proposals SET created_at = ${new Date(`${day}T10:00:00Z`)} WHERE id = ${row!.id}`;
 };
-const lateWatcher = async () => {
-  const id = await saveWatcher(makeWatcher({ name: "Harbour mail", intervalMs: 60_000 }));
-  await getDb()`UPDATE watchers SET last_run_at = now() - interval '1 hour', enabled = true WHERE id = ${id}`;
+const watcher = async (name: string, minutesAgo: number) => {
+  const id = await saveWatcher(makeWatcher({ name, intervalMs: 60_000 }));
+  await getDb()`UPDATE watchers SET last_run_at = now() - make_interval(mins => ${minutesAgo}), enabled = true WHERE id = ${id}`;
 };
+const lateWatcher = () => watcher("Harbour mail", 60);
 const get = async (at: string, on = app()) => (await on.request(at)).text();
 
 test("auth off, summaries served, and a bot with a wiki: `/` is the day and `/status` the old page", async () => {
@@ -123,6 +124,9 @@ test("`?bot=` picks another bot with a wiki, and one without gives the saver's d
   expect(await shown("&bot=plain")).toEqual(["harbour"]);
   expect(await get("/?bot=meadow")).toMatch(/rel="prev" href="[^"]*&amp;bot=meadow"/);
   expect(await get("/?bot=plain")).not.toContain("bot=plain");
+  // The name as the bot's folder has it.
+  expect(await shown("&bot=Meadow")).toEqual(["harbour"]);
+  expect(await get("/?bot=Meadow")).not.toContain("bot=Meadow");
 });
 
 test("who saves is asked anew for each page, and the menu asks without reading a file or logging", async () => {
@@ -143,13 +147,14 @@ test("who saves is asked anew for each page, and the menu asks without reading a
 });
 
 test("the page names the wiki as the reader does, and the bot as the drafts do", async () => {
-  const wikiDir = path.join(wikis, "harbour");
-  writeFileSync(path.join(wikiDir, "sources", "a.md"), "# A page\n\nText.\n");
-  await seed("harbour", "2026-06-09", { status: "applied" });
-  __setWikiRegistryForTest([{ name: "meadow", root: path.join(wikis, "meadow"), source: "bot" }, { name: "the-quay", root: wikiDir, source: "bot" }] as never);
-  expect(await get("/?day=2026-06-09")).toContain('href="/wiki?wiki=the-quay&amp;relPath=sources%2Fa.md"');
-  await seed("harbour", "2026-06-09", { targetPath: "sources/b.md" });
-  expect(await get("/")).toContain('href="/wiki/gardener?bot=harbour"');
+  __setWikiRegistryForTest([{ name: "the-field", root: path.join(wikis, "meadow"), source: "bot" }, { name: "the-quay", root: path.join(wikis, "harbour"), source: "bot" }] as never);
+  for (const [name, wiki, bot] of [["harbour", "the-quay", ""], ["meadow", "the-field", "bot=meadow"]] as const) {
+    writeFileSync(path.join(wikis, name, "sources", "a.md"), "# A page\n\nText.\n");
+    await seed(name, "2026-06-09", { status: "applied" });
+    expect(await get(`/?day=2026-06-09&${bot}`)).toContain(`href="/wiki?wiki=${wiki}&amp;relPath=sources%2Fa.md"`);
+    await seed(name, "2026-06-09", { targetPath: "sources/b.md" });
+    expect(await get(`/?${bot}`)).toContain(`href="/wiki/gardener?bot=${name}"`);
+  }
 });
 
 test("the state of muninn, and for how long news is kept, come from the database and the config", async () => {
@@ -158,6 +163,7 @@ test("the state of muninn, and for how long news is kept, come from the database
   const id = crypto.randomUUID();
   await saveSpan({ id, traceId: crypto.randomUUID(), name: "work-map", kind: "root", startedAt: new Date() });
   await updateSpan(id, { status: "error", durationMs: 1 });
+  await watcher("Tide posts", 0);
   await lateWatcher();
   const now = await itself();
   expect(now).toContain("1 run failed in the last 24 hours.");

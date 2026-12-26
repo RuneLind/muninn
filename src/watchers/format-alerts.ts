@@ -29,7 +29,7 @@ export interface ReadAlert {
   text: string;
 }
 
-/** The alerts of a message {@link formatAlerts} wrote. Each begins with a space, which a paragraph inside one does not. */
+/** The alerts of a message {@link formatAlerts} wrote. Each begins with a space, so an indented paragraph inside one is read as another. */
 export function readAlerts(markdown: string): ReadAlert[] {
   return markdown.slice(markdown.indexOf("\n") + 1).split(/\n\n(?= )/).map((part) => {
     const [, mark, text] = /^(?: (\u{1F534}|\u{1F7E1}))? ?([^]*)$/u.exec(part)!;

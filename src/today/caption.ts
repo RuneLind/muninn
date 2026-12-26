@@ -1,4 +1,4 @@
-/** The words sent with a save's best slide, as markdown. Pure. */
+/** The words sent with a save's best slide, as markdown; the page for a day takes its texts and its links from here too. Pure. */
 import { formatTelegramHtml, stripHtml } from "../bot/telegram-format.ts";
 import { plainText } from "../format/claims.ts";
 import { parseBlocks, type Block } from "../format/markdown-ast.ts";

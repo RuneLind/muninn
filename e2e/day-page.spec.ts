@@ -129,6 +129,20 @@ const atDay = async (page: Page, day: string) => {
   await page.waitForLoadState();
 };
 
+/** Expects the page to refuse `key`. It answers a key before the next line here runs, so one that is followed has taken
+ *  the first mark away by then, or the whole page, however slow the machine is. The second mark says that the key came. */
+const refuses = async (page: Page, key: string, press = () => page.keyboard.press(key)) => {
+  await page.evaluate(() => {
+    const marks = document.body.dataset;
+    marks.same = "yes";
+    delete marks.key;
+    document.addEventListener("click", () => delete marks.same, true);
+    document.addEventListener("keydown", (e) => (marks.key = e.key + (e.repeat ? " again" : "")), true);
+  });
+  await press();
+  expect(await page.evaluate(() => ({ ...document.body.dataset })), key).toEqual({ same: "yes", key: key.split("+").at(-1) });
+};
+
 for (const theme of ["light", "dark"]) {
   for (const width of [1440, 375]) {
     test(`the day at ${width} px, ${theme}: nothing is wider than the screen, headings in order, every link has a name`, async ({ page }) => {
@@ -175,13 +189,8 @@ test("the day links and the arrow keys go one day at a time, but not from a fiel
     document.querySelector("main")!.prepend(field);
     field.focus();
   });
-  await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(300);
-  await atDay(page, FULL);
+  await refuses(page, "ArrowLeft");
   await page.locator("main input").evaluate((el) => el.remove());
-  await page.keyboard.press("Shift+ArrowLeft");
-  await page.waitForTimeout(300);
-  await atDay(page, FULL);
   await page.keyboard.press("ArrowLeft");
   await atDay(page, BROKEN);
 });
@@ -190,17 +199,7 @@ test("an arrow key that is held goes one day, not one for each repeat", async ({
   await open(page, FULL);
   await page.keyboard.down("ArrowLeft");
   await atDay(page, BROKEN);
-  // The page answers a key press before the next line runs. So a repeat that is followed has taken the first mark
-  // away by then, or the whole page, however slow the machine is; the second mark says that the repeat came.
-  await page.evaluate(() => {
-    const marks = document.body.dataset;
-    marks.same = "yes";
-    document.addEventListener("click", () => delete marks.same, true);
-    document.addEventListener("keydown", (e) => { if (e.repeat) marks.repeated = "yes"; }, true);
-  });
-  await page.keyboard.down("ArrowLeft");
-  expect(await page.evaluate(() => ({ ...document.body.dataset }))).toEqual({ same: "yes", repeated: "yes" });
-  await atDay(page, BROKEN);
+  await refuses(page, "ArrowLeft again", () => page.keyboard.down("ArrowLeft"));
   await page.keyboard.up("ArrowLeft");
   await page.keyboard.press("ArrowRight");
   await atDay(page, FULL);
@@ -208,19 +207,12 @@ test("an arrow key that is held goes one day, not one for each repeat", async ({
 
 test("a key of the browser, an open menu or a dialog keeps the day", async ({ page }) => {
   await open(page, FULL);
-  const stays = async (key: string) => {
-    // A day that is left is read again, so the mark on this one is gone.
-    await page.evaluate(() => (document.body.dataset.same = "yes"));
-    await page.keyboard.press(key);
-    await page.waitForTimeout(300);
-    expect(await page.evaluate(() => document.body.dataset.same), key).toBe("yes");
-  };
-  for (const modifier of ["Alt", "Control", "Meta", "Shift"]) await stays(`${modifier}+ArrowLeft`);
+  for (const modifier of ["Alt", "Control", "Meta", "Shift"]) await refuses(page, `${modifier}+ArrowLeft`);
   await page.locator("header details summary").click();
-  await stays("ArrowLeft");
+  await refuses(page, "ArrowLeft");
   await page.locator("header details summary").click();
   await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div role="dialog" aria-modal="true" id="ask">Sure?</div>'));
-  await stays("ArrowLeft");
+  await refuses(page, "ArrowLeft");
   await page.evaluate(() => document.getElementById("ask")!.remove());
   await page.keyboard.press("ArrowLeft");
   await atDay(page, BROKEN);

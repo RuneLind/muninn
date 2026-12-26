@@ -320,6 +320,7 @@ test("listAlertsSentAtOnce: what watchers sent the owner in that time, not the d
   await add("late", "watcher:x", at(24));
   await add("theirs", "watcher:x", at(5), { userId: "u2" });
   await add("elsewhere", "watcher:x", at(5), { botName: "bot2" });
+  await add("asked by the owner", "watcher:x", at(5), { role: "user" });
   for (const source of ["watcher:digest", "watcher:health", "watcher:best-save", "task:briefing", null]) await add("another kind", source, at(5));
   expect(await listAlertsSentAtOnce("bot1", "u1", at(0), at(24))).toEqual([
     { watcherType: "x", content: "first", createdAt: at(0) }, { watcherType: "email", content: "last", createdAt: at(24) - 1 },

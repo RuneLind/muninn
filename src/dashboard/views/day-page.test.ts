@@ -39,6 +39,9 @@ test("the day in words, and the days beside it, which keep the bot", () => {
   expect(h).toContain(`<h1>${name(9)}</h1>`);
   expect(h).toContain(`<a rel="prev" href="/?day=${YEAR}-06-08&amp;bot=quay">← ${name(8)}</a>`);
   expect(h).toContain(`<a rel="next" href="/?day=${YEAR}-06-10&amp;bot=quay">Today so far →</a>`);
+  const odd = html({}, { ...PLACE, bot: "Quay & co" });
+  for (const d of ["08", "10"]) expect(odd).toContain(`href="/?day=${YEAR}-06-${d}&amp;bot=Quay%20%26%20co"`);
+  expect(h).toContain('<nav class="day-links" aria-label="Other days">');
   const today = html({ today: true, next: null });
   expect(today).toContain(`<h1>${name(9)}, so far</h1>`);
   expect(today).not.toContain('rel="next"');
@@ -60,17 +63,23 @@ describe("what was saved", () => {
   });
   test("a card without a page links to the source and says so; without a link it is only a name", () => {
     const h = html({ saves: { lead: save("Lead"), also: [save("Waits", { relPath: null, noPage: "waiting" }), save("Gone", { relPath: null, noPage: "gone", url: null })] } });
-    expect(h).toContain('<h3><a href="https://www.youtube.com/watch?v=harbour_-01">Waits</a></h3>');
-    expect(h).toContain("no wiki page yet");
-    expect(h).toContain("<h3>Gone</h3>");
-    expect(h).toContain("its wiki page cannot be read here");
+    const [, waits, gone] = h.split("<article>");
+    expect(waits).toContain('<h3><a href="https://www.youtube.com/watch?v=harbour_-01">Waits</a></h3>');
+    expect(waits).toContain("no wiki page yet");
+    expect(gone).toContain("<h3>Gone</h3>");
+    expect(gone).toContain("its wiki page cannot be read here");
+  });
+  test("the cards are «Also saved» only below a lead", () => {
+    const above = (lead: DaySave | null) => /<h2>([^<]*)<\/h2>\s*<div class="day-cards">/.exec(html({ saves: { lead, also: [save("Tides")] } }))?.[1];
+    expect([above(save("Lead")), above(null)]).toEqual(["Also saved", "Saved"]);
   });
   test("a card's slide is loaded when it is near, and has the same words", () => {
     expect(html({ saves: { lead: null, also: [save("Tides", { slide })] } })).toContain('title="Slide at 12:34"><img src="/api/frames/youtube/harbour_-01/754.jpg" alt="Slide at 12:34 from Tides" loading="lazy"></a>');
   });
   test("where it came from, also on a phone's address", () => {
     const from = (url: string) => /(\S+) · saved/.exec(text({ saves: { lead: save("Tides", { url }), also: [] } }))?.[1];
-    expect(["https://m.youtube.com/watch?v=harbour_-01", "https://youtu.be/harbour_-01", "https://www.example.com/a"].map(from)).toEqual(["YouTube", "YouTube", "example.com"]);
+    expect(["https://m.youtube.com/watch?v=harbour_-01", "https://youtu.be/harbour_-01", "https://vimeo.com/1", "https://www.tiktok.com/@ann/video/1", "https://x.com/ann/status/1", "https://www.example.com/a"].map(from))
+      .toEqual(["YouTube", "YouTube", "Vimeo", "TikTok", "X", "example.com"]);
   });
 });
 
@@ -143,6 +152,7 @@ describe("what waits", () => {
     const many = [{ name: "Twice", drafts: 2 }, ...drafts(...Array.from({ length: 9 }, (_, i) => `Page ${i}`))];
     expect(waits({ drafts: many })).toEqual(["11 wiki drafts to say yes or no to. «Twice» (2 drafts), «Page 0», «Page 1», «Page 2», «Page 3», «Page 4», «Page 5», «Page 6» and 2 other pages. Open the drafts"]);
     expect(html({ drafts: many })).toContain('<br><a href="/wiki/gardener?bot=quaybot">Open the drafts</a>');
+    expect(html({ drafts: many }, { ...PLACE, owner: "Quay & co" })).toContain('href="/wiki/gardener?bot=Quay%20%26%20co"');
   });
   test("a sender, a text and a draft's name each keep to themselves, whichever way they are written", () => {
     const rtl = "Quay \u202e4\u202c";
@@ -183,8 +193,9 @@ test("a part that could not be read says so, a day with no save too, and an empt
 test("every value is text, never markup", () => {
   const bad = `<script>alert("1")</script>'`;
   const url = `https://example.com/"><script>`;
+  const slide = { picture: url, second: 1, watch: url };
   const h = html({
-    saves: { lead: save(bad, { text: bad, url, slide: { picture: "/a", second: 1, watch: url } }), also: [save(bad, { text: bad, slide: { picture: "/a", second: 1, watch: url } })] },
+    saves: { lead: save(bad, { text: bad, url, slide }), also: [save(bad, { text: bad, slide })] },
     news: { fresh: [story(bad, { accounts: [bad], url })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], compared: true },
     drafts: drafts(bad),
     ...alerts({ urgent: [{ sender: bad, text: bad }], mails: [{ sender: bad, text: bad }], others: [{ from: bad, text: bad }] }),
