@@ -267,6 +267,8 @@ test.describe("the viewer", () => {
       expect(page.url()).toBe(address);
       // So Back leaves the page it was opened on.
       await stepIsGone(page);
+      // And the browser still finds the page's place by itself after Back from another page.
+      await expect.poll(() => page.evaluate(() => history.scrollRestoration)).toBe("auto");
     }
     expect(searches).toEqual([]);
     await page.goBack();
@@ -300,12 +302,74 @@ test.describe("the viewer", () => {
     await expect(facts(page)).toContainText("12 slides");
     await expect(heading(page)).toHaveText("Slide 2 of 12");
     await expect(viewer(page).locator("mark")).toHaveCount(0);
+    await expect(viewer(page).getByRole("link", { name: "Wiki page" })).toBeVisible();
     await page.keyboard.press("ArrowLeft");
     await expect(viewer(page).locator(".sv-stage mark")).toHaveCount(1);
     await page.goBack();
     await expect(viewer(page)).toBeHidden();
     await expect(page.locator("#count")).toContainText("1 slide in 1 video");
   });
+
+  for (const older of [false, true]) {
+    test(`Back, Forward and Escape one right after the other close it and stay on the page${older ? ", also in a browser without the Navigation API" : ""}`, async ({ page }) => {
+      if (older) await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
+      await openHarbour(page);
+      const address = page.url();
+      for (let i = 0; i < 15; i++) {
+        await page.goBack();
+        await page.goForward();
+        await page.keyboard.press("Escape");
+        await stepIsGone(page);
+        expect(page.url()).toBe(address);
+        await expect(viewer(page)).toBeHidden();
+        await page.goForward();
+        await expect(viewer(page)).toBeVisible();
+      }
+      await page.keyboard.press("Escape");
+      await stepIsGone(page);
+      await page.goBack();
+      expect(page.url()).toBe("about:blank");
+    });
+  }
+
+  test("closing it while the reader's own Back is under way goes one step, not two", async ({ page }) => {
+    const found = await openHarbour(page);
+    const address = page.url();
+    for (let i = 0; i < 10; i++) {
+      await page.evaluate(() => {
+        const dialog = document.querySelector("dialog")!;
+        dialog.addEventListener("close", () => history.back(), { capture: true, once: true });
+        dialog.close();
+      });
+      await stepIsGone(page);
+      await page.waitForTimeout(50); // a second step would come now
+      expect(page.url()).toBe(address);
+      await expect(viewer(page)).toBeHidden();
+      await found.click();
+      await expect(viewer(page)).toBeVisible();
+    }
+  });
+
+  for (const [when, closed] of [["before the browser has told of the closing", false], ["while its step is on the way out", true]] as const) {
+    test(`opened again ${when}, it stays open and has one step`, async ({ page }) => {
+      const found = await openHarbour(page);
+      await found.evaluate(async (card, closed) => {
+        const dialog = document.querySelector("dialog")!;
+        const told = new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+        dialog.close();
+        if (closed) await told;
+        (card as HTMLElement).click();
+      }, closed);
+      await page.waitForTimeout(100); // the step on its way out is gone now
+      await expect(viewer(page)).toBeVisible();
+      expect(await page.evaluate(() => "slideViewer" in (history.state as object))).toBe(true);
+      await page.keyboard.press("Escape");
+      await stepIsGone(page);
+      await expect(found).toBeFocused();
+      await page.goBack();
+      expect(page.url()).toBe("about:blank");
+    });
+  }
 
   test("two steps back from an open viewer show the page's own step", async ({ page }) => {
     await page.goto(`${BASE}/search/slides`);
@@ -479,6 +543,56 @@ test.describe("the row on a wiki page", () => {
     await page.reload();
     await expect(heading(page)).toHaveText("The crane at quay 0");
     await expect(row.getByRole("button")).toHaveCount(12);
+  });
+
+  test("has no «Wiki page» in its viewer, also after a reload", async ({ page }) => {
+    await page.goto(wikiPage("sources/harbour.md"));
+    await rowOf(page).getByRole("button").first().click();
+    for (const again of [true, false]) {
+      await expect(viewer(page).getByRole("link", { name: "Play from 1:00" })).toBeVisible();
+      await expect(viewer(page).getByRole("link", { name: "Wiki page" })).toHaveCount(0);
+      if (again) await page.reload();
+    }
+  });
+
+  test("on a page opened at a heading, the viewer leaves the place and the focus as they were", async ({ page }) => {
+    await page.goto(`${wikiPage("sources/harbour.md")}#part-3`);
+    await expect.poll(() => paneTop(page)).toBeGreaterThan(1_000);
+    const shot = rowOf(page).getByRole("button").nth(1);
+    await shot.scrollIntoViewIfNeeded();
+    const place = await paneTop(page);
+    expect(place).toBeLessThan(1_000);
+    const isAsItWas = async () => {
+      await expect(viewer(page)).toBeHidden();
+      await stepIsGone(page);
+      await page.waitForTimeout(50); // a scroll would come now
+      expect(await paneTop(page)).toBe(place);
+      await expect(shot).toBeFocused();
+      expect(await page.evaluate(() => history.scrollRestoration)).toBe("auto");
+    };
+    /** The reader's Back is done before the browser tells of a closing that came first. */
+    const backFirst = () =>
+      page.evaluate(() => {
+        const dialog = document.querySelector("dialog")!;
+        const wait = (e: Event) => {
+          e.stopImmediatePropagation();
+          setTimeout(() => dialog.dispatchEvent(new Event("close")), 30);
+        };
+        dialog.addEventListener("close", wait, { capture: true, once: true });
+        dialog.close();
+        history.back();
+      });
+    for (const way of [() => page.keyboard.press("Escape"), () => close(page).click(), () => page.goBack(), backFirst]) {
+      await shot.click();
+      await expect(viewer(page)).toBeVisible();
+      await way();
+      await isAsItWas();
+      await page.goForward();
+      await expect(viewer(page)).toBeVisible();
+      expect(await paneTop(page)).toBe(place);
+      await way();
+      await isAsItWas();
+    }
   });
 
   test("Back from the viewer does not fetch the page again, also at an older kind of address", async ({ page }) => {

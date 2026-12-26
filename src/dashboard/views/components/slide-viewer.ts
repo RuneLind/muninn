@@ -49,6 +49,8 @@ let now = 0;
 let asked = 0;
 /** The address the viewer was last opened at, until the history goes anywhere else. */
 let here: string | null = null;
+/** The history stands at the viewer's step, also for the moment after the viewer was closed. */
+let atStep = false;
 /** The viewer is closed, and its step in the history is on its way out. */
 let leaving = false;
 
@@ -80,9 +82,14 @@ export function openSlides({ src, id, second, title, marks }: OpenedSlide, from:
   const slide = { src, id, second, title, marks };
   // Safari does not focus what is clicked, and the dialog gives the focus back to what had it.
   from.focus({ preventScroll: true });
-  history.pushState({ ...history.state, [STATE_KEY]: { slide, at: second } }, "");
+  // For Safari, where `stayPut` comes too late: it has scrolled before `popstate`.
+  if (location.hash) history.scrollRestoration = "manual";
+  // The step of a viewer closed a moment ago may still be there: this one takes it over.
+  history[keptIn(history.state) ? "replaceState" : "pushState"](stateWith(slide, second), "");
   show(slide, second, seconds);
 }
+
+const stateWith = (slide: OpenedSlide, at: number) => ({ ...history.state, [STATE_KEY]: { slide, at } });
 
 /** `at` is the second of the slide that was on screen, which need not be the one the viewer was opened at. */
 function keptIn(state: unknown): { slide: OpenedSlide; at: number } | null {
@@ -94,16 +101,46 @@ function onStep(e: PopStateEvent): void {
   const kept = keptIn(history.state);
   const isOpen = parts?.dialog.open ?? false;
   if (location.href !== here) here = null;
-  else if (kept || isOpen || leaving) e.stopImmediatePropagation();
-  leaving = false;
-  if (kept) show(kept.slide, kept.at);
+  else if (kept || atStep) {
+    e.stopImmediatePropagation();
+    stayPut();
+  }
+  // Opened again while the last step was on its way out: it gets a step of its own.
+  if (leaving && isOpen && !kept) history.pushState(stateWith(opened!, video.slides[now]!.second), "");
+  else if (kept) show(kept.slide, kept.at);
   else if (isOpen) parts!.dialog.close();
+  atStep = keptIn(history.state) !== null;
+  leaving = false;
+}
+
+/** The part of the browser's Navigation API used here; TypeScript does not know it yet. */
+interface Steps {
+  entries(): { key: string }[];
+  currentEntry: { index: number } | null;
+  traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>>;
+}
+
+/** To the step before by its name: `history.back()` would go one too far when the reader's own Back is under way. */
+function stepBack(): void {
+  const { navigation } = window as { navigation?: Steps };
+  const before = navigation?.entries()[(navigation.currentEntry?.index ?? 0) - 1];
+  if (!before) return history.back();
+  const { committed, finished } = navigation!.traverseTo(before.key);
+  // The reader may have gone elsewhere meanwhile.
+  for (const going of [committed, finished]) going.catch(() => {});
+}
+
+/** Else the browser goes to the address's `#…` again after `popstate`, and that takes the focus too. */
+function stayPut(): void {
+  history.scrollRestoration = "manual";
+  setTimeout(() => (history.scrollRestoration = "auto"));
 }
 
 function show(slide: OpenedSlide, at: number, seconds: readonly number[] = [at]): void {
   parts ??= build();
   opened = slide;
   here = location.href;
+  atStep = true;
   video = { title: slide.title, slides: seconds.map((second) => ({ second })) };
   now = Math.max(0, seconds.indexOf(at));
   parts.stage.replaceChildren();
@@ -176,7 +213,8 @@ function goTo(i: number): void {
   time.replaceChildren(el("span", "", clock(second)), el("h3", "", nameOf(now)));
   const go = el("p", "sv-go");
   if (url) go.append(link(url, `Play from ${clock(second)}`, "sv-btn"));
-  if (video.page) go.append(link(video.page, "Wiki page", "sv-btn sv-quiet"));
+  // On `/wiki` it was opened from that page's own row.
+  if (video.page && location.pathname !== "/wiki") go.append(link(video.page, "Wiki page", "sv-btn sv-quiet"));
   // The time stays where it is, or a screen reader would not hear it change.
   while (time.nextSibling) time.nextSibling.remove();
   side.append(
@@ -198,7 +236,7 @@ let keeping: ReturnType<typeof setTimeout> | undefined;
 function keepPlace(at: number): void {
   clearTimeout(keeping);
   keeping = setTimeout(() => {
-    if (parts!.dialog.open && keptIn(history.state)) history.replaceState({ ...history.state, [STATE_KEY]: { slide: opened, at } }, "");
+    if (parts!.dialog.open && keptIn(history.state)) history.replaceState(stateWith(opened!, at), "");
   }, 200);
 }
 
@@ -256,9 +294,9 @@ function build(): Parts {
     // The event comes a moment later, when Forward may have opened it again.
     if (dialog.open) return;
     asked++;
-    if (!keptIn(history.state)) return;
+    if (leaving || !keptIn(history.state)) return;
     leaving = true;
-    history.back();
+    stepBack();
   });
   turnByFinger(stage);
   document.body.append(dialog);
