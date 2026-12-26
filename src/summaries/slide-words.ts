@@ -36,10 +36,12 @@ export const GAP = {
   none: 0,
   other: 1,
   space: 2,
+  /** One sign with a space beside it: `AI / ML`, and `CLAUDE. md`, as the reader often writes `CLAUDE.md`. */
+  apart: 3,
   /** A hyphen, or nothing at all. */
-  joined: 3,
+  joined: 4,
   /** Up to three other signs, as in `a/b`. */
-  signs: 4,
+  signs: 5,
 } as const;
 
 export interface Token {
@@ -57,7 +59,8 @@ const AMOUNT =
   "(?:(\\p{Sc})\\s?)?(\\d{1,3}(?:,\\d{3})+(?!\\d)(?:\\.\\d+)?|\\d+(?:\\.\\d+)*)" +
   `(?:\\s?(trillion|billion|million|thousand|tn|bn|mn|[kmbt])${END}|\\s?(%|per\\s?cent${END})|(\\p{L}{1,3})${END})?` +
   "(?:\\s?(\\p{Sc})(?!\\s?\\d|\\p{L}))?";
-const TOKEN = new RegExp(`${AMOUNT}|\\p{L}(?:[\\p{L}\\p{N}]|(?<=\\d)\\.(?=\\d))*`, "gu");
+/** An amount, a letter with its sign (`C++`, `C#`), or a word. In `P#NP` the sign is no part of the letter. */
+const TOKEN = new RegExp(`${AMOUNT}|\\p{L}(?:\\+\\+|#(?![\\p{L}\\p{N}]))|\\p{L}(?:[\\p{L}\\p{N}]|(?<=\\d)\\.(?=\\d))*`, "gu");
 const HYPHEN = /^[-‐–−]$/;
 const RANGE = /^\s?[-‐–—−]\s?$/;
 /** A number with a point and an m or a t that touches it: `1.8m`. */
@@ -65,9 +68,11 @@ const POINT_AND_UNIT = /\.\d+[mt]$/;
 /** What may be one word with a bar or a 1 read for a letter: `ap|`, `1nference`. */
 const MISREAD = /(?<![\p{L}\p{N}|])(?:1+\p{L}{4,}|[\p{L}\p{N}]*\|[\p{L}\p{N}|]*)/gu;
 
-function gapOf(between: string): number {
+/** `next` is the text after the gap, as it stands: a full stop before a capital ends a sentence. */
+function gapOf(between: string, next: string): number {
   if (between === "" || HYPHEN.test(between)) return GAP.joined;
   if (/^\s+$/.test(between)) return GAP.space;
+  if (/^(?:\s[/&]\s?|[/&]\s)$/.test(between) || (/^\.\s$/.test(between) && /^\p{Ll}/u.test(next))) return GAP.apart;
   return /^\S{1,3}$/.test(between) ? GAP.signs : GAP.other;
 }
 
@@ -82,7 +87,7 @@ export function tokensOf(line: string): Token[] {
     const from = m.index;
     const to = from + whole.length;
     const between = text.slice(tokens.at(-1)?.to ?? from, from);
-    const token = { word: whole, from, to, gap: tokens.length > 0 ? gapOf(between) : GAP.none };
+    const token = { word: whole, from, to, gap: tokens.length > 0 ? gapOf(between, line.slice(at(from), at(from) + 2)) : GAP.none };
     if (!digits) last = null;
     else {
       const number = digits.replaceAll(",", "");

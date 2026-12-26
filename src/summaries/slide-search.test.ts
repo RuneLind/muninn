@@ -248,6 +248,71 @@ describe("when two words are the same", () => {
     expect(ids(search([video("a-sign", [line("$20/month", 42)]), video("b-same", "20/month")], "20/month"))).toEqual(["b-same", "a-sign"]);
   });
 
+  test.each([
+    ["AI/ML", "AI/ML"],
+    ["AI/ML", "AI / ML"],
+    ["AI/ML", "AI & ML"],
+    ["AI/ML", "AI/ ML"],
+    ["AI/ML", "AI /ML"],
+    ["AI-ML", "AI / ML"],
+    ["AI/ML", "AI ML"],
+    ["AI/ML", "AIML"],
+    ["R&D", "R & D"],
+    ["R&D budget", "Budget for R & D"],
+    ["claude.md", "CLAUDE. md"],
+    ["claude.md", "CLAUDE.md"],
+    ["claude.md", "Let's read CLAUDE. md"],
+    ["claude.md", "𝗖𝗟𝗔𝗨𝗗𝗘. 𝗺𝗱"],
+    ["$200/month", "$200 / month"],
+    ["200/month", "$200 / month"],
+    ["24/7", "24 / 7"],
+    ["kites.example/har", "https://kites.example/harbour"],
+    ["AT&T", "AT&T"],
+    ["AT&&T", "AT&T"],
+    ["AT&", "AT&T"],
+    ["node.js", "Node.js"],
+    ["node.js", "nodejs"],
+    ["node.js", "node js"],
+    ["c++", "C++"],
+    ["C++,", "Written in C++, then"],
+    ["c#", "C#/.NET"],
+    ["c++ harbour", "Harbour in C++."],
+    ["C++20", "C++20"],
+    ["C++20", "C++ 20"],
+    ["c++", "C++20"],
+    ["GPT4", "GPT 4o"],
+    ["notepad++", "Notepad++"],
+    ["c", "plan C"],
+    ["pier q", "Pier Q#RS"],
+    ["c", "C+ or better"],
+  ])("signs: «%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
+
+  test.each([
+    ["AT&T", "attention"],
+    ["AT&T", "att"],
+    ["AT&T att", "AT&T"],
+    ["AI/ML", "aimless"],
+    ["node.js", "nodejsx"],
+    ["open.mind", "OpenMlnd"],
+    ["M&A in", "main"],
+    ["be A/T", "beat"],
+    ["AI/ML", "AI, ML"],
+    ["AI/ML", "AI // ML"],
+    ["claude.md", "ask Claude. Many do"],
+    ["claude.md", "Ask Claude. MD lists follow"],
+    ["in-house", "log in - house rules"],
+    ["GPT5", "GPT / 5 kites"],
+    ["10kites", "10 / kites"],
+    ["c++", "plan C"],
+    ["c++", "C+"],
+    ["c#", "C"],
+    ["c", "C++"],
+  ])("signs: «%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
+
+  test("what is typed with a sign comes first where it stands with one, then with a space", () => {
+    const videos = [video("a-space", [line("node js", 42)]), video("b-apart", [line("node. js", 41)]), video("c-sign", "node.js")];
+    expect(ids(search(videos, "node.js"))).toEqual(["b-apart", "c-sign", "a-space"]);
+  });
 
   test("a misreading is read as the word that stands on four times as many slides, not on fewer", () => {
     const slides = (count: number) => [video("v", "lOT"), video("w", ...Array.from({ length: count }, () => "IoT"))];
@@ -453,6 +518,12 @@ describe("where the words stand on the picture", () => {
     expect(marks("red crane here", "crane red")).toHaveLength(1);
     expect(marks("red big crane", "red crane")).toHaveLength(2);
     expect(marks("aa real time aa", "realtime")).toEqual(marks("aa real time aa", "real time"));
+  });
+  test("a sign with a space beside it, and one that belongs to the word, are in the box", () => {
+    expect(marks("aa AI / ML aa", "ai/ml")).toEqual(marks("aa AI / ML aa", "ai ml"));
+    expect(marks("aa AI / ML aa", "ai/ml")).toHaveLength(1);
+    const [[left, , width]] = marks("mm C++", "c++") as [[number, number, number, number]];
+    expect(left + width).toBe(700);
   });
   test("only the row is marked when the words stand in one", () => {
     const videos = [video("v", [line("in the harbour, in the loop", 40, 10), line("The human in the loop is in the", 40, 200)])];

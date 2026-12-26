@@ -194,8 +194,13 @@ export function buildSlideIndex(videos: readonly IndexedVideo[]): SlideIndex {
 interface Term {
   /** Its parts as one word: «GPT-5.5» is `gpt5.5`. A hyphen keeps two numbers apart: «24/7» is `24-7`. */
   word: string;
-  /** Where in `word` another part begins, so that a space may stand there. */
-  parts: ReadonlySet<number>;
+  /**
+   * Where in `word` a part ends, so that a space may stand there, and what was
+   * typed there: `GAP.signs`, `GAP.joined` for a hyphen, `GAP.none` for nothing.
+   */
+  parts: ReadonlyMap<number, number>;
+  /** «AT&T» is not `att`: it must stand in a row, or as one word of four letters or more. */
+  signed: boolean;
 }
 
 interface Question {
@@ -209,27 +214,28 @@ const join = (a: string, b: string) => (/\d$/.test(a) && /^\d/.test(b) ? `${a}-$
 function questionOf(asked: string): Question {
   const terms: Term[] = [];
   const order: number[] = [];
-  const pieces: string[][] = [];
+  const pieces: { word: string; typed: number }[][] = [];
   const tokens = tokensOf(cutQuestion(asked));
-  for (const [i, { word, gap }] of tokens.entries()) {
+  for (const [i, { word, gap, from }] of tokens.entries()) {
     // The second readings stand after the words. The question is taken as it was typed.
     if (gap === GAP.none && i > 0) break;
-    if (gap >= GAP.joined) pieces.at(-1)!.push(word);
-    else pieces.push([word]);
+    if (gap >= GAP.joined) pieces.at(-1)!.push({ word, typed: from === tokens[i - 1]!.to ? GAP.none : gap });
+    else pieces.push([{ word, typed: GAP.none }]);
   }
   for (const piece of pieces) {
-    const parts = new Set<number>();
+    const parts = new Map<number, number>();
     let word = "";
-    for (const part of piece) {
+    for (const { word: part, typed } of piece) {
+      if (word) parts.set(word.length, typed);
       word = join(word, part);
       const start = word.length - part.length;
-      if (start > 0) parts.add(start);
-      for (const { index } of part.matchAll(/(?<=\d)(?=\p{L})|(?<=\p{L})(?=\d)/gu)) parts.add(start + index);
+      for (const { index } of part.matchAll(/(?<=\d)(?=\p{L})|(?<=\p{L})(?=\d)/gu)) parts.set(start + index, GAP.none);
     }
-    let k = terms.findIndex((term) => term.word === word);
+    const signed = piece.some(({ typed }) => typed === GAP.signs);
+    let k = terms.findIndex((term) => term.word === word && term.signed === signed);
     if (k < 0) {
       if (terms.length === MAX_WORDS) break;
-      k = terms.push({ word, parts }) - 1;
+      k = terms.push({ word, parts, signed }) - 1;
     }
     order.push(k);
   }
@@ -294,15 +300,15 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
   const follow = (from: number, place: number, at: number, fit: number): void => {
     const next = place + 1;
     const gap = next < words.length ? gaps[next]! : GAP.none;
-    const typed = word[at] === "-" || parts.has(at);
+    const typed = parts.get(at);
     const rest = word.slice(word[at] === "-" ? at + 1 : at);
-    const twoWords = !typed && gap === GAP.space;
-    if (gap === GAP.none || gap === GAP.other) return;
-    if (gap !== GAP.joined && !typed && !(twoWords && from === place && at >= 4 && rest.length >= 4)) return;
+    const twoWords = typed === undefined && gap === GAP.space;
+    if (gap === GAP.none || gap === GAP.other || (gap === GAP.apart && !typed)) return;
+    if (gap !== GAP.joined && typed === undefined && !(twoWords && from === place && at >= 4 && rest.length >= 4)) return;
     const seen = words[next]!;
     for (const n of readAs[seen] === seen ? [seen] : [seen, readAs[seen]!]) {
       const text = wordAt(n);
-      const fitNow = n === seen ? fit : fit * MISREAD;
+      const fitNow = (n === seen ? fit : fit * MISREAD) * (typed === GAP.signs && gap === GAP.space ? BEGINNING : 1);
       if (text === rest) return void runs.push({ from, to: next, fit: fitNow });
       const amount = gap === GAP.joined ? amountFit(amountOf(rest), amountOf(text)) : 0;
       if (amount > 0) return void runs.push({ from, to: next, fit: fitNow * amount });
@@ -316,7 +322,7 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
     const start = word.slice(0, at);
     const first = knownNumber(start);
     const firsts: [n: number, fit: number][] = first === undefined ? [] : [[first, WHOLE], ...(index.misreadOf.get(first) ?? []).map((n): [number, number] => [n, MISREAD])];
-    const amount = word[at] === "-" || parts.has(at) ? amountOf(start) : null;
+    const amount = parts.has(at) ? amountOf(start) : null;
     for (const n of amount ? withNumber(amount.number) : []) if (n !== first) firsts.push([n, amountFit(amount, amountOf(wordAt(n)))]);
     for (const [n, fit] of firsts) {
       if (fit === 0 || n >= index.counts.length) continue;
@@ -373,9 +379,9 @@ function find(index: SlideIndex, question: Question): Found {
 
   const runsEnd = new Set<number>();
   const answers = asked.map((term, k) => {
-    let words = wordsFor(index, term.word, true);
+    let words = term.signed && term.word.length < 4 ? new Map() : wordsFor(index, term.word, !term.signed);
     const runs = runsFor(index, term);
-    if (words.size === 0 && runs.length === 0) words = lookalikeOf(index, term.word);
+    if (words.size === 0 && runs.length === 0 && !term.signed) words = lookalikeOf(index, term.word);
     for (const n of words.keys()) each(n, (place) => (terms[place]! |= 1 << k));
     for (const { from, to } of runs) {
       terms[from]! |= 1 << k;
@@ -404,7 +410,7 @@ function find(index: SlideIndex, question: Question): Found {
   // Two words are also answered by the one that they make.
   for (let i = 0; i + 1 < order.length; i++) {
     const [a, b] = [order[i]!, order[i + 1]!];
-    if (a === b) continue;
+    if (a === b || asked[a]!.signed || asked[b]!.signed) continue;
     const [first, second] = [asked[a]!.word, asked[b]!.word];
     for (const [n, fit] of wordsFor(index, join(first, second), first.length >= 4 && second.length >= 4)) {
       for (const k of [a, b]) answers[k]!.words.set(n, Math.max(fit, answers[k]!.words.get(n) ?? 0));
