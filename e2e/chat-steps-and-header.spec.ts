@@ -356,7 +356,8 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
   });
 
   test("a paused peer thread: that it is paused can be read, its reason is in the button's name and title, and the header is no higher", async ({ page }) => {
-    const reason = "the other agent asked for a pause until the loans are counted";
+    // Another agent writes the reason.
+    const reason = `"><img src=x onerror="window.ran=1"> & 'the loans' are counted`;
     const { say } = await openScripted(page, `peer:library/paused ${width}`, null, reason);
     const pill = page.locator("#autoRespondPill");
     const seen = () => pill.evaluate((el) => {
@@ -369,7 +370,8 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
       const hit = (y: number) => document.elementFromPoint(box!.left + box!.width / 2, y)?.closest("button") === el;
       return { word: range.toString(), room: box!.right - word!.right, width: word!.width, under: box!.top - name!.bottom, header: header!.height, touch: [hit(box!.top - 3), hit(box!.bottom + 3)] };
     });
-    await expect(pill).toHaveText(/PAUSED/);
+    await expect(pill).toHaveText(`PAUSED · ${reason}`, { useInnerText: true });
+    await expect(pill.locator("img")).toHaveCount(0);
     const paused = await seen();
     for (const text of ["", STATUSES[2]!]) {
       await say(text);
@@ -385,11 +387,12 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
     await expect(pill).toHaveAttribute("title", `Paused: ${reason}. Click to resume autorespond for this peer thread`);
     await pill.click();
     await expect(pill).toHaveAccessibleName("Auto-respond: ON");
-    await expect(pill).toHaveText("Auto-respond: ON");
+    await expect(pill).toHaveText("Auto-respond: ON", { useInnerText: true });
     await expect(pill).toHaveAttribute("title", "Click to pause autorespond for this peer thread");
     const on = await seen();
     expect(on.room).toBeGreaterThan(0);
     expect(Math.abs(on.header - paused.header)).toBeLessThan(0.5);
+    expect(await page.evaluate(() => "ran" in window)).toBe(false);
   });
 
   test("text at twice the size: the row under the name holds a whole line, with a status and without", async ({ page }) => {
@@ -411,6 +414,20 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
       expect(at.below).toBeGreaterThan(9);
     }
   });
+});
+
+test("a paused peer thread shows «Auto-respond:» from 481 px, and one that is on at every width", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 844 });
+  await openScripted(page, "peer:library/limit", null, "a pause");
+  const pill = page.locator("#autoRespondPill");
+  const reads = (text: string) => expect(pill).toHaveText(text, { useInnerText: true });
+  await reads("PAUSED · a pause");
+  await page.setViewportSize({ width: 481, height: 844 });
+  await reads("Auto-respond: PAUSED · a pause");
+  await pill.click();
+  await reads("Auto-respond: ON");
+  await page.setViewportSize({ width: 480, height: 844 });
+  await reads("Auto-respond: ON");
 });
 
 test.describe("the link to the trace", () => {

@@ -568,8 +568,8 @@ class AgentStatusTracker {
   /** The request the single-pane waterfall should display: the most recently
    *  started request still being tracked (Map preserves insertion order, so the
    *  last entry is the newest). Null when nothing is in flight. For a viewer, one
-   *  of their runs that still goes on comes before one that has finished; the main
-   *  dashboard has no such rule, so a finished turn keeps its place there.
+   *  of their runs that still goes on comes before one that has finished; with no
+   *  viewer there is no such rule, and a finished turn keeps its place.
    *
    *  Only the kinds that populated the waterfall before the AgentRun registry
    *  existed are eligible — background kinds (extractor/research/gardener_drain/

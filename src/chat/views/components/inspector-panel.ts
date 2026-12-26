@@ -384,7 +384,7 @@ export function inspectorPanelScript(): string {
       .then(function(data) {
         // Only the newest request draws, none sent before a turn's end, and none for a thread left with no other asked for since.
         if (asked !== contextUsageAsked || threadId !== activeThreadId) return;
-        // Of the same answer the live event told more than its row holds. Another answer is a newer one.
+        // Of the same answer the live event told more than its row holds. Another answer is newer, also when its end was heard first.
         var kept = lastResponseMeta[activeConvId];
         if (kept && (!data.messageId || data.messageId === kept.messageId)) return;
         delete lastResponseMeta[activeConvId];

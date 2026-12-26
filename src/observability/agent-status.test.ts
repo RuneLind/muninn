@@ -192,11 +192,12 @@ describe("a reader hears of their own runs only", () => {
   test("clearing every run tells those who had one, and nobody else", () => {
     resetTracker();
     agentStatus.startRequest("jarvis", "receiving", "x", { userId: A });
-    const frames: Record<string, unknown[]> = { a: [], b: [], all: [] };
-    const unsub = [agentStatus.subscribeProgress((p) => frames.a!.push(p), A), agentStatus.subscribeProgress((p) => frames.b!.push(p), "user-b"), agentStatus.subscribeProgress((p) => frames.all!.push(p))];
+    agentStatus.startRequest("jarvis", "receiving", "x", { userId: "user-c" });
+    const frames: Record<string, unknown[]> = { a: [], b: [], c: [], all: [] };
+    const unsub = [agentStatus.subscribeProgress((p) => frames.a!.push(p), A), agentStatus.subscribeProgress((p) => frames.b!.push(p), "user-b"), agentStatus.subscribeProgress((p) => frames.c!.push(p), "user-c"), agentStatus.subscribeProgress((p) => frames.all!.push(p))];
     agentStatus.clearRequest();
     unsub.forEach((u) => u());
-    expect(frames).toEqual({ a: [null], b: [], all: [null] });
+    expect(frames).toEqual({ a: [null], b: [], c: [null], all: [null] });
   });
 });
 
