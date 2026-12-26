@@ -7,6 +7,7 @@ import { bestSlide, slideKind, type SlideKind } from "../today/best-slide.ts";
 import type { FrameSourceName } from "./frames.ts";
 import type { SlideLine } from "./slide-text.ts";
 import {
+  type Amount,
   amountOf,
   beginningWith,
   beginsWith,
@@ -70,7 +71,7 @@ const countedHeight = ([text, , , width, height]: SlideLine) => Math.min(height,
 const isTurned = (line: SlideLine) => line[4] > 2 * countedHeight(line);
 
 export function indexSlide(second: number, lines: readonly SlideLine[]): IndexedSlide {
-  const tokens = lines.map(([text]) => tokensOf(fold(text).text));
+  const tokens = lines.map(([text]) => tokensOf(text));
   const all = tokens.flat();
   let end = 0;
   return {
@@ -209,7 +210,7 @@ function questionOf(asked: string): Question {
   const terms: Term[] = [];
   const order: number[] = [];
   const pieces: string[][] = [];
-  const tokens = tokensOf(fold(cutQuestion(asked)).text);
+  const tokens = tokensOf(cutQuestion(asked));
   for (const [i, { word, gap }] of tokens.entries()) {
     // The second readings stand after the words. The question is taken as it was typed.
     if (gap === GAP.none && i > 0) break;
@@ -253,6 +254,14 @@ const MISREAD = 0.9;
 /** The words that answer, and how well each does. */
 type Fits = Map<number, number>;
 
+/** An amount asked for without its sign or unit finds it with; «4m» finds `4m` and `4M`, «4M» only a million. */
+function amountFit(asked: Amount | null, seen: Amount | null): number {
+  if (!asked || !seen || asked.number !== seen.number) return 0;
+  const sameUnit = asked.unit === seen.unit || asked.unit === seen.unit.toLowerCase();
+  if ((asked.sign && asked.sign !== seen.sign) || (asked.unit && !sameUnit)) return 0;
+  return sameUnit && asked.sign === seen.sign ? WHOLE : BEGINNING;
+}
+
 /** The words that are this one or begin with it, also as they are read. */
 function wordsFor(index: SlideIndex, word: string, beginnings: boolean): Fits {
   const fits: Fits = new Map();
@@ -263,12 +272,7 @@ function wordsFor(index: SlideIndex, word: string, beginnings: boolean): Fits {
   const amount = amountOf(word);
   add(knownNumber(word), WHOLE);
   if (beginnings) {
-    if (amount) {
-      for (const n of withNumber(amount.number)) {
-        const seen = amountOf(wordAt(n))!;
-        if ((!amount.sign || amount.sign === seen.sign) && (!amount.unit || amount.unit === seen.unit)) add(n, BEGINNING);
-      }
-    }
+    if (amount) for (const n of withNumber(amount.number)) add(n, amountFit(amount, amountOf(wordAt(n))));
     if (!isPlainAmount(amount)) for (const n of beginningWith(word)) add(n, BEGINNING);
   }
   for (const [n, fit] of [...fits]) for (const misread of index.misreadOf.get(n) ?? []) add(misread, fit * MISREAD);
@@ -300,6 +304,8 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
       const text = wordAt(n);
       const fitNow = n === seen ? fit : fit * MISREAD;
       if (text === rest) return void runs.push({ from, to: next, fit: fitNow });
+      const amount = gap === GAP.joined ? amountFit(amountOf(rest), amountOf(text)) : 0;
+      if (amount > 0) return void runs.push({ from, to: next, fit: fitNow * amount });
       // «codebase» is not `code baseline`.
       if (!twoWords && beginsWith(text, rest) && (rest.length >= 3 || /\d$/.test(rest))) return void runs.push({ from, to: next, fit: fitNow * BEGINNING });
       if (!twoWords && beginsWith(rest, text)) return follow(from, next, word.length - rest.length + text.length, fitNow);
@@ -307,14 +313,21 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
   };
   for (let at = 1; at < word.length; at++) {
     if (!beginsWith(word, word.slice(0, at)) || (at > 1 && word[at - 1] === "-")) continue;
-    const first = knownNumber(word.slice(0, at));
-    if (first === undefined || first >= index.counts.length) continue;
-    for (const n of [first, ...(index.misreadOf.get(first) ?? [])]) {
+    const start = word.slice(0, at);
+    const first = knownNumber(start);
+    const firsts: [n: number, fit: number][] = first === undefined ? [] : [[first, WHOLE], ...(index.misreadOf.get(first) ?? []).map((n): [number, number] => [n, MISREAD])];
+    const amount = word[at] === "-" || parts.has(at) ? amountOf(start) : null;
+    for (const n of amount ? withNumber(amount.number) : []) if (n !== first) firsts.push([n, amountFit(amount, amountOf(wordAt(n)))]);
+    for (const [n, fit] of firsts) {
+      if (fit === 0 || n >= index.counts.length) continue;
+      // `20% month` is not «20/month», but `10–20%` is «10-20».
+      const touching = amount !== null && !amount.unit && amountOf(wordAt(n))!.unit !== "";
       for (let i = placesStart[n]!; i < placesStart[n + 1]!; i++) {
         const place = places[i]!;
         // «today» does not stand in `day-to-day`.
         if (parts.size === 0 && gaps[place] === GAP.joined) continue;
-        follow(place, place, at, n === first ? WHOLE : MISREAD);
+        if (touching && gaps[place + 1] !== GAP.joined) continue;
+        follow(place, place, at, fit);
       }
     }
   }
@@ -590,8 +603,8 @@ type Span = [number, number];
 
 /** The places of a line as parts of its text; those that touch are one. */
 function spansOf([text]: SlideLine, places: readonly [number, number][], start: number): Span[] {
-  const { text: folded, at } = fold(text);
-  const tokens = tokensOf(folded);
+  const { at } = fold(text);
+  const tokens = tokensOf(text);
   const spans: Span[] = [];
   for (const [from, to] of places.map(([a, b]): Span => [tokens[a - start]!.from, tokens[b - start]!.to]).sort((a, b) => a[0] - b[0])) {
     const last = spans.at(-1);

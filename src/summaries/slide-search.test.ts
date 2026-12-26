@@ -198,7 +198,56 @@ describe("when two words are the same", () => {
     ["$70", "$70 billion"],
     ["¥500", "500 ¥"],
     ["trillion", "$1 trillion"],
+    ["4 million", "4M kites"],
+    ["4 million", "$4m raised"],
+    ["4 million", "4 m$ raised"],
+    ["4 million", "4 million kites"],
+    ["5 million", "$4-5m raised"],
+    ["4 million", "Straße 4M"],
+    ["4M", "4 million kites"],
+    ["4m", "4m ago"],
+    ["4m", "4M kites"],
+    ["1.4 trillion", "$1.4T"],
+    ["1.8 million", "1.8m kites"],
+    ["1.8m", "1.8M kites"],
+    ["10-20", "10–20% off"],
+    ["10-20", "$10-20 each"],
+    ["10-20m", "10-20M kites"],
+    ["2-3", "2-3x faster"],
+    ["20/month", "$20/month"],
+    ["4m/year", "4M/year"],
+    ["10", "Top 10 - $5B lost"],
+    ["$5B", "Top 10 - $5B lost"],
+    ["$10B", "$10—20B"],
+    ["13%", "13 - 18% of kites"],
   ])("amounts: «%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
+
+  test.each([
+    ["4 million", "4m ago"],
+    ["4 million", "4 m of rope"],
+    ["4 million", "Worked for 4m 11s"],
+    ["4M", "4m ago"],
+    ["1.8 million", "1.8 m of rope"],
+    ["1.4 trillion", "1.4 t/s"],
+    ["20/month", "$200/month"],
+    ["€20/month", "$20/month"],
+    ["kites €20/month", "kites $20/month"],
+    ["harbour-5", "harbour $5"],
+    ["20/month", "20% month by month"],
+    ["$10B", "Top 10 - $5B lost"],
+    ["$10B", "Top 10 — $5B lost"],
+    ["$2025M", "Jan 2025 - $20M"],
+    ["$13%", "$13 - 18% of kites"],
+  ])("amounts: «%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
+
+  test("a small m is as good as a capital for one who types it small", () => {
+    expect(ids(search([video("a-small", [line("4m ago", 39)]), video("b-large", "4M kites")], "4m"))).toEqual(["b-large", "a-small"]);
+  });
+
+  test("an amount in a row without its sign comes after the one that is written as asked", () => {
+    expect(ids(search([video("a-sign", [line("$20/month", 42)]), video("b-same", "20/month")], "20/month"))).toEqual(["b-same", "a-sign"]);
+  });
+
 
   test("a misreading is read as the word that stands on four times as many slides, not on fewer", () => {
     const slides = (count: number) => [video("v", "lOT"), video("w", ...Array.from({ length: count }, () => "IoT"))];

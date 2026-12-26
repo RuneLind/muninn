@@ -49,7 +49,8 @@ export interface Token {
   gap: number;
 }
 
-const UNITS: Record<string, string> = { trillion: "t", billion: "b", million: "m", thousand: "k", tn: "t", bn: "b", mn: "m" };
+/** A million and a trillion are capitals: a small m or t is mostly minutes, metres, tonnes or tokens. */
+const UNITS: Record<string, string> = { trillion: "T", billion: "b", million: "M", thousand: "k", tn: "T", bn: "b", mn: "M" };
 const END = "(?![\\p{L}\\p{N}])";
 /** An amount: sign, number, a large number's unit or percent or up to three letters, and a sign that stands after. */
 const AMOUNT =
@@ -59,6 +60,8 @@ const AMOUNT =
 const TOKEN = new RegExp(`${AMOUNT}|\\p{L}(?:[\\p{L}\\p{N}]|(?<=\\d)\\.(?=\\d))*`, "gu");
 const HYPHEN = /^[-‐–−]$/;
 const RANGE = /^\s?[-‐–—−]\s?$/;
+/** A number with a point and an m or a t that touches it: `1.8m`. */
+const POINT_AND_UNIT = /\.\d+[mt]$/;
 /** What may be one word with a bar or a 1 read for a letter: `ap|`, `1nference`. */
 const MISREAD = /(?<![\p{L}\p{N}|])(?:1+\p{L}{4,}|[\p{L}\p{N}]*\|[\p{L}\p{N}|]*)/gu;
 
@@ -68,8 +71,9 @@ function gapOf(between: string): number {
   return /^\S{1,3}$/.test(between) ? GAP.signs : GAP.other;
 }
 
-/** The words of a folded text in order, and after them those that are a second reading. */
-export function tokensOf(text: string): Token[] {
+/** The words of a line in order, and after them those that are a second reading. They and their places are those of the folded line. */
+export function tokensOf(line: string): Token[] {
+  const { text, at } = fold(line);
   const tokens: Token[] = [];
   const second: Token[] = [];
   let last: { sign: string; number: string; unit: string; token: Token } | null = null;
@@ -83,11 +87,16 @@ export function tokensOf(text: string): Token[] {
     else {
       const number = digits.replaceAll(",", "");
       let sign = before ?? after ?? "";
-      const unit = scale ? (UNITS[scale] ?? scale) : percent ? "%" : (letters ?? "");
-      if (last && RANGE.test(between) && last.token.gap !== GAP.joined) {
-        last.token.word = (last.sign || sign) + last.number + (last.unit || unit);
-        sign ||= last.sign;
+      let unit = scale ? (UNITS[scale] ?? scale) : percent ? "%" : (letters ?? "");
+      // With spaces round the dash only percent is shared: `13 - 18%`, but not `Top 10 - $5B`.
+      const range =
+        last && RANGE.test(between) && last.token.gap !== GAP.joined && (between.length === 1 || (unit === "%" && !last.sign)) ? last : null;
+      if (range) sign ||= range.sign;
+      if (scale === "m" || scale === "t") {
+        const place = text.indexOf(scale, from);
+        if (sign || POINT_AND_UNIT.test(whole) || /\p{Lu}/u.test(line.slice(at(place), at(place + 1)))) unit = scale.toUpperCase();
       }
+      if (range) range.token.word = (range.sign || sign) + range.number + (range.unit || unit);
       token.word = sign + number + unit;
       last = { sign, number, unit, token };
       const written = scale && scale.length > 2 ? scale : percent && percent !== "%" ? "percent" : "";
