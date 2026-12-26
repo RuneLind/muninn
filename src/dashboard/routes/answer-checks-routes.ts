@@ -4,6 +4,7 @@ import { requireOwnedResource } from "../../auth/resource-guard.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { getCheckedAnswerTexts, getSourceCheckReport } from "../../db/answer-source-checks.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { isValidUuid } from "./route-utils.ts";
 import { ANSWER_CHECK_DAYS, renderAnswerChecksPage } from "../views/answer-checks-page.ts";
 
@@ -24,7 +25,7 @@ export function registerAnswerChecksRoutes(app: Hono): void {
     try {
       return c.json(await getSourceCheckReport(days, MAX_CHECKED_CLAIMS));
     } catch (err) {
-      log.error("Answer checks not read: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Answer checks not read: {error}", { error: loggedError(err) });
       return c.json({ error: "The checks could not be read" }, 500);
     }
   });

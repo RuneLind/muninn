@@ -302,6 +302,7 @@ import { saveMemory, searchMemoriesHybrid } from "../../db/memories.ts";
 import { getBotDefaultUser, getChatPreferences } from "../../db/chat-preferences.ts";
 import { activityLog } from "../../observability/activity-log.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { requireOwnUser, sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
 import { quizBankDirFor, quizNavHref, registerWikiQuizRoutes } from "./wiki-quiz.ts";
@@ -1511,7 +1512,7 @@ export function registerWikiReadRoutes(
       } catch (err) {
         log.warn("Wiki: draft-proposal count failed for {wiki}: {error}", {
           wiki: selected,
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
       }
     }
@@ -1553,7 +1554,7 @@ export function registerWikiReadRoutes(
       wikiDates = await computeWikiFreshness(registry);
     } catch (err) {
       log.warn("Wiki: freshness computation failed: {error}", {
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     }
     // The memo behind this re-reads the bots only when their files change, on a read-only wiki too.
@@ -1887,9 +1888,9 @@ export function registerWikiReadRoutes(
     }
     html ??= await render(undefined);
     if (chipError !== undefined)
-      log.warn("live chips failed on {relPath}; page rendered without chips: {error}", { relPath: meta.relPath, error: chipError instanceof Error ? chipError.message : String(chipError) });
+      log.warn("live chips failed on {relPath}; page rendered without chips: {error}", { relPath: meta.relPath, error: loggedError(chipError) });
     if (marksError !== undefined)
-      log.warn("key marks failed on {relPath}; page rendered without them: {error}", { relPath: meta.relPath, error: marksError instanceof Error ? marksError.message : String(marksError) });
+      log.warn("key marks failed on {relPath}; page rendered without them: {error}", { relPath: meta.relPath, error: loggedError(marksError) });
     // Lines the `keys` scan skipped go unmarked (fix round 2, finding 5; sweep B): the
     // middle past the page budget, in the file's lines, is a warning; over-long lines alone are info.
     if (scanSkips && marksError === undefined) {

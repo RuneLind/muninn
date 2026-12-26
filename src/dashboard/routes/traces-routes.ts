@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { renderTracesPage } from "../views/traces-page.ts";
 import { getRecentTraces, getTrace, getTraceStats, getTraceFilterOptions } from "../../db/traces.ts";
 import { getPromptSnapshot } from "../../db/prompt-snapshots.ts";
@@ -22,7 +23,7 @@ export function registerTracesRoutes(app: Hono): void {
       const traces = await getRecentTraces(limit, offset, botName, name, c.req.query("failed") === "1");
       return c.json({ traces });
     } catch (err) {
-      log.error("Failed to fetch traces: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch traces: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch traces" }, 500);
     }
   });
@@ -47,7 +48,7 @@ export function registerTracesRoutes(app: Hono): void {
       const spans = await getTrace(traceId);
       return c.json({ spans });
     } catch (err) {
-      log.error("Failed to fetch trace: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch trace: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch trace" }, 500);
     }
   });
@@ -77,7 +78,7 @@ export function registerTracesRoutes(app: Hono): void {
       }
       return c.json(snapshot);
     } catch (err) {
-      log.error("Failed to fetch prompt snapshot: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch prompt snapshot: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch prompt snapshot" }, 500);
     }
   });
@@ -88,7 +89,7 @@ export function registerTracesRoutes(app: Hono): void {
       const stats = await getTraceStats(botName);
       return c.json(stats);
     } catch (err) {
-      log.error("Failed to fetch trace stats: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch trace stats: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch trace stats" }, 500);
     }
   });
@@ -98,7 +99,7 @@ export function registerTracesRoutes(app: Hono): void {
       const options = await getTraceFilterOptions();
       return c.json(options);
     } catch (err) {
-      log.error("Failed to fetch trace filter options: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch trace filter options: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch filter options" }, 500);
     }
   });

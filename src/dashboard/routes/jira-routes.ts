@@ -87,6 +87,7 @@ import { runJiraThreadDraft, type JiraThreadTurnRunner } from "./jira-thread-run
 import { threadDraftTurnText, threadSeedLine } from "../../jira/thread-draft.ts";
 import { refuseTypedText } from "../../chat/input-scan.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { requireOwnedResource, decideResourceAccess, ownerScope } from "../../auth/resource-guard.ts";
 import { sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { pinnedLocalUserId } from "../../auth/policy.ts";
@@ -132,8 +133,7 @@ const corsGet = (c: Context) => corsHeaders(c, CORS_GET_METHODS);
 const GENERIC_500 = "Noe gikk galt på serveren. Se muninn-loggen for detaljer.";
 
 function serverError(c: Context, where: string, err: unknown): Response {
-  const message = err instanceof Error ? err.message : String(err);
-  log.error("Jira {where} failed: {error}", { where, error: message });
+  log.error("Jira {where} failed: {error}", { where, error: loggedError(err) });
   return c.json({ error: GENERIC_500 }, 500);
 }
 
@@ -322,7 +322,7 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
       // that is down, and answering 200 tells every caller (a monitor included)
       // that the archive is fine. The HTML renders either way.
       log.error("Jira page render failed: {error}", {
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
       return c.html(renderJiraFallback(err instanceof Error ? err.message : String(err)), 500);
     }
@@ -465,7 +465,7 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
       } catch (err) {
         log.warn("jira MCP probe failed bot={bot} error={error}", {
           bot: bot.name,
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
       }
       if (body.depth === "full") {
@@ -527,7 +527,7 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
             // takes the process with it.
             log.error("Detached Jira thread draft threw draft={draft}: {error}", {
               draft: draftId,
-              error: err instanceof Error ? err.message : String(err),
+              error: loggedError(err),
             });
           })
           .finally(acquired.release);

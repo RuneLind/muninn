@@ -1,9 +1,12 @@
-# Log calls in the code of a chat turn that write an error's text by hand (src/test/error-text-log-scan.ts), as <path> <count> <reason>.
-# A line fixed lowers its count, and a file at zero is removed. A new exception says why its text can hold nothing of a turn.
+# Log calls in the code of a chat turn, or of a route the shared instance serves, that write an error's text by hand (src/test/error-text-log-scan.ts), as <path> <count> <reason>.
+# A line fixed lowers its count, and a file at zero is removed. A new exception says why its text can hold nothing a person wrote.
 src/ai/connectors/mcp-health.ts 1 a probe of whether an MCP server answers; the probe sends nothing of a turn
 src/ai/embeddings.ts 1 the load of the embedding model at start-up, which is given no text of anybody
 src/ai/haiku-direct.ts 1 no error: the name of the rule that chose the backend, at boot
 src/ai/mcp-status.ts 2 the same probe of every MCP server, with fixed arguments
+src/dashboard/health.ts 1 the readiness probe, `SELECT 1`, which is given no text of anybody
+src/dashboard/routes/wiki-routes.ts 33 the `wiki` group (Ask, Explain, reindex), which the shared instance does not register
+src/dashboard/routes/wiki-work-map.ts 1 the GitHub check, in the same group
 src/index.ts 19 boot, before any turn, and a bot's connection to Telegram or Slack
 src/utils/claude-usage-fetch.ts 2 what claude-usage answered about agent sessions; a chat turn does not ask it
 src/wiki/store.ts 3 muninn's own words on a mistake in a wiki's configuration file

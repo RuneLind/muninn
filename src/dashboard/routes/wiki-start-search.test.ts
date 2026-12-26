@@ -8,10 +8,12 @@ import { Hono } from "hono";
 import type { AuthRole } from "../../auth/role.ts";
 import type { Config } from "../../config.ts";
 import { SCANNED_NUMBER, SCANNER_FIXTURE } from "../../test/input-scanner-fixture.ts";
+import { loggedOn } from "../../test/logged.ts";
 import { LIBRARY_FOLDERS, LIBRARY_PAGES } from "../../test/start-wiki.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
 import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
+import * as builder from "../../wiki/start-search.ts";
 import * as service from "../../wiki/start-search-service.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { createDashboardRoutes } from "../routes.ts";
@@ -158,6 +160,31 @@ describe("the search route", () => {
     // The log was on: it tells of the build and of the wrong folder.
     expect([lines.some((l) => l.includes("passages")), lines.some((l) => l.includes("has no page in"))]).toEqual([true, true]);
     expect(lines.filter((l) => l.includes("zeppelin"))).toEqual([]);
+  });
+
+  test.each(["default", "nais"] as const)("on %s, an index that fails has the error's text in the log only off the shared instance", async (profile) => {
+    const app = appAs();
+    const fails = () => { throw new RangeError("no place for zeppelin"); };
+    const warm = spyOn(service, "startIndexFor").mockImplementation(fails);
+    const build = spyOn(builder, "buildStartIndex").mockImplementation(fails);
+    let log = "";
+    try {
+      log = await loggedOn(profile, async () => {
+        expect((await app.request("/wiki?wiki=library")).status).toBe(200);
+        for (let i = 0; i < 400 && warm.mock.results.length === 0; i++) await Bun.sleep(5);
+        warm.mockRestore();
+        await post(app, { wiki: "library", q: "zeppelin fee" });
+        for (let i = 0; i < 400 && build.mock.results.length === 0; i++) await Bun.sleep(5);
+        await Bun.sleep(0);
+      });
+    } finally {
+      warm.mockRestore();
+      build.mockRestore();
+    }
+    const said = profile === "nais" ? "RangeError src/dashboard/routes/wiki-start-search.test.ts:" : "no place for zeppelin";
+    expect(log).toContain(`start search not warmed: ${said}`);
+    expect(log).toMatch(new RegExp(`Search for the first page of .* not built: ${said}`));
+    expect(log.includes("zeppelin")).toBe(profile === "default");
   });
 
   test("only JSON is taken: a page of another site cannot send it without asking first", async () => {

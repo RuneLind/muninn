@@ -47,7 +47,7 @@ import { getWikiIndex } from "../wiki/store.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("chat");
 
@@ -608,7 +608,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         return c.json({ error: "Thread not found or is the main thread" }, 404);
       }
       log.info("Deleted thread {threadId} ({threadName}) for user {userId}", {
-        threadId: deleted.id, threadName: deleted.name, userId: deleted.userId,
+        threadId: deleted.id, threadName: loggedText(deleted.name), userId: deleted.userId,
       });
       return c.json({ ok: true, thread: deleted });
     } catch (err) {
