@@ -1,0 +1,371 @@
+/**
+ * A trial: who says what about one question, in their own words, from saved videos.
+ * One model picks the claims out of whole transcripts, code checks what code can know,
+ * and two readers with two different models check each claim. One that fails anywhere
+ * is dropped, never repaired. Nothing is written to muninn's wikis or to huginn.
+ *
+ *   bun scripts/who-says-what.ts --bot <name> --question "<question>" [--documents 60] [--max-usd 10]
+ *     [--out <folder>] [--dry-run] [--model <id>] [--last-reader <id>] [--collections <folder>]
+ *
+ * The same command goes on after a stop: answers are kept under `<folder>/calls/`, named
+ * by their prompt. The page, the claims and the report are always made from those files
+ * alone. Prices are in `<folder>/money.jsonl`; a call with no price there counts as the
+ * most it was thought to cost. `--collections` is huginn's collection folder: the search
+ * answers with parts only. Needs `DATABASE_URL`, where each call leaves its usual trace.
+ * With the claude-cli connector, Claude Code also saves each call, the transcript with
+ * it, under `~/.claude/projects/`.
+ */
+import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { fetchKnowledgeApi } from "../src/ai/knowledge-api-client.ts";
+import { refuseInsideRepo } from "../src/benchmarks/model-bench/bench-folder.ts";
+import { type BotConfig, discoverAllBots } from "../src/bots/config.ts";
+import { type Config, loadConfig } from "../src/config.ts";
+import { type FencedOneShotOptions, runFencedOneShot } from "../src/core/fenced-one-shot.ts";
+import { closeDb, initDb } from "../src/db/client.ts";
+import { isSafeDocId } from "../src/summaries/sources.ts";
+import { type ClaimRow, type Counts, renderPage, renderReport } from "./who-says-what-page.ts";
+import {
+  type HuginnDoc, type Prompt, type Source,
+  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, parseClaims, parseWays, readerPrompt, readSource, stands, waysPrompt,
+} from "./who-says-what-rules.ts";
+
+/** Where videos are saved; `x-articles` holds the videos posted on X beside articles, which have no transcript. */
+const COLLECTIONS = ["youtube-summaries", "vimeo-summaries", "tiktok-summaries", "x-articles"];
+const AT_ONCE = 3;
+const FAILURES_IN_A_ROW = 3;
+const MAX_OUTPUT_TOKENS = 8000;
+
+/** USD per million tokens, input and output, from Anthropic's price page 2026-12-26. */
+const PRICES: Record<string, [input: number, output: number]> = { "claude-opus-5-6": [4, 20], "claude-sonnet-5-6": [2, 10] };
+
+/** What a call may cost: twice the input price, as for a cache write, and more tokens to the text than English has. */
+export function mayCost(model: string, p: Prompt, outputTokens = MAX_OUTPUT_TOKENS): number {
+  const [input, output] = PRICES[model]!;
+  return ((Buffer.byteLength(p.system + p.user) / 2.5 + 3000) * 2 * input + outputTokens * output) / 1e6;
+}
+
+/** `usd` is null when the connector gives no price. */
+export type AskModel = (kind: string, model: string, prompt: Prompt) => Promise<{ text: string; usd: number | null }>;
+export interface TrialDeps {
+  search: (query: string) => Promise<{ collection: string; id: string }[]>;
+  readDoc: (collection: string, id: string) => Promise<HuginnDoc | null>;
+  ask: AskModel;
+  say: (line: string) => void;
+}
+export interface TrialOptions {
+  question: string;
+  documents: number;
+  maxUsd: number;
+  out: string;
+  models: Counts["models"];
+}
+
+class Stop extends Error {}
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function save(file: string, data: unknown): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.part`, typeof data === "string" ? data : `${JSON.stringify(data, null, 1)}\n`);
+  renameSync(`${file}.part`, file);
+}
+const load = <T>(file: string): T | null => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : null);
+
+/** The model calls of one folder: a kept answer when there is one, else a paid one while the money lasts. */
+export class Calls {
+  private money: string;
+  private prices = new Map<string, { max: number; usd?: number }>();
+  private failures = 0;
+  private startedWith: number;
+  /** Set to end the run: no new call starts, and answers that are kept can still be read. */
+  stoppedBy: string | null = null;
+
+  constructor(private dir: string, private maxUsd: number, private askModel: AskModel) {
+    this.money = path.join(dir, "money.jsonl");
+    const answers = path.join(dir, "calls");
+    if (!existsSync(this.money)) {
+      if (existsSync(answers) && readdirSync(answers).length) throw new Error(`${this.money} is gone, so what the answers beside it cost is not known. Use another folder.`);
+      writeFileSync(this.money, "");
+    }
+    const text = readFileSync(this.money, "utf8");
+    // A run cut off while it wrote leaves half a line. Its call never started, or has no price and counts as the most.
+    if (text && !text.endsWith("\n")) appendFileSync(this.money, "\n");
+    for (const line of text.split("\n").filter(Boolean)) {
+      try {
+        const { id, ...rest } = JSON.parse(line) as { id: string; max: number; usd?: number };
+        this.prices.set(id, { ...this.prices.get(id), ...rest });
+      } catch { /* see above */ }
+    }
+    this.startedWith = this.used();
+  }
+  private used = () => [...this.prices.values()].reduce((sum, p) => sum + (p.usd ?? p.max), 0);
+  counts(): Counts["money"] {
+    const all = [...this.prices.values()];
+    return {
+      calls: all.length, withoutPrice: all.filter((p) => p.usd === undefined).length, overThought: all.filter((p) => (p.usd ?? 0) > p.max).length,
+      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd,
+    };
+  }
+  private file(kind: string, model: string, p: Prompt): string {
+    return path.join(this.dir, "calls", `${kind}-${createHash("sha256").update(JSON.stringify([model, p.system, p.user])).digest("hex").slice(0, 20)}.json`);
+  }
+  kept(kind: string, model: string, p: Prompt): string | null {
+    return load<{ text: string }>(this.file(kind, model, p))?.text ?? null;
+  }
+  async ask(kind: string, model: string, p: Prompt, keep: (text: string) => boolean = () => true): Promise<string> {
+    const old = this.kept(kind, model, p);
+    if (old !== null) return old;
+    const max = mayCost(model, p);
+    if (!this.stoppedBy && this.used() + max > this.maxUsd) this.stoppedBy = `$${this.used().toFixed(2)} of $${this.maxUsd.toFixed(2)} is used or held for calls under way, and one more call could go over.`;
+    if (this.stoppedBy) throw new Stop(this.stoppedBy);
+    const id = crypto.randomUUID();
+    const note = (line: { max: number; usd?: number }, more: object = {}) => {
+      appendFileSync(this.money, `${JSON.stringify({ id, ...line, ...more })}\n`);
+      this.prices.set(id, line);
+    };
+    note({ max }, { kind, model, at: new Date().toISOString() });
+    try {
+      const { text, usd } = await this.askModel(kind, model, p);
+      if (usd !== null) note({ max, usd });
+      if (keep(text)) save(this.file(kind, model, p), { kind, model, text, usd, prompt: p });
+      this.failures = 0;
+      return text;
+    } catch (err) {
+      if (++this.failures >= FAILURES_IN_A_ROW) this.stoppedBy ??= `${FAILURES_IN_A_ROW} calls failed one after another, the last with: ${message(err)}`;
+      throw err;
+    }
+  }
+}
+
+interface Found {
+  ways: string[];
+  /** Best first. All of them, so that a later run with more documents goes on in the same list. */
+  near: Source[];
+  leftOut: Pick<Counts["documents"], "found" | "noTranscript" | "missing" | "sameAddress" | "nothingNear">;
+}
+
+/** Search each way of asking, and rank by the places in the searches and by how rare the search words are that a document holds. */
+export async function findDocuments(deps: Pick<TrialDeps, "search" | "readDoc">, ways: string[], words: string[]): Promise<Found> {
+  const scores = new Map<string, { collection: string; id: string; score: number }>();
+  for (const way of ways) {
+    for (const [rank, { collection, id }] of (await deps.search(way)).entries()) {
+      const had = scores.get(`${collection}/${id}`) ?? { collection, id, score: 0 };
+      had.score += 1 / (20 + rank);
+      scores.set(`${collection}/${id}`, had);
+    }
+  }
+  const leftOut = { found: scores.size, noTranscript: 0, missing: 0, sameAddress: 0, nothingNear: 0 };
+  const near: { source: Source; score: number; held: string[] }[] = [];
+  const urls = new Set<string>();
+  for (const f of [...scores.values()].sort((a, b) => b.score - a.score)) {
+    const doc = await deps.readDoc(f.collection, f.id);
+    const source = doc && readSource(f.collection, f.id, doc);
+    const held = source ? words.filter((w) => stands(source.text, w)) : [];
+    if (!doc) leftOut.missing++;
+    else if (!source) leftOut.noTranscript++;
+    else if (source.url && urls.has(source.url)) leftOut.sameAddress++;
+    else if (!held.length) leftOut.nothingNear++;
+    else near.push({ source, score: f.score, held });
+    if (source) urls.add(source.url);
+  }
+  // Huginn gives a small collection as much room as a large one, so the place alone puts far-off documents first.
+  const worth = (w: string) => Math.log((near.length + 1) / near.filter((d) => d.held.includes(w)).length);
+  for (const d of near) d.score *= 0.1 + d.held.reduce((sum, w) => sum + worth(w), 0);
+  return { ways, near: near.sort((a, b) => b.score - a.score).map((d) => d.source), leftOut };
+}
+
+/** One document from its transcript to checked claims. `ask` gives null for an answer that is not there yet. */
+export async function readDocument(o: TrialOptions, s: Source, ask: (kind: string, model: string, p: Prompt) => Promise<string | null>) {
+  const answer = await ask("collect", o.models.collect, collectPrompt(o.question, s));
+  const parsed = answer === null ? null : parseClaims(answer);
+  const rows: ClaimRow[] = [];
+  for (const claim of parsed?.claims ?? []) {
+    const id = `c${createHash("sha256").update(JSON.stringify([s.collection, s.id, claim.quote])).digest("hex").slice(0, 12)}`;
+    const { href, second } = linkTo(s, claim.quote);
+    const row: ClaimRow = {
+      id, status: "waiting", dropped: checkClaim(s, claim), claim, day: dayOnCard(s), readers: [],
+      source: { collection: s.collection, id: s.id, title: s.title, author: s.author, url: href, second },
+    };
+    if (rows.some((r) => r.id === id)) row.dropped.push("same-quote");
+    if (rows.filter((r) => r.claim.speaker === claim.speaker).length >= 3) row.dropped.push("over-three");
+    rows.push(row);
+    for (const model of [o.models.collect, o.models.last]) {
+      if (row.dropped.length) break;
+      const read = await ask("read", model, readerPrompt(s, claim));
+      if (read === null) break;
+      row.readers.push(read);
+      row.dropped = checkReader(s, claim, read);
+    }
+    row.status = row.dropped.length ? "dropped" : row.readers.length === 2 ? "kept" : "waiting";
+  }
+  return { rows, broken: parsed?.broken ?? 0, state: answer === null ? "notRead" as const : !parsed ? "unreadable" as const : rows.length ? "withClaims" as const : "withoutClaims" as const };
+}
+
+export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortSignal): Promise<Counts> {
+  const started = performance.now();
+  for (const m of Object.values(o.models)) if (!PRICES[m]) throw new Error(`The price of ${m} is not known here, so what a run costs could not be held.`);
+  if (o.models.collect === o.models.last) throw new Error("The two readers must be two different models.");
+  mkdirSync(o.out, { recursive: true });
+  chmodSync(o.out, 0o700);
+  // The system lets go of this when the process ends, however it ends.
+  const lock = new Database(path.join(o.out, "lock.db"));
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+  } catch {
+    lock.close();
+    throw new Error(`Another run is going on in ${o.out}.`);
+  }
+  try {
+    const run = path.join(o.out, "question.json");
+    const had = load<{ question: string }>(run)?.question;
+    if (had !== undefined && had !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
+    save(run, { question: o.question });
+    const calls = new Calls(o.out, o.maxUsd, deps.ask);
+    signal?.addEventListener("abort", () => (calls.stoppedBy ??= "It was stopped by hand."));
+    const list = path.join(o.out, "documents.json");
+    let found = load<Found>(list);
+
+    const write = async (stoppedBy: string | null): Promise<Counts> => {
+      const documents = found?.near.slice(0, o.documents) ?? [];
+      const done = await Promise.all(documents.map((s) => readDocument(o, s, async (...a) => calls.kept(...a))));
+      const rows = done.flatMap((d) => d.rows);
+      const states = (state: (typeof done)[number]["state"]) => done.filter((d) => d.state === state).length;
+      const having = (status: ClaimRow["status"]) => rows.filter((r) => r.status === status).length;
+      const byRule: Counts["claims"]["byRule"] = {};
+      for (const rule of rows.flatMap((r) => r.dropped)) byRule[rule] = (byRule[rule] ?? 0) + 1;
+      const waiting = states("notRead") + having("waiting");
+      const counts: Counts = {
+        question: o.question, stoppedBy: stoppedBy ?? (waiting ? "Some calls failed." : null), models: o.models,
+        documents: {
+          ...(found?.leftOut ?? { found: 0, noTranscript: 0, missing: 0, sameAddress: 0, nothingNear: 0 }), overLimit: (found?.near.length ?? 0) - documents.length,
+          withClaims: states("withClaims"), withoutClaims: states("withoutClaims"), unreadable: states("unreadable"), notRead: states("notRead"),
+        },
+        claims: { collected: rows.length, kept: having("kept"), dropped: having("dropped"), waiting: having("waiting"), broken: done.reduce((n, d) => n + d.broken, 0), byRule },
+        characters: documents.reduce((n, s, i) => n + (done[i]!.state === "notRead" ? 0 : s.text.length), 0),
+        money: calls.counts(), seconds: (performance.now() - started) / 1000,
+      };
+      save(path.join(o.out, "claims.json"), { ...counts, ways: found?.ways ?? [], rows });
+      save(path.join(o.out, "page.html"), renderPage(counts, rows));
+      save(path.join(o.out, "report.md"), renderReport(counts));
+      return counts;
+    };
+
+    // What stands there if this process is killed.
+    await write("It is still going, or it was cut off.");
+    let error: string | null = null;
+    try {
+      if (!found) {
+        // An answer that cannot be read is not kept, or the next run would read it again.
+        const asked = parseWays(await calls.ask("ways", o.models.collect, waysPrompt(o.question), (t) => parseWays(t) !== null));
+        if (!asked) throw new Error("The other ways of putting the question could not be read, so no documents were chosen.");
+        const now = await findDocuments(deps, [o.question, ...asked.ways], asked.words);
+        found = now;
+        if (!now.near.length) throw new Error("No document that can be read was found.");
+        save(list, now);
+      }
+      const documents = found.near.slice(0, o.documents);
+      deps.say(`${documents.length} documents to read, ${documents.reduce((n, s) => n + s.text.length, 0)} characters, of ${found.leftOut.found} found.`);
+      let next = 0;
+      const worker = async () => {
+        while (next < documents.length && !calls.stoppedBy) {
+          const s = documents[next++]!;
+          await readDocument(o, s, (...a) => calls.ask(...a)).catch((err) => err instanceof Stop || deps.say(`A call failed: ${message(err)}`));
+          deps.say(`${next} of ${documents.length} documents begun, $${calls.counts().usd.toFixed(2)} used or held`);
+        }
+      };
+      await Promise.all(Array.from({ length: AT_ONCE }, worker));
+    } catch (err) {
+      error = message(err);
+    }
+    return await write(error ?? calls.stoppedBy);
+  } finally {
+    lock.close();
+  }
+}
+
+/** Muninn's fenced one-shot: no tools, a trace, the bot's own connector. */
+export function askThroughBot(config: Config, bot: BotConfig, seams: Pick<FencedOneShotOptions, "oneShot" | "tracer"> = {}): AskModel {
+  return async (kind, model, prompt) => {
+    const r = await runFencedOneShot({
+      traceName: `who-says-what:${kind}`, platform: "script", kind: "research", phase: "calling_claude", runName: `Who says what: ${kind}`, sourcePage: "/traces",
+      source: "who-says-what", prompt: prompt.user, systemPrompt: prompt.system, config, botConfig: { ...bot, model }, timeoutMs: 600_000, ...seams,
+    });
+    return { text: r.result, usd: r.costUsd || null };
+  };
+}
+
+async function searchHuginn(baseUrl: string, query: string): Promise<{ collection: string; id: string }[]> {
+  const q = new URLSearchParams({ q: query, limit: "100", rerank: "false" });
+  for (const c of COLLECTIONS) q.append("collection", c);
+  const res = (await fetchKnowledgeApi(baseUrl, `/api/search?${q}`, { timeoutMs: 60_000 })) as { results?: { collection: string; id: string }[] };
+  return (res.results ?? []).map(({ collection, id }) => ({ collection, id }));
+}
+
+const folderName = (question: string) => question.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join("-").slice(0, 80) ?? "question";
+
+async function main(): Promise<number> {
+  const { values: v } = parseArgs({
+    options: {
+      bot: { type: "string" }, question: { type: "string" }, documents: { type: "string", default: "60" }, "max-usd": { type: "string", default: "10" },
+      out: { type: "string" }, "dry-run": { type: "boolean", default: false }, model: { type: "string", default: "claude-sonnet-5-6" },
+      "last-reader": { type: "string", default: "claude-opus-5-6" }, collections: { type: "string", default: path.resolve(import.meta.dir, "../../huginn/data/collections") },
+    },
+  });
+  const question = v.question?.trim();
+  const documents = Number(v.documents);
+  const maxUsd = Number(v["max-usd"]);
+  if (!v.bot || !question || !Number.isInteger(documents) || documents < 1 || !(maxUsd > 0)) {
+    console.error('usage: bun scripts/who-says-what.ts --bot <name> --question "<question>" [--documents 60] [--max-usd 10] [--out <folder>] [--dry-run]');
+    return 2;
+  }
+  const o: TrialOptions = {
+    question, documents, maxUsd, models: { collect: v.model, last: v["last-reader"] },
+    out: path.resolve(v.out ?? path.join(homedir(), ".muninn", "trials", "who-says-what", folderName(question))),
+  };
+  await refuseInsideRepo(o.out);
+  if (!existsSync(v.collections)) throw new Error(`No collections at ${v.collections}. Name huginn's folder with --collections.`);
+  const bot = discoverAllBots().find((b) => b.name === v.bot);
+  if (!bot) throw new Error(`There is no bot named ${v.bot} here.`);
+  // A call is asked once, so a cache write is money for nothing; the cap is what `mayCost` holds money for.
+  process.env.DISABLE_PROMPT_CACHING = "1";
+  process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(MAX_OUTPUT_TOKENS);
+  const config = loadConfig();
+  const deps: TrialDeps = {
+    search: (q) => searchHuginn(config.knowledgeApiUrl, q),
+    readDoc: async (collection, id) => (isSafeDocId(id) ? load<HuginnDoc>(path.join(v.collections, collection, "documents", `${id}.json`)) : null),
+    ask: askThroughBot(config, bot),
+    say: (line) => console.log(line),
+  };
+  if (v["dry-run"]) {
+    const { near, leftOut } = await findDocuments(deps, [question], (question.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 4 || /\p{Lu}/u.test(w.slice(1))));
+    const chosen = near.slice(0, documents);
+    for (const s of chosen) console.log(`${String(s.text.length).padStart(7)} characters  ${s.title}`);
+    const usd = chosen.reduce((sum, s) => sum + mayCost(o.models.collect, collectPrompt(question, s), 1000), 0);
+    console.log(`${JSON.stringify(leftOut)}, ${chosen.length} to read. To collect: at most about $${usd.toFixed(2)}, and the readers come on top.`);
+    console.log("No model was asked, so this used the question as it stands. A real run asks in more ways, and finds other documents too.");
+    return 0;
+  }
+  initDb(config);
+  const byHand = new AbortController();
+  for (const sign of ["SIGINT", "SIGTERM"] as const) process.once(sign, () => (console.log("Stopping when the calls under way are done."), byHand.abort()));
+  try {
+    const counts = await runTrial(o, deps, byHand.signal);
+    console.log(`\n${renderReport(counts)}\nWritten to ${o.out}`);
+    return counts.stoppedBy ? 1 : 0;
+  } finally {
+    await closeDb({ timeoutSeconds: 5 });
+  }
+}
+
+if (import.meta.main) {
+  try {
+    process.exit(await main());
+  } catch (err) {
+    console.error(message(err));
+    process.exit(1);
+  }
+}
