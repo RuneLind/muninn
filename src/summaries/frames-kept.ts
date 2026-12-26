@@ -1,7 +1,6 @@
 /**
- * The one signal that a capture has kept slides in a video's folder. Its own
- * listener set for the reason in `document-deleted.ts`: `keepReferencedFrames`
- * must not import what listens to it (`slide-text.ts` imports `frames.ts`).
+ * The one signal that a capture has kept slides in a video's folder. The
+ * same pattern as `document-deleted.ts`.
  */
 
 import { getLog } from "../logging.ts";

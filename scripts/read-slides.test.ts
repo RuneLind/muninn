@@ -1,6 +1,6 @@
 /** `scripts/read-slides.ts` over a made-up frames folder, with a made-up reader. */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "../src/summaries/frames.ts";
@@ -66,6 +66,18 @@ describe("what cannot be listed", () => {
     expect({ code, last: out.at(-1) }).toEqual({ code: 1, last: "Read 4 slides, could not read 0" });
     expect(await Promise.all(["1", "3", YT_ID].map((id) => slidesWithText(root, id)))).toEqual([1, 2, 1]);
     expect(await run(root)).toMatchObject({ code: 1, err: dry.err, starts: [] });
+  });
+
+  // Root enters whatever the permissions say.
+  test.skipIf(process.getuid?.() === 0)("a folder that may be listed but not entered costs the same", async () => {
+    const root = frames({ "vimeo/1": 1, "vimeo/2": 7 });
+    chmodSync(join(root, "vimeo", "2"), 0o400);
+    try {
+      const { code, err, out } = await run(root);
+      expect({ code, err, last: out.at(-1) }).toEqual({ code: 1, err: [expect.stringMatching(/^vimeo\/2: EACCES/)], last: "Read 1 slides, could not read 0" });
+    } finally {
+      chmodSync(join(root, "vimeo", "2"), 0o700);
+    }
   });
 
   test("a source's folder that cannot be listed does not cost the other source", async () => {
