@@ -286,7 +286,7 @@ const pageName = (path: string) => basename(path, extname(path));
 /** A title or a headline as plain text; as it is when nothing is left of it without its marks. */
 const titleText = (raw: string) => atWord(plainText(raw) || raw.trim(), TITLE_TEXT);
 
-/** A title or an id from stored JSON, which can hold anything. */
+/** A title, a link or an id from stored JSON, which can hold anything. */
 const stored = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 const httpUrl = (url: string | null | undefined): string | null =>
@@ -302,8 +302,8 @@ interface ReadSave {
 /** A page or a slide file that cannot be read costs only itself; its error's kind goes to `unread`. */
 async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, wikiDir: string, sources: DaySources, unread: string[]): Promise<ReadSave> {
   const failed = (err: unknown) => void unread.push(kindOf(err));
-  const url = httpUrl(doc?.url);
-  const video = savedVideo(doc?.url ?? "");
+  const url = httpUrl(stored(doc?.url));
+  const video = savedVideo(stored(doc?.url));
   const [markdown, slides] = await Promise.all([
     status === "applied" ? inTime(sources.page(join(wikiDir, targetPath))).catch(failed) : null,
     video ? inTime(sources.slides(video.source, video.id, undefined, failed)).catch(failed) : null,

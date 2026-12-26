@@ -194,6 +194,12 @@ describe("what was saved", () => {
     expect(saves!.lead).toMatchObject({ title: "Cranes", slide: { second: 5 } });
     expect(saves!.also.map(({ title, url }) => ({ title, url }))).toEqual([{ title: "Lamps", url: null }, { title: "Tides", url: "https://www.youtube.com/watch?v=Tides______" }]);
   });
+  test.each([["an object that cannot be made text", { toString: null }], ["a number", 7], ["an array", ["https://www.youtube.com/watch?v=Cranes_____"]], ["null", null]])("a stored link that is %s: the save stands without a link", async (_, url) => {
+    const bad = (name: string) => saved(name, { doc: { ...saved(name).doc!, url: url as never } });
+    const { saves } = await day({ rows: [bad("Cranes"), { ...bad("Tides"), status: "draft" }], pages: page("Cranes"), slidesOf: { Cranes_____: { 5: ["Light", "one"] } } }, { wanted: "2026-06-10" });
+    expect(saves!.lead).toMatchObject({ title: "Cranes", url: null, slide: null });
+    expect(saves!.also).toMatchObject([{ title: "Tides as it was called", url: null, slide: null }]);
+  });
   test("a title is plain text of at most 200 characters, cut at a word", async () => {
     const titles = async (title: string) => {
       const { saves } = await day({ rows: [saved("Cranes"), { ...saved("Waits"), status: "draft", doc: { ...saved("Waits").doc!, title } }], pages: { "sources/Cranes.md": `# ${title}\n\nText.\n` } }, { wanted: "2026-06-10" });

@@ -121,8 +121,10 @@ const apart = (text: string) => `<bdi>${escHtml(text)}</bdi>`;
 
 const note = (text: string) => `<p class="day-note">${escHtml(text)}</p>`;
 
-function link(href: string | null, text: string, label?: string): string {
-  return href ? `<a href="${escAttr(href)}"${label ? ` aria-label="${escAttr(label)}"` : ""}>${escHtml(text)}</a>` : escHtml(text);
+const link = (href: string | null, text: string, label?: string) => linkHtml(href, escHtml(text), label);
+
+function linkHtml(href: string | null, html: string, label?: string): string {
+  return href ? `<a href="${escAttr(href)}"${label ? ` aria-label="${escAttr(label)}"` : ""}>${html}</a>` : html;
 }
 
 function savesHtml(day: Day, place: DayPlace): string {
@@ -207,7 +209,7 @@ function anthropicHtml({ anthropic }: DayNews): string {
   if (anthropic.length === 0) return "";
   return `<section>
       <h2>From Anthropic</h2>
-      ${tenOf(anthropic.map((a) => `<li>${link(a.url, docsName(a.headline, a.url))}</li>`), (n) => `${n} more from Anthropic`)}
+      ${tenOf(anthropic.map((a) => `<li>${linkHtml(a.url, docsName(a.headline, a.url))}</li>`), (n) => `${n} more from Anthropic`)}
     </section>`;
 }
 
@@ -216,13 +218,22 @@ function story({ headline, url, posts, accounts }: DayStory): string {
   return `<li>${link(url, headline)}${under && `<small>${escHtml(under)}</small>`}</li>`;
 }
 
-/** A page of the docs is often called just «Overview», so its place in the docs goes with it. */
+/** As HTML. A page of the docs is often called just «Overview», so its place in the docs goes with it. */
 function docsName(headline: string, url: string | null): string {
-  const path = /^https?:\/\/[^/]*\/docs\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?([^?#]+)/i.exec(url ?? "")?.[1];
-  if (!path || headline.split(/\s+/).length > 2) return headline;
-  const parts = path.replace(/\.(?:mdx?|html?)$/i, "").split("/").filter(Boolean);
-  if (parts.at(-1)?.replace(/[-_]/g, " ").toLowerCase() === headline.toLowerCase()) parts.pop();
-  return parts.length > 0 ? `Docs page «${headline}», ${parts.slice(-2).join("/")}` : headline;
+  const path = /^https?:\/\/[^/?#]+\/docs\/([^?#]+)/i.exec(url ?? "")?.[1];
+  if (!path || headline.split(/\s+/).length > 2) return apart(headline);
+  const parts = path.split("/").map((p) => p.replace(/\.(?:mdx?|html?)$/i, "")).filter(Boolean);
+  if (/^[a-z]{2}(?:-[a-z]{2})?$/i.test(parts[0] ?? "")) parts.shift();
+  if (parts.at(-1)?.toLowerCase() === "index") parts.pop();
+  return parts.length > 0 ? `Docs page «${apart(headline)}», ${apart(parts.slice(-2).map(decoded).join("/"))}` : apart(headline);
+}
+
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
 }
 
 function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {

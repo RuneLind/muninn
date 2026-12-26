@@ -126,16 +126,36 @@ describe("the news", () => {
     expect(neither).toContain("The news of this day could not be read.");
     expect(neither).not.toContain(unread);
   });
-  test("a short name on a docs page gets its place, without the language, the file's ending and a last part that only repeats the name", () => {
-    const named = (headline: string, path: string) => /<li>(.*?)<\/li>/.exec(html({ news: { ...empty, anthropic: [{ headline, url: `https://docs.example.com/${path}` }] } }))![1]!.replace(/<[^>]+>/g, "");
-    expect(named("Overview", "docs/en/build-with-claude/files.md")).toBe("Docs page «Overview», build-with-claude/files");
-    expect(named("Overview", "docs/en/agents-and-tools/tool-use/overview.md?a=/b#c/d")).toBe("Docs page «Overview», agents-and-tools/tool-use");
-    expect(named("Tool use", "docs/pt-BR/agents-and-tools/tool-use/")).toBe("Docs page «Tool use», agents-and-tools");
-    expect(named("Overview", "docs/en/agents-and-tools/tool-use/web/files.md")).toBe("Docs page «Overview», web/files");
-    expect(named("Overview", "docs/files")).toBe("Docs page «Overview», files");
-    expect(named("Overview", "docs/en/overview")).toBe("Overview");
-    expect(named("Files get an overview", "docs/en/files/overview")).toBe("Files get an overview");
-    expect(named("Overview", "blog/files/overview")).toBe("Overview");
+  describe("a short name on a docs page", () => {
+    const item = (headline: string, url: string | null) => /<li>(.*?)<\/li>/.exec(html({ news: { ...empty, anthropic: [{ headline, url }] } }))![1]!;
+    const named = (path: string, headline = "Overview") => item(headline, `https://docs.example.com/${path}`).replace(/<[^>]+>/g, "");
+    test.each([
+      ["docs/en/build-with-claude/files.md", "build-with-claude/files"],
+      ["docs/en/agents-and-tools/tool-use/overview.md?a=/b#c/d", "tool-use/overview"],
+      ["docs/en/agents-and-tools/tool-use/web/files.md", "web/files"],
+      ["docs/en/agents-and-tools/tool-use/", "agents-and-tools/tool-use"],
+      ["docs/pt-BR/lamps", "lamps"],
+      ["docs/EN/lamps.HTML", "lamps"],
+      ["docs/files", "files"],
+      ["docs/end/overview", "end/overview"],
+      ["docs/en/tool-use/index.md", "tool-use"],
+      ["docs/files/index", "files"],
+      ["docs/en//quay///lamps", "quay/lamps"],
+      ["docs/quay/b%C3%A5t%20one", "quay/båt one"],
+      ["docs/en/b%C3%A5t/%E0%A4%A", "båt/%E0%A4%A"],
+      ["docs/quay/cranes/lift%2Flower", "cranes/lift/lower"],
+    ])("gets its place: %s", (path, place) => expect(named(path)).toBe(`Docs page «Overview», ${place}`));
+    test.each(["docs", "docs/", "docs/en", "docs/en/", "docs/en/index.html", "docs/index", "blog/files/overview", "blog?at=/docs/files", "blog#/docs/files"])("stands alone when nothing is left of it: %s", (path) => expect(named(path)).toBe("Overview"));
+    test("stands alone without an address, and so does one of more than two words", () => {
+      for (const url of [null, "", "files", "/docs/files", "https://", "https://example.com?at=/docs/files", "ftp://example.com/docs/files"]) expect(item("Overview", url)).toEndWith("<bdi>Overview</bdi>" + (url ? "</a>" : ""));
+      expect(named("docs/en/quay/files", "Tool use")).toBe("Docs page «Tool use», quay/files");
+      expect(named("docs/en/quay/files", "Files and lamps")).toBe("Files and lamps");
+    });
+    test("the name and the place keep to themselves, and are escaped once", () => {
+      const rtl = "\u05d2\u05e9\u05e8 &<b>";
+      expect(item(rtl, "https://docs.example.com/docs/quay/%E2%80%AE%3Ci%3E"))
+        .toBe('<a href="https://docs.example.com/docs/quay/%E2%80%AE%3Ci%3E">Docs page «<bdi>\u05d2\u05e9\u05e8 &amp;&lt;b&gt;</bdi>», <bdi>quay/\u202e&lt;i&gt;</bdi></a>');
+    });
   });
 });
 
