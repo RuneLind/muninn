@@ -211,6 +211,7 @@ async function openScripted(page: Page, name: string, description: string | null
       tell({ type: "status", status: text });
       await expect(page.locator("#chatStatus")).toHaveText(text);
     },
+    tell,
     write: async (text: string) => {
       tell({ type: "text_delta", delta: text });
       await expect(page.locator(".msg-streaming")).toHaveText(text);
@@ -248,6 +249,67 @@ for (const width of [820, 1440]) for (const kind of ["short", "very long"]) test
     await say(text);
     expect((await at()).fromEnd, `under a long text, from the end at «${text}»`).toBeLessThan(1);
   }
+});
+
+const fromEnd = (page: Page) => page.locator("#chatMessages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+/** Puts the reader so many pixels above the end, and gives where a message on their screen then is. */
+const readUp = (page: Page, up: number) => page.locator("#chatMessages").evaluate((el, d) => { el.scrollTop = el.scrollHeight - el.clientHeight - d; }, up).then(() => lineAt(page));
+const lineAt = (page: Page) => page.evaluate(() => {
+  const rows = document.querySelectorAll(".msg-body");
+  return rows[rows.length - 2]!.getBoundingClientRect().top;
+});
+
+for (const [size, use] of Object.entries({
+  "390 px": { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+  "820 px": { viewport: { width: 820, height: 844 } },
+  "1440 px": { viewport: { width: 1440, height: 900 } },
+})) test.describe(size, () => {
+  test.use(use);
+
+  test("a turn's plan and tools leave one at the end there, and one further up on their line", async ({ page }) => {
+    const { tell } = await openScripted(page, `tools ${size}`);
+    for (const up of [0, 300]) {
+      const line = await readUp(page, up);
+      for (const text of ["I look at the shelves", "I look at the shelves and at the loans", "First tool", "Second tool", "Third tool"]) {
+        tell({ type: text.endsWith("tool") ? "tool_status" : "intent", text });
+        await expect(page.locator(".tool-activity-body > :is(.msg-intent, .msg-tool-status)", { hasText: text })).toHaveCount(up && text.endsWith("tool") ? 2 : 1);
+        if (up) expect(Math.abs(await lineAt(page) - line), `their line at «${text}»`).toBeLessThan(1);
+        else expect(await fromEnd(page), `from the end at «${text}»`).toBeLessThan(1);
+      }
+    }
+    // One nearly at the end is left alone by a plan that takes no other room.
+    tell({ type: "intent", text: "Now the loans" });
+    await expect(page.locator(".msg-intent")).toHaveText("Now the loans");
+    const line = await readUp(page, 25);
+    tell({ type: "intent", text: "Now the books" });
+    await expect(page.locator(".msg-intent")).toHaveText("Now the books");
+    expect(Math.abs(await lineAt(page) - line)).toBeLessThan(1);
+  });
+
+  for (const running of [false, true]) test(`the message box grows and shrinks ${running ? "while a turn runs" : "with no turn"}: one at the end stays there, and one further up on their line`, async ({ page }) => {
+    const { say } = await openScripted(page, `box ${running} ${size}`);
+    if (running) await say("Reading");
+    const box = page.locator("#chatInput");
+    const height = () => box.evaluate((el) => el.getBoundingClientRect().height);
+    // The nearest reader is one that a box taken down to one row for a moment would move.
+    for (const up of [0, 45, 400]) {
+      const line = await readUp(page, up), low = await height();
+      for (const text of ["One", "One\ntwo", "One\ntwo\nthree\nfour", "One\ntwo\nthree\nfour!", ...(up === 45 ? [] : ["One\ntwo", ""])]) {
+        await box.fill(text);
+        if (up) expect(Math.abs(await lineAt(page) - line), `their line at «${text}»`).toBeLessThan(1);
+        else expect(await fromEnd(page), `from the end at «${text}»`).toBeLessThan(1);
+        if (text.includes("four")) expect(await height()).toBeGreaterThan(low + 40);
+      }
+      await box.fill("");
+    }
+    const line = await readUp(page, 25);
+    await box.fill("One");
+    expect(Math.abs(await lineAt(page) - line), "nearly at the end, and the box takes no other room").toBeLessThan(1);
+    await readUp(page, 0);
+    await box.fill("One\ntwo\nthree\nfour");
+    if (running) await say("Thinking...");
+    expect(await fromEnd(page)).toBeLessThan(1);
+  });
 });
 
 for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {

@@ -251,6 +251,8 @@ export interface SimConversationRow {
 }
 
 export interface LastResponseMeta {
+  /** The answer the numbers are of. */
+  messageId: string;
   inputTokens: number;
   outputTokens: number;
   contextTokens?: number;
@@ -270,7 +272,7 @@ export async function getLastResponseMeta(userId: string, botName: string, threa
   const sql = getDb();
   const threadFilter = threadId ? sql`AND thread_id = ${threadId}` : sql``;
   const [row] = await sql`
-    SELECT input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms,
+    SELECT id, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms,
       (SELECT t.trace_id FROM traces t WHERE t.trace_id = messages.trace_id LIMIT 1) AS trace_id
     FROM messages
     WHERE user_id = ${userId} AND bot_name = ${botName} AND role = 'assistant'
@@ -281,6 +283,7 @@ export async function getLastResponseMeta(userId: string, botName: string, threa
   `;
   if (!row) return null;
   return {
+    messageId: row.id,
     inputTokens: Number(row.input_tokens ?? 0),
     outputTokens: Number(row.output_tokens ?? 0),
     contextTokens: row.context_tokens ? Number(row.context_tokens) : undefined,

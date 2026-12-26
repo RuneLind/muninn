@@ -11,10 +11,10 @@ setupTestDb();
 
 test("the last response names its trace only while the trace has spans", async () => {
   const traceId = crypto.randomUUID();
-  await saveMessage(makeMessage({ userId: "u1", botName: "bot1", role: "assistant", inputTokens: 10, traceId }));
+  const messageId = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", role: "assistant", inputTokens: 10, traceId }));
   const read = () => getLastResponseMeta("u1", "bot1");
   // Tracing off: the row has an id, and no span was ever written.
-  expect(await read()).toMatchObject({ inputTokens: 10, traceId: undefined });
+  expect(await read()).toMatchObject({ messageId, inputTokens: 10, traceId: undefined });
   const span = (id: string) => saveSpan({ id: crypto.randomUUID(), traceId: id, name: "web_text", kind: "root", startedAt: new Date() });
   await span(crypto.randomUUID());
   expect((await read())!.traceId).toBeUndefined();

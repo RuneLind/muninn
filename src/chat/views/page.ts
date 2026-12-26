@@ -1475,9 +1475,12 @@ const CHAT_SCRIPT = `
     showInputRefusal();
   }
 
+  // The list gives the box its room, and all of it for a moment while it is measured.
   function sizeChatInput() {
-    chatInput.style.height = 'auto';
-    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    keepPlace(function() {
+      chatInput.style.height = 'auto';
+      chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    }, true);
   }
 
   // The one notice a refused send (or a turn that failed) leaves in the active
@@ -1753,13 +1756,10 @@ const CHAT_SCRIPT = `
   }
 
   // The sidebar's count and the inspector, after a gap: a running turn's tools and
-  // tokens, else the last response. That one can be of a turn whose end was missed:
-  // then start afresh.
+  // tokens, else the last response.
   function followCatchUp(threadId, missed, running) {
     var t = findThread(threadId);
     if (t && missed) { t.messageCount = (t.messageCount || 0) + missed; renderThreadList(); }
-    var last = lastResponseMeta[activeConvId];
-    if (last && missed) delete lastResponseMeta[activeConvId];
     updateInspector();
     renderLiveSnapshot(Object.keys(liveSnapshot).filter(function(turn) { return turn in running; }).pop());
   }

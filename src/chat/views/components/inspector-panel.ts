@@ -371,7 +371,7 @@ export function inspectorPanelScript(): string {
       .catch(function() { aggregateToolUsage = null; });
   }
 
-  var contextUsageAsked = 0;
+  var contextUsageAsked = 0;  // the newest request; a turn's end raises it too (showResponseMeta)
 
   function loadContextUsage() {
     if (!selectedUserId || !selectedBot) return;
@@ -382,10 +382,12 @@ export function inspectorPanelScript(): string {
     authedFetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        // Only the newest request draws, and not for a thread that was left with none asked for since.
+        // Only the newest request draws, none sent before a turn's end, and none for a thread left with no other asked for since.
         if (asked !== contextUsageAsked || threadId !== activeThreadId) return;
-        // A turn that ended here told more than its row holds, and this may be from before it.
-        if (lastResponseMeta[activeConvId]) return;
+        // Of the same answer the live event told more than its row holds. Another answer is a newer one.
+        var kept = lastResponseMeta[activeConvId];
+        if (kept && (!data.messageId || data.messageId === kept.messageId)) return;
+        delete lastResponseMeta[activeConvId];
         // A running turn's tools and tokens stay (renderLiveSnapshot).
         var card = document.getElementById('insLastResponse');
         var live = card && card.dataset.live;

@@ -165,18 +165,19 @@ export function streamingUiScript(): string {
 
   // Show or update an intent bubble (what the AI plans to do)
   function showIntentBubble(text, turn) {
-    var container = getOrCreateToolContainer(turn);
-    var body = container.querySelector('.tool-activity-body');
-    var existing = body.querySelector('.msg-intent');
-    if (existing) {
-      existing.textContent = text;
-    } else {
-      var bubble = document.createElement('div');
-      bubble.className = 'msg-intent';
-      bubble.textContent = text;
-      body.appendChild(bubble);
-    }
-    scrollToBottom();
+    keepPlace(function() {
+      var container = getOrCreateToolContainer(turn);
+      var body = container.querySelector('.tool-activity-body');
+      var existing = body.querySelector('.msg-intent');
+      if (existing) {
+        existing.textContent = text;
+      } else {
+        var bubble = document.createElement('div');
+        bubble.className = 'msg-intent';
+        bubble.textContent = text;
+        body.appendChild(bubble);
+      }
+    }, true);
   }
 
   // Set the chat header status text with label/detail styling
@@ -217,13 +218,14 @@ export function streamingUiScript(): string {
 
   // Append a tool status line to the active tool-activity container
   function appendToolStatus(text, turn) {
-    var container = getOrCreateToolContainer(turn);
-    var body = container.querySelector('.tool-activity-body');
-    body.appendChild(createToolStatusLine(text));
-    // Update header label with running count
-    var label = container.querySelector('.tool-activity-label');
-    if (label) label.textContent = 'Using ' + toolCountLabel(container) + '...';
-    scrollToBottom();
+    keepPlace(function() {
+      var container = getOrCreateToolContainer(turn);
+      var body = container.querySelector('.tool-activity-body');
+      body.appendChild(createToolStatusLine(text));
+      // Update header label with running count
+      var label = container.querySelector('.tool-activity-label');
+      if (label) label.textContent = 'Using ' + toolCountLabel(container) + '...';
+    }, true);
   }
 
   // ── Response metadata ────────────────────────────────────────────────
@@ -293,6 +295,7 @@ export function streamingUiScript(): string {
     // Store for inspector panel
     if (meta.conversationId) {
       lastResponseMeta[meta.conversationId] = meta;
+      contextUsageAsked++;  // what is on its way is from before this answer (loadContextUsage)
       updateInspectorContextUsage(meta);
       updateInspectorToolUsage();
       renderLastResponseCard(meta);
