@@ -3722,8 +3722,7 @@ adapter file says tracker / issue / issue ref (`{tracker, key, relations}`);
   But where a pill used to wrap under the title (260px) the mark now sits
   beside it, so a title right at the two-line edge can ellipsize there. A
   plan row with a status pill and ⚑ at 300px still wraps the mark under its
-  title. On a hovered or active row the ink is `--text-secondary`
-  (`--text-muted` measured 4.42:1 there in the light theme).
+  title. On a hovered or active row the ink is `--text-secondary`.
 
 Acceptance: `trackers/jira.test.ts` (each rule, the anchor line's 2/70/138
 shape, Jira markup, the project bound, the not-a-key shapes and masks),

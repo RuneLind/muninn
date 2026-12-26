@@ -241,7 +241,6 @@ export async function renderModelsPage(): Promise<string> {
 
     /* --- Decision triage card (decision triage visibility PR 2) --- */
     .tri-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; padding: 10px 12px; font-size: 12px; }
-    /* --text-secondary, not --text-dim: dim measured 3.7:1 in Light. */
     .tri-kv dt { color: var(--text-secondary); }
     .tri-kv dd { margin: 0; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere; }
     /* The --tone-* text tokens: --status-warning text measured 3.2:1 in Light. */

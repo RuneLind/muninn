@@ -200,7 +200,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
     }
     .doc-panel-followup.doc-panel-primary:hover { border-color: var(--accent-light); }
     /* A note that warns (the re-run menu's integrated-corrections line):
-       --status-warning darkened toward the text, as .sum-fc-stale is. */
+       --ink-warning mixed toward the text, as .sum-fc-stale is. */
     .doc-panel-menu-note.doc-panel-menu-warn {
       color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary));
     }

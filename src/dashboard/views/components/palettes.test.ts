@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Glob } from "bun";
 import { readFileSync } from "node:fs";
-import { contrastRatio, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts";
+import { contrastRatio, flatten, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts";
 import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
 import { THEME_KEY, themeChoices, themeInitScript, themeToggleHtml, themeToggleScript } from "./theme.ts";
 import { baseTokenNames, SHARED_STYLES, themeTokenStyles } from "../shared-styles.ts";
 import { diagramClassStyles } from "../../../format/diagram-styles.ts";
+import { BOARD_COLUMNS } from "../../../plans/board-client-pure.ts";
 import { chatStyles } from "../../../chat/views/components/chat-styles.ts";
 
 /** Run the real init script against a stub localStorage and <html>. */
@@ -211,6 +212,11 @@ const GREYS = ["--text-soft", "--text-muted", "--text-dim", "--text-faint", "--t
 const STATUS = ["success", "error", "warning", "info", "tool", "cyan", "magenta"];
 const INKS = STATUS.map((s) => `--ink-${s}`);
 
+type Source = { file: string; text: string };
+const SRC = new URL("../../../", import.meta.url).pathname;
+/** Every file of the app, without its tests. */
+const SOURCES: Source[] = [...new Glob("**/*.ts").scanSync(SRC)].filter((f) => !/\.test\.ts$/.test(f)).sort()
+  .map((file) => ({ file, text: readFileSync(SRC + file, "utf8") }));
 const source = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 /** The declarations of the first rule with exactly this selector. */
 const ruleOf = (css: string, selector: string) => {
@@ -238,6 +244,12 @@ describe("dimmed text reads on every surface", () => {
         ...onSurfaces(tokens, ["--text-muted", "--text-dim"], ["--bg-elevated"]),
         ...onSurfaces(tokens, ["--text-dim"], ["--bg-code-bar"]),
       ])).toEqual([]);
+    });
+
+    test(`${id}: faint on a row under the mouse`, () => {
+      // The feed, the coming runs and the Slack users; all three lie on the panel.
+      const ground = flatten(parseCssColor(tokens["--bg-hover"]!)!, colorOf(tokens, "--bg-panel"));
+      expect(under(4.5, [{ name: "--text-faint on --bg-hover", ink: colorOf(tokens, "--text-faint"), ground }])).toEqual([]);
     });
 
     test(`${id}: disabled at 3:1`, () => {
@@ -301,8 +313,8 @@ describe("letters in a status colour", () => {
 });
 
 // --status-* is for marks: as letters it is too pale in the light themes.
-describe("no letters are painted with a --status-* token", () => {
-  /** Rules where `color:` paints a mark: a drawing through currentColor, or one amber character that stands alone. */
+describe("a --status-* token paints marks, never letters", () => {
+  /** Places that are not one of the PAINTS below and still draw a mark, each with its reason. */
   const MARKS: { file: string; rule: RegExp; why: string }[] = [
     { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-type-icon\.ti-[a-z]+$/, why: "the page type's icon, in the colour of the type's dot" },
     { file: "format/diagram-styles.ts", rule: /^\[ "\.s-[a-z]+",/, why: "the small symbol on a diagram box, in the colour of the box's edge" },
@@ -312,42 +324,139 @@ describe("no letters are painted with a --status-* token", () => {
     { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-rel-meta \.wiki-rel-age\.changed-since::after$/, why: "the same dot on a related page" },
     { file: "dashboard/views/components/wiki-mirror-status.ts", rule: /^\.wiki-mirror-status-mark$/, why: "the warning triangle before the mirror's line" },
     { file: "dashboard/views/components/sum-candidates.ts", rule: /^\.candidate-author-badge$/, why: "the open star of an author in the top 5 %" },
+    { file: "chat/views/components/inspector-panel.ts", rule: /^var colorMap =$/, why: "the fill of the context bar" },
+    { file: "dashboard/views/components/detail-panel.ts", rule: /^const modelColors =$/, why: "the parts of the model bar and their dots" },
+    { file: "dashboard/views/components/sum-stats.ts", rule: /^var STATS_COLORS =$/, why: "the bars of the month chart and their swatches" },
+    { file: "dashboard/views/indexing-page.ts", rule: /^var VARIANT_COLORS =$/, why: "the duration bars and their swatches" },
+    { file: "dashboard/views/components/mermaid-theme.ts", rule: /^export const MERMAID_TOKENS\b/, why: "names the tokens a mermaid drawing mixes its fills from" },
   ];
-  const root = new URL("../../../", import.meta.url).pathname;
-  const files = [...new Glob("**/*.ts").scanSync(root)].filter((f) => !/\.test\.ts$/.test(f)).sort();
-  const texts = files.map((file) => ({ file, text: readFileSync(root + file, "utf8") }));
-  // A page's own name for a status token (`--pb-followups`) counts as one, and so does
-  // a name a script sets to a token, unless it is named as an ink (`--pb-pri-ink`).
-  const ALIAS = [/(--(?!status-|ink-|tone-)[\w-]+): (?:var|color-mix)\([^;}"'`]*--status-/g, /setProperty\("(--[\w-]+(?<!-ink))", `var\(/g];
-  const aliases = new Set(texts.flatMap(({ text }) => ALIAS.flatMap((re) => [...text.matchAll(re)].map((m) => m[1]!))));
-  /** The selector of the rule around `at`; in a list of rules (`["sel", "body"]`), the entry up to `at`. */
+  const WHAT_TO_DO = "Letters take --ink-*. A mark that is not a background, border, fill, stroke, outline, shadow or underline goes on MARKS, with its reason.";
+  const PAINTS = /^(background(-color|-image)?|border(-[a-z-]+)?|fill|stroke|outline(-color)?|box-shadow|text-decoration(-color)?|--[\w-]+)$/;
+  const SHARED = "dashboard/views/shared-styles.ts";
+  const DECLARED_IN = [SHARED, "dashboard/views/components/palettes.ts"];
+  /** A name for letters. */
+  const INK = /^--ink-|-ink$/;
+  const TONE = /^--tone-(good|warn|info|err)$/;
+
+  /** A comment starts a line or follows a space or a bracket, so a route or a glob with a slash and a star is not one. */
+  const withoutComments = (text: string) => text.replace(/(?<=^|[\s;{}(,])(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*)/gm, "");
+  const after = (text: string, at: number, marks: string) => text.slice(Math.max(...[...marks].map((c) => text.lastIndexOf(c, at - 1))) + 1, at);
+  /** The selector of the rule around `at`, the statement of a script's list, or the entry in a list of rules (`["sel", "body"]`). */
   const ruleAt = (text: string, at: number) => {
     const open = Math.max(text.lastIndexOf("{", at), text.lastIndexOf("[", at));
-    const own = text[open] === "[" ? text.slice(open, at) : text.slice(0, open).split(/[{};`]|\*\//).at(-1)!;
-    return own.replace(/\s+/g, " ").trim();
+    const before = text.slice(0, open).split(/[{};`]/).at(-1)!.trim();
+    return (text[open] === "[" && !before.endsWith("=") ? text.slice(open, at) : before).replace(/\s+/g, " ").trim();
   };
-  // The value of a `color:` declaration, or a script's `color = …;`.
-  const COLOUR = /(?<![\w-])color(?:\s*:[^;}"'`]*|\s*=(?!=)[^;]*)/g;
-  const hitsIn = ({ file, text }: { file: string; text: string }) =>
-    [...text.matchAll(COLOUR)]
-      .filter((m) => /--status-/.test(m[0]) || [...m[0].matchAll(/var\((--[\w-]+)/g)].some((v) => aliases.has(v[1]!)))
-      .map((m) => ({ file, rule: ruleAt(text, m.index), near: text.slice(Math.max(0, text.lastIndexOf("\n", text.lastIndexOf("\n", m.index) - 1)), m.index + m[0].length).trim() }));
-  const hits = texts.flatMap(hitsIn);
-  const excused = (h: (typeof hits)[number]) => MARKS.find((m) => m.file === h.file && m.rule.test(h.rule));
 
-  test("a listed mark excuses its own rule only", () => {
-    const css = [".wiki-pin { color: var(--status-warning); }", ".next { color: var(--status-warning); }", ".wiki-pin b { color: var(--status-warning); }"];
-    const found = hitsIn({ file: "dashboard/views/wiki-page.ts", text: css.join("\n") });
-    expect(found.filter((h) => !excused(h)).map((h) => h.rule)).toEqual([".next", ".wiki-pin b"]);
-  });
+  /** Every place in `raw` where a --status-* token, or a page's own name for one, is not behind a mark. */
+  function scan(raw: Source[]) {
+    const sources = raw.map((s) => ({ ...s, text: withoutComments(s.text) }));
+    const named = sources.flatMap(({ text }) => [...text.matchAll(/(--[\w-]+)["']?\s*:\s*["']?([^;{}"'`]*)/g)].map((m) => [m[1]!, m[2]!] as const))
+      .filter(([name]) => !name.startsWith("--status-") && !INK.test(name) && !TONE.test(name));
+    // A page's own names for a status token, through each other, and those a script sets to a colour.
+    const own = new Set(sources.flatMap(({ text }) => [...text.matchAll(/setProperty\("(--[\w-]+(?<!-ink))", `var\(/g)].map((m) => m[1]!)));
+    for (let size = -1; size !== own.size; ) {
+      size = own.size;
+      for (const [name, value] of named) if ((value.match(/--[\w-]+/g) ?? []).some((v) => v.startsWith("--status-") || own.has(v))) own.add(name);
+    }
+    const svgText = sources.flatMap(({ text }) => [...text.matchAll(/<text\b[^>]*class="([\w-]+)/g)].map((m) => m[1]!));
+    /** A rule for the words of a drawing; `circle.t-*` are the page types' dots. */
+    const drawsWords = (rule: string) => /(^|[\s>(])text\b/.test(rule) || /(?<!circle)\.t-[a-z]/.test(rule) || svgText.some((c) => rule.split(/[\s,>"'`]+/).includes(`.${c}`));
+
+    return sources.flatMap(({ file, text }) => [...text.matchAll(/--[\w-]+/g)].flatMap((m) => {
+      const status = m[0].startsWith("--status-");
+      if (!status && !own.has(m[0])) return [];
+      const rule = ruleAt(text, m.index);
+      const line = `${after(text, m.index, "\n")}${text.slice(m.index).split("\n", 1)[0]}`.trim();
+      const hit = [{ file, rule, line }];
+      if (/^["']?\s*:/.test(text.slice(m.index + m[0].length))) return status && !DECLARED_IN.includes(file) ? hit : [];
+      const property = /^\s*([\w-]+)\s*:/.exec(after(text, m.index, ";{}\"'`"))?.[1] ?? "";
+      const letters = (property === "fill" && drawsWords(rule)) || (INK.test(property) && file !== SHARED)
+        || (!status && /(?<![\w-])color["']?\s*[:=,][^;{}]*$/.test(after(text, m.index, ";{}")));
+      return letters || (status && !PAINTS.test(property)) ? hit : [];
+    }));
+  }
+  type Hit = ReturnType<typeof scan>[number];
+  const excused = (h: Hit) => MARKS.find((m) => m.file === h.file && m.rule.test(h.rule));
+  const show = (h: Hit) => `${h.file}, in «${h.rule.slice(-80)}»: ${h.line.slice(0, 160)}`;
+
+  const hits = scan(SOURCES);
 
   test("outside the listed marks", () => {
-    expect(hits.filter((h) => !excused(h)).map((h) => `${h.file}: ${h.near}`)).toEqual([]);
+    expect(hits.filter((h) => !excused(h)).map(show), WHAT_TO_DO).toEqual([]);
   });
 
   test("and every listed mark is still there", () => {
     expect(MARKS.filter((m) => !hits.some((h) => excused(h) === m)).map((m) => m.why)).toEqual([]);
   });
+
+  test("a listed mark excuses its own rule only", () => {
+    const css = [".wiki-pin { color: var(--status-warning); }", ".next { color: var(--status-warning); }", ".wiki-pin b { color: var(--status-warning); }"];
+    const found = scan([{ file: "dashboard/views/wiki-page.ts", text: css.join("\n") }]);
+    expect(found.filter((h) => !excused(h)).map((h) => h.rule)).toEqual([".next", ".wiki-pin b"]);
+  });
+
+  test("letters are seen in every way this repo writes them", () => {
+    const LETTERS = [
+      ".a { color: var(--status-error); }",
+      ".a { color:color-mix(in srgb, var(--status-error) 60%, var(--text-primary)) }",
+      `'<b style="color:' + (bad ? 'var(--status-error)' : 'inherit') + '">'`,
+      "var fg = 'var(--status-error)'; out += 'color:' + fg;",
+      "var COLOURS = { bad: 'var(--status-error)' };",
+      'Object.assign(el.style, { color: "var(--status-error)" });',
+      'el.style.setProperty("color", "var(--status-error)");',
+      'el.style.color = "var(--status-error)";',
+      ".a text { fill: var(--status-error); }",
+      `'<text class="lbl">'; css = ".lbl { fill: var(--status-error); }"`,
+      '[".t-cloud", "fill: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary))"]',
+      ".a { --x:var(--status-error); } .b { color: var(--x); }",
+      ".a { --x: var(--status-error); --y: var(--x); --z: var(--y); } .b { color:var(--z); }",
+      '.a { --x: var(--status-error); } el.style.color = "var(--x)";',
+      ".a { --x-ink: var(--status-error); }",
+      ".a { --status-info: color-mix(in oklab, var(--text-primary) 30%, white); }",
+    ];
+    expect(LETTERS.filter((text) => scan([{ file: "a.ts", text }]).length === 0)).toEqual([]);
+  });
+
+  test("marks and comments are not", () => {
+    const MARKS_AND_COMMENTS = [
+      ".a { background: color-mix(in srgb, var(--status-error) 12%, transparent); border-left:3px solid var(--status-error); }",
+      `'<i style="background:var(--status-error)"></i>'`,
+      ".a { --x: var(--status-error); color: var(--text-soft); border-color: var(--x); }",
+      "circle.t-entity { fill: var(--status-cyan); }",
+      "/* color: var(--status-error) was too pale */ .a { color: var(--ink-error); }",
+      "// color: var(--status-error) was too pale",
+    ];
+    expect(scan(MARKS_AND_COMMENTS.map((text) => ({ file: "a.ts", text }))).map(show)).toEqual([]);
+  });
+
+  test("a path with a slash and a star hides nothing after it", () => {
+    expect(scan([{ file: "a.ts", text: 'app.use("/api/*", f);\nvar css = ".a { color: var(--status-error); } /* x */";' }])).toHaveLength(1);
+  });
+});
+
+// Most badges sit on a --tint-*, or on an --island-*, which is dark in every theme.
+describe("letters on a tint or an island", () => {
+  const pairs = new Set(SOURCES.flatMap(({ text }) =>
+    [...text.matchAll(/\{[^{}]*\}/g)].flatMap(([rule]) => {
+      const ground = /background: var\((--(?:tint|island)-[a-z]+)\)/.exec(rule)?.[1];
+      const ink = /(?<![\w-])color: (?:var\((--(?:ink|tone)-[a-z]+)|(#[0-9a-f]+))/.exec(rule);
+      return ground && ink ? [`${ink[1] ?? ink[2]} on ${ground}`] : [];
+    })));
+
+  test("are found in the rules", () => {
+    expect([...pairs].filter((p) => p.includes("--tint-")).length).toBeGreaterThan(5);
+    expect([...pairs].filter((p) => p.includes("--island-")).length).toBeGreaterThan(3);
+  });
+
+  for (const { id, tokens } of THEME_SETS) {
+    test(`${id}: at 4.5:1`, () => {
+      expect(under(4.5, [...pairs].map((name) => {
+        const [ink, ground] = name.split(" on ") as [string, string];
+        return { name, ink: ink.startsWith("#") ? parseHex(ink) : colorOf(tokens, ink), ground: colorOf(tokens, ground) };
+      }))).toEqual([]);
+    });
+  }
 });
 
 test("the tick on a copied code block keeps the mark's green", () => {
@@ -433,6 +542,15 @@ describe("letters on a fill of their own", () => {
   /** The page's tokens with the plan board's own names. */
   const board = (tokens: Tokens): Tokens =>
     ({ ...tokens, ...Object.fromEntries([...plans.matchAll(/(--pb-[\w-]+): (var\([^)]+\));/g)].map((m) => [m[1]!, m[2]!])) });
+  const boardScript = source("./plan-board.ts");
+  /** What the board's script sets `name` to for one column or priority. */
+  const scriptSets = (name: string, value: string) =>
+    ({ [name]: new RegExp(`setProperty\\("${name}", \`([^\`]+)\``).exec(boardScript)?.[1]?.replace(/\$\{[^}]+\}/, value) ?? "" });
+  const PRIORITY_RULES = [".pb-pri", '.pb-priset button[aria-pressed="true"]'];
+
+  test("the board's script colours the pill and the buttons", () => {
+    expect(boardScript.match(/^\s+paintPriority\(/gm)).toHaveLength(PRIORITY_RULES.length);
+  });
 
   test("the band above a chat message is painted with --bg-elevated", () => {
     expect(ruleOf(chatStyles(), ".msg-head")).toContain("background: var(--bg-elevated);");
@@ -450,13 +568,19 @@ describe("letters on a fill of their own", () => {
 
     test(`${id}: the plan board's priorities, on the pill and the pressed button`, () => {
       const page = board(tokens);
-      expect(under(4.5, [".pb-pri", '.pb-priset button[aria-pressed="true"]'].flatMap((sel) =>
-        ["p0", "p1", "p2", "p3"].map((p) => ({
-          name: `${p} on ${sel}`,
-          ink: inkOf({ ...page, "--pb-pri-ink": page[`--pb-on-${p}`] ?? "" }, ruleOf(plans, sel)),
-          ground: colorOf(page, `--pb-${p}`),
-        })),
+      expect(under(4.5, PRIORITY_RULES.flatMap((sel) =>
+        ["p0", "p1", "p2", "p3"].map((p) => {
+          const painted = { ...page, ...scriptSets("--pb-pri-color", p), ...scriptSets("--pb-pri-ink", p) };
+          return { name: `${p} on ${sel}`, ink: inkOf(painted, ruleOf(plans, sel)), ground: colorOf(painted, "--pb-pri-color") };
+        }),
       ))).toEqual([]);
+    });
+
+    test(`${id}: the plan board's column names`, () => {
+      const page = board(tokens);
+      expect(under(4.5, BOARD_COLUMNS.map((c) => ({
+        name: c.label, ink: inkOf({ ...page, ...scriptSets("--pb-tone-ink", c.tone) }, ruleOf(plans, ".pb-name")), ground: colorOf(page, "--pb-surface-2"),
+      })))).toEqual([]);
     });
 
     test(`${id}: the number of an atlas step that is not in this view`, () => {

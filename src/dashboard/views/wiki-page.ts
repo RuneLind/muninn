@@ -2764,9 +2764,8 @@ function buildWikiPageCss(): string {
     a.wiki-chain-pr:hover { text-decoration: underline; }
     /* The SAME class on a <span> when no coordinate could be resolved, and it
        must not look clickable: the accent colour is this page's promise that
-       something opens. Muted is the row's own text colour (5.26 dark / 4.94
-       light, over the 4.5:1 floor), so the row still reads — it just does not
-       advertise a link that is not there. */
+       something opens. Muted is the row's own text colour, so the
+       row still reads — it just does not advertise a link that is not there. */
     span.wiki-chain-pr { color: var(--text-muted); }
     .wiki-chain-unconfirmed { color: var(--text-muted); font-style: italic; }
     /* A leg that did not answer. Never a silent absence: "this page has no
@@ -2774,11 +2773,7 @@ function buildWikiPageCss(): string {
     .wiki-chain-note { font-size: 11px; color: var(--text-muted); }
     /* The model and the delegated slice are qualifiers on facts already in the
        row, so they read at the row's own colour and never compete with the cost
-       beside them. --text-muted measured 2026-09-17 in a real browser, on the
-       background the strip actually paints on (--bg-panel: #ffffff light,
-       #12121a dark): 4.94 light / 5.26 dark, both over the 4.5:1 text floor.
-       Same token as the cost sentence and the rest of the chain text — see the
-       contrast note above. */
+       beside them. */
     .wiki-chain-model { color: var(--text-muted); }
     .wiki-chain-delegated { color: var(--text-muted); }
     /* The gate verdict sits at the end of a merge row. A gated merge is the only
@@ -3082,7 +3077,7 @@ function buildWikiPageCss(): string {
     .wiki-wm-status.warn { color: var(--tone-warn); }
     .wiki-boot-line { font-size: 11.5px; color: var(--text-soft); margin: 8px 0 0; overflow-wrap: anywhere; }
     .wiki-boot-line.restart, .wiki-boot-row.restart { color: var(--tone-warn); }
-    /* «no answer»: the calm row's colour, quieter by italics alone; --text-faint measured 2.3:1 on the card (AA is 4.5:1). */
+    /* «no answer»: the calm row's colour, quieter by italics alone. */
     .wiki-boot-row.muted { color: var(--text-soft); font-style: italic; }
     /* The card's tab row and Sync tab (status-loop PR 2). Overview's panel holds the card as it was. */
     .wiki-wm-tabbar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--border-primary); margin: -4px 0 10px; }
@@ -3681,7 +3676,6 @@ function buildWikiPageCss(): string {
       text-decoration-color: color-mix(in srgb, var(--accent-light) 45%, transparent);
     }
     .wiki-ef-plink:hover, .wiki-ef-elink:hover { text-decoration-color: currentColor; }
-    /* The shared pill's neutral ink (--text-muted) measured 4.26:1 in Light. */
     .wiki-ef-page .wiki-status:not(.plan-shipped):not(.plan-in-flight):not(.plan-blocked) { color: var(--text-soft); }
     .wiki-ef-role {
       font-size: 10.5px; padding: 1px 7px; border-radius: 999px; white-space: nowrap;
@@ -4246,14 +4240,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     .wiki-conn-item.wiki-conn-related { align-items: flex-start; }
     .wiki-conn-related .wiki-type-dot { margin-top: 5px; flex-shrink: 0; }
     .wiki-conn-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-    /* --text-soft, judged in all FOUR states a reader meets: over --bg-panel at
-       rest and over the row's own :hover fill, in both themes. Measured in the
-       browser (e2e/wiki-related-work.spec.ts, which asserts both): --text-dim is
-       3.24 dark / 3.74 light and --text-muted 4.42 over the LIGHT hover fill —
-       both under the 4.5:1 floor for a line a reader has to READ, and this one
-       carries the PR numbers the pairing rests on. Soft clears it everywhere.
-       A hovered row is not a transient state: it is where the pointer is
-       whenever a row is being read.
+    /* --text-soft: this line carries the PR numbers the pairing rests on.
 
        It WRAPS rather than ellipsizing. nowrap + text-overflow measured 353px
        of line in a 248px box — 30% hidden, and the hidden half is the
@@ -4283,9 +4270,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     }
     .wiki-rel-order button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; }
     /* The ▸ second-hop opener, always visible: a control revealed on hover is a
-       control a finger cannot reach. --text-soft, not --text-muted: muted
-       measured 4.42:1 over the hovered row in the light theme
-       (e2e/wiki-related-work.spec.ts). */
+       control a finger cannot reach. */
     .wiki-rel-hop {
       background: none; border: 0; padding: 0; width: 12px; flex-shrink: 0; cursor: pointer;
       font-family: inherit; font-size: 11px; line-height: 1.55; color: var(--text-soft);

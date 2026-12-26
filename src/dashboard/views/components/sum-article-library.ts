@@ -185,8 +185,6 @@ export function sumArticleLibraryStyles(): string {
       border-radius: 10px;
       padding: 14px;
     }
-    /* --text-soft, not --text-dim: --text-dim measured 3.34:1 light and
-       2.97:1 dark behind the outline's title. Same for .doc-similar h4. */
     .sum-side-title {
       font-size: 12px;
       font-weight: 600;

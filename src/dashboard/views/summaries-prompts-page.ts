@@ -25,12 +25,9 @@ import type { PromptMatrix, PromptMatrixCell } from "../../summaries/prompt-matr
 /**
  * Every piece id the tint has a colour for, in the order the legend lists them.
  *
- * The `--tok-*` ramp, not the `--status-*` one it started on: these spans are
- * text on `--bg-inset`, and that is the exact pair the syntax-highlight ramp is
- * tuned for in BOTH themes (`shared-styles.ts`). The plain status colours read
- * fine on dark and failed AA on light — measured 2026-09-09 against
- * `--bg-inset` #eceef3: success 2.84:1, warning 2.74:1, cyan 3.17:1,
- * `--text-muted` 4.26:1, info 4.45:1.
+ * The `--tok-*` ramp: these spans are text on `--bg-inset`, and that is the
+ * exact pair the syntax-highlight ramp is tuned for in BOTH themes
+ * (`shared-styles.ts`).
  *
  * EVERY id a piece can carry needs a row, and the short-video merge is what
  * proved it: the three ids its envelope slots introduced (`instructions`,
@@ -260,9 +257,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
     .pm-path { font-size: 11.5px; color: var(--text-soft); overflow-wrap: anywhere; }
     .pm-badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
     .pm-badge-on { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
-    /* --text-disabled on --tint-neutral measured 1.79:1 dark / 1.64:1 light —
-       "not present" is a STATE the reader has to read, not decoration.
-       --text-soft is 7.49:1 / 5.59:1 on the same fill. */
+    /* "Not present" is a STATE the reader has to read, so not --text-disabled. */
     .pm-badge-off { background: var(--tint-neutral); color: var(--text-soft); }
 
     .pm-prompt {

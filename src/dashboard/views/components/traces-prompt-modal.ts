@@ -35,9 +35,6 @@ export function tracesPromptModalStyles(): string {
        (a selection pass and a summary pass), so an unnamed modal is ambiguous. */
     .prompt-pass-label {
       font-size: 11px;
-      /* --text-muted, not --text-faint: measured against --bg-panel, faint is
-         2.50:1 (dark) / 2.62:1 (light) and dim 3.24 / 3.74, while muted is
-         5.26 / 4.94. At 11px this is the label least able to afford 2.5:1. */
       color: var(--text-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }

@@ -102,7 +102,6 @@ export function sumFactcheckStyles(): string {
     .sum-fc-int-edit { border-top: 1px solid var(--border-secondary); padding: 8px 0; margin-top: 8px; }
     .sum-fc-int-row { display: flex; align-items: baseline; gap: 8px; cursor: pointer; flex-wrap: wrap; color: var(--text-primary); font-size: 13px; }
     .sum-fc-int-reason { font-size: 12px; color: var(--text-secondary); margin: 2px 0 0 24px; }
-    /* --text-soft, not --text-muted: muted on --bg-card is 4.42:1 in light. */
     .sum-fc-int-ctx { font-size: 12px; color: var(--text-soft); margin: 4px 0; }
     .sum-fc-int-diff { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; margin: 4px 0; }
     .sum-fc-int-diff .d-add { display: block; white-space: pre-wrap; color: color-mix(in srgb, var(--ink-success) 65%, var(--text-primary)); background: color-mix(in srgb, var(--status-success) 12%, transparent); }

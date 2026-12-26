@@ -194,8 +194,7 @@ export const PALETTES: readonly Palette[] = [
       // the base lavender: 1.154 page (plain light 1.109), 1.249 panel, 1.114
       // card; --accent 4.58 and --accent-light 5.19 on it. --tint-neutral is
       // darker than every surface by at least plain light's smallest step (1.038, its tint on its card):
-      // 1.085 card, 1.216 panel, 1.124 page. Its inks: --text-muted 4.70,
-      // --text-soft 5.41, --tok-fn 5.29.
+      // 1.085 card, 1.216 panel, 1.124 page.
       "--tint-success": "#dcfce7",
       "--tint-error": "#fee2e2",
       "--tint-warning": "#fef3c7",
@@ -205,13 +204,9 @@ export const PALETTES: readonly Palette[] = [
       "--tint-cyan": "#cffafe",
       "--tint-neutral": "#e8e4dc",
 
-      // Status text, darkened toward black in its own hue because every
-      // surface sits darker than plain light's: each reads at least plain
-      // light's ratio on the same surface, and info, error and magenta (AA
-      // somewhere in plain light) reach 4.5 everywhere. Page/panel/card:
-      // success 3.44/3.72/3.32, error 5.06/5.47/4.88, warning 3.33/3.60/3.21,
-      // info 5.41/5.85/5.22, tool 4.35/4.71/4.20, cyan 3.85/4.16/3.71,
-      // magenta 5.62/6.08/5.43. --on-warning on the warning fill: 4.85.
+      // The marks, darkened in their own hue because every surface sits darker
+      // than plain light's: each keeps at least plain light's contrast on the
+      // same surface.
       "--status-success": "#149544",
       "--status-error": "#c72222",
       "--status-warning": "#c66d05",
