@@ -365,23 +365,22 @@ test.describe("the link to the trace", () => {
   const traceOf = async (thread: string) =>
     (await sql!<{ trace_id: string }[]>`SELECT trace_id FROM messages WHERE thread_id = ${thread} AND role = 'assistant' AND source IS NULL ORDER BY created_at DESC LIMIT 1`)[0]!.trace_id;
 
-  /** The server answers at once what the thread's last response was, and the page gets it at `release`. */
-  async function holdUsage(page: Page, thread: string): Promise<{ answered: Promise<void>; release: () => Promise<void> }> {
-    const [answered, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-    const url = `**/chat/context-usage/**thread=${thread}`;
-    await page.route(url, async (route) => {
+  /** The server answers the first request for the thread's last response at once, and the page gets that at `release`. Later ones pass. */
+  async function holdFirstUsage(page: Page, thread: string): Promise<{ answered: Promise<void>; release: () => Promise<void> }> {
+    const [answered, held, given] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    await page.route(`**/chat/context-usage/**thread=${thread}`, async (route) => {
       const response = await route.fetch();
       answered.resolve();
       await held.promise;
       await route.fulfill({ response });
-    });
+      await (await route.request().response())!.finished();
+      given.resolve();
+    }, { times: 1 });
     return {
       answered: answered.promise,
       release: async () => {
-        const late = page.waitForResponse((r) => r.url().includes(`thread=${thread}`) && r.url().includes("context-usage"));
         held.resolve();
-        await (await late).finished();
-        await page.unroute(url);
+        await given.promise;
         // The page has read it once a later request is answered.
         await page.evaluate(() => fetch("/api/live").then((r) => r.text()));
       },
@@ -391,7 +390,7 @@ test.describe("the link to the trace", () => {
   test("it is the trace of the response the card tells about: live, in another thread, after a reload and after a failed turn", async ({ page }) => {
     const [one, two, empty] = [await newThread("trace one"), await newThread("trace two"), await newThread("trace none")];
     // An answer from before there was a response comes after the response itself.
-    const early = await holdUsage(page, one);
+    const early = await holdFirstUsage(page, one);
     await open(page, one);
     await early.answered;
     await expect(link(page)).toHaveCount(0);
@@ -432,13 +431,19 @@ test.describe("the link to the trace", () => {
 
     const [traces] = await Promise.all([page.waitForEvent("popup"), link(page).click()]);
     await expect(traces.locator("body")).toContainText("db_save_response");
+
+    // The message outlives its trace, which is deleted after a week.
+    await sql!`DELETE FROM traces WHERE trace_id = ${await traceOf(one)}`;
+    await page.reload();
+    await expect(page.locator("#insLastResponse")).toContainText("Duration");
+    await expect(link(page)).toHaveCount(0);
   });
 
   test("a slow answer about the thread that was left changes nothing in the one that is open", async ({ page }) => {
     const [one, empty] = [await newThread("slow one"), await newThread("slow none")];
     await sql!`INSERT INTO messages (user_id, bot_name, username, role, content, platform, thread_id, input_tokens, output_tokens, trace_id)
       VALUES (${USER}, ${BOT}, 'Kari Nordmann', 'assistant', 'An answer.', 'web', ${one}, 10, 5, gen_random_uuid())`;
-    const slow = await holdUsage(page, one);
+    const slow = await holdFirstUsage(page, one);
     await open(page, one);
     await slow.answered;
     const own = page.waitForResponse((r) => r.url().includes("context-usage") && r.url().includes(empty));

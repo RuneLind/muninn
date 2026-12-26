@@ -233,7 +233,7 @@ export async function processChatMessage(
         model: result.model,
         numTurns: result.numTurns,
         toolCalls: result.toolCalls,
-        traceId: result.traceId,
+        ...(config.tracingEnabled ? { traceId: result.traceId } : {}),
       });
     }
     return result;

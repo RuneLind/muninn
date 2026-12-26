@@ -371,15 +371,21 @@ export function inspectorPanelScript(): string {
       .catch(function() { aggregateToolUsage = null; });
   }
 
+  var contextUsageAsked = 0;
+
   function loadContextUsage() {
     if (!selectedUserId || !selectedBot) return;
     var url = '/chat/context-usage/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot);
     var threadId = activeThreadId;
     if (threadId) url += '?thread=' + encodeURIComponent(threadId);
+    var asked = ++contextUsageAsked;
     authedFetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        if (threadId !== activeThreadId) return;  // of a thread that was left
+        // Only the newest request draws, and not for a thread that was left with none asked for since.
+        if (asked !== contextUsageAsked || threadId !== activeThreadId) return;
+        // A turn that ended here told more than its row holds, and this may be from before it.
+        if (lastResponseMeta[activeConvId]) return;
         // A running turn's tools and tokens stay (renderLiveSnapshot).
         var card = document.getElementById('insLastResponse');
         var live = card && card.dataset.live;
@@ -397,13 +403,8 @@ export function inspectorPanelScript(): string {
             traceId: data.traceId,
           };
           updateInspectorContextUsage(syntheticMeta);
-          // Only populate the last-response card from API if the live event
-          // hasn't already filled it for this conversation (avoid stomping on
-          // fresher data with toolCalls / numTurns we don't persist).
-          if (!live && (!activeConvId || !lastResponseMeta[activeConvId])) {
-            renderLastResponseCard(syntheticMeta);
-          }
-        } else if (!lastResponseMeta[activeConvId]) {  // else it was asked before the first answer was stored
+          if (!live) renderLastResponseCard(syntheticMeta);
+        } else {
           updateInspectorContextUsage(null);
           if (!live) renderLastResponseCard(null);
         }

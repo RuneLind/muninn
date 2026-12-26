@@ -1,11 +1,30 @@
 import { test, expect, describe } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
+import { getDb } from "./client.ts";
 import { makeMessage } from "../test/fixtures.ts";
-import { saveMessage, getRecentMessages, getRecentAlerts, getSimMessages, getSimConversations, type SaveMessageParams } from "./messages.ts";
+import { saveMessage, getRecentMessages, getRecentAlerts, getSimMessages, getSimConversations, getLastResponseMeta, type SaveMessageParams } from "./messages.ts";
 import { createThread } from "./threads.ts";
 import { ensureUser } from "./users.ts";
+import { cleanupOldTraces, saveSpan } from "./traces.ts";
 
 setupTestDb();
+
+test("the last response names its trace only while the trace has spans", async () => {
+  const traceId = crypto.randomUUID();
+  await saveMessage(makeMessage({ userId: "u1", botName: "bot1", role: "assistant", inputTokens: 10, traceId }));
+  const read = () => getLastResponseMeta("u1", "bot1");
+  // Tracing off: the row has an id, and no span was ever written.
+  expect(await read()).toMatchObject({ inputTokens: 10, traceId: undefined });
+  const span = (id: string) => saveSpan({ id: crypto.randomUUID(), traceId: id, name: "web_text", kind: "root", startedAt: new Date() });
+  await span(crypto.randomUUID());
+  expect((await read())!.traceId).toBeUndefined();
+  await span(traceId);
+  await span(traceId);
+  expect((await read())!.traceId).toBe(traceId);
+  await getDb()`UPDATE traces SET created_at = now() - interval '8 days'`;
+  await cleanupOldTraces(7);
+  expect(await read()).toMatchObject({ inputTokens: 10, traceId: undefined });
+});
 
 describe("messages", () => {
   test("saveMessage returns an id", async () => {

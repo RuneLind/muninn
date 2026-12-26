@@ -262,12 +262,16 @@ export interface LastResponseMeta {
   traceId?: string;
 }
 
-/** Get token/cost data from the most recent assistant message for a user+bot (optionally scoped to a thread) */
+/**
+ * Get token/cost data from the most recent assistant message for a user+bot (optionally scoped to a thread).
+ * Its trace is named only while it has spans: the message outlives them, and keeps the id with tracing off too.
+ */
 export async function getLastResponseMeta(userId: string, botName: string, threadId?: string): Promise<LastResponseMeta | null> {
   const sql = getDb();
   const threadFilter = threadId ? sql`AND thread_id = ${threadId}` : sql``;
   const [row] = await sql`
-    SELECT input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms, trace_id
+    SELECT input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms,
+      (SELECT t.trace_id FROM traces t WHERE t.trace_id = messages.trace_id LIMIT 1) AS trace_id
     FROM messages
     WHERE user_id = ${userId} AND bot_name = ${botName} AND role = 'assistant'
       AND input_tokens IS NOT NULL
