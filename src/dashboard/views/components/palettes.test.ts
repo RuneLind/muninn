@@ -196,3 +196,45 @@ const THEME_SETS = [
   { id: "dark", base: "dark" as const, tokens: baseTokens("dark") },
   ...PALETTES.map((p) => ({ id: p.id, base: p.base, tokens: { ...baseTokens(p.base), ...p.tokens } })),
 ];
+
+/** `ink` at `share` over `ground`, as `color-mix(in srgb, ink share, transparent)` paints it. */
+const chip = (ink: string, ground: string, share: number) => {
+  const g = rgb(ground);
+  return `#${rgb(ink).map((v, i) => Math.round((v * share + g[i]! * (1 - share)) * 255).toString(16).padStart(2, "0")).join("")}`;
+};
+
+// Computed from the token values, so a new palette is held to it without a page.
+describe("small text reads on every surface", () => {
+  const CHIP_GROUNDS = ["--bg-page", "--bg-panel", "--bg-surface", "--bg-card", "--bg-deep", "--bg-inset"];
+  const SURFACES = [...CHIP_GROUNDS, "--bg-code-inline", "--tint-neutral"];
+  const STATUS = ["success", "warning", "cyan", "tool", "error", "info", "magenta"].map((s) => `--status-${s}`);
+
+  for (const { id, tokens } of THEME_SETS) {
+    // The bases leave the chat tokens unset (chat-styles.ts declares its own).
+    const surfaces = [...SURFACES, ...CHAT_PALETTE_TOKENS.filter((t) => t in tokens)];
+    const under = (ink: string, floor: number, grounds: [string, string][]) =>
+      grounds
+        .map(([name, ground]) => ({ name, ratio: contrast(tokens[ink]!, ground) }))
+        .filter((r) => !(r.ratio >= floor))
+        .map((r) => `${ink} on ${r.name}: ${r.ratio.toFixed(2)}`);
+    const plain = surfaces.map((t): [string, string] => [t, tokens[t]!]);
+
+    test(`${id}: dimmed and status text at 4.5:1`, () => {
+      expect(["--text-muted", "--text-dim", "--text-faint", ...STATUS].flatMap((ink) => under(ink, 4.5, plain))).toEqual([]);
+    });
+
+    test(`${id}: status text on a chip filled with 16% of itself at 4.5:1`, () => {
+      expect(
+        STATUS.flatMap((ink) => under(ink, 4.5, CHIP_GROUNDS.map((t) => [`its chip over ${t}`, chip(tokens[ink]!, tokens[t]!, 0.16)]))),
+      ).toEqual([]);
+    });
+
+    test(`${id}: disabled text at 3:1`, () => {
+      expect(under("--text-disabled", 3, plain)).toEqual([]);
+    });
+
+    test(`${id}: --on-warning on the --status-warning fill at 4.5:1`, () => {
+      expect(under("--on-warning", 4.5, [["--status-warning", tokens["--status-warning"]!]])).toEqual([]);
+    });
+  }
+});

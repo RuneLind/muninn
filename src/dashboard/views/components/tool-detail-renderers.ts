@@ -88,6 +88,7 @@ export function toolDetailRenderersStyles(): string {
     .tdr-text { white-space: pre-wrap; word-break: break-word; }
     .tdr-code .tdr-line-mark {
       background: color-mix(in srgb, var(--status-warning) 18%, transparent);
+      color: var(--text-secondary);
       display: inline-block;
       width: 100%;
     }

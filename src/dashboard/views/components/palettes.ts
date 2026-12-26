@@ -91,9 +91,9 @@ export const PALETTES: readonly Palette[] = [
       "--text-tertiary": "#c4bfbc",
       "--text-soft": "#aca5a2",
       "--text-muted": "#9a918c",
-      "--text-dim": "#7a726e",
-      "--text-faint": "#6a625f",
-      "--text-disabled": "#57504d",
+      "--text-dim": "#978f8b",
+      "--text-faint": "#928986",
+      "--text-disabled": "#726b67",
       "--accent": "#c8875a",
       "--accent-hover": "#d4976a",
       "--accent-light": "#e3a87c",
@@ -161,18 +161,17 @@ export const PALETTES: readonly Palette[] = [
       "--border-subtle": "#ece6da",
       "--scrollbar-thumb": "#d2cbbc",
 
-      // Body hsl(40 12% 24%) and heading hsl(40 12% 9%) from the preset; the
-      // steps between are spaced like the light ramp. --text-muted is #696357,
-      // not the preset's #81796a (3.53:1 on the card): 5.10 card, 5.72 panel,
-      // 5.28 page, and 4.70 on --tint-neutral, which sits darker than the card.
+      // Body hsl(40 12% 24%) and heading hsl(40 12% 9%) from the preset.
+      // Every dimmed step keeps 4.5 on the darkest surface (palettes.test.ts),
+      // so dim and faint end up nearly alike.
       "--text-primary": "#1a1814",
       "--text-secondary": "#454036",
       "--text-tertiary": "#524d42",
       "--text-soft": "#5f5a4e",
-      "--text-muted": "#696357",
-      "--text-dim": "#857d6f",
-      "--text-faint": "#9f998f",
-      "--text-disabled": "#c2beb7",
+      "--text-muted": "#5f594d",
+      "--text-dim": "#696154",
+      "--text-faint": "#676258",
+      "--text-disabled": "#85817b",
 
       // A step darker than the preset's #a35f2f (owner decision D18), which
       // read 4.07:1 as text on the card. #925427 measures 5.29 page, 5.72
@@ -189,14 +188,13 @@ export const PALETTES: readonly Palette[] = [
       "--on-accent-primary": "#fff",
       "--on-accent-inherit": "#fff",
 
-      // The light base's pale tints read on paper: their pill text (--tone-*,
-      // 6.4–8.1:1 with the status values below) clears 4.5. --tint-purple
+      // The light base's pale tints read on paper: their pill text (--tone-*)
+      // measures 8.9:1 or more on them. --tint-purple
       // follows the accent to a copper wash darker than every surface, like
       // the base lavender: 1.154 page (plain light 1.109), 1.249 panel, 1.114
       // card; --accent 4.58 and --accent-light 5.19 on it. --tint-neutral is
       // darker than every surface by at least plain light's smallest step (1.038, its tint on its card):
-      // 1.085 card, 1.216 panel, 1.124 page. Its inks: --text-muted 4.70,
-      // --text-soft 5.41, --tok-fn 5.29.
+      // 1.085 card, 1.216 panel, 1.124 page.
       "--tint-success": "#dcfce7",
       "--tint-error": "#fee2e2",
       "--tint-warning": "#fef3c7",
@@ -206,22 +204,15 @@ export const PALETTES: readonly Palette[] = [
       "--tint-cyan": "#cffafe",
       "--tint-neutral": "#e8e4dc",
 
-      // Status text, darkened toward black in its own hue because every
-      // surface sits darker than plain light's: each reads at least plain
-      // light's ratio on the same surface, and info, error and magenta (AA
-      // somewhere in plain light) reach 4.5 everywhere. Page/panel/card:
-      // success 3.44/3.72/3.32, error 5.06/5.47/4.88, warning 3.33/3.60/3.21,
-      // info 5.41/5.85/5.22, tool 4.35/4.71/4.20, cyan 3.85/4.16/3.71,
-      // magenta 5.62/6.08/5.43. --on-warning on the warning fill: 4.85.
-      "--status-success": "#149544",
-      "--status-error": "#c72222",
-      "--status-warning": "#c66d05",
-      "--status-info": "#2159d4",
-      "--status-tool": "#b05909",
-      "--status-cyan": "#0784a3",
-      "--status-magenta": "#842ed3",
-      // The GitHub badge's green ink on this island: 4.61 (plain light 4.58).
-      "--island-success": "#0f1a0f",
+      // Plain light's status colours taken a step toward black, just enough to
+      // read at 4.5 on a 16 % chip of themselves over the deepest surface.
+      "--status-success": "#006621",
+      "--status-error": "#aa181a",
+      "--status-warning": "#8f4300",
+      "--status-info": "#1c4fc0",
+      "--status-tool": "#88481b",
+      "--status-cyan": "#00607b",
+      "--status-magenta": "#7a29c2",
 
       "--chat-user-bg": "#f3e3d2",
       "--chat-user-text": "#5c3a1e",
@@ -245,7 +236,7 @@ export const PALETTES: readonly Palette[] = [
       // lands at 0.293, a 1.36 lead. The preset's strong ink (L 0.21) needs
       // 0.16, which bolds --text-soft (L 0.469) darker than body text; at
       // 0.08 every dimmed token's bold stays lighter (soft 0.389). The pivot
-      // keeps light's 0.9, between --text-disabled (L 0.80) and the white
+      // keeps light's 0.9, between --text-disabled (L 0.60) and the white
       // ink on the accent. The chip keeps its context's text colour (D14) on
       // a fill about 5 % darker than the page, with a 10 % black edge.
       "--strong-lift": "0.08",

@@ -52,7 +52,7 @@ export function wikiPanelStyles(): string {
     ${b} #wikiBreadcrumb { padding: 6px 20px; }
     ${b} .wiki-article-wrap { padding: 16px 20px 40vh; }
     /* The sentence the chat's card quotes, in the card's own colour. */
-    ${b} mark.src-place { background: color-mix(in srgb, var(--status-warning) 30%, transparent); color: inherit; border-radius: 2px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-warning) 30%, transparent); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    ${b} mark.src-place { background: color-mix(in srgb, var(--status-warning) 22%, transparent); color: inherit; border-radius: 2px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-warning) 22%, transparent); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
     /* Tab from the panel's head comes here. */
     ${b} mark.src-place:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 3px; }
     ${b} .wiki-article:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 6px; }

@@ -28,9 +28,9 @@ const LIGHT_TOKENS = {
   accent: "rgb(99, 87, 240)",
   border: "rgb(226, 228, 234)",
   inset: "rgb(236, 238, 243)",
-  good: "rgb(22, 163, 74)",
-  warn: "rgb(217, 119, 6)",
-  bad: "rgb(220, 38, 38)",
+  good: "rgb(0, 107, 34)",
+  warn: "rgb(148, 70, 0)",
+  bad: "rgb(178, 25, 27)",
 };
 
 // ── Categorical colours for the non-flowchart diagrams ──────────────────
@@ -43,7 +43,7 @@ const DARK_TOKENS = {
 const READING_TOKENS = { ...DARK_TOKENS, panel: "#191513", inset: "#14100e", border: "#28201d", text: "#fdfcfb", soft: "#aca5a2", accent: "#c8875a" };
 const PAPER_TOKENS = {
   ...LIGHT_TOKENS, panel: "#fcfaf6", inset: "#ebe6dc", border: "#e7dfd0", text: "#1a1814", soft: "#5f5a4e", accent: "#925427",
-  good: "#149544", warn: "#c66d05", bad: "#c72222",
+  good: "#006621", warn: "#8f4300", bad: "#aa181a",
 };
 const SETS = [
   { name: "light", tokens: LIGHT_TOKENS, dark: false },

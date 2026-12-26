@@ -287,6 +287,6 @@ export function placeStaleMarks(container: Element, hits: readonly StaleHitView[
 /** The marks' CSS, injected by `wiki-page.ts`. */
 export function wikiStaleMarkStyles(): string {
   return `
-    mark.${STALE_MARK_CLASS} { background: color-mix(in srgb, var(--status-warning) 28%, transparent); color: inherit; border-bottom: 2px solid var(--status-warning); border-radius: 2px; padding: 0 1px; }
+    mark.${STALE_MARK_CLASS} { background: color-mix(in srgb, var(--status-warning) 22%, transparent); color: inherit; border-bottom: 2px solid var(--status-warning); border-radius: 2px; padding: 0 1px; }
   `;
 }

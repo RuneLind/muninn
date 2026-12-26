@@ -35,9 +35,9 @@ const DARK_TOKENS = `
       --text-tertiary: #ccc;
       --text-soft: #aaa;
       --text-muted: #888;
-      --text-dim: #666;
-      --text-faint: #555;
-      --text-disabled: #444;
+      --text-dim: #8c8c96;
+      --text-faint: #86868f;
+      --text-disabled: #6d6d78;
 
       /* Accent (brand purple) */
       --accent: #6c63ff;
@@ -67,9 +67,7 @@ const DARK_TOKENS = `
       --on-warning: #14151a;
 
       /* /wiki dates: the day an agent session wrote the page, and a change after
-         that session with no ledger row. Own tokens because the light values of
-         --status-cyan/--status-warning measure 3.68:1 and 3.19:1 on white, under
-         AA for 10.5px text; these measure 5.36:1 and 5.02:1 (10.31/11.16 dark). */
+         that session with no ledger row. */
       --worked-ink: #22d3ee;
       --changed-ink: #fbbf24;
 
@@ -132,8 +130,8 @@ const DARK_TOKENS = `
          moves its context's own colour --strong-lift in oklch lightness, away
          from --strong-pivot (body #e0e0e0 -> #fff, lead 1.32x; a link stays
          blue, a muted quote stays muted), and the chip fill steps 5.4 L* and
-         its edge 20.0 L*. The pivot sits midway between --on-warning (L 0.20,
-         dark ink on a bright fill, which darkens) and --text-disabled (L 0.39,
+         its edge 20.0 L*. The pivot sits between --on-warning (L 0.20,
+         dark ink on a bright fill, which darkens) and --text-disabled (L 0.54,
          the dimmest text, which lightens). Weight is bolder: a white heading
          has no colour left, so 900 over its 700 carries the bold. */
       --strong-lift: 0.1;
@@ -172,10 +170,10 @@ const LIGHT_TOKENS = `
       --text-secondary: #3a3d47;
       --text-tertiary: #4a4d57;
       --text-soft: #5a5e68;
-      --text-muted: #6c707d;
-      --text-dim: #80848f;
-      --text-faint: #9aa0ad;
-      --text-disabled: #b8bcc6;
+      --text-muted: #5c606c;
+      --text-dim: #666a75;
+      --text-faint: #686c77;
+      --text-disabled: #858993;
 
       /* Accent (brand purple) */
       --accent: #6357f0;
@@ -185,13 +183,13 @@ const LIGHT_TOKENS = `
       --on-accent-primary: var(--text-primary);
 
       /* Status colors */
-      --status-success: #16a34a;
-      --status-error: #dc2626;
-      --status-warning: #d97706;
-      --status-info: #2563eb;
-      --status-tool: #c2620a;
-      --status-cyan: #0891b2;
-      --status-magenta: #9333ea;
+      --status-success: #006b22;
+      --status-error: #b2191b;
+      --status-warning: #944600;
+      --status-info: #1d53c9;
+      --status-tool: #8b4a1c;
+      --status-cyan: #006480;
+      --status-magenta: #7f2bcb;
 
       /* A state pill's text on its tint (D35): the status colour itself in
          dark, the 60 % mix toward --text-primary here in light. */
@@ -200,7 +198,7 @@ const LIGHT_TOKENS = `
       --tone-info: color-mix(in srgb, var(--status-info) 60%, var(--text-primary));
       --tone-err: color-mix(in srgb, var(--status-error) 60%, var(--text-primary));
       /* Text on a --status-warning fill (the viewer's waiting-lane mark). */
-      --on-warning: #14151a;
+      --on-warning: #fff;
 
       --worked-ink: #0e7490;
       --changed-ink: #b45309;
@@ -230,9 +228,8 @@ const LIGHT_TOKENS = `
       --chat-assistant-bg: #f1f2f6;
       --chat-assistant-text: #3a3d47;
 
-      /* Syntax highlighting — the light half of the ramp above. Darkened past
-         the plain --status-* values, which sit at 4.2–4.4:1 on --bg-inset:
-         close enough to read as "fine" and measurably under AA. */
+      /* Syntax highlighting — the light half of the ramp above. A set of
+         its own, not the --status-* values. */
       --tok-com: #5e6270;
       --tok-str: #0f6e39;
       --tok-kw: #8b2fd0;
@@ -248,7 +245,7 @@ const LIGHT_TOKENS = `
 
       /* Light: bold darkens its context (body lead 1.43x); 0.1 keeps bold in
          a dimmed context lighter than body text. The pivot sits between
-         --text-disabled (L 0.80, the palest text) and white, so white ink on
+         --text-disabled (L 0.63, the palest text) and white, so white ink on
          an accent chip stays white instead of darkening (RuleTree pick:
          6.46:1 would drop to 4.80:1). The chip keeps light's look. */
       --strong-lift: 0.1;

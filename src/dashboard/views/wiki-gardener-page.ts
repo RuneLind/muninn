@@ -256,7 +256,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-backlog .bk-doc-title:hover { color: var(--text-primary); text-decoration: underline; }
     .gard-backlog .bk-doc-chip {
       padding: 1px 7px; border-radius: 999px; font-size: 10.5px; white-space: nowrap;
-      background: color-mix(in srgb, var(--text-dim) 18%, transparent); color: var(--text-muted);
+      background: color-mix(in srgb, var(--text-disabled) 16%, transparent); color: var(--text-muted);
     }
     .gard-backlog .bk-doc-fresh { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
     .gard-backlog .bk-doc-drainable { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--status-info); }
@@ -286,7 +286,7 @@ export async function renderWikiGardenerPage(opts?: {
     }
     .gard-backlog .gard-btn.bk-inspector-more:hover { border-color: var(--accent); color: var(--text-primary); }
     /* Prune verbs (PR 2): the dismissed bucket chip + the per-row action buttons. */
-    .gard-backlog .bk-doc-dismissed { background: color-mix(in srgb, var(--text-dim) 26%, transparent); color: var(--text-muted); text-decoration: line-through; }
+    .gard-backlog .bk-doc-dismissed { background: color-mix(in srgb, var(--text-disabled) 23%, transparent); color: var(--text-muted); text-decoration: line-through; }
     .gard-backlog .bk-doc-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
     .gard-backlog .bk-doc-btn {
       padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-secondary);
