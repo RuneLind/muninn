@@ -255,6 +255,8 @@ export interface WikiAutoCommitConfig {
 /** `slots` are "HH:MM" in each owner's time zone, sorted and distinct, never empty after discovery. */
 export interface AlertDigestConfig {
   slots: string[];
+  /** Tell a story about X once, also when another post is about it; absent, only a repeated link is dropped. */
+  oncePerStory?: boolean;
 }
 
 export interface PromptVariant {
@@ -813,7 +815,11 @@ function validateAlertDigestConfig(settings: Record<string, unknown>, botName: s
     delete settings.alertDigest;
     return;
   }
-  settings.alertDigest = { slots: [...new Set(slots)].sort() };
+  const oncePerStory = (value as { oncePerStory?: unknown }).oncePerStory;
+  if (oncePerStory !== undefined && typeof oncePerStory !== "boolean") {
+    log.warn('Bot "{name}" config.json field "alertDigest.oncePerStory" must be true or false, not {bad}: it is off', { name: botName, bad: JSON.stringify(oncePerStory) });
+  }
+  settings.alertDigest = { slots: [...new Set(slots)].sort(), ...(oncePerStory === true && { oncePerStory }) };
 }
 
 /** Validate the `answerSources` block. Refused whole on any fault: half a setting
