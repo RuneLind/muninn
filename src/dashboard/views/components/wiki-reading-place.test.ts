@@ -41,6 +41,35 @@ test("keepingText writes the pane's place only when something moved: a write end
   expect(written).toEqual([330]);
 });
 
+describe("keepingText holds the first part of the page that shows below the edge", () => {
+  /** Two parts, the first one all above the edge, and where each stands. */
+  function twoParts() {
+    const wrap = pane([]);
+    wrap.ownerDocument.body.append(wrap);
+    const article = wrap.querySelector(".wiki-article")!;
+    article.innerHTML = "<p></p><p></p>";
+    const written: number[] = [];
+    Object.defineProperty(wrap, "scrollTop", { get: () => 300, set: (v: number) => written.push(v) });
+    const at = new Map<Element, [number, number]>([[wrap, [0, 500]], [article, [-300, 700]], [article.children[0]!, [-300, 0]], [article.children[1]!, [0, 700]]]);
+    // As in the browser, what is taken away stands at 0.
+    for (const n of at.keys()) n.getBoundingClientRect = () => { const [top, bottom] = n.isConnected ? at.get(n)! : [0, 0]; return { top, bottom } as DOMRect; };
+    return { wrap, at, second: article.children[1]!, written };
+  }
+
+  test("not one above it, which grows and stands still", () => {
+    const { wrap, at, second, written } = twoParts();
+    keepingText(wrap, () => { at.set(second, [40, 740]); });
+    expect(written).toEqual([340]);
+  });
+
+  test("and nothing when that part is taken away", () => {
+    const { wrap, at, second, written } = twoParts();
+    at.set(second, [-20, 700]);
+    keepingText(wrap, () => second.remove());
+    expect(written).toEqual([]);
+  });
+});
+
 describe("snapshotReadingPlace", () => {
   test("the open folds by index, counting only `details.fold`", () => {
     const wrap = pane([false, true, false, true]);

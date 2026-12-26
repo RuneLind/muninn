@@ -638,22 +638,26 @@ test.describe("somebody in the group fag", () => {
     });
   }
 
-  test("a late page list gives the bar one more line on a phone: the text stands still for a reader who has scrolled", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 600 });
-    let send!: () => void;
-    await richList(page, new Promise<void>((r) => (send = r)), undefined, {}, datedPage("bok/Del 2.md", day(9)));
-    await page.goto(first(PORT));
-    await expect(page.locator("#wikiStartSide")).toContainText("9 merknader");
-    await openRel(page, "bok/Del 2.md");
-    await page.locator("#articleWrap").evaluate((n) => { n.scrollTop = 200; });
-    const stands = () => page.evaluate(() => ({ edge: document.getElementById("articleWrap")!.getBoundingClientRect().top, text: document.querySelector("#articleWrap .wiki-article > :last-child")!.getBoundingClientRect().top }));
-    const was = await stands();
-    send();
-    await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
-    const now = await stands();
-    expect(now.edge - was.edge).toBeGreaterThan(10);
-    expect(Math.abs(now.text - was.text)).toBeLessThanOrEqual(1);
-  });
+  for (const [who, at] of [["the text stands still for a reader who has scrolled", 200], ["a reader at the very top keeps the title", 0]] as const) {
+    test(`a late page list gives the bar one more line on a phone: ${who}`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 600 });
+      let send!: () => void;
+      await richList(page, new Promise<void>((r) => (send = r)), undefined, {}, datedPage("bok/Del 2.md", day(9)));
+      await page.goto(first(PORT));
+      await expect(page.locator("#wikiStartSide")).toContainText("9 merknader");
+      await openRel(page, "bok/Del 2.md");
+      const wrap = page.locator("#articleWrap");
+      await wrap.evaluate((n, at) => { n.scrollTop = at; }, at);
+      const stands = () => wrap.evaluate((n) => ({ edge: n.getBoundingClientRect().top, text: n.querySelector(".wiki-article > :last-child")!.getBoundingClientRect().top, scrolled: n.scrollTop }));
+      const was = await stands();
+      send();
+      await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+      const now = await stands();
+      expect(now.edge - was.edge).toBeGreaterThan(10);
+      if (at) expect(Math.abs(now.text - was.text)).toBeLessThanOrEqual(1);
+      else expect(now.scrolled).toBe(0);
+    });
+  }
 
   for (const [width, moves] of [[1280, "nothing"], [320, "the text"]] as const) {
     test(`a late page list that moves ${moves}, at ${width} px, while the page is on its way to its top: it gets there`, async ({ page }) => {
