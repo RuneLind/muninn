@@ -29,14 +29,16 @@ export function summaryTilesHtml(id: string): string {
 /**
  * Installs the global `tileHtml({label, value, sub, tone?})` builder used by the
  * three pages' client render loops. `tone` ∈ warning | success | error | info
- * (absent ⇒ neutral). All fields are text (escaped).
+ * (absent ⇒ neutral). Fields are text or numbers (escaped).
  */
 export function summaryTilesScript(): string {
   return `
     if (!window.__summaryTiles) {
       window.__summaryTiles = true;
       window.tileHtml = function(t) {
-        var e = window.esc || function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+        var escText = window.esc || function(s){ return s.replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+        // As text first: esc() reads the number 0 as nothing.
+        var e = function(v){ return escText(v == null ? '' : String(v)); };
         t = t || {};
         var cls = 's-tile' + (t.tone ? ' s-tile-' + String(t.tone) : '');
         var sub = (t.sub != null && t.sub !== '') ? '<div class="s-tile-sub">' + e(t.sub) + '</div>' : '';

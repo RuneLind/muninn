@@ -529,6 +529,8 @@ export const E2E_PORTS = {
   "chat-steps-and-header/fake": 3492,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
+  // The numbers and the Activity list of the dashboard's first page.
+  "home-counts": 3489,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

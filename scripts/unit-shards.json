@@ -231,6 +231,7 @@
       "src/watchers/alert-digest.test.ts",
       "src/watchers/alert-route.test.ts",
       "src/watchers/digest-items.test.ts",
+      "src/watchers/digest-stories.test.ts",
       "src/dashboard/routes/wiki-relpath-routes.test.ts",
       "src/dashboard/routes/wiki-near.test.ts",
       "src/dashboard/routes/wiki-stale-check-routes.test.ts",
@@ -352,7 +353,8 @@
       "src/chat/source-check-queue-db.test.ts",
       "src/chat/source-check-turns-db.test.ts",
       "src/chat/page-start-db.test.ts",
-      "src/memory/extractor-log.test.ts"
+      "src/memory/extractor-log.test.ts",
+      "src/watchers/digest-sender-stories.test.ts"
     ],
     [
       "unit-3",

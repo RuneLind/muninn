@@ -9,8 +9,9 @@ import type postgres from "postgres";
 import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 import { getDb } from "./client.ts";
 
-/** How a sent row was shown: its own line, part of "+N more", or a repeat: the same link is
- *  another row of the digest, or was a line earlier that day. */
+/** How a sent row was shown. `line`: the message told it, on a line of its own or, for a failed test
+ *  run, on the one they share. `more`: only counted in "+N more". `repeat`: another row of the digest
+ *  or an earlier line has the same link, or tells the same story when `oncePerStory` is on. */
 export type AlertPlacement = "line" | "more" | "repeat";
 
 /** A row and the claim its caller took on it. */
@@ -235,6 +236,19 @@ export async function listAlertUrlsListedSince(botName: string, userId: string, 
       AND sent_at >= ${new Date(since)}
   `;
   return new Set(rows.map((r) => r.url as string));
+}
+
+/** The X posts shown as a line in a digest sent at or after `since`. The link is asked for because
+ *  the index holds only rows with one; every X post has one. */
+export async function listPostsListedSince(botName: string, userId: string, since: number): Promise<{ headline: string | null; url: string }[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT headline, url FROM held_alerts
+    WHERE bot_name = ${botName} AND user_id = ${userId} AND placement = 'line' AND url IS NOT NULL
+      AND sent_at >= ${new Date(since)} AND watcher_type = 'x'
+    ORDER BY sent_at, id
+  `;
+  return rows.map((r) => ({ headline: r.headline as string | null, url: r.url as string }));
 }
 
 /** A failed row as its notice describes it. Rows of one failed digest share `failedAt`. */
