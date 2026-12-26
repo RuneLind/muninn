@@ -2051,6 +2051,8 @@ async function openLive(page: Page) {
     own: (a: Answer): Check => structuredClone(messages.find((m) => m.id === a.id)!.sourceCheck!),
     check: (id: string, check: Check) => say({ type: "source_check", conversationId, threadId: answered, messageId: id, ...check }),
     notice: (after: string, text: string) => say({ type: "notice", conversationId, threadId: answered, after, text }),
+    /** Something of a turn that runs, whose question the page has not seen. */
+    turn: (event: object) => say({ conversationId, threadId: answered, turnId: "running", ...event }),
     answer: (id: string, html: string) => say({ type: "message", conversationId, message: { id, sender: "bot", text: html, threadId: answered, timestamp: Date.now() } }),
     /** The connection breaks, and the thread is read again. */
     async readAgain() {
@@ -3348,6 +3350,188 @@ for (const width of [390, 1000]) {
     expect(await at()).toEqual(same(before));
   });
 }
+
+/** Scrolls so that the open card starts `by` px below the top edge. */
+const cardAt = (page: Page, by: number) => page.locator("#chatMessages").evaluate((chat, by) => { chat.scrollTop += document.querySelector(".is-inline")!.getBoundingClientRect().top - chat.getBoundingClientRect().top - by; }, by);
+const topOf = async (page: Page, what: string) => {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return page.locator(what).evaluate((n) => n.getBoundingClientRect().top);
+};
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 600 }, isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 600], [844, 390]] as const) {
+    test(`a card that fills the list stays where it is when its check changes, at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const live = await openLive(page);
+      const a = answers[3]!;
+      const own = live.own(a);
+      own.claims![0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+      const longer = structuredClone(own);
+      longer.marks![0] = { mark: "half", no: 1 };
+      longer.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
+      const red = structuredClone(own);
+      red.marks![0] = { mark: "red" };
+      const moved: string[] = [];
+      for (const [what, check, sees] of [["longer below", longer, ".is-inline .src-quote"], ["longer above", red, ".is-inline"], ["goes", FAILED, `[data-msg-id="${a.id}"]`]] as const) {
+        live.check(a.id, own);
+        await expect(mark(page, a, 0)).toHaveCount(1);
+        await mark(page, a, 0).tap();
+        await cardAt(page, -20);
+        const card = page.locator(".is-inline");
+        const high = await card.evaluate((n) => n.getBoundingClientRect().height);
+        expect(await card.evaluate((n) => n.getBoundingClientRect().bottom - document.getElementById("chatMessages")!.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+        const was = await topOf(page, sees);
+        live.check(a.id, check);
+        if (what === "goes") await expect(card).toHaveCount(0);
+        else await expect.poll(() => card.evaluate((n) => n.getBoundingClientRect().height)).toBeGreaterThan(high + 10);
+        const by = (await topOf(page, sees)) - was;
+        if (Math.abs(by) > 1) moved.push(`${what}: ${by} px`);
+        if (what !== "goes") await page.locator(".is-inline .src-shut").tap();
+      }
+      expect(moved).toEqual([]);
+    });
+  }
+
+  test("a card that fills the list stays where it is when one read changes it and brings a message above", async ({ page }) => {
+    const live = await openLive(page);
+    const a = answers[3]!;
+    const own = live.own(a);
+    own.claims![0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+    live.check(a.id, own);
+    await mark(page, a, 0).tap();
+    await cardAt(page, -20);
+    const was = await topOf(page, ".is-inline");
+    const next = structuredClone(own);
+    next.claims![0]!.place!.around.after += "\nAnd a string.";
+    await page.route(/\/messages\?thread=/, async (r) => {
+      const response = await r.fetch();
+      const { messages } = await response.json() as { messages: { id: string; sourceCheck?: Check }[] };
+      messages.find((m) => m.id === a.id)!.sourceCheck = next;
+      messages.splice(2, 0, { ...messages[0]!, id: crypto.randomUUID() });
+      await r.fulfill({ response, json: { messages } });
+    });
+    const count = await page.locator(".msg-user").count();
+    await live.readAgain();
+    await expect(page.locator(".msg-user")).toHaveCount(count + 1);
+    await expect(page.locator(".is-inline .src-quote")).toContainText("And a string.");
+    expect(await topOf(page, ".is-inline")).toEqual(same(was));
+  });
+
+  for (const [what, node, events] of [
+    ["is being written", ".msg-streaming", [{ type: "text_delta", delta: "The driver knows every house. ".repeat(60) }]],
+    ["was written between two tools", ".msg-intermediate", [{ type: "text_delta", delta: "The driver knows every house. ".repeat(60) }, { type: "stream_clear" }]],
+    ["tells of its tools", ".tool-activity", Array.from({ length: 40 }, (_, i) => ({ type: "tool_status", text: `Reading: page ${i}` }))],
+    ["is a long error", ".chat-transient-error", [{ type: "transient_error", message: "The desk did not answer. ".repeat(100) }]],
+  ] as const) {
+    test(`text that ${what} is held when the card above it goes`, async ({ page }) => {
+      const live = await openLive(page);
+      const last = answers.at(-1)!;
+      await mark(page, last, 0).tap();
+      for (const e of events) live.turn(e);
+      await expect(page.locator(node)).toContainText(node === ".tool-activity" ? "page 39" : /(house|answer)\. *$/);
+      await topOf(page, node);
+      await page.locator(node).evaluate((n) => { const chat = n.parentElement!; chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().top + 90; });
+      expect(await page.locator("#chatMessages").evaluate((n) => n.scrollHeight - n.scrollTop - n.clientHeight)).toBeGreaterThan(200);
+      const was = await topOf(page, node);
+      live.check(last.id, FAILED);
+      await expect(page.locator(".is-inline")).toHaveCount(0);
+      expect(await topOf(page, node)).toEqual(same(was));
+    });
+  }
+
+  test("what a turn writes is held, not the notice above it at the top edge", async ({ page }) => {
+    const live = await openLive(page);
+    live.turn({ type: "text_delta", delta: "The driver knows every house. ".repeat(60) });
+    live.notice(answers.at(-1)!.id, "It is planned for a day that comes, and this says so at some length. ".repeat(2));
+    const notices = page.locator(".chat-notice");
+    await expect(notices).toHaveCount(1);
+    await expect(page.locator(".msg-streaming")).toContainText(/house\. *$/);
+    await notices.evaluate((n) => { const chat = n.parentElement!; chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().top + 20; });
+    const was = await topOf(page, ".msg-streaming");
+    live.notice(answers.at(-1)!.id, "And one more.");
+    await expect(notices).toHaveCount(2);
+    expect(await topOf(page, ".msg-streaming")).toEqual(same(was));
+  });
+});
+
+test("the line right under a card stays where it is when the card is drawn anew", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const live = await openLive(page);
+  const id = crypto.randomUUID();
+  // One line break between the two, as when the model leaves no empty line.
+  live.answer(id, `A parcel weighs little.<span class="src-slot"></span>\nThe driver knows every house. ${"The driver drives the same road each day. ".repeat(80)}`);
+  const check = live.own(answers[3]!);
+  const first = (missing?: string): Check => {
+    const claim = structuredClone(check.claims![0]!);
+    if (missing) claim.place!.missing = [missing];
+    return { state: "done", marks: [missing ? { mark: "half", no: 1 } : { mark: "full", no: 1 }], claims: [claim] };
+  };
+  live.check(id, first());
+  await bubble(page, id).locator(".src-slot button").click();
+  await cardAt(page, -30);
+  const under = () => bubble(page, id).locator(".msg-body").evaluate((n) => {
+    const text = [...n.childNodes].find((t) => t.textContent!.startsWith("The driver knows"))!;
+    const letter = document.createRange();
+    letter.setStart(text, 0);
+    letter.setEnd(text, 1);
+    return letter.getBoundingClientRect().top;
+  });
+  const was = await under();
+  live.check(id, first("a word that takes the card another line"));
+  await expect(page.locator(".is-inline .src-lacks")).toHaveCount(1);
+  expect(await under()).toEqual(same(was));
+
+  // One that fills the list goes, and the text on its two sides is joined.
+  await page.setViewportSize({ width: 390, height: 600 });
+  const long = first();
+  long.claims![0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+  live.check(id, long);
+  await expect(page.locator(".is-inline .src-quote")).toContainText("Glass");
+  await cardAt(page, -30);
+  const stood = await topOf(page, `[data-msg-id="${id}"]`);
+  live.check(id, FAILED);
+  await expect(page.locator(".is-inline")).toHaveCount(0);
+  expect(await topOf(page, `[data-msg-id="${id}"]`)).toEqual(same(stood));
+});
+
+test("a line of which almost nothing shows is not what is held: the first one that can be read is", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const live = await openLive(page);
+  const a = answers[3]!;
+  const own = live.own(a);
+  const longer = live.own(a);
+  longer.marks![0] = { mark: "half", no: 1 };
+  longer.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
+  const moved: string[] = [];
+  for (const shows of [0.5, 2]) {
+    for (const [what, check] of [["longer", longer], ["goes", FAILED]] as const) {
+      live.check(a.id, own);
+      await expect(mark(page, a, 0)).toHaveCount(1);
+      await mark(page, a, 0).click();
+      // The line the number stands in, above its card.
+      const shown = await bubble(page, a.id).locator(".msg-body").evaluate((n, shows) => {
+        const chat = document.getElementById("chatMessages")!;
+        const line = document.createRange();
+        line.setStart(n.firstChild!, 0);
+        line.setEnd(n.firstChild!, 1);
+        const left = () => line.getBoundingClientRect().bottom - chat.getBoundingClientRect().top;
+        chat.scrollTop += left() - shows;
+        return left();
+      }, shows);
+      expect(Math.abs(shown - shows)).toBeLessThan(0.5);
+      const read = `[data-msg-id="${a.id}"] .msg-body strong`;
+      const was = await topOf(page, read);
+      live.check(a.id, check);
+      await expect(page.locator(".is-inline .src-lacks")).toHaveCount(what === "longer" ? 1 : 0);
+      const by = (await topOf(page, read)) - was;
+      if (Math.abs(by) > 1) moved.push(`${shows} px shown, card ${what}: ${by} px`);
+      if (what === "longer") await page.locator(".is-inline .src-shut").click();
+    }
+  }
+  expect(moved).toEqual([]);
+});
 
 test("a page stands beside its answer before the list of all pages has come, and after it, and when it cannot be read", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

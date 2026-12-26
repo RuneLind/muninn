@@ -2086,7 +2086,7 @@ const CHAT_SCRIPT = `
   }
 
   // Changes the message list under a reader who did not ask for it: one at the
-  // end follows it, one who has scrolled up keeps the line they are on
+  // end follows it, one who has scrolled up keeps what they read
   // (textAtTop, text-at-top.ts, which the source panel asks too).
   // \`calm\`: a change that adds no height does not take the reader the last bit down,
   // and with 'still' none does.
@@ -2094,17 +2094,11 @@ const CHAT_SCRIPT = `
     var was = chatMessages.scrollTop;
     var height = chatMessages.scrollHeight;
     var atEnd = listAtEnd();
-    var top = chatMessages.getBoundingClientRect().top;
-    var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
-    var lineAt = line && line.getBoundingClientRect().top;
-    // The text at the top edge, or, when that is drawn anew, the message it is in.
-    var text = textAtTop(chatMessages);
-    var textWas = text();
+    var moved = textAtTop(chatMessages);
     change();
-    var textIs = textWas === undefined ? undefined : text();
+    var by = moved();
     if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
-    else if (textIs !== undefined) chatMessages.scrollTop += textIs - textWas;
-    else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
+    else if (by !== undefined) chatMessages.scrollTop += by;
     else chatMessages.scrollTop = was;
   }
 

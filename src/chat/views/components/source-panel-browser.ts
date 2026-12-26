@@ -328,11 +328,10 @@ export function makeSourcePanel(host: Host) {
     const seen = (n: Element) => n.getBoundingClientRect().bottom > box.top && n.getBoundingClientRect().top < box.bottom;
     const slot = pressed && slotOf(pressed);
     const anchor = slot && seen(slot) ? slot : [...chat.querySelectorAll(".src-slot")].find(seen);
-    const at = anchor ? () => anchor.getBoundingClientRect().top : textAtTop(chat);
-    const was = at();
+    const was = anchor?.getBoundingClientRect().top;
+    const moved = textAtTop(chat);
     change();
-    const is = at();
-    if (was !== undefined && is !== undefined) chat.scrollTop += is - was;
+    chat.scrollTop += (anchor ? anchor.getBoundingClientRect().top - was! : moved()) ?? 0;
   }
 
   /** The card under the paragraph: drawn again when it would say something else, taken away when it has nothing to say. */
