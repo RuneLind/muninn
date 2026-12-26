@@ -187,6 +187,7 @@
       "src/ai/knowledge-api-client.test.ts",
       "src/core/topic-commands.test.ts",
       "src/chat/views/components/",
+      "src/dashboard/routes/search-routes.test.ts",
       "src/dashboard/routes/summaries-context.test.ts",
       "src/dashboard/routes/summaries-rerun.test.ts",
       "src/dashboard/routes/wiki-routes.test.ts",
