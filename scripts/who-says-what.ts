@@ -13,7 +13,7 @@
  * The page, the claims and the report are always made from those two; a file there that
  * cannot be read counts as not there, and its call or the search is made again. The folder
  * keeps the largest `--documents` it was run with, and a smaller one is read as that, so
- * that no claim is lost. Prices are in
+ * that no claim is lost. While a run goes on, `report.md` only says when it began. Prices are in
  * `<folder>/money.jsonl`; a call with no price there counts as the most it was thought to
  * cost. `--collections` is huginn's collection folder: the search answers with parts only.
  * To stop a run without losing the calls under way, `kill` the process id it prints:
@@ -37,7 +37,7 @@ import { type Config, loadConfig } from "../src/config.ts";
 import { type FencedOneShotOptions, runFencedOneShot } from "../src/core/fenced-one-shot.ts";
 import { closeDb, initDb } from "../src/db/client.ts";
 import { isSafeDocId } from "../src/summaries/sources.ts";
-import { type ClaimRow, type Counts, renderPage, renderReport } from "./who-says-what-page.ts";
+import { type ClaimRow, type Counts, renderPage, renderReport, renderStart } from "./who-says-what-page.ts";
 import {
   type HuginnDoc, type Prompt, type Source,
   checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, parseClaims, parseWays, readerPrompt, readSource, stands, waysPrompt,
@@ -270,7 +270,9 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
 
     const write = async (error: string | null): Promise<Counts> => {
       const documents = found?.near.slice(0, o.documents) ?? [];
-      const done = await Promise.all(documents.map((s) => readDocument(o, s, async (...a) => calls.kept(...a))));
+      // One after the other: `places` remembers one long text.
+      const done: Awaited<ReturnType<typeof readDocument>>[] = [];
+      for (const s of documents) done.push(await readDocument(o, s, async (...a) => calls.kept(...a)));
       const rows = done.flatMap((d) => d.rows);
       const states = (state: (typeof done)[number]["state"]) => done.filter((d) => d.state === state).length;
       const having = (status: ClaimRow["status"]) => rows.filter((r) => r.status === status).length;
@@ -294,8 +296,8 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
       return counts;
     };
 
-    // What stands there if this process is killed.
-    await write("It is still going, or it was cut off.");
+    // What stands there while it goes on, and if this process is killed.
+    save(path.join(o.out, "report.md"), renderStart(o.question, new Date(), existsSync(path.join(o.out, "page.html"))));
     let error: string | null = null;
     try {
       if (!found) {

@@ -1,5 +1,5 @@
 /** Every text, name and quote here is made up, and no test calls a model. */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,10 +9,10 @@ import type { FencedOneShotOptions } from "../src/core/fenced-one-shot.ts";
 import { testTempDirSync } from "../src/test/temp-dir.ts";
 import type { Tracer } from "../src/tracing/tracer.ts";
 import { type AskModel, type TrialDeps, type TrialOptions, askThroughBot, Calls, findDocuments, mayCost, runTrial } from "./who-says-what.ts";
-import { type ClaimRow, renderReport } from "./who-says-what-page.ts";
+import { type ClaimRow, renderPage, renderReport } from "./who-says-what-page.ts";
 import {
   type Claim, type HuginnDoc, type Rule, type Source,
-  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, numbersIn, parseClaims, parseWays, readerPrompt, readSource,
+  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, numbersIn, parseClaims, parseWays, places, readerPrompt, readSource,
 } from "./who-says-what-rules.ts";
 
 const TALK = `A made-up summary.
@@ -128,6 +128,18 @@ describe("the text of a document is data", () => {
   });
 });
 
+test("a long text stays remembered while the shorter ones around a quote are read", () => {
+  const long = (seed: string) => `${seed} ${"kites fly over the wide sea ".repeat(2000)}`;
+  const [a, b, passage] = [long("one"), long("two"), long("three").slice(0, 6500)];
+  const time = (other: string) => {
+    const t = performance.now();
+    for (let i = 0; i < 4; i++) for (const text of [a, other]) places(text, "no such words here");
+    return performance.now() - t;
+  };
+  time(passage);
+  expect(time(passage)).toBeLessThan(time(b) / 3);
+});
+
 describe("reading an answer", () => {
   test("an empty list is an answer; two objects, half of one or words around it are none", () => {
     expect(parseClaims('```json\n{"claims": []}\n```')).toEqual({ claims: [], broken: 0 });
@@ -241,14 +253,39 @@ describe("a run", () => {
     expect(file(o, "page.html")).toContain("2 documents are not read yet, and 3 claims are not checked yet");
     expect(file(o, "report.md")).not.toContain("The run is finished");
   });
-  test("a run that is killed leaves a page that does not say finished", async () => {
+  test("while a run goes on, the report is a note with no numbers, and what the last one left stays", async () => {
+    const o = options();
+    const names = ["report.md", "page.html", "claims.json"];
+    const standing = () => names.map((n) => (existsSync(path.join(o.out, n)) ? file(o, n) : null));
+    let during: (string | null)[] = [];
+    const run = () => runTrial(o, world((_k, n) => (n === 1 ? ((during = standing()), undefined) : undefined)).deps);
+    await run();
+    expect(during.slice(1)).toEqual([null, null]);
+    expect(during[0]).toMatch(/^# When will kites fly\?\n\n\*\*A run began here at \d{4}-\d\d-\d\d \d\d:\d\d UTC\.\*\* /);
+    expect(during[0]).toContain("If it is still going on, wait for it: a second one is refused.");
+    expect(during[0]).toContain("If it was cut off, run the same command again: answers already paid for are used again.");
+    expect(during[0]).not.toMatch(/\$|Found by|finished|page\.html/);
+
+    const ended = standing();
+    expect(ended[0]).toContain("The run is finished.");
+    // The next run has nothing to make a page from until it has searched again.
+    rmSync(path.join(o.out, "calls"), { recursive: true });
+    writeFileSync(path.join(o.out, "documents.json"), "");
+    await run();
+    expect(during.slice(1)).toEqual(ended.slice(1));
+    expect(during[0]).toContain("`page.html` and `claims.json` are from the last run that ended.");
+    expect(standing()[0]).toContain("The run is finished.");
+  });
+  test("the page is made one document after the other, because one text at a time is remembered", async () => {
     const o = options();
     await runTrial(o, world().deps);
-    expect(file(o, "page.html")).not.toContain("not finished");
-    let during = "";
-    rmSync(path.join(o.out, "calls"), { recursive: true });
-    await runTrial(o, world((_k, n) => (n === 1 ? ((during = file(o, "page.html")), undefined) : undefined)).deps);
-    expect(during).toContain("It is still going, or it was cut off.");
+    const looked = spyOn(Calls.prototype, "kept");
+    try {
+      await runTrial(o, world().deps);
+      expect(looked.mock.calls.slice(-15).map(([kind]) => kind)).toEqual(Array(5).fill(["collect", "read", "read"]).flat());
+    } finally {
+      looked.mockRestore();
+    }
   });
   test("one call that fails leaves the run open, and the next run goes on", async () => {
     const o = options();
@@ -378,6 +415,41 @@ describe("a run", () => {
     await runTrial(o, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps);
     expect(file(o, "page.html")).toContain("This run is not finished.");
     expect(file(o, "page.html")).not.toContain("0 documents are not read yet");
+  });
+  test("the page counts in words that fit, and says nothing of a zero", async () => {
+    const c = await runTrial(options({ documents: 1 }), world().deps);
+    const page = (notRead: number, waiting: number) => renderPage({ ...c, stoppedBy: "It was stopped by hand.", documents: { ...c.documents, notRead }, claims: { ...c.claims, waiting } }, []);
+    expect(page(0, 1)).toContain("It was stopped by hand. 1 claim is not checked yet.</p>");
+    expect(page(1, 0)).toContain("It was stopped by hand. 1 document is not read yet.</p>");
+    expect(page(2, 3)).toContain("It was stopped by hand. 2 documents are not read yet, and 3 claims are not checked yet.</p>");
+    expect(page(0, 0)).toContain("It was stopped by hand.</p>");
+    expect(page(0, 0)).toContain("picked out what people say in 1 saved video. Claims collected");
+    expect(renderReport({ ...c, money: { ...c.money, calls: 1 } })).toContain(", in 1 call. In this run");
+  });
+  test("a video whose answer could not be used is not one that claims were picked out of", async () => {
+    const o = options({ documents: 3 });
+    await runTrial(o, world((kind, n) => (kind === "collect" && n === 2 ? "half an ans" : undefined)).deps);
+    expect(file(o, "page.html")).toContain("picked out what people say in 2 saved videos; its answer about 1 more could not be used. Claims collected");
+    await runTrial({ ...o, documents: 5 }, world().deps);
+    expect(file(o, "page.html")).toContain("in 4 saved videos; its answer about 1 more could not");
+  });
+  test("the page says in whole sentences what is not known of the day and the second", async () => {
+    const NO_TIME = "Its transcript gives no time for the quote, so the link does not lead to it.";
+    const pageOf = async (d: HuginnDoc) => {
+      const o = options({ documents: 1 });
+      await runTrial(o, { ...world().deps, readDoc: async () => d });
+      return { page: file(o, "page.html"), day: rowsOf(o)[0]!.day };
+    };
+    const known = await pageOf(doc());
+    expect(known.page).toContain("<br>The video came out on 2026-03-04.</p>");
+    expect(known.page).not.toContain(NO_TIME);
+    const saved = await pageOf(doc(TALK.replace(/^### .*$/gm, ""), { upload_date: undefined }));
+    expect(saved.page).toContain(`<br>The video was saved on 2026-05-06; the day it came out is not known. ${NO_TIME}</p>`);
+    // The readers' prompt was measured with the words as they are.
+    expect(saved.day).toBe("saved on 2026-05-06; the day it came out is not known");
+    expect(readerPrompt(talk(TALK, { upload_date: undefined }), claim()).user).toContain("\nThe video saved on 2026-05-06; the day it came out is not known.\n");
+    // Without an address there is no link to speak of.
+    expect((await pageOf(doc(TALK, {}, "javascript:alert(1)"))).page).not.toContain(NO_TIME);
   });
   test("the page escapes what a document holds", async () => {
     const o = options();

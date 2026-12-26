@@ -85,7 +85,8 @@ function fold(text: string): Folded {
       folded.to.push(f.to[i]!);
     }
   }
-  if (text.length > 1000) last = { text, folded };
+  // Longer than the parts a reader sees, which would push the transcript out.
+  if (text.length > 8000) last = { text, folded };
   return folded;
 }
 

@@ -30,19 +30,23 @@ export interface Counts {
 }
 
 const NAMES = "A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.";
-const read = (d: Counts["documents"]) => d.withClaims + d.withoutClaims + d.unreadable;
+const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const are = (n: number, noun: string) => `${many(n, noun)} ${n === 1 ? "is" : "are"}`;
 
 export function renderPage(c: Counts, rows: ClaimRow[]): string {
   const kept = rows.filter((r) => r.status === "kept").sort((a, b) => a.claim.speaker.localeCompare(b.claim.speaker));
   const card = ({ id, claim, day, source }: ClaimRow) => {
     const place = escapeHtml(`${source.title}${source.second === null ? "" : ` at ${formatTimestamp(source.second)}`}`);
+    // `day` stands in the readers' prompt as well, so it is made whole here.
+    const about = `The video ${day.startsWith("saved") ? "was " : ""}${day}.${source.url && source.second === null ? " Its transcript gives no time for the quote, so the link does not lead to it." : ""}`;
     return `<article id="${id}">
 <h2>${escapeHtml(claim.speaker)} <span>${escapeHtml(claim.short)}</span></h2>
 <blockquote>${escapeHtml(claim.quote)}</blockquote>
-<p class="from">${source.url ? `<a href="${escapeHtml(source.url)}" rel="noopener noreferrer">${place}</a>` : place}<br>${escapeHtml(source.author)}<br>The video ${escapeHtml(day)}.</p>
+<p class="from">${source.url ? `<a href="${escapeHtml(source.url)}" rel="noopener noreferrer">${place}</a>` : place}<br>${escapeHtml(source.author)}<br>${escapeHtml(about)}</p>
 </article>`;
   };
-  const left = c.documents.notRead + c.claims.waiting ? ` ${c.documents.notRead} documents are not read yet, and ${c.claims.waiting} claims are not checked yet.` : "";
+  const d = c.documents;
+  const left = [d.notRead && `${are(d.notRead, "document")} not read yet`, c.claims.waiting && `${are(c.claims.waiting, "claim")} not checked yet`].filter(Boolean).join(", and ");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(c.question)}</title>
@@ -57,11 +61,19 @@ blockquote { margin: .75rem 0; padding-left: .75rem; border-left: 3px solid var(
 a { color: light-dark(#1f5fa8, #8ab8ee); }
 </style></head><body>
 <h1>${escapeHtml(c.question)}</h1>
-${c.stoppedBy ? `<p class="stop"><strong>This run is not finished.</strong> ${escapeHtml(c.stoppedBy)}${left}</p>\n` : ""}<p class="lead">This is a trial. ${escapeHtml(c.models.collect)} picked out what people say in ${read(c.documents)} saved videos. Claims collected: ${c.claims.collected}. Kept: ${kept.length}. A claim is kept only when its quote stands in the transcript, and first ${escapeHtml(c.models.collect)} and then ${escapeHtml(c.models.last)} find the card fair, each from the title, the opening and the text around the quote.${kept.length ? ` A kept claim can still be wrong: follow the link before you use one. ${NAMES}` : ""} This is what has been saved, not what everybody thinks.</p>
+${c.stoppedBy ? `<p class="stop"><strong>This run is not finished.</strong> ${escapeHtml(c.stoppedBy)}${left && ` ${left}.`}</p>\n` : ""}<p class="lead">This is a trial. ${escapeHtml(c.models.collect)} picked out what people say in ${many(d.withClaims + d.withoutClaims, "saved video")}${d.unreadable ? `; its answer about ${d.unreadable} more could not be used` : ""}. Claims collected: ${c.claims.collected}. Kept: ${kept.length}. A claim is kept only when its quote stands in the transcript, and first ${escapeHtml(c.models.collect)} and then ${escapeHtml(c.models.last)} find the card fair, each from the title, the opening and the text around the quote.${kept.length ? ` A kept claim can still be wrong: follow the link before you use one. ${NAMES}` : ""} This is what has been saved, not what everybody thinks.</p>
 <main>
 ${kept.map(card).join("\n")}
 </main></body></html>
 `;
+}
+
+/** The report while a run goes on. It holds no numbers: none of them would be true for long. */
+export function renderStart(question: string, began: Date, hasPage: boolean): string {
+  return `# ${question}
+
+**A run began here at ${began.toISOString().slice(0, 16).replace("T", " ")} UTC.** If it is still going on, wait for it: a second one is refused. If it was cut off, run the same command again: answers already paid for are used again.
+${hasPage ? "\n`page.html` and `claims.json` are from the last run that ended.\n" : ""}`;
 }
 
 export function renderReport(c: Counts): string {
@@ -101,7 +113,7 @@ ${rules.map(([rule, n]) => `| ${RULES[rule]} (\`${rule}\`) | ${n} |`).join("\n")
 ` : ""}
 ## Money and time
 - Models: ${c.models.collect} collects and reads first, ${c.models.last} reads last
-- Used in this folder: $${m.usd.toFixed(2)} of $${m.maxUsd.toFixed(2)}, in ${m.calls} calls. In this run: $${m.usdThisRun.toFixed(2)}
+- Used in this folder: $${m.usd.toFixed(2)} of $${m.maxUsd.toFixed(2)}, in ${many(m.calls, "call")}. In this run: $${m.usdThisRun.toFixed(2)}
 - Calls with no known price, counted as the most they were thought to cost: ${m.withoutPrice}
 - Calls that cost more than they were thought to: ${m.overThought}
 - Time of this run: ${Math.round(c.seconds)} seconds
