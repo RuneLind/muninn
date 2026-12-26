@@ -11,7 +11,8 @@
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
-//            returnToBox, clearInputRefusal, sourcePanel.shutDrawers
+//            returnToBox, clearInputRefusal, sourcePanel.shutDrawers,
+//            sourcePanel.focusThreads
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -82,11 +83,17 @@ export function threadManagerScript(): string {
   var threadModalDesc = document.getElementById('threadModalDesc');
   var threadModalConnector = document.getElementById('threadModalConnector');
   var threadConnectorHint = document.getElementById('threadConnectorHint');
+  var newThreadBtn = document.getElementById('newThreadBtn');
 
   // ── Thread modal functions ──────────────────────────────────────────────
 
+  // Which opening of the window this is, and the one whose «Create» is on its way.
+  var threadModalNo = 0;
+  var threadModalSent = 0;
+
   function openThreadModal() {
     if (!selectedBot || !selectedUserId || !activeConvId) return;
+    threadModalNo++;
     threadModalName.value = '';
     threadModalDesc.value = '';
     // Populate connector dropdown
@@ -110,12 +117,20 @@ export function threadManagerScript(): string {
     threadModal.classList.remove('visible');
   }
 
-  // No thread was chosen: the focus goes back to what opened the window, unless something else has it.
+  // The focus goes back to what opened the window, unless something else has it.
   function leaveThreadModal() {
     if (!threadModal.classList.contains('visible')) return;
     var held = document.activeElement === document.body || threadModal.contains(document.activeElement);
     closeThreadModal();
-    if (held) document.getElementById('newThreadBtn').focus();
+    if (held) sourcePanel.focusThreads();
+  }
+
+  // Made: the reader writes next. The field gets the focus when the thread is open, for until then Enter
+  // would send to the one before; not on a phone, whose keyboard would come up with it.
+  function writeInMade(threadId) {
+    if (activeThreadId !== threadId || document.activeElement !== document.body || threadModal.classList.contains('visible')) return;
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return;
+    chatInput.focus({ preventScroll: true });
   }
 
   threadModalConnector.addEventListener('change', function() {
@@ -130,13 +145,22 @@ export function threadManagerScript(): string {
   });
 
   function submitThreadModal() {
+    var mine = threadModalNo;
+    if (threadModalSent === mine) return;
     var name = threadModalName.value.trim();
     if (!name) { alert('Thread name is required'); return; }
     var desc = threadModalDesc.value.trim() || undefined;
     var connId = threadModalConnector.value || undefined;
     var userId = selectedUserId;
     var botName = selectedBot;
+    // The window it was sent from is still open. One that was given up says nothing more.
+    var open = function() { return mine === threadModalNo && threadModal.classList.contains('visible'); };
+    var refused = function(why) {
+      if (threadModalSent === mine) threadModalSent = 0;
+      if (open()) alert(why);
+    };
 
+    threadModalSent = mine;
     authedFetch('/chat/threads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -149,26 +173,32 @@ export function threadManagerScript(): string {
       }),
     }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.error) {
-        alert(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
+        refused(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
         return;
       }
+      // Given up: the page stays as it is, and the next read of the list brings the thread.
+      if (!open()) return;
+      leaveThreadModal();
       // Created for another bot or user than the page now shows: listed there.
-      if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return leaveThreadModal();
-      closeThreadModal();
-      threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
-      renderThreadList();
-      // Made is chosen: the list it was made from closes, as when a thread in it is picked.
-      sourcePanel.shutDrawers();
-      loadThreads(data.thread.id);
-    }).catch(function() { alert('Failed to create thread'); });
+      var here = data.thread && selectedUserId === userId && selectedBot === botName;
+      if (here) {
+        threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
+        renderThreadList();
+        // Made is chosen: the list it was made from closes, as when a thread in it is picked.
+        sourcePanel.shutDrawers();
+      }
+      // The next Space would open the window again, and write a name into it.
+      if (document.activeElement === newThreadBtn) newThreadBtn.blur();
+      if (here) loadThreads(data.thread.id).then(function() { writeInMade(data.thread.id); });
+    }).catch(function() { refused('Failed to create thread'); });
   }
 
-  document.getElementById('newThreadBtn').onclick = openThreadModal;
+  newThreadBtn.onclick = openThreadModal;
   document.getElementById('threadModalClose').onclick = leaveThreadModal;
   document.getElementById('threadModalCancel').onclick = leaveThreadModal;
   document.getElementById('threadModalSave').onclick = submitThreadModal;
   threadModal.onclick = function(e) { if (e.target === threadModal) leaveThreadModal(); };
-  threadModalName.addEventListener('keydown', function(e) { if (e.key === 'Enter') submitThreadModal(); });
+  threadModalName.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.repeat) submitThreadModal(); });
 
   // ── Peer thread label helper ────────────────────────────────────────────
 
@@ -316,7 +346,25 @@ export function threadManagerScript(): string {
     } catch { return null; }
   }
 
+  // The list is drawn anew at every change of it: what had the focus gets it back, also in another place.
   function renderThreadList() {
+    var had = document.activeElement;
+    var inList = threadList.contains(had);
+    var rowsNow = function() { return Array.from(threadList.querySelectorAll('.thread-item')); };
+    var row = inList && had.closest('.thread-item');
+    var place = row ? rowsNow().indexOf(row) : 0;
+    drawThreadList();
+    if (!inList) return;
+    var rows = rowsNow();
+    var same = row && rows.find(function(n) { return n.dataset.id === row.dataset.id; });
+    // A row that is gone: the one that stands there now.
+    var at = same || rows[Math.min(place, rows.length - 1)];
+    if (!at) return sourcePanel.focusThreads();
+    var part = (same && had.matches('.thread-item-delete') && at.querySelector('.thread-item-delete')) || at.querySelector('.thread-item-name');
+    part.focus({ preventScroll: !!same });
+  }
+
+  function drawThreadList() {
     if (threads.length === 0) {
       if (threadListGen === threadPickGen) {
         threadList.innerHTML = '<div class="empty-state">Loading\u2026</div>';
@@ -350,7 +398,7 @@ export function threadManagerScript(): string {
       if (t.messageCount > 0) chips += '<span class="thread-chip count">' + t.messageCount + ' msgs</span>';
 
       var deleteBtn = t.name !== 'main'
-        ? '<button class="thread-item-delete" data-delete-id="' + escapeAttr(t.id || '') + '" title="Delete thread" tabindex="-1">&times;</button>'
+        ? '<button type="button" class="thread-item-delete" data-delete-id="' + escapeAttr(t.id || '') + '" title="Delete thread" aria-label="' + escapeAttr('Delete thread ' + displayName) + '">&times;</button>'
         : '';
 
       var classes = 'thread-item'
@@ -362,7 +410,7 @@ export function threadManagerScript(): string {
       return '<div class="' + classes + '" data-id="' + escapeAttr(t.id || '') + '">'
         + '<div class="thread-item-top">'
           + '<span class="' + dotClass + '"></span>'
-          + '<span class="thread-item-name" title="' + escapeAttr(displayName) + '">' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</span>'
+          + '<button type="button" class="thread-item-name" title="' + escapeAttr(displayName) + '"' + (isActive ? ' aria-current="true"' : '') + '>' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</button>'
           + (t.updatedAt ? '<span class="thread-item-time">' + escapeHtml(timeAgo(t.updatedAt)) + '</span>' : '')
           + deleteBtn
         + '</div>'

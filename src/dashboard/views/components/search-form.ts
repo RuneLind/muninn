@@ -243,6 +243,10 @@ export function searchFormScript(): string {
         }
 
         countEl.textContent = searchResults.length + ' result' + (searchResults.length !== 1 ? 's' : '');
+        // Without reranking, huginn ranks a row only inside its own collection, and drops none that do not fit.
+        if (!collection && data.reranked === false) {
+          countEl.textContent += ', roughly sorted. Some may not hold your words. Choose a collection for a better answer.';
+        }
         // When huginn searched again in other words, it does not say whether those rows were reranked.
         const scored = data.reranked !== false && !(data.corrective && data.corrective.rescueFired);
         renderResults(searchResults, query, scored);

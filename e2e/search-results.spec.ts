@@ -53,6 +53,38 @@ test("no score is shown when huginn did not rerank", async ({ page }) => {
   await expect(page.locator("#results .chunk-score-bar")).toHaveCount(0);
 });
 
+const ROUGH = "2 results, roughly sorted. Some may not hold your words. Choose a collection for a better answer.";
+
+test("a search over everything that was not reranked says its order is rough, until one collection is searched", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await stubHuginn(page, { reranked: false });
+  await page.goto("/search?q=tide");
+  const count = page.locator("#resultCount");
+  await expect(count).toHaveText(ROUGH);
+  // The row of number cards already makes the page wider than the phone, so the line is measured by itself.
+  expect(await count.evaluate((el) => el.getBoundingClientRect().left + el.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.selectOption("#filterCollection", "beta");
+  await search(page, "tide");
+  await expect(count).toHaveText("1 result");
+});
+
+test("the count stands alone when huginn reranked or does not say", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide");
+  await expect(page.locator("#resultCount")).toHaveText("2 results");
+  await stubHuginn(page, {});
+  await page.reload();
+  await expect(page.locator("#resultCount")).toHaveText("2 results");
+});
+
+test("no results are not called roughly sorted", async ({ page }) => {
+  await stubHuginn(page, { reranked: false, rows: [] });
+  await page.goto("/search?q=tide");
+  await expect(page.locator("#results")).toContainText("No results found");
+  await expect(page.locator("#resultCount")).toHaveText("");
+});
+
 test("a search survives a reload, and Back returns to the one before", async ({ page }) => {
   const asked = await stubHuginn(page, { reranked: true });
   await page.goto("/search");
@@ -387,4 +419,29 @@ test("a line break in the address is a space and the spaces around its words go,
   await page.press("#searchInput", "Enter");
   await expect.poll(() => asked.length).toBe(2);
   expect(await page.evaluate(() => history.length)).toBe(entries);
+});
+
+test("a document opened from a result has the focus, gives it back, and Enter held down does not open it again", async ({ page }) => {
+  await stubHuginn(page, { reranked: true, rows: ROWS.map((r, i) => ({ ...r, id: `${i}.md` })) });
+  await page.route("**/api/search/document/**", (r) => r.fulfill({ json: { text: "Neap tide", metadata: {} } }));
+  await page.goto("/search?q=tide");
+  const link = page.locator(".index-link").nth(1);
+  const panel = page.locator("#docOverlay");
+  await link.press("Enter");
+  await expect(page.locator("#docPanelBody")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(link).toBeFocused();
+  // Held down on Back, whose close puts the focus on the link.
+  await link.press("Enter");
+  await page.locator(".doc-panel-close").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(panel).toBeHidden();
+  await expect(link).toBeFocused();
+  // A new search has the focus in its field, and keeps it there.
+  await link.press("Enter");
+  await expect(panel).toBeVisible();
+  await search(page, "quay");
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#searchInput")).toBeFocused();
 });

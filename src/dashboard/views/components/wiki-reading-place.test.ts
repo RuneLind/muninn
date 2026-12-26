@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
+  keepingText,
   keptByPlace,
   READING_PLACE_KEY,
   readingPlaceIn,
@@ -26,6 +27,48 @@ function openOf(wrap: HTMLElement): boolean[] {
 }
 
 const PLACE: ReadingPlace = { relPath: "plans/a.mdx", hash: "h1", folds: [1, 3], scrollTop: 420 };
+
+test("keepingText writes the pane's place only when something moved: a write ends a smooth scroll", () => {
+  const wrap = pane([true]);
+  wrap.ownerDocument.body.append(wrap);
+  const written: number[] = [];
+  Object.defineProperty(wrap, "scrollTop", { get: () => 300, set: (v: number) => written.push(v) });
+  let top = -20;
+  for (const n of [wrap, ...wrap.querySelectorAll("*")]) n.getBoundingClientRect = () => ({ top, bottom: top + 100 }) as DOMRect;
+  keepingText(wrap, () => {});
+  expect(written).toEqual([]);
+  keepingText(wrap, () => { top += 30; });
+  expect(written).toEqual([330]);
+});
+
+describe("keepingText holds the first part of the page that shows below the edge", () => {
+  /** Two parts, the first one all above the edge, and where each stands. */
+  function twoParts() {
+    const wrap = pane([]);
+    wrap.ownerDocument.body.append(wrap);
+    const article = wrap.querySelector(".wiki-article")!;
+    article.innerHTML = "<p></p><p></p>";
+    const written: number[] = [];
+    Object.defineProperty(wrap, "scrollTop", { get: () => 300, set: (v: number) => written.push(v) });
+    const at = new Map<Element, [number, number]>([[wrap, [0, 500]], [article, [-300, 700]], [article.children[0]!, [-300, 0]], [article.children[1]!, [0, 700]]]);
+    // As in the browser, what is taken away stands at 0.
+    for (const n of at.keys()) n.getBoundingClientRect = () => { const [top, bottom] = n.isConnected ? at.get(n)! : [0, 0]; return { top, bottom } as DOMRect; };
+    return { wrap, at, second: article.children[1]!, written };
+  }
+
+  test("not one above it, which grows and stands still", () => {
+    const { wrap, at, second, written } = twoParts();
+    keepingText(wrap, () => { at.set(second, [40, 740]); });
+    expect(written).toEqual([340]);
+  });
+
+  test("and nothing when that part is taken away", () => {
+    const { wrap, at, second, written } = twoParts();
+    at.set(second, [-20, 700]);
+    keepingText(wrap, () => second.remove());
+    expect(written).toEqual([]);
+  });
+});
 
 describe("snapshotReadingPlace", () => {
   test("the open folds by index, counting only `details.fold`", () => {

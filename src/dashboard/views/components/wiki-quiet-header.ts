@@ -60,6 +60,7 @@ import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { localStore } from "./wiki-local-store.ts";
 import { EFFORT_CARD_CLASS, LINE_CLASS, syncHeadCardFold } from "./wiki-head-card.ts";
+import { goToTop } from "./wiki-reading-place.ts";
 import { wireTwinMenu } from "./wiki-twin-menu.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
@@ -386,7 +387,7 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
   // (header follow-up). It shows only once the title is out (the CSS), so
   // it is a control only then.
   const leaf = bar.querySelector<HTMLElement>(".wiki-bc-cur");
-  const toTop = () => wrap.scrollTo({ top: 0, behavior: "smooth" });
+  const toTop = () => goToTop(wrap);
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
