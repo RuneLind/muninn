@@ -259,6 +259,7 @@ export interface LastResponseMeta {
   costUsd: number;
   model: string;
   durationMs: number;
+  traceId?: string;
 }
 
 /** Get token/cost data from the most recent assistant message for a user+bot (optionally scoped to a thread) */
@@ -266,7 +267,7 @@ export async function getLastResponseMeta(userId: string, botName: string, threa
   const sql = getDb();
   const threadFilter = threadId ? sql`AND thread_id = ${threadId}` : sql``;
   const [row] = await sql`
-    SELECT input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms
+    SELECT input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms, trace_id
     FROM messages
     WHERE user_id = ${userId} AND bot_name = ${botName} AND role = 'assistant'
       AND input_tokens IS NOT NULL
@@ -284,6 +285,7 @@ export async function getLastResponseMeta(userId: string, botName: string, threa
     costUsd: Number(row.cost_usd ?? 0),
     model: row.model ?? "",
     durationMs: Number(row.duration_ms ?? 0),
+    traceId: row.trace_id ?? undefined,
   };
 }
 

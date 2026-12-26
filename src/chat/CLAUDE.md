@@ -197,5 +197,6 @@ A wiki page's Discuss thread (`threads.kind = 'wiki'`) shows in /chat under its 
 
 The headings of `reference/notes.md`. `[trap]` marks a section that records a failure or hazard; an unmarked section can still hold a rule, so search before you edit.
 
+- The chat's header, the dots and the link to a trace
 - The numbers behind an answer's claims [trap]
 - The source panel [trap]

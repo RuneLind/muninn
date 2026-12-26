@@ -233,6 +233,7 @@ export async function processChatMessage(
         model: result.model,
         numTurns: result.numTurns,
         toolCalls: result.toolCalls,
+        traceId: result.traceId,
       });
     }
     return result;

@@ -132,7 +132,7 @@ export function sourcePanelStyles(): string {
     @media ${SOURCE_PANEL_NARROW} {
       /* The header takes more rows, never more width: a phone lays out what is fixed (the page
          over the chat) as wide as the page. What goes on stands in the strip under the messages,
-         and for a bot without one (showWaterfall: false) beside the thread's name, with no model. */
+         and for a bot without one (showWaterfall: false) by the thread's name, with no model. */
       .agent-status { display: none; }
       .header-left { min-width: 0; flex-wrap: wrap; row-gap: 6px; }
       /* The links wrap in their own box beside the title, until that has less than 400 px. */
@@ -152,6 +152,21 @@ export function sourcePanelStyles(): string {
     @media ${THREADS_NARROW} {
       .sim-layout { grid-template-columns: minmax(0, 1fr); }
       #threadsBtn { display: block; }
+      /* Under the name is one row that is always there: what goes on stands in it, else what the
+         thread is about. So the header is as high with a status as without, and the name as wide. */
+      .chat-header { display: grid; grid-template: auto 16px / auto minmax(0, 1fr) auto auto; gap: 0 12px; }
+      .chat-header > .drawer-btn { grid-row: 1 / 3; align-self: center; }
+      #sideBtn { grid-column: 4; }
+      .chat-header-left { display: contents; }
+      .chat-title {
+        grid-area: 1 / 2 / 2 / 4; overflow: hidden; overflow-wrap: anywhere;
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+      }
+      :is(.chat-description, .chat-status) { grid-area: 2 / 2; min-width: 0; max-width: none; margin: 0; line-height: 16px; }
+      /* A peer thread's pill ends that row. */
+      .chat-header-pill { grid-area: 2 / 3; max-width: 40vw; padding: 0 8px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; }
+      /* Still there for a screen reader. */
+      .chat-header:has(.chat-status:not(:empty)) .chat-description { opacity: 0; }
       .sim-sidebar { position: absolute; inset: 0 auto 0 0; z-index: 30; width: min(300px, 88vw); visibility: hidden; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.25); }
       .threads-open .sim-sidebar { visibility: visible; }
     }

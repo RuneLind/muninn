@@ -2,6 +2,12 @@
 
 The folder's rules are in `src/chat/CLAUDE.md`, and its `## Index` lists the headings here.
 
+## The chat's header, the dots and the link to a trace
+
+- **Under 800 px** the header is a grid with one row under the conversation's name that is always there: a turn's status stands in it, else what the thread is about, with a peer thread's button at its end. So the header is as high with a status as without, and no message moves. The name has three lines at most. What is cut is cut by CSS, and stays for a screen reader.
+- **The typing dots** take the reader to the end only when they come, and only one who was there: a turn's next status moves nobody.
+- **«View trace»** stands on the inspector's «Last response» card. The page gives the address (`data-traces`) only where the route group is served and `decideZone` lets the viewer open `/traces`. The trace comes with the numbers it belongs to, in `response_meta` and in `/chat/context-usage`; a running turn's card has none. `lastResponseMeta` of another thread is dropped, and a late answer about a thread that was left is not drawn.
+
 ## The numbers behind an answer's claims
 
 For a bot with `answerSources` (`src/bots/CLAUDE.md`), in a `web` conversation:

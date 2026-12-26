@@ -40,14 +40,16 @@ export function streamingUiScript(): string {
 
   function updateTypingIndicator(status) {
     var existing = chatMessages.querySelector('.typing-indicator');
+    // The next status of a turn moves nobody: the dots are there already.
+    if (status && existing && existing === chatMessages.lastElementChild) return;
     if (existing) existing.remove();
-    if (status && status.length > 0) {
-      var indicator = document.createElement('div');
-      indicator.className = 'typing-indicator';
-      indicator.innerHTML = '<span></span><span></span><span></span>';
-      chatMessages.appendChild(indicator);
-      scrollToBottom();
-    }
+    if (!status) return;
+    var atEnd = listAtEnd();
+    var indicator = document.createElement('div');
+    indicator.className = 'typing-indicator';
+    indicator.innerHTML = '<span></span><span></span><span></span>';
+    chatMessages.appendChild(indicator);
+    if (atEnd) scrollToBottom();
   }
 
   // ── Streaming bubble helpers ─────────────────────────────────────────

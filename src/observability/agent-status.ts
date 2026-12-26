@@ -174,8 +174,8 @@ let nextRequestId = 1;
  * silent no-op (defensive against callbacks that arrive after auto-clear).
  *
  * The read side (`getProgress()` / `subscribeProgress()`) still surfaces a
- * single `RequestProgress | null` — the "primary" (most-recently-started) live
- * request — because the dashboard/chat waterfall is a single-pane view. This
+ * single `RequestProgress | null` — the "primary" one, the newest that is still
+ * going, else the newest that is tracked — because the dashboard/chat waterfall is a single-pane view. This
  * keeps the SSE contract and UI untouched while the data layer stays correct
  * under concurrency.
  *
@@ -248,14 +248,14 @@ class AgentStatusTracker {
       // Unscoped subscribers see everything (the operator dashboard). A scoped
       // one hears only about its own user — not even an idle frame for someone
       // else's turn, which would be pure noise on the wire.
-      if (viewer === undefined) fn(status);
-      else if (viewer === userId) fn(this.statusFor(viewer));
+      if (viewer === undefined || viewer === userId) fn(this.statusFor(viewer));
     }
   }
 
   /**
    * The phase to show a viewer. With no viewer this is the process-wide slot
-   * (operator view); with one it is that user's own phase, or idle.
+   * (operator view); with one it is that user's own phase, or idle. Never idle
+   * while a run the same reader is shown still goes on: then it is that run's.
    */
   get(viewer?: string): AgentStatus {
     return this.statusFor(viewer);
@@ -268,8 +268,12 @@ class AgentStatusTracker {
   }
 
   private statusFor(viewer?: string): AgentStatus {
-    if (viewer === undefined) return this.current;
-    return this.userStatus.get(viewer) ?? { phase: "idle" };
+    const status = viewer === undefined ? this.current : this.userStatus.get(viewer);
+    if (status && status.phase !== "idle") return status;
+    const run = this.primaryRequest(viewer);
+    if (!run || run.completed) return status ?? { phase: "idle" };
+    const { phase, username, startedAt, userId } = run;
+    return { phase, username, startedAt, ...(userId ? { userId } : {}) };
   }
 
   // --- Request Progress ---
@@ -556,8 +560,9 @@ class AgentStatusTracker {
   }
 
   /** The request the single-pane waterfall should display: the most recently
-   *  started request still being tracked (Map preserves insertion order, so the
-   *  last entry is the newest). Null when nothing is in flight.
+   *  started one that is still going, else the most recently started one still
+   *  being tracked (Map preserves insertion order, so the last entry is the
+   *  newest). Null when nothing is tracked.
    *
    *  Only the kinds that populated the waterfall before the AgentRun registry
    *  existed are eligible — background kinds (extractor/research/gardener_drain/
@@ -574,6 +579,7 @@ class AgentStatusTracker {
       // those have no owner, and showing someone else's background job as
       // "your request" was the same defect in a quieter form.
       if (viewer !== undefined && req.userId !== viewer) continue;
+      if (req.completed && primary && !primary.completed) continue;
       primary = req;
     }
     return primary;

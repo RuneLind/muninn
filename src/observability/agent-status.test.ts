@@ -67,6 +67,72 @@ test("a run carries the question it answers, and one of no question has none", (
   expect("turnId" in agentStatus.getProgress("a")!).toBe(false);
 });
 
+describe("which run is shown, with two at once", () => {
+  const A = "user-a";
+  const start = (userId?: string, kind: "chat" | "watcher" = "chat") => agentStatus.startRequest("jarvis", "calling_claude", "x", { userId, kind });
+  const end = (id: string) => agentStatus.completeRequest(id, { traceId: `trace-${id}` });
+  // The runs in the order they started, and those that finish, in the order they do: the one shown.
+  const cases: [string, number, number[], number | null][] = [
+    ["no run", 0, [], null],
+    ["one going", 1, [], 0],
+    ["one finished", 1, [0], 0],
+    ["two going", 2, [], 1],
+    ["the later finished, the earlier going", 2, [1], 0],
+    ["the earlier finished, the later going", 2, [0], 1],
+    ["both finished, the later first", 2, [1, 0], 1],
+    ["both finished, the earlier first", 2, [0, 1], 1],
+    ["three, the middle one going", 3, [2, 0], 1],
+  ];
+  for (const viewer of [undefined, A]) for (const [name, count, finished, shown] of cases) {
+    test(`${viewer ? "the reader's own page" : "the main dashboard"}: ${name}`, () => {
+      resetTracker();
+      const ids = Array.from({ length: count }, () => start(A));
+      let last: AgentRun | null | undefined;
+      const unsub = agentStatus.subscribeProgress((p) => { last = p && { ...p }; }, viewer);
+      finished.forEach((i) => end(ids[i]!));
+      unsub();
+      const want = shown === null ? null : ids[shown]!;
+      expect(agentStatus.getProgress(viewer)?.requestId ?? null).toBe(want);
+      if (finished.length) expect(last?.requestId ?? null).toBe(want);
+      resetTracker();
+    });
+  }
+
+  test("another person's run that goes on is never shown in place of one's own finished one", () => {
+    resetTracker();
+    const [other, own] = [start("user-b"), start(A)];
+    agentStatus.toolStart(other, "search", "Search", "b's words");
+    const frames: string[] = [];
+    const unsub = [agentStatus.subscribeProgress((p) => frames.push(JSON.stringify(p)), A), agentStatus.subscribe((s) => frames.push(JSON.stringify(s)), A)];
+    agentStatus.set("calling_claude", "a", undefined, { userId: A });
+    end(own);
+    agentStatus.set("idle", undefined, undefined, { userId: A });
+    unsub.forEach((u) => u());
+    expect(agentStatus.getProgress(A)!.requestId).toBe(own);
+    expect(agentStatus.get(A)).toEqual({ phase: "idle" });
+    expect(frames.length).toBeGreaterThan(2);
+    expect(frames.join()).not.toMatch(/user-b|b's words/);
+    expect(agentStatus.getProgress()!.requestId).toBe(other);
+    resetTracker();
+  });
+
+  test("the phase is the going run's when another run of the reader ends, and idle when none goes on", () => {
+    resetTracker();
+    const [first, later] = [start(A), start(A)];
+    const seen: AgentStatus[] = [];
+    const unsub = [agentStatus.subscribe((s) => seen.push(s), A), agentStatus.subscribe((s) => seen.push(s))];
+    end(later);
+    agentStatus.set("idle", undefined, undefined, { userId: A });
+    expect(seen.map((s) => s.phase)).toEqual(["calling_claude", "calling_claude"]);
+    expect(agentStatus.get(A)).toMatchObject({ phase: "calling_claude", userId: A });
+    end(first);
+    agentStatus.set("idle", undefined, undefined, { userId: A });
+    unsub.forEach((u) => u());
+    expect(seen.slice(2).map((s) => s.phase)).toEqual(["idle", "idle"]);
+    resetTracker();
+  });
+});
+
 /**
  * PR A acceptance 1 + 2 — the single-pane waterfall and the phase pill are
  * per-viewer, and the operator surfaces are NOT.

@@ -12,6 +12,8 @@ import {
   devRunEventIcon,
   inspectorPanelScript,
 } from "./inspector-panel.ts";
+import { renderChatPage } from "../page.ts";
+import { NAIS_DROPPED_ROUTE_GROUPS, type RouteGroup } from "../../../dashboard/route-groups.ts";
 import { threadKindScript } from "./thread-manager.ts";
 
 // ── The Context section on a wiki page's Discuss thread (Discuss v2, D7) ──
@@ -97,4 +99,26 @@ describe("inspector Context on a wiki page's Discuss thread", () => {
     expect(html).toContain('href="/wiki?wiki=a%26b%23%22%3Cx&relPath=notes%2Fa%26b%23%22%3Cc%3E.md"');
     expect(html).toContain(">a&amp;b#&quot;&lt;x: notes/a&amp;b#&quot;&lt;c&gt;.md</a>");
   });
+});
+
+test("no traces page is named where the profile does not serve one", async () => {
+  const dropped = NAIS_DROPPED_ROUTE_GROUPS as RouteGroup[];
+  const profile = process.env.MUNINN_PROFILE;
+  process.env.MUNINN_PROFILE = "nais";
+  try {
+    expect(await renderChatPage({ role: "admin" })).toContain("data-traces");
+    dropped.push("traces");
+    expect(await renderChatPage({ role: "admin" })).not.toContain("data-traces");
+  } finally {
+    if (dropped.at(-1) === "traces") dropped.pop();
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
+  }
+});
+
+test("the page names the traces page to those who may open one, and to nobody else", async () => {
+  for (const [role, may] of [[null, true], ["admin", true], ["user", false]] as const) {
+    const html = await renderChatPage({ role });
+    expect([role, /id="inspectorContent" data-traces="\/traces"/.test(html)]).toEqual([role, may]);
+  }
 });

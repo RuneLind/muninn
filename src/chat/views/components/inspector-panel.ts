@@ -46,6 +46,7 @@ export interface ResponseMetaInput {
   model?: string;
   numTurns?: number;
   toolCalls?: { displayName: string; durationMs?: number }[];
+  traceId?: string;
 }
 
 export interface LastResponseRow {
@@ -285,6 +286,11 @@ export function inspectorPanelScript(): string {
       html += renderToolList(aggregateToolCalls(meta.toolCalls));
     }
 
+    // The page says where a trace opens only to those who may open one (page.ts).
+    if (meta.traceId && inspectorContent.dataset.traces) {
+      html += '<a class="ins-trace-link" target="_blank" rel="noopener" href="' + escapeAttr(inspectorContent.dataset.traces + '#' + encodeURIComponent(meta.traceId)) + '">View trace</a>';
+    }
+
     html += '</div>';
     container.innerHTML = html;
   }
@@ -368,10 +374,12 @@ export function inspectorPanelScript(): string {
   function loadContextUsage() {
     if (!selectedUserId || !selectedBot) return;
     var url = '/chat/context-usage/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot);
-    if (activeThreadId) url += '?thread=' + encodeURIComponent(activeThreadId);
+    var threadId = activeThreadId;
+    if (threadId) url += '?thread=' + encodeURIComponent(threadId);
     authedFetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
+        if (threadId !== activeThreadId) return;  // of a thread that was left
         // A running turn's tools and tokens stay (renderLiveSnapshot).
         var card = document.getElementById('insLastResponse');
         var live = card && card.dataset.live;
@@ -386,6 +394,7 @@ export function inspectorPanelScript(): string {
             durationMs: data.durationMs,
             costUsd: data.costUsd,
             model: data.model,
+            traceId: data.traceId,
           };
           updateInspectorContextUsage(syntheticMeta);
           // Only populate the last-response card from API if the live event
@@ -394,7 +403,7 @@ export function inspectorPanelScript(): string {
           if (!live && (!activeConvId || !lastResponseMeta[activeConvId])) {
             renderLastResponseCard(syntheticMeta);
           }
-        } else {
+        } else if (!lastResponseMeta[activeConvId]) {  // else it was asked before the first answer was stored
           updateInspectorContextUsage(null);
           if (!live) renderLastResponseCard(null);
         }
@@ -879,7 +888,9 @@ export function inspectorPanelScript(): string {
       + '<div id="insLastResponse"></div>';
     inspectorContent.innerHTML = html;
 
-    // Restore response meta if we have stored data for this conversation
+    // Restore response meta if we have stored data for this conversation, and it is of this thread
+    var last = lastResponseMeta[activeConvId];
+    if (last && (last.threadId || null) !== activeThreadId) delete lastResponseMeta[activeConvId];
     if (activeConvId && lastResponseMeta[activeConvId]) {
       updateInspectorContextUsage(lastResponseMeta[activeConvId]);
       updateInspectorToolUsage();
