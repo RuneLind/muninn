@@ -10,6 +10,7 @@ import { createChatRoutes } from "../../chat/routes.ts";
 import type { Config } from "../../config.ts";
 import * as memories from "../../db/memories.ts";
 import * as threads from "../../db/threads.ts";
+import { loggedPath } from "../../observability/logged-error.ts";
 import { loggedOn } from "../../test/logged.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { constantJsonErrors } from "./json-request.ts";
@@ -82,6 +83,21 @@ test.each(LINES)("%s: its words are in the log elsewhere and not on the shared i
   const [there, here] = [await loggedOn("default", run), await loggedOn("nais", run)];
   expect([has(there), has(here)]).toEqual([true, false]);
   expect(here).toContain(says);
+});
+
+test.each([
+  ["no query", "", ""],
+  ["no collection", "?q=zeppelin", ""],
+  ["only short names", "?q=zeppelin&collection=a&collection=b-1", "?collection=a,b-1"],
+  ["some that are no short name", "?q=x&collection=a%2Fzeppelin&collection=ok&collection=zeppelin+b", "?collection=ok (2 collections left out)"],
+  ["only one that is no short name", "?collection=a%2Fzeppelin", " (1 collection left out)"],
+  ["an empty one", "?collection=&collection=ok", "?collection=ok (1 collection left out)"],
+  ["repeated ones", "?collection=ok&collection=ok&collection=%C3%B8+zeppelin&collection=%C3%B8+zeppelin", "?collection=ok,ok (2 collections left out)"],
+])("the shared log says of a call's collections which it names and how many it does not: %s", async (_, query, says) => {
+  const path = `/api/search${query}`;
+  const said: string[] = [];
+  for (const profile of ["default", "nais"] as const) await loggedOn(profile, () => said.push(loggedPath(path)));
+  expect(said).toEqual([path, `/api/search${says}`]);
 });
 
 test("an error no route caught: the shared log says its kind, elsewhere Hono prints it, and the answer is the same", async () => {

@@ -426,7 +426,7 @@ export function registerResearchRoutes(
           description: body.text,
         }),
       }).then(() => {
-        log.info("Jira indexed: {issueKey}", { issueKey: issueKeyMatch[1] });
+        log.info("Jira indexed: {issueKey}", { issueKey: loggedText(issueKeyMatch[1]!) });
       }).catch((err) => {
         log.warn("Jira ingest failed: {error}", { error: loggedError(err) });
       });

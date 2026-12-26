@@ -16,7 +16,9 @@
  *
  * Not seen: an error's text under another name out of a function or a parameter; one put on an object
  * or in a list after it was made; a log method under another name (`const { warn } = log`);
- * `log.with(…)`; a named handler in `.catch(handler)`; and a text from the turn that is no error.
+ * `log.with(…)`; a named handler in `.catch(handler)`; a text from the turn that is no error; and a route
+ * file registered from inside a file on `ROUTE_PATHS`, as `data-routes.ts` does with `answer-checks-routes.ts`,
+ * unless it is put there by hand.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -44,7 +46,7 @@ export const ROUTE_PATHS: readonly string[] = [
     "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
     "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "wiki-start-side", "wiki-work-map"].map(routeFile),
-  "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
+  "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
 ];
 const TEXT_FIELDS = new Set(["message", "stack"]);
 export const ERROR_NAMES: ReadonlySet<string> = new Set(["e", "err", "error", "ex", "exception", "reason", "cause", "stderr", "detail", "errorMessage", "errMsg", "errorText"]);

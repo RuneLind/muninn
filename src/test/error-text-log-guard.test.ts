@@ -59,6 +59,17 @@ const CLEAN: [string, string][] = [
   ["a name that shadows the error", caught(`{ const err = 1; log.info("x", { err }); }`)],
 ];
 
+const GROUP_LINE = /^ {4}\["([\w-]+)", \(a\) => (.+)\],$/gm;
+/** The served groups of `routes.ts` with a function whose file is not under the guard, or with none. */
+function unguarded(routes: string): string[] {
+  const files = new Map([...routes.matchAll(/^import \{ ([^}]+) \} from "\.\/routes\/([^"]+)";$/gm)].flatMap((m) => m[1]!.split(", ").map((name) => [name, `src/dashboard/routes/${m[2]}`])));
+  return [...routes.matchAll(GROUP_LINE)].filter((g) => !NAIS_DROPPED_ROUTE_GROUPS.includes(g[1] as RouteGroup)).flatMap(([, group, body]) => {
+    const called = [...body!.matchAll(/(?<![\w.])\w+(?=\(a\b)/g)].map((m) => m[0]);
+    if (!called.length) return [`${group}: no function that registers it`];
+    return called.filter((name) => !ROUTE_PATHS.includes(files.get(name) ?? "")).map((name) => `${group}: ${name} ${files.get(name) ?? ""}`);
+  });
+}
+
 const count = (source: string) => scanSource("src/ai/x.ts", source).length;
 
 describe("the scan", () => {
@@ -85,13 +96,22 @@ describe("the code a chat turn or a served route goes through", () => {
     expect([...TURN_PATHS, ...ROUTE_PATHS].filter((p) => !existsSync(path.join(ROOT, p)))).toEqual([]);
   });
 
-  test("has the file of every route group the nais profile registers", () => {
-    const routes = readFileSync(path.join(ROOT, "src/dashboard/routes.ts"), "utf8");
-    const files = new Map([...routes.matchAll(/^import \{ ([^}]+) \} from "\.\/routes\/([^"]+)";$/gm)].flatMap((m) => m[1]!.split(", ").map((name) => [name, `src/dashboard/routes/${m[2]}`])));
-    const groups = [...routes.matchAll(/^ {4}\["([\w-]+)", \(a\) => (.+)\],$/gm)];
-    const served = groups.filter((g) => !NAIS_DROPPED_ROUTE_GROUPS.includes(g[1] as RouteGroup)).flatMap((g) => [...g[2]!.matchAll(/register\w+/g)].map((m) => files.get(m[0])));
-    expect(groups.length).toBe(ROUTE_GROUPS.length);
-    expect(served.filter((f) => !f || !ROUTE_PATHS.includes(f))).toEqual([]);
+  const ROUTES = "src/dashboard/routes.ts";
+  const routes = readFileSync(path.join(ROOT, ROUTES), "utf8");
+
+  test("has the file of every route group the nais profile registers, and the one that registers them", () => {
+    expect([...routes.matchAll(GROUP_LINE)].length).toBe(ROUTE_GROUPS.length);
+    expect(unguarded(routes)).toEqual([]);
+    expect(ROUTE_PATHS).toContain(ROUTES);
+  });
+
+  test.each([
+    ["registered by a function of another name", "mountTraces(a)", "import { mountTraces } from \"./routes/new-routes.ts\";\n"],
+    ["with a second function of another name", "{ registerTracesRoutes(a); mountTraces(a, config); }", "import { mountTraces } from \"./routes/new-routes.ts\";\n"],
+    ["with its routes written inline", "a.get(\"/x\", (c) => c.text(\"\"))", ""],
+  ])("sees a served group %s", (_, body, imported) => {
+    const changed = imported + routes.replace("registerTracesRoutes(a)]", () => `${body}]`);
+    expect(unguarded(changed)).toEqual([expect.stringMatching(/^traces: /)]);
   });
 
   test(`writes no error's text by hand, but for the calls in ${ALLOWLIST}`, () => {
