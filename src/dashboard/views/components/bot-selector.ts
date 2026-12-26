@@ -70,6 +70,7 @@ export function botSelectorScript(): string {
       document.querySelectorAll('.bot-pill').forEach(p => {
         p.classList.toggle('active', p.dataset.bot === name);
       });
+      renderNow(); // it holds every bot's runs, so it need not wait for a read
       loadDashboard();
     }
 

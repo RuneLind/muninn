@@ -1266,7 +1266,9 @@ describe("a write whose query never settles", () => {
     expect([berths(), (await states()).map((s) => s.slice(0, 3))]).toEqual([["a1"], [["a1", false, false], ["a2", false, false]]]);
     close.mockRestore();
     pause.resolve();
-    await sleep(50); // the close, and the steps after it
+    // The close, and the steps after it: the last one links the stored message to the row.
+    for (let i = 0; i < 400 && !(await rows())[0]!.message_id; i++) await sleep(5);
+    await sleep(5);
     await mine("08:03");
     expect([berths(), notices(), (await states()).map((s) => s.slice(0, 3))]).toEqual([["a1", "a2"], 0, [["a1", true, false], ["a2", true, false]]]);
   });

@@ -93,6 +93,7 @@ describe("the live chain", () => {
       "src/chat/wiki-thread-read-db.test.ts",
       "src/chat/default-thread-db.test.ts",
       "src/watchers/digest-sender.test.ts",
+      "src/watchers/digest-sender-stories.test.ts",
       "src/bot/handler.test.ts",
       "src/bot/middleware.test.ts",
       "watchers",

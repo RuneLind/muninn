@@ -17,7 +17,7 @@ import {
 import { activityLog } from "./observability/activity-log.ts";
 import { loggedThrow, markServing } from "./observability/logged-error.ts";
 import { warmupEmbeddings } from "./ai/embeddings.ts";
-import { startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
+import { SHUTDOWN_TICK_WAIT_MS, startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
 import { startSnapshotSweeper } from "./ai/snapshots.ts";
 import { waitForPendingExtractions } from "./ai/extraction-tracker.ts";
 import { sourceCheckQueue } from "./core/source-check.ts";
@@ -685,7 +685,7 @@ async function shutdown() {
   const workMapStopped = stopWorkMapLoop();
   const statusSweepStopped = stopStatusSweepLoop();
   await wikiBucketMirrors?.stop();
-  await waitForPendingTicks(10_000);
+  await waitForPendingTicks(SHUTDOWN_TICK_WAIT_MS);
   // Let in-flight memory/goal/schedule extractions finish their DB writes
   // before the pool closes below — otherwise their writes race closeDb().
   await waitForPendingExtractions(10_000);

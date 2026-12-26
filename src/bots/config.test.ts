@@ -519,6 +519,11 @@ describe("bot discovery", () => {
       expect(discoverAllBots().find((b) => b.name === "_test_alertdigest")!.alertDigest).toEqual(kept);
     });
 
+    test.each([[true, true], [false, undefined], ["true", undefined], [1, undefined], [null, undefined]])("alertDigest.oncePerStory %j", (oncePerStory, kept) => {
+      setupTestBot("_test_alertdigest_once", { config: { alertDigest: { slots: ["08:00"], oncePerStory } } });
+      expect(discoverAllBots().find((b) => b.name === "_test_alertdigest_once")!.alertDigest).toEqual({ slots: ["08:00"], ...(kept && { oncePerStory: kept }) });
+    });
+
     test.each([["08:00"], [["08:00"]], [true], [null], [{}], [{ slots: "08:00" }]])("alertDigest %j is no switch", (alertDigest) => {
       setupTestBot("_test_alertdigest_bad", { config: { alertDigest, model: "kept" } });
       const found = discoverAllBots().find((b) => b.name === "_test_alertdigest_bad")!;

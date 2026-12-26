@@ -19,6 +19,7 @@ import {
   listAlertUrlsListedSince,
   listOwnersWithDueAlerts,
   listOwnersWithFailedAlerts,
+  listPostsListedSince,
   markHeldAlertsFailed,
   markHeldAlertsSent,
   releaseHeldAlerts,
@@ -33,10 +34,12 @@ import { getActiveThreadId } from "../db/threads.ts";
 import { getUserSettings } from "../db/user-settings.ts";
 import { getLog } from "../logging.ts";
 import { activityLog } from "../observability/activity-log.ts";
+import { loggedError } from "../observability/logged-error.ts";
 import type { UserSettings } from "../types.ts";
-import { buildAlertDigest, digestHeading, type AlertDigest } from "./alert-digest.ts";
+import { buildAlertDigest, digestHeading, type AlertDigest, type DigestStory } from "./alert-digest.ts";
 import { digestSlots } from "./alert-route.ts";
 import { briefingFollows, latestSlot, startOfLocalDay } from "./digest-slots.ts";
+import { findStories, hasStory, type EarlierLine, type Embed } from "./digest-stories.ts";
 import { inQuietHours } from "./quiet-hours.ts";
 
 const log = getLog("watchers", "digest");
@@ -50,6 +53,8 @@ const MAX_ATTEMPTS = 5;
 const MAX_WRITE_ROUNDS = 60;
 /** How long one query of a write may go without an answer. It normally takes milliseconds. */
 const WRITE_ANSWER_MS = 60_000;
+/** How long a story counts as told. */
+const STORY_TOLD_MS = 7 * 24 * 3_600_000;
 
 /** Epoch ms. Tests pass their own. */
 type Clock = () => number;
@@ -75,12 +80,13 @@ export async function hasDigestWork(botConfig: BotConfig, clock: Clock = Date.no
   return (await dueOwners(botConfig, clock())).length > 0;
 }
 
-export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, clock: Clock = Date.now): Promise<DigestStepResult> {
+/** `embed` makes a headline's vector; absent, the local model does. */
+export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, clock: Clock = Date.now, embed?: Embed): Promise<DigestStepResult> {
   const botName = botConfig.name;
   const result: DigestStepResult = { digests: 0, notices: 0, failed: 0 };
   const failed = (err: unknown) => countFailure(result, err);
   for (const { userId, digest, notice } of await dueOwners(botConfig, clock())) {
-    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock, result), failed);
+    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock, result, embed), failed);
     // The digest may have left a write waiting.
     if (notice && !writesWaiting(botName, userId)) await guarded(`${botName} notice ${userId}`, () => sendFailureNotice(api, botName, userId, clock, result), failed);
   }
@@ -122,7 +128,7 @@ async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]>
   return due;
 }
 
-async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, userId: string, clock: Clock, result: DigestStepResult): Promise<void> {
+async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, userId: string, clock: Clock, result: DigestStepResult, embed?: Embed): Promise<void> {
   const botName = botConfig.name;
   const slots = digestSlots(botConfig);
   const settings = await ownerSettings(userId);
@@ -143,7 +149,8 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
   const key = `${botName} send ${userId}`;
   try {
     const listedUrls = await listAlertUrlsListedSince(botName, userId, startOfLocalDay(timeZone, now));
-    digest = buildAlertDigest({ rows: claimed, listedUrls, slotAt: slotAt ?? now, timeZone });
+    const stories = botConfig.alertDigest?.oncePerStory ? await storiesIn(claimed, botName, userId, now, embed) : undefined;
+    digest = buildAlertDigest({ rows: claimed, stories, listedUrls, slotAt: slotAt ?? now, timeZone });
     if (digest.markdown !== null) {
       telegramMessageId = await sendTelegramMarkdown(api, userId, digest.markdown, { botName, name: "alert digest" }, { silent });
     }
@@ -166,7 +173,9 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
   };
   if (digest.markdown === null) {
     await writeAfterSend(botName, userId, "close the repeated alerts", [close]);
-    log.info("Digest to {userId} not sent: its {count} alert(s) were all listed earlier today", { botName, userId, count: claimed.length });
+    log.info("Digest to {userId} not sent: its {count} alert(s) were all told before, stories left out: {stories}", {
+      botName, userId, count: claimed.length, stories: digest.toldBefore,
+    });
     return;
   }
   result.digests++;
@@ -179,6 +188,18 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
   ]);
   pushActivity("system", `Alert digest sent: ${claimed.length} alert(s)`, botName, userId);
   log.info("Digest of {count} alert(s) sent to user {userId}", { botName, userId, count: claimed.length, silent });
+}
+
+/** The stories among the claimed X posts. An error here costs the comparison, never the digest. */
+async function storiesIn(claimed: readonly ClaimedAlert[], botName: string, userId: string, now: number, embed?: Embed): Promise<DigestStory[]> {
+  if (!claimed.some(hasStory)) return [];
+  let earlier: EarlierLine[] = [];
+  try {
+    earlier = await listPostsListedSince(botName, userId, now - STORY_TOLD_MS);
+  } catch (err) {
+    log.warn("Alert digest: the earlier stories of {userId} could not be read: {error}", { botName, userId, error: loggedError(err) });
+  }
+  return findStories(claimed, earlier, embed);
 }
 
 /** Release a claim whose digest did not get out, and fail the rows that have had their last attempt. */
