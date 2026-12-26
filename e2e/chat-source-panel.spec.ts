@@ -2850,7 +2850,7 @@ test("the window for a new thread takes the focus from nothing that has it since
     await cross.click();
     await box.click();
     await comes();
-    await expect(page.locator(".thread-item", { hasText: "made late" })).toBeVisible();
+    await expect(page.locator(".thread-item", { hasText: "made late" })).toHaveCount(0);
     await expect(page.locator(".chat-title")).toContainText("answered");
     expect(await focusNow(page)).toBe("chatInput");
 
@@ -3818,19 +3818,17 @@ async function listen(page: Page) {
     creates: async () => await count("heard", "/chat/threads") - await count("heard", "/chat/threads/"),
     /** The reads of the list that were sent. */
     lists: () => count("asked", LISTS),
-    /** Every read of the list has landed, or all but those the test holds. */
-    settled: (held = 0) => expect.poll(async () => await count("asked", LISTS) - await count("heard", LISTS)).toBe(held),
   };
 }
 
 /** The answers to «Create», held until the test lets each come. */
 async function holdCreates(page: Page) {
   const held: Route[] = [];
-  const { creates, lists, settled } = await listen(page);
+  const { creates, lists } = await listen(page);
   await page.route(/\/chat\/threads$/, (r) => { held.push(r); });
   return {
-    held, lists, settled,
-    /** The page has heard it. A read of the list that it asks for then is not awaited: `settled`. */
+    held, lists,
+    /** The page has heard it. */
     async answer(n: number, how: "made" | "refused" | APIResponse = "made") {
       const before = await creates();
       if (how === "made") await held[n]!.continue();
@@ -3864,8 +3862,7 @@ test("a late answer to «Create» touches only the window it belongs to", async 
       await opener.click();
       await name.fill("half a na");
       await creates.answer(n, how);
-      await creates.settled();
-      await expect(page.locator(".thread-item", { hasText: called })).toHaveCount(how === "made" ? 1 : 0);
+      await expect(page.locator(".thread-item", { hasText: called })).toHaveCount(0);
       await expect(backdrop).toBeVisible();
       await expect(name).toHaveValue("half a na");
       await expect(name).toBeFocused();
@@ -3915,10 +3912,7 @@ const chooseUser = (page: Page, id: string) => page.locator("#userSelector").eva
 test.describe("a late answer to «Create» and the list", () => {
   test.beforeEach(({ page }) => page.setViewportSize({ width: 1440, height: 800 }));
   test.afterEach(async () => {
-    await sql!`DELETE FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE user_id LIKE ${USER + "%"} AND name LIKE 'made %')`;
     await sql!`DELETE FROM threads WHERE user_id LIKE ${USER + "%"} AND name LIKE 'made %'`;
-    await sql!`UPDATE threads SET connector_id = NULL WHERE id = ${answered}`;
-    await sql!`DELETE FROM connectors WHERE name LIKE 'made model%'`;
   });
   const row = (page: Page, name: string) => page.locator(".thread-item", { hasText: name });
   const LIST = /\/chat\/threads\/[^/]+\/[^/]+$/;
@@ -3926,17 +3920,16 @@ test.describe("a late answer to «Create» and the list", () => {
   /** «Create» is pressed and the window given up; the server's answer is held. */
   async function creator(page: Page) {
     const creates = await holdCreates(page);
-    const send = async (name: string, more?: () => Promise<unknown>) => {
+    const send = async (name: string) => {
       await page.locator("#newThreadBtn").click();
       await page.locator("#threadModalName").fill(name);
-      await more?.();
       const n = creates.held.length;
       await page.locator("#threadModalSave").click();
       await expect.poll(() => creates.held.length).toBe(n + 1);
       return n;
     };
-    const giveUp = async (name: string, more?: () => Promise<unknown>) => {
-      const n = await send(name, more);
+    const giveUp = async (name: string) => {
+      const n = await send(name);
       await page.locator("#threadModalCancel").click();
       return n;
     };
@@ -3960,89 +3953,73 @@ test.describe("a late answer to «Create» and the list", () => {
     };
   }
 
-  const makeModel = async (name = "made model") => (await sql!<{ id: string }[]>`INSERT INTO connectors (name, connector_type, model) VALUES (${name}, 'claude-cli', ${name}) RETURNING id`)[0]!.id;
-  /** The next whole read of the list, made by going to another user and back. */
-  async function nextRead(page: Page) {
-    await chooseUser(page, "e2e-panel-other");
-    await expect(page.locator("#threadList")).toHaveText("No threads");
-    await chooseUser(page, USER);
-    await expect(row(page, "answered")).toHaveCount(1);
-  }
-
-  test("a name that is in use: its row keeps what only the list knows, and its place", async ({ page }) => {
-    const used = await newThread("made before");
-    // A model that the page has not heard of.
-    await sql!`UPDATE threads SET connector_id = ${await makeModel()} WHERE id = ${used}`;
-    await page.route(/\/chat\/bots$/, async (r) => {
-      const response = await r.fetch();
-      await r.fulfill({ response, json: { ...await response.json() as object, connectors: [] } });
-    });
-    await sql!`INSERT INTO messages (user_id, bot_name, thread_id, role, content, created_at)
-      SELECT ${USER}, ${BOT}, ${used}, 'user', 'hello ' || n, now() - interval '11 hours' FROM generate_series(1, 2) n`;
-    await openAnswered(page);
-    const creates = await creator(page);
-    const names = () => page.locator(".thread-item-name").allTextContents();
-    await expect(row(page, "made before")).toContainText(/11h ago.*made model.*2 msgs/s);
-    const order = await names();
-    await creates.answer(await creates.giveUp("made before", () => page.locator("#threadModalDesc").fill("said anew")));
-    await expect(row(page, "made before")).toContainText(/11h ago.*said anew.*made model.*2 msgs/s);
-    expect(await names()).toEqual(order);
-    // Deleted in another tab: a later read of the list knows better than the answer.
-    await sql!`DELETE FROM messages WHERE thread_id = ${used}`;
-    await sql!`DELETE FROM threads WHERE id = ${used}`;
-    await nextRead(page);
-    await expect(row(page, "made before")).toHaveCount(0);
-  });
-
-  test("a name that is in use, with another model: the thread has it, and is opened with it", async ({ page }) => {
-    await newThread("made before");
-    const model = await makeModel();
-    await openAnswered(page);
-    const creates = await creator(page);
-    await creates.answer(await creates.giveUp("made before", () => page.locator("#threadModalConnector").selectOption(model)));
-    await expect(row(page, "made before")).toContainText("made model");
-    await goTo(page, "made before");
-    await expect(page.locator(".chat-title")).toContainText("made before");
-    await expect(page.locator("#connectorDropdown")).toHaveValue(model);
-  });
-
-  // What becomes of the read that opens a second thread, asked for before the first one's answer.
-  for (const end of ["lands", "fails", "is given up for a pick"] as const) {
-    test(`while the list is read nothing is added to it, and the read ${end}`, async ({ page }) => {
-      await newThread("made early");
+  for (const state of ["another thread is open", "the name is in use", "that thread is deleted meanwhile", "no thread is open", "the list is being read", "the list could not be read"] as const) {
+    test(`a window given up, and ${state}: nothing happens to the page, and the next read of the list has the thread`, async ({ page }) => {
+      await newThread("made before");
       await openAnswered(page);
+      page.on("dialog", (d) => void d.accept());
       const creates = await creator(page);
-      const slow = await creates.giveUp("made slowly");
-      const quick = await creates.send("made quickly");
-      const reads = await holdReads(page);
-      await creates.answer(quick);
-      await reads.out();
-      const sent = await creates.lists();
-      await creates.answer(slow);
-      expect(await creates.lists()).toBe(sent);
-      // Until the read lands the page is as it was: the list, and the thread that is open.
-      const title = page.locator(".chat-title");
-      await expect(page.locator("#threadModalBackdrop")).toBeHidden();
-      await expect(title).toContainText("answered");
-      await expect(row(page, "made quickly")).toHaveCount(0);
-      if (end === "is given up for a pick") {
-        await goTo(page, "made early");
-        await expect(title).toContainText("made early");
+      const name = state === "the name is in use" || state === "that thread is deleted meanwhile" ? "made before" : "made late";
+      if (state === "no thread is open") await goTo(page, "made before");
+      const n = await creates.giveUp(name);
+      const response = await creates.held[n]!.fetch();
+      const list = page.locator("#threadList");
+      let reads: Awaited<ReturnType<typeof holdReads>> | undefined;
+      if (state === "that thread is deleted meanwhile" || state === "no thread is open") {
+        await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
+        await expect(row(page, "made before")).toHaveCount(0);
       }
-      await reads.lands(end !== "fails");
-      // The read opens the thread it was sent for, and only when nothing else was picked.
-      await expect(row(page, "made quickly")).toHaveCount(1);
-      await creates.settled();
-      await expect(title).toContainText(end === "is given up for a pick" ? "made early" : "made quickly");
-      if (end === "fails") await expect(page.locator("#chatLinkNotice")).toContainText("could not be read");
-      // Only the pick, which had the read dropped, asks for the list once more.
-      expect(await creates.lists()).toBe(end === "is given up for a pick" ? sent + 1 : sent);
-      // The slow one waits for the next read, which a pick has already brought.
-      await expect(row(page, "made slowly")).toHaveCount(end === "is given up for a pick" ? 1 : 0);
-      await nextRead(page);
-      await expect(row(page, "made slowly")).toHaveCount(1);
+      if (state === "no thread is open") await expect(page.locator(".chat-title")).toHaveText("Select a thread");
+      if (state === "the list is being read" || state === "the list could not be read") {
+        await chooseUser(page, "e2e-panel-other");
+        await expect(list).toHaveText("No threads");
+        reads = await holdReads(page);
+        await chooseUser(page, USER);
+        await reads.out();
+        if (state === "the list could not be read") {
+          await reads.lands(false);
+          await expect(list.getByRole("button", { name: "Try again" })).toBeVisible();
+        } else await expect(list).toHaveText("Loading…");
+      }
+      const now = async () => ({ list: await list.innerHTML(), title: await page.locator(".chat-title").textContent(), focus: await focusNow(page), reads: await creates.lists() });
+      const was = await now();
+      await creates.answer(n, response);
+      expect(await now()).toEqual(was);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await page.reload();
+      await expect(row(page, "answered")).toHaveCount(1);
+      await expect(row(page, name)).toHaveCount(state === "that thread is deleted meanwhile" ? 0 : 1);
     });
   }
+
+  test("a made thread stands in the list before that is read, and stays there when another one is picked and a message comes", async ({ page }) => {
+    const live = await openLive(page);
+    const creates = await creator(page);
+    const title = page.locator(".chat-title");
+    const n = await creates.send("made now");
+    const reads = await holdReads(page);
+    await creates.answer(n);
+    await reads.out();
+    await expect(page.locator("#threadModalBackdrop")).toBeHidden();
+    await expect(page.locator(".thread-item").first()).toContainText("made now");
+    await goTo(page, "made now");
+    await expect(title).toContainText("made now");
+    await goTo(page, "answered");
+    await expect(title).toContainText("answered");
+    live.answer("99999999-0000-4000-8000-000000000004", "One more thing.");
+    await expect(row(page, "answered")).toContainText(`${PARCEL_ANSWERS.length * 2 + 1} msgs`);
+    await reads.lands();
+    await expect(row(page, "made now")).toHaveCount(1);
+    await expect(title).toContainText("answered");
+    // Its name once more: it is the same thread, in one row.
+    const again = await creates.send("made now");
+    const next = await holdReads(page);
+    await creates.answer(again);
+    await next.out();
+    await expect(row(page, "made now")).toHaveCount(1);
+    await next.lands();
+    await expect(title).toContainText("made now");
+  });
 
   test("a thread made in an empty list opens, also when the list cannot be read then", async ({ page }) => {
     await openAnswered(page);
@@ -4054,189 +4031,12 @@ test.describe("a late answer to «Create» and the list", () => {
     const reads = await holdReads(page);
     await creates.answer(n);
     await reads.out();
-    await expect(list).toHaveText("Loading…");
+    await expect(row(page, "made alone")).toHaveCount(1);
     await reads.lands(false);
     await expect(page.locator(".chat-title")).toContainText("made alone");
+    await expect(page.locator("#chatLinkNotice")).toContainText("could not be read");
     await expect(row(page, "made alone")).toHaveCount(1);
     await expect(page.locator("#chatInput")).toBeEnabled();
-  });
-
-  test("one that is deleted meanwhile does not come back", async ({ page }) => {
-    const used = await newThread("made before");
-    await openAnswered(page);
-    page.on("dialog", (d) => void d.accept());
-    const creates = await creator(page);
-    const n = await creates.giveUp("made before");
-    const response = await creates.held[n]!.fetch();
-    expect((await response.json() as { thread: { id: string } }).thread.id).toBe(used);
-    await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
-    await expect(row(page, "made before")).toHaveCount(0);
-    await row(page, "answered").evaluate((node) => { node.id = "old"; });
-    await creates.answer(n, response);
-    // The list is read and drawn anew when the answer has come.
-    await expect(page.locator("#old")).toHaveCount(0);
-    await expect(row(page, "made before")).toHaveCount(0);
-  });
-
-  test("another user is chosen, and the first one again: the read under way opens what it would have, and the next one brings the thread", async ({ page }) => {
-    await openAnswered(page);
-    const creates = await creator(page);
-    const list = page.locator("#threadList");
-    const n = await creates.giveUp("made meanwhile");
-    await chooseUser(page, "e2e-panel-other");
-    await expect(list).toHaveText("No threads");
-    const reads = await holdReads(page);
-    await chooseUser(page, USER);
-    await reads.out();
-    await creates.answer(n);
-    await expect.soft(list).toHaveText("Loading…");
-    await reads.lands();
-    // The first one that was in that read, which has threads of other tests too.
-    await expect(row(page, "answered")).toHaveCount(1);
-    await expect(page.locator(".thread-item").first().locator("[aria-current]")).toHaveCount(1);
-    await expect(page.locator(".chat-title")).not.toContainText("made meanwhile");
-    await expect(row(page, "made meanwhile")).toHaveCount(0);
-    await nextRead(page);
-    await expect(row(page, "made meanwhile")).toHaveCount(1);
-  });
-
-  test("no thread is open: it is listed, and none is opened", async ({ page }) => {
-    await newThread("made before");
-    await openAnswered(page);
-    page.on("dialog", (d) => void d.accept());
-    const creates = await creator(page);
-    await goTo(page, "made before");
-    const n = await creates.giveUp("made late");
-    await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
-    const title = page.locator(".chat-title");
-    await expect(title).toHaveText("Select a thread");
-    await creates.answer(n);
-    await expect(row(page, "made late")).toHaveCount(1);
-    await expect(title).toHaveText("Select a thread");
-    await expect(page.locator(".thread-item [aria-current]")).toHaveCount(0);
-  });
-
-  test("the list could not be read: the words and «Try again» stay", async ({ page }) => {
-    await openAnswered(page);
-    const creates = await creator(page);
-    const list = page.locator("#threadList");
-    const n = await creates.giveUp("made meanwhile");
-    await chooseUser(page, "e2e-panel-other");
-    await expect(list).toHaveText("No threads");
-    const reads = await holdReads(page);
-    await chooseUser(page, USER);
-    await reads.out();
-    await reads.lands(false);
-    const again = list.getByRole("button", { name: "Try again" });
-    await expect(again).toBeVisible();
-    const sent = await creates.lists();
-    await creates.answer(n);
-    expect(await creates.lists()).toBe(sent);
-    await expect(again).toBeVisible();
-    await expect(row(page, "made meanwhile")).toHaveCount(0);
-    await again.click();
-    await expect(row(page, "made meanwhile")).toHaveCount(1);
-    await expect(row(page, "answered")).toHaveCount(1);
-  });
-
-  test("a name that got another model in another tab, one the page has not heard of: the row names the new one", async ({ page }) => {
-    const used = await newThread("made before");
-    await sql!`UPDATE threads SET connector_id = ${await makeModel("made model one")} WHERE id = ${used}`;
-    await openAnswered(page);
-    await expect(row(page, "made before")).toContainText("made model one");
-    const creates = await creator(page);
-    // A name in use keeps its own model when none is chosen here.
-    const n = await creates.giveUp("made before", () => page.locator("#threadModalConnector").selectOption(""));
-    await sql!`UPDATE threads SET connector_id = ${await makeModel("made model two")} WHERE id = ${used}`;
-    await creates.answer(n);
-    await creates.settled();
-    await expect(row(page, "made before")).toContainText("made model two");
-  });
-
-  test("a model that is picked before the answer comes stays", async ({ page }) => {
-    const [one, two] = [await makeModel("made model one"), await makeModel("made model two")];
-    await newThread("made before");
-    await page.route("**/chat/preferences/**", (r) => r.fulfill({ json: {} }));
-    await openAnswered(page);
-    const creates = await creator(page);
-    await goTo(page, "made before");
-    const n = await creates.giveUp("made before", () => page.locator("#threadModalConnector").selectOption(one));
-    const response = await creates.held[n]!.fetch();
-    await page.locator("#connectorDropdown").selectOption(two);
-    await expect(row(page, "made before")).toContainText("made model two");
-    await creates.answer(n, response);
-    await creates.settled();
-    await expect(row(page, "made before")).toContainText("made model two");
-    await expect(page.locator("#connectorDropdown")).toHaveValue(two);
-  });
-
-  // What the page learns while the read for it is under way is newer than that read.
-  for (const what of ["a message comes", "a model is picked", "a thread is deleted", "another thread is made", "another user is chosen, and the first one again", "it fails"] as const) {
-    test(`the read for a thread given up, and ${what} before it lands: it changes nothing`, async ({ page }) => {
-      const model = await makeModel();
-      const live = await openLive(page);
-      await newThread("made before");
-      await page.route("**/chat/preferences/**", (r) => r.fulfill({ json: {} }));
-      page.on("dialog", (d) => void d.accept());
-      const creates = await creator(page);
-      await nextRead(page);
-      await goTo(page, "answered");
-      await expect(page.locator(".chat-title")).toContainText("answered");
-      const broke: string[] = [];
-      page.on("pageerror", (e) => broke.push(e.message));
-      const n = await creates.giveUp("made late");
-      const reads = await holdReads(page);
-      await creates.answer(n);
-      await reads.out();
-      let second: typeof reads | undefined;
-      const messages = PARCEL_ANSWERS.length * 2;
-      await expect(row(page, "answered")).toContainText(`${messages} msgs`);
-      if (what === "a message comes") {
-        live.answer("99999999-0000-4000-8000-000000000004", "One more thing.");
-        await expect(row(page, "answered")).toContainText(`${messages + 1} msgs`);
-      } else if (what === "a model is picked") {
-        await page.locator("#connectorDropdown").selectOption(model);
-        await expect(row(page, "answered")).toContainText("made model");
-      } else if (what === "a thread is deleted") {
-        await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
-        await expect(row(page, "made before")).toHaveCount(0);
-      } else if (what === "another thread is made") {
-        const made = await creates.send("made too");
-        second = await holdReads(page);
-        await creates.answer(made);
-        await second.out();
-      } else if (what !== "it fails") await nextRead(page);
-      const list = page.locator("#threadList");
-      const was = await list.innerHTML();
-      await reads.lands(what !== "it fails");
-      await creates.settled(second ? 1 : 0);
-      expect(await list.innerHTML()).toBe(was);
-      await expect(page.locator("#chatLinkNotice")).toBeHidden();
-      expect(broke).toEqual([]);
-      if (second) {
-        await second.lands();
-        await expect(page.locator(".chat-title")).toContainText("made too");
-      }
-    });
-  }
-
-  test("a closed discussion of a wiki page that is open, which the list leaves out, is still known", async ({ page }) => {
-    const closed = (await sql!<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name, kind, wiki, rel_path, closed_at)
-      VALUES (${USER}, ${BOT}, 'made of a page', 'wiki', ${LIBRARY}, 'parcels.md', now()) RETURNING id`)[0]!.id;
-    let socket!: WebSocketRoute;
-    await page.routeWebSocket(/\/chat\/ws$/, (ws) => { socket = ws; ws.connectToServer(); });
-    const read = page.waitForResponse(/\/messages\?thread=/);
-    await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${closed}`);
-    const conversationId = /conversations\/([^/]+)/.exec((await read).url())![1]!;
-    const about = page.locator("#inspectorContext");
-    await expect(about).toContainText("Wiki discussion");
-    const creates = await creator(page);
-    await creates.answer(await creates.giveUp("made late"));
-    await expect(row(page, "made late")).toHaveCount(1);
-    // A message has the side column drawn anew, from what the page knows of the thread.
-    socket.send(JSON.stringify({ type: "message", conversationId, message: { id: "99999999-0000-4000-8000-000000000005", sender: "bot", text: "One more thing.", threadId: closed, timestamp: Date.now() } }));
-    await expect(page.locator(".msg-bot")).toHaveCount(1);
-    await expect(about).toContainText("Wiki discussion");
   });
 
   test("another user is chosen, and the first one again, with the window still open: the thread is opened", async ({ page }) => {

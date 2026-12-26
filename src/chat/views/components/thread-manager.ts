@@ -167,15 +167,16 @@ export function threadManagerScript(): string {
         refused(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
         return;
       }
-      var wanted = open();
-      if (wanted) leaveThreadModal();
+      // Given up: the page stays as it is, and the next read of the list brings the thread.
+      if (!open()) return;
+      leaveThreadModal();
       // Created for another bot or user than the page now shows: listed there.
       if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
-      if (!wanted) { relistQuietly(); return; }
+      threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
+      renderThreadList();
       // Made is chosen: the list it was made from closes, as when a thread in it is picked.
       sourcePanel.shutDrawers();
-      // Another thread was picked before the read came: the read was dropped, and with it this one's row.
-      loadThreads(data.thread.id).then(function() { if (!findThread(data.thread.id)) relistQuietly(); });
+      loadThreads(data.thread.id);
     }).catch(function() { refused('Failed to create thread'); });
   }
 
@@ -270,7 +271,7 @@ export function threadManagerScript(): string {
     // DB sorts by COALESCE(last_activity, created_at) DESC — most recent
     // activity on top, new threads without messages sort by creation time.
     if (threadListLink && (linked || listed)) {
-      if (threadListFailed && !findThread(threadListLink)) threads.unshift(linked);
+      if (threadListFailed && !findThread(threadListLink)) threads.push(linked);
       selectThread(threadListLink); // calls renderThreadList
     } else if (threads.length === 0) {
       renderThreadList();
@@ -284,19 +285,6 @@ export function threadManagerScript(): string {
       renderThreadList();
     }
     setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
-  }
-
-  // For a thread that was made and not opened: its row comes, and nothing else happens. Dropped when
-  // the list or a row of it (its count, its model) changed meanwhile: the next read brings the thread.
-  async function relistQuietly() {
-    var known = threads;
-    var was = JSON.stringify(known);
-    var idle = function() { return !threadListFailed && threadListGen !== threadPickGen; };
-    var listed = idle() ? await readThreads() : null;
-    if (!listed || !idle() || threads !== known || JSON.stringify(known) !== was) return;
-    // The list leaves out a closed wiki thread that is open here (lookUpLinkedThread).
-    threads = listed.concat(known.filter(function(t) { return !listed.some(function(l) { return l.id === t.id; }); }));
-    renderThreadList();
   }
 
   // Also for a bot clicked again whose users could not be read: neither opened the link.
