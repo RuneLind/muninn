@@ -214,7 +214,11 @@ interface Question {
   cut: boolean;
 }
 
-const join = (a: string, b: string) => (/\d$/.test(a) && /^\d/.test(b) ? `${a}-${b}` : a + b);
+/** What begins with a letter has small letters only, as on a slide: `Kite4M` is `kite4m`. */
+function join(a: string, b: string): string {
+  const word = /\d$/.test(a) && /^\d/.test(b) ? `${a}-${b}` : a + b;
+  return /^\p{L}/u.test(word) ? word.toLowerCase() : word;
+}
 
 function questionOf(asked: string): Question {
   const terms: Term[] = [];
@@ -222,7 +226,7 @@ function questionOf(asked: string): Question {
   const pieces: { word: string; typed: number }[][] = [];
   const text = cutQuestion(asked);
   let cut = text !== asked.trim();
-  const tokens = tokensOf(text);
+  const tokens = tokensOf(text, true);
   for (const [i, { word, gap, from }] of tokens.entries()) {
     // The second readings stand after the words. The question is taken as it was typed.
     if (gap === GAP.none && i > 0) break;
@@ -317,10 +321,12 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
     if (gap !== GAP.joined && typed === undefined && !(twoWords && from === place && at >= 4 && rest.length >= 4)) return;
     const seen = words[next]!;
     for (const n of readAs[seen] === seen ? [seen] : [seen, readAs[seen]!]) {
-      const text = wordAt(n);
+      const written = wordAt(n);
+      // «kite4m» finds `Kite 4M`.
+      const text = rest.startsWith(written) ? written : written.toLowerCase();
       const fitNow = (n === seen ? fit : fit * MISREAD) * (typed === GAP.signs && gap === GAP.space ? BEGINNING : 1);
       if (text === rest) return void runs.push({ from, to: next, fit: fitNow });
-      const amount = gap === GAP.joined ? amountFit(amountOf(rest), amountOf(text)) : 0;
+      const amount = gap === GAP.joined && typed ? amountFit(amountOf(rest), amountOf(written)) : 0;
       if (amount > 0) return void runs.push({ from, to: next, fit: fitNow * amount });
       // «datacenter» is `data centers`, but «codebase» is not `code baseline`.
       if (twoWords && text === `${rest}s`) return void runs.push({ from, to: next, fit: fitNow * BEGINNING });
@@ -333,7 +339,8 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
     const start = word.slice(0, at);
     const first = knownNumber(start);
     const firsts: [n: number, fit: number][] = first === undefined ? [] : [[first, WHOLE], ...(index.misreadOf.get(first) ?? []).map((n): [number, number] => [n, MISREAD])];
-    const amount = parts.has(at) ? amountOf(start) : null;
+    // «20/month» finds `$20/month`, but «15m» does not find `$15/m`.
+    const amount = parts.get(at) ? amountOf(start) : null;
     for (const n of amount ? withNumber(amount.number) : []) if (n !== first) firsts.push([n, amountFit(amount, amountOf(wordAt(n)))]);
     for (const [n, fit] of firsts) {
       if (fit === 0 || n >= index.counts.length) continue;

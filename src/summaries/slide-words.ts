@@ -63,8 +63,8 @@ const AMOUNT =
 const TOKEN = new RegExp(`${AMOUNT}|\\p{L}(?:\\+\\+|#(?![\\p{L}\\p{N}]))|\\p{L}(?:[\\p{L}\\p{N}]|(?<=\\d)\\.(?=\\d))*`, "gu");
 const HYPHEN = /^[-‐–−]$/;
 const RANGE = /^\s?[-‐–—−]\s?$/;
-/** A number with a point and an m or a t that touches it: `1.8m`. */
-const POINT_AND_UNIT = /\.\d+[mt]$/;
+const CAPITAL_UNIT = /\d\s?[MT](?!\p{L})/u;
+const SIGN_OR_POINT = /\p{Sc}|\.\d+(?:[-‐–—−]\d+)?[mt](?!\p{L})/u;
 /** What may be one word with a bar or a 1 read for a letter: `ap|`, `1nference`. */
 const MISREAD = /(?<![\p{L}\p{N}|])(?:1+\p{L}{4,}|[\p{L}\p{N}]*\|[\p{L}\p{N}|]*)/gu;
 
@@ -76,8 +76,19 @@ function gapOf(between: string, next: string): number {
   return /^\S{1,3}$/.test(between) ? GAP.signs : GAP.other;
 }
 
-/** The words of a line in order, and after them those that are a second reading. They and their places are those of the folded line. */
-export function tokensOf(line: string): Token[] {
+/**
+ * Whether m and t are a million and a trillion in an amount or a whole range as
+ * it is written: when one is a capital, and on a slide also with a sign (`$4m`)
+ * or a number with a point that the letter touches (`1.8m`, `1.5-2m`).
+ */
+const isLarge = (written: string, isQuestion: boolean): boolean => CAPITAL_UNIT.test(written) || (!isQuestion && SIGN_OR_POINT.test(written));
+
+/**
+ * The words of a line in order, and after them those that are a second reading.
+ * They and their places are those of the folded line. In a question «4m» and
+ * «1.8m» stay small, because a small m finds a million too.
+ */
+export function tokensOf(line: string, isQuestion = false): Token[] {
   const { text, at } = fold(line);
   const tokens: Token[] = [];
   const second: Token[] = [];
@@ -97,17 +108,16 @@ export function tokensOf(line: string): Token[] {
       const range =
         last && RANGE.test(between) && last.token.gap !== GAP.joined && (between.length === 1 || (unit === "%" && !last.sign)) ? last : null;
       if (range) sign ||= range.sign;
-      if (scale === "m" || scale === "t") {
-        const place = text.indexOf(scale, from);
-        if (sign || POINT_AND_UNIT.test(whole) || /\p{Lu}/u.test(line.slice(at(place), at(place + 1)))) unit = scale.toUpperCase();
-      }
-      if (range) range.token.word = (range.sign || sign) + range.number + (range.unit || unit);
+      const written = () => line.slice(at(range?.token.from ?? from), at(to)).normalize("NFKD");
+      const large = (u: string) => ((u === "m" || u === "t") && isLarge(written(), isQuestion) ? u.toUpperCase() : u);
+      if (range) range.token.word = (range.sign || sign) + range.number + large(range.unit || unit);
+      unit = large(unit);
       token.word = sign + number + unit;
       last = { sign, number, unit, token };
-      const written = scale && scale.length > 2 ? scale : percent && percent !== "%" ? "percent" : "";
-      if (written) {
+      const inLetters = scale && scale.length > 2 ? scale : percent && percent !== "%" ? "percent" : "";
+      if (inLetters) {
         const start = text.indexOf(scale ?? percent!, from);
-        second.push({ word: written, from: start, to: start + (scale ?? percent!).length, gap: GAP.none });
+        second.push({ word: inLetters, from: start, to: start + (scale ?? percent!).length, gap: GAP.none });
       }
     }
     tokens.push(token);
