@@ -13,4 +13,5 @@ src/gardener/undo.test.ts  # real git in temp dirs, every undo with its commit [
 src/sync/wiki-file-lock.test.ts  # real git in temp dirs and a real lockfile [10.6 s]
 src/video/media.test.ts  # one test sleeps through a real 16 s retry budget [20.1 s]
 src/vimeo/captions.test.ts  # 54 tests waiting out real budgets [29.7 s]
+src/watchers/digest-sender.test.ts  # 100 tests on the real test database, each with its own cleaned tables, about 0.1 s apiece and none slow [8.3 and 12.5 s, CI run 51966386296]
 src/wiki/decision-triage/loop-deps.test.ts  # every end of a pass through the real runDecisionTriage over temp wikis, ~0.4 s a case [13.5 s]

@@ -1158,7 +1158,7 @@ CREATE TABLE held_alerts (
   failed_at       TIMESTAMPTZ,
   notice_attempts INTEGER NOT NULL DEFAULT 0,
   notice_done_at  TIMESTAMPTZ,
-  -- 'line' of its own, part of '+N more', or 'repeat': the same link is another row of this digest, or was a line earlier that day.
+  -- 'line': the message told it. 'more': only counted in '+N more'. 'repeat': the same link, or story, is another row or an earlier line.
   placement       TEXT CHECK (placement IN ('line', 'more', 'repeat')),
   message_id      UUID REFERENCES messages(id) ON DELETE SET NULL,
   CONSTRAINT held_alerts_watcher_alert_key UNIQUE (watcher_id, alert_id),
