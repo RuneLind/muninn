@@ -168,11 +168,13 @@ for (const theme of ["light", "dark"]) {
           wider: document.documentElement.scrollWidth - innerWidth,
           unnamed: links.filter((a) => !a.textContent!.trim() && !a.querySelector("img[alt]")).length,
           low: links.filter((a) => a.getBoundingClientRect().height < 44).map((a) => a.textContent),
+          // In a flex box each piece of a link's text gets a column of its own, and `innerText` a line break between them.
+          split: links.filter((a) => a.innerText.replace(/\s+/g, " ").trim() !== a.textContent!.replace(/\s+/g, " ").trim()).map((a) => a.innerText),
           small: [...document.querySelectorAll("main *")].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 12).length,
           columns: getComputedStyle(document.querySelector(".day-cards")!).gridTemplateColumns.split(" ").length,
         };
       });
-      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, columns: width === 375 ? 1 : 3 });
+      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], columns: width === 375 ? 1 : 3 });
       if (width === 375) expect(seen.low).toEqual([]);
     });
   }

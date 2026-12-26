@@ -314,7 +314,7 @@ const STYLES = `
       .day .day-lead, .day-cards { grid-template-columns: minmax(0, 1fr); }
       .day .day-lead { gap: 12px; }
       .day-list { columns: 1; }
-      .day a:not(.day-slide) { display: inline-flex; align-items: center; min-height: 44px; }
+      .day a:not(.day-slide) { display: inline-block; align-content: center; min-height: 44px; }
       .day summary { min-height: 44px; }
     }
 `;
