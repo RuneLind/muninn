@@ -638,6 +638,49 @@ test.describe("somebody in the group fag", () => {
     });
   }
 
+  for (const [who, at] of [["the text stands still for a reader who has scrolled", 200], ["a reader at the very top keeps the title", 0]] as const) {
+    test(`a late page list gives the bar one more line on a phone: ${who}`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 600 });
+      let send!: () => void;
+      await richList(page, new Promise<void>((r) => (send = r)), undefined, {}, datedPage("bok/Del 2.md", day(9)));
+      await page.goto(first(PORT));
+      await expect(page.locator("#wikiStartSide")).toContainText("9 merknader");
+      await openRel(page, "bok/Del 2.md");
+      const wrap = page.locator("#articleWrap");
+      await wrap.evaluate((n, at) => { n.scrollTop = at; }, at);
+      const stands = () => wrap.evaluate((n) => ({ edge: n.getBoundingClientRect().top, text: n.querySelector(".wiki-article > :last-child")!.getBoundingClientRect().top, scrolled: n.scrollTop }));
+      const was = await stands();
+      send();
+      await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+      const now = await stands();
+      expect(now.edge - was.edge).toBeGreaterThan(10);
+      if (at) expect(Math.abs(now.text - was.text)).toBeLessThanOrEqual(1);
+      else expect(now.scrolled).toBe(0);
+    });
+  }
+
+  for (const [width, moves] of [[1280, "nothing"], [320, "the text"]] as const) {
+    test(`a late page list that moves ${moves}, at ${width} px, while the page is on its way to its top: it gets there`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 600 });
+      let send!: () => void;
+      await richList(page, new Promise<void>((r) => (send = r)), undefined, {}, datedPage("bok/Del 2.md", day(9)));
+      await page.goto(first(PORT));
+      await expect(page.locator("#wikiStartSide")).toContainText("9 merknader");
+      await openRel(page, "bok/Del 2.md");
+      const wrap = page.locator("#articleWrap");
+      await wrap.evaluate((n) => { n.querySelector<HTMLElement>(".wiki-article")!.style.paddingBottom = "6000px"; n.scrollTop = 4000; });
+      const [top, edge] = [() => wrap.evaluate((n) => n.scrollTop), () => wrap.evaluate((n) => n.getBoundingClientRect().top)];
+      const was = await edge();
+      await page.locator("#wikiBreadcrumb .wiki-bc-cur").click();
+      await expect.poll(top).toBeLessThan(4000);
+      send();
+      await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+      if (moves === "nothing") expect(await edge()).toBe(was);
+      else expect(await edge()).toBeGreaterThan(was + 10);
+      await expect.poll(top).toBe(0);
+    });
+  }
+
   test("the page list after a late one is the first to know the sessions: the dates change in their place", async ({ page }) => {
     const over: Record<string, unknown> = { workedCoverage: { matched: 0, total: 5, returned: 0, asOfMs: Date.now() } };
     let send!: () => void;
