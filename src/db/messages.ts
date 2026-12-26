@@ -457,3 +457,26 @@ export async function getRecentAlerts(
     }))
     .reverse(); // chronological order
 }
+
+/** When the owner was last sent a message of this source, or null. */
+export async function lastMessageAt(userId: string, botName: string, source: string): Promise<number | null> {
+  const sql = getDb();
+  const [row] = await sql`
+    SELECT created_at FROM messages
+    WHERE user_id = ${userId} AND bot_name = ${botName} AND source = ${source}
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  return row ? new Date(row.created_at).getTime() : null;
+}
+
+/** The owner's messages of this source since `since`, newest first. */
+export async function listMessagesSince(userId: string, botName: string, source: string, since: number): Promise<{ content: string; timestamp: number }[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT content, created_at FROM messages
+    WHERE user_id = ${userId} AND bot_name = ${botName} AND source = ${source} AND created_at >= ${new Date(since)}
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => ({ content: r.content, timestamp: new Date(r.created_at).getTime() }));
+}

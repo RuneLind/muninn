@@ -257,6 +257,8 @@ export interface AlertDigestConfig {
   slots: string[];
   /** Tell a story about X once, also when another post is about it; absent, only a repeated link is dropped. */
   oncePerStory?: boolean;
+  /** Send the best save since the digest before as a silent photo just before each digest. */
+  bestSave?: boolean;
 }
 
 export interface PromptVariant {
@@ -815,11 +817,18 @@ function validateAlertDigestConfig(settings: Record<string, unknown>, botName: s
     delete settings.alertDigest;
     return;
   }
-  const oncePerStory = (value as { oncePerStory?: unknown }).oncePerStory;
-  if (oncePerStory !== undefined && typeof oncePerStory !== "boolean") {
-    log.warn('Bot "{name}" config.json field "alertDigest.oncePerStory" must be true or false, not {bad}: it is off', { name: botName, bad: JSON.stringify(oncePerStory) });
-  }
-  settings.alertDigest = { slots: [...new Set(slots)].sort(), ...(oncePerStory === true && { oncePerStory }) };
+  const isOn = (key: "oncePerStory" | "bestSave"): boolean => {
+    const on = (value as Record<string, unknown>)[key];
+    if (on !== undefined && typeof on !== "boolean") {
+      log.warn('Bot "{name}" config.json field "alertDigest.{key}" must be true or false, not {bad}: it is off', { name: botName, key, bad: JSON.stringify(on) });
+    }
+    return on === true;
+  };
+  settings.alertDigest = {
+    slots: [...new Set(slots)].sort(),
+    ...(isOn("oncePerStory") && { oncePerStory: true }),
+    ...(isOn("bestSave") && { bestSave: true }),
+  };
 }
 
 /** Validate the `answerSources` block. Refused whole on any fault: half a setting

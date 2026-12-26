@@ -1,0 +1,346 @@
+/** `alertDigest.bestSave` through the digest step: the real test database, made-up pages and slides, a stand-in for Telegram. */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GrammyError, type Api, type InputFile } from "grammy";
+import type { BotConfig } from "../bots/config.ts";
+import { getDb } from "../db/client.ts";
+import * as heldAlerts from "../db/held-alerts.ts";
+import * as messages from "../db/messages.ts";
+import { upsertUserSettings } from "../db/user-settings.ts";
+import { saveWatcher } from "../db/watchers.ts";
+import * as proposals from "../db/wiki-proposals.ts";
+import type { InsertWikiProposalParams, WikiProposalSourceDoc } from "../db/wiki-proposals.ts";
+import { SHUTDOWN_TICK_WAIT_MS } from "../scheduler/runner.ts";
+import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "../summaries/frames.ts";
+import { readSlideText, type ReadLine } from "../summaries/slide-text.ts";
+import { makeWatcher } from "../test/fixtures.ts";
+import { loggedOn } from "../test/logged.ts";
+import { setupTestDb } from "../test/setup-db.ts";
+import { testTempDirSync } from "../test/temp-dir.ts";
+import { BEST_SAVE_LIMIT_MS } from "./best-save.ts";
+import { COMPARE_LIMIT_MS } from "./digest-stories.ts";
+import { sendDueDigests } from "./digest-sender.ts";
+
+setupTestDb();
+
+const USER = "4242";
+/** Local time in Oslo. */
+const june = (day: number, clock: string) => Date.parse(`2026-06-${String(day).padStart(2, "0")}T${clock}:00+02:00`);
+const NOW = june(10, "13:00");
+
+let root: string;
+let wikiDir: string;
+let botNo = 0;
+let botName: string;
+const bot = (alertDigest: Partial<BotConfig["alertDigest"]> = { bestSave: true }) =>
+  ({ name: botName, dir: "/nonexistent", persona: "", wikiDir, alertDigest: { slots: ["08:00", "13:00", "20:00"], ...alertDigest } }) as BotConfig;
+
+interface Sent { photo?: string; text: string; silent: boolean }
+let sent: Sent[];
+let photo: (signal?: AbortSignal) => Promise<void>;
+let message: () => void;
+const api = {
+  sendMessage: async (_: string, text: string, opts?: { disable_notification?: boolean }) => {
+    message();
+    return { message_id: 700 + sent.push({ text, silent: opts?.disable_notification === true }) };
+  },
+  sendPhoto: async (_: string, file: InputFile, opts: { caption: string; disable_notification?: boolean }, signal?: AbortSignal) => {
+    await photo(signal);
+    for await (const _chunk of (await file.toRaw()) as AsyncIterable<Uint8Array>); // grammY reads the file only when it sends
+    return { message_id: 700 + sent.push({ photo: (file as unknown as { filename: string }).filename, text: opts.caption, silent: opts.disable_notification === true }) };
+  },
+} as unknown as Api;
+const refusal = () => new GrammyError("Call failed!", { ok: false, error_code: 400, description: "invented" }, "sendMessage", {});
+
+beforeEach(() => {
+  const dir = testTempDirSync(join(tmpdir(), "muninn-best-save-"));
+  [root, wikiDir] = [join(dir, "frames"), join(dir, "wiki")];
+  botName = `harbourbot${++botNo}`; // what the step remembers is by bot
+  sent = [];
+  photo = async () => {};
+  message = () => {};
+});
+const spies: { mockRestore(): void }[] = [];
+afterEach(() => spies.splice(0).forEach((s) => s.mockRestore()));
+
+const line = (t: string): ReadLine => ({ t, c: 1, b: [0.1, 0.1, 0.5, 0.05] });
+/** A video's slides with their text, by second; the file's bytes do not matter. */
+async function slides(id: string, text: Record<number, string[]>, source = YOUTUBE_FRAME_SOURCE): Promise<void> {
+  const dir = join(root, source.name, id);
+  await mkdir(dir, { recursive: true });
+  for (const sec of Object.keys(text)) await Bun.write(join(dir, `${sec}.jpg`), "a picture");
+  await readSlideText(source, id, async (paths) => paths.map((p) => text[Number(/(\d+)\.jpg$/.exec(p)![1])]!.map(line)), root);
+}
+interface Saved { at?: number; page?: string | null; text?: Record<number, string[]> | null; url?: string; docId?: string; over?: Partial<InsertWikiProposalParams> }
+/** A save called `name`, of a YouTube video made from its name. */
+async function save(name: string, { at = june(10, "12:00"), page = `# ${name}\n\nA page about ${name}.`, text = { 754: ["the tide"] }, url, docId = "harbour/a.md", over }: Saved = {}): Promise<void> {
+  const id = name.padEnd(11, "_");
+  if (text) await slides(id, text);
+  if (page !== null) await Bun.write(join(wikiDir, "sources", `${name}.md`), page);
+  const doc: WikiProposalSourceDoc = { collection: "videos", docId, title: name, url: url ?? `https://www.youtube.com/watch?v=${id}` };
+  const row = await proposals.insertWikiProposal({ botName, topicKey: `source:${name}`, kind: "source", mode: "create", targetPath: `sources/${name}.md`, draft: "", sourceDocs: [doc], status: "applied", ...over });
+  await getDb()`UPDATE wiki_proposals SET resolved_at = ${new Date(at)} WHERE id = ${row!.id}`;
+}
+async function told(source: string, at: number, content = "earlier"): Promise<void> {
+  const id = await messages.saveMessage({ userId: USER, botName, role: "assistant", content, source });
+  await getDb()`UPDATE messages SET created_at = ${new Date(at)} WHERE id = ${id}`;
+}
+/** One alert that waits, and one digest step at `now`. Rows are stored as at `now`. */
+async function digest(now = NOW, b = bot()): Promise<void> {
+  const w = makeWatcher({ userId: USER, botName, name: "Harbour mail" });
+  const id = await saveWatcher(w);
+  await heldAlerts.holdAlerts({ ...w, id }, [{ id: `a${now}`, summary: "Berth 4", urgency: "low" }]);
+  await getDb()`UPDATE held_alerts SET queued_at = ${new Date(now - 60_000)} WHERE watcher_id = ${id}`;
+  await step(now, b);
+}
+async function step(now: number, b = bot()): Promise<void> {
+  await sendDueDigests(api, b, () => now, undefined, root);
+  await getDb()`UPDATE messages SET created_at = ${new Date(now)} WHERE created_at > ${new Date(june(30, "00:00"))}`;
+}
+/** What went out, in order: a photo by its page's title, the digest as "digest". */
+const order = () => sent.map((s) => (s.photo ? /<b>(.*?)<\/b>/.exec(s.text)![1] : "digest"));
+const stored = () => getDb()`SELECT * FROM messages WHERE source = 'watcher:best-save' ORDER BY created_at`;
+
+describe("before the digest", () => {
+  test("the slide first, without sound, then the digest, with sound; and one row a reaction can find", async () => {
+    await save("Cranes");
+    await digest();
+    expect(sent).toEqual([
+      { photo: "754.jpg", text: expect.stringMatching(/^<b>Cranes<\/b>\n\nA page about Cranes\.\n\n<a href=".*&amp;t=754s">Watch from 12:34<\/a>$/), silent: true },
+      { text: expect.stringContaining("Berth 4"), silent: false },
+    ]);
+    expect([...(await stored())]).toEqual([expect.objectContaining({
+      user_id: USER, bot_name: botName, role: "assistant", platform: "telegram", telegram_chat_id: USER, telegram_message_id: "701",
+      content: "**Cranes**\n\nA page about Cranes.\n\n[Watch from 12:34](https://www.youtube.com/watch?v=Cranes_____&t=754s)",
+    })]);
+    expect((await stored())[0]!.thread_id).not.toBeNull();
+  });
+
+  test("a Vimeo video", async () => {
+    await slides("123", { 5: ["the tide"] }, VIMEO_FRAME_SOURCE);
+    await save("Cranes", { text: null, url: "https://vimeo.com/123" });
+    await digest();
+    expect(sent[0]).toMatchObject({ photo: "5.jpg", text: expect.stringContaining('href="https://vimeo.com/123#t=5s"') });
+  });
+
+  test("the best of several, on its best slide", async () => {
+    await save("Tides", { at: june(10, "12:30") });
+    await save("Cranes", { page: "# Cranes\n\n10 11 12 13 14 15 16 17", text: { 5: ["one"], 65: ["a b c", "one two", "three", "four", "five", "six"] } });
+    await digest();
+    expect(order()).toEqual(["Cranes", "digest"]);
+    expect(sent[0]!.photo).toBe("65.jpg");
+  });
+
+  test("no alert waits: nothing, though there is a save", async () => {
+    await save("Cranes");
+    await step(NOW);
+    expect(sent).toEqual([]);
+  });
+
+  test("in quiet hours neither goes out", async () => {
+    await save("Cranes");
+    await upsertUserSettings(USER, { quietStart: 12, quietEnd: 14 });
+    await digest();
+    expect(sent).toEqual([]);
+  });
+
+  test("quiet hours that begin while the step reads: neither", async () => {
+    await save("Cranes");
+    await upsertUserSettings(USER, { quietStart: 14, quietEnd: 15 });
+    const times = [NOW];
+    const w = makeWatcher({ userId: USER, botName });
+    const id = await saveWatcher(w);
+    await heldAlerts.holdAlerts({ ...w, id }, [{ id: "a", summary: "Berth 4", urgency: "low" }]);
+    await getDb()`UPDATE held_alerts SET queued_at = ${new Date(NOW - 60_000)}`;
+    await sendDueDigests(api, bot(), () => times.shift() ?? june(10, "14:00"), undefined, root);
+    expect(sent).toEqual([]);
+  });
+
+  test("two steps at once send one photo, and it is first", async () => {
+    await save("Cranes");
+    photo = () => Bun.sleep(100);
+    await Promise.all([digest(), digest(NOW + 1)]);
+    expect(order()[0]).toBe("Cranes");
+    expect(order().filter((s) => s === "Cranes")).toHaveLength(1);
+  });
+
+  test.each<[string, Partial<NonNullable<BotConfig["alertDigest"]>> | undefined]>([["off", {}], ["false", { bestSave: false }]])("switched %s: no query and no photo", async (_, over) => {
+    await save("Cranes");
+    const queries = [spyOn(messages, "lastMessageAt"), spyOn(messages, "listMessagesSince"), spyOn(proposals, "listSourcePagesAdded")];
+    spies.push(...queries);
+    await digest(NOW, bot(over));
+    expect(order()).toEqual(["digest"]);
+    expect(queries.map((q) => q.mock.calls.length)).toEqual([0, 0, 0]);
+  });
+});
+
+describe("what counts as saved", () => {
+  test.each<[string, Saved]>([
+    ["no slides", { text: null }],
+    ["no text on its slides", { text: { 754: [] } }],
+    ["no page", { page: null }],
+    ["a page that is only a draft", { over: { status: "draft" } }],
+    ["a page of another kind", { over: { kind: "concept" } }],
+    ["a page that was changed, not added", { over: { mode: "update" } }],
+    ["a page in another wiki", { over: { wikiName: "harbour" } }],
+    ["another bot's page", { over: { botName: "otherbot" } }],
+    ["a link to no video", { url: "https://example.com/a" }],
+    ["no link", { over: { sourceDocs: [] } }],
+  ])("%s: only the digest, and nothing in the log", async (_, saved) => {
+    await save("Cranes", saved);
+    const log = await loggedOn("default", () => digest());
+    expect(order()).toEqual(["digest"]);
+    expect(log).not.toMatch(/best save/i);
+  });
+  test("a page that is gone does not hide the next", async () => {
+    await save("Tides", { page: null, text: { 3600: ["the tide"] } });
+    await save("Cranes");
+    await digest();
+    expect(order()).toEqual(["Cranes", "digest"]);
+  });
+});
+
+describe("the window", () => {
+  const H = 3_600_000;
+  test.each<[string, number | null, number, boolean]>([
+    ["since the last digest", NOW - 5 * H, NOW - 5 * H + 1000, true],
+    ["before the last digest", NOW - 5 * H, NOW - 5 * H - 1000, false],
+    ["three days, when the last digest is older", NOW - 200 * H, NOW - 71 * H, true],
+    ["not more than three days", NOW - 200 * H, NOW - 73 * H, false],
+    ["24 hours with no digest before", null, NOW - 23 * H, true],
+    ["not more than 24 hours then", null, NOW - 25 * H, false],
+    ["nothing after now", null, NOW + 1000, false],
+  ])("%s", async (_, lastDigest, at, sentIt) => {
+    if (lastDigest !== null) await told("watcher:digest", lastDigest);
+    await told("watcher:health", NOW - 2 * H);
+    await save("Cranes", { at });
+    await digest();
+    expect(order()).toEqual(sentIt ? ["Cranes", "digest"] : ["digest"]);
+  });
+  test("another bot's digest does not count", async () => {
+    await told("watcher:digest", NOW - H);
+    await getDb()`UPDATE messages SET bot_name = 'otherbot'`;
+    await save("Cranes", { at: NOW - 3 * H });
+    await digest();
+    expect(order()).toEqual(["Cranes", "digest"]);
+  });
+});
+
+describe("once", () => {
+  const link = "[Watch from 0:05](https://www.youtube.com/watch?v=Cranes_____&t=5s)";
+  test.each([[13, ["digest"]], [15, ["Cranes", "digest"]]])("sent %d days ago", async (days, expected) => {
+    await told("watcher:best-save", NOW - days * 86_400_000, `**An older title**\n\n${link}`);
+    await save("Cranes");
+    await digest();
+    expect(order()).toEqual(expected);
+  });
+
+  test("a refused digest: no photo on the next tries, and in the next slot the next best", async () => {
+    await save("Cranes", { page: "# Cranes\n\n10 11 12" });
+    await save("Tides");
+    message = () => { throw refusal(); };
+    await digest();
+    await step(NOW + 60_000);
+    expect(order()).toEqual(["Cranes"]);
+    await step(june(10, "20:00"));
+    expect(order()).toEqual(["Cranes", "Tides"]);
+    message = () => {};
+    await step(june(10, "20:01"));
+    expect(order()).toEqual(["Cranes", "Tides", "digest"]);
+  });
+
+  test("the slot has had its digest: a second one brings no photo", async () => {
+    await told("watcher:digest", june(10, "13:05"));
+    await save("Cranes", { at: june(10, "13:07") });
+    const w = makeWatcher({ userId: USER, botName });
+    const id = await saveWatcher(w);
+    await heldAlerts.holdAlerts({ ...w, id }, [{ id: "late", summary: "Berth 4", urgency: "low" }]);
+    await getDb()`UPDATE held_alerts SET queued_at = ${new Date(NOW - 60_000)}`;
+    await step(june(10, "13:10"));
+    expect(order()).toEqual(["digest"]);
+  });
+
+  test("a row that cannot be written: said in the log, and not sent again", async () => {
+    await save("Cranes");
+    const real = messages.saveMessage;
+    spies.push(spyOn(messages, "saveMessage").mockImplementation((m) => (m.source === "watcher:best-save" ? Promise.reject(new Error("invented")) : real(m))));
+    message = () => { throw refusal(); };
+    const log = await loggedOn("default", () => digest());
+    expect(log).toContain("could not be stored: invented");
+    message = () => {};
+    await step(june(10, "20:00"));
+    expect(order()).toEqual(["Cranes", "digest"]);
+  });
+
+  test("a photo Telegram refused did not arrive, so it goes with the next try", async () => {
+    await save("Cranes");
+    photo = async () => { throw refusal(); };
+    message = () => { throw refusal(); };
+    await digest();
+    [photo, message] = [async () => {}, () => {}];
+    await step(NOW + 60_000);
+    expect(order()).toEqual(["Cranes", "digest"]);
+  });
+});
+
+describe("it never costs a digest", () => {
+  const broken = () => Promise.reject(new Error("invented"));
+  test.each<[string, () => unknown]>([
+    ["the last digest cannot be read", () => spies.push(spyOn(messages, "lastMessageAt").mockImplementation(broken))],
+    ["the earlier photos cannot be read", () => spies.push(spyOn(messages, "listMessagesSince").mockImplementation(broken))],
+    ["the saves cannot be read", () => spies.push(spyOn(proposals, "listSourcePagesAdded").mockImplementation(broken))],
+    ["a page is a folder", () => mkdir(join(wikiDir, "sources", "Cranes.md"), { recursive: true })],
+    ["the picture is gone", () => Bun.file(join(root, "youtube", "Cranes_____", "754.jpg")).delete()],
+    ["Telegram refuses the photo", () => (photo = broken)],
+  ])("%s: one warning without the title, and the digest", async (name, breakIt) => {
+    await save("Cranes", { page: name === "a page is a folder" ? null : undefined });
+    await breakIt();
+    const log = await loggedOn("default", () => digest());
+    expect(order()).toEqual(["digest"]);
+    expect(log.match(/is left out/g)).toHaveLength(1);
+    expect(log).not.toContain("Cranes");
+  });
+
+  /** The step's own limit passes in 300 ms instead of 3 s. */
+  const shortLimit = () => {
+    const real = globalThis.setTimeout;
+    spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => real(run, ms === BEST_SAVE_LIMIT_MS ? 300 : ms, ...rest)) as typeof setTimeout));
+  };
+  test("the limit leaves a shutdown time for the digest", () => expect(BEST_SAVE_LIMIT_MS + COMPARE_LIMIT_MS).toBeLessThanOrEqual(SHUTDOWN_TICK_WAIT_MS - 2000));
+
+  test.each<[string, boolean]>([["ends when it is given up", true], ["ignores that", false]])("Telegram never answers and the call %s: the digest after the limit, one warning, no second photo", async (_, heeds) => {
+    await save("Cranes");
+    shortLimit();
+    let asked = 0;
+    photo = (signal) => {
+      asked++;
+      return new Promise((_, reject) => heeds && signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    message = () => { throw refusal(); };
+    const started = performance.now();
+    const log = await loggedOn("default", () => digest());
+    expect(performance.now() - started).toBeWithin(290, 2000);
+    expect(log.match(/is left out: not done in 3 s/g)).toHaveLength(1);
+    message = () => {};
+    await step(june(10, "20:00"));
+    expect(order()).toEqual(["digest"]);
+    expect(asked).toBe(1);
+  });
+
+  test("a database that answers after the limit: no photo then", async () => {
+    await save("Cranes");
+    shortLimit();
+    const real = proposals.listSourcePagesAdded;
+    spies.push(spyOn(proposals, "listSourcePagesAdded").mockImplementation(async (...a) => { await Bun.sleep(400); return real(...a); }));
+    await digest();
+    await Bun.sleep(400);
+    expect(order()).toEqual(["digest"]);
+  });
+
+  test("a bot without a wiki", async () => {
+    await digest(NOW, { ...bot(), wikiDir: undefined });
+    expect(order()).toEqual(["digest"]);
+  });
+});

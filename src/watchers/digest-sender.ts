@@ -28,9 +28,7 @@ import {
   type ClaimedAlert,
   type FailedAlert,
 } from "../db/held-alerts.ts";
-import { saveMessage } from "../db/messages.ts";
 import { getScheduledTasksForUser } from "../db/scheduled-tasks.ts";
-import { getActiveThreadId } from "../db/threads.ts";
 import { getUserSettings } from "../db/user-settings.ts";
 import { getLog } from "../logging.ts";
 import { activityLog } from "../observability/activity-log.ts";
@@ -38,8 +36,10 @@ import { loggedError } from "../observability/logged-error.ts";
 import type { UserSettings } from "../types.ts";
 import { buildAlertDigest, digestHeading, type AlertDigest, type DigestStory } from "./alert-digest.ts";
 import { digestSlots } from "./alert-route.ts";
+import { sendBestSave } from "./best-save.ts";
 import { briefingFollows, latestSlot, startOfLocalDay } from "./digest-slots.ts";
 import { findStories, hasStory, type EarlierLine, type Embed } from "./digest-stories.ts";
+import { saveProactive } from "./proactive-row.ts";
 import { inQuietHours } from "./quiet-hours.ts";
 
 const log = getLog("watchers", "digest");
@@ -55,6 +55,8 @@ const MAX_WRITE_ROUNDS = 60;
 const WRITE_ANSWER_MS = 60_000;
 /** How long a story counts as told. */
 const STORY_TOLD_MS = 7 * 24 * 3_600_000;
+
+type DigestApi = Pick<Api, "sendMessage" | "sendPhoto">;
 
 /** Epoch ms. Tests pass their own. */
 type Clock = () => number;
@@ -80,13 +82,13 @@ export async function hasDigestWork(botConfig: BotConfig, clock: Clock = Date.no
   return (await dueOwners(botConfig, clock())).length > 0;
 }
 
-/** `embed` makes a headline's vector; absent, the local model does. */
-export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, clock: Clock = Date.now, embed?: Embed): Promise<DigestStepResult> {
+/** `embed` makes a headline's vector; absent, the local model does. `framesRoot` is only given by tests. */
+export async function sendDueDigests(api: DigestApi, botConfig: BotConfig, clock: Clock = Date.now, embed?: Embed, framesRoot?: string): Promise<DigestStepResult> {
   const botName = botConfig.name;
   const result: DigestStepResult = { digests: 0, notices: 0, failed: 0 };
   const failed = (err: unknown) => countFailure(result, err);
   for (const { userId, digest, notice } of await dueOwners(botConfig, clock())) {
-    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock, result, embed), failed);
+    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock, result, embed, framesRoot), failed);
     // The digest may have left a write waiting.
     if (notice && !writesWaiting(botName, userId)) await guarded(`${botName} notice ${userId}`, () => sendFailureNotice(api, botName, userId, clock, result), failed);
   }
@@ -128,12 +130,17 @@ async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]>
   return due;
 }
 
-async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, userId: string, clock: Clock, result: DigestStepResult, embed?: Embed): Promise<void> {
+async function sendDigest(api: DigestApi, botConfig: BotConfig, userId: string, clock: Clock, result: DigestStepResult, embed?: Embed, framesRoot?: string): Promise<void> {
   const botName = botConfig.name;
   const slots = digestSlots(botConfig);
   const settings = await ownerSettings(userId);
   const timeZone = settings.timezone;
   const tasks = slots ? await orLogged(`${botName} briefings ${userId}`, [], () => getScheduledTasksForUser(userId, botName)) : [];
+  if (slots && botConfig.alertDigest?.bestSave) {
+    const before = clock();
+    const slot = latestSlot(slots, timeZone, before);
+    if (!inQuietHours(settings, new Date(before))) await sendBestSave(api, botConfig, userId, slot, before, framesRoot);
+  }
   // After the reads and right before the claim: an earlier send may have passed a slot or run into quiet hours.
   const now = clock();
   if (inQuietHours(settings, new Date(now))) return;
@@ -298,13 +305,6 @@ function readSendError(err: unknown, answeredAt: number): SendAnswer {
   if (!(err instanceof GrammyError)) return { counts: true, retryAt: null };
   const wait = err.parameters?.retry_after;
   return { counts: err.error_code !== 429 && err.error_code < 500, retryAt: wait ? answeredAt + wait * 1000 : null };
-}
-
-async function saveProactive(botName: string, userId: string, content: string, source: string, telegramMessageId: number): Promise<string> {
-  const threadId = await getActiveThreadId(userId, botName);
-  return saveMessage({
-    userId, botName, role: "assistant", content, source, platform: "telegram", threadId, telegramChatId: userId, telegramMessageId,
-  });
 }
 
 function pushActivity(type: "system" | "error", text: string, botName: string, userId: string): void {

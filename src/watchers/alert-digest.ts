@@ -229,7 +229,7 @@ function runsLine(runs: ReadonlyMap<DigestAlert, FailedRun>, clean: (text: strin
 }
 
 /** A model's or a sender's text as at most `max` characters of one line that renders as written. */
-function lineText(raw: string, max: number): string {
+export function lineText(raw: string, max: number): string {
   const short = hostsOnly(truncateUnits(raw.trim(), MAX_RAW).replace(/[\s\x00-\x1f\x7f-\x9f\uE000\uE001]+/g, " "));
   const text = plain(truncateUnits(short, MAX_CLEANED)
     .replace(/&(?:amp;)+/g, "&") // else each pass of `plain` takes one off
