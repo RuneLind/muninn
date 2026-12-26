@@ -52,6 +52,7 @@ test("any other refusal is thrown, and nothing is sent again", async () => {
   answers = [refuse("Bad Request: chat not found")];
   await expect(sendTelegramPhoto(api, "4242", photo, "Cranes", ctx)).rejects.toThrow("chat not found");
   expect(calls).toHaveLength(1);
+  expect(calls[0]!.fields).not.toHaveProperty("disable_notification"); // silent only when asked
 });
 
 test("the signal ends a call that has no answer", async () => {

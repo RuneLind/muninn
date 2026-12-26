@@ -13,6 +13,7 @@ describe("a slide's kind", () => {
     ["3 lines are little, whatever they say", code(3), "little"],
     ["4 lines are not", words(4), "text"],
     ["4 lines of code are code", words(26, code(4)), "code"],
+    ["SQL is code", words(26, Array.from({ length: 4 }, () => line("SELECT berth"))), "code"],
     ["3 lines of code are not", words(5, code(3)), "text"],
     ["code on 15% of the lines is not", words(40, code(6)), "text"],
     ["code comes before a full screen", words(40, code(7), 10), "code"],
