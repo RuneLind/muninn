@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -474,6 +475,80 @@ describe("removeKeptFrames", () => {
     expect(await removal).toBe(true);
     expect([...seen].filter((files) => files !== 1000)).toEqual([]);
     expect(readdirSync(join(root, "vimeo"))).toEqual([]);
+  });
+});
+
+describe("removeKeptFrames, several deletes", () => {
+  /** What a delete of `id` leaves when it is stopped halfway. */
+  const leftover = (id: string) => `${id}.0b7c1c1e-7a55-4a53-9d3a-2f6f0c1d8e90.removed`;
+  const folder = (root: string, source: string, name: string, slides = 1) => {
+    const path = join(root, source, name);
+    mkdirSync(path, { recursive: true });
+    for (let sec = 1; sec <= slides; sec++) writeFileSync(join(path, `${sec}.jpg`), "x");
+    return path;
+  };
+
+  test("two of the same video at once: one removes it, the other finds it gone", async () => {
+    const root = dir();
+    for (let i = 0; i < 20; i++) {
+      folder(root, "vimeo", "42", 20);
+      const both = [1, 2].map(() => removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root));
+      expect((await Promise.all(both)).sort()).toEqual([false, true]);
+      expect(readdirSync(join(root, "vimeo"))).toEqual([]);
+    }
+  });
+
+  test("of different videos at once do not disturb each other", async () => {
+    const root = dir();
+    const ids = Array.from({ length: 20 }, (_, i) => String(i));
+    for (const id of ids) folder(root, "vimeo", id, 50);
+    await withCapturedLogs(async (records) => {
+      expect(await Promise.all(ids.map((id) => removeKeptFrames(VIMEO_FRAME_SOURCE, id, root)))).toEqual(ids.map(() => true));
+      expect(records.filter((r) => r.level === "warning")).toEqual([]);
+    });
+    expect(readdirSync(join(root, "vimeo"))).toEqual([]);
+  });
+
+  test("a delete removes what a stopped one left, of its own source and nothing else", async () => {
+    const root = dir();
+    const others = ["7", "7.removed", "notes.0b7c1c1e-7a55-4a53-9d3a-2f6f0c1d8e90.removed", `${leftover("7")}.txt`];
+    for (const name of [leftover("1"), leftover("42"), ...others]) folder(root, "vimeo", name);
+    folder(root, "youtube", leftover(YT_ID));
+    expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root)).toBe(false);
+    expect(readdirSync(join(root, "vimeo")).sort()).toEqual([...others].sort());
+    expect(readdirSync(join(root, "youtube"))).toEqual([leftover(YT_ID)]);
+    expect(await removeKeptFrames(YOUTUBE_FRAME_SOURCE, YT_ID, root)).toBe(false);
+    expect(readdirSync(join(root, "youtube"))).toEqual([]);
+  });
+
+  // Root reads and removes whatever the permissions say.
+  test.skipIf(process.getuid?.() === 0)("a leftover that cannot be removed costs neither the delete nor the next leftover", async () => {
+    const root = dir();
+    folder(root, "vimeo", "42");
+    const stuck = folder(root, "vimeo", leftover("1"));
+    folder(root, "vimeo", leftover("2"));
+    chmodSync(stuck, 0o500);
+    try {
+      await withCapturedLogs(async (records) => {
+        expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root)).toBe(true);
+        expect(records.filter((r) => r.level === "warning").map((r) => r.properties.name)).toEqual([leftover("1")]);
+      });
+      expect(readdirSync(join(root, "vimeo"))).toEqual([leftover("1")]);
+    } finally {
+      chmodSync(stuck, 0o700);
+    }
+  });
+
+  test.skipIf(process.getuid?.() === 0)("a source folder that cannot be listed does not cost the delete", async () => {
+    const root = dir();
+    const video = folder(root, "vimeo", "42");
+    chmodSync(join(root, "vimeo"), 0o300);
+    try {
+      expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root)).toBe(true);
+      expect(existsSync(video)).toBe(false);
+    } finally {
+      chmodSync(join(root, "vimeo"), 0o700);
+    }
   });
 });
 

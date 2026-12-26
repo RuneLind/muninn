@@ -613,13 +613,16 @@ function samePath(a: string, b: string): boolean {
 
 /**
  * Remove every kept frame of ONE video — the `/summaries` Delete's counterpart
- * to {@link keepReferencedFrames}. The id is charset-gated, so the path removed
- * is always `<root>/<source>/<id>` and never anything a document's url could
- * steer; an id that fails the gate removes nothing, WARNS (the module docblock
+ * to {@link keepReferencedFrames}. The id is charset-gated, so the video's own
+ * path is always `<root>/<source>/<id>` and never anything a document's url
+ * could steer. It also removes the folders that earlier deletes of the same
+ * source moved aside and did not empty ({@link removeLeftFolders}), and nothing
+ * else. An id that fails the gate removes nothing, WARNS (the module docblock
  * promises a reader or writer says so, and a delete that silently removed
  * nothing is the one outcome nothing else in the process would report) and
  * returns false. A missing directory is not an error (a transcript-only capture
- * kept none) and is not warned about. Returns whether a directory was there.
+ * kept none) and is not warned about. Returns whether this call removed the
+ * video's directory: of two deletes at once, one does.
  */
 export async function removeKeptFrames(
   source: FrameSource,
@@ -630,21 +633,58 @@ export async function removeKeptFrames(
     log.warn("Not a {source} video id — no frames removed for {id}", { source: source.name, id });
     return false;
   }
-  const dir = frameDirFor(source, id, root);
-  let present: boolean;
-  try {
-    present = (await stat(dir)).isDirectory();
-  } catch {
-    return false;
-  }
+  const removed = await removeVideoFolder(frameDirFor(source, id, root));
+  if (removed) log.info("Removed the kept frames of {source} video {id}", { source: source.name, id });
+  await removeLeftFolders(source, root);
+  return removed;
+}
+
+async function removeVideoFolder(dir: string): Promise<boolean> {
+  const present = await stat(dir).then((s) => s.isDirectory(), () => false);
   if (!present) return false;
   // Moved aside first: a reader of the slides' text that writes into the folder
   // while it is emptied would leave it behind with only `text.json` in it.
   const gone = `${dir}.${randomUUID()}.removed`;
-  await rename(dir, gone);
+  try {
+    await rename(dir, gone);
+  } catch (err) {
+    // Another delete of the same video was first.
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
   await rm(gone, { recursive: true, force: true });
-  log.info("Removed the kept frames of {source} video {id}", { source: source.name, id });
   return true;
+}
+
+/** What {@link removeVideoFolder} names a folder it moves aside: `<id>.<uuid>.removed`. */
+const MOVED_ASIDE_RE = /^([^.]+)\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.removed$/;
+
+/**
+ * Remove the folders that deletes of this source moved aside and did not empty.
+ * One of them may be another delete's, at work now: both then remove it.
+ * Never throws.
+ */
+async function removeLeftFolders(source: FrameSource, root: string): Promise<void> {
+  const dir = join(root, source.name);
+  const warn = (name: string, err: unknown) =>
+    log.warn("Could not remove what earlier deletes left in the {source} frames dir ({name}): {error}", {
+      source: source.name,
+      name,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (err) {
+    // No folder: no capture of this source ever kept a frame.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") warn(".", err);
+    return;
+  }
+  for (const name of names) {
+    const id = MOVED_ASIDE_RE.exec(name)?.[1];
+    if (id === undefined || !isFrameId(source, id)) continue;
+    await rm(join(dir, name), { recursive: true, force: true }).catch((err) => warn(name, err));
+  }
 }
 
 /**
