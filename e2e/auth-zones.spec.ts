@@ -205,6 +205,15 @@ test.describe("the open zone", () => {
     expect(await status(USER_BASE, "/favicon.svg", { ...VIA_PROXY, ...TOKEN })).toBe(200);
     expect(await status(USER_BASE, "/favicon.ico", { ...VIA_PROXY, ...TOKEN })).toBe(200);
   });
+
+  test("the marked address the chat page names answers for a role `user`; an older one is gone", async () => {
+    const as = { ...VIA_PROXY, ...TOKEN };
+    const page = await (await fetch(`${USER_BASE}/chat`, { headers: as })).text();
+    const src = /<script src="(\/marked\.min\.js\?v=[^"]+)"/.exec(page)?.[1];
+    expect(await status(USER_BASE, src!, as)).toBe(200);
+    expect(await status(USER_BASE, "/marked.min.js?v=0.0.1", as)).toBe(404);
+    expect(await status(USER_BASE, src!, VIA_PROXY)).toBe(401);
+  });
 });
 
 test.describe("role `user` — the default", () => {

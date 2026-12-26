@@ -12,7 +12,6 @@ import {
   DOC_PANEL_EXPORT_LINK_ID,
   DOC_PANEL_DISCOVER_BTN_ID,
 } from "./doc-panel.ts";
-import { MARKED_CDN_SCRIPT } from "./doc-panel.ts";
 
 describe("docPanelHtml askFollowUp", () => {
 

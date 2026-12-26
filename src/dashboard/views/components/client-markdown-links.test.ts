@@ -5,8 +5,8 @@ import { sumJobCardScript } from "./sum-job-card.ts";
 
 /**
  * The SHIPPED client `renderMarkdown` copies (doc panel, summaries job card),
- * evaluated against the npm marked the CDN tag pins (doc-panel.test.ts checks
- * the versions match). A link whose href is not http(s), mailto or a local
+ * evaluated against the npm marked, the package whose browser build the pages
+ * load (`marked-script.ts`). A link whose href is not http(s), mailto or a local
  * path renders as its text: the body is model output or a fetched page, and
  * the dashboard has no CSP.
  *
