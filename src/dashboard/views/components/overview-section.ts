@@ -261,10 +261,10 @@ export function overviewSectionScript(): string {
     var nowUpNext = [];           // last overview upNext (all bots)
 
     // ---- Summary tiles -----------------------------------------------------
+    // haikuTokens already holds watcherTokens (stats-dashboard.ts).
+    function dayTokens(t) { return (t.mainTokens || 0) + (t.haikuTokens || 0); }
     function homeTokens7d(stats) {
-      return (stats.tokensByDay || []).reduce(function (a, t) {
-        return a + (t.mainTokens || 0) + (t.haikuTokens || 0) + (t.watcherTokens || 0);
-      }, 0);
+      return (stats.tokensByDay || []).reduce(function (a, t) { return a + dayTokens(t); }, 0);
     }
     function renderOverviewTiles() {
       var el = document.getElementById('overviewTiles');
@@ -276,7 +276,7 @@ export function overviewSectionScript(): string {
         runSub = (KIND_LABEL_OV[r0.kind || 'chat'] || 'Run') + (r0.botName ? ' \\u00b7 ' + r0.botName : '');
       }
       var tiles = [
-        { label: 'Messages today', value: lastStats.messagesToday, sub: fmtTokens(lastStats.totalMessages) + ' total' },
+        { label: 'Messages today', value: lastStats.messagesToday, sub: 'sent and received \\u00b7 ' + fmtTokens(lastStats.totalMessages) + ' total' },
         { label: 'Running now', value: runs.length, sub: runSub, tone: runs.length ? 'success' : undefined },
         { label: 'Goals', value: lastStats.activeGoalsCount, sub: 'active' },
         { label: 'Tasks', value: lastStats.scheduledTasksCount, sub: 'scheduled' },
@@ -414,7 +414,7 @@ export function overviewSectionScript(): string {
       var W = 700, H = 150, padT = 8, padB = 4;
       var n = days.length, slot = W / n, plotH = H - padT - padB;
       var maxMsg = Math.max(1, Math.max.apply(null, days.map(function (d) { return d.count || 0; })));
-      var totals = toks.map(function (t) { return (t.mainTokens || 0) + (t.haikuTokens || 0) + (t.watcherTokens || 0); });
+      var totals = toks.map(dayTokens);
       var maxTok = Math.max(1, Math.max.apply(null, totals.length ? totals : [0]));
       var barW = slot * 0.5;
       var grid = '';
@@ -506,7 +506,9 @@ export function overviewSectionScript(): string {
       });
     })();
 
+    var feedIds = new Set(); // the events that are in #feed
     function clearFeed() {
+      feedIds.clear();
       var feedEl = document.getElementById('feed');
       if (feedEl) feedEl.innerHTML = '';
     }
@@ -540,14 +542,17 @@ export function overviewSectionScript(): string {
       return parts.join(' &nbsp;&middot;&nbsp; ');
     }
 
-    // addEvent — prepends one activity row to #feed. Applies BOTH the type-chip
+    // addEvent — puts one activity row into #feed, once per id and newest on top
+    // whatever order the events come in. Applies BOTH the type-chip
     // filter (act-hide) and the watcher-name dim filter (feed-dim, owned by
     // watchers-panel via currentFeedFilter).
     function addEvent(ev) {
       var feedEl = document.getElementById('feed');
-      if (!feedEl) return;
+      if (!feedEl || feedIds.has(ev.id)) return;
+      feedIds.add(ev.id);
       var div = document.createElement('div');
       div.className = 'event type-' + ev.type;
+      div.dataset.at = ev.timestamp;
       div.dataset.evType = ev.type;
       div.dataset.feedEvent = 'true';
 
@@ -581,7 +586,9 @@ export function overviewSectionScript(): string {
         if (!matches) div.classList.add('feed-dim');
       }
 
-      feedEl.prepend(div);
+      var below = feedEl.firstElementChild;
+      while (below && Number(below.dataset.at) > ev.timestamp) below = below.nextElementSibling;
+      feedEl.insertBefore(div, below);
     }
   `;
 }

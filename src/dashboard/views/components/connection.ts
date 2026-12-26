@@ -71,14 +71,9 @@ export function connectionScript(): string {
           addEvent(ev);
         },
 
-        stats: (e) => {
-          const data = JSON.parse(e.data);
-          // Live "messages today" — patch it onto the cached stats + re-tile.
-          if (lastStats && data && data.messagesToday != null) {
-            lastStats.messagesToday = data.messagesToday;
-            renderOverviewTiles();
-          }
-        },
+        // Only a sign that something changed: the event's own numbers are
+        // received messages, for every bot, from memory.
+        stats: loadStatsSoon,
 
         // Live agent runs (running zone) for the home Now card. Refetch the overview
         // only when the RUNNING set changes (a start/finish can shift up-next), not
@@ -149,13 +144,43 @@ export function connectionScript(): string {
       }
     }
 
+    // /api/stats for the chosen bot. An answer is drawn unless a later one is on
+    // the page already or another bot has been chosen since; says if it was.
+    let statsAsked = 0;
+    let statsDrawn = 0;
+    async function loadStats() {
+      const mySeq = ++statsAsked;
+      const bot = selectedBot;
+      const stats = await fetch('/api/stats' + botParam()).then(r => r.json());
+      if (mySeq < statsDrawn || bot !== selectedBot) return false;
+      statsDrawn = mySeq;
+      lastStats = stats;
+      renderOverviewTiles();
+      renderSlimChart(stats);
+      return true;
+    }
+
+    // Live events come in bursts, and a received message's row is written just
+    // after its event: one read a little later has them all.
+    const STATS_GATHER_MS = 3000;
+    let statsTimer = null;
+    function loadStatsSoon() {
+      if (statsTimer) return;
+      statsTimer = setTimeout(() => {
+        statsTimer = null;
+        loadStats().catch(err => console.error('Failed to refresh stats:', err));
+      }, STATS_GATHER_MS);
+    }
+
+    let dashboardSeq = 0;
     async function loadDashboard() {
+      const mySeq = ++dashboardSeq;
       try {
         clearFeed();
         const bp = botParam();
         const memUrl = '/api/memories' + bp + (bp ? '&' : '?') + 'limit=50';
-        const [statsRes, goalsRes, tasksRes, watchersRes, memoriesRes, slackRes, usersRes, activityRes] = await Promise.all([
-          fetch('/api/stats' + bp).then(r => r.json()),
+        const [, goalsRes, tasksRes, watchersRes, memoriesRes, slackRes, usersRes, activityRes] = await Promise.all([
+          loadStats(),
           fetch('/api/goals' + bp).then(r => r.json()),
           fetch('/api/tasks' + bp).then(r => r.json()),
           fetch('/api/watchers' + bp).then(r => r.json()),
@@ -165,9 +190,7 @@ export function connectionScript(): string {
           fetch('/api/activity').then(r => r.json()).catch(() => ({ events: [] })),
         ]);
 
-        lastStats = statsRes;
-        renderOverviewTiles();
-        renderSlimChart(statsRes);
+        if (mySeq !== dashboardSeq) return; // another bot was chosen meanwhile
 
         // Store data in globals (order doesn't matter — just setters)
         renderGoals(goalsRes.goals || []);
@@ -188,8 +211,7 @@ export function connectionScript(): string {
         if (selectedBot) {
           events = events.filter(ev => !ev.botName || ev.botName === selectedBot);
         }
-        // Repopulate feed (events are oldest-first, addEvent prepends, so reverse to get chronological)
-        events.slice().reverse().forEach(ev => addEvent(ev));
+        events.forEach(ev => addEvent(ev));
 
         // Home cards: Now (up-next) + Attention
         loadNowOverview();
@@ -259,12 +281,8 @@ export function connectionScript(): string {
     // --- Periodic Refresh ---
     async function refreshStats() {
       try {
-        const stats = await fetch('/api/stats' + botParam()).then(r => r.json());
-        lastStats = stats;
-        renderOverviewTiles();
-        renderSlimChart(stats);
-        if (uchartFullShown && typeof initChart === 'function') {
-          initChart(stats.messagesByDay || [], stats.tokensByDay || []);
+        if (await loadStats() && uchartFullShown && typeof initChart === 'function') {
+          initChart(lastStats.messagesByDay || [], lastStats.tokensByDay || []);
         }
         loadAttention();
       } catch (err) {

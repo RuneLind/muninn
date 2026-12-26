@@ -73,6 +73,7 @@ class ActivityLog {
     // Write-through to DB (fire and forget)
     if (this.dbReady) {
       saveActivity({
+        id: event.id,
         type: event.type,
         userId: event.userId,
         username: event.username,

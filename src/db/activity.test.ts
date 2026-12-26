@@ -14,6 +14,15 @@ describe("activity", () => {
     expect(events.some((e) => e.text === "test event")).toBe(true);
   });
 
+  test("saveActivity keeps the event's own id, and makes one where there is none", async () => {
+    const id = crypto.randomUUID();
+    await saveActivity({ ...makeActivity({ text: "with an id" }), id });
+    await saveActivity({ type: "system", text: "without one" });
+    const events = await getRecentActivity(10);
+    expect(events.find((e) => e.text === "with an id")!.id).toBe(id);
+    expect(events.find((e) => e.text === "without one")!.id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   test("saveActivity with all fields", async () => {
     await saveActivity(makeActivity({
       type: "message_out",
