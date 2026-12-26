@@ -308,6 +308,31 @@ describe("the other alerts", () => {
       ],
     });
   });
+  const sentMails = (...mails: string[]) => alerts({ sent: [message("email", mails.map((m) => ` ${m}`).join("\n\n"))] });
+  for (const text of [
+    "GitHub — CI feilet på main", "GitHub — CI-kjøring feilet for «Lamps»", "GitHub — PR CI failed", "Quay — CI failure on main", "Quay — CI-feil i harbour",
+    "Quay — the PR-CI fails", "Quay — ci: 2 failures", "GitHub — tests failed on main", "GitHub — typecheck fail", "GitHub — en kjøring feiler", "GitHub — bygg feilet", "GitHub — the build failed", "Harbour CI — main failed", "Quay — [quay/2048] run failed",
+    "Quay — [quay/harbour] kjøringen feilet", "Quay — a failing workflow in quay/harbour", "Ann <notifications@github.com> — PR run failed: Lamps",
+  ]) test(`a sent mail about a failed test run: ${text}`, async () => expect(await sentMails(`**Fra:** ${text}`)).toEqual({ ...none, failedRuns: 1 }));
+  for (const [sender, text] of [
+    ["Pay Office", "Payroll run failed for you"], ["Pay Office", "The run failed 12/6, see https://pay.example/runs"], ["Quay", "The run failed under piers/north/two"], ["GitHub", "The release failed in CI"],
+    ["GitHub", "CI failed: Deployment to quay"], ["GitHub", "Publishing failed after the tests"], ["GitHub", "CI job deploy_quay failed"], ["GitHub", "CI passed on main"], ["GitHub", "CI has no failsafe"],
+    ["GitHub", "Your payment failed"], ["Quay", "Påci feilet"], ["GitHub", "testså feilet"], ["GitHub", "tests åfeil"],
+  ] as const) test(`a sent mail about something else: ${sender} — ${text}`, async () => expect(await sentMails(`**Fra:** ${sender} — ${text}`)).toEqual({ ...none, mails: [{ sender, text }] }));
+  test("an address decides only that a mail is GitHub's", async () => {
+    expect((await sentMails("**Fra:** Tide <post@ci.example.org> — The pump failed")).failedRuns).toBe(0);
+    expect((await sentMails("**Fra:** Tide <post@release.example.org> — CI failed")).failedRuns).toBe(1);
+  });
+  test("a sender is shown without an address, unless there is nothing else", async () => {
+    const { mails } = await sentMails("**Fra:** Harbour Office <post@example.org> — Storm at nine", '**Fra:** "Ann" <ann@example.org> — Berth 4', "**Fra:** <bo@example.org> — Berth 5", "**Fra:** cy@example.org — Berth 6");
+    expect(mails.map((m) => m.sender)).toEqual(["Harbour Office", "Ann", "bo@example.org", "cy@example.org"]);
+  });
+  test("the oldest messages are HTML and are read as the others", async () => {
+    expect(await sentMails("🔴 <b>Fra:</b> Harbour Office — Storm at <b>nine</b>", "<b>From:</b> Tide <tide@example.org> — High water", "<b>Fra:</b> GitHub — PR CI failed", "**Fra:** Ann — the <b> tag")).toEqual({
+      ...none, failedRuns: 1, urgent: [{ sender: "Harbour Office", text: "Storm at nine" }],
+      mails: [{ sender: "Tide", text: "High water" }, { sender: "Ann", text: "the <b> tag" }],
+    });
+  });
   test("a long text is cut at a word", async () => {
     const { mails } = await alerts({ queued: [mailAlert("Ann", "harbour ".repeat(40))], sent: [message("email", ` **Fra:** Bo — ${"harbour ".repeat(40)}`, 30_000)] });
     for (const { text } of mails) {
