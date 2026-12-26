@@ -1,6 +1,6 @@
 /** The day as HTML: what each part says, what is left out, and that nothing in it is read as markup. */
 import { describe, expect, test } from "bun:test";
-import type { Day, DayAlerts, DaySave, DayStory } from "../../today/day.ts";
+import type { Day, DayAlerts, DaySave, DayShelf, DayStory } from "../../today/day.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
 import { renderDayPage, type DayPlace } from "./day-page.ts";
 
@@ -11,7 +11,7 @@ const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unl
 const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
   day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
-  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, ...over,
+  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, follows: [], needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
 });
 const drafts = (...names: string[]) => names.map((name) => ({ name, drafts: 1 }));
 const save = (title: string, over: Partial<DaySave> = {}): DaySave => ({
@@ -19,7 +19,11 @@ const save = (title: string, over: Partial<DaySave> = {}): DaySave => ({
 });
 const story = (headline: string, over: Partial<DayStory> = {}): DayStory => ({ headline, url: "https://x.com/ann/status/1", posts: 1, accounts: ["ann"], ...over });
 
-const html = (over: Partial<Day>, place = PLACE) => /<main[^]*<\/main>/.exec(renderDayPage(day(over), place))![0];
+const whole = (over: Partial<Day> = {}, place = PLACE, shelf: DayShelf | null = null) => {
+  const { first, rest } = renderDayPage(day(over), place);
+  return first + rest(shelf);
+};
+const html = (over: Partial<Day>, place = PLACE, shelf: DayShelf | null = null) => /<main[^]*<\/main>/.exec(whole(over, place, shelf))![0];
 const text = (over: Partial<Day>) => html(over).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const hrefs = (h: string) => [...h.matchAll(/href="([^"]*)"/g)].map((m) => m[1]!);
 
@@ -203,6 +207,71 @@ test("muninn itself: the failed runs, and a line only when a watcher is late; ea
   expect(hrefs(html({ lateWatchers: 1 }))).toEqual(expect.arrayContaining(["/traces", "/status#schedules-watchers"]));
 });
 
+describe("beside the day", () => {
+  const older = (over: Partial<DayShelf> = {}): DayShelf => ({ title: "Cranes", text: "They lift.", relPath: "sources/Cranes.md", saved: `${YEAR}-02-12`, slide: null, because: null, ...over });
+  const slide = { picture: "/api/frames/youtube/harbour_-01/754.jpg", second: 754, watch: "https://www.youtube.com/watch?v=harbour_-01&t=754s" };
+  const theme = { id: "tides", name: "Tides", week: 4, normal: 2 };
+  const lead = { lead: save("Lead"), also: [save("Tides")] };
+  const withAll: Partial<Day> = {
+    saves: lead, news: { ...empty, fresh: [story("new")] }, ...alerts({ urgent: [{ sender: "Ann", text: "Storm" }] }),
+    follows: [theme], needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }],
+  };
+  const headings = (h: string) => [...h.matchAll(/<h2>([^]*?)<\/h2>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+
+  test("the parts in order: the day in the main column, the rest beside it", () => {
+    const [main, beside] = html(withAll, PLACE, older()).split('<aside class="day-beside">');
+    expect(headings(main!)).toEqual(["Lead", "Also saved", "From X"]);
+    expect(headings(beside!)).toEqual(["Waits for you", "What you follow", "From the shelf", "Where the wiki needs you", "muninn itself"]);
+  });
+  test("nothing waits for the shelf but what stands below it", () => {
+    const { first, rest } = renderDayPage(day(withAll), PLACE);
+    expect(headings(first)).toEqual(["Lead", "Also saved", "From X", "Waits for you", "What you follow"]);
+    expect(headings(rest(null))).toEqual(["Where the wiki needs you", "muninn itself"]);
+  });
+  test("on a quiet day the shelf leads: only the heading goes before it, and nothing is said twice", () => {
+    const { first, rest } = renderDayPage(day({ quiet: true, news: { ...empty, fresh: [story("new")] } }), PLACE);
+    expect(first).toContain("<h1>");
+    expect(first).not.toContain("<h2>");
+    const led = rest(older({ because: "Cranes & co", slide }));
+    expect(headings(led)).toEqual(["Cranes", "From X", "muninn itself"]);
+    expect(led.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("Slide at 12:34 A quiet day, so one from the shelf · saved 12 February Cranes They lift. Picked because of this day's news: Cranes &amp; co");
+    expect(led).toContain('<h2><a href="/wiki?wiki=harbour&amp;relPath=sources%2FCranes.md">Cranes</a></h2>');
+    expect(led).not.toContain("Nothing was saved");
+    expect(rest(null)).toContain("Nothing was saved on this day.");
+    expect(rest(null)).not.toContain("quiet day");
+    const waits = html({ quiet: true, saves: { lead: null, also: [save("Waits", { relPath: null, noPage: "waiting" })] } }, PLACE, older({ because: "new" }));
+    expect(headings(waits)).toEqual(["Cranes", "Saved", "muninn itself"]);
+  });
+  test("the shelf: when it was saved, with the year when it is another, its slide, its title and its first sentences", () => {
+    const said = (shelf: DayShelf, over: Partial<Day> = {}) => /<h2>From the shelf<\/h2>([^]*?)<\/section>/.exec(html({ saves: lead, ...over }, PLACE, shelf))![1]!;
+    expect(said(older({ slide }))).toContain('<img src="/api/frames/youtube/harbour_-01/754.jpg" alt="Slide at 12:34 from Cranes" loading="lazy">');
+    expect(said(older())).toContain('<h3><a href="/wiki?wiki=harbour&amp;relPath=sources%2FCranes.md">Cranes</a></h3>');
+    expect(said(older())).toContain("<p>They lift.</p>");
+    expect(said(older())).toContain("Saved 12 February. The older page closest to this day's first story.");
+    expect(said(older({ saved: `${YEAR - 1}-12-01` }))).toContain(`Saved 1 December ${YEAR - 1}.`);
+    expect(said(older(), { today: true, next: null })).toContain("closest to today's first story.");
+    expect(html({ saves: lead })).not.toContain("From the shelf");
+  });
+  test("what the owner follows: the number, and a bar with a mark at a normal week", () => {
+    const h = html({ follows: [theme, { id: "lamps", name: "Lamps", week: 1, normal: 5 }, { id: "a b", name: "New", week: 2, normal: 0 }] });
+    const rows = [.../<ul class="day-follows">([^]*?)<\/ul>/.exec(h)![1]!.matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!);
+    expect(rows.map((x) => x.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())).toEqual(["Tides 4", "Lamps 1", "New (new) 2"]);
+    expect(rows.map((x) => [/<i style="width: ([^"]*)"/.exec(x)?.[1], /<u style="left: ([^"]*)"/.exec(x)?.[1], /aria-label="([^"]*)"/.exec(x)?.[1]])).toEqual([
+      ["80.0%", "40.0%", "A normal week has 2 new pages."], ["20.0%", "100.0%", "A normal week has 5 new pages."], ["40.0%", undefined, "A normal week has 0 new pages."],
+    ]);
+    expect(rows[2]).toContain('<a href="/wiki?wiki=harbour&amp;effort=a%20b">New</a> (new)');
+    expect(h).toContain("New pages in the 7 days up to this day. The mark is a normal week for that theme.");
+    expect(html({ today: true, next: null, follows: [theme] })).toContain("New pages in the last 7 days. The mark");
+    expect(html({ follows: [{ ...theme, week: 0, normal: 0.25 }] })).toContain('width: 0.0%"></i><u style="left: 25.0%"');
+  });
+  test("where the wiki needs the owner: a link and how many sources", () => {
+    const h = html({ needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }, { title: "No page for lamps", relPath: "sources/Lamps.md", sources: 1 }, { title: "Old", relPath: "a.md", sources: 0 }] });
+    expect(/needs you<\/h2>\s*<ul>([^]*?)<\/ul>/.exec(h)![1]).toBe('<li><a href="/wiki?wiki=harbour&amp;relPath=concepts%2FTides.md">Tides differ</a> · 4 sources</li><li><a href="/wiki?wiki=harbour&amp;relPath=sources%2FLamps.md">No page for lamps</a> · 1 source</li><li><a href="/wiki?wiki=harbour&amp;relPath=a.md">Old</a></li>');
+    expect(html({})).not.toContain("needs you");
+    expect(html({})).not.toContain("What you follow");
+  });
+});
+
 test("a part that could not be read says so, a day with no save too, and an empty part is left out", () => {
   expect(text({})).toContain("Nothing was saved on this day.");
   expect(html({}).match(/<h2>/g)).toHaveLength(1);
@@ -217,19 +286,22 @@ test("every value is text, never markup", () => {
   const bad = `<script>alert("1")</script>'`;
   const url = `https://example.com/"><script>`;
   const slide = { picture: url, second: 1, watch: url };
+  const shelf = { title: bad, text: bad, relPath: bad, saved: `${YEAR}-02-12`, slide, because: bad };
   const h = html({
     saves: { lead: save(bad, { text: bad, url, slide }), also: [save(bad, { text: bad, slide })] },
     news: { fresh: [story(bad, { accounts: [bad], url })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], compared: true },
     drafts: drafts(bad),
     ...alerts({ urgent: [{ sender: bad, text: bad }], mails: [{ sender: bad, text: bad }], others: [{ from: bad, text: bad }] }),
-  }, { wiki: bad, owner: bad, bot: bad });
-  expect(h).not.toContain("<script");
-  expect(h.match(/<img[^>]*>/g)!.every((i) => /^<img src="[^"<]*" alt="[^"<]*"(?: loading="lazy")?>$/.test(i))).toBe(true);
-  expect(hrefs(h).every((x) => !/[<>]/.test(x))).toBe(true);
+    follows: [{ id: bad, name: bad, week: 1, normal: 1 }], needs: [{ title: bad, relPath: bad, sources: 1 }],
+  }, { wiki: bad, owner: bad, bot: bad }, shelf);
+  const quietDay = html({ quiet: true }, { wiki: bad, owner: bad }, shelf);
+  expect(h + quietDay).not.toContain("<script");
+  expect((h + quietDay).match(/<img[^>]*>/g)!.every((i) => /^<img src="[^"<]*" alt="[^"<]*"(?: loading="lazy")?>$/.test(i))).toBe(true);
+  expect(hrefs(h + quietDay).every((x) => !/[<>]/.test(x))).toBe(true);
 });
 
 test("an old bookmark to a section of the status page is sent on, any other is not", () => {
-  const script = /<script>([^]*?)<\/script>/.exec(renderDayPage(day(), PLACE))![1]!;
+  const script = /<script>([^]*?)<\/script>/.exec(whole())![1]!;
   const sentTo = (hash: string) => {
     const to: string[] = [];
     new Function("location", "addEventListener", script)({ hash, replace: (url: string) => to.push(url) }, () => {});

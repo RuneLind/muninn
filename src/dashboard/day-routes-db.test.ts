@@ -1,6 +1,6 @@
 /** Where `/` is the day and where it stays the old page, by profile, role and bots, and what the menu says there. */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
@@ -17,8 +17,11 @@ import { makeWatcher } from "../test/fixtures.ts";
 import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { fixtureThemeMap } from "../test/theme-map-fixture.ts";
 import { daySources } from "../today/day.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
+import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { __resetWikiCacheForTest } from "../wiki/store.ts";
 import { assembleAttention } from "./home-attention.ts";
 import { createDashboardRoutes } from "./routes.ts";
 import { renderNav } from "./views/shared-styles.ts";
@@ -55,7 +58,7 @@ afterEach(() => {
 
 const CONFIG = { dashboardPort: 3010, chatTextRetention: { days: 30 } };
 type Profile = "default" | "nais";
-function app(profile: Profile = "default", role?: "user" | "admin"): Hono {
+function app(profile: Profile = "default", role?: "user" | "admin", over: Partial<Config> = {}): Hono {
   const hono = new Hono();
   if (role) {
     hono.use("*", async (c, next) => {
@@ -63,7 +66,7 @@ function app(profile: Profile = "default", role?: "user" | "admin"): Hono {
       await next();
     });
   }
-  hono.route("/", createDashboardRoutes({ ...CONFIG, profile } as unknown as Config));
+  hono.route("/", createDashboardRoutes({ ...CONFIG, profile, ...over } as unknown as Config));
   return hono;
 }
 const isDay = (html: string) => html.includes('<main class="day">');
@@ -172,7 +175,103 @@ test("the state of muninn, and for how long news is kept, come from the database
   expect(await get("/?day=2024-06-09")).toContain("News is kept for 30 days.");
 });
 
+describe("the page from the shelf", () => {
+  const wikiPage = (bot: string, name: string, created: string, text: string) =>
+    writeFileSync(path.join(wikis, bot, "sources", `${name}.md`), `---\ntitle: ${name}\ntype: source\ncreated: ${created}\nurl: https://example.com/${encodeURIComponent(name)}\n---\n\n${text}\n`);
+  let asked: string[] = [];
+  let gate: Promise<void> = Promise.resolve();
+  let open = () => {};
+  const search = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch: async (req) => {
+      asked.push(new URL(req.url).search);
+      await gate;
+      return Response.json({ results: [{ id: "sources/lead.md", relevance: 0.7 }, { id: "sources/older.md", relevance: 0.6 }] });
+    },
+  });
+  afterAll(() => search.stop(true));
+  const on = () => app("default", undefined, { knowledgeApiUrl: `http://127.0.0.1:${search.port}` });
+  beforeEach(async () => {
+    asked = [];
+    gate = Promise.resolve();
+    __resetWikiCacheForTest();
+    for (const bot of ["harbour", "meadow"]) {
+      wikiPage(bot, "lead", "2026-06-09", "The day's lead.");
+      wikiPage(bot, "older", "2026-02-12", `An older page of ${bot}.`);
+      await seed(bot, "2026-06-09", { status: "applied", targetPath: "sources/lead.md" });
+    }
+    writeFileSync(path.join(bots, "harbour", "config.json"), JSON.stringify({ wikiDir: path.join(wikis, "harbour"), wikiCollections: ["quay", "field"] }));
+  });
+  afterEach(() => __setReadonlyWikiRootsForTest());
+  /** The first load's search, and the read of the wiki before it, can take longer than a page waits. */
+  const loaded = async (from: Hono) => {
+    for (;;) {
+      const html = await get("/?day=2026-06-09", from);
+      if (html.includes("From the shelf")) return html;
+      await Bun.sleep(5);
+    }
+  };
+
+  test("comes from the wiki's first collection, and is searched for once", async () => {
+    const from = on();
+    const html = await loaded(from);
+    expect(html).toContain("An older page of harbour.");
+    expect(html).toContain("Saved 12 February");
+    await get("/?day=2026-06-09", from);
+    expect(asked).toEqual(["?q=lead+%E2%80%94+The+day%27s+lead.&limit=10&collection=quay&rerank=false"]);
+  });
+  test("the rest of the page is sent before the answer", async () => {
+    const from = on();
+    await loaded(from);
+    // Another day of the same process, so the wiki is read by now.
+    await seed("harbour", "2026-06-08", { status: "applied", targetPath: "sources/lead.md", sourceDocs: [{ collection: "videos", docId: "again", title: "Again", url: "https://example.com/again" }] });
+    gate = new Promise((resolve) => (open = resolve));
+    // The page's wait for the shelf, one second, never runs out here, so only the answer ends it.
+    const wait = setTimeout;
+    const endless = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: []) => wait(run, ms && ms <= 1_000 ? 1e8 : ms, ...rest)) as typeof setTimeout);
+    const reader = (await from.request("/?day=2026-06-08")).body!.getReader();
+    const piece = async () => new TextDecoder().decode((await reader.read()).value);
+    const first = await piece();
+    expect(first).toContain("The day&#39;s lead.");
+    expect(first).not.toMatch(/From the shelf|muninn itself|<\/html>/);
+    open();
+    const rest = await piece();
+    endless.mockRestore();
+    expect(rest).toContain("An older page of harbour.");
+    expect(rest).toContain("</html>");
+  });
+  test("a wiki without a collection, and one that is closed, are not searched", async () => {
+    expect(await get("/?day=2026-06-09&bot=meadow", on())).toContain("muninn itself");
+    __setReadonlyWikiRootsForTest([path.join(wikis, "harbour")]);
+    expect(await get("/?day=2026-06-09", on())).toContain("muninn itself");
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("the real sources", () => {
+  test("a theme map is read, another kind and no file are none, and half a file is an error without its text", async () => {
+    const file = path.join(wikis, "harbour", ".work-map.json");
+    const map = JSON.stringify(fixtureThemeMap());
+    const read = () => daySources.themeMap(path.join(wikis, "harbour"));
+    expect(await read()).toBeNull();
+    writeFileSync(file, map);
+    expect((await read())!.efforts).toHaveLength(5);
+    writeFileSync(file, map.slice(0, -20));
+    expect(await read().catch((err) => [err.code, err.message])).toEqual(["unreadable", "no map in the map file"]);
+    const coverage = { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 28, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] };
+    writeFileSync(file, JSON.stringify({ version: 1, wiki: "w", runAtMs: 1, model: "m", coverage, summary: "", needsYou: [], efforts: [], themes: [], loose: [] }));
+    expect(await read()).toBeNull();
+    rmSync(file);
+  });
+  test("the wiki as it was last read, however old, without reading it", async () => {
+    __resetWikiCacheForTest();
+    const root = path.join(wikis, "harbour");
+    expect(daySources.lastIndex(root)).toBeNull();
+    const read = await daySources.index(root);
+    const now = spyOn(Date, "now").mockReturnValue(Date.now() + 86_400_000);
+    expect(daySources.lastIndex(root)).toBe(read);
+    now.mockRestore();
+  });
   test("the owner's time zone, and Oslo's without an owner", async () => {
     expect(await daySources.owner("harbour")).toEqual({ userId: null, timeZone: "Europe/Oslo" });
     await setBotDefaultUser("harbour", "u1");

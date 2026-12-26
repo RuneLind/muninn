@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { stream } from "hono/streaming";
 import { resolveServingProfile, type Config } from "../config.ts";
 import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "./route-groups.ts";
 import { sessionRole } from "../auth/guard.ts";
@@ -14,8 +15,10 @@ import { dayBots } from "./day-bot.ts";
 import { setHomeShowsDay } from "./home-day.ts";
 import { renderDayPage } from "./views/day-page.ts";
 import { assembleDay, daySources } from "../today/day.ts";
+import { createShelf, wikiSearch } from "../today/shelf.ts";
 import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
 import { getAllWatchers } from "../db/watchers.ts";
+import { isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { findWikiByRoot, getWikiRegistry } from "../wiki/registry-memo.ts";
 import { registerDataRoutes } from "./routes/data-routes.ts";
 import { registerTracesRoutes } from "./routes/traces-routes.ts";
@@ -80,17 +83,25 @@ export function createDashboardRoutes(config: Config): Hono {
   const userLanding = servesWikiReadSliceOnly(profile) ? "/wiki" : "/chat";
   const dayBot = dayBots(profile);
   setHomeShowsDay(() => dayBot() !== null);
+  const shelf = createShelf({ ...daySources, search: wikiSearch(config.knowledgeApiUrl) });
   app.get("/", async (c) => {
     if (sessionRole(c) === "user") return c.redirect(startWikiHref(profile) ?? userLanding, 302);
     const asked = c.req.query("bot");
     const bot = dayBot(asked);
     if (!bot) return c.html(await renderDashboardPage());
+    const entry = findWikiByRoot(getWikiRegistry(), bot.wikiDir);
+    // As the reader's «Similar» does: a closed wiki is not searched.
+    const collection = (entry && !isReadonlyWikiRoot(entry.root) && entry.collections?.[0]) || null;
     const day = await assembleDay(
-      { bot, wanted: c.req.query("day"), now: Date.now(), newsDays: heldAlertDays(config) },
-      { ...daySources, lateWatchers: async () => (await getAllWatchers()).filter((w) => isWatcherStale(w, Date.now())).length },
+      { bot, collection, wanted: c.req.query("day"), now: Date.now(), newsDays: heldAlertDays(config) },
+      { ...daySources, shelf, lateWatchers: async () => (await getAllWatchers()).filter((w) => isWatcherStale(w, Date.now())).length },
     );
-    const wiki = findWikiByRoot(getWikiRegistry(), bot.wikiDir)?.name ?? bot.name;
-    return c.html(renderDayPage(day, { wiki, owner: bot.name, bot: bot.name === asked ? asked : undefined }));
+    const { first, rest } = renderDayPage(day, { wiki: entry?.name ?? bot.name, owner: bot.name, bot: bot.name === asked ? asked : undefined });
+    c.header("Content-Type", "text/html; charset=UTF-8");
+    return stream(c, async (out) => {
+      await out.write(first);
+      await out.write(rest(await day.shelf));
+    });
   });
   // The old first page: at `/` too, where that does not show the day.
   app.get("/status", async (c) => c.html(await renderDashboardPage()));

@@ -18,22 +18,29 @@ import { plainText } from "../format/claims.ts";
 import { parseBlocks } from "../format/markdown-ast.ts";
 import { sentenceBreaks } from "../format/report-top.ts";
 import { getLog } from "../logging.ts";
-import { shortCode } from "../observability/logged-error.ts";
 import { frameUrlPath } from "../summaries/frames.ts";
 import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
 import { byScore, countPosts, failedTestRun, linkKey, MAIL_FROM, type DigestAlert } from "../watchers/alert-digest.ts";
 import { knownTimeZone, localDay, startOfDay } from "../watchers/digest-slots.ts";
 import { findStories, hasStory, type Embed } from "../watchers/digest-stories.ts";
 import { readAlerts } from "../watchers/format-alerts.ts";
+import { getWikiIndex, lastWikiIndex } from "../wiki/store.ts";
+import { readMapFile } from "../wiki/work-map/map-file.ts";
 import { addDays } from "../wiki/work-map/theme-digest.ts";
+import type { ThemeMap } from "../wiki/work-map/theme-schema.ts";
+import { WORK_MAP_FILE } from "../wiki/work-map/write.ts";
+import { followedThemes, wikiNeeds, type FollowedTheme, type WikiNeed } from "./beside.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
 import { atWord, firstSentences, opening, watchUrl } from "./caption.ts";
-import { pickBestSave, readPage, savedVideo, titleAndBody, type Save } from "./saves.ts";
+import { httpUrl, kindOf } from "./facts.ts";
+import { pickBestSave, readPage, savedVideo, titleAndBody, type Save, type SavedVideo } from "./saves.ts";
+import type { Shelf, ShelfSources } from "./shelf.ts";
 
 const log = getLog("today", "day");
 
 const LEAD_TEXT = 420;
 const CARD_TEXT = 190;
+const SHELF_TEXT = 170;
 const LINE_TEXT = 160;
 const TITLE_TEXT = 200;
 const DAY_MS = 86_400_000;
@@ -99,6 +106,17 @@ export interface DayAlerts {
   sentUnread: boolean;
 }
 
+/** An older page of the wiki that belongs to the day (`shelf.ts`). */
+export interface DayShelf {
+  title: string;
+  text: string;
+  relPath: string;
+  saved: string; // "2026-09-12"
+  slide: DaySlide | null;
+  /** The headline it was picked by on a day without a lead; null when it was picked by the lead. */
+  because: string | null;
+}
+
 export interface Day {
   day: string; // "2026-12-25"
   /** The owner's date now. */
@@ -117,6 +135,13 @@ export interface Day {
   /** How many runs failed in the last 24 hours. */
   failedRuns: number | null;
   lateWatchers: number | null;
+  /** From the wiki's theme map; empty without one, or where the map cannot say it of this day. */
+  follows: FollowedTheme[];
+  needs: WikiNeed[];
+  /** The only part that can come later than the others. Null when nothing fits, or in time. It never rejects. */
+  shelf: Promise<DayShelf | null>;
+  /** No save of the day has a page, so the page from the shelf leads. Not so when one has a page that cannot be read here. */
+  quiet: boolean;
 }
 
 /** Where a day comes from. Tests pass their own. */
@@ -132,6 +157,12 @@ export interface DaySources {
   failedRuns(): Promise<number>;
   lateWatchers(): Promise<number>;
   embed: Embed;
+  /** Null when the wiki has no map, or one of another kind. */
+  themeMap(wikiDir: string): Promise<ThemeMap | null>;
+  /** The wiki as it was last read, and as it is now: reading it takes seconds, so the page never waits for that. */
+  lastIndex: ShelfSources["lastIndex"];
+  index: ShelfSources["index"];
+  shelf: Shelf;
 }
 
 const MAX_VECTORS = 2_000;
@@ -158,7 +189,7 @@ export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
   };
 }
 
-export const daySources: Omit<DaySources, "lateWatchers"> = {
+export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
   owner: async (botName) => {
     const userId = await getBotDefaultUser(botName);
     return { userId, timeZone: userId === null ? "Europe/Oslo" : (await getUserSettings(userId)).timezone };
@@ -171,13 +202,15 @@ export const daySources: Omit<DaySources, "lateWatchers"> = {
   drafts: async (botName) => (await listWikiProposalsByStatus(botName, "draft")).map((p) => p.targetPath),
   failedRuns: countFailedRuns,
   embed: rememberVectors((text) => generateEmbedding(text)),
+  themeMap: async (wikiDir) => {
+    const text = await readPage(join(wikiDir, WORK_MAP_FILE));
+    const stored = text === null ? null : readMapFile(text);
+    if (text !== null && !stored) throw Object.assign(new Error("no map in the map file"), { code: "unreadable" });
+    return stored?.kind === "themes" ? stored.map : null;
+  },
+  lastIndex: (wikiDir) => lastWikiIndex(wikiDir),
+  index: (wikiDir) => getWikiIndex({ root: wikiDir }),
 };
-
-/** What the log says of an error: only its kind, because its text can hold a page's name or a subject. */
-function kindOf(err: unknown): string {
-  const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
-  return [name, code].map(shortCode).filter(Boolean).join(" ") || "error";
-}
 
 async function inTime<T>(answer: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -193,13 +226,15 @@ async function inTime<T>(answer: Promise<T>): Promise<T> {
 
 export interface DayRequest {
   bot: Pick<BotConfig, "name"> & { wikiDir: string };
+  /** Where the bot's wiki is searched for the shelf, or null for nowhere. */
+  collection: string | null;
   /** As written in the address; anything but a date gives the default. */
   wanted?: string;
   now: number;
   newsDays: number;
 }
 
-export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, sources: DaySources): Promise<Day> {
+export async function assembleDay({ bot, collection, wanted, now, newsDays }: DayRequest, sources: DaySources): Promise<Day> {
   /** Null when `read` fails or takes too long. */
   const part = async <T>(name: string, read: () => Promise<T>): Promise<T | null> => {
     try {
@@ -240,12 +275,20 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
   // Without an owner nothing says whose alerts these are, and nobody is shown another person's mails.
   const userId = owner?.userId ?? null;
   const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : part(name, () => read(userId)));
-  const [held, sent, drafts, failedRuns, lateWatchers] = await Promise.all([
+  const [held, sent, drafts, failedRuns, lateWatchers, map] = await Promise.all([
     ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOfDay(addDays(day, -TOLD_DAYS), timeZone), to)),
     ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to)),
     day >= yesterday ? part("drafts", () => sources.drafts(bot.name)) : [],
     part("failed runs", sources.failedRuns),
     part("watchers", sources.lateWatchers),
+    part("theme map", async () => {
+      const map = await sources.themeMap(bot.wikiDir);
+      if (!map) return null;
+      const pages = sources.lastIndex(bot.wikiDir);
+      // Read before the map was made, it lacks pages the map counts.
+      if (!pages || pages.scannedAt < map.runAtMs) return "wiki not read";
+      return { follows: followedThemes(map, pages, day), needs: day >= yesterday ? wikiNeeds(map, pages, day) : [] };
+    }),
   ]);
   const rows = held?.filter((r) => r.queuedAt >= from) ?? [];
   let news: DayNews | null = null;
@@ -264,6 +307,10 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
     };
   }
   const next = addDays(day, 1);
+  const shown = saves && leadAndRest(saves);
+  const quiet = shown !== null && !shown.lead && shown.also.every((s) => s.noPage === "waiting");
+  // Begun last, because it keeps the whole program busy.
+  if (map === "wiki not read") sources.index(bot.wikiDir).catch(() => {});
   return {
     day,
     now: today,
@@ -271,14 +318,26 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
     previous: addDays(day, -1),
     next: day === today ? null : { day: next, today: next === today },
     timeZone,
-    saves: saves && leadAndRest(saves),
+    saves: shown,
     news,
     newsKeptDays: held && rows.length === 0 && from < now - newsDays * DAY_MS ? newsDays : null,
     alerts: { ...alertsOf(rows, sent ?? []), heldUnread: held === null, sentUnread: sent === null },
     drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
     failedRuns,
     lateWatchers,
+    follows: [],
+    needs: [],
+    ...(typeof map === "object" ? map : null),
+    quiet,
+    shelf: shown?.lead || quiet ? fromShelf(shown?.lead?.relPath ?? null, news?.fresh.map((s) => s.headline) ?? []) : Promise.resolve(null),
   };
+
+  async function fromShelf(lead: string | null, headlines: string[]): Promise<DayShelf | null> {
+    const found = await sources.shelf({ botName: bot.name, wikiDir: bot.wikiDir, collection, day: day!, lead, headlines }, (relPath, url) => readOlder(relPath, url, bot, sources));
+    if (!found) return null;
+    const { relPath, saved, because, page } = found;
+    return { relPath, saved, because, ...page, text: firstSentences(page.text, lead === null ? LEAD_TEXT : SHELF_TEXT) };
+  }
 }
 
 const pageName = (path: string) => basename(path, extname(path));
@@ -288,9 +347,6 @@ const titleText = (raw: string) => atWord(plainText(raw) || raw.trim(), TITLE_TE
 
 /** A title, a link or an id from stored JSON, which can hold anything. */
 const stored = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
-
-const httpUrl = (url: string | null | undefined): string | null =>
-  url && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? new URL(url).href : null;
 
 interface ReadSave {
   shown: DaySave;
@@ -309,7 +365,7 @@ async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, w
     video ? inTime(sources.slides(video.source, video.id, undefined, failed)).catch(failed) : null,
   ]);
   const second = slides ? bestSlide(slides) : null;
-  const slide = video && second !== null ? { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second) } : null;
+  const slide = video && slideAt(video, second);
   if (markdown == null) {
     const title = titleText(stored(doc?.title) || pageName(targetPath));
     return { shown: { title, text: "", relPath: null, noPage: status === "applied" ? "gone" : "waiting", url, savedAt: addedAt, slide }, body: "", rated: null };
@@ -321,6 +377,26 @@ async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, w
     rated: video && slides && slides.size > 0 ? { video, docId: stored(doc?.docId), addedAt, slides, ...page } : null,
   };
 }
+
+const slideAt = (video: SavedVideo, second: number | null): DaySlide | null =>
+  second === null ? null : { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second) };
+
+/** Null when the page is gone or cannot be read. */
+async function readOlder(relPath: string, url: string, bot: DayRequest["bot"], sources: DaySources): Promise<{ title: string; text: string; slide: DaySlide | null } | null> {
+  const failed = (err: unknown) => void log.warn("A page or a slide file from the shelf could not be read: {kind}", { botName: bot.name, kind: kindOf(err) });
+  const video = savedVideo(url);
+  const [markdown, slides] = await Promise.all([
+    inTime(sources.page(join(bot.wikiDir, relPath))).catch(failed),
+    video ? inTime(sources.slides(video.source, video.id, undefined, failed)).catch(failed) : null,
+  ]);
+  if (markdown == null) return null;
+  const { title, body } = titleAndBody(markdown, relPath);
+  return { title: titleText(title), text: opening(parseBlocks(withoutSourceLines(body))), slide: video && slideAt(video, slides ? bestSlide(slides) : null) };
+}
+
+/** Some older pages begin with a paragraph that only says where they come from: an address, and no sentence. */
+const withoutSourceLines = (body: string) =>
+  body.split(/\n\s*\n/).filter((p) => !/https?:/.test(p) || /[.!?]["')»*_]*(?:\s|$)/.test(p.replace(/https?:\S+/g, ""))).join("\n\n");
 
 /** The lead is the best save by its slide, or by the figures on its page when no save has a slide. */
 function leadAndRest(saves: readonly ReadSave[]): { lead: DaySave | null; also: DaySave[] } {
@@ -388,5 +464,9 @@ function mailOf(alert: string): DayMail {
   return { sender: senderName(sender ?? ""), text: rest ?? text };
 }
 
-/** The name in «Name <address>», or the address when there is no name. */
-const senderName = (raw: string) => raw.replaceAll('"', "").trim().replace(/(?!^)\s*<[^<>]*>/, "").replace(/[<>]/g, "").trim();
+/** The names in «Name <address>», or the first address when there is no name. */
+function senderName(raw: string): string {
+  const sender = raw.replaceAll('"', "");
+  const name = sender.replace(/\s*<[^<>]*>/g, "").replace(/[<>]/g, "").replace(/^[\s,]+|[\s,]+$/g, "");
+  return /[\p{L}\p{N}]/u.test(name.replace(/\(.*?\)/g, "")) ? name : (/<\s*([^<>\s][^<>]*)>/.exec(sender)?.[1]!.trim() ?? name);
+}

@@ -1,9 +1,10 @@
 /**
  * The page for a day (`/`): how it stands at two widths and in two themes, its
- * day links and keys, an old bookmark, a page and a source that cannot be read.
+ * day links and keys, an old bookmark, a page and a source that cannot be read, and
+ * the column beside the day, with a stand-in for the search.
  *
  * Boots its own muninn with a throwaway bot, a wiki on disk and a home folder of
- * its own, which holds the slides. The rows are two and three days old, so no
+ * its own, which holds the slides. The rows are two to four days old, so no
  * test depends on what is saved today.
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
@@ -11,12 +12,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
+import { fixtureTheme, fixtureThemeMap } from "../src/test/theme-map-fixture.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 
 const PORT = e2ePort("day-page");
@@ -24,6 +28,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const BOT = "e2edayharbour";
 const USER = "e2e-day-page";
 const VIDEO = "harbour_-01";
+const OLD_VIDEO = "harbour_-02";
 const DAY_MS = 86_400_000;
 /** Noon in Oslo or an hour from it, so a row is on its day in summer and winter. */
 const noon = (daysAgo: number) => new Date(`${dayName(daysAgo)}T11:00:00Z`);
@@ -31,9 +36,12 @@ const dayName = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY_MS).toI
 const FULL = dayName(2);
 /** One of its saves cannot be read: a folder stands where the page should be. The rest has words without a space. */
 const BROKEN = dayName(3);
+/** Nothing was saved, and there was news. */
+const QUIET = dayName(4);
 const LONG = "harbour".repeat(72);
 
 let muninn: ChildProcess | undefined;
+let search: Server | undefined;
 let root = "";
 let sql: ReturnType<typeof postgres> | undefined;
 
@@ -45,21 +53,32 @@ test.beforeAll(async ({ browser }) => {
   root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-day-page-"));
   const bot = path.join(root, "bots", BOT);
   const wikiDir = path.join(root, "wiki");
-  const frames = path.join(root, "home", ".muninn", "frames", "youtube", VIDEO);
-  for (const dir of [bot, path.join(wikiDir, "sources", "Broken.md"), frames]) mkdirSync(dir, { recursive: true });
+  const framesOf = (video: string) => path.join(root, "home", ".muninn", "frames", "youtube", video);
+  const [frames, oldFrames] = [framesOf(VIDEO), framesOf(OLD_VIDEO)];
+  for (const dir of [bot, path.join(wikiDir, "sources", "Broken.md"), frames, oldFrames]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(bot, "CLAUDE.md"), "# e2e day bot\n");
-  writeFileSync(path.join(bot, "config.json"), JSON.stringify({ wikiDir }));
+  writeFileSync(path.join(bot, "config.json"), JSON.stringify({ wikiDir, wikiCollections: ["harbour"] }));
   const page = (name: string, text: string, title = name) => writeFileSync(path.join(wikiDir, "sources", `${name}.md`), `# ${title}\n\n${text}\n`);
   page("Harbour cranes", "Four small cranes empty a ship faster than two large ones. The gain is less waiting: 12, 34, 56 and 78 minutes.");
   page("Tide tables", "A tide table says when the water is high.");
   page("Long words", `A ${LONG} and 12 more.`, LONG);
   page("Longer words", `The ${LONG}.`, LONG);
+  writeFileSync(path.join(wikiDir, "sources", "Old quay.md"), `---\ntitle: Old quay\ntype: source\ncreated: ${dayName(100)}\nurl: https://www.youtube.com/watch?v=${OLD_VIDEO}\n---\n\nThe old quay had two cranes. ${"It was built of stone and stood for a long time. ".repeat(12)}\n`);
+  const pages = [1, 2, 3, 12].map((ago) => {
+    writeFileSync(path.join(wikiDir, "sources", `Theme ${ago}.md`), `---\ntype: source\ncreated: ${dayName(ago)}\n---\n\nA page.\n`);
+    return { id: `sources/Theme ${ago}.md`, role: "source" as const };
+  });
+  const themes = [fixtureTheme("cranes", { name: "Cranes, quays and how ships are emptied", pages }), fixtureTheme("long", { name: LONG, pages: pages.slice(3) }), fixtureTheme("new", { name: "Lamps", pages: pages.slice(2, 3) })];
+  writeFileSync(path.join(wikiDir, ".work-map.json"), JSON.stringify(fixtureThemeMap({ runAtMs: Date.now(), efforts: themes })));
   const canvas = await browser.newPage({ viewport: { width: 640, height: 360 } });
   await canvas.setContent('<body style="font: 28px Georgia; background: #f7f3e8; padding: 24px"><h1>Lifting plan</h1><p>Two large: 78 minutes</p><p>Four small: 34 minutes</p>');
   const slide = await canvas.screenshot({ type: "jpeg", path: path.join(frames, "754.jpg") });
   await canvas.close();
   const lines = [["Lifting plan", 40, 60, 500, 90], ["Two large: 78 minutes", 40, 400, 500, 60], ["Four small: 34 minutes", 40, 520, 500, 60]];
-  writeFileSync(path.join(frames, "text.json"), JSON.stringify({ v: 1, slides: { 754: { bytes: slide.length, lines } } }));
+  for (const dir of [frames, oldFrames]) {
+    writeFileSync(path.join(dir, "754.jpg"), slide);
+    writeFileSync(path.join(dir, "text.json"), JSON.stringify({ v: 1, slides: { 754: { bytes: slide.length, lines } } }));
+  }
 
   sql = postgres(TEST_DB, { max: 2 });
   await clean();
@@ -90,8 +109,11 @@ test.beforeAll(async ({ browser }) => {
   await alert("anthropic", { headline: "Overview", url: "https://example.com/docs/en/harbour/files/overview" }, noon(2));
   await alert("email", { sender: "Harbour Office <office@example.com>", subject: "Berth 4 is free" }, noon(2));
   await alert("x", { headline: LONG, url: "https://x.com/keeper/status/98" }, noon(3));
+  await alert("x", { headline: "Fog lies on the water", url: "https://x.com/keeper/status/97" }, noon(4));
   await alert("x", { headline: "Swans rest on the quay", url: "https://x.com/keeper/status/99" }, noon(3));
 
+  search = createServer((_, res) => res.setHeader("content-type", "application/json").end(JSON.stringify({ results: [{ id: "sources/Old quay.md", relevance: 0.67 }] })));
+  await new Promise<void>((resolve) => search!.listen(0, "127.0.0.1", resolve));
   await assertPortFree(PORT);
   muninn = spawn("bun", ["run", "src/index.ts"], {
     cwd: path.resolve(import.meta.dirname, ".."),
@@ -105,16 +127,19 @@ test.beforeAll(async ({ browser }) => {
       SCHEDULER_ENABLED: "false",
       MUNINN_BOTS_DIR: path.join(root, "bots"),
       SUMMARIZER_BOT: BOT,
-      KNOWLEDGE_API_URL: "http://127.0.0.1:9",
+      KNOWLEDGE_API_URL: `http://127.0.0.1:${(search.address() as AddressInfo).port}`,
       CLAUDE_USAGE_URL: "http://127.0.0.1:9",
     },
     stdio: "ignore",
   });
   await waitForOwnServer(muninn, `${BASE}/api/live`);
+  // The first load goes on without the wiki, which is read behind it, and without a page from the shelf that comes late.
+  for (const day of [FULL, QUIET]) await expect.poll(async () => (await fetch(`${BASE}/?day=${day}`)).text(), { timeout: 60_000 }).toMatch(/What you follow[^]*Old quay|Old quay[^]*What you follow/);
 });
 
 test.afterAll(async () => {
   muninn?.kill("SIGTERM");
+  search?.close();
   try {
     if (sql) await clean();
   } finally {
@@ -151,7 +176,7 @@ for (const theme of ["light", "dark"]) {
       await open(page, FULL);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       expect(await page.locator("main :is(h1, h2, h3)").evaluateAll((all) => all.map((h) => `${h.tagName} ${h.textContent}`).slice(1))).toEqual([
-        "H2 Harbour cranes", "H2 Also saved", "H3 Tide tables", "H3 A film about lamps", "H2 From X", "H2 From Anthropic", "H2 Waits for you", "H2 muninn itself",
+        "H2 Harbour cranes", "H2 Also saved", "H3 Tide tables", "H3 A film about lamps", "H2 From X", "H2 From Anthropic", "H2 Waits for you", "H2 What you follow", "H2 From the shelf", "H3 Old quay", "H2 muninn itself",
       ]);
       const slide = page.getByRole("img", { name: "Slide at 12:34 from Harbour cranes" });
       await expect.poll(() => slide.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
@@ -182,13 +207,57 @@ for (const theme of ["light", "dark"]) {
           off: links.filter((a) => a.matches("a:not(.day-slide)") && off(a) > 2).map((a) => a.textContent),
           small: [...document.querySelectorAll("main *")].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 12).length,
           columns: getComputedStyle(document.querySelector(".day-cards")!).gridTemplateColumns.split(" ").length,
+          // WebKit centres no text of a link inside a multi-column box, also one of a single column; Chromium, which runs this, does.
+          list: getComputedStyle(document.querySelector(".day-list")!).columnCount,
         };
       });
-      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], off: [], columns: width === 375 ? 1 : 3 });
+      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], off: [], columns: width === 375 ? 1 : 3, list: width === 375 ? "auto" : "2" });
       if (width === 375) expect(seen.low).toEqual([]);
     });
   }
 }
+
+/** The headings from the top of the screen down, those of the column marked, each only once it is under the one before. */
+const downTheScreen = (page: Page) => page.evaluate(() => {
+  const all = [...document.querySelectorAll<HTMLElement>("main h2")].map((h) => ({ name: h.textContent!, top: h.getBoundingClientRect().top, left: h.getBoundingClientRect().left }));
+  return all.sort((a, b) => a.left - b.left || a.top - b.top).map((h) => h.name);
+});
+
+test("the column stands beside the day from 1000 px, and under it on anything narrower; on a phone what waits comes right after the lead", async ({ page }) => {
+  const main = ["Harbour cranes", "Also saved", "From X", "From Anthropic"];
+  const beside = ["Waits for you", "What you follow", "From the shelf", "muninn itself"];
+  const at = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    const box = (sel: string) => page.locator(sel).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width}`).toBe(0);
+    return { main: await box(".day-main"), aside: await box(".day-beside") };
+  };
+  await open(page, FULL);
+  for (const width of [1440, 1000]) {
+    const { main, aside } = await at(width);
+    expect(aside.width).toBe(312);
+    expect(aside.left).toBeGreaterThan(main.right);
+    expect(aside.top).toBe(main.top);
+  }
+  for (const width of [999, 721]) {
+    const { main, aside } = await at(width);
+    expect(aside.top).toBeGreaterThanOrEqual(main.bottom);
+    expect(aside.width).toBe(main.width);
+  }
+  await page.setViewportSize({ width: 720, height: 900 });
+  expect(await downTheScreen(page)).toEqual([main[0], beside[0], ...main.slice(1), ...beside.slice(1)]);
+});
+
+test("a day with nothing saved: a page from the shelf leads, and says which news it was picked by", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await open(page, QUIET);
+  const lead = page.locator(".day-lead");
+  await expect(lead.getByRole("heading", { name: "Old quay" })).toBeVisible();
+  await expect(lead).toContainText("Picked because of this day's news: Fog lies on the water");
+  await expect(page.locator(".day-beside")).not.toContainText("From the shelf");
+  expect((await downTheScreen(page))[0]).toBe("Old quay");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+});
 
 test("the day links and the arrow keys go one day at a time, but not from a field", async ({ page }) => {
   await open(page, FULL);
