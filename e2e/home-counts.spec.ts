@@ -351,6 +351,8 @@ test("choosing a bot fills the list again: its events, once, newest on top", asy
     expect(await list(page)).toEqual(expected());
     await talk(page);
     if (bot !== MEADOW) await expect.poll(() => list(page)).toEqual(expected());
+    // MEADOW's list never shows the turn, and the next bot's list is read once: the answer must be in by then.
+    else await expect.poll(async () => (await page.request.get(`${BASE}/api/activity`)).text()).toContain(harbour[0]!);
   }
   // The type buttons and the watcher filter still take rows out of view.
   await page.locator('#actFilters [data-filter="system"]').click();
