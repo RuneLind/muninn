@@ -807,9 +807,11 @@ function adoptJiraFilter(boot: boolean): void {
  *  render, so after a chip click a middle-click or copy-link would hand over
  *  the filter the reader had before it. Every crumb: the hidden breadcrumb
  *  keeps its old one while the effort page shows its own, and the effort
- *  page's Efforts links go to the same overview. */
+ *  page's Efforts links go to the same overview. The first page's panel has
+ *  links of the same kind: the chip rows, Back and Forward reach it here. */
 function refreshCrumbHref(): void {
   document.querySelectorAll(".wiki-bc-wiki, #wikiEffortPage [data-effort-home]").forEach((crumb) => crumb.setAttribute("href", currentStartUrl()));
+  refreshStartSide();
 }
 /**
  * Return to the overview from wherever the reader is — the breadcrumb's wiki
@@ -3248,6 +3250,8 @@ export function boot(): { dispose(): void } {
     const jiraBefore = filters.jira;
     adoptJiraFilter(true);
     if (filters.jira !== jiraBefore && !waitsForPages()) repaintForJira(false);
+    // With no list to repaint, the first page's panel still has links, and stands until the page asked for comes.
+    if (waitsForPages()) refreshStartSide();
     // Graph mode is URL state: Back and Forward restore it with the page.
     syncDisplayFromUrl();
     // A relPath URL round-trips collision-proof (and is what every in-reader

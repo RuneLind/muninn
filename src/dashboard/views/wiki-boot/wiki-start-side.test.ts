@@ -427,6 +427,57 @@ test("a new page list changes what is new", () => {
   expect(part("news").textContent).toContain("Oat");
 });
 
+const newsPage = (title: string, updated: string, created = "2025-01-01") => ({ title, relPath: `${title}.md`, created, updated, backlinkCount: 0 }) as WikiListing;
+const relOf = (el: Element) => el.getAttribute("data-relpath");
+
+test("a filter picked in the page list: the links are the same elements with the new address, an opened list and the focus stand", async () => {
+  draw();
+  await sleep(5);
+  part("notes").querySelector("details")!.open = true;
+  part("notes").querySelector("summary")!.focus();
+  const links = [...panel()!.querySelectorAll("a")];
+  const hrefOf = deps.hrefOf;
+  deps.hrefOf = (rel) => `${hrefOf(rel)}&project=bread`;
+  filters.project = "bread";
+  try {
+    mod.refreshStartSide();
+  } finally {
+    deps.hrefOf = hrefOf;
+  }
+  const now = [...panel()!.querySelectorAll("a")];
+  expect(now.map((a, i) => a === links[i])).toEqual(links.map(() => true));
+  expect(now.filter((a) => !a.getAttribute("href")!.includes("project=bread"))).toEqual([]);
+  expect(part("notes").querySelector("details")!.open).toBe(true);
+  expect(document.activeElement === part("notes").querySelector("summary")).toBe(true);
+});
+
+test("the list of what is new changes around a link in use: no link ever becomes one to another page, and the focus goes with the page", () => {
+  const lists: Record<string, WikiListing[]> = {
+    "one more day above": [newsPage("Oat", "2026-01-05"), newsPage("Rye", "2026-01-04"), newsPage("Bun", "2026-01-03")],
+    "its day has a page above it": [newsPage("Ale", "2026-01-04"), newsPage("Rye", "2026-01-04"), newsPage("Bun", "2026-01-03")],
+    "its day has a new page too": [newsPage("Oat", "2026-01-04", "2026-01-04"), newsPage("Rye", "2026-01-04"), newsPage("Bun", "2026-01-03")],
+    "the day above is gone": [newsPage("Rye", "2026-01-04")],
+    "it moved to another day": [newsPage("Bun", "2026-01-05"), newsPage("Rye", "2026-01-06")],
+  };
+  const first = [newsPage("Rye", "2026-01-04"), newsPage("Bun", "2026-01-03")];
+  for (const [what, list] of Object.entries(lists)) {
+    mod.__forgetStartSideForTest();
+    document.body.innerHTML = `<div id="articleWrap"></div><div id="connBody">${EMPTY}</div>`;
+    pages = what === "the day above is gone" ? [newsPage("Oat", "2026-01-05"), ...first] : first;
+    draw();
+    const links = [...part("news").querySelectorAll("a")];
+    const were = links.map(relOf);
+    const rye = links.find((a) => relOf(a) === "Rye.md")!;
+    rye.focus();
+    pages = list;
+    mod.refreshStartSide();
+    expect({ what, are: links.map(relOf) }).toEqual({ what, are: were });
+    expect({ what, focus: relOf(document.activeElement!), shown: document.activeElement!.isConnected }).toEqual({ what, focus: "Rye.md", shown: true });
+    // The very link, so also a press that has begun, unless its page changed day.
+    expect({ what, same: document.activeElement === rye }).toEqual({ what, same: what !== "it moved to another day" });
+  }
+});
+
 test("no room for the pane: under the areas, or the box without them, and it moves when the window does", () => {
   narrow = true;
   draw();

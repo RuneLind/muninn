@@ -1323,6 +1323,115 @@ test.describe("somebody in the group fag", () => {
     });
   }
 
+  /** What the panel's links say the page list is narrowed to: one line when they all say the same. */
+  const narrowedTo = (page: Page) =>
+    page.locator("#wikiStartSide a").evaluateAll((links) =>
+      [...new Set(links.map((a) => {
+        const p = new URL((a as HTMLAnchorElement).href).searchParams;
+        return `${p.get("project") ?? "-"} ${p.get("jira") ?? "-"}`;
+      }))].join("\n"),
+    );
+  /** A chip of the page list, also while its row is folded. */
+  const chip = (page: Page, which: string) => page.locator(`:is(#projectChips, #jiraChips) ${which}`).evaluate((el) => (el as HTMLElement).click());
+
+  for (const width of [1280, 390]) {
+    test(`a project or an issue picked and cleared while the first page stands, ${width} px: every link of the panel follows, and nothing moves`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await richList(page, Promise.resolve());
+      await page.goto(first(PORT));
+      await drawnInFull(page);
+      const side = page.locator("#wikiStartSide");
+      await expect(side).toContainText("2 svar venter");
+      await side.locator('[data-side="notes"] summary').first().click();
+      const stands = () => side.locator("a, summary, p, li").evaluateAll((els) => els.map((el) => `${el.textContent} ${el.getBoundingClientRect().top - document.getElementById("wikiStartSide")!.getBoundingClientRect().top}`));
+      const before = await stands();
+      expect(await narrowedTo(page)).toBe("- -");
+      for (const [which, now] of [['[data-project="plan"]', "plan -"], ['[data-jira="BAK-1"]', "plan BAK-1"], ['[data-project=""]', "- BAK-1"], ['[data-jira="BAK-1"]', "- -"]] as const) {
+        await chip(page, which);
+        expect({ which, now: await narrowedTo(page) }).toEqual({ which, now });
+        expect(await stands()).toEqual(before);
+      }
+    });
+  }
+
+  test("Back and Forward between two filters: the panel's links follow, and the one in use keeps the focus", async ({ page }) => {
+    await richList(page, Promise.resolve());
+    await page.goto(first(PORT));
+    await drawnInFull(page);
+    await page.evaluate(() => history.pushState(null, "", `${location.pathname}${location.search}&project=plan&jira=BAK-1`));
+    await page.locator('#wikiStartSide [data-side="news"] a').first().focus();
+    for (const [go, now] of [["goBack", "- -"], ["goForward", "plan BAK-1"], ["goBack", "- -"]] as const) {
+      await page[go]();
+      await expect.poll(() => narrowedTo(page)).toBe(now);
+      await expect(page.locator('#wikiStartSide [data-side="news"] a').first()).toBeFocused();
+    }
+  });
+
+  test("Back to a page that is slow to come, with no page list yet: the panel's links have that address's filter", async ({ page }) => {
+    await richList(page, new Promise<void>(() => {}));
+    await page.route("**/api/wiki/page?*", () => {});
+    await page.goto(`${first(PORT)}&project=plan`);
+    await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+    expect(await narrowedTo(page)).toBe("plan -");
+    await page.evaluate(() => {
+      const here = location.href;
+      history.replaceState(null, "", `${here.replace("&project=plan", "")}&relPath=bok%2FPlan.md`);
+      history.pushState(null, "", here);
+      history.back();
+    });
+    await expect.poll(() => narrowedTo(page)).toBe("- -");
+  });
+
+  for (const by of ["keyboard", "mouse"] as const) {
+    test(`late answers after a filter was picked, ${by}: the link in use stays the same one, and opens its page with the filter`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await richList(page, Promise.resolve());
+      const notes = await holdBack(page, ANSWERS.open);
+      const quiz = await holdBack(page, ANSWERS.quiz);
+      await page.goto(first(PORT));
+      await drawnInFull(page);
+      const side = page.locator("#wikiStartSide");
+      await expect(side).toContainText("Henter tallene …");
+      const link = side.locator('[data-side="news"]').getByRole("link", { name: "Surdeig" });
+      if (by === "keyboard") await link.focus();
+      else {
+        await link.hover();
+        await page.mouse.down();
+      }
+      await chip(page, '[data-project="plan"]');
+      notes("comes");
+      quiz("comes");
+      await expect(side).toContainText("9 merknader på 8 sider.");
+      await expect(side).toContainText("2 svar venter på at fag bekrefter dem.");
+      if (by === "keyboard") {
+        await expect(link).toBeFocused();
+        await page.keyboard.press("Enter");
+      } else await page.mouse.up();
+      await expect(page.locator("#articleWrap h1")).toHaveText("Surdeig");
+      expect(new URL(page.url()).searchParams.get("project")).toBe("plan");
+    });
+  }
+
+  test("a new page list puts a page above the link in use: the focus stays on that link, and Enter opens its page", async ({ page }) => {
+    let more = false;
+    await page.route("**/api/wiki/pages?*", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { pages: Record<string, unknown>[] };
+      if (more) Object.assign(body.pages.find((p) => p.relPath === "concepts/Kake 1.md")!, { updated: day(0) });
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.goto(first(PORT));
+    await drawnInFull(page);
+    const news = page.locator('#wikiStartSide [data-side="news"]');
+    await news.getByRole("link", { name: "Surdeig" }).focus();
+    more = true;
+    await comeBack(page);
+    await expect(news.locator("li").first()).toContainText("Oppdatert: Kake 1");
+    await expect(news.getByRole("link", { name: "Surdeig" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#articleWrap h1")).toHaveText("Surdeig");
+  });
+
   test("a new page list, read while the first page stands, changes what is new there", async ({ page }) => {
     let title = "";
     await page.route("**/api/wiki/pages?*", async (route) => {
