@@ -439,7 +439,7 @@ vertical, so a link that stays inside it still crosses a boundary: measured,
 `<root>/vimeo/77 → <root>/youtube/<id>` served the YouTube frame at a Vimeo
 address, on the alias too — which carries no source segment for a reader to
 notice it by. Stated residual: a HARDLINK planted under the root is invisible to
-`realpath` and still serves. The root has exactly TWO writers and neither makes
+`realpath` and still serves. The slides have exactly TWO writers and neither makes
 one: the one-time `migrateLegacyVimeoFramesRoot`, which renames a pre-existing
 tree in once at startup — and refuses a SYMLINKED legacy root, which would
 otherwise put a link at the served path — and `keepReferencedFrames` from then

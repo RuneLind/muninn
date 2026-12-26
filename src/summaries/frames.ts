@@ -51,13 +51,15 @@
  * summary REFERENCES are copied to `~/.muninn/frames/<source>/<id>/<sec>.jpg`
  * ({@link keepReferencedFrames}) — that is what `GET /api/frames/...` serves
  * (`src/dashboard/routes/frames-routes.ts`) — and the work dir is deleted with
- * the rest. **The root has exactly TWO writers**, and both matter to the
+ * the rest. **The slides have exactly TWO writers**, and both matter to the
  * route's containment guarantee: {@link migrateLegacyVimeoFramesRoot}, which
  * moves an arbitrary pre-existing tree in ONCE at startup (and refuses a
  * SYMLINKED legacy root for exactly that reason), and `keepReferencedFrames`
- * from then on, which writes plain files it copied itself.
+ * from then on, which writes plain files it copied itself. Beside the slides
+ * `slide-text.ts` writes their text, `text.json`, which the route does not serve.
  */
 
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -66,6 +68,7 @@ import { getLog } from "../logging.ts";
 import { inProtectedRegion, markdownCodeRegions } from "../format/markdown-ast.ts";
 import { frameBudgetFor } from "../video/media.ts";
 import { escapeRegExp } from "../utils/escape-regexp.ts";
+import { notifyFramesKept } from "./frames-kept.ts";
 
 const log = getLog("summaries", "frames");
 
@@ -506,6 +509,8 @@ export function referencedFrameSeconds(summary: string, source: FrameSource, id:
  * enforcement pass. Given one, the summary is not parsed again here, so the
  * pass that decided what may be served and the copy that serves it cannot
  * disagree. Without one the summary is parsed, which is every other caller.
+ *
+ * With at least one frame kept, {@link notifyFramesKept} tells who listens.
  */
 export async function keepReferencedFrames(
   summary: string,
@@ -548,6 +553,7 @@ export async function keepReferencedFrames(
     }
     kept.push(sec);
   }
+  if (kept.length > 0) notifyFramesKept({ source, id, root });
   return kept;
 }
 
@@ -632,7 +638,11 @@ export async function removeKeptFrames(
     return false;
   }
   if (!present) return false;
-  await rm(dir, { recursive: true, force: true });
+  // Moved aside first: a reader of the slides' text that writes into the folder
+  // while it is emptied would leave it behind with only `text.json` in it.
+  const gone = `${dir}.${randomUUID()}.removed`;
+  await rename(dir, gone);
+  await rm(gone, { recursive: true, force: true });
   log.info("Removed the kept frames of {source} video {id}", { source: source.name, id });
   return true;
 }

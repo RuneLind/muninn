@@ -456,6 +456,25 @@ describe("removeKeptFrames", () => {
     expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "1223358361", root)).toBe(false);
     expect(existsSync(join(root, "vimeo", "1223358361"))).toBe(true);
   });
+
+  test("the folder leaves its address whole, never half emptied", async () => {
+    // `slide-text.ts` writes into it in the background; a file written into a
+    // folder that is being emptied would leave the folder behind.
+    const root = dir();
+    const video = join(root, "vimeo", "42");
+    mkdirSync(video, { recursive: true });
+    for (let sec = 0; sec < 1000; sec++) writeFileSync(join(video, `${sec}.jpg`), "x");
+    const seen = new Set<number>();
+    let removed = false;
+    const removal = removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root).finally(() => (removed = true));
+    while (!removed) {
+      if (existsSync(video)) seen.add(readdirSync(video).length);
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(await removal).toBe(true);
+    expect([...seen].filter((files) => files !== 1000)).toEqual([]);
+    expect(readdirSync(join(root, "vimeo"))).toEqual([]);
+  });
 });
 
 describe("framesRootHasEntries", () => {

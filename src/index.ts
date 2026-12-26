@@ -51,6 +51,7 @@ import { createWsUpgradeAuthorizer } from "./auth/ws-upgrade.ts";
 import { Hono } from "hono";
 import type { Bot } from "grammy";
 import { killLiveProcessGroups } from "./utils/run-proc.ts";
+import { startSlideTextReader } from "./summaries/slide-text.ts";
 import { startBootRecord } from "./wiki/step-checks/boot-record.ts";
 
 // The commit this process starts from (the Your work card's boot line). The
@@ -288,6 +289,13 @@ try {
     error: err instanceof Error ? err.message : String(err),
   });
 }
+
+// The text on slides a capture keeps (`src/summaries/slide-text.ts`): only a Mac
+// has the reader, and only a profile with the capture routes keeps slides.
+const stopSlideTextReader =
+  process.platform === "darwin" && !droppedRouteGroups(config.profile ?? resolveServingProfile()).has("summaries")
+    ? startSlideTextReader()
+    : null;
 
 // Hydrate chat conversations from DB (best-effort — don't block startup)
 try {
@@ -671,6 +679,8 @@ setTimeout(() => {
 // Graceful shutdown
 async function shutdown() {
   log.info("Shutting down...");
+  // Before the kill below, so that the next video in line starts no new reader.
+  stopSlideTextReader?.();
   // Media children run in their own process groups, out of reach of the
   // terminal's Ctrl-C: kill them first, before the waits below.
   killLiveProcessGroups();
