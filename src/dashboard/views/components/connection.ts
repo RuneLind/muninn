@@ -64,12 +64,7 @@ export function connectionScript(): string {
           statusText.textContent = 'Connected';
         },
 
-        activity: (e) => {
-          const ev = JSON.parse(e.data);
-          // Client-side bot filter for SSE events
-          if (selectedBot && ev.botName && ev.botName !== selectedBot) return;
-          addEvent(ev);
-        },
+        activity: (e) => addBotEvent(JSON.parse(e.data)),
 
         // Only a sign that something changed: the event's own numbers are
         // received messages, for every bot, from memory.
@@ -144,53 +139,109 @@ export function connectionScript(): string {
       }
     }
 
-    // /api/stats for the chosen bot. An answer is drawn unless a later one is on
-    // the page already or another bot has been chosen since; says if it was.
+    // /api/stats for the chosen bot. An answer is drawn unless a later one for
+    // that bot is on the page already or another bot has been chosen since; says
+    // if it was. A failed read changes nothing, but takes another bot's numbers away.
     let statsAsked = 0;
     let statsDrawn = 0;
-    async function loadStats() {
+    let statsBot = null; // whose numbers are on the page
+    async function loadStats(signal) {
       const mySeq = ++statsAsked;
       const bot = selectedBot;
-      const stats = await fetch('/api/stats' + botParam()).then(r => r.json());
-      if (mySeq < statsDrawn || bot !== selectedBot) return false;
-      statsDrawn = mySeq;
-      lastStats = stats;
-      renderOverviewTiles();
-      renderSlimChart(stats);
-      return true;
+      try {
+        const res = await fetch('/api/stats' + botParam(), { signal });
+        if (!res.ok) throw new Error('/api/stats answered ' + res.status);
+        const stats = await res.json();
+        if (bot !== selectedBot || (bot === statsBot && mySeq < statsDrawn)) return false;
+        statsDrawn = mySeq;
+        statsBot = bot;
+        lastStats = stats;
+        renderOverviewTiles();
+        renderSlimChart(stats);
+        return true;
+      } catch (err) {
+        console.error('Failed to read stats:', err);
+        if (bot === selectedBot && bot !== statsBot) {
+          statsBot = null;
+          clearStats();
+        }
+        return false;
+      }
     }
 
     // Live events come in bursts, and a received message's row is written just
-    // after its event: one read a little later has them all.
-    const STATS_GATHER_MS = 3000;
+    // after its event. So the numbers are read when a burst has been quiet for a
+    // while. A long burst is read on the way too, and once more when it is over.
+    const STATS_QUIET_MS = 3000;
+    const STATS_LATEST_MS = 10000;
+    const STATS_GIVE_UP_MS = 30000;
+    let firstEvent = 0; // since the last read; 0 = none waits for one
+    let lastEvent = 0;
     let statsTimer = null;
+    let liveRead = false;
     function loadStatsSoon() {
-      if (statsTimer) return;
-      statsTimer = setTimeout(() => {
-        statsTimer = null;
-        loadStats().catch(err => console.error('Failed to refresh stats:', err));
-      }, STATS_GATHER_MS);
+      lastEvent = Date.now();
+      firstEvent = firstEvent || lastEvent;
+      waitForRead();
+    }
+    function waitForRead() {
+      clearTimeout(statsTimer);
+      if (!firstEvent) return;
+      const due = Math.min(lastEvent + STATS_QUIET_MS, firstEvent + STATS_LATEST_MS);
+      statsTimer = setTimeout(readForEvents, due - Date.now());
+    }
+    async function readForEvents() {
+      // The end of that read, or showing the page, starts the wait again.
+      if (liveRead || document.hidden) return;
+      liveRead = true;
+      const quietAt = lastEvent + STATS_QUIET_MS;
+      firstEvent = firstEvent + STATS_LATEST_MS < quietAt && Date.now() < quietAt ? lastEvent : 0;
+      const giveUp = new AbortController();
+      const timer = setTimeout(() => giveUp.abort(), STATS_GIVE_UP_MS);
+      await loadStats(giveUp.signal);
+      clearTimeout(timer);
+      liveRead = false;
+      waitForRead();
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (firstEvent) firstEvent = lastEvent;
+      waitForRead();
+    });
+
+    // One event of the stream or of /api/activity, if it is the chosen bot's or no bot's.
+    function addBotEvent(ev) {
+      if (selectedBot && ev.botName && ev.botName !== selectedBot) return;
+      addEvent(ev);
     }
 
-    let dashboardSeq = 0;
+    // The answer is the same for every bot, so one from an earlier load is as good.
+    async function loadActivity() {
+      try {
+        const res = await fetch('/api/activity').then(r => r.json());
+        (res.events || []).forEach(addBotEvent);
+      } catch (err) {
+        console.error('Failed to load activity:', err);
+      }
+    }
+
     async function loadDashboard() {
-      const mySeq = ++dashboardSeq;
+      const bot = selectedBot;
       try {
         clearFeed();
         const bp = botParam();
         const memUrl = '/api/memories' + bp + (bp ? '&' : '?') + 'limit=50';
-        const [, goalsRes, tasksRes, watchersRes, memoriesRes, slackRes, usersRes, activityRes] = await Promise.all([
+        const [, , goalsRes, tasksRes, watchersRes, memoriesRes, slackRes, usersRes] = await Promise.all([
           loadStats(),
+          loadActivity(),
           fetch('/api/goals' + bp).then(r => r.json()),
           fetch('/api/tasks' + bp).then(r => r.json()),
           fetch('/api/watchers' + bp).then(r => r.json()),
           fetch(memUrl).then(r => r.json()),
           fetch('/api/slack-analytics' + bp).then(r => r.json()).catch(() => null),
           fetch('/api/users' + bp).then(r => r.json()).catch(() => ({ users: [] })),
-          fetch('/api/activity').then(r => r.json()).catch(() => ({ events: [] })),
         ]);
 
-        if (mySeq !== dashboardSeq) return; // another bot was chosen meanwhile
+        if (bot !== selectedBot) return; // another bot was chosen meanwhile
 
         // Store data in globals (order doesn't matter — just setters)
         renderGoals(goalsRes.goals || []);
@@ -205,13 +256,6 @@ export function connectionScript(): string {
           () => renderMemoryPanel(),
           () => renderAutomationPanel(),
         ].forEach(fn => { try { fn(); } catch (e) { console.error('Render error:', e); } });
-
-        // Activity feed
-        let events = activityRes.events || [];
-        if (selectedBot) {
-          events = events.filter(ev => !ev.botName || ev.botName === selectedBot);
-        }
-        events.forEach(ev => addEvent(ev));
 
         // Home cards: Now (up-next) + Attention
         loadNowOverview();
@@ -280,14 +324,10 @@ export function connectionScript(): string {
 
     // --- Periodic Refresh ---
     async function refreshStats() {
-      try {
-        if (await loadStats() && uchartFullShown && typeof initChart === 'function') {
-          initChart(lastStats.messagesByDay || [], lastStats.tokensByDay || []);
-        }
-        loadAttention();
-      } catch (err) {
-        console.error('Failed to refresh stats:', err);
+      if (await loadStats() && uchartFullShown && typeof initChart === 'function') {
+        initChart(lastStats.messagesByDay || [], lastStats.tokensByDay || []);
       }
+      loadAttention();
     }
 
     // --- Init ---

@@ -67,6 +67,7 @@ async function start(): Promise<void> {
       DASHBOARD_HOST: "127.0.0.1",
       SCHEDULER_ENABLED: "false",
       MUNINN_BOTS_DIR: botsRoot,
+      KNOWLEDGE_API_URL: "http://127.0.0.1:1",
     },
     stdio: "ignore",
   });
@@ -192,6 +193,83 @@ async function hold(page: Page, glob: string, answered = false): Promise<{ asked
   };
 }
 
+/** Until the page has worked through every answer it had before this. */
+const settle = (page: Page) => page.evaluate(() => fetch("/api/live").then((r) => r.text()));
+
+/** The page's reads of `/api/stats`, oldest first: each waits until the test answers it. */
+async function statsReads(page: Page): Promise<Route[]> {
+  const reads: Route[] = [];
+  await page.route("**/api/stats*", (route) => void reads.push(route));
+  return reads;
+}
+
+const FAILED = { status: 500, json: { error: "Failed to fetch stats" } };
+/** A good answer whose every number is `n`. */
+const numbers = (n: number) => ({
+  json: {
+    messagesToday: n, totalMessages: n, activeGoalsCount: n, scheduledTasksCount: n, memoriesCount: n,
+    messagesByDay: [{ date: "2026-01-05", count: n }], tokensByDay: [{ date: "2026-01-05", mainTokens: n, haikuTokens: 0, watcherTokens: 0 }],
+  },
+});
+const FROM_STATS = ["Messages today", "Goals", "Tasks", "Memories", "Tokens · 7d"];
+async function shows(page: Page, text: string): Promise<void> {
+  for (const label of FROM_STATS) await expect(value(page, label)).toHaveText(text);
+  await expect(page.locator("#uchartSlim svg")).toHaveCount(text === "–" ? 0 : 1);
+  await expect(page.locator("#uchartSlim")).not.toContainText("No usage data yet");
+}
+
+/** The live `stats` events the page is given: how many so far, and one more. Call before `open`. */
+async function liveEvents(page: Page): Promise<{ count: () => Promise<number>; send: () => Promise<void> }> {
+  await page.addInitScript(() => {
+    type Handlers = Record<string, (e?: Event) => void>;
+    let real: (url: string, handlers: Handlers, opts: unknown) => unknown;
+    const live = { count: 0, send: () => {} };
+    Object.assign(window, { live });
+    Object.defineProperty(window, "sharedSseClient", {
+      set: (fn) => (real = fn),
+      get: () => (url: string, handlers: Handlers, opts: unknown) => {
+        live.send = () => (handlers.stats!(), void live.count++);
+        return real(url, { ...handlers, stats: live.send }, opts);
+      },
+    });
+  });
+  type Live = { live: { count: number; send: () => void } };
+  return {
+    count: () => page.evaluate(() => (window as unknown as Live).live.count),
+    send: () => page.evaluate(() => (window as unknown as Live).live.send()),
+  };
+}
+
+/**
+ * A page whose time stands still, with its first reads answered: `reads` holds what comes after.
+ * A test has some 45 seconds of page time before the minute's refresh reads too.
+ */
+async function still(page: Page): Promise<{ reads: Route[]; send: () => Promise<void>; after: (ms: number, n: number) => Promise<void>; answerLast: (n: number) => Promise<void> }> {
+  const live = await liveEvents(page);
+  const reads = await statsReads(page);
+  await page.clock.install();
+  await open(page, HARBOUR);
+  await expect.poll(live.count).toBe(1);
+  await page.clock.pauseAt(new Date(Date.now() + 10_000));
+  await expect.poll(() => reads.length).toBe(2);
+  for (const read of reads.splice(0)) await read.fulfill(numbers(1));
+  await shows(page, "1");
+  return {
+    reads,
+    send: live.send,
+    /** Lets `ms` pass; `n` reads have then been made since the first ones. */
+    after: async (ms, n) => {
+      await page.clock.runFor(ms);
+      await settle(page);
+      expect(reads).toHaveLength(n);
+    },
+    answerLast: async (n) => {
+      await reads.at(-1)!.fulfill(numbers(n));
+      await settle(page);
+    },
+  };
+}
+
 test("tokens are main and Haiku, the watchers' share not added again, and a million is written as one", async ({ page }) => {
   await open(page, MILL);
   // 1.2M main and 1.2M Haiku, of which 1M is the watchers'.
@@ -208,7 +286,7 @@ test("the full chart's legend says the watchers are part of Haiku", async ({ pag
     Object.assign(window, { Chart: class { constructor(_: unknown, config: unknown) { Object.assign(window, { chartConfig: config }); } destroy() {} } });
   });
   await open(page, MILL);
-  await expect(value(page, "Tokens · 7d")).not.toBeEmpty();
+  await expect(value(page, "Tokens · 7d")).toHaveText("2.4M");
   await page.getByRole("button", { name: "Full breakdown" }).click();
   const labels = await page.evaluate(() => (window as unknown as { chartConfig: { data: { datasets: { label: string }[] } } }).chartConfig.data.datasets.map((d) => d.label));
   expect(labels).toEqual(["Messages", "Claude Tokens", "Haiku Tokens", "Watcher Tokens (part of Haiku)"]);
@@ -287,7 +365,7 @@ test("a bot that is no longer chosen puts nothing on the page", async ({ page })
   const came = page.waitForResponse((r) => r.url().endsWith(`/api/stats?bot=${HARBOUR}`));
   await late.release();
   await (await came).finished();
-  await page.evaluate(() => fetch("/api/live").then((r) => r.text()));
+  await settle(page);
   // Read once, not waited for: the next live read would put it right again.
   expect(await value(page, "Messages today").textContent()).toBe("0");
   expect(await page.locator(`#usersMasterList [data-user-select="${USER}"]`).count()).toBe(0);
@@ -316,47 +394,216 @@ for (const [name, bot] of [["one bot", HARBOUR], ["all bots", ""]] as const) {
   });
 }
 
-test("live updates are gathered into one read, and an older answer never replaces a newer one", async ({ page }) => {
+test("a chat turn's live updates are gathered into one read, and an older answer never replaces a newer one", async ({ page }) => {
   const reads: string[] = [];
   page.on("request", (r) => void (new URL(r.url()).pathname === "/api/stats" && reads.push(r.url())));
-  // Counts the live `stats` events the page has been given.
-  await page.addInitScript(() => {
-    let real: (url: string, handlers: Record<string, (e: Event) => void>, opts: unknown) => unknown;
-    Object.defineProperty(window, "sharedSseClient", {
-      set: (fn) => (real = fn),
-      get: () => (url: string, handlers: Record<string, (e: Event) => void>, opts: unknown) => {
-        const { stats } = handlers;
-        return real(url, { ...handlers, stats: (e) => (stats!(e), Object.assign(window, { live: live() + 1 })) }, opts);
-      },
-    });
-    const live = () => (window as unknown as { live?: number }).live ?? 0;
-  });
-  const live = () => page.evaluate(() => (window as unknown as { live?: number }).live ?? 0);
+  const live = await liveEvents(page);
   await page.clock.install();
   await drawn(page, () => open(page, HARBOUR));
-  await expect.poll(live).toBe(1);
+  await expect.poll(live.count).toBe(1);
   // From here the page's time stands still. The opening burst's own read is behind it.
   await page.clock.pauseAt(new Date(Date.now() + 20_000));
   await expect.poll(() => reads.length).toBe(2);
-
   const count = await stored(HARBOUR);
   await expect(value(page, "Messages today")).toHaveText(String(count));
-  await talk(page);
-  await expect.poll(live).toBe(3);
-  expect(reads).toHaveLength(2);
-  const older = await hold(page, `**/api/stats?bot=${HARBOUR}`, true);
-  await page.clock.runFor(5_000);
-  await older.asked;
-  expect(reads).toHaveLength(3);
 
+  const older = await hold(page, `**/api/stats?bot=${HARBOUR}`, true);
+  await page.evaluate("void refreshStats()");
+  await older.asked;
   await talk(page);
-  await expect.poll(live).toBe(5);
-  await page.clock.runFor(5_000);
-  await expect(value(page, "Messages today")).toHaveText(String(count + 4));
+  await expect.poll(live.count).toBe(3);
+  expect(reads).toHaveLength(3);
+  await page.clock.runFor(3_000);
+  await expect(value(page, "Messages today")).toHaveText(String(count + 2));
   expect(reads).toHaveLength(4);
   await older.release();
-  await page.evaluate(() => fetch("/api/live").then((r) => r.text()));
-  await expect(value(page, "Messages today")).toHaveText(String(count + 4));
+  await settle(page);
+  expect(await value(page, "Messages today").textContent()).toBe(String(count + 2));
+});
+
+test("a failed read of the numbers changes nothing, and an older good answer after it is still drawn", async ({ page }) => {
+  const reads = await statsReads(page);
+  await open(page, HARBOUR);
+  await expect.poll(() => reads.length).toBe(1);
+  await reads[0]!.fulfill(numbers(5));
+  await shows(page, "5");
+  await page.evaluate("void refreshStats(); void refreshStats(); void refreshStats()");
+  await expect.poll(() => reads.length).toBe(4);
+  await reads[3]!.fulfill(FAILED);
+  await reads[2]!.abort();
+  await settle(page);
+  await shows(page, "5");
+  await reads[1]!.fulfill(numbers(6));
+  await shows(page, "6");
+});
+
+test("a bot whose numbers cannot be read shows «–» and no chart, not the earlier bot's, and the other panels are filled", async ({ page }) => {
+  await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+  await page.addInitScript(() => {
+    Object.assign(window, { Chart: class { constructor() { Object.assign(window, { charts: 1 }); } destroy() { Object.assign(window, { charts: 0 }); } } });
+  });
+  const reads = await statsReads(page);
+  await open(page, MEADOW);
+  await expect.poll(() => reads.length).toBe(1);
+  // The first load of all fails.
+  await drawn(page, () => reads[0]!.fulfill(FAILED));
+  await shows(page, "–");
+  await expect(value(page, "Running now")).toHaveText("0");
+  await page.evaluate("void refreshStats()");
+  await expect.poll(() => reads.length).toBe(2);
+  await reads[1]!.fulfill(numbers(5));
+  await shows(page, "5");
+  await page.getByRole("button", { name: "Full breakdown" }).click();
+  expect(await page.evaluate("charts")).toBe(1);
+
+  await expect(page.locator("#usersCount")).toHaveText("0");
+  await pill(page, HARBOUR).click();
+  await expect.poll(() => reads.length).toBe(3);
+  await drawn(page, () => reads[2]!.fulfill(FAILED));
+  await shows(page, "–");
+  expect(await page.evaluate("charts")).toBe(0);
+  await expect(page.locator("#usersCount")).toHaveText("1");
+
+  // A bot left before its read fails takes nothing from the one chosen now.
+  await pill(page, QUIET).click();
+  await pill(page, MEADOW).click();
+  await expect.poll(() => reads.length).toBe(5);
+  await reads[4]!.fulfill(numbers(7));
+  await shows(page, "7");
+  await reads[3]!.fulfill(FAILED);
+  await settle(page);
+  await shows(page, "7");
+});
+
+test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {
+  const reads = await statsReads(page);
+  await open(page, HARBOUR);
+  await pill(page, MEADOW).click();
+  await expect.poll(() => reads.length).toBe(2);
+  await reads[1]!.fulfill(numbers(4));
+  await shows(page, "4");
+  await pill(page, HARBOUR).click();
+  await expect.poll(() => reads.length).toBe(3);
+  await reads[0]!.fulfill(numbers(5));
+  await shows(page, "5");
+  await reads[2]!.fulfill(FAILED);
+  await settle(page);
+  await shows(page, "5");
+});
+
+test("live events are read 3 seconds after the last, 10 after the first, and the end of a long burst is not lost", async ({ page }) => {
+  const { send, after, answerLast } = await still(page);
+  await send();
+  await after(2_000, 0);
+  await send();
+  await after(2_900, 0);
+  await after(100, 1);
+  await answerLast(2);
+  await after(8_000, 1);
+
+  await send();
+  for (let i = 0; i < 4; i++) {
+    await after(2_400, 1);
+    await send();
+  }
+  // 9.6 seconds in: the tenth does not wait for the last event, which then has its own read.
+  await after(300, 1);
+  await after(100, 2);
+  await answerLast(3);
+  await after(2_500, 2);
+  await after(100, 3);
+  // A burst that comes and goes quiet while that read is out: one read after it.
+  await send();
+  await after(7_500, 3);
+  await send();
+  await after(3_100, 3);
+  await answerLast(4);
+  await after(1, 4);
+  await answerLast(5);
+  await after(4_000, 4);
+});
+
+test("a live read waits for the one before it, and one that never ends does not stop the next", async ({ page }) => {
+  const { send, after, answerLast } = await still(page);
+  await send();
+  await after(3_000, 1);
+  await send();
+  await after(1_000, 1);
+  await send();
+  await after(3_000, 1);
+  await answerLast(2);
+  await shows(page, "2");
+  // Their wait is over by now; this one is never answered.
+  await after(1, 2);
+  await send();
+  await after(4_000, 2);
+  await after(27_000, 3);
+  await answerLast(3);
+  await shows(page, "3");
+  await after(4_000, 3);
+});
+
+test("a hidden page does not read for live events; shown again it reads once", async ({ page }) => {
+  const { send, after, answerLast } = await still(page);
+  const show = (visible: boolean) =>
+    page.evaluate((v) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: !v });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, visible);
+  await show(false);
+  await show(true);
+  await after(4_000, 0);
+  await show(false);
+  await send();
+  await after(12_000, 0);
+  await send();
+  await after(2_000, 0);
+  await show(true);
+  await after(900, 0);
+  await after(100, 1);
+  await answerLast(2);
+  await after(4_000, 1);
+  await show(false);
+  await send();
+  await after(5_000, 1);
+  await show(true);
+  await after(1, 2);
+  await answerLast(3);
+  await after(5_000, 2);
+});
+
+test("the list is filled from an earlier answer though a later load fails, for the bot chosen now", async ({ page }) => {
+  await drawn(page, () => open(page, QUIET));
+  const own = await hold(page, "**/api/activity", true);
+  await pill(page, HARBOUR).click();
+  await own.asked;
+  await page.route("**/api/activity", (route) => route.abort());
+  await page.route(`**/api/goals?bot=${MEADOW}`, (route) => route.abort());
+  await pill(page, MEADOW).click();
+  await own.release();
+  await expect.poll(() => list(page)).toEqual(meadow);
+});
+
+test("the list does not wait for the other reads", async ({ page }) => {
+  const goals = await hold(page, "**/api/goals*");
+  const stream = await hold(page, "**/api/events");
+  await open(page, HARBOUR);
+  await goals.asked;
+  await expect.poll(() => list(page)).toEqual(harbour);
+  await goals.release();
+  await stream.release();
+});
+
+test("one bot chosen twice: the first load's answers fill the panels when the second fails", async ({ page }) => {
+  await drawn(page, () => open(page, QUIET));
+  const users = await hold(page, `**/api/users?bot=${HARBOUR}`, true);
+  await pill(page, HARBOUR).click();
+  await users.asked;
+  await page.route(`**/api/goals?bot=${HARBOUR}`, (route) => route.abort());
+  await pill(page, HARBOUR).click();
+  await drawn(page, users.release);
+  await expect(page.locator("#usersCount")).toHaveText("1");
+  expect(await list(page)).toEqual(harbour);
 });
 
 test("a restart of muninn while the page is open adds no event again", async ({ page }) => {

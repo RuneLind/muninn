@@ -266,9 +266,12 @@ export function overviewSectionScript(): string {
     function homeTokens7d(stats) {
       return (stats.tokensByDay || []).reduce(function (a, t) { return a + dayTokens(t); }, 0);
     }
+    // Without numbers, their tiles say «–».
     function renderOverviewTiles() {
       var el = document.getElementById('overviewTiles');
-      if (!el || !lastStats) return;
+      if (!el) return;
+      var st = lastStats;
+      var NONE = '\\u2013';
       var runs = nowRuns.filter(function (r) { return matchesBotOv(r.botName) && !r.completed; });
       var runSub = 'idle';
       if (runs.length) {
@@ -276,14 +279,21 @@ export function overviewSectionScript(): string {
         runSub = (KIND_LABEL_OV[r0.kind || 'chat'] || 'Run') + (r0.botName ? ' \\u00b7 ' + r0.botName : '');
       }
       var tiles = [
-        { label: 'Messages today', value: lastStats.messagesToday, sub: 'sent and received \\u00b7 ' + fmtTokens(lastStats.totalMessages) + ' total' },
+        { label: 'Messages today', value: st ? st.messagesToday : NONE, sub: 'sent and received' + (st ? ' \\u00b7 ' + fmtTokens(st.totalMessages) + ' total' : '') },
         { label: 'Running now', value: runs.length, sub: runSub, tone: runs.length ? 'success' : undefined },
-        { label: 'Goals', value: lastStats.activeGoalsCount, sub: 'active' },
-        { label: 'Tasks', value: lastStats.scheduledTasksCount, sub: 'scheduled' },
-        { label: 'Memories', value: fmtTokens(lastStats.memoriesCount), sub: 'stored' },
-        { label: 'Tokens \\u00b7 7d', value: fmtTokens(homeTokens7d(lastStats)), sub: 'all jobs' }
+        { label: 'Goals', value: st ? st.activeGoalsCount : NONE, sub: 'active' },
+        { label: 'Tasks', value: st ? st.scheduledTasksCount : NONE, sub: 'scheduled' },
+        { label: 'Memories', value: st ? fmtTokens(st.memoriesCount) : NONE, sub: 'stored' },
+        { label: 'Tokens \\u00b7 7d', value: st ? fmtTokens(homeTokens7d(st)) : NONE, sub: 'all jobs' }
       ];
       el.innerHTML = tiles.map(tileHtml).join('');
+    }
+    function clearStats() {
+      lastStats = null;
+      renderOverviewTiles();
+      document.getElementById('uchartSlim').innerHTML = '';
+      if (usageChart) usageChart.destroy();
+      usageChart = null;
     }
 
     // ---- Now card ----------------------------------------------------------
