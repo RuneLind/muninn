@@ -1,5 +1,6 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
-import { markdownContentStyles, docPanelStyles, docPanelHtml, docPanelScript, MARKED_CDN_SCRIPT } from "./components/doc-panel.ts";
+import { markdownContentStyles, docPanelStyles, docPanelHtml, docPanelScript } from "./components/doc-panel.ts";
+import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { webFormatClientScript } from "../../chat/views/components/web-format-client.ts";
@@ -377,7 +378,7 @@ export async function renderResearchPage(): Promise<string> {
 
   ${docPanelHtml()}
 
-  ${MARKED_CDN_SCRIPT}
+  ${MARKED_SCRIPT}
   <script>
     ${helpers}
     ${webFormat}

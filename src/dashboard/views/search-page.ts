@@ -1,6 +1,7 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
-import { docPanelStyles, docPanelHtml, docPanelScript, MARKED_CDN_SCRIPT } from "./components/doc-panel.ts";
+import { docPanelStyles, docPanelHtml, docPanelScript } from "./components/doc-panel.ts";
+import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import { searchStatsStyles, searchStatsHtml, searchStatsScript } from "./components/search-stats.ts";
 import { searchFormStyles, searchFormHtml, searchFormScript } from "./components/search-form.ts";
 import { searchResultsStyles, searchResultsHtml, searchResultsScript } from "./components/search-results.ts";
@@ -36,7 +37,7 @@ export async function renderSearchPage(): Promise<string> {
 
   ${docPanelHtml()}
 
-  ${MARKED_CDN_SCRIPT}
+  ${MARKED_SCRIPT}
 
   ${searchResultsHtml()}
 

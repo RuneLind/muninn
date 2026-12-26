@@ -4,6 +4,7 @@ import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "./
 import { sessionRole } from "../auth/guard.ts";
 import { HEALTH_LIVE_PATH, HEALTH_READY_PATH } from "../auth/zones.ts";
 import { THEME_LAB_PATH, themeLabScript } from "./views/components/theme-lab.ts";
+import { MARKED_PATH, markedFile } from "./views/components/marked-script.ts";
 import { readiness } from "./health.ts";
 import { renderDashboardPage } from "./views/page.ts";
 import { FAVICON_SVG, FAVICON_HEADERS } from "./views/favicon.ts";
@@ -25,7 +26,7 @@ import { registerAnthropicRoutes } from "./routes/anthropic-routes.ts";
 import { registerArticleRoutes } from "./routes/article-routes.ts";
 import { registerSSERoutes } from "./routes/sse-routes.ts";
 import { registerGraphRoutes } from "./routes/graph-routes.ts";
-import { registerWikiReadRoutes, registerWikiToolRoutes } from "./routes/wiki-routes.ts";
+import { acceptsGzip, registerWikiReadRoutes, registerWikiToolRoutes } from "./routes/wiki-routes.ts";
 import { registerWikiGardenerRoutes } from "./routes/wiki-gardener-routes.ts";
 import { registerWikiAnswerRoutes } from "./routes/wiki-answers.ts";
 import { registerWikiQuizVerdictRoutes } from "./routes/wiki-quiz.ts";
@@ -44,7 +45,7 @@ import { registerJiraRoutes } from "./routes/jira-routes.ts";
  * list and its rationale: `./route-groups.ts`).
  *
  * The INLINE routes below (`/`, the two health paths, the favicons, the theme
- * lab script, the build hash, `/api/attention`) are profile-independent and always present —
+ * lab script, marked, the build hash, `/api/attention`) are profile-independent and always present —
  * they are the instance itself, not a feature. So is the `/chat` slice, which
  * is mounted separately in `src/index.ts` and is therefore not filterable here
  * at all.
@@ -103,6 +104,20 @@ export function createDashboardRoutes(config: Config): Hono {
   app.get(THEME_LAB_PATH, (c) => {
     if (c.req.header("If-None-Match") === themeLabEtag) return c.body(null, 304, { ETag: themeLabEtag });
     return c.body(themeLabScript(), 200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", ETag: themeLabEtag });
+  });
+
+  // marked for the pages that draw markdown in the browser (marked-script.ts). The
+  // version names the bytes, so a hit is kept for a year; `private` as in wiki-routes.ts.
+  app.get(MARKED_PATH, (c) => {
+    const file = markedFile(c.req.query("v"));
+    if (!file) return c.text("Not found", 404, { "Cache-Control": "no-store" });
+    const gzip = acceptsGzip(c.req.header("Accept-Encoding"));
+    return c.body(gzip ? file.gzip : file.body, 200, {
+      "Content-Type": "text/javascript; charset=utf-8",
+      "Cache-Control": "private, max-age=31536000, immutable",
+      Vary: "Accept-Encoding",
+      ...(gzip ? { "Content-Encoding": "gzip" } : {}),
+    });
   });
 
   // Build hash of the inlined browser bundles — the visibility-change watcher
