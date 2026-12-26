@@ -366,10 +366,8 @@ function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[]): Om
   for (const { watcherType, content, createdAt } of sent) {
     const alerts = readAlerts(content);
     if (watcherType !== "email") unlisted += alerts.length;
-    else for (const { urgency, text } of alerts) {
-      const mail = mailOf(text);
-      found.push({ at: createdAt, urgent: urgency === "high", failedRun: tellsOfFailedRun(mail), ...mail });
-    }
+    // Without GitHub's own subject line, only words could tell whether it is about a failed test run, and a wrong guess hides a mail.
+    else for (const { urgency, text } of alerts) found.push({ at: createdAt, urgent: urgency === "high", failedRun: false, ...mailOf(text) });
   }
   found.sort((a, b) => a.at - b.at);
   const mail = ({ sender, text }: DayMail): DayMail => ({ sender: atWord(sender, LINE_TEXT), text: atWord(text, LINE_TEXT) });
@@ -383,32 +381,12 @@ function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[]): Om
 }
 
 /** «**Fra:** Name — text», as the mail watcher writes it. Its oldest messages have `<b>` for the stars. */
-function mailOf(alert: string): DayMail & { fromGitHub: boolean } {
+function mailOf(alert: string): DayMail {
   const markdown = /^\s*<b>/i.test(alert) ? alert.replace(/<\/?b>/gi, "**") : alert;
   const text = plainText(markdown.replace(MAIL_FROM, ""));
   const [, sender, rest] = (MAIL_FROM.test(markdown) && /^(.+?) [—–] (.+)$/.exec(text)) || [];
-  return { sender: senderName(sender ?? ""), text: rest ?? text, fromGitHub: /github/i.test(sender ?? "") };
+  return { sender: senderName(sender ?? ""), text: rest ?? text };
 }
 
 /** The name in «Name <address>», or the address when there is no name. */
-const senderName = (raw: string) => raw.replace(/\s*<[^<>]*>|"/g, "").trim() || raw.replace(/[<>"]/g, "").trim();
-
-/** One of `words` as a whole word; `\b` would end one at an «å». */
-const word = (words: string) => `(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`;
-const RUN = "CI|runs?|kjøring(?:en|er|ene)?|workflow|tests?|testene|typecheck|build|bygg(?:et)?|jobs?|jobb(?:en)?";
-const FAILED = "fail(?:ed|ing|s|ures?)?|feil(?:et|er|a|ede)?|rødt?|red";
-const [CI_FAILED, RUN_FAILED] = ["CI", RUN].map((run) => new RegExp(`^(.*?${word(run)}.*?)${word(FAILED)}`, "iu")) as [RegExp, RegExp];
-const WENT_WELL = new RegExp(word("pass(?:ed|es|ing)?|fix(?:ed|es)?|bestått|grønn|grønt|green|no|ingen|0"), "iu");
-/** The beginning of a word. */
-const RELEASE = /(?<!\p{L})(?:deploy|release|publish|utrull)/iu;
-
-/** Whether a mail that stands only in a message is about a failed test run: what stands before its first mark names a run
- *  and then says that it failed. Only a mail from GitHub, or about an `[owner/repo]`, can name one without the word CI. */
-function tellsOfFailedRun({ text, fromGitHub }: { text: string; fromGitHub: boolean }): boolean {
-  // Titles and commit marks do not say what happened.
-  const said = text.replace(/«[^»]*»|"[^"]*"|“[^”]*”|\([^()]*\)/g, "").trim();
-  const what = said.replace(/^\[[\w.-]+\/[\w.-]+\]/, "");
-  const before = (fromGitHub || what !== said ? RUN_FAILED : CI_FAILED).exec(what.split(/[:;,.!?]/)[0]!)?.[1];
-  // «Run failed: Deploy - main»: the workflow's name can stand after the failing word, up to « - ».
-  return before !== undefined && !WENT_WELL.test(before) && !RELEASE.test(before + what.split(" - ")[0]);
-}
+const senderName = (raw: string) => raw.replaceAll('"', "").trim().replace(/(?!^)\s*<[^<>]*>/, "").replace(/[<>]/g, "").trim();
