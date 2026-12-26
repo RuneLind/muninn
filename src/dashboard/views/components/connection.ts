@@ -192,7 +192,7 @@ export function connectionScript(): string {
       statsTimer = setTimeout(readForEvents, due - Date.now());
     }
     async function readForEvents() {
-      // The end of that read, or showing the page, starts the wait again.
+      // The end of that read, or showing the page, comes back here.
       if (liveRead || document.hidden) return;
       liveRead = true;
       const quietAt = lastEvent + STATS_QUIET_MS;
@@ -204,10 +204,7 @@ export function connectionScript(): string {
       liveRead = false;
       waitForRead();
     }
-    document.addEventListener('visibilitychange', () => {
-      if (firstEvent) firstEvent = lastEvent;
-      waitForRead();
-    });
+    document.addEventListener('visibilitychange', waitForRead);
 
     // One event of the stream or of /api/activity, if it is the chosen bot's or no bot's.
     function addBotEvent(ev) {

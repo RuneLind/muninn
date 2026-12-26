@@ -461,6 +461,8 @@ test("a failed read of the numbers changes nothing, and an older good answer aft
 
 test("a bot whose numbers cannot be read shows «–» and no chart, not the earlier bot's, and the other panels are filled", async ({ page }) => {
   const { there } = await charts(page);
+  const thrown: string[] = [];
+  page.on("pageerror", (err) => thrown.push(err.message));
   const reads = await statsReads(page);
   await open(page, MEADOW);
   await expect.poll(() => reads.length).toBe(1);
@@ -468,19 +470,25 @@ test("a bot whose numbers cannot be read shows «–» and no chart, not the ear
   await drawn(page, () => reads[0]!.fulfill(FAILED));
   await shows(page, "–");
   await expect(value(page, "Running now")).toHaveText("0");
+  await page.getByRole("button", { name: "Full breakdown" }).click();
+  await settle(page);
+  expect(await there()).toBe(0);
+  expect(thrown).toEqual([]);
   await page.evaluate("void refreshStats()");
   await expect.poll(() => reads.length).toBe(2);
   await reads[1]!.fulfill(numbers(5));
   await shows(page, "5");
-  await page.getByRole("button", { name: "Full breakdown" }).click();
   expect(await there()).toBe(1);
 
   await expect(page.locator("#usersCount")).toHaveText("0");
+  // The other panels wait, so nothing else draws the tiles again.
+  const goals = await hold(page, "**/api/goals*");
   await pill(page, HARBOUR).click();
   await expect.poll(() => reads.length).toBe(3);
-  await drawn(page, () => reads[2]!.fulfill(FAILED));
+  await reads[2]!.fulfill(FAILED);
   await shows(page, "–");
   expect(await there()).toBe(0);
+  await goals.release();
   await expect(page.locator("#usersCount")).toHaveText("1");
 
   // A bot left before its read fails takes nothing from the one chosen now.
@@ -494,7 +502,7 @@ test("a bot whose numbers cannot be read shows «–» and no chart, not the ear
   await shows(page, "7");
 });
 
-test("the open full chart is drawn each minute, from newer numbers when a live read came first", async ({ page }) => {
+test("the open full chart is drawn each minute, from a live read's newer numbers too, also when the minute's own read fails", async ({ page }) => {
   const { drawn } = await charts(page);
   const { reads, send, after } = await still(page);
   await page.getByRole("button", { name: "Full breakdown" }).click();
@@ -508,6 +516,15 @@ test("the open full chart is drawn each minute, from newer numbers when a live r
   await settle(page);
   await shows(page, "3");
   expect(await drawn()).toEqual([1, 3]);
+  await send();
+  await after(3_000, 3);
+  await reads[2]!.fulfill(numbers(4));
+  await shows(page, "4");
+  await after(54_000, 4);
+  expect(await drawn()).toEqual([1, 3]);
+  await reads[3]!.fulfill(FAILED);
+  await settle(page);
+  expect(await drawn()).toEqual([1, 3, 4]);
 });
 
 test("the open full chart is drawn for a newly chosen bot when its numbers come, also when its first read failed", async ({ page }) => {
@@ -535,6 +552,17 @@ test("the open full chart is drawn for a newly chosen bot when its numbers come,
   await answerLast(4);
   expect(await drawn()).toEqual([1, 2, 4]);
   expect(await there()).toBe(1);
+
+  // Back to a bot whose numbers a failed read took away: its next answer is a first one again.
+  await pill(page, MEADOW).click();
+  await expect.poll(() => reads.length).toBe(5);
+  await reads[4]!.fulfill(FAILED);
+  await settle(page);
+  expect(await there()).toBe(0);
+  await pill(page, QUIET).click();
+  await expect.poll(() => reads.length).toBe(6);
+  await answerLast(5);
+  expect(await drawn()).toEqual([1, 2, 4, 5]);
 });
 
 test("«Running now» and the «Now» card change together when a bot is chosen, before any read has answered", async ({ page }) => {
@@ -632,7 +660,7 @@ test("a live read waits for the one before it, and one that never ends does not 
   await after(4_000, 3);
 });
 
-test("a hidden page does not read for live events; shown again it reads once", async ({ page }) => {
+test("a hidden page does not read for live events, and hiding and showing it does not move the time of a read", async ({ page }) => {
   const { send, after, answerLast } = await still(page);
   const show = (visible: boolean) =>
     page.evaluate((v) => {
@@ -641,24 +669,37 @@ test("a hidden page does not read for live events; shown again it reads once", a
     }, visible);
   await show(false);
   await show(true);
-  await after(4_000, 0);
+  await after(3_100, 0);
+  // Shown when the limit has passed: a read at once, and one more when the burst is over.
   await show(false);
   await send();
-  await after(12_000, 0);
+  await after(10_500, 0);
   await send();
   await after(2_000, 0);
   await show(true);
-  await after(900, 0);
-  await after(100, 1);
+  await after(1, 1);
   await answerLast(2);
-  await after(4_000, 1);
+  await after(900, 1);
+  await after(100, 2);
+  await answerLast(3);
+  // A burst that ended while the page was hidden: one read.
   await show(false);
   await send();
-  await after(5_000, 1);
+  await after(3_500, 2);
   await show(true);
-  await after(1, 2);
-  await answerLast(3);
-  await after(5_000, 2);
+  await after(1, 3);
+  await answerLast(4);
+  await after(3_100, 3);
+  // Hidden and shown at 9 seconds of a steady burst: the read still comes at 10.
+  await send();
+  for (let i = 0; i < 4; i++) {
+    await after(2_250, 3);
+    await send();
+  }
+  await show(false);
+  await show(true);
+  await after(900, 3);
+  await after(100, 4);
 });
 
 test("the list is filled from an earlier answer though a later load fails, for the bot chosen now", async ({ page }) => {
@@ -671,6 +712,13 @@ test("the list is filled from an earlier answer though a later load fails, for t
   await pill(page, MEADOW).click();
   await own.release();
   await expect.poll(() => list(page)).toEqual(meadow);
+
+  // And a failed read of the list leaves the other panels filled.
+  for (const [failure, bot, users] of [[FAILED, HARBOUR, "1"], [{ status: 500, body: "no JSON" }, QUIET, "0"]] as const) {
+    await page.route("**/api/activity", (route) => route.fulfill(failure));
+    await pill(page, bot).click();
+    await expect(page.locator("#usersCount")).toHaveText(users);
+  }
 });
 
 test("the list does not wait for the other reads", async ({ page }) => {

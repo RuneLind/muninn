@@ -89,13 +89,15 @@ describe("ActivityLog", () => {
       expect(saveActivity.mock.lastCall![0]).toEqual(event);
     });
 
-    test("events of one moment get rising times, and a clock set back is followed", () => {
+    test("events of one moment get rising times, and a clock set back by more than a second is followed", () => {
       try {
         const now = Date.now() + 60_000;
         setSystemTime(now);
         expect([1, 2, 3].map((n) => activityLog.push("system", `Burst ${n}`).timestamp)).toEqual([now, now + 1, now + 2]);
-        setSystemTime(now - 3_600_000);
-        expect(activityLog.push("system", "Set back").timestamp).toBe(now - 3_600_000);
+        setSystemTime(now - 600);
+        expect(activityLog.push("system", "Set back a little").timestamp).toBe(now + 3);
+        setSystemTime(now - 1_100);
+        expect(activityLog.push("system", "Set back by more than a second").timestamp).toBe(now - 1_100);
       } finally {
         setSystemTime();
       }
