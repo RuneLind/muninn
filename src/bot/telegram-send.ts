@@ -53,14 +53,15 @@ export async function sendTelegramMarkdown(
 }
 
 /**
- * A picture file with a markdown caption to one Telegram chat, and as plain text when Telegram cannot
+ * A picture with a markdown caption to one Telegram chat, and as plain text when Telegram cannot
  * parse it. The caller keeps the caption within Telegram's 1,024 visible characters. `signal` gives the
- * send up; whether it arrived is then not known. Returns the message's id.
+ * send up; whether it arrived is then not known. It takes the bytes, not a path: stopping an upload that
+ * is read from a file can throw outside the promise. Returns the message's id.
  */
 export async function sendTelegramPhoto(
   api: Pick<Api, "sendPhoto">,
   chatId: string,
-  path: string,
+  photo: { name: string; bytes: Uint8Array },
   caption: string,
   ctx: { botName: string; name: string },
   { silent, signal }: { silent?: boolean; signal?: AbortSignal } = {},
@@ -68,7 +69,7 @@ export async function sendTelegramPhoto(
   const html = formatTelegramHtml(caption);
   const send = async (other: { caption: string; parse_mode?: "HTML" }) =>
     // grammY types its signal by a package of its own; at run time it is the global one.
-    (await api.sendPhoto(chatId, new InputFile(path), { ...other, disable_notification: silent }, signal as Parameters<Api["sendPhoto"]>[3])).message_id;
+    (await api.sendPhoto(chatId, new InputFile(photo.bytes, photo.name), { ...other, disable_notification: silent }, signal as Parameters<Api["sendPhoto"]>[3])).message_id;
   try {
     return await send({ caption: html, parse_mode: "HTML" });
   } catch (sendErr) {

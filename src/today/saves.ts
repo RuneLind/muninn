@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { listSourcePagesAdded } from "../db/wiki-proposals.ts";
+import { getLog } from "../logging.ts";
 import { isFrameId, VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE, type FrameSource } from "../summaries/frames.ts";
 import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
 import { extractVimeoVideoId, vimeoWatchUrl } from "../vimeo/url.ts";
@@ -12,6 +13,8 @@ import { parseFrontmatter, stripFrontmatter } from "../wiki/store.ts";
 import { youtubeWatchUrl } from "../youtube/frames.ts";
 import { extractYouTubeVideoId } from "../youtube/url.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
+
+const log = getLog("today", "saves");
 
 export interface SavedVideo {
   source: FrameSource;
@@ -39,16 +42,21 @@ export function savedVideo(url: string): SavedVideo | null {
 
 export const videoKey = ({ source, id }: SavedVideo): string => `${source.name}/${id}`;
 
-/** The saves whose page was added from `from` up to `to`. `framesRoot` is only given by tests. */
+/** The saves whose page was added from `from` up to `to`. A page that cannot be read costs only itself:
+ *  all of them get one warning, without a path, because a path is a title. `framesRoot` is only given by tests. */
 export async function loadSaves(botName: string, wikiDir: string, from: number, to: number, framesRoot?: string): Promise<Save[]> {
   const saves: Save[] = [];
+  const unread: string[] = [];
   for (const { targetPath, doc, addedAt } of await listSourcePagesAdded(botName, from, to)) {
     const video = savedVideo(doc?.url ?? "");
     if (!video) continue;
     const slides = await loadSlideText(video.source, video.id, framesRoot);
     if (slides.size === 0) continue;
-    const page = await readPage(join(wikiDir, targetPath));
-    if (page !== null) saves.push({ video, docId: doc?.docId ?? "", addedAt, slides, ...titleAndBody(page, targetPath) });
+    const page = await readPage(join(wikiDir, targetPath)).catch((err) => void unread.push((err as NodeJS.ErrnoException).code ?? "unknown"));
+    if (page != null) saves.push({ video, docId: doc?.docId ?? "", addedAt, slides, ...titleAndBody(page, targetPath) });
+  }
+  if (unread.length > 0) {
+    log.warn("{count} page(s) of saved videos could not be read: {codes}", { botName, count: unread.length, codes: [...new Set(unread)].join(", ") });
   }
   return saves;
 }
