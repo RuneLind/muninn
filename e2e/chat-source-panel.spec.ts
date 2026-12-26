@@ -4056,6 +4056,45 @@ test("each drawer has a button that closes it, as wide as a thumb, and only whil
   }
 });
 
+test("a window dragged across a width: a focus on what is hidden goes to the column it stood in, or to its button", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openAnswered(page);
+  const name = page.locator(".thread-item-name").first();
+  const landed: string[] = [];
+  for (const [from, what, to] of [
+    [700, "threads ×", 1200], [700, "threads ×", 900], [1000, "side ×", 1440], [700, "side ×", 1440], [700, "threads button", 1200], [1000, "side button", 1440],
+    [1440, "thread", 700], [1440, "side tab", 1000], [1440, "side tab", 700], [1440, "source", 1000], [1440, "source", 700],
+    [1440, "thread", 900], [1440, "thread left", 700], [1440, "message", 700], [700, "message", 1440], [1440, "theme", 700],
+  ] as const) {
+    await narrowTo(page, from);
+    const id = what.startsWith("side") ? "sideBtn" : "threadsBtn";
+    if (what.endsWith("×")) {
+      await byKey(page, id);
+      await page.locator(`${COLUMN[id]} .drawer-shut`).focus();
+    } else if (what.endsWith("button")) await page.locator(`#${id}`).focus();
+    else if (what === "side tab") await page.locator("[data-ins-tab]").first().focus();
+    else if (what === "source") {
+      await page.locator('[data-ins-tab="sources"]').click();
+      await showIn(page.locator("#inspectorSources .src-card").first()).focus();
+    } else await (what === "message" ? page.locator("#chatInput") : what === "theme" ? page.locator("#themeToggle") : name).focus();
+    // A press on nothing: the reader has left it.
+    if (what === "thread left") await page.locator(".chat-title").click();
+    await narrowTo(page, to);
+    const at = await page.evaluate(() => {
+      const n = document.activeElement as HTMLElement;
+      if (n === document.body) return "nothing";
+      return n.checkVisibility({ visibilityProperty: true }) ? n.id || (n.closest(".sim-inspector") ? "in the side column" : n.className) : "hidden";
+    });
+    landed.push(`${from} ${what} ${to}: ${at}`);
+  }
+  expect(landed).toEqual([
+    "700 threads × 1200: newThreadBtn", "700 threads × 900: newThreadBtn", "1000 side × 1440: in the side column", "700 side × 1440: in the side column",
+    "700 threads button 1200: newThreadBtn", "1000 side button 1440: in the side column",
+    "1440 thread 700: threadsBtn", "1440 side tab 1000: sideBtn", "1440 side tab 700: sideBtn", "1440 source 1000: sideBtn", "1440 source 700: sideBtn",
+    "1440 thread 900: thread-item-name", "1440 thread left 700: nothing", "1440 message 700: chatInput", "700 message 1440: chatInput", "1440 theme 700: themeToggle",
+  ]);
+});
+
 test("a thread is picked and deleted with the keyboard, and the focus lives through every new list", async ({ page }) => {
   const [two, one] = [await newThread("deleted by key"), await newThread("picked by key")];
   await page.setViewportSize({ width: 1440, height: 800 });

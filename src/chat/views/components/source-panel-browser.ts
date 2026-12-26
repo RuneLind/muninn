@@ -465,19 +465,32 @@ export function makeSourcePanel(host: Host) {
     else if (pressed && ours) release();
   });
 
-  // The browser takes the focus from a card as soon as its column is hidden, before «change» is heard.
-  let cardHadFocus = false;
-  document.addEventListener("focusin", (e) => { cardHadFocus = !!(e.target as Element).closest?.(".src-card, .src-without"); });
+  // The browser takes the focus from what a new width hides, before «change» is heard. What the reader left by a press still shows.
+  let hadFocus: Element | null = null;
+  const shows = (node: Element) => node.checkVisibility?.({ visibilityProperty: true }) ?? true;
+  document.addEventListener("focusin", (e) => { hadFocus = e.target as Element; });
+  document.addEventListener("focusout", (e) => { if (document.activeElement === document.body && shows(e.target as Element)) hadFocus = null; });
+
+  /** The new width hides what had the focus in a column, or the column's button: the focus goes to the other one of the two. */
+  function focusColumn(): void {
+    const at = hadFocus;
+    const drawer = at && !shows(at) && drawers.find((d) => d.column.contains(at) || d.button === at);
+    if (!drawer) return;
+    if (drawer.column !== side) focusThreads();
+    else if (isNarrow()) drawer.button?.focus();
+    else focusFirst(side);
+  }
 
   /** The wide window's card and the narrow one's change places. */
   narrow?.addEventListener("change", () => {
-    const held = cardHadFocus;
+    const held = !!hadFocus?.closest?.(".src-card, .src-without");
     shutDrawers();
     if (pressed) host.showTab();
     drawInline();
     draw();
     coverPage();
     if (held && !open) focusCard();
+    focusColumn();
   });
 
   // ── The two columns as drawers ──
@@ -505,10 +518,13 @@ export function makeSourcePanel(host: Host) {
       keyboardIn = column;
       column.setAttribute("aria-label", text);
       coverPage();
-      const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled:not(.drawer-shut), select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
-      if (first === column || first.matches("h3")) first.tabIndex = -1;
-      first.focus();
+      focusFirst(column);
     });
+  }
+  function focusFirst(column: HTMLElement): void {
+    const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled:not(.drawer-shut), select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
+    if (first === column || first.matches("h3")) first.tabIndex = -1;
+    first.focus();
   }
   function shutDrawers(): void {
     for (const { name, column, button: toggle } of drawers) {
@@ -528,6 +544,7 @@ export function makeSourcePanel(host: Host) {
   // The list of threads stands beside the chat again, also on a window that is still narrow.
   media(THREADS_NARROW)?.addEventListener("change", () => {
     if (layout.classList.contains("threads-open")) shutDrawers();
+    focusColumn();
   });
 
   // A drawer is over the chat: a press beside it, or a thread that was picked or made, shuts it.
