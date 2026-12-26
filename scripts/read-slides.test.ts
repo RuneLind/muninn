@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "../src/summaries/frames.ts";
-import { loadSlideText, type ReadPictures } from "../src/summaries/slide-text.ts";
+import { loadSlideText, type ReadLine, type ReadPictures } from "../src/summaries/slide-text.ts";
 import { testTempDirSync } from "../src/test/temp-dir.ts";
 import { readSlides } from "./read-slides.ts";
 
@@ -20,19 +20,29 @@ function frames(videos: Record<string, number>): string {
   return root;
 }
 
+/** What the reader finds on a slide: its video and its second. */
+const lineOn = (path: string): ReadLine[] => [{ t: `${videoOf(path)} at ${basename(path, ".jpg")}`, c: 1, b: [0, 0, 1, 1] }];
 const videoOf = (path: string) => basename(dirname(path));
 
 /** Run it; `starts` holds the videos each start of the reader got, and how many slides. */
-async function run(root: string, { fails = () => false, dryRun = false }: { fails?: (paths: string[]) => boolean; dryRun?: boolean } = {}) {
+async function run(
+  root: string,
+  { fails = () => false, answers = (paths) => paths.map(lineOn), processes = 1, dryRun = false }: {
+    fails?: (paths: string[]) => boolean;
+    answers?: (paths: string[]) => (ReadLine[] | null)[];
+    processes?: number;
+    dryRun?: boolean;
+  } = {},
+) {
   const out: string[] = [];
   const err: string[] = [];
   const starts: string[] = [];
   const reader: ReadPictures = async (paths) => {
     starts.push(`${[...new Set(paths.map(videoOf))].sort().join("+")}: ${paths.length}`);
     if (fails(paths)) throw new Error("the reader ended");
-    return paths.map(() => [{ t: "The harbour crane", c: 1, b: [0, 0, 1, 1] }]);
+    return answers(paths);
   };
-  const code = await readSlides({ root, processes: 1, dryRun }, reader, { log: (l) => out.push(l), error: (l) => err.push(l) });
+  const code = await readSlides({ root, processes, dryRun }, reader, { log: (l) => out.push(l), error: (l) => err.push(l) });
   return { code, out, err, starts };
 }
 
@@ -47,6 +57,26 @@ describe("a whole run", () => {
     expect(starts.map((s) => s.split(": ")[1])).toEqual(["40", "20", "50"]);
     expect({ code, err, last: out.at(-1) }).toEqual({ code: 0, err: [], last: "Read 110 slides, could not read 0" });
     expect(await run(root)).toEqual({ code: 0, err: [], starts: [], out: ["Found 0 slides without text, from 0 videos"] });
+  });
+
+  test("gives every slide the text that was read on it", async () => {
+    const root = frames({ "vimeo/1": 2, "vimeo/2": 3 });
+    expect((await run(root)).starts).toEqual(["1+2: 5"]);
+    for (const [id, secs] of [["1", [1, 2]], ["2", [1, 2, 3]]] as const) {
+      const text = await loadSlideText(VIMEO_FRAME_SOURCE, id, root);
+      expect([...text].map(([sec, lines]) => [sec, lines[0]![0]])).toEqual(secs.map((sec) => [sec, `${id} at ${sec}`]));
+    }
+  });
+
+  test("counts a slide that was not read, and those of a video whose text could not be stored", async () => {
+    const root = frames({ "vimeo/1": 2, "vimeo/2": 3 });
+    const { code, err, out } = await run(root, {
+      answers: (paths) => {
+        mkdirSync(join(root, "vimeo", "2", "text.json"));
+        return paths.map((path) => (path.endsWith("/1/2.jpg") ? null : lineOn(path)));
+      },
+    });
+    expect({ code, err, last: out.at(-1) }).toEqual({ code: 1, err: [expect.stringMatching(/^vimeo\/2: EISDIR/)], last: "Read 1 slides, could not read 4" });
   });
 
   test("--dry-run only counts", async () => {
@@ -118,5 +148,23 @@ describe("a start of the reader that fails", () => {
     const root = frames({ "vimeo/1": 2, "vimeo/2": 3 });
     const { code, out } = await run(root, { fails: (paths) => paths.length === 5 });
     expect({ code, last: out.at(-1) }).toEqual({ code: 0, last: "Read 5 slides, could not read 0" });
+  });
+
+  test.each([
+    { processes: 1, starts: 3 + 2 },
+    { processes: 2, starts: 3 + 2 * 2 }, // two batches had begun with second tries
+  ])("a reader that works for nothing gets no more second tries: $processes at a time", async ({ processes, starts }) => {
+    const root = frames(Object.fromEntries(["1", "2", "3", "4", "5", "6"].map((id) => [`vimeo/${id}`, 20])));
+    const all = await run(root, { fails: () => true, processes });
+    expect(all.starts).toHaveLength(starts);
+    expect(all.err.filter((line) => line.includes("no more second tries"))).toHaveLength(1);
+    expect({ code: all.code, last: all.out.at(-1) }).toEqual({ code: 1, last: "Read 0 slides, could not read 120" });
+  });
+
+  test("second tries go on after one that worked, and after a single video that failed", async () => {
+    const root = frames({ "vimeo/1": 40, [`youtube/${YT_ID}`]: 20, "youtube/bbbbbbbbbbb": 20, "youtube/ccccccccccc": 20, "youtube/ddddddddddd": 20 });
+    const { starts, out } = await run(root, { fails: (paths) => paths.length === 40 });
+    expect(starts).toHaveLength(1 + 3 + 3);
+    expect(out.at(-1)).toBe("Read 80 slides, could not read 40");
   });
 });

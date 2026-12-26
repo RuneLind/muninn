@@ -467,14 +467,23 @@ describe("removeKeptFrames", () => {
     mkdirSync(video, { recursive: true });
     for (let sec = 0; sec < 1000; sec++) writeFileSync(join(video, `${sec}.jpg`), "x");
     const seen = new Set<number>();
+    const look = () => {
+      try {
+        const files = readdirSync(video).length;
+        // Still there, so it did not leave while it was listed.
+        if (existsSync(video)) seen.add(files);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+    };
     let removed = false;
     const removal = removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root).finally(() => (removed = true));
     while (!removed) {
-      if (existsSync(video)) seen.add(readdirSync(video).length);
+      look();
       await new Promise((r) => setImmediate(r));
     }
     expect(await removal).toBe(true);
-    expect([...seen].filter((files) => files !== 1000)).toEqual([]);
+    expect([...seen]).toEqual([1000]);
     expect(readdirSync(join(root, "vimeo"))).toEqual([]);
   });
 });
@@ -510,6 +519,19 @@ describe("removeKeptFrames, several deletes", () => {
     expect(readdirSync(join(root, "vimeo"))).toEqual([]);
   });
 
+  // Root renames whatever the permissions say.
+  test.skipIf(process.getuid?.() === 0)("a folder that cannot be moved aside is an error, not one that is gone", async () => {
+    const root = dir();
+    const video = folder(root, "vimeo", "42");
+    chmodSync(join(root, "vimeo"), 0o500);
+    try {
+      await expect(removeKeptFrames(VIMEO_FRAME_SOURCE, "42", root)).rejects.toThrow("EACCES");
+      expect(readdirSync(video)).toEqual(["1.jpg"]);
+    } finally {
+      chmodSync(join(root, "vimeo"), 0o700);
+    }
+  });
+
   test("a delete leaves alone what another delete has moved aside", async () => {
     const root = dir();
     folder(root, "vimeo", "42");
@@ -522,12 +544,19 @@ describe("removeKeptFrames, several deletes", () => {
 describe("removeLeftFrameFolders", () => {
   test("removes what stopped deletes left, of both sources and nothing else", async () => {
     const root = dir();
-    const others = ["7", "7.removed", leftover("notes"), leftover(YT_ID), `${leftover("7")}.txt`];
+    const others = ["7", "7.removed", leftover("notes"), leftover(YT_ID), `${leftover("7")}.txt`, `notes.${leftover("7")}`];
     for (const name of [leftover("1"), leftover("42"), ...others]) folder(root, "vimeo", name);
     for (const name of [YT_ID, leftover(YT_ID), leftover("42")]) folder(root, "youtube", name);
     await removeLeftFrameFolders("default", root);
     expect(readdirSync(join(root, "vimeo")).sort()).toEqual([...others].sort());
     expect(readdirSync(join(root, "youtube")).sort()).toEqual([YT_ID, leftover("42")].sort());
+  });
+
+  test("a source that never kept a slide gives no warning", async () => {
+    await withCapturedLogs(async (records) => {
+      await removeLeftFrameFolders("default", dir());
+      expect(records).toEqual([]);
+    });
   });
 
   test("on nais it touches nothing", async () => {
