@@ -7,6 +7,7 @@ import {
   getRecentTraces,
   getTrace,
   getTraceFilterOptions,
+  countFailedRuns,
   getTraceStats,
   cleanupOldTraces,
   traceExists,
@@ -1150,7 +1151,12 @@ describe("failed runs", () => {
     return root.traceId;
   }
   const listed = async (bot?: string, name?: string) => (await getRecentTraces(50, 0, bot, name, true)).map((t) => t.traceId).sort();
-  const counted = async (bot?: string) => { const s = await getTraceStats(bot); return [s.errorCount, s.sleptCount]; };
+  const counted = async (bot?: string) => {
+    const s = await getTraceStats(bot);
+    // The first page says the number for every bot.
+    if (!bot) expect(await countFailedRuns()).toBe(s.errorCount);
+    return [s.errorCount, s.sleptCount];
+  };
 
   test("a tick with two failed watchers counts once, and says which failed", async () => {
     const id = await run({ steps: [{ name: "watcher:x", error: "invented" }, { name: "watcher:email", error: "invented" }, { name: "watcher:news" }] });

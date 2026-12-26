@@ -110,7 +110,20 @@ describe("loadSlideText", () => {
   ])("is empty for a file that is wrong: %s", async (_what, text) => {
     const root = tempRoot();
     video(root, "1", [0, 5, 190], text);
-    expect((await loadSlideText(S, "1", root)).size).toBe(0);
+    const failed: unknown[] = [];
+    expect((await loadSlideText(S, "1", root, (err) => failed.push(err))).size).toBe(0);
+    expect(failed).toEqual([expect.any(SyntaxError)]);
+    // Its slides count as not read, so the reader makes the file anew.
+    expect((await slidesWithoutText(S, "1", root)).map((s) => s.sec)).toEqual([0, 5, 190]);
+  });
+
+  test("a slide that cannot be looked at is told of, and the others keep their text", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [5], entries('"190":{"bytes":1,"lines":[]}'));
+    symlinkSync("190.jpg", join(dir, "190.jpg")); // a link to itself
+    const failed: unknown[] = [];
+    expect([...(await loadSlideText(S, "1", root, (err) => failed.push(err))).keys()]).toEqual([5]);
+    expect(failed).toEqual([expect.objectContaining({ code: "ELOOP" })]);
   });
 
   test("is empty without a file, without a folder and for an id that is none", async () => {
@@ -118,6 +131,10 @@ describe("loadSlideText", () => {
     video(root, "1", [5]);
     writeFileSync(join(root, "text.json"), entries('"190":{"bytes":1,"lines":[]}'));
     for (const id of ["1", "2", ".."]) expect((await loadSlideText(S, id, root)).size).toBe(0);
+    // What is not there has not failed.
+    const failed: unknown[] = [];
+    for (const id of ["1", "2"]) await loadSlideText(S, id, root, (err) => failed.push(err));
+    expect(failed).toEqual([]);
   });
 });
 

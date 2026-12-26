@@ -678,7 +678,7 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 
 `slide-text.ts` keeps the text on a video's kept slides in `text.json` beside them, read by macOS's own text reader (`slide-text-reader.js`, no model call).
 
-- Read it with `loadSlideText`. It never throws. Empty: no file, a broken one, another version. `[]`: a slide on which the reader found none. An entry counts only while the slide has the size (`bytes`) it had when read.
+- `loadSlideText` never throws; `failed` gets errors. Empty: no file, broken, another version. `[]`: a slide on which the reader found none. An entry counts only while the slide has the size (`bytes`) it had when read.
 - `keepReferencedFrames` tells `frames-kept.ts` when it kept a slide. Only `startSlideTextReader` listens, and only `src/index.ts` calls it, on a Mac: start it in a test with a made-up reader only.
 - Old slides, and what a failure left out: `bun scripts/read-slides.ts` (`--dry-run`, `--root <copy>`).
 - The write never makes the folder, and `removeKeptFrames` moves it aside before it empties it, so a reading under way cannot bring a deleted video back.

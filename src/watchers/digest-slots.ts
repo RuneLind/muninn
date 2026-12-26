@@ -4,6 +4,16 @@ import type { ScheduledTask } from "../types.ts";
 /** How long after a slot a briefing may be set and still be the sound for both. */
 const BRIEFING_WITHIN_MS = 15 * 60_000;
 
+/** `timeZone`, or Oslo's when the runtime does not know it. */
+export function knownTimeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone });
+    return timeZone;
+  } catch {
+    return "Europe/Oslo";
+  }
+}
+
 interface LocalDate {
   year: number;
   month: number; // 1-12
@@ -41,7 +51,18 @@ export function latestSlot(slots: readonly string[], timeZone: string, now: numb
 }
 
 export function startOfLocalDay(timeZone: string, now: number): number {
-  return localTime(localDate(now, timeZone), 0, 0, timeZone);
+  return startOfDay(localDay(now, timeZone), timeZone);
+}
+
+/** The date at `at`, as "2026-12-25". */
+export function localDay(at: number, timeZone: string): string {
+  return new Date(wallClock(at, timeZone)).toISOString().slice(0, 10);
+}
+
+/** Midnight at the start of a "2026-12-25". */
+export function startOfDay(day: string, timeZone: string): number {
+  const [year, month, date] = day.split("-").map(Number);
+  return localTime({ year: year!, month: month!, day: date! }, 0, 0, timeZone);
 }
 
 /** Whether `task` is a briefing set for the 15 minutes from the slot, on that weekday. It reads

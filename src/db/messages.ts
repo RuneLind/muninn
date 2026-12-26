@@ -33,6 +33,27 @@ export const WIKI_THREAD_SOURCE = "wiki";
  */
 export const FAILURE_SOURCE_PREFIX = "failure:";
 
+/** What a watcher sent on its own, as `formatAlerts` wrote it. */
+export interface SentAlerts {
+  watcherType: string;
+  content: string;
+  createdAt: number; // epoch ms
+}
+
+/** The messages in which watchers sent this owner alerts at once, from `from` up to `to`, oldest first. Not the
+ *  digests, whose alerts are in `held_alerts`, nor what is about muninn itself or a photo of a save. */
+export async function listAlertsSentAtOnce(botName: string, userId: string, from: number, to: number): Promise<SentAlerts[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT source, content, created_at FROM messages
+    WHERE bot_name = ${botName} AND user_id = ${userId} AND role = 'assistant'
+      AND source LIKE 'watcher:%' AND source NOT IN ('watcher:digest', 'watcher:health', ${BEST_SAVE_SOURCE})
+      AND created_at >= ${new Date(from)} AND created_at < ${new Date(to)}
+    ORDER BY created_at, id
+  `;
+  return rows.map((r) => ({ watcherType: r.source.slice("watcher:".length), content: r.content, createdAt: new Date(r.created_at).getTime() }));
+}
+
 type SqlClient = ReturnType<typeof getDb>;
 
 /** SQL fragment dropping failed turns' messages. */

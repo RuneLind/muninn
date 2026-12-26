@@ -2,7 +2,7 @@ import { test, expect, describe } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import { makeMessage } from "../test/fixtures.ts";
-import { saveMessage, getRecentMessages, getRecentAlerts, getSimMessages, getSimConversations, getLastResponseMeta, type SaveMessageParams } from "./messages.ts";
+import { saveMessage, getRecentMessages, getRecentAlerts, listAlertsSentAtOnce, getSimMessages, getSimConversations, getLastResponseMeta, type SaveMessageParams } from "./messages.ts";
 import { createThread } from "./threads.ts";
 import { ensureUser } from "./users.ts";
 import { cleanupOldTraces, saveSpan } from "./traces.ts";
@@ -306,4 +306,23 @@ describe("messages", () => {
       expect(alerts.map((a) => a.content).sort()).toEqual(["g", "t", "w"]);
     });
   });
+});
+
+test("listAlertsSentAtOnce: what watchers sent the owner in that time, not the digests, muninn's own health or a save", async () => {
+  const at = (h: number) => Date.UTC(2026, 5, 9, h);
+  const add = async (content: string, source: string | null, time: number, over: Partial<SaveMessageParams> = {}) => {
+    const id = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", role: "assistant", content, source: source ?? undefined, ...over }));
+    await getDb()`UPDATE messages SET created_at = ${new Date(time)} WHERE id = ${id}`;
+  };
+  await add("last", "watcher:email", at(24) - 1);
+  await add("first", "watcher:x", at(0));
+  await add("early", "watcher:x", at(0) - 1);
+  await add("late", "watcher:x", at(24));
+  await add("theirs", "watcher:x", at(5), { userId: "u2" });
+  await add("elsewhere", "watcher:x", at(5), { botName: "bot2" });
+  await add("asked by the owner", "watcher:x", at(5), { role: "user" });
+  for (const source of ["watcher:digest", "watcher:health", "watcher:best-save", "task:briefing", null]) await add("another kind", source, at(5));
+  expect(await listAlertsSentAtOnce("bot1", "u1", at(0), at(24))).toEqual([
+    { watcherType: "x", content: "first", createdAt: at(0) }, { watcherType: "email", content: "last", createdAt: at(24) - 1 },
+  ]);
 });
