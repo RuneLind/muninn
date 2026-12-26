@@ -165,19 +165,18 @@ export function streamingUiScript(): string {
 
   // Show or update an intent bubble (what the AI plans to do)
   function showIntentBubble(text, turn) {
-    keepPlace(function() {
-      var container = getOrCreateToolContainer(turn);
-      var body = container.querySelector('.tool-activity-body');
-      var existing = body.querySelector('.msg-intent');
-      if (existing) {
-        existing.textContent = text;
-      } else {
-        var bubble = document.createElement('div');
-        bubble.className = 'msg-intent';
-        bubble.textContent = text;
-        body.appendChild(bubble);
-      }
-    }, true);
+    var container = getOrCreateToolContainer(turn);
+    var body = container.querySelector('.tool-activity-body');
+    var existing = body.querySelector('.msg-intent');
+    if (existing) {
+      existing.textContent = text;
+    } else {
+      var bubble = document.createElement('div');
+      bubble.className = 'msg-intent';
+      bubble.textContent = text;
+      body.appendChild(bubble);
+    }
+    scrollToBottom();
   }
 
   // Set the chat header status text with label/detail styling
@@ -218,14 +217,13 @@ export function streamingUiScript(): string {
 
   // Append a tool status line to the active tool-activity container
   function appendToolStatus(text, turn) {
-    keepPlace(function() {
-      var container = getOrCreateToolContainer(turn);
-      var body = container.querySelector('.tool-activity-body');
-      body.appendChild(createToolStatusLine(text));
-      // Update header label with running count
-      var label = container.querySelector('.tool-activity-label');
-      if (label) label.textContent = 'Using ' + toolCountLabel(container) + '...';
-    }, true);
+    var container = getOrCreateToolContainer(turn);
+    var body = container.querySelector('.tool-activity-body');
+    body.appendChild(createToolStatusLine(text));
+    // Update header label with running count
+    var label = container.querySelector('.tool-activity-label');
+    if (label) label.textContent = 'Using ' + toolCountLabel(container) + '...';
+    scrollToBottom();
   }
 
   // ── Response metadata ────────────────────────────────────────────────

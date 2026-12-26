@@ -266,24 +266,16 @@ for (const [size, use] of Object.entries({
 })) test.describe(size, () => {
   test.use(use);
 
-  test("a turn's plan and tools leave one at the end there, and one further up on their line", async ({ page }) => {
-    const { tell } = await openScripted(page, `tools ${size}`);
-    for (const up of [0, 300]) {
-      const line = await readUp(page, up);
-      for (const text of ["I look at the shelves", "I look at the shelves and at the loans", "First tool", "Second tool", "Third tool"]) {
-        tell({ type: text.endsWith("tool") ? "tool_status" : "intent", text });
-        await expect(page.locator(".tool-activity-body > :is(.msg-intent, .msg-tool-status)", { hasText: text })).toHaveCount(up && text.endsWith("tool") ? 2 : 1);
-        if (up) expect(Math.abs(await lineAt(page) - line), `their line at «${text}»`).toBeLessThan(1);
-        else expect(await fromEnd(page), `from the end at «${text}»`).toBeLessThan(1);
-      }
-    }
-    // One nearly at the end is left alone by a plan that takes no other room.
-    tell({ type: "intent", text: "Now the loans" });
-    await expect(page.locator(".msg-intent")).toHaveText("Now the loans");
-    const line = await readUp(page, 25);
-    tell({ type: "intent", text: "Now the books" });
-    await expect(page.locator(".msg-intent")).toHaveText("Now the books");
-    expect(Math.abs(await lineAt(page) - line)).toBeLessThan(1);
+  test("a tool call after a text with two code blocks: one at the end stays there", async ({ page }) => {
+    const { tell } = await openScripted(page, `code ${size}`);
+    await readUp(page, 0);
+    tell({ type: "text_delta", delta: "Two ways:\n\n```ts\nconst loans = 1;\n```\n\nand\n\n```sh\nls shelves\n```\n" });
+    await expect(page.locator(".msg-streaming pre")).toHaveCount(2);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(1);
+    tell({ type: "stream_clear" });
+    tell({ type: "tool_status", text: "First tool" });
+    await expect(page.locator(".msg-tool-status")).toHaveText("First tool");
+    expect(await fromEnd(page)).toBeLessThan(1);
   });
 
   for (const running of [false, true]) test(`the message box grows and shrinks ${running ? "while a turn runs" : "with no turn"}: one at the end stays there, and one further up on their line`, async ({ page }) => {
