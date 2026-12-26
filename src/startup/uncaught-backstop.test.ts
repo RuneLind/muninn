@@ -112,6 +112,13 @@ setTimeout(() => process.stdout.write("LATER\\n"), 80);
     expect(starting.stdout).toMatch(new RegExp(`LOG ${line}: TypeError: no code for Nordmann\\n +at `));
   });
 
+  test("what caused it says one place, not each", async () => {
+    const r = await runShared("cause", "nais", `setTimeout(() => {
+  try { throwsInside("Nordmann"); } catch (cause) { throw new Error("Nordmann", { cause }); }
+}, 5);`);
+    expect(r.stdout).toMatch(/caused by TypeError ERR_X src\/test\/throws-inside\.ts:\d+ /);
+  });
+
   test("an embedding model that cannot be loaded says why", async () => {
     const r = await runShared("embeddings", "nais", `
 Bun.plugin({ name: "no-model", setup: (b) => void b.module("@huggingface/transformers", () => ({

@@ -344,6 +344,7 @@ describe("what a log line says of an error", () => {
       ["as it was thrown", () => new Error(FALSE_FRAMES)],
       ["with a stack that was read before", () => { const e = new Error(FALSE_FRAMES); void e.stack; return e; }],
       ["with a name of its own", () => Object.assign(new Error(FALSE_FRAMES), { name: "LookupError" })],
+      ["on its own line, cut off later", () => { const e = new Error(`kort ${root}/src/config.ts:4321:1`); void e.stack; e.message = "kort"; return e; }],
     ])("a message with false frames gives nothing of itself: %s", (_, make) => {
       expect(loggedError(make())).toMatch(/^\w+ src\/ai\/failure\.test\.ts:\d+$/);
     });
@@ -352,6 +353,10 @@ describe("what a log line says of an error", () => {
       ["its message was changed after the stack was made", () => { const e = new Error(FALSE_FRAMES); void e.stack; e.message = "kort"; return e; }],
       ["its name has the false frames", () => { const e = new Error("kort"); e.name = FALSE_FRAMES; return e; }],
       ["it has no stack", () => Object.assign(new Error("kort"), { stack: undefined })],
+      ["its message is not a text", () => Object.assign(new Error("12"), { message: 12 })],
+      ["a line only looks like muninn's without its folder", () => Object.assign(new Error("kort"), {
+        stack: `Error: kort\n    at ${"x".repeat(root.length - 7)}src/config.ts:6:1`,
+      })],
       ["no frame is a file of muninn's", () => Object.assign(new Error("kort"), {
         stack: ["Error: kort", `${root}/src/ai/no-such-file.ts:1:1`, "/elsewhere/src/config.ts:2:1", `${root}/node_modules/zod/src/index.ts:3:1`, `${root}/src/../src/config.ts:4:1`, `${root}/src/config.ts:01017012345:1`, `${root}/src/config.ts:5:1 Nordmann`].join("\n    at "),
       })],

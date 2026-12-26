@@ -17,6 +17,7 @@ const caught = (body: string) => `const log = getLog("a");\ntry { f(); } catch (
 const WRITES: [string, string][] = [
   ["the message", caught(`log.error("x: {error}", { error: err.message });`)],
   ["the message or the value as text", caught(`log.warn("x: {error}", { error: err instanceof Error ? err.message : String(err) });`)],
+  ["a piece of the message", caught(`log.error("x: {error}", { error: err.message.slice(0, 80) });`)],
   ["String() of the error", caught(`log.debug("x", { error: String(err) });`)],
   ["the stack", caught(`log.error("x", { error: (err as Error).stack ?? "" });`)],
   ["the error inside the message", caught("log.info(`x: ${err}`);")],
