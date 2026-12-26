@@ -527,6 +527,8 @@ export const E2E_PORTS = {
   "chat-steps-and-header/nais": 3491,
   // The model service of that spec.
   "chat-steps-and-header/fake": 3492,
+  "search-slides": 3493,
+  "search-slides/huginn": 3494,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
 } as const;

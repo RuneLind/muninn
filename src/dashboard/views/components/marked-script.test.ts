@@ -38,7 +38,7 @@ function asUser(profile: "default" | "nais") {
 describe("the pages that draw markdown in the browser", () => {
   const pages: [string, () => Promise<string>][] = [
     ["chat", () => renderChatPage()],
-    ["search", renderSearchPage],
+    ["search", () => renderSearchPage({ slides: false })],
     ["document", () => renderSearchDocumentPage("c", "a.md")],
     ["summaries", () => renderSummariesPage()],
     ["research", renderResearchPage],

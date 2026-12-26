@@ -683,3 +683,12 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 - Old slides, and what a failure left out: `bun scripts/read-slides.ts` (`--dry-run`, `--root <copy>`).
 - The write never makes the folder, and `removeKeptFrames` moves it aside before it empties it, so a reading under way cannot bring a deleted video back.
 - What is on the slides never goes to the log.
+
+## Searching the slides
+
+`/search/slides` and `GET /api/slides/search` (`routes/slide-search-routes.ts`, registered beside the frames route: same group, same zone).
+
+- `slide-search.ts` is the matching: pure, no model, no network. Which words are the same is `fit`; its test has a line for each rule, both ways.
+- `slide-index.ts` holds the text in memory from the first search. It looks at the folders at most every 30 s and reads only those whose folder or `text.json` has changed, so another process may write there.
+- `slide-videos.ts` has the titles, dates and categories: huginn's list, else the bot's wiki page or its `wiki_proposals` row. huginn's list has no author, so a card shows none until it does.
+- What is searched for never goes to the log either.

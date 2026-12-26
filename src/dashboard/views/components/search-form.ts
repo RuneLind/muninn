@@ -182,6 +182,7 @@ export function searchFormScript(): string {
       document.getElementById('filterLimit').value = wanted.limit;
       updateStats(wanted.collection);
       if (wanted.query) return runSearch(wanted);
+      slidesSearch('');
       startRun(null);
       document.getElementById('results').innerHTML = emptyResultsHtml;
       document.getElementById('resultCount').textContent = '';
@@ -208,6 +209,7 @@ export function searchFormScript(): string {
     async function runSearch({ query, collection, limit }) {
       const run = new AbortController();
       startRun(run);
+      slidesSearch(query);
 
       const resultsEl = document.getElementById('results');
       const countEl = document.getElementById('resultCount');

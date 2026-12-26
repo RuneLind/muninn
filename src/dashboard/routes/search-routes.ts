@@ -2,13 +2,21 @@ import type { Hono } from "hono";
 import type { Config } from "../../config.ts";
 import { renderSearchPage } from "../views/search-page.ts";
 import { renderSearchDocumentPage } from "../views/search-document-page.ts";
+import { renderSearchSlidesPage } from "../views/search-slides-page.ts";
 import { knowledgeApiHandler } from "../../ai/knowledge-api-client.ts";
+import { framesRootDir } from "../../summaries/frames.ts";
+import { hasSlides } from "../../summaries/slide-index.ts";
 
-export function registerSearchRoutes(app: Hono, config: Config): void {
+/** `framesRoot` is only given by tests. */
+export function registerSearchRoutes(app: Hono, config: Config, { framesRoot = framesRootDir() }: { framesRoot?: string } = {}): void {
   const KNOWLEDGE_API_URL = config.knowledgeApiUrl;
 
   app.get("/search", async (c) => {
-    return c.html(await renderSearchPage());
+    return c.html(await renderSearchPage({ slides: await hasSlides(framesRoot) }));
+  });
+
+  app.get("/search/slides", async (c) => {
+    return c.html(await renderSearchSlidesPage({ slides: await hasSlides(framesRoot) }));
   });
 
   app.get("/search/document/:collection/*", async (c) => {

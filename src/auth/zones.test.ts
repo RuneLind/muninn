@@ -53,6 +53,13 @@ describe("decideZone", () => {
     }
   });
 
+  test("the slides and the search over them are for the same people", () => {
+    for (const path of ["/api/frames/youtube/aaaaaaaaaaa/1.jpg", "/api/slides/search", "/search/slides"]) {
+      expect(asUser(path).allowed, path).toBe(false);
+      expect(asAdmin(path).allowed, path).toBe(true);
+    }
+  });
+
   test("an admin reaches everything, deny list included", () => {
     for (const path of ["/traces", "/api/users", "/chat/bot-preferences/jarvis/default-user", "/chat/me"]) {
       expect(asAdmin(path).allowed, path).toBe(true);

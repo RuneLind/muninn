@@ -1,6 +1,10 @@
 import { test, expect, afterEach } from "bun:test";
 import { Hono } from "hono";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Config } from "../../config.ts";
+import { testTempDirSync } from "../../test/temp-dir.ts";
 import { registerSearchRoutes } from "./search-routes.ts";
 
 const CONFIG = { knowledgeApiUrl: "http://kb.test" } as Config;
@@ -45,4 +49,26 @@ test.each(["", "?q=", "?q=%20%20"])("an empty query (%p) asks huginn nothing", a
   const { body, calls } = await ask(`/api/search/search${search}`);
   expect(body).toEqual({ results: [] });
   expect(calls).toEqual([]);
+});
+
+test("the switch between documents and slides is there only where slides are kept", async () => {
+  const framesRoot = testTempDirSync(join(tmpdir(), "search-pages-"));
+  const app = new Hono();
+  registerSearchRoutes(app, CONFIG, { framesRoot });
+  const page = async (path: string) => (await app.request(path)).text();
+  const documents = await page("/search");
+  expect(documents).not.toContain("/search/slides");
+  expect(documents).not.toContain("/api/slides/search");
+  const none = await page("/search/slides");
+  expect(none).toContain("No slides are kept on this machine");
+  expect(none).not.toContain("/api/slides/search");
+  expect(none).not.toContain('aria-label="Search in"');
+
+  mkdirSync(join(framesRoot, "youtube", "aaaaaaaaaaa"), { recursive: true });
+  for (const path of ["/search", "/search/slides"]) {
+    const html = await page(path);
+    expect(html).toContain('aria-label="Search in"');
+    expect(html).toContain("/api/slides/search");
+    expect(html).not.toContain("No slides are kept");
+  }
 });

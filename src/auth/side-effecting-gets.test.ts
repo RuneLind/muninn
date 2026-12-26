@@ -53,7 +53,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   // The first page's side panel: the changed pages, read from disk for the group `fag`.
   ["/api/wiki/open-notes", "reads the wiki's changed pages from disk: no write, outbound call, spawn or model spend"],
   ...[
-    "/", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/document/:collection/*",
+    "/", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/slides", "/search/document/:collection/*",
     "/research", "/mcp-debug", "/serena", "/summaries", "/summaries/prompts", "/summaries/discover", "/youtube",
     "/x-articles", "/tiktok", "/vimeo", "/graph", "/wiki", "/wiki/issues", "/wiki/gardener",
     "/benchmark", "/benchmark/retrieval", "/benchmark/run-live/:traceId", "/benchmark/runs/:id",
@@ -114,6 +114,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/youtube/stream/:jobId", "/api/x-articles/stream/:jobId", "/api/tiktok/stream/:jobId",
     "/api/vimeo/stream/:jobId", "/api/benchmark/runs/:id/judge-stream",
   ].map((p) => [p, STREAM] as const),
+  ["/api/slides/search", "matches words in memory over files on this disk, and lists huginn's saved documents at most once in ten minutes: no write, spawn or model spend"],
   ["/api/claude-usage/overview", LEDGER],
   ["/api/plans/board", `${LEDGER}, plus the local plans directory`],
   ["/api/wiki/page", "the cached wiki index and one page file; it reads no `refresh` parameter"],
