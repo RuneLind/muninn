@@ -30,15 +30,17 @@ const clock = (s: number) => (s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` 
 const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const categoryName = (category: string) => (category === "ai" ? "AI" : category.charAt(0).toUpperCase() + category.slice(1));
 
+/** The question is kept without the spaces at its ends. */
 const fromAddress = () => {
   const params = new URLSearchParams(location.search);
   const kind: string = KINDS.find((known) => known === params.get("kind")) ?? "";
-  return { q: params.get("q") ?? "", kind, cat: params.get("cat") ?? "" };
+  return { q: (params.get("q") ?? "").trim(), kind, cat: params.get("cat") ?? "" };
 };
 let search = fromAddress();
 let shown = PAGE;
 let asked = 0;
 let newStep = false;
+let failed = false;
 
 function paramsOf(values: Record<string, string>): string {
   const params = new URLSearchParams(Object.entries(values).filter(([, value]) => value));
@@ -47,7 +49,7 @@ function paramsOf(values: Record<string, string>): string {
 
 /** The question goes along to the search in the documents. */
 function linkDocuments(): void {
-  const q = search.q.trim();
+  const { q } = search;
   const href = `/search${paramsOf({ q })}`;
   byId<HTMLAnchorElement>("otherSearch").href = href;
   const elsewhere = byId("elsewhere");
@@ -66,6 +68,7 @@ async function run(): Promise<boolean> {
     newStep = false;
   }
   linkDocuments();
+  failed = false;
   let answer: SlideSearchAnswer | null = null;
   try {
     const res = await fetch(`/api/slides/search${paramsOf({ ...search, n: String(shown) })}`);
@@ -77,6 +80,7 @@ async function run(): Promise<boolean> {
   if (mine !== asked) return false;
   if (answer) show(answer);
   else {
+    failed = true;
     byId("chips").replaceChildren();
     byId("cards").replaceChildren();
     byId("more").hidden = true;
@@ -97,7 +101,7 @@ function showCount({ slides, videos, ofSlides, ms, hits }: SlideSearchAnswer): v
   const count = byId("count");
   const say = (first: string, rest: string) => count.replaceChildren(el("b", "", first), rest);
   if (ofSlides === 0) say("No slide has been read yet", "");
-  else if (search.q.trim()) {
+  else if (search.q) {
     const most = videos > MOST ? ` The best ${MOST} are shown.` : "";
     say(slides ? `${amount(slides, "slide")} in ${amount(videos, "video")}` : "No slide says that", ` · ${amount(ofSlides, "slide")} searched in ${ms < 1 ? "under 1" : Math.round(ms)} ms.${most}`);
   } else if (slides === 0) say("No slide is like that", "");
@@ -201,7 +205,9 @@ field.addEventListener("input", () => {
   typed = true;
   clearTimeout(typing);
   typing = setTimeout(() => {
-    search = { ...search, q: field.value };
+    const q = field.value.trim();
+    if (q === search.q && !failed) return;
+    search = { ...search, q };
     shown = PAGE;
     void run();
   }, WAIT_MS);
@@ -237,6 +243,11 @@ byId("more").addEventListener("click", async () => {
   document.removeEventListener("focusin", onMove);
   if (answered && !moved) (byId("cards").children[before] as HTMLElement | undefined)?.focus({ preventScroll: true });
 });
+
+// A card that gets the focus is scrolled clear of the field, whose height goes with the width, the chips and the text size.
+new ResizeObserver(([find]) => {
+  byId("cards").style.setProperty("--find-height", `${(find!.target as HTMLElement).offsetHeight}px`);
+}).observe(document.querySelector(".find")!);
 
 field.value = search.q;
 if (innerWidth > 720) field.focus();

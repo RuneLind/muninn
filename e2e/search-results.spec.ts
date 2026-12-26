@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 
 /**
@@ -277,9 +279,20 @@ test("Forward returns to the search Back left, and a # link after Back does not 
   expect(asked).toHaveLength(5);
 });
 
-test("when the health check fails the page says so, and neither the button nor Enter searches", async ({ page }) => {
+/** Serves `/search` as a machine with slides has it, or one without: the shared server is started on both kinds. */
+async function serveSearchPage(page: Page, slides: boolean): Promise<void> {
+  const script = `import { renderSearchPage } from "./src/dashboard/views/search-page.ts"; process.stdout.write(await renderSearchPage({ slides: ${slides} }));`;
+  const cwd = path.resolve(new URL(".", import.meta.url).pathname, "..");
+  const body = execFileSync("bun", ["--no-env-file", "-e", script], { cwd, encoding: "utf8" });
+  await page.route((url) => url.pathname === "/search", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
+}
+
+const huginnDown = (page: Page) => page.route("**/api/search/health", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
+
+test("without slides, when the health check fails the page says so, and neither the button nor Enter searches", async ({ page }) => {
   const asked = await stubHuginn(page, { reranked: true });
-  await page.route("**/api/search/health", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
+  await serveSearchPage(page, false);
+  await huginnDown(page);
   await page.goto("/search");
   await expect(page.locator("#errorBanner")).toBeVisible();
   await expect(page.locator("#searchBtn")).toBeDisabled();
@@ -287,6 +300,47 @@ test("when the health check fails the page says so, and neither the button nor E
   await page.waitForTimeout(200);
   expect(asked).toHaveLength(0);
   await expect(page).toHaveURL(/\/search$/);
+});
+
+test("with slides, a search is an ordinary one also when the health check fails", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await serveSearchPage(page, true);
+  await huginnDown(page);
+  await page.route("**/api/slides/search?*", (r) => r.fulfill({ json: { slides: 2, videos: 1 } }));
+  await page.route("**/api/search/search?*", (r) => r.fulfill({ status: 503, json: { error: "Knowledge API unreachable" } }));
+  const button = page.locator("#searchBtn");
+  const results = page.locator("#results");
+  await page.goto("/search");
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await expect(button).toBeEnabled();
+  const steps = await page.evaluate(() => history.length);
+  await button.click();
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+
+  await page.fill("#searchInput", "tide");
+  await button.click();
+  await expect(page).toHaveURL(/\/search\?q=tide$/);
+  await expect(results).toHaveText("Search failed: Knowledge API unreachable");
+  await expect(page.locator("#slidesLine a")).toHaveText("2 slides in 1 video say this too");
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await expect(button).toBeEnabled();
+  await search(page, "quay");
+  await expect(page).toHaveURL(/\/search\?q=quay$/);
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("tide");
+  await expect(results).toHaveText("Search failed: Knowledge API unreachable");
+});
+
+test("with slides, a search after huginn has come back takes the red line away", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await serveSearchPage(page, true);
+  await huginnDown(page);
+  await page.goto("/search");
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await page.route("**/api/search/health", (r) => r.fulfill({ json: { status: "ok" } }));
+  await search(page, "tide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await expect(page.locator("#errorBanner")).toBeHidden();
 });
 
 test("one collection shows when it was updated in place of the count, and all collections the count again", async ({ page }) => {

@@ -104,19 +104,20 @@ export function searchFormHtml(): string {
   </div>`;
 }
 
-export function searchFormScript(): string {
+/** `slides`: whether this machine has slides, which a search finds without huginn. */
+export function searchFormScript({ slides }: { slides: boolean }): string {
   return `
-    let apiDown = false; // until the health check answers, a search is tried
+    let blocked = false; // until the health check answers, a search is tried
 
     async function checkApiHealth() {
       try {
         const res = await fetch('/api/search/health');
         if (!res.ok) throw new Error('not ok');
-        apiDown = false;
+        blocked = false;
         document.getElementById('errorBanner').classList.remove('visible');
         showButton();
       } catch {
-        apiDown = true;
+        blocked = ${!slides};
         document.getElementById('errorBanner').classList.add('visible');
         showButton();
       }
@@ -154,7 +155,7 @@ export function searchFormScript(): string {
 
     function showButton() {
       const btn = document.getElementById('searchBtn');
-      btn.disabled = apiDown || running !== null;
+      btn.disabled = blocked || running !== null;
       btn.textContent = running ? 'Searching...' : 'Search';
     }
 
@@ -198,8 +199,8 @@ export function searchFormScript(): string {
 
     function doSearch() {
       const wanted = formSearch();
-      if (!wanted.query) return;
-      if (apiDown) return slidesSearch(wanted.query); // the slides need no huginn
+      if (!wanted.query || blocked) return;
+      if (document.getElementById('errorBanner').classList.contains('visible')) checkApiHealth(); // huginn may be back
       const address = searchAddress(wanted);
       if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
       shownAddress = address;

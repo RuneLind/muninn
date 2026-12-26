@@ -63,7 +63,7 @@ const pageStyles = `
     .count { font-size: 14px; color: var(--text-muted); margin: 14px 0 12px; }
     .count b { color: var(--text-primary); }
     .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 26px 20px; }
-    .card { display: grid; gap: 6px; align-content: start; min-width: 0; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
+    .card { scroll-margin-top: calc(var(--find-height, 0px) + 12px); display: grid; gap: 6px; align-content: start; min-width: 0; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
     .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
     .card b { font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--text-primary); }
     .card span { font-size: 13px; line-height: 1.4; color: var(--text-muted); }

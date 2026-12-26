@@ -49,7 +49,7 @@ export async function renderSearchPage({ slides }: { slides: boolean }): Promise
     ${searchResultsScript()}
     ${searchStatsScript()}
     ${slides ? slidesLineScript() : "function slidesSearch() {}"}
-    ${searchFormScript()}
+    ${searchFormScript({ slides })}
     ${docPanelScript()}
 
     // Delegated click handler for index links

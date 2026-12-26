@@ -275,6 +275,47 @@ test("the address keeps the search, and Back steps through searches, not letters
   await expect(count(page)).toContainText("4 slides");
 });
 
+test("spaces at the ends of the question are no search and no step, and those of an address go", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?q=%20harbour+%20`);
+  await expect(cards(page)).toHaveCount(1);
+  await expect(field(page)).toHaveValue("harbour");
+  expect(queryOf(page)).toBe("?q=harbour");
+  const asked: (string | null)[] = [];
+  page.on("request", (request) => request.url().includes("/api/slides/search") && asked.push(new URL(request.url()).searchParams.get("q")));
+  const steps = () => page.evaluate(() => history.length);
+  const before = await steps();
+  await field(page).press("End");
+  await field(page).pressSequentially(" ");
+  // Longer than a letter waits.
+  await page.waitForTimeout(300);
+  expect(asked).toEqual([]);
+  expect(await steps()).toBe(before);
+  await expect(field(page)).toHaveValue("harbour ");
+  // The word after the space is a new search, and one step however many letters it has.
+  await field(page).pressSequentially("cr", { delay: 150 });
+  await expect.poll(() => asked).toEqual(["harbour c", "harbour cr"]);
+  await expect.poll(() => queryOf(page)).toBe("?q=harbour+cr");
+  expect(await steps()).toBe(before + 1);
+  await page.goBack();
+  await expect(field(page)).toHaveValue("harbour");
+  await page.goForward();
+  await expect(field(page)).toHaveValue("harbour cr");
+
+  await page.goto(`${BASE}/search/slides?q=%20+`);
+  await expect(count(page)).toContainText("Newest first");
+  await expect(field(page)).toHaveValue("");
+  expect(queryOf(page)).toBe("");
+});
+
+test("after a search that failed, a space is enough to try once more", async ({ page }) => {
+  await page.route("**/api/slides/search?*", (route) => route.fulfill({ status: 500, body: "no" }), { times: 1 });
+  await page.goto(`${BASE}/search/slides?q=crane`);
+  await expect(count(page)).toHaveText("The search did not answer. Type again to try once more.");
+  await field(page).press("End");
+  await field(page).pressSequentially(" ");
+  await expect(count(page)).toContainText("4 slides in 3 videos");
+});
+
 test("letters that come fast are one question, and one that waits when Back is pressed is dropped", async ({ page }) => {
   await page.goto(`${BASE}/search/slides`);
   await expect(cards(page).first()).toBeVisible();
@@ -396,6 +437,7 @@ test("«Show more» after 48, and / puts the cursor in the field", async ({ page
   await field(page).fill("24");
   await field(page).pressSequentially("/7");
   await expect(field(page)).toHaveValue("24/7");
+  await expect.poll(() => queryOf(page)).toBe("?q=24%2F7");
   await field(page).fill("quay");
   await expect(cards(page)).toHaveCount(48);
   // A chip begins from the top too.
@@ -453,6 +495,26 @@ test("the field stays in view, and pictures far down are not fetched yet", async
   await cards(page).last().scrollIntoViewIfNeeded();
   await expect(field(page)).toBeInViewport();
 });
+
+for (const [width, look] of [[1280, ""], [375, ""], [760, "larger text"]] as const) {
+  test(`going up with Shift+Tab at ${width} px${look && `, ${look}`}, no card lies under the field`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`${BASE}/search/slides`);
+    await expect(cards(page)).toHaveCount(48);
+    // The field grows after the page has been drawn.
+    if (look) await page.addStyleTag({ content: "#q { font-size: 30px } #chips button { font-size: 30px }" });
+    await cards(page).nth(23).focus();
+    const under: string[] = [];
+    for (let i = 22; i >= 0; i--) {
+      await page.keyboard.press("Shift+Tab");
+      await expect(cards(page).nth(i)).toBeFocused();
+      const [top, bottom] = await page.evaluate(() => [document.activeElement!.getBoundingClientRect().top, document.querySelector(".find")!.getBoundingClientRect().bottom]);
+      // The line round the focused card is drawn 6 px outside it.
+      if (top! - 6 < bottom!) under.push(`card ${i}: ${Math.round(bottom! - top!)} px`);
+    }
+    expect(under).toEqual([]);
+  });
+}
 
 test("nothing found, and the way to the same search in documents and back", async ({ page }) => {
   await page.goto(`${BASE}/search/slides`);
@@ -528,13 +590,38 @@ for (const width of [1280, 375]) {
   });
 }
 
-test("/search asks the slides also when huginn is down", async ({ page }) => {
-  await page.route("**/api/search/health", (route) => route.fulfill({ status: 503, body: "{}" }));
+test("/search with huginn down: the line leads to the slides, and Back and a reload bring the question again", async ({ page }) => {
+  await page.route("**/api/search/{health,search?*}", (route) => route.fulfill({ status: 503, json: { error: "Knowledge API unreachable" } }));
   await page.goto(`${BASE}/search`);
   await expect(page.locator("#errorBanner")).toBeVisible();
-  await searchDocuments(page, "crane");
-  await expect(page.locator("#slidesLine a")).toHaveText("4 slides in 3 videos say this too");
+  await page.locator("#searchInput").fill("crane");
+  await page.locator("#searchBtn").click();
+  const line = page.locator("#slidesLine a");
+  await expect(line).toHaveText("4 slides in 3 videos say this too");
+  await line.click();
+  await expect(cards(page)).toHaveCount(3);
+  await page.goBack();
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(page.locator("#searchInput")).toHaveValue("crane");
+    await expect(line).toHaveText("4 slides in 3 videos say this too");
+  }
 });
+
+for (const width of [1280, 375]) {
+  test(`/search at ${width} px: the red line has room above it, and takes none when it is not shown`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const spaceUnderSwitch = (below: string) =>
+      page.evaluate((below) => document.querySelector(below)!.getBoundingClientRect().top - document.querySelector(".search-switch-row")!.getBoundingClientRect().bottom, below);
+    await page.goto(`${BASE}/search?q=crane`);
+    await expect(page.locator(".result-card")).toHaveCount(1);
+    expect(await spaceUnderSwitch("#statsBar")).toBe(0);
+    await page.route("**/api/search/health", (route) => route.fulfill({ status: 503, body: "{}" }));
+    await page.reload();
+    await expect(page.locator("#errorBanner")).toBeVisible();
+    expect(await spaceUnderSwitch("#errorBanner")).toBe(12);
+  });
+}
 
 test("markup in a title or on a slide is shown as text", async ({ page }) => {
   await page.goto(`${BASE}/search/slides?q=winch`);

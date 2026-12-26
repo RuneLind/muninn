@@ -20,6 +20,7 @@ export function searchSwitchHtml(here: "documents" | "slides"): string {
 export function slidesLineStyles(): string {
   return `
     .search-switch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; padding: 16px 24px 0; }
+    .search-switch-row + .error-banner { margin-top: 12px; }
     /* It has its place, beside the switch or under it, before there is anything to say. */
     .slides-line { flex: 1 1 260px; min-width: 0; height: 42px; font-size: 13px; }
     .slides-line a { display: flex; align-items: center; height: 100%; color: var(--accent-light); }
