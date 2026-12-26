@@ -9,12 +9,14 @@ import { readiness } from "./health.ts";
 import { renderDashboardPage } from "./views/page.ts";
 import { FAVICON_SVG, FAVICON_HEADERS } from "./views/favicon.ts";
 import { getDashboardBuildHash } from "./dashboard-build-hash.ts";
-import { assembleAttention, countProblems } from "./home-attention.ts";
-import { dayBot } from "./day-bot.ts";
+import { assembleAttention, isWatcherStale } from "./home-attention.ts";
+import { dayBots } from "./day-bot.ts";
+import { setHomeShowsDay } from "./home-day.ts";
 import { renderDayPage } from "./views/day-page.ts";
 import { assembleDay, daySources } from "../today/day.ts";
 import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
-import { getWikiRegistry } from "../wiki/registry-memo.ts";
+import { getAllWatchers } from "../db/watchers.ts";
+import { findWikiByRoot, getWikiRegistry } from "../wiki/registry-memo.ts";
 import { registerDataRoutes } from "./routes/data-routes.ts";
 import { registerTracesRoutes } from "./routes/traces-routes.ts";
 import { registerMemsearchRoutes } from "./routes/memsearch-routes.ts";
@@ -66,27 +68,29 @@ export function createDashboardRoutes(config: Config): Hono {
   const profile = config.profile ?? resolveServingProfile();
   const dropped = droppedRouteGroups(profile);
 
-  // Dashboard home page — role-aware since the zone model landed. `/` is the
-  // address people type, and the dashboard behind it is admin-only, so a role
-  // `user` is sent to the surface they DO have rather than 403'd at their own
-  // bookmark. The branch lives here rather than in the zone middleware because
-  // it is a product decision about one route, not a boundary: with auth off
-  // `sessionRole` is null and this is byte-identical to what it was. Where the
-  // read slice is in the user zone (the pod), the wiki is that surface: the one
-  // with a start block, by name, since a bare `/wiki` opens the wiki that
-  // browser read last.
+  // Who gets which page at `/`. With auth off: the day, where the summaries are
+  // served and the bot that saves has a wiki (`dayBots`), else the old page. An
+  // admin gets the old page. A role `user` may read neither, and `/` is the
+  // address people type, so they are sent to the surface they DO have rather
+  // than 403'd at their own bookmark. The branch lives here rather than in the
+  // zone middleware because it is a product decision about one route, not a
+  // boundary. Where the read slice is in the user zone (the pod), the wiki is
+  // that surface: the one with a start block, by name, since a bare `/wiki`
+  // opens the wiki that browser read last.
   const userLanding = servesWikiReadSliceOnly(profile) ? "/wiki" : "/chat";
+  const dayBot = dayBots(profile);
+  setHomeShowsDay(() => dayBot() !== null);
   app.get("/", async (c) => {
     if (sessionRole(c) === "user") return c.redirect(startWikiHref(profile) ?? userLanding, 302);
     const asked = c.req.query("bot");
-    const bot = dayBot(profile, asked);
+    const bot = dayBot(asked);
     if (!bot) return c.html(await renderDashboardPage());
     const day = await assembleDay(
       { bot, wanted: c.req.query("day"), now: Date.now(), newsDays: heldAlertDays(config) },
-      { ...daySources, problems: async () => countProblems(await assembleAttention()) },
+      { ...daySources, lateWatchers: async () => (await getAllWatchers()).filter((w) => isWatcherStale(w, Date.now())).length },
     );
-    const wiki = getWikiRegistry().find((w) => w.root === bot.wikiDir)?.name ?? bot.name;
-    return c.html(renderDayPage(day, { wiki, bot: bot.name === asked ? asked : undefined }));
+    const wiki = findWikiByRoot(getWikiRegistry(), bot.wikiDir)?.name ?? bot.name;
+    return c.html(renderDayPage(day, { wiki, owner: bot.name, bot: bot.name === asked ? asked : undefined }));
   });
   // The old first page: at `/` too, where that does not show the day.
   app.get("/status", async (c) => c.html(await renderDashboardPage()));

@@ -236,6 +236,7 @@
       "src/watchers/alert-route.test.ts",
       "src/watchers/digest-items.test.ts",
       "src/watchers/digest-stories.test.ts",
+      "src/watchers/format-alerts.test.ts",
       "src/dashboard/routes/wiki-relpath-routes.test.ts",
       "src/dashboard/routes/wiki-near.test.ts",
       "src/dashboard/routes/wiki-stale-check-routes.test.ts",

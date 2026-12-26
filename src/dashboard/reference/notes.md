@@ -255,10 +255,13 @@ A wiki with a `startPage` block has something in the reader's side pane on its f
 
 ## The page for a day (`day-bot.ts`, `views/day-page.ts`, `src/today/day.ts`)
 
-`/` shows one day of the bot that saves: what was saved, the news, what waits. Rules put it together; no model is asked, apart from the small local one that compares headlines.
+`/` shows one day of the bot that saves: what was saved, the news, what waits. Rules put it together; the only model asked is the small local one that compares headlines.
 
-- **Where it is.** `dayBot` decides, for the route and for the menu: auth off, the summaries served, and the bot that saves has a wiki. Everywhere else `/` is the old page. That one is at `/status` on every instance.
+- **Where it is.** `dayBots` decides: auth off, the summaries served, and the bot that saves has a wiki. Everywhere else an admin has the old page at `/`. That one is at `/status` on every instance.
+- **Trap: the menu imports nothing.** `shared-styles.ts` is loaded in Node by Playwright's specs, so it asks `home-day.ts`, which `createDashboardRoutes` sets. The bots are read from disk once, when the routes are made; `SUMMARIZER_BOT` is asked each time.
 - **Old bookmarks.** The browser never sends the part after `#`, so the day page has a line of script that sends `/#schedules-watchers` and the other names of `DASHBOARD_SECTIONS` on to `/status`.
-- **Trap: saved, not added.** The day asks for what was saved on it (`created_at`). The photo before the alerts message asks for what was added (`resolved_at`), because a page can wait days for a person. Both use `listSourcePagesAdded`.
-- **One source, one part.** `assembleDay` takes its sources as arguments. A part whose source fails is null, and the page says so in one line. The log gets the kind of error only: its text can hold a page's name or a mail's subject.
+- **Trap: saved, not added.** A save is a document, on the day it was first saved (`created_at` of its first row) and with the page it has now. The photo before the alerts message asks for what was added (`resolved_at`), because a page can wait days for a person. Both use `listSourcePagesAdded`.
+- **Trap: two places for alerts.** `held_alerts` has only what waited for a digest. An urgent mail, and everything from before the digest, was sent at once and stands only in `messages`, where `readAlerts` takes a message apart again. Change `formatAlerts` and `readAlerts` together.
+- **One source, one part.** `assembleDay` takes its sources as arguments. A source that fails or is silent for 4 seconds costs its own part, and the page says so in one line. The log gets the kind of error only: its text can hold a page's name or a mail's subject.
+- **Whose alerts.** Only those of the bot's default user. Without one, the page says that the news and mails could not be read.
 - **Nothing is cached but the headlines' vectors** (`rememberVectors`), so a page that was undone or a draft that was answered is gone at the next load.

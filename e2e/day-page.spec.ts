@@ -1,6 +1,6 @@
 /**
  * The page for a day (`/`): how it stands at two widths and in two themes, its
- * day links and keys, an old bookmark, and a source that fails.
+ * day links and keys, an old bookmark, a page and a source that cannot be read.
  *
  * Boots its own muninn with a throwaway bot, a wiki on disk and a home folder of
  * its own, which holds the slides. The rows are two and three days old, so no
@@ -29,15 +29,16 @@ const DAY_MS = 86_400_000;
 const noon = (daysAgo: number) => new Date(`${dayName(daysAgo)}T11:00:00Z`);
 const dayName = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY_MS).toISOString().slice(0, 10);
 const FULL = dayName(2);
-/** Its one save cannot be read: a folder stands where the page should be. */
+/** One of its saves cannot be read: a folder stands where the page should be. The rest has words without a space. */
 const BROKEN = dayName(3);
+const LONG = "harbour".repeat(72);
 
 let muninn: ChildProcess | undefined;
 let root = "";
 let sql: ReturnType<typeof postgres> | undefined;
 
 async function clean(): Promise<void> {
-  for (const table of ["held_alerts", "wiki_proposals", "bot_default_user"]) await sql!`DELETE FROM ${sql!(table)} WHERE bot_name = ${BOT}`;
+  for (const table of ["held_alerts", "messages", "wiki_proposals", "bot_default_user"]) await sql!`DELETE FROM ${sql!(table)} WHERE bot_name = ${BOT}`;
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -48,9 +49,11 @@ test.beforeAll(async ({ browser }) => {
   for (const dir of [bot, path.join(wikiDir, "sources", "Broken.md"), frames]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(bot, "CLAUDE.md"), "# e2e day bot\n");
   writeFileSync(path.join(bot, "config.json"), JSON.stringify({ wikiDir }));
-  const page = (name: string, text: string) => writeFileSync(path.join(wikiDir, "sources", `${name}.md`), `# ${name}\n\n${text}\n`);
+  const page = (name: string, text: string, title = name) => writeFileSync(path.join(wikiDir, "sources", `${name}.md`), `# ${title}\n\n${text}\n`);
   page("Harbour cranes", "Four small cranes empty a ship faster than two large ones. The gain is less waiting: 12, 34, 56 and 78 minutes.");
   page("Tide tables", "A tide table says when the water is high.");
+  page("Long words", `A ${LONG} and 12 more.`, LONG);
+  page("Longer words", `The ${LONG}.`, LONG);
   const canvas = await browser.newPage({ viewport: { width: 640, height: 360 } });
   await canvas.setContent('<body style="font: 28px Georgia; background: #f7f3e8; padding: 24px"><h1>Lifting plan</h1><p>Two large: 78 minutes</p><p>Four small: 34 minutes</p>');
   const slide = await canvas.screenshot({ type: "jpeg", path: path.join(frames, "754.jpg") });
@@ -68,6 +71,13 @@ test.beforeAll(async ({ browser }) => {
   await save("Tide tables", "https://example.com/tides", "applied", noon(2));
   await save("A film about lamps", "https://example.com/lamps", "rejected", noon(2));
   await save("Broken", "https://example.com/broken", "applied", noon(3));
+  await save("Long words", "https://example.com/long", "applied", noon(3));
+  await save("Longer words", "https://example.com/longer", "applied", noon(3));
+  const message = (alerts: string, at: Date) => sql!`
+    INSERT INTO messages (user_id, bot_name, role, content, source, created_at)
+    VALUES (${USER}, ${BOT}, 'assistant', ${`E2E\n${alerts}`}, 'watcher:email', ${at})`;
+  await message(" 🔴 **Fra:** Harbour Office — Storm at nine\n\n 🟡 **Fra:** Keeper — The lamp is out", noon(2));
+  await message(` 🔴 **Fra:** ${LONG} — ${LONG}`, noon(3));
   let n = 0;
   const alert = (type: string, over: { headline?: string; url?: string; sender?: string; subject?: string }, at: Date) => sql!`
     INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, headline, url, sender, subject, urgency, body, queued_at)
@@ -79,6 +89,7 @@ test.beforeAll(async ({ browser }) => {
   for (const [i, headline] of posts.entries()) await alert("x", { headline, url: `https://x.com/keeper${i}/status/${i}` }, noon(2));
   await alert("anthropic", { headline: "Overview", url: "https://example.com/docs/en/harbour/files/overview" }, noon(2));
   await alert("email", { sender: "Harbour Office <office@example.com>", subject: "Berth 4 is free" }, noon(2));
+  await alert("x", { headline: LONG, url: "https://x.com/keeper/status/98" }, noon(3));
   await alert("x", { headline: "Swans rest on the quay", url: "https://x.com/keeper/status/99" }, noon(3));
 
   await assertPortFree(PORT);
@@ -128,11 +139,13 @@ for (const theme of ["light", "dark"]) {
       expect(await page.locator("main :is(h1, h2, h3)").evaluateAll((all) => all.map((h) => `${h.tagName} ${h.textContent}`).slice(1))).toEqual([
         "H2 Harbour cranes", "H2 Also saved", "H3 Tide tables", "H3 A film about lamps", "H2 From X", "H2 From Anthropic", "H2 Waits for you", "H2 muninn itself",
       ]);
-      const slide = page.getByRole("img", { name: "Slide: Lifting plan" });
+      const slide = page.getByRole("img", { name: "Slide at 12:34 from Harbour cranes" });
       await expect.poll(() => slide.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
       await expect(page.locator(".day-lead .day-slide")).toHaveAttribute("href", `https://www.youtube.com/watch?v=${VIDEO}&t=754s`);
       await expect(page.locator(".day-lead h2 a")).toHaveAttribute("href", /^\/wiki\?wiki=.+&relPath=sources%2FHarbour%20cranes\.md$/);
       await expect(page.getByRole("link", { name: "A film about lamps" })).toHaveAttribute("href", "https://example.com/lamps");
+      await expect(page.locator(".day-waits li").first()).toHaveText("Urgent. Harbour Office. Storm at nine");
+      await expect(page.locator(".day-waits li", { hasText: "Keeper. The lamp is out" })).toBeVisible();
       await page.getByText("2 more new stories").click();
 
       const seen = await page.evaluate(() => {
@@ -173,17 +186,60 @@ test("the day links and the arrow keys go one day at a time, but not from a fiel
   await atDay(page, BROKEN);
 });
 
-test("an old bookmark to a section opens it on the status page", async ({ page }) => {
-  await page.goto(`${BASE}/#schedules-watchers`);
-  await expect(page).toHaveURL(`${BASE}/status#schedules-watchers`);
-  await expect(page.locator('[data-section="schedules-watchers"]')).toBeVisible();
-  await expect(page.locator("nav a.nav-link.active")).toHaveText("Status");
+test("a key of the browser, an open menu or a dialog keeps the day", async ({ page }) => {
+  await open(page, FULL);
+  const stays = async (key: string) => {
+    // A day that is left is read again, so the mark on this one is gone.
+    await page.evaluate(() => (document.body.dataset.same = "yes"));
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => document.body.dataset.same), key).toBe("yes");
+  };
+  for (const modifier of ["Alt", "Control", "Meta", "Shift"]) await stays(`${modifier}+ArrowLeft`);
+  await page.locator("header details summary").click();
+  await stays("ArrowLeft");
+  await page.locator("header details summary").click();
+  await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div role="dialog" aria-modal="true" id="ask">Sure?</div>'));
+  await stays("ArrowLeft");
+  await page.evaluate(() => document.getElementById("ask")!.remove());
+  await page.keyboard.press("ArrowLeft");
+  await atDay(page, BROKEN);
 });
 
-test("a source that fails says so in one line, and the rest stands", async ({ page }) => {
+test("an old bookmark to a section opens it on the status page, also when the day is open", async ({ page }) => {
+  const opened = async () => {
+    await expect(page).toHaveURL(`${BASE}/status#schedules-watchers`);
+    await expect(page.locator('[data-section="schedules-watchers"]')).toBeVisible();
+    await expect(page.locator("nav a.nav-link.active")).toHaveText("Status");
+  };
+  await page.goto(`${BASE}/#schedules-watchers`);
+  await opened();
+  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/#schedules-watchers`);
+  await opened();
+});
+
+test("a page that cannot be read costs only itself, and a long word stays inside a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
   const res = await open(page, BROKEN);
   expect(res!.status()).toBe(200);
-  await expect(page.getByText("What was saved on this day could not be read.")).toBeVisible();
+  await expect(page.locator("article", { hasText: "Broken" })).toContainText("its wiki page cannot be read here");
+  await expect(page.locator(".day-lead h2")).toContainText("harbourharbour");
+  await expect(page.locator("article", { hasText: "harbourharbour" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Swans rest on the quay" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "muninn itself" })).toBeVisible();
+  await expect(page.locator(".day-urgent")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+});
+
+test("a source that does not answer says so in one line, and the rest stands", async ({ page }) => {
+  await sql!.begin(async (held) => {
+    await held`LOCK TABLE held_alerts IN ACCESS EXCLUSIVE MODE`;
+    const res = await open(page, FULL);
+    expect(res!.status()).toBe(200);
+    await expect(page.getByText("The news of this day could not be read.")).toBeVisible();
+    await expect(page.getByText("Some of the mails of this day could not be read.")).toBeVisible();
+    await expect(page.getByText("Storm at nine")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Harbour cranes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "muninn itself" })).toBeVisible();
+  });
 });

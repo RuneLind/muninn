@@ -74,6 +74,7 @@ import { openSourceHealth, type SourceHealthRecorder } from "./source-health.ts"
 import { effectiveCadenceMs, runEscalateAfter } from "./run-health.ts";
 import { computeWatcherTimeoutMs, TICK_TIMEOUT_MS, WATCHER_TIMEOUT_MARGIN_MS } from "./timeout.ts";
 import { getLog } from "../logging.ts";
+import { isDay } from "../utils/calendar-day.ts";
 
 const log = getLog("watchers", "youtube-discovery");
 
@@ -155,9 +156,6 @@ export interface DiscoveryState {
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
-/** A day of the calendar: `2026-13-45` has the shape and is none. */
-const isDay = (v: unknown): v is string =>
-  typeof v === "string" && DAY_RE.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 /** The day of `ms`, no later than today; clamped, so a stored time out of `Date`'s range cannot throw. */
 const dayUpTo = (ms: number, now: number): string => new Date(Math.min(Math.max(ms, 0), now)).toISOString().slice(0, 10);
 /** `day` when it is a real one no later than `cap`, else `cap`: a wait for a later day would never end. */

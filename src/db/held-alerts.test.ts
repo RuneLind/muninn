@@ -488,9 +488,9 @@ test("listAlertsQueued: every row of the bot from the start up to the end, whate
   await sql`UPDATE held_alerts SET queued_at = ${new Date(at(12))}`;
   for (const [id, time] of [["early", at(0) - 1], ["first", at(0)], ["last", at(24) - 1], ["late", at(24)]] as const) await sql`UPDATE held_alerts SET queued_at = ${new Date(time)} WHERE alert_id = ${id}`;
   await sql`UPDATE held_alerts SET sent_at = now(), placement = 'line' WHERE alert_id = 'first'`;
-  const got = async (user: string | null) => (await listAlertsQueued(BOT, user, at(0), at(24))).map((r) => [r.alertId, r.placement]);
+  const got = async (user: string) => (await listAlertsQueued(BOT, user, at(0), at(24))).map((r) => [r.alertId, r.placement]);
   expect(await got("u1")).toEqual([["first", "line"], ["last", null]]);
-  expect(await got(null)).toEqual([["first", "line"], ["theirs", null], ["last", null]]);
+  expect(await got("u2")).toEqual([["theirs", null]]);
 });
 
 describe("the failure notice's rows", () => {

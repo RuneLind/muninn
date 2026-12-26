@@ -1,8 +1,10 @@
 /** The day put together from made-up rows: no database, no wiki folder, no model. */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import type { QueuedAlert } from "../db/held-alerts.ts";
+import type { SentAlerts } from "../db/messages.ts";
 import type { AddedSourcePage } from "../db/wiki-proposals.ts";
 import type { SlideLine } from "../summaries/slide-text.ts";
+import { loggedOn } from "../test/logged.ts";
 import { assembleDay, rememberVectors, type DayRequest, type DaySources } from "./day.ts";
 
 const oslo = (text: string, offset = "+02:00") => Date.parse(`${text}:00${offset}`);
@@ -14,19 +16,22 @@ interface World extends Partial<DaySources> {
   pages?: Record<string, string>;
   slidesOf?: Record<string, Lines>;
   queued?: QueuedAlert[];
+  sent?: SentAlerts[];
   waiting?: string[];
 }
 const line = (text: string, i: number): SlideLine => [text, 100, 100 + i * 40, 500, 30];
 
 /** Rows are kept by time, as the database does it. */
-const world = ({ rows = [], pages = {}, slidesOf = {}, queued = [], waiting = [], ...over }: World = {}): DaySources => ({
+const world = ({ rows = [], pages = {}, slidesOf = {}, queued = [], sent = [], waiting = [], ...over }: World = {}): DaySources => ({
   owner: async () => ({ userId: "u1", timeZone: "Europe/Oslo" }),
   saves: async (_, from, to) => rows.filter((r) => r.addedAt >= from && r.addedAt < to),
   page: async (path) => pages[path.replace("/wiki/", "")] ?? null,
   slides: async (_, id) => new Map(Object.entries(slidesOf[id] ?? {}).map(([sec, lines]) => [Number(sec), lines.map(line)])),
   alerts: async (_, __, from, to) => queued.filter((r) => r.queuedAt >= from && r.queuedAt < to),
+  sentAtOnce: async (_, __, from, to) => sent.filter((r) => r.createdAt >= from && r.createdAt < to),
   drafts: async () => waiting,
-  problems: async () => 0,
+  failedRuns: async () => 0,
+  lateWatchers: async () => 0,
   embed: async (text) => VECTORS[text.split(":")[0]!] ?? null,
   ...over,
 });
@@ -102,7 +107,7 @@ describe("what was saved", () => {
     });
     expect(saves!.lead).toMatchObject({
       title: "Cranes", relPath: "sources/Cranes.md", url: "https://www.youtube.com/watch?v=Cranes_____",
-      slide: { second: 754, picture: "/api/frames/youtube/Cranes_____/754.jpg", watch: "https://www.youtube.com/watch?v=Cranes_____&t=754s", headline: "Lifting plan" },
+      slide: { second: 754, picture: "/api/frames/youtube/Cranes_____/754.jpg", watch: "https://www.youtube.com/watch?v=Cranes_____&t=754s" },
     });
     // A slide before none, though both are pages.
     expect(saves!.also.map((s) => s.title)).toEqual(["Tides", "Lamps"]);
@@ -112,6 +117,8 @@ describe("what was saved", () => {
     const many = { ...page("Tides", `Tides turn. ${twenty}`), ...page("Cranes"), ...page("Lamps") };
     expect((await day({ rows, pages: many })).saves!.lead).toMatchObject({ title: "Tides", slide: null });
     expect((await day({ rows, pages: { ...page("Cranes"), ...page("Tides"), ...page("Lamps") } })).saves!.lead!.title).toBe("Lamps");
+    // A picture in a page is no text of a slide.
+    expect((await day({ rows, pages: many, slidesOf: { Cranes_____: { 5: [] } } })).saves!.lead!.title).toBe("Tides");
   });
   test("a save with no page comes last and never leads", async () => {
     const rows = [saved("Waits", { status: "draft", addedAt: NOW - 1 }), saved("Refused", { status: "rejected" }), saved("Gone", { addedAt: NOW - 2 }), saved("Cranes"), saved("Tides", { addedAt: NOW - 7_200_000 })];
@@ -125,11 +132,35 @@ describe("what was saved", () => {
     ]);
     expect((await day({ rows: rows.slice(0, 2) }, { wanted: "2026-06-10" })).saves).toMatchObject({ lead: null, also: { length: 2 } });
   });
-  test("a document drafted again after a refusal is one save", async () => {
-    const again = saved("Cranes", { addedAt: NOW - 120_000 });
-    const refused = { ...again, status: "rejected" as const, targetPath: "sources/Old.md" };
-    for (const rows of [[{ ...refused, addedAt: NOW - 60_000 }, again], [again, { ...refused, addedAt: NOW - 180_000 }]]) {
-      expect((await day({ rows, pages: page("Cranes") })).saves).toMatchObject({ lead: { title: "Cranes" }, also: [] });
+  test("a page or a slide file that cannot be read costs only itself, and the log has its kind and never a name", async () => {
+    const rows = ["Cranes", "Tides", "Lamps"].map((name) => saved(name));
+    const pages = { ...page("Cranes"), ...page("Tides"), ...page("Lamps") };
+    const secret = (path: string) => Object.assign(new Error(`EACCES: ${path}`), { code: "EACCES" });
+    let got: Awaited<ReturnType<typeof day>>;
+    const log = await loggedOn("default", async () => {
+      got = await day({
+        rows, pages, slidesOf: { Lamps______: { 5: ["Light"] } },
+        page: async (path) => { if (path.includes("Tides")) throw secret(path); return pages[path.replace("/wiki/", "")]!; },
+        slides: async (_, id) => { if (id.startsWith("Cranes")) throw secret(id); return new Map(); },
+      }, { wanted: "2026-06-10" });
+    });
+    const all = [got!.saves!.lead!, ...got!.saves!.also].map(({ title, noPage }) => ({ title, noPage }));
+    expect(all).toHaveLength(3);
+    expect(all).toContainEqual({ title: "Tides as it was called", noPage: "gone" });
+    expect(all).toContainEqual({ title: "Cranes", noPage: null });
+    expect(log.split("\n").filter((l) => l.includes("could not be read"))).toEqual([expect.stringContaining("2 page(s) or slide file(s) of the day's saves could not be read: Error EACCES")]);
+    expect(log).not.toMatch(/Tides|Cranes|wiki\//);
+  });
+  test("a title is plain text of at most 200 characters, cut at a word", async () => {
+    const titles = async (title: string) => {
+      const { saves } = await day({ rows: [saved("Cranes"), { ...saved("Waits"), status: "draft", doc: { ...saved("Waits").doc!, title } }], pages: { "sources/Cranes.md": `# ${title}\n\nText.\n` } }, { wanted: "2026-06-10" });
+      return [saves!.lead!.title, saves!.also[0]!.title];
+    };
+    expect(await titles("**Cranes** that `lift`")).toEqual(["Cranes that lift", "Cranes that lift"]);
+    expect(await titles("***")).toEqual(["***", "***"]);
+    for (const title of await titles("harbour ".repeat(40))) {
+      expect(title).toEndWith(" harbour…");
+      expect(title.length).toBeWithin(190, 201);
     }
   });
   test("whole sentences, 420 characters for the lead and 190 for a card", async () => {
@@ -147,25 +178,39 @@ describe("what was saved", () => {
   });
 });
 
+const mailAlert = (sender: string | null, subject: string | null, over: Partial<QueuedAlert> = {}) => alert({ watcherType: "email", sender, subject, ...over });
+
 describe("the news", () => {
   const news = async (queued: QueuedAlert[], over: World = {}) => (await day({ queued, ...over }, { wanted: "2026-06-10" })).news!;
   const yesterday = NOW - 24 * 3_600_000;
+  const at = (name: string, n: number) => `https://x.com/${name}/status/${n}`;
 
   test("posts are stories, the most posts first and the best-scored post's line; at most three accounts", async () => {
-    const at = (name: string, n: number) => `https://x.com/${name}/status/${n}`;
-    const { fresh, told } = await news([
+    const { fresh, told, compared } = await news([
       post("Tides: high", { url: at("tide", 1), score: 0.9 }),
       post("Cranes: a first look", { url: at("ann", 2), score: 0.4 }),
       post("Cranes: they lift", { url: at("bo", 3), score: 0.8 }),
       post("Cranes: again", { url: at("cy", 4), score: 0.3 }),
       post("Cranes: and again", { url: at("di", 5), score: null }),
-      alert({ body: "a block with no headline" }),
     ]);
     expect(fresh).toEqual([
       { headline: "Cranes: they lift", url: at("bo", 3), posts: 4, accounts: ["bo", "ann", "cy"] },
       { headline: "Tides: high", url: at("tide", 1), posts: 1, accounts: ["tide"] },
     ]);
-    expect(told).toEqual([]);
+    expect([told, compared]).toEqual([[], true]);
+  });
+  test("of stories with as many posts the best score is first", async () => {
+    const scored = async (...scores: number[]) => (await news([post("Tides: high", { score: scores[0] }), post("Cranes: up", { score: scores[1] }), post("Lamps: on", { score: scores[2] })])).fresh.map((s) => s.headline.split(":")[0]);
+    expect(await scored(0.2, 0.9, 0.5)).toEqual(["Cranes", "Lamps", "Tides"]);
+    expect(await scored(0.9, 0.5, 0.2)).toEqual(["Tides", "Cranes", "Lamps"]);
+  });
+  test("a post that two watchers found is one post, and an account is named once", async () => {
+    const { fresh } = await news([
+      post("Tides: high", { url: at("tide", 1) }), post("Tides: higher", { url: `${at("tide", 1)}?utm_source=quay` }), post("Tides: highest", { url: at("tide", 1) }),
+      post("Cranes: up", { url: at("ann", 2) }), post("Cranes: down", { url: at("ann", 3) }),
+      post("Lamps: on", { url: at("i", 4) }),
+    ]);
+    expect(fresh.map((s) => [s.headline.split(":")[0], s.posts, s.accounts])).toEqual([["Cranes", 2, ["ann"]], ["Tides", 1, ["tide"]], ["Lamps", 1, []]]);
   });
   test("a story is told when a line of the seven days before had it", async () => {
     const queued = [post("Cranes: again"), post("Tides: new"), post("Lamps: new")];
@@ -178,65 +223,191 @@ describe("the news", () => {
     // A line of a message sent on the day itself is no earlier one.
     expect(await told(before({ queuedAt: NOW - 120_000 }))).toEqual([]);
   });
-  test("without vectors the links decide", async () => {
-    const url = "https://x.com/ann/status/1";
-    const { fresh } = await news([post("Cranes: a", { url }), post("Cranes: b", { url }), post("Cranes: c")], { embed: async () => null });
-    expect(fresh.map((s) => s.posts)).toEqual([2, 1]);
+  test("an earlier line without a headline tells no story", async () => {
+    const url = at("ann", 1);
+    const bare = (over: Partial<QueuedAlert>) => alert({ url, placement: "line", queuedAt: yesterday, ...over });
+    expect((await news([bare({}), post("Cranes: up", { url })])).told).toEqual([]);
+    expect((await news([bare({ watcherType: "anthropic", headline: "Cranes: up" }), post("Cranes: up", { url })])).told).toEqual([]);
+    expect((await news([bare({ headline: "Something else" }), post("Cranes: up", { url })])).told).toHaveLength(1);
   });
-  test("what Anthropic published, one link once", async () => {
+  test("a post queued at midnight belongs to the day that begins", async () => {
+    const midnight = post("Cranes: at midnight", { queuedAt: oslo("2026-06-10T00:00"), placement: "line" });
+    const of = async (wanted: string) => (await day({ queued: [midnight] }, { wanted })).news!;
+    expect(await of("2026-06-10")).toMatchObject({ fresh: [{ headline: "Cranes: at midnight" }], told: [] });
+    expect((await of("2026-06-09")).fresh).toEqual([]);
+    // The day the clock goes back has 25 hours.
+    const last = [post("Tides: in the last hour", { queuedAt: oslo("2026-10-25T23:30", "+01:00") })];
+    expect((await day({ queued: last }, { wanted: "2026-10-25", now: oslo("2026-10-27T12:00", "+01:00") })).news!.fresh).toHaveLength(1);
+  });
+  test("without vectors the links decide, and the page is told so", async () => {
+    const url = "https://x.com/ann/status/1";
+    const three = [post("Cranes: a", { url }), post("Cranes: b", { url }), post("Cranes: c")];
+    const log = await loggedOn("default", async () => {
+      const got = await news(three, { embed: async (text) => { throw new Error(`no vector for ${text}`); } });
+      expect(got.fresh.map((s) => s.posts)).toEqual([1, 1]);
+      expect(got.compared).toBe(false);
+    });
+    expect(log).toContain("The day's headlines were not compared: Error");
+    expect(log).not.toMatch(/Cranes|Alert digest/);
+  });
+  test("what Anthropic published, one link once however it is written", async () => {
     const url = "https://example.com/docs/en/files/overview";
     const { anthropic } = await news([
       alert({ watcherType: "anthropic", headline: "Overview", url }),
-      alert({ watcherType: "anthropic", headline: "The same", url }),
+      alert({ watcherType: "anthropic", headline: "The same", url: "http://www.example.com/docs/en/files/overview/?utm_source=quay" }),
       alert({ watcherType: "anthropic", headline: "No link", url: "javascript:alert(1)" }),
     ]);
     expect(anthropic).toEqual([{ headline: "Overview", url }, { headline: "No link", url: null }]);
   });
-  test("mails by sender and subject; those about failed test runs are only counted", async () => {
-    const mail = (sender: string | null, subject: string | null, body = "") => alert({ watcherType: "email", sender, subject, body });
-    const failed = mail("GitHub <notifications@github.com>", "[quay/harbour] Run failed: CI - main (abc1234)");
-    const { mails, failedRuns } = await news([mail('"Harbour Office" <office@example.com>', "Berth 4"), failed, failed, mail("<ann@example.com>", null, "**From** the _keeper_.")]);
-    expect(mails).toEqual([{ sender: "Harbour Office", subject: "Berth 4" }, { sender: "ann@example.com", subject: "From the keeper." }]);
-    expect(failedRuns).toBe(2);
+  test("a headline is plain text of at most 200 characters", async () => {
+    const long = `**Cranes:** ${"harbour ".repeat(40)}`;
+    const { fresh, anthropic } = await news([post(long, { url: "https://x.com/ann/status/7" }), alert({ watcherType: "anthropic", headline: long })], { embed: async () => [1] });
+    for (const { headline } of [fresh[0]!, anthropic[0]!]) {
+      expect(headline).toStartWith("Cranes: harbour ");
+      expect(headline).toEndWith(" harbour…");
+      expect(headline.length).toBeWithin(190, 201);
+    }
   });
-  test("a day with none, before and after its rows are deleted", async () => {
-    const kept = async (wanted: string, queued: QueuedAlert[] = []) => (await day({ queued }, { wanted })).newsKeptDays;
+  test("a day whose rows are deleted by now says how long they are kept", async () => {
+    const kept = async (wanted: string, over: World = {}) => (await day(over, { wanted })).newsKeptDays;
     expect(await kept("2026-06-01")).toBeNull();
     expect(await kept("2026-03-13")).toBeNull();
     expect(await kept("2026-03-12")).toBe(90);
-    expect(await kept("2026-03-12", [post("Tides", { queuedAt: oslo("2026-03-12T10:00", "+01:00") })])).toBeNull();
+    const then = oslo("2026-03-12T10:00", "+01:00");
+    expect(await kept("2026-03-12", { queued: [post("Tides", { queuedAt: then })] })).toBeNull();
+    // Messages can be kept for longer, and are no news.
+    expect(await kept("2026-03-12", { sent: [{ watcherType: "email", content: "Mail\n One", createdAt: then }] })).toBe(90);
+  });
+});
+
+describe("the other alerts", () => {
+  const alerts = async (over: World) => (await day(over, { wanted: "2026-06-10" })).alerts;
+  const none = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false };
+  const message = (watcherType: string, content: string, ago = 60_000): SentAlerts => ({ watcherType, content: `Header\n${content}`, createdAt: NOW - ago });
+
+  test("held mails by sender and subject; those about failed test runs are only counted", async () => {
+    const failed = mailAlert("GitHub <notifications@github.com>", "[quay/harbour] Run failed: CI - main (abc1234)");
+    const queued = [mailAlert("Tide Office", "Storm", { urgency: "high" }), mailAlert('"Harbour Office" <office@example.com>', "Berth 4"), failed, failed, mailAlert("<ann@example.com>", null, { body: "**Fra:** Ann — about the _keeper_" }), mailAlert(null, null, { body: "**From** nobody" })];
+    expect(await alerts({ queued })).toEqual({
+      ...none, failedRuns: 2,
+      urgent: [{ sender: "Tide Office", text: "Storm" }],
+      mails: [{ sender: "Harbour Office", text: "Berth 4" }, { sender: "ann@example.com", text: "about the keeper" }, { sender: "", text: "From nobody" }],
+    });
+  });
+  test("mails sent at once: the urgent ones apart, the failed test runs by their words, in the order they came", async () => {
+    const sent = [
+      message("email", " 🔴 **Fra:** Harbour Office — Storm at **nine**\n\n 🟡 **From:** Ann (quay) — Berth 4 is free\n\n **Fra:** GitHub — [quay/harbour] PR run failed: CI"),
+      message("email", " 🟡 **Fra:** GitHub — [quay/harbour] Run failed: Deploy to prod\n\n 🔴 **Fra:** GitHub — Run failed: CI\n\n No sender here", 30_000),
+    ];
+    expect(await alerts({ sent, queued: [mailAlert("Tide Office", "High water", { queuedAt: NOW - 45_000 })] })).toEqual({
+      ...none, failedRuns: 1,
+      urgent: [{ sender: "Harbour Office", text: "Storm at nine" }, { sender: "GitHub", text: "Run failed: CI" }],
+      mails: [
+        { sender: "Ann (quay)", text: "Berth 4 is free" }, { sender: "Tide Office", text: "High water" },
+        { sender: "GitHub", text: "[quay/harbour] Run failed: Deploy to prod" }, { sender: "", text: "No sender here" },
+      ],
+    });
+  });
+  test("a long text is cut at a word", async () => {
+    const { mails } = await alerts({ queued: [mailAlert("Ann", "harbour ".repeat(40))], sent: [message("email", ` **Fra:** Bo — ${"harbour ".repeat(40)}`, 30_000)] });
+    for (const { text } of mails) {
+      expect(text).toEndWith(" harbour…");
+      expect(text.length).toBeWithin(150, 161);
+    }
+  });
+  test("what another watcher found, by its name and the first sentence", async () => {
+    const queued = [alert({ watcherType: "wiki-linter", watcherName: "Page check", body: "**Two pages** have no links. A third has one." }), alert({ watcherType: "news", watcherName: "Harbour news", headline: "The quay opens", body: "More." })];
+    expect(await alerts({ queued })).toEqual({ ...none, others: [{ from: "Page check", text: "Two pages have no links." }, { from: "Harbour news", text: "The quay opens" }] });
+  });
+  test("what the page cannot list is counted: a post without a headline, and what other watchers sent at once", async () => {
+    const queued = [alert({ body: "a block" }), alert({ watcherType: "anthropic", headline: " " }), post("Tides: high"), alert({ watcherType: "anthropic", headline: "Overview" })];
+    const sent = [message("x", " **All posts**\n\n- one\n- two"), message("wiki-linter", " One\n\n Two")];
+    expect((await alerts({ queued, sent })).unlisted).toBe(5);
+  });
+  test("they are asked for the bot's owner, and without an owner nobody's are shown", async () => {
+    const asked: unknown[] = [];
+    const spy: World = {
+      alerts: async (bot, user) => (asked.push([bot, user]), [mailAlert("Ann", "Theirs")]),
+      sentAtOnce: async (bot, user) => (asked.push([bot, user]), [message("email", " Theirs")]),
+    };
+    expect((await alerts(spy)).mails).toHaveLength(2);
+    expect(asked).toEqual([["harbourbot", "u1"], ["harbourbot", "u1"]]);
+    for (const owner of [async () => ({ userId: null, timeZone: "Europe/Oslo" }), async () => { throw new Error("no answer"); }]) {
+      const got = await day({ ...spy, owner }, { wanted: "2026-06-10" });
+      expect(got.news).toBeNull();
+      expect(got.alerts).toEqual({ ...none, heldUnread: true, sentUnread: true });
+    }
+    expect(asked).toHaveLength(2);
   });
 });
 
 test("the drafts that wait, by their pages' names, only on today and yesterday", async () => {
-  const waiting = ["sources/Cranes at rest.mdx", "concepts/Tides.md"];
+  const waiting = ["sources/Cranes at rest.mdx", "concepts/Tides.md", "concepts/Cranes at rest.md"];
   const drafts = async (wanted: string) => (await day({ waiting }, { wanted })).drafts;
-  expect(await drafts("2026-06-10")).toEqual(["Cranes at rest", "Tides"]);
+  expect(await drafts("2026-06-10")).toEqual([{ name: "Cranes at rest", drafts: 2 }, { name: "Tides", drafts: 1 }]);
   expect(await drafts("2026-06-09")).toHaveLength(2);
   expect(await drafts("2026-06-08")).toEqual([]);
 });
 
 describe("a source that fails costs its own part", () => {
-  const broken = async () => { throw new Error("no answer"); };
+  const SECRET = "the keeper's letter";
+  const broken = async () => { throw Object.assign(new Error(SECRET), { code: "57014" }); };
+  const never = () => new Promise<never>(() => {});
   const full: World = { rows: [saved("Cranes")], pages: page("Cranes"), queued: [post("Tides: high")], waiting: ["a.md"] };
-  const nulls = (d: Record<string, unknown>) => ["saves", "news", "drafts", "problems"].filter((k) => d[k] === null);
-  test.each([
-    ["saves", ["saves"]], ["page", ["saves"]], ["slides", ["saves"]], ["alerts", ["news"]], ["drafts", ["drafts"]], ["problems", ["problems"]], ["owner", []], ["embed", []],
-  ] as const)("%s", async (source, gone) => {
-    const got = await day({ ...full, [source]: broken }, { wanted: "2026-06-10" });
-    expect(nulls(got as never)).toEqual([...gone]);
+  const unread = (d: Awaited<ReturnType<typeof day>>) => [
+    ...(["saves", "news", "drafts", "failedRuns", "lateWatchers"] as const).filter((k) => d[k] === null), ...(["heldUnread", "sentUnread"] as const).filter((k) => d.alerts[k]),
+  ];
+  const cases = [
+    ["saves", ["saves"]], ["page", []], ["slides", []], ["alerts", ["news", "heldUnread"]], ["sentAtOnce", ["sentUnread"]], ["drafts", ["drafts"]],
+    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread"]],
+  ] as const;
+  afterEach(() => void jest.useRealTimers());
+
+  test.each(cases)("%s, and the log has the error's kind, never its text", async (source, gone) => {
+    const log = await loggedOn("default", async () => expect(unread(await day({ ...full, [source]: broken }, { wanted: "2026-06-10" }))).toEqual([...gone]));
+    expect(log).toContain("could not be read: Error 57014");
+    expect(log).not.toContain(SECRET);
   });
-  test("all of them, with no day asked for", async () => {
-    const all = Object.fromEntries(["owner", "saves", "alerts", "drafts", "problems"].map((k) => [k, broken]));
-    const got = await day(all);
+  test.each(cases)("%s, which has not answered after four seconds", async (source, gone) => {
+    jest.useFakeTimers();
+    let done = false;
+    const got = day({ ...full, [source]: never }, { wanted: "2026-06-10" }).finally(() => (done = true));
+    const settle = async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); };
+    await settle();
+    jest.advanceTimersByTime(3_999);
+    await settle();
+    expect(done).toBe(false);
+    jest.advanceTimersByTime(1);
+    await settle();
+    expect(done).toBe(true);
+    expect(unread(await got)).toEqual([...gone]);
+  });
+  test("all of them, with no day asked for, and the saves are asked for once", async () => {
+    let asked = 0;
+    const all = Object.fromEntries(["owner", "alerts", "sentAtOnce", "drafts", "failedRuns", "lateWatchers"].map((k) => [k, broken]));
+    const got = await day({ ...all, saves: () => (asked++, broken()) });
     expect(got.day).toBe("2026-06-09");
-    expect(nulls(got as never)).toHaveLength(4);
+    expect(unread(got)).toHaveLength(7);
+    expect(asked).toBe(1);
   });
 });
 
-test("a headline's vector is asked for once, and the one not used for longest goes first", async () => {
-  const asked: string[] = [];
-  const embed = rememberVectors(async (t) => (asked.push(t), t === "none" ? null : [1]), 2);
-  for (const t of ["a", "b", "a", "c", "a", "b", "none", "none"]) await embed(t);
-  expect(asked).toEqual(["a", "b", "c", "b", "none", "none"]);
+describe("a headline's vector", () => {
+  test("is asked for once, and the one not used for longest goes first", async () => {
+    const asked: string[] = [];
+    const embed = rememberVectors(async (t) => (asked.push(t), t === "none" ? null : [1]), 2);
+    for (const t of ["a", "b", "a", "c", "a", "b", "none", "none"]) await embed(t);
+    expect(asked).toEqual(["a", "b", "c", "b", "none", "none"]);
+  });
+  test("is asked for once by two pages at a time, and again after an error", async () => {
+    let asked = 0;
+    let fails = true;
+    const embed = rememberVectors(async () => { asked++; await Promise.resolve(); if (fails) throw new Error("no model"); return [1]; });
+    const both = () => Promise.allSettled([embed("a"), embed("a")]);
+    expect((await both()).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(asked).toBe(1);
+    fails = false;
+    expect((await both()).map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(asked).toBe(2);
+  });
 });

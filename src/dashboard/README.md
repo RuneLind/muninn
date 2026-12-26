@@ -30,7 +30,7 @@ graph TB
 
 | Page | Path | Description |
 |---|---|---|
-| Today | `/` | One day of the bot that saves: what was saved, the news, what waits. `?day=2026-12-25` is another day, `?bot=` another bot with a wiki. Only with auth off, where the summaries are served and the bot has a wiki; elsewhere `/` is the activity feed |
+| Today | `/` | One day of the bot that saves: what was saved, the news, what waits. `?day=2026-12-25` is another day, `?bot=` another bot with a wiki. Only with auth off, where the summaries are served and the bot has a wiki; elsewhere an admin has the activity feed at `/` |
 | Activity Feed | `/status` | Real-time SSE activity feed, stats, goals, tasks, watchers, connectors, Slack analytics |
 | Wiki reader | `/wiki` | The wiki reader described in the [main README](../../README.md); `/wiki/gardener` holds the review cards and lint findings, `/wiki/issues` the Jira board |
 | Plans | `/plans` | Board over a wiki's `plans/` folder, by `plan_status` |

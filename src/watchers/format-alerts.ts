@@ -23,3 +23,16 @@ export function formatAlerts(watcher: Watcher, alerts: WatcherAlert[]): string {
   });
   return header + lines.join("\n\n");
 }
+
+export interface ReadAlert {
+  urgency: "high" | "medium" | null;
+  text: string;
+}
+
+/** The alerts of a message {@link formatAlerts} wrote. Each begins with a space, which a paragraph inside one does not. */
+export function readAlerts(markdown: string): ReadAlert[] {
+  return markdown.slice(markdown.indexOf("\n") + 1).split(/\n\n(?= )/).map((part) => {
+    const [, mark, text] = /^(?: (\u{1F534}|\u{1F7E1}))? ?([^]*)$/u.exec(part)!;
+    return { urgency: mark === "\u{1F534}" ? "high" : mark ? "medium" : null, text: text! };
+  });
+}

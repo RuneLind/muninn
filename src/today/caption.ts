@@ -55,7 +55,7 @@ export function firstSentences(text: string, max = MAX_OPENING): string {
   return end === undefined ? atWord(text, max) : text.slice(0, end);
 }
 
-function atWord(text: string, max: number): string {
+export function atWord(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = truncateUnits(text, max - 1);
   return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : undefined).replace(/[\s,;:–—-]+$/, "")}…`;

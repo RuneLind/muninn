@@ -1,36 +1,40 @@
 /** The day as HTML: what each part says, what is left out, and that nothing in it is read as markup. */
 import { describe, expect, test } from "bun:test";
-import type { Day, DaySave, DayStory } from "../../today/day.ts";
+import type { Day, DayAlerts, DaySave, DayStory } from "../../today/day.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
 import { renderDayPage, type DayPlace } from "./day-page.ts";
 
-const YEAR = new Date().getFullYear();
-const empty = { fresh: [], told: [], anthropic: [], mails: [], failedRuns: 0 };
+const YEAR = 2026;
+const empty = { fresh: [], told: [], anthropic: [], compared: true };
+const PLACE: DayPlace = { wiki: "harbour", owner: "quaybot" };
+const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false };
+const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
-  day: `${YEAR}-06-09`, today: false, recent: true, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
-  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, drafts: [], problems: 0, ...over,
+  day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
+  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, ...over,
 });
+const drafts = (...names: string[]) => names.map((name) => ({ name, drafts: 1 }));
 const save = (title: string, over: Partial<DaySave> = {}): DaySave => ({
   title, text: "", relPath: `sources/${title}.md`, noPage: null, url: "https://www.youtube.com/watch?v=harbour_-01", savedAt: Date.parse(`${YEAR}-06-09T10:05:00Z`), slide: null, ...over,
 });
 const story = (headline: string, over: Partial<DayStory> = {}): DayStory => ({ headline, url: "https://x.com/ann/status/1", posts: 1, accounts: ["ann"], ...over });
 
-const html = (over: Partial<Day>, place: DayPlace = { wiki: "harbour" }) => /<main[^]*<\/main>/.exec(renderDayPage(day(over), place))![0];
+const html = (over: Partial<Day>, place = PLACE) => /<main[^]*<\/main>/.exec(renderDayPage(day(over), place))![0];
 const text = (over: Partial<Day>) => html(over).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const hrefs = (h: string) => [...h.matchAll(/href="([^"]*)"/g)].map((m) => m[1]!);
 
 test("the heading counts, and leaves out what is zero", () => {
   const sum = (over: Partial<Day>) => /<p class="day-sum">(.*)<\/p>/.exec(html(over))?.[1];
   const stories = (n: number) => Array.from({ length: n }, (_, i) => story(`s${i}`));
-  expect(sum({ saves: { lead: save("a"), also: [save("b")] }, news: { ...empty, fresh: stories(12), told: stories(4) }, drafts: ["x", "y"] }))
+  expect(sum({ saves: { lead: save("a"), also: [save("b")] }, news: { ...empty, fresh: stories(12), told: stories(4) }, drafts: [{ name: "x", drafts: 2 }] }))
     .toBe("You saved two things. X gave 12 new stories and 4 from earlier days. Two drafts wait for you.");
-  expect(sum({ saves: { lead: null, also: [save("b")] }, news: { ...empty, told: stories(1) }, drafts: ["x"] })).toBe("You saved one thing. X gave 1 story from earlier days. One draft waits for you.");
+  expect(sum({ saves: { lead: null, also: [save("b")] }, news: { ...empty, told: stories(1) }, drafts: drafts("x") })).toBe("You saved one thing. X gave 1 story from earlier days. One draft waits for you.");
   expect(sum({ news: { ...empty, fresh: stories(1) } })).toBe("X gave 1 new story.");
   expect(sum({})).toBeUndefined();
 });
 
 test("the day in words, and the days beside it, which keep the bot", () => {
-  const h = html({}, { wiki: "harbour", bot: "quay" });
+  const h = html({}, { ...PLACE, bot: "quay" });
   const name = (d: number) => new Date(Date.UTC(YEAR, 5, d)).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" }) + ` ${d} June`;
   expect(h).toContain(`<h1>${name(9)}</h1>`);
   expect(h).toContain(`<a rel="prev" href="/?day=${YEAR}-06-08&amp;bot=quay">← ${name(8)}</a>`);
@@ -38,14 +42,18 @@ test("the day in words, and the days beside it, which keep the bot", () => {
   const today = html({ today: true, next: null });
   expect(today).toContain(`<h1>${name(9)}, so far</h1>`);
   expect(today).not.toContain('rel="next"');
-  expect(html({ day: "2024-02-29" })).toContain("<h1>Thursday 29 February 2024</h1>");
+  // The year is told when it is not the owner's now, whatever this machine's clock says.
+  const turn = html({ day: "2024-12-31", previous: "2024-12-30", next: { day: "2025-01-01", today: false }, now: "2025-01-01" });
+  expect(turn).toContain("<h1>Tuesday 31 December 2024</h1>");
+  expect(turn).toContain("← Monday 30 December 2024</a>");
+  expect(turn).toContain(">Wednesday 1 January →</a>");
 });
 
 describe("what was saved", () => {
-  const slide = { picture: "/api/frames/youtube/harbour_-01/754.jpg", second: 754, watch: "https://www.youtube.com/watch?v=harbour_-01&t=754s", headline: "Lifting plan" };
+  const slide = { picture: "/api/frames/youtube/harbour_-01/754.jpg", second: 754, watch: "https://www.youtube.com/watch?v=harbour_-01&t=754s" };
   test("the lead: its slide, its page, where it came from and when", () => {
     const h = html({ saves: { lead: save("Cranes & co", { slide, text: "They lift." }), also: [] } });
-    expect(h).toContain('<a class="day-slide" href="https://www.youtube.com/watch?v=harbour_-01&amp;t=754s"><img src="/api/frames/youtube/harbour_-01/754.jpg" alt="Slide: Lifting plan"><span>Slide at 12:34</span></a>');
+    expect(h).toContain('<a class="day-slide" href="https://www.youtube.com/watch?v=harbour_-01&amp;t=754s"><img src="/api/frames/youtube/harbour_-01/754.jpg" alt="Slide at 12:34 from Cranes &amp; co"><span>Slide at 12:34</span></a>');
     expect(h).toContain('<h2><a href="/wiki?wiki=harbour&amp;relPath=sources%2FCranes%20%26%20co.md">Cranes &amp; co</a></h2>');
     expect(h).toContain('YouTube · saved 12:05 · <a href="https://www.youtube.com/watch?v=harbour_-01" aria-label="Source on YouTube">Source</a>');
     expect(h).not.toContain("Also saved");
@@ -57,8 +65,12 @@ describe("what was saved", () => {
     expect(h).toContain("<h3>Gone</h3>");
     expect(h).toContain("its wiki page cannot be read here");
   });
-  test("a slide with no headline is named after the save", () => {
-    expect(html({ saves: { lead: null, also: [save("Tides", { slide: { ...slide, headline: "" } })] } })).toContain('alt="Slide from Tides"');
+  test("a card's slide is loaded when it is near, and has the same words", () => {
+    expect(html({ saves: { lead: null, also: [save("Tides", { slide })] } })).toContain('title="Slide at 12:34"><img src="/api/frames/youtube/harbour_-01/754.jpg" alt="Slide at 12:34 from Tides" loading="lazy"></a>');
+  });
+  test("where it came from, also on a phone's address", () => {
+    const from = (url: string) => /(\S+) · saved/.exec(text({ saves: { lead: save("Tides", { url }), also: [] } }))?.[1];
+    expect(["https://m.youtube.com/watch?v=harbour_-01", "https://youtu.be/harbour_-01", "https://www.example.com/a"].map(from)).toEqual(["YouTube", "YouTube", "example.com"]);
   });
 });
 
@@ -73,6 +85,22 @@ describe("the news", () => {
     expect(told).toStartWith("<summary>1 story from earlier days</summary>");
     expect(told).toContain("<small>3 posts · @ann, @bo</small>");
   });
+  test("ten things from Anthropic, and the rest in a fold", () => {
+    const anthropic = Array.from({ length: 13 }, (_, i) => ({ headline: `post number ${i}`, url: null }));
+    const [open, more] = html({ news: { ...empty, anthropic } }).split("<details>");
+    expect(open!.match(/<li>/g)).toHaveLength(10);
+    expect(more).toStartWith("<summary>3 more from Anthropic</summary>");
+    expect(html({ news: { ...empty, anthropic: anthropic.slice(0, 10) } })).not.toContain("<details>");
+  });
+  test("it is said when the headlines were not compared", () => {
+    expect(text({ news: { ...empty, fresh: [story("new")], compared: false } })).toContain("The headlines were not compared, so a story can stand twice here");
+    expect(text({ news: { ...empty, fresh: [story("new")] } })).not.toContain("not compared");
+  });
+  test("how many more alerts went out", () => {
+    expect(text(alerts({ unlisted: 14 }))).toContain("14 more alerts went out on this day and are not listed here.");
+    expect(text(alerts({ unlisted: 1 }))).toContain("1 more alert went out on this day and is not listed here.");
+    expect(text({})).not.toContain("went out");
+  });
   test("a short name on a docs page gets its place", () => {
     const named = (headline: string, url: string) => text({ news: { ...empty, anthropic: [{ headline, url }] } });
     expect(named("Overview", "https://docs.example.com/docs/en/build-with-claude/files/overview.md")).toContain("Docs page «Overview», under build-with-claude/files");
@@ -82,49 +110,65 @@ describe("the news", () => {
   });
 });
 
-test("what waits: at most eight drafts by name, the mails, and one line for the failed test runs", () => {
-  const drafts = Array.from({ length: 10 }, (_, i) => `Page ${i}`);
-  const t = text({ drafts, news: { ...empty, mails: [{ sender: "Harbour Office", subject: "Berth 4" }], failedRuns: 1 } });
-  expect(t).toContain("10 wiki drafts to say yes or no to. «Page 0», «Page 1», «Page 2», «Page 3», «Page 4», «Page 5», «Page 6», «Page 7» and 2 more. Open the drafts");
-  expect(t).toContain("Harbour Office. Berth 4");
-  expect(t).toContain("1 mail about failed test runs.");
-  expect(hrefs(html({ drafts }))).toContain("/wiki/gardener");
+describe("what waits", () => {
+  const waits = (over: Partial<Day>) => [...(/<ul class="day-waits">([^]*?)<\/ul>/.exec(html(over))?.[1] ?? "").matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.)])/g, "").trim());
+
+  test("the urgent mails first, then the drafts, the other mails, other watchers and the failed test runs", () => {
+    expect(waits({
+      drafts: drafts("Page"),
+      ...alerts({ urgent: [{ sender: "Harbour Office", text: "Storm" }], mails: [{ sender: "Ann", text: "Berth 4" }, { sender: "", text: "No name" }], others: [{ from: "Page check", text: "Two pages have no links." }], failedRuns: 3 }),
+    })).toEqual(["Urgent. Harbour Office. Storm", "1 wiki draft to say yes or no to. «Page». Open the drafts", "Ann. Berth 4", "No name", "Page check. Two pages have no links.", "3 mails about failed test runs."]);
+  });
+  test("at most eight drafts by name, a name that stands twice once, and a link to the bot's own", () => {
+    const many = [{ name: "Twice", drafts: 2 }, ...drafts(...Array.from({ length: 9 }, (_, i) => `Page ${i}`))];
+    expect(waits({ drafts: many })).toEqual(["11 wiki drafts to say yes or no to. «Twice» (2 drafts), «Page 0», «Page 1», «Page 2», «Page 3», «Page 4», «Page 5», «Page 6» and 2 other pages. Open the drafts"]);
+    expect(html({ drafts: many })).toContain('<br><a href="/wiki/gardener?bot=quaybot">Open the drafts</a>');
+  });
+  test("what could not be read is said, and the rest stands", () => {
+    expect(waits({ drafts: null, ...alerts({ failedRuns: 1 }) })).toEqual(["The drafts that wait could not be read.", "1 mail about failed test runs."]);
+    expect(waits(alerts({ heldUnread: true, urgent: [{ sender: "Ann", text: "Storm" }] }))).toEqual(["Some of the mails of this day could not be read.", "Urgent. Ann. Storm"]);
+    expect(waits(alerts({ sentUnread: true }))).toEqual(["Some of the mails of this day could not be read."]);
+    expect(waits(alerts({ heldUnread: true, sentUnread: true }))).toEqual(["The mails of this day could not be read."]);
+  });
 });
 
-test("muninn itself in one line", () => {
-  expect(text({ problems: 0 })).toContain("Everything ran in the last 24 hours. Open the status page");
-  expect(text({ problems: 1 })).toContain("1 thing needs a look now.");
-  expect(text({ problems: 3 })).toContain("3 things need a look now.");
+test("muninn itself: the failed runs, and a line only when a watcher is late; each can be unread alone", () => {
+  const itself = (over: Partial<Day>) => text(over).split("muninn itself ")[1]!.replace(" </main>", "").trim();
+  expect(itself({})).toBe("No run failed in the last 24 hours. Open the traces");
+  expect(itself({ failedRuns: 1 })).toBe("1 run failed in the last 24 hours. Open the traces");
+  expect(itself({ failedRuns: 3, lateWatchers: 1 })).toBe("3 runs failed in the last 24 hours. Open the traces One watcher is late. Open the watchers");
+  expect(itself({ lateWatchers: 2 })).toContain("Two watchers are late.");
+  expect(itself({ failedRuns: null, lateWatchers: 2 })).toBe("The failed runs could not be counted. Open the traces Two watchers are late. Open the watchers");
+  expect(itself({ failedRuns: 3, lateWatchers: null })).toBe("3 runs failed in the last 24 hours. Open the traces Whether a watcher is late could not be read.");
+  expect(hrefs(html({ lateWatchers: 1 }))).toEqual(expect.arrayContaining(["/traces", "/status#schedules-watchers"]));
 });
 
-test("a part that could not be read says so, and a day with nothing too; an empty part is left out", () => {
-  const nothing = "Nothing was saved or sent on this day.";
-  expect(text({})).toContain(nothing);
+test("a part that could not be read says so, a day with no save too, and an empty part is left out", () => {
+  expect(text({})).toContain("Nothing was saved on this day.");
   expect(html({}).match(/<h2>/g)).toHaveLength(1);
-  expect(text({ saves: null, news: null, drafts: null, problems: null })).toMatch(
-    /What was saved on this day could not be read\. .*The news and the mails of this day could not be read\. .*The drafts that wait could not be read\. .*The state of muninn could not be read\./,
-  );
-  expect(text({ news: null })).not.toContain("Nothing was");
-  expect(text({ news: { ...empty, failedRuns: 1 } })).not.toContain("Nothing was");
-  const old = text({ newsKeptDays: 90 });
-  expect(old).toContain("Nothing was saved on this day.");
-  expect(old).toContain("News is kept for 90 days.");
+  const unread = text({ saves: null, news: null });
+  expect(unread).toMatch(/What was saved on this day could not be read\. .*The news of this day could not be read\./);
+  expect(unread).not.toContain("Nothing was");
+  const old = text({ newsKeptDays: 90, ...alerts({ unlisted: 2 }) });
+  expect(old).toContain("Nothing was saved on this day. News is kept for 90 days. 2 more alerts went out");
 });
 
 test("every value is text, never markup", () => {
   const bad = `<script>alert("1")</script>'`;
+  const url = `https://example.com/"><script>`;
   const h = html({
-    saves: { lead: save(bad, { text: bad, url: `https://example.com/"><script>`, slide: { picture: "/a", second: 1, watch: `https://example.com/"><script>`, headline: bad } }), also: [save(bad, { text: bad, slide: { picture: "/a", second: 1, watch: "https://example.com", headline: "" } })] },
-    news: { fresh: [story(bad, { accounts: [bad], url: `https://example.com/"><script>` })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], mails: [{ sender: bad, subject: bad }], failedRuns: 0 },
-    drafts: [bad],
-  }, { wiki: bad, bot: bad });
+    saves: { lead: save(bad, { text: bad, url, slide: { picture: "/a", second: 1, watch: url } }), also: [save(bad, { text: bad, slide: { picture: "/a", second: 1, watch: url } })] },
+    news: { fresh: [story(bad, { accounts: [bad], url })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], compared: true },
+    drafts: drafts(bad),
+    ...alerts({ urgent: [{ sender: bad, text: bad }], mails: [{ sender: bad, text: bad }], others: [{ from: bad, text: bad }] }),
+  }, { wiki: bad, owner: bad, bot: bad });
   expect(h).not.toContain("<script");
   expect(h.match(/<img[^>]*>/g)!.every((i) => /^<img src="[^"<]*" alt="[^"<]*"(?: loading="lazy")?>$/.test(i))).toBe(true);
   expect(hrefs(h).every((x) => !/[<>]/.test(x))).toBe(true);
 });
 
 test("an old bookmark to a section of the status page is sent on, any other is not", () => {
-  const script = /<script>([^]*?)<\/script>/.exec(renderDayPage(day(), { wiki: "harbour" }))![1]!;
+  const script = /<script>([^]*?)<\/script>/.exec(renderDayPage(day(), PLACE))![1]!;
   const sentTo = (hash: string) => {
     const to: string[] = [];
     new Function("location", "addEventListener", script)({ hash, replace: (url: string) => to.push(url) }, () => {});

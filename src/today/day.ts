@@ -1,37 +1,47 @@
 /**
  * One day of a bot, for the front page: what was saved, what is new and what waits. Put together by
- * rules from what muninn has; no model writes any of it. Each part reads its own source and is null when
- * that cannot be read, so the page is never an error. The page itself: `src/dashboard/views/day-page.ts`.
+ * rules from what muninn has: no model is asked but the small local one that compares headlines. Each
+ * part reads its own source and is null when that cannot be read, so the page is never an error. The
+ * page itself: `src/dashboard/views/day-page.ts`.
  */
 import { basename, extname, join } from "node:path";
 import { generateEmbedding } from "../ai/embeddings.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { getBotDefaultUser } from "../db/chat-preferences.ts";
 import { listAlertsQueued, type QueuedAlert } from "../db/held-alerts.ts";
+import { listAlertsSentAtOnce, type SentAlerts } from "../db/messages.ts";
+import { countFailedRuns } from "../db/traces.ts";
 import { getUserSettings } from "../db/user-settings.ts";
 import { listSourcePagesAdded, listWikiProposalsByStatus, type AddedSourcePage } from "../db/wiki-proposals.ts";
 import { plainText } from "../format/claims.ts";
 import { parseBlocks } from "../format/markdown-ast.ts";
+import { sentenceBreaks } from "../format/report-top.ts";
 import { getLog } from "../logging.ts";
 import { shortCode } from "../observability/logged-error.ts";
 import { frameUrlPath } from "../summaries/frames.ts";
 import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
-import { failedTestRun, linkKey, type DigestAlert } from "../watchers/alert-digest.ts";
+import { isDay } from "../utils/calendar-day.ts";
+import { byScore, countPosts, failedTestRun, linkKey, MAIL_FROM, type DigestAlert } from "../watchers/alert-digest.ts";
 import { localDay, startOfDay } from "../watchers/digest-slots.ts";
 import { findStories, hasStory, type Embed } from "../watchers/digest-stories.ts";
+import { readAlerts } from "../watchers/format-alerts.ts";
+import { addDays } from "../wiki/work-map/theme-digest.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
-import { firstSentences, opening, watchUrl } from "./caption.ts";
+import { atWord, firstSentences, opening, watchUrl } from "./caption.ts";
 import { pickBestSave, readPage, savedVideo, titleAndBody, type Save } from "./saves.ts";
 
 const log = getLog("today", "day");
 
 const LEAD_TEXT = 420;
 const CARD_TEXT = 190;
-const MAIL_TEXT = 160;
+const LINE_TEXT = 160;
+const TITLE_TEXT = 200;
 const DAY_MS = 86_400_000;
 /** As long as a digest counts a story as told. */
 const TOLD_DAYS = 7;
 const DEFAULT_ZONE = "Europe/Oslo";
+/** How long one source may take before it counts as failed. */
+const SOURCE_LIMIT_MS = 4_000;
 
 export interface DaySlide {
   /** Its address on this server. */
@@ -39,8 +49,6 @@ export interface DaySlide {
   second: number;
   /** The video at that second. */
   watch: string;
-  /** The largest line in its upper part; "" when it has none. */
-  headline: string;
 }
 
 export interface DaySave {
@@ -67,17 +75,36 @@ export interface DayNews {
   /** Stories no message of the seven days before has told, the most posts first. */
   fresh: DayStory[];
   told: DayStory[];
+  /** False when only the links decided what is one story, and what is told. */
+  compared: boolean;
   anthropic: { headline: string; url: string | null }[];
-  mails: { sender: string; subject: string }[];
+}
+
+export interface DayMail {
+  /** "" when the alert does not name one. */
+  sender: string;
+  text: string;
+}
+
+export interface DayAlerts {
+  urgent: DayMail[];
+  mails: DayMail[];
   /** Mails about failed test runs. */
   failedRuns: number;
+  /** What other watchers found, by the watcher's name. */
+  others: { from: string; text: string }[];
+  /** Alerts that went out and that the page cannot list. */
+  unlisted: number;
+  /** Which alerts could not be read: those held for a digest, or those sent at once. */
+  heldUnread: boolean;
+  sentUnread: boolean;
 }
 
 export interface Day {
   day: string; // "2026-12-25"
+  /** The owner's date now. */
+  now: string;
   today: boolean;
-  /** Today or yesterday: what waits now is shown. */
-  recent: boolean;
   previous: string;
   next: { day: string; today: boolean } | null;
   timeZone: string;
@@ -85,10 +112,12 @@ export interface Day {
   news: DayNews | null;
   /** Set when the news of this day is deleted by now: after how many days that is. */
   newsKeptDays: number | null;
-  /** The names of the pages whose draft waits; empty on an older day. */
-  drafts: string[] | null;
-  /** How many things about muninn itself need a look now. */
-  problems: number | null;
+  alerts: DayAlerts;
+  /** The names of the pages whose draft waits, and how many drafts each has; empty on an older day. */
+  drafts: { name: string; drafts: number }[] | null;
+  /** How many runs failed in the last 24 hours. */
+  failedRuns: number | null;
+  lateWatchers: number | null;
 }
 
 /** Where a day comes from. Tests pass their own. */
@@ -99,26 +128,38 @@ export interface DaySources {
   page(path: string): Promise<string | null>;
   slides: typeof loadSlideText;
   alerts: typeof listAlertsQueued;
+  sentAtOnce: typeof listAlertsSentAtOnce;
   drafts(botName: string): Promise<string[]>;
-  problems(): Promise<number>;
+  failedRuns(): Promise<number>;
+  lateWatchers(): Promise<number>;
   embed: Embed;
 }
 
 const MAX_VECTORS = 2_000;
 
-/** Keeps each headline's vector, the oldest ones out first: the model takes milliseconds for each. */
+/** Keeps each headline's vector, the oldest ones out first: the model takes milliseconds for each. The promise is
+ *  kept, so two pages at once share the work; one that gives no vector is asked for again. */
 export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
-  const known = new Map<string, number[]>();
+  const known = new Map<string, Promise<number[] | null>>();
   return async (text) => {
-    const vector = known.get(text) ?? (await embed(text));
+    const vector = known.get(text) ?? embed(text);
     known.delete(text);
-    if (vector) known.set(text, vector);
+    known.set(text, vector);
     if (known.size > max) known.delete(known.keys().next().value!);
-    return vector;
+    const found = await vector.catch((err) => {
+      forget();
+      throw err;
+    });
+    if (!found) forget();
+    return found;
+
+    function forget() {
+      if (known.get(text) === vector) known.delete(text);
+    }
   };
 }
 
-export const daySources: Omit<DaySources, "problems"> = {
+export const daySources: Omit<DaySources, "lateWatchers"> = {
   owner: async (botName) => {
     const userId = await getBotDefaultUser(botName);
     return { userId, timeZone: userId === null ? DEFAULT_ZONE : (await getUserSettings(userId)).timezone };
@@ -127,9 +168,29 @@ export const daySources: Omit<DaySources, "problems"> = {
   page: readPage,
   slides: loadSlideText,
   alerts: listAlertsQueued,
+  sentAtOnce: listAlertsSentAtOnce,
   drafts: async (botName) => (await listWikiProposalsByStatus(botName, "draft")).map((p) => p.targetPath),
-  embed: rememberVectors(generateEmbedding),
+  failedRuns: countFailedRuns,
+  embed: rememberVectors((text) => generateEmbedding(text)),
 };
+
+/** What the log says of an error: only its kind, because its text can hold a page's name or a subject. */
+function kindOf(err: unknown): string {
+  const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
+  return [name, code].map(shortCode).filter(Boolean).join(" ") || "error";
+}
+
+async function inTime<T>(answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("no answer in time"), { code: "late" })), SOURCE_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface DayRequest {
   bot: Pick<BotConfig, "name"> & { wikiDir: string };
@@ -140,13 +201,13 @@ export interface DayRequest {
 }
 
 export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, sources: DaySources): Promise<Day> {
-  /** Null when `read` fails. Only the error's kind is logged: its text can hold a page's name or a subject. */
+  /** Null when `read` fails or takes too long. */
   const part = async <T>(name: string, read: () => Promise<T>): Promise<T | null> => {
     try {
-      return await read();
+      return await inTime(read());
     } catch (err) {
-      const { name: kind, code } = (err ?? {}) as { name?: unknown; code?: unknown };
-      log.warn("The day's {part} could not be read: {error}", { botName: bot.name, part: name, error: [kind, code].map(shortCode).filter(Boolean).join(" ") || "error" });
+      const kind = kindOf(err);
+      log.warn("The day's {part} could not be read: {kind}", { botName: bot.name, part: name, kind });
       return null;
     }
   };
@@ -155,52 +216,71 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
   const timeZone = isTimeZone(owner?.timeZone) ? owner.timeZone : DEFAULT_ZONE;
   const today = localDay(now, timeZone);
   const yesterday = addDays(today, -1);
-  const savesOf = (day: string) =>
-    part("saves", async () => {
-      const rows = await sources.saves(bot.name, startOfDay(day, timeZone), startOfDay(addDays(day, 1), timeZone));
-      return Promise.all(oncePerDocument(rows).map((row) => readSave(row, bot.wikiDir, sources)));
-    });
+  const savesOf = async (day: string) => {
+    const rows = await part("saves", () => sources.saves(bot.name, startOfDay(day, timeZone), startOfDay(addDays(day, 1), timeZone)));
+    if (!rows) return null;
+    const unread: string[] = [];
+    const saves = await Promise.all(rows.map((row) => readSave(row, bot.wikiDir, sources, unread)));
+    if (unread.length > 0) log.warn("{count} page(s) or slide file(s) of the day's saves could not be read: {codes}", { botName: bot.name, count: unread.length, codes: [...new Set(unread)].join(", ") });
+    return saves;
+  };
 
-  let day = isDay(wanted) ? (wanted > today ? today : wanted) : null;
+  // `Date.UTC` reads a year under 100 as 19xx.
+  let day = isDay(wanted) && wanted >= "1000" ? (wanted > today ? today : wanted) : null;
   let saves: Awaited<ReturnType<typeof savesOf>> | undefined;
   if (day === null) {
     saves = await savesOf(today);
     day = saves?.some((s) => s.shown.relPath !== null) ? today : yesterday;
+    // One that has just failed is not waited for a second time.
+    if (day !== today && saves) saves = undefined;
   }
-  if (saves === undefined || day !== today) saves = await savesOf(day);
+  if (saves === undefined) saves = await savesOf(day);
 
   const from = startOfDay(day, timeZone);
   const to = startOfDay(addDays(day, 1), timeZone);
-  const recent = day >= yesterday;
-  const [news, drafts, problems] = await Promise.all([
-    part("news", async () => {
-      const rows = await sources.alerts(bot.name, owner?.userId ?? null, startOfDay(addDays(day, -TOLD_DAYS), timeZone), to);
-      return newsOf(rows.filter((r) => r.queuedAt >= from), rows.filter((r) => r.queuedAt < from), sources.embed);
-    }),
-    recent ? part("drafts", async () => (await sources.drafts(bot.name)).map(pageName)) : [],
-    part("state of muninn", sources.problems),
+  // Without an owner nothing says whose alerts these are, and nobody is shown another person's mails.
+  const userId = owner?.userId ?? null;
+  const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : part(name, () => read(userId)));
+  const [held, sent, drafts, failedRuns, lateWatchers] = await Promise.all([
+    ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOfDay(addDays(day, -TOLD_DAYS), timeZone), to)),
+    ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to)),
+    day >= yesterday ? part("drafts", () => sources.drafts(bot.name)) : [],
+    part("failed runs", sources.failedRuns),
+    part("watchers", sources.lateWatchers),
   ]);
+  const rows = held?.filter((r) => r.queuedAt >= from) ?? [];
+  let news: DayNews | null = null;
+  if (held) {
+    const { stories, notCompared } = await findStories(rows, held.filter((r) => r.queuedAt < from && r.placement === "line" && hasStory(r)), sources.embed);
+    const kind = notCompared && kindOf(notCompared.error);
+    if (kind) log.warn("The day's headlines were not compared: {kind}", { botName: bot.name, kind });
+    const shown = stories
+      .map(({ posts, told }) => ({ told, posts: posts.toSorted(byScore) }))
+      .toSorted((a, b) => countPosts(b.posts) - countPosts(a.posts) || byScore(a.posts[0]!, b.posts[0]!));
+    news = {
+      fresh: shown.filter((s) => !s.told).map((s) => storyOf(s.posts)),
+      told: shown.filter((s) => s.told).map((s) => storyOf(s.posts)),
+      compared: !notCompared,
+      anthropic: anthropicOf(rows),
+    };
+  }
   const next = addDays(day, 1);
   return {
     day,
+    now: today,
     today: day === today,
-    recent,
     previous: addDays(day, -1),
     next: day === today ? null : { day: next, today: next === today },
     timeZone,
     saves: saves && leadAndRest(saves),
     news,
-    newsKeptDays: from < now - newsDays * DAY_MS && news !== null && hasNoNews(news) ? newsDays : null,
-    drafts,
-    problems,
+    newsKeptDays: held && rows.length === 0 && from < now - newsDays * DAY_MS ? newsDays : null,
+    alerts: { ...alertsOf(rows, sent ?? []), heldUnread: held === null, sentUnread: sent === null },
+    drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
+    failedRuns,
+    lateWatchers,
   };
 }
-
-// The first digit keeps a year `Date.UTC` would read as 19xx out.
-const isDay = (s: string | undefined): s is string =>
-  s !== undefined && /^[1-9]\d{3}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && addDays(s, 0) === s;
-
-const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * DAY_MS).toISOString().slice(0, 10);
 
 function isTimeZone(timeZone: string | undefined): timeZone is string {
   try {
@@ -210,23 +290,13 @@ function isTimeZone(timeZone: string | undefined): timeZone is string {
   }
 }
 
-export const hasNoNews = (n: DayNews) => n.fresh.length + n.told.length + n.anthropic.length + n.mails.length + n.failedRuns === 0;
-
 const pageName = (path: string) => basename(path, extname(path));
+
+/** A title or a headline as plain text; as it is when nothing is left of it without its marks. */
+const titleText = (raw: string) => atWord(plainText(raw) || raw.trim(), TITLE_TEXT);
 
 const httpUrl = (url: string | null | undefined): string | null =>
   url && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? new URL(url).href : null;
-
-/** A document drafted again after a refusal is one save: its page if it has one, else its newest draft. */
-function oncePerDocument(rows: readonly AddedSourcePage[]): AddedSourcePage[] {
-  const byDoc = new Map<string, AddedSourcePage>();
-  for (const row of rows) {
-    const key = row.doc ? `${row.doc.collection}/${row.doc.docId}` : row.targetPath;
-    const known = byDoc.get(key);
-    if (!known || (row.status === "applied" && known.status !== "applied")) byDoc.set(key, row);
-  }
-  return [...byDoc.values()];
-}
 
 interface ReadSave {
   shown: DaySave;
@@ -235,28 +305,27 @@ interface ReadSave {
   rated: Save | null;
 }
 
-async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, wikiDir: string, sources: DaySources): Promise<ReadSave> {
+/** A page or a slide file that cannot be read costs only itself; its error's kind goes to `unread`. */
+async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, wikiDir: string, sources: DaySources, unread: string[]): Promise<ReadSave> {
+  const failed = (err: unknown) => void unread.push(kindOf(err));
   const url = httpUrl(doc?.url);
   const video = savedVideo(doc?.url ?? "");
-  const markdown = status === "applied" ? await sources.page(join(wikiDir, targetPath)) : null;
-  const slides = video ? await sources.slides(video.source, video.id) : new Map<number, SlideLine[]>();
-  const second = bestSlide(slides);
-  const slide = video && second !== null ? { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second), headline: headlineOf(slides.get(second)!) } : null;
-  if (markdown === null) {
-    const title = doc?.title?.trim() || pageName(targetPath);
+  const [markdown, slides] = await Promise.all([
+    status === "applied" ? inTime(sources.page(join(wikiDir, targetPath))).catch(failed) : null,
+    video ? inTime(sources.slides(video.source, video.id)).catch(failed) : null,
+  ]);
+  const second = slides ? bestSlide(slides) : null;
+  const slide = video && second !== null ? { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second) } : null;
+  if (markdown == null) {
+    const title = titleText(doc?.title?.trim() || pageName(targetPath));
     return { shown: { title, text: "", relPath: null, noPage: status === "applied" ? "gone" : "waiting", url, savedAt: addedAt, slide }, body: "", rated: null };
   }
   const page = titleAndBody(markdown, targetPath);
   return {
-    shown: { title: plainText(page.title), text: opening(parseBlocks(page.body)), relPath: targetPath, noPage: null, url, savedAt: addedAt, slide },
+    shown: { title: titleText(page.title), text: opening(parseBlocks(page.body)), relPath: targetPath, noPage: null, url, savedAt: addedAt, slide },
     body: page.body,
-    rated: video && slides.size > 0 ? { video, docId: doc?.docId ?? "", addedAt, slides, ...page } : null,
+    rated: video && slides && slides.size > 0 ? { video, docId: doc?.docId ?? "", addedAt, slides, ...page } : null,
   };
-}
-
-function headlineOf(lines: readonly SlideLine[]): string {
-  const upper = lines.filter(([text, , top]) => top < 520 && text.replace(/[^\p{L}]/gu, "").length >= 4);
-  return upper.toSorted((a, b) => b[4] - a[4])[0]?.[0] ?? "";
 }
 
 /** The lead is the best save by its slide, or by the figures on its page when no save has a slide. */
@@ -272,32 +341,55 @@ function leadAndRest(saves: readonly ReadSave[]): { lead: DaySave | null; also: 
   };
 }
 
-async function newsOf(rows: readonly QueuedAlert[], before: readonly QueuedAlert[], embed: Embed): Promise<DayNews> {
-  const stories = await findStories(rows, before.filter((r) => r.placement === "line" && hasStory(r)), embed);
-  const shown = stories
-    .toSorted((a, b) => b.posts.length - a.posts.length || topScore(b.posts) - topScore(a.posts))
-    .map(({ posts, told }) => ({ told, story: storyOf(posts) }));
+/** `posts` with the best score first. */
+function storyOf(posts: readonly DigestAlert[]): DayStory {
+  // `x.com/i/status/…` is a post's address without its account.
+  const accounts = posts.map(({ url }) => /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/(?!i\/)(\w+)\/status\//i.exec(url ?? "")?.[1]).filter((name) => name !== undefined);
+  return { headline: titleText(posts[0]!.headline!), url: httpUrl(posts[0]!.url), posts: countPosts(posts), accounts: [...new Set(accounts)].slice(0, 3) };
+}
+
+function anthropicOf(rows: readonly QueuedAlert[]): DayNews["anthropic"] {
   const seen = new Set<string>();
-  const mails = rows.filter((r) => r.watcherType === "email");
-  const others = mails.filter((r) => failedTestRun(r) === null);
+  return rows
+    .filter((r) => r.watcherType === "anthropic" && r.headline?.trim() && (!r.url || (!seen.has(linkKey(r.url)) && !!seen.add(linkKey(r.url)))))
+    .map((r) => ({ headline: titleText(r.headline!), url: httpUrl(r.url) }));
+}
+
+/** The alerts that are no news: the held rows, and those that were sent at once and stand only in `messages`. */
+function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[]): Omit<DayAlerts, "heldUnread" | "sentUnread"> {
+  const found: (DayMail & { at: number; urgent: boolean; failedRun: boolean })[] = [];
+  const others: DayAlerts["others"] = [];
+  let unlisted = 0;
+  for (const r of rows) {
+    if (r.watcherType === "email") {
+      const said = mailOf(r.body);
+      const sender = (r.sender ?? "").replace(/<[^<>]*>\s*$/, "").replace(/"/g, "").trim() || (r.sender ?? "").replace(/[<>]/g, "").trim();
+      found.push({ at: r.queuedAt, urgent: r.urgency === "high", failedRun: failedTestRun(r) !== null, sender: sender || said.sender, text: r.subject?.trim() || said.text });
+    } else if (r.watcherType !== "x" && r.watcherType !== "anthropic") {
+      const text = plainText(r.headline?.trim() || r.body);
+      others.push({ from: r.watcherName, text: atWord(text.slice(0, sentenceBreaks(text)[0]), LINE_TEXT) });
+    } else if (!r.headline?.trim()) unlisted++;
+  }
+  for (const { watcherType, content, createdAt } of sent) {
+    const alerts = readAlerts(content);
+    if (watcherType !== "email") unlisted += alerts.length;
+    // A message has only the sender's name, so its words must tell what a failed test run is.
+    else for (const { urgency, text } of alerts) found.push({ at: createdAt, urgent: urgency === "high", failedRun: /run failed/i.test(text) && !/deploy/i.test(text), ...mailOf(text) });
+  }
+  found.sort((a, b) => a.at - b.at);
+  const mail = ({ sender, text }: DayMail): DayMail => ({ sender: atWord(sender, LINE_TEXT), text: atWord(text, LINE_TEXT) });
   return {
-    fresh: shown.filter((s) => !s.told).map((s) => s.story),
-    told: shown.filter((s) => s.told).map((s) => s.story),
-    anthropic: rows
-      .filter((r) => r.watcherType === "anthropic" && r.headline?.trim() && (!r.url || (!seen.has(linkKey(r.url)) && !!seen.add(linkKey(r.url)))))
-      .map((r) => ({ headline: r.headline!.trim(), url: httpUrl(r.url) })),
-    mails: others.map(({ sender, subject, body }) => ({
-      sender: (sender ?? "").replace(/<[^<>]*>\s*$/, "").replace(/"/g, "").trim() || (sender ?? "").replace(/[<>]/g, "").trim(),
-      subject: subject?.trim() || firstSentences(plainText(body), MAIL_TEXT),
-    })),
-    failedRuns: mails.length - others.length,
+    urgent: found.filter((m) => m.urgent).map(mail),
+    mails: found.filter((m) => !m.urgent && !m.failedRun).map(mail),
+    failedRuns: found.filter((m) => !m.urgent && m.failedRun).length,
+    others,
+    unlisted,
   };
 }
 
-const topScore = (posts: readonly DigestAlert[]) => Math.max(...posts.map((p) => p.score ?? -Number.MAX_VALUE));
-
-function storyOf(posts: readonly DigestAlert[]): DayStory {
-  const ranked = posts.toSorted((a, b) => topScore([b]) - topScore([a]));
-  const accounts = ranked.map(({ url }) => /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/(\w+)\/status\//i.exec(url ?? "")?.[1]).filter((name) => name !== undefined);
-  return { headline: ranked[0]!.headline!.trim(), url: httpUrl(ranked[0]!.url), posts: posts.length, accounts: [...new Set(accounts)].slice(0, 3) };
+/** «**Fra:** Name — text», as the mail watcher writes it. */
+function mailOf(alert: string): DayMail {
+  const text = plainText(alert.replace(MAIL_FROM, ""));
+  const [, sender, rest] = (MAIL_FROM.test(alert) && /^(.+?) [—–] (.+)$/.exec(text)) || [];
+  return { sender: sender ?? "", text: rest ?? text };
 }

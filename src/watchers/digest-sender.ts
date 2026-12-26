@@ -210,7 +210,9 @@ async function storiesIn(claimed: readonly ClaimedAlert[], botName: string, user
   } catch (err) {
     log.warn("Alert digest: the earlier stories of {userId} could not be read: {error}", { botName, userId, error: loggedError(err) });
   }
-  return findStories(claimed, earlier, embed);
+  const { stories, notCompared } = await findStories(claimed, earlier, embed);
+  if (notCompared) log.warn("Alert digest: headlines not compared, stories go by their links alone: {error}", { error: loggedError(notCompared.error) });
+  return stories;
 }
 
 /** Release a claim whose digest did not get out, and fail the rows that have had their last attempt. */

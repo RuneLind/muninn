@@ -256,12 +256,12 @@ export interface QueuedAlert extends ClaimedAlert {
   placement: AlertPlacement | null;
 }
 
-/** All that was queued from `from` up to `to`, oldest first; for every owner when `userId` is null. */
-export async function listAlertsQueued(botName: string, userId: string | null, from: number, to: number): Promise<QueuedAlert[]> {
+/** All that was queued from `from` up to `to`, oldest first. */
+export async function listAlertsQueued(botName: string, userId: string, from: number, to: number): Promise<QueuedAlert[]> {
   const sql = getDb();
   const rows = await sql`
     SELECT * FROM held_alerts
-    WHERE bot_name = ${botName} AND (${userId}::text IS NULL OR user_id = ${userId})
+    WHERE bot_name = ${botName} AND user_id = ${userId}
       AND queued_at >= ${new Date(from)} AND queued_at < ${new Date(to)}
     ORDER BY queued_at, id
   `;

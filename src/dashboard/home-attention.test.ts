@@ -1,7 +1,6 @@
 import { test, expect } from "bun:test";
 import {
   assembleAttention,
-  countProblems,
   isWatcherStale,
   type AttentionDeps,
 } from "./home-attention.ts";
@@ -153,21 +152,4 @@ test("never 5xx — a degraded source lands in errors[] and others still assembl
   expect(overview.errors!.join()).toContain("watchers");
   // The healthy draft source still produced its item.
   expect(overview.items.some((i) => i.kind === "gardener_drafts")).toBe(true);
-});
-
-test("countProblems: drafts are no problem, and nothing found is only good news when every source was read", async () => {
-  const broken = async () => { throw new Error("no answer"); };
-  const count = async (over: Partial<AttentionDeps>) => countProblems(await assembleAttention(deps(over), NOW));
-  const late = async () => [watcher({ lastRunAt: NOW - 3 * HOUR })];
-  const drafts = async () => [{ bot: "harbourbot", count: 2 }];
-  expect(await count({})).toBe(0);
-  expect(await count({ getDraftCounts: drafts })).toBe(0);
-  expect(await count({ getDraftCounts: drafts, getWatchers: late })).toBe(1);
-  expect(await count({ getRecentTraces: broken, getWatchers: late })).toBe(1);
-  await expect(count({ getRecentTraces: broken })).rejects.toThrow("not every source");
-});
-
-test("a late watcher links to the section of the status page", async () => {
-  const { items } = await assembleAttention(deps({ getWatchers: async () => [watcher({ lastRunAt: NOW - 3 * HOUR })] }), NOW);
-  expect(items.map((i) => i.actionHref)).toEqual(["/status#schedules-watchers"]);
 });

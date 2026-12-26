@@ -7,7 +7,7 @@ import { LAST_WIKI_KEY } from "./components/wiki-home.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import { escHtml } from "../../utils/escape-html.ts";
-import { dayBot } from "../day-bot.ts";
+import { homeShowsDay } from "../home-day.ts";
 
 /** Dark palette — the default, and the forced value under html[data-theme="dark"]. */
 const DARK_TOKENS = `
@@ -682,8 +682,6 @@ export function renderNav(
     profile?: MuninnProfile;
     /** The viewer's role (`sessionRole(c)`); null or absent is auth off. */
     role?: AuthRole | null;
-    /** Whether `/` shows the day here (`dayBot`); the old page is then only at `/status`. */
-    day?: boolean;
     /** Where the fag quiz is (`quizNavHref`), shown to role `user` only; null
      *  or absent when no served wiki has one. */
     quizHref?: string | null;
@@ -705,7 +703,6 @@ export function renderNav(
     const group = NAV_PAGE_GROUP[page];
     return group === null || !dropped.has(group);
   };
-  const day = linksForRole && (options?.day ?? dayBot(profile) !== null);
   /** A top-level link, or nothing at all when its group was not registered. */
   const link = (page: NavPage, href: string, label: string): string =>
     shown(page) ? `<a href="${href}" class="nav-link${activePage === page ? " active" : ""}">${label}</a>` : "";
@@ -886,7 +883,7 @@ ${wikiNavRewrite}      // Close the Tools ▾ dropdown on outside-click / Escape
         ${userLink("/chat", "Chat", activePage === "chat")}
         ${options?.quizHref ? userLink(options.quizHref, "Quiz") : ""}
       </nav>` : !linksForRole ? "" : `<nav>
-        ${day ? `${link("today", "/", "Today")}
+        ${homeShowsDay() ? `${link("today", "/", "Today")}
         ${link("dashboard", "/status", "Status")}` : link("dashboard", "/", "Dashboard")}
         ${link("agents", "/agents", "Agents")}
         ${link("traces", "/traces", "Traces")}

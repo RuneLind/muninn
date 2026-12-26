@@ -77,7 +77,7 @@ export function buildAlertDigest({ rows, stories = [], listedUrls, slotAt, timeZ
   const [left, fresh] = [[] as DigestStory[], [] as DigestStory[]];
   for (const s of stories) (s.told || s.posts.some((p) => p.url && seen.has(linkKey(p.url))) ? left : fresh).push(s);
   /** A new story's best post speaks for it; the others are repeats of it. */
-  const postsOf = new Map(fresh.map((s) => [[...s.posts].sort(byScore)[0]!, s.posts.length]));
+  const postsOf = new Map(fresh.map((s) => [[...s.posts].sort(byScore)[0]!, countPosts(s.posts)]));
   const inStory = new Set(stories.flatMap((s) => s.posts));
   /** The first copy of a link in group and line order, a group's stories first; every later one is a repeat. */
   const isNew = ({ url }: DigestAlert) => !url || (!seen.has(linkKey(url)) && !!seen.add(linkKey(url)));
@@ -127,7 +127,11 @@ export function buildAlertDigest({ rows, stories = [], listedUrls, slotAt, timeZ
 /** No score sorts last; finite, so two of them differ by 0 and not NaN. */
 const scoreOf = (r: DigestAlert) => r.score ?? -Number.MAX_VALUE;
 
-const byScore = (a: DigestAlert, b: DigestAlert) => scoreOf(b) - scoreOf(a);
+/** The best score first. */
+export const byScore = (a: DigestAlert, b: DigestAlert) => scoreOf(b) - scoreOf(a);
+
+/** How many posts a story has: two watchers often find the same one, so rows with one link are one post. */
+export const countPosts = (posts: readonly DigestAlert[]) => new Set(posts.map((p) => (p.url ? linkKey(p.url) : p))).size;
 
 /** What a link points at: two links with one key are one. */
 export const linkKey = (url: string) => normalizeDestinationUrl(url) ?? url;
@@ -139,6 +143,9 @@ function sortGroup(g: (typeof GROUPS)[number], rows: readonly DigestAlert[]): Di
     .sort(g.scored ? byScore : (a, b) => a.queuedAt - b.queuedAt);
 }
 
+/** What the text of a mail alert begins with, before the sender's name. */
+export const MAIL_FROM = /^\s*(?:\*\*(?:Fra|From)(?::\*\*|\*\*:)|(?:Fra|From):)/i;
+
 /** One row as one line. The mark also keeps the block parser from reading the text as a heading or a list. */
 function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat, posts = 1): string {
   const mark = markOf([row]);
@@ -147,7 +154,7 @@ function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat, posts = 1): str
   const isBlock = row.watcherType === "x" || row.watcherType === "anthropic";
   const texts =
     row.watcherType === "email"
-      ? [row.body.replace(/^\s*(?:\*\*(?:Fra|From)(?::\*\*|\*\*:)|(?:Fra|From):)/i, ""), [row.sender, row.subject].filter((s) => s?.trim()).join(" — ")]
+      ? [row.body.replace(MAIL_FROM, ""), [row.sender, row.subject].filter((s) => s?.trim()).join(" — ")]
       : [row.headline ?? "", isBlock ? "" : row.body];
   let text = "";
   for (const raw of [...texts, `${row.watcherName}, queued ${clock.format(row.queuedAt)}`]) {

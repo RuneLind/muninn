@@ -529,9 +529,9 @@ export const E2E_PORTS = {
   "chat-steps-and-header/fake": 3492,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
-  // The numbers and the Activity list of the dashboard's first page.
+  // The numbers and the Activity list of the status page.
   "home-counts": 3489,
-  // The page for a day, with a bot, a wiki and slides of its own.
+  // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
   "day-page": 3493,
 } as const;
 

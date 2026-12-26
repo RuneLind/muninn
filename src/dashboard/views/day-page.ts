@@ -1,22 +1,26 @@
 /** The front page for a day (`/`), drawn on the server from what `src/today/day.ts` put together. */
-import { hasNoNews, type Day, type DayNews, type DaySave, type DayStory } from "../../today/day.ts";
+import type { Day, DayMail, DayNews, DaySave, DayStory } from "../../today/day.ts";
 import { escAttr, escHtml, escJsonScript } from "../../utils/escape-html.ts";
 import { formatDuration } from "../../youtube/discover.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
+import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
 import { renderNav, SHARED_STYLES } from "./shared-styles.ts";
 
-const MAX_STORIES = 10;
+/** Lines of news before the rest goes in a fold. */
+const MAX_LINES = 10;
 const MAX_DRAFTS = 8;
 
 export interface DayPlace {
   /** The wiki's name in the reader. */
   wiki: string;
+  /** The bot whose day it is. */
+  owner: string;
   /** The bot asked for with `?bot=`, kept in the links to other days. */
   bot?: string;
 }
 
 export function renderDayPage(day: Day, place: DayPlace): string {
-  const title = nameOf(day.day, day.today);
+  const title = nameOf(day.day, day.now) + (day.today ? ", so far" : "");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -31,12 +35,12 @@ export function renderDayPage(day: Day, place: DayPlace): string {
   </style>
 </head>
 <body>
-  ${renderNav("today", { day: true })}
+  ${renderNav("today")}
   <main class="day">
     ${heading(day, title, place)}
     ${savesHtml(day, place)}
     ${newsHtml(day)}
-    ${waitsHtml(day)}
+    ${waitsHtml(day, place)}
     ${muninnHtml(day)}
   </main>
   <script>${keyScript}</script>
@@ -55,13 +59,19 @@ const oldBookmarkScript = `
   `;
 
 const keyScript = `
-    document.addEventListener('keydown', function (e) {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], [role="menu"]')) return;
-      var rel = e.key === 'ArrowLeft' ? 'prev' : e.key === 'ArrowRight' ? 'next' : null;
-      var link = rel && document.querySelector('.day-links a[rel="' + rel + '"]');
-      if (link) link.click();
-    });
+    (function () {
+      var MODAL_SELECTOR = ${JSON.stringify(MODAL_SELECTOR)};
+      var modalOpen = ${modalOpen.toString()};
+      var navMenuOpen = ${navMenuOpen.toString()};
+      document.addEventListener('keydown', function (e) {
+        if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+        if (navMenuOpen(document) || modalOpen(document)) return;
+        var rel = e.key === 'ArrowLeft' ? 'prev' : e.key === 'ArrowRight' ? 'next' : null;
+        var link = rel && document.querySelector('.day-links a[rel="' + rel + '"]');
+        if (link) link.click();
+      });
+    })();
   `;
 
 // ── Words ──
@@ -69,19 +79,18 @@ const keyScript = `
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 const word = (n: number) => WORDS[n] ?? String(n);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "Thursday 25 December", with the year when it is another one than now. */
-function nameOf(day: string, soFar = false): string {
-  const year = day.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric";
-  const name = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year, timeZone: "UTC" }).format(Date.parse(day)).replace(",", "");
-  return soFar ? `${name}, so far` : name;
+/** "Thursday 25 December", with the year when it is another one than the owner's today. */
+function nameOf(day: string, now: string): string {
+  const year = day.slice(0, 4) === now.slice(0, 4) ? undefined : "numeric";
+  return new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year, timeZone: "UTC" }).format(Date.parse(day)).replace(",", "");
 }
 
 function sentence({ saves, news, drafts }: Day): string {
   const saved = saves ? saves.also.length + (saves.lead ? 1 : 0) : 0;
-  const [fresh, told, waiting] = [news?.fresh.length ?? 0, news?.told.length ?? 0, drafts?.length ?? 0];
-  const stories = [...(fresh ? [count(fresh, "new story", "new stories")] : []), ...(told ? [`${fresh ? told : count(told, "story", "stories")} from earlier days`] : [])];
+  const [fresh, told, waiting] = [news?.fresh.length ?? 0, news?.told.length ?? 0, (drafts ?? []).reduce((n, d) => n + d.drafts, 0)];
+  const stories = [...(fresh ? [plural(fresh, "new story", "new stories")] : []), ...(told ? [`${fresh ? told : plural(told, "story", "stories")} from earlier days`] : [])];
   return [
     saved && `You saved ${word(saved)} ${saved === 1 ? "thing" : "things"}.`,
     stories.length > 0 && `X gave ${stories.join(" and ")}.`,
@@ -100,8 +109,8 @@ function heading(day: Day, title: string, { bot }: DayPlace): string {
         ${said && `<p class="day-sum">${escHtml(said)}</p>`}
       </div>
       <nav class="day-links" aria-label="Other days">
-        <a rel="prev" href="${href(day.previous)}">← ${escHtml(nameOf(day.previous))}</a>
-        ${day.next ? `<a rel="next" href="${href(day.next.day)}">${escHtml(day.next.today ? "Today so far" : nameOf(day.next.day))} →</a>` : ""}
+        <a rel="prev" href="${href(day.previous)}">← ${escHtml(nameOf(day.previous, day.now))}</a>
+        ${day.next ? `<a rel="next" href="${href(day.next.day)}">${escHtml(day.next.today ? "Today so far" : nameOf(day.next.day, day.now))} →</a>` : ""}
       </nav>
     </div>`;
 }
@@ -113,12 +122,9 @@ function link(href: string | null, text: string, label?: string): string {
 }
 
 function savesHtml(day: Day, place: DayPlace): string {
-  const { saves, news, newsKeptDays } = day;
+  const { saves } = day;
   if (!saves) return note("What was saved on this day could not be read.");
-  if (!saves.lead && saves.also.length === 0) {
-    if (!news || !hasNoNews(news)) return "";
-    return note(newsKeptDays === null ? "Nothing was saved or sent on this day." : "Nothing was saved on this day.");
-  }
+  if (!saves.lead && saves.also.length === 0) return note("Nothing was saved on this day.");
   const rest = saves.also.length === 0 ? "" : `<section>
       <h2>${saves.lead ? "Also saved" : "Saved"}</h2>
       <div class="day-cards">${saves.also.map((s) => card(s, place)).join("")}</div>
@@ -156,8 +162,7 @@ function card(save: DaySave, place: DayPlace): string {
 function slideHtml({ slide, title }: DaySave, lead: boolean): string {
   if (!slide) return "";
   const at = `Slide at ${formatDuration(slide.second)}`;
-  const alt = slide.headline ? `Slide: ${slide.headline}` : `Slide from ${title}`;
-  const img = `<img src="${escAttr(slide.picture)}" alt="${escAttr(alt)}"${lead ? "" : ' loading="lazy"'}>`;
+  const img = `<img src="${escAttr(slide.picture)}" alt="${escAttr(`${at} from ${title}`)}"${lead ? "" : ' loading="lazy"'}>`;
   return `<a class="day-slide" href="${escAttr(slide.watch)}"${lead ? "" : ` title="${at}"`}>${img}${lead ? `<span>${at}</span>` : ""}</a>`;
 }
 
@@ -168,25 +173,35 @@ function siteOf(url: string | null): string {
   return SITES[host] ?? host;
 }
 
-function newsHtml({ news, newsKeptDays }: Day): string {
-  if (!news) return note("The news and the mails of this day could not be read.");
-  if (newsKeptDays !== null) return note(`News is kept for ${count(newsKeptDays, "day")}.`);
-  return storiesHtml(news) + (news.anthropic.length === 0 ? "" : `<section>
-      <h2>From Anthropic</h2>
-      <ul class="day-list">${news.anthropic.map((a) => `<li>${link(a.url, docsName(a.headline, a.url))}</li>`).join("")}</ul>
-    </section>`);
+function newsHtml({ news, newsKeptDays, alerts }: Day): string {
+  return [
+    news ? storiesHtml(news) + anthropicHtml(news) : note("The news of this day could not be read."),
+    newsKeptDays === null ? "" : note(`News is kept for ${plural(newsKeptDays, "day")}.`),
+    alerts.unlisted === 0 ? "" : note(`${plural(alerts.unlisted, "more alert")} went out on this day and ${alerts.unlisted === 1 ? "is" : "are"} not listed here.`),
+  ].join("");
 }
 
-function storiesHtml({ fresh, told }: DayNews): string {
+const list = (items: readonly string[]) => `<ul class="day-list">${items.join("")}</ul>`;
+const fold = (name: string, items: readonly string[]) => (items.length === 0 ? "" : `<details><summary>${name}</summary>${list(items)}</details>`);
+/** The first ten, and the rest in a fold. */
+const tenOf = (items: readonly string[], more: (n: number) => string) =>
+  (items.length === 0 ? "" : list(items.slice(0, MAX_LINES))) + fold(more(items.length - MAX_LINES), items.slice(MAX_LINES));
+
+function storiesHtml({ fresh, told, compared }: DayNews): string {
   if (fresh.length + told.length === 0) return "";
-  const list = (stories: readonly DayStory[]) => `<ul class="day-list">${stories.map(story).join("")}</ul>`;
-  const fold = (name: string, stories: readonly DayStory[]) => (stories.length === 0 ? "" : `<details><summary>${name}</summary>${list(stories)}</details>`);
-  const more = fresh.slice(MAX_STORIES);
   return `<section>
       <h2>From X</h2>
-      ${fresh.length > 0 ? list(fresh.slice(0, MAX_STORIES)) : ""}
-      ${fold(count(more.length, "more new story", "more new stories"), more)}
-      ${fold(`${count(told.length, "story", "stories")} from earlier days`, told)}
+      ${compared ? "" : `<p class="day-meta">The headlines were not compared, so a story can stand twice here, or stand as new though it is not.</p>`}
+      ${tenOf(fresh.map(story), (n) => plural(n, "more new story", "more new stories"))}
+      ${fold(`${plural(told.length, "story", "stories")} from earlier days`, told.map(story))}
+    </section>`;
+}
+
+function anthropicHtml({ anthropic }: DayNews): string {
+  if (anthropic.length === 0) return "";
+  return `<section>
+      <h2>From Anthropic</h2>
+      ${tenOf(anthropic.map((a) => `<li>${link(a.url, docsName(a.headline, a.url))}</li>`), (n) => `${n} more from Anthropic`)}
     </section>`;
 }
 
@@ -201,33 +216,44 @@ function docsName(headline: string, url: string | null): string {
   return path && headline.split(/\s+/).length <= 2 ? `Docs page «${headline}», under ${path}` : headline;
 }
 
-function waitsHtml({ drafts, news }: Day): string {
-  const items: string[] = [];
-  if (!drafts) items.push("The drafts that wait could not be read.");
-  else if (drafts.length > 0) {
-    const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${escHtml(d)}»`).join(", ");
-    const more = drafts.length > MAX_DRAFTS ? ` and ${drafts.length - MAX_DRAFTS} more` : "";
-    items.push(`<b>${count(drafts.length, "wiki draft")} to say yes or no to.</b> ${names}${more}. <a href="/wiki/gardener">Open the drafts</a>`);
-  }
-  for (const { sender, subject } of news?.mails ?? []) items.push(`${sender && `<b>${escHtml(sender)}.</b> `}${escHtml(subject)}`);
-  if (news?.failedRuns) items.push(`${count(news.failedRuns, "mail")} about failed test runs.`);
+function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
+  const { urgent, mails, others, failedRuns, heldUnread, sentUnread } = alerts;
+  const mail = ({ sender, text }: DayMail) => `${sender && `<b>${escHtml(sender)}.</b> `}${escHtml(text)}`;
+  const items = [
+    ...(heldUnread || sentUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of this day could not be read.`] : []),
+    ...urgent.map((m) => `<b class="day-urgent">Urgent.</b> ${mail(m)}`),
+    ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, owner)]),
+    ...mails.map(mail),
+    ...others.map(({ from, text }) => `<b>${escHtml(from)}.</b> ${escHtml(text)}`),
+    ...(failedRuns === 0 ? [] : [`${plural(failedRuns, "mail")} about failed test runs.`]),
+  ];
   return items.length === 0 ? "" : `<section>
       <h2>Waits for you</h2>
       <ul class="day-waits">${items.map((i) => `<li>${i}</li>`).join("")}</ul>
     </section>`;
 }
 
-function muninnHtml({ problems }: Day): string {
-  const said = problems === null ? "The state of muninn could not be read." : problems === 0 ? "Everything ran in the last 24 hours." : `${count(problems, "thing")} ${problems === 1 ? "needs" : "need"} a look now.`;
+function draftsHtml(drafts: NonNullable<Day["drafts"]>, owner: string): string {
+  const all = drafts.reduce((n, d) => n + d.drafts, 0);
+  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${escHtml(d.name)}»${d.drafts > 1 ? ` (${d.drafts} drafts)` : ""}`).join(", ");
+  const more = drafts.length > MAX_DRAFTS ? ` and ${plural(drafts.length - MAX_DRAFTS, "other page")}` : "";
+  return `<b>${plural(all, "wiki draft")} to say yes or no to.</b> ${names}${more}.<br><a href="${escAttr(`/wiki/gardener?bot=${encodeURIComponent(owner)}`)}">Open the drafts</a>`;
+}
+
+function muninnHtml({ failedRuns, lateWatchers }: Day): string {
+  const runs = failedRuns === null ? "The failed runs could not be counted." : `${failedRuns === 0 ? "No run" : plural(failedRuns, "run")} failed in the last 24 hours.`;
+  const late = lateWatchers === null ? "Whether a watcher is late could not be read."
+    : lateWatchers > 0 && `${capital(word(lateWatchers))} ${lateWatchers === 1 ? "watcher is" : "watchers are"} late. <a href="/status#schedules-watchers">Open the watchers</a>`;
   return `<section>
       <h2>muninn itself</h2>
-      <p class="day-muninn">${said} <a href="/status">Open the status page</a></p>
+      <p class="day-muninn">${runs} <a href="/traces">Open the traces</a></p>
+      ${late ? `<p class="day-muninn">${late}</p>` : ""}
     </section>`;
 }
 
 const STYLES = `
-    .day { --serif: ui-serif, "New York", Georgia, "Times New Roman", serif; max-width: 1080px; margin: 0 auto; padding: 22px 24px 96px; font-size: 15px; line-height: 1.5; color: var(--text-secondary); }
-    .day a { color: var(--accent-light); overflow-wrap: anywhere; }
+    .day { --serif: ui-serif, "New York", Georgia, "Times New Roman", serif; max-width: 1080px; margin: 0 auto; padding: 22px 24px 96px; font-size: 15px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .day a { color: var(--accent-light); }
     .day a:focus-visible, .day summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .day-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 24px; border-bottom: 2px solid var(--text-primary); }
     .day h1 { font: 600 32px/1.1 var(--serif); letter-spacing: -.01em; color: var(--text-primary); }
@@ -235,7 +261,7 @@ const STYLES = `
     .day-links { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; }
     .day-links a { text-decoration: none; }
     .day-links a:hover, .day h3 a:hover, .day-lead h2 a:hover, .day-list a:hover { text-decoration: underline; text-underline-offset: 3px; }
-    .day section + section { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--border-secondary); }
+    .day section:not(:first-of-type) { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--border-secondary); }
     .day h2 { font: 600 18px/1.3 var(--serif); color: var(--text-primary); }
     .day-lead { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); gap: 26px; align-items: start; }
     .day-lead-bare { grid-template-columns: minmax(0, 640px); }
@@ -255,8 +281,9 @@ const STYLES = `
     .day .day-list a { color: var(--text-secondary); text-decoration: none; }
     .day-list small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); }
     .day summary { padding: 11px 0; cursor: pointer; font-size: 14px; color: var(--accent-light); }
-    .day-waits li { padding: 8px 0; overflow-wrap: anywhere; }
+    .day-waits li { padding: 8px 0; }
     .day-waits b { color: var(--text-primary); font-weight: 600; }
+    .day-waits .day-urgent { color: var(--ink-error); }
     .day-muninn { margin-top: 6px; }
     .day-note { margin: 24px 0; color: var(--text-muted); }
     @media (max-width: 720px) {

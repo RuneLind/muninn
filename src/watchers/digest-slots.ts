@@ -41,7 +41,7 @@ export function latestSlot(slots: readonly string[], timeZone: string, now: numb
 }
 
 export function startOfLocalDay(timeZone: string, now: number): number {
-  return localTime(localDate(now, timeZone), 0, 0, timeZone);
+  return startOfDay(localDay(now, timeZone), timeZone);
 }
 
 /** The date at `at`, as "2026-12-25". */
