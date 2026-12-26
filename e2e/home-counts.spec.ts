@@ -207,6 +207,9 @@ async function statsReads(page: Page): Promise<Route[]> {
   return reads;
 }
 
+/** Holds the live stream: its first event makes the page read once more, 3 seconds later. Call before `open`. */
+const withoutLive = (page: Page) => page.route("**/api/events", () => {});
+
 const FAILED = { status: 500, json: { error: "Failed to fetch stats" } };
 /** A good answer whose every number is `n`. */
 const numbers = (n: number) => ({
@@ -379,6 +382,7 @@ test("a turn while the list is being filled again stays on top of the older even
 });
 
 test("a bot that is no longer chosen puts nothing on the page", async ({ page }) => {
+  await withoutLive(page);
   await drawn(page, () => open(page, QUIET));
   const late = await hold(page, `**/api/stats?bot=${HARBOUR}`, true);
   const next = await hold(page, `**/api/stats?bot=${MEADOW}`);
@@ -449,6 +453,7 @@ test("a chat turn's live updates are gathered into one read, and an older answer
 });
 
 test("a failed read of the numbers changes nothing, and an older good answer after it is still drawn", async ({ page }) => {
+  await withoutLive(page);
   const reads = await statsReads(page);
   await open(page, HARBOUR);
   await expect.poll(() => reads.length).toBe(1);
@@ -465,6 +470,7 @@ test("a failed read of the numbers changes nothing, and an older good answer aft
 });
 
 test("a bot whose numbers cannot be read shows «–» and no chart, not the earlier bot's, and the other panels are filled", async ({ page }) => {
+  await withoutLive(page);
   const { there } = await charts(page);
   const thrown: string[] = [];
   page.on("pageerror", (err) => thrown.push(err.message));
@@ -598,6 +604,7 @@ test("the tiles take three rows on a phone", async ({ page }) => {
 });
 
 test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {
+  await withoutLive(page);
   const reads = await statsReads(page);
   await open(page, HARBOUR);
   await pill(page, MEADOW).click();
@@ -745,7 +752,7 @@ test("one bot chosen twice: the first load's answers fill the panels when the se
   await pill(page, HARBOUR).click();
   await drawn(page, users.release);
   await expect(page.locator("#usersCount")).toHaveText("1");
-  expect(await list(page)).toEqual(harbour);
+  await expect.poll(() => list(page)).toEqual(harbour);
 });
 
 test("a restart of muninn while the page is open adds no event again", async ({ page }) => {
