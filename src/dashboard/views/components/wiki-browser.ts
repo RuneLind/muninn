@@ -1615,8 +1615,10 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // A `?lens=` is for the first page this view renders; a failed one
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
+        // A 404 is also the answer for a wiki that is not there or is closed to this reader: no page is gone then.
+        const gone = status === 404 && /^no wiki page for /.test(data.error);
         document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${status === 404 ? "gone" : "failed"}">${esc(data.error)}</div>`;
+          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${esc(data.error)}</div>`;
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).

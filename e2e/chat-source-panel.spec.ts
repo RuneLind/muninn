@@ -1058,6 +1058,15 @@ for (const [what, url, ...replies] of [
   ["the reader's own read got a 500", READ, say(500, '{"error":"database is away"}')],
   ["the reader's own read got a 401", READ, say(401, '{"error":"unauthorized"}')],
   ["the reader's own read got a gateway's 404", READ, say(404, "<p>nope</p>")],
+  // The same answer for a wiki that is not there and for one this reader may not see.
+  ["the wiki is not there, or is closed to the reader", READ, async (r) => {
+    const own = new URL(r.request().url());
+    own.searchParams.set("wiki", "no-such-wiki");
+    const response = await r.fetch({ url: own.href });
+    expect(response.status()).toBe(404);
+    await r.fulfill({ response });
+  }],
+  ["the reader's own read got a gateway's 404 that is JSON", READ, say(404, '{"error":"route not found"}')],
   ["the reader's own read got a 503", READ, say(503, '{"error":"page file unreadable"}')],
   ["the reader's own read was cut", READ, cut],
 ] as [string, RegExp, ...Reply[]][]) {
