@@ -3569,6 +3569,46 @@ test("a page stands beside its answer before the list of all pages has come, and
   }
 });
 
+for (const [who, width, what] of [
+  ["who has not scrolled", 1440, "a line about an old copy"], ["who has scrolled", 1440, "a line about an old copy"],
+  ["at the top of the page", 1440, "a line about an old copy"], ["who has scrolled", 300, "a date with no room beside it"],
+] as const) {
+  test(`the list of all pages comes late, with ${what}: the text stands still for a reader ${who}, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.clock.install();
+    await openAnswered(page);
+    let held: Route | undefined;
+    await page.route(/\/api\/wiki\/pages/, (r) => { held = r; });
+    // Only the list knows that the wiki's sessions are counted, so that this day is shown.
+    await page.route(READ, async (r) => {
+      const response = await r.fetch();
+      const json = await response.json() as { meta: object };
+      Object.assign(json.meta, { created: "2024-09-28", updated: "2024-09-29", workedMs: Date.parse("2024-09-27T10:00:00Z") });
+      await r.fulfill({ response, json });
+    });
+    await mark(page, answers[3]!, who === "at the top of the page" ? 0 : 2).click();
+    await showIn(page.locator(".src-card.is-on:visible")).click();
+    await expect.poll(async () => { await page.clock.runFor(200); return marks(page).count(); }).toBe(1);
+    // The panel itself holds the sentence until then.
+    await page.clock.fastForward(5_000);
+    await page.clock.runFor(200);
+    await inFrame(page).locator("#articleWrap").evaluate((n, who) => {
+      if (who === "who has scrolled") n.scrollTop += 60;
+      if (who === "at the top of the page") n.scrollTop = 0;
+    }, who);
+    const stands = () => marks(page).evaluate((n) => ({ text: n.getBoundingClientRect().top, edge: document.getElementById("articleWrap")!.getBoundingClientRect().top }));
+    const was = await stands();
+    const response = await held!.fetch();
+    const json = await response.json() as object;
+    Object.assign(json, what === "a line about an old copy"
+      ? { mirror: { health: "failing", lastSuccessAt: null, consecutiveFailures: 3, failedObjects: 0 } }
+      : { workedCoverage: { matched: 1, total: 5, returned: 1, asOfMs: Date.now() } });
+    await held!.fulfill({ response, json });
+    await expect.poll(async () => { await page.clock.runFor(200); return (await stands()).edge - was.edge; }).toBeGreaterThan(5);
+    expect(Math.abs((await stands()).text - was.text)).toBeLessThanOrEqual(1);
+  });
+}
+
 // ── A key that is held down ──
 
 /** A new width, that the page has been told of: it shuts its drawers then, with its next frame. */

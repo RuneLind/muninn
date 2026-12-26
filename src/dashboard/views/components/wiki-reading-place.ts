@@ -49,6 +49,17 @@ function articleIn(wrap: Element): Element | null {
   return wrap.querySelector(":scope > .wiki-article");
 }
 
+/** Run `paint`, which may put something above the article in `wrap` or make it
+ *  taller there: what stands at the pane's top edge stays where it is on the screen. */
+export function keepingText(wrap: HTMLElement, paint: () => void): void {
+  const article = articleIn(wrap);
+  const edge = wrap.getBoundingClientRect().top;
+  const at = article && ([...article.children].find((el) => el.getBoundingClientRect().bottom > edge) ?? article);
+  const top = at?.getBoundingClientRect().top ?? 0;
+  paint();
+  if (at?.isConnected) wrap.scrollTop += at.getBoundingClientRect().top - top;
+}
+
 /** The place on the page shown in `wrap`; null when it shows no article
  *  (an explainer, an Ask answer, the start page). */
 export function snapshotReadingPlace(wrap: Element, relPath: string, hash: string | null): ReadingPlace | null {

@@ -140,7 +140,7 @@ import {
   toggleLens,
 } from "./wiki-lens.ts";
 import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
-import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
+import { documentCameBack, keepingText, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -2516,7 +2516,7 @@ function handlePagesResponse(
     return "error";
   }
   const fingerprint = pagesFingerprint(text);
-  const outcome = receivePages(pagesRefresh, {
+  const receive = () => receivePages(pagesRefresh, {
     data,
     // `force` reports the START view whatever is on screen, which is the ONE
     // thing it overrides: every other guard — the sequence, the empty set, the
@@ -2532,7 +2532,15 @@ function handlePagesResponse(
     // a deferred or unchanged listing still carries the current mirror health.
     onMirror: paintMirrorFromListing,
   });
-  if (outcome === "apply") applyPagesResponse({ data, fingerprint });
+  let outcome!: ReceiveOutcome;
+  const take = () => {
+    outcome = receive();
+    if (outcome === "apply") applyPagesResponse({ data, fingerprint });
+  };
+  // The reader's own tab at the top of its page keeps the title in view; the panel is opened at a sentence.
+  const wrap = document.getElementById("articleWrap");
+  if (wrap && (wikiPanelFlag() || wrap.scrollTop > 0)) keepingText(wrap, take);
+  else take();
   // Also for an unchanged listing, which repaints nothing.
   if (outcome !== "stale") retryFailedMap(withWiki, renderList);
   // Returned for the ONE caller that must know: a write's own refetch, where
