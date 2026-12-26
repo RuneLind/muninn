@@ -4011,7 +4011,10 @@ test.describe("a late answer to «Create» and the list", () => {
     await creates.answer(n);
     await expect.soft(list).toHaveText("Loading…");
     await reads.lands();
-    await expect(page.locator(".chat-title")).toContainText("answered");
+    // The first one that was in that read, which has threads of other tests too.
+    await expect(row(page, "answered")).toHaveCount(1);
+    await expect(page.locator(".thread-item").first().locator("[aria-current]")).toHaveCount(1);
+    await expect(page.locator(".chat-title")).not.toContainText("made meanwhile");
     await expect(row(page, "made meanwhile")).toHaveCount(0);
     await nextRead(page);
     await expect(row(page, "made meanwhile")).toHaveCount(1);

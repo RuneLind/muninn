@@ -270,7 +270,7 @@ export function threadManagerScript(): string {
     // DB sorts by COALESCE(last_activity, created_at) DESC — most recent
     // activity on top, new threads without messages sort by creation time.
     if (threadListLink && (linked || listed)) {
-      if (threadListFailed && !findThread(threadListLink)) threads.push(linked);
+      if (threadListFailed && !findThread(threadListLink)) threads.unshift(linked);
       selectThread(threadListLink); // calls renderThreadList
     } else if (threads.length === 0) {
       renderThreadList();

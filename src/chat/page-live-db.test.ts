@@ -346,7 +346,7 @@ for (const [way, holds, go] of LEAVE) {
   }
 }
 
-test("a thread made while the bot is switched opens before the page has a conversation: nothing is read for it", async () => {
+test("a thread made while the bot is switched, before the page has a conversation: nothing is read for it, and «Try again» opens it", async () => {
   const t = await plainThread();
   const page = await openThread(t.id);
   page.holdReads = true;
@@ -360,9 +360,13 @@ test("a thread made while the bot is switched opens before the page has a conver
   page.holdAnswer = (c) => c.url.startsWith("/api/users");
   page.$(".bot-pill")!.click();
   page.$("#threadModalSave")!.click();
-  await until("the new thread is open", () => page.$(".thread-item.active")?.textContent!.includes("new") === true);
+  await until("the list could not be opened", () => page.$("#threadListRetry") !== null);
   const sent = page.calls.length;
   page.heldReads[0]!();
   await sleep(50);
   expect(page.calls.slice(sent).map((c) => c.url).filter((u) => u.includes("/messages"))).toEqual([]);
+  page.holdAnswer = null;
+  page.holdReads = false;
+  page.$("#threadListRetry")!.click();
+  await until("the new thread is open", () => page.$(".thread-item.active")?.textContent!.includes("new") === true);
 });
