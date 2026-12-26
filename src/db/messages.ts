@@ -14,6 +14,9 @@ import type { ConversationMessage, Platform } from "../types.ts";
  */
 export const PROACTIVE_SOURCE_PREFIXES = ["watcher:", "task:", "goal:"] as const;
 
+/** The `source` of the photo sent before a digest (`src/watchers/best-save.ts`). */
+export const BEST_SAVE_SOURCE = "watcher:best-save";
+
 /**
  * The `source` of a wiki page's Discuss thread rows (Discuss v2): a real
  * conversation row on its `kind = 'wiki'` thread, not a proactive one, so
@@ -427,6 +430,8 @@ export async function countMessagesByRoleInWindow(
   return Number(row?.count ?? 0);
 }
 
+/** What the owner was sent unasked in the last `hours`, oldest first: the newest `limit` rows, and
+ *  beside them every photo of a best save, so that photos take no place from the others. */
 export async function getRecentAlerts(
   userId: string,
   botName: string,
@@ -438,24 +443,26 @@ export async function getRecentAlerts(
   // NOT every `source IS NOT NULL` row (message_feedback-style tags must not
   // leak into the alerts block).
   const proactive = onlyProactiveFragment(sql);
-  const rows = await sql`
+  const recent = sql`
     SELECT id, source, content, created_at
     FROM messages
     WHERE user_id = ${userId}
       AND bot_name = ${botName}
       ${proactive}
       AND created_at > now() - make_interval(hours => ${hours})
-    ORDER BY created_at DESC
-    LIMIT ${limit}
   `;
-  return rows
-    .map((r) => ({
-      id: r.id,
-      source: r.source,
-      content: r.content,
-      timestamp: new Date(r.created_at).getTime(),
-    }))
-    .reverse(); // chronological order
+  const rows = await sql`
+    (${recent} AND source <> ${BEST_SAVE_SOURCE} ORDER BY created_at DESC LIMIT ${limit})
+    UNION ALL
+    (${recent} AND source = ${BEST_SAVE_SOURCE})
+    ORDER BY created_at
+  `;
+  return rows.map((r) => ({
+    id: r.id,
+    source: r.source,
+    content: r.content,
+    timestamp: new Date(r.created_at).getTime(),
+  }));
 }
 
 /** When the owner was last sent a message of this source, or null. */

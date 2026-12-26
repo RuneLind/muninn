@@ -553,7 +553,7 @@ function isTimeout(err: unknown): boolean {
  * not resolve. Proof only for a fetch with `keepalive: false`: on a reused connection
  * Bun resends by itself, and reports the resend's refusal after huginn read the first.
  */
-const NEVER_SENT = new Set(["ConnectionRefused", "FailedToOpenSocket"]);
+export const NEVER_SENT = new Set(["ConnectionRefused", "FailedToOpenSocket"]);
 
 /**
  * One POST to a huginn `<vertical>/ingest`, its answer RETURNED: the blocking

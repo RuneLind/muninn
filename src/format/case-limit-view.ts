@@ -191,7 +191,7 @@ export function caseLimitCss(scope: string): string {
     ${s} .cbl-plot { margin: 0.5rem 1.4rem 0; }
     ${s} .cbl-marks {
       --s: var(--sw); --t: var(--tw); position: relative; box-sizing: content-box; block-size: var(--hw); padding-block-start: 2rem;
-      border-block-end: 1px solid var(--text-muted); cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+      border-block-end: 1px solid var(--text-faint); cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none;
     }
     ${s} .cbl-zone { position: absolute; inset: 1.5rem -0.7rem 0 var(--cbl-x); background: var(--tint-purple); }
     ${s} .cbl-line { position: absolute; inset-block: 1rem 0; left: var(--cbl-x); inline-size: 2px; margin-inline-start: -1px; background: var(--accent); }

@@ -44,10 +44,14 @@ function opening(blocks: readonly Block[]): string {
   return "";
 }
 
+/** A single capital with a full stop: far more often an initial or a part of «U.S.» than an end. */
+const INITIAL = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*$/u;
+
 /** As many whole sentences as there is room for; a first one that is longer is cut. */
 function firstSentences(text: string): string {
   if (text.length <= MAX_OPENING) return text;
-  const end = sentenceBreaks(text).findLast((at) => at <= MAX_OPENING);
+  const isEnd = (at: number) => !INITIAL.test(text.slice(0, at)) && !(/\bNo\.$/.test(text.slice(0, at)) && /^\s*\d/.test(text.slice(at)));
+  const end = sentenceBreaks(text).findLast((at) => at <= MAX_OPENING && isEnd(at));
   return end === undefined ? atWord(text, MAX_OPENING) : text.slice(0, end);
 }
 

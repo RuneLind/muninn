@@ -374,7 +374,7 @@ async function checkBarsAndRange(page: Page, what: string): Promise<void> {
   await checkNarrowInterval(plot, what);
   const rule = (await plot.locator(".vc-rule").boundingBox())!;
   expect(rule.height, what).toBeGreaterThanOrEqual(1);
-  expect(await paint(range, ".vc-plot:not([hidden]) .vc-rule", "borderTopColor"), what).toBe(await token(page, "--text-muted"));
+  expect(await paint(range, ".vc-plot:not([hidden]) .vc-rule", "borderTopColor"), what).toBe(await token(page, "--text-faint"));
   const total = (await plot.locator(".vc-total").boundingBox())!;
   const lastPart = (await plot.locator(".vc-lab").nth(4).boundingBox())!;
   expect(rule.y, what).toBeGreaterThan(lastPart.y + lastPart.height - 1);

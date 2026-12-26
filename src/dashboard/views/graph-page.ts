@@ -728,7 +728,7 @@ export async function renderGraphPage(): Promise<string> {
       try {
         graphData = await fetchGraph();
       } catch(e) {
-        loading.innerHTML = '<div style="color:var(--status-error)">Failed to load graph data</div>';
+        loading.innerHTML = '<div style="color:var(--ink-error)">Failed to load graph data</div>';
         return;
       }
       loading.classList.add('hidden');
@@ -910,7 +910,7 @@ export async function renderGraphPage(): Promise<string> {
           loading.classList.add('hidden');
           setTimeout(() => graph.zoomToFit(400, 60), 300);
         } catch(e) {
-          loading.innerHTML = '<div style="color:var(--status-error)">Failed to reload</div>';
+          loading.innerHTML = '<div style="color:var(--ink-error)">Failed to reload</div>';
         }
       }, 500);
     }

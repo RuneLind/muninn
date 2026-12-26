@@ -98,12 +98,12 @@ export function sumCandidatesStyles(): string {
       background: var(--bg-surface);
     }
     .candidate-score[data-band="high"] {
-      color: var(--status-success);
+      color: var(--ink-success);
       border-color: color-mix(in srgb, var(--status-success) 40%, transparent);
       background: color-mix(in srgb, var(--status-success) 12%, transparent);
     }
     .candidate-score[data-band="mid"] {
-      color: var(--status-warning);
+      color: var(--ink-warning);
       border-color: color-mix(in srgb, var(--status-warning) 40%, transparent);
       background: color-mix(in srgb, var(--status-warning) 12%, transparent);
     }
@@ -175,7 +175,7 @@ export function sumCandidatesStyles(): string {
       cursor: help;
       color: var(--status-warning);
     }
-    .candidate-author-badge[data-tier="top1"] { color: var(--status-success); }
+    .candidate-author-badge[data-tier="top1"] { color: var(--ink-success); }
     /* "post ↗" — the announcing tweet on a destination-keyed x-link row, whose title
        anchor points at the destination instead. Secondary by design. */
     .candidate-post-link {
@@ -255,7 +255,7 @@ export function sumCandidatesStyles(): string {
     }
     .candidate-icon-btn:hover { color: var(--text-primary); border-color: var(--border-secondary); }
     .candidate-icon-dismiss:hover {
-      color: var(--status-error);
+      color: var(--ink-error);
       border-color: color-mix(in srgb, var(--status-error) 30%, transparent);
     }
     .candidate-icon-ask:hover {
@@ -292,7 +292,7 @@ export function sumCandidatesStyles(): string {
       font-size: 11px;
       font-weight: 600;
       text-align: center;
-      color: var(--status-error);
+      color: var(--ink-error);
     }
 
     /* Empty / error states — the section is always mounted behind the tab, so it
@@ -305,7 +305,7 @@ export function sumCandidatesStyles(): string {
       border: 1px dashed var(--border-primary);
       border-radius: 8px;
     }
-    .candidate-empty.error { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 40%, transparent); }
+    .candidate-empty.error { color: var(--ink-error); border-color: color-mix(in srgb, var(--status-error) 40%, transparent); }
     .candidate-retry-btn {
       margin-left: 8px;
       padding: 3px 10px;
@@ -367,7 +367,7 @@ export function sumCandidatesStyles(): string {
       flex-shrink: 0;
       font-size: 12px;
       font-weight: 600;
-      color: var(--status-success);
+      color: var(--ink-success);
       text-decoration: none;
       cursor: pointer;
     }

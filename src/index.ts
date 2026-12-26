@@ -276,11 +276,14 @@ try {
 // best-effort). HERE and not at module load or route registration, so it runs
 // once per PROCESS BOOT rather than once per test file or per registered app.
 // A unit test never loads this module at all; an e2e-spawned server does run
-// it, under the developer's real $HOME — which is safe because the move is
+// it, under the developer's real $HOME. The move is safe there because it is
 // idempotent and a no-op once done, not because it is unreachable from a test.
 // A no-op unless the old root exists and its new place does not, and skipped
 // before any $HOME probe on `nais`, where no capture vertical is registered.
 // Then clear what stopped deletes left there, before the server takes a new one.
+// A second muninn that starts on the same machine can clear a folder the first
+// is just emptying: at worst one false warning, or one delete that reports an
+// error though the folder is gone.
 try {
   const { migrateLegacyVimeoFramesRoot, removeLeftFrameFolders } = await import("./summaries/frames.ts");
   const { resolveServingProfile } = await import("./config.ts");

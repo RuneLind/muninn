@@ -126,9 +126,9 @@ export function sumStatsStyles(): string {
       font-variant-numeric: tabular-nums;
     }
     .stats-coverage-strip .sep { color: var(--text-dim); }
-    .stats-coverage-strip .num.consumed { color: var(--status-success); }
-    .stats-coverage-strip .num.pending { color: var(--status-warning); }
-    .stats-coverage-strip .num.never { color: var(--status-info); }
+    .stats-coverage-strip .num.consumed { color: var(--ink-success); }
+    .stats-coverage-strip .num.pending { color: var(--ink-warning); }
+    .stats-coverage-strip .num.never { color: var(--ink-info); }
 
     details.stats-never {
       margin-top: 12px;
@@ -175,7 +175,7 @@ export function sumStatsStyles(): string {
       padding: 5px 12px;
       border-radius: 6px;
       font-size: 12px;
-      color: var(--status-error);
+      color: var(--ink-error);
       background: var(--tint-error);
       border: 1px solid color-mix(in srgb, var(--status-error) 40%, transparent);
     }
@@ -188,7 +188,7 @@ export function sumStatsStyles(): string {
       border-radius: 8px;
     }
     .stats-empty.error {
-      color: var(--status-error);
+      color: var(--ink-error);
       border-color: color-mix(in srgb, var(--status-error) 40%, transparent);
     }
   `;

@@ -180,10 +180,10 @@ export function memsearchPanelStyles(): string {
       font-size: 11px;
       font-weight: 500;
     }
-    .ms-badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--status-warning); }
-    .ms-badge-user { background: color-mix(in srgb, var(--status-info) 15%, transparent); color: var(--status-info); }
-    .ms-badge-scope-personal { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--status-magenta); }
-    .ms-badge-scope-shared { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--status-cyan); }
+    .ms-badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
+    .ms-badge-user { background: color-mix(in srgb, var(--status-info) 15%, transparent); color: var(--ink-info); }
+    .ms-badge-scope-personal { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); }
+    .ms-badge-scope-shared { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
     .ms-badge-tag { background: color-mix(in srgb, white 6%, transparent); color: var(--text-muted); }
     .ms-result-summary {
       color: var(--text-tertiary);

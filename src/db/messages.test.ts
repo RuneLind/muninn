@@ -277,6 +277,23 @@ describe("messages", () => {
       expect(alerts).toHaveLength(2);
     });
 
+    test("photos of the best save stand in their place and do not count towards the limit", async () => {
+      const at = async (hoursAgo: number, source: string) => {
+        const id = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", source, content: `${source} ${hoursAgo}` }));
+        await getDb()`UPDATE messages SET created_at = now() - make_interval(hours => ${hoursAgo}) WHERE id = ${id}`;
+      };
+      const day: [number, string][] = [
+        [23, "watcher:best-save"], [22, "watcher:digest"], [20, "task:briefing"], [14, "watcher:best-save"], [13, "watcher:digest"],
+        [9, "watcher:email"], [3, "watcher:best-save"], [2, "watcher:digest"],
+      ];
+      await at(25, "watcher:best-save");
+      for (const [hoursAgo, source] of day) await at(hoursAgo, source);
+
+      const read = async (limit: number) => (await getRecentAlerts("u1", "bot1", 24, limit)).map((a) => a.content);
+      expect(await read(5)).toEqual(day.map(([h, source]) => `${source} ${h}`));
+      expect(await read(1)).toEqual(["watcher:best-save 23", "watcher:best-save 14", "watcher:best-save 3", "watcher:digest 2"]);
+    });
+
     test("scopes to the three proactive prefixes, not every non-NULL source", async () => {
       await saveMessage(makeMessage({ userId: "ap", botName: "bot1", source: "watcher:email", content: "w" }));
       await saveMessage(makeMessage({ userId: "ap", botName: "bot1", source: "task:briefing", content: "t" }));

@@ -34,10 +34,10 @@ const DARK_TOKENS = `
       --text-secondary: #e0e0e0;
       --text-tertiary: #ccc;
       --text-soft: #aaa;
-      --text-muted: #888;
-      --text-dim: #666;
-      --text-faint: #555;
-      --text-disabled: #444;
+      --text-muted: #9d9da7;
+      --text-dim: #90909a;
+      --text-faint: #85858d;
+      --text-disabled: #6d6d78;
 
       /* Accent (brand purple) */
       --accent: #6c63ff;
@@ -57,6 +57,14 @@ const DARK_TOKENS = `
       --status-tool: #f59e0b;
       --status-cyan: #22d3ee;
       --status-magenta: #c084fc;
+      /* Letters in a status colour. --status-* is for marks: dots, bars, borders, fills. */
+      --ink-success: var(--status-success);
+      --ink-error: var(--status-error);
+      --ink-warning: var(--status-warning);
+      --ink-info: var(--status-info);
+      --ink-tool: var(--status-tool);
+      --ink-cyan: var(--status-cyan);
+      --ink-magenta: var(--status-magenta);
 
       /* D35, see LIGHT_TOKENS. */
       --tone-good: var(--status-success);
@@ -67,11 +75,9 @@ const DARK_TOKENS = `
       --on-warning: #14151a;
 
       /* /wiki dates: the day an agent session wrote the page, and a change after
-         that session with no ledger row. Own tokens because the light values of
-         --status-cyan/--status-warning measure 3.68:1 and 3.19:1 on white, under
-         AA for 10.5px text; these measure 5.36:1 and 5.02:1 (10.31/11.16 dark). */
-      --worked-ink: #22d3ee;
-      --changed-ink: #fbbf24;
+         that session with no ledger row. */
+      --worked-ink: var(--ink-cyan);
+      --changed-ink: var(--ink-warning);
 
       /* Tinted backgrounds (for badges, events) */
       --tint-success: #1a3a2a;
@@ -132,8 +138,8 @@ const DARK_TOKENS = `
          moves its context's own colour --strong-lift in oklch lightness, away
          from --strong-pivot (body #e0e0e0 -> #fff, lead 1.32x; a link stays
          blue, a muted quote stays muted), and the chip fill steps 5.4 L* and
-         its edge 20.0 L*. The pivot sits midway between --on-warning (L 0.20,
-         dark ink on a bright fill, which darkens) and --text-disabled (L 0.39,
+         its edge 20.0 L*. The pivot sits between --on-warning (L 0.20,
+         dark ink on a bright fill, which darkens) and --text-disabled (L 0.54,
          the dimmest text, which lightens). Weight is bolder: a white heading
          has no colour left, so 900 over its 700 carries the bold. */
       --strong-lift: 0.1;
@@ -171,11 +177,11 @@ const LIGHT_TOKENS = `
       --text-primary: #14151a;
       --text-secondary: #3a3d47;
       --text-tertiary: #4a4d57;
-      --text-soft: #5a5e68;
-      --text-muted: #6c707d;
-      --text-dim: #80848f;
-      --text-faint: #9aa0ad;
-      --text-disabled: #b8bcc6;
+      --text-soft: #51555e;
+      --text-muted: #585c68;
+      --text-dim: #60646e;
+      --text-faint: #676b76;
+      --text-disabled: #858993;
 
       /* Accent (brand purple) */
       --accent: #6357f0;
@@ -192,6 +198,13 @@ const LIGHT_TOKENS = `
       --status-tool: #c2620a;
       --status-cyan: #0891b2;
       --status-magenta: #9333ea;
+      --ink-success: #006d2d;
+      --ink-error: #b3000f;
+      --ink-warning: #885100;
+      --ink-info: #114dd4;
+      --ink-tool: #a03c00;
+      --ink-cyan: #00657e;
+      --ink-magenta: #8113d5;
 
       /* A state pill's text on its tint (D35): the status colour itself in
          dark, the 60 % mix toward --text-primary here in light. */
@@ -202,8 +215,8 @@ const LIGHT_TOKENS = `
       /* Text on a --status-warning fill (the viewer's waiting-lane mark). */
       --on-warning: #14151a;
 
-      --worked-ink: #0e7490;
-      --changed-ink: #b45309;
+      --worked-ink: var(--ink-cyan);
+      --changed-ink: var(--ink-warning);
 
       /* Tinted backgrounds (for badges, events) */
       --tint-success: #dcfce7;
@@ -246,9 +259,9 @@ const LIGHT_TOKENS = `
       --bg-code: #eceef3;
       --bg-code-bar: #e2e4ea;
 
-      /* Light: bold darkens its context (body lead 1.43x); 0.1 keeps bold in
-         a dimmed context lighter than body text. The pivot sits between
-         --text-disabled (L 0.80, the palest text) and white, so white ink on
+      /* Light: bold darkens its context (body lead 1.43x); 0.1 leaves bold
+         --text-soft (L 0.35) about as dark as body text (0.36). The pivot sits between
+         --text-disabled (L 0.63, the palest text) and white, so white ink on
          an accent chip stays white instead of darkening (RuleTree pick:
          6.46:1 would drop to 4.80:1). The chip keeps light's look. */
       --strong-lift: 0.1;
@@ -365,7 +378,7 @@ ${paletteTokenStyles()}
       background: color-mix(in srgb, var(--status-error) 10%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-error) 30%, transparent);
       border-radius: 8px;
-      color: var(--status-error);
+      color: var(--ink-error);
       font-size: 13px;
     }
     .error-banner.visible { display: block; }
@@ -508,9 +521,10 @@ ${paletteTokenStyles()}
     @media (hover: none) { .fence-copy { opacity: 1; } }
     .fence-copy:hover { color: var(--text-primary); border-color: var(--text-dim); }
     .fence-copy:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
-    .fence-copy.is-done { color: var(--status-success); border-color: var(--status-success); }
-    .fence-copy.is-failed { color: var(--status-error); border-color: var(--status-error); }
+    .fence-copy.is-done { color: var(--ink-success); border-color: var(--status-success); }
+    .fence-copy.is-failed { color: var(--ink-error); border-color: var(--status-error); }
     .fence-copy svg { width: 12px; height: 12px; flex: none; }
+    .fence-copy.is-done svg { stroke: var(--status-success); }
 
     /* ========================================================================
        Shared dashboard-redesign primitives (PR 1). Consumed by /agents,
@@ -532,13 +546,13 @@ ${paletteTokenStyles()}
     .s-tile-value { font-size: 16px; font-weight: 600; color: var(--text-primary); }
     .s-tile-sub   { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
     .s-tile-warning { border-color: color-mix(in srgb, var(--status-warning) 35%, transparent); }
-    .s-tile-warning .s-tile-label { color: var(--status-warning); }
+    .s-tile-warning .s-tile-label { color: var(--ink-warning); }
     .s-tile-success { border-color: color-mix(in srgb, var(--status-success) 30%, transparent); }
-    .s-tile-success .s-tile-label { color: var(--status-success); }
+    .s-tile-success .s-tile-label { color: var(--ink-success); }
     .s-tile-error   { border-color: color-mix(in srgb, var(--status-error) 35%, transparent); }
-    .s-tile-error .s-tile-label { color: var(--status-error); }
+    .s-tile-error .s-tile-label { color: var(--ink-error); }
     .s-tile-info    { border-color: color-mix(in srgb, var(--status-info) 30%, transparent); }
-    .s-tile-info .s-tile-label { color: var(--status-info); }
+    .s-tile-info .s-tile-label { color: var(--ink-info); }
 
     /* --- Unified status chips (9px geometry) --------------------------------
        Attention (STALE), origin/routing (full 11-value Origin union), job-kind
@@ -550,19 +564,19 @@ ${paletteTokenStyles()}
       text-transform: uppercase; white-space: nowrap; vertical-align: middle;
     }
     /* Attention chip — shown ONLY when something is wrong. */
-    .dchip-attn     { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--status-warning); }
+    .dchip-attn     { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
     /* Origin / routing chips (config env override default derived legacy fixed none pinned owner fallback). */
     .dchip-config,
     .dchip-pinned   { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-light); }
     .dchip-override,
-    .dchip-owner    { background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--status-success); }
-    .dchip-env      { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--status-info); }
+    .dchip-owner    { background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); }
+    .dchip-env      { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--ink-info); }
     /* derived adopts the design's neutral gray (was cyan) — decision from the plan. */
     .dchip-derived,
     .dchip-default  { background: var(--tint-neutral); color: var(--text-muted); }
     .dchip-fallback,
-    .dchip-legacy   { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--status-warning); }
-    .dchip-fixed    { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--status-magenta); }
+    .dchip-legacy   { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
+    .dchip-fixed    { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
     .dchip-none     { background: var(--tint-neutral); color: var(--text-disabled); }
 
     /* Job-kind chips (Agents) — fixed 68px, centered. */
@@ -573,15 +587,15 @@ ${paletteTokenStyles()}
       padding: 1px 7px; border-radius: 9px; line-height: 1.7;
       text-transform: uppercase; white-space: nowrap;
     }
-    .kind-watcher { background: color-mix(in srgb, var(--status-info) 14%, transparent); color: var(--status-info); }
+    .kind-watcher { background: color-mix(in srgb, var(--status-info) 14%, transparent); color: var(--ink-info); }
     .kind-task    { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-light); }
-    .kind-capture { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--status-magenta); }
-    .kind-digest  { background: color-mix(in srgb, var(--status-cyan) 13%, transparent); color: var(--status-cyan); }
+    .kind-capture { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
+    .kind-digest  { background: color-mix(in srgb, var(--status-cyan) 13%, transparent); color: var(--ink-cyan); }
     /* Remaining AgentKind chips (Agents page). GARDENER→success, EXTRACTOR→warning;
        chat/research/profile share a quiet neutral (the 4 hue slots above are the
        design-canonical kinds, error stays reserved for run-status failures). */
-    .kind-gardener  { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--status-success); }
-    .kind-extractor { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--status-warning); }
+    .kind-gardener  { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
+    .kind-extractor { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
     .kind-chat,
     .kind-research,
     .kind-factcheck,
@@ -596,10 +610,10 @@ ${paletteTokenStyles()}
     .run-error   .run-dot { background: var(--status-error); }
     .run-info    .run-dot { background: var(--status-info); }
     .run-magenta .run-dot { background: var(--status-magenta); }
-    .run-warning { color: var(--status-warning); }
-    .run-error   { color: var(--status-error); }
-    .run-info    { color: var(--status-info); }
-    .run-magenta { color: var(--status-magenta); }
+    .run-warning { color: var(--ink-warning); }
+    .run-error   { color: var(--ink-error); }
+    .run-info    { color: var(--ink-info); }
+    .run-magenta { color: var(--ink-magenta); }
     /* running → pulsing dot (reuses the shared pulse-ring idiom; --pulse-anim: none stops it). */
     .run-info .run-dot { position: relative; }
     .run-info .run-dot::after {
@@ -611,7 +625,7 @@ ${paletteTokenStyles()}
 
     /* Aging / stale relative-time text (design's #d0a94a) — a muted warning that
        works in both themes. */
-    .text-aging { color: color-mix(in srgb, var(--status-warning) 65%, var(--text-muted)); }
+    .text-aging { color: color-mix(in srgb, var(--ink-warning) 65%, var(--text-muted)); }
 
     /* Expand caret — rotates 90° on open (shared by the PR 2–4 expandable rows). */
     .caret { display: inline-block; transition: transform 0.12s ease; color: var(--text-dim); font-size: 9px; }
