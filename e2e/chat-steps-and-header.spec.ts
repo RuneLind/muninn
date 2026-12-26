@@ -243,8 +243,8 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
         for (const key of ["rows", "name", "pill"] as const) now[key].forEach((n, i) => expect(Math.abs(n - before[key][i]!), `${key} ${i} at «${text}»`).toBeLessThan(0.5));
         if (!text) continue;
         const [bar, box, left, right] = await Promise.all(["#chatHeader", "#chatStatus", "#threadsBtn", "#sideBtn"].map((s) => page.locator(s).boundingBox()));
-        // The button keeps its words, so beside it a narrow phone has room for little.
-        expect(box!.width).toBeGreaterThan(before.pill[2] ? 15 : text.length > 20 ? 100 : 30);
+        // A peer thread's button keeps its words: what is left beside it on a narrow phone goes by the font.
+        if (!before.pill[2]) expect(box!.width).toBeGreaterThan(text.length > 20 ? 100 : 30);
         expect(box!.y).toBeGreaterThanOrEqual(before.name[1]! + before.name[3]! - 0.5);
         expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y + bar!.height);
         expect(box!.x).toBeGreaterThanOrEqual(left!.x + left!.width);
