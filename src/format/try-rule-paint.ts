@@ -20,7 +20,7 @@ export interface NumberFormat {
   trim: boolean;
 }
 
-/** All a picture needs. Every number is whole, in units of its format's last decimal. */
+/** All a picture needs. Every number is whole, in units of its format's last decimal. A part that would divide by 0 has none at that stop. */
 export interface TryRuleData {
   /** Series, each `[format, values]`; the values as {@link tryRuleReader} unpacks them. The first is the slider's. */
   v: [number, string][];
@@ -45,29 +45,33 @@ export interface TryRuleReader {
   sentence: (set: number, stop: number) => string;
 }
 
-export function formatNumber(n: number, f: NumberFormat): string {
-  const digits = String(Math.abs(n)).padStart(f.d + 1, "0");
+export function formatNumber(n: bigint, f: NumberFormat): string {
+  const digits = String(n < 0n ? -n : n).padStart(f.d + 1, "0");
   const whole = digits.slice(0, digits.length - f.d);
   let part = digits.slice(digits.length - f.d);
   if (/^0*$/.test(part)) part = "";
   else if (f.trim) part = part.replace(/0+$/, "");
-  return (n < 0 ? "−" : "") + f.pre + (f.grp ? whole.replace(/\B(?=(\d{3})+$)/g, f.grp) : whole) + (part && f.dec + part) + f.post;
+  return (n < 0n ? "−" : "") + f.pre + (f.grp ? whole.replace(/\B(?=(\d{3})+$)/g, f.grp) : whole) + (part && f.dec + part) + f.post;
 }
 
 export function tryRuleReader(data: TryRuleData, format: typeof formatNumber): TryRuleReader {
-  // «7 3*20 -1» is 7, then twenty steps of 3, then one of -1.
+  // «7 3*20 ? -1» is 7, then twenty steps of 3, then no value, then one step of -1.
   const series = data.v.map(([, packed]) => {
-    const [first = "0", ...steps] = packed.split(" ");
-    const out = [Number(first)];
-    for (const step of steps) {
+    const out: (bigint | null)[] = [];
+    let now = 0n;
+    for (const step of packed.split(" ")) {
       const [by, times = "1"] = step.split("*");
-      for (let i = 0; i < Number(times); i++) out.push(out[out.length - 1]! + Number(by));
+      if (by === "?") out.push(null);
+      else for (let i = 0; i < Number(times); i++) out.push((now += BigInt(by!)));
     }
     return out;
   });
   const formatOf = (k: number) => data.f[data.v[k]![0]]!;
-  const value = (k: number, stop: number) => series[k]![stop]! / 10 ** formatOf(k).d;
-  const show = (k: number, stop: number) => format(series[k]![stop]!, formatOf(k));
+  const value = (k: number, stop: number) => Number(series[k]![stop]!) / 10 ** formatOf(k).d;
+  const show = (k: number, stop: number) => {
+    const n = series[k]![stop]!;
+    return n === null ? "–" : format(n, formatOf(k));
+  };
   const place = (set: number, stop: number) => data.s[set]!.z.filter(([first]) => first <= stop).at(-1)!;
   return {
     stops: series[0]!.map((_, i) => value(0, i)),

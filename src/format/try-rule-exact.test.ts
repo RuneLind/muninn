@@ -9,10 +9,11 @@ import { describe, expect, test } from "bun:test";
 import { readerCellBold, readerCellText } from "../web/web-format.ts";
 import { renderWikiHtml } from "../wiki/render.ts";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
+import { compare, decimal, isSame, plus, roundTo, times, toNumber, type Exact } from "./exact.ts";
 import { settleNumber } from "./try-rule-number.ts";
 import { formatNumber, tryRuleReader, type TryRuleData } from "./try-rule-paint.ts";
 import { workOutRule } from "./try-rule-stops.ts";
-import { numbersIn, parseSum, sumValue } from "./try-rule-sum.ts";
+import { numbersIn, parseSum, sumOf } from "./try-rule-sum.ts";
 
 // Invented rules only: a bakery, a parcel service and a library.
 
@@ -22,6 +23,12 @@ const read = (md: string, language: "en" | "no" = "en") => workOutRule(component
 const faults = (md: string, language: "en" | "no" = "en") => {
   const r = read(md, language);
   return "faults" in r ? r.faults : [];
+};
+/** `v` with so many decimals; three after a small number would read as thousands, and a 0 more does not. */
+const written = (v: Exact, d: number) => {
+  const digits = String(roundTo(v, d)).replace("-", "").padStart(d + 1, "0");
+  const text = `${roundTo(v, d) < 0n ? "-" : ""}${digits.slice(0, digits.length - d)}${d ? `.${digits.slice(-d)}` : ""}`;
+  return /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text;
 };
 const plain = (s: string) => s.replaceAll("\u00a0", " ");
 const resolve = (() => undefined) as Parameters<typeof renderWikiHtml>[1];
@@ -35,14 +42,19 @@ const shown = (md: string): string[][] => {
   return data.e.map(([stop, set]) => [plain(r.show(0, stop)), plain(r.show(data.s[set]!.a, stop))]);
 };
 
+const settled = (s: ReturnType<typeof parseSum>, sign: "." | null = ".") => {
+  numbersIn(s).forEach((n) => settleNumber(n, sign));
+  return s;
+};
+
 describe("an example that is right is drawn, and stands in the picture as it was written", () => {
   // [the sum, the range, each example's number and answer]; a third text is the answer as shown, where it is not as written.
   test.each<[string, string, [x: string, answer: string, as?: string][]]>([
     // Percentages whose examples write them with no %.
-    ["Loaves × 1.25 % + 10 %", "0–12", [["8", "0.2"], ["12", "0.25"]]],
-    ["100 % + Loaves × 1.25 %", "0–12", [["8", "1.1"], ["0", "1"]]],
-    ["the lower of (Loaves × 0.5 %) and 5 %", "0–12", [["4", "0.02"], ["12", "0.05"]]],
-    ["Loaves / 100 × 3 % + 2 %", "0–100", [["100", "0.05"], ["0", "0.02"]]],
+    ["Loaves × 1.25 % + 10 %", "0–12", [["8", "0.2"], ["3", "0.1375"]]],
+    ["100 % + Loaves × 1.25 %", "0–12", [["8", "1.1"], ["3", "1.0375"], ["0", "1"]]],
+    ["the lower of (Loaves × 0.5 %) and 5 %", "0–12", [["3", "0.015"], ["12", "0.050", "0.05"]]],
+    ["Loaves / 100 × 3 % + 2 %", "0–100", [["100", "0.0500", "0.05"], ["0", "0.02"]]],
     ["Loaves / 4 + 2.5 %", "0–12", [["8", "2.025"]]],
     // Below 0, and above 1: as exact as the same written with %.
     ["Loaves × 1 % − 5 %", "0–12", [["1", "-0.04", "−0.04"], ["12", "0.07"]]],
@@ -56,7 +68,7 @@ describe("an example that is right is drawn, and stands in the picture as it was
     ["Loaves × 1 % / 3", "0–12", [["5", "1.7 %", "1.67 %"]]],
     ["Loaves × 1 % / 3 + 10 %", "0–12", [["5", "0.117", "0.1167"]]],
     ["Loaves × 0.0125 % + 0.01 %", "0–12", [["8", "0.11 %"], ["12", "0.16 %"]]],
-    ["Loaves × 0.0125 % + 0.01 %", "0–12", [["8", "0.0011"], ["12", "0.0016"]]],
+    ["Loaves × 0.0125 % + 0.01 %", "0–12", [["8", "0.0011"], ["3", "0.000475"]]],
     ["100 % − 2.5 %", "0–12", [["8", "0.975", "97.5 %"]]],
     // Plain numbers: small, with a small share, with three and four decimals, large, and 0.
     ["Loaves × 0.0125 + 0.1", "0–12", [["8", "0.2"], ["12", "0.25"]]],
@@ -70,7 +82,7 @@ describe("an example that is right is drawn, and stands in the picture as it was
     // Rounded by the writer, some more than others.
     ["Loaves / 3", "0–12", [["5", "1.67"], ["1", "0.33"]]],
     ["Loaves / 3", "0–12", [["5", "1.7", "1.67"], ["1", "0.33"]]],
-    ["Loaves / 3", "0–12", [["1", "0.3333333333333333", "0.33333333333"], ["5", "1.67", "1.66666666667"]]],
+    ["Loaves / 3", "0–12", [["1", "0.3333333333333333"], ["5", "1.67", "1.6666666666666667"]]],
     ["Loaves × 1.21", "0–12", [["6", "7.3", "7.26"]]],
     ["Loaves × 0.125", "0–100", [["1", "0.13"], ["100", "12.5"]]],
     ["0 − Loaves × 0.125", "0–100", [["1", "-0.13", "−0.13"], ["100", "-12.5", "−12.5"]]],
@@ -107,17 +119,39 @@ describe("an example that is right is drawn, and stands in the picture as it was
     expect([stops("20 %"), stops("0.2"), stops("0.20")]).toEqual([101, 101, 101]);
   });
 
-  test("an example's own number is written with a % or without, whatever the rule has", () => {
+  test("an example's own number is written with a % when the rule's is, and without when it is not", () => {
     const own = (rows: string[], examples: string[], head = "Loaves | Own | Total") => shown(block(["Loaves | 0–12", ...rows], head, examples)).map((e) => e.at(-1));
-    const floor = ["Own | 0", "**Total** | Loaves × 1 % − 5 %, at least Own"];
-    for (const five of ["0.05", "5 %"]) {
-      expect(own(floor, [`2 | ${five} | 0.05`, "2 | | 0", "12 | | 0.07"])).toEqual(["0.05", "0", "0.07"]);
-      expect(own(floor, [`2 | ${five} | 5 %`, "2 | | 0 %", "12 | | 7 %"])).toEqual(["5 %", "0 %", "7 %"]);
-      expect(own(["Own | 4 %", "**Total** | Loaves × Own"], [`10 | ${five} | 0.5`, "10 | | 0.4"])).toEqual(["0.5", "0.4"]);
-      expect(own(["Own | 0.04", "**Total** | Loaves × Own"], [`10 | ${five} | 0.5`, "10 | | 0.4"])).toEqual(["0.5", "0.4"]);
+    const told = (rows: string[], examples: string[], head = "Loaves | Own | Total") => faults(block(["Loaves | 0–12", ...rows], head, examples)).map((f) => [f.en, f.no, f.row]);
+    // What an example writes for an answer can still be either.
+    const floor = (zero: string) => [`Own | ${zero}`, "**Total** | Loaves × 1 % − 5 %, at least Own"];
+    for (const [zero, five] of [["0", "0.05"], ["0 %", "5 %"]] as const) {
+      if (zero === "0") expect(own(floor(zero), [`2 | ${five} | 0.05`, "2 | | 0", "12 | | 0.07"])).toEqual(["0.05", "0", "0.07"]);
+      expect(own(floor(zero), [`2 | ${five} | 5 %`, "2 | | 0 %", "12 | | 7 %"])).toEqual(["5 %", "0 %", "7 %"]);
     }
-    // A hundred times too large is told by the answer it gives.
-    expect(own(["Own | 4 %", "**Total** | Loaves × Own"], ["10 | 5 | 0.5", "10 | | 0.4"])[0]).toContain("says «Total» is 0.5, and the rule gives 50");
+    const times = (rate: string) => [`Own | ${rate}`, "**Total** | Loaves × Own"];
+    for (const [rate, five] of [["4 %", "5 %"], ["0.04", "0.05"]] as const) expect(own(times(rate), [`10 | ${five} | 0.5`, "10 | | 0.40"])).toEqual(["0.5", "0.4"]);
+    const as = (own: string, en: string, no: string, example = "E0x") => [`the example «${example}» has «${own}» for «Own»${en}`, `eksempelet «${example}» har «${own}» for «Own»${no}`, Number(example[1])];
+    const withIt = [": write it with %, as the rule does", ": skriv det med %, slik regelen gjør"] as const;
+    const without = (n: string, no = n) => [`: write it without %, as the rule does: ${n}`, `: skriv det uten %, slik regelen gjør: ${no}`] as const;
+    for (const [rate, five, how] of [
+      ["4 %", "0.05", withIt],
+      ["4 %", "5", withIt],
+      ["0.04", "5 %", without("0.05")],
+      ["0.04", "12 %", without("0.12")],
+      ["0.04", "-5 %", without("−0.05")],
+      ["0.04", "0.5 %", without("0.005")],
+      ["4 %", "$5", [", and the rule gives it in %", ", og regelen gir det i %"]],
+      ["0.04", "$5", [", and the rule gives it with no unit", ", og regelen gir det uten enhet"]],
+    ] as [string, string, readonly [string, string]][]) expect(told(times(rate), [`10 | ${five} | 0.5`, "10 | | 0.4"])).toEqual([as(five, ...how)]);
+    // 0 and 0 % are the same number, in the rule and in the example.
+    for (const zero of ["0", "0 %"]) for (const five of ["5 %", "0.05"]) expect(own(times(zero), [`10 | ${five} | 0.5`, "10 | | 0"])).toEqual(["0.5", "0"]);
+    for (const rate of ["4 %", "0.04"]) for (const zero of ["0", "0 %"]) expect(own(times(rate), [`10 | ${zero} | 0`, "10 | | 0.4"])).toEqual(["0", "0.4"]);
+    // Also where it changes no answer: a cap that the example stays under.
+    const cap = (rate: string) => [`Own | ${rate}`, "**Total** | the lower of (Loaves × 5 %) and Own"];
+    const under = (five: string) => ["4 | | 20 %", "2 | | 10 %", "12 | | 20 %", `1 | ${five} | 5 %`];
+    expect(told(cap("20 %"), under("25 %"))).toEqual([]);
+    expect(told(cap("20 %"), under("25"))).toEqual([as("25", ...withIt, "E3x")]);
+    expect(told(cap("0.20"), under("25 %"))).toEqual([as("25 %", ...without("0.25"), "E3x")]);
     // A slider with another unit is no percentage.
     expect(faults(block(["Weight | 0–20 kg", "**Total** | $2 × Weight"], "Weight | Total", ["5 % | $0.10"])).map((f) => f.en)).toEqual(["the example «E0x» has «5 %» for «Weight», and the rule gives it in kg"]);
     expect(own(["Own | 4", "**Total** | Loaves + Own + 7 %"], ["2 | | 6.07"], "Loaves | Own | Total")[0]).toContain("puts % and a number with no unit together");
@@ -223,11 +257,160 @@ test("how exact the picture is, where the slider or an example's own number says
   expect(shown(block(["Days | 0–12", "Rate | 0.01", "**Fee** | Rate × Days / 3"], "Days | Rate | Fee", ["10 | | 0.03", "6 | 4 | 8"]))).toEqual([["10", "0.03"], ["6", "8"]]);
 });
 
+describe("a value is the fraction that whole numbers give", () => {
+  /** The last row's value where the first is `x`, each sum worked out as the reader does. */
+  const last = (sums: string[], x: Exact): Exact | null => {
+    const names = ["Loan", ...sums.map((_, i) => `R${i}x`)];
+    const values: (Exact | null)[] = [x];
+    sums.forEach((text, i) => values.push(sumOf(settled(parseSum(text, names, i + 1)), values)));
+    return values.at(-1)!;
+  };
+  const cents = (sums: string[], x: bigint) => roundTo(last(sums, decimal(x))!, 2);
+
+  test("a right amount is drawn, and one cent more is told", () => {
+    // The first is in the millions, the others in thousands of millions, with a rate below 1 and above.
+    for (const [rate, loan, right, wrong] of [["0.061235", "80462417", "4927116.10", "4927116.11"], ["0.926421", "2369013019", "2194703410.07", "2194703410.08"], ["11.834567", "602957194", "7135737310.52", "7135737310.53"]] as const) {
+      const rule = ["Loan | 0–10000000000", `**Fee** | Loan × $${rate}`];
+      expect(shown(block(rule, "Loan | Fee", [`${loan} | $${right}`]))).toEqual([[loan, `$${right}`]]);
+      expect(faults(block(rule, "Loan | Fee", [`${loan} | $${wrong}`])).map((f) => f.en)).toEqual([`the example «E0x» says «Fee» is $${wrong}, and the rule gives $${right}`]);
+    }
+    expect(shown(block(["Days | 0–5000", "**Fee** | Days × 588 / 11"], "Days | Fee", ["2529 | 135186.54545"]))).toEqual([["2529", "135186.54545"]]);
+  });
+  test("what is left of two large numbers, multiplied by a large one, is what whole numbers give", () => {
+    const bytes = ["Time | 1766620800–1766620860", "**Bytes** | 1500 + (Time − 1766620800) × 8000000, rounded down"];
+    const at = (extra: number) => [0, 1, 60].map((s) => `${1766620800 + s} | ${1500 + s * 8000000 + extra}`);
+    expect(shown(block(bytes, "Time | Bytes", at(0)))).toEqual(at(0).map((e) => e.split(" | ")));
+    expect(faults(block(bytes, "Time | Bytes", at(3))).map((f) => f.en)[0]).toEndWith("is 1503, and the rule gives 1500");
+    const fee = ["Income | 1000000000–1000001000 kr", "**Fee** | 0.35 kr + (Income − 1000000000 kr) × 5000000"];
+    expect(shown(block(fee, "Income | Fee", ["1000000000 kr | 0.35 kr", "1000001000 kr | 5000000000.35 kr"]))).toEqual([["1000000000 kr", "0.35 kr"], ["1000001000 kr", "5000000000.35 kr"]]);
+  });
+  test("an example with more than twelve digits is right when its last one is", () => {
+    const rule = (answer: string) => block(["Loaves | 0–1000", "**Total** | (the higher of (Loaves × 4.569 + 4785) and (Loaves × 0.008)) × 3296"], "Loaves | Total", [`272.727 | ${answer}`]);
+    expect(faults(rule("19878471.52925")).filter((f) => f.en.includes("says"))).toEqual([]);
+    expect(faults(rule("19878471.52924"))[0]!.en).toEndWith("is 19878471.52924, and the rule gives 19878471.52925");
+  });
+
+  test("a choice on the right side of a sum: what each part would have given", () => {
+    const w = read(block(["Days | 0–20", "Cap | $30", "**Fee** | $5 + (the lower of Days × $3 and Cap)"], "Days | Fee", ["5 | $20", "15 | $35"]));
+    if ("faults" in w) throw new Error(JSON.stringify(w.faults));
+    const at = w.stops.findIndex((x) => toNumber(x as Exact) === 15);
+    expect(w.sets[0]!.stops[at]!.parts.map((v) => v && toNumber(v))).toEqual([50, 35]);
+    expect(w.sets[0]!.fields.map((f) => [w.parts[f.part]!.text, toNumber(f.from)])).toEqual([["Days × $3", 0], ["Cap", 10]]);
+  });
+  test("a division by zero through a row is told where it is", () => {
+    for (const [rows, examples, row] of [[["Part | 1 / Days", "**Fee** | 5 / Part"], ["2 | 10"], "Part"], [["Part | Days × 2", "**Fee** | 5 / Part"], ["2 | 1.25"], "Fee"], [["Part | 1 / Days", "**Fee** | the lower of Part and 0.4"], ["2 | 0.4", "4 | 0.25"], "Part"]] as [string[], string[], string][]) {
+      expect(faults(block(["Days | 0–10", ...rows], "Days | Fee", examples)).map((f) => f.en)).toEqual([`the row «${row}» divides by zero when «Days» is 0`]);
+    }
+  });
+  test("a choice that is divided and rounded down has its numbers shown by the part that is taken", () => {
+    expect(faults(block(["Days | 0–10", "**Fee** | (the lower of Days × 3 and 9) / 5, rounded down"], "Days | Fee", ["1 | 0", "2 | 1", "3 | 1", "4 | 1"])).map((f) => plain(f.en))).toEqual([]);
+  });
+  test("a border is the exact place where the lines cross", () => {
+    const from = (rows: string[], examples: string[], to: string) => {
+      const w = read(block([`X | 0–${to}`, ...rows], "X | Fee", examples));
+      if ("faults" in w) throw new Error(JSON.stringify(w.faults));
+      return w.sets[0]!.fields.slice(1).map((f) => f.from);
+    };
+    const [seventh] = from(["**Fee** | the lower of X × 7 and 10"], ["1 | 7", "5 | 10"], "20");
+    expect(isSame(times(seventh!, decimal(7n)), decimal(10n))).toBe(true);
+    // Its bottom has eight digits.
+    const [far] = from(["**Fee** | the lower of X × 12.854763 and 12312244805.54"], ["765728167 | 9843254109.20942", "960081883 | 12312244805.54"], "1000000000");
+    expect(isSame(times(far!, decimal(12854763n, 6)), decimal(1231224480554n, 2))).toBe(true);
+    // Where no fraction is the place, it is right to many digits more than are shown.
+    const [root] = from(["**Fee** | the lower of X × X and 10"], ["3 | 9", "3.7 | 10"], "5");
+    expect(roundTo(root!, 20)).toBe(316227766016837933200n);
+    const [eighth] = from(["**Fee** | the lower of X × X × X × X × X × X × X × X and 1000"], ["1.5 | 25.63", "3.7 | 1000"], "5");
+    expect(roundTo(eighth!, 30)).toBe(2371373705661655261651752757479n);
+  });
+
+  // Each rule, and what it gives as whole parts over whole parts.
+  test.each<[string, string[], (x: bigint) => [bigint, bigint]]>([
+    ["a rate of six decimals", ["Loan × $0.061235"], (x) => [x * 61235n, 1000000n]],
+    ["the same as a percentage", ["Loan × 6.1235 %"], (x) => [x * 61235n, 1000000n]],
+    ["a rate above 1", ["Loan × $37.061235"], (x) => [x * 37061235n, 1000000n]],
+    ["a rate and an amount added", ["Loan × $0.98765 + $0.1"], (x) => [x * 98765n + 10000n, 100000n]],
+    ["a division", ["Loan × $95 / 365"], (x) => [x * 95n, 365n]],
+    ["days of a year", ["Loan × 4.35 % × 17 / 360"], (x) => [x * 435n * 17n, 3600000n]],
+    ["three rows", ["Loan × 4.375 %", "R0x / 12", "R1x + $29.995"], (x) => [x * 4375n + 35994000n, 1200000n]],
+    ["divided by what a row gives", ["Loan + 1", "100000 / R0x", "1 / R1x"], (x) => [x + 1n, 100000n]],
+  ])("%s, up to 10^12: every cent is the one whole numbers give", (_, sums, exact) => {
+    let seed = 4711;
+    const next = () => BigInt((seed = (seed * 48271) % 2147483647));
+    const wrong: string[] = [];
+    for (let k = 0; k < 4000; k++) {
+      const x = 1n + ((next() * 2147483647n + next()) % 10n ** BigInt(6 + (k % 7)));
+      const [a, b] = exact(x);
+      const want = (200n * a + b) / (2n * b);
+      if (cents(sums, x) !== want) wrong.push(`${x}: ${cents(sums, x)}, and it is ${want} cents`);
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+  test("a millionth below half a cent goes down, and half a cent goes up, for any rate and amount", () => {
+    let seed = 99;
+    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const wrong: string[] = [];
+    for (let k = 0; k < 6000; k++) {
+      // An odd rate that is no fifth has one amount among ten thousand for each rest.
+      const rate = BigInt(next(2_000_000) * 5 * 2 + [1, 3, 7, 9][k % 4]!);
+      let inverse = 1n;
+      for (let i = 0; i < 4; i++) inverse = (inverse * (2n - rate * inverse)) % 10000n;
+      while ((((rate * inverse) % 10000n) + 10000n) % 10000n !== 1n) inverse++;
+      const rest = BigInt(4999 + (k % 3));
+      const x = ((((inverse * rest) % 10000n) + 10000n) % 10000n) + 10000n * BigInt(next(10 ** (2 + (k % 7))));
+      const want = (x * rate) / 10000n + (rest < 5000n ? 0n : 1n);
+      if ((x * rate) % 10000n !== rest || cents([`Loan × $${toNumber(decimal(rate, 6)).toFixed(6)}`], x) !== want) wrong.push(`${x} × ${rate} / 10^6`);
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+
+  test.each<[string, string[], string, string]>([
+    ["terms that cancel but for half a cent", ["Loan × 9.44 − 66.76 − 9.54 + 73.5850"], "1", "6.725"],
+    ["terms that cancel", ["Loan − 5.9 − 0.1"], "6", "0"],
+    ["little beside a large amount", ["Loan − 1000000000000 + 0.000001"], "1000000000000", "0.000001"],
+    ["a third, and three of them", ["Loan / 3 + 9", "R0x − 9", "1 / R1x, rounded down"], "1", "3"],
+    ["a whole number after two divisions", ["Loan / 81 − Loan / 83", "R0x × 81 × 83, rounded down"], "15", "30"],
+    ["a choice, a division and a rounding", ["(the lower of Loan × 3 and 9) / 5, rounded down"], "2", "1"],
+    ["an «at least» that is itself a sum", ["Loan, at least (0.1 + 0.2)"], "0", "0.3"],
+    ["a rounding after an «at least»", ["Loan, at least (0.29 × 100), rounded down"], "0", "29"],
+    ["a rounding below 0", ["0 − Loan / 4, rounded down"], "1", "-1"],
+    ["the same where it is whole", ["0 − Loan / 4, rounded down"], "8", "-2"],
+    ["two divisions by numbers below 0", ["(Loan / (−4)) / (−2.5)"], "5", "0.5"],
+    ["50 rates one after the other", Array.from({ length: 25 }, (_, i) => `${i ? `R${i - 1}x` : "Loan"} × 1.0525 × 0.0001`).concat(Array.from({ length: 25 }, (_, i) => `R${24 + i}x / 1.0525 / 0.0001`)), "7", "7"],
+  ])("%s", (_, sums, x, want) => {
+    const of = (text: string) => settled(parseSum(`(${text}) + 0`, ["Fee"], 0)).part;
+    const value = (text: string) => sumOf({ part: of(text), endings: [] }, [])!;
+    expect(isSame(last(sums, value(x))!, value(want))).toBe(true);
+  });
+  test("a percentage is what is written", () => {
+    expect(isSame(last(["0.007 %"], decimal(0n))!, decimal(7n, 5))).toBe(true);
+  });
+  test("half goes away from 0", () => {
+    expect([[1005n, 3, 2], [-1005n, 3, 2], [5n, 7, 6], [4n, 7, 6], [-250n, 0, 0], [15n, 1, 3]].map(([top, tens, to]) => roundTo(decimal(BigInt(top!), Number(tens)), Number(to)))).toEqual([101n, -101n, 1n, 0n, -250n, 1500n]);
+  });
+
+  test("a rule whose numbers grow without end is refused at once", () => {
+    const squares = (first: string, n: number) => Array.from({ length: n }, (_, i) => `R${i}x | ${i ? `R${i - 1}x × R${i - 1}x` : first}`);
+    const from = performance.now();
+    const said = (rows: string[]) => faults(block(["Days | 1–12", ...rows, "**Fee** | the lower of Days and 5"], "Days | Fee", ["7 | 5"])).map((f) => [f.en, f.no]);
+    const TOO_LONG = [["has a sum that takes too many digits to work out", "har et regnestykke som det skal for mange sifre til å regne ut"]];
+    expect(said(squares("Days / 7", 28))).toEqual(TOO_LONG);
+    expect(said(squares("Days × 0.1", 28))).toEqual(TOO_LONG);
+    // Each value here is only hundreds of digits, and shortening them takes the time.
+    const back = Array.from({ length: 20 }, (_, i) => `Z${i}z | R6x${" / R6x × R6x".repeat(12)}`);
+    expect(said([...squares("(Days + 7) / 1013", 7), ...back])).toEqual(TOO_LONG);
+    const most = (rate: string, twelve: string) => faults(block(["Days | 1–12", `**Fee** | Days × ${rate}`], "Days | Fee", [`12 | ${twelve}`])).map((f) => f.en);
+    expect(most("83333333333", "999999999996")).toEqual([]);
+    expect(most("83333333334", "1000000000008")).toEqual(["the row «Fee» gives a number too large to draw when «Days» is 12"]);
+    expect(said(squares("Days × 1000", 5))[0]![0]).toBe("the row «R3x» gives a number too large to draw when «Days» is 1");
+    expect(performance.now() - from).toBeLessThan(3000);
+  });
+});
+
 describe("two values on the slider are one when the noise of the sum there parts them, and no more", () => {
   const named = (md: string) => {
     const w = read(md);
     if ("faults" in w) return w.faults.map((f) => f.en);
-    return w.sets[0]!.fields.map((f) => [f.nothing ? 0 : w.parts[f.part]!.text.trim(), Number(f.from.toFixed(4))]);
+    return w.sets[0]!.fields.map((f) => [f.nothing ? 0 : w.parts[f.part]!.text.trim(), Number(toNumber(f.from).toFixed(4))]);
   };
   test.each<[string, string, string[], string[], (string | number)[][] | RegExp]>([
     ["a small answer beside a huge one", "0–50000", ["Area | Days × Days", "**Fee** | the higher of Area and 0"], ["0.4 | 0.16", "0 | 0"], [["Area", 0]]],
@@ -247,7 +430,7 @@ describe("two values on the slider are one when the noise of the sum there parts
 test("a part ends where it first stops deciding, also where its line meets the answer once more before the next stop", () => {
   // The stops are 500 apart. «Days» ends at 5020, and at 5062.5, an eighth of the way, it is the answer at one point.
   const w = read(block(["Days | 0–200000", "Cap | 55220", "Drop | 10", "**Fee** | the higher of (the lower of Days and (Cap − Drop × Days)) and (10 × Days − 45562.5)"], "Days | Cap | Drop | Fee", ["3000 | | | 3000", "5000 | | 10.1 | 4720", "5000 | 54900 | | 4900"]));
-  expect("faults" in w ? w.faults.map((f) => f.en) : w.sets[0]!.fields.map((f) => Math.round(f.from * 100) / 100)).toEqual([0, 5020]);
+  expect("faults" in w ? w.faults.map((f) => f.en) : w.sets[0]!.fields.map((f) => Math.round(toNumber(f.from) * 100) / 100)).toEqual([0, 5020]);
 });
 
 /** The number that each fault of this kind says is not told from the rule's own. */
@@ -257,7 +440,7 @@ describe("a number that no example shows", () => {
   const others = (rows: string[], examples: string[], head = "Days | Fee", language: "en" | "no" = "en") =>
     faults(block(rows, head, examples), language).map((f) => {
       const [en, no] = [REASON.exec(plain(f.en)), GRUNN.exec(plain(f.no))];
-      return en && no && en.slice(1).join() === no.slice(1).join() ? `${en[2]}: ${en[3]}` : f.en;
+      return en && no && en.slice(1).join() === no.slice(1).join() ? `${en[2]}: ${en[3]}` : plain(f.en);
     });
   const CAP = ["Days | 0–20", "**Fee** | the lower of $3 × Days and $40"];
   const FLOOR = ["Days | 0–20", "**Fee** | $3 × Days, at least $9"];
@@ -306,6 +489,76 @@ describe("a number that no example shows", () => {
   ] as [what: string, rows: string[], examples: string[], want: string[], head?: string][]).map(([what, rows, examples, want, head]) => ({ what, rows, examples, want, head })))("$what", ({ rows, examples, want, head }) => {
     expect(others(rows, examples, head)).toEqual(want);
   });
+  const SHORT = (n: string, other: string, example: string, as: string) => `the row «Total» has the number ${n}, and no example shows that it is not ${other}: in «${example}», «Total» is written too short to show it, so write ${as}`;
+  test.each<[string, string[], string[]]>([
+    ["Loaves × 0.10 % + 40 %", ["4 | 0.40", "10 | 0.41"], [SHORT("0.10 %", "0.11 %", "E1x", "0.410, or 41 %")]],
+    ["Loaves × 0.08 % + 40 %", ["4 | 0.40", "10 | 0.41"], [SHORT("0.08 %", "0.09 %", "E0x", "0.403, or 40.32 %")]],
+    ["Loaves × 0.10 % + 40 %", ["4 | 0.4040", "10 | 0.41"], []],
+    ["Loaves × 0.10 % + 40 %", ["4 | 40.4 %", "10 | 41 %"], []],
+    // One example with % makes the row one: the plain one tells no more for that.
+    ["Loaves × 0.10 % + 40 %", ["0 | 40 %", "10 | 0.41"], [SHORT("0.10 %", "0.11 %", "E1x", "0.410, or 41 %")]],
+    // With no decimals written an example is exact.
+    ["Loaves × 0.10 % + 100 %", ["0 | 1"], ["0.10 %: 0.11 %"]],
+    // Wherever a number with % takes part, also where the row is not one.
+    ["Loaves × 0.10 % + 0.4", ["4 | 0.40", "10 | 0.41"], [SHORT("0.10 %", "0.11 %", "E1x", "0.410, or 41 %")]],
+    ["Loaves × 0.10 % + 0.4", ["4 | 0.404", "10 | 0.410"], []],
+    ["(80 % + Loaves × 0.20 %) / 2", ["2 | 0.40", "10 | 0.41"], [SHORT("0.20 %", "0.21 %", "E1x", "0.410, or 41 %")]],
+    ["Loaves × 0.10 %", ["4 | 0.00", "10 | 0.01"], [SHORT("0.10 %", "0.11 %", "E1x", "0.010, or 1 %")]],
+    // One less changes the first, and the number the reason names does not.
+    ["the lower of Loaves × 10 % and 50 %", ["5 | 0.5", "2 | 0.20"], ["50 %: 51 %"]],
+    // A floor that the answer lies over: written longer it would show the floor no better.
+    ["the higher of Loaves × 1 % and 3.5 %", ["3.58 | 0.04", "12 | 0.120"], ["3.5 %: 3.6 %"]],
+    // Rounded to the cents of an amount, and to the decimals of a number that has no % in it, as before.
+    ["Loaves × 0.10 % × $400", ["10 | $4"], []],
+    ["Loaves × 0.001 + 0.4", ["10 | 0.41"], []],
+  ])("a number with %% whose examples are written plain, %s with %j: an example notices when it is no longer right as written", (sum, examples, want) => {
+    expect(others(["Loaves | 0–12", `**Total** | ${sum}`], examples, "Loaves | Total")).toEqual(want);
+  });
+  test("the % can stand in a row above, and on the slider", () => {
+    const rate = (cells: string[]) => others(["Loaves | 0–12", "Rate | Loaves × 0.10 %", "**Total** | Rate + 0.4"], cells, "Loaves | Total");
+    expect(rate(["10 | 0.41"])).toHaveLength(1);
+    expect(rate(["10 | 0.410"])).toEqual([]);
+    const slider = (range: string, at: string) => others([`Share | ${range}`, "**Total** | Share × 0.6"], [`${at} | 0.01`], "Share | Total").length;
+    expect([slider("0 %–100 %", "1 %"), slider("0–1", "0.01")]).toEqual([1, 0]);
+  });
+  test("who does as the reason says gets a drawn rule, or another reason", () => {
+    let drawn = 0;
+    for (const sum of ["Loaves × 0.10 % + 0.4", "(80 % + Loaves × 0.20 %) / 2", "Loaves × 0.10 %", "Loaves × 7.35 % + 120", "Loaves × 150 % − 2.5", "Loaves / 3 × 12.5 %", "0 − Loaves × 4 % × 25 %"]) {
+      for (const xs of [[4, 10], [3], [0, 7, 11]]) for (const d of [0, 1, 2]) for (const way of [0, 1]) {
+        const parsed = settled(parseSum(sum, ["Loaves"], 1));
+        const answers = xs.map((x) => written(sumOf(parsed, [decimal(BigInt(x))])!, d));
+        const said: string[] = [];
+        for (;;) {
+          const f = faults(block(["Loaves | 0–12", `**Total** | ${sum}`], "Loaves | Total", xs.map((x, i) => `${x} | ${answers[i]}`)));
+          const short = f.map((g) => /in «E(\d+)x», «Total» is written too short to show it, so write (.+), or (.+)$/.exec(plain(g.en))).find((m) => m);
+          if (f.length === 0) drawn++;
+          if (!short) break;
+          expect(said).not.toContain(f[0]!.en);
+          said.push(f[0]!.en);
+          answers[Number(short[1])] = short[2 + way]!;
+        }
+      }
+    }
+    expect(drawn).toBeGreaterThan(40);
+  });
+  test("the reason in Norwegian writes the answer out as Norwegian does", () => {
+    const md = block(["Brød | 0–12", "**Sum** | Brød × 0,10 % + 40 %"], "Brød | Sum", ["4 | 0,40", "10 | 0,41"]);
+    const r = read(md, "no");
+    expect("faults" in r && r.faults.map((f) => plain(f.no))).toEqual(["raden «Sum» har tallet 0,10 %, og ingen av eksemplene viser at det ikke er 0,11 %: i «E1x» er «Sum» skrevet for kort til å vise det, så skriv 0,410, eller 41 %"]);
+  });
+  test("any other number notices at the decimals its row is shown with", () => {
+    for (const rate of ["0.55", "0.64"]) expect(others(["Loaves | 0–12", `**Total** | Loaves × ${rate}`], ["1 | 0.6"], "Loaves | Total")).toEqual([]);
+    // The number that is tried has no noise of its own: 0.0006 less 0.0001 is a half, and rounds to 0.001.
+    expect(others(["Days | 0–12", "**Fee** | the lower of Days × $20.5 and $0.0006"], ["3 | $0.001"])).toEqual(["$20.5: $20.60", "$0.0006: $0.0007"]);
+    expect(others(["Days | 0–12", "Cap | $0.0006", "**Fee** | the lower of Days × $20.5 and Cap"], ["3 | $0.001"])).toEqual(["$0.0006: $0.0007", "$20.5: $20.60"]);
+  });
+  test("a 0 moves by 2 % of the examples' largest value, or by 0.02 where all are below 1", () => {
+    expect(others(["Days | 0–20", "**Fee** | Days × 0.001 − 0.01, at least 0"], ["20 | 0.0100", "19 | 0.009"])).toEqual([]);
+    expect(others(["Days | 0–2000", "**Fee** | Days × 0.001 − 0.01, at least 0"], ["1500 | 1.49"])).toEqual(["0: 1"]);
+  });
+  test("a stop where a row divides by zero does not decide how exact it is", () => {
+    expect(faults(block(["Days | 0–20", "**Fee** | 0.01 / Days"], "Days | Fee", ["3 | 0.005"])).map((f) => f.en)).toEqual(["the example «E0x» says «Fee» is 0.005, and the rule gives 0.0033"]);
+  });
   test("when the rule's own divisor is 0 and an example uses it, that is what is told", () => {
     expect(faults(block(SHARED, "Days | People | Fee", ["10 | 2 | 5", "12 | | 3"])).map((f) => f.en)).toEqual([expect.stringContaining("«Fee» divides by zero")]);
   });
@@ -336,21 +589,16 @@ describe("a number that no example shows", () => {
       const choice = () => `the ${["lower", "higher"][upTo(2)]} of ${line()} and ${few()}`;
       const end = () => ["", "", `, at least ${few()}`, ", rounded down", ", at least 0"][upTo(5)]!;
       const texts = [few(), (upTo(2) ? choice() : line()) + end(), [`Low / ${few()}`, `the lower of Low and ${few()}`, `(the lower of Low and ${few()}) / ${few()}`, `Low + ${few()}`][upTo(4)]! + end()];
-      const sums = (rows: string[]) => rows.map((t, i) => {
-        const s = parseSum(t, names, i + 1);
-        numbersIn(s).forEach((n) => settleNumber(n, "."));
-        return s;
-      });
+      const sums = (rows: string[]) => rows.map((t, i) => settled(parseSum(t, names, i + 1)));
       const [mine, xs] = [sums(texts), [0, 1].map(() => upTo(long * 10 + 1) / 10)];
       // A reason says which number by its text.
       if (mine.some((s) => new Set(numbersIn(s).map((n) => n.text)).size < numbersIn(s).length)) continue;
       const fee = (list: typeof mine, x: number) => {
-        const v = [x];
-        for (const s of list) v.push(sumValue(s, v));
+        const v = [decimal(BigInt(Math.round(x * 10)), 1)];
+        for (const s of list) v.push(sumOf(s, v)!);
         return v[3]!;
       };
-      // Half goes up: `toFixed` takes 44.165 for a little less.
-      const text = (v: number, d: number) => (Math.floor(v * 10 ** d + 0.5 + 1e-6) / 10 ** d).toFixed(d).replace(/^-?[1-9]\d{0,2}\.\d{3}$/, "$&0");
+      const text = written;
       const w = 2 + upTo(3);
       const md = block([`Days | 0–${long}`, ...texts.map((t, i) => `${i === 2 ? "**Fee**" : names[i + 1]} | ${t}`)], "Days | Fee", xs.map((x) => `${x} | ${text(fee(mine, x), w)}`));
       const found = faults(md).filter((f) => !/more than 12 times/.test(f.en));
@@ -364,8 +612,8 @@ describe("a number that no example shows", () => {
         const [, , from, to] = m;
         const at = f.row! - 1;
         const changed = sums(texts.map((t, i) => (i === at ? t.replace(new RegExp(`(?<![\\d.])${from!.replace(".", "\\.")}(?![\\d.]| %)`), to!.startsWith("−") ? `(${to})` : to!) : t).replace(/at least \(−(\d+)\)/, "at least −$1")));
-        const by = numbersIn(changed[at]!).reduce((sum, n) => sum + n.value, 0) - numbersIn(mine[at]!).reduce((sum, n) => sum + n.value, 0);
-        if (Math.abs(by) < 1e-12) wrong.push(`the same number: ${f.en}\n${md}`);
+        const by = compare(...([changed, mine].map((list) => numbersIn(list[at]!).reduce((sum, n) => plus(sum, n.value), decimal(0n))) as [Exact, Exact]));
+        if (by === 0) wrong.push(`the same number: ${f.en}\n${md}`);
         if (xs.some((x) => text(fee(mine, x), w) !== text(fee(changed, x), w))) wrong.push(`an answer changes: ${f.en}\n${md}`);
         const whole = !from!.includes(".");
         seen[by < 0 ? "less" : whole && to!.includes(".") ? "share" : "more"]++;

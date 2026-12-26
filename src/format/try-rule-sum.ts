@@ -8,7 +8,8 @@
  * (`try-rule-ways.ts`).
  */
 
-import { LEAD_MAX, nameWith, scanNumber, unitLast, WORD_CHAR, type WrittenNumber } from "./try-rule-number.ts";
+import { compare, decimal, floorOf, isSame, minus, over, plus, times, type Exact } from "./exact.ts";
+import { LEAD_MAX, nameWith, scanNumber, WORD_CHAR, wordBefore, type WrittenNumber } from "./try-rule-number.ts";
 import { newSlot, waysToRead } from "./try-rule-ways.ts";
 
 /** What is wrong, in the wiki's two languages. */
@@ -47,6 +48,8 @@ const PICKS: [words: string, higher: boolean][] = [
 const JOINTS = ["and", "og"];
 const LEAST = ["at least", "minst"];
 const ROUNDED = ["rounded down", "rundet ned"];
+/** Words that are written for a sign. Right after a number they were read as its unit. */
+const SIGN_WORDS = ["plus", "pluss", "minus", "times", "ganger", "gange", "over", "by", "divided", "delt"];
 const SIGNS: Record<string, "+" | "−" | "×" | "/"> = { "+": "+", "-": "−", "−": "−", "–": "−", "×": "×", "*": "×", "/": "/" };
 
 export class SumFault extends Error {
@@ -101,6 +104,8 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     const past = i === afterX ? text.slice(i) : nameAt(i) ? "" : (isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1))) || isXForTimes(text, i, names) ? text.slice(i + 1).trim() : "";
     return /^[\p{L}\p{N}\p{Sc}(]/u.test(past) ? past : "";
   };
+  /** The last number's unit where it is no unit: a word for a sign, or «at least». */
+  let word = { from: -1, to: -1 };
   const nameAt = (at: number) => byLength.find(({ name }) => stands(name, at));
   const deeper = <T>(read: () => T): T => {
     if (++depth > DEPTH_MAX) throw new SumFault({ en: `has more than ${DEPTH_MAX} brackets or «lower of» inside each other`, no: `har mer enn ${DEPTH_MAX} parenteser eller «laveste av» inni hverandre` });
@@ -118,17 +123,28 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   const unread = (wantsSign = false): SumFault => {
     skip();
     const lacks = wantsSign && lacksSign();
+    const amount = wordBefore(text, i);
+    // `plus 5` after a part: the word is meant for the sign.
+    const signLacks = lacks || (wantsSign && amount !== null);
+    if (signLacks && word.to >= 0 && text.slice(word.to, i).trim() === "") i = word.from;
+    if (wantsSign && depth === 0 && !nameAt(i) && LEAST.some((w) => stands(w, i))) return new SumFault({ en: `lacks a comma before «${cut(text.slice(i))}»`, no: `mangler et komma foran «${cut(text.slice(i))}»` });
     const rest = text.slice(i);
     const x = lacks && pastX();
     if (x) return new SumFault({ en: `has the letter x before «${cut(x)}», where a sign belongs: write ×`, no: `har bokstaven x foran «${cut(x)}», der det skal stå et tegn: skriv ×` });
     if (!rest) return new SumFault({ en: `ends too early: «${cut(text)}»`, no: `slutter for tidlig: «${cut(text)}»` });
-    if (lacks) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
-    const amount = unitLast(text, i);
+    const above = /^[-−–]\s*/.exec(rest);
+    const named = above && nameAt(i + above[0].length);
+    if (named && named.row < self) {
+      const as = names[named.row]!;
+      return new SumFault({ en: `has a minus before the name «${as}», and it can only stand before a number: write 0 − ${as}`, no: `har et minus foran navnet «${as}», og det kan bare stå foran et tall: skriv 0 − ${as}` });
+    }
+    if (signLacks) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
+    // A word of at most three letters that begins no name was read as a currency.
     const as = amount && nameWith(amount.word, names);
-    if (amount && (as !== undefined || amount.word.length > LEAD_MAX))
+    if (amount)
       return new SumFault({
-        en: `has «${amount.text}», which is no row above it, and no amount because ${as !== undefined ? `the name of the row «${as}» begins with «${amount.word}»` : `a unit before a number has at most ${LEAD_MAX} letters`}: write the whole name of a row above it, or the amount as «${amount.as}»`,
-        no: `har «${amount.text}», som ikke er en rad over den, og ikke et beløp fordi ${as !== undefined ? `navnet på raden «${as}» begynner med «${amount.word}»` : `en enhet foran et tall har høyst ${LEAD_MAX} bokstaver`}: skriv hele navnet på en rad over den, eller beløpet som «${amount.as}»`,
+        en: `has «${amount.text}», which is no row above it, and no amount: ${as ? `the name of the row «${as}» begins with «${amount.word}»` : `a unit before a number has at most ${LEAD_MAX} letters`}`,
+        no: `har «${amount.text}», som ikke er en rad over den, og ikke et beløp: ${as ? `navnet på raden «${as}» begynner med «${amount.word}»` : `en enhet foran et tall har høyst ${LEAD_MAX} bokstaver`}`,
       });
     return new SumFault({ en: `has «${cut(rest)}», which is no row above it, no number and no sign the rule can use`, no: `har «${cut(rest)}», som verken er en rad over den, et tall eller et tegn regelen kan bruke` });
   };
@@ -158,12 +174,12 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     const name = WORD_CHAR.test(text[i] ?? "") && scanNumber(text, i, names)?.number.unit?.pre ? undefined : nameAt(i);
     if (name) {
       const as = names[name.row]!;
-      const amount = unitLast(text, i);
+      const amount = wordBefore(text, i);
       if (amount && amount.word.length <= LEAD_MAX && amount.word.toLowerCase() === name.name) {
         const above = name.row < self;
         throw new SumFault({
-          en: `has «${amount.text}», where «${amount.word}» is the row of that name: write the amount as «${amount.as}»${above ? ", or a sign after the name, such as × or +" : ""}`,
-          no: `har «${amount.text}», der «${amount.word}» er raden med det navnet: skriv beløpet som «${amount.as}»${above ? ", eller et tegn etter navnet, som × eller +" : ""}`,
+          en: `has «${amount.text}», where «${amount.word}» is the row of that name and no unit${above ? ", with no sign after it, such as × or +" : ""}`,
+          no: `har «${amount.text}», der «${amount.word}» er raden med det navnet og ingen enhet${above ? ", uten et tegn etter, som × eller +" : ""}`,
         });
       }
       if (name.row === self) throw new SumFault({ en: "uses itself", no: "bruker seg selv" });
@@ -179,7 +195,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
         const a = inSlot(added);
         const joint = eat(JOINTS);
         // A sign that lacks before the «and», and not the «and».
-        if (!joint && lacksSign() && (pastX() || /\s(and|og)\s/i.test(text.slice(i)))) throw unread(true);
+        if (!joint && (lacksSign() || wordBefore(text, i)) && (pastX() || /\s(and|og)\s/i.test(text.slice(i)))) throw unread(true);
         if (!joint) throw new SumFault({ en: `needs «and» and a second part after «${said} ${cut(a.text)}»`, no: `trenger «og» og en del til etter «${said} ${cut(a.text)}»` });
         // A sign after it goes with it here, and `waysToRead` tells it once the row is read.
         const b = added();
@@ -202,7 +218,10 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     const times = isXForTimes(text, x, names);
     i = times ? x : n.end;
     if (times) throw unread(true);
-    if (unit && !unit.pre && /^x/i.test(unit.text)) unitX = { from: x, to: n.end };
+    if (unit && !unit.pre) {
+      if (/^x/i.test(unit.text)) unitX = { from: x, to: n.end };
+      if (SIGN_WORDS.includes(unit.text.toLowerCase()) || LEAST.some((w) => stands(w, x))) word = { from: x, to: n.end };
+    }
     if (!n.number.unit?.pre && isX(n.number.unit?.text)) afterX = text.length - text.slice(i).trimStart().length;
     return { kind: "number", number: n.number, text: n.number.text };
   };
@@ -266,14 +285,19 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   return { part, endings };
 }
 
-/** Every number written in `sum`. */
-export function numbersIn(sum: Sum): WrittenNumber[] {
-  const of = (p: Part): WrittenNumber[] => (p.kind === "number" ? [p.number] : p.kind === "row" ? [] : p.kind === "brackets" ? of(p.inner) : [...of(p.a), ...of(p.b)]);
-  return [...of(sum.part), ...sum.endings.flatMap((e) => (e.least ? of(e.least) : []))];
-}
+/** Every number and row in `part`, in turn. */
+const leaves = (p: Part): Part[] => (p.kind === "number" || p.kind === "row" ? [p] : p.kind === "brackets" ? leaves(p.inner) : [...leaves(p.a), ...leaves(p.b)]);
+const leavesOf = (sum: Sum) => [sum.part, ...sum.endings.flatMap((e) => e.least ?? [])].flatMap(leaves);
+/** Every number written in `sum`, and every row it uses. */
+export const numbersIn = (sum: Sum): WrittenNumber[] => leavesOf(sum).flatMap((p) => (p.kind === "number" ? [p.number] : []));
+export const rowsIn = (sum: Sum): number[] => leavesOf(sum).flatMap((p) => (p.kind === "row" ? [p.row] : []));
+
+/** A value, or null where something is divided by 0. */
+export type Value = Exact | null;
+export type Rows = readonly Value[];
 
 /** The numbers and the rows that `sum` is worked out from where the rows have these values: of a choice, the part that is taken. */
-export function takenIn(sum: Sum, rows: readonly number[]): { numbers: WrittenNumber[]; rows: number[] } {
+export function takenIn(sum: Sum, rows: Rows): { numbers: WrittenNumber[]; rows: number[] } {
   const of = (p: Part): Part[] => {
     if (p.kind === "number" || p.kind === "row") return [p];
     if (p.kind === "brackets") return of(p.inner);
@@ -286,43 +310,39 @@ export function takenIn(sum: Sum, rows: readonly number[]): { numbers: WrittenNu
     if (!e.least) return;
     const [before, least] = [ended(valueOf(sum.part, rows), sum.endings.slice(0, k), rows), valueOf(e.least, rows)];
     if (alike(before, least)) taken.push(...of(e.least));
-    else if (least > before) taken = of(e.least);
+    else if (before && least && compare(least, before) > 0) taken = of(e.least);
   });
   return { numbers: taken.flatMap((p) => (p.kind === "number" ? [p.number] : [])), rows: taken.flatMap((p) => (p.kind === "row" ? [p.row] : [])) };
 }
 
-/** Drops the noise of binary fractions: 0.077 × 110 000 is 8 470.000000000001. */
-const clean = (x: number) => Number(x.toPrecision(12));
+/** Whether both have a value, and the same. */
+export const alike = (a: Value, b: Value): boolean => a !== null && b !== null && isSame(a, b);
+const pickOf = (higher: boolean, a: Value, b: Value): Value => (a === null || b === null ? null : compare(a, b) > 0 === higher ? a : b);
 
-/** `part` with `rows` as the rows' values. `divisors` collects what is divided by. */
-export function valueOf(part: Part, rows: readonly number[], divisors?: number[]): number {
-  switch (part.kind) {
-    case "number":
-      return part.number.value;
-    case "row":
-      return rows[part.row]!;
-    case "brackets":
-      return valueOf(part.inner, rows, divisors);
-    case "pick":
-      return Math[part.higher ? "max" : "min"](valueOf(part.a, rows, divisors), valueOf(part.b, rows, divisors));
-    case "sum": {
-      const [a, b] = [valueOf(part.a, rows, divisors), valueOf(part.b, rows, divisors)];
-      if (part.sign === "/") divisors?.push(b);
-      return part.sign === "×" ? a * b : part.sign === "/" ? a / b : part.sign === "+" ? a + b : a - b;
-    }
-  }
+/** A choice, and the part that stands in its place. */
+export type Swap = { pick: Pick; by: Part };
+/** `part` where the rows have these values. `divisors` collects what is divided by. */
+export function valueOf(part: Part, rows: Rows, divisors?: Value[], swap?: Swap): Value {
+  if (part.kind === "number") return part.number.value;
+  if (part.kind === "row") return rows[part.row]!;
+  if (part.kind === "brackets") return valueOf(part.inner, rows, divisors, swap);
+  if (part === swap?.pick) return valueOf(swap.by, rows);
+  const a = valueOf(part.a, rows, divisors, swap);
+  const b = valueOf(part.b, rows, divisors, swap);
+  if (part.kind === "pick") return pickOf(part.higher, a, b);
+  if (part.sign === "/") divisors?.push(b);
+  if (a === null || b === null) return null;
+  if (part.sign === "/") return b.top === 0n ? null : over(a, b);
+  return part.sign === "×" ? times(a, b) : part.sign === "+" ? plus(a, b) : minus(a, b);
 }
 
-const roundDown = (x: number) => Math.floor(x + 1e-9);
-
-/** `value` after the row's «at least» and «rounded down». */
-export function ended(value: number, endings: readonly Ending[], rows: readonly number[], divisors?: number[]): number {
-  let x = clean(value);
-  for (const e of endings) x = e.least ? Math.max(x, valueOf(e.least, rows, divisors)) : roundDown(x);
-  return x + 0;
+/** A value after the row's «at least» and «rounded down». */
+export function ended(value: Value, endings: readonly Ending[], rows: Rows, divisors?: Value[]): Value {
+  for (const e of endings) value = e.least ? pickOf(true, value, valueOf(e.least, rows, divisors)) : value && decimal(floorOf(value));
+  return value;
 }
 
-export const sumValue = (sum: Sum, rows: readonly number[], divisors?: number[]): number => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors);
+export const sumOf = (sum: Sum, rows: Rows, divisors?: Value[]): Value => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors);
 
 const bare = (p: Part): Part => (p.kind === "brackets" ? bare(p.inner) : p);
 
@@ -331,21 +351,9 @@ export function choices(pick: Pick): Part[] {
   return [pick.a, pick.b].map(bare).flatMap((p) => (p.kind === "pick" ? choices(p) : [p]));
 }
 
-/** One number, but for the noise of binary fractions. */
-export const alike = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
-
 /** The one choice in a sum, or null when it has none, or two apart from each other. */
 export function choiceIn(part: Part): Pick | null {
   const all = (p: Part): Pick[] => (p.kind === "pick" ? [p] : p.kind === "brackets" ? all(p.inner) : p.kind === "sum" ? [...all(p.a), ...all(p.b)] : []);
   const found = all(part);
   return found.length === 1 ? found[0]! : null;
-}
-
-/** `part` with `value` where `pick` stands. */
-export function withChoice(part: Part, pick: Pick, value: number, rows: readonly number[]): number {
-  if (part === pick) return value;
-  if (part.kind === "brackets") return withChoice(part.inner, pick, value, rows);
-  if (part.kind !== "sum") return valueOf(part, rows);
-  const [a, b] = [withChoice(part.a, pick, value, rows), withChoice(part.b, pick, value, rows)];
-  return part.sign === "×" ? a * b : part.sign === "/" ? a / b : part.sign === "+" ? a + b : a - b;
 }

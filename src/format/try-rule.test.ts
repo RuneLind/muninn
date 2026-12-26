@@ -5,10 +5,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { readerCellBold, readerCellText } from "../web/web-format.ts";
+import { decimal, roundTo, toNumber, type Exact } from "./exact.ts";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
 import { decimalSign, scanNumber, settleNumber, type WrittenNumber } from "./try-rule-number.ts";
-import { workOutRule, type WorkedRule } from "./try-rule-stops.ts";
-import { numbersIn, parseSum, sumValue, SumFault } from "./try-rule-sum.ts";
+import { workOutRule, type WorkedRule as ExactRule } from "./try-rule-stops.ts";
+import { numbersIn, parseSum, sumOf, SumFault } from "./try-rule-sum.ts";
 
 // Invented rules only: a parcel service, a library and a bakery.
 
@@ -16,7 +17,17 @@ const table = (head: string, rows: string[]) => [`| ${head} |`, `|${"---|".repea
 const RULE = ["Weight | 0–20 kg", "Price per kg | $3", "Ceiling | $40", "By weight | Price per kg × Weight", "**Postage** | the lower of By weight and Ceiling"];
 const EXAMPLES = ["A small box | 5 kg | $15", "A heavy box | 18 kg | $40"];
 const block = (rule = RULE, examples = EXAMPLES, head = "Example | Weight | Postage") => `<TryRule title="What does the parcel cost?">\n\n${table("Name | Rule", rule)}\n\n${table(head, examples)}\n\n</TryRule>\n`;
-const read = (md: string, language: "en" | "no" = "en") => workOutRule(componentBlocks(parseBlocks(md), "TryRule")[0]!.children, readerCellText, readerCellBold, language);
+/** The rule worked out, its values as `Number`s, which are easier to write down here. */
+const inNumbers = (w: ExactRule) => ({
+  ...w,
+  stops: w.stops.map(toNumber),
+  sets: w.sets.map((s) => ({ ...s, stops: s.stops.map(({ answer, parts }) => ({ answer: toNumber(answer), parts: parts.map((v) => v && toNumber(v)) })), fields: s.fields.map((f) => ({ ...f, from: toNumber(f.from), to: toNumber(f.to) })) })),
+});
+type WorkedRule = ReturnType<typeof inNumbers>;
+const read = (md: string, language: "en" | "no" = "en") => {
+  const r = workOutRule(componentBlocks(parseBlocks(md), "TryRule")[0]!.children, readerCellText, readerCellBold, language);
+  return "faults" in r ? r : inNumbers(r);
+};
 const faults = (md: string) => {
   const r = read(md);
   return "faults" in r ? r.faults : [];
@@ -26,6 +37,8 @@ const worked = (md: string, language: "en" | "no" = "en"): WorkedRule => {
   if ("faults" in r) throw new Error(JSON.stringify(r.faults.map((f) => f.en)));
   return r;
 };
+/** What a sum gives where the rows have these values, each with six decimals at most. */
+const valueOf = (s: ReturnType<typeof parseSum>, values: readonly number[]) => toNumber(sumOf(s, values.map((v) => decimal(BigInt(Math.round(v * 1e6)), 6)))!);
 /** `rule` with one row changed, by its number. */
 const row = (n: number, to: string) => RULE.map((r, i) => (i === n ? to : r));
 
@@ -39,7 +52,7 @@ describe("numbers", () => {
     const sign = decimalSign(numbers);
     if ("fault" in sign) return sign.fault.kind;
     numbers.forEach((n) => settleNumber(n, sign.sign));
-    return numbers[0]!.value;
+    return toNumber(numbers[0]!.value);
   };
   test.each([
     ["84 300 kr", 84300],
@@ -90,10 +103,8 @@ describe("sums", () => {
   const settle = (ns: WrittenNumber[]) => ns.forEach((n) => settleNumber(n, "."));
   const sum = (text: string) => {
     const s = parseSum(text, NAMES, 4);
-    const all: WrittenNumber[] = [];
-    JSON.stringify(s, (k, v) => (k === "number" && v && typeof v === "object" ? (all.push(v as WrittenNumber), v) : v));
-    settle(all);
-    return sumValue(s, VALUES);
+    settle(numbersIn(s));
+    return valueOf(s, VALUES);
   };
   test.each([
     ["Rate × Days", 14],
@@ -169,7 +180,7 @@ describe("sums", () => {
     const s = parseSum(text, HARD, 11);
     const all = numbersIn(s);
     settle(all);
-    expect(sumValue(s, HARD_VALUES)).toBe(want);
+    expect(valueOf(s, HARD_VALUES)).toBe(want);
     expect(all.map((n) => n.text)).toEqual([...written]);
   });
   test.each([
@@ -275,7 +286,7 @@ describe("sums", () => {
     const numbers = [last, whole].map((way) => {
       const s = parseSum(way, BOX, 3);
       settle(numbersIn(s));
-      return [[0.2, 40], [36, 40], [100, 40], [36, 0.5]].map(([price, ceiling]) => sumValue(s, [12, price!, ceiling!, 0]));
+      return [[0.2, 40], [36, 40], [100, 40], [36, 0.5]].map(([price, ceiling]) => valueOf(s, [12, price!, ceiling!, 0]));
     });
     expect(numbers[0]).not.toEqual(numbers[1]);
   });
@@ -294,7 +305,7 @@ describe("sums", () => {
   ])("a choice that reads in one way needs no brackets: %s", (text, want) => {
     const s = parseSum(text, BOX, 3);
     settle(numbersIn(s));
-    expect(sumValue(s, [12, 36, 40, 0])).toBe(want);
+    expect(valueOf(s, [12, 36, 40, 0])).toBe(want);
   });
   test.each([
     ["Price -- 5", "-- 5"],
@@ -311,7 +322,7 @@ describe("sums", () => {
     const value = (text: string, names = BOX) => {
       const s = parseSum(text, names, names.length - 1);
       settle(numbersIn(s));
-      return sumValue(s, [12, 36, 40, 0]);
+      return valueOf(s, [12, 36, 40, 0]);
     };
     expect([value("−5 + Price"), value("Price + (−5)"), value("Price × (-2)"), value("the higher of -5 and Weight"), value("Price - -off", ["Weight", "Price", "-off", "Postage"])]).toEqual([31, 31, -72, 12, -4]);
   });
@@ -412,9 +423,9 @@ describe("a rule that is drawn", () => {
     const sums = rows.map(([, sum], i) => parseSum(sum, names, i + 1));
     for (const n of sums.flatMap(numbersIn)) settleNumber(n, ".");
     const examples = Array.from({ length: 12 }, (_, i) => {
-      const values = [at(i)];
-      for (const s of sums) values.push(sumValue(s, values));
-      return `E${i}x | ${values.map((v) => Number(v.toFixed(4))).join(" | ")}`;
+      const values: Exact[] = [decimal(BigInt(at(i)))];
+      for (const s of sums) values.push(sumOf(s, values)!);
+      return `E${i}x | ${values.map((v) => toNumber(decimal(roundTo(v, 4), 4))).join(" | ")}`;
     });
     return block([`Days | ${from}–${to}`, ...rows.map(([name, sum], i) => `${i === rows.length - 1 ? `**${name}**` : name} | ${sum}`)], examples, `Example | ${names.join(" | ")}`);
   };
@@ -678,18 +689,18 @@ describe("whether a value is written with %", () => {
   };
   const total = (sum: string, eight: string, twelve: string) => drawn(["Loaves | 0–12", `**Total** | ${sum}`], "Loaves | Total", [`Eight | 8 | ${eight}`, `All | 12 | ${twelve}`]);
   test.each([
-    ["Loaves / 4 + 10 %", "2.1", "3.1", ""],
+    ["Loaves / 4 + 10 %", "2.10", "3.10", ""],
     ["Loaves / 4 + 10 %", "210 %", "310 %", "%"],
-    ["10 % + Loaves / 4", "2.1", "3.1", ""],
-    ["Loaves × 50 % + 10 %", "4.1", "6.1", ""],
+    ["10 % + Loaves / 4", "2.10", "3.10", ""],
+    ["Loaves × 50 % + 10 %", "4.10", "6.10", ""],
     ["Loaves × 50 % + 10 %", "410 %", "610 %", "%"],
     // One example with % is enough, wherever it stands.
     ["Loaves / 4 + 10 %", "2.1", "310 %", "%"],
     ["Loaves / 4 + 10 %", "210 %", "3.1", "%"],
-    ["the lower of Loaves / 20 and 50 %", "0.4", "0.5", ""],
+    ["the lower of Loaves / 20 and 50 %", "0.40", "0.50", ""],
     ["10 % − Loaves × 1 %, at least 0", "0.02", "0", ""],
     ["2 × 5 % + 3 %", "0.13", "0.13", ""],
-    ["10 % × 5 % × 100", "0.5", "0.5", ""],
+    ["10 % × 5 % × 100", "0.50", "0.50", ""],
     ["Loaves / 4", "2", "300 %", "%"],
     // A share of two percentages, as `$2 / $4`.
     ["10 % / 5 %", "2", "2", ""],
@@ -700,7 +711,7 @@ describe("whether a value is written with %", () => {
     ["the lower of Loaves and (10 % / 1 %)", "8", "10", ""],
     // Nothing here but percentages.
     ["100 % − 3 %", "0.97", "0.97", "%"],
-    ["10 % + 0", "0.1", "0.1", "%"],
+    ["10 % + 0", "0.10", "0.10", "%"],
   ])("%s with %s and %s", (sum, eight, twelve, want) => {
     expect(total(sum, eight, twelve)).toEqual(typeof want === "string" ? ["", want] : want);
   });
@@ -710,7 +721,7 @@ describe("whether a value is written with %", () => {
   });
   test("a row no example has stays as it was, and one that an example has follows it", () => {
     const rows = ["Loaves | 0–12", "Part | Loaves / 4 + 10 %", "**Total** | the lower of Part and 300 %"];
-    expect(drawn(rows, "Loaves | Total", ["Eight | 8 | 2.1", "All | 12 | 3"])).toEqual(["", "%", ""]);
+    expect(drawn(rows, "Loaves | Total", ["Eight | 8 | 2.10", "All | 12 | 3"])).toEqual(["", "%", ""]);
     expect(drawn(rows, "Loaves | Part | Total", ["Eight | 8 | 2.1 | 210 %", "All | 12 | 3.1 | 300 %"])).toEqual(["", "", "%"]);
   });
 
@@ -727,17 +738,15 @@ describe("whether a value is written with %", () => {
     expect(drawn(floor("0 × Loaves + 10 %, at least Floor"), "Loaves | Total", ["Two | 2 | 10 %"])).not.toContain(put);
     expect(drawn(floor("Loaves + $2 × Loaves + Floor"), "Loaves | Total", ["Two | 2 | $6"])).toEqual(["", "", "$"]);
   });
-  test("an example's own number for such a row can be a percentage or not", () => {
+  test("an example's own number for such a row is written with a % or without, as the 0 can be", () => {
     const own = (sum: string, floor: string, answer: string, rest = "") => drawn(["Loaves | 0–12", "Floor | 0", `**Total** | ${sum}, at least Floor`], "Loaves | Floor | Total", [`None | 2 | | 0${rest}`, `Own | 2 | ${floor} | ${answer}`, `All | 12 | | 7${rest}`]);
     const percent = "Loaves × 1 % − 5 %";
-    for (const five of ["5 %", "0.05"]) {
-      expect(own(percent, five, "5 %", " %")).toEqual(["", "", "%"]);
-      expect(own("Loaves − 5", five, "0.05")).toEqual(["", "", ""]);
-    }
+    expect(own(percent, "0.05", "5 %", " %")).toEqual(["", "", "%"]);
+    expect(own("Loaves − 5", "0.05", "0.05")).toEqual(["", "", ""]);
     expect(own("Loaves − 5", "5", "5")).toEqual(["", "", ""]);
     // A hundred times too much is told by its answer.
     expect(own(percent, "5", "5 %", " %")).toEqual(["the example «Own» says «Total» is 5 %, and the rule gives 500\u00a0%"]);
-    expect(own("Loaves − 5", "5 %", "5")).toEqual(["the example «Own» says «Total» is 5, and the rule gives 0.05"]);
+    expect(own("Loaves − 5", "5 %", "0.05")).toEqual(["", "", ""]);
   });
 });
 
@@ -750,10 +759,11 @@ describe("what is told of a small rule", () => {
     ["a bracket too many after «at least»", ["W | 0–20", "**T** | W, at least 3)"], "W | T", ["5 | 5"], ["the row «T» has «)», which is no row above it"]],
     ["an x that a sign follows", ["W | 0–20", "**T** | W x × 5"], "W | T", ["5 | 25"], ["the row «T» has «x × 5», which is no row above it"]],
     ["a word that begins with x, and a number", ["W | 0–20", "**T** | W × Xbox 5"], "W | T", ["5 | 25"], ["the row «T» has «Xbox 5», which is no row above it, no number and no sign"]],
-    ["a name with a mistake after another name", ["Weight | 0–20", "Day 1 | 2", "**T** | Day 1 × Weight Day 2"], "Weight | T", ["5 | 10"], ["the row «T» has «Day 2», which is no row above it"]],
+    ["a name with a mistake after another name", ["Weight | 0–20", "Day 1 | 2", "**T** | Day 1 × Weight Day 2"], "Weight | T", ["5 | 10"], ["the row «T» has «Day 2» with no sign before it"]],
     ["a name with a mistake at the end of a range", ["Day 1 | 2", "W | 0–Day 9", "**T** | W × Day 1"], "W | T", ["5 | 10"], ["the row «W» has «Day 9», which is no row above it", "has no row with a range"]],
     ["the last name written twice, after a unit x", ["W | 0–20", "Fee | 2", "X + Fee | 4", "**T** | W × 3x + Fee Fee"], "W | T", ["7 | 5"], ["the row «T» has «Fee» with no sign before it"]],
     ["an answer with a unit the rule does not have", ["Loaves | 0–12", "**Mix** | 2 × Loaves"], "Loaves | Mix", ["3 | 6 kg"], [NO_UNIT]],
+    ["an amount for a percentage", ["Loaves | 0–12", "**Mix** | 2 % × 3 %"], "Loaves | Mix", ["3 | $6"], [NO_UNIT]],
     ["an amount for a number with no unit", ["Loaves | 0–12", "**Mix** | 2 × Loaves"], "Loaves | Mix", ["$3 | 6"], [NO_UNIT]],
     ["0 % is a percentage, and not only a 0", ["W | 0–20", "**T** | W − 5, at least 0 %"], "W | T", ["2 | 0", "9 | 4"], [PERCENT]],
     ["also as a row", ["W | 0–20", "Floor | 0 %", "**T** | W − 5, at least Floor"], "W | T", ["2 | 0", "9 | 4"], [PERCENT]],
@@ -879,7 +889,7 @@ describe("a rule that is not drawn", () => {
         const sign = decimalSign([number]);
         if ("fault" in sign) return sign.fault.kind;
         settleNumber(number, sign.sign);
-        return Number(number.value.toPrecision(12));
+        return toNumber(number.value);
       });
       expect(values_).toEqual([values[0], values[0], values[1]]);
     }

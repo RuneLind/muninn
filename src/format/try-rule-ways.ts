@@ -35,7 +35,7 @@ interface Read {
   last: number;
 }
 
-/** The ways of `slot` in turn. `soon`: a choice ends as early as it can, else as late. `cut` gives a stretch of the text. */
+/** The ways of `slot` in turn. `soon`: a choice ends as early as it can in the first, else as late. `cut` gives a stretch of the text. */
 function* waysOf(slot: Slot, first: number, cut: (from: number, to: number) => string, soon: boolean): Generator<string> {
   const { items } = slot;
   const start = (k: number, open = 0) => items[k]!.open[open] ?? items[k]!.from;
@@ -58,7 +58,7 @@ function* waysOf(slot: Slot, first: number, cut: (from: number, to: number) => s
     for (const b of part(a.last + 1, 0)) {
       yield* onFrom({ head: `${a.head}${a.choice ? `(${a.end})` : a.end}${next}`, end: b.end, choice: b.choice, signs: a.signs + 1, added: a.added || /[-+−–]/.test(next), last: b.last }, whole);
     }
-    if (stops && !soon) yield a;
+    if (stops) yield a;
   }
   for (const way of sum(first, 0, true)) yield slot.single && way.signs ? `(${way.head}${way.end})` : way.head + way.end;
 }
@@ -75,7 +75,7 @@ export function waysToRead(text: string, slots: readonly Slot[]): { ways: string
   const cut = (soon: boolean) =>
     function piece(from: number, to: number): string {
       const inside = unsure.filter((u) => u.from >= from && u.to <= to);
-      const [next] = inside.filter((u) => !inside.some((o) => o !== u && o.from <= u.from && o.to >= u.to)).sort((a, b) => a.from - b.from);
+      const [next] = inside.sort((a, b) => a.from - b.from);
       if (!next) return text.slice(from, to);
       return text.slice(from, next.from) + waysOf(next.slot, next.first, piece, soon).next().value! + piece(next.to, to);
     };
@@ -86,5 +86,5 @@ export function waysToRead(text: string, slots: readonly Slot[]): { ways: string
     if (ways.length <= WAYS_MAX) return { ways, more: false };
   }
   const all = unsure.find((u) => unsure.every((o) => u.from <= o.from && u.to >= o.to)) ?? { from: 0, to: text.length };
-  return { ways: [cut(false), cut(true)].map((piece) => piece(all.from, all.to).trim()), more: true };
+  return { ways: [cut(false), cut(true)].map((piece) => piece(all.from, all.to)), more: true };
 }

@@ -370,7 +370,7 @@ describe("what is not drawn", () => {
     expect("faults" in read ? read.faults.map((f) => f.message) : []).toEqual(["the first table, the steps, has no rows"]);
   });
 
-  test.each([["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"]])("a character that does not print, %s, is dropped from names", (_name, c) => {
+  test.each([["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"], ["U+200E", "\u200E"], ["U+200F", "\u200F"]])("a character that does not print, %s, is dropped from names", (_name, c) => {
     const story = (steps: string[], cases = CASES) => readStory(componentBlocks(parseBlocks(block(steps, cases)), "Story")[0]!.children, readerCellText);
     const read = story([`Bo${c}il | Yo${c}u | It boils.`, ...STEPS.slice(1)]);
     if ("faults" in read) throw new Error(JSON.stringify(read.faults));
@@ -382,7 +382,7 @@ describe("what is not drawn", () => {
     expect(said(block([`${c} | You | It boils.`, ...STEPS.slice(1)]))).toEqual(["row 1 of the first table, the steps, has nothing in its column 1, step"]);
   });
 
-  const DROPPED = [["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"]] as const;
+  const DROPPED = [["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"], ["U+200E", "\u200E"], ["U+200F", "\u200F"]] as const;
   test.each(DROPPED)("%s between two spaces leaves one space in a name", (_name, c) => {
     const read = readStory(componentBlocks(parseBlocks(block([`Hot ${c} water | The ${c} pot | It.`, "Steep | The pot | It."], [`Tea ${c} time | Hot water → Steep | Short.`])), "Story")[0]!.children, readerCellText);
     expect("faults" in read ? read.faults : [read.steps[0]!.name, read.cases[0]!.name, read.layout.lanes.map((l) => l.name)]).toEqual(["Hot water", "Tea time", ["The pot"]]);
@@ -411,6 +411,25 @@ describe("what is not drawn", () => {
     const [family, zwnj] = ["👨\u200D👩\u200D👧\u200D👦", "Mi\u200Cx"];
     const read = readStory(componentBlocks(parseBlocks(block([`${family} | You | It.`, `${zwnj} | You | It.`], [`Tea | ${family} → ${zwnj} | Short.`])), "Story")[0]!.children, readerCellText);
     expect("faults" in read ? read.faults : read.steps.map((s) => s.name)).toEqual([family, zwnj]);
+  });
+
+  test.each([["U+200C", "\u200C"], ["U+200D", "\u200D"]])("a joiner with nothing to join, %s at the edge of a name, is dropped", (_name, c) => {
+    const read = readStory(componentBlocks(parseBlocks(block([`${c}Boil | You${c} | It.`, `Hot${c} water | You | It.`], ["Tea | Boil → Hot water | Short."])), "Story")[0]!.children, readerCellText);
+    expect("faults" in read ? read.faults : [read.steps.map((s) => s.name), read.layout.lanes.map((l) => l.name)]).toEqual([["Boil", "Hot water"], ["You"]]);
+  });
+
+  test("a joiner between two letters stays, whatever unseen sign stood beside it, and one of several", () => {
+    for (const joiner of ["\u200C", "\u200D"]) {
+      for (const beside of ["\u00AD", "\u200B", "\uFEFF", "\u2060", "\u200E", "\u200F", joiner]) {
+        for (const [step, path] of [[`خانه${joiner}${beside}ها`, `خانه${joiner}ها`], [`خانه${joiner}ها`, `خانه${beside}${joiner}ها`]] as const) {
+          const read = readStory(componentBlocks(parseBlocks(block([`${step} | You | It.`, "Steep | You | It."], [`Tea | ${path} → Steep | Short.`])), "Story")[0]!.children, readerCellText);
+          expect("faults" in read ? read.faults : read.steps[0]!.name).toBe(`خانه${joiner}ها`);
+        }
+      }
+      // At an edge or beside a space it joins nothing, also behind another unseen sign.
+      const read = readStory(componentBlocks(parseBlocks(block([`Boil\u00AD${joiner} | You | It.`, `Hot \u200B${joiner}\u200Bwater | You | It.`], ["Tea | Boil → Hot water | Short."])), "Story")[0]!.children, readerCellText);
+      expect("faults" in read ? read.faults : read.steps.map((s) => s.name)).toEqual(["Boil", "Hot water"]);
+    }
   });
 
   test("the limits count characters as they print", () => {
