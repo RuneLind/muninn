@@ -12,7 +12,7 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type BrowserContext, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { test, expect, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,10 +53,6 @@ async function clean(): Promise<void> {
 let answered = "";
 interface Answer { id: string; question: string; claims: CheckedClaim[] }
 let answers: Answer[] = [];
-
-/** The chat page waits for this script, which only its window for documents uses: with a slow line `goto` ran out of time. */
-const noMarked = (at: Page | BrowserContext) => at.route("https://cdn.jsdelivr.net/npm/marked@*/**", (r) => r.abort());
-test.beforeEach(({ context }) => noMarked(context));
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(120_000);
@@ -110,7 +106,6 @@ test.beforeAll(async ({ browser }) => {
 
   answered = await newThread("answered");
   const page = await browser.newPage();
-  await noMarked(page);
   await open(page, answered);
   for (const [i, { question }] of PARCEL_ANSWERS.entries()) {
     await ask(page, question);

@@ -101,7 +101,7 @@ export const ADMIN_DENY_LIST: readonly ZoneDenyEntry[] = [
 /**
  * Reachable without an admin role. The two health paths are additionally in
  * `AUTH_EXCLUDED_PATHS`, i.e. reachable with no credential at all; the favicons
- * and the theme lab script are not — they authenticate like everything else and
+ * and the two scripts are not — they authenticate like everything else and
  * merely need no role.
  */
 export const OPEN_ZONE_PATHS: readonly string[] = [
@@ -111,6 +111,8 @@ export const OPEN_ZONE_PATHS: readonly string[] = [
   "/favicon.ico",
   // Every page's stub loads it; client-only, no data (theme-lab.ts).
   "/theme-lab.js",
+  // marked for the chat and four other pages, from the installed package (marked-script.ts).
+  "/marked.min.js",
 ];
 
 /**
