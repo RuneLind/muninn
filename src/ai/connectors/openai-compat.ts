@@ -210,7 +210,7 @@ export async function executePrompt(
 
       let rawResult: unknown;
       const serverName = toolServerMap.get(tc.name);
-      // A name no tool has is text the model wrote.
+      // A name no loaded server has can be any text the model wrote. A tool of a server that is down counts too.
       const loggedTool = serverName ? tc.name : loggedText(tc.name);
       try {
         if (!serverName) {
