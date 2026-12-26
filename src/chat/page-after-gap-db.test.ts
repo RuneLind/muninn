@@ -79,8 +79,8 @@ describe("the inspector's card after a catch-up", () => {
     expect(await cards(page)).toEqual(["", own]);
     await read(page, busy.id);
     await turn.end(".");
-    await getDb()`UPDATE messages SET input_tokens = 5, output_tokens = 999 WHERE thread_id = ${busy.id} AND role = 'assistant'`;
-    chatState.publishResponseMeta(await conversation(), { threadId: busy.id, inputTokens: 5, outputTokens: 999, durationMs: 1, costUsd: 0, model: "m", numTurns: 1, toolCalls: [{ name: "read_tide", displayName: "read_tide", durationMs: 1 }] });
+    const [answer] = await getDb()`UPDATE messages SET input_tokens = 5, output_tokens = 999 WHERE thread_id = ${busy.id} AND role = 'assistant' RETURNING id`;
+    chatState.publishResponseMeta(await conversation(), { threadId: busy.id, messageId: answer!.id, inputTokens: 5, outputTokens: 999, durationMs: 1, costUsd: 0, model: "m", numTurns: 1, toolCalls: [{ name: "read_tide", displayName: "read_tide", durationMs: 1 }] });
     await until("the busy thread's last response", () => card(page).includes("999"));
     const response = card(page);
     expect(response).toContain("read_tide"); // no row holds it
@@ -92,9 +92,10 @@ describe("the inspector's card after a catch-up", () => {
   test("shows the stored numbers of an answer missed in the gap, not the response before it", async () => {
     const t = await plainThread();
     const page = await openThread(t.id);
-    chatState.publishResponseMeta(await conversation(), { threadId: t.id, inputTokens: 5, outputTokens: 999, durationMs: 1, costUsd: 0, model: "m", numTurns: 1 });
+    chatState.publishResponseMeta(await conversation(), { threadId: t.id, messageId: crypto.randomUUID(), inputTokens: 5, outputTokens: 999, durationMs: 1, costUsd: 0, model: "m", numTurns: 1 });
     await until("live", () => card(page).includes("999"));
-    expect(await cards(page, () => answered(t.id, 4321))).toEqual(["", expect.stringContaining("4.3k")]);
+    // The one before it stands until the numbers land.
+    expect(await cards(page, () => answered(t.id, 4321))).toEqual([expect.stringContaining("999"), expect.stringContaining("4.3k")]);
   });
 
   test("shows the turn heard of last, of two that run, and none that ended in the gap", async () => {
