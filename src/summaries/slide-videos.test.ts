@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createSlideVideos, slideVideosDeps, type SlideVideosDeps } from "./slide-videos.ts";
 
 const ID = "aaaaaaaaaaa";
@@ -30,17 +33,26 @@ function setup(deps: Partial<SlideVideosDeps> = {}) {
 test("huginn's list gives the title, date and category, before the wiki", async () => {
   const { ask, calls } = setup({ pages: async () => [{ title: "From the wiki", type: "source", url: URL }] });
   expect(await ask()).toEqual({ title: "Saved title", author: null, date: "2026-03-01", category: "ships", url: URL });
-  // Asked side by side, so both have been asked.
-  expect(calls).toEqual({ list: 1, wiki: 1 });
+  expect(calls).toEqual({ list: 1, wiki: 0 });
 });
 
-test("the wiki fills in for the videos huginn does not have, and is waited for only then", async () => {
+test("the wiki fills in for the videos huginn does not have, and is asked only then", async () => {
   const other = "youtube/bbbbbbbbbbb";
   const page = (title: string, url: string) => ({ title, url });
-  const both = setup({ pages: async () => [page("From the wiki", URL), page("Only there", "https://youtu.be/bbbbbbbbbbb")] });
-  const titles = await both.videos([KEY, other]);
+  const { videos, calls, pass, settled } = setup({ pages: async () => [page("From the wiki", URL), page("Only there", "https://youtu.be/bbbbbbbbbbb")] });
+  // Neither the first time nor when the list is fetched again.
+  for (let i = 0; i < 3; i++) {
+    await videos([KEY]);
+    await settled();
+    pass(10 * 60_000);
+  }
+  expect(calls).toEqual({ list: 3, wiki: 0 });
+  // Now nobody waits any more: the first search that wants it has only asked.
+  expect((await videos([KEY, other])).has(other)).toBe(false);
+  await settled();
+  const titles = await videos([KEY, other]);
   expect([titles.get(KEY)!.title, titles.get(other)!.title]).toEqual(["Saved title", "Only there"]);
-  expect(await setup({ pages: never, waitMs: 60_000 }).ask()).toMatchObject({ title: "Saved title" });
+  expect(calls.wiki).toBe(1);
 });
 
 test("the category is the first folder of the document", async () => {
@@ -88,52 +100,60 @@ test("the list is kept for ten minutes, and then fetched again behind an answer"
   expect(calls.list).toBe(2);
 });
 
-test("an answer without documents does not replace a list that had some", async () => {
-  let docs: object[] = [doc()];
-  const { ask, pass, settled, calls } = setup({ list: async () => listing(...docs) });
-  await ask();
-  docs = [];
-  pass(10 * 60_000);
-  await ask();
-  await settled();
-  expect((await ask())!.title).toBe("Saved title");
-  // And it is asked again soon.
-  pass(60_000);
-  await ask();
-  expect(calls.list).toBe(3);
-});
-
 test("huginn and the wiki have two seconds together from the first search, and nobody waits after that", async () => {
-  /** The waits that were asked for, each let go at once. */
-  const waits: number[] = [];
-  const real = globalThis.setTimeout;
+  /** The waits that were asked for. Each ends at once, and the clock is then at its end. */
+  let waits: number[] = [];
   let clock = 0;
-  globalThis.setTimeout = ((end: () => void, ms: number) => (waits.push(ms), (clock += ms), real(end, 0))) as unknown as typeof setTimeout;
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((end: () => void, ms: number) => (waits.push(ms), real(() => ((clock += ms), end()), 0))) as unknown as typeof setTimeout;
   try {
-    const videos = createSlideVideos({ list: never, pages: never, docs: never, now: () => clock });
-    clock = 500;
-    // The search began half a second ago: the index took that long.
-    expect((await videos([KEY], 0)).size).toBe(0);
-    expect(waits).toEqual([1_500]);
-    await videos([KEY], 2_000);
-    expect(waits).toEqual([1_500]);
+    // Each search began half a second ago: the index took that long.
+    const first = async (list: SlideVideosDeps["list"]) => {
+      [waits, clock] = [[], 500];
+      const videos = createSlideVideos({ list, pages: never, docs: never, now: () => clock });
+      expect((await videos([KEY], 0)).size).toBe(0);
+      const waited = [...waits];
+      await videos([KEY], clock);
+      expect(waits).toEqual(waited);
+      return waited;
+    };
+    expect(await first(never)).toEqual([1_500]);
+    // huginn says after 1.3 seconds that it has nothing.
+    expect(await first(async () => (await null, (clock = 1_300), down))).toEqual([1_500, 700]);
   } finally {
     globalThis.setTimeout = real;
   }
 });
 
-test("a slow huginn: one request at a time, the wiki's title, and huginn's once it is there", async () => {
+test("a slow huginn: the wiki is asked behind the answer, the next search has its title, and huginn's once it is there", async () => {
   let answer = (_: Listing) => {};
-  const { ask, calls, settled } = setup({
+  let asked = 0;
+  let clock = 0;
+  const videos = createSlideVideos({
     list: () => new Promise<Listing>((resolve) => (answer = resolve)),
-    pages: async () => [{ title: "From the wiki", url: URL }],
+    pages: async () => (asked++, [{ title: "From the wiki", url: URL }]),
+    docs: async () => [],
+    // Stands still, as when the timer ends a little early: the wiki is not waited for all the same.
+    now: () => clock,
+    waitMs: 5,
   });
-  const [first, second] = await Promise.all([ask(), ask()]);
-  expect([first!.title, second!.title]).toEqual(["From the wiki", "From the wiki"]);
-  expect(calls.list).toBe(1);
+  const title = async () => (await videos([KEY])).get(KEY)?.title;
+  expect(await title()).toBeUndefined();
+  await Bun.sleep(1);
+  expect(asked).toBe(1);
+  clock = 5;
+  expect(await title()).toBe("From the wiki");
   answer(listing(doc()));
-  await settled();
-  expect((await ask())!.title).toBe("Saved title");
+  await Bun.sleep(1);
+  expect(await title()).toBe("Saved title");
+});
+
+test("two searches at the same time ask huginn and the wiki once, and both have the titles", async () => {
+  const later = <T>(value: T) => async () => (await Bun.sleep(2), value);
+  const { ask, calls } = setup({ waitMs: 60_000, list: later(down), pages: later([{ title: "From the wiki", url: URL }]) });
+  const [first, second] = await Promise.all([ask(), ask()]);
+  expect([first?.title, second?.title]).toEqual(["From the wiki", "From the wiki"]);
+  expect(calls).toEqual({ list: 1, wiki: 1 });
 });
 
 test("huginn down: the wiki page's title, else that of the row it was drafted in, else nothing", async () => {
@@ -152,33 +172,98 @@ test("of several pages about a video its source page gives the title", async () 
   expect((await ask())!.title).toBe("The video");
 });
 
-test("one that fails is asked again a minute later, and what was known stays", async () => {
-  let up = true;
-  const { ask, calls, pass, settled } = setup({ list: async () => (up ? listing(doc()) : down) });
-  await ask();
-  up = false;
-  pass(10 * 60_000);
-  await ask();
-  await settled();
-  expect((await ask())!.title).toBe("Saved title");
-  pass(59_999);
-  await ask();
-  expect(calls.list).toBe(2);
-  pass(1);
-  await ask();
-  expect(calls.list).toBe(3);
-  // The same when it was down from the start.
-  const fromStart = setup({ list: async () => down });
-  await fromStart.ask();
-  fromStart.pass(60_000);
-  await fromStart.ask();
-  expect(fromStart.calls.list).toBe(2);
+// What is known, and what the next answer makes of it. Videos a and b are known, the next answer has a and c.
+const at = (letter: string) => `https://youtu.be/${letter.repeat(11)}`;
+type Answer = (title: string, letters: string) => Partial<SlideVideosDeps>;
+const broken = async () => {
+  throw new Error("broken");
+};
+const lists = (title: string, letters: string) => [...letters].map((letter) => ({ id: "x.md", docId: "x.md", collection: "c", title, url: at(letter) }));
+const huginnGives = (youtube: unknown[], vimeo: unknown[], errors: unknown[] = []) => ({ list: async () => ({ byCollection: { youtube, vimeo }, errors }) as unknown as Listing });
+const some = [{ id: "v.md", url: "https://vimeo.com/1" }];
+const page = { title: "About no video" };
+const HUGINN: Record<string, Answer> = {
+  complete: (title, letters) => huginnGives(lists(title, letters), some),
+  "one collection failed": (title, letters) => huginnGives(lists(title, letters), [], ["refused"]),
+  "one collection empty": (title, letters) => huginnGives(lists(title, letters), []),
+  "one collection without a video": (title, letters) => huginnGives(lists(title, letters), [{ id: "v.md" }]),
+  empty: () => huginnGives([], []),
+  error: () => ({ list: broken }),
+  late: () => ({ list: never }),
+};
+const WIKI: Record<string, Answer> = {
+  complete: (title, letters) => ({ pages: async () => lists(title, letters), docs: async () => [] }),
+  "pages failed": (title, letters) => ({ pages: broken, docs: async () => lists(title, letters) }),
+  "proposals failed": (title, letters) => ({ pages: async () => lists(title, letters), docs: broken }),
+  "no pages": (title, letters) => ({ pages: async () => [], docs: async () => lists(title, letters) }),
+  "pages without a video": (title, letters) => ({ pages: async () => [page], docs: async () => lists(title, letters) }),
+  empty: () => ({ pages: async () => [], docs: async () => [] }),
+  error: () => ({ pages: broken, docs: broken }),
+  late: () => ({ pages: never, docs: never }),
+};
+const COMPLETE = ["complete", "pages without a video"];
+const cases = Object.entries({ huginn: HUGINN, wiki: WIKI }).flatMap(([who, answers]) =>
+  ["nothing", ...Object.keys(answers).slice(0, -3)].flatMap((known) => Object.keys(answers).map((comes) => [who, known, comes] as const)),
+);
+
+test.each(cases)("%s: known is %s, then comes %s", async (who, known, comes) => {
+  const answers = who === "huginn" ? HUGINN : WIKI;
+  let current = answers[known === "nothing" ? "error" : known]!("old", "ab");
+  const { videos, calls, pass, settled } = setup({
+    list: () => (current.list ?? (async () => down))(),
+    pages: () => (current.pages ?? (async () => []))(),
+    docs: () => (current.docs ?? (async () => []))(),
+  });
+  const search = async () => {
+    const found = await videos(["a", "b", "c"].map((letter) => `youtube/${letter.repeat(11)}`));
+    await settled();
+    return [...found].filter(([key]) => key !== "vimeo/1").map(([key, { title }]) => `${key.at(-1)} ${title}`).toSorted().join(", ");
+  };
+  const asked = () => (who === "huginn" ? calls.list : calls.wiki);
+  /** The next search that asks is the one this long after the last that did. */
+  const askedAfter = async (ms: number) => {
+    const before = asked();
+    pass(ms - 1);
+    await search();
+    expect(asked()).toBe(before);
+    pass(1);
+    await search();
+    expect(asked()).toBe(before + 1);
+  };
+  const again = (answer: string) => (COMPLETE.includes(answer) ? 10 * 60_000 : 60_000);
+
+  await search();
+  current = answers[comes]!("new", "ac");
+  await askedAfter(again(known));
+  const before = known === "nothing" ? "" : "a old, b old";
+  const brings = !["empty", "error", "late"].includes(comes);
+  expect(await search()).toBe(!brings ? before : COMPLETE.includes(comes) || !before ? "a new, c new" : `${before}, c new`);
+  if (comes !== "late") return askedAfter(again(comes));
+  // One question at a time, however long it takes.
+  pass(60 * 60_000);
+  await search();
+  expect(asked()).toBe(2);
+});
+
+test("a wiki folder that is not there is asked for again after a minute", async () => {
+  const root = await mkdtemp(join(tmpdir(), "slide-videos-"));
+  try {
+    const wikiDir = join(root, "wiki");
+    const { pages } = slideVideosDeps("http://127.0.0.1:9", () => ({ name: "kites", wikiDir }));
+    const { videos, pass } = setup({ list: async () => down, pages, waitMs: 60_000 });
+    expect((await videos([KEY])).size).toBe(0);
+    await Bun.write(join(wikiDir, "sources", "kites.md"), `---\ntitle: All about kites\ntype: source\nurl: ${URL}\n---\nText\n`);
+    pass(60_000);
+    await videos([KEY]);
+    await pages();
+    await Bun.sleep(1);
+    expect((await videos([KEY])).get(KEY)?.title).toBe("All about kites");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("a list or a wiki that throws costs only the titles", async () => {
-  const broken = async () => {
-    throw new Error("broken");
-  };
   const { ask, calls, pass } = setup({ list: broken, pages: broken, docs: async () => [{ collection: "c", docId: "Draft.md", title: "Drafted title", url: URL }] });
   expect(await ask()).toMatchObject({ title: "Drafted title", category: null });
   expect(await setup({ list: broken, docs: broken, pages: async () => [{ title: "Page title", url: URL }] }).ask()).toMatchObject({ title: "Page title" });

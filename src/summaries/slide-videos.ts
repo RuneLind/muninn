@@ -59,25 +59,23 @@ export function slideVideosDeps(knowledgeApiUrl: string, bot: () => { name: stri
 
 /**
  * Returns a function that gives what is known of these videos. It never throws.
- * huginn and the wiki are asked side by side, and the first search waits for
- * them for two seconds in all from `since`, when it began on the clock of `now`.
+ * huginn is asked first, and the wiki only for what huginn does not have: a wiki
+ * not read yet holds the whole process while it is read. The first search waits
+ * for both for two seconds in all from `since`, when it began on the clock of `now`.
  */
 export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number) => Promise<SlideVideos> {
-  /** The collections that have given documents. */
-  const filled = new Set<string>();
   const listed = kept(async () => {
-    const { byCollection, errors } = await list();
-    const documents = Object.entries(byCollection).filter(([, docs]) => Array.isArray(docs) && docs.length > 0);
-    for (const [collection] of documents) filled.add(collection);
-    const videos = videosOf(documents.flatMap(([, docs]) => docs.map(fromListing)));
-    return { videos, complete: errors.length === 0 && documents.length === filled.size };
+    const { byCollection } = await list();
+    const lists = Object.values(byCollection).map((docs) => (Array.isArray(docs) ? docs.map(fromListing).filter((d) => d !== null) : []));
+    // A collection without videos could not be read, or huginn has not read it yet.
+    return { videos: videosOf(lists.flat()), complete: lists.every((list) => list.length > 0) };
   }, now);
   const written = kept(async () => {
     const problems: unknown[] = [];
     const orNone = (err: unknown) => (problems.push(err), []);
     const [fromDocs, fromPages] = await Promise.all([docs().catch(orNone), pages().catch(orNone)]);
     if (problems.length > 0) log.warn("No titles from the wiki for the slide search: {error}", { error: loggedError(problems[0]) });
-    const videos = new Map(videosOf(fromDocs.map((doc) => fromListing({ ...doc, id: doc?.docId }))));
+    const videos = new Map(videosOf(fromDocs.map((doc) => fromListing({ ...doc, id: doc?.docId })).filter((d) => d !== null)));
     // The first page of a video wins, and its source page is the first.
     const seen = new Set<string>();
     for (const page of [...fromPages.filter(isSource), ...fromPages.filter((page) => !isSource(page))]) {
@@ -87,19 +85,22 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
       seen.add(key);
       videos.set(key, { author: null, category: null, url: video.url, ...videos.get(key), title: page.title, date: day(page.created) });
     }
-    return { videos, complete: problems.length === 0 };
+    // A wiki that cannot be read has no pages.
+    return { videos, complete: problems.length === 0 && fromPages.length > 0 };
   }, now);
 
   let until: number | null = null;
   return async (keys, since = now()) => {
     const wanted = [...keys];
     if (wanted.length === 0) return new Map();
-    const [huginn, wiki] = [listed(), written()];
+    const huginn = listed();
     // From the first search. After that nobody waits, whatever became of it.
     until ??= since + waitMs;
     await inTime(huginn.loading(), until - now());
     if (wanted.every((key) => huginn.videos().has(key))) return huginn.videos();
-    await inTime(wiki.loading(), until - now());
+    const wiki = written();
+    // When huginn has used the time up, the wiki is read behind this answer.
+    if (!huginn.loading()) await inTime(wiki.loading(), until - now());
     return new Map([...wiki.videos(), ...huginn.videos()]);
   };
 }
@@ -125,9 +126,9 @@ function fromListing(doc: { [key: string]: unknown } | null): [SavedVideo, Slide
 }
 
 /** The newest document of each video. */
-function videosOf(documents: readonly ([SavedVideo, SlideVideo] | null)[]): SlideVideos {
+function videosOf(documents: readonly [SavedVideo, SlideVideo][]): SlideVideos {
   const videos = new Map<string, SlideVideo>();
-  for (const [video, facts] of documents.filter((d) => d !== null)) {
+  for (const [video, facts] of documents) {
     const known = videos.get(videoKey(video));
     if (!known || (facts.date ?? "") > (known.date ?? "")) videos.set(videoKey(video), facts);
   }
@@ -158,8 +159,8 @@ function kept(load: () => Promise<{ videos: SlideVideos; complete: boolean }>, n
     if (!running && now() >= goodUntil) {
       running = load()
         .then((loaded) => {
-          // What an incomplete answer lacks may stand in the one before.
-          videos = loaded.complete ? loaded.videos : new Map([...videos, ...loaded.videos]);
+          // An incomplete answer only adds: its titles may be the worse ones.
+          videos = loaded.complete ? loaded.videos : new Map([...loaded.videos, ...videos]);
           goodUntil = now() + (loaded.complete ? KEEP_MS : RETRY_MS);
         })
         .catch((err) => {
