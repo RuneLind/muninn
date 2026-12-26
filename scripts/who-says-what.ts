@@ -13,9 +13,12 @@
  * The page, the claims and the report are always made from those two. Prices are in
  * `<folder>/money.jsonl`; a call with no price there counts as the most it was thought to
  * cost. `--collections` is huginn's collection folder: the search answers with parts only.
+ * To stop a run without losing the calls under way, `kill` the process id it prints:
+ * Ctrl-C reaches the `claude` programs too, and their answers are lost.
  * Needs `DATABASE_URL`, where each call leaves its usual trace. With the claude-cli
  * connector, Claude Code also saves each call, the transcript with it, under
- * `~/.claude/projects/`.
+ * `~/.claude/projects/`. No CLAUDE.md, memory, tool or MCP server reaches a call, but what
+ * a SessionStart or UserPromptSubmit hook prints does, the bot's or the owner's.
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -85,7 +88,11 @@ export class Calls {
   private startedWith: number;
   /** Set to end the run: no new call starts, and answers that are kept can still be read. */
   stoppedBy: string | null = null;
-  private limitReached = false;
+  private underWay = 0;
+  /** Called when a call is done. */
+  private waiting: (() => void)[] = [];
+  /** What the cheapest call could cost that was not made because the money is short. */
+  private cheapestLeft = Infinity;
 
   constructor(private dir: string, private maxUsd: number, private askModel: AskModel) {
     this.money = path.join(dir, "money.jsonl");
@@ -110,8 +117,11 @@ export class Calls {
     const all = [...this.prices.values()];
     return {
       calls: all.length, withoutPrice: all.filter((p) => p.usd === undefined).length, overThought: all.filter((p) => (p.usd ?? 0) > p.max).length,
-      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd, limitReached: this.limitReached,
+      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd, limitReached: this.shortOfMoney !== null,
     };
+  }
+  get shortOfMoney(): string | null {
+    return this.cheapestLeft === Infinity ? null : `$${this.used().toFixed(2)} of $${this.maxUsd.toFixed(2)} is used, and the cheapest call left could cost $${this.cheapestLeft.toFixed(2)}.`;
   }
   private file(kind: string, model: string, p: Prompt): string {
     return path.join(this.dir, "calls", `${kind}-${createHash("sha256").update(JSON.stringify([model, p.system, p.user])).digest("hex").slice(0, 20)}.json`);
@@ -123,17 +133,21 @@ export class Calls {
     const old = this.kept(kind, model, p);
     if (old !== null) return old;
     const max = mayCost(model, p);
-    if (!this.stoppedBy && this.used() + max > this.maxUsd) {
-      this.limitReached = true;
-      this.stoppedBy = `$${this.used().toFixed(2)} of $${this.maxUsd.toFixed(2)} is used or held for calls under way, and one more call could go over.`;
-    }
+    const fits = () => this.used() + max <= this.maxUsd;
+    // Most of what is held for a call under way comes back when it is done.
+    while (!fits() && this.underWay) await new Promise<void>((done) => this.waiting.push(done));
     if (this.stoppedBy) throw new Stop(this.stoppedBy);
+    if (!fits()) {
+      this.cheapestLeft = Math.min(this.cheapestLeft, max);
+      throw new Stop(this.shortOfMoney!);
+    }
     const id = crypto.randomUUID();
     const note = (line: { max: number; usd?: number }, more: object = {}) => {
       appendFileSync(this.money, `${JSON.stringify({ id, ...line, ...more })}\n`);
       this.prices.set(id, line);
     };
     note({ max }, { kind, model, at: new Date().toISOString() });
+    this.underWay++;
     try {
       const { text, usd } = await this.askModel(kind, model, p);
       if (usd !== null) note({ max, usd });
@@ -143,6 +157,9 @@ export class Calls {
     } catch (err) {
       if (++this.failures >= FAILURES_IN_A_ROW) this.stoppedBy ??= `${FAILURES_IN_A_ROW} calls failed one after another, the last with: ${message(err)}`;
       throw err;
+    } finally {
+      this.underWay--;
+      for (const done of this.waiting.splice(0)) done();
     }
   }
 }
@@ -245,7 +262,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
       for (const rule of rows.flatMap((r) => r.dropped)) byRule[rule] = (byRule[rule] ?? 0) + 1;
       const waiting = states("notRead") + having("waiting");
       const counts: Counts = {
-        question: o.question, stoppedBy: error ?? (waiting ? calls.stoppedBy ?? "Some calls failed." : null), models: o.models,
+        question: o.question, stoppedBy: error ?? (waiting ? calls.stoppedBy ?? calls.shortOfMoney ?? "Some calls failed." : null), models: o.models,
         documents: {
           ...(found?.leftOut ?? { found: 0, noTranscript: 0, missing: 0, sameAddress: 0, nothingNear: 0 }), overLimit: (found?.near.length ?? 0) - documents.length,
           withClaims: states("withClaims"), withoutClaims: states("withoutClaims"), unreadable: states("unreadable"), notRead: states("notRead"),
@@ -279,7 +296,9 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
       const worker = async () => {
         while (next < documents.length && !calls.stoppedBy) {
           const s = documents[next++]!;
-          await readDocument(o, s, (...a) => calls.ask(...a)).catch((err) => err instanceof Stop || deps.say(`A call failed: ${message(err)}`));
+          // A call that is not made is an answer that is not there yet: a cheaper one may still fit.
+          const ask = (...a: Parameters<AskModel>) => calls.ask(...a).catch((err) => { if (err instanceof Stop) return null; throw err; });
+          await readDocument(o, s, ask).catch((err) => deps.say(`A call failed: ${message(err)}`));
           deps.say(`${next} of ${documents.length} documents begun, $${calls.counts().usd.toFixed(2)} used or held`);
         }
       };
@@ -339,6 +358,8 @@ async function main(): Promise<number> {
   // A call is asked once, so a cache write is money for nothing; the cap is what `mayCost` holds money for.
   process.env.DISABLE_PROMPT_CACHING = "1";
   process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(MAX_OUTPUT_TOKENS);
+  // Else the bot's persona, muninn's CLAUDE.md, the owner's own and their memory come into every call.
+  process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
   const config = loadConfig();
   const deps: TrialDeps = {
     search: (q) => searchHuginn(config.knowledgeApiUrl, q),
@@ -357,7 +378,12 @@ async function main(): Promise<number> {
   }
   initDb(config);
   const byHand = new AbortController();
-  for (const sign of ["SIGINT", "SIGTERM"] as const) process.once(sign, () => (console.log("Stopping when the calls under way are done."), byHand.abort()));
+  const stopping = {
+    SIGINT: "Stopping. Ctrl-C ends the calls under way too: their answers are lost, and each counts as the most it could cost.",
+    SIGTERM: "Stopping when the calls under way are done.",
+  };
+  for (const [sign, words] of Object.entries(stopping)) process.once(sign, () => (console.log(words), byHand.abort()));
+  console.log(`To stop it without losing the calls under way: kill ${process.pid}`);
   try {
     const counts = await runTrial(o, deps, byHand.signal);
     console.log(`\n${renderReport(counts)}\nWritten to ${o.out}`);

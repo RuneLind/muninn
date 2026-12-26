@@ -1,6 +1,7 @@
 /** Every text, name and quote here is made up, and no test calls a model. */
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../src/bots/config.ts";
 import type { Config } from "../src/config.ts";
@@ -281,6 +282,33 @@ describe("a run", () => {
     const by = renderReport({ ...c, stoppedBy: "It was stopped by hand.", money: { ...c.money, limitReached: false } });
     expect(by).toContain("Run the same command again to go on");
   });
+  test("a limit that holds each call by itself does not end the run, whatever is held beside it", async () => {
+    const o = options({ maxUsd: 0.36 });
+    expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 }, money: { limitReached: false } });
+  });
+  test("what does not fit is left out, the rest goes on, and the reason names what is used and the cheapest call left", async () => {
+    // Collecting from the long one could cost $0.42, the last reader $0.20, the first $0.10. The answers cost $0.01.
+    const more: Record<string, HuginnDoc> = { long: doc(`${TALK} kite ${"wind ".repeat(40_000)}`, {}, "https://e.org/long"), ...DOCS };
+    const o = options({ maxUsd: 0.4 });
+    const deps = { ...world().deps, search: async () => Object.keys(more).map((id) => ({ collection: "youtube-summaries", id })), readDoc: async (_c: string, id: string) => more[id] ?? null };
+    const c = await runTrial(o, deps);
+    expect(c).toMatchObject({ documents: { notRead: 1 }, claims: { kept: 5 }, money: { limitReached: true } });
+    expect(c.stoppedBy).toBe("$0.16 of $0.40 is used, and the cheapest call left could cost $0.42.");
+    expect(file(o, "report.md")).toContain(`${c.stoppedBy} Run it again with a higher`);
+    expect((await runTrial(options({ maxUsd: 0.25 }), deps)).stoppedBy).toMatch(/the cheapest call left could cost \$0\.(19|20)\.$/);
+
+    const p = options({ documents: 1, maxUsd: 0.2 });
+    const two = world((kind) => (kind === "collect" ? listed(claim(), claim({ quote: "Nobody pays for a kite of that size today.", short: "says so" })) : undefined));
+    expect((await runTrial(p, two.deps)).stoppedBy).toMatch(/^\$0\.04 of \$0\.20 is used, and the cheapest call left could cost \$0\.(19|20)\.$/);
+    expect(two.asked.slice(2)).toEqual([`read ${MODELS.collect}`, `read ${MODELS.collect}`]);
+  });
+  test("a call that waits for money ends when the run is stopped by hand", async () => {
+    const byHand = new AbortController();
+    const o = options({ maxUsd: 0.15 });
+    const { asked, deps } = world(async (_k, n) => { if (n === 2) { await Bun.sleep(5); byHand.abort(); } return undefined; });
+    const c = await runTrial(o, deps, byHand.signal);
+    expect([c.stoppedBy, asked.length, c.money.limitReached]).toEqual(["It was stopped by hand.", 2, false]);
+  });
   test("a stop by hand during the last call leaves a finished run", async () => {
     const byHand = new AbortController();
     const o = options({ documents: 1 });
@@ -331,13 +359,26 @@ describe("money", () => {
     await later.ask("read", MODELS.collect, prompt);
     expect(calls(dir, 9, async () => ({ text: "", usd: 0 })).counts().usd).toBeCloseTo(0.5 + 2 * each, 5);
   });
-  test("calls under way count towards the limit", async () => {
-    const dir = testTempDirSync("who-money-");
-    let begun = 0;
-    const c = calls(dir, each * 2.5, async () => (begun++, await Bun.sleep(5), { text: "x", usd: 0.0001 }));
-    const all = await Promise.allSettled(["1", "2", "3"].map((user) => c.ask("read", MODELS.collect, { ...prompt, user })));
-    expect([begun, all.map((r) => r.status)]).toEqual([2, ["fulfilled", "fulfilled", "rejected"]]);
-    expect(c.stoppedBy).toContain("could go over");
+  test("calls under way count towards the limit, and one that does not fit beside them waits", async () => {
+    let underWay = 0;
+    const seen: number[] = [];
+    const c = calls(testTempDirSync("who-money-"), each * 2.5, async () => {
+      seen.push(++underWay);
+      expect(c.counts().usd).toBeLessThanOrEqual(each * 2.5);
+      await Bun.sleep(5);
+      underWay--;
+      return { text: "x", usd: 0.0001 };
+    });
+    const all = await Promise.allSettled(["1", "2", "3", "4", "5"].map((user) => c.ask("read", MODELS.collect, { ...prompt, user })));
+    expect(all.map((r) => r.status)).toEqual(Array(5).fill("fulfilled"));
+    expect(seen).toEqual([1, 2, 2, 2, 2]);
+    expect(c.counts().limitReached).toBe(false);
+  });
+  test("a call that waits for money ends when three others fail", async () => {
+    const c = calls(testTempDirSync("who-money-"), each * 3.5, async (_k, _m, p) => { await Bun.sleep(5 * Number(p.user)); throw new Error("no login"); });
+    const all = await Promise.allSettled(["1", "2", "3", "4"].map((user) => c.ask("read", MODELS.collect, { ...prompt, user })));
+    expect(String((all[3] as PromiseRejectedResult).reason)).toContain("3 calls failed one after another");
+    expect([c.counts().calls, c.counts().limitReached]).toEqual([3, false]);
   });
   test("three failures one after another end the run", async () => {
     const c = calls(testTempDirSync("who-money-"), 9, async () => { throw new Error("no login"); });
@@ -369,4 +410,62 @@ describe("money", () => {
     await proc.exited;
     expect((await runTrial(o, world().deps)).claims.kept).toBe(5);
   });
+});
+
+describe("the command itself, with a stand-in for `claude`", () => {
+  /** Runs `main` in a process group of its own, as a terminal does. The stand-in notes how it was called, and answers after `seconds`. */
+  function command(seconds: number) {
+    const dir = testTempDirSync(path.join(tmpdir(), "who-command-"));
+    const put = (name: string, text: string) => (mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }), writeFileSync(path.join(dir, name), text, { mode: 0o755 }));
+    put("bots/trial/CLAUDE.md", "A made-up persona.");
+    put("bots/trial/config.json", '{"connector": "claude-cli"}');
+    put("bots/trial/.mcp.json", '{"mcpServers": {"none": {"command": "false"}}}');
+    put("collections/youtube-summaries/documents/a.json", JSON.stringify(doc()));
+    put("bin/claude", `#!${process.execPath}
+      const prompt = process.argv.at(-1)!, id = crypto.randomUUID();
+      await Bun.write("${dir}/seen/" + id, JSON.stringify({ args: process.argv.slice(2, -1), env: process.env }));
+      const text = prompt.includes("BEGIN CARD") ? ${JSON.stringify(JSON.stringify(allYes))} : prompt.includes("Kites will fly") ? ${JSON.stringify(listed(claim()))} : '{"ways": ["kites"], "words": ["kite"]}';
+      if (!text.startsWith('{"ways"')) await Bun.sleep(${seconds * 1000});
+      console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, total_cost_usd: 0.01, duration_ms: 1, num_turns: 1, session_id: id, usage: { input_tokens: 1, output_tokens: 1 } }));`);
+    const huginn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ results: [{ collection: "youtube-summaries", id: "a" }] }) });
+    const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "who-says-what.ts"), "--bot", "trial", "--question", "When will kites fly?", "--out", path.join(dir, "out"), "--collections", path.join(dir, "collections")], {
+      cwd: dir, detached: true, stdout: "pipe", stderr: "pipe",
+      env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}`, HOME: dir, MUNINN_BOTS_DIR: path.join(dir, "bots"), KNOWLEDGE_API_URL: huginn.url.origin, DATABASE_URL: process.env.DATABASE_URL, TRACING_ENABLED: "false" },
+    });
+    const seen = () => (existsSync(path.join(dir, "seen")) ? readdirSync(path.join(dir, "seen")).map((f) => JSON.parse(readFileSync(path.join(dir, "seen", f), "utf8")) as { args: string[]; env: Record<string, string> }) : []);
+    const said = new Response(proc.stdout).text();
+    return { proc, seen, end: async () => { const code = await proc.exited; await huginn.stop(true); return { code, said: await said }; } };
+  }
+  const until = async (ok: () => boolean) => { while (!ok()) await Bun.sleep(20); };
+
+  test("no CLAUDE.md, no tool and no MCP server reaches a call", async () => {
+    const run = command(0);
+    expect(await run.end()).toMatchObject({ code: 0, said: expect.stringContaining("- Kept: 1") });
+    expect(run.seen()).toHaveLength(4);
+    for (const { args, env } of run.seen()) {
+      expect(env).toMatchObject({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", DISABLE_PROMPT_CACHING: "1", CLAUDE_CODE_MAX_OUTPUT_TOKENS: "8000" });
+      expect(args[args.indexOf("--tools") + 1]).toBe("");
+      expect(args).toContain("--strict-mcp-config");
+      expect(args).not.toContain("--mcp-config");
+    }
+  }, 20_000);
+  test("Ctrl-C says that the calls under way are lost, and they are", async () => {
+    const run = command(60);
+    await until(() => run.seen().length === 2);
+    process.kill(-run.proc.pid, "SIGINT");
+    const { code, said } = await run.end();
+    expect(said).toContain(`To stop it without losing the calls under way: kill ${run.proc.pid}`);
+    expect(said).toContain("Ctrl-C ends the calls under way too: their answers are lost, and each counts as the most it could cost.");
+    expect(said).not.toContain("Stopping when the calls under way are done.");
+    expect(said).toContain("A call failed: ");
+    expect([code, said.includes("no known price, counted as the most they were thought to cost: 1")]).toEqual([1, true]);
+  }, 20_000);
+  test("`kill` lets the calls under way end, and keeps their answers", async () => {
+    const run = command(1);
+    await until(() => run.seen().length === 2);
+    run.proc.kill("SIGTERM");
+    const { code, said } = await run.end();
+    expect(said).toContain("Stopping when the calls under way are done.");
+    expect([code, run.seen().length, said.includes("- Read, with claims: 1"), said.includes("to cost: 0")]).toEqual([1, 2, true, true]);
+  }, 20_000);
 });
