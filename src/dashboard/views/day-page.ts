@@ -1,6 +1,7 @@
 /** The front page for a day (`/`), drawn on the server from what `src/today/day.ts` put together. */
 import type { Day, DayMail, DayNews, DaySave, DayStory } from "../../today/day.ts";
 import { escAttr, escHtml, escJsonScript } from "../../utils/escape-html.ts";
+import { crossWikiHref } from "../../wiki/cross-wiki.ts";
 import { formatDuration } from "../../youtube/discover.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./components/wiki-panes.ts";
@@ -115,6 +116,9 @@ function heading(day: Day, title: string, { bot }: DayPlace): string {
     </div>`;
 }
 
+/** Text from outside: a right-to-left one in it turns no words around it. */
+const apart = (text: string) => `<bdi>${escHtml(text)}</bdi>`;
+
 const note = (text: string) => `<p class="day-note">${escHtml(text)}</p>`;
 
 function link(href: string | null, text: string, label?: string): string {
@@ -132,8 +136,7 @@ function savesHtml(day: Day, place: DayPlace): string {
   return (saves.lead ? leadHtml(saves.lead, day, place) : "") + rest;
 }
 
-const titleHref = ({ relPath, url }: DaySave, { wiki }: DayPlace) =>
-  relPath === null ? url : `/wiki?wiki=${encodeURIComponent(wiki)}&relPath=${encodeURIComponent(relPath)}`;
+const titleHref = ({ relPath, url }: DaySave, { wiki }: DayPlace) => (relPath === null ? url : crossWikiHref(wiki, relPath));
 
 function leadHtml(save: DaySave, { timeZone }: Day, place: DayPlace): string {
   const from = siteOf(save.url);
@@ -215,19 +218,22 @@ function story({ headline, url, posts, accounts }: DayStory): string {
 
 /** A page of the docs is often called just «Overview», so its place in the docs goes with it. */
 function docsName(headline: string, url: string | null): string {
-  const path = /^https?:\/\/[^/]*\/docs\/([^?#]+)/.exec(url ?? "")?.[1]?.replace(/^[a-z]{2}\//, "").split("/").slice(0, -1).slice(-2).join("/");
-  return path && headline.split(/\s+/).length <= 2 ? `Docs page «${headline}», under ${path}` : headline;
+  const path = /^https?:\/\/[^/]*\/docs\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?([^?#]+)/i.exec(url ?? "")?.[1];
+  if (!path || headline.split(/\s+/).length > 2) return headline;
+  const parts = path.replace(/\.(?:mdx?|html?)$/i, "").split("/").filter(Boolean);
+  if (parts.at(-1)?.replace(/[-_]/g, " ").toLowerCase() === headline.toLowerCase()) parts.pop();
+  return parts.length > 0 ? `Docs page «${headline}», ${parts.slice(-2).join("/")}` : headline;
 }
 
 function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
   const { urgent, mails, others, failedRuns, heldUnread, sentUnread } = alerts;
-  const mail = ({ sender, text }: DayMail) => `${sender && `<b>${escHtml(sender)}.</b> `}${escHtml(text)}`;
+  const mail = ({ sender, text }: DayMail) => `${sender && `<b>${apart(sender)}.</b> `}${apart(text)}`;
   const items = [
     ...(heldUnread || sentUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of this day could not be read.`] : []),
     ...urgent.map((m) => `<b class="day-urgent">Urgent.</b> ${mail(m)}`),
     ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, owner)]),
     ...mails.map(mail),
-    ...others.map(({ from, text }) => `<b>${escHtml(from)}.</b> ${escHtml(text)}`),
+    ...others.map(({ from, text }) => mail({ sender: from, text })),
     ...(failedRuns === 0 ? [] : [`${plural(failedRuns, "mail")} about failed test runs.`]),
   ];
   return items.length === 0 ? "" : `<section>
@@ -238,7 +244,7 @@ function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
 
 function draftsHtml(drafts: NonNullable<Day["drafts"]>, owner: string): string {
   const all = drafts.reduce((n, d) => n + d.drafts, 0);
-  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${escHtml(d.name)}»${d.drafts > 1 ? ` (${d.drafts} drafts)` : ""}`).join(", ");
+  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${apart(d.name)}»${d.drafts > 1 ? ` (${d.drafts} drafts)` : ""}`).join(", ");
   const more = drafts.length > MAX_DRAFTS ? ` and ${plural(drafts.length - MAX_DRAFTS, "other page")}` : "";
   return `<b>${plural(all, "wiki draft")} to say yes or no to.</b> ${names}${more}.<br><a href="${escAttr(`/wiki/gardener?bot=${encodeURIComponent(owner)}`)}">Open the drafts</a>`;
 }

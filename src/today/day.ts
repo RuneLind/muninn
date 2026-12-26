@@ -13,6 +13,7 @@ import { listAlertsSentAtOnce, type SentAlerts } from "../db/messages.ts";
 import { countFailedRuns } from "../db/traces.ts";
 import { getUserSettings } from "../db/user-settings.ts";
 import { listSourcePagesAdded, listWikiProposalsByStatus, type AddedSourcePage } from "../db/wiki-proposals.ts";
+import { isCalendarDay } from "../format/calendar-day.ts";
 import { plainText } from "../format/claims.ts";
 import { parseBlocks } from "../format/markdown-ast.ts";
 import { sentenceBreaks } from "../format/report-top.ts";
@@ -20,9 +21,8 @@ import { getLog } from "../logging.ts";
 import { shortCode } from "../observability/logged-error.ts";
 import { frameUrlPath } from "../summaries/frames.ts";
 import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
-import { isDay } from "../utils/calendar-day.ts";
 import { byScore, countPosts, failedTestRun, linkKey, MAIL_FROM, type DigestAlert } from "../watchers/alert-digest.ts";
-import { localDay, startOfDay } from "../watchers/digest-slots.ts";
+import { knownTimeZone, localDay, startOfDay } from "../watchers/digest-slots.ts";
 import { findStories, hasStory, type Embed } from "../watchers/digest-stories.ts";
 import { readAlerts } from "../watchers/format-alerts.ts";
 import { addDays } from "../wiki/work-map/theme-digest.ts";
@@ -39,7 +39,6 @@ const TITLE_TEXT = 200;
 const DAY_MS = 86_400_000;
 /** As long as a digest counts a story as told. */
 const TOLD_DAYS = 7;
-const DEFAULT_ZONE = "Europe/Oslo";
 /** How long one source may take before it counts as failed. */
 const SOURCE_LIMIT_MS = 4_000;
 
@@ -162,7 +161,7 @@ export function rememberVectors(embed: Embed, max = MAX_VECTORS): Embed {
 export const daySources: Omit<DaySources, "lateWatchers"> = {
   owner: async (botName) => {
     const userId = await getBotDefaultUser(botName);
-    return { userId, timeZone: userId === null ? DEFAULT_ZONE : (await getUserSettings(userId)).timezone };
+    return { userId, timeZone: userId === null ? "Europe/Oslo" : (await getUserSettings(userId)).timezone };
   },
   saves: (botName, from, to) => listSourcePagesAdded(botName, from, to, "saved"),
   page: readPage,
@@ -213,7 +212,7 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
   };
 
   const owner = await part("owner", () => sources.owner(bot.name));
-  const timeZone = isTimeZone(owner?.timeZone) ? owner.timeZone : DEFAULT_ZONE;
+  const timeZone = knownTimeZone(owner?.timeZone ?? "");
   const today = localDay(now, timeZone);
   const yesterday = addDays(today, -1);
   const savesOf = async (day: string) => {
@@ -226,7 +225,7 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
   };
 
   // `Date.UTC` reads a year under 100 as 19xx.
-  let day = isDay(wanted) && wanted >= "1000" ? (wanted > today ? today : wanted) : null;
+  let day = wanted && isCalendarDay(wanted) && wanted >= "1000" ? (wanted > today ? today : wanted) : null;
   let saves: Awaited<ReturnType<typeof savesOf>> | undefined;
   if (day === null) {
     saves = await savesOf(today);
@@ -282,18 +281,13 @@ export async function assembleDay({ bot, wanted, now, newsDays }: DayRequest, so
   };
 }
 
-function isTimeZone(timeZone: string | undefined): timeZone is string {
-  try {
-    return !!timeZone && !!new Intl.DateTimeFormat("en-GB", { timeZone });
-  } catch {
-    return false;
-  }
-}
-
 const pageName = (path: string) => basename(path, extname(path));
 
 /** A title or a headline as plain text; as it is when nothing is left of it without its marks. */
 const titleText = (raw: string) => atWord(plainText(raw) || raw.trim(), TITLE_TEXT);
+
+/** A title or an id from stored JSON, which can hold anything. */
+const stored = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 const httpUrl = (url: string | null | undefined): string | null =>
   url && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? new URL(url).href : null;
@@ -317,14 +311,14 @@ async function readSave({ targetPath, doc, addedAt, status }: AddedSourcePage, w
   const second = slides ? bestSlide(slides) : null;
   const slide = video && second !== null ? { picture: frameUrlPath(video.source, video.id, second), second, watch: watchUrl(video, second) } : null;
   if (markdown == null) {
-    const title = titleText(doc?.title?.trim() || pageName(targetPath));
+    const title = titleText(stored(doc?.title) || pageName(targetPath));
     return { shown: { title, text: "", relPath: null, noPage: status === "applied" ? "gone" : "waiting", url, savedAt: addedAt, slide }, body: "", rated: null };
   }
   const page = titleAndBody(markdown, targetPath);
   return {
     shown: { title: titleText(page.title), text: opening(parseBlocks(page.body)), relPath: targetPath, noPage: null, url, savedAt: addedAt, slide },
     body: page.body,
-    rated: video && slides && slides.size > 0 ? { video, docId: doc?.docId ?? "", addedAt, slides, ...page } : null,
+    rated: video && slides && slides.size > 0 ? { video, docId: stored(doc?.docId), addedAt, slides, ...page } : null,
   };
 }
 

@@ -117,17 +117,21 @@ describe("the news", () => {
     expect(neither).toContain("The news of this day could not be read.");
     expect(neither).not.toContain(unread);
   });
-  test("a short name on a docs page gets its place", () => {
-    const named = (headline: string, url: string) => text({ news: { ...empty, anthropic: [{ headline, url }] } });
-    expect(named("Overview", "https://docs.example.com/docs/en/build-with-claude/files/overview.md")).toContain("Docs page «Overview», under build-with-claude/files");
-    expect(named("Overview", "https://docs.example.com/docs/en/overview")).not.toContain("Docs page");
-    expect(named("Files get an overview", "https://docs.example.com/docs/en/files/overview")).not.toContain("Docs page");
-    expect(named("Overview", "https://example.com/blog/files/overview")).not.toContain("Docs page");
+  test("a short name on a docs page gets its place, without the language, the file's ending and a last part that only repeats the name", () => {
+    const named = (headline: string, path: string) => /<li>(.*?)<\/li>/.exec(html({ news: { ...empty, anthropic: [{ headline, url: `https://docs.example.com/${path}` }] } }))![1]!.replace(/<[^>]+>/g, "");
+    expect(named("Overview", "docs/en/build-with-claude/files.md")).toBe("Docs page «Overview», build-with-claude/files");
+    expect(named("Overview", "docs/en/agents-and-tools/tool-use/overview.md?a=/b#c/d")).toBe("Docs page «Overview», agents-and-tools/tool-use");
+    expect(named("Tool use", "docs/pt-BR/agents-and-tools/tool-use/")).toBe("Docs page «Tool use», agents-and-tools");
+    expect(named("Overview", "docs/en/agents-and-tools/tool-use/web/files.md")).toBe("Docs page «Overview», web/files");
+    expect(named("Overview", "docs/files")).toBe("Docs page «Overview», files");
+    expect(named("Overview", "docs/en/overview")).toBe("Overview");
+    expect(named("Files get an overview", "docs/en/files/overview")).toBe("Files get an overview");
+    expect(named("Overview", "blog/files/overview")).toBe("Overview");
   });
 });
 
 describe("what waits", () => {
-  const waits = (over: Partial<Day>) => [...(/<ul class="day-waits">([^]*?)<\/ul>/.exec(html(over))?.[1] ?? "").matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.)])/g, "").trim());
+  const waits = (over: Partial<Day>) => [...(/<ul class="day-waits">([^]*?)<\/ul>/.exec(html(over))?.[1] ?? "").matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<\/?bdi>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.)])/g, "").trim());
 
   test("the urgent mails first, then the drafts, the other mails, other watchers and the failed test runs", () => {
     expect(waits({
@@ -139,6 +143,13 @@ describe("what waits", () => {
     const many = [{ name: "Twice", drafts: 2 }, ...drafts(...Array.from({ length: 9 }, (_, i) => `Page ${i}`))];
     expect(waits({ drafts: many })).toEqual(["11 wiki drafts to say yes or no to. «Twice» (2 drafts), «Page 0», «Page 1», «Page 2», «Page 3», «Page 4», «Page 5», «Page 6» and 2 other pages. Open the drafts"]);
     expect(html({ drafts: many })).toContain('<br><a href="/wiki/gardener?bot=quaybot">Open the drafts</a>');
+  });
+  test("a sender, a text and a draft's name each keep to themselves, whichever way they are written", () => {
+    const rtl = "Quay \u202e4\u202c";
+    const h = html({ drafts: [{ name: rtl, drafts: 2 }], ...alerts({ urgent: [{ sender: rtl, text: "Storm" }], mails: [{ sender: "Ann", text: rtl }, { sender: "", text: rtl }] }) });
+    expect(h).toContain(`<b class="day-urgent">Urgent.</b> <b><bdi>${rtl}</bdi>.</b> <bdi>Storm</bdi></li>`);
+    expect(h).toContain(`<li><b><bdi>Ann</bdi>.</b> <bdi>${rtl}</bdi></li><li><bdi>${rtl}</bdi></li>`);
+    expect(h).toContain(`«<bdi>${rtl}</bdi>» (2 drafts).`);
   });
   test("what could not be read is said, and the rest stands", () => {
     expect(waits({ drafts: null, ...alerts({ failedRuns: 1 }) })).toEqual(["The drafts that wait could not be read.", "1 mail about failed test runs."]);

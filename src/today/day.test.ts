@@ -98,6 +98,7 @@ describe("the day's bounds are the owner's midnight", () => {
     expect(await zone("America/New_York")).toBe("2026-06-10");
     expect(await zone("Pacific/Auckland")).toBe("2026-06-11");
     expect(await zone("Harbour/Quay")).toBe("2026-06-11");
+    expect((await day({ owner: async () => { throw new Error("away"); } }, at)).day).toBe("2026-06-11");
   });
 });
 
@@ -175,6 +176,13 @@ describe("what was saved", () => {
     expect(said[0]).toContain("Error EACCES");
     expect(said[0]).toContain("SyntaxError");
     expect(log).not.toMatch(new RegExp([...names, "wiki/", root].join("|")));
+  });
+  test("a stored title, link or id that is no text costs only itself", async () => {
+    const odd = (name: string, doc: object) => saved(name, { doc: { ...saved(name).doc!, ...doc } });
+    const rows = [odd("Cranes", { docId: 7 }), { ...odd("Tides", { title: 1984 }), status: "draft" as const }, odd("Lamps", { url: 7 })];
+    const { saves } = await day({ rows, pages: { ...page("Cranes"), ...page("Lamps") }, slidesOf: { Cranes_____: { 5: ["Light", "one"] } } }, { wanted: "2026-06-10" });
+    expect(saves!.lead).toMatchObject({ title: "Cranes", slide: { second: 5 } });
+    expect(saves!.also.map(({ title, url }) => ({ title, url }))).toEqual([{ title: "Lamps", url: null }, { title: "Tides", url: "https://www.youtube.com/watch?v=Tides______" }]);
   });
   test("a title is plain text of at most 200 characters, cut at a word", async () => {
     const titles = async (title: string) => {

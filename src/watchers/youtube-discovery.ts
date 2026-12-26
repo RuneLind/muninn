@@ -74,7 +74,7 @@ import { openSourceHealth, type SourceHealthRecorder } from "./source-health.ts"
 import { effectiveCadenceMs, runEscalateAfter } from "./run-health.ts";
 import { computeWatcherTimeoutMs, TICK_TIMEOUT_MS, WATCHER_TIMEOUT_MARGIN_MS } from "./timeout.ts";
 import { getLog } from "../logging.ts";
-import { isDay } from "../utils/calendar-day.ts";
+import { isCalendarDay } from "../format/calendar-day.ts";
 
 const log = getLog("watchers", "youtube-discovery");
 
@@ -159,7 +159,7 @@ const DAY_MS = 86_400_000;
 /** The day of `ms`, no later than today; clamped, so a stored time out of `Date`'s range cannot throw. */
 const dayUpTo = (ms: number, now: number): string => new Date(Math.min(Math.max(ms, 0), now)).toISOString().slice(0, 10);
 /** `day` when it is a real one no later than `cap`, else `cap`: a wait for a later day would never end. */
-const capDay = (day: string | null | undefined, cap: string): string => (isDay(day) && day <= cap ? day : cap);
+const capDay = (day: string | null | undefined, cap: string): string => (day && isCalendarDay(day) && day <= cap ? day : cap);
 
 function parseRetry(v: unknown): DiscoveryRetry | null {
   if (!isObject(v)) return null;
@@ -188,7 +188,7 @@ export function parseDiscoveryState(v: unknown): { state: DiscoveryState; malfor
   let carryFrom: string | null = null;
   if (typeof v.carryFrom === "string" && DAY_RE.test(v.carryFrom)) carryFrom = v.carryFrom;
   else if (v.carryFrom !== null && v.carryFrom !== undefined) malformed.push("carryFrom");
-  const carryTo = v.carryTo === null || isDay(v.carryTo) ? v.carryTo : undefined;
+  const carryTo = v.carryTo === null || (typeof v.carryTo === "string" && isCalendarDay(v.carryTo)) ? v.carryTo : undefined;
   if (carryTo === undefined && v.carryTo !== undefined) malformed.push("carryTo");
   const retry: Record<string, DiscoveryRetry> = {};
   if (isObject(v.retry)) {
@@ -351,7 +351,7 @@ function recordFate(id: string, r: DiscoveryRetry, day: string, floor: string, r
  */
 function backlogEnd({ carryFrom, carryTo }: DiscoveryState, now: number): string | null {
   if (!carryFrom || carryTo === null) return null;
-  const last = isDay(carryFrom) ? dayUpTo(Date.parse(carryFrom) + (DISCOVER_MAX_CARRY_DAYS - 1) * DAY_MS, now) : dayUpTo(now, now);
+  const last = isCalendarDay(carryFrom) ? dayUpTo(Date.parse(carryFrom) + (DISCOVER_MAX_CARRY_DAYS - 1) * DAY_MS, now) : dayUpTo(now, now);
   return carryTo && carryTo <= dayUpTo(now, now) ? carryTo : last;
 }
 

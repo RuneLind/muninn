@@ -37,7 +37,7 @@ import type { UserSettings } from "../types.ts";
 import { buildAlertDigest, digestHeading, type AlertDigest, type DigestStory } from "./alert-digest.ts";
 import { digestSlots } from "./alert-route.ts";
 import { sendBestSave } from "./best-save.ts";
-import { briefingFollows, latestSlot, startOfLocalDay } from "./digest-slots.ts";
+import { briefingFollows, knownTimeZone, latestSlot, startOfLocalDay } from "./digest-slots.ts";
 import { findStories, hasStory, type EarlierLine, type Embed } from "./digest-stories.ts";
 import { saveProactive } from "./proactive-row.ts";
 import { inQuietHours } from "./quiet-hours.ts";
@@ -436,19 +436,10 @@ async function orLogged<T>(key: string, fallback: T, read: () => T | Promise<T>)
   }
 }
 
+/** A zone the runtime does not know must not keep alerts in the queue for good. */
 async function ownerSettings(userId: string): Promise<UserSettings> {
   const settings = await getUserSettings(userId);
   return { ...settings, timezone: knownTimeZone(settings.timezone) };
-}
-
-/** A zone the runtime does not know must not keep alerts in the queue for good. */
-function knownTimeZone(timeZone: string): string {
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone });
-    return timeZone;
-  } catch {
-    return "Europe/Oslo";
-  }
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));

@@ -4,6 +4,16 @@ import type { ScheduledTask } from "../types.ts";
 /** How long after a slot a briefing may be set and still be the sound for both. */
 const BRIEFING_WITHIN_MS = 15 * 60_000;
 
+/** `timeZone`, or Oslo's when the runtime does not know it. */
+export function knownTimeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone });
+    return timeZone;
+  } catch {
+    return "Europe/Oslo";
+  }
+}
+
 interface LocalDate {
   year: number;
   month: number; // 1-12
