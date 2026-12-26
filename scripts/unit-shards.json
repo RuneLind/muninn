@@ -8,6 +8,7 @@
       "scripts/quiz-lint.test.ts",
       "scripts/wiki-writing-count.test.ts",
       "scripts/quiz-confirm.test.ts",
+      "scripts/who-says-what.test.ts",
       "src/test/mock-isolation.test.ts",
       "src/test/count-tests.test.ts",
       "src/test/test-db-url.test.ts",
