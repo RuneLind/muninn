@@ -24,7 +24,7 @@ export function textAtTop(chat: HTMLElement): () => number | undefined {
     for (const child of chat.children) {
       if (!child.matches(of) || !isBelow(child)) continue;
       const texts = document.createTreeWalker(child, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) =>
-        n instanceof Text ? NodeFilter.FILTER_ACCEPT : (n as Element).matches(but) || !isBelow(n as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP);
+        n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : (n as Element).matches(but) || !isBelow(n as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP);
       for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
         range.selectNodeContents(node);
         if (!isBelow(range)) continue;
