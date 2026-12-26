@@ -82,6 +82,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/summaries/", "features"],
   ["src/sync/", "features"],
   ["src/tiktok/", "features"],
+  ["src/today/", "features"],
   ["src/video/", "features"],
   ["src/vimeo/", "features"],
   ["src/voice/", "features"],

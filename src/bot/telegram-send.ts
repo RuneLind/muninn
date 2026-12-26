@@ -1,5 +1,5 @@
-import type { Api } from "grammy";
-import { formatTelegramHtmlChunks, stripHtml } from "./telegram-format.ts";
+import { InputFile, type Api } from "grammy";
+import { formatTelegramHtml, formatTelegramHtmlChunks, stripHtml } from "./telegram-format.ts";
 import { getLog } from "../logging.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
@@ -28,7 +28,7 @@ export async function sendTelegramMarkdown(
     try {
       return (await api.sendMessage(chatId, html, { parse_mode: "HTML", ...quiet })).message_id;
     } catch (sendErr) {
-      if (!(sendErr instanceof Error && sendErr.message.includes("can't parse entities"))) throw sendErr;
+      if (!isParseRefusal(sendErr)) throw sendErr;
       log.warn("Telegram rejected HTML, falling back to plain text", ctx);
       return (await (quiet ? api.sendMessage(chatId, stripHtml(html), quiet) : api.sendMessage(chatId, stripHtml(html)))).message_id;
     }
@@ -51,3 +51,32 @@ export async function sendTelegramMarkdown(
   }
   return lastMessageId;
 }
+
+/**
+ * A picture with a markdown caption to one Telegram chat, and as plain text when Telegram cannot
+ * parse it. The caller keeps the caption within Telegram's 1,024 visible characters. `signal` gives the
+ * send up; whether it arrived is then not known. It takes the bytes, not a path: stopping an upload that
+ * is read from a file can throw outside the promise. Returns the message's id.
+ */
+export async function sendTelegramPhoto(
+  api: Pick<Api, "sendPhoto">,
+  chatId: string,
+  photo: { name: string; bytes: Uint8Array },
+  caption: string,
+  ctx: { botName: string; name: string },
+  { silent, signal }: { silent?: boolean; signal?: AbortSignal } = {},
+): Promise<number> {
+  const html = formatTelegramHtml(caption);
+  const send = async (other: { caption: string; parse_mode?: "HTML" }) =>
+    // grammY types its signal by a package of its own; at run time it is the global one.
+    (await api.sendPhoto(chatId, new InputFile(photo.bytes, photo.name), { ...other, disable_notification: silent }, signal as Parameters<Api["sendPhoto"]>[3])).message_id;
+  try {
+    return await send({ caption: html, parse_mode: "HTML" });
+  } catch (sendErr) {
+    if (!isParseRefusal(sendErr)) throw sendErr;
+    log.warn("Telegram rejected HTML, falling back to plain text", ctx);
+    return send({ caption: stripHtml(html) });
+  }
+}
+
+const isParseRefusal = (err: unknown) => err instanceof Error && err.message.includes("can't parse entities");

@@ -33,6 +33,8 @@
       "src/web/answer-html.test.ts",
       "src/web/answer-slots.test.ts",
       "src/bot/telegram-format.test.ts",
+      "src/bot/telegram-photo.test.ts",
+      "src/today/",
       "src/bot/topic-commands.test.ts",
       "src/slack/slack-format.test.ts",
       "src/slack/connect.test.ts",
@@ -355,7 +357,8 @@
       "src/chat/source-check-turns-db.test.ts",
       "src/chat/page-start-db.test.ts",
       "src/memory/extractor-log.test.ts",
-      "src/watchers/digest-sender-stories.test.ts"
+      "src/watchers/digest-sender-stories.test.ts",
+      "src/watchers/best-save.test.ts"
     ],
     [
       "unit-3",
