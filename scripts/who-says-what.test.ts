@@ -79,6 +79,23 @@ describe("the checks in code, both ways", () => {
       expect([whole, of(said, whole)]).toEqual([whole, []]);
     }
   });
+  test.each([
+    ["10-20 percent of all kites", "20 percent of all kites", false], ["10–20 percent of all kites", "20 percent of all kites", false], ["10-20 percent of all kites", "10-20 percent", true], ["from 10-20 kites", "from 10", false],
+    ["1/3 of all kites", "3 of all kites", false], ["on 24/7 watch", "on 24", false], ["at 12:30 kites fly", "30 kites fly", false], ["at 12:30 kites fly", "at 12", false], ["at 12:30 kites fly", "at 12:", false],
+    [".5 percent of kites", "5 percent of kites", false], [".5 percent of kites", ".5 percent", true], ["it fell -5 percent last year", "5 percent last year", false], ["it fell −5 percent last year", "5 percent last year", false], ["it fell -5 percent last year", "-5 percent last year", true],
+    ["we have 2.5 percent", "5 percent", false], ["we have 2.5 percent", "we have 2", false], ["we sold 1,000 kites", "we sold 1", false], ["we sell 1 000 kites", "we sell 1", false], ["we sell 1 000 kites", "000 kites", false], ["we sell 1 000 kites", "1 000 kites", true],
+    ["In 2026 100 kites flew", "100 kites flew", true], ["In 2026 100 kites flew", "In 2026", true], ["On May 10 2026 kites flew", "2026 kites flew", true], ["On May 10 2026 kites flew", "On May 10", true], ["the years 2025 2026 were good", "2026 were good", true],
+    ["We sold 20. 30 more came", "We sold 20", true], ["We sold 20. 30 more came", "30 more came", true], ["We sold 20, 30 more came", "30 more came", true], ["We sold 20 (30 last year)", "30 last year", true], ["It is 5.", "It is 5", true], ["It is 5.", "It is 5.", true],
+    ["kite-4 is new", "4 is new", true], ["Kite 4 is new", "4 is new", true], ["we use GPT-5 and it works", "5 and it works", true], ["the top-10 list", "10 list", true], ["Kites cost $5 each", "5 each", true], ["it is 100% kites", "it is 100", true],
+    ["kites: 5 of them", "5 of them", true], ["yes - 5 of them", "5 of them", true], ["from 10 to 20 percent", "20 percent", true], ["it cost 5-", "it cost 5", true], ["we saw 12|30 kites", "we saw 12|30", true],
+  ] as const)("in «%s», «%s» stands: %p", (text, words, stand) => expect(places(text, words)).toHaveLength(stand ? 1 : 0));
+  test("a name and a proof may not begin or end inside a number either", () => {
+    const s = talk("x\n\n## Transcript\n\nThis is Studio 12:30. I think 10-20 percent of all kites come back.");
+    const c = (name: string) => claim({ speaker: name, shownBy: { in: "transcript", words: `This is ${name}` }, quote: "I think 10-20 percent of all kites come back.", short: "says so" });
+    const read = (proof: string) => checkReader(s, c("Studio 12:30"), JSON.stringify({ who: { ...yes, proof: "This is Studio 12:30" }, sure: { ...yes, proof: "I think" }, says: { ...yes, proof }, when: { ...yes, proof: "come back" } }));
+    expect([checkClaim(s, c("Studio 12")), read("20 percent of all kites")]).toEqual([["speaker-not-shown"], ["proof"]]);
+    expect([checkClaim(s, c("Studio 12:30")), read("10-20 percent of all kites")]).toEqual([[], []]);
+  });
   test("numbers in many forms", () => {
     const read: [string, (string | null)[]][] = [
       ["1.000.000", ["1000000"]], ["1,000,000", ["1000000"]], ["2 billion", ["2000000000"]], ["$2B", ["2000000000"]], ["$2.3bn", ["2300000000"]], ["two billion", ["2000000000"]],
@@ -288,7 +305,7 @@ describe("a run", () => {
   test("no document is an error, and neither an empty list nor one without the ways is kept", async () => {
     const o = options();
     const { deps } = world();
-    expect(why(await runTrial(o, { ...deps, search: async () => [] }))).toBe("No document that can be read was found.");
+    expect(why(await runTrial(o, { ...deps, search: async () => [] }))).toBe("The search found no document.");
     expect(file(o, "page.html")).toContain("not finished");
     const p = options();
     expect(why(await runTrial(p, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps))).toContain("could not be read");
@@ -630,13 +647,24 @@ describe("a run", () => {
         }
       }
     });
-    test("where the same command does not help it is not advised", async () => {
+    test("a run that ends early says what helps, and it does", async () => {
       const o = options();
       await runTrial(o, { ...world().deps, search: async () => [] });
-      expect(top(o).slice(2)).toEqual(["- No document that can be read was found. Put the question in other words, save videos about it, or check `--collections`: the counts below say why documents were left out."]);
+      expect(top(o).slice(2)).toEqual(["- The search found no document. Put the question in other words in a folder of its own (`--out`), save videos about it, or check `--collections`."]);
+      const unused = options();
+      await runTrial(unused, { ...world().deps, readDoc: async () => null });
+      expect(top(unused).slice(2)).toEqual(["- No document that the search found can be used. Put the question in other words in a folder of its own (`--out`), save videos about it, or check `--collections`. The counts below say why documents were left out."]);
+      // Each piece of advice, done to the letter.
+      for (const at of [o, unused]) {
+        expect(await runTrial(at, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
+        expect((await runTrial(options({ question: "When do kites fly?" }), world().deps)).stoppedBy).toBeNull();
+      }
       const p = options();
       await runTrial(p, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps);
-      expect(top(p).slice(2)).toEqual(["- The answer with other ways of putting the question could not be read, so no documents were chosen. Put the question in other words, in a folder of its own."]);
+      expect(top(p).slice(2)).toEqual(["- The answer with other ways of putting the question could not be read, so no documents were chosen. Run the same command again: it asks the model once more. Or put the question in other words, in a folder of its own (`--out`)."]);
+      const again = world();
+      expect((await runTrial(p, again.deps)).stoppedBy).toBeNull();
+      expect(again.asked[0]).toBe(`ways ${MODELS.collect}`);
       const q = options();
       await runTrial(q, { ...world().deps, search: async () => { throw new Error("nobody answers"); } });
       expect(top(q).slice(2)).toEqual(['- The run ended on an error: "nobody answers". Put that right first: the same command alone does not help.']);
@@ -651,7 +679,7 @@ describe("a run", () => {
       const byHand = new AbortController();
       const o = options();
       await runTrial(o, { ...world().deps, search: async () => (byHand.abort(), []) }, byHand.signal);
-      expect(top(o).slice(2)).toEqual([expect.stringContaining("- No document that can be read was found.")]);
+      expect(top(o).slice(2)).toEqual([expect.stringContaining("- The search found no document.")]);
     });
     test("a Ctrl-C that is heard of only after the calls it ended starts no new one, and is the reason", async () => {
       // As on Linux, where a call can end before this process has run its own handler.
@@ -682,7 +710,7 @@ describe("a run", () => {
     test("other files and no question.json, or one that is not this run's: refused, and left as it is", async () => {
       for (const [files, words] of [
         [{ "notes.txt": "mine" }, "holds other files and no run. Name another folder with --out."],
-        [{ "notes.txt": "mine", "lock.db": "" }, "holds other files and no run"],
+        [{ "notes.txt": "mine", "lock.db": "", ".DS_Store": "" }, "holds other files and no run"],
         [{ "question.json": '{"quiz": 1}' }, "question.json cannot be read"],
         [{ "question.json": '{"question": "Another?"}' }, "holds another question"],
       ] as const) {
@@ -692,10 +720,10 @@ describe("a run", () => {
         for (const [name, text] of Object.entries(files)) expect(file(o, name)).toBe(text);
       }
     });
-    test("a new one, an empty one, one with a run and one that a cut-off start left become the owner's alone", async () => {
+    test("a new one, an empty one, one that Finder has shown, one with a run and one that a cut-off start left become the owner's alone", async () => {
       const made = options();
       const fresh = { ...made, out: path.join(made.out, "a", "new") };
-      for (const o of [fresh, folder({}), folder({ "question.json": JSON.stringify({ question: fresh.question }) }), folder({ "lock.db": "", "lock.db-journal": "", "question.json.part": "{" })]) {
+      for (const o of [fresh, folder({}), folder({ ".DS_Store": "" }), folder({ "question.json": JSON.stringify({ question: fresh.question }) }), folder({ "lock.db": "", "lock.db-journal": "", "question.json.part": "{" })]) {
         expect((await runTrial(o, world().deps)).stoppedBy).toBeNull();
         expect(access(o.out)).toBe("700");
       }
@@ -867,6 +895,11 @@ describe("the command itself, with a stand-in for `claude`", () => {
     const { said } = await run.end();
     expect(said).toStartWith(`${run.dir}/out holds a list of documents already. What follows is for a new folder.\n`);
     expect((await command(0, { args: ["--dry-run"] }).end()).said).not.toContain("new folder");
+  }, 20_000);
+  test("a dry run takes the long words of the question, and all of them when none is long", async () => {
+    const said = async (question: string) => (await command(0, { args: ["--dry-run", "--question", question] }).end()).said;
+    expect(await said("Who pays for it?")).toMatch(/^ *\d+ characters {2}A talk on kites\n.*"nothingNear":0}, 1 to read\. /);
+    expect(await said("Who pays for soups?")).toContain('"nothingNear":1}, 0 to read. ');
   }, 20_000);
   test("Ctrl-C says that the calls under way are lost, and they are", async () => {
     const run = command(60);

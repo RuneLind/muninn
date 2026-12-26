@@ -272,8 +272,8 @@ export async function readDocument(o: TrialOptions, s: Source, ask: (kind: strin
 function lastList(o: TrialOptions): Found | null {
   const run = path.join(o.out, "question.json");
   if (!existsSync(run)) {
-    // A run that is just beginning, or was cut off there, has only these.
-    const others = existsSync(o.out) ? readdirSync(o.out).filter((f) => !["lock.db", "lock.db-journal", "question.json.part"].includes(f)) : [];
+    // A run that is just beginning, or was cut off there, has only these; `.DS_Store` is Finder's.
+    const others = existsSync(o.out) ? readdirSync(o.out).filter((f) => !["lock.db", "lock.db-journal", "question.json.part", ".DS_Store"].includes(f)) : [];
     if (others.length) throw new Error(`${o.out} holds other files and no run. Name another folder with --out.`);
     return null;
   }
@@ -376,9 +376,15 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
           found = now;
           option.used = enough(now);
           if (now.near.length) save(path.join(o.out, "documents.json"), now);
-          else ended = { why: "No document that can be read was found.", helps: "Put the question in other words, save videos about it, or check `--collections`: the counts below say why documents were left out." };
+          else {
+            const some = now.leftOut.found > 0;
+            ended = {
+              why: some ? "No document that the search found can be used." : "The search found no document.",
+              helps: `Put the question in other words in a folder of its own (\`--out\`), save videos about it, or check \`--collections\`.${some ? " The counts below say why documents were left out." : ""}`,
+            };
+          }
         } else if (answer !== null) {
-          ended = { why: "The answer with other ways of putting the question could not be read, so no documents were chosen.", helps: "Put the question in other words, in a folder of its own." };
+          ended = { why: "The answer with other ways of putting the question could not be read, so no documents were chosen.", helps: "Run the same command again: it asks the model once more. Or put the question in other words, in a folder of its own (`--out`)." };
         }
       }
       const documents = found?.near.slice(0, option.used) ?? [];
@@ -464,7 +470,9 @@ async function main(): Promise<number> {
   };
   if (v["dry-run"]) {
     if (existsSync(path.join(o.out, "documents.json"))) console.log(`${o.out} holds a list of documents already. What follows is for a new folder.`);
-    const { near, leftOut } = await findDocuments(deps, [question], (question.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 4 || /\p{Lu}/u.test(w.slice(1))));
+    const words = question.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const long = words.filter((w) => w.length > 4 || /\p{Lu}/u.test(w.slice(1)));
+    const { near, leftOut } = await findDocuments(deps, [question], long.length ? long : words);
     const chosen = near.slice(0, documents);
     for (const s of chosen) console.log(`${String(s.text.length).padStart(7)} characters  ${s.title}`);
     const usd = chosen.reduce((sum, s) => sum + mayCost(o.models.collect, collectPrompt(question, s), 1000), 0);

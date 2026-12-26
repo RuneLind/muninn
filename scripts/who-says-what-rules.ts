@@ -90,13 +90,15 @@ function fold(text: string): Folded {
   return folded;
 }
 
+/** A cut, here a line break, through one number of a folded text, which holds no other: `2.⏎5`, `10-⏎20`, `1⏎/3`, `12:⏎30`, `-⏎5`, `1 ⏎000`. */
+const CUT_NUMBER = /\d[.,:/-]?\n[.,:/-]?\d|(?<![\p{L}\p{N}])[.-]\n\d|(?<!\d)\d{1,3}(?: \n|\n )\d{3}(?!\d)/u;
 /** Every place where `words` stand in `text` as whole words, and unless `partOfNumber` as whole numbers: «5 percent» does not stand in «2.5 percent». */
 export function places(text: string, words: string, partOfNumber = false): { from: number; to: number }[] {
   const needle = fold(words).s.trim();
   if (!needle) return [];
   const hay = fold(text);
   const inWord = (a: number) => /[\p{L}\p{N}]/u.test(hay.s[a - 1] ?? "") && /[\p{L}\p{N}]/u.test(hay.s[a] ?? "");
-  const inNumber = (a: number) => !partOfNumber && (/\d[.,]\d/.test(hay.s.slice(Math.max(0, a - 2), a + 1)) || /\d[.,]\d/.test(hay.s.slice(Math.max(0, a - 1), a + 2)));
+  const inNumber = (a: number) => !partOfNumber && CUT_NUMBER.test(`${hay.s.slice(Math.max(0, a - 5), a)}\n${hay.s.slice(a, a + 5)}`);
   const cut = (a: number) => inWord(a) || inNumber(a);
   const out: { from: number; to: number }[] = [];
   for (let k = hay.s.indexOf(needle); k >= 0; k = hay.s.indexOf(needle, k + 1)) {
