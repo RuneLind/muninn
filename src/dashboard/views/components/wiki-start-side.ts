@@ -141,7 +141,7 @@ function paint(side: WikiStartSide, anew = false): void {
     if (anew) el.replaceChildren(now.content);
     else holdDrawn(el, itemOf)(now.content);
     written.set(el, html);
-    // One that went to another day or list is a new element.
+    // One that went to another day, list or place on its line can be a new element.
     if (at && !at.isConnected) [...el.querySelectorAll<HTMLElement>(at.tagName)].find((of) => page(of) === used)?.focus({ preventScroll: true });
   };
   put("notes", side.openNote ? notesHtml(side.openNote, notes.now, allNotePages, lang, deps.hrefOf, notes.late) : "");

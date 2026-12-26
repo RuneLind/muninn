@@ -806,7 +806,7 @@ function adoptJiraFilter(boot: boolean): void {
  *  the filter the reader had before it. Every crumb: the hidden breadcrumb
  *  keeps its old one while the effort page shows its own, and the effort
  *  page's Efforts links go to the same overview. The first page's panel has
- *  links of the same kind, so every path that changes a facet reaches it here. */
+ *  links of the same kind: the chip rows, Back and Forward reach it here. */
 function refreshCrumbHref(): void {
   document.querySelectorAll(".wiki-bc-wiki, #wikiEffortPage [data-effort-home]").forEach((crumb) => crumb.setAttribute("href", currentStartUrl()));
   refreshStartSide();
