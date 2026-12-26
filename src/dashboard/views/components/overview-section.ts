@@ -279,12 +279,12 @@ export function overviewSectionScript(): string {
         runSub = (KIND_LABEL_OV[r0.kind || 'chat'] || 'Run') + (r0.botName ? ' \\u00b7 ' + r0.botName : '');
       }
       var tiles = [
-        { label: 'Messages today', value: st ? st.messagesToday : NONE, sub: 'sent and received' + (st ? ' \\u00b7 ' + fmtTokens(st.totalMessages) + ' total' : '') },
+        { label: 'Messages today', value: st ? st.messagesToday : NONE, sub: 'in and out' + (st ? ' \\u00b7 ' + fmtTokens(st.totalMessages) + ' total' : '') },
         { label: 'Running now', value: runs.length, sub: runSub, tone: runs.length ? 'success' : undefined },
         { label: 'Goals', value: st ? st.activeGoalsCount : NONE, sub: 'active' },
         { label: 'Tasks', value: st ? st.scheduledTasksCount : NONE, sub: 'scheduled' },
         { label: 'Memories', value: st ? fmtTokens(st.memoriesCount) : NONE, sub: 'stored' },
-        { label: 'Tokens \\u00b7 7d', value: st ? fmtTokens(homeTokens7d(st)) : NONE, sub: 'all jobs' }
+        { label: 'Tokens \\u00b7 7d', value: st ? fmtTokens(homeTokens7d(st)) : NONE, sub: 'chat and small jobs' }
       ];
       el.innerHTML = tiles.map(tileHtml).join('');
     }
@@ -463,6 +463,11 @@ export function overviewSectionScript(): string {
     }
 
     var uchartFullShown = false;
+    function drawFullChart() {
+      if (uchartFullShown && lastStats && typeof initChart === 'function') {
+        initChart(lastStats.messagesByDay || [], lastStats.tokensByDay || []);
+      }
+    }
     function toggleUsageChart() {
       var slim = document.getElementById('uchartSlim');
       var full = document.getElementById('uchartFull');
@@ -473,9 +478,7 @@ export function overviewSectionScript(): string {
       full.hidden = !uchartFullShown;
       btn.setAttribute('aria-expanded', uchartFullShown ? 'true' : 'false');
       btn.textContent = uchartFullShown ? 'Slim view' : 'Full breakdown';
-      if (uchartFullShown && lastStats && typeof initChart === 'function') {
-        initChart(lastStats.messagesByDay || [], lastStats.tokensByDay || []);
-      }
+      drawFullChart();
     }
     (function wireUsageToggle() {
       var btn = document.getElementById('uchartToggle');

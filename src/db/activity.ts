@@ -4,6 +4,8 @@ import type { ActivityEvent, ActivityEventType, TimingMetadata } from "../types.
 interface SaveActivityParams {
   /** The event's id, so that the list sent after a restart names it as the open page does. */
   id?: string;
+  /** When it happened, in epoch ms; without one, now. */
+  timestamp?: number;
   type: ActivityEventType;
   userId?: string;
   username?: string;
@@ -17,8 +19,8 @@ interface SaveActivityParams {
 export async function saveActivity(params: SaveActivityParams): Promise<void> {
   const sql = getDb();
   await sql`
-    INSERT INTO activity_log (id, type, user_id, bot_name, username, text, duration_ms, cost_usd, metadata)
-    VALUES (${params.id ?? crypto.randomUUID()}, ${params.type}, ${params.userId ?? null}, ${params.botName ?? null}, ${params.username ?? null}, ${params.text}, ${params.durationMs ?? null}, ${params.costUsd ?? null}, ${
+    INSERT INTO activity_log (id, type, user_id, bot_name, username, text, duration_ms, cost_usd, created_at, metadata)
+    VALUES (${params.id ?? crypto.randomUUID()}, ${params.type}, ${params.userId ?? null}, ${params.botName ?? null}, ${params.username ?? null}, ${params.text}, ${params.durationMs ?? null}, ${params.costUsd ?? null}, ${params.timestamp === undefined ? sql`now()` : new Date(params.timestamp)}, ${
       // `sql.json(...)`, NOT `JSON.stringify(...)`: the string form is encoded a
       // SECOND time on its way into the jsonb column, so every row held a JSON
       // *string* scalar. Every `metadata->>'key'` query in

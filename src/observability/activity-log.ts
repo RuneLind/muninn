@@ -39,6 +39,7 @@ class ActivityLog {
   private events: ActivityEvent[] = [];
   private subscribers = new Set<Subscriber>();
   private dbReady = false;
+  private lastTime = 0;
 
   /** Call after DB is initialized to load persisted events */
   async loadFromDb(): Promise<void> {
@@ -53,10 +54,14 @@ class ActivityLog {
   }
 
   push(type: ActivityEventType, text: string, extra?: Partial<ActivityEvent>) {
+    // One millisecond apart within a burst: the saved rows are sorted by time alone.
+    // Further behind than a second, the clock was set back.
+    const now = Date.now();
+    this.lastTime = this.lastTime >= now && this.lastTime < now + 1000 ? this.lastTime + 1 : now;
     const event: ActivityEvent = {
       id: crypto.randomUUID(),
       type,
-      timestamp: Date.now(),
+      timestamp: this.lastTime,
       text,
       ...extra,
     };
@@ -72,17 +77,7 @@ class ActivityLog {
 
     // Write-through to DB (fire and forget)
     if (this.dbReady) {
-      saveActivity({
-        id: event.id,
-        type: event.type,
-        userId: event.userId,
-        username: event.username,
-        botName: event.botName,
-        text: event.text,
-        durationMs: event.durationMs,
-        costUsd: event.costUsd,
-        metadata: event.metadata,
-      }).catch((err) => {
+      saveActivity(event).catch((err) => {
         log.error("Failed to persist activity event: {error}", { error: loggedError(err) });
       });
     }

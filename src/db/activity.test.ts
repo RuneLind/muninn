@@ -23,6 +23,12 @@ describe("activity", () => {
     expect(events.find((e) => e.text === "without one")!.id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  test("saveActivity keeps the event's own time, and the list is in that order", async () => {
+    const at = Date.now() - 60_000;
+    for (const n of [3, 1, 2]) await saveActivity({ type: "system", text: `at ${n}`, timestamp: at + n });
+    expect((await getRecentActivity(10)).map((e) => [e.text, e.timestamp])).toEqual([1, 2, 3].map((n) => [`at ${n}`, at + n]));
+  });
+
   test("saveActivity with all fields", async () => {
     await saveActivity(makeActivity({
       type: "message_out",

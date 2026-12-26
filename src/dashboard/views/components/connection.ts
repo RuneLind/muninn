@@ -140,8 +140,8 @@ export function connectionScript(): string {
     }
 
     // /api/stats for the chosen bot. An answer is drawn unless a later one for
-    // that bot is on the page already or another bot has been chosen since; says
-    // if it was. A failed read changes nothing, but takes another bot's numbers away.
+    // that bot is on the page already or another bot has been chosen since.
+    // A failed read changes nothing, but takes another bot's numbers away.
     let statsAsked = 0;
     let statsDrawn = 0;
     let statsBot = null; // whose numbers are on the page
@@ -152,20 +152,21 @@ export function connectionScript(): string {
         const res = await fetch('/api/stats' + botParam(), { signal });
         if (!res.ok) throw new Error('/api/stats answered ' + res.status);
         const stats = await res.json();
-        if (bot !== selectedBot || (bot === statsBot && mySeq < statsDrawn)) return false;
+        if (bot !== selectedBot || (bot === statsBot && mySeq < statsDrawn)) return;
+        const firstForBot = bot !== statsBot;
         statsDrawn = mySeq;
         statsBot = bot;
         lastStats = stats;
         renderOverviewTiles();
         renderSlimChart(stats);
-        return true;
+        // Not for every answer: each drawing replays its animation.
+        if (firstForBot) drawFullChart();
       } catch (err) {
         console.error('Failed to read stats:', err);
         if (bot === selectedBot && bot !== statsBot) {
           statsBot = null;
           clearStats();
         }
-        return false;
       }
     }
 
@@ -324,9 +325,8 @@ export function connectionScript(): string {
 
     // --- Periodic Refresh ---
     async function refreshStats() {
-      if (await loadStats() && uchartFullShown && typeof initChart === 'function') {
-        initChart(lastStats.messagesByDay || [], lastStats.tokensByDay || []);
-      }
+      await loadStats();
+      drawFullChart(); // also when a live read's newer answer is on the page already
       loadAttention();
     }
 

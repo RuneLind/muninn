@@ -67,7 +67,8 @@ async function start(): Promise<void> {
       DASHBOARD_HOST: "127.0.0.1",
       SCHEDULER_ENABLED: "false",
       MUNINN_BOTS_DIR: botsRoot,
-      KNOWLEDGE_API_URL: "http://127.0.0.1:1",
+      KNOWLEDGE_API_URL: "http://127.0.0.1:9",
+      CLAUDE_USAGE_URL: "http://127.0.0.1:9",
     },
     stdio: "ignore",
   });
@@ -218,6 +219,27 @@ async function shows(page: Page, text: string): Promise<void> {
   await expect(page.locator("#uchartSlim")).not.toContainText("No usage data yet");
 }
 
+/** The chart library comes from a CDN; this stands in for it: what each chart was given, and how many are there. */
+async function charts(page: Page): Promise<{ drawn: () => Promise<number[]>; there: () => Promise<number> }> {
+  await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+  await page.addInitScript(() => {
+    const chart = { drawn: [] as number[], there: 0 };
+    Object.assign(window, {
+      chart,
+      Chart: class {
+        constructor(_: unknown, config: { data: { datasets: { data: number[] }[] } }) {
+          chart.drawn.push(config.data.datasets[0]!.data.at(-1)!);
+          chart.there++;
+        }
+        destroy() {
+          chart.there--;
+        }
+      },
+    });
+  });
+  return { drawn: () => page.evaluate("chart.drawn"), there: () => page.evaluate("chart.there") };
+}
+
 /** The live `stats` events the page is given: how many so far, and one more. Call before `open`. */
 async function liveEvents(page: Page): Promise<{ count: () => Promise<number>; send: () => Promise<void> }> {
   await page.addInitScript(() => {
@@ -297,7 +319,7 @@ test("nothing is written as 0", async ({ page }) => {
   for (const label of ["Messages today", "Running now", "Goals", "Tasks", "Memories", "Tokens · 7d"]) {
     await expect(value(page, label)).toHaveText("0");
   }
-  await expect(tile(page, "Messages today").locator(".s-tile-sub")).toHaveText("sent and received · 0 total");
+  await expect(tile(page, "Messages today").locator(".s-tile-sub")).toHaveText("in and out · 0 total");
 });
 
 test("each event is in the list once, newest on top: the stream first, a turn while the page's own read is out", async ({ page }) => {
@@ -390,7 +412,7 @@ for (const [name, bot] of [["one bot", HARBOUR], ["all bots", ""]] as const) {
     await expect.poll(() => told.at(-1), { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
     await expect.poll(async () => (await value(page, "Messages today").textContent()) === String(told.at(-1))).toBe(true);
     if (bot) expect(told.at(-1)).toBe(await stored(bot));
-    await expect(tile(page, "Messages today").locator(".s-tile-sub")).toHaveText(/^sent and received · \S+ total$/);
+    await expect(tile(page, "Messages today").locator(".s-tile-sub")).toHaveText(/^in and out · \S+ total$/);
   });
 }
 
@@ -438,10 +460,7 @@ test("a failed read of the numbers changes nothing, and an older good answer aft
 });
 
 test("a bot whose numbers cannot be read shows «–» and no chart, not the earlier bot's, and the other panels are filled", async ({ page }) => {
-  await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
-  await page.addInitScript(() => {
-    Object.assign(window, { Chart: class { constructor() { Object.assign(window, { charts: 1 }); } destroy() { Object.assign(window, { charts: 0 }); } } });
-  });
+  const { there } = await charts(page);
   const reads = await statsReads(page);
   await open(page, MEADOW);
   await expect.poll(() => reads.length).toBe(1);
@@ -454,14 +473,14 @@ test("a bot whose numbers cannot be read shows «–» and no chart, not the ear
   await reads[1]!.fulfill(numbers(5));
   await shows(page, "5");
   await page.getByRole("button", { name: "Full breakdown" }).click();
-  expect(await page.evaluate("charts")).toBe(1);
+  expect(await there()).toBe(1);
 
   await expect(page.locator("#usersCount")).toHaveText("0");
   await pill(page, HARBOUR).click();
   await expect.poll(() => reads.length).toBe(3);
   await drawn(page, () => reads[2]!.fulfill(FAILED));
   await shows(page, "–");
-  expect(await page.evaluate("charts")).toBe(0);
+  expect(await there()).toBe(0);
   await expect(page.locator("#usersCount")).toHaveText("1");
 
   // A bot left before its read fails takes nothing from the one chosen now.
@@ -473,6 +492,76 @@ test("a bot whose numbers cannot be read shows «–» and no chart, not the ear
   await reads[3]!.fulfill(FAILED);
   await settle(page);
   await shows(page, "7");
+});
+
+test("the open full chart is drawn each minute, from newer numbers when a live read came first", async ({ page }) => {
+  const { drawn } = await charts(page);
+  const { reads, send, after } = await still(page);
+  await page.getByRole("button", { name: "Full breakdown" }).click();
+  await after(60_000, 1);
+  await send();
+  await after(3_000, 2);
+  await reads[1]!.fulfill(numbers(3));
+  await shows(page, "3");
+  expect(await drawn()).toEqual([1]);
+  await reads[0]!.fulfill(numbers(2));
+  await settle(page);
+  await shows(page, "3");
+  expect(await drawn()).toEqual([1, 3]);
+});
+
+test("the open full chart is drawn for a newly chosen bot when its numbers come, also when its first read failed", async ({ page }) => {
+  const { drawn, there } = await charts(page);
+  const { reads, send, after, answerLast } = await still(page);
+  await page.getByRole("button", { name: "Full breakdown" }).click();
+  await pill(page, MEADOW).click();
+  await expect.poll(() => reads.length).toBe(1);
+  expect(await drawn()).toEqual([1]);
+  await answerLast(2);
+  expect(await drawn()).toEqual([1, 2]);
+  await send();
+  await after(3_000, 2);
+  await answerLast(3);
+  await shows(page, "3");
+  expect(await drawn()).toEqual([1, 2]);
+
+  await pill(page, QUIET).click();
+  await expect.poll(() => reads.length).toBe(3);
+  await reads[2]!.fulfill(FAILED);
+  await settle(page);
+  expect(await there()).toBe(0);
+  await send();
+  await after(3_000, 4);
+  await answerLast(4);
+  expect(await drawn()).toEqual([1, 2, 4]);
+  expect(await there()).toBe(1);
+});
+
+test("«Running now» and the «Now» card change together when a bot is chosen, before any read has answered", async ({ page }) => {
+  const run = { requestId: "r1", kind: "chat", botName: HARBOUR, startedAt: Date.now() };
+  const next = { name: "Tide table", kind: "watcher", bot: HARBOUR, nextRunAt: Date.now() + 600_000 };
+  await page.route("**/api/events", (route) => route.fulfill({ contentType: "text/event-stream", body: `event: agent_runs\ndata: ${JSON.stringify([run])}\n\n` }));
+  await page.route("**/api/agents/overview", (route) => route.fulfill({ json: { upNext: [next] } }));
+  await open(page);
+  const both = () => page.evaluate(() => [...document.querySelectorAll("#overviewTiles .s-tile")].filter((t) => t.textContent!.startsWith("Running now")).map((t) => t.querySelector(".s-tile-value")!.textContent).concat(document.getElementById("nowSub")!.textContent));
+  await expect.poll(both).toEqual(["1", "1 running · 1 up next"]);
+  await page.route(/\/api\/.*\?bot=/, () => {}); // never answered
+  await pill(page, QUIET).click();
+  expect(await both()).toEqual(["0", "0 running · 0 up next"]);
+  await pill(page, HARBOUR).click();
+  expect(await both()).toEqual(["1", "1 running · 1 up next"]);
+});
+
+test("the tiles take three rows on a phone", async ({ page }) => {
+  await page.route("**/api/stats*", (route) => route.fulfill({ json: { ...numbers(42).json, totalMessages: 16_900, memoriesCount: 1_200, tokensByDay: [{ date: "2026-01-05", mainTokens: 7_300_000 }] } }));
+  await open(page, QUIET);
+  await expect(tile(page, "Messages today").locator(".s-tile-sub")).toHaveText(/16\.9k total$/);
+  const rows: Record<number, number> = {};
+  for (const width of [360, 375, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    rows[width] = await page.locator("#overviewTiles .s-tile").evaluateAll((tiles) => new Set(tiles.map((t) => t.getBoundingClientRect().top)).size);
+  }
+  expect(rows).toEqual({ 360: 3, 375: 3, 390: 3 });
 });
 
 test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {
