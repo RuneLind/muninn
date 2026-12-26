@@ -28,6 +28,8 @@ import { sendDueDigests, type DigestStepResult } from "./digest-sender.ts";
 setupTestDb();
 
 const USER = "4242";
+/** Comes after {@link USER} in a tick. */
+const OTHER = "4343";
 /** Local time in Oslo. */
 const june = (day: number, clock: string) => Date.parse(`2026-06-${String(day).padStart(2, "0")}T${clock}:00+02:00`);
 const NOW = june(10, "13:00");
@@ -100,12 +102,16 @@ async function told(source: string, at: number, content = "earlier"): Promise<vo
   const id = await messages.saveMessage({ userId: USER, botName, role: "assistant", content, source });
   await getDb()`UPDATE messages SET created_at = ${new Date(at)} WHERE id = ${id}`;
 }
-/** One alert that waits, and one digest step at `now`. Rows are stored as at `now`. */
-async function digest(now = NOW, b = bot()): Promise<DigestStepResult> {
-  const w = makeWatcher({ userId: USER, botName, name: "Harbour mail" });
+/** One alert that waits at `now`. */
+async function alert(now: number, userId = USER): Promise<void> {
+  const w = makeWatcher({ userId, botName, name: "Harbour mail" });
   const id = await saveWatcher(w);
   await heldAlerts.holdAlerts({ ...w, id }, [{ id: `a${now}`, summary: "Berth 4", urgency: "low" }]);
   await getDb()`UPDATE held_alerts SET queued_at = ${new Date(now - 60_000)} WHERE watcher_id = ${id}`;
+}
+/** One alert that waits, and one digest step at `now`. Rows are stored as at `now`. */
+async function digest(now = NOW, b = bot()): Promise<DigestStepResult> {
+  await alert(now);
   return step(now, b);
 }
 async function step(now: number, b = bot()): Promise<DigestStepResult> {
@@ -178,6 +184,31 @@ describe("before the digest", () => {
     await Promise.all([digest(), digest(NOW + 1)]);
     expect(order()[0]).toBe("Cranes");
     expect(order().filter((s) => s === "Cranes")).toHaveLength(1);
+  });
+
+  const photosTo = async () => (await stored()).map((r) => r.user_id).sort();
+  test("two owners of one bot: each gets the photo, and both are counted", async () => {
+    await save("Cranes");
+    await alert(NOW, OTHER);
+    expect(await digest()).toMatchObject({ digests: 2, photos: 2 });
+    expect(order()).toEqual(["Cranes", "digest", "Cranes", "digest"]);
+    expect(await photosTo()).toEqual([USER, OTHER]);
+  });
+  test("a step for one owner while another's photo is on its way: each gets the photo", async () => {
+    await save("Cranes");
+    await alert(NOW, OTHER);
+    const [onItsWay, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let asked = 0;
+    photo = async () => {
+      if (++asked === 2) return second.resolve();
+      onItsWay.resolve();
+      await Promise.race([second.promise, Bun.sleep(1000)]);
+    };
+    const first = step(NOW);
+    await onItsWay.promise;
+    const results = await Promise.all([first, digest()]);
+    expect(results.map((r) => r.photos)).toEqual([1, 1]);
+    expect(await photosTo()).toEqual([USER, OTHER]);
   });
 
   test.each<[string, Partial<NonNullable<BotConfig["alertDigest"]>> | undefined]>([["off", {}], ["false", { bestSave: false }]])("switched %s: no query and no photo", async (_, over) => {
@@ -282,6 +313,8 @@ describe("the window", () => {
     ["24 hours with no digest before", null, NOW - 23 * H, true],
     ["not more than 24 hours then", null, NOW - 25 * H, false],
     ["nothing after now", null, NOW + 1000, false],
+    ["the first moment is in it", june(10, "08:20"), june(10, "08:00"), true],
+    ["now is not", null, NOW, false],
     ["from the slot of the last digest, not from when it was sent", june(10, "08:20"), june(10, "08:10"), true],
     ["not from before that slot", june(10, "08:20"), june(10, "07:59"), false],
   ])("%s", async (_, lastDigest, at, sentIt) => {
@@ -355,6 +388,17 @@ describe("once", () => {
     expect(order()).toEqual(["Cranes", "digest"]);
   });
 
+  test("what is remembered without a row also ends after 14 days", async () => {
+    await save("Cranes");
+    beforeRow(() => Promise.reject(new Error("invented")));
+    await digest();
+    for (const day of [23, 25]) {
+      await getDb()`UPDATE wiki_proposals SET resolved_at = ${new Date(june(day, "12:00"))}`;
+      await digest(june(day, "13:00"));
+    }
+    expect(order()).toEqual(["Cranes", "digest", "digest", "Cranes", "digest"]);
+  });
+
   test.each<[string, () => Error]>([
     ["Telegram refused it", refusal],
     ["Telegram asked for a wait", () => refusal(429)],
@@ -376,6 +420,7 @@ describe("once", () => {
   test.each<[string, () => Error]>([
     ["the connection closed", () => socketError("ECONNRESET")],
     ["a 502 as a web page", () => noAnswer(new SyntaxError("invented"))],
+    ["a 500 from Telegram", () => refusal(500)],
     ["a 502 from Telegram", () => refusal(502)],
   ])("a photo that may have arrived is not sent again: %s", async (_, error) => {
     await save("Cranes");

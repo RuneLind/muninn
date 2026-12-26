@@ -257,7 +257,7 @@ export interface AlertDigestConfig {
   slots: string[];
   /** Tell a story about X once, also when another post is about it; absent, only a repeated link is dropped. */
   oncePerStory?: boolean;
-  /** Send the best save since the digest before as a silent photo just before each digest. */
+  /** Just before each digest, send the best saved video whose wiki page was added since the digest before, as a silent photo. */
   bestSave?: boolean;
 }
 

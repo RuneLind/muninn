@@ -40,6 +40,7 @@ describe("the opening", () => {
     expect(sentence(150)).toHaveLength(150);
     expect(read(`${sentence(150)} ${sentence(147)} ${sentence(30)}`)[1]).toBe(`${sentence(150)} ${sentence(147)}`);
     expect(read(`${sentence(150)} ${sentence(153)}`)[1]).toBe(sentence(150));
+    expect(read(`${sentence(150)} ${sentence(201)} ${sentence(30)}`)[1]).toBe(sentence(150));
   });
   test("a longer first sentence is cut at a word", () => {
     const text = read(`Harbour ${"crane, ".repeat(80)}end.`)[1]!;
@@ -50,6 +51,7 @@ describe("the opening", () => {
   test("one endless word is cut too", () => expect(read("a".repeat(900))[1]).toHaveLength(300));
   test.each<[string, string, string]>([
     ["an initial", "by Nora B.", "Harbour"],
+    ["an initial that is not in A–Z", "by Nora Ø.", "Harbour"],
     ["an initial in quotes", "by «Nora B.»", "Harbour"],
     ["capitals with full stops", "in the U.S.", "Congress"],
     ["No. before a number", "with crane No.", "5"],
@@ -60,7 +62,7 @@ describe("the opening", () => {
     expect(cut).toStartWith(`A film ${name} ${next} crane`);
     expect(cut).toEndWith("crane…");
   });
-  test.each(["The crew says No.", "The crane is called NASA.", "It has 5 m."])("«%s» is an end", (first) => {
+  test.each(["The crew says No.", "The crane is called NASA.", "It has 5 m.", "This is the model 5B."])("«%s» is an end", (first) => {
     expect(read(`${first} Then ${"crane ".repeat(60)}end.`)[1]).toBe(first);
   });
   test("links, bold and code become their words", () => {
@@ -84,6 +86,7 @@ test("a mark that would end the title's bold early goes", () => {
 test("links and code in a title become their words", () => {
   expect(caption("A.", "The [[Big Crane|crane]] is `tall`")).toStartWith("**The crane is tall**\n");
 });
+test("a title is not cut inside an emoji", () => expect(read("A.", `${"a".repeat(198)}🚢${"b".repeat(9)}`)[0]).toBe(`${"a".repeat(198)}…`));
 test("signs in a title are kept", () => expect(read("A.", "Cranes & 5 < 6 * 7")[0]).toBe("Cranes & 5 < 6 * 7"));
 
 test("never more than Telegram's 1,024 characters", () => {
