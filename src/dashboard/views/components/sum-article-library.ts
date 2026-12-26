@@ -24,6 +24,7 @@ import {
   DOC_PANEL_RERUN_STATUS_ID,
   DOC_PANEL_COPY_LINK_ID,
   DOC_PANEL_MORE_WRAP_ID,
+  docPanelFocusScript,
 } from "./doc-panel.ts";
 import { SHARE_DIALOG_ID, summaryShareTargetScript } from "./wiki-share-dialog.ts";
 import { SIMILAR_CHUNK_CHARS, SIMILAR_DEBOUNCE_MS } from "./sum-reader.ts";
@@ -275,6 +276,7 @@ export function sumArticleLibraryHtml(): string {
 export function sumArticleLibraryScript(): string {
   return `
     ${docPanelMenuScript()}
+    ${docPanelFocusScript()}
 
     // A summary's \`url\` is stored data of any scheme: a live href only when safe.
     var sumSafeHref = ${isSafeLinkHref.toString()};
@@ -430,8 +432,7 @@ export function sumArticleLibraryScript(): string {
       handOffRerunStream();
       closeDocPanelMenus(false);
       setRerunStatus('');
-      document.getElementById('docOverlay').classList.remove('visible');
-      document.body.style.overflow = '';
+      hideDocPanel();
     }
     /**
      * Is something up over the doc panel that owns the keyboard? The share
@@ -1364,7 +1365,6 @@ export function sumArticleLibraryScript(): string {
       // ▶ Find on YouTube: shown only on a registered youtube document.
       if (typeof sumDiscoverOnOpen === 'function') sumDiscoverOnOpen(docId, _shareDoc ? source : null, null);
 
-      var overlay = document.getElementById('docOverlay');
       var titleEl = document.getElementById('docPanelTitle');
       var linksEl = document.getElementById('docPanelLinks');
       var bodyEl = document.getElementById('docPanelBody');
@@ -1423,8 +1423,7 @@ export function sumArticleLibraryScript(): string {
       document.getElementById('docSimilarPanel').innerHTML =
         '<h4>Similar Articles</h4>' +
         '<div style="color:var(--text-dim);font-size:12px;">Searching...</div>';
-      overlay.classList.add('visible');
-      document.body.style.overflow = 'hidden';
+      showDocPanel();
       bodyEl.scrollTop = 0;
 
       // Left column: move .current in the Latest rail (built on first open).
