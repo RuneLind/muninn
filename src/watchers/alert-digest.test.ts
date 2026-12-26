@@ -204,29 +204,39 @@ describe("buildAlertDigest: failed test runs", () => {
     expect(mailLines([...others, ...Array.from({ length: 3 }, (_, k) => failed(`${long}${k}`))])[0]).toMatch(/^🟡 Tests failed 11 times in harbour: «Read [^»]*…» \(3\), «0 [^»]*…» \(2\) and 6 more$/);
   });
 
-  test("the text a name is counted by is the text on the line", () => {
-    for (const [titles, names] of <[string[], string][]>[
-      [["*a", "a*"], "«a» (2)"],
-      [["Allow *.ts files", "Allow .ts* files"], "«Allow .ts files» (2)"],
-      [["https://example.com/b", "http<b></b>s://example.com/q"], "«example.com» (2)"],
-      [["*a", "b*"], "«a», «b»"],
-      [["a**b", "c~~d", "e`f", "c**d", "e~~f", "g`h"], "«cd» (2), «ef» (2), «ab», «gh»"],
-      [["by_c", "2*3", "a__b", "c*d", "~5 crates"], "«by_c», «2*3», «a__b», «c*d», «~5 crates»"],
-      [["<Pill>a", "b</Pill>"], "«<Pill>a», «b< /Pill>»"],
-      [["see <https://x:tide", "b>c"], "«see < https://x:tide», «b>c»"],
-      [['<Pill tone="a', 'b"/>c'], '«<Pill tone="a», «b"/ >c»'],
-    ]) {
-      const { markdown, html } = digest(titles.map((t) => failed(t)));
-      const line = `🟡 Tests failed ${titles.length} times in harbour: ${names}`;
-      expect(markdown).toEndWith(`\n${line}`);
-      expect(stripHtml(html)).toEndWith(`\n${line}`);
-    }
+  for (const [titles, names] of <[string[], string][]>[
+    // Two names that make formatting together: then no name keeps its marks.
+    [["*a", "a*"], "«a» (2)"],
+    [["Allow *.ts files", "Allow .ts* files"], "«Allow .ts files» (2)"],
+    [["*a", "b*"], "«a», «b»"],
+    [["_a", "b_", "by_c"], "«a», «b», «by_c»"],
+    [["a**b", "c~~d", "e`f", "c**d", "e~~f", "g`h"], "«c d» (2), «e f» (2), «a b», «g h»"],
+    [["<Pill>a", "b</Pill>"], "«Pill a», «b /Pill»"],
+    [['<Pill tone="a', 'b"/>c'], '«Pill tone="a», «b"/ c»'],
+    [['<a href="x', 'y" >z', 'y">z'], '«y" z» (2), «a href="x»'],
+    [["see <https://x:tide", "b>c"], "«see https://x:tide», «b c»"],
+    // Two that do not: each stays as it is.
+    [["*a", "b"], "«*a», «b»"],
+    [["by_c", "2*3", "a__b", "c*d", "~5 crates"], "«by_c», «2*3», «a__b», «c*d», «~5 crates»"],
+    [["https://example.com/b", "http<b></b>s://example.com/q"], "«example.com», «https://example.com/q»"],
+  ]) test(`the text a name is counted by is the text on the line: ${titles.join(" and ")}`, () => {
+    const { markdown, html } = digest(titles.map((t) => failed(t)));
+    const line = `🟡 Tests failed ${titles.length} times in harbour: ${names}`;
+    for (const text of [markdown, stripHtml(html), stripHtml(formatWebHtml(markdown!))]) expect(text).toEndWith(`\n${line}`);
+  });
+
+  test("a repository's name is cleaned with the names after it", () => {
     expect(mailLines(["fix_", "fix"].map((t) => failed(t, { pr: false, repo: "example/_harbour" })))).toEqual(["🟡 Tests failed 2 times in harbour: fix (2)"]);
-    // Two repositories that read alike are told apart by their owner.
-    expect(mailLines([failed("main", { pr: false, repo: "example/_harbour" }), failed("main", { pr: false, repo: "guest/harbour" })])).toEqual([
-      "🟡 Tests failed 2 times: example/harbour main, guest/harbour main",
+    // Two repositories that then read alike are told apart by their owner.
+    expect(mailLines([failed("fix_", { pr: false, repo: "example/_harbour" }), failed("fix", { pr: false, repo: "guest/harbour" })])).toEqual([
+      "🟡 Tests failed 2 times: example/harbour fix, guest/harbour fix",
     ]);
   });
+
+  for (const title of [
+    "Close </Fold> early", 'Allow <img src="x"/> tag', "2**8 berths", "SELECT * FROM quay", "Berth 5 * 3 metres", "Fix __init__.py import", "Fiks på_land og sjø_vei",
+  ]) test(`a title that makes no formatting reads as it was written: ${title}`, () =>
+    expect(digest([failed(title)]).markdown).toEndWith(`\n🟡 Tests failed once in harbour: «${title}»`));
 
   test("two titles share what a repository's name leaves; one alone has all of it", () => {
     const shared = "Read the tide table before the crane is moved to the ";
@@ -241,6 +251,24 @@ describe("buildAlertDigest: failed test runs", () => {
       for (const name of names) expect(name.length).toBeWithin(room - 5, room + 1);
       expect(mailLines([failed(north!, over)])[0]!.length).toBeGreaterThan(235);
     }
+  });
+
+  test("two titles are cut to 20 characters, and no shorter, before one is left out", () => {
+    const line = (repo: number) => mailLines(["a", "b"].map((c) => failed(c.repeat(30), { repo: `example/${c.repeat(repo)}` })))[0]!;
+    expect(line(83)).toEndWith(` «${"a".repeat(19)}…», ${"b".repeat(83)} «${"b".repeat(19)}…»`);
+    expect(line(84)).toEndWith(` «${"a".repeat(30)}» and 1 more`);
+  });
+
+  test("a cut never leaves half an emoji", () => {
+    const ships = (n: number) => `«${"🚢".repeat(n)}…»`;
+    expect(mailLines([failed("🚢".repeat(50)), failed("Tide")])[0]).toEndWith(`: ${ships(44)}, «Tide»`);
+    expect(mailLines([failed("🚢".repeat(50)), failed("Tide"), failed("Quay")])[0]).toEndWith(`: ${ships(29)}, «Tide», «Quay»`);
+  });
+
+  test("three names may fill the line to its last character", () => {
+    const [line] = mailLines(["a", "b", "c"].map((c) => failed(c.repeat(60), { repo: `example/${"h".repeat(21)}` })));
+    expect(line).toEndWith(`«${"c".repeat(60)}»`);
+    expect(line!.length).toBe(240);
   });
 
   test("a name that does not fit is skipped for one that does", () => {

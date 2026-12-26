@@ -188,9 +188,18 @@ function failedTestRun({ watcherType, sender, subject }: DigestAlert): FailedRun
 /** Room for a name on the failed-run line: of three or more, of two, and the least two are cut to. */
 const [RUN_NAME, RUN_NAME_OF_TWO, RUN_NAME_LEAST] = [60, 90, 20];
 
-/** All of a digest's failed test runs as one line: branches first, then by how often. */
+/** All of a digest's failed test runs as one line. */
 function failedRunsLine(runs: ReadonlyMap<DigestAlert, FailedRun>): string {
-  const all = [...runs.values()].map((r) => ({ ...r, repo: r.repo.split("/").map((s) => nameText(s, 100)).join("/"), title: nameText(r.title, MAX_LINE) }));
+  const line = runsLine(runs, (text) => text);
+  if (plain(line) === line) return line;
+  // Marks in two names pair, as in `*a` and `b*`. Then no name keeps any, except a `_` inside a word.
+  return runsLine(runs, (text) => text.replace(/[*~`<>]+|(?<!\w)_+|_+(?!\w)/g, " ").replace(/ +/g, " ").trim());
+}
+
+/** The line with each name through `clean` before it is cut and counted: branches first, then by how often. */
+function runsLine(runs: ReadonlyMap<DigestAlert, FailedRun>, clean: (text: string) => string): string {
+  const name = (raw: string, max: number) => clean(lineText(raw, max)) || "untitled";
+  const all = [...runs.values()].map((r) => ({ ...r, repo: r.repo.split("/").map((s) => name(s, 100)).join("/"), title: name(r.title, MAX_LINE) }));
   const repos = [...new Set(all.map((r) => r.repo))];
   const short = (repo: string) => repo.split("/")[1]!;
   // Two owners can each have a repository of one name.
@@ -217,16 +226,6 @@ function failedRunsLine(runs: ReadonlyMap<DigestAlert, FailedRun>): string {
     if ((longer + more(rest - n)).length <= MAX_LINE) [line, rest] = [longer, rest - n];
   }
   return line ? line + more(rest) : `${failed} in ${repos.length} repositories`;
-}
-
-/** A name that is formatting neither alone nor together with the next one. */
-function nameText(raw: string, max: number): string {
-  // A mark inside a word stays, as in `by_c`; so does a lone `~`.
-  const text = lineText(raw, max).replace(/[*_~`]+/g, (run, at: number, t: string) =>
-    run === "~" || (/^(?:\*|_+)$/.test(run) && /\w/.test(t[at - 1] ?? "") && /\w/.test(t[at + run.length] ?? "")) ? run : "");
-  if (text !== raw) return nameText(text, max);
-  // A component or an address opened in one name must not end in another.
-  return text.replace(/<(?=\/[A-Z]|https?:)|"\s*\/(?=>)/g, "$& ") || "untitled";
 }
 
 /** A model's or a sender's text as at most `max` characters of one line that renders as written. */
