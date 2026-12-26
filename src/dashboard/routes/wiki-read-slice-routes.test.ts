@@ -93,10 +93,13 @@ describe("wiki read slice — routes", () => {
 
   test("nais: a writable wiki is unknown to every read route", async () => {
     const app = appFor("nais");
-    for (const url of reads("rwwiki")) {
+    const unknown = reads("no-such-wiki");
+    for (const [i, url] of reads("rwwiki").entries()) {
       const res = await app.request(url);
       expect(`${url} → ${res.status}`).toBe(`${url} → 404`);
-      expect(await res.text(), url).toContain("no wiki configured for that name");
+      const says = await res.text();
+      expect(says, url).toContain("no wiki configured for that name");
+      expect(says, url).toBe(await (await app.request(unknown[i]!)).text());
     }
     const listing = (await (await app.request("/api/wiki/pages?wiki=rwwiki")).json()) as { pages: unknown[]; error?: string };
     expect(listing.pages).toEqual([]);

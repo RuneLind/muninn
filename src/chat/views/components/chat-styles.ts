@@ -130,6 +130,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .thread-item-dot.peer { border-color: var(--accent-light); }
     .thread-item-dot.paused { border-color: #f0883e; background: #f0883e; }
     .thread-item-name {
+      padding: 0;
+      border: 0;
+      background: none;
+      text-align: left;
+      line-height: inherit;
+      cursor: pointer;
       font-family: var(--mono);
       font-size: 12px;
       color: var(--text-secondary);
@@ -192,8 +198,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       pointer-events: none;
       transition: opacity 0.15s, background 0.15s, color 0.15s;
     }
-    .thread-item:hover .thread-item-time { opacity: 0; }
-    .thread-item:hover .thread-item-delete { opacity: 1; pointer-events: auto; }
+    .thread-item:is(:hover, :has(:focus-visible)) .thread-item-time { opacity: 0; }
+    .thread-item:is(:hover, :has(:focus-visible)) .thread-item-delete { opacity: 1; pointer-events: auto; }
+    /* The name's own ring would be cut with its text. */
+    .thread-item-name:focus-visible { outline: none; }
+    .thread-item:has(.thread-item-name:focus-visible) { outline: 2px solid var(--accent-light); outline-offset: -2px; }
+    .thread-item-delete:focus-visible { outline: 2px solid var(--accent-light); }
     .thread-item-delete:hover { background: color-mix(in srgb, #e53935 16%, transparent); color: #ff6b66; }
 
     /* Chat */

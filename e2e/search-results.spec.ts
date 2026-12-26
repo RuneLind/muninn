@@ -388,3 +388,28 @@ test("a line break in the address is a space and the spaces around its words go,
   await expect.poll(() => asked.length).toBe(2);
   expect(await page.evaluate(() => history.length)).toBe(entries);
 });
+
+test("a document opened from a result has the focus, gives it back, and Enter held down does not open it again", async ({ page }) => {
+  await stubHuginn(page, { reranked: true, rows: ROWS.map((r, i) => ({ ...r, id: `${i}.md` })) });
+  await page.route("**/api/search/document/**", (r) => r.fulfill({ json: { text: "Neap tide", metadata: {} } }));
+  await page.goto("/search?q=tide");
+  const link = page.locator(".index-link").nth(1);
+  const panel = page.locator("#docOverlay");
+  await link.press("Enter");
+  await expect(page.locator("#docPanelBody")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(link).toBeFocused();
+  // Held down on Back, whose close puts the focus on the link.
+  await link.press("Enter");
+  await page.locator(".doc-panel-close").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(panel).toBeHidden();
+  await expect(link).toBeFocused();
+  // A new search has the focus in its field, and keeps it there.
+  await link.press("Enter");
+  await expect(panel).toBeVisible();
+  await search(page, "quay");
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#searchInput")).toBeFocused();
+});

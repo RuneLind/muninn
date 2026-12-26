@@ -15,6 +15,7 @@ import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, without
 import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { FIELDS, pageFrame, type PageOutcome } from "./source-panel-page.ts";
 import { SOURCE_PANEL_NARROW, THREADS_NARROW } from "./source-panel-styles.ts";
+import { textAtTop } from "./text-at-top.ts";
 import { checkLine, PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
 
 /** One answer's check, as `source-checks.ts` keeps it. */
@@ -183,6 +184,14 @@ export function makeSourcePanel(host: Host) {
     (node ?? document.getElementById("chatInput"))?.focus({ preventScroll: true });
   }
 
+  /** Nothing the reader was at is left: «+ New Thread», the button that opens the list it stands in, or an open drawer's own. */
+  function focusThreads(): void {
+    for (const node of [document.getElementById("newThreadBtn"), document.getElementById("threadsBtn"), ...layout.querySelectorAll<HTMLElement>(".drawer-shut")]) {
+      node?.focus({ preventScroll: true });
+      if (node && document.activeElement === node) return;
+    }
+  }
+
   function hidePage(): void {
     frame.close();
     keepMark(() => {
@@ -318,10 +327,11 @@ export function makeSourcePanel(host: Host) {
     const box = chat.getBoundingClientRect();
     const seen = (n: Element) => n.getBoundingClientRect().bottom > box.top && n.getBoundingClientRect().top < box.bottom;
     const slot = pressed && slotOf(pressed);
-    const anchor = slot && seen(slot) ? slot : [...chat.querySelectorAll(".src-slot")].find(seen) ?? answers().find(seen);
+    const anchor = slot && seen(slot) ? slot : [...chat.querySelectorAll(".src-slot")].find(seen);
     const was = anchor?.getBoundingClientRect().top;
+    const moved = textAtTop(chat);
     change();
-    if (anchor && was !== undefined) chat.scrollTop += anchor.getBoundingClientRect().top - was;
+    chat.scrollTop += (anchor ? anchor.getBoundingClientRect().top - was! : moved()) ?? 0;
   }
 
   /** The card under the paragraph: drawn again when it would say something else, taken away when it has nothing to say. */
@@ -350,7 +360,10 @@ export function makeSourcePanel(host: Host) {
     if (part !== null) focusPart(inline, part);
   }
 
-  /** Makes all that the panel shows fit the answers and checks that are there now. */
+  /**
+   * Makes all that the panel shows fit the answers and checks that are there now.
+   * Called under `keepPlace` (`page.ts`), which has the last word on where the text stands.
+   */
   function renew(): void {
     if (pressed && !slotOf(pressed)?.querySelector("button")) {
       const { id } = pressed;
@@ -452,19 +465,32 @@ export function makeSourcePanel(host: Host) {
     else if (pressed && ours) release();
   });
 
-  // The browser takes the focus from a card as soon as its column is hidden, before «change» is heard.
-  let cardHadFocus = false;
-  document.addEventListener("focusin", (e) => { cardHadFocus = !!(e.target as Element).closest?.(".src-card, .src-without"); });
+  // The browser takes the focus from what a new width hides, before «change» is heard. What the reader left by a press still shows.
+  let hadFocus: Element | null = null;
+  const shows = (node: Element) => node.checkVisibility?.({ visibilityProperty: true }) ?? true;
+  document.addEventListener("focusin", (e) => { hadFocus = e.target as Element; });
+  document.addEventListener("focusout", (e) => { if (document.activeElement === document.body && shows(e.target as Element)) hadFocus = null; });
+
+  /** The new width hides what had the focus in a column, or the column's button: the focus goes to the other one of the two. */
+  function focusColumn(): void {
+    const at = hadFocus;
+    const drawer = at && !shows(at) && drawers.find((d) => d.column.contains(at) || d.button === at);
+    if (!drawer) return;
+    if (drawer.column !== side) focusThreads();
+    else if (isNarrow()) drawer.button?.focus();
+    else focusFirst(side);
+  }
 
   /** The wide window's card and the narrow one's change places. */
   narrow?.addEventListener("change", () => {
-    const held = cardHadFocus;
+    const held = !!hadFocus?.closest?.(".src-card, .src-without");
     shutDrawers();
     if (pressed) host.showTab();
     drawInline();
     draw();
     coverPage();
     if (held && !open) focusCard();
+    focusColumn();
   });
 
   // ── The two columns as drawers ──
@@ -475,6 +501,9 @@ export function makeSourcePanel(host: Host) {
   /** The column of a drawer opened with the keyboard: it has the keyboard to itself until it closes. */
   let keyboardIn: HTMLElement | null = null;
   for (const { name, column, button: toggle, text } of drawers) {
+    const shut = column.querySelector<HTMLElement>(".drawer-shut");
+    shut?.setAttribute("aria-label", t.close);
+    shut?.addEventListener("click", () => shutDrawers());
     if (!toggle) continue;
     toggle.textContent = text;
     toggle.setAttribute("aria-expanded", "false");
@@ -489,10 +518,13 @@ export function makeSourcePanel(host: Host) {
       keyboardIn = column;
       column.setAttribute("aria-label", text);
       coverPage();
-      const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled, select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
-      if (first === column || first.matches("h3")) first.tabIndex = -1;
-      first.focus();
+      focusFirst(column);
     });
+  }
+  function focusFirst(column: HTMLElement): void {
+    const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled:not(.drawer-shut), select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
+    if (first === column || first.matches("h3")) first.tabIndex = -1;
+    first.focus();
   }
   function shutDrawers(): void {
     for (const { name, column, button: toggle } of drawers) {
@@ -512,6 +544,7 @@ export function makeSourcePanel(host: Host) {
   // The list of threads stands beside the chat again, also on a window that is still narrow.
   media(THREADS_NARROW)?.addEventListener("change", () => {
     if (layout.classList.contains("threads-open")) shutDrawers();
+    focusColumn();
   });
 
   // A drawer is over the chat: a press beside it, or a thread that was picked or made, shuts it.
@@ -589,6 +622,7 @@ export function makeSourcePanel(host: Host) {
     drawLine,
     lineRoom,
     shutDrawers,
+    focusThreads,
     /** An answer's check was drawn, or the thread was. */
     renew,
     /** The thread is left. Called when its answers are off the screen, or marked as old. */
@@ -605,4 +639,4 @@ export function makeSourcePanel(host: Host) {
   };
 }
 
-Object.assign(globalThis, { makeSourcePanel });
+Object.assign(globalThis, { makeSourcePanel, textAtTop });

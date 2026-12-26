@@ -34,7 +34,7 @@ export function sourcePanelStyles(): string {
     .src-slot.is-on::after { box-shadow: 0 0 0 1px var(--bg-page), 0 0 0 3px var(--accent-light); }
     :is(.src-card, .src-over, .src-without) :is(button, a):focus-visible,
     .src-slot > button:focus-visible,
-    .src-card:focus-visible, .src-without:focus-visible, .drawer-btn:focus-visible, .src-misfit:focus-visible {
+    .src-card:focus-visible, .src-without:focus-visible, .drawer-btn:focus-visible, .drawer-shut:focus-visible, .src-misfit:focus-visible {
       outline: 2px solid var(--accent-light); outline-offset: 2px;
     }
 
@@ -129,6 +129,11 @@ export function sourcePanelStyles(): string {
       background: var(--bg-page); color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer;
     }
     .drawer-btn[aria-expanded="true"] { border-color: var(--accent); }
+    .drawer-shut {
+      display: none; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 7px;
+      background: var(--bg-panel); color: var(--text-muted); font: inherit; font-size: 22px; line-height: 1; cursor: pointer;
+    }
+    .drawer-shut:focus-visible { outline-offset: -3px; }
     @media ${SOURCE_PANEL_NARROW} {
       /* The header takes more rows, never more width: a phone lays out what is fixed (the page
          over the chat) as wide as the page. What goes on stands in the strip under the messages,
@@ -146,6 +151,12 @@ export function sourcePanelStyles(): string {
       #sideBtn { display: block; }
       .sim-inspector { position: absolute; inset: 0 0 0 auto; z-index: 30; width: min(360px, 88vw); visibility: hidden; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25); }
       .side-open .sim-inspector { visibility: visible; }
+      /* The button stands beside the tabs, or the heading where there are none, and stays when the rest scrolls. */
+      .sim-inspector { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; }
+      .ins-tabs { grid-area: 1 / 1; }
+      .sim-inspector > .drawer-shut { display: block; grid-area: 1 / 2; position: sticky; top: 0; z-index: 2; }
+      .ins-body { grid-area: 2 / 1 / 3 / 3; min-width: 0; }
+      :is(.sources-only .ins-body, .ins-tabs:empty ~ .ins-body) { grid-row: 1 / 3; }
       .page-in .sim-inspector { visibility: hidden; }
       .src-over { position: fixed; z-index: 60; visibility: visible; }
     }
@@ -154,6 +165,8 @@ export function sourcePanelStyles(): string {
       #threadsBtn { display: block; }
       .sim-sidebar { position: absolute; inset: 0 auto 0 0; z-index: 30; width: min(300px, 88vw); visibility: hidden; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.25); }
       .threads-open .sim-sidebar { visibility: visible; }
+      .sim-sidebar .drawer-shut { display: block; margin: -8px -12px -8px 0; }
+      .new-thread-btn { margin-left: auto; }
     }
 
     /* Role user: the side column is the sources'. */

@@ -12,7 +12,7 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { test, expect, type APIResponse, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -729,6 +729,43 @@ test.describe("in the frame", () => {
     }
   });
 
+  test("what the list of all pages says of a page stands above it when the list has come late", async ({ page }) => {
+    const file = path.join(wiki, ".wiki-reader.json");
+    writeFileSync(file, JSON.stringify({ typeMap: { blogs: "blog" } }));
+    let hold = false;
+    let held: Route | undefined;
+    /** The copy is old, and the wiki counts the sessions that worked on a page: this one had one. */
+    const listed = async (r: Route) => {
+      const res = await r.fetch();
+      const json = await res.json() as { pages: { relPath: string }[] };
+      const pages = json.pages.map((p) => (p.relPath === "concepts/Rules.mdx" ? { ...p, workedMs: Date.now() - 3 * 86_400_000 } : p));
+      await r.fulfill({ response: res, json: { ...json, pages, workedCoverage: { matched: 1, total: pages.length, asOfMs: Date.now() }, mirror: { health: "failing", lastSuccessAt: Date.now() - 3 * 3_600_000, consecutiveFailures: 4, failedObjects: 0 } } });
+    };
+    try {
+      await page.route(/\/api\/wiki\/pages\?/, async (r) => {
+        if (hold) return void (held = r);
+        await listed(r);
+      });
+      await openRules(page, "", "---\ntype: blog\nplan_status: in-flight\ndescription: What a parcel may hold.\nsignal: none\nsignal-reason: the rules have moved\ncreated: 2026-01-03\n---\n");
+      const above = () => inFrame(page).locator("body").evaluate(() => [...document.querySelectorAll<HTMLElement>("#wikiMirrorStatus, #wikiBreadcrumb, .wiki-article-head, .wiki-cull-banner")].filter((n) => n.checkVisibility()).map((n) => n.innerText.trim()));
+      const whole = await above();
+      expect(whole.join()).toMatch(/Copy may be out of date.*ledger read today.*Retired/s);
+      await page.getByRole("button", { name: "All sources" }).click();
+      hold = true;
+      await lit(page).getByRole("button", { name: /Show the place/ }).click();
+      await markedPlace(page);
+      hold = false;
+      expect(await above()).not.toEqual(whole);
+      await listed(held!);
+      await expect.poll(above).toEqual(whole);
+      await markedPlace(page);
+    } finally {
+      unlinkSync(file);
+      writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!);
+      await rescan(page);
+    }
+  });
+
   test("a right click and a selection are the browser's own", async ({ page }) => {
     await openRules(page);
     const f = inFrame(page);
@@ -1021,9 +1058,17 @@ for (const [what, url, ...replies] of [
   ["the reader's own read got a 500", READ, say(500, '{"error":"database is away"}')],
   ["the reader's own read got a 401", READ, say(401, '{"error":"unauthorized"}')],
   ["the reader's own read got a gateway's 404", READ, say(404, "<p>nope</p>")],
+  // The same answer for a wiki that is not there and for one this reader may not see.
+  ["the wiki is not there, or is closed to the reader", READ, async (r) => {
+    const own = new URL(r.request().url());
+    own.searchParams.set("wiki", "no-such-wiki");
+    const response = await r.fetch({ url: own.href });
+    expect(response.status()).toBe(404);
+    await r.fulfill({ response });
+  }],
+  ["the reader's own read got a gateway's 404 that is JSON", READ, say(404, '{"error":"route not found"}')],
   ["the reader's own read got a 503", READ, say(503, '{"error":"page file unreadable"}')],
   ["the reader's own read was cut", READ, cut],
-  ["the reader's list of pages got a 500", /\/api\/wiki\/pages\?/, say(500, '{"error":"database is away"}')],
 ] as [string, RegExp, ...Reply[]][]) {
   test(`a page that could not be opened, ${what}: it says so, and the next press tries again`, async ({ page }) => {
     await openAnswered(page);
@@ -2014,6 +2059,9 @@ async function openLive(page: Page) {
     /** The answer's own check, a copy to change. */
     own: (a: Answer): Check => structuredClone(messages.find((m) => m.id === a.id)!.sourceCheck!),
     check: (id: string, check: Check) => say({ type: "source_check", conversationId, threadId: answered, messageId: id, ...check }),
+    notice: (after: string, text: string) => say({ type: "notice", conversationId, threadId: answered, after, text }),
+    /** Something of a turn that runs, whose question the page has not seen. */
+    turn: (event: object) => say({ conversationId, threadId: answered, turnId: "running", ...event }),
     answer: (id: string, html: string) => say({ type: "message", conversationId, message: { id, sender: "bot", text: html, threadId: answered, timestamp: Date.now() } }),
     /** The connection breaks, and the thread is read again. */
     async readAgain() {
@@ -2760,8 +2808,8 @@ for (const [width, by] of [[700, "key"], [700, "mouse"], [1440, "key"], [1440, "
       await page.waitForTimeout(50);
       expect([way, await focusNow(page), await drawersNow(page)]).toEqual([way, "newThreadBtn", before]);
     }
-    // The keyboard goes on from there. Its next stop is before it: the names of the threads take no focus.
-    await page.keyboard.press("Shift+Tab");
+    // The keyboard goes on from there, to the first thread.
+    await page.keyboard.press("Tab");
     expect(await holdsFocus(page, COLUMN.threadsBtn)).toBe(true);
   });
 }
@@ -2802,7 +2850,8 @@ test("the window for a new thread takes the focus from nothing that has it since
     await cross.click();
     await box.click();
     await comes();
-    await expect(page.locator(".chat-title")).toContainText("made late");
+    await expect(page.locator(".thread-item", { hasText: "made late" })).toBeVisible();
+    await expect(page.locator(".chat-title")).toContainText("answered");
     expect(await focusNow(page)).toBe("chatInput");
 
     // Another user is chosen meanwhile, so the thread is not: the window goes, and gives back only what it had.
@@ -3173,4 +3222,1292 @@ test("a window dragged from 1440 to 390 and back keeps the card that is open", a
     expect(await page.evaluate(() => document.querySelector(".sim-layout")!.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
   await expect(lit(page)).toBeFocused();
+});
+
+// ── The text at the top edge of what the reader sees ──
+
+type Card = "above" | "across" | "on" | "none";
+/** Puts the open card there, and holds on to the first letter below the top edge that is no part of it. */
+async function readFrom(page: Page, a: Answer, card: Card): Promise<() => Promise<number>> {
+  await bubble(page, a.id).evaluate((node, card) => {
+    const chat = document.getElementById("chatMessages")!;
+    const box = document.querySelector(".is-inline")?.getBoundingClientRect();
+    const top = chat.getBoundingClientRect().top;
+    if (box) chat.scrollTop += card === "above" ? box.bottom - top + 15 : card === "across" ? (box.top + box.bottom) / 2 - top : box.top - top - 100;
+    // With no card: a line in the middle of the answer.
+    else chat.scrollTop += node.getBoundingClientRect().top - top + 120;
+    const now = document.querySelector(".is-inline")?.getBoundingClientRect();
+    const is = !now ? "none" : now.bottom <= top ? "above" : now.top < top ? "across" : "on";
+    if (is !== card) throw new Error(`the card is ${is}, not ${card}`);
+    for (let y = top + 1; y < top + chat.clientHeight; y += 2) {
+      const at = document.caretPositionFromPoint(chat.getBoundingClientRect().left + 60, y);
+      const text = at?.offsetNode;
+      if (!(text instanceof Text) || at!.offset >= text.data.length || !text.data[at!.offset]!.trim() || text.parentElement!.closest(".is-inline, .msg-source-note, .msg-head")) continue;
+      const range = document.createRange();
+      range.setStart(text, at!.offset);
+      range.setEnd(text, at!.offset + 1);
+      if (range.getBoundingClientRect().top < top - 25) continue;
+      Object.assign(window, { heldLetter: range });
+      return;
+    }
+    throw new Error("no text on the screen");
+  }, card);
+  return () => page.evaluate(async () => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return (window as unknown as { heldLetter: Range }).heldLetter.getBoundingClientRect().top;
+  });
+}
+
+for (const width of [390, 1000]) {
+  test(`a check that changes above, on or below what is read moves no text, at ${width} px`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 600 });
+    const live = await openLive(page);
+    const a = answers[3]!;
+    const own = live.own(a);
+    /** The card says less, more and nothing; and only the line under the answer is another. */
+    const lower = live.own(a);
+    lower.claims![0]!.place = live.own(answers[4]!).claims![0]!.place;
+    const higher = live.own(a);
+    higher.marks![0] = { mark: "half", no: 1 };
+    higher.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
+    const line = live.own(a);
+    line.marks![5] = { mark: "red" };
+    const moved: string[] = [];
+    // Every new read waits for a new connection, two seconds: a few of the cases are enough.
+    for (const how of width === 390 ? ["told", "read"] as const : ["told"] as const) {
+      let next: Check | undefined;
+      await page.unroute(/\/messages\?thread=/);
+      await page.route(/\/messages\?thread=/, async (r) => {
+        const response = await r.fetch();
+        const json = await response.json() as { messages: { id: string; sourceCheck?: Check }[] };
+        for (const m of json.messages) if (m.id === a.id && next) m.sourceCheck = next;
+        await r.fulfill({ response, json });
+      });
+      const change = async (check: Check) => {
+        if (how === "told") return live.check(a.id, check);
+        next = check;
+        await live.readAgain();
+      };
+      for (const card of ["above", "across", "on", "none"] as const) {
+        for (const [what, check] of [["goes", FAILED], ["lower", lower], ["higher", higher], ["line", line], ["page goes", FAILED]] as const) {
+          if (what === "page goes" && card === "none") continue;
+          if (how === "read" && !["above goes", "across higher", "on page goes"].includes(`${card} ${what}`)) continue;
+          live.check(a.id, own);
+          await expect(mark(page, a, 0)).toHaveCount(1);
+          if (card !== "none") {
+            await mark(page, a, 0).click();
+            await expect(page.locator(".is-inline mark")).toHaveText("A parcel weighs at most 20 kilos.");
+          }
+          const at = await readFrom(page, a, card);
+          if (what === "page goes") {
+            await showIn(page.locator(".is-inline")).dispatchEvent("click");
+            await markedPlace(page);
+          }
+          const before = await at();
+          await change(check);
+          await expect(bubble(page, a.id).locator(".msg-source-note")).toHaveAttribute("data-state", check.state);
+          if (what === "line") await expect(bubble(page, a.id).locator(".src-misfit")).toHaveCount(1);
+          const by = (await at()) - before;
+          if (Math.abs(by) > 1) moved.push(`${how}, card ${card}, ${what}: ${Math.round(by)} px`);
+          live.check(a.id, own);
+          await page.keyboard.press("Escape");
+          if (await page.locator(".is-inline").count()) await page.locator(".is-inline .src-shut").click();
+        }
+      }
+    }
+    expect(moved).toEqual([]);
+
+    // The reader's own key, with no mark on the screen: the question under the answer is what is read.
+    await page.setViewportSize({ width, height: width === 390 ? 340 : 280 });
+    await mark(page, a, 0).click();
+    await page.locator("#chatMessages").evaluate((chat, id) => { chat.scrollTop += document.querySelector(`[data-msg-id="${id}"]`)!.nextElementSibling!.getBoundingClientRect().top - chat.getBoundingClientRect().top; }, a.id);
+    expect(await page.locator("#chatMessages").evaluate((chat) => [...chat.querySelectorAll(".src-slot")].filter((n) => { const [b, c] = [n.getBoundingClientRect(), chat.getBoundingClientRect()]; return b.bottom > c.top && b.top < c.bottom; }).length)).toBe(0);
+    const question = bubble(page, a.id).locator("xpath=following-sibling::*[1]");
+    // Nothing has the focus, so nothing is given back that has to be in view.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    const stood = await question.evaluate((n) => n.getBoundingClientRect().top);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".is-inline")).toHaveCount(0);
+    expect(await question.evaluate((n) => n.getBoundingClientRect().top)).toEqual(same(stood));
+    await page.setViewportSize({ width, height: 600 });
+
+    // At the end of the list: the card of the last answer goes above what is read.
+    const last = answers.at(-1)!;
+    await page.unroute(/\/messages\?thread=/);
+    await page.setViewportSize({ width, height: width === 390 ? 400 : 320 });
+    const atEnd = () => page.locator("#chatMessages").evaluate((n) => n.scrollHeight - n.scrollTop - n.clientHeight);
+    await mark(page, last, 0).click();
+    await page.locator("#chatMessages").evaluate((n) => { n.scrollTop = n.scrollHeight; });
+    expect(await page.locator(".is-inline").evaluate((n) => n.getBoundingClientRect().bottom < document.getElementById("chatMessages")!.getBoundingClientRect().top)).toBe(true);
+    const slot = bubble(page, last.id).locator(".src-slot").last();
+    const was = await slot.evaluate((n) => n.getBoundingClientRect().top);
+    live.check(last.id, FAILED);
+    await expect(page.locator(".is-inline")).toHaveCount(0);
+    expect(await slot.evaluate((n) => n.getBoundingClientRect().top)).toEqual(same(was));
+    expect(await atEnd()).toBeLessThan(2);
+    // A notice that comes there is followed, and one above what is read is not seen to come.
+    live.notice(last.id, "It is planned.");
+    await expect(page.locator(".chat-notice")).toBeInViewport({ ratio: 1 });
+    expect(await atEnd()).toBeLessThan(2);
+    live.check(a.id, own);
+    await mark(page, a, 0).click();
+    const at = await readFrom(page, a, "above");
+    const before = await at();
+    live.notice(answers[0]!.id, "This one too.");
+    await expect(page.locator(".chat-notice")).toHaveCount(2);
+    expect(await at()).toEqual(same(before));
+  });
+}
+
+/** Scrolls so that the open card starts `by` px below the top edge. */
+const cardAt = (page: Page, by: number) => page.locator("#chatMessages").evaluate((chat, by) => { chat.scrollTop += document.querySelector(".is-inline")!.getBoundingClientRect().top - chat.getBoundingClientRect().top - by; }, by);
+const topOf = async (page: Page, what: string) => {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return page.locator(what).evaluate((n) => n.getBoundingClientRect().top);
+};
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 600 }, isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 600], [844, 390]] as const) {
+    test(`a card that fills the list stays where it is when its check changes, at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const live = await openLive(page);
+      const a = answers[3]!;
+      const own = live.own(a);
+      own.claims![0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+      const longer = structuredClone(own);
+      longer.marks![0] = { mark: "half", no: 1 };
+      longer.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
+      const red = structuredClone(own);
+      red.marks![0] = { mark: "red" };
+      const moved: string[] = [];
+      for (const [what, check, sees] of [["longer below", longer, ".is-inline .src-quote"], ["longer above", red, ".is-inline"], ["goes", FAILED, `[data-msg-id="${a.id}"]`]] as const) {
+        live.check(a.id, own);
+        await expect(mark(page, a, 0)).toHaveCount(1);
+        await mark(page, a, 0).tap();
+        await cardAt(page, -20);
+        const card = page.locator(".is-inline");
+        const high = await card.evaluate((n) => n.getBoundingClientRect().height);
+        expect(await card.evaluate((n) => n.getBoundingClientRect().bottom - document.getElementById("chatMessages")!.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+        const was = await topOf(page, sees);
+        live.check(a.id, check);
+        if (what === "goes") await expect(card).toHaveCount(0);
+        else await expect.poll(() => card.evaluate((n) => n.getBoundingClientRect().height)).toBeGreaterThan(high + 10);
+        const by = (await topOf(page, sees)) - was;
+        if (Math.abs(by) > 1) moved.push(`${what}: ${by} px`);
+        if (what !== "goes") await page.locator(".is-inline .src-shut").tap();
+      }
+      expect(moved).toEqual([]);
+    });
+  }
+
+  test("a card that fills the list stays where it is when one read changes it and brings a message above", async ({ page }) => {
+    const live = await openLive(page);
+    const a = answers[3]!;
+    const own = live.own(a);
+    own.claims![0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+    live.check(a.id, own);
+    await mark(page, a, 0).tap();
+    await cardAt(page, -20);
+    const was = await topOf(page, ".is-inline");
+    const next = structuredClone(own);
+    next.claims![0]!.place!.around.after += "\nAnd a string.";
+    await page.route(/\/messages\?thread=/, async (r) => {
+      const response = await r.fetch();
+      const { messages } = await response.json() as { messages: { id: string; sourceCheck?: Check }[] };
+      messages.find((m) => m.id === a.id)!.sourceCheck = next;
+      messages.splice(2, 0, { ...messages[0]!, id: crypto.randomUUID() });
+      await r.fulfill({ response, json: { messages } });
+    });
+    const count = await page.locator(".msg-user").count();
+    await live.readAgain();
+    await expect(page.locator(".msg-user")).toHaveCount(count + 1);
+    await expect(page.locator(".is-inline .src-quote")).toContainText("And a string.");
+    expect(await topOf(page, ".is-inline")).toEqual(same(was));
+  });
+
+  for (const [what, node, events] of [
+    ["is being written", ".msg-streaming", [{ type: "text_delta", delta: "The driver knows every house. ".repeat(60) }]],
+    ["was written between two tools", ".msg-intermediate", [{ type: "text_delta", delta: "The driver knows every house. ".repeat(60) }, { type: "stream_clear" }]],
+    ["tells of its tools", ".tool-activity", Array.from({ length: 40 }, (_, i) => ({ type: "tool_status", text: `Reading: page ${i}` }))],
+    ["is a long error", ".chat-transient-error", [{ type: "transient_error", message: "The desk did not answer. ".repeat(100) }]],
+  ] as const) {
+    test(`text that ${what} is held when the card above it goes`, async ({ page }) => {
+      const live = await openLive(page);
+      const last = answers.at(-1)!;
+      await mark(page, last, 0).tap();
+      for (const e of events) live.turn(e);
+      await expect(page.locator(node)).toContainText(node === ".tool-activity" ? "page 39" : /(house|answer)\. *$/);
+      await topOf(page, node);
+      await page.locator(node).evaluate((n) => { const chat = n.parentElement!; chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().top + 90; });
+      expect(await page.locator("#chatMessages").evaluate((n) => n.scrollHeight - n.scrollTop - n.clientHeight)).toBeGreaterThan(200);
+      const was = await topOf(page, node);
+      live.check(last.id, FAILED);
+      await expect(page.locator(".is-inline")).toHaveCount(0);
+      expect(await topOf(page, node)).toEqual(same(was));
+    });
+  }
+
+  test("what a turn writes is held, not the notice above it at the top edge", async ({ page }) => {
+    const live = await openLive(page);
+    live.turn({ type: "text_delta", delta: "The driver knows every house. ".repeat(60) });
+    live.notice(answers.at(-1)!.id, "It is planned for a day that comes, and this says so at some length. ".repeat(2));
+    const notices = page.locator(".chat-notice");
+    await expect(notices).toHaveCount(1);
+    await expect(page.locator(".msg-streaming")).toContainText(/house\. *$/);
+    await notices.evaluate((n) => { const chat = n.parentElement!; chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().top + 20; });
+    const was = await topOf(page, ".msg-streaming");
+    live.notice(answers.at(-1)!.id, "And one more.");
+    await expect(notices).toHaveCount(2);
+    expect(await topOf(page, ".msg-streaming")).toEqual(same(was));
+  });
+});
+
+test("the line right under a card stays where it is when the card is drawn anew", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const live = await openLive(page);
+  const id = crypto.randomUUID();
+  // One line break between the two, as when the model leaves no empty line.
+  live.answer(id, `A parcel weighs little.<span class="src-slot"></span>\nThe driver knows every house. ${"The driver drives the same road each day. ".repeat(80)}`);
+  const check = live.own(answers[3]!);
+  const first = (missing?: string): Check => {
+    const claim = structuredClone(check.claims![0]!);
+    if (missing) claim.place!.missing = [missing];
+    return { state: "done", marks: [missing ? { mark: "half", no: 1 } : { mark: "full", no: 1 }], claims: [claim] };
+  };
+  live.check(id, first());
+  await bubble(page, id).locator(".src-slot button").click();
+  await cardAt(page, -30);
+  const under = () => bubble(page, id).locator(".msg-body").evaluate((n) => {
+    const text = [...n.childNodes].find((t) => t.textContent!.startsWith("The driver knows"))!;
+    const letter = document.createRange();
+    letter.setStart(text, 0);
+    letter.setEnd(text, 1);
+    return letter.getBoundingClientRect().top;
+  });
+  const was = await under();
+  live.check(id, first("a word that takes the card another line"));
+  await expect(page.locator(".is-inline .src-lacks")).toHaveCount(1);
+  expect(await under()).toEqual(same(was));
+
+  // One that fills the list goes, and the text on its two sides is joined.
+  await page.setViewportSize({ width: 390, height: 600 });
+  const long = first();
+  long.claims![0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+  live.check(id, long);
+  await expect(page.locator(".is-inline .src-quote")).toContainText("Glass");
+  await cardAt(page, -30);
+  const stood = await topOf(page, `[data-msg-id="${id}"]`);
+  live.check(id, FAILED);
+  await expect(page.locator(".is-inline")).toHaveCount(0);
+  expect(await topOf(page, `[data-msg-id="${id}"]`)).toEqual(same(stood));
+});
+
+test("a line of which almost nothing shows is not what is held: the first one that can be read is", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const live = await openLive(page);
+  const a = answers[3]!;
+  const own = live.own(a);
+  const longer = live.own(a);
+  longer.marks![0] = { mark: "half", no: 1 };
+  longer.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
+  const moved: string[] = [];
+  for (const shows of [0.5, 2]) {
+    for (const [what, check] of [["longer", longer], ["goes", FAILED]] as const) {
+      live.check(a.id, own);
+      await expect(mark(page, a, 0)).toHaveCount(1);
+      await mark(page, a, 0).click();
+      // The line the number stands in, above its card.
+      const shown = await bubble(page, a.id).locator(".msg-body").evaluate((n, shows) => {
+        const chat = document.getElementById("chatMessages")!;
+        const line = document.createRange();
+        line.setStart(n.firstChild!, 0);
+        line.setEnd(n.firstChild!, 1);
+        const left = () => line.getBoundingClientRect().bottom - chat.getBoundingClientRect().top;
+        chat.scrollTop += left() - shows;
+        return left();
+      }, shows);
+      expect(Math.abs(shown - shows)).toBeLessThan(0.5);
+      const read = `[data-msg-id="${a.id}"] .msg-body strong`;
+      const was = await topOf(page, read);
+      live.check(a.id, check);
+      await expect(page.locator(".is-inline .src-lacks")).toHaveCount(what === "longer" ? 1 : 0);
+      const by = (await topOf(page, read)) - was;
+      if (Math.abs(by) > 1) moved.push(`${shows} px shown, card ${what}: ${by} px`);
+      if (what === "longer") await page.locator(".is-inline .src-shut").click();
+    }
+  }
+  expect(moved).toEqual([]);
+});
+
+test("a page stands beside its answer before the list of all pages has come, and after it, and when it cannot be read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await openAnswered(page);
+  const a = answers[3]!;
+  let held: Route | undefined;
+  await page.route(/\/api\/wiki\/pages/, (r) => { held = r; });
+  for (const what of ["comes", "fails"] as const) {
+    held = undefined;
+    await showPage(page, a, 0);
+    await expect.poll(async () => { await page.clock.runFor(200); return marks(page).count(); }).toBe(1);
+    expect((await markedPlace(page)).text).toBe("A parcel weighs at most 20 kilos.");
+    await page.clock.fastForward(20_000);
+    await page.clock.runFor(200);
+    await expect(page.locator(".src-over-line")).toHaveText("");
+    const article = inFrame(page).locator("#articleWrap > .wiki-article");
+    await article.evaluate((n) => { (n as unknown as { kept: boolean }).kept = true; });
+    const listed = page.waitForResponse(/\/api\/wiki\/pages/);
+    if (what === "comes") await held!.continue();
+    else await held!.fulfill({ status: 500, json: { error: "away" } });
+    await (await listed).finished();
+    await page.clock.runFor(500);
+    expect([what, await article.evaluate((n) => (n as unknown as { kept?: boolean }).kept), (await markedPlace(page)).text]).toEqual([what, true, "A parcel weighs at most 20 kilos."]);
+    await page.getByRole("button", { name: "All sources" }).click();
+  }
+});
+
+for (const [who, width, what] of [
+  ["who has not scrolled", 1440, "a line about an old copy"], ["who has scrolled", 1440, "a line about an old copy"],
+  ["at the top of the page", 1440, "a line about an old copy"], ["who has scrolled", 300, "a date with no room beside it"],
+] as const) {
+  test(`the list of all pages comes late, with ${what}: the text stands still for a reader ${who}, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.clock.install();
+    await openAnswered(page);
+    let held: Route | undefined;
+    await page.route(/\/api\/wiki\/pages/, (r) => { held = r; });
+    // Only the list knows that the wiki's sessions are counted, so that this day is shown.
+    await page.route(READ, async (r) => {
+      const response = await r.fetch();
+      const json = await response.json() as { meta: object };
+      Object.assign(json.meta, { created: "2024-09-28", updated: "2024-09-29", workedMs: Date.parse("2024-09-27T10:00:00Z") });
+      await r.fulfill({ response, json });
+    });
+    await mark(page, answers[3]!, who === "at the top of the page" ? 0 : 2).click();
+    await showIn(page.locator(".src-card.is-on:visible")).click();
+    await expect.poll(async () => { await page.clock.runFor(200); return marks(page).count(); }).toBe(1);
+    // The panel itself holds the sentence until then.
+    await page.clock.fastForward(5_000);
+    await page.clock.runFor(200);
+    await inFrame(page).locator("#articleWrap").evaluate((n, who) => {
+      if (who === "who has scrolled") n.scrollTop += 60;
+      if (who === "at the top of the page") n.scrollTop = 0;
+    }, who);
+    const stands = () => marks(page).evaluate((n) => ({ text: n.getBoundingClientRect().top, edge: document.getElementById("articleWrap")!.getBoundingClientRect().top }));
+    const was = await stands();
+    const response = await held!.fetch();
+    const json = await response.json() as object;
+    Object.assign(json, what === "a line about an old copy"
+      ? { mirror: { health: "failing", lastSuccessAt: null, consecutiveFailures: 3, failedObjects: 0 } }
+      : { workedCoverage: { matched: 1, total: 5, returned: 1, asOfMs: Date.now() } });
+    await held!.fulfill({ response, json });
+    await expect.poll(async () => { await page.clock.runFor(200); return (await stands()).edge - was.edge; }).toBeGreaterThan(5);
+    expect(Math.abs((await stands()).text - was.text)).toBeLessThanOrEqual(1);
+  });
+}
+
+// ── A key that is held down ──
+
+/** A new width, that the page has been told of: it shuts its drawers then, with its next frame. */
+async function narrowTo(page: Page, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 800 });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+/** Enter goes down on what has the focus, and repeats. */
+async function holdEnter(page: Page): Promise<void> {
+  for (let i = 0; i < 5; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+}
+/** Two answers with a link to a page that the search has as a document. */
+async function withDocuments(page: Page): Promise<ReturnType<Page["locator"]>> {
+  await page.route("**/chat/knowledge-config", (r) => r.fulfill({ json: { viewableCollections: ["alpha"] } }));
+  await page.route("**/api/search/collection/alpha/documents", (r) => r.fulfill({ json: { documents: [{ id: "tides.md", url: OUT }] } }));
+  await page.route("**/api/search/document/**", (r) => r.fulfill({ json: { id: "tides.md", text: "Neap tide" } }));
+  const documents = page.waitForResponse("**/api/search/collection/alpha/documents");
+  const live = await openLive(page);
+  await (await documents).finished();
+  for (const n of [3, 4]) live.answer(`99999999-0000-4000-8000-00000000000${n}`, `<p>See <a href="${OUT}">the map</a>.</p>`);
+  const links = page.locator(".index-link-inline");
+  await expect(links).toHaveCount(2);
+  return links;
+}
+
+test("Enter held down presses only the button it went down on", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("dialog", (d) => { asked.push(d.message()); void d.dismiss(); });
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const links = await withDocuments(page);
+  const a = answers[3]!;
+  const backdrop = page.locator("#threadModalBackdrop");
+  // The window for a new thread: opened, and given up at both buttons.
+  for (const shut of ["#threadModalCancel", "#threadModalClose"]) {
+    await page.locator("#newThreadBtn").focus();
+    await holdEnter(page);
+    await expect(page.locator("#threadModalName")).toBeFocused();
+    await page.locator(shut).focus();
+    await holdEnter(page);
+    await expect(backdrop).toBeHidden();
+    await expect(page.locator("#newThreadBtn")).toBeFocused();
+  }
+  expect(asked).toEqual([]);
+  // Space presses when it comes up.
+  await page.locator("#newThreadBtn").click();
+  await page.locator("#threadModalCancel").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  await expect(backdrop).toBeHidden();
+
+  // A page beside the answer, and back.
+  await mark(page, a, 0).click();
+  await showIn(lit(page)).focus();
+  await holdEnter(page);
+  await expect(page.locator(".src-back")).toBeFocused();
+  await markedPlace(page);
+  await holdEnter(page);
+  await expect(over(page)).toBeHidden();
+  await expect(showIn(lit(page))).toBeFocused();
+  // A document, and back.
+  const link = links.first();
+  await link.focus();
+  await holdEnter(page);
+  await expect(page.locator("#docOverlay")).toBeVisible();
+  await page.locator(".doc-panel-close").focus();
+  await holdEnter(page);
+  await expect(page.locator("#docOverlay")).toBeHidden();
+  await expect(link).toBeFocused();
+
+  // The card under the paragraph and the drawers.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await mark(page, a, 1).click();
+  await page.locator(".is-inline .src-shut").focus();
+  await holdEnter(page);
+  await expect(page.locator(".is-inline")).toHaveCount(0);
+  await expect(mark(page, a, 1)).toBeFocused();
+  for (const id of ["threadsBtn", "sideBtn"] as const) {
+    await page.locator(`#${id}`).focus();
+    await holdEnter(page);
+    expect([id, (await drawersNow(page)).open]).toEqual([id, [id]]);
+    await page.locator(COLUMN[id]).getByRole("button", { name: "Close" }).focus();
+    await holdEnter(page);
+    expect([id, await drawersNow(page), await focusNow(page)]).toEqual([id, FREE, id]);
+  }
+
+  // It is still the field's own, also when it went down on something else, and the button's it began on.
+  await page.locator(".chat-input").evaluate((n) => {
+    n.insertAdjacentHTML("beforeend", '<button id="probe">0</button>');
+    document.getElementById("probe")!.addEventListener("click", (e) => { const b = e.currentTarget as HTMLElement; b.textContent = String(Number(b.textContent) + 1); });
+  });
+  await page.locator("#probe").focus();
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("Enter");
+  await page.locator("#chatInput").focus();
+  await holdEnter(page);
+  await page.keyboard.up("Shift");
+  await expect(page.locator("#chatInput")).toHaveValue("\n".repeat(5));
+  await expect(page.locator("#probe")).toHaveText("1");
+  await page.locator("#probe").focus();
+  await holdEnter(page);
+  await expect(page.locator("#probe")).toHaveText("6");
+});
+
+// ── The threads ──
+
+/** What the page asks the server for, and what it has heard: it has read the answer, and done what it does at once. */
+async function listen(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { asked: string[]; heard: string[] };
+    [w.asked, w.heard] = [[], []];
+    const fetching = window.fetch;
+    const json = Response.prototype.json;
+    const hear = (r: Response) => { setTimeout(() => w.heard.push(new URL(r.url).pathname)); };
+    window.fetch = (async (...a: Parameters<typeof fetch>) => {
+      if (!a[1]?.method) w.asked.push(new URL(String(a[0]), location.href).pathname);
+      const r = await fetching(...a);
+      if (!r.ok) hear(r);
+      return r;
+    }) as typeof fetch;
+    Response.prototype.json = async function () { const v = await json.call(this); hear(this); return v; };
+  });
+  const count = (what: "asked" | "heard", path: string) => page.evaluate(([what, path]) =>
+    (window as unknown as Record<string, string[]>)[what!]!.filter((p) => p.startsWith(path!)).length, [what, path]);
+  const LISTS = `/chat/threads/${USER}`;
+  return {
+    creates: async () => await count("heard", "/chat/threads") - await count("heard", "/chat/threads/"),
+    /** The reads of the list that were sent. */
+    lists: () => count("asked", LISTS),
+    /** Every read of the list has landed, or all but those the test holds. */
+    settled: (held = 0) => expect.poll(async () => await count("asked", LISTS) - await count("heard", LISTS)).toBe(held),
+  };
+}
+
+/** The answers to «Create», held until the test lets each come. */
+async function holdCreates(page: Page) {
+  const held: Route[] = [];
+  const { creates, lists, settled } = await listen(page);
+  await page.route(/\/chat\/threads$/, (r) => { held.push(r); });
+  return {
+    held, lists, settled,
+    /** The page has heard it. A read of the list that it asks for then is not awaited: `settled`. */
+    async answer(n: number, how: "made" | "refused" | APIResponse = "made") {
+      const before = await creates();
+      if (how === "made") await held[n]!.continue();
+      else await held[n]!.fulfill(how === "refused" ? { json: { error: "no" } } : { response: how });
+      await expect.poll(creates).toBe(before + 1);
+    },
+  };
+}
+
+test("a late answer to «Create» touches only the window it belongs to", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openAnswered(page);
+  const asked: string[] = [];
+  page.on("dialog", (d) => { asked.push(d.message()); void d.accept(); });
+  const creates = await holdCreates(page);
+  const [opener, name, save, cancel, backdrop] = ["#newThreadBtn", "#threadModalName", "#threadModalSave", "#threadModalCancel", "#threadModalBackdrop"].map((s) => page.locator(s)) as [ReturnType<Page["locator"]>, ReturnType<Page["locator"]>, ReturnType<Page["locator"]>, ReturnType<Page["locator"]>, ReturnType<Page["locator"]>];
+  const title = page.locator(".chat-title");
+  const was = await title.textContent();
+  const create = async (called: string) => {
+    const before = creates.held.length;
+    await opener.click();
+    await name.fill(called);
+    await save.click();
+    await expect.poll(() => creates.held.length).toBe(before + 1);
+  };
+  try {
+    for (const how of ["made", "refused"] as const) {
+      const [n, called] = [creates.held.length, `made late, ${how}`];
+      await create(called);
+      await cancel.click();
+      await opener.click();
+      await name.fill("half a na");
+      await creates.answer(n, how);
+      await creates.settled();
+      await expect(page.locator(".thread-item", { hasText: called })).toHaveCount(how === "made" ? 1 : 0);
+      await expect(backdrop).toBeVisible();
+      await expect(name).toHaveValue("half a na");
+      await expect(name).toBeFocused();
+      await expect(title).toHaveText(was!);
+      expect(asked).toEqual([]);
+      await cancel.click();
+    }
+    // Pressed twice, and Enter held down: one thread. A refused one can be sent again.
+    const n = creates.held.length;
+    await create("made once");
+    await save.click();
+    await name.focus();
+    await holdEnter(page);
+    expect(creates.held.length).toBe(n + 1);
+    await creates.answer(n, "refused");
+    expect(asked).toEqual(["Failed to create thread: no"]);
+    await save.click();
+    await expect.poll(() => creates.held.length).toBe(n + 2);
+    await creates.answer(n + 1);
+    await expect(backdrop).toBeHidden();
+    await expect(title).toContainText("made once");
+    await expect(page.locator(".thread-item", { hasText: "made once" })).toHaveCount(1);
+    // One is on its way from a new window when the refusal of an earlier one comes: a press sends no second.
+    const old = creates.held.length;
+    await create("made never");
+    await cancel.click();
+    await create("made in the new window");
+    await creates.answer(old, "refused");
+    await save.click();
+    await save.click();
+    expect(creates.held.length).toBe(old + 2);
+    expect(asked).toHaveLength(1);
+    await creates.answer(old + 1);
+    await expect(title).toContainText("made in the new window");
+  } finally {
+    await sql!`DELETE FROM threads WHERE user_id = ${USER} AND name LIKE 'made %'`;
+  }
+});
+
+/** Another user is chosen. */
+const chooseUser = (page: Page, id: string) => page.locator("#userSelector").evaluate((n: HTMLSelectElement, to) => {
+  if (![...n.options].some((o) => o.value === to)) n.append(new Option(to, to));
+  n.value = to;
+  n.dispatchEvent(new Event("change"));
+}, id);
+
+test.describe("a late answer to «Create» and the list", () => {
+  test.beforeEach(({ page }) => page.setViewportSize({ width: 1440, height: 800 }));
+  test.afterEach(async () => {
+    await sql!`DELETE FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE user_id LIKE ${USER + "%"} AND name LIKE 'made %')`;
+    await sql!`DELETE FROM threads WHERE user_id LIKE ${USER + "%"} AND name LIKE 'made %'`;
+    await sql!`UPDATE threads SET connector_id = NULL WHERE id = ${answered}`;
+    await sql!`DELETE FROM connectors WHERE name LIKE 'made model%'`;
+  });
+  const row = (page: Page, name: string) => page.locator(".thread-item", { hasText: name });
+  const LIST = /\/chat\/threads\/[^/]+\/[^/]+$/;
+
+  /** «Create» is pressed and the window given up; the server's answer is held. */
+  async function creator(page: Page) {
+    const creates = await holdCreates(page);
+    const send = async (name: string, more?: () => Promise<unknown>) => {
+      await page.locator("#newThreadBtn").click();
+      await page.locator("#threadModalName").fill(name);
+      await more?.();
+      const n = creates.held.length;
+      await page.locator("#threadModalSave").click();
+      await expect.poll(() => creates.held.length).toBe(n + 1);
+      return n;
+    };
+    const giveUp = async (name: string, more?: () => Promise<unknown>) => {
+      const n = await send(name, more);
+      await page.locator("#threadModalCancel").click();
+      return n;
+    };
+    return { ...creates, send, giveUp };
+  }
+
+  /** The next read of the list: the server has answered, and the page hears when it is let in. */
+  async function holdReads(page: Page) {
+    let read: ((ok: boolean) => Promise<void>) | undefined;
+    await page.route(LIST, async (r) => {
+      const response = await r.fetch();
+      read = (ok) => (ok ? r.fulfill({ response }) : r.fulfill({ status: 500, json: {} }));
+    }, { times: 1 });
+    return {
+      out: () => expect.poll(() => !!read).toBe(true),
+      async lands(ok = true) {
+        const came = page.waitForResponse(LIST);
+        await read!(ok);
+        await (await came).finished();
+      },
+    };
+  }
+
+  const makeModel = async (name = "made model") => (await sql!<{ id: string }[]>`INSERT INTO connectors (name, connector_type, model) VALUES (${name}, 'claude-cli', ${name}) RETURNING id`)[0]!.id;
+  /** The next whole read of the list, made by going to another user and back. */
+  async function nextRead(page: Page) {
+    await chooseUser(page, "e2e-panel-other");
+    await expect(page.locator("#threadList")).toHaveText("No threads");
+    await chooseUser(page, USER);
+    await expect(row(page, "answered")).toHaveCount(1);
+  }
+
+  test("a name that is in use: its row keeps what only the list knows, and its place", async ({ page }) => {
+    const used = await newThread("made before");
+    // A model that the page has not heard of.
+    await sql!`UPDATE threads SET connector_id = ${await makeModel()} WHERE id = ${used}`;
+    await page.route(/\/chat\/bots$/, async (r) => {
+      const response = await r.fetch();
+      await r.fulfill({ response, json: { ...await response.json() as object, connectors: [] } });
+    });
+    await sql!`INSERT INTO messages (user_id, bot_name, thread_id, role, content, created_at)
+      SELECT ${USER}, ${BOT}, ${used}, 'user', 'hello ' || n, now() - interval '11 hours' FROM generate_series(1, 2) n`;
+    await openAnswered(page);
+    const creates = await creator(page);
+    const names = () => page.locator(".thread-item-name").allTextContents();
+    await expect(row(page, "made before")).toContainText(/11h ago.*made model.*2 msgs/s);
+    const order = await names();
+    await creates.answer(await creates.giveUp("made before", () => page.locator("#threadModalDesc").fill("said anew")));
+    await expect(row(page, "made before")).toContainText(/11h ago.*said anew.*made model.*2 msgs/s);
+    expect(await names()).toEqual(order);
+    // Deleted in another tab: a later read of the list knows better than the answer.
+    await sql!`DELETE FROM messages WHERE thread_id = ${used}`;
+    await sql!`DELETE FROM threads WHERE id = ${used}`;
+    await nextRead(page);
+    await expect(row(page, "made before")).toHaveCount(0);
+  });
+
+  test("a name that is in use, with another model: the thread has it, and is opened with it", async ({ page }) => {
+    await newThread("made before");
+    const model = await makeModel();
+    await openAnswered(page);
+    const creates = await creator(page);
+    await creates.answer(await creates.giveUp("made before", () => page.locator("#threadModalConnector").selectOption(model)));
+    await expect(row(page, "made before")).toContainText("made model");
+    await goTo(page, "made before");
+    await expect(page.locator(".chat-title")).toContainText("made before");
+    await expect(page.locator("#connectorDropdown")).toHaveValue(model);
+  });
+
+  // What becomes of the read that opens a second thread, asked for before the first one's answer.
+  for (const end of ["lands", "fails", "is given up for a pick"] as const) {
+    test(`while the list is read nothing is added to it, and the read ${end}`, async ({ page }) => {
+      await newThread("made early");
+      await openAnswered(page);
+      const creates = await creator(page);
+      const slow = await creates.giveUp("made slowly");
+      const quick = await creates.send("made quickly");
+      const reads = await holdReads(page);
+      await creates.answer(quick);
+      await reads.out();
+      const sent = await creates.lists();
+      await creates.answer(slow);
+      expect(await creates.lists()).toBe(sent);
+      // Until the read lands the page is as it was: the list, and the thread that is open.
+      const title = page.locator(".chat-title");
+      await expect(page.locator("#threadModalBackdrop")).toBeHidden();
+      await expect(title).toContainText("answered");
+      await expect(row(page, "made quickly")).toHaveCount(0);
+      if (end === "is given up for a pick") {
+        await goTo(page, "made early");
+        await expect(title).toContainText("made early");
+      }
+      await reads.lands(end !== "fails");
+      // The read opens the thread it was sent for, and only when nothing else was picked.
+      await expect(row(page, "made quickly")).toHaveCount(1);
+      await creates.settled();
+      await expect(title).toContainText(end === "is given up for a pick" ? "made early" : "made quickly");
+      if (end === "fails") await expect(page.locator("#chatLinkNotice")).toContainText("could not be read");
+      // Only the pick, which had the read dropped, asks for the list once more.
+      expect(await creates.lists()).toBe(end === "is given up for a pick" ? sent + 1 : sent);
+      // The slow one waits for the next read, which a pick has already brought.
+      await expect(row(page, "made slowly")).toHaveCount(end === "is given up for a pick" ? 1 : 0);
+      await nextRead(page);
+      await expect(row(page, "made slowly")).toHaveCount(1);
+    });
+  }
+
+  test("a thread made in an empty list opens, also when the list cannot be read then", async ({ page }) => {
+    await openAnswered(page);
+    const creates = await creator(page);
+    const list = page.locator("#threadList");
+    await chooseUser(page, "e2e-panel-other");
+    await expect(list).toHaveText("No threads");
+    const n = await creates.send("made alone");
+    const reads = await holdReads(page);
+    await creates.answer(n);
+    await reads.out();
+    await expect(list).toHaveText("Loading…");
+    await reads.lands(false);
+    await expect(page.locator(".chat-title")).toContainText("made alone");
+    await expect(row(page, "made alone")).toHaveCount(1);
+    await expect(page.locator("#chatInput")).toBeEnabled();
+  });
+
+  test("one that is deleted meanwhile does not come back", async ({ page }) => {
+    const used = await newThread("made before");
+    await openAnswered(page);
+    page.on("dialog", (d) => void d.accept());
+    const creates = await creator(page);
+    const n = await creates.giveUp("made before");
+    const response = await creates.held[n]!.fetch();
+    expect((await response.json() as { thread: { id: string } }).thread.id).toBe(used);
+    await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
+    await expect(row(page, "made before")).toHaveCount(0);
+    await row(page, "answered").evaluate((node) => { node.id = "old"; });
+    await creates.answer(n, response);
+    // The list is read and drawn anew when the answer has come.
+    await expect(page.locator("#old")).toHaveCount(0);
+    await expect(row(page, "made before")).toHaveCount(0);
+  });
+
+  test("another user is chosen, and the first one again: the read under way opens what it would have, and the next one brings the thread", async ({ page }) => {
+    await openAnswered(page);
+    const creates = await creator(page);
+    const list = page.locator("#threadList");
+    const n = await creates.giveUp("made meanwhile");
+    await chooseUser(page, "e2e-panel-other");
+    await expect(list).toHaveText("No threads");
+    const reads = await holdReads(page);
+    await chooseUser(page, USER);
+    await reads.out();
+    await creates.answer(n);
+    await expect.soft(list).toHaveText("Loading…");
+    await reads.lands();
+    // The first one that was in that read, which has threads of other tests too.
+    await expect(row(page, "answered")).toHaveCount(1);
+    await expect(page.locator(".thread-item").first().locator("[aria-current]")).toHaveCount(1);
+    await expect(page.locator(".chat-title")).not.toContainText("made meanwhile");
+    await expect(row(page, "made meanwhile")).toHaveCount(0);
+    await nextRead(page);
+    await expect(row(page, "made meanwhile")).toHaveCount(1);
+  });
+
+  test("no thread is open: it is listed, and none is opened", async ({ page }) => {
+    await newThread("made before");
+    await openAnswered(page);
+    page.on("dialog", (d) => void d.accept());
+    const creates = await creator(page);
+    await goTo(page, "made before");
+    const n = await creates.giveUp("made late");
+    await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
+    const title = page.locator(".chat-title");
+    await expect(title).toHaveText("Select a thread");
+    await creates.answer(n);
+    await expect(row(page, "made late")).toHaveCount(1);
+    await expect(title).toHaveText("Select a thread");
+    await expect(page.locator(".thread-item [aria-current]")).toHaveCount(0);
+  });
+
+  test("the list could not be read: the words and «Try again» stay", async ({ page }) => {
+    await openAnswered(page);
+    const creates = await creator(page);
+    const list = page.locator("#threadList");
+    const n = await creates.giveUp("made meanwhile");
+    await chooseUser(page, "e2e-panel-other");
+    await expect(list).toHaveText("No threads");
+    const reads = await holdReads(page);
+    await chooseUser(page, USER);
+    await reads.out();
+    await reads.lands(false);
+    const again = list.getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    const sent = await creates.lists();
+    await creates.answer(n);
+    expect(await creates.lists()).toBe(sent);
+    await expect(again).toBeVisible();
+    await expect(row(page, "made meanwhile")).toHaveCount(0);
+    await again.click();
+    await expect(row(page, "made meanwhile")).toHaveCount(1);
+    await expect(row(page, "answered")).toHaveCount(1);
+  });
+
+  test("a name that got another model in another tab, one the page has not heard of: the row names the new one", async ({ page }) => {
+    const used = await newThread("made before");
+    await sql!`UPDATE threads SET connector_id = ${await makeModel("made model one")} WHERE id = ${used}`;
+    await openAnswered(page);
+    await expect(row(page, "made before")).toContainText("made model one");
+    const creates = await creator(page);
+    // A name in use keeps its own model when none is chosen here.
+    const n = await creates.giveUp("made before", () => page.locator("#threadModalConnector").selectOption(""));
+    await sql!`UPDATE threads SET connector_id = ${await makeModel("made model two")} WHERE id = ${used}`;
+    await creates.answer(n);
+    await creates.settled();
+    await expect(row(page, "made before")).toContainText("made model two");
+  });
+
+  test("a model that is picked before the answer comes stays", async ({ page }) => {
+    const [one, two] = [await makeModel("made model one"), await makeModel("made model two")];
+    await newThread("made before");
+    await page.route("**/chat/preferences/**", (r) => r.fulfill({ json: {} }));
+    await openAnswered(page);
+    const creates = await creator(page);
+    await goTo(page, "made before");
+    const n = await creates.giveUp("made before", () => page.locator("#threadModalConnector").selectOption(one));
+    const response = await creates.held[n]!.fetch();
+    await page.locator("#connectorDropdown").selectOption(two);
+    await expect(row(page, "made before")).toContainText("made model two");
+    await creates.answer(n, response);
+    await creates.settled();
+    await expect(row(page, "made before")).toContainText("made model two");
+    await expect(page.locator("#connectorDropdown")).toHaveValue(two);
+  });
+
+  // What the page learns while the read for it is under way is newer than that read.
+  for (const what of ["a message comes", "a model is picked", "a thread is deleted", "another thread is made", "another user is chosen, and the first one again", "it fails"] as const) {
+    test(`the read for a thread given up, and ${what} before it lands: it changes nothing`, async ({ page }) => {
+      const model = await makeModel();
+      const live = await openLive(page);
+      await newThread("made before");
+      await page.route("**/chat/preferences/**", (r) => r.fulfill({ json: {} }));
+      page.on("dialog", (d) => void d.accept());
+      const creates = await creator(page);
+      await nextRead(page);
+      await goTo(page, "answered");
+      await expect(page.locator(".chat-title")).toContainText("answered");
+      const broke: string[] = [];
+      page.on("pageerror", (e) => broke.push(e.message));
+      const n = await creates.giveUp("made late");
+      const reads = await holdReads(page);
+      await creates.answer(n);
+      await reads.out();
+      let second: typeof reads | undefined;
+      const messages = PARCEL_ANSWERS.length * 2;
+      await expect(row(page, "answered")).toContainText(`${messages} msgs`);
+      if (what === "a message comes") {
+        live.answer("99999999-0000-4000-8000-000000000004", "One more thing.");
+        await expect(row(page, "answered")).toContainText(`${messages + 1} msgs`);
+      } else if (what === "a model is picked") {
+        await page.locator("#connectorDropdown").selectOption(model);
+        await expect(row(page, "answered")).toContainText("made model");
+      } else if (what === "a thread is deleted") {
+        await row(page, "made before").locator(".thread-item-delete").dispatchEvent("click");
+        await expect(row(page, "made before")).toHaveCount(0);
+      } else if (what === "another thread is made") {
+        const made = await creates.send("made too");
+        second = await holdReads(page);
+        await creates.answer(made);
+        await second.out();
+      } else if (what !== "it fails") await nextRead(page);
+      const list = page.locator("#threadList");
+      const was = await list.innerHTML();
+      await reads.lands(what !== "it fails");
+      await creates.settled(second ? 1 : 0);
+      expect(await list.innerHTML()).toBe(was);
+      await expect(page.locator("#chatLinkNotice")).toBeHidden();
+      expect(broke).toEqual([]);
+      if (second) {
+        await second.lands();
+        await expect(page.locator(".chat-title")).toContainText("made too");
+      }
+    });
+  }
+
+  test("a closed discussion of a wiki page that is open, which the list leaves out, is still known", async ({ page }) => {
+    const closed = (await sql!<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name, kind, wiki, rel_path, closed_at)
+      VALUES (${USER}, ${BOT}, 'made of a page', 'wiki', ${LIBRARY}, 'parcels.md', now()) RETURNING id`)[0]!.id;
+    let socket!: WebSocketRoute;
+    await page.routeWebSocket(/\/chat\/ws$/, (ws) => { socket = ws; ws.connectToServer(); });
+    const read = page.waitForResponse(/\/messages\?thread=/);
+    await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${closed}`);
+    const conversationId = /conversations\/([^/]+)/.exec((await read).url())![1]!;
+    const about = page.locator("#inspectorContext");
+    await expect(about).toContainText("Wiki discussion");
+    const creates = await creator(page);
+    await creates.answer(await creates.giveUp("made late"));
+    await expect(row(page, "made late")).toHaveCount(1);
+    // A message has the side column drawn anew, from what the page knows of the thread.
+    socket.send(JSON.stringify({ type: "message", conversationId, message: { id: "99999999-0000-4000-8000-000000000005", sender: "bot", text: "One more thing.", threadId: closed, timestamp: Date.now() } }));
+    await expect(page.locator(".msg-bot")).toHaveCount(1);
+    await expect(about).toContainText("Wiki discussion");
+  });
+
+  test("another user is chosen, and the first one again, with the window still open: the thread is opened", async ({ page }) => {
+    await openAnswered(page);
+    const creates = await creator(page);
+    const n = await creates.send("made meanwhile");
+    await chooseUser(page, "e2e-panel-other");
+    await expect(page.locator("#threadList")).toHaveText("No threads");
+    const reads = await holdReads(page);
+    await chooseUser(page, USER);
+    await reads.out();
+    await creates.answer(n);
+    await expect(page.locator(".chat-title")).toContainText("made meanwhile");
+    await expect(page.locator("#threadModalBackdrop")).toBeHidden();
+    await expect(row(page, "answered")).toHaveCount(1);
+  });
+});
+
+test("the window for a new thread, made narrower before it is given up: the focus goes to the button that opens the list", async ({ page }) => {
+  await openAnswered(page);
+  for (const way of ["Cancel", "beside"]) {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.locator("#newThreadBtn").click();
+    await expect(page.locator("#threadModalName")).toBeFocused();
+    await narrowTo(page, 700);
+    await expect(page.locator("#newThreadBtn")).toBeHidden();
+    if (way === "Cancel") await page.locator("#threadModalCancel").press("Enter");
+    else await page.locator("#threadModalBackdrop").click({ position: { x: 5, y: 5 } });
+    await expect(page.locator("#threadsBtn")).toBeFocused();
+    await page.keyboard.press("Enter");
+    expect((await drawersNow(page)).open).toEqual(["threadsBtn"]);
+    await page.keyboard.press("Escape");
+  }
+});
+
+/** Answered here: the thread itself is needed by the other tests. */
+async function onlyThisThread(page: Page): Promise<() => Promise<void>> {
+  let held: Route | undefined;
+  await page.route(/\/chat\/threads\/[^/]+$/, (r) => { if (r.request().method() === "DELETE") held = r; else void r.continue(); });
+  await page.route(/\/chat\/threads\/[^/]+\/[^/]+$/, async (r) => {
+    const response = await r.fetch();
+    const json = await response.json() as { threads: { id: string }[] };
+    await r.fulfill({ response, json: { ...json, threads: json.threads.filter((t) => t.id === answered) } });
+  });
+  page.on("dialog", (d) => void d.accept());
+  return async () => {
+    await expect.poll(() => !!held).toBe(true);
+    await held!.fulfill({ json: { ok: true } });
+    await expect(page.locator("#chatMessages")).toHaveText("Select a thread from the sidebar");
+  };
+}
+
+for (const [width, open, focus, to] of [
+  [1440, "page", "head", "newThreadBtn"], [1440, "page", "frame", "newThreadBtn"], [1440, "card", "open", "newThreadBtn"], [1440, "card", "number", "newThreadBtn"],
+  [390, "page", "head", "threadsBtn"], [390, "card", "open", "threadsBtn"], [390, "card", "number", "threadsBtn"],
+  [390, "side drawer", "card", "drawer-shut"], [1440, "card", "theme", "themeToggle"], [1440, "card", "nothing", "nothing"],
+] as const) {
+  test(`the last thread is deleted at ${width} px with the focus on: ${open}, ${focus}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const gone = await onlyThisThread(page);
+    await openAnswered(page);
+    const a = answers[3]!;
+    const remove = () => page.locator(`.thread-item-delete[data-delete-id="${answered}"]`).dispatchEvent("click");
+    if (open === "side drawer") {
+      await byKey(page, "sideBtn");
+      await page.locator('[data-ins-tab="sources"]').press("Enter");
+      await remove();
+      await page.locator("#inspectorSources .src-open").first().focus();
+    } else {
+      await standAt(page, a, open, focus === "theme" ? "open" : focus);
+      if (focus === "theme") await page.locator("#themeToggle").focus();
+      await remove();
+    }
+    await gone();
+    // The browser takes the focus from a disabled field with its next frame.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(await focusNow(page)).toBe(to);
+    await expect(page.locator("#chatInput")).toBeDisabled();
+  });
+}
+
+for (const [who, base] of [["a teammate, whose «main» is opened", NAIS_BASE], ["a reader with no thread left", BASE]] as const) {
+  test(`the last thread is deleted while somebody writes: ${who}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
+    const gone = await onlyThisThread(page);
+    await openAnswered(page, base);
+    const box = page.locator("#chatInput");
+    const backdrop = page.locator("#threadModalBackdrop");
+    // The server makes «main» when it is asked for the list anew.
+    let main: Route | undefined;
+    await page.route(/\/chat\/threads\/[^/]+\/[^/]+$/, (r) => { main = r; });
+    await page.locator(`.thread-item-delete[data-delete-id="${answered}"]`).dispatchEvent("click");
+    await box.click();
+    await page.keyboard.type("hello wor");
+    await gone();
+    await page.keyboard.type("ld and more");
+    await expect(box).toHaveValue("hello world and more");
+    await expect(box).toBeFocused();
+    await expect(page.locator("#chatSend")).toBeDisabled();
+    // Nothing to send it to yet: it stays.
+    await page.keyboard.press("Enter");
+    await expect(box).toHaveValue("hello world and more");
+    if (base === NAIS_BASE) {
+      await expect.poll(() => !!main).toBe(true);
+      await main!.fulfill({ json: { threads: [{ id: "99999999-0000-4000-8000-000000000003", name: "main", kind: "chat" }] } });
+      await expect(page.locator(".chat-title")).toContainText("main");
+      await expect(page.locator("#chatSend")).toBeEnabled();
+    } else {
+      await expect(page.locator("#threadList")).toHaveText("No threads");
+      // Another user is chosen under the writer's hands.
+      await chooseUser(page, "e2e-panel-other");
+    }
+    await page.keyboard.type(" words");
+    await expect(box).toHaveValue("hello world and more words");
+    await expect(box).toBeFocused();
+    await expect(backdrop).toBeHidden();
+  });
+}
+
+test("the message field without a thread closes when it is left, and keeps the text for the next one", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const gone = await onlyThisThread(page);
+  await openAnswered(page);
+  const box = page.locator("#chatInput");
+  await page.locator(`.thread-item-delete[data-delete-id="${answered}"]`).dispatchEvent("click");
+  await box.click();
+  await page.keyboard.type("hello");
+  await gone();
+  // Another window is in front for a while: the field is still the one that has the focus.
+  await box.evaluate((n) => n.dispatchEvent(new FocusEvent("blur")));
+  await page.keyboard.type(" world");
+  await expect(box).toHaveValue("hello world");
+  await page.locator("#newThreadBtn").focus();
+  await expect(box).toBeDisabled();
+  await expect(box).toHaveValue("hello world");
+  // With a thread it opens, and leaving it then changes nothing.
+  await page.unrouteAll({ behavior: "wait" });
+  try {
+    await page.locator("#newThreadBtn").click();
+    await page.locator("#threadModalName").fill("made anew");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".chat-title")).toContainText("made anew");
+    await expect(box).toBeEnabled();
+    await box.focus();
+    await page.locator("#newThreadBtn").focus();
+    await expect(box).toBeEnabled();
+    await expect(box).toHaveValue("hello world");
+  } finally {
+    await sql!`DELETE FROM threads WHERE user_id = ${USER} AND name LIKE 'made %'`;
+  }
+});
+
+test("the last thread is deleted with the keyboard: the focus goes from its button to the one for a new thread", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const gone = await onlyThisThread(page);
+  await openAnswered(page);
+  await page.locator(`.thread-item-delete[data-delete-id="${answered}"]`).focus();
+  await page.keyboard.press("Enter");
+  await gone();
+  await expect(page.locator("#threadList")).toHaveText("No threads");
+  await expect(page.locator("#newThreadBtn")).toBeFocused();
+});
+
+test("the last thread is deleted while somebody writes in a field of its own: the next key presses nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const gone = await onlyThisThread(page);
+  await openAnswered(page);
+  // As the field for a Jira task stands under an answer.
+  await bubble(page, answers[3]!.id).evaluate((n) => n.insertAdjacentHTML("beforeend", '<input id="probe">'));
+  await page.locator(`.thread-item-delete[data-delete-id="${answered}"]`).dispatchEvent("click");
+  await page.locator("#probe").focus();
+  await page.keyboard.type("hello");
+  await gone();
+  await page.keyboard.type(" and more");
+  expect(await focusNow(page)).toBe("nothing");
+  await expect(page.locator("#threadModalBackdrop")).toBeHidden();
+  await expect(page.locator("#chatInput")).toBeDisabled();
+});
+
+test("each drawer has a button that closes it, as wide as a thumb, and only while it is a drawer", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 800 });
+  for (const [base, name] of [[BASE, "Close"], [NAIS_BASE, "Lukk"]] as const) {
+    await page.setViewportSize({ width: 700, height: 800 });
+    await openAnswered(page, base);
+    for (const id of ["threadsBtn", "sideBtn"] as const) {
+      const shut = page.locator(COLUMN[id]).getByRole("button", { name, exact: true });
+      await expect(shut).toHaveCount(0);
+      for (const by of ["key", "mouse"]) {
+        await (by === "key" ? byKey(page, id) : page.locator(`#${id}`).click());
+        await expect(shut).toBeInViewport({ ratio: 1 });
+        const box = (await shut.boundingBox())!;
+        expect([Math.min(box.width, box.height) >= 44, box.x + box.width <= 700]).toEqual([true, true]);
+        if (by === "key") {
+          // Reached with Tab, and not where the focus starts.
+          await expect(shut).not.toBeFocused();
+          for (let n = 0; n < 40 && !(await shut.evaluate((b) => b === document.activeElement)); n++) await page.keyboard.press("Tab");
+          await expect(shut).toBeFocused();
+          await page.keyboard.press("Enter");
+        } else await shut.click();
+        expect([id, by, await drawersNow(page), await focusNow(page)]).toEqual([id, by, FREE, id]);
+      }
+    }
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await expect(page.locator(".sim-sidebar .drawer-shut")).toBeHidden();
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await expect(page.locator(".drawer-shut").filter({ visible: true })).toHaveCount(0);
+  }
+});
+
+test("a window dragged across a width: a focus on what is hidden goes to the column it stood in, or to its button", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openAnswered(page);
+  const name = page.locator(".thread-item-name").first();
+  const landed: string[] = [];
+  for (const [from, what, to] of [
+    [700, "threads ×", 1200], [700, "threads ×", 900], [1000, "side ×", 1440], [700, "side ×", 1440], [700, "threads button", 1200], [1000, "side button", 1440],
+    [1440, "thread", 700], [1440, "side tab", 1000], [1440, "side tab", 700], [1440, "source", 1000], [1440, "source", 700],
+    [1440, "thread", 900], [1440, "thread left", 700], [1440, "message", 700], [700, "message", 1440], [1440, "theme", 700],
+  ] as const) {
+    await narrowTo(page, from);
+    const id = what.startsWith("side") ? "sideBtn" : "threadsBtn";
+    if (what.endsWith("×")) {
+      await byKey(page, id);
+      await page.locator(`${COLUMN[id]} .drawer-shut`).focus();
+    } else if (what.endsWith("button")) await page.locator(`#${id}`).focus();
+    else if (what === "side tab") await page.locator("[data-ins-tab]").first().focus();
+    else if (what === "source") {
+      await page.locator('[data-ins-tab="sources"]').click();
+      await showIn(page.locator("#inspectorSources .src-card").first()).focus();
+    } else await (what === "message" ? page.locator("#chatInput") : what === "theme" ? page.locator("#themeToggle") : name).focus();
+    // A press on nothing: the reader has left it.
+    if (what === "thread left") await page.locator(".chat-title").click();
+    await narrowTo(page, to);
+    const at = await page.evaluate(() => {
+      const n = document.activeElement as HTMLElement;
+      if (n === document.body) return "nothing";
+      return n.checkVisibility({ visibilityProperty: true }) ? n.id || (n.closest(".sim-inspector") ? "in the side column" : n.className) : "hidden";
+    });
+    landed.push(`${from} ${what} ${to}: ${at}`);
+  }
+  expect(landed).toEqual([
+    "700 threads × 1200: newThreadBtn", "700 threads × 900: newThreadBtn", "1000 side × 1440: in the side column", "700 side × 1440: in the side column",
+    "700 threads button 1200: newThreadBtn", "1000 side button 1440: in the side column",
+    "1440 thread 700: threadsBtn", "1440 side tab 1000: sideBtn", "1440 side tab 700: sideBtn", "1440 source 1000: sideBtn", "1440 source 700: sideBtn",
+    "1440 thread 900: thread-item-name", "1440 thread left 700: nothing", "1440 message 700: chatInput", "700 message 1440: chatInput", "1440 theme 700: themeToggle",
+  ]);
+});
+
+test("a thread is picked and deleted with the keyboard, and the focus lives through every new list", async ({ page }) => {
+  const [two, one] = [await newThread("deleted by key"), await newThread("picked by key")];
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const live = await openLive(page);
+  page.on("dialog", (d) => void d.accept());
+  const row = (id: string) => page.locator(`.thread-item[data-id="${id}"]`);
+  const pick = (id: string) => row(id).locator(".thread-item-name");
+  const isOpen = () => page.locator(".thread-item [aria-current]").evaluateAll((all) => all.map((n) => n.closest<HTMLElement>(".thread-item")!.dataset.id));
+  try {
+    expect(await isOpen()).toEqual([answered]);
+    expect(await page.locator("button button, button a, a button").count()).toBe(0);
+    // From the button above the list: the first thread, its delete button, the next one.
+    await page.locator("#newThreadBtn").focus();
+    const stops = async (key: string) => {
+      await page.keyboard.press(key);
+      return page.evaluate(() => { const n = document.activeElement!; return [n.closest<HTMLElement>(".thread-item")?.dataset.id, n.className]; });
+    };
+    const first = await page.locator(".thread-item").first().getAttribute("data-id");
+    expect(await stops("Tab")).toEqual([first, "thread-item-name"]);
+    expect(await stops("Tab")).toEqual([first, "thread-item-delete"]);
+    // It is seen while it has the focus.
+    await expect(row(first!).locator(".thread-item-delete")).toHaveCSS("opacity", "1");
+    expect(await stops("Shift+Tab")).toEqual([first, "thread-item-name"]);
+    await expect(row(first!)).toHaveCSS("outline-style", "solid");
+
+    for (const key of ["Enter", "Space"]) {
+      await pick(one).focus();
+      await page.keyboard.press(key);
+      await expect(page.locator(".chat-title")).toContainText("picked by key");
+      expect([key, await isOpen()]).toEqual([key, [one]]);
+      await expect(pick(one)).toBeFocused();
+      await pick(answered).press("Enter");
+      await expect(page.locator(".chat-title")).toContainText("answered");
+      await expect(pick(answered)).toBeFocused();
+    }
+    // The list is drawn again with this thread in another place: a message came.
+    const place = (id: string) => page.locator(".thread-item").evaluateAll((all, id) => all.findIndex((n) => (n as HTMLElement).dataset.id === id), id);
+    const before = await place(answered);
+    await row(answered).evaluate((n) => { (n as unknown as { old: boolean }).old = true; });
+    live.answer("99999999-0000-4000-8000-000000000002", "One more thing.");
+    await expect.poll(() => row(answered).evaluate((n) => !(n as unknown as { old?: boolean }).old)).toBe(true);
+    expect([before, await place(answered)]).toEqual([before, before === 0 ? 0 : expect.any(Number)]);
+    await expect(pick(answered)).toBeFocused();
+    // And a delete button that has the focus keeps it.
+    await row(two).locator(".thread-item-delete").focus();
+    await row(two).evaluate((n) => { (n as unknown as { old: boolean }).old = true; });
+    live.answer("99999999-0000-4000-8000-000000000006", "And another.");
+    await expect.poll(() => row(two).evaluate((n) => !(n as unknown as { old?: boolean }).old)).toBe(true);
+    await expect(row(two).locator(".thread-item-delete")).toBeFocused();
+
+    // Deleted: the focus goes to the thread that stands there now, and the open one stays open.
+    const next = await page.locator(".thread-item").evaluateAll((all, id) => {
+      const at = all.findIndex((n) => (n as HTMLElement).dataset.id === id);
+      return ((all[at + 1] ?? all[at - 1]) as HTMLElement).dataset.id!;
+    }, two);
+    await expect(row(two).getByRole("button", { name: "Delete thread deleted by key" })).toHaveCount(1);
+    await row(two).locator(".thread-item-delete").focus();
+    await page.keyboard.press("Enter");
+    await expect(row(two)).toHaveCount(0);
+    expect(next).not.toBe(await page.locator(".thread-item").first().getAttribute("data-id"));
+    await expect(pick(next)).toBeFocused();
+    expect(await isOpen()).toEqual([answered]);
+
+    // In the drawer: a pick closes it, and gives the focus back to its button.
+    await narrowTo(page, 390);
+    await byKey(page, "threadsBtn");
+    await pick(one).press("Enter");
+    await expect(page.locator(".chat-title")).toContainText("picked by key");
+    expect([await drawersNow(page), await focusNow(page)]).toEqual([FREE, "threadsBtn"]);
+  } finally {
+    await sql!`DELETE FROM threads WHERE id IN (${one}, ${two})`;
+  }
+});
+
+test("a document opened from an answer has the focus, and gives it back to its link", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const links = await withDocuments(page);
+  const doc = page.locator("#docOverlay");
+  const link = links.nth(1);
+  const inDoc = () => doc.evaluate((n) => n.contains(document.activeElement));
+  for (const [way, shut] of [
+    ["Back", () => page.locator(".doc-panel-close").press("Enter")],
+    ["a press on Back", () => page.locator(".doc-panel-close").click()],
+    ["Escape", () => page.keyboard.press("Escape")],
+    ["a press beside it", () => doc.click({ position: { x: 5, y: 300 } })],
+  ] as const) {
+    await link.press("Enter");
+    await expect(doc).toBeVisible();
+    await expect(page.locator("#docPanelBody")).toContainText("Neap tide");
+    expect([way, await inDoc()]).toEqual([way, true]);
+    await shut();
+    await expect(doc).toBeHidden();
+    await expect(link, way).toBeFocused();
+  }
+  // Something else has the focus since, and what opened it is gone.
+  await link.press("Enter");
+  await page.locator("#chatInput").focus();
+  await page.locator(".doc-panel-close").dispatchEvent("click");
+  await expect(page.locator("#chatInput")).toBeFocused();
+  await link.press("Enter");
+  await link.evaluate((n) => n.remove());
+  await page.keyboard.press("Escape");
+  await expect(doc).toBeHidden();
+  // The browser takes the focus from what is hidden with its next frame.
+  await expect.poll(() => focusNow(page)).toBe("nothing");
 });

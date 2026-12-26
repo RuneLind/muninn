@@ -1,5 +1,6 @@
 /** Shared document viewer panel — slide-in overlay for rendering markdown documents */
 
+import { heldEnterScript } from "./held-enter.ts";
 import { factcheckCalloutScript, factcheckCalloutStyles } from "../../../summaries/factcheck-callout.ts";
 import { SUMMARY_SOURCES } from "../../../summaries/sources.ts";
 import { decodeBasicCharRefs, isSafeLinkHref } from "../../../format/safe-link-href.ts";
@@ -243,6 +244,8 @@ export function docPanelStyles(animationName = "slideIn"): string {
       line-height: 1.7;
       font-size: 15px;
     }
+    /* It has the focus so that the keys scroll it (docPanelFocusScript). */
+    .doc-panel-body:focus { outline: none; }
     ${markdownContentStyles(".doc-panel-body")}
   `;
 }
@@ -437,6 +440,39 @@ export function sanitizedMarkedInstallScript(): string {
       }`;
 }
 
+/**
+ * Shows and hides the panel, with the keyboard: its text has the focus while it is open, so the arrows
+ * scroll it, and what opened it gets the focus back. For `docPanelScript`, and for the summaries page,
+ * whose own open and close replace that script.
+ */
+export function docPanelFocusScript(): string {
+  return `
+    ${heldEnterScript()}
+    var docPanelOpener = null;
+    function showDocPanel() {
+      var overlay = document.getElementById('docOverlay');
+      // Another document opened from inside it: the first opener stays.
+      if (overlay.classList.contains('visible')) return;
+      docPanelOpener = document.activeElement;
+      overlay.classList.add('visible');
+      document.body.style.overflow = 'hidden';
+      var body = document.getElementById('docPanelBody');
+      body.tabIndex = -1;
+      body.focus({ preventScroll: true });
+    }
+    // The focus moves only when the panel had it, or nothing had. An opener that is gone or hidden takes none.
+    function hideDocPanel() {
+      var overlay = document.getElementById('docOverlay');
+      if (!overlay.classList.contains('visible')) return;
+      var held = document.activeElement === document.body || overlay.contains(document.activeElement);
+      overlay.classList.remove('visible');
+      document.body.style.overflow = '';
+      if (held && docPanelOpener) docPanelOpener.focus({ preventScroll: true });
+      docPanelOpener = null;
+    }
+  `;
+}
+
 /** Inline JS for opening/closing the doc panel. Requires esc() and marked.js to be available. */
 export function docPanelScript(): string {
   return `
@@ -448,6 +484,7 @@ export function docPanelScript(): string {
       return styleFactcheckCallouts(marked.parse(dropFactcheckSentinelLines(text)));
     }
     ${factcheckCalloutScript()}
+    ${docPanelFocusScript()}
 
     // A document's \`url\` is stored data of any scheme: it becomes a live href
     // only when isSafeLinkHref allows it; otherwise no "Open source" link.
@@ -470,7 +507,6 @@ export function docPanelScript(): string {
     }
 
     function openDocPanel(collection, docId, webUrl) {
-      var overlay = document.getElementById('docOverlay');
       var titleEl = document.getElementById('docPanelTitle');
       var linksEl = document.getElementById('docPanelLinks');
       var bodyEl = document.getElementById('docPanelBody');
@@ -481,8 +517,7 @@ export function docPanelScript(): string {
         ? '<a href="' + esc(webUrl) + '" target="_blank" rel="noopener">Open source &rarr;</a>'
         : '';
       bodyEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)">Loading document...</div>';
-      overlay.classList.add('visible');
-      document.body.style.overflow = 'hidden';
+      showDocPanel();
 
       var encodedDocId = docId.split('/').map(encodeURIComponent).join('/');
       fetch('/api/search/document/' + encodeURIComponent(collection) + '/' + encodedDocId)
@@ -505,10 +540,7 @@ export function docPanelScript(): string {
         });
     }
 
-    function closeDocPanel() {
-      document.getElementById('docOverlay').classList.remove('visible');
-      document.body.style.overflow = '';
-    }
+    function closeDocPanel() { hideDocPanel(); }
 
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape' && document.getElementById('docOverlay').classList.contains('visible')) {
