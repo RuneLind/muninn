@@ -683,7 +683,7 @@ export const spec = {
       get: {
         tags: ["Knowledge Search"],
         summary: "Search knowledge base",
-        description: "Full-text + semantic search across knowledge collections.",
+        description: "Full-text + semantic search across knowledge collections. Without a collection filter the results are not reranked.",
         operationId: "searchKnowledge",
         parameters: [
           { name: "q", in: "query", schema: { type: "string" }, description: "Search query", required: true },

@@ -63,8 +63,8 @@ describe("GET /api/events — the viewer parameter", () => {
     const text = await openFrames(appWithRoutes(), "/api/events?viewer=user-a");
 
     expect((frame(text, "request_progress") as { requestId: string }).requestId).toBe(aRun);
-    // Bob's phase is the most recent one set, so an unscoped read would show it.
-    expect(frame(text, "agent_status")).toEqual({ phase: "idle" });
+    // Bob's phase is the most recent one set, so an unscoped read would show it; Alice's is that of her run.
+    expect(frame(text, "agent_status")).toEqual({ phase: "calling_claude", username: "alice", userId: "user-a", startedAt: expect.any(Number) });
 
     agentStatus.clearRequest();
   });

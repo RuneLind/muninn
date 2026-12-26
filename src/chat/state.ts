@@ -67,7 +67,7 @@ export type ChatEvent =
   | { type: "tool_status"; conversationId: string; text: string; threadId?: string | null; name?: string; displayName?: string; turnId?: string }
   | { type: "tool_end"; conversationId: string; threadId?: string | null; name: string; displayName: string; tokensEstimate?: number; turnId?: string }
   | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string; turnId?: string }
-  | { type: "response_meta"; conversationId: string; threadId?: string | null; turnId?: string; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[] }
+  | { type: "response_meta"; conversationId: string; threadId?: string | null; turnId?: string; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[]; traceId?: string }
   /** The check of an answer against the wiki. Not tied to the turn: it comes after its end. */
   | ({ type: "source_check"; conversationId: string; threadId?: string | null } & SourceCheckUpdate)
   | { type: "mcp_status"; botName: string; servers: McpServerStatus[] }
@@ -482,6 +482,7 @@ export class ChatState {
     model: string;
     numTurns: number;
     toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[];
+    traceId?: string;
   }): void {
     this.publish({
       type: "response_meta",
@@ -501,6 +502,7 @@ export class ChatState {
       model: meta.model,
       numTurns: meta.numTurns,
       toolCalls: meta.toolCalls,
+      traceId: meta.traceId,
     });
   }
 
