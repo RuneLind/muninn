@@ -129,7 +129,8 @@ export function threadManagerScript(): string {
   // would send to the one before; not on a phone, whose keyboard would come up with it.
   function writeInMade(threadId) {
     if (activeThreadId !== threadId || document.activeElement !== document.body || threadModal.classList.contains('visible')) return;
-    if (!matchMedia('(pointer: coarse)').matches) chatInput.focus({ preventScroll: true });
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return;
+    chatInput.focus({ preventScroll: true });
   }
 
   threadModalConnector.addEventListener('change', function() {
