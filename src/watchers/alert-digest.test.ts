@@ -204,6 +204,70 @@ describe("buildAlertDigest: failed test runs", () => {
     expect(mailLines([...others, ...Array.from({ length: 3 }, (_, k) => failed(`${long}${k}`))])[0]).toMatch(/^🟡 Tests failed 11 times in harbour: «Read [^»]*…» \(3\), «0 [^»]*…» \(2\) and 6 more$/);
   });
 
+  test("the text a name is counted by is the text on the line", () => {
+    for (const [titles, names] of <[string[], string][]>[
+      [["*a", "a*"], "«a» (2)"],
+      [["Allow *.ts files", "Allow .ts* files"], "«Allow .ts files» (2)"],
+      [["https://example.com/b", "http<b></b>s://example.com/q"], "«example.com» (2)"],
+      [["*a", "b*"], "«a», «b»"],
+      [["a**b", "c~~d", "e`f", "c**d", "e~~f", "g`h"], "«cd» (2), «ef» (2), «ab», «gh»"],
+      [["by_c", "2*3", "a__b", "c*d", "~5 crates"], "«by_c», «2*3», «a__b», «c*d», «~5 crates»"],
+      [["<Pill>a", "b</Pill>"], "«<Pill>a», «b< /Pill>»"],
+      [["see <https://x:tide", "b>c"], "«see < https://x:tide», «b>c»"],
+      [['<Pill tone="a', 'b"/>c'], '«<Pill tone="a», «b"/ >c»'],
+    ]) {
+      const { markdown, html } = digest(titles.map((t) => failed(t)));
+      const line = `🟡 Tests failed ${titles.length} times in harbour: ${names}`;
+      expect(markdown).toEndWith(`\n${line}`);
+      expect(stripHtml(html)).toEndWith(`\n${line}`);
+    }
+    expect(mailLines(["fix_", "fix"].map((t) => failed(t, { pr: false, repo: "example/_harbour" })))).toEqual(["🟡 Tests failed 2 times in harbour: fix (2)"]);
+    // Two repositories that read alike are told apart by their owner.
+    expect(mailLines([failed("main", { pr: false, repo: "example/_harbour" }), failed("main", { pr: false, repo: "guest/harbour" })])).toEqual([
+      "🟡 Tests failed 2 times: example/harbour main, guest/harbour main",
+    ]);
+  });
+
+  test("two titles share what a repository's name leaves; one alone has all of it", () => {
+    const shared = "Read the tide table before the crane is moved to the ";
+    const [north, south] = ["north", "south"].map((q) => `${shared}${q} quay ${"and back again ".repeat(15)}`);
+    for (const repo of [1, 15, 27, 36, 57, 95]) {
+      const over = { repo: `example/${"h".repeat(repo)}` };
+      const [line] = mailLines([failed(north!, over), failed(south!, over)]);
+      const names = [...line!.matchAll(/«([^»]*)»/g)].map((m) => m[1]!);
+      expect(line).not.toContain("more");
+      expect(names.length).toBe(2);
+      const room = Math.min(90, Math.floor((205 - repo) / 2)); // 35 for the other text on the line
+      for (const name of names) expect(name.length).toBeWithin(room - 5, room + 1);
+      expect(mailLines([failed(north!, over)])[0]!.length).toBeGreaterThan(235);
+    }
+  });
+
+  test("a name that does not fit is skipped for one that does", () => {
+    const long = "h".repeat(100);
+    const over = { repo: `example/${long}` };
+    const rows = [...times(3, "crane ".repeat(20), over), ...times(2, "quay ".repeat(20), over), failed("Tide", over)];
+    expect(mailLines(rows)).toEqual([`🟡 Tests failed 6 times in ${long}: «${"crane ".repeat(10).slice(0, 59)}…» (3), «Tide» and 2 more`]);
+  });
+
+  test("with room for no name it is a whole sentence", () => {
+    const over = (owner: string) => ({ repo: `${owner.repeat(39)}/${"h".repeat(100)}` });
+    const long = "crane ".repeat(20);
+    expect(mailLines([...times(2, long, over("a")), ...times(2, long, over("b"))])).toEqual(["🟡 Tests failed 4 times in 2 repositories"]);
+    // Longer than GitHub allows: cut, so one name always has room.
+    expect(mailLines([failed("main", { pr: false, repo: `example/${"h".repeat(300)}` })])).toEqual([`🟡 Tests failed once in ${"h".repeat(99)}…: main`]);
+  });
+
+  test("a long title is cut by how many titles there are, not runs or kinds", () => {
+    const long = "crane ".repeat(60);
+    const alone = mailLines(times(3, long))[0]!;
+    expect(alone.length).toBeGreaterThan(235);
+    expect(alone).toEndWith("…» (3)");
+    const cut = `${long.slice(0, 89)}…`;
+    expect(mailLines([...times(3, long), failed("Tide")])).toEqual([`🟡 Tests failed 4 times in harbour: «${cut}» (3), «Tide»`]);
+    expect(mailLines([failed(long), failed(long, { pr: false })])).toEqual([`🟡 Tests failed 2 times in harbour: ${cut}, «${cut}»`]);
+  });
+
   test("a title keeps its own dashes and brackets, and a workflow its attempt", () => {
     expect(mailLines([failed("Berth 7 - the crane (part 2)", { workflow: "ci, Attempt #2" }), failed("Berth 7 - the crane (part 2)", { workflow: "Nightly tests" })])).toEqual([
       "🟡 Tests failed 2 times in harbour: «Berth 7 - the crane (part 2)» (2)",
@@ -212,7 +276,7 @@ describe("buildAlertDigest: failed test runs", () => {
 
   test("a title that tries to be formatting is text, alone and together with the next", () => {
     expect(mailLines([failed("[win](https://example.com/a) **big** <b>`x`</b>")])).toEqual(["🟡 Tests failed once in harbour: «(win)(example.com) big x»"]);
-    expect(mailLines([failed("*a"), failed("b*"), failed("<b></b>")])).toEqual([expect.stringMatching(/^🟡 Tests failed 3 times in harbour: «\*?a», «b\*?», «untitled»$/)]);
+    expect(mailLines([failed("*a"), failed("b*"), failed("<b></b>")])).toEqual(["🟡 Tests failed 3 times in harbour: «a», «b», «untitled»"]);
   });
 
   for (const [name, over] of <[string, Partial<DigestAlert>][]>[
@@ -231,6 +295,7 @@ describe("buildAlertDigest: failed test runs", () => {
 
   test("a test run counts whatever its branch or title says", () => {
     expect(mailLines([failed("main", { pr: false, workflow: "Undeployed tests" })])).toEqual(["🟡 Tests failed once in harbour: main"]);
+    expect(mailLines([failed("main", { pr: false, workflow: "x2deploy tests" })])).toEqual(["🟡 Tests failed once in harbour: main"]);
     expect(mailLines([failed("deploy-fix", { pr: false }), failed("Deploy - the crane", { workflow: "Tests" })])).toEqual(["🟡 Tests failed 2 times in harbour: deploy-fix, «Deploy - the crane»"]);
   });
 
@@ -267,8 +332,8 @@ describe("buildAlertDigest: stories", () => {
 
   for (const told of [false, true]) {
     test(`a link of any post of a story ${told ? "left out" : "told now"} is no line again in X or after it`, () => {
-      const [a, b, c] = [post(1, { score: 0.9 }), post(2), post(3, { headline: null })];
-      const again = [post(2, { headline: null }), post(2, { watcherType: "anthropic" })];
+      const [a, b, c] = [post(1, { score: 0.9 }), post(2, { url: "https://example.com/p/2?utm_source=quay" }), post(3, { headline: null })];
+      const again = [post(2, { headline: null, url: "https://www.example.com/p/2" }), post(2, { watcherType: "anthropic" })];
       const { html, placements } = digest([a, b, c, ...again], { stories: [{ posts: [a, b], told }] });
       expect(placements).toEqual([told ? "repeat" : "line", "repeat", "line", "repeat", "repeat"]);
       expect(html).not.toContain("Anthropic");
