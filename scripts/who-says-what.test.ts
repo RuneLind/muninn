@@ -256,6 +256,62 @@ describe("a run", () => {
     expect(await runTrial(o, deps)).toMatchObject({ stoppedBy: "Some calls failed.", documents: { notRead: 1 }, claims: { kept: 4 }, money: { withoutPrice: 1 } });
     expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
   });
+  test("an answer or a list of documents that cannot be read counts as not there", async () => {
+    const o = options();
+    await runTrial(o, world().deps);
+    const before = rowsOf(o);
+    const answers = readdirSync(path.join(o.out, "calls"));
+    const collected = answers.filter((f) => f.startsWith("collect-"));
+    for (const [i, text] of ["", '{"text": "half', '{"text": 5}', "null"].entries()) writeFileSync(path.join(o.out, "calls", collected[i]!), text);
+    writeFileSync(path.join(o.out, "calls", answers.find((f) => f.startsWith("read-"))!), "");
+    const again = world();
+    expect(await runTrial(o, again.deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 }, money: { calls: 21 } });
+    expect(again.asked.map((a) => a.split(" ")[0]).sort()).toEqual(["collect", "collect", "collect", "collect", "read"]);
+    expect(rowsOf(o)).toEqual(before);
+
+    for (const text of ["", '{"ways": ["kites"], "near": [', "{}", '{"near": [], "leftOut": {}}']) {
+      writeFileSync(path.join(o.out, "documents.json"), text);
+      const { asked, deps } = world();
+      const searched: string[] = [];
+      expect((await runTrial(o, { ...deps, search: (q) => (searched.push(q), deps.search(q)) })).stoppedBy).toBeNull();
+      expect([asked, searched]).toEqual([[], [o.question, "kites"]]);
+      expect(rowsOf(o)).toEqual(before);
+    }
+  });
+  test("a folder whose question cannot be read is refused, and left as it is", async () => {
+    const o = options();
+    await runTrial(o, world().deps);
+    const page = file(o, "page.html");
+    for (const text of ["", "{}", '{"question": "When']) {
+      writeFileSync(path.join(o.out, "question.json"), text);
+      await expect(runTrial(o, world().deps)).rejects.toThrow("question.json cannot be read, so which question the folder is for is not known");
+      expect([file(o, "question.json"), file(o, "page.html")]).toEqual([text, page]);
+    }
+  });
+  test("a later run with fewer documents reads as many as the largest one, and the report says so", async () => {
+    const o = options({ documents: 4 });
+    await runTrial(o, world().deps);
+    const before = rowsOf(o);
+    const { asked, deps } = world();
+    const c = await runTrial({ ...o, documents: 2 }, deps);
+    expect(c).toMatchObject({ stoppedBy: null, documents: { overLimit: 1 }, claims: { kept: 4 } });
+    expect([asked, rowsOf(o)]).toEqual([[], before]);
+    expect(file(o, "report.md")).toContain("This folder has been run with `--documents 4`. This run was given 2 and used 4, so that no claim is lost.");
+    // The smaller number has not taken the place of the larger one.
+    expect((await runTrial({ ...o, documents: 1 }, world().deps)).claims.kept).toBe(4);
+    for (const documents of [4, 5]) {
+      expect((await runTrial({ ...o, documents }, world().deps)).claims.kept).toBe(documents);
+      expect(file(o, "report.md")).not.toContain("This folder has been run with");
+    }
+    expect((await runTrial({ ...o, documents: 1 }, world().deps)).claims.kept).toBe(5);
+  });
+  test("in a folder from before, which holds no number, the given one holds", async () => {
+    const o = options();
+    await runTrial(o, world().deps);
+    writeFileSync(path.join(o.out, "question.json"), JSON.stringify({ question: o.question }));
+    expect((await runTrial({ ...o, documents: 2 }, world().deps)).claims.kept).toBe(2);
+    expect(file(o, "report.md")).not.toContain("This folder has been run with");
+  });
   test("the page and the report say how names are spelled, and how many claims were collected and kept", async () => {
     const o = options();
     const { deps } = world((kind, n) => (kind === "collect" && n === 2 ? listed(claim({ quote: "These words are not in the talk." })) : undefined));
@@ -414,27 +470,29 @@ describe("money", () => {
 
 describe("the command itself, with a stand-in for `claude`", () => {
   /** Runs `main` in a process group of its own, as a terminal does. The stand-in notes how it was called, and answers after `seconds`. */
-  function command(seconds: number) {
+  function command(seconds: number, { bot = { connector: "claude-cli" }, args = [] as string[], broken = false }: { bot?: object; args?: string[]; broken?: boolean } = {}) {
     const dir = testTempDirSync(path.join(tmpdir(), "who-command-"));
     const put = (name: string, text: string) => (mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }), writeFileSync(path.join(dir, name), text, { mode: 0o755 }));
     put("bots/trial/CLAUDE.md", "A made-up persona.");
-    put("bots/trial/config.json", '{"connector": "claude-cli"}');
+    put("bots/trial/config.json", JSON.stringify(bot));
     put("bots/trial/.mcp.json", '{"mcpServers": {"none": {"command": "false"}}}');
     put("collections/youtube-summaries/documents/a.json", JSON.stringify(doc()));
+    if (broken) put("collections/youtube-summaries/documents/broken.json", '{"text": "half');
     put("bin/claude", `#!${process.execPath}
       const prompt = process.argv.at(-1)!, id = crypto.randomUUID();
       await Bun.write("${dir}/seen/" + id, JSON.stringify({ args: process.argv.slice(2, -1), env: process.env }));
       const text = prompt.includes("BEGIN CARD") ? ${JSON.stringify(JSON.stringify(allYes))} : prompt.includes("Kites will fly") ? ${JSON.stringify(listed(claim()))} : '{"ways": ["kites"], "words": ["kite"]}';
       if (!text.startsWith('{"ways"')) await Bun.sleep(${seconds * 1000});
       console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, total_cost_usd: 0.01, duration_ms: 1, num_turns: 1, session_id: id, usage: { input_tokens: 1, output_tokens: 1 } }));`);
-    const huginn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ results: [{ collection: "youtube-summaries", id: "a" }] }) });
-    const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "who-says-what.ts"), "--bot", "trial", "--question", "When will kites fly?", "--out", path.join(dir, "out"), "--collections", path.join(dir, "collections")], {
+    const huginn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ results: ["a", ...(broken ? ["broken"] : [])].map((id) => ({ collection: "youtube-summaries", id })) }) });
+    const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "who-says-what.ts"), "--bot", "trial", "--question", "When will kites fly?", "--out", path.join(dir, "out"), "--collections", path.join(dir, "collections"), ...args], {
       cwd: dir, detached: true, stdout: "pipe", stderr: "pipe",
       env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}`, HOME: dir, MUNINN_BOTS_DIR: path.join(dir, "bots"), KNOWLEDGE_API_URL: huginn.url.origin, DATABASE_URL: process.env.DATABASE_URL, TRACING_ENABLED: "false" },
     });
     const seen = () => (existsSync(path.join(dir, "seen")) ? readdirSync(path.join(dir, "seen")).map((f) => JSON.parse(readFileSync(path.join(dir, "seen", f), "utf8")) as { args: string[]; env: Record<string, string> }) : []);
     const said = new Response(proc.stdout).text();
-    return { proc, seen, end: async () => { const code = await proc.exited; await huginn.stop(true); return { code, said: await said }; } };
+    const complained = new Response(proc.stderr).text();
+    return { proc, seen, end: async () => { const code = await proc.exited; await huginn.stop(true); return { code, said: await said, complained: await complained, folder: existsSync(path.join(dir, "out")) }; } };
   }
   const until = async (ok: () => boolean) => { while (!ok()) await Bun.sleep(20); };
 
@@ -449,6 +507,24 @@ describe("the command itself, with a stand-in for `claude`", () => {
       expect(args).not.toContain("--mcp-config");
     }
   }, 20_000);
+  test("a document that cannot be read is one that is missing", async () => {
+    expect((await command(0, { broken: true }).end()).said).toContain("- Left out because the file is missing or cannot be read: 1");
+  }, 20_000);
+  test("a bot whose connector gives no price is refused by name, but not for a dry run", async () => {
+    for (const connector of ["copilot-sdk", "openai-compat"]) {
+      const run = command(0, { bot: { connector } });
+      const { code, complained, folder } = await run.end();
+      expect(complained).toContain(`The bot trial runs on ${connector}, which gives no price for a call`);
+      expect([code, folder, run.seen()]).toEqual([1, false, []]);
+      expect(await command(0, { bot: { connector }, args: ["--dry-run"] }).end()).toMatchObject({ code: 0, said: expect.stringContaining("1 to read. To collect: at most about $"), folder: false });
+    }
+    // Both get to the first call, which is too dear for this limit, so no model is asked.
+    for (const bot of [{ connector: "claude-sdk" }, {}]) {
+      const run = command(0, { bot, args: ["--max-usd", "0.001"] });
+      expect(await run.end()).toMatchObject({ code: 1, said: expect.stringContaining("$0.00 of $0.00 is used"), folder: true });
+      expect(run.seen()).toEqual([]);
+    }
+  }, 30_000);
   test("Ctrl-C says that the calls under way are lost, and they are", async () => {
     const run = command(60);
     await until(() => run.seen().length === 2);

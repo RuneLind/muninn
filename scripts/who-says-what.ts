@@ -10,11 +10,15 @@
  * The same command goes on after a stop, with a higher `--max-usd` when the limit stopped
  * it: the limit is for the folder, not for one run. Answers are kept under
  * `<folder>/calls/`, named by their prompt, and the texts in `<folder>/documents.json`.
- * The page, the claims and the report are always made from those two. Prices are in
+ * The page, the claims and the report are always made from those two; a file there that
+ * cannot be read counts as not there, and its call or the search is made again. The folder
+ * keeps the largest `--documents` it was run with, and a smaller one is read as that, so
+ * that no claim is lost. Prices are in
  * `<folder>/money.jsonl`; a call with no price there counts as the most it was thought to
  * cost. `--collections` is huginn's collection folder: the search answers with parts only.
  * To stop a run without losing the calls under way, `kill` the process id it prints:
  * Ctrl-C reaches the `claude` programs too, and their answers are lost.
+ * The bot must run on claude-cli or claude-sdk: the others give no price for a call.
  * Needs `DATABASE_URL`, where each call leaves its usual trace. With the claude-cli
  * connector, Claude Code also saves each call, the transcript with it, under
  * `~/.claude/projects/`. No CLAUDE.md, memory, tool or MCP server reaches a call, but what
@@ -78,7 +82,14 @@ function save(file: string, data: unknown): void {
   writeFileSync(`${file}.part`, typeof data === "string" ? data : `${JSON.stringify(data, null, 1)}\n`);
   renameSync(`${file}.part`, file);
 }
-const load = <T>(file: string): T | null => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : null);
+/** Null when the file is not there or cannot be read. */
+function load<T>(file: string): T | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
 
 /** The model calls of one folder: a kept answer when there is one, else a paid one while the money lasts. */
 export class Calls {
@@ -127,7 +138,8 @@ export class Calls {
     return path.join(this.dir, "calls", `${kind}-${createHash("sha256").update(JSON.stringify([model, p.system, p.user])).digest("hex").slice(0, 20)}.json`);
   }
   kept(kind: string, model: string, p: Prompt): string | null {
-    return load<{ text: string }>(this.file(kind, model, p))?.text ?? null;
+    const text = load<{ text: unknown }>(this.file(kind, model, p))?.text;
+    return typeof text === "string" ? text : null;
   }
   async ask(kind: string, model: string, p: Prompt, keep: (text: string) => boolean = () => true): Promise<string> {
     const old = this.kept(kind, model, p);
@@ -244,13 +256,17 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
   }
   try {
     const run = path.join(o.out, "question.json");
-    const had = load<{ question: string }>(run)?.question;
-    if (had !== undefined && had !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
-    save(run, { question: o.question });
+    const had = load<{ question: string; documents?: number }>(run);
+    if (existsSync(run) && !had?.question) throw new Error(`${run} cannot be read, so which question the folder is for is not known. Name another folder with --out.`);
+    if (had && had.question !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
+    const given = o.documents;
+    o = { ...o, documents: Math.max(given, had?.documents ?? 0) };
+    save(run, { question: o.question, documents: o.documents });
     const calls = new Calls(o.out, o.maxUsd, deps.ask);
     signal?.addEventListener("abort", () => (calls.stoppedBy ??= "It was stopped by hand."));
     const list = path.join(o.out, "documents.json");
     let found = load<Found>(list);
+    if (!found?.near?.length) found = null;
 
     const write = async (error: string | null): Promise<Counts> => {
       const documents = found?.near.slice(0, o.documents) ?? [];
@@ -268,6 +284,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
           withClaims: states("withClaims"), withoutClaims: states("withoutClaims"), unreadable: states("unreadable"), notRead: states("notRead"),
         },
         claims: { collected: rows.length, kept: having("kept"), dropped: having("dropped"), waiting: having("waiting"), broken: done.reduce((n, d) => n + d.broken, 0), byRule },
+        documentsOption: { given, used: o.documents },
         characters: documents.reduce((n, s, i) => n + (done[i]!.state === "notRead" ? 0 : s.text.length), 0),
         money: calls.counts(), seconds: (performance.now() - started) / 1000,
       };
@@ -323,6 +340,9 @@ export function askThroughBot(config: Config, bot: BotConfig, seams: Pick<Fenced
   };
 }
 
+/** The connectors that pass on a price. With the others every call would count as the most it could cost. */
+const GIVE_A_PRICE = ["claude-cli", "claude-sdk"];
+
 async function searchHuginn(baseUrl: string, query: string): Promise<{ collection: string; id: string }[]> {
   const q = new URLSearchParams({ q: query, limit: "100", rerank: "false" });
   for (const c of COLLECTIONS) q.append("collection", c);
@@ -355,6 +375,8 @@ async function main(): Promise<number> {
   if (!existsSync(v.collections)) throw new Error(`No collections at ${v.collections}. Name huginn's folder with --collections.`);
   const bot = discoverAllBots().find((b) => b.name === v.bot);
   if (!bot) throw new Error(`There is no bot named ${v.bot} here.`);
+  const connector = bot.connector ?? "claude-cli";
+  if (!v["dry-run"] && !GIVE_A_PRICE.includes(connector)) throw new Error(`The bot ${bot.name} runs on ${connector}, which gives no price for a call, so what a run costs could not be held. Name a bot that runs on ${GIVE_A_PRICE.join(" or ")}.`);
   // A call is asked once, so a cache write is money for nothing; the cap is what `mayCost` holds money for.
   process.env.DISABLE_PROMPT_CACHING = "1";
   process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(MAX_OUTPUT_TOKENS);

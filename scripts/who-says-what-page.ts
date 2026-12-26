@@ -22,6 +22,8 @@ export interface Counts {
   documents: { found: number; noTranscript: number; missing: number; sameAddress: number; nothingNear: number; overLimit: number; withClaims: number; withoutClaims: number; unreadable: number; notRead: number };
   /** `collected` is `kept`, `dropped` and `waiting` together; `broken` had a part missing and is not among them. */
   claims: { collected: number; kept: number; dropped: number; waiting: number; broken: number; byRule: Partial<Record<Rule, number>> };
+  /** `--documents` as this run was given it, and the largest this folder was run with. */
+  documentsOption: { given: number; used: number };
   characters: number;
   money: { calls: number; withoutPrice: number; overThought: number; usd: number; usdThisRun: number; maxUsd: number; limitReached: boolean };
   seconds: number;
@@ -63,7 +65,7 @@ ${kept.map(card).join("\n")}
 }
 
 export function renderReport(c: Counts): string {
-  const { documents: d, claims: k, money: m } = c;
+  const { documents: d, documentsOption: n, claims: k, money: m } = c;
   const rules = (Object.entries(k.byRule) as [Rule, number][]).sort((a, b) => b[1] - a[1]);
   return `# ${c.question}
 
@@ -72,7 +74,7 @@ ${c.stoppedBy ? `**The run is not finished.** ${c.stoppedBy} ${m.limitReached ? 
 ## Documents
 - Found by the search: ${d.found}
 - Left out because no transcript is saved: ${d.noTranscript}
-- Left out because the file is missing: ${d.missing}
+- Left out because the file is missing or cannot be read: ${d.missing}
 - Left out because the same address is there twice: ${d.sameAddress}
 - Left out because nothing in the text is near the question: ${d.nothingNear}
 - Left out because more were found than \`--documents\`: ${d.overLimit}
@@ -80,7 +82,7 @@ ${c.stoppedBy ? `**The run is not finished.** ${c.stoppedBy} ${m.limitReached ? 
 - Read, without a claim: ${d.withoutClaims}
 - Read, but the answer could not be used: ${d.unreadable}
 - Not read yet: ${d.notRead}
-
+${n.given < n.used ? `\nThis folder has been run with \`--documents ${n.used}\`. This run was given ${n.given} and used ${n.used}, so that no claim is lost.\n` : ""}
 Characters read: ${c.characters}
 
 ## Claims
