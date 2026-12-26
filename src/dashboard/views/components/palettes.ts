@@ -90,10 +90,10 @@ export const PALETTES: readonly Palette[] = [
       "--text-secondary": "#d4d0ce",
       "--text-tertiary": "#c4bfbc",
       "--text-soft": "#aca5a2",
-      "--text-muted": "#9a918c",
-      "--text-dim": "#7a726e",
-      "--text-faint": "#6a625f",
-      "--text-disabled": "#57504d",
+      "--text-muted": "#a49b95",
+      "--text-dim": "#99918d",
+      "--text-faint": "#908784",
+      "--text-disabled": "#726b67",
       "--accent": "#c8875a",
       "--accent-hover": "#d4976a",
       "--accent-light": "#e3a87c",
@@ -162,17 +162,16 @@ export const PALETTES: readonly Palette[] = [
       "--scrollbar-thumb": "#d2cbbc",
 
       // Body hsl(40 12% 24%) and heading hsl(40 12% 9%) from the preset; the
-      // steps between are spaced like the light ramp. --text-muted is #696357,
-      // not the preset's #81796a (3.53:1 on the card): 5.10 card, 5.72 panel,
-      // 5.28 page, and 4.70 on --tint-neutral, which sits darker than the card.
+      // greys between are as dark as it takes to read on every surface
+      // (palettes.test.ts); --tint-neutral is the darkest of them.
       "--text-primary": "#1a1814",
       "--text-secondary": "#454036",
       "--text-tertiary": "#524d42",
-      "--text-soft": "#5f5a4e",
-      "--text-muted": "#696357",
-      "--text-dim": "#857d6f",
-      "--text-faint": "#9f998f",
-      "--text-disabled": "#c2beb7",
+      "--text-soft": "#585347",
+      "--text-muted": "#5f594d",
+      "--text-dim": "#675f52",
+      "--text-faint": "#6b655b",
+      "--text-disabled": "#85817b",
 
       // A step darker than the preset's #a35f2f (owner decision D18), which
       // read 4.07:1 as text on the card. #925427 measures 5.29 page, 5.72
@@ -242,10 +241,9 @@ export const PALETTES: readonly Palette[] = [
       "--bg-code-bar": "#e5ddce",
 
       // Bold darkens its context 0.08 in oklch lightness: body (L 0.373)
-      // lands at 0.293, a 1.36 lead. The preset's strong ink (L 0.21) needs
-      // 0.16, which bolds --text-soft (L 0.469) darker than body text; at
-      // 0.08 every dimmed token's bold stays lighter (soft 0.389). The pivot
-      // keeps light's 0.9, between --text-disabled (L 0.80) and the white
+      // lands at 0.293, a 1.36 lead. Bold --text-soft (L 0.443) lands at 0.363,
+      // about as dark as body text. The pivot
+      // keeps light's 0.9, between --text-disabled (L 0.61) and the white
       // ink on the accent. The chip keeps its context's text colour (D14) on
       // a fill about 5 % darker than the page, with a 10 % black edge.
       "--strong-lift": "0.08",

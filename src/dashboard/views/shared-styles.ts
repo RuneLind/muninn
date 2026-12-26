@@ -34,10 +34,10 @@ const DARK_TOKENS = `
       --text-secondary: #e0e0e0;
       --text-tertiary: #ccc;
       --text-soft: #aaa;
-      --text-muted: #888;
-      --text-dim: #666;
-      --text-faint: #555;
-      --text-disabled: #444;
+      --text-muted: #9d9da7;
+      --text-dim: #90909a;
+      --text-faint: #85858d;
+      --text-disabled: #6d6d78;
 
       /* Accent (brand purple) */
       --accent: #6c63ff;
@@ -132,8 +132,8 @@ const DARK_TOKENS = `
          moves its context's own colour --strong-lift in oklch lightness, away
          from --strong-pivot (body #e0e0e0 -> #fff, lead 1.32x; a link stays
          blue, a muted quote stays muted), and the chip fill steps 5.4 L* and
-         its edge 20.0 L*. The pivot sits midway between --on-warning (L 0.20,
-         dark ink on a bright fill, which darkens) and --text-disabled (L 0.39,
+         its edge 20.0 L*. The pivot sits between --on-warning (L 0.20,
+         dark ink on a bright fill, which darkens) and --text-disabled (L 0.54,
          the dimmest text, which lightens). Weight is bolder: a white heading
          has no colour left, so 900 over its 700 carries the bold. */
       --strong-lift: 0.1;
@@ -171,11 +171,11 @@ const LIGHT_TOKENS = `
       --text-primary: #14151a;
       --text-secondary: #3a3d47;
       --text-tertiary: #4a4d57;
-      --text-soft: #5a5e68;
-      --text-muted: #6c707d;
-      --text-dim: #80848f;
-      --text-faint: #9aa0ad;
-      --text-disabled: #b8bcc6;
+      --text-soft: #51555e;
+      --text-muted: #585c68;
+      --text-dim: #60646e;
+      --text-faint: #676b76;
+      --text-disabled: #858993;
 
       /* Accent (brand purple) */
       --accent: #6357f0;
@@ -246,9 +246,9 @@ const LIGHT_TOKENS = `
       --bg-code: #eceef3;
       --bg-code-bar: #e2e4ea;
 
-      /* Light: bold darkens its context (body lead 1.43x); 0.1 keeps bold in
-         a dimmed context lighter than body text. The pivot sits between
-         --text-disabled (L 0.80, the palest text) and white, so white ink on
+      /* Light: bold darkens its context (body lead 1.43x); 0.1 leaves bold
+         --text-soft (L 0.35) about as dark as body text (0.36). The pivot sits between
+         --text-disabled (L 0.63, the palest text) and white, so white ink on
          an accent chip stays white instead of darkening (RuleTree pick:
          6.46:1 would drop to 4.80:1). The chip keeps light's look. */
       --strong-lift: 0.1;

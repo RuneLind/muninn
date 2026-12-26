@@ -2058,7 +2058,7 @@ function buildWikiPageCss(): string {
     .wiki-atlas-intro { border-left: 3px solid var(--accent); padding: 3px 10px; margin: 2px 2px 10px; color: var(--text-dim); font-size: 12px; }
     .wiki-atlas-step { display: grid; grid-template-columns: 22px 1fr; gap: 9px; margin: 10px 2px; }
     .wiki-atlas-num { width: 19px; height: 19px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
-    .wiki-atlas-step.ghost .wiki-atlas-num { background: var(--text-faint); }
+    .wiki-atlas-step.ghost .wiki-atlas-num { background: var(--text-faint); color: var(--bg-panel); }
     .wiki-atlas-step b { font-size: 12px; font-family: ui-monospace, Menlo, monospace; color: var(--text-secondary); }
     .wiki-atlas-step.ghost b { color: var(--text-dim); }
     .wiki-atlas-meta { color: var(--text-faint); font-size: 10px; font-family: ui-monospace, monospace; margin-top: 1px; }
