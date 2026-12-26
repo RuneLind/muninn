@@ -16,8 +16,8 @@ const SAME_STORY = 0.72;
 const NEAR_STORY = 0.68;
 /** Above any likeness of two vectors, so posts with one link are always joined first. */
 const SAME_LINK = 2;
-/** For all the vectors of one digest. A claim is given up after ten minutes. */
-const COMPARE_LIMIT_MS = 20_000;
+/** For all the vectors of one digest: half of what a shutdown waits (`SHUTDOWN_TICK_WAIT_MS`), so a message under way is still sent and its rows closed. */
+export const COMPARE_LIMIT_MS = 5_000;
 
 /** A text's vector of length 1, or null when the model has none. */
 export type Embed = (text: string) => Promise<number[] | null>;

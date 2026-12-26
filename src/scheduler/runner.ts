@@ -26,6 +26,9 @@ const sleptSinceTick = new Map<string, () => number | undefined>();
 // TICK_TIMEOUT_MS lives in ../watchers/timeout.ts — checkers derive completion budgets
 // from `min(watcher net, tick)` and importing it from here would close an import cycle.
 
+/** How long a shutdown waits for the ticks. A digest may use half of it to compare headlines (`COMPARE_LIMIT_MS`), so it still gets sent and closed. */
+export const SHUTDOWN_TICK_WAIT_MS = 10_000;
+
 // Store scheduler contexts so the dashboard can trigger manual runs
 const schedulerContexts = new Map<string, { api: Api; config: Config; botConfig: BotConfig }>();
 

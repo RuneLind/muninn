@@ -351,7 +351,8 @@
       "src/chat/source-check-queue-db.test.ts",
       "src/chat/source-check-turns-db.test.ts",
       "src/chat/page-start-db.test.ts",
-      "src/memory/extractor-log.test.ts"
+      "src/memory/extractor-log.test.ts",
+      "src/watchers/digest-sender-stories.test.ts"
     ],
     [
       "unit-3",

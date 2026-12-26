@@ -79,10 +79,14 @@ export function buildAlertDigest({ rows, stories = [], listedUrls, slotAt, timeZ
   /** A new story's best post speaks for it; the others are repeats of it. */
   const postsOf = new Map(fresh.map((s) => [[...s.posts].sort(byScore)[0]!, s.posts.length]));
   const inStory = new Set(stories.flatMap((s) => s.posts));
-  /** The first copy of a link in group and line order; every later one is a repeat. */
+  /** The first copy of a link in group and line order, a group's stories first; every later one is a repeat. */
   const isNew = ({ url }: DigestAlert) => !url || (!seen.has(linkKey(url)) && !!seen.add(linkKey(url)));
   const groups = GROUPS.map((g) => {
-    const kept = sortGroup(g, rows).filter((r) => (postsOf.has(r) || !inStory.has(r)) && isNew(r));
+    const sorted = sortGroup(g, rows);
+    const told = new Set(sorted.filter((r) => postsOf.has(r) && isNew(r)));
+    // The owner has now had each story, so a link of any of its posts tells nothing new.
+    for (const r of sorted) if (r.url && inStory.has(r)) seen.add(linkKey(r.url));
+    const kept = sorted.filter((r) => (inStory.has(r) ? told.has(r) : isNew(r)));
     const alone = (r: DigestAlert): Entry => ({ rows: [r], line: () => alertLine(r, clock, postsOf.get(r)) });
     const runs = new Map(kept.map((r) => [r, failedTestRun(r)] as const).filter((e): e is [DigestAlert, FailedRun] => e[1] !== null));
     const entries = kept.filter((r) => !runs.has(r)).map(alone);

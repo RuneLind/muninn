@@ -237,6 +237,32 @@ describe("buildAlertDigest: stories", () => {
     expect(html).toEndWith(tail);
   });
 
+  for (const told of [false, true]) {
+    test(`a link of any post of a story ${told ? "left out" : "told now"} is no line again in X or after it`, () => {
+      const [a, b, c] = [post(1, { score: 0.9 }), post(2), post(3, { headline: null })];
+      const again = [post(2, { headline: null }), post(2, { watcherType: "anthropic" })];
+      const { html, placements } = digest([a, b, c, ...again], { stories: [{ posts: [a, b], told }] });
+      expect(placements).toEqual([told ? "repeat" : "line", "repeat", "line", "repeat", "repeat"]);
+      expect(html).not.toContain("Anthropic");
+    });
+  }
+
+  test("a post without a headline takes no link from a story, and the lines keep their order", () => {
+    const [bare, other, a, b] = [post(1, { headline: null, score: 0.9 }), post(3, { headline: null, score: 0.8 }), post(1, { score: 0.5 }), post(2)];
+    const { html, placements } = digest([bare, other, a, b], { stories: [{ posts: [a, b], told: false }] });
+    expect(placements).toEqual(["repeat", "line", "line", "repeat"]);
+    expect(html).toMatch(/Boat posts, queued.*\n• <a href="https:\/\/example.com\/p\/1">Post 1<\/a> \(2 posts\)$/);
+  });
+
+  test("mail comes first: it keeps its line, and takes a story only by the best post's link", () => {
+    const [a, b, c, d] = [post(1, { score: 0.9 }), post(2), post(3, { score: 0.8 }), post(4)];
+    const mails = [row({ url: b.url, body: "Fra: Crane Co" }), row({ url: c.url, body: "Fra: Tide Co" })];
+    const { html, placements } = digest([a, b, c, d, ...mails], { stories: [{ posts: [a, b], told: false }, { posts: [c, d], told: false }] });
+    expect(placements).toEqual(["line", "repeat", "repeat", "repeat", "line", "line"]);
+    expect(html).toContain("Crane Co");
+    expect(digest([a, b, mails[0]!], { stories: [{ posts: [a, b], told: true }] }).placements).toEqual(["repeat", "repeat", "line"]);
+  });
+
   test("«+N more» counts stories", () => {
     const posts = Array.from({ length: 14 }, (_, k) => post(k, { score: -k }));
     const stories = Array.from({ length: 7 }, (_, k) => ({ posts: [posts[k]!, posts[k + 7]!], told: false }));

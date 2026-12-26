@@ -1,7 +1,8 @@
 /** Which posts are one story, on invented headlines with hand-made vectors. No database, no model. */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { SHUTDOWN_TICK_WAIT_MS } from "../scheduler/runner.ts";
 import type { DigestAlert } from "./alert-digest.ts";
-import { findStories, type EarlierLine, type Embed } from "./digest-stories.ts";
+import { COMPARE_LIMIT_MS, findStories, type EarlierLine, type Embed } from "./digest-stories.ts";
 
 const post = (id: number, headline: string | null, over: Partial<DigestAlert> = {}): DigestAlert => ({
   id, claimedAt: 0, watcherType: "x", watcherName: "Boat posts", sender: null, subject: null, headline,
@@ -79,7 +80,7 @@ describe("the model", () => {
     expect((await ids([post(1, "up"), post(2, "up too"), post(3, "down")], [], embed)).length).toBe(3);
   });
 
-  test("never answers: links alone decide after 20 seconds, and it is asked no more", async () => {
+  test("never answers: links alone decide after 5 seconds, and it is asked no more", async () => {
     const waits: unknown[] = [];
     spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) => (waits.push(ms), queueMicrotask(fn), 0)) as unknown as typeof setTimeout));
     let asked = 0;
@@ -88,7 +89,11 @@ describe("the model", () => {
     answer([1]);
     await Promise.resolve();
     await Promise.resolve();
-    expect([asked, waits]).toEqual([1, [20_000]]);
+    expect([asked, waits]).toEqual([1, [5_000]]);
+  });
+
+  test("may use half of what a shutdown waits, so a digest under way is still sent and closed", () => {
+    expect(COMPARE_LIMIT_MS).toBe(SHUTDOWN_TICK_WAIT_MS / 2);
   });
 
   test("a comparison that ends leaves no timer behind", async () => {
