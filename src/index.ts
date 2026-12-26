@@ -51,6 +51,7 @@ import { createWsUpgradeAuthorizer } from "./auth/ws-upgrade.ts";
 import { Hono } from "hono";
 import type { Bot } from "grammy";
 import { killLiveProcessGroups } from "./utils/run-proc.ts";
+import { startSlideTextReader } from "./summaries/slide-text.ts";
 import { startBootRecord } from "./wiki/step-checks/boot-record.ts";
 
 // The commit this process starts from (the Your work card's boot line). The
@@ -275,19 +276,32 @@ try {
 // best-effort). HERE and not at module load or route registration, so it runs
 // once per PROCESS BOOT rather than once per test file or per registered app.
 // A unit test never loads this module at all; an e2e-spawned server does run
-// it, under the developer's real $HOME — which is safe because the move is
+// it, under the developer's real $HOME. The move is safe there because it is
 // idempotent and a no-op once done, not because it is unreachable from a test.
 // A no-op unless the old root exists and its new place does not, and skipped
 // before any $HOME probe on `nais`, where no capture vertical is registered.
+// Then clear what stopped deletes left there, before the server takes a new one.
+// A second muninn that starts on the same machine can clear a folder the first
+// is just emptying: at worst one false warning, or one delete that reports an
+// error though the folder is gone.
 try {
-  const { migrateLegacyVimeoFramesRoot } = await import("./summaries/frames.ts");
+  const { migrateLegacyVimeoFramesRoot, removeLeftFrameFolders } = await import("./summaries/frames.ts");
   const { resolveServingProfile } = await import("./config.ts");
-  await migrateLegacyVimeoFramesRoot(config.profile ?? resolveServingProfile());
+  const profile = config.profile ?? resolveServingProfile();
+  await migrateLegacyVimeoFramesRoot(profile);
+  await removeLeftFrameFolders(profile);
 } catch (err) {
-  log.warn("Failed to migrate the Vimeo frames root: {error}", {
+  log.warn("Failed to migrate or clean the frames root: {error}", {
     error: err instanceof Error ? err.message : String(err),
   });
 }
+
+// The text on slides a capture keeps (`src/summaries/slide-text.ts`): only a Mac
+// has the reader, and only a profile with the capture routes keeps slides.
+const stopSlideTextReader =
+  process.platform === "darwin" && !droppedRouteGroups(config.profile ?? resolveServingProfile()).has("summaries")
+    ? startSlideTextReader()
+    : null;
 
 // Hydrate chat conversations from DB (best-effort — don't block startup)
 try {
@@ -671,8 +685,10 @@ setTimeout(() => {
 // Graceful shutdown
 async function shutdown() {
   log.info("Shutting down...");
+  // Before the kill below, so that the next video in line starts no new reader.
+  stopSlideTextReader?.();
   // Media children run in their own process groups, out of reach of the
-  // terminal's Ctrl-C: kill them first, before the waits below.
+  // terminal's Ctrl-C: kill them before the waits below.
   killLiveProcessGroups();
   stopScheduler();
   stopStaleHandoffSweep();

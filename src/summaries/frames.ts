@@ -51,13 +51,15 @@
  * summary REFERENCES are copied to `~/.muninn/frames/<source>/<id>/<sec>.jpg`
  * ({@link keepReferencedFrames}) — that is what `GET /api/frames/...` serves
  * (`src/dashboard/routes/frames-routes.ts`) — and the work dir is deleted with
- * the rest. **The root has exactly TWO writers**, and both matter to the
+ * the rest. **The slides have exactly TWO writers**, and both matter to the
  * route's containment guarantee: {@link migrateLegacyVimeoFramesRoot}, which
  * moves an arbitrary pre-existing tree in ONCE at startup (and refuses a
  * SYMLINKED legacy root for exactly that reason), and `keepReferencedFrames`
- * from then on, which writes plain files it copied itself.
+ * from then on, which writes plain files it copied itself. Beside the slides
+ * `slide-text.ts` writes their text, `text.json`, which the route does not serve.
  */
 
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -66,6 +68,7 @@ import { getLog } from "../logging.ts";
 import { inProtectedRegion, markdownCodeRegions } from "../format/markdown-ast.ts";
 import { frameBudgetFor } from "../video/media.ts";
 import { escapeRegExp } from "../utils/escape-regexp.ts";
+import { notifyFramesKept } from "./frames-kept.ts";
 
 const log = getLog("summaries", "frames");
 
@@ -506,6 +509,8 @@ export function referencedFrameSeconds(summary: string, source: FrameSource, id:
  * enforcement pass. Given one, the summary is not parsed again here, so the
  * pass that decided what may be served and the copy that serves it cannot
  * disagree. Without one the summary is parsed, which is every other caller.
+ *
+ * With at least one frame kept, {@link notifyFramesKept} tells who listens.
  */
 export async function keepReferencedFrames(
   summary: string,
@@ -548,6 +553,7 @@ export async function keepReferencedFrames(
     }
     kept.push(sec);
   }
+  if (kept.length > 0) notifyFramesKept({ source, id, root });
   return kept;
 }
 
@@ -607,13 +613,14 @@ function samePath(a: string, b: string): boolean {
 
 /**
  * Remove every kept frame of ONE video — the `/summaries` Delete's counterpart
- * to {@link keepReferencedFrames}. The id is charset-gated, so the path removed
- * is always `<root>/<source>/<id>` and never anything a document's url could
- * steer; an id that fails the gate removes nothing, WARNS (the module docblock
+ * to {@link keepReferencedFrames}. The id is charset-gated, so the video's own
+ * path is always `<root>/<source>/<id>` and never anything a document's url
+ * could steer. An id that fails the gate removes nothing, WARNS (the module docblock
  * promises a reader or writer says so, and a delete that silently removed
  * nothing is the one outcome nothing else in the process would report) and
  * returns false. A missing directory is not an error (a transcript-only capture
- * kept none) and is not warned about. Returns whether a directory was there.
+ * kept none) and is not warned about. Returns whether this call removed the
+ * video's directory: of two deletes at once, one does.
  */
 export async function removeKeptFrames(
   source: FrameSource,
@@ -624,17 +631,63 @@ export async function removeKeptFrames(
     log.warn("Not a {source} video id — no frames removed for {id}", { source: source.name, id });
     return false;
   }
-  const dir = frameDirFor(source, id, root);
-  let present: boolean;
-  try {
-    present = (await stat(dir)).isDirectory();
-  } catch {
-    return false;
-  }
+  const removed = await removeVideoFolder(frameDirFor(source, id, root));
+  if (removed) log.info("Removed the kept frames of {source} video {id}", { source: source.name, id });
+  return removed;
+}
+
+async function removeVideoFolder(dir: string): Promise<boolean> {
+  const present = await stat(dir).then((s) => s.isDirectory(), () => false);
   if (!present) return false;
-  await rm(dir, { recursive: true, force: true });
-  log.info("Removed the kept frames of {source} video {id}", { source: source.name, id });
+  // Moved aside first: a reader of the slides' text that writes into the folder
+  // while it is emptied would leave it behind with only `text.json` in it.
+  const gone = `${dir}.${randomUUID()}.removed`;
+  try {
+    await rename(dir, gone);
+  } catch (err) {
+    // Another delete of the same video was first.
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+  await rm(gone, { recursive: true, force: true });
   return true;
+}
+
+/** What {@link removeVideoFolder} names a folder it moves aside: `<id>.<uuid>.removed`. */
+const MOVED_ASIDE_RE = /^([^.]+)\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.removed$/;
+
+/**
+ * Remove the folders that deletes moved aside and did not empty: muninn was
+ * stopped halfway, or the removal failed. `src/index.ts` calls this once, before
+ * the server takes requests, because such a folder may later be one that a
+ * delete is emptying. Not on `nais`, as {@link framesRootMigrationRuns}. Never throws.
+ */
+export async function removeLeftFrameFolders(profile: string, root: string = framesRootDir()): Promise<void> {
+  if (!framesRootMigrationRuns(profile)) return;
+  for (const source of FRAME_SOURCES) await removeLeftFolders(source, root);
+}
+
+async function removeLeftFolders(source: FrameSource, root: string): Promise<void> {
+  const dir = join(root, source.name);
+  const warn = (name: string, err: unknown) =>
+    log.warn("Could not remove what earlier deletes left in the {source} frames dir ({name}): {error}", {
+      source: source.name,
+      name,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (err) {
+    // No folder: no capture of this source ever kept a frame.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") warn(".", err);
+    return;
+  }
+  for (const name of names) {
+    const id = MOVED_ASIDE_RE.exec(name)?.[1];
+    if (id === undefined || !isFrameId(source, id)) continue;
+    await rm(join(dir, name), { recursive: true, force: true }).catch((err) => warn(name, err));
+  }
 }
 
 /**
