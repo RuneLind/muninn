@@ -11,6 +11,7 @@
 import { getDb } from "./client.ts";
 import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("db", "research-citations");
 
@@ -118,7 +119,7 @@ export async function persistResearchCitations(params: {
     });
   } catch (err) {
     log.warn("Failed to persist research citations: {error}", {
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }

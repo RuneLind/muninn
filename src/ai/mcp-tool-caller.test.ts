@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { loggedOn } from "../test/logged.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 function alive(pid: number): boolean {
   try {
@@ -22,7 +24,7 @@ test("a timed-out connect closes the child it spawned", async () => {
 
   await expect(
     connectToServer(`caller-test-${crypto.randomUUID()}`, "mute", config, dir, { connectTimeoutMs: 500 }),
-  ).rejects.toThrow(/MCP connect timed out/);
+  ).rejects.toMatchObject({ message: "MCP connect timed out after 500ms", code: "timed_out" });
 
   const pid = Number(readFileSync(pidFile, "utf8").trim());
   expect(pid).toBeGreaterThan(0);
@@ -245,6 +247,39 @@ test("yggdrasil's 400 'Server not initialized' body counts as a dead session", a
   }
 }, 15_000);
 
+test("on nais, what a server says when it has forgotten the session is not logged", async () => {
+  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: { status: 404, body: { detail: "Ola Nordmann" }, times: 1 } });
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  try {
+    await connectToServer(bot, "t", { type: "http", url: srv.url });
+    const log = await loggedOn("nais", () => callTool(bot, "t", "ping", {}));
+    expect(log).toContain("MCP session on t is gone (StreamableHTTPError 404)");
+    expect(log).not.toContain("Nordmann");
+  } finally {
+    await disconnectServer(bot, "t");
+    await srv.server.stop(true);
+  }
+}, 15_000);
+
+test.each([
+  [-32001, undefined],
+  [-32000, { timeout: 1 }],
+])("a server's own %i answer is not called a timeout or a lost connection", async (code, data) => {
+  // The call is the client's third request, after `initialize` and `tools/list`.
+  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: { status: 200, body: { jsonrpc: "2.0", id: 2, error: { code, message: "Ola Nordmann", data } }, times: 1 } });
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  try {
+    await connectToServer(bot, "t", { type: "http", url: srv.url });
+    const e = await callTool(bot, "t", "ping", {}).catch((err: unknown) => err);
+    let said = "";
+    await loggedOn("nais", () => void (said = loggedError(e)));
+    expect(said).toBe(`McpError ${code}`);
+  } finally {
+    await disconnectServer(bot, "t");
+    await srv.server.stop(true);
+  }
+}, 15_000);
+
 test("an http server that keeps answering 404 fails the call after exactly one reconnect", async () => {
   // `maxInitializes` makes a retry loop fail at its third connect instead of spinning.
   const srv = await httpMcpServer({
@@ -322,8 +357,12 @@ test("a call still waiting on the old client when the reconnect closes it retrie
   const bot = `caller-test-${crypto.randomUUID()}`;
   const second = await connectThenRestart(bot, { unknownStatus: 404, unknownDelaysMs: [0, 300] });
   try {
-    const results = await Promise.allSettled([1, 2].map(() => callTool(bot, "t", "ping", {})));
+    let results: PromiseSettledResult<unknown>[] = [];
+    const log = await loggedOn("default", async () => {
+      results = await Promise.allSettled([1, 2].map(() => callTool(bot, "t", "ping", {})));
+    });
     expect(results.map((r) => (r.status === "fulfilled" ? "ok" : String(r.reason)))).toEqual(["ok", "ok"]);
+    expect(log).toContain("MCP session on t is gone (McpError: MCP error -32000: Connection closed), retrying once");
     expect(second.stats.initializes).toBe(1);
   } finally {
     await disconnectServer(bot, "t");

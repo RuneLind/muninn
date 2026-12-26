@@ -18,6 +18,7 @@ import { parseDiscussBody, type DiscussEngine, type DiscussMirrorFactory, type D
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import { chatState } from "./state.ts";
 import { loadChatConfig } from "./chat-config.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("chat", "wiki-thread");
 
@@ -114,6 +115,6 @@ export async function runWikiThreadTurnFromChat(opts: {
   started
     // A failed turn's message, with the reason in it, reaches /chat through the mirror.
     .run(() => {})
-    .catch((err) => log.error("wiki thread turn from /chat failed: {error}", { error: err instanceof Error ? err.message : String(err), threadId: thread.id }));
+    .catch((err) => log.error("wiki thread turn from /chat failed: {error}", { error: loggedError(err), threadId: thread.id }));
   return { started: true, turnId: started.turnId };
 }

@@ -7,7 +7,7 @@
  * backstop and where it marks boot complete (after the scheduler start).
  */
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -63,6 +63,85 @@ describe("uncaught-exception backstop", () => {
     expect(r.stdout).not.toContain("LATER");
     expect(r.exitCode).not.toBe(0);
   });
+});
+
+describe("on the shared instance, what nothing caught", () => {
+  const LOGGED_ERROR = path.resolve(import.meta.dir, "../observability/logged-error.ts");
+
+  /** A child with both handlers, the rejection one as `src/index.ts` has it, writing whole records. */
+  async function runShared(name: string, profile: string, body: string, start = "logged.markServing();") {
+    const sf = await parseIndex();
+    const rejection = sf.statements.find((s) => s.getText(sf).startsWith('process.on("unhandledRejection"'))!.getText(sf);
+    const file = path.join(dir, `${name}.ts`);
+    writeFileSync(
+      file,
+      `import { configure, getLogger } from ${JSON.stringify(LOGTAPE)};
+import * as logged from ${JSON.stringify(LOGGED_ERROR)};
+import { installUncaughtBackstop } from ${JSON.stringify(MODULE)};
+import { throwsInside } from ${JSON.stringify(path.resolve(import.meta.dir, "../test/throws-inside.ts"))};
+process.env.MUNINN_PROFILE = ${JSON.stringify(profile)};
+const { loggedThrow } = logged;
+await configure({
+  sinks: { out: (r) => process.stdout.write("LOG " + r.message.join("") + " " + JSON.stringify(r.properties) + "\\n") },
+  loggers: [{ category: ["muninn"], sinks: ["out"], lowestLevel: "debug" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "fatal" }],
+});
+const log = getLogger(["muninn", "core"]);
+installUncaughtBackstop(log).markBooted();
+${start}
+${rejection}
+${body}
+setTimeout(() => process.stdout.write("LATER\\n"), 80);
+`,
+    );
+    return runProc([process.execPath, "--no-env-file", file], 10_000, "backstop-child", { processGroup: true, cwd: dir });
+  }
+
+  const PLACES = /src\/test\/throws-inside\.ts:\d+, src\/test\/throws-inside\.ts:\d+/;
+  test.each([
+    ["a throw", `setTimeout(() => throwsInside("Nordmann"), 5);`, "Uncaught exception"],
+    ["a rejection", `void (async () => throwsInside("Nordmann"))();`, "Unhandled promise rejection"],
+  ])("%s says its class, code and places, and no word of its text", async (name, body, line) => {
+    const nais = await runShared(name.replace(" ", "-"), "nais", body);
+    expect(nais.stdout).toMatch(new RegExp(`LOG ${line}: TypeError ERR_X ${PLACES.source} `));
+    expect(nais.stdout).not.toContain("Nordmann");
+    expect(nais.stdout).toContain("LATER");
+    const elsewhere = await runShared(`${name.replace(" ", "-")}-elsewhere`, "default", body);
+    expect(elsewhere.stdout).toMatch(new RegExp(`LOG ${line}: TypeError: no code for Nordmann\\n`));
+    // Before the server takes requests nothing of a turn exists, and an operator needs the words.
+    const starting = await runShared(`${name.replace(" ", "-")}-starting`, "nais", body, "");
+    expect(starting.stdout).toMatch(new RegExp(`LOG ${line}: TypeError: no code for Nordmann\\n +at `));
+  });
+
+  test("what caused it says one place, not each", async () => {
+    const r = await runShared("cause", "nais", `setTimeout(() => {
+  try { throwsInside("Nordmann"); } catch (cause) { throw new Error("Nordmann", { cause }); }
+}, 5);`);
+    expect(r.stdout).toMatch(/caused by TypeError ERR_X src\/test\/throws-inside\.ts:\d+ /);
+  });
+
+  test("an embedding model that cannot be loaded says why", async () => {
+    const r = await runShared("embeddings", "nais", `
+Bun.plugin({ name: "no-model", setup: (b) => void b.module("@huggingface/transformers", () => ({
+  loader: "object", exports: { pipeline: async () => { throw new Error("no way to huggingface.co"); } },
+})) });
+await (await import(${JSON.stringify(path.resolve(import.meta.dir, "../ai/embeddings.ts"))})).warmupEmbeddings();`);
+    expect(r.stdout).toContain("LOG Failed to load embedding model: no way to huggingface.co ");
+  });
+
+  test("a start that a wrong database URL stops says what is wrong with it", async () => {
+    // The real entry: it ends at `initDb`, before it connects to anything. Its one bot is made
+    // here, so none of this checkout's could start if it ever went on.
+    const bots = path.join(dir, "bots");
+    mkdirSync(path.join(bots, "test"), { recursive: true });
+    writeFileSync(path.join(bots, "test", "CLAUDE.md"), "A bot.");
+    const r = await runProc([process.execPath, "--no-env-file", INDEX], 20_000, "start-child", {
+      processGroup: true,
+      cwd: path.resolve(import.meta.dir, "../.."),
+      env: { PATH: process.env.PATH, HOME: dir, LOG_DIR: dir, MUNINN_PROFILE: "nais", DASHBOARD_PORT: "3977", MUNINN_BOTS_DIR: bots, DATABASE_URL: "postgresql://x@127.0.0.1:5435/x_test?sslmode=verify" },
+    });
+    expect(r.stderr).toContain('Uncaught exception: Error: Unsupported sslmode="verify"');
+    expect(r.exitCode).toBe(1);
+  }, 25_000);
 });
 
 // --- src/index.ts, read from its parsed source (never by starting muninn) ---
@@ -161,6 +240,14 @@ describe("src/index.ts: the scheduler start is part of boot", () => {
 describe("src/index.ts: backstop wiring (parsed source)", () => {
   test("calls markBooted() exactly once", async () => {
     expect(markBootedCalls(await parseIndex()).length).toBe(1);
+  });
+
+  test("marks the server as taking requests right after `Bun.serve`, and nowhere else", async () => {
+    const stmts = [...(await parseIndex()).statements];
+    const serve = stmts.findIndex((s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.initializer && callName(d.initializer) === "serve"));
+    expect(serve).toBeGreaterThan(-1);
+    const marks = stmts.flatMap((s, i) => [s, ...descendants(s)].filter((d) => callName(d) === "markServing").map(() => i));
+    expect(marks).toEqual([serve + 1]);
   });
 
   test("marks boot complete as the last statement of the scheduler-start timer", async () => {

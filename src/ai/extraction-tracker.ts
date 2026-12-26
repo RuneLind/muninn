@@ -1,4 +1,5 @@
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "extraction-tracker");
 
@@ -46,7 +47,7 @@ export function createTaskQueue({ what, maxActive, maxQueued }: { what: string; 
       .then(task)
       .catch((err) => {
         log.error(`Tracked ${what} failed: {error}`, {
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
       })
       .finally(() => {

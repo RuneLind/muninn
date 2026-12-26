@@ -14,6 +14,7 @@ import {
   wikiToolsRegistered,
 } from "./dashboard/route-groups.ts";
 import { activityLog } from "./observability/activity-log.ts";
+import { loggedThrow, markServing } from "./observability/logged-error.ts";
 import { warmupEmbeddings } from "./ai/embeddings.ts";
 import { startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
 import { startSnapshotSweeper } from "./ai/snapshots.ts";
@@ -118,9 +119,7 @@ setAuthPolicy(auth, config.dashboardPort);
 // error level with a stable category so it is searchable, and keep running —
 // a single background failure must never take down the bot.
 process.on("unhandledRejection", (reason) => {
-  log.error("Unhandled promise rejection: {reason}", {
-    reason: reason instanceof Error ? (reason.stack ?? reason.message) : String(reason),
-  });
+  log.error("Unhandled promise rejection: {reason}", { reason: loggedThrow(reason) });
 });
 // Its sibling for synchronous throws (a timer, an event or abort listener): the
 // same keep-running policy once boot is complete (the end of the scheduler-start timer),
@@ -511,6 +510,7 @@ const server = Bun.serve<import("./chat/index.ts").ChatWsData>({
   },
   websocket: chat.chatWebSocket,
 });
+markServing();
 
 log.info("Dashboard: http://localhost:{port}", { port: server.port });
 activityLog.push("system", `Dashboard running on http://localhost:${server.port}`);

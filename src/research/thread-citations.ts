@@ -59,6 +59,7 @@ import {
   type ResearchCitationInsert,
 } from "../db/research-citations.ts";
 import { isHuginnSearchTool, parseHuginnHits } from "./huginn-hits.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("research", "thread-citations");
 
@@ -141,7 +142,7 @@ export function persistThreadCitationsFor(threadId: string | null, input: Thread
   void insertResearchCitations(rows).catch((err) => {
     log.warn("Failed to persist thread citations botName={botName} error={error}", {
       botName: input.botName,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   });
 }
@@ -193,7 +194,7 @@ export function captureKnowledgeToolCitations(
     // of every tool call in every chat turn.
     log.warn("Failed to capture knowledge tool citations botName={botName} error={error}", {
       botName: botName ?? "unknown",
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }

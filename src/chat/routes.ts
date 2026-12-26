@@ -47,6 +47,7 @@ import { getWikiIndex } from "../wiki/store.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("chat");
 
@@ -117,7 +118,7 @@ async function wikiThreadRead(
       if (!unknownWiki) title = (await getWikiIndex({ root: entry?.root }))?.resolveRelPath(thread.relPath)?.title ?? null;
     } catch (err) {
       // The header falls back to the path; the messages still read.
-      log.warn("wiki thread title lookup failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("wiki thread title lookup failed: {error}", { error: loggedError(err) });
     }
   }
   const turnRunning = await engine.turnRunning(thread.id);
@@ -180,7 +181,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     }));
     let connectors: Awaited<ReturnType<typeof listConnectors>> = [];
     try { connectors = await listConnectors(); } catch (err) {
-      log.warn("Failed to load connectors: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load connectors: {error}", { error: loggedError(err) });
     }
     // Which of these bots the Jira composer drafts on — the ONE thing the page
     // needs in order to decide whether a bot message gets a «Lag Jira-sak»
@@ -310,7 +311,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const prefs = await getChatPreferences(userId, botName);
       return c.json({ connectorId: prefs.preferredConnectorId });
     } catch (err) {
-      log.error("Failed to fetch chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch chat preferences: {error}", { error: loggedError(err) });
       return c.json({ connectorId: null });
     }
   });
@@ -330,7 +331,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setPreferredConnector(userId, botName, connectorId);
       return c.json({ ok: true });
     } catch (err) {
-      log.error("Failed to save chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to save chat preferences: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to save preferences" }, 500);
     }
   });
@@ -343,7 +344,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const userId = await getBotDefaultUser(botName);
       return c.json({ userId });
     } catch (err) {
-      log.error("Failed to fetch bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch bot default user: {error}", { error: loggedError(err) });
       return c.json({ userId: null, error: "Failed to fetch default user" }, 500);
     }
   });
@@ -360,7 +361,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setBotDefaultUser(botName, body.userId);
       return c.json({ ok: true });
     } catch (err) {
-      log.error("Failed to save bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to save bot default user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to save default user" }, 500);
     }
   });
@@ -529,7 +530,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         await ensureDefaultThread(userId, botName);
       } catch (err) {
         // Two first visits at once can meet on the one-active-thread index; the other's thread is listed below.
-        log.warn("Default thread for {botName} not created: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
+        log.warn("Default thread for {botName} not created: {error}", { botName, error: loggedError(err) });
       }
       threads = await listed();
     }
@@ -585,7 +586,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const thread = await getThreadById(id);
       return c.json({ ok: true, thread });
     } catch (err) {
-      log.error("Failed to toggle auto-respond: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to toggle auto-respond: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update thread" }, 500);
     }
   });
@@ -611,7 +612,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       });
       return c.json({ ok: true, thread: deleted });
     } catch (err) {
-      log.error("Failed to delete thread: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to delete thread: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to delete thread" }, 500);
     }
   });
@@ -752,7 +753,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
           threadConnector = await getConnector(thread.connectorId);
         }
       } catch (err) {
-        log.warn("Failed to resolve thread connector: {error}", { error: err instanceof Error ? err.message : String(err) });
+        log.warn("Failed to resolve thread connector: {error}", { error: loggedError(err) });
       }
     }
 
@@ -767,7 +768,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     processChatMessage(conversationId, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions, {
       onQuestionStored: () => stored.resolve(true),
     }).catch((err) => {
-      log.error("Error processing message: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Error processing message: {error}", { error: loggedError(err) });
       // Add error message to conversation
       chatState.addMessage(conversationId, {
         id: crypto.randomUUID(),
@@ -813,7 +814,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       if (!user) return c.json({ error: "The bot has no user", code: "no_user" }, 409);
       // The model picked in the chat's sidebar, or the thread's next question would go to another than this one.
       const picked = await getChatPreferences(user.id, bot.name).catch((err) => {
-        log.warn("The picked model could not be read, so the bot's own answers: {error}", { botName: bot.name, error: err instanceof Error ? err.message : String(err) });
+        log.warn("The picked model could not be read, so the bot's own answers: {error}", { botName: bot.name, error: loggedError(err) });
         return null;
       });
       threadId = (await createThread(user.id, bot.name, startThreadName(), undefined, picked?.preferredConnectorId ?? undefined)).id;
@@ -823,12 +824,12 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       // The page names the person in its link only where nobody logs in.
       return c.json({ threadId, ...(session ? {} : { userId: user.id }) }, 202);
     } catch (err) {
-      log.error("A question from a wiki's first page was not sent: {error}", { botName: bot.name, error: err instanceof Error ? err.message : String(err) });
+      log.error("A question from a wiki's first page was not sent: {error}", { botName: bot.name, error: loggedError(err) });
       if (threadId) {
         // When the delete fails, the thread is still there and can be used. A delete that works marks it as deleted itself.
         chatState.dropThread(threadId);
         await deleteThreadById(threadId).catch((e) => {
-          log.warn("Its empty conversation could not be deleted: {error}", { botName: bot.name, threadId, error: e instanceof Error ? e.message : String(e) });
+          log.warn("Its empty conversation could not be deleted: {error}", { botName: bot.name, threadId, error: loggedError(e) });
         });
       }
       return c.json({ error: "The question was not sent.", code: "not_sent" }, 503);
@@ -912,7 +913,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
           await setResearchStageByThread(body.threadId, stage);
         } catch (err) {
           log.warn("Failed to set research_stage: {error}", {
-            error: err instanceof Error ? err.message : String(err),
+            error: loggedError(err),
           });
         }
       }
@@ -935,7 +936,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       if (!meta) return c.json({ inputTokens: 0, outputTokens: 0, contextWindow: bot?.contextWindow ?? null });
       return c.json({ ...meta, contextWindow: bot?.contextWindow ?? null });
     } catch (err) {
-      log.warn("Failed to load context usage: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load context usage: {error}", { error: loggedError(err) });
       return c.json({ inputTokens: 0, outputTokens: 0, contextWindow: null });
     }
   });
@@ -951,7 +952,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const tools = await getToolUsageStats(userId, botName, threadId);
       return c.json({ tools });
     } catch (err) {
-      log.warn("Failed to load tool usage: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load tool usage: {error}", { error: loggedError(err) });
       return c.json({ tools: [] });
     }
   });
@@ -969,14 +970,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const cached = getCachedMcpStatus(botName);
       if (cached) {
         getMcpStatus(bot).catch((err) => {
-          log.warn("Background MCP re-probe failed for {bot}: {error}", { bot: botName, error: err instanceof Error ? err.message : String(err) });
+          log.warn("Background MCP re-probe failed for {bot}: {error}", { bot: botName, error: loggedError(err) });
         });
         return c.json({ servers: cached, cached: true });
       }
       const servers = await getMcpStatus(bot);
       return c.json({ servers, cached: false });
     } catch (err) {
-      log.warn("Failed to load MCP status for {bot}: {error}", { bot: botName, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load MCP status for {bot}: {error}", { bot: botName, error: loggedError(err) });
       return c.json({ servers: [], cached: false });
     }
   });
@@ -994,7 +995,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const servers = await getMcpStatus(bot, { force: true });
       return c.json({ servers });
     } catch (err) {
-      log.warn("Failed to refresh MCP status for {bot}: {error}", { bot: botName, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to refresh MCP status for {bot}: {error}", { bot: botName, error: loggedError(err) });
       return c.json({ servers: [] }, 500);
     }
   });
@@ -1135,7 +1136,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         log.warn("Failed to link spec to dev_run: {error}", {
           botName,
           userId,
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
       }
     }
@@ -1197,7 +1198,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // run + handoffs payload (e.g. on a DB that runs this code without migration 043).
     const events = await listDevRunEvents(run.id).catch((err) => {
       log.warn("Failed to load dev_run_events for {run}: {error}", {
-        run: run.id, error: err instanceof Error ? err.message : String(err),
+        run: run.id, error: loggedError(err),
       });
       return [];
     });
@@ -1235,7 +1236,7 @@ async function enrichWithAnalysisTraceId(
       botName,
       userId,
       kind,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
   return content;

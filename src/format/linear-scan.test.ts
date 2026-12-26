@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+  linksAndImages,
   replaceAngleLinks,
   replaceAnglePipeLinks,
   replaceDelimitedOnLine,
   replaceHtmlAnchors,
+  replaceLinksOutsideCode,
   replaceMarkdownLinks,
   replaceTagShapes,
+  replaceWholeLinks,
+  replaceWikilinkInners,
   stripTagShapesNoNul,
 } from "./linear-scan.ts";
 
@@ -90,6 +94,34 @@ describe("linear matchers answer exactly what their regex answered", () => {
       }
     });
   }
+});
+
+describe("the wiki index's link matchers answer exactly what their regex answered", () => {
+  const ALPHABET = ["[", "[[", "]", "]]", "](", "(", ")", "!", "|", "\n", "`", "```", "\\[", "\\]", "a", " "];
+  const INPUTS = randomInputs(ALPHABET, 20_000, 1903);
+  const same = (linear: (s: string) => unknown, regex: (s: string) => unknown) => {
+    for (const input of INPUTS) expect({ input, out: linear(input) }).toEqual({ input, out: regex(input) });
+  };
+
+  test("links and images, with their places", () => same(
+    linksAndImages,
+    (s) => [...s.matchAll(/!?\[([^\]]*)\]\(([^)]+)\)/g)].map((m) => ({ start: m.index, end: m.index + m[0].length, label: m[1]!, target: m[2]! })),
+  ));
+  test("whole links", () => same(
+    (s) => replaceWholeLinks(s, "·"),
+    (s) => s.replace(/!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)/g, "·"),
+  ));
+  test("wikilink inners", () => same(
+    (s) => replaceWikilinkInners(s, (_w, a) => show(a)),
+    (s) => s.replace(/\[\[([^\]\n]+?)\]\]/g, (_w, a) => show(a)),
+  ));
+  test("links outside code", () => same(
+    (s) => replaceLinksOutsideCode(s, (a, b) => show("wiki", a, String(b)), (w, a, b) => show(w, a, b)),
+    (s) => s.replace(
+      /(```[\s\S]*?```|`[^`\n]*`)|\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]|!?\[([^\]]*)\]\(([^)]*)\)/g,
+      (w, code, a, b, label, target) => (code !== undefined ? w : a !== undefined ? show("wiki", a, String(b)) : show(w, label, target)),
+    ),
+  ));
 });
 
 describe("linear matchers stay linear on unclosed openers", () => {

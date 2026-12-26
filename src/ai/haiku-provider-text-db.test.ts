@@ -112,9 +112,9 @@ const CALLERS: [string, (bot: BotConfig, tracer: Tracer) => unknown][] = [
   ["the router", (bot, tracer) => callHaikuWithFallback(QUESTION, { source: "factcheck-extract", botName: bot.name, haikuBackend: bot.haikuBackend, tracer })],
 ];
 const REASONS: Record<Backend, string> = {
-  vertex: "vertex call failed: 400 400 INVALID_ARGUMENT",
-  anthropic: "anthropic call failed: 400",
-  copilot: "copilot call failed: no status",
+  vertex: "vertex call failed: OpenAiCompatHttpError 400 INVALID_ARGUMENT src/ai/haiku-vertex.ts:",
+  anthropic: "anthropic call failed: BadRequestError 400",
+  copilot: "copilot call failed: Error src/ai/",
 };
 
 describe("a helper call's failure on nais, where the provider quotes the question", () => {
@@ -158,13 +158,13 @@ describe("what still tells the operator why, on nais", () => {
 
   test("Vertex: why there was no text, and that the time ran out", async () => {
     vertexAnswer = () => Response.json({ choices: [{ message: { content: "" }, finish_reason: "length" }] });
-    expect(await failure()).toBe("vertex call failed: length");
+    expect(await failure()).toMatch(/^vertex call failed: ModelCallError length src\/ai\/haiku-vertex\.ts:\d+$/);
     vertexAnswer = () => Response.json({ choices: [] });
-    expect(await failure()).toBe("vertex call failed: no_text");
+    expect(await failure()).toMatch(/^vertex call failed: ModelCallError no_text src\/ai\/haiku-vertex\.ts:\d+$/);
     vertexAnswer = () => { throw new DOMException(QUOTE, "TimeoutError"); };
-    expect(await failure()).toBe("vertex call failed: TimeoutError");
+    expect(await failure()).toMatch(/^vertex call failed: ModelCallError TimeoutError src\/ai\/haiku-vertex\.ts:\d+$/);
     vertexAnswer = () => { throw Object.assign(new Error(QUOTE), { code: "ConnectionRefused" }); };
-    expect(await failure()).toBe("vertex call failed: ConnectionRefused");
+    expect(await failure()).toMatch(/^vertex call failed: ModelCallError ConnectionRefused src\/ai\/haiku-vertex\.ts:\d+$/);
   });
 
   test("a backend that passed its share of the deadline", async () => {
@@ -173,21 +173,22 @@ describe("what still tells the operator why, on nais", () => {
   });
 
   test("a failure under a deadline, from the same one place", async () => {
-    expect(await failure({ deadlineAt: Date.now() + 20_000 })).toBe(REASONS.vertex);
+    expect(await failure({ deadlineAt: Date.now() + 20_000 })).toStartWith(REASONS.vertex);
   });
 });
 
 describe("a chat connector that runs on an SDK", () => {
+  const PLACE = / src\/ai\/haiku-provider-text-db\.test\.ts:\d+$/;
   const call = (connector: "claude-sdk" | "copilot-sdk") =>
     resolveConnector({ name: "ivar", connector } as BotConfig)(QUESTION, config, {} as BotConfig).catch((e) => e);
 
-  test.each(["claude-sdk", "copilot-sdk"] as const)("%s: on nais its error is the status and one-word reason, its kind kept", async (connector) => {
+  test.each(["claude-sdk", "copilot-sdk"] as const)("%s: on nais its error is the class, the status, a one-word reason and the place, its kind kept", async (connector) => {
     sdkError = new ModelCallError(`${QUOTE} prompt is too long`, 400, "invalid_request");
     const err = await call(connector);
-    expect([err.message, err.status, err.reason, classifyFailure(err)]).toEqual([`${connector} call failed: 400 invalid_request`, 400, "invalid_request", "too_long"]);
+    expect([err.message.replace(PLACE, ""), err.status, err.reason, classifyFailure(err)]).toEqual([`${connector} call failed: ModelCallError 400 invalid_request`, 400, "invalid_request", "too_long"]);
     sdkError = new ModelCallError(QUOTE, 429, QUESTION);
     const worded = await call(connector);
-    expect([worded.message, worded.status, worded.reason]).toEqual([`${connector} call failed: 429`, 429, undefined]);
+    expect([worded.message.replace(PLACE, ""), worded.status, worded.reason]).toEqual([`${connector} call failed: ModelCallError 429`, 429, undefined]);
     sdkError = new ModelTimeoutError(1500, connector);
     expect(await call(connector)).toBe(sdkError);
   });

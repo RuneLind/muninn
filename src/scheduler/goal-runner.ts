@@ -21,6 +21,7 @@ import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { Tracer } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "goal-runner");
 
@@ -92,7 +93,7 @@ async function stampSent(kind: GoalSend, goal: Goal, tag: string): Promise<strin
     await kind.stamp(goal.id);
     unstamped.delete(key);
   } catch (err) {
-    log.error("{label} sent, but its goal {goalId} could not be stamped, will try again: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+    log.error("{label} sent, but its goal {goalId} could not be stamped, will try again: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: loggedError(err) });
     return `sent, but not stamped: ${errText(err)}`;
   }
 }
@@ -122,7 +123,7 @@ export async function forgetChangedGoals(botName: string): Promise<void> {
       }
     }
   } catch (err) {
-    log.error("Could not read the remembered goals, will try again: {error}", { botName, error: errText(err) });
+    log.error("Could not read the remembered goals, will try again: {error}", { botName, error: loggedError(err) });
   }
 }
 
@@ -180,7 +181,7 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
         telegramChatId: goal.userId, telegramMessageId,
       });
     } catch (err) {
-      log.error("{label} sent, but not saved for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+      log.error("{label} sent, but not saved for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: loggedError(err) });
       failures.push(`sent, but not saved: ${errText(err)}`);
     }
     const status = failures.length > 0 ? "error" : "ok";
@@ -199,7 +200,7 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
     // Settle the root span on failure so it never leaks unfinished, with whatever
     // the model call already spent.
     finishAgentRunTrace(tracer, run, "error", { ...goalRunMeta(usage), error: errText(err) });
-    log.error("{label} failed for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+    log.error("{label} failed for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: loggedError(err) });
   }
   return sent;
 }

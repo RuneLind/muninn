@@ -3,6 +3,7 @@ import { getEnabledWatcherOwners } from "../db/watchers.ts";
 import { isProfileStale } from "../db/interest-profiles.ts";
 import { refreshInterestProfile } from "../profile/generator.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "profile-refresh");
 
@@ -51,7 +52,7 @@ export async function maybeRefreshInterestProfile(botConfig: BotConfig): Promise
   } catch (err) {
     log.error("Interest-profile refresh dispatch failed: {error}", {
       botName,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }

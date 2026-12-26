@@ -4,12 +4,14 @@ import { getLog } from "../../logging.ts";
 import { httpFailure } from "../failure.ts";
 import {
   AnswerInterruptedError,
+  errorCodes,
   loggedErrorBody,
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
   parseRetryAfter,
 } from "./openai-compat-errors.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -96,6 +98,7 @@ export async function doStreamRequest(
       loggedErrorBody(errorBody),
       parseRetryAfter(response.headers.get("retry-after")),
       httpFailure(response.status, errorBody),
+      errorCodes(errorBody),
     );
   }
 
@@ -241,7 +244,7 @@ export async function doStreamRequest(
     if (!ended && (lost || [...pendingToolCalls.values()].some((tc) => isCutOff(tc.arguments)))) {
       throw lost ?? new Error("the stream ended inside a tool call");
     }
-    if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: String(lost) });
+    if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: loggedError(lost, String(lost)) });
   } catch (error) {
     const broken = brokenBy(error);
     if (!hasText) throw broken;

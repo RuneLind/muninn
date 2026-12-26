@@ -28,7 +28,9 @@ mock.module("../db/traces.ts", () => ({
 
 // Default: tracing enabled
 let tracingEnabledValue = true;
+const realConfig = await import("../config.ts");
 mock.module("../config.ts", () => ({
+  ...realConfig,
   loadConfig: () => ({ tracingEnabled: tracingEnabledValue }),
 }));
 

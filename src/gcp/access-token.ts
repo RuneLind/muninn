@@ -1,4 +1,5 @@
 import { resolveServingProfile } from "../config.ts";
+import { OWN_WORDS } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("gcp", "access-token");
@@ -62,6 +63,10 @@ export class GcpCredentialError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "GcpCredentialError";
+  }
+  /** muninn's words and up to 300 characters of gcloud's: neither was given anything of a turn. */
+  get [OWN_WORDS](): true {
+    return true;
   }
 }
 

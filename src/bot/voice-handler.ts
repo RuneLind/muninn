@@ -13,6 +13,7 @@ import { Tracer } from "../tracing/index.ts";
 import { getActiveThreadId } from "../db/threads.ts";
 import { setTelegramMessageId } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "voice");
 
@@ -51,7 +52,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       // Logged here because the throw no longer reaches bot.catch. The message
       // only, never fileUrl: it carries the bot token.
       downloadError = error instanceof Error ? error.message : String(error);
-      log.error("Voice download failed: {error}", { ...props, error: downloadError });
+      log.error("Voice download failed: {error}", { ...props, error: loggedError(error, downloadError) });
       activityLog.push("error", `[Voice] Download failed: ${downloadError}`, { userId, username, botName: botConfig.name });
     }
     if (!oggBuffer) {
@@ -75,7 +76,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       const msg = error instanceof Error ? error.message : String(error);
       t.error(msg);
       activityLog.push("error", `[Voice] Transcription failed: ${msg}`, { userId, username, botName: botConfig.name });
-      log.error("Voice transcription failed: {error}", { ...props, error: msg });
+      log.error("Voice transcription failed: {error}", { ...props, error: loggedError(error) });
       await ctx.reply(config.profile === "nais" ? "Talemeldingen kunne ikke gjøres om til tekst. Prøv igjen, eller skriv meldingen." : "The voice message could not be turned into text. Try again, or type the message.");
       return;
     }
@@ -136,7 +137,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       if (result.messageId && lastReplyMessageId !== undefined && ctx.chat) {
         await setTelegramMessageId(result.messageId, ctx.chat.id, lastReplyMessageId).catch((err) => {
           log.warn("Failed to stamp Telegram message id: {error}", {
-            ...props, error: err instanceof Error ? err.message : String(err),
+            ...props, error: loggedError(err),
           });
         });
       }
@@ -157,7 +158,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       } catch (ttsError) {
         if (open) t.end(open, undefined, "error");
         const msg = ttsError instanceof Error ? ttsError.message : String(ttsError);
-        log.error("TTS failed: {error}", { ...props, error: msg });
+        log.error("TTS failed: {error}", { ...props, error: loggedError(ttsError) });
         activityLog.push("error", `[Voice] TTS failed: ${msg}`, { userId, username, botName: botConfig.name });
       }
 

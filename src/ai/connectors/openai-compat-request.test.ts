@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { executePrompt, toolLimitNotice } from "./openai-compat.ts";
 import { retryClock } from "./openai-compat-retry.ts";
 import { answerStep, finishChunk, startFakeUpstream, type UpstreamStep } from "../../test/fake-openai-upstream.ts";
-import { disconnectAll } from "../mcp-tool-caller.ts";
+import { disconnectAll, disconnectServer } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { loggedOn } from "../../test/logged.ts";
 
 /**
  * The WIRING, driven end to end: a real `executePrompt` against a real HTTP
@@ -50,6 +51,8 @@ let sentSystem: (string | null)[] = [];
 let sentToolResult: (string | null)[] = [];
 /** The `function` of the `ping` call the "call-ping" mode streams. */
 let pingFunction: { name: string; arguments?: string } = { name: "ping", arguments: "{}" };
+/** Runs when the model has the tools, before the "call-ping" mode streams its call. */
+let beforeCall: (() => Promise<void>) | undefined;
 /** The arguments of each request's last assistant tool call, in order (`null` when there is none). */
 let sentCallArgs: (string | null)[] = [];
 /** The `extra_content` the "call-ping" mode puts on its tool call; none when undefined. */
@@ -96,6 +99,7 @@ beforeAll(() => {
         case "forbidden":
           return new Response("PERMISSION_DENIED", { status: 403 });
         case "call-ping":
+          await beforeCall?.();
           // Ask for `ping` on the user's message, answer once the result is back.
           return body.messages?.at(-1)?.role === "user"
             ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: pingFunction, ...(pingExtra === undefined ? {} : { extra_content: pingExtra }) }] }, finish_reason: "tool_calls" }] })
@@ -128,6 +132,7 @@ afterEach(() => {
   sentEnd = []; seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = []; sentCallExtra = [];
   pingFunction = { name: "ping", arguments: "{}" };
   pingExtra = undefined;
+  beforeCall = undefined;
 });
 
 function alive(pid: number): boolean {
@@ -452,10 +457,67 @@ describe("executePrompt — a tool call that streams no arguments", () => {
         expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
         expect(sentCallArgs.slice(n)).toEqual([null, "{}"]);
       }
+      // Arguments that are not JSON: the parser's error quotes them.
+      pingFunction = { name: "ping", arguments: '{"sak": Nordmann}' };
+      expect(await loggedOn("default", () => run(b))).toContain("Nordmann");
+      const log = await loggedOn("nais", () => run(b));
+      expect(log).toContain("Tool call ping failed: SyntaxError src/ai/connectors/openai-compat.ts:");
+      expect(log).not.toContain("Nordmann");
     } finally {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
     }
   }, 20_000);
+});
+
+describe("executePrompt — on nais, a tool call that fails because of its server", () => {
+  /** A bot with a server whose `ping` runs `then`. */
+  const setup = (then: string) => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-lost-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => { ${then} });`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } } }));
+    mode = "call-ping";
+    pingFunction = { name: "ping", arguments: '{"sak":"Nordmann"}' };
+    return bot({ dir });
+  };
+  const line = async (b: BotConfig) => {
+    const prevDb = process.env.DATABASE_URL;
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    try {
+      const log = await loggedOn("nais", () => executePrompt("Hva med Nordmann?", config, b, "du er en assistent"));
+      expect(log).not.toContain("Nordmann");
+      return log.match(/Tool call ping failed: (.*?) \{/)?.[1];
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+    }
+  };
+
+  test("one that gives no answer in time", async () => {
+    const real = globalThis.setTimeout;
+    // The MCP SDK gives a call 60 s; from the model's call on, that is no time.
+    beforeCall = async () => void (globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 60_000 ? 50 : ms)) as never);
+    try {
+      expect(await line(setup("await new Promise(() => {});"))).toBe("McpError -32001 timed_out");
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  }, 15_000);
+
+  test("one whose server dies during the call", async () => {
+    expect(await line(setup("process.exit(1);"))).toBe("McpError -32000");
+  }, 15_000);
+
+  test("one whose server is no longer connected", async () => {
+    const b = setup("return { content: [] };");
+    beforeCall = () => disconnectServer(b.name, "t");
+    expect(await line(b)).toMatch(/^Error not_connected src\/ai\/mcp-tool-caller\.ts:\d+$/);
+  }, 15_000);
 });
 
 describe("executePrompt — Gemini's thought signature on a tool call", () => {

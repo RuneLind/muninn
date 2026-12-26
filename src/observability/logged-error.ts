@@ -1,0 +1,73 @@
+/** What a log line may say of an error or a text from a chat turn. On the shared instance others
+ *  than the person asking read the log. Below every other layer, so that each can use it. */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { resolveServingProfile } from "../config.ts";
+
+/** Set on an error whose whole text may stand in the shared log: nothing in it comes from a turn. */
+export const OWN_WORDS = Symbol("own words");
+/** Set on an error that holds a provider's codes under names of its own. */
+export const LOG_CODES = Symbol("log codes");
+
+export const inOwnWords = (error: unknown): boolean => error instanceof Error && OWN_WORDS in error;
+
+/** A provider's code as one short word, or nothing. No code we know has six digits in
+ *  a row, and an identity number has. */
+export function shortCode(value: unknown): string {
+  return /^(?!.*\d{6})[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
+}
+
+const ROOT = `${join(import.meta.dir, "../..")}/`;
+
+/** Where in muninn's source an error was thrown and called from, each as `src/ai/failure.ts:12`. The
+ *  stack begins with the name and the message, which can hold lines that look like frames: only what
+ *  comes after them is read, and only a file that exists is named. */
+function* placesOf({ stack, message }: Error): Generator<string> {
+  if (typeof stack !== "string" || typeof message !== "string") return;
+  const at = stack.indexOf(message);
+  // Not found where it belongs: the text was changed after the stack was made.
+  if (at < 0 || !/^[\w.]*(?:: )?$/.test(stack.slice(0, at))) return;
+  for (const line of stack.slice(at + message.length).split("\n").slice(1)) {
+    const root = line.indexOf(ROOT);
+    const place = root < 0 ? undefined : line.slice(root + ROOT.length).match(/^(src\/(?:[\w-]+\/)*[\w.-]+\.ts):(\d{1,5}):\d+\)?$/);
+    if (place && existsSync(ROOT + place[1])) yield `${place[1]}:${place[2]}`;
+  }
+}
+
+/** An error's class, status, codes and place: what it says without a word of its text. */
+function errorFacts(error: Error, places: number): string {
+  if (inOwnWords(error)) return error.message;
+  const { status, statusCode, upstreamStatus, code, [LOG_CODES]: codes } = error as { status?: unknown; statusCode?: unknown; upstreamStatus?: unknown; code?: unknown; [LOG_CODES]?: unknown[] };
+  const statuses = [status, statusCode, upstreamStatus].filter((s) => typeof s === "number");
+  const facts = [error.name === "Error" ? error.constructor.name : error.name, ...statuses, code, ...(codes ?? [])].map(shortCode);
+  return [...new Set(facts), [...placesOf(error).take(places)].join(", ")].filter(Boolean).join(" ") || "Error";
+}
+
+/** The facts of an error and of what caused it; the error itself with up to `places` places. */
+function factsWithCauses(error: unknown, places: number): string {
+  const facts: string[] = [];
+  for (let e = error; e instanceof Error && facts.length < 4; e = e.cause) facts.push(errorFacts(e, facts.length ? 1 : places));
+  return facts.join(", caused by ") || `a thrown ${typeof error}`;
+}
+
+/** What a log line says of an error: elsewhere `text`, its message. On the shared instance the
+ *  facts, since an error's text can quote the question, a page or the answer. */
+export function loggedError(error: unknown, text = error instanceof Error ? error.message : String(error)): string {
+  return resolveServingProfile() === "nais" ? factsWithCauses(error, 1) : text;
+}
+
+let serving = false;
+/** The server takes requests: from here on an error nothing caught can come from a turn. */
+export const markServing = (): void => void (serving = true);
+
+/** For an error nothing caught: its stack. On the shared instance, once a turn can exist, the facts
+ *  with each place of the stack in muninn's source. */
+export function loggedThrow(error: unknown): string {
+  if (serving && resolveServingProfile() === "nais") return factsWithCauses(error, 10);
+  return error instanceof Error ? (error.stack ?? error.message) : String(error);
+}
+
+/** What a log line says of a text from a turn: elsewhere its start, on the shared instance how long it is. */
+export function loggedText(text: string, max = text.length): string {
+  return resolveServingProfile() === "nais" ? `(${text.length} characters)` : text.slice(0, max);
+}

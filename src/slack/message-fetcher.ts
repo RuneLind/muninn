@@ -4,6 +4,7 @@ import { resolveSlackUser } from "./cache.ts";
 import { endsWithFailureSentence } from "../ai/failure-text.ts";
 import { isScheduleNotice } from "../scheduler/schedule-notice.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("slack", "message-fetcher");
 
@@ -20,7 +21,7 @@ export async function fetchChannelMessages(app: App, client: WebClient, channel:
     }
     return lines;
   } catch (err) {
-    log.warn("Failed to fetch channel messages for {channel}: {error}", { botName, channel, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to fetch channel messages for {channel}: {error}", { botName, channel, error: loggedError(err) });
     return [];
   }
 }
@@ -48,7 +49,7 @@ export async function fetchThreadMessages(app: App, client: WebClient, channel: 
     }
     return lines;
   } catch (err) {
-    log.warn("Failed to fetch thread messages for {channel}:{threadTs}: {error}", { botName, channel, threadTs, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to fetch thread messages for {channel}:{threadTs}: {error}", { botName, channel, threadTs, error: loggedError(err) });
     return [];
   }
 }

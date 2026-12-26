@@ -7,6 +7,7 @@ import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("goals");
 
@@ -34,7 +35,7 @@ interface DetectionResult {
 export function extractGoalAsync(input: DetectionInput, _config: Config, traceContext?: TraceContext): void {
   // Goal detection needs active goals for completion matching — fetch before spawning Haiku.
   doGoalExtraction(input, traceContext).catch((err) => {
-    log.error("Goal detection failed: {error}", { botName: input.botName, error: err instanceof Error ? err.message : String(err) });
+    log.error("Goal detection failed: {error}", { botName: input.botName, error: loggedError(err) });
   });
 }
 
@@ -52,7 +53,7 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
     // Non-critical — detector still runs, just without completion matching.
     log.debug("Failed to load active goals for completion matching: {error}", {
       botName: input.botName,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 

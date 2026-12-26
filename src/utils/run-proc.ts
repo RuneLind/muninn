@@ -27,6 +27,7 @@
 
 import { getLog } from "../logging.ts";
 import { RUN_PROC_KILL_GRACE_MS, RUN_PROC_POST_KILL_WAIT_MS as POST_KILL_WAIT_MS } from "./run-proc-bounds.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("utils", "run-proc");
 
@@ -259,7 +260,7 @@ export async function runProc(
   try {
     opts.onSpawn?.(proc.pid);
   } catch (err) {
-    log.warn("{label}: onSpawn threw: {error}", { label, error: err instanceof Error ? err.message : String(err) });
+    log.warn("{label}: onSpawn threw: {error}", { label, error: loggedError(err) });
   }
 
   const stderrSoFar = { text: "" };

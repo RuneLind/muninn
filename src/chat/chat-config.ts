@@ -2,6 +2,7 @@ import { ensureUser } from "../db/users.ts";
 import { ensureDefaultThread } from "../db/threads.ts";
 import { getDb } from "../db/client.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("chat", "chat-config");
 
@@ -86,7 +87,7 @@ export async function migrateChatConfigFile(): Promise<number> {
     log.info("Migrated {count} users from chat.config.json to DB", { count: imported });
     return imported;
   } catch (err) {
-    log.warn("Failed to migrate chat.config.json: {error}", { error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to migrate chat.config.json: {error}", { error: loggedError(err) });
     return 0;
   }
 }

@@ -18,6 +18,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { getLog } from "../logging.ts";
 import { isReportIntentTool } from "./stream-parser.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "tool-status");
 
@@ -216,7 +217,7 @@ function loadToolDisplayConfig(): Record<string, ToolDisplayConfigEntry> {
     parsed = JSON.parse(readFileSync(configPath, "utf-8"));
   } catch (err) {
     log.warn("Failed to parse tool-display.config.json: {error}", {
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return {};
   }

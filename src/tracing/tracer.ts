@@ -3,6 +3,7 @@ import { saveSpan, updateSpan } from "../db/traces.ts";
 import { loadConfig } from "../config.ts";
 import { getLog } from "../logging.ts";
 import { watchSleep } from "../utils/slept.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("tracing");
 
@@ -333,7 +334,7 @@ export class Tracer {
 }
 
 function logError(err: unknown): void {
-  log.error("Failed to write span: {error}", { error: err instanceof Error ? err.message : String(err) });
+  log.error("Failed to write span: {error}", { error: loggedError(err) });
 }
 
 function nowMinusDuration(durationMs: number): Date {

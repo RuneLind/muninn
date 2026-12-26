@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
+import { LOG_CODES, loggedError } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
@@ -49,11 +50,18 @@ const disconnectEpochs = new Map<string, number>();
 /** Clients this module closed to replace them: their pending calls may retry on the replacement. */
 const replacedClients = new WeakSet<Client>();
 
+/** Marks the MCP SDK's own timeout for the log. A server can answer -32001 for something else; the
+ *  SDK's is known by the `timeout` beside it. */
+function markTimeout(e: unknown): never {
+  const timedOut = e instanceof McpError && e.code === ErrorCode.RequestTimeout && (e.data as { timeout?: unknown } | undefined)?.timeout !== undefined;
+  throw timedOut ? Object.assign(e, { [LOG_CODES]: ["timed_out"] }) : e;
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
     promise,
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms),
+      setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms}ms`), { code: "timed_out" })), ms),
     ),
   ]);
 }
@@ -71,7 +79,7 @@ export async function loadMcpConfig(botDir: string): Promise<McpConfig | null> {
   } catch (e) {
     log.error("Failed to parse .mcp.json at {path}: {error}", {
       path: configPath,
-      error: String(e),
+      error: loggedError(e, String(e)),
     });
     return null;
   }
@@ -201,7 +209,7 @@ export async function callTool(
   const key = connectionKey(botName, serverName);
   const conn = connections.get(key);
   if (!conn) {
-    throw new Error(`Not connected to ${serverName} for bot ${botName}`);
+    throw Object.assign(new Error(`Not connected to ${serverName} for bot ${botName}`), { code: "not_connected" });
   }
 
   log.info("Calling tool {tool} on {server}", {
@@ -211,7 +219,7 @@ export async function callTool(
   });
 
   const call = (client: Client) =>
-    withTimeout(client.callTool({ name: toolName, arguments: args }), CALL_TIMEOUT_MS, `Tool call ${toolName}`);
+    withTimeout(client.callTool({ name: toolName, arguments: args }), CALL_TIMEOUT_MS, `Tool call ${toolName}`).catch(markTimeout);
 
   try {
     return await call(conn.client);
@@ -223,7 +231,7 @@ export async function callTool(
     log.warn("MCP session on {server} is gone ({error}), retrying once on a new session", {
       botName,
       server: serverName,
-      error: String(e),
+      error: loggedError(e, String(e)),
     });
     const fresh = await reconnect(key, conn);
     return await call(fresh.client);
@@ -315,7 +323,7 @@ export async function disconnectServer(botName: string, serverName: string): Pro
   } catch (e) {
     log.warn("Error closing MCP client for {server}: {error}", {
       server: serverName,
-      error: String(e),
+      error: loggedError(e, String(e)),
     });
   }
 }

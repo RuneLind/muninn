@@ -11,6 +11,7 @@ import type { Tracer } from "../tracing/tracer.ts";
 import { retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk } from "../test/fake-openai-upstream.ts";
 import { driveBot, driveConfig, silentTracer } from "../test/one-shot-drive.ts";
+import { loggedOn } from "../test/logged.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
@@ -439,6 +440,12 @@ describe("checkAnswerSources", () => {
       const { result, calls } = await run({}, "No.", "No.", FIRST);
       expect(result).toMatchObject({ status: "failed", reason: "first_call", model: "set-model" });
       expect(calls).toHaveLength(2);
+    });
+
+    test("a failed call is logged by its kind on nais too, with no word of the error", async () => {
+      const log = await loggedOn("nais", () => run({}, new Error("429: Nordmann asked too often")));
+      expect(log).toContain("Source check failed: first_call (source check: other)");
+      expect(log).not.toContain("Nordmann");
     });
 
     test("call 1 fails: no marks, and no second try", async () => {

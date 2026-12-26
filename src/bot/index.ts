@@ -8,6 +8,7 @@ import { createVoiceHandler } from "./voice-handler.ts";
 import { registerWatcherCommands } from "./watcher-commands.ts";
 import { registerTopicCommands } from "./topic-commands.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "telegram");
 
@@ -30,7 +31,7 @@ export function createBot(config: Config, botConfig: BotConfig): Bot {
   bot.on("message_reaction", createReactionHandler(config, botConfig));
 
   bot.catch((err) => {
-    log.error("Bot error: {error}", { botName: botConfig.name, error: err.message });
+    log.error("Bot error: {error}", { botName: botConfig.name, error: loggedError(err) });
   });
 
   return bot;
