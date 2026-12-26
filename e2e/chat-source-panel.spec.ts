@@ -3403,6 +3403,84 @@ test.describe("on a phone", () => {
     });
   }
 
+  /** The fourth answer says one thing with a long card under it, and `after` makes the message that follows it another. */
+  async function withLongCard(page: Page, text: string, after: (m: { sender: string; text: string }) => void = () => {}) {
+    const a = answers[3]!;
+    await page.route(/\/messages\?thread=/, async (r) => {
+      const response = await r.fetch();
+      const { messages } = await response.json() as { messages: { id: string; sender: string; text: string; sourceCheck?: Check }[] };
+      const at = messages.findIndex((m) => m.id === a.id);
+      messages[at]!.text = text;
+      const check = messages[at]!.sourceCheck!;
+      [check.marks, check.claims] = [check.marks!.slice(0, 1), check.claims!.slice(0, 1)];
+      check.claims[0]!.place!.around.after = "\nGlass needs a box of wood and a lid that shuts.".repeat(20);
+      after(messages[at + 1]!);
+      await r.fulfill({ response, json: { messages } });
+    });
+    const live = await openLive(page);
+    const own = live.own(a);
+    const longer = live.own(a);
+    longer.marks![0] = { mark: "half", no: 1 };
+    longer.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
+    await mark(page, a, 0).tap();
+    return { live, a, own, longer };
+  }
+
+  for (const [width, height] of [[390, 600], [844, 390], [900, 600]] as const) {
+    test(`a card is held when what shows under it is not read, at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const { live, a, own, longer } = await withLongCard(page, `A parcel weighs little.<span class="src-slot"></span>\n\nThe driver knows every house.`);
+      const card = page.locator(".is-inline");
+      const moved: string[] = [];
+      /** How far above the lower edge it ends: the text after the empty line is cut there, the rest is whole. */
+      for (const [under, node, by] of [
+        ["an empty line", ".msg-body", -10], ["the line about the check", ".msg-source-note", 2], ["the thumbs", ".msg-feedback", 2], ["the next name", "+ .msg .msg-head", 2],
+      ] as const) {
+        // Only the first case has text after the card.
+        if (under === "the line about the check") await bubble(page, a.id).locator(".msg-body").evaluate((n) => { n.lastChild!.remove(); });
+        for (const [what, check, sees] of [["longer", longer, ".is-inline"], ["goes", FAILED, `[data-msg-id="${a.id}"]`]] as const) {
+          live.check(a.id, own);
+          await expect(mark(page, a, 0)).toHaveCount(1);
+          if (!await card.count()) await mark(page, a, 0).tap();
+          await expect(page.locator(".is-inline .src-lacks")).toHaveCount(0);
+          await page.locator(`[data-msg-id="${a.id}"] ${node}`).evaluate((n, by) => {
+            const chat = document.getElementById("chatMessages")!;
+            chat.scrollTop += n.getBoundingClientRect().bottom - chat.getBoundingClientRect().bottom + by;
+          }, by);
+          const at = await card.evaluate((n) => { const [b, c] = [n.getBoundingClientRect(), document.getElementById("chatMessages")!.getBoundingClientRect()]; return b.top < c.top && b.bottom > c.top + 20; });
+          expect([under, at]).toEqual([under, true]);
+          const was = await topOf(page, sees);
+          live.check(a.id, check);
+          await expect(page.locator(what === "goes" ? ".is-inline" : ".is-inline .src-lacks")).toHaveCount(what === "goes" ? 0 : 1);
+          const moves = (await topOf(page, sees)) - was;
+          if (Math.abs(moves) > 1) moved.push(`${under}, card ${what}: ${moves} px`);
+        }
+      }
+      expect(moved).toEqual([]);
+    });
+  }
+
+  const LONG = "The driver knows every house on the way. ".repeat(40);
+  for (const [who, sender, text, body] of [
+    ["the reader", "user", LONG, ".msg-body"],
+    ["another bot", "peer", LONG, ".msg-body"],
+    ["a task", "user", `<!-- research:jira -->\nRead this.\n---\n# A box\n${LONG}`, ".research-card-body"],
+    ["the words before a task", "user", `<!-- research:jira -->\n${LONG}\n---\n# A box`, ".research-card-prompt"],
+    ["a button", "user", `<!-- prompt:investigate -->\n${LONG}`, ".research-card-body"],
+  ] as const) {
+    test(`a line that ${who} wrote is held when the card above it gets longer`, async ({ page }) => {
+      const { live, a, longer } = await withLongCard(page, 'A parcel weighs little.<span class="src-slot"></span>', (m) => Object.assign(m, { sender, text }));
+      const read = `[data-msg-id="${a.id}"] + .msg ${body}`;
+      await page.locator(read).evaluate((n) => { const chat = document.getElementById("chatMessages")!; chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().bottom + 60; });
+      // The end of the card shows above it.
+      expect(await page.locator(".is-inline").evaluate((n) => n.getBoundingClientRect().bottom - document.getElementById("chatMessages")!.getBoundingClientRect().top)).toBeGreaterThan(20);
+      const was = await topOf(page, read);
+      live.check(a.id, longer);
+      await expect(page.locator(".is-inline .src-lacks")).toHaveCount(1);
+      expect(await topOf(page, read)).toEqual(same(was));
+    });
+  }
+
   test("a card that fills the list stays where it is when one read changes it and brings a message above", async ({ page }) => {
     const live = await openLive(page);
     const a = answers[3]!;
@@ -3450,18 +3528,19 @@ test.describe("on a phone", () => {
     });
   }
 
-  test("what a turn writes is held, not the notice above it at the top edge", async ({ page }) => {
+  for (const [what, node] of [["writes", ".msg-streaming"], ["wrote between two tools", ".msg-intermediate"]] as const) test(`what a turn ${what} is held, not the notice above it at the top edge`, async ({ page }) => {
     const live = await openLive(page);
     live.turn({ type: "text_delta", delta: "The driver knows every house. ".repeat(60) });
+    if (node === ".msg-intermediate") live.turn({ type: "stream_clear" });
     live.notice(answers.at(-1)!.id, "It is planned for a day that comes, and this says so at some length. ".repeat(2));
     const notices = page.locator(".chat-notice");
     await expect(notices).toHaveCount(1);
-    await expect(page.locator(".msg-streaming")).toContainText(/house\. *$/);
+    await expect(page.locator(node)).toContainText(/house\. *$/);
     await notices.evaluate((n) => { const chat = n.parentElement!; chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().top + 20; });
-    const was = await topOf(page, ".msg-streaming");
+    const was = await topOf(page, node);
     live.notice(answers.at(-1)!.id, "And one more.");
     await expect(notices).toHaveCount(2);
-    expect(await topOf(page, ".msg-streaming")).toEqual(same(was));
+    expect(await topOf(page, node)).toEqual(same(was));
   });
 });
 
@@ -3514,7 +3593,7 @@ test("a line of which almost nothing shows is not what is held: the first one th
   longer.marks![0] = { mark: "half", no: 1 };
   longer.claims![0]!.place!.missing = ["twenty", "a word that takes the card another line and one more line after that"];
   const moved: string[] = [];
-  for (const shows of [0.5, 2]) {
+  for (const shows of [0.5, 2, 6]) {
     for (const [what, check] of [["longer", longer], ["goes", FAILED]] as const) {
       live.check(a.id, own);
       await expect(mark(page, a, 0)).toHaveCount(1);
@@ -3530,7 +3609,8 @@ test("a line of which almost nothing shows is not what is held: the first one th
         return left();
       }, shows);
       expect(Math.abs(shown - shows)).toBeLessThan(0.5);
-      const read = `[data-msg-id="${a.id}"] .msg-body strong`;
+      // Six pixels are the lower half of its letters: then it is the line itself.
+      const read = `[data-msg-id="${a.id}"] .msg-body${shows > 4 ? "" : " strong"}`;
       const was = await topOf(page, read);
       live.check(a.id, check);
       await expect(page.locator(".is-inline .src-lacks")).toHaveCount(what === "longer" ? 1 : 0);

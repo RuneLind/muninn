@@ -1,28 +1,26 @@
 /// <reference lib="dom" />
 /**
  * What the chat holds still when something changes under the reader: the first
- * letter below the top edge that they can read, in a message or in what a
- * running turn has written.
+ * letter below the top edge of what a message says, or a running turn has
+ * written. Its name and time, the line about the check and the thumbs are not read.
  */
-const MESSAGE = ".msg, .msg-streaming";
-/** What comes, goes and changes by itself in one: the card under a paragraph and the line about the check. */
-const PASSING = ".is-inline, .msg-source-note";
+const TEXT = ".msg-body, .msg-intermediate, .msg-streaming, .research-card-prompt, .research-card-body";
 /** Pixels of a line that show below the top edge before it counts: fewer are only what hangs below its letters. */
 const SHOWS = 4;
 
 /**
  * Tells, after a change, how far down what the reader sees has moved. Without
- * a readable letter of a message on the screen that is the first other one, as
- * in a card that fills it, and when the letter held is gone, the message at
- * the top edge. Undefined when that is gone too.
+ * such a letter on the screen that is the first other one, as in a card that
+ * fills it, and when the letter held is gone, the message at the top edge.
+ * Undefined when that is gone too.
  */
 export function textAtTop(chat: HTMLElement): () => number | undefined {
   const { top, bottom } = chat.getBoundingClientRect();
   const isBelow = (n: Element | Range) => n.getBoundingClientRect().bottom > top + SHOWS;
   const find = (of: string, but: string): Range | undefined => {
     const range = document.createRange();
-    for (const child of chat.children) {
-      if (!child.matches(of) || !isBelow(child)) continue;
+    for (const child of chat.querySelectorAll(of)) {
+      if (!isBelow(child)) continue;
       const texts = document.createTreeWalker(child, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) =>
         n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : (n as Element).matches(but) || !isBelow(n as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP);
       for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
@@ -44,7 +42,7 @@ export function textAtTop(chat: HTMLElement): () => number | undefined {
       }
     }
   };
-  const letter = find(MESSAGE, PASSING) ?? find("*", ":not(*)");
+  const letter = find(TEXT, ".is-inline") ?? find(":scope > *", ":not(*)");
   const message = [...chat.children].find((n) => (n as HTMLElement).dataset.msgId && isBelow(n));
   // The range follows its letter when the text is cut or joined, and is empty when that is taken away.
   // Cut just before the letter it holds what was put there too, so the last box is the letter's.
