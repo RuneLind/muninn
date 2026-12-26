@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { testTempDir } from "../test/temp-dir.ts";
 import { createSlideVideos, slideVideosDeps, type SlideVideosDeps } from "./slide-videos.ts";
 
 const ID = "aaaaaaaaaaa";
@@ -246,21 +246,16 @@ test.each(cases)("%s: known is %s, then comes %s", async (who, known, comes) => 
 });
 
 test("a wiki folder that is not there is asked for again after a minute", async () => {
-  const root = await mkdtemp(join(tmpdir(), "slide-videos-"));
-  try {
-    const wikiDir = join(root, "wiki");
-    const { pages } = slideVideosDeps("http://127.0.0.1:9", () => ({ name: "kites", wikiDir }));
-    const { videos, pass } = setup({ list: async () => down, pages, waitMs: 60_000 });
-    expect((await videos([KEY])).size).toBe(0);
-    await Bun.write(join(wikiDir, "sources", "kites.md"), `---\ntitle: All about kites\ntype: source\nurl: ${URL}\n---\nText\n`);
-    pass(60_000);
-    await videos([KEY]);
-    await pages();
-    await Bun.sleep(1);
-    expect((await videos([KEY])).get(KEY)?.title).toBe("All about kites");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  const wikiDir = join(await testTempDir(join(tmpdir(), "slide-videos-")), "wiki");
+  const { pages } = slideVideosDeps("http://127.0.0.1:9", () => ({ name: "kites", wikiDir }));
+  const { videos, pass } = setup({ list: async () => down, pages, waitMs: 60_000 });
+  expect((await videos([KEY])).size).toBe(0);
+  await Bun.write(join(wikiDir, "sources", "kites.md"), `---\ntitle: All about kites\ntype: source\nurl: ${URL}\n---\nText\n`);
+  pass(60_000);
+  await videos([KEY]);
+  await pages();
+  await Bun.sleep(1);
+  expect((await videos([KEY])).get(KEY)?.title).toBe("All about kites");
 });
 
 test("a list or a wiki that throws costs only the titles", async () => {
