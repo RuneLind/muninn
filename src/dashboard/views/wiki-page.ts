@@ -636,11 +636,9 @@ function buildWikiPageCss(): string {
       color: var(--text-muted); font-family: inherit; font-size: 13px; line-height: 1;
     }
     .wiki-active-option button:hover { color: var(--text-primary); }
-    /* --text-secondary, not --text-dim: this is a control's label, and dim
-       measures 3.24:1 dark / 3.74:1 light against the rail's ground (the same
-       measurement the group chip's own comment records), under the 4.5:1 floor.
-       Pinned by the spec's both-themes contrast case, which measures against
-       whatever actually paints behind it. */
+    /* --text-secondary: this is a control's label. Pinned by the spec's
+       both-themes contrast case, which measures against whatever actually
+       paints behind it. */
     .wiki-group-toggle, .wiki-efforts-toggle, .wiki-retired-toggle {
       display: inline-flex; align-items: center; gap: 4px;
       font-size: 11.5px; color: var(--text-secondary); cursor: pointer;
@@ -953,11 +951,9 @@ function buildWikiPageCss(): string {
     }
     .wiki-sec-fold:hover { color: var(--text-secondary); }
     .wiki-sec-fold[disabled] { cursor: default; }
-    /* --text-secondary, not --text-muted: this pill paints its own --bg-surface
-       background, where muted measures 4.42:1 in the LIGHT theme (9.7:1 here) —
-       under the 4.5:1 floor for a number the reader has to read. Measured on a
-       body probe by the spec's contrast case, which reads whatever actually
-       paints behind it rather than a token named in this file. */
+    /* --text-secondary: a number the reader has to read, on the pill's own
+       --bg-surface. Measured by the spec's contrast case, which reads whatever
+       actually paints behind it rather than a token named in this file. */
     .wiki-sec-count {
       font-size: 10px; letter-spacing: 0; color: var(--text-secondary);
       background: var(--bg-surface); border-radius: 999px; padding: 0 6px;
@@ -971,16 +967,10 @@ function buildWikiPageCss(): string {
     }
     .folded > .wiki-fold-caret { transform: rotate(0deg); }
     /* The group chip on a parent row: what folds under it, and the control that
-       opens it. --text-muted, not --text-dim: measured on a body probe against
-       the rail's ground, dim is 3.24:1 dark / 3.74:1 light, under the 4.5:1 floor
-       for text a reader has to READ — and this one carries a count.
-       The background is TRANSPARENT rather than --bg-surface, and that is the
-       measured half: over the surface token the same text reads 4.42:1 in the
-       light theme (the row's own hover paints it, which is the state a reader
-       clicks in), while over the pane it is 4.94:1. The border is what makes it
-       a chip; the fill was costing legibility for nothing. Pinned by the spec's
-       both-themes contrast case, which measures against whatever actually
-       paints behind it. */
+       opens it. --text-muted: it carries a count a reader has to READ. The
+       background is TRANSPARENT; the border is what makes it a chip. Pinned by
+       the spec's both-themes contrast case, which measures against whatever
+       actually paints behind it. */
     .wiki-fold-chip {
       display: inline-flex; align-items: center; gap: 4px;
       background: transparent; border: 1px solid var(--border-primary);
@@ -1024,9 +1014,9 @@ function buildWikiPageCss(): string {
       .wiki-fold-chip.is-wide.is-group .wiki-fold-chip-counts { display: inline; }
     }
     .wiki-fold-chip:hover { color: var(--text-secondary); border-color: var(--accent); }
-    /* The ROW's hover paints --bg-surface behind this transparent chip, where
-       --text-muted measures 4.42:1 in the light theme — and hovering the row is
-       the state the reader clicks the chip in. Secondary in both themes. */
+    /* The ROW's hover paints --bg-surface behind this transparent chip, and
+       hovering the row is the state the reader clicks the chip in, so its text
+       steps up there. */
     .wiki-list-item:hover .wiki-fold-chip { color: var(--text-secondary); }
     /* Forced open because the open page is inside: not a toggle, and it says so
        rather than reading as a control that does nothing. */
@@ -1146,8 +1136,7 @@ function buildWikiPageCss(): string {
     /* The series ROLL-UP line. Each count is one nowrap unit, so the line
        wraps BETWEEN counts and never clips one. --text-muted over the pane (the
        group row paints no hover fill); the two live statuses take the colours
-       their row pills use, both measured ≥ 6.3:1 in the light theme (see
-       .wiki-new-tag). Blocked stays muted: the warning amber is 3.19:1 light. */
+       their row pills use (see .wiki-new-tag). Blocked stays muted. */
     .wiki-group-rollup {
       display: block; color: var(--text-muted); font-size: 10.5px; font-weight: 400;
       line-height: 1.45; margin-top: 1px; white-space: normal;
@@ -1412,8 +1401,7 @@ function buildWikiPageCss(): string {
     }
     .wiki-issue-pill:not(.inferred) .wiki-issue-glyph .tk { fill: currentColor; }
     .wiki-issue-glyph { flex-shrink: 0; }
-    /* The hovered and the active row paint a fill under the mark, where
-       --text-muted measures 4.42:1 and 4.24:1 in the light theme. */
+    /* The hovered and the active row paint a fill under the mark. */
     .wiki-list-item:hover .wiki-issue-pill,
     .wiki-list-item.active .wiki-issue-pill { color: var(--text-secondary); }
     .wiki-chip-row-label {
@@ -2354,7 +2342,6 @@ function buildWikiPageCss(): string {
        nothing the accent does not already give. */
     .wiki-bc-wiki { color: var(--accent-light); text-decoration: none; }
     .wiki-bc-wiki:hover, .wiki-bc-wiki:focus-visible { text-decoration: underline; }
-    /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
     .wiki-bc-date { color: var(--text-muted); }
     .wiki-bc-worked { color: var(--worked-ink); font-weight: 600; }
     .wiki-bc-changed { color: var(--changed-ink); }
@@ -2532,14 +2519,8 @@ function buildWikiPageCss(): string {
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       border-bottom: 1px solid var(--border-primary);
     }
-    /* The popover's dim text is --text-tertiary, not --text-muted.
-       Measured on the popover's own ground (it paints --bg-surface: #f1f2f6
-       light, #1a1a2e dark): --text-muted is 4.42:1 in LIGHT — under AA, and the
-       section headers are 10px — while dark measures 4.81:1 and would have
-       passed. One token for both, --text-tertiary, at 7.54:1 light and 10.62:1
-       dark; the rail made the same swap for the same reason. (The ratios are the
-       WCAG formula over the two token values; the 4.42 is what the spec's own
-       contrast helper measured in the browser on the shipped popover.) */
+    /* The popover's dim text is --text-tertiary: the section headers are 10px
+       on the popover's own --bg-surface. */
     .wiki-series-menu-sec {
       padding: 8px 8px 3px; font-size: 10px; letter-spacing: .07em;
       text-transform: uppercase; color: var(--text-tertiary);
@@ -2632,10 +2613,7 @@ function buildWikiPageCss(): string {
     .wiki-prov-jira-inert:hover { background: none; }
     .wiki-prov-jira-inert .wiki-prov-jira-key { color: var(--text-muted); cursor: default; }
     .wiki-prov-known { color: var(--ink-success); font-size: 10px; }
-    /* Contrast, measured: --text-faint is 2.50:1 dark / 2.62:1 light and
-       --text-dim 3.24/3.74 at these sizes, both under the 4.5:1 floor and the
-       first under even 3:1. --text-muted measures 5.26/4.94, which is what the
-       session title beside them already uses — so every line a reader has to
+    /* --text-muted is what the session title already uses, so every line a reader has to
        READ (the cost, the date, the host, a bare chip's reason, the id, the copy
        control) sits there. Only the provider glyph stays dimmer: it is a mark
        with a title attribute, not text. */
@@ -2807,10 +2785,8 @@ function buildWikiPageCss(): string {
        one that takes a colour: the three other spellings are statements about
        missing data, and colouring them would read as a verdict. */
     .wiki-chain-gate { color: var(--text-muted); }
-    /* Only the ✓ takes the success colour: --status-success measures 3.0:1 in
-       the light theme, under the 4.5:1 floor, and a gate verdict is a line a
-       reader has to READ. The mark carries the distinction; the words carry the
-       meaning, at the row's own colour. */
+    /* Only the ✓ takes the success colour. The mark carries the distinction;
+       the words carry the meaning, at the row's own colour. */
     .wiki-chain-gate-ok { color: var(--ink-success); }
     /* A handoff is a QUIET line between two sessions — one row, no title, no id
        — so it is laid out like a merge row and coloured like a note. */

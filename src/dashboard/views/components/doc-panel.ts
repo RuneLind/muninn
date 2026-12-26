@@ -178,18 +178,14 @@ export function docPanelStyles(animationName = "slideIn"): string {
     }
     .doc-panel-menu-item:hover:not(:disabled) { background: var(--bg-surface); color: var(--text-primary); }
     .doc-panel-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-    /* --text-muted, NOT --text-dim, on both of the next two rules. Measured
-       against --bg-panel, the popup's own ground: --text-dim is 3.24:1 dark and
-       3.74:1 light, i.e. under AA in both themes, and --text-muted is 5.26:1 and
-       4.94:1. It matters more here than the numbers alone suggest — a disabled
-       item and the notes beside it are where this menu says WHY a run is not on
-       offer, so the text that fails contrast is the text carrying the reason. */
+    /* --text-muted, a step above --text-dim, on both of the next two rules: a
+       disabled item and the notes beside it are where this menu says WHY a run
+       is not on offer. */
     .doc-panel-menu-item:disabled { color: var(--text-muted); cursor: not-allowed; }
     /* The ⋯ More menu's items: an <a> (Export) and buttons in one list. */
     a.doc-panel-menu-item { display: block; text-decoration: none; }
     .doc-panel-menu-item[hidden] { display: none; }
-    /* Darkened toward --text-primary: plain --status-error on the hovered
-       item's --bg-surface measured 4.32:1 light. */
+    /* Toward --text-primary, as the other items turn on hover. */
     .doc-panel-menu-danger:hover:not(:disabled) { color: color-mix(in srgb, var(--ink-error) 80%, var(--text-primary)); }
     .doc-panel-menu-danger:disabled { opacity: 0.5; cursor: progress; }
     /* The primary header action. --accent-hover, not --accent, under white

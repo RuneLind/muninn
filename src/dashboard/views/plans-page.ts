@@ -358,10 +358,8 @@ const PLAN_BOARD_STYLES = `
     .pb-card:hover { transform: translateY(-1px); border-color: var(--pb-accent); }
     .pb-card.pb-sel { border-color: var(--pb-accent); }
     .pb-title { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--pb-ink); padding-right: 20px; }
-    /* Card body text is held at --pb-muted, never --pb-faint: measured on the
-       card's own background, faint is 2.5:1 in dark and 2.7:1 in light — below
-       the 4.5:1 floor for text this size. The de-emphasis these carried in
-       colour is carried in italics instead. */
+    /* Card body text is held at --pb-muted, never --pb-faint. De-emphasis is
+       carried in italics instead. */
     .pb-slug { font-family: var(--pb-mono); font-size: 10.5px; color: var(--pb-muted); overflow-wrap: anywhere; }
     .pb-r1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-right: 18px; }
     .pb-r2 { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 11.5px; color: var(--pb-muted); }

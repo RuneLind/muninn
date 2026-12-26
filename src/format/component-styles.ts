@@ -193,7 +193,6 @@ export function componentBlockCss(scope: string): string {
        a heading tag, so dropping the element would move every following
        paragraph into the previous section. */
     ${scope} .fold-heading-dup { display: none; }
-    /* --text-soft, not --text-muted: muted sits under 4.5:1 on the light fold fill. */
     ${scope} .fold-summary {
       margin-left: 0.6rem;
       font-weight: 400;

@@ -803,7 +803,6 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-net { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-primary); }
     .wiki-stale-net > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--text-soft); }
     .wiki-stale-net[open] > summary { margin-bottom: 3px; }
-    /* --text-dim is under 4.5:1 on the box's --bg-surface in every theme; --text-soft is not. */
     .wiki-stale-change .wiki-stale-note { color: var(--text-soft); }
     .wiki-stale-diff { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; line-height: 1.45; }
     .wiki-stale-diff .del { color: var(--tone-err); }

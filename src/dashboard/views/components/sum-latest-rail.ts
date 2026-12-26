@@ -25,8 +25,7 @@ export { RAIL_READ_STORAGE_KEY };
 export function sumLatestRailStyles(): string {
   return `
     /* --- Latest rail (doc panel, left column) ---
-       Small text uses --text-soft, not --text-muted, which is under AA on
-       --bg-card in light (e2e-pinned contrast, both themes). */
+       Small text uses --text-soft (e2e-pinned contrast, both themes). */
     .sum-rail { padding-top: 0; }
     .sum-rail-head {
       position: sticky;

@@ -1686,9 +1686,9 @@ sync commit the ledger cannot see — and a dotted underline on a FALLBACK date
 late-evening-edit-committed-next-morning shape. Colour is never the only cue.
 In Activity, a `changed` row on a wiki whose worked gate is open gets the
 fallback mark when the ledger has no row for its page. The other sort modes
-answer one question each and mark nothing. Both tokens are their own because
-the light values of `--status-cyan`/`--status-warning` measure under AA at
-10.5px (3.68:1, 3.19:1 on white).
+answer one question each and mark nothing. Both tokens are
+`--ink-cyan`/`--ink-warning`, because the light values of `--status-cyan`/
+`--status-warning` measure under AA at 10.5px (3.68:1, 3.19:1 on white).
 
 **In worked mode the row's hover names the signal** (`2026-07-02 (worked)` /
 `2024-03-01 (updated — no session write recorded)`, `(added — …)` when the
@@ -2830,9 +2830,7 @@ explicit `line-height` so the row stays two lines.
 
 **Contrast**: the why line is `--text-soft`, judged in all FOUR states a reader
 meets — over `--bg-panel` at rest and over the row's own `:hover` fill, in both
-themes. `--text-dim` is 3.24:1 dark / 3.74:1 light and `--text-muted` measures
-**4.42:1** over the LIGHT hover fill, both under the 4.5:1 floor for a line
-carrying the PR numbers the pairing rests on. A hovered row is not a transient
+themes: it carries the PR numbers the pairing rests on. A hovered row is not a transient
 state: it is where the pointer is whenever a row is being read.
 
 **Each row's meta line** (`relatedSectionHtml(items, editable, opts)`, all pure):
@@ -4342,11 +4340,9 @@ the next page. Each ⧉ copies the bare id through the shared
 copyable text IS the drill-down, and on the tailnet-over-plain-HTTP deployment
 `navigator.clipboard` is absent and the `execCommand` fallback is the only path.
 
-**Contrast**, measured on a body probe in both themes at these sizes:
-`--text-faint` is 2.50:1 dark / 2.62:1 light and `--text-dim` 3.24 / 3.74, both
-under the 4.5:1 floor. Every line a reader has to READ — the sentence, the dates,
+**Contrast**: every line a reader has to READ — the sentence, the dates,
 the host, a bare row's reason, the title, the id, the copy control, the footer —
-sits at `--text-muted` (5.26 dark / 4.94 light). Only the marks and the provider
+sits at `--text-muted`. Only the marks and the provider
 glyph sit lower, and each carries a `title`: they are marks, not text.
 
 **The Jira facet** is the `project` facet's twin, mirror for mirror — `?jira=` URL

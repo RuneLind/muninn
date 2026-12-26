@@ -69,7 +69,6 @@ export async function renderWikiBoardPage(opts: {
     }
     .board-shown { font-size: 12px; color: var(--text-muted); }
     .board-note { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 8px; }
-    /* Light theme on --bg-page: 5.53:1 (--status-error alone is 4.39:1); dark 8.26:1. */
     .board-error { color: color-mix(in srgb, var(--ink-error) 85%, var(--text-primary)); }
     .board-scroll { overflow-x: auto; border: 1px solid var(--border-primary); border-radius: 10px; }
     .board-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -95,8 +94,7 @@ export async function renderWikiBoardPage(opts: {
     .board-plan-cell { min-width: 140px; max-width: 240px; }
     .board-table .wiki-issue-status { white-space: nowrap; }
     .board-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
-    /* --text-soft: 5.90:1 light, 8.50:1 dark (--text-muted is 4.49:1 light). The
-       td form outranks .board-table td, which would otherwise win. */
+    /* The td form outranks .board-table td, which would otherwise win. */
     .board-dim, .board-table td.board-dim { color: var(--text-soft); }
     .board-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .board-pr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; white-space: nowrap; }
