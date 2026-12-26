@@ -34,7 +34,7 @@ export function sumFactcheckStyles(): string {
       font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
       /* Darkened toward --text-primary: plain --status-warning on its own
          tint measured 2.48:1 in the light theme. */
-      color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary));
+      color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary));
       border: 1px solid color-mix(in srgb, var(--status-warning) 45%, transparent);
       background: color-mix(in srgb, var(--status-warning) 14%, transparent);
     }
@@ -53,7 +53,7 @@ export function sumFactcheckStyles(): string {
     .sum-fc-progress li { display: flex; gap: 8px; padding: 2px 0; color: var(--text-secondary); }
     .sum-fc-progress li.pending { color: var(--text-muted); }
     .sum-fc-wait, .sum-fc-lede { margin-top: 10px; color: var(--text-muted); font-size: 13px; }
-    .sum-fc-err { margin-top: 10px; color: var(--status-error); font-size: 13px; }
+    .sum-fc-err { margin-top: 10px; color: var(--ink-error); font-size: 13px; }
     .sum-fc-answer { margin-top: 10px; color: var(--text-secondary); line-height: 1.6; white-space: pre-wrap; }
     .sum-fc-answer h4 { margin: 14px 0 4px; font-size: 14px; color: var(--text-primary); white-space: normal; }
     .sum-fc-answer a { color: var(--accent-light); }
@@ -68,15 +68,15 @@ export function sumFactcheckStyles(): string {
       border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-secondary);
     }
     .sum-fc-tchip[data-tverdict="supported"] {
-      color: color-mix(in srgb, var(--status-success) 60%, var(--text-primary));
+      color: color-mix(in srgb, var(--ink-success) 60%, var(--text-primary));
       border-color: color-mix(in srgb, var(--status-success) 45%, transparent);
     }
     .sum-fc-tchip[data-tverdict="contradicts transcript"] {
-      color: color-mix(in srgb, var(--status-error) 60%, var(--text-primary));
+      color: color-mix(in srgb, var(--ink-error) 60%, var(--text-primary));
       border-color: color-mix(in srgb, var(--status-error) 45%, transparent);
     }
     .sum-fc-tchip[data-tverdict="not in transcript"] {
-      color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary));
+      color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary));
       border-color: color-mix(in srgb, var(--status-warning) 45%, transparent);
     }
     .sum-fc-tx-read { font-size: 12px; font-weight: 600; color: var(--text-primary); }
@@ -92,10 +92,10 @@ export function sumFactcheckStyles(): string {
     .sum-fc-wb-btn:disabled { opacity: 0.55; cursor: default; }
     /* --accent-hover fill: white on dark --accent is 4.32:1 (the wiki chat-escalation precedent). */
     .sum-fc-wb-btn.primary { background: var(--accent-hover); border-color: var(--accent); color: var(--on-accent); }
-    .sum-fc-wb-done { font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--status-success) 70%, var(--text-primary)); }
+    .sum-fc-wb-done { font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); }
     .sum-fc-wb-msg { margin-top: 8px; font-size: 13px; color: var(--text-secondary); }
     .sum-fc-wb-items { margin: 4px 0 0; padding-left: 18px; font-size: 12px; }
-    .sum-fc-wb-msg.error { color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary)); }
+    .sum-fc-wb-msg.error { color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
     .sum-fc-int { margin-top: 4px; padding: 10px 12px; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-card); white-space: normal; }
     .sum-fc-int-head { font-weight: 600; color: var(--text-primary); font-size: 13px; }
     .sum-fc-int-note { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
@@ -105,18 +105,18 @@ export function sumFactcheckStyles(): string {
     /* --text-soft, not --text-muted: muted on --bg-card is 4.42:1 in light. */
     .sum-fc-int-ctx { font-size: 12px; color: var(--text-soft); margin: 4px 0; }
     .sum-fc-int-diff { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; margin: 4px 0; }
-    .sum-fc-int-diff .d-add { display: block; white-space: pre-wrap; color: color-mix(in srgb, var(--status-success) 65%, var(--text-primary)); background: color-mix(in srgb, var(--status-success) 12%, transparent); }
-    .sum-fc-int-diff .d-del { display: block; white-space: pre-wrap; color: color-mix(in srgb, var(--status-error) 65%, var(--text-primary)); background: color-mix(in srgb, var(--status-error) 12%, transparent); }
+    .sum-fc-int-diff .d-add { display: block; white-space: pre-wrap; color: color-mix(in srgb, var(--ink-success) 65%, var(--text-primary)); background: color-mix(in srgb, var(--status-success) 12%, transparent); }
+    .sum-fc-int-diff .d-del { display: block; white-space: pre-wrap; color: color-mix(in srgb, var(--ink-error) 65%, var(--text-primary)); background: color-mix(in srgb, var(--status-error) 12%, transparent); }
     .sum-fc-int-diff .d-ctx { display: block; white-space: pre-wrap; color: var(--text-soft); }
     .sum-fc-int-dropped { margin-top: 8px; font-size: 12px; color: var(--text-soft); }
     .sum-fc-int-dropped summary { cursor: pointer; }
     .sum-fc-int-drop { display: flex; gap: 8px; padding: 2px 0; }
-    .sum-fc-int-drop-reason { flex-shrink: 0; color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary)); }
+    .sum-fc-int-drop-reason { flex-shrink: 0; color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
     .sum-fc-int-drop-quote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ${FACTCHECK_CONF_CHIP_CSS}
     /* The Latest rail badge. */
     .sum-fc-badge { flex-shrink: 0; font-size: 10px; font-weight: 600; }
-    .sum-fc-badge.ok { color: color-mix(in srgb, var(--status-success) 70%, var(--text-primary)); }
-    .sum-fc-badge.bad { color: color-mix(in srgb, var(--status-error) 70%, var(--text-primary)); }
+    .sum-fc-badge.ok { color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); }
+    .sum-fc-badge.bad { color: color-mix(in srgb, var(--ink-error) 70%, var(--text-primary)); }
   `;
 }

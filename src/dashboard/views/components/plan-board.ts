@@ -1150,6 +1150,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
       const box = el("div", "pb-col");
       box.dataset.col = col.key;
       box.style.setProperty("--pb-tone", `var(${col.tone})`);
+      box.style.setProperty("--pb-tone-ink", `var(${col.tone}-ink)`);
 
       const head = el("div", "pb-head");
       head.title = col.hint;

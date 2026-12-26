@@ -1501,7 +1501,7 @@ export function sumArticleLibraryScript(): string {
           linksEl.innerHTML = '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(src.linkLabel) + '</a>';
         }
         var failEl = document.getElementById('sumArticleMain');
-        if (failEl) failEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
+        if (failEl) failEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
       }
     }
 

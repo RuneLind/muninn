@@ -55,9 +55,11 @@ export const TOKEN_MAP: Readonly<Record<string, string>> = {
  */
 export const TEXT_INK_PCT = 55;
 const TEXT_SELECTOR = /^(?:svg\s+)?\.t-[a-z-]+$/;
-/** A label's value: a hue or a muted grey becomes ink; body text stays. */
+/** A label's value: a hue takes its letter token and, like a muted grey, moves toward the text colour; body text stays. */
 const inkFor = (value: string) =>
-  /^var\(--(?:status-[a-z]+|text-muted)\)$/.test(value) ? `color-mix(in srgb, ${value} ${TEXT_INK_PCT}%, var(--text-primary))` : value;
+  /^var\(--(?:status-[a-z]+|text-muted)\)$/.test(value)
+    ? `color-mix(in srgb, ${value.replace("--status-", "--ink-")} ${TEXT_INK_PCT}%, var(--text-primary))`
+    : value;
 
 const CLASS_RE = /\.((?:[csatm]-[a-z][a-z0-9-]*)|semantic-sigil|sigil-fill)\b/g;
 

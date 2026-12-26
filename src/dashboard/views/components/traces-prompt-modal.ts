@@ -232,7 +232,7 @@ export function tracesPromptModalStyles(): string {
 
     /* Current message highlight */
     .current-message-wrapper { margin-top: 8px; }
-    .current-message-label { font-size: 11px; font-weight: 600; color: var(--status-success); margin-bottom: 6px; }
+    .current-message-label { font-size: 11px; font-weight: 600; color: var(--ink-success); margin-bottom: 6px; }
     .current-message {
       border: 1px solid color-mix(in srgb, var(--status-success) 30%, transparent);
       background: color-mix(in srgb, var(--status-success) 5%, transparent);

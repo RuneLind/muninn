@@ -762,11 +762,11 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-count:empty { display: none; }
     .wiki-stale-count.unchecked-only { background: color-mix(in srgb, var(--text-dim) 18%, transparent); }
     .wiki-stale-head { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); padding: 4px 4px 10px; }
-    .wiki-stale-error { font-size: 12px; color: var(--status-error); padding: 3px 4px; line-height: 1.45; overflow-wrap: anywhere; }
+    .wiki-stale-error { font-size: 12px; color: var(--ink-error); padding: 3px 4px; line-height: 1.45; overflow-wrap: anywhere; }
     .wiki-stale-note { font-size: 12px; color: var(--text-dim); padding: 4px; line-height: 1.5; }
     .wiki-stale-notice:empty { padding: 0; }
-    .wiki-stale-notice[data-tone="ok"] { color: var(--status-success); }
-    .wiki-stale-notice[data-tone="warn"] { color: var(--status-warning); }
+    .wiki-stale-notice[data-tone="ok"] { color: var(--ink-success); }
+    .wiki-stale-notice[data-tone="warn"] { color: var(--ink-warning); }
     .wiki-stale-cap { color: var(--text-secondary); }
     .wiki-stale-item { padding: 7px 8px; margin: 4px 0; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-primary); }
     .wiki-stale-line { font-size: 12px; color: var(--text-secondary); line-height: 1.45; margin: 2px 0; overflow-wrap: anywhere; }
@@ -776,15 +776,15 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-link:hover { text-decoration: underline; }
     .wiki-stale-verdict { font-size: 12px; margin: 4px 0; line-height: 1.45; color: var(--text-secondary); }
     .wiki-stale-vlabel { font-weight: 600; margin-right: 4px; }
-    .wiki-stale-verdict.v-stale .wiki-stale-vlabel { color: var(--status-warning); }
-    .wiki-stale-verdict.v-true .wiki-stale-vlabel, .wiki-stale-verdict.v-not-status .wiki-stale-vlabel { color: var(--status-success); }
+    .wiki-stale-verdict.v-stale .wiki-stale-vlabel { color: var(--ink-warning); }
+    .wiki-stale-verdict.v-true .wiki-stale-vlabel, .wiki-stale-verdict.v-not-status .wiki-stale-vlabel { color: var(--ink-success); }
     .wiki-stale-by { font-size: 10.5px; color: var(--text-faint); margin-right: 4px; }
     .wiki-stale-fix { font-size: 12px; margin: 4px 0; }
     .wiki-stale-fix summary { cursor: pointer; color: var(--accent-light); }
     .wiki-stale-fix-row { margin: 4px 0; overflow-wrap: anywhere; color: var(--text-secondary); }
     .wiki-stale-fix-k { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-faint); }
-    .wiki-stale-fix del { color: var(--status-error); }
-    .wiki-stale-fix ins { color: var(--status-success); text-decoration: none; }
+    .wiki-stale-fix del { color: var(--ink-error); }
+    .wiki-stale-fix ins { color: var(--ink-success); text-decoration: none; }
     .wiki-stale-fix-note { font-size: 11px; color: var(--text-faint); }
     .wiki-stale-fix-actions { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
     .wiki-stale-actions { display: flex; gap: 6px; margin-top: 5px; }

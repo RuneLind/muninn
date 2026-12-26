@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { contrastRatio, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts";
 import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
@@ -204,6 +205,9 @@ const SURFACES = [
 ];
 const GREYS = ["--text-soft", "--text-muted", "--text-dim", "--text-faint", "--text-disabled"];
 
+const STATUS = ["success", "error", "warning", "info", "tool", "cyan", "magenta"];
+const INKS = STATUS.map((s) => `--ink-${s}`);
+
 const source = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 /** The declarations of the first rule with exactly this selector. */
 const ruleOf = (css: string, selector: string) => {
@@ -242,6 +246,87 @@ describe("dimmed text reads on every surface", () => {
       expect(GREYS.filter((_, i) => i > 0 && !(ratios[i]! < ratios[i - 1]!))).toEqual([]);
     });
   }
+});
+
+/** OKLab. */
+function oklab(c: Rgba): [number, number, number] {
+  const lin = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  const [r, g, b] = [lin(c.r), lin(c.g), lin(c.b)];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+/** Distance in OKLab, times 100. */
+const distance = (a: Rgba, b: Rgba) => {
+  const [p, q] = [oklab(a), oklab(b)];
+  return 100 * Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+};
+
+describe("letters in a status colour", () => {
+  // No chip lies on an inline-code fill or on the band above a chat message.
+  const CHIP_GROUNDS = SURFACES.filter((g) => g !== "--bg-code-inline");
+
+  for (const { id, base, tokens } of THEME_SETS) {
+    test(`${id}: the inks at 4.5:1 on every surface`, () => {
+      expect(under(4.5, onSurfaces(tokens, INKS, [...SURFACES, "--bg-elevated"]))).toEqual([]);
+    });
+
+    for (const share of base === "light" ? [0.16, 0.2] : [0.16]) {
+      test(`${id}: the inks at 4.5:1 on a chip of ${share * 100}% of their mark`, () => {
+        expect(under(4.5, STATUS.flatMap((s) => CHIP_GROUNDS.map((g) => ({
+          name: `--ink-${s} on its chip over ${g}`, ink: colorOf(tokens, `--ink-${s}`), ground: chip(tokens, `--status-${s}`, share, g),
+        }))))).toEqual([]);
+      });
+    }
+
+    test(`${id}: the seven inks are at least 6 apart`, () => {
+      const close = INKS.flatMap((a, i) => INKS.slice(i + 1).map((b) => ({ name: `${a} and ${b}`, d: distance(colorOf(tokens, a), colorOf(tokens, b)) })))
+        .filter((p) => !(p.d >= 6))
+        .map((p) => `${p.name}: ${p.d.toFixed(1)}`);
+      expect(close).toEqual([]);
+    });
+
+    test(`${id}: --on-warning on its fill`, () => {
+      expect(under(4.5, onSurfaces(tokens, ["--on-warning"], ["--status-warning"]))).toEqual([]);
+    });
+  }
+});
+
+// --status-* is for marks: as letters it is too pale in the light themes.
+describe("no letters are painted with a --status-* token", () => {
+  /** Rules where `color:` only drives a drawn mark, through currentColor. */
+  const MARKS: { file: string; rule: RegExp; why: string }[] = [
+    { file: "dashboard/views/wiki-page.ts", rule: /\.wiki-type-icon\.ti-/, why: "the page type's icon, in the colour of the type's dot" },
+    { file: "format/diagram-styles.ts", rule: /"\.s-/, why: "the small symbol on a diagram box, in the colour of the box's edge" },
+  ];
+  const root = new URL("../../../", import.meta.url).pathname;
+  const files = [...new Glob("**/*.ts").scanSync(root)].filter((f) => !/\.test\.ts$/.test(f)).sort();
+  const texts = files.map((file) => ({ file, text: readFileSync(root + file, "utf8") }));
+  // A page's own name for a status token (`--pb-followups`) counts as one, and so does
+  // a name a script sets to a token, unless it is named as an ink (`--pb-pri-ink`).
+  const ALIAS = [/(--(?!status-|ink-|tone-)[\w-]+): (?:var|color-mix)\([^;}"'`]*--status-/g, /setProperty\("(--[\w-]+(?<!-ink))", `var\(/g];
+  const aliases = new Set(texts.flatMap(({ text }) => ALIAS.flatMap((re) => [...text.matchAll(re)].map((m) => m[1]!))));
+  // The value of a `color:` declaration, or a script's `color = …;`.
+  const COLOUR = /(?<![\w-])color(?:\s*:[^;}"'`]*|\s*=(?!=)[^;]*)/g;
+  const hits = texts.flatMap(({ file, text }) =>
+    [...text.matchAll(COLOUR)]
+      .filter((m) => /--status-/.test(m[0]) || [...m[0].matchAll(/var\((--[\w-]+)/g)].some((v) => aliases.has(v[1]!)))
+      .map((m) => ({ file, near: text.slice(Math.max(0, text.lastIndexOf("\n", text.lastIndexOf("\n", m.index) - 1)), m.index + m[0].length).trim() })),
+  );
+  const excused = (h: (typeof hits)[number]) => MARKS.find((m) => m.file === h.file && m.rule.test(h.near));
+
+  test("outside the listed marks", () => {
+    expect(hits.filter((h) => !excused(h)).map((h) => `${h.file}: ${h.near}`)).toEqual([]);
+  });
+
+  test("and every listed mark is still there", () => {
+    expect(MARKS.filter((m) => !hits.some((h) => excused(h) === m)).map((m) => m.why)).toEqual([]);
+  });
 });
 
 describe("letters on a fill of their own", () => {

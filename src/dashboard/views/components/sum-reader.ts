@@ -177,7 +177,7 @@ export function sumReaderStyles(): string {
     .sum-sim-bar { flex: 0 0 48px; height: 4px; border-radius: 2px; background: var(--border-primary); overflow: hidden; }
     .sum-sim-bar > span { display: block; height: 100%; background: var(--accent); }
     .sum-sim-card .doc-similar-relevance { margin-left: 0; color: var(--text-soft); }
-    .sum-sim-age.stale { color: color-mix(in srgb, var(--status-warning) 65%, var(--text-primary)); }
+    .sum-sim-age.stale { color: color-mix(in srgb, var(--ink-warning) 65%, var(--text-primary)); }
     .sum-sim-why { display: block; font-size: 11px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sum-sim-tag {
       display: inline-block;

@@ -167,8 +167,8 @@ export function sumLatestRailStyles(): string {
     /* The shelf's status-coloured badge ink is under AA at 10px on its own
        tint in light; mixed toward --text-primary it passes in both themes
        (e2e-pinned: summaries-reader, "rail text and source badges"). */
-    .sum-latest-meta .source-badge[data-source="youtube"] { color: color-mix(in srgb, var(--status-error) 70%, var(--text-primary)); }
-    .sum-latest-meta .source-badge[data-source="x-article"] { color: color-mix(in srgb, var(--status-info) 70%, var(--text-primary)); }
+    .sum-latest-meta .source-badge[data-source="youtube"] { color: color-mix(in srgb, var(--ink-error) 70%, var(--text-primary)); }
+    .sum-latest-meta .source-badge[data-source="x-article"] { color: color-mix(in srgb, var(--ink-info) 70%, var(--text-primary)); }
     .sum-latest-cat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sum-rail-more {
       display: block;

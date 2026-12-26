@@ -47,16 +47,16 @@ export function componentBlockCss(scope: string): string {
     ${scope} .callout-info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
     ${scope} .callout-info .callout-title { color: var(--accent-light); }
     ${scope} .callout-good { border-left-color: var(--status-success); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
-    ${scope} .callout-good .callout-title { color: var(--status-success); }
+    ${scope} .callout-good .callout-title { color: var(--ink-success); }
     ${scope} .callout-bad { border-left-color: var(--status-error); background: color-mix(in srgb, var(--status-error) 14%, transparent); }
-    ${scope} .callout-bad .callout-title { color: var(--status-error); }
+    ${scope} .callout-bad .callout-title { color: var(--ink-error); }
     ${scope} .callout-warn { border-left-color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 14%, transparent); }
-    ${scope} .callout-warn .callout-title { color: var(--status-warning); }
+    ${scope} .callout-warn .callout-title { color: var(--ink-warning); }
     /* A resolved callout: one compact good-tone row, body behind the fold. */
     ${scope} .callout-resolved { padding: 0.45rem 0.9rem; margin: 1rem 0; }
     ${scope} .callout-resolved > summary { cursor: pointer; color: var(--text-secondary); }
     ${scope} .callout-resolved > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    ${scope} .callout-resolved-mark { color: var(--status-success); font-weight: 700; }
+    ${scope} .callout-resolved-mark { color: var(--ink-success); font-weight: 700; }
     ${scope} .callout-resolved-date { font-variant-numeric: tabular-nums; }
     ${scope} .callout-resolved-title { font-weight: 600; }
     ${scope} .callout-resolved > .callout-body { margin-top: 0.6rem; }
@@ -69,8 +69,8 @@ export function componentBlockCss(scope: string): string {
     }
     ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) > :is(h2, h3, h4, h5, h6):first-child { margin-top: var(--box-heading-space, 0px); }
     ${scope} .verdict { font-weight: 600; }
-    ${scope} .verdict-yes { color: var(--status-success); }
-    ${scope} .verdict-no { color: var(--status-error); }
+    ${scope} .verdict-yes { color: var(--ink-success); }
+    ${scope} .verdict-no { color: var(--ink-error); }
     ${scope} .pill {
       display: inline-block;
       font-size: 0.75em;
@@ -82,8 +82,8 @@ export function componentBlockCss(scope: string): string {
       vertical-align: middle;
       margin-left: 0.4rem;
     }
-    ${scope} .pill-rec { border-color: var(--status-success); color: var(--status-success); }
-    ${scope} .pill-warn { border-color: var(--status-warning); color: var(--status-warning); }
+    ${scope} .pill-rec { border-color: var(--status-success); color: var(--ink-success); }
+    ${scope} .pill-warn { border-color: var(--status-warning); color: var(--ink-warning); }
     ${scope} .tablewrap { overflow-x: auto; margin: 1.2rem 0; }
     ${scope} .tablewrap table {
       border-collapse: collapse;
@@ -113,11 +113,11 @@ export function componentBlockCss(scope: string): string {
        move 30% toward --text-primary. The table holds each token's value, so
        the cell's own definition is no cycle. */
     ${scope} table {
-      --vc-info: var(--status-info); --vc-accent: var(--accent); --vc-accent-light: var(--accent-light);
+      --vc-info: var(--ink-info); --vc-accent: var(--accent); --vc-accent-light: var(--accent-light);
       --vc-muted: var(--text-muted); --vc-soft: var(--text-soft);
     }
     ${scope} :is(td.v-good, td.v-warn, td.v-bad) {
-      --status-info: color-mix(in oklab, var(--vc-info) 70%, var(--text-primary));
+      --ink-info: color-mix(in oklab, var(--vc-info) 70%, var(--text-primary));
       --accent: color-mix(in oklab, var(--vc-accent) 70%, var(--text-primary));
       --accent-light: color-mix(in oklab, var(--vc-accent-light) 70%, var(--text-primary));
       --text-muted: color-mix(in oklab, var(--vc-muted) 70%, var(--text-primary));
@@ -502,7 +502,7 @@ export function componentBlockCss(scope: string): string {
     }
     /* DeltaTable: runs right-aligned, the delta last. better= colours a change
        good or bad; a change with no better= and no change stay uncoloured. */
-    ${scope} .delta-table { margin: 1.2rem 0; --dt-good: var(--tok-str); --dt-bad: var(--status-error); }
+    ${scope} .delta-table { margin: 1.2rem 0; --dt-good: var(--tok-str); --dt-bad: var(--ink-error); }
     ${scope} .dt-body > :first-child { margin-top: 0; }
     ${scope} .dt-wrap { overflow-x: auto; }
     ${scope} .dt-table { margin: 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -765,7 +765,7 @@ export function componentBlockCss(scope: string): string {
        parent row it is nested in (a parent's todo text colour sits on its
        .check-text, not on the <li> that also holds the child rows; a flat row
        carries a .check-text too, in the same colour as its <li>). */
-    ${scope} .check-done > .check-mark { color: var(--status-success); }
+    ${scope} .check-done > .check-mark { color: var(--ink-success); }
     ${scope} .check-todo > .check-mark { color: var(--text-muted); }
     ${scope} .check-todo:not(.check-parent), ${scope} .check-todo > .check-text { color: var(--text-muted); }
     ${scope} .annotated-code {
@@ -910,17 +910,17 @@ export function componentBlockCss(scope: string): string {
       overflow: hidden; clip-path: inset(50%); white-space: nowrap;
     }
     ${scope} .fc-chip-ok {
-      color: var(--status-success);
+      color: var(--ink-success);
       background: color-mix(in srgb, var(--status-success) 16%, transparent);
       border-color: color-mix(in srgb, var(--status-success) 40%, transparent);
     }
     ${scope} .fc-chip-warn {
-      color: var(--status-warning);
+      color: var(--ink-warning);
       background: color-mix(in srgb, var(--status-warning) 18%, transparent);
       border-color: var(--status-warning);
     }
     ${scope} .fc-chip-bad {
-      color: var(--status-error);
+      color: var(--ink-error);
       background: color-mix(in srgb, var(--status-error) 18%, transparent);
       border-color: var(--status-error);
     }
@@ -958,9 +958,9 @@ export function componentBlockCss(scope: string): string {
       font-size: 0.85em;
       font-weight: 600;
     }
-    ${scope} .fc-count-ok { border-color: var(--status-success); color: var(--status-success); }
-    ${scope} .fc-count-warn { border-color: var(--status-warning); color: var(--status-warning); }
-    ${scope} .fc-count-bad { border-color: var(--status-error); color: var(--status-error); }
+    ${scope} .fc-count-ok { border-color: var(--status-success); color: var(--ink-success); }
+    ${scope} .fc-count-warn { border-color: var(--status-warning); color: var(--ink-warning); }
+    ${scope} .fc-count-bad { border-color: var(--status-error); color: var(--ink-error); }
     ${scope} .fc-block-body {
       padding: 0.2rem 1rem 0.9rem;
       border-top: 1px solid var(--border-secondary);
@@ -1238,15 +1238,15 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .qg-id { font-weight: 700; font-size: 0.85em; padding-top: 0.08em; }
     ${scope} .qg-id a { color: inherit; text-decoration: none; }
     ${scope} .qg-id a:hover { text-decoration: underline; }
-    ${scope} .qg-open .qg-id { color: var(--status-warning); }
-    ${scope} .qg-done .qg-id { color: var(--status-success); }
+    ${scope} .qg-open .qg-id { color: var(--ink-warning); }
+    ${scope} .qg-done .qg-id { color: var(--ink-success); }
     ${scope} .qg-q { line-height: 1.35; overflow-wrap: anywhere; }
     ${scope} .qg-a { grid-column: 2; color: var(--text-soft); line-height: 1.35; font-size: 0.94em; overflow-wrap: anywhere; }
     ${scope} .qg-chip { display: inline-block; font-size: 0.82em; font-weight: 700; padding: 0 0.4em; border-radius: 4px; margin-right: 0.35em; white-space: nowrap; }
     ${scope} .qg-chip a { color: inherit; text-decoration: none; }
     ${scope} .qg-chip a:hover { text-decoration: underline; }
-    ${scope} .qg-chip-done { color: var(--status-success); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
-    ${scope} .qg-chip-open { color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 15%, transparent); }
+    ${scope} .qg-chip-done { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
+    ${scope} .qg-chip-open { color: var(--ink-warning); background: color-mix(in srgb, var(--status-warning) 15%, transparent); }
     ${scope} .qg-chip-reversed { text-decoration: line-through; color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 14%, transparent); }
     ${scope} .qg-reversed { font-style: normal; font-weight: 600; color: var(--text-muted); }
     ${scope} .qg-who { color: var(--text-muted); }

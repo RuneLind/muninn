@@ -1658,9 +1658,9 @@ function buildWikiPageCss(): string {
       border: 1px solid var(--border-primary); background: var(--bg-inset); color: var(--text-primary);
     }
     .wiki-work-series-msg { font-size: 11px; color: var(--text-tertiary); }
-    .wiki-work-series-msg.bad { color: var(--wiki-series-bad); }
+    .wiki-work-series-msg.bad { color: var(--ink-error); }
     .wiki-work-series-status { left: 16px; bottom: 16px; padding: 6px 10px; cursor: pointer; overflow-wrap: anywhere; }
-    .wiki-work-series-status.bad { color: var(--wiki-series-bad); }
+    .wiki-work-series-status.bad { color: var(--ink-error); }
     .wiki-work-boundary-status { bottom: 56px; }
     .wiki-work-series-go:disabled, .wiki-work-series-cancel:disabled { opacity: 0.5; cursor: default; }
     .wiki-work-def { padding-left: 26px; }
@@ -1817,7 +1817,7 @@ function buildWikiPageCss(): string {
        row's height under a moving cursor. */
     .wiki-pin {
       background: none; border: 0; padding: 0; cursor: pointer;
-      font-size: 10.5px; line-height: 1.55; color: var(--status-warning);
+      font-size: 10.5px; line-height: 1.55; color: var(--ink-warning);
       flex-shrink: 0; opacity: 1; transition: opacity .12s;
     }
     /* Hidden-until-hover ONLY where hover is the whole story: a fine pointer and
@@ -1973,7 +1973,7 @@ function buildWikiPageCss(): string {
     .wiki-tl-item { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; cursor: pointer; }
     .wiki-tl-item:hover { background: var(--bg-surface); }
     .wiki-tl-kind { font-size: 11px; width: 24px; flex-shrink: 0; text-align: center; }
-    .wiki-tl-kind.new { color: var(--status-success); }
+    .wiki-tl-kind.new { color: var(--ink-success); }
     .wiki-tl-kind.upd { color: var(--text-dim); }
     .wiki-tl-title { font-size: 12.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -2158,11 +2158,11 @@ function buildWikiPageCss(): string {
     .wiki-atlas-cluster-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .wiki-atlas-cluster-head b { font-size: 12px; color: var(--text-secondary); flex: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .wiki-atlas-cluster-head em { font-style: normal; color: var(--text-faint); font-size: 10px; font-family: ui-monospace, monospace; }
-    .wiki-atlas-cbadge { font-size: 9px; letter-spacing: .04em; text-transform: uppercase; color: var(--status-warning); border: 1px solid var(--status-warning); border-radius: 6px; padding: 1px 5px; white-space: nowrap; }
+    .wiki-atlas-cbadge { font-size: 9px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-warning); border: 1px solid var(--status-warning); border-radius: 6px; padding: 1px 5px; white-space: nowrap; }
     .wiki-atlas-cdraft { font-size: 9.5px; letter-spacing: .02em; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 6px; background: transparent; cursor: pointer; white-space: nowrap; }
     .wiki-atlas-cdraft:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
     .wiki-atlas-cdraft:disabled { opacity: .6; cursor: default; }
-    .wiki-atlas-cdraft.err { color: var(--status-error); border-color: var(--status-error); }
+    .wiki-atlas-cdraft.err { color: var(--ink-error); border-color: var(--status-error); }
     .wiki-atlas-cgate { font-size: 9.5px; color: var(--text-dim); text-decoration: none; border-bottom: 1px dashed var(--text-faint); white-space: nowrap; }
     .wiki-atlas-cgate:hover { color: var(--accent); border-color: var(--accent); }
     .wiki-atlas-cbroad { font-size: 10.5px; color: var(--text-faint); font-style: italic; margin-top: 3px; }
@@ -2419,12 +2419,12 @@ function buildWikiPageCss(): string {
       color: var(--text-muted);
     }
     .badge-concept { background: var(--tint-purple); color: var(--accent-light); }
-    .badge-entity { background: var(--tint-cyan); color: var(--status-cyan); }
-    .badge-source { background: var(--tint-info); color: var(--status-info); }
-    .badge-analysis { background: var(--tint-magenta); color: var(--status-magenta); }
-    .badge-explainer { background: var(--tint-warning); color: var(--status-warning); }
+    .badge-entity { background: var(--tint-cyan); color: var(--ink-cyan); }
+    .badge-source { background: var(--tint-info); color: var(--ink-info); }
+    .badge-analysis { background: var(--tint-magenta); color: var(--ink-magenta); }
+    .badge-explainer { background: var(--tint-warning); color: var(--ink-warning); }
     .badge-note { background: var(--tint-neutral); color: var(--text-muted); }
-    .badge-life { background: var(--tint-success); color: var(--status-success); }
+    .badge-life { background: var(--tint-success); color: var(--ink-success); }
 
     /* ── Plan status (frontmatter plan_status) ───────────────────────────
        Its own class family rather than a reuse of badge-<type>: a page's type
@@ -2446,9 +2446,9 @@ function buildWikiPageCss(): string {
       display: inline-block; margin-right: 5px; vertical-align: middle;
       background: var(--text-dim);
     }
-    .plan-shipped { background: var(--tint-success); color: var(--status-success); }
+    .plan-shipped { background: var(--tint-success); color: var(--ink-success); }
     .plan-in-flight { background: var(--tint-purple); color: var(--accent-light); }
-    .plan-blocked { background: var(--tint-warning); color: var(--status-warning); }
+    .plan-blocked { background: var(--tint-warning); color: var(--ink-warning); }
     /* The dot needs the SATURATED token, not the pill's tint: --tint-* is a pale
        fill sized for text sitting on top of it, and at 6px it read as
        near-invisible in both themes — while an untinted status kept the plain
@@ -2460,7 +2460,7 @@ function buildWikiPageCss(): string {
     .wiki-status-dot.plan-blocked { background: var(--status-warning); }
     /* Open follow-ups is the OTHER axis — a separate marker, never a status color,
        so "shipped with loose ends" reads as two facts and not one muddled pill. */
-    .wiki-followup-flag { font-size: 10.5px; color: var(--status-warning); flex-shrink: 0; }
+    .wiki-followup-flag { font-size: 10.5px; color: var(--ink-warning); flex-shrink: 0; }
     .wiki-tag { font-size: 11px; color: var(--text-muted); background: var(--bg-surface); padding: 2px 8px; border-radius: 999px; }
     /* "N pages about <project>" — the hub page's one way into the rest of its
        project. Shaped like the rail's active facet chip (it SETS that filter),
@@ -2570,17 +2570,8 @@ function buildWikiPageCss(): string {
       border: 1px solid var(--border-primary);
       background: var(--bg-inset); color: var(--text-primary);
     }
-    /* A refusal is the one line in this popover a reader MUST be able to read,
-       and --status-error measures 4.32:1 on --bg-surface in light. Light gets a
-       darker red (#b91c1c = 5.78:1); dark keeps the token (6.17:1). The four
-       selectors mirror shared-styles.ts exactly — dark at :root, light in the
-       media query, both forced forms — the --wiki-prov-warn precedent below. */
-    :root { --wiki-series-bad: var(--status-error); }
-    @media (prefers-color-scheme: light) { :root { --wiki-series-bad: #b91c1c; } }
-    html[data-theme="dark"] { --wiki-series-bad: var(--status-error); }
-    html[data-theme="light"] { --wiki-series-bad: #b91c1c; }
     .wiki-series-menu-msg { padding: 4px 8px 2px; color: var(--text-tertiary); }
-    .wiki-series-menu-msg.bad { color: var(--wiki-series-bad); }
+    .wiki-series-menu-msg.bad { color: var(--ink-error); }
 
     /* ── Provenance ──────────────────────────────────────────────────────
        ONE surface under the title: a collapsed line (Jira row + one sentence of
@@ -2640,7 +2631,7 @@ function buildWikiPageCss(): string {
     }
     .wiki-prov-jira-inert:hover { background: none; }
     .wiki-prov-jira-inert .wiki-prov-jira-key { color: var(--text-muted); cursor: default; }
-    .wiki-prov-known { color: var(--status-success); font-size: 10px; }
+    .wiki-prov-known { color: var(--ink-success); font-size: 10px; }
     /* Contrast, measured: --text-faint is 2.50:1 dark / 2.62:1 light and
        --text-dim 3.24/3.74 at these sizes, both under the 4.5:1 floor and the
        first under even 3:1. --text-muted measures 5.26/4.94, which is what the
@@ -2783,7 +2774,7 @@ function buildWikiPageCss(): string {
       flex-shrink: 0;
     }
     .wiki-chain-copy:hover { color: var(--text-primary); }
-    .wiki-chain-link { color: var(--status-info); text-decoration: none; font-size: 11.5px; flex-shrink: 0; }
+    .wiki-chain-link { color: var(--ink-info); text-decoration: none; font-size: 11.5px; flex-shrink: 0; }
     .wiki-chain-link:hover { text-decoration: underline; }
     /* A merge is ONE line — a coordinate, a time, and a qualifier when the
        ledger never paired the merge with a confirmation. */
@@ -2820,7 +2811,7 @@ function buildWikiPageCss(): string {
        the light theme, under the 4.5:1 floor, and a gate verdict is a line a
        reader has to READ. The mark carries the distinction; the words carry the
        meaning, at the row's own colour. */
-    .wiki-chain-gate-ok { color: var(--status-success); }
+    .wiki-chain-gate-ok { color: var(--ink-success); }
     /* A handoff is a QUIET line between two sessions — one row, no title, no id
        — so it is laid out like a merge row and coloured like a note. */
     .wiki-chain-handoff {
@@ -2865,7 +2856,7 @@ function buildWikiPageCss(): string {
       min-width: 0; overflow-wrap: anywhere;
     }
     .wiki-dates { font-size: 11.5px; color: var(--text-dim); }
-    .wiki-source-url { font-size: 11.5px; color: var(--status-info); text-decoration: none; }
+    .wiki-source-url { font-size: 11.5px; color: var(--ink-info); text-decoration: none; }
     .wiki-source-url:hover { text-decoration: underline; }
 
     /* Standalone HTML explainer rendered in an iframe filling the article pane. */
@@ -2916,7 +2907,7 @@ function buildWikiPageCss(): string {
     .wiki-article th, .wiki-article td { border: 1px solid var(--border-secondary); padding: 6px 10px; text-align: left; }
     .wiki-article th { background: var(--bg-surface); color: var(--text-primary); }
     .wiki-article hr { border: none; border-top: 1px solid var(--border-primary); margin: 16px 0; }
-    .wiki-article a[target="_blank"] { color: var(--status-info); }
+    .wiki-article a[target="_blank"] { color: var(--ink-info); }
     ${componentBlockCss(".wiki-article")}
     /* The What's-new digest is a reader-path render outside the article. */
     ${compactPartsHiddenCss(".wiki-whatsnew")}
@@ -3817,15 +3808,15 @@ function buildWikiPageCss(): string {
     .wiki-ix-reindex-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
     .wiki-ix-reindex-row code { font-size: 11.5px; background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; color: var(--text-secondary); }
     .wiki-ix-reindex-row.running span { color: var(--accent-light); }
-    .wiki-ix-reindex-row.ok span { color: var(--status-success); }
-    .wiki-ix-reindex-row.error span { color: var(--status-error); }
-    .wiki-ix-reindex-row.warn span { color: var(--status-warning); }
+    .wiki-ix-reindex-row.ok span { color: var(--ink-success); }
+    .wiki-ix-reindex-row.error span { color: var(--ink-error); }
+    .wiki-ix-reindex-row.warn span { color: var(--ink-warning); }
     .wiki-ix-summary { font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
     .wiki-ix-summary b { color: var(--text-primary); }
     /* "uncommitted changes: N" badge — amber by default, red once the oldest
        dirty file is > 24h old (the daily sweeper should have caught it). */
-    .wiki-ix-dirty { font-weight: 600; color: var(--status-warning); }
-    .wiki-ix-dirty.stale { color: var(--status-error); }
+    .wiki-ix-dirty { font-weight: 600; color: var(--ink-warning); }
+    .wiki-ix-dirty.stale { color: var(--ink-error); }
     .wiki-ix-details { margin-top: 6px; }
     .wiki-ix-details summary { font-size: 12px; color: var(--text-muted); cursor: pointer; padding: 2px 0; }
     .wiki-ix-details summary:hover { color: var(--accent-light); }
@@ -3881,7 +3872,7 @@ function buildWikiPageCss(): string {
     .wiki-ask-history { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
     .wiki-ask-hist-head { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-faint); margin: 4px 4px 4px; }
     .wiki-ask-hist-clear { cursor: pointer; color: var(--text-dim); font-weight: 600; padding: 1px 4px; border-radius: 4px; }
-    .wiki-ask-hist-clear:hover { color: var(--status-error); background: var(--bg-hover); }
+    .wiki-ask-hist-clear:hover { color: var(--ink-error); background: var(--bg-hover); }
     .wiki-ask-hist-item {
       font-size: 12.5px; color: var(--text-secondary); line-height: 1.4;
       padding: 6px 9px; border-radius: 6px; cursor: pointer;
@@ -3893,7 +3884,7 @@ function buildWikiPageCss(): string {
     .wiki-ask-status .spinner { width: 12px; height: 12px; border: 2px solid var(--border-secondary); border-top-color: var(--accent); border-radius: 50%; animation: wikiAskSpin 0.7s linear infinite; }
     @keyframes wikiAskSpin { to { transform: rotate(360deg); } }
     .wiki-ask-status.done .spinner { display: none; }
-    .wiki-ask-status.error { color: var(--status-error); }
+    .wiki-ask-status.error { color: var(--ink-error); }
     /* Answer rendered in the article pane — reuses .wiki-article typography. */
     .wiki-ask-article { margin-top: 4px; }
     .wiki-ask-cite {
@@ -3942,7 +3933,7 @@ function buildWikiPageCss(): string {
     .wiki-remember-btn:hover { border-color: var(--accent); }
     .wiki-remember-btn:disabled { opacity: 0.5; cursor: default; }
     .wiki-remember-msg { font-size: 12px; color: var(--text-secondary); }
-    .wiki-remember-msg.error { color: var(--status-error); }
+    .wiki-remember-msg.error { color: var(--ink-error); }
     .wiki-remember-done { font-size: 12px; color: var(--accent-light); font-weight: 600; }
     /* "Continue in chat →" bar — escalates an Ask turn into a real chat thread. */
     .wiki-chatesc { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
@@ -3978,7 +3969,7 @@ function buildWikiPageCss(): string {
     .wiki-chatesc-gear:hover { border-color: var(--accent); color: var(--text-primary); }
     .wiki-chatesc-gear:disabled { opacity: 0.5; cursor: default; }
     .wiki-chatesc-msg { font-size: 12px; color: var(--text-secondary); }
-    .wiki-chatesc-msg.error { color: var(--status-error); }
+    .wiki-chatesc-msg.error { color: var(--ink-error); }
     .wiki-chatesc-done {
       font-size: 12px; color: var(--accent-light); font-weight: 600; text-decoration: none;
     }
@@ -3993,7 +3984,7 @@ function buildWikiPageCss(): string {
     .wiki-fc-append-btn:hover { border-color: var(--accent); }
     .wiki-fc-append-btn:disabled { opacity: 0.5; cursor: default; }
     .wiki-fc-append-msg { font-size: 12px; color: var(--text-secondary); }
-    .wiki-fc-append-msg.error { color: var(--status-error); }
+    .wiki-fc-append-msg.error { color: var(--ink-error); }
     .wiki-fc-append-done { font-size: 12px; color: var(--accent-light); font-weight: 600; }
     /* "✎ Integrate into article" — the second fact-check write action (v4).
        Bar first, then the transient diff-preview panel it opens. */
@@ -4010,7 +4001,7 @@ function buildWikiPageCss(): string {
     .wiki-fc-int-open:hover { border-color: var(--accent); }
     .wiki-fc-int-open:disabled { opacity: 0.5; cursor: default; }
     .wiki-fc-int-bar-msg { font-size: 12px; color: var(--text-secondary); }
-    .wiki-fc-int-bar-msg.error { color: var(--status-error); }
+    .wiki-fc-int-bar-msg.error { color: var(--ink-error); }
     .wiki-fc-int-done { font-size: 12px; color: var(--accent-light); font-weight: 600; }
     .wiki-fc-int-panel {
       margin-top: 12px; padding: 12px 14px; border-radius: 10px;
@@ -4029,7 +4020,7 @@ function buildWikiPageCss(): string {
     .wiki-fc-int-tier {
       font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
       border: 1px solid color-mix(in srgb, var(--status-warning) 45%, transparent);
-      color: var(--status-warning); white-space: nowrap;
+      color: var(--ink-warning); white-space: nowrap;
     }
     .wiki-fc-int-ctx { font-size: 11px; color: var(--text-dim); margin: 4px 0; }
     /* Same palette as the gardener's update diff (.gard-diff), scoped here. */
@@ -4037,13 +4028,13 @@ function buildWikiPageCss(): string {
       background: var(--bg-inset); border-radius: 8px; padding: 8px 10px; overflow-x: auto;
       font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.5; margin: 4px 0;
     }
-    .wiki-fc-int-diff .d-add { color: var(--status-success); background: color-mix(in srgb, var(--status-success) 12%, transparent); display: block; white-space: pre-wrap; }
-    .wiki-fc-int-diff .d-del { color: var(--status-magenta); background: color-mix(in srgb, var(--status-magenta) 12%, transparent); display: block; white-space: pre-wrap; }
+    .wiki-fc-int-diff .d-add { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 12%, transparent); display: block; white-space: pre-wrap; }
+    .wiki-fc-int-diff .d-del { color: var(--ink-magenta); background: color-mix(in srgb, var(--status-magenta) 12%, transparent); display: block; white-space: pre-wrap; }
     .wiki-fc-int-diff .d-ctx { color: var(--text-dim); display: block; white-space: pre-wrap; }
     .wiki-fc-int-dropped { margin-top: 8px; font-size: 12px; color: var(--text-dim); }
     .wiki-fc-int-dropped summary { cursor: pointer; }
     .wiki-fc-int-drop { display: flex; gap: 8px; padding: 3px 0; }
-    .wiki-fc-int-drop-reason { color: var(--status-warning); flex-shrink: 0; }
+    .wiki-fc-int-drop-reason { color: var(--ink-warning); flex-shrink: 0; }
     .wiki-fc-int-drop-quote { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .wiki-fc-int-actions {
       display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -4071,10 +4062,10 @@ function buildWikiPageCss(): string {
     .wiki-fc-int-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .wiki-fc-int-btn:disabled, .wiki-fc-retryall-btn:disabled { opacity: 0.5; cursor: default; }
     .wiki-fc-int-budget { font-size: 11px; color: var(--text-dim); margin-left: auto; }
-    .wiki-fc-int-budget.over { color: var(--status-error); }
+    .wiki-fc-int-budget.over { color: var(--ink-error); }
     .wiki-fc-int-msg, .wiki-fc-retryall-msg { font-size: 12px; color: var(--text-secondary); }
     .wiki-fc-int-msg { margin-top: 8px; }
-    .wiki-fc-int-msg.error { color: var(--status-error); }
+    .wiki-fc-int-msg.error { color: var(--ink-error); }
     /* ↻ Claim retry — one row injected under each retryable claim heading by the
        DOM pass in wiki-ask-controller.ts (the answer body is opaque HTML, so the rows are
        built from the headings, not rendered with them), plus the batch bar. */
@@ -4090,7 +4081,7 @@ function buildWikiPageCss(): string {
     .wiki-fc-retry-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--text-primary); }
     .wiki-fc-retry-btn:disabled { opacity: 0.5; cursor: default; }
     .wiki-fc-retry-msg { font-size: 11px; color: var(--text-dim); }
-    .wiki-fc-retry-msg.error { color: var(--status-error); }
+    .wiki-fc-retry-msg.error { color: var(--ink-error); }
     .wiki-fc-retryall { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 4px 0; }
     .wiki-fc-retryall:empty { display: none; }
     .wiki-fc-retryall-cancel { font-weight: 400; color: var(--text-secondary); }
@@ -4250,7 +4241,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
       overflow-wrap: anywhere;
     }
     .wiki-chatopt-line { font-size: 11.5px; color: var(--text-secondary); line-height: 1.4; }
-    .wiki-chatopt-line.error { color: var(--status-error); }
+    .wiki-chatopt-line.error { color: var(--ink-error); }
     .wiki-chatopt-foot { display: flex; gap: 8px; align-items: center; }
     .wiki-chatopt-btn {
       padding: 5px 12px; border-radius: 7px; border: none; cursor: pointer;

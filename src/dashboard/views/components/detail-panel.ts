@@ -97,13 +97,13 @@ export function detailPanelStyles(): string {
       font-weight: 600;
       text-transform: uppercase;
     }
-    .detail-badge.active { background: var(--tint-success); color: var(--status-success); }
+    .detail-badge.active { background: var(--tint-success); color: var(--ink-success); }
     .detail-badge.completed { background: var(--tint-purple); color: var(--accent); }
     .detail-badge.cancelled { background: var(--tint-neutral); color: var(--text-dim); }
-    .detail-badge.enabled { background: var(--tint-success); color: var(--status-success); }
+    .detail-badge.enabled { background: var(--tint-success); color: var(--ink-success); }
     .detail-badge.disabled { background: var(--tint-neutral); color: var(--text-dim); }
     .detail-badge.personal { background: var(--tint-purple); color: var(--accent); }
-    .detail-badge.shared { background: var(--tint-success); color: var(--status-success); }
+    .detail-badge.shared { background: var(--tint-success); color: var(--ink-success); }
 
     .detail-tags {
       display: flex;
@@ -356,9 +356,9 @@ export function detailPanelStyles(): string {
       border-radius: 3px;
       text-transform: uppercase;
     }
-    .overview-event-badge.in { background: var(--tint-info); color: var(--status-info, #60a5fa); }
-    .overview-event-badge.out { background: var(--tint-success); color: var(--status-success); }
-    .overview-event-badge.err { background: var(--tint-error, #3a1a1a); color: var(--status-error, #f87171); }
+    .overview-event-badge.in { background: var(--tint-info); color: var(--ink-info, #60a5fa); }
+    .overview-event-badge.out { background: var(--tint-success); color: var(--ink-success); }
+    .overview-event-badge.err { background: var(--tint-error, #3a1a1a); color: var(--ink-error, #f87171); }
     .overview-event-badge.sys { background: var(--tint-neutral); color: var(--text-dim); }
     .overview-event-text {
       flex: 1;
@@ -726,7 +726,7 @@ export function detailPanelScript(): string {
         sec.innerHTML = '<div class="detail-mini-list">' + userThreads.map(t => {
           const chatUrl = '/chat?bot=' + encodeURIComponent(selectedBot || '')
             + '&thread=' + encodeURIComponent(t.id);
-          const active = t.isActive ? ' <span class="mini-badge" style="background:var(--tint-success);color:var(--status-success)">active</span>' : '';
+          const active = t.isActive ? ' <span class="mini-badge" style="background:var(--tint-success);color:var(--ink-success)">active</span>' : '';
           return '<div class="detail-mini-item">'
             + '<span>' + escapeHtml(t.name || 'main') + active + '</span>'
             + '<span style="display:flex;gap:6px;align-items:center">'

@@ -29,8 +29,8 @@ export interface Palette {
 
 /**
  * The tokens every palette must set: surfaces, borders, text, accent, tints,
- * chat, syntax and the bold/chip rule. Status colours (`--status-*`, `--tone-*`,
- * `--on-warning`, the date inks) carry meaning: a palette may retune a status
+ * chat, syntax and the bold/chip rule. Status colours (`--status-*`, `--ink-*`,
+ * `--tone-*`, `--on-warning`, the date inks) carry meaning: a palette may retune a status
  * VALUE for its surfaces (paper-light darkens them) but never re-points one
  * meaning onto another token, and need not set them. The
  * `--island-*` badge fills and `--skeleton-shine` are optional: unset, a
@@ -219,7 +219,14 @@ export const PALETTES: readonly Palette[] = [
       "--status-tool": "#b05909",
       "--status-cyan": "#0784a3",
       "--status-magenta": "#842ed3",
-      // The GitHub badge's green ink on this island: 4.61 (plain light 4.58).
+      "--ink-success": "#00662a",
+      "--ink-error": "#a8000e",
+      "--ink-warning": "#7e4d00",
+      "--ink-info": "#1248c3",
+      "--ink-tool": "#953800",
+      "--ink-cyan": "#005e76",
+      "--ink-magenta": "#7718c3",
+      // Darker than plain light's; the GitHub badge writes pale green on it.
       "--island-success": "#0f1a0f",
 
       "--chat-user-bg": "#f3e3d2",

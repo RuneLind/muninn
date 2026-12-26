@@ -928,7 +928,7 @@ export function researchCardScript(): string {
         bodyEl.innerHTML = renderMarkdown(data.content);
       })
       .catch(function(err) {
-        bodyEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load report: ' + esc(err.message) + '</div>';
+        bodyEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load report: ' + esc(err.message) + '</div>';
       });
   }
   `;

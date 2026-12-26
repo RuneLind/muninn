@@ -259,7 +259,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
     .pm-note { margin: 0; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
     .pm-path { font-size: 11.5px; color: var(--text-soft); overflow-wrap: anywhere; }
     .pm-badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-    .pm-badge-on { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--status-success); }
+    .pm-badge-on { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     /* --text-disabled on --tint-neutral measured 1.79:1 dark / 1.64:1 light —
        "not present" is a STATE the reader has to read, not decoration.
        --text-soft is 7.49:1 / 5.59:1 on the same fill. */

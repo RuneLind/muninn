@@ -114,6 +114,6 @@ export function mirrorStatusStyles(): string {
     .wiki-mirror-status { margin: 4px 0 6px; padding: 4px 8px; font-size: 12px; line-height: 1.35;
       border: 1px solid var(--status-warning); border-radius: 6px; color: var(--text-primary); }
     .wiki-mirror-status[hidden] { display: none; }
-    .wiki-mirror-status-mark { color: var(--status-warning); }
+    .wiki-mirror-status-mark { color: var(--ink-warning); }
   `;
 }

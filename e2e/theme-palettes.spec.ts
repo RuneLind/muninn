@@ -223,7 +223,7 @@ const ISLANDS = [
   { sel: ".detail-mini-item .mini-badge.quiet", bg: "rgb(26, 42, 62)", fg: "rgb(96, 176, 240)" }, // #1a2a3e / #60b0f0
   { sel: ".user-platform-badge.telegram", bg: "rgb(26, 42, 62)", fg: "rgb(84, 169, 235)" }, // #1a2a3e / #54a9eb
   { sel: ".user-platform-badge.slack_assistant", bg: "rgb(42, 26, 62)", fg: "rgb(224, 160, 255)" }, // #2a1a3e / #e0a0ff
-  { sel: ".watcher-badge.github", bg: "rgb(26, 42, 26)", fg: null }, // #1a2a1a / --status-success
+  { sel: ".watcher-badge.github", bg: "rgb(26, 42, 26)", fg: "rgb(74, 222, 128)" }, // #1a2a1a / #4ade80
   { sel: ".watcher-badge.x", bg: "rgb(26, 26, 42)", fg: "rgb(136, 153, 204)" }, // #1a1a2a / #8899cc
 ];
 const ISLAND_PROBE =
@@ -244,14 +244,6 @@ async function islandColours(page: Page) {
     return {
       out,
       shimmer: getComputedStyle(root.querySelector(".detail-skeleton")!).backgroundImage,
-      success: (() => {
-        const p = document.createElement("span");
-        p.style.color = "var(--status-success)";
-        root.appendChild(p);
-        const c = getComputedStyle(p).color;
-        p.remove();
-        return c;
-      })(),
     };
   }, [ISLAND_PROBE, ISLANDS.map((i) => i.sel)] as const);
 }

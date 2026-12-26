@@ -99,27 +99,27 @@ const RULES: readonly (readonly [string, string])[] = [
   ],
   [
     ".t-frontend",
-    "fill: color-mix(in srgb, var(--status-cyan) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-cyan) 55%, var(--text-primary))"
   ],
   [
     ".t-backend",
-    "fill: color-mix(in srgb, var(--status-success) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-success) 55%, var(--text-primary))"
   ],
   [
     ".t-database",
-    "fill: color-mix(in srgb, var(--status-magenta) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-magenta) 55%, var(--text-primary))"
   ],
   [
     ".t-cloud",
-    "fill: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary))"
   ],
   [
     ".t-security",
-    "fill: color-mix(in srgb, var(--status-error) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-error) 55%, var(--text-primary))"
   ],
   [
     ".t-messagebus",
-    "fill: color-mix(in srgb, var(--status-tool) 55%, var(--text-primary))"
+    "fill: color-mix(in srgb, var(--ink-tool) 55%, var(--text-primary))"
   ],
   [
     ".t-external",

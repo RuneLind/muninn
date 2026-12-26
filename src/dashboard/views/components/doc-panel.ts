@@ -138,7 +138,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
     .doc-panel-followup[hidden] { display: none; }
     /* The opt-in 🗑 Delete action: same slot, same shape, but it destroys — so it
        reads as the danger colour on hover and never as an accent link. */
-    button.doc-panel-danger:hover { border-color: var(--status-error); color: var(--status-error); }
+    button.doc-panel-danger:hover { border-color: var(--status-error); color: var(--ink-error); }
     button.doc-panel-danger:disabled { opacity: 0.5; cursor: progress; }
     /* --- ↻ Re-run ▾ : one header button that opens a small dropdown. The
        button is the same shape as its flat neighbours; the popup is the only
@@ -190,7 +190,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
     .doc-panel-menu-item[hidden] { display: none; }
     /* Darkened toward --text-primary: plain --status-error on the hovered
        item's --bg-surface measured 4.32:1 light. */
-    .doc-panel-menu-danger:hover:not(:disabled) { color: color-mix(in srgb, var(--status-error) 80%, var(--text-primary)); }
+    .doc-panel-menu-danger:hover:not(:disabled) { color: color-mix(in srgb, var(--ink-error) 80%, var(--text-primary)); }
     .doc-panel-menu-danger:disabled { opacity: 0.5; cursor: progress; }
     /* The primary header action. --accent-hover, not --accent, under white
        text: #fff on the dark --accent measures 4.3:1, on --accent-hover 5.7:1
@@ -205,7 +205,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
     /* A note that warns (the re-run menu's integrated-corrections line):
        --status-warning darkened toward the text, as .sum-fc-stale is. */
     .doc-panel-menu-note.doc-panel-menu-warn {
-      color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary));
+      color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary));
     }
     .doc-panel-menu-rule { height: 1px; background: var(--border-primary); margin: 4px 2px; }
     .doc-panel-menu-note {
@@ -228,7 +228,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
       border-bottom: 1px solid var(--border-primary);
     }
     .doc-panel-notice[hidden] { display: none; }
-    .doc-panel-notice.err { color: var(--status-error); }
+    .doc-panel-notice.err { color: var(--ink-error); }
     /* The notice's one link (the "waterfall ↗" a stored prompt offers) had NO
        rule, so it fell through to the user agent's own #0000EE — 1.82:1 on
        --bg-surface in dark mode, effectively invisible. --accent-light measures
@@ -501,7 +501,7 @@ export function docPanelScript(): string {
           bodyEl.innerHTML = renderMarkdown(cleaned);
         })
         .catch(function(err) {
-          bodyEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
+          bodyEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
         });
     }
 

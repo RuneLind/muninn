@@ -75,13 +75,13 @@ export const BENCHMARK_STYLES = `
     font-weight: 700;
     font-size: 14px;
   }
-  .hit-rate.high { color: var(--status-success); }
-  .hit-rate.med  { color: var(--status-warning); }
-  .hit-rate.low  { color: var(--status-error); }
+  .hit-rate.high { color: var(--ink-success); }
+  .hit-rate.med  { color: var(--ink-warning); }
+  .hit-rate.low  { color: var(--ink-error); }
 
-  .highlighted-rate.zero { color: var(--status-error); }
-  .highlighted-rate.partial { color: var(--status-warning); }
-  .highlighted-rate.full { color: var(--status-success); }
+  .highlighted-rate.zero { color: var(--ink-error); }
+  .highlighted-rate.partial { color: var(--ink-warning); }
+  .highlighted-rate.full { color: var(--ink-success); }
 
   .status-badge {
     display: inline-block;
@@ -91,9 +91,9 @@ export const BENCHMARK_STYLES = `
     font-weight: 600;
     text-transform: uppercase;
   }
-  .status-badge.done    { background: var(--tint-success); color: var(--status-success); }
-  .status-badge.running { background: var(--tint-info); color: var(--status-info); }
-  .status-badge.error   { background: var(--tint-error); color: var(--status-error); }
+  .status-badge.done    { background: var(--tint-success); color: var(--ink-success); }
+  .status-badge.running { background: var(--tint-info); color: var(--ink-info); }
+  .status-badge.error   { background: var(--tint-error); color: var(--ink-error); }
 
   .empty-state {
     text-align: center;
@@ -139,9 +139,9 @@ export const BENCHMARK_STYLES = `
     font-variant-numeric: tabular-nums;
     margin-top: 4px;
   }
-  .detail-meta .metric .value.high { color: var(--status-success); }
-  .detail-meta .metric .value.med  { color: var(--status-warning); }
-  .detail-meta .metric .value.low  { color: var(--status-error); }
+  .detail-meta .metric .value.high { color: var(--ink-success); }
+  .detail-meta .metric .value.med  { color: var(--ink-warning); }
+  .detail-meta .metric .value.low  { color: var(--ink-error); }
 
   .detail-paths {
     margin-top: 16px;
@@ -219,13 +219,13 @@ export const BENCHMARK_STYLES = `
     border-radius: 999px;
     font-weight: 700;
   }
-  .verdict-badge.found    { background: var(--tint-success); color: var(--status-success); }
-  .verdict-badge.partial  { background: var(--tint-warning); color: var(--status-warning); }
-  .verdict-badge.missing  { background: var(--tint-error); color: var(--status-error); }
+  .verdict-badge.found    { background: var(--tint-success); color: var(--ink-success); }
+  .verdict-badge.partial  { background: var(--tint-warning); color: var(--ink-warning); }
+  .verdict-badge.missing  { background: var(--tint-error); color: var(--ink-error); }
 
   .highlighted-marker {
     background: var(--tint-warning);
-    color: var(--status-warning);
+    color: var(--ink-warning);
     padding: 2px 8px;
     border-radius: 999px;
     font-weight: 700;
@@ -352,9 +352,9 @@ export const BENCHMARK_STYLES = `
     font-size: 12px;
     color: var(--text-soft);
   }
-  .rejudge-status.running { color: var(--status-info); }
-  .rejudge-status.done { color: var(--status-success); }
-  .rejudge-status.error { color: var(--status-error); }
+  .rejudge-status.running { color: var(--ink-info); }
+  .rejudge-status.done { color: var(--ink-success); }
+  .rejudge-status.error { color: var(--ink-error); }
 
   .rejudge-stream {
     margin-top: 12px;
@@ -535,7 +535,7 @@ export const BENCHMARK_STYLES = `
     color: var(--text-soft);
     font-family: 'SF Mono', 'Fira Code', monospace;
   }
-  .preview-section .tag.deny { color: var(--status-error); opacity: 0.75; }
+  .preview-section .tag.deny { color: var(--ink-error); opacity: 0.75; }
   .preview-actions {
     margin-top: 16px;
     display: flex;
@@ -563,7 +563,7 @@ export const BENCHMARK_STYLES = `
   }
   .preview-error {
     background: var(--tint-error);
-    color: var(--status-error);
+    color: var(--ink-error);
     border: 1px solid var(--status-error);
     border-radius: 6px;
     padding: 10px 12px;
@@ -572,7 +572,7 @@ export const BENCHMARK_STYLES = `
   }
   .preview-warnings {
     background: var(--tint-warning);
-    color: var(--status-warning);
+    color: var(--ink-warning);
     border: 1px solid var(--status-warning);
     border-radius: 6px;
     padding: 10px 12px;
@@ -668,10 +668,10 @@ export const BENCHMARK_STYLES = `
     text-transform: uppercase;
     margin-left: 8px;
   }
-  .live-status.pending { background: var(--tint-info); color: var(--status-info); }
-  .live-status.running { background: var(--tint-warning); color: var(--status-warning); }
-  .live-status.done { background: var(--tint-success); color: var(--status-success); }
-  .live-status.error { background: var(--tint-error); color: var(--status-error); }
+  .live-status.pending { background: var(--tint-info); color: var(--ink-info); }
+  .live-status.running { background: var(--tint-warning); color: var(--ink-warning); }
+  .live-status.done { background: var(--tint-success); color: var(--ink-success); }
+  .live-status.error { background: var(--tint-error); color: var(--ink-error); }
 
   .live-metrics {
     display: grid;
@@ -789,7 +789,7 @@ export const BENCHMARK_STYLES = `
     white-space: pre-wrap;
     margin: 0;
   }
-  .live-logs pre .stderr { color: var(--status-error); }
+  .live-logs pre .stderr { color: var(--ink-error); }
 `;
 
 /** Benchmark pages alias the shared HTML escaper as `esc`. */

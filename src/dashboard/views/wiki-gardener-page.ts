@@ -70,7 +70,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-wrap { max-width: 980px; margin: 0 auto; padding: 20px 24px 60px; }
     .gard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
     .gard-head h1 { font-size: 20px; color: var(--text-primary); }
-    .gard-head a { font-size: 12.5px; color: var(--status-info); text-decoration: none; }
+    .gard-head a { font-size: 12.5px; color: var(--ink-info); text-decoration: none; }
     .gard-head a:hover { text-decoration: underline; }
     .gard-sub { font-size: 12.5px; color: var(--text-muted); margin-bottom: 18px; }
     .wiki-sort { background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 6px; color: var(--text-tertiary); font-size: 12px; font-family: inherit; padding: 4px 6px; }
@@ -87,7 +87,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-backlog .bk-strong { font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; }
     .gard-backlog .bk-n { font-weight: 600; color: var(--accent-light); font-variant-numeric: tabular-nums; }
     .gard-backlog .bk-sep { color: var(--text-dim); }
-    .gard-backlog .bk-err { color: var(--status-magenta); font-size: 12px; }
+    .gard-backlog .bk-err { color: var(--ink-magenta); font-size: 12px; }
     .gard-backlog .bk-run-note { color: var(--text-muted); font-size: 12px; }
     .gard-backlog .bk-note { color: var(--text-muted); font-size: 12px; }
     /* Collapsed all-time accounting — its own de-emphasized row below the strip. */
@@ -104,7 +104,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-backlog .bk-glossary-body { margin-left: 18px; margin-top: 4px; max-width: 78ch; }
     .gard-backlog .bk-gloss-item { margin-bottom: 4px; line-height: 1.5; }
     .gard-backlog .bk-gloss-item b { color: var(--text-secondary); font-weight: 600; }
-    .gard-backlog .bk-warn { color: var(--status-warning, #d0a000); font-size: 12px; font-weight: 600; }
+    .gard-backlog .bk-warn { color: var(--ink-warning, #d0a000); font-size: 12px; font-weight: 600; }
     .gard-backlog .bk-control { display: inline-flex; align-items: center; gap: 8px; }
     /* Primary run button — deliberately reads as a button, not inline stat text. */
     .gard-backlog .gard-btn.bk-run {
@@ -242,7 +242,7 @@ export async function renderWikiGardenerPage(opts?: {
     }
     .gard-backlog .bk-doc-why b { color: var(--text-secondary); font-weight: 600; }
     .gard-backlog .bk-doc-why-warn { border-left-color: var(--status-warning); }
-    .gard-backlog .bk-doc-why-link { color: var(--status-info); text-decoration: none; }
+    .gard-backlog .bk-doc-why-link { color: var(--ink-info); text-decoration: none; }
     .gard-backlog .bk-doc-why-link:hover { text-decoration: underline; }
     .gard-backlog .bk-doc-date { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .gard-backlog .bk-doc-badge {
@@ -259,8 +259,8 @@ export async function renderWikiGardenerPage(opts?: {
       background: color-mix(in srgb, var(--text-disabled) 16%, transparent); color: var(--text-muted);
     }
     .gard-backlog .bk-doc-fresh { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
-    .gard-backlog .bk-doc-drainable { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--status-info); }
-    .gard-backlog .bk-doc-open { color: var(--status-info); text-decoration: none; font-size: 11.5px; white-space: nowrap; }
+    .gard-backlog .bk-doc-drainable { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); }
+    .gard-backlog .bk-doc-open { color: var(--ink-info); text-decoration: none; font-size: 11.5px; white-space: nowrap; }
     .gard-backlog .bk-doc-open:hover { text-decoration: underline; }
     .gard-backlog .bk-inspector-note { color: var(--text-muted); font-size: 12px; padding: 6px 0; }
     /* Sticky prune notice — survives the refetch every prune verb triggers. */
@@ -269,7 +269,7 @@ export async function renderWikiGardenerPage(opts?: {
       border-left: 3px solid var(--border-secondary);
     }
     .gard-backlog .bk-inspector-notice.bk-err {
-      color: var(--status-error); border-left-color: var(--status-error);
+      color: var(--ink-error); border-left-color: var(--status-error);
       background: color-mix(in srgb, var(--status-error) 10%, transparent);
     }
     .gard-backlog .bk-inspector-notice.bk-warn {
@@ -293,7 +293,7 @@ export async function renderWikiGardenerPage(opts?: {
       background: transparent; color: var(--text-muted); font-size: 11px; font-family: inherit; cursor: pointer;
     }
     .gard-backlog .bk-doc-btn:hover { color: var(--text-primary); border-color: var(--accent); }
-    .gard-backlog .bk-doc-btn.bk-doc-danger:hover { color: var(--status-error); border-color: var(--status-error); }
+    .gard-backlog .bk-doc-btn.bk-doc-danger:hover { color: var(--ink-error); border-color: var(--status-error); }
     .gard-backlog .bk-doc-removing { color: var(--text-dim); font-size: 11px; font-style: italic; white-space: nowrap; }
     .gard-backlog .gard-btn.bk-inspector-bulk, .gard-backlog .gard-btn.bk-reset-dismissed {
       background: transparent; border: 1px solid var(--border-secondary); color: var(--text-secondary);
@@ -322,22 +322,22 @@ export async function renderWikiGardenerPage(opts?: {
 
     .gard-badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.4px; font-weight: 600; }
     .badge-concept { background: var(--tint-purple); color: var(--accent-light); }
-    .badge-entity { background: var(--tint-cyan); color: var(--status-cyan); }
-    .badge-source { background: var(--tint-warning); color: var(--status-warning); }
-    .badge-lint { background: var(--tint-cyan); color: var(--status-cyan); }
+    .badge-entity { background: var(--tint-cyan); color: var(--ink-cyan); }
+    .badge-source { background: var(--tint-warning); color: var(--ink-warning); }
+    .badge-lint { background: var(--tint-cyan); color: var(--ink-cyan); }
     /* Outlined, in the accent: the warning fill is the stale status chip's, and a kind tag is not a status. */
     .badge-stale-check { background: transparent; color: var(--accent-light); box-shadow: inset 0 0 0 1px var(--accent); }
     .gard-filter-sep { width: 1px; align-self: stretch; background: var(--border-secondary); margin: 2px 6px; }
     .badge-group { background: var(--tint-neutral); color: var(--text-muted); }
-    .badge-create { background: var(--tint-success); color: var(--status-success); }
-    .badge-update { background: var(--tint-info); color: var(--status-info); }
+    .badge-create { background: var(--tint-success); color: var(--ink-success); }
+    .badge-update { background: var(--tint-info); color: var(--ink-info); }
     .chip-draft { background: var(--tint-neutral); color: var(--text-muted); }
-    .chip-approved { background: var(--tint-info); color: var(--status-info); }
-    .chip-applied { background: var(--tint-success); color: var(--status-success); }
+    .chip-approved { background: var(--tint-info); color: var(--ink-info); }
+    .chip-applied { background: var(--tint-success); color: var(--ink-success); }
     .chip-rejected { background: var(--tint-neutral); color: var(--text-dim); }
-    .chip-stale { background: var(--tint-warning, var(--tint-neutral)); color: var(--status-warning, var(--text-muted)); }
-    .chip-error { background: var(--tint-magenta); color: var(--status-magenta); }
-    .chip-unresolved { background: color-mix(in srgb, var(--status-warning, #d0a000) 16%, transparent); color: var(--status-warning, #d0a000); text-transform: none; letter-spacing: 0; cursor: help; }
+    .chip-stale { background: var(--tint-warning, var(--tint-neutral)); color: var(--ink-warning, var(--text-muted)); }
+    .chip-error { background: var(--tint-magenta); color: var(--ink-magenta); }
+    .chip-unresolved { background: color-mix(in srgb, var(--status-warning, #d0a000) 16%, transparent); color: var(--ink-warning, #d0a000); text-transform: none; letter-spacing: 0; cursor: help; }
     .chip-delinked { background: var(--tint-neutral); color: var(--text-muted); text-transform: none; letter-spacing: 0; cursor: help; }
 
     .gard-body { padding: 14px 18px; }
@@ -350,7 +350,7 @@ export async function renderWikiGardenerPage(opts?: {
 
     .gard-sources { list-style: none; margin: 0 0 14px; padding: 0; }
     .gard-sources li { font-size: 12.5px; margin: 3px 0; }
-    .gard-sources a { color: var(--status-info); text-decoration: none; }
+    .gard-sources a { color: var(--ink-info); text-decoration: none; }
     .gard-sources a:hover { text-decoration: underline; }
     .gard-src-coll { color: var(--text-faint); font-size: 11px; }
 
@@ -371,8 +371,8 @@ export async function renderWikiGardenerPage(opts?: {
 
     /* Diff */
     .gard-diff { background: var(--bg-inset); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.5; }
-    .gard-diff .d-add { color: var(--status-success); background: color-mix(in srgb, var(--status-success) 12%, transparent); display: block; white-space: pre-wrap; }
-    .gard-diff .d-del { color: var(--status-magenta); background: color-mix(in srgb, var(--status-magenta) 12%, transparent); display: block; white-space: pre-wrap; }
+    .gard-diff .d-add { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 12%, transparent); display: block; white-space: pre-wrap; }
+    .gard-diff .d-del { color: var(--ink-magenta); background: color-mix(in srgb, var(--status-magenta) 12%, transparent); display: block; white-space: pre-wrap; }
     .gard-diff .d-ctx { color: var(--text-dim); display: block; white-space: pre-wrap; }
     /* A lint group's per-page diff. The path label is what makes a stack of
        near-identical frontmatter diffs readable at all. */
@@ -399,7 +399,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-preview code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
     .gard-preview pre { background: var(--bg-inset); padding: 12px; border-radius: 8px; overflow-x: auto; }
     .gard-preview blockquote { border-left: 3px solid var(--border-secondary); padding: 6px 12px; margin: 10px 0; color: var(--text-muted); }
-    .gard-preview a { color: var(--status-info); }
+    .gard-preview a { color: var(--ink-info); }
     .gard-preview .wiki-link { color: var(--accent-light); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
     .gard-preview .wiki-link-missing { color: var(--text-muted); border-bottom: 1px dashed var(--text-disabled); }
 
@@ -417,17 +417,17 @@ export async function renderWikiGardenerPage(opts?: {
     .shelf-title { font-size: 13.5px; color: var(--text-primary); text-decoration: none; }
     a.shelf-title:hover { text-decoration: underline; }
     .shelf-row.undone .shelf-title { color: var(--text-soft); text-decoration: line-through; }
-    .shelf-meta a { color: var(--status-info); text-decoration: none; }
+    .shelf-meta a { color: var(--ink-info); text-decoration: none; }
     .shelf-meta a:hover { text-decoration: underline; }
     .shelf-note { font-size: 12.5px; color: var(--text-soft); margin-top: 4px; }
     .shelf-note.warn { color: var(--text-primary); border-left: 3px solid var(--status-warning, #d0a000); padding-left: 8px; }
     .gard-btn.shelf-undo { flex: none; padding: 4px 12px; background: transparent; border-color: var(--border-secondary); color: var(--text-secondary); }
     .gard-btn.shelf-undo[aria-disabled] { opacity: 0.55; cursor: default; }
-    .gard-btn.shelf-undo:hover:not([aria-disabled]) { border-color: var(--status-magenta); color: var(--status-magenta); }
+    .gard-btn.shelf-undo:hover:not([aria-disabled]) { border-color: var(--status-magenta); color: var(--ink-magenta); }
     .shelf-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border-secondary); border-radius: 8px; font-size: 12.5px; color: var(--text-primary); }
     .shelf-confirm p { margin: 0 0 8px; }
     .shelf-confirm ul { margin: 0 0 8px; padding-left: 20px; }
-    .gard-btn.shelf-remove { background: transparent; border-color: var(--status-magenta); color: var(--status-magenta); }
+    .gard-btn.shelf-remove { background: transparent; border-color: var(--status-magenta); color: var(--ink-magenta); }
 
     /* Batch section headers (wiki-gardener-batch.ts) */
     .gard-batch-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 22px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border-primary); }
@@ -442,9 +442,9 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-actions { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--border-primary); }
     .gard-btn { font-size: 13px; font-family: inherit; padding: 7px 16px; border-radius: 7px; border: 1px solid transparent; cursor: pointer; }
     .gard-btn:disabled { opacity: 0.5; cursor: default; }
-    .gard-approve { background: color-mix(in srgb, var(--status-success) 20%, transparent); border-color: var(--status-success); color: var(--status-success); }
+    .gard-approve { background: color-mix(in srgb, var(--status-success) 20%, transparent); border-color: var(--status-success); color: var(--ink-success); }
     .gard-approve:hover:not(:disabled) { background: color-mix(in srgb, var(--status-success) 32%, transparent); }
-    .gard-redraft { background: transparent; border-color: var(--status-info); color: var(--status-info); }
+    .gard-redraft { background: transparent; border-color: var(--status-info); color: var(--ink-info); }
     .gard-redraft:hover:not(:disabled) { background: color-mix(in srgb, var(--status-info) 14%, transparent); }
     .gard-fc-note {
       font-size: 12.5px; color: var(--text-secondary); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;
@@ -454,10 +454,10 @@ export async function renderWikiGardenerPage(opts?: {
     /* --text-soft, not --text-muted: muted on --bg-surface measured 4.42:1 in light mode for this 12.5px text. */
     .gard-fc-note.info { background: var(--bg-surface); border-color: var(--border-secondary); color: var(--text-soft); }
     .gard-reject { background: transparent; border-color: var(--border-secondary); color: var(--text-muted); }
-    .gard-reject:hover:not(:disabled) { border-color: var(--status-magenta); color: var(--status-magenta); }
+    .gard-reject:hover:not(:disabled) { border-color: var(--status-magenta); color: var(--ink-magenta); }
     .gard-outcome { font-size: 12.5px; color: var(--text-muted); }
-    .gard-outcome.err { color: var(--status-magenta); }
-    .gard-outcome.ok { color: var(--status-success); }
+    .gard-outcome.err { color: var(--ink-magenta); }
+    .gard-outcome.ok { color: var(--ink-success); }
 
     .gard-empty { padding: 48px; text-align: center; color: var(--text-muted); font-size: 13.5px; }
     .gard-empty code { background: var(--bg-inset); padding: 2px 6px; border-radius: 4px; }

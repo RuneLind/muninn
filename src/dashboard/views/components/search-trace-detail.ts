@@ -70,17 +70,17 @@ export function searchTraceDetailStyles(): string {
       border-radius: 4px;
       font-size: 11px;
       background: color-mix(in srgb, var(--status-cyan) 15%, transparent);
-      color: var(--status-cyan);
+      color: var(--ink-cyan);
       border: 1px solid color-mix(in srgb, var(--status-cyan) 30%, transparent);
     }
     .stt-badge.stt-warn {
       background: color-mix(in srgb, var(--status-warning) 15%, transparent);
-      color: var(--status-warning);
+      color: var(--ink-warning);
       border-color: color-mix(in srgb, var(--status-warning) 35%, transparent);
     }
     .stt-badge.stt-err {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
       border-color: color-mix(in srgb, var(--status-error) 35%, transparent);
     }
 
@@ -216,8 +216,8 @@ export function searchTraceDetailStyles(): string {
     }
     .stt-conf-mark-label.stt-anchor-left  { transform: translateX(0); }
     .stt-conf-mark-label.stt-anchor-right { transform: translateX(-100%); }
-    .stt-conf-mark-label.stt-mk-best  { color: var(--status-cyan); }
-    .stt-conf-mark-label.stt-mk-thr   { color: var(--status-warning); }
+    .stt-conf-mark-label.stt-mk-best  { color: var(--ink-cyan); }
+    .stt-conf-mark-label.stt-mk-thr   { color: var(--ink-warning); }
     .stt-conf-mark-label.stt-mk-noise { color: var(--text-soft); }
     /* Vertical stack offset when two thresholds collide (lowConfThr == noiseThr) —
        move the second label down a row so they don't write over each other. */
@@ -230,8 +230,8 @@ export function searchTraceDetailStyles(): string {
       margin-top: 6px;
       line-height: 1.4;
     }
-    .stt-conf-summary.stt-good { color: var(--status-success); }
-    .stt-conf-summary.stt-bad  { color: var(--status-error); }
+    .stt-conf-summary.stt-good { color: var(--ink-success); }
+    .stt-conf-summary.stt-bad  { color: var(--ink-error); }
     .stt-conf-summary .stt-margin { color: var(--text-dim); font-variant-numeric: tabular-nums; }
     .stt-conf-legend {
       display: flex;
@@ -305,8 +305,8 @@ export function searchTraceDetailStyles(): string {
     }
     .stt-cands tr.stt-disagree td { background: color-mix(in srgb, var(--status-warning) 8%, transparent); }
     .stt-cands tr.stt-dropped td { color: var(--text-dim); }
-    .stt-status-kept { color: var(--status-success); }
-    .stt-status-dropped { color: var(--status-error); }
+    .stt-status-kept { color: var(--ink-success); }
+    .stt-status-dropped { color: var(--ink-error); }
     .stt-qf {
       background: var(--bg-panel);
       border: 1px solid var(--border-primary);

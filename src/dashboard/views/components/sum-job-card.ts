@@ -94,21 +94,21 @@ export function sumJobCardStyles(): string {
       letter-spacing: 0.5px;
     }
     .status-pending { background: color-mix(in srgb, var(--text-dim) 20%, transparent); color: var(--text-dim); }
-    .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--status-info); }
+    .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); --spinner: var(--status-info); }
     .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
-    .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--status-warning); }
-    .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--status-success); }
-    .status-error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--status-error); }
+    .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); --spinner: var(--status-warning); }
+    .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
+    .status-error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--ink-error); }
     /* Not a job status the server ever sends — the card's own badge for a
        capture route answering "this video is already in the archive". It is
        terminal and it is not an error, so it takes the info tone rather than
        either of the two above. */
-    .status-duplicate { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--status-info); }
+    .status-duplicate { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); }
 
     .status-badge .spinner {
       width: 12px;
       height: 12px;
-      border: 2px solid currentColor;
+      border: 2px solid var(--spinner, currentColor);
       border-top-color: transparent;
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
