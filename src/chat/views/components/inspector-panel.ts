@@ -407,9 +407,6 @@ export function inspectorPanelScript(): string {
           updateInspectorContextUsage(syntheticMeta);
           if (!live) renderLastResponseCard(syntheticMeta);
         } else {
-          // Asked before this thread's first answer was stored: what that turn told stays.
-          var last = lastResponseMeta[activeConvId];
-          if (last && (last.threadId || null) === activeThreadId) return;
           updateInspectorContextUsage(null);
           if (!live) renderLastResponseCard(null);
         }
