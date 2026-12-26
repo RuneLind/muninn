@@ -185,32 +185,76 @@ const NAMES: Record<string, [string, string | null]> = {
   "peer's": ["peer:library/desk", null],
 };
 
+/** Opens a new thread of twelve messages, where `say` is the server telling a turn's status, and `write` the turn's running text. */
+async function openScripted(page: Page, name: string, description: string | null = null, paused: string | null = null) {
+  const thread = await newThread(name, description);
+  if (paused) await sql!`UPDATE threads SET auto_respond_paused = true, pause_reason = ${paused} WHERE id = ${thread}`;
+  for (let i = 0; i < 12; i++) {
+    await sql!`INSERT INTO messages (user_id, bot_name, username, role, content, platform, thread_id, created_at)
+      VALUES (${USER}, ${BOT}, 'Kari Nordmann', ${i % 2 ? "assistant" : "user"}, ${`Row ${i}. ${"Some words to fill a line. ".repeat(8)}`}, 'web', ${thread}, now() - ${20 - i} * interval '1 minute')`;
+  }
+  let socket: WebSocketRoute | undefined, conversationId = "";
+  await page.routeWebSocket("**/chat/ws", (ws) => {
+    socket = ws;
+    ws.connectToServer().onMessage((m) => {
+      const e = JSON.parse(String(m)) as { conversation?: Conversation; conversations?: Conversation[] };
+      conversationId ||= [e.conversation, ...(e.conversations ?? [])].find((c) => c?.userId === USER && c.botName === BOT)?.id ?? "";
+      ws.send(m);
+    });
+  });
+  await open(page, thread);
+  await expect(page.locator(".msg")).toHaveCount(12);
+  await expect.poll(() => conversationId).not.toBe("");
+  const tell = (event: object) => socket!.send(JSON.stringify({ conversationId, threadId: thread, turnId: "q", ...event }));
+  return {
+    say: async (text: string) => {
+      tell({ type: "status", status: text });
+      await expect(page.locator("#chatStatus")).toHaveText(text);
+    },
+    write: async (text: string) => {
+      tell({ type: "text_delta", delta: text });
+      await expect(page.locator(".msg-streaming")).toHaveText(text);
+    },
+  };
+}
+
+for (const width of [820, 1440]) for (const kind of ["short", "very long"]) test(`${width} px, a ${kind} name: a turn's statuses leave one at the end there, and one further up on their line`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  const { say, write } = await openScripted(page, `${NAMES[kind]![0]} at the end ${width}`);
+  const list = page.locator("#chatMessages");
+  const at = () => list.evaluate((el) => ({
+    fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight,
+    line: document.querySelectorAll(".msg-body")[6]!.getBoundingClientRect().top,
+    header: document.getElementById("chatHeader")!.getBoundingClientRect().height,
+  }));
+  for (const up of [0, 400]) {
+    await list.evaluate((el, d) => { el.scrollTop = el.scrollHeight - el.clientHeight - d; }, up);
+    const before = await at();
+    for (const text of ["Thinking...", "Reading", STATUSES[2]!, "Reading", STATUSES[2]!, ""]) {
+      await say(text);
+      const now = await at();
+      if (up) expect(Math.abs(now.line - before.line), `their line at «${text}»`).toBeLessThan(1);
+      else expect(now.fromEnd, `from the end at «${text}»`).toBeLessThan(1);
+      // The case is there only when the long status makes the header higher.
+      if (kind === "very long" && text === STATUSES[2]) expect(now.header).toBeGreaterThan(before.header + 10);
+    }
+  }
+  // A running text that fills the view: no message is left there to hold the place by.
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await say("Reading");
+  await write("Some words of a long answer. ".repeat(400).trim());
+  await expect.poll(async () => (await at()).fromEnd).toBeLessThan(1);
+  for (const text of ["Reading", STATUSES[2]!, "Reading"]) {
+    await say(text);
+    expect((await at()).fromEnd, `under a long text, from the end at «${text}»`).toBeLessThan(1);
+  }
+});
+
 for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
   test.use({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
 
   for (const [kind, [name, description]] of Object.entries(NAMES)) test(`a ${kind} name: the header is as high with a tool's status as without, and no message moves`, async ({ page }) => {
-    const thread = await newThread(`${name} ${width}`, description);
-    for (let i = 0; i < 12; i++) {
-      await sql!`INSERT INTO messages (user_id, bot_name, username, role, content, platform, thread_id, created_at)
-        VALUES (${USER}, ${BOT}, 'Kari Nordmann', ${i % 2 ? "assistant" : "user"}, ${`Row ${i}. ${"Some words to fill a line. ".repeat(8)}`}, 'web', ${thread}, now() - ${20 - i} * interval '1 minute')`;
-    }
-    let socket: WebSocketRoute | undefined, conversationId = "";
-    await page.routeWebSocket("**/chat/ws", (ws) => {
-      socket = ws;
-      ws.connectToServer().onMessage((m) => {
-        const e = JSON.parse(String(m)) as { conversation?: Conversation; conversations?: Conversation[] };
-        conversationId ||= [e.conversation, ...(e.conversations ?? [])].find((c) => c?.userId === USER && c.botName === BOT)?.id ?? "";
-        ws.send(m);
-      });
-    });
-    await open(page, thread);
-    await expect(page.locator(".msg")).toHaveCount(12);
-    await expect.poll(() => conversationId).not.toBe("");
-    const status = page.locator("#chatStatus");
-    const say = async (text: string) => {
-      socket!.send(JSON.stringify({ type: "status", conversationId, threadId: thread, turnId: "q", status: text }));
-      await expect(status).toHaveText(text);
-    };
+    const { say } = await openScripted(page, `${name} ${width}`, description);
     const places = () => page.evaluate(() => {
       const box = (el: Element) => el.getBoundingClientRect();
       const header = document.getElementById("chatHeader")!, title = header.querySelector(".chat-title")!;
@@ -241,6 +285,7 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
         const now = await places();
         for (const key of ["header", "list", "lines", "sideways"] as const) expect(Math.abs(now[key] - before[key]), `${key} at «${text}»`).toBeLessThan(0.5);
         for (const key of ["rows", "name", "pill"] as const) now[key].forEach((n, i) => expect(Math.abs(n - before[key][i]!), `${key} ${i} at «${text}»`).toBeLessThan(0.5));
+        if (description) await expect(page.locator("#chatDescription")).toHaveCSS("opacity", text ? "0" : "1");
         if (!text) continue;
         const [bar, box, left, right] = await Promise.all(["#chatHeader", "#chatStatus", "#threadsBtn", "#sideBtn"].map((s) => page.locator(s).boundingBox()));
         // A peer thread's button keeps its words: what is left beside it on a narrow phone goes by the font.
@@ -254,6 +299,63 @@ for (const width of [320, 360, 390, 430]) test.describe(`${width} px`, () => {
     // What is cut stays for a screen reader: the name, what the conversation is about, and the status.
     const said = await page.locator("#chatHeader").ariaSnapshot();
     for (const text of [`Kari Nordmann · ${BOT} · ${name.startsWith("peer:") ? "peer:" : `${name} ${width}`}`, ...(description ? [description] : []), STATUSES.at(-1)!]) expect(said).toContain(text);
+  });
+
+  test("a paused peer thread: that it is paused can be read, its reason is in the button's name and title, and the header is no higher", async ({ page }) => {
+    const reason = "the other agent asked for a pause until the loans are counted";
+    const { say } = await openScripted(page, `peer:library/paused ${width}`, null, reason);
+    const pill = page.locator("#autoRespondPill");
+    const seen = () => pill.evaluate((el) => {
+      let text: Node = el;
+      while (text.lastChild) text = text.lastChild;
+      const state = /PAUSED|ON/.exec(text.textContent!)!, range = document.createRange();
+      range.setStart(text, state.index);
+      range.setEnd(text, state.index + state[0].length);
+      const [box, word, name, header] = [el, range, document.querySelector(".chat-title")!, document.getElementById("chatHeader")!].map((n) => n.getBoundingClientRect());
+      const hit = (y: number) => document.elementFromPoint(box!.left + box!.width / 2, y)?.closest("button") === el;
+      return { word: range.toString(), room: box!.right - word!.right, width: word!.width, under: box!.top - name!.bottom, header: header!.height, touch: [hit(box!.top - 3), hit(box!.bottom + 3)] };
+    });
+    await expect(pill).toHaveText(/PAUSED/);
+    const paused = await seen();
+    for (const text of ["", STATUSES[2]!]) {
+      await say(text);
+      const now = await seen();
+      expect(now).toEqual(paused);
+      expect(now.width).toBeGreaterThan(20);
+      // Right of the word there is still some of the reason.
+      expect(now.room, "px in the button after «PAUSED»").toBeGreaterThan(20);
+      expect(now).toMatchObject({ word: "PAUSED", touch: [true, true] });
+      expect(now.under).toBeGreaterThanOrEqual(-0.5);
+    }
+    await expect(pill).toHaveAccessibleName(`Auto-respond: PAUSED · ${reason}`);
+    await expect(pill).toHaveAttribute("title", `Paused: ${reason}. Click to resume autorespond for this peer thread`);
+    await pill.click();
+    await expect(pill).toHaveAccessibleName("Auto-respond: ON");
+    await expect(pill).toHaveText("Auto-respond: ON");
+    await expect(pill).toHaveAttribute("title", "Click to pause autorespond for this peer thread");
+    const on = await seen();
+    expect(on.room).toBeGreaterThan(0);
+    expect(Math.abs(on.header - paused.header)).toBeLessThan(0.5);
+  });
+
+  test("text at twice the size: the row under the name holds a whole line, with a status and without", async ({ page }) => {
+    const { say } = await openScripted(page, `large text ${width}`, NAMES.long![1]);
+    await page.evaluate(() => document.documentElement.style.setProperty("-webkit-text-size-adjust", "200%"));
+    await expect(page.locator("#chatStatus")).toHaveCSS("font-size", "24px");
+    const row = (id: string) => page.evaluate((id) => {
+      const [header, title, line] = ["chatHeader", ".chat-title", id].map((s) => (document.getElementById(s) ?? document.querySelector(s)!).getBoundingClientRect());
+      return { height: header!.height, above: line!.top - title!.bottom, below: header!.bottom - line!.bottom, line: line!.height };
+    }, id);
+    const without = await row("chatDescription");
+    await say(STATUSES[2]!);
+    const status = await row("chatStatus");
+    expect(Math.abs(status.height - without.height)).toBeLessThan(0.5);
+    for (const at of [without, status]) {
+      expect(at.line).toBeGreaterThan(24);
+      expect(at.above).toBeGreaterThanOrEqual(-0.5);
+      // Its padding is under the line, not the line over the messages.
+      expect(at.below).toBeGreaterThan(9);
+    }
   });
 });
 

@@ -1219,10 +1219,13 @@ const CHAT_SCRIPT = `
   }
 
   // The open thread's status line, dots and inspector row; with no status no turn runs.
+  // The status can make the header higher and the list lower.
   function showThreadStatus(status, noDots) {
-    setChatStatusText(status);
-    if (!status) endTurnView();
-    updateTypingIndicator(noDots ? '' : status);
+    keepPlace(function() {
+      setChatStatusText(status);
+      if (!status) endTurnView();
+      updateTypingIndicator(noDots ? '' : status);
+    }, true);
     showInspectorStatus(status);
   }
 
@@ -2088,17 +2091,17 @@ const CHAT_SCRIPT = `
 
   // Changes the message list under a reader who did not ask for it: one at the
   // end follows it, one who has scrolled up keeps the line they are on.
-  // \`calm\`: a change that adds no height does not take the reader the last bit down,
-  // and with 'still' none does.
+  // \`calm\`: a change that alters neither the list's height nor its text's does not take the
+  // reader the last bit down, and with 'still' none does.
   function keepPlace(change, calm) {
     var was = chatMessages.scrollTop;
-    var height = chatMessages.scrollHeight;
+    var height = chatMessages.scrollHeight, view = chatMessages.clientHeight;
     var atEnd = listAtEnd();
     var top = chatMessages.getBoundingClientRect().top;
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
     change();
-    if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
+    if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height && chatMessages.clientHeight === view)) scrollToBottom();
     else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
     else chatMessages.scrollTop = was;
   }
