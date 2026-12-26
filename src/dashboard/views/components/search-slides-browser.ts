@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 /** Browser entrypoint of `/search/slides`. What comes from the server goes in as text, never as HTML. */
 import { SLIDE_KINDS, type SlideKind } from "../../../today/best-slide.ts";
+import { LONGEST_QUESTION } from "./search-switch.ts";
 import type { SlideCard, SlideSearchAnswer } from "./slide-search-answer.ts";
 
 const PAGE = 48;
@@ -30,11 +31,11 @@ const clock = (s: number) => (s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` 
 const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const categoryName = (category: string) => (category === "ai" ? "AI" : category.charAt(0).toUpperCase() + category.slice(1));
 
-/** The question is kept without the spaces at its ends. */
+/** The question is kept without the spaces at its ends, and no longer than the field takes. */
 const fromAddress = () => {
   const params = new URLSearchParams(location.search);
   const kind: string = KINDS.find((known) => known === params.get("kind")) ?? "";
-  return { q: (params.get("q") ?? "").trim(), kind, cat: params.get("cat") ?? "" };
+  return { q: (params.get("q") ?? "").trim().slice(0, LONGEST_QUESTION).trim(), kind, cat: params.get("cat") ?? "" };
 };
 let search = fromAddress();
 let shown = PAGE;
@@ -97,13 +98,14 @@ function show(answer: SlideSearchAnswer): void {
   byId("more").hidden = answer.hits.length >= answer.videos || shown >= MOST;
 }
 
-function showCount({ slides, videos, ofSlides, ms, hits }: SlideSearchAnswer): void {
+function showCount({ slides, videos, cut, ofSlides, ms, hits }: SlideSearchAnswer): void {
   const count = byId("count");
   const say = (first: string, rest: string) => count.replaceChildren(el("b", "", first), rest);
   if (ofSlides === 0) say("No slide has been read yet", "");
   else if (search.q) {
     const most = videos > MOST ? ` The best ${MOST} are shown.` : "";
-    say(slides ? `${amount(slides, "slide")} in ${amount(videos, "video")}` : "No slide says that", ` · ${amount(ofSlides, "slide")} searched in ${ms < 1 ? "under 1" : Math.round(ms)} ms.${most}`);
+    const beginning = cut ? " Only the beginning of the question was used." : "";
+    say(slides ? `${amount(slides, "slide")} in ${amount(videos, "video")}` : "No slide says that", ` · ${amount(ofSlides, "slide")} searched in ${ms < 1 ? "under 1" : Math.round(ms)} ms.${most}${beginning}`);
   } else if (slides === 0) say("No slide is like that", "");
   else {
     const all = `${amount(slides, "slide")} in ${amount(videos, "video")}.`;

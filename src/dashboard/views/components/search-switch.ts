@@ -1,5 +1,11 @@
 /** What the two search pages share: the switch between them, and on `/search` the line that says what stands on slides. */
 
+/**
+ * The most letters that go to the slides page and stand in its field. The search
+ * uses fewer, but an address with 2,000 letters of three bytes is one the server refuses.
+ */
+export const LONGEST_QUESTION = 600;
+
 export function searchSwitchStyles(): string {
   return `
     .search-switch { display: inline-flex; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-panel); overflow: hidden; }
@@ -36,7 +42,7 @@ export function slidesLineScript(): string {
     let slidesAsked = 0; // an answer to an older question changes nothing
 
     function slidesAddress(query) {
-      return '/search/slides' + (query ? '?' + new URLSearchParams({ q: query }) : '');
+      return '/search/slides' + (query ? '?' + new URLSearchParams({ q: query.slice(0, ${LONGEST_QUESTION}) }) : '');
     }
 
     async function slidesSearch(query) {
@@ -46,12 +52,12 @@ export function slidesLineScript(): string {
       document.getElementById('otherSearch').href = slidesAddress(query);
       if (!query) return;
       try {
-        const res = await fetch('/api/slides/search?' + new URLSearchParams({ q: query, n: '0' }));
+        const res = await fetch('/api/slides/search?' + new URLSearchParams({ q: query.slice(0, ${LONGEST_QUESTION}), n: '0' }));
         const found = res.ok ? await res.json() : null;
         if (mine !== slidesAsked || !found || !found.slides) return;
         link.href = slidesAddress(query);
         link.textContent = found.slides.toLocaleString('en') + (found.slides === 1 ? ' slide in ' : ' slides in ') +
-          found.videos.toLocaleString('en') + (found.videos === 1 ? ' video ' : ' videos ') + (found.slides === 1 ? 'says' : 'say') + ' this too';
+          found.videos.toLocaleString('en') + (found.videos === 1 ? ' video ' : ' videos ') + (found.slides === 1 ? 'says' : 'say') + (found.cut ? ' the beginning of this too' : ' this too');
         link.hidden = false;
       } catch { /* the documents' results stand without it */ }
     }

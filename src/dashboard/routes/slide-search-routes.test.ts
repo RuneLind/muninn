@@ -54,6 +54,7 @@ test("a hit says whose slide it is, where, and what stands on it", async () => {
   expect(answer).toEqual({
     slides: 1,
     videos: 1,
+    cut: false,
     kinds: { little: 1 },
     categories: { ships: 1 },
     ofSlides: 4,

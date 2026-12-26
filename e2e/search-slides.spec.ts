@@ -316,6 +316,57 @@ test("after a search that failed, a space is enough to try once more", async ({ 
   await expect(count(page)).toContainText("4 slides in 3 videos");
 });
 
+/** Each takes nine characters in an address. The server refuses an address of 16 kB. */
+const threeBytes = (letters: number) => "\u8239".repeat(letters);
+const ONLY_THE_BEGINNING = "Only the beginning of the question was used.";
+
+test("a long question in three-byte letters is cut where it is typed, and the page says that only its beginning was used", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides`);
+  await expect(cards(page).first()).toBeVisible();
+  await field(page).focus();
+  await page.keyboard.insertText(threeBytes(2_000));
+  await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
+  await expect(count(page)).toContainText("No slide says that");
+  await expect(field(page)).toHaveValue(threeBytes(600));
+  expect(new URL(page.url()).searchParams.get("q")).toBe(threeBytes(600));
+  await page.reload();
+  await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
+  await field(page).fill("crane");
+  await expect(count(page)).toContainText("4 slides in 3 videos");
+  await expect(count(page)).not.toContainText(ONLY_THE_BEGINNING);
+});
+
+test("a long question in the address is cut there as well, so that field, address and search agree", async ({ page }) => {
+  // Two addresses that the server still takes.
+  for (const q of ["crane ".repeat(334).slice(0, 2_000), threeBytes(1_600)]) {
+    const asked = page.waitForRequest(/api\/slides\/search/);
+    await page.goto(`${BASE}/search/slides?${new URLSearchParams({ q })}`);
+    await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
+    const kept = q.slice(0, 600).trim();
+    await expect(field(page)).toHaveValue(kept);
+    expect(new URL(page.url()).searchParams.get("q")).toBe(kept);
+    expect(new URL((await asked).url()).searchParams.get("q")).toBe(kept);
+  }
+});
+
+test("a long question on /search reaches the slides by the switch and by the line", async ({ page }) => {
+  await page.goto(`${BASE}/search`);
+  const toSlides = page.locator("#otherSearch");
+  const line = page.locator("#slidesLine a");
+  await page.locator("#searchInput").fill(threeBytes(2_000));
+  await expect(toSlides).toHaveAttribute("href", `/search/slides?${new URLSearchParams({ q: threeBytes(600) })}`);
+  await toSlides.click();
+  await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
+  await expect(field(page)).toHaveValue(threeBytes(600));
+
+  await page.goto(`${BASE}/search`);
+  await searchDocuments(page, `${"crane ".repeat(50)}${threeBytes(1_800)}`);
+  await expect(line).toHaveText("4 slides in 3 videos say the beginning of this too");
+  await line.click();
+  await expect(count(page)).toContainText(`4 slides in 3 videos`);
+  await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
+});
+
 test("letters that come fast are one question, and one that waits when Back is pressed is dropped", async ({ page }) => {
   await page.goto(`${BASE}/search/slides`);
   await expect(cards(page).first()).toBeVisible();

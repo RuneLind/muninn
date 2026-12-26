@@ -70,6 +70,8 @@ describe("when two words are the same", () => {
     ["e-mail", "emails"],
     ["realtime", "real-time"],
     ["realtime", "real time"],
+    ["datacenter", "data centers"],
+    ["kitestring", "Kite Strings"],
     ["notable", "notable"],
     ["notable", "not-able"],
     ["fine-tuning", "finetuning"],
@@ -177,6 +179,10 @@ describe("when two words are the same", () => {
     ["h100", "h // 100"],
     ["ins", "in-stock"],
     ["codebase", "Claude Code baseline"],
+    ["datacenter", "data centered"],
+    ["kitestring", "kite stringsaw"],
+    ["kitestrings", "kite string"],
+    ["breakout", "break outs"],
     ["today", "the day-to-day work"],
     ["layoffs", "One layoff"],
     ["offs", "More layoffs"],
@@ -373,6 +379,13 @@ describe("all words", () => {
     expect(finds(`${" ".repeat(250)}crane`, "crane")).toBe(true);
     expect(finds(`${" ".repeat(250)}winch`, "crane")).toBe(false);
   });
+
+  test("the answer says when only the beginning of the question was used", () => {
+    const cut = (q: string) => search([video("v", "crane")], q).cut;
+    const twelve = "alpha bravo carol delta early foxes green hotel india juice kites lemon";
+    for (const q of ["", "crane", `${twelve} alpha`, "x".repeat(200), `${" ".repeat(250)}crane`]) expect(cut(q), q).toBe(false);
+    for (const q of [`${twelve} mango`, "x".repeat(201), "\u8239".repeat(600), "?".repeat(201)]) expect(cut(q), q).toBe(true);
+  });
 });
 
 describe("the order", () => {
@@ -401,6 +414,10 @@ describe("the order", () => {
     expect(ids(search([video("begin", "cranesbill"), ...often], "crane")).at(-1)).toBe("begin");
   });
 
+  test("two words that make the one typed come before the same with an s", () => {
+    expect(ids(search([video("a-more", [line("data centers", 42)]), video("b-same", "data center")], "datacenter"))).toEqual(["b-same", "a-more"]);
+  });
+
   test("large text before small, a recorded screen a little later", () => {
     expect(ids(search([video("small", [line("crane", 20)]), video("large", [line("crane", 60)])], "crane"))).toEqual(["large", "small"]);
     expect(ids(search([video("a-both", [line("crane", 20), line("crane", 50)]), video("b-middle", [line("crane", 40)])], "crane"))).toEqual(["a-both", "b-middle"]);
@@ -425,6 +442,14 @@ describe("the order", () => {
   test("a turned line is not large text", () => {
     const upright: SlideLine = ["harbour crane", 10, 100, 30, 800];
     expect(ids(search([video("a-turned", [upright]), video("b-large", [line("The harbour crane", 60)])], "crane"))).toEqual(["b-large", "a-turned"]);
+  });
+
+  test("a box counts for two and a half times the width of a letter at most", () => {
+    // It is three letters high, which is 53; 44 of them count.
+    const tall: SlideLine = ["aaaa crane", 100, 200, 90, 53];
+    const order = (height: number) => ids(search([video("tall", [tall]), video("other", [line("crane", height)])], "crane"));
+    expect(order(43)).toEqual(["tall", "other"]);
+    expect(order(46)).toEqual(["other", "tall"]);
   });
 
   test("equals: the newest video, and in it the first slide; without dates by their key", () => {
@@ -534,6 +559,11 @@ describe("where the words stand on the picture", () => {
   test("an upright line is marked whole, once", () => {
     const upright: SlideLine = ["harbour crane, crane", 10, 100, 30, 800];
     expect(search([video("v", [upright])], "crane").hits[0]!.marks).toEqual([[10, 100, 30, 800]]);
+  });
+  test("a line is upright when its box is more than six letters high", () => {
+    const marked = (height: number) => search([video("v", [["aaaa crane", 100, 200, 90, height]])], "crane").hits[0]!.marks;
+    expect(marked(104)).toEqual([[145, 200, 45, 104]]);
+    expect(marked(109)).toEqual([[100, 200, 90, 109]]);
   });
   test("a written unit asked for alone is marked alone", () => {
     const [[left, , width]] = marks("$1 trillion", "trillion") as [[number, number, number, number]];

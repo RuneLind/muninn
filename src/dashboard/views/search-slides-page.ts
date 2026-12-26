@@ -1,5 +1,5 @@
 import { makeBundledClientScript } from "./components/bundle-browser-iife.ts";
-import { searchSwitchHtml, searchSwitchStyles } from "./components/search-switch.ts";
+import { LONGEST_QUESTION, searchSwitchHtml, searchSwitchStyles } from "./components/search-switch.ts";
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 
 const slidesClientScript = makeBundledClientScript("components/search-slides-browser.ts", import.meta.dir);
@@ -11,7 +11,7 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
     <h2>Slides</h2>
     <p class="lead">What was on the screen in the videos you have saved, found by the words and figures written there.</p>
     <div class="find">
-      <input id="q" type="search" placeholder="A word, a figure, a name on a slide" aria-label="Search the slides" maxlength="2000" autocomplete="off" spellcheck="false">
+      <input id="q" type="search" placeholder="A word, a figure, a name on a slide" aria-label="Search the slides" maxlength="${LONGEST_QUESTION}" autocomplete="off" spellcheck="false">
       <div class="chips" id="chips" role="group" aria-label="Which slides"></div>
     </div>
     <p class="count" id="count" role="status">Reading the slides…</p>

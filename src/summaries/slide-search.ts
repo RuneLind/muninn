@@ -61,14 +61,17 @@ function widthOf(text: string): number {
 }
 
 /**
- * The reader's box around a slanted or an upright line is tall, but its letters
- * are not. On 126,347 real lines the height was three times the width of a
- * letter or less for 97 in 100, so no more than that counts.
+ * The reader's box around a slanted line, an upright one or several at once is
+ * tall, but its letters are not. On 126,347 real lines the height was two and a
+ * half times the width of a letter or less for 93 in 100, so no more counts.
  */
-const MAX_HEIGHT_PER_LETTER = 3;
-/** A place is in thousandths of a picture that is 16 wide and 9 high. */
-const countedHeight = ([text, , , width, height]: SlideLine) => Math.min(height, ((MAX_HEIGHT_PER_LETTER * width) / widthOf(text)) * (16 / 9));
-const isTurned = (line: SlideLine) => line[4] > 2 * countedHeight(line);
+const MAX_HEIGHT_PER_LETTER = 2.5;
+/** Higher than this, a line is upright or steep. */
+const TURNED_HEIGHT_PER_LETTER = 6;
+/** The width of a letter as a height: a place is in thousandths of a picture that is 16 wide and 9 high. */
+const letterOf = ([text, , , width]: SlideLine) => (width / widthOf(text)) * (16 / 9);
+const countedHeight = (line: SlideLine) => Math.min(line[4], MAX_HEIGHT_PER_LETTER * letterOf(line));
+const isTurned = (line: SlideLine) => line[4] > TURNED_HEIGHT_PER_LETTER * letterOf(line);
 
 export function indexSlide(second: number, lines: readonly SlideLine[]): IndexedSlide {
   const tokens = lines.map(([text]) => tokensOf(text));
@@ -207,6 +210,8 @@ interface Question {
   terms: Term[];
   /** The numbers of the terms as they were typed: one that was typed twice stands there twice. */
   order: number[];
+  /** Whether only its beginning is used. */
+  cut: boolean;
 }
 
 const join = (a: string, b: string) => (/\d$/.test(a) && /^\d/.test(b) ? `${a}-${b}` : a + b);
@@ -215,7 +220,9 @@ function questionOf(asked: string): Question {
   const terms: Term[] = [];
   const order: number[] = [];
   const pieces: { word: string; typed: number }[][] = [];
-  const tokens = tokensOf(cutQuestion(asked));
+  const text = cutQuestion(asked);
+  let cut = text !== asked.trim();
+  const tokens = tokensOf(text);
   for (const [i, { word, gap, from }] of tokens.entries()) {
     // The second readings stand after the words. The question is taken as it was typed.
     if (gap === GAP.none && i > 0) break;
@@ -234,12 +241,15 @@ function questionOf(asked: string): Question {
     const signed = piece.some(({ typed }) => typed === GAP.signs);
     let k = terms.findIndex((term) => term.word === word && term.signed === signed);
     if (k < 0) {
-      if (terms.length === MAX_WORDS) break;
+      if (terms.length === MAX_WORDS) {
+        cut = true;
+        break;
+      }
       k = terms.push({ word, parts, signed }) - 1;
     }
     order.push(k);
   }
-  return { terms, order };
+  return { terms, order, cut };
 }
 
 /** Cut between two words. */
@@ -312,7 +322,8 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
       if (text === rest) return void runs.push({ from, to: next, fit: fitNow });
       const amount = gap === GAP.joined ? amountFit(amountOf(rest), amountOf(text)) : 0;
       if (amount > 0) return void runs.push({ from, to: next, fit: fitNow * amount });
-      // «codebase» is not `code baseline`.
+      // «datacenter» is `data centers`, but «codebase» is not `code baseline`.
+      if (twoWords && text === `${rest}s`) return void runs.push({ from, to: next, fit: fitNow * BEGINNING });
       if (!twoWords && beginsWith(text, rest) && (rest.length >= 3 || /\d$/.test(rest))) return void runs.push({ from, to: next, fit: fitNow * BEGINNING });
       if (!twoWords && beginsWith(rest, text)) return follow(from, next, word.length - rest.length + text.length, fitNow);
     }
@@ -521,6 +532,8 @@ export interface SlideHit {
 export interface SlideAnswer {
   slides: number;
   videos: number;
+  /** Whether only the beginning of the question was used. */
+  cut: boolean;
   /** Matching slides of each kind in the chosen category, and of each category in the chosen kind. */
   kinds: Partial<Record<SlideKind, number>>;
   categories: Record<string, number>;
@@ -528,8 +541,8 @@ export interface SlideAnswer {
 }
 
 export function searchSlides(index: SlideIndex, question: SlideQuestion, factsOf: (video: IndexedVideo) => VideoFacts | undefined): SlideAnswer {
-  const answer: SlideAnswer = { slides: 0, videos: 0, kinds: {}, categories: {}, hits: [] };
   const wanted = questionOf(question.q);
+  const answer: SlideAnswer = { slides: 0, videos: 0, cut: wanted.cut, kinds: {}, categories: {}, hits: [] };
   if (question.q.trim() && wanted.terms.length === 0) return answer;
   const words = wanted.terms.length > 0 ? find(index, wanted) : null;
 
