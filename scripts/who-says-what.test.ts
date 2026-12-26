@@ -1,6 +1,6 @@
 /** Every text, name and quote here is made up, and no test calls a model. */
 import { describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../src/bots/config.ts";
@@ -9,7 +9,7 @@ import type { FencedOneShotOptions } from "../src/core/fenced-one-shot.ts";
 import { testTempDirSync } from "../src/test/temp-dir.ts";
 import type { Tracer } from "../src/tracing/tracer.ts";
 import { type AskModel, type TrialDeps, type TrialOptions, askThroughBot, Calls, findDocuments, mayCost, runTrial } from "./who-says-what.ts";
-import { type ClaimRow, renderPage, renderReport } from "./who-says-what-page.ts";
+import { type ClaimRow, type Reason, renderPage, renderReport } from "./who-says-what-page.ts";
 import {
   type Claim, type HuginnDoc, type Rule, type Source,
   checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, numbersIn, parseClaims, parseWays, places, readerPrompt, readSource,
@@ -223,6 +223,8 @@ function world(before: (kind: string, n: number, model: string) => string | unde
   return { asked, deps };
 }
 const file = (o: TrialOptions, name: string) => readFileSync(path.join(o.out, name), "utf8");
+/** What the page says of why the run is not finished. */
+const why = (c: { stoppedBy: Reason[] | null }) => c.stoppedBy?.map((r) => r.why).join(" ") ?? null;
 const rowsOf = (o: TrialOptions) => (JSON.parse(file(o, "claims.json")) as { rows: ClaimRow[] }).rows;
 
 describe("a run", () => {
@@ -286,10 +288,10 @@ describe("a run", () => {
   test("no document is an error, and neither an empty list nor one without the ways is kept", async () => {
     const o = options();
     const { deps } = world();
-    expect((await runTrial(o, { ...deps, search: async () => [] })).stoppedBy).toBe("No document that can be read was found.");
+    expect(why(await runTrial(o, { ...deps, search: async () => [] }))).toBe("No document that can be read was found.");
     expect(file(o, "page.html")).toContain("not finished");
     const p = options();
-    expect((await runTrial(p, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps)).stoppedBy).toContain("could not be read");
+    expect(why(await runTrial(p, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps))).toContain("could not be read");
     for (const again of [o, p]) expect(await runTrial(again, deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
   });
   test("a second run after a stop never gives fewer claims, with every paid answer used", async () => {
@@ -316,7 +318,7 @@ describe("a run", () => {
     const o = options();
     const { asked, deps } = world((_k, n) => (n === 4 ? (byHand.abort(), undefined) : undefined));
     const c = await runTrial(o, deps, byHand.signal);
-    expect([c.stoppedBy, asked.length, c.documents.notRead]).toEqual(["It was stopped by hand.", 4, 2]);
+    expect([why(c), asked.length, c.documents.notRead]).toEqual(["It was stopped by hand.", 4, 2]);
     expect(file(o, "page.html")).toContain("This run is not finished.");
     expect(file(o, "page.html")).toContain("2 documents are not read yet, and 3 claims are not checked yet");
     expect(file(o, "report.md")).not.toContain("The run is finished");
@@ -358,7 +360,7 @@ describe("a run", () => {
   test("one call that fails leaves the run open, and the next run goes on", async () => {
     const o = options();
     const { deps } = world((_k, n) => { if (n === 3) throw new Error("line gone"); return undefined; });
-    expect(await runTrial(o, deps)).toMatchObject({ stoppedBy: "Some calls failed.", documents: { notRead: 1 }, claims: { kept: 4 }, money: { withoutPrice: 1 } });
+    expect(await runTrial(o, deps)).toMatchObject({ stoppedBy: [{ why: '1 call failed. The last one said: "line gone".' }], documents: { notRead: 1 }, claims: { kept: 4 }, money: { withoutPrice: 1 } });
     expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
   });
   test("an answer or a list of documents that cannot be read counts as not there", async () => {
@@ -438,29 +440,27 @@ describe("a run", () => {
     const o = options({ maxUsd: 0.15 });
     const c = await runTrial(o, world().deps);
     expect(c.money.limitReached).toBe(true);
-    expect(file(o, "report.md")).toContain("Run it again with a higher `--max-usd` to go on");
-    expect(file(o, "report.md")).not.toContain("the same command");
-    const by = renderReport({ ...c, stoppedBy: "It was stopped by hand.", money: { ...c.money, limitReached: false } });
-    expect(by).toContain("Run the same command again to go on");
+    expect(file(o, "report.md")).toContain("could cost $0.10. A higher `--max-usd` is needed: answers already paid for are used again.");
+    expect(file(o, "report.md")).not.toContain("he same command");
   });
   test("a limit that holds each call by itself does not end the run, whatever is held beside it", async () => {
     const o = options({ maxUsd: 0.36 });
     expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 }, money: { limitReached: false } });
   });
   test("what does not fit is left out, the rest goes on, and the reason names what is used and the cheapest call left", async () => {
-    // Collecting from the long one could cost $0.42, the last reader $0.20, the first $0.10. The answers cost $0.01.
+    // Collecting from the long one could cost $0.42, the last reader $0.21, the first $0.11. The answers cost $0.01.
     const more: Record<string, HuginnDoc> = { long: doc(`${TALK} kite ${"wind ".repeat(40_000)}`, {}, "https://e.org/long"), ...DOCS };
     const o = options({ maxUsd: 0.4 });
     const deps = { ...world().deps, search: async () => Object.keys(more).map((id) => ({ collection: "youtube-summaries", id })), readDoc: async (_c: string, id: string) => more[id] ?? null };
     const c = await runTrial(o, deps);
     expect(c).toMatchObject({ documents: { notRead: 1 }, claims: { kept: 5 }, money: { limitReached: true } });
-    expect(c.stoppedBy).toBe("$0.16 of $0.40 is used, and the cheapest call left could cost $0.42.");
-    expect(file(o, "report.md")).toContain(`${c.stoppedBy} Run it again with a higher`);
-    expect((await runTrial(options({ maxUsd: 0.25 }), deps)).stoppedBy).toMatch(/the cheapest call left could cost \$0\.(19|20)\.$/);
+    expect(why(c)).toBe("The money is short: $0.16 of $0.40 is used, and the cheapest call that does not fit could cost $0.42.");
+    expect(file(o, "report.md")).toContain(`- ${why(c)} A higher `);
+    expect(why(await runTrial(options({ maxUsd: 0.25 }), deps))).toEndWith("could cost $0.21.");
 
     const p = options({ documents: 1, maxUsd: 0.2 });
     const two = world((kind) => (kind === "collect" ? listed(claim(), claim({ quote: "Nobody pays for a kite of that size today.", short: "says so" })) : undefined));
-    expect((await runTrial(p, two.deps)).stoppedBy).toMatch(/^\$0\.04 of \$0\.20 is used, and the cheapest call left could cost \$0\.(19|20)\.$/);
+    expect(why(await runTrial(p, two.deps))).toBe("The money is short: $0.04 of $0.20 is used, and the cheapest call that does not fit could cost $0.21.");
     expect(two.asked.slice(2)).toEqual([`read ${MODELS.collect}`, `read ${MODELS.collect}`]);
   });
   test("a call that waits for money ends when the run is stopped by hand", async () => {
@@ -468,7 +468,7 @@ describe("a run", () => {
     const o = options({ maxUsd: 0.15 });
     const { asked, deps } = world(async (_k, n) => { if (n === 2) { await Bun.sleep(5); byHand.abort(); } return undefined; });
     const c = await runTrial(o, deps, byHand.signal);
-    expect([c.stoppedBy, asked.length, c.money.limitReached]).toEqual(["It was stopped by hand.", 2, false]);
+    expect([why(c), asked.length, c.money.limitReached]).toEqual(["It was stopped by hand.", 2, false]);
   });
   test("a stop by hand during the last call leaves a finished run", async () => {
     const byHand = new AbortController();
@@ -486,7 +486,7 @@ describe("a run", () => {
   });
   test("the page counts in words that fit, and says nothing of a zero", async () => {
     const c = await runTrial(options({ documents: 1 }), world().deps);
-    const page = (notRead: number, waiting: number) => renderPage({ ...c, stoppedBy: "It was stopped by hand.", documents: { ...c.documents, notRead }, claims: { ...c.claims, waiting } }, []);
+    const page = (notRead: number, waiting: number) => renderPage({ ...c, stoppedBy: [{ why: "It was stopped by hand.", helps: "" }], documents: { ...c.documents, notRead }, claims: { ...c.claims, waiting } }, []);
     expect(page(0, 1)).toContain("It was stopped by hand. 1 claim is not checked yet.</p>");
     expect(page(1, 0)).toContain("It was stopped by hand. 1 document is not read yet.</p>");
     expect(page(2, 3)).toContain("It was stopped by hand. 2 documents are not read yet, and 3 claims are not checked yet.</p>");
@@ -523,6 +523,157 @@ describe("a run", () => {
     const o = options();
     await runTrial(o, world((kind) => (kind === "collect" ? listed(claim({ short: "says <img src=x>" })) : undefined)).deps);
     expect(file(o, "page.html")).toContain("says &lt;img src=x&gt;");
+  });
+  describe("a run that is not finished tells each reason, with what helps", () => {
+    const top = (o: TrialOptions) => file(o, "report.md").split("\n\n## Documents")[0]!.split("\n").slice(2);
+    const PAID = "answers already paid for are used again.";
+    const fail = (...nths: number[]) => (_k: string, n: number) => { if (nths.includes(n)) throw new Error("no\n login"); return undefined; };
+
+    test("stopped by hand", async () => {
+      const byHand = new AbortController();
+      const o = options();
+      await runTrial(o, world((_k, n) => (n === 4 ? (byHand.abort(), undefined) : undefined)).deps, byHand.signal);
+      expect(top(o)).toEqual(["**The run is not finished.**", "", `- It was stopped by hand. The same command goes on where it stopped: ${PAID}`]);
+    });
+    test("failed calls: how many, and what the last one said", async () => {
+      const o = options();
+      await runTrial(o, world(fail(3)).deps);
+      expect(top(o).slice(2)).toEqual([`- 1 call failed. The last one said: "no login". The same command asks it again: ${PAID}`]);
+      const p = options();
+      await runTrial(p, world((k, n) => { if (n === 3) throw new Error("line gone"); return fail(6)(k, n); }).deps);
+      expect(top(p).slice(2)).toEqual([`- 2 calls failed. The last one said: "no login". The same command asks them again: ${PAID}`]);
+      const q = options({ documents: 3 });
+      await runTrial(q, world(fail(2, 3, 4)).deps);
+      expect(top(q).slice(2)).toEqual([`- 3 calls failed one after another, which ended the run. The last one said: "no login". The same command asks them again: ${PAID}`]);
+      const r = options();
+      await runTrial(r, world(async (_k, n) => { if (n === 1) return undefined; await Bun.sleep(n); throw new Error(`line ${n}`); }).deps);
+      expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- \d calls failed, 3 of them one after another, which ended the run\. The last one said: "line \d"\. /)]);
+    });
+    test("the call that asks for the ways: a failure is a failed call, and the same command helps", async () => {
+      const o = options();
+      await runTrial(o, world(fail(1)).deps);
+      expect(top(o).slice(2)).toEqual([`- 1 call failed. The last one said: "no login". The same command asks it again: ${PAID}`]);
+      expect(file(o, "page.html")).toContain('<strong>This run is not finished.</strong> 1 call failed. The last one said: &quot;no login&quot;.</p>');
+    });
+    test("by hand and a failed call together", async () => {
+      const byHand = new AbortController();
+      const o = options({ documents: 1 });
+      await runTrial(o, world((_k, n) => { if (n === 3) { byHand.abort(); throw new Error("killed"); } return undefined; }).deps, byHand.signal);
+      expect(top(o).slice(2)).toEqual([expect.stringMatching(/^- It was stopped by hand\. /), expect.stringMatching(/^- 1 call failed\. The last one said: "killed"\. /)]);
+      expect(file(o, "page.html")).toContain("It was stopped by hand. 1 call failed. The last one said: &quot;killed&quot;. 1 claim is not checked yet.</p>");
+    });
+    test("a failed call that no longer fits asks for more money too", async () => {
+      // The failed one counts as $0.10, so $0.11 is used and $0.09 is left.
+      const o = options({ documents: 1, maxUsd: 0.2 });
+      await runTrial(o, world(fail(2)).deps);
+      expect(top(o).slice(2)).toEqual([
+        `- 1 call failed. The last one said: "no login". The same command with a higher \`--max-usd\` asks it again: ${PAID}`,
+        `- The money is short: $0.11 of $0.20 is used, and the cheapest call that does not fit could cost $0.10. A higher \`--max-usd\` is needed: ${PAID}`,
+      ]);
+    });
+    test("a failed call that still fits asks for no more money, and is not the one that is too dear", async () => {
+      const long = doc(`${TALK} kite ${"wind ".repeat(40_000)}`, {}, "https://e.org/long");
+      const o = options({ maxUsd: 0.4 });
+      const ask = world(fail(2)).deps;
+      await runTrial(o, { ...ask, search: async () => ["a", "long"].map((id) => ({ collection: "youtube-summaries", id })), readDoc: async (_c, id) => (id === "long" ? long : DOCS.a!) });
+      expect(top(o).join()).toContain("the cheapest call that does not fit could cost $0.42.");
+    });
+    test("the price is never one that would fit, as the two are shown", async () => {
+      const prompt = (s: Source) => mayCost(MODELS.collect, collectPrompt("When will kites fly?", s));
+      const max = prompt(readSource("youtube-summaries", "a", DOCS.a!)!);
+      for (const used of [0.004, 0.0049, 0.005, 0.0051, 0.01]) {
+        for (const short of [0.0001, 0.004]) {
+          const o = options({ documents: 1, maxUsd: Math.max(used + max - short, 0.12) });
+          const usd = o.maxUsd - max + short;
+          await runTrial(o, { ...world().deps, ask: async (...a) => ({ ...(await world().deps.ask(...a)), usd }) });
+          const [, now, limit, price] = /\$([\d.]+) of \$([\d.]+) is used, and the cheapest call that does not fit could cost \$([\d.]+)\. /.exec(top(o).join())!.map(Number);
+          expect(price!).toBeGreaterThanOrEqual(max);
+          expect(Math.round((now! + price!) * 100)).toBeGreaterThan(Math.round(limit! * 100));
+        }
+      }
+    });
+    test("where the same command does not help it is not advised", async () => {
+      const o = options();
+      await runTrial(o, { ...world().deps, search: async () => [] });
+      expect(top(o).slice(2)).toEqual(["- No document that can be read was found. Put the question in other words, save videos about it, or check `--collections`: the counts below say why documents were left out."]);
+      const p = options();
+      await runTrial(p, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps);
+      expect(top(p).slice(2)).toEqual(["- The answer with other ways of putting the question could not be read, so no documents were chosen. Put the question in other words, in a folder of its own."]);
+      const q = options();
+      await runTrial(q, { ...world().deps, search: async () => { throw new Error("nobody answers"); } });
+      expect(top(q).slice(2)).toEqual(['- The run ended on an error: "nobody answers". Put that right first: the same command alone does not help.']);
+      const r = options();
+      mkdirSync(path.join(r.out, "documents.json"));
+      writeFileSync(path.join(r.out, "question.json"), JSON.stringify({ question: r.question }));
+      await runTrial(r, world().deps);
+      expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- The run ended on an error: ".*documents\.json.*"\. Put that right first/)]);
+      expect(file(r, "page.html")).toContain("5 documents are not read yet");
+    });
+    test("a stop by hand is no reason where the run ended on something else", async () => {
+      const byHand = new AbortController();
+      const o = options();
+      await runTrial(o, { ...world().deps, search: async () => (byHand.abort(), []) }, byHand.signal);
+      expect(top(o).slice(2)).toEqual([expect.stringContaining("- No document that can be read was found.")]);
+    });
+    test("a list of documents with parts missing counts as not there", async () => {
+      const o = options();
+      await runTrial(o, world().deps);
+      const whole = JSON.parse(file(o, "documents.json"));
+      for (const text of [{ ...whole, leftOut: undefined }, { ...whole, near: [{}] }, { ...whole, near: [null] }, { ...whole, near: [{ ...whole.near[0], title: undefined }] }, { ...whole, near: "abc" }]) {
+        writeFileSync(path.join(o.out, "documents.json"), JSON.stringify(text));
+        expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
+      }
+    });
+  });
+  describe("the folder is not touched before it is known to be the script's own", () => {
+    const access = (dir: string) => (statSync(dir).mode & 0o777).toString(8);
+    const folder = (files: Record<string, string>) => {
+      const o = options();
+      chmodSync(o.out, 0o755);
+      for (const [name, text] of Object.entries(files)) writeFileSync(path.join(o.out, name), text);
+      return o;
+    };
+    test("other files and no question.json, or one that is not this run's: refused, and left as it is", async () => {
+      for (const [files, words] of [
+        [{ "notes.txt": "mine" }, "holds other files and no run. Name another folder with --out."],
+        [{ "notes.txt": "mine", "lock.db": "" }, "holds other files and no run"],
+        [{ "question.json": '{"quiz": 1}' }, "question.json cannot be read"],
+        [{ "question.json": '{"question": "Another?"}' }, "holds another question"],
+      ] as const) {
+        const o = folder(files);
+        await expect(runTrial(o, world().deps)).rejects.toThrow(words);
+        expect([access(o.out), readdirSync(o.out).sort()]).toEqual(["755", Object.keys(files).sort()]);
+        for (const [name, text] of Object.entries(files)) expect(file(o, name)).toBe(text);
+      }
+    });
+    test("a new one, an empty one, one with a run and one that a cut-off start left become the owner's alone", async () => {
+      const made = options();
+      const fresh = { ...made, out: path.join(made.out, "a", "new") };
+      for (const o of [fresh, folder({}), folder({ "question.json": JSON.stringify({ question: fresh.question }) }), folder({ "lock.db": "", "lock.db-journal": "", "question.json.part": "{" })]) {
+        expect((await runTrial(o, world().deps)).stoppedBy).toBeNull();
+        expect(access(o.out)).toBe("700");
+      }
+    });
+    test("an error on the lock is told as it is, and only a busy one is another run", async () => {
+      const o = folder({ "question.json": JSON.stringify({ question: "When will kites fly?" }), "lock.db": "no database, but long enough to be looked at ".repeat(50) });
+      await expect(runTrial(o, world().deps)).rejects.toThrow(/lock\.db: file is not a database$/);
+      const p = folder({ "question.json": JSON.stringify({ question: "When will kites fly?" }) });
+      mkdirSync(path.join(p.out, "lock.db"));
+      await expect(runTrial(p, world().deps)).rejects.toThrow(/lock\.db: unable to open database file$/);
+      expect([access(o.out), access(p.out)]).toEqual(["755", "755"]);
+    });
+    test("a second run changes nothing in the folder of the one that is going on", async () => {
+      const o = options();
+      let seen: unknown[] = [];
+      await runTrial(o, world(async (_k, n) => {
+        if (n !== 1) return undefined;
+        chmodSync(o.out, 0o755);
+        const second = await runTrial({ ...o, documents: 99 }, world().deps).catch(String);
+        seen = [second, access(o.out), JSON.parse(file(o, "question.json")).documents];
+        return undefined;
+      }).deps);
+      expect(seen).toEqual([`Error: Another run is going on in ${o.out}.`, "755", 60]);
+    });
   });
   test("a folder of another question, an unknown price and one model twice are refused", async () => {
     const o = options();
@@ -568,18 +719,17 @@ describe("money", () => {
     const all = await Promise.allSettled(["1", "2", "3", "4", "5"].map((user) => c.ask("read", MODELS.collect, { ...prompt, user })));
     expect(all.map((r) => r.status)).toEqual(Array(5).fill("fulfilled"));
     expect(seen).toEqual([1, 2, 2, 2, 2]);
-    expect(c.counts().limitReached).toBe(false);
   });
   test("a call that waits for money ends when three others fail", async () => {
     const c = calls(testTempDirSync("who-money-"), each * 3.5, async (_k, _m, p) => { await Bun.sleep(5 * Number(p.user)); throw new Error("no login"); });
     const all = await Promise.allSettled(["1", "2", "3", "4"].map((user) => c.ask("read", MODELS.collect, { ...prompt, user })));
-    expect(String((all[3] as PromiseRejectedResult).reason)).toContain("3 calls failed one after another");
-    expect([c.counts().calls, c.counts().limitReached]).toEqual([3, false]);
+    expect(String((all[3] as PromiseRejectedResult).reason)).toBe("Error: The run was stopped.");
+    expect(c.counts().calls).toBe(3);
   });
   test("three failures one after another end the run", async () => {
     const c = calls(testTempDirSync("who-money-"), 9, async () => { throw new Error("no login"); });
     for (const user of ["1", "2", "3"]) await c.ask("read", MODELS.collect, { ...prompt, user }).catch(() => {});
-    expect(c.stoppedBy).toContain("no login");
+    expect([c.stopped, c.failed]).toEqual([true, { all: 3, inARow: 3, ended: true, last: "no login" }]);
     expect(c.counts().usd).toBeCloseTo(3 * each, 4);
   });
   test("answers without their money file are refused, and a dearer call is told", async () => {

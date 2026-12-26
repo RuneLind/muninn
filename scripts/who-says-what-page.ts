@@ -13,10 +13,15 @@ export interface ClaimRow {
   /** The readers' answers as they came, first and last. */
   readers: string[];
 }
+/** One reason a run is not finished, and what helps, each in whole sentences. */
+export interface Reason {
+  why: string;
+  helps: string;
+}
 export interface Counts {
   question: string;
-  /** Why the run is not finished; null when it is. */
-  stoppedBy: string | null;
+  /** Every reason the run is not finished; null when it is. */
+  stoppedBy: Reason[] | null;
   models: { collect: string; last: string };
   /** Each found document is in exactly one of the counts after `found`. */
   documents: { found: number; noTranscript: number; missing: number; sameAddress: number; nothingNear: number; overLimit: number; withClaims: number; withoutClaims: number; unreadable: number; notRead: number };
@@ -30,7 +35,7 @@ export interface Counts {
 }
 
 const NAMES = "A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.";
-const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+export const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const are = (n: number, noun: string) => `${many(n, noun)} ${n === 1 ? "is" : "are"}`;
 
 export function renderPage(c: Counts, rows: ClaimRow[]): string {
@@ -61,7 +66,7 @@ blockquote { margin: .75rem 0; padding-left: .75rem; border-left: 3px solid var(
 a { color: light-dark(#1f5fa8, #8ab8ee); }
 </style></head><body>
 <h1>${escapeHtml(c.question)}</h1>
-${c.stoppedBy ? `<p class="stop"><strong>This run is not finished.</strong> ${escapeHtml(c.stoppedBy)}${left && ` ${left}.`}</p>\n` : ""}<p class="lead">This is a trial. ${escapeHtml(c.models.collect)} picked out what people say in ${many(d.withClaims + d.withoutClaims, "saved video")}${d.unreadable ? `; its answer about ${d.unreadable} more could not be used` : ""}. Claims collected: ${c.claims.collected}. Kept: ${kept.length}. A claim is kept only when its quote stands in the transcript, and first ${escapeHtml(c.models.collect)} and then ${escapeHtml(c.models.last)} find the card fair, each from the title, the opening and the text around the quote.${kept.length ? ` A kept claim can still be wrong: follow the link before you use one. ${NAMES}` : ""} This is what has been saved, not what everybody thinks.</p>
+${c.stoppedBy ? `<p class="stop"><strong>This run is not finished.</strong> ${escapeHtml(c.stoppedBy.map((r) => r.why).join(" "))}${left && ` ${left}.`}</p>\n` : ""}<p class="lead">This is a trial. ${escapeHtml(c.models.collect)} picked out what people say in ${many(d.withClaims + d.withoutClaims, "saved video")}${d.unreadable ? `; its answer about ${d.unreadable} more could not be used` : ""}. Claims collected: ${c.claims.collected}. Kept: ${kept.length}. A claim is kept only when its quote stands in the transcript, and first ${escapeHtml(c.models.collect)} and then ${escapeHtml(c.models.last)} find the card fair, each from the title, the opening and the text around the quote.${kept.length ? ` A kept claim can still be wrong: follow the link before you use one. ${NAMES}` : ""} This is what has been saved, not what everybody thinks.</p>
 <main>
 ${kept.map(card).join("\n")}
 </main></body></html>
@@ -81,7 +86,7 @@ export function renderReport(c: Counts): string {
   const rules = (Object.entries(k.byRule) as [Rule, number][]).sort((a, b) => b[1] - a[1]);
   return `# ${c.question}
 
-${c.stoppedBy ? `**The run is not finished.** ${c.stoppedBy} ${m.limitReached ? "Run it again with a higher `--max-usd` to go on" : "Run the same command again to go on"}: answers already paid for are used again.` : "The run is finished."}
+${c.stoppedBy ? `**The run is not finished.**\n\n${c.stoppedBy.map((r) => `- ${r.why} ${r.helps}`).join("\n")}` : "The run is finished."}
 
 ## Documents
 - Found by the search: ${d.found}

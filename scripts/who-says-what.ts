@@ -37,7 +37,7 @@ import { type Config, loadConfig } from "../src/config.ts";
 import { type FencedOneShotOptions, runFencedOneShot } from "../src/core/fenced-one-shot.ts";
 import { closeDb, initDb } from "../src/db/client.ts";
 import { isSafeDocId } from "../src/summaries/sources.ts";
-import { type ClaimRow, type Counts, renderPage, renderReport, renderStart } from "./who-says-what-page.ts";
+import { type ClaimRow, type Counts, many, type Reason, renderPage, renderReport, renderStart } from "./who-says-what-page.ts";
 import {
   type HuginnDoc, type Prompt, type Source,
   checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, parseClaims, parseWays, readerPrompt, readSource, sameWords, stands, waysPrompt,
@@ -95,15 +95,13 @@ function load<T>(file: string): T | null {
 export class Calls {
   private money: string;
   private prices = new Map<string, { max: number; usd?: number }>();
-  private failures = 0;
   private startedWith: number;
-  /** Set to end the run: no new call starts, and answers that are kept can still be read. */
-  stoppedBy: string | null = null;
+  byHand = false;
+  /** The calls of this run that failed. `ended` stays true once enough of them came one after another. */
+  readonly failed = { all: 0, inARow: 0, ended: false, last: "" };
   private underWay = 0;
   /** Called when a call is done. */
   private waiting: (() => void)[] = [];
-  /** What the cheapest call could cost that was not made because the money is short. */
-  private cheapestLeft = Infinity;
 
   constructor(private dir: string, private maxUsd: number, private askModel: AskModel) {
     this.money = path.join(dir, "money.jsonl");
@@ -124,15 +122,17 @@ export class Calls {
     this.startedWith = this.used();
   }
   private used = () => [...this.prices.values()].reduce((sum, p) => sum + (p.usd ?? p.max), 0);
-  counts(): Counts["money"] {
+  /** No new call starts, and answers that are kept can still be read. */
+  get stopped(): boolean {
+    return this.byHand || this.failed.ended;
+  }
+  fits = (max: number) => this.used() + max <= this.maxUsd;
+  counts(): Omit<Counts["money"], "limitReached"> {
     const all = [...this.prices.values()];
     return {
       calls: all.length, withoutPrice: all.filter((p) => p.usd === undefined).length, overThought: all.filter((p) => (p.usd ?? 0) > p.max).length,
-      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd, limitReached: this.shortOfMoney !== null,
+      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd,
     };
-  }
-  get shortOfMoney(): string | null {
-    return this.cheapestLeft === Infinity ? null : `$${this.used().toFixed(2)} of $${this.maxUsd.toFixed(2)} is used, and the cheapest call left could cost $${this.cheapestLeft.toFixed(2)}.`;
   }
   private file(kind: string, model: string, p: Prompt): string {
     return path.join(this.dir, "calls", `${kind}-${createHash("sha256").update(JSON.stringify([model, p.system, p.user])).digest("hex").slice(0, 20)}.json`);
@@ -145,29 +145,26 @@ export class Calls {
     const old = this.kept(kind, model, p);
     if (old !== null) return old;
     const max = mayCost(model, p);
-    const fits = () => this.used() + max <= this.maxUsd;
     // Most of what is held for a call under way comes back when it is done.
-    while (!fits() && this.underWay) await new Promise<void>((done) => this.waiting.push(done));
-    if (this.stoppedBy) throw new Stop(this.stoppedBy);
-    if (!fits()) {
-      this.cheapestLeft = Math.min(this.cheapestLeft, max);
-      throw new Stop(this.shortOfMoney!);
-    }
+    while (!this.fits(max) && this.underWay) await new Promise<void>((done) => this.waiting.push(done));
+    if (this.stopped || !this.fits(max)) throw new Stop(this.stopped ? "The run was stopped." : "The money is short.");
     const id = crypto.randomUUID();
     const note = (line: { max: number; usd?: number }, more: object = {}) => {
       appendFileSync(this.money, `${JSON.stringify({ id, ...line, ...more })}\n`);
       this.prices.set(id, line);
     };
-    note({ max }, { kind, model, at: new Date().toISOString() });
     this.underWay++;
     try {
+      note({ max }, { kind, model, at: new Date().toISOString() });
       const { text, usd } = await this.askModel(kind, model, p);
       if (usd !== null) note({ max, usd });
       if (keep(text)) save(this.file(kind, model, p), { kind, model, text, usd, prompt: p });
-      this.failures = 0;
+      this.failed.inARow = 0;
       return text;
     } catch (err) {
-      if (++this.failures >= FAILURES_IN_A_ROW) this.stoppedBy ??= `${FAILURES_IN_A_ROW} calls failed one after another, the last with: ${message(err)}`;
+      this.failed.all++;
+      this.failed.last = message(err).replace(/\s+/g, " ").trim();
+      if (++this.failed.inARow >= FAILURES_IN_A_ROW) this.failed.ended = true;
       throw err;
     } finally {
       this.underWay--;
@@ -176,12 +173,38 @@ export class Calls {
   }
 }
 
+const PAID = "answers already paid for are used again.";
+
+/** Why calls are left to make. `left` is what each of them could cost. */
+function whyCallsAreLeft(calls: Calls, left: number[]): Reason[] {
+  const { failed } = calls;
+  const { usd, maxUsd } = calls.counts();
+  const tooDear = left.filter((max) => !calls.fits(max));
+  const command = `The same command${tooDear.length ? " with a higher `--max-usd`" : ""}`;
+  const why: Reason[] = [];
+  if (calls.byHand) why.push({ why: "It was stopped by hand.", helps: `${command} goes on where it stopped: ${PAID}` });
+  if (failed.all) {
+    const inARow = failed.ended ? `${failed.all > FAILURES_IN_A_ROW ? `, ${FAILURES_IN_A_ROW} of them` : ""} one after another, which ended the run` : "";
+    why.push({ why: `${many(failed.all, "call")} failed${inARow}. The last one said: "${failed.last}".`, helps: `${command} asks ${failed.all === 1 ? "it" : "them"} again: ${PAID}` });
+  }
+  if (tooDear.length) {
+    const cents = (n: number) => Math.round(n * 100);
+    // Rounded up, and never to a price that would fit beside what is used, as the two are shown.
+    const price = Math.max(Math.ceil(Math.min(...tooDear) * 100), cents(maxUsd) - cents(usd) + 1);
+    why.push({ why: `The money is short: $${usd.toFixed(2)} of $${maxUsd.toFixed(2)} is used, and the cheapest call that does not fit could cost $${(price / 100).toFixed(2)}.`, helps: `A higher \`--max-usd\` is needed: ${PAID}` });
+  }
+  return why;
+}
+
 interface Found {
   ways: string[];
   /** Best first. All of them, so that a later run with more documents goes on in the same list. */
   near: Source[];
   leftOut: Pick<Counts["documents"], "found" | "noTranscript" | "missing" | "sameAddress" | "nothingNear">;
 }
+
+const isWhole = (f: Found | null) => typeof f?.leftOut?.found === "number" && Array.isArray(f.near) && f.near.length > 0
+  && f.near.every((s) => s && [s.collection, s.id, s.title, s.url, s.author, s.cameOut, s.saved, s.text].every((v) => typeof v === "string") && Array.isArray(s.stamps));
 
 /** Search each way of asking, and rank by the places in the searches and by how rare the search words are that a document holds. */
 export async function findDocuments(deps: Pick<TrialDeps, "search" | "readDoc">, ways: string[], words: string[]): Promise<Found> {
@@ -242,47 +265,74 @@ export async function readDocument(o: TrialOptions, s: Source, ask: (kind: strin
   return { rows, broken: parsed?.broken ?? 0, state: answer === null ? "notRead" as const : !parsed ? "unreadable" as const : rows.length ? "withClaims" as const : "withoutClaims" as const };
 }
 
+/** What the folder was run with, or null for one that is new or empty. Any other is refused, and nothing in it is changed. */
+function lastRun(o: TrialOptions): { question: string; documents?: number } | null {
+  const run = path.join(o.out, "question.json");
+  if (!existsSync(run)) {
+    // A run that is just beginning, or was cut off there, has only these.
+    const others = existsSync(o.out) ? readdirSync(o.out).filter((f) => !["lock.db", "lock.db-journal", "question.json.part"].includes(f)) : [];
+    if (others.length) throw new Error(`${o.out} holds other files and no run. Name another folder with --out.`);
+    return null;
+  }
+  const had = load<{ question: string; documents?: number }>(run);
+  if (!had?.question) throw new Error(`${run} cannot be read, so which question the folder is for is not known. Name another folder with --out.`);
+  if (had.question !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
+  return had;
+}
+
+/** The system lets go of it when the process ends, however it ends. */
+function lockFolder(dir: string): Database {
+  const file = path.join(dir, "lock.db");
+  let lock: Database | null = null;
+  try {
+    lock = new Database(file);
+    lock.exec("BEGIN EXCLUSIVE");
+    return lock;
+  } catch (err) {
+    lock?.close();
+    throw new Error((err as { code?: string }).code === "SQLITE_BUSY" ? `Another run is going on in ${dir}.` : `${file}: ${message(err)}`);
+  }
+}
+
 export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortSignal): Promise<Counts> {
   const started = performance.now();
   for (const m of Object.values(o.models)) if (!PRICES[m]) throw new Error(`The price of ${m} is not known here, so what a run costs could not be held.`);
   if (o.models.collect === o.models.last) throw new Error("The two readers must be two different models.");
+  lastRun(o);
   mkdirSync(o.out, { recursive: true });
-  chmodSync(o.out, 0o700);
-  // The system lets go of this when the process ends, however it ends.
-  const lock = new Database(path.join(o.out, "lock.db"));
+  const lock = lockFolder(o.out);
   try {
-    lock.exec("BEGIN EXCLUSIVE");
-  } catch {
-    lock.close();
-    throw new Error(`Another run is going on in ${o.out}.`);
-  }
-  try {
-    const run = path.join(o.out, "question.json");
-    const had = load<{ question: string; documents?: number }>(run);
-    if (existsSync(run) && !had?.question) throw new Error(`${run} cannot be read, so which question the folder is for is not known. Name another folder with --out.`);
-    if (had && had.question !== o.question) throw new Error(`${o.out} holds another question. Name another folder with --out.`);
+    // Again: another run may have begun and ended since.
+    const had = lastRun(o);
+    chmodSync(o.out, 0o700);
     const given = o.documents;
     o = { ...o, documents: Math.max(given, had?.documents ?? 0) };
-    save(run, { question: o.question, documents: o.documents });
+    save(path.join(o.out, "question.json"), { question: o.question, documents: o.documents });
     const calls = new Calls(o.out, o.maxUsd, deps.ask);
-    signal?.addEventListener("abort", () => (calls.stoppedBy ??= "It was stopped by hand."));
+    signal?.addEventListener("abort", () => (calls.byHand = true));
     const list = path.join(o.out, "documents.json");
     let found = load<Found>(list);
-    if (!found?.near?.length) found = null;
+    if (!isWhole(found)) found = null;
 
-    const write = async (error: string | null): Promise<Counts> => {
+    const write = async (ended: Reason | null): Promise<Counts> => {
       const documents = found?.near.slice(0, o.documents) ?? [];
       // One after the other: `places` remembers one long text.
       const done: Awaited<ReturnType<typeof readDocument>>[] = [];
-      for (const s of documents) done.push(await readDocument(o, s, async (...a) => calls.kept(...a)));
+      /** What each call could cost that is still to be made. */
+      const left = found ? [] : [mayCost(o.models.collect, waysPrompt(o.question))];
+      const kept = async (...[kind, model, p]: Parameters<AskModel>) => {
+        const text = calls.kept(kind, model, p);
+        if (text === null) left.push(mayCost(model, p));
+        return text;
+      };
+      for (const s of documents) done.push(await readDocument(o, s, kept));
       const rows = done.flatMap((d) => d.rows);
       const states = (state: (typeof done)[number]["state"]) => done.filter((d) => d.state === state).length;
       const having = (status: ClaimRow["status"]) => rows.filter((r) => r.status === status).length;
       const byRule: Counts["claims"]["byRule"] = {};
       for (const rule of rows.flatMap((r) => r.dropped)) byRule[rule] = (byRule[rule] ?? 0) + 1;
-      const waiting = states("notRead") + having("waiting");
       const counts: Counts = {
-        question: o.question, stoppedBy: error ?? (waiting ? calls.stoppedBy ?? calls.shortOfMoney ?? "Some calls failed." : null), models: o.models,
+        question: o.question, stoppedBy: ended ? [ended] : left.length ? whyCallsAreLeft(calls, left) : null, models: o.models,
         documents: {
           ...(found?.leftOut ?? { found: 0, noTranscript: 0, missing: 0, sameAddress: 0, nothingNear: 0 }), overLimit: (found?.near.length ?? 0) - documents.length,
           withClaims: states("withClaims"), withoutClaims: states("withoutClaims"), unreadable: states("unreadable"), notRead: states("notRead"),
@@ -290,7 +340,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
         claims: { collected: rows.length, kept: having("kept"), dropped: having("dropped"), waiting: having("waiting"), broken: done.reduce((n, d) => n + d.broken, 0), byRule },
         documentsOption: { given, used: o.documents },
         characters: documents.reduce((n, s, i) => n + (done[i]!.state === "notRead" ? 0 : s.text.length), 0),
-        money: calls.counts(), seconds: (performance.now() - started) / 1000,
+        money: { ...calls.counts(), limitReached: !ended && left.some((max) => !calls.fits(max)) }, seconds: (performance.now() - started) / 1000,
       };
       save(path.join(o.out, "claims.json"), { ...counts, ways: found?.ways ?? [], rows });
       save(path.join(o.out, "page.html"), renderPage(counts, rows));
@@ -300,34 +350,39 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
 
     // What stands there while it goes on, and if this process is killed.
     save(path.join(o.out, "report.md"), renderStart(o.question, new Date(), existsSync(path.join(o.out, "page.html"))));
-    let error: string | null = null;
+    const say = (err: unknown) => deps.say(`A call failed: ${message(err)}`);
+    // A call that is not made is an answer that is not there yet: a cheaper one may still fit.
+    const ask = (...a: Parameters<Calls["ask"]>) => calls.ask(...a).catch((err) => { if (err instanceof Stop) return null; throw err; });
+    let ended: Reason | null = null;
     try {
       if (!found) {
         // An answer that cannot be read is not kept, or the next run would read it again.
-        const asked = parseWays(await calls.ask("ways", o.models.collect, waysPrompt(o.question), (t) => parseWays(t) !== null));
-        if (!asked) throw new Error("The other ways of putting the question could not be read, so no documents were chosen.");
-        const now = await findDocuments(deps, [o.question, ...asked.ways], asked.words);
-        found = now;
-        if (!now.near.length) throw new Error("No document that can be read was found.");
-        save(list, now);
+        const answer = (await ask("ways", o.models.collect, waysPrompt(o.question), (t) => parseWays(t) !== null).catch(say)) ?? null;
+        const asked = answer === null ? null : parseWays(answer);
+        if (asked) {
+          const now = await findDocuments(deps, [o.question, ...asked.ways], asked.words);
+          found = now;
+          if (now.near.length) save(list, now);
+          else ended = { why: "No document that can be read was found.", helps: "Put the question in other words, save videos about it, or check `--collections`: the counts below say why documents were left out." };
+        } else if (answer !== null) {
+          ended = { why: "The answer with other ways of putting the question could not be read, so no documents were chosen.", helps: "Put the question in other words, in a folder of its own." };
+        }
       }
-      const documents = found.near.slice(0, o.documents);
-      deps.say(`${documents.length} documents to read, ${documents.reduce((n, s) => n + s.text.length, 0)} characters, of ${found.leftOut.found} found.`);
+      const documents = found?.near.slice(0, o.documents) ?? [];
+      if (found && !ended) deps.say(`${documents.length} documents to read, ${documents.reduce((n, s) => n + s.text.length, 0)} characters, of ${found.leftOut.found} found.`);
       let next = 0;
       const worker = async () => {
-        while (next < documents.length && !calls.stoppedBy) {
+        while (next < documents.length && !calls.stopped) {
           const s = documents[next++]!;
-          // A call that is not made is an answer that is not there yet: a cheaper one may still fit.
-          const ask = (...a: Parameters<AskModel>) => calls.ask(...a).catch((err) => { if (err instanceof Stop) return null; throw err; });
-          await readDocument(o, s, ask).catch((err) => deps.say(`A call failed: ${message(err)}`));
+          await readDocument(o, s, ask).catch(say);
           deps.say(`${next} of ${documents.length} documents begun, $${calls.counts().usd.toFixed(2)} used or held`);
         }
       };
       await Promise.all(Array.from({ length: AT_ONCE }, worker));
     } catch (err) {
-      error = message(err);
+      ended = { why: `The run ended on an error: "${message(err).replace(/\s+/g, " ").trim()}".`, helps: "Put that right first: the same command alone does not help." };
     }
-    return await write(error);
+    return await write(ended);
   } finally {
     lock.close();
   }
