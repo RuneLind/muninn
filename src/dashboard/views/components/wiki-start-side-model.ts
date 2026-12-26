@@ -132,17 +132,17 @@ const pageLink = (relPath: string, title: string, hrefOf: HrefOf) =>
 export function newsHtml(pages: Fetched<readonly WikiListing[]>, today: string, lang: QuestionLanguage, hrefOf: HrefOf): string {
   const w = startSideWords(lang);
   if (pages === "loading" || pages === "failed") return `<h2>${esc(w.news)}</h2><p>${esc(pages === "loading" ? w.newsLoading : w.newsFailed)}</p>`;
-  const names = (label: string, list: WikiListing[]) =>
+  const names = (kind: "added" | "changed", label: string, list: WikiListing[]) =>
     list.length === 0
       ? ""
-      : `<p>${esc(label)}: ${list.slice(0, NEWS_NAMES).map((p) => pageLink(p.relPath, displayTitleOf(p), hrefOf)).join(", ")}` +
+      : `<p data-side-item="${kind}">${esc(label)}: ${list.slice(0, NEWS_NAMES).map((p) => pageLink(p.relPath, displayTitleOf(p), hrefOf)).join(", ")}` +
         `${list.length > NEWS_NAMES ? ` ${esc(w.more(list.length - NEWS_NAMES))}` : ""}</p>`;
   const days = newsDays(pages, today);
   if (days.length === 0) return `<h2>${esc(w.news)}</h2><p>${esc(w.noNews)}</p>`;
   return (
     `<h2>${esc(w.news)}</h2><ol>` +
     days
-      .map((d) => `<li><time datetime="${d.day}">${esc(dayText(d.day, lang, today))}</time>${names(w.added(d.added.length), d.added)}${names(w.changed, d.changed)}</li>`)
+      .map((d) => `<li data-side-item="${d.day}"><time datetime="${d.day}">${esc(dayText(d.day, lang, today))}</time>${names("added", w.added(d.added.length), d.added)}${names("changed", w.changed, d.changed)}</li>`)
       .join("") +
     "</ol>"
   );

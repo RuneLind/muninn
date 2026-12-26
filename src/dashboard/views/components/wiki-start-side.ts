@@ -73,7 +73,7 @@ export function keepingSidePlace(paint: () => void): void {
   if (read && wrap.contains(held)) wrap.scrollTop += held!.getBoundingClientRect().top - top;
 }
 
-/** A new page list arrived while the first page stands: what is new may have changed. */
+/** The page list or its project or Jira filter changed while the first page stands: what is new, or where the links go. */
 export function refreshStartSide(): void {
   const side = configured();
   if (side && held?.isConnected) paint(side);
@@ -88,7 +88,7 @@ function build(side: WikiStartSide): HTMLElement {
   el.addEventListener("click", (e) => {
     if (!(e.target as HTMLElement).closest("[data-note-rest]")) return;
     allNotePages = !allNotePages;
-    paint(side);
+    paint(side, true);
     const again = el.querySelector<HTMLElement>("[data-note-rest]");
     again?.focus({ preventScroll: true });
     // Folded, the page can be shorter than the reader's place in it.
@@ -115,10 +115,15 @@ function place(): void {
   } else if (held.parentElement !== conn) conn.replaceChildren(held);
 }
 
-/** What was last written in a part: an unchanged one keeps its opened lists and its focus. */
+/** What a row or a link of the panel is about: a link in use never becomes one to another page. */
+const itemOf = (el: Element) => el.getAttribute("data-side-item") ?? el.getAttribute("data-relpath");
+
+/** What was last written in a part. */
 const written = new WeakMap<Element, string>();
 
-function paint(side: WikiStartSide): void {
+/** `anew`: the reader folded or unfolded the notes. With the rows kept, the browser puts the scroll back that
+ *  the last fold took away, and the button moves from where it was pressed. */
+function paint(side: WikiStartSide, anew = false): void {
   if (!held) return;
   const lang = railLanguage();
   held.setAttribute("aria-label", startSideWords(lang).region);
@@ -126,13 +131,18 @@ function paint(side: WikiStartSide): void {
     const el = held!.querySelector<HTMLElement>(`[data-side="${part}"]`)!;
     if (written.get(el) === html) return;
     const open = [...el.querySelectorAll("details[open]")].map((d) => d.getAttribute("data-note-page"));
+    const at = el.contains(document.activeElement) ? document.activeElement! : null;
+    const page = (of: Element) => (of.matches("summary") ? of.parentElement!.getAttribute("data-note-page") : of.getAttribute("data-relpath"));
+    const used = at && page(at);
     const now = document.createElement("template");
     now.innerHTML = html;
-    // A late answer: only what differs changes, so a link beside its line keeps the focus, and a press that has begun.
-    if ([el, now.content].every((of) => of.querySelector("[data-side-room]"))) holdDrawn(el)(now.content);
-    else el.replaceChildren(now.content);
+    for (const d of now.content.querySelectorAll("details")) if (open.includes(d.getAttribute("data-note-page"))) d.open = true;
+    // Only what differs changes, so a link in use keeps the focus, and a press that has begun.
+    if (anew) el.replaceChildren(now.content);
+    else holdDrawn(el, itemOf)(now.content);
     written.set(el, html);
-    for (const d of el.querySelectorAll("details")) if (open.includes(d.getAttribute("data-note-page"))) d.open = true;
+    // One that went to another day, list or place on its line can be a new element.
+    if (at && !at.isConnected) [...el.querySelectorAll<HTMLElement>(at.tagName)].find((of) => page(of) === used)?.focus({ preventScroll: true });
   };
   put("notes", side.openNote ? notesHtml(side.openNote, notes.now, allNotePages, lang, deps.hrefOf, notes.late) : "");
   put("news", newsHtml(deps.pages(), localIsoDay(Date.now()), lang, deps.hrefOf));
