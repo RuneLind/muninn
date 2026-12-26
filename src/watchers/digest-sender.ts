@@ -67,10 +67,12 @@ interface DueOwner {
   notice: boolean;
 }
 
-/** What one step did, for its span. A digest of repeats only counts nowhere: nothing was sent. */
+/** What one step did, for its span. A digest of repeats only is not counted: it was not sent. */
 export interface DigestStepResult {
   digests: number;
   notices: number;
+  /** Best saves that Telegram took; absent when none, so without the switch nothing shows. */
+  photos?: number;
   /** Digests and notices that were due and did not get out. */
   failed: number;
   /** The failures' texts, one a line and each once: a later one must not hide an earlier. */
@@ -138,7 +140,10 @@ async function sendDigest(api: DigestApi, botConfig: BotConfig, userId: string, 
   const tasks = slots ? await orLogged(`${botName} briefings ${userId}`, [], () => getScheduledTasksForUser(userId, botName)) : [];
   if (slots && botConfig.alertDigest?.bestSave) {
     const before = clock();
-    if (!inQuietHours(settings, new Date(before))) await sendBestSave(api, botConfig, userId, (at) => latestSlot(slots, timeZone, at), before, framesRoot);
+    if (!inQuietHours(settings, new Date(before)) && (await sendBestSave(api, botConfig, userId, (at) => latestSlot(slots, timeZone, at), before, framesRoot))) {
+      result.photos = (result.photos ?? 0) + 1;
+      pushActivity("system", "Best save sent", botName, userId);
+    }
   }
   // After the reads and right before the claim: an earlier send may have passed a slot or run into quiet hours.
   const now = clock();

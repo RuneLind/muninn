@@ -48,6 +48,21 @@ describe("the opening", () => {
     expect(text.length).toBeGreaterThan(280);
   });
   test("one endless word is cut too", () => expect(read("a".repeat(900))[1]).toHaveLength(300));
+  test.each<[string, string, string]>([
+    ["an initial", "by Nora B.", "Harbour"],
+    ["an initial in quotes", "by «Nora B.»", "Harbour"],
+    ["capitals with full stops", "in the U.S.", "Congress"],
+    ["No. before a number", "with crane No.", "5"],
+  ])("%s is no end", (_, name, next) => {
+    const rest = `${next} ${"crane ".repeat(60)}end.`;
+    expect(read(`The tide turns. A film ${name} ${rest}`)[1]).toBe("The tide turns.");
+    const cut = read(`A film ${name} ${rest}`)[1]!;
+    expect(cut).toStartWith(`A film ${name} ${next} crane`);
+    expect(cut).toEndWith("crane…");
+  });
+  test.each(["The crew says No.", "The crane is called NASA.", "It has 5 m."])("«%s» is an end", (first) => {
+    expect(read(`${first} Then ${"crane ".repeat(60)}end.`)[1]).toBe(first);
+  });
   test("links, bold and code become their words", () => {
     expect(read("The [[Big Crane|crane]] of [[Oslo]] is **very** `tall`, says [Kari](https://example.com/a).")[1]).toBe("The crane of Oslo is very tall, says Kari.");
   });

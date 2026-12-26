@@ -321,6 +321,18 @@ describe("readSlideText", () => {
     expect(await loadSlideText(S, "1", root)).toEqual(new Map([[30, [["kept", 1, 2, 3, 4]]]]));
   });
 
+  test("nothing is written when a slide that was read cannot be looked at any more", async () => {
+    const root = tempRoot();
+    const dir = video(root, "1", [10, 20]);
+    const read: ReadPictures = async (paths) => {
+      rmSync(join(dir, "10.jpg"));
+      symlinkSync("10.jpg", join(dir, "10.jpg")); // a link to itself
+      return namesOnSlides(paths);
+    };
+    await expect(readSlideText(S, "1", read, root)).rejects.toThrow("ELOOP");
+    expect(existsSync(join(dir, "text.json"))).toBe(false);
+  });
+
   // Root reads whatever the permissions say.
   test.skipIf(process.getuid?.() === 0)("nothing is written over a file that cannot be read", async () => {
     const root = tempRoot();
@@ -358,6 +370,7 @@ describe("readWithProgram", () => {
   test.each([
     ["ends with an error", "echo '[]'; echo '[]'; echo broken >&2; exit 3", "the reader ended with code 3: broken"],
     ["answers too few", "echo '[]'", "the reader answered 1 of 2 slides"],
+    ["answers too many", "echo '[]'; echo '[]'; echo '[]'", "the reader answered 3 of 2 slides"],
     ["answers no JSON", "echo '[]'; echo 'The harbour crane'", "the reader's answer is not JSON"],
   ])("fails when it %s, and does not quote the slides", async (_what, script, problem) => {
     expect(await sh(script, ["1", "2"]).catch((err: Error) => err.message)).toBe(problem);

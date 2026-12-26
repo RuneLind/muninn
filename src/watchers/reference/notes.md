@@ -467,8 +467,10 @@ Comparing never costs a digest: an error, a missing vector or 5 seconds without 
 **The best save goes first** (`best-save.ts`, only with `alertDigest.bestSave`; what is best: `src/today/`). When a digest is due, right before its alerts are claimed, the owner gets one silent photo: the best slide of the best video whose source page was added since the slot of their last `watcher:digest` row (at most three days back, 24 hours with none). It counts from the slot because a digest can be refused for a while, and a page added meanwhile has not been looked at. It is stored as `watcher:best-save`, and its link says which video it was, so the same video is not sent again for 14 days.
 
 - One a slot: a refused digest is tried every minute, and each try would else send the next best. So nothing is sent when the slot already has a digest or a photo.
-- The whole step has 3 seconds (`BEST_SAVE_LIMIT_MS`): with the 5 for headlines, a shutdown's 10 still hold the digest. An error or the limit is one warning, and the digest follows.
+- The whole step has 3 seconds (`BEST_SAVE_LIMIT_MS`): with the 5 for headlines, a shutdown's 10 still hold the digest. An error or the limit is one warning, and the digest follows. The warning says «left out» only when the photo surely did not arrive.
 - A photo is tried again only when it surely did not arrive: Telegram refused it with a code under 500, or no connection was made. After a lost connection, a 5xx, an answer that cannot be read or the limit it can have arrived, so this process does not send it again. After a restart only the rows count.
+- The step's result, its span and `/agents` count a photo that Telegram said it took, also when its row is slow or could not be stored, and the activity list gets one line. One whose arrival is not known is not counted. With overlapping ticks only the one that began the step counts it.
+- In a chat turn's and a briefing's prompt (`getRecentAlerts`) the photos of the last 24 hours stand beside the five newest other rows, not among them.
 - A page that cannot be read costs only itself (`loadSaves`): one warning for all of them, with their error codes and no path.
 - It goes out before anyone knows what the digest holds, so a digest of repeats only leaves the photo alone.
 

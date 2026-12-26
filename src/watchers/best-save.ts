@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { GrammyError, HttpError, type Api } from "grammy";
 import { sendTelegramPhoto } from "../bot/telegram-send.ts";
 import type { BotConfig } from "../bots/config.ts";
-import { lastMessageAt, listMessagesSince } from "../db/messages.ts";
+import { BEST_SAVE_SOURCE, lastMessageAt, listMessagesSince } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
 import { loggedError } from "../observability/logged-error.ts";
 import { frameDirFor } from "../summaries/frames.ts";
@@ -19,7 +19,6 @@ import { saveProactive } from "./proactive-row.ts";
 
 const log = getLog("watchers", "best-save");
 
-const SOURCE = "watcher:best-save";
 /** Comparing headlines may take 5 s after this, and a shutdown waits 10 s for all of it. */
 export const BEST_SAVE_LIMIT_MS = 3_000;
 const HOUR_MS = 3_600_000;
@@ -36,20 +35,30 @@ interface Told {
  *  answer is missing can have arrived. */
 const sentHere = new Map<string, Told[]>();
 /** Overlapping ticks share one step, so there is one photo and it stays before the digest. */
-const running = new Map<string, Promise<void>>();
+const running = new Map<string, Promise<boolean>>();
 
 type PhotoApi = Pick<Api, "sendPhoto">;
 
-/** `slotOf` gives the latest slot at a time, for this owner. `framesRoot` is only given by tests. */
-export function sendBestSave(api: PhotoApi, botConfig: BotConfig, userId: string, slotOf: (at: number) => number, now: number, framesRoot?: string): Promise<void> {
+interface Step {
+  signal: AbortSignal;
+  /** "unknown" from the call to Telegram until its answer, and after a failure that tells nothing. */
+  photo: "not arrived" | "unknown" | "arrived";
+}
+
+/** True when Telegram took a photo; for a call that shares another's step false, so it counts once.
+ *  `slotOf` gives the latest slot at a time, for this owner. `framesRoot` is only given by tests. */
+export async function sendBestSave(api: PhotoApi, botConfig: BotConfig, userId: string, slotOf: (at: number) => number, now: number, framesRoot?: string): Promise<boolean> {
   const owner = `${botConfig.name} ${userId}`;
-  const step = running.get(owner) ?? withinLimit(botConfig.name, userId, (signal) => findAndSend(api, botConfig, userId, slotOf, now, signal, framesRoot)).finally(() => running.delete(owner));
+  const shared = running.get(owner);
+  if (shared) return shared.then(() => false);
+  const step = withinLimit(botConfig.name, userId, (s) => findAndSend(api, botConfig, userId, slotOf, now, s, framesRoot)).finally(() => running.delete(owner));
   running.set(owner, step);
   return step;
 }
 
-async function withinLimit(botName: string, userId: string, work: (signal: AbortSignal) => Promise<void>): Promise<void> {
+async function withinLimit(botName: string, userId: string, work: (step: Step) => Promise<void>): Promise<boolean> {
   const giveUp = new AbortController();
+  const step: Step = { signal: giveUp.signal, photo: "not arrived" };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -58,20 +67,24 @@ async function withinLimit(botName: string, userId: string, work: (signal: Abort
     }, BEST_SAVE_LIMIT_MS);
   });
   try {
-    await Promise.race([work(giveUp.signal), limit]);
+    await Promise.race([work(step), limit]);
   } catch (err) {
-    log.warn("The best save for {userId} is left out: {error}", { botName, userId, error: withoutPath(err) });
+    const details = { botName, userId, error: withoutPath(err) };
+    if (step.photo === "arrived") log.warn("The best save sent to {userId} is not stored yet: {error}", details);
+    else if (step.photo === "unknown") log.warn("The best save for {userId} may have arrived: {error}", details);
+    else log.warn("The best save for {userId} is left out: {error}", details);
   } finally {
     clearTimeout(timer);
   }
+  return step.photo === "arrived";
 }
 
-async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig, userId: string, slotOf: (at: number) => number, now: number, signal: AbortSignal, framesRoot?: string): Promise<void> {
+async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig, userId: string, slotOf: (at: number) => number, now: number, step: Step, framesRoot?: string): Promise<void> {
   if (!wikiDir) return;
   const owner = `${botName} ${userId}`;
   const slotAt = slotOf(now);
   const lastDigestAt = await lastMessageAt(userId, botName, "watcher:digest");
-  const rows = await listMessagesSince(userId, botName, SOURCE, now - TOLD_MS);
+  const rows = await listMessagesSince(userId, botName, BEST_SAVE_SOURCE, now - TOLD_MS);
   const here = (sentHere.get(owner) ?? []).filter((t) => t.at >= now - TOLD_MS);
   const told: Told[] = [...rows.map((r) => ({ video: captionVideoKey(r.content), at: r.timestamp })), ...here];
   // One a slot: a refused digest is tried again every minute, and each try would send the next best.
@@ -86,19 +99,24 @@ async function findAndSend(api: PhotoApi, { name: botName, wikiDir }: BotConfig,
   const caption = saveCaption(pick.save, pick.second);
   const name = `${pick.second}.jpg`;
   const bytes = await readFile(join(frameDirFor(video.source, video.id, framesRoot), name));
-  if (signal.aborted) return;
+  if (step.signal.aborted) return;
 
   sentHere.set(owner, [...here, { video: videoKey(video), at: now }]);
+  step.photo = "unknown";
   let messageId: number;
   try {
-    messageId = await sendTelegramPhoto(api, userId, { name, bytes }, caption, { botName, name: "best save" }, { silent: true, signal });
+    messageId = await sendTelegramPhoto(api, userId, { name, bytes }, caption, { botName, name: "best save" }, { silent: true, signal: step.signal });
   } catch (err) {
-    if (didNotArrive(err)) sentHere.set(owner, here);
+    if (didNotArrive(err)) {
+      sentHere.set(owner, here);
+      step.photo = "not arrived";
+    }
     throw err;
   }
+  step.photo = "arrived";
   log.info("Best save sent to {userId}", { botName, userId });
   try {
-    await saveProactive(botName, userId, caption, SOURCE, messageId);
+    await saveProactive(botName, userId, caption, BEST_SAVE_SOURCE, messageId);
   } catch (err) {
     log.warn("The best save sent to {userId} could not be stored: {error}", { botName, userId, error: withoutPath(err) });
   }

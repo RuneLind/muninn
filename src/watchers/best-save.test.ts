@@ -1,5 +1,5 @@
 /** `alertDigest.bestSave` through the digest step: the real test database, made-up pages and slides, a stand-in for Telegram. */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import type { InsertWikiProposalParams, WikiProposalSourceDoc } from "../db/wiki
 import { SHUTDOWN_TICK_WAIT_MS } from "../scheduler/runner.ts";
 import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "../summaries/frames.ts";
 import { readSlideText, type ReadLine } from "../summaries/slide-text.ts";
+import { activityLog } from "../observability/activity-log.ts";
 import { makeWatcher } from "../test/fixtures.ts";
 import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
@@ -22,7 +23,7 @@ import { testTempDirSync } from "../test/temp-dir.ts";
 import * as saves from "../today/saves.ts";
 import { BEST_SAVE_LIMIT_MS } from "./best-save.ts";
 import { COMPARE_LIMIT_MS } from "./digest-stories.ts";
-import { sendDueDigests } from "./digest-sender.ts";
+import { sendDueDigests, type DigestStepResult } from "./digest-sender.ts";
 
 setupTestDb();
 
@@ -44,6 +45,8 @@ let photo: (signal?: AbortSignal) => Promise<void>;
 /** Runs when the photo has arrived, before the call has its answer. */
 let arrived: () => void;
 let message: () => void;
+let activity: string[];
+afterAll(activityLog.subscribe((e) => activity.push(`${e.botName} ${e.userId} ${e.type}: ${e.text}`)));
 const api = {
   sendMessage: async (_: string, text: string, opts?: { disable_notification?: boolean }) => {
     message();
@@ -67,6 +70,7 @@ beforeEach(() => {
   [root, wikiDir] = [join(dir, "frames"), join(dir, "wiki")];
   botName = `harbourbot${++botNo}`; // what the step remembers is by bot
   sent = [];
+  activity = [];
   photo = async () => {};
   arrived = () => {};
   message = () => {};
@@ -97,16 +101,17 @@ async function told(source: string, at: number, content = "earlier"): Promise<vo
   await getDb()`UPDATE messages SET created_at = ${new Date(at)} WHERE id = ${id}`;
 }
 /** One alert that waits, and one digest step at `now`. Rows are stored as at `now`. */
-async function digest(now = NOW, b = bot()): Promise<void> {
+async function digest(now = NOW, b = bot()): Promise<DigestStepResult> {
   const w = makeWatcher({ userId: USER, botName, name: "Harbour mail" });
   const id = await saveWatcher(w);
   await heldAlerts.holdAlerts({ ...w, id }, [{ id: `a${now}`, summary: "Berth 4", urgency: "low" }]);
   await getDb()`UPDATE held_alerts SET queued_at = ${new Date(now - 60_000)} WHERE watcher_id = ${id}`;
-  await step(now, b);
+  return step(now, b);
 }
-async function step(now: number, b = bot()): Promise<void> {
-  await sendDueDigests(api, b, () => now, undefined, root);
+async function step(now: number, b = bot()): Promise<DigestStepResult> {
+  const result = await sendDueDigests(api, b, () => now, undefined, root);
   await getDb()`UPDATE messages SET created_at = ${new Date(now)} WHERE created_at > ${new Date(june(30, "00:00"))}`;
+  return result;
 }
 /** What went out, in order: a photo by its page's title, the digest as "digest". */
 const order = () => sent.map((s) => (s.photo ? /<b>(.*?)<\/b>/.exec(s.text)![1] : "digest"));
@@ -179,9 +184,65 @@ describe("before the digest", () => {
     await save("Cranes");
     const queries = [spyOn(messages, "lastMessageAt"), spyOn(messages, "listMessagesSince"), spyOn(proposals, "listSourcePagesAdded")];
     spies.push(...queries);
-    await digest(NOW, bot(over));
+    expect(await digest(NOW, bot(over))).toStrictEqual({ digests: 1, notices: 0, failed: 0 });
     expect(order()).toEqual(["digest"]);
+    expect(activity.join()).not.toMatch(/best save/i);
     expect(queries.map((q) => q.mock.calls.length)).toEqual([0, 0, 0]);
+  });
+});
+
+/** The step's own limit passes in 300 ms instead of 3 s. */
+const shortLimit = () => {
+  const real = globalThis.setTimeout;
+  spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => real(run, ms === BEST_SAVE_LIMIT_MS ? 300 : ms, ...rest)) as typeof setTimeout));
+};
+/** Storing the photo's row does this first. */
+const beforeRow = (wait: () => Promise<unknown>) => {
+  const real = messages.saveMessage;
+  spies.push(spyOn(messages, "saveMessage").mockImplementation(async (m) => { if (m.source === "watcher:best-save") await wait(); return real(m); }));
+};
+
+describe("what is said and counted", () => {
+  const line = () => `${botName} ${USER} system: Best save sent`;
+  test("a photo and its digest, each once", async () => {
+    await save("Cranes");
+    expect(await digest()).toStrictEqual({ digests: 1, notices: 0, failed: 0, photos: 1 });
+    expect(activity).toEqual([line(), `${botName} ${USER} system: Alert digest sent: 1 alert(s)`]);
+  });
+  test("a photo whose digest is refused", async () => {
+    await save("Cranes");
+    message = () => { throw refusal(); };
+    expect(await digest()).toMatchObject({ digests: 0, photos: 1 });
+    expect(await step(NOW + 60_000)).not.toHaveProperty("photos");
+    expect(activity).toEqual([line()]);
+  });
+  test("two steps at once count it once", async () => {
+    await save("Cranes");
+    photo = () => Bun.sleep(200);
+    const load = spyOn(messages, "lastMessageAt");
+    spies.push(load);
+    const results = await Promise.all([digest(), digest(NOW + 1)]);
+    expect(load).toHaveBeenCalledTimes(1); // they did share the step
+    expect(results.map((r) => r.photos ?? 0).sort()).toEqual([0, 1]);
+    expect(activity.filter((a) => a === line())).toHaveLength(1);
+  });
+  test("its row is slow: it was sent, and that is counted and said", async () => {
+    await save("Cranes");
+    shortLimit();
+    beforeRow(() => Bun.sleep(600));
+    let result: DigestStepResult | undefined;
+    const log = await loggedOn("default", async () => { result = await digest(); });
+    expect(result!.photos).toBe(1);
+    expect(activity).toContain(line());
+    expect(log).toContain(`The best save sent to ${USER} is not stored yet: not done in 3 s`);
+    expect(log).not.toMatch(/left out|may have arrived/);
+    await Bun.sleep(500);
+    expect(await stored()).toHaveLength(1);
+  });
+  test("its row cannot be stored: it is counted", async () => {
+    await save("Cranes");
+    beforeRow(() => Promise.reject(new Error("invented")));
+    expect((await digest()).photos).toBe(1);
   });
 });
 
@@ -285,8 +346,7 @@ describe("once", () => {
 
   test("a row that cannot be written: said in the log, and not sent again", async () => {
     await save("Cranes");
-    const real = messages.saveMessage;
-    spies.push(spyOn(messages, "saveMessage").mockImplementation((m) => (m.source === "watcher:best-save" ? Promise.reject(new Error("invented")) : real(m))));
+    beforeRow(() => Promise.reject(new Error("invented")));
     message = () => { throw refusal(); };
     const log = await loggedOn("default", () => digest());
     expect(log).toContain("could not be stored: invented");
@@ -304,7 +364,9 @@ describe("once", () => {
     await save("Cranes");
     photo = async () => { throw error(); };
     message = () => { throw error(); };
-    await digest();
+    const log = await loggedOn("default", async () => expect(await digest()).not.toHaveProperty("photos"));
+    expect(log).toContain(`The best save for ${USER} is left out: `);
+    expect(log).not.toMatch(/may have arrived|Cranes/);
     await step(NOW + 60_000);
     [photo, message] = [async () => {}, () => {}];
     await step(NOW + 120_000);
@@ -319,7 +381,10 @@ describe("once", () => {
     await save("Cranes");
     arrived = () => { throw error(); };
     message = () => { throw error(); };
-    await digest();
+    const log = await loggedOn("default", async () => expect(await digest()).not.toHaveProperty("photos"));
+    expect(log.match(new RegExp(`The best save for ${USER} may have arrived: `, "g"))).toHaveLength(1);
+    expect(log).not.toMatch(/left out|Cranes/);
+    expect(activity).toEqual([]);
     await step(NOW + 60_000);
     await step(NOW + 120_000);
     expect(order()).toEqual(["Cranes"]);
@@ -335,7 +400,7 @@ describe("it never costs a digest", () => {
     ["the last digest cannot be read", () => spies.push(spyOn(messages, "lastMessageAt").mockImplementation(broken))],
     ["the earlier photos cannot be read", () => spies.push(spyOn(messages, "listMessagesSince").mockImplementation(broken))],
     ["the saves cannot be read", () => spies.push(spyOn(proposals, "listSourcePagesAdded").mockImplementation(broken))],
-    ["Telegram refuses the photo", () => (photo = broken)],
+    ["Telegram refuses the photo", () => (photo = () => Promise.reject(refusal()))],
   ])("%s: one warning without the title, and the digest", async (_, breakIt) => {
     await save("Cranes");
     await breakIt();
@@ -378,11 +443,6 @@ describe("it never costs a digest", () => {
     expect(log).not.toMatch(/Tides|Locks/);
   });
 
-  /** The step's own limit passes in 300 ms instead of 3 s. */
-  const shortLimit = () => {
-    const real = globalThis.setTimeout;
-    spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => real(run, ms === BEST_SAVE_LIMIT_MS ? 300 : ms, ...rest)) as typeof setTimeout));
-  };
   test("the limit leaves a shutdown time for the digest", () => expect(BEST_SAVE_LIMIT_MS + COMPARE_LIMIT_MS).toBeLessThanOrEqual(SHUTDOWN_TICK_WAIT_MS - 2000));
 
   test.each<[string, boolean]>([["ends when it is given up", true], ["ignores that", false]])("Telegram never answers and the call %s: the digest after the limit, one warning, no second photo", async (_, heeds) => {
@@ -395,9 +455,10 @@ describe("it never costs a digest", () => {
     };
     message = () => { throw refusal(); };
     const started = performance.now();
-    const log = await loggedOn("default", () => digest());
+    const log = await loggedOn("default", async () => expect(await digest()).not.toHaveProperty("photos"));
     expect(performance.now() - started).toBeWithin(290, 2000);
-    expect(log.match(/is left out: not done in 3 s/g)).toHaveLength(1);
+    expect(log.match(/may have arrived: not done in 3 s/g)).toHaveLength(1);
+    expect(log).not.toContain("left out");
     message = () => {};
     await step(june(10, "20:00"));
     expect(order()).toEqual(["digest"]);
@@ -409,7 +470,7 @@ describe("it never costs a digest", () => {
     shortLimit();
     const real = proposals.listSourcePagesAdded;
     spies.push(spyOn(proposals, "listSourcePagesAdded").mockImplementation(async (...a) => { await Bun.sleep(400); return real(...a); }));
-    await digest();
+    expect(await loggedOn("default", () => digest())).toContain("is left out: not done in 3 s");
     await Bun.sleep(400);
     expect(order()).toEqual(["digest"]);
   });

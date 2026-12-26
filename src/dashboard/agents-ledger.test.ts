@@ -141,6 +141,8 @@ describe("a row", () => {
     expect(row.cells).toBeUndefined();
     expect(ledgerRows([run({ name: "alert_digests", attributes: { digests: 1, notices: 0 } })])[0]!.output)
       .toEqual([{ count: 1, unit: "digests" }, { count: 0, unit: "notices" }]);
+    expect(ledgerRows([{ digests: 0, notices: 0, photos: 1 }, { digests: 1, notices: 0 }].map((attributes) => run({ name: "alert_digests", attributes })))[0]!.output)
+      .toEqual([{ count: 1, unit: "digests" }, { count: 0, unit: "notices" }, { count: 1, unit: "photos" }]);
   });
 
   test("a strip keeps the newest 500 runs", () => {
