@@ -34,8 +34,11 @@ export function registerSearchRoutes(app: Hono, config: Config): void {
     const limit = c.req.query("limit");
     if (limit) params.set("limit", limit);
     const collections = c.req.queries("collection");
-    if (collections) {
+    if (collections?.length) {
       for (const col of collections) params.append("collection", col);
+    } else {
+      // huginn reranks each collection in turn: over all of them it outlasts the timeout below.
+      params.set("rerank", "false");
     }
 
     return knowledgeApiHandler(c, KNOWLEDGE_API_URL, `/api/search?${params}`, 10000);
