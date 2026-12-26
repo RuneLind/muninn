@@ -106,15 +106,16 @@ test.beforeAll(async () => {
   await sql`INSERT INTO haiku_usage (source, bot_name, input_tokens, output_tokens, created_at) VALUES
     ('memory', ${MILL}, 100000, 100000, now()),
     ('watcher-email', ${MILL}, 900000, 100000, now())`;
-  // Written in this order, each at its own moment. The page shows the 50 newest events of all bots, so
-  // rows with an older time would be pushed out by what the spec before this one has just written.
-  const event = (bot: string, type: string, text: string) => sql!`
-    INSERT INTO activity_log (type, bot_name, text, created_at) VALUES (${type}, ${bot}, ${text}, clock_timestamp())`;
-  await event(HARBOUR, "message_in", "Harbour one");
-  await event(MEADOW, "system", "Meadow one");
-  await event(HARBOUR, "message_out", "Harbour two");
-  await event(MEADOW, "message_in", "Meadow two");
-  await event(HARBOUR, "system", "Harbour three");
+  // The page shows the 50 newest events of all bots: were these older, the rows that the spec before this
+  // one has just written would push them out. The time is this machine's, as for the server's own events.
+  const written = Date.now();
+  const event = (bot: string, type: string, text: string, msAgo: number) => sql!`
+    INSERT INTO activity_log (type, bot_name, text, created_at) VALUES (${type}, ${bot}, ${text}, ${new Date(written - msAgo)})`;
+  await event(HARBOUR, "message_in", "Harbour one", 5);
+  await event(MEADOW, "system", "Meadow one", 4);
+  await event(HARBOUR, "message_out", "Harbour two", 3);
+  await event(MEADOW, "message_in", "Meadow two", 2);
+  await event(HARBOUR, "system", "Harbour three", 1);
   await start();
 });
 
