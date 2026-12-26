@@ -201,7 +201,7 @@ export function searchTraceDetailStyles(): string {
     }
     .stt-conf-best { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--status-cyan); }
     .stt-conf-thr  { position: absolute; top: 4px; bottom: 4px; width: 2px; background: var(--status-warning); }
-    .stt-conf-noise{ position: absolute; top: 8px; bottom: 8px; width: 2px; background: var(--text-dim); }
+    .stt-conf-noise{ position: absolute; top: 8px; bottom: 8px; width: 2px; background: var(--text-disabled); }
     /* Inline marker labels — sit just under the bar, anchored to the marker.
        translateX(-50%) centers under the line; left/right edge variants flip
        the anchor so labels at 0% / 100% don't overflow the bar. */
@@ -252,7 +252,7 @@ export function searchTraceDetailStyles(): string {
     }
     .stt-conf-leg-best::before  { background: var(--status-cyan); }
     .stt-conf-leg-thr::before   { background: var(--status-warning); }
-    .stt-conf-leg-noise::before { background: var(--text-dim); }
+    .stt-conf-leg-noise::before { background: var(--text-disabled); }
 
     /* Inline help icon — tooltip-only, no popover */
     .stt-help {

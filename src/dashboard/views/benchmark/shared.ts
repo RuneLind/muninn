@@ -743,7 +743,7 @@ export const BENCHMARK_STYLES = `
     background: var(--accent);
   }
   .lw-bar.kind-tool { background: var(--status-info); }
-  .lw-bar.kind-event { background: var(--text-faint); }
+  .lw-bar.kind-event { background: var(--text-disabled); }
   .lw-bar.status-error { background: var(--status-error); }
   .lw-bar.running { background: repeating-linear-gradient(45deg, var(--accent) 0 6px, color-mix(in srgb, var(--accent) 60%, transparent) 6px 12px); }
   .lw-duration {

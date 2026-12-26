@@ -1534,7 +1534,7 @@ export function questionTableCss(scope: string): string {
     ${scope} .qv-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2rem 1rem; }
     ${scope} .qv-title, ${scope} .qv-h { font-weight: 600; }
     ${scope} .qv-keys { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.85em; color: var(--text-soft); }
-    ${scope} .qv-dot { display: inline-block; width: 0.75rem; height: 0.75rem; box-sizing: border-box; border-radius: 3px; border: 2px solid var(--text-muted); vertical-align: -0.05rem; }
+    ${scope} .qv-dot { display: inline-block; width: 0.75rem; height: 0.75rem; box-sizing: border-box; border-radius: 3px; border: 2px solid var(--text-faint); vertical-align: -0.05rem; }
     /* Its own box scrolls sideways when the steps do not fit, never the page. The
        padding keeps a step's focus ring inside it, and the last column is the shadow's. */
     ${scope} .qv-strip {
@@ -1557,7 +1557,7 @@ export function questionTableCss(scope: string): string {
     ${scope} .qv-strip::after { grid-column: -2 / -1; }
     ${scope} .qv-step {
       grid-row: 1; min-width: 0; box-sizing: border-box; padding: 0.3rem 0.45rem; border-radius: 6px; font-size: 0.85em; line-height: 1.3;
-      overflow-wrap: break-word; border: 2px solid var(--text-muted); background: var(--bg-panel);
+      overflow-wrap: break-word; border: 2px solid var(--text-faint); background: var(--bg-panel);
     }
     ${scope} .qv-on { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
     ${scope} .qv-on :is(a, code) { color: inherit; background: none; }
@@ -1606,14 +1606,14 @@ export function pageChainCss(scope: string): string {
       text-align: center; padding: 0 0.2rem; font-size: 0.85em; line-height: 1.3; margin: 0;
     }
     ${s} .pc-stop::before {
-      /* --text-dim, not --border-secondary: that drew 1.34:1 on the dark panel; dim clears 3:1 in both themes. */
-      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--text-dim);
+      /* --text-disabled, not --border-secondary: that drew 1.34:1 on the dark panel; this clears 3:1 in every theme. */
+      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--text-disabled);
     }
     ${s} .pc-stop:first-child::before { left: 50%; }
     ${s} .pc-stop:last-child::before { right: 50%; }
     ${s} .pc-dot {
       position: relative; flex: none; width: 0.8rem; height: 0.8rem; border-radius: 50%; margin-bottom: 0.3rem;
-      background: var(--text-muted);
+      background: var(--text-faint);
     }
     ${s} .pc-stop.pc-s-in-flight > .pc-dot { background: var(--accent); }
     ${s} .pc-stop.pc-s-blocked > .pc-dot { background: var(--status-warning); }
@@ -1686,7 +1686,7 @@ export function ruleTreeCss(scope: string): string {
       border: 1px solid transparent; color: var(--text-primary); overflow-wrap: anywhere;
     }
     ${s} .rt-edge { color: var(--text-secondary); }
-    ${s} .rt-leaf > .rt-row { border-color: var(--text-muted); border-inline-start-width: 4px; background: var(--bg-surface); }
+    ${s} .rt-leaf > .rt-row { border-color: var(--text-faint); border-inline-start-width: 4px; background: var(--bg-surface); }
     ${s} .rt-tone-good > .rt-row { border-inline-start-color: var(--tone-good); background: var(--tint-success); }
     ${s} .rt-tone-warn > .rt-row { border-inline-start-color: var(--tone-warn); background: var(--tint-warning); }
     ${s} .rt-tone-info > .rt-row { border-inline-start-color: var(--tone-info); background: var(--tint-info); }

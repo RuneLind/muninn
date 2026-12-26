@@ -173,7 +173,7 @@ export function sumCandidatesStyles(): string {
       font-size: 12px;
       line-height: 1;
       cursor: help;
-      color: var(--ink-warning);
+      color: var(--status-warning);
     }
     .candidate-author-badge[data-tier="top1"] { color: var(--ink-success); }
     /* "post ↗" — the announcing tweet on a destination-keyed x-link row, whose title

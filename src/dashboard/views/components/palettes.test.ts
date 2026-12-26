@@ -5,6 +5,7 @@ import { contrastRatio, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts
 import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
 import { THEME_KEY, themeChoices, themeInitScript, themeToggleHtml, themeToggleScript } from "./theme.ts";
 import { baseTokenNames, SHARED_STYLES, themeTokenStyles } from "../shared-styles.ts";
+import { diagramClassStyles } from "../../../format/diagram-styles.ts";
 import { chatStyles } from "../../../chat/views/components/chat-styles.ts";
 
 /** Run the real init script against a stub localStorage and <html>. */
@@ -174,9 +175,11 @@ function parseHex(value: string): Rgba {
   return c;
 }
 type Tokens = Record<string, string>;
-/** A token's colour, through `var(--other)`. */
+/** A token's colour, through `var(--other)` and a mix of two tokens. */
 function colorOf(tokens: Tokens, name: string): Rgba {
   const value = tokens[name] ?? "";
+  const mixed = /^color-mix\(in srgb, var\((--[a-z0-9-]+)\) (\d+)%, var\((--[a-z0-9-]+)\)\)$/.exec(value);
+  if (mixed) return chip(tokens, mixed[1]!, Number(mixed[2]) / 100, mixed[3]!);
   const ref = /^var\((--[a-z0-9-]+)\)$/.exec(value);
   return ref ? colorOf(tokens, ref[1]!) : parseHex(value);
 }
@@ -299,10 +302,16 @@ describe("letters in a status colour", () => {
 
 // --status-* is for marks: as letters it is too pale in the light themes.
 describe("no letters are painted with a --status-* token", () => {
-  /** Rules where `color:` only drives a drawn mark, through currentColor. */
+  /** Rules where `color:` paints a mark: a drawing through currentColor, or one amber character that stands alone. */
   const MARKS: { file: string; rule: RegExp; why: string }[] = [
-    { file: "dashboard/views/wiki-page.ts", rule: /\.wiki-type-icon\.ti-/, why: "the page type's icon, in the colour of the type's dot" },
-    { file: "format/diagram-styles.ts", rule: /"\.s-/, why: "the small symbol on a diagram box, in the colour of the box's edge" },
+    { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-type-icon\.ti-[a-z]+$/, why: "the page type's icon, in the colour of the type's dot" },
+    { file: "format/diagram-styles.ts", rule: /^\[ "\.s-[a-z]+",/, why: "the small symbol on a diagram box, in the colour of the box's edge" },
+    { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-pin$/, why: "the star of a pinned page" },
+    { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-followup-flag$/, why: "the flag of a page with open follow-ups" },
+    { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-list-meta\.changed-since::after$/, why: "the dot after a worked date in the list" },
+    { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-rel-meta \.wiki-rel-age\.changed-since::after$/, why: "the same dot on a related page" },
+    { file: "dashboard/views/components/wiki-mirror-status.ts", rule: /^\.wiki-mirror-status-mark$/, why: "the warning triangle before the mirror's line" },
+    { file: "dashboard/views/components/sum-candidates.ts", rule: /^\.candidate-author-badge$/, why: "the open star of an author in the top 5 %" },
   ];
   const root = new URL("../../../", import.meta.url).pathname;
   const files = [...new Glob("**/*.ts").scanSync(root)].filter((f) => !/\.test\.ts$/.test(f)).sort();
@@ -311,14 +320,26 @@ describe("no letters are painted with a --status-* token", () => {
   // a name a script sets to a token, unless it is named as an ink (`--pb-pri-ink`).
   const ALIAS = [/(--(?!status-|ink-|tone-)[\w-]+): (?:var|color-mix)\([^;}"'`]*--status-/g, /setProperty\("(--[\w-]+(?<!-ink))", `var\(/g];
   const aliases = new Set(texts.flatMap(({ text }) => ALIAS.flatMap((re) => [...text.matchAll(re)].map((m) => m[1]!))));
+  /** The selector of the rule around `at`; in a list of rules (`["sel", "body"]`), the entry up to `at`. */
+  const ruleAt = (text: string, at: number) => {
+    const open = Math.max(text.lastIndexOf("{", at), text.lastIndexOf("[", at));
+    const own = text[open] === "[" ? text.slice(open, at) : text.slice(0, open).split(/[{};`]|\*\//).at(-1)!;
+    return own.replace(/\s+/g, " ").trim();
+  };
   // The value of a `color:` declaration, or a script's `color = …;`.
   const COLOUR = /(?<![\w-])color(?:\s*:[^;}"'`]*|\s*=(?!=)[^;]*)/g;
-  const hits = texts.flatMap(({ file, text }) =>
+  const hitsIn = ({ file, text }: { file: string; text: string }) =>
     [...text.matchAll(COLOUR)]
       .filter((m) => /--status-/.test(m[0]) || [...m[0].matchAll(/var\((--[\w-]+)/g)].some((v) => aliases.has(v[1]!)))
-      .map((m) => ({ file, near: text.slice(Math.max(0, text.lastIndexOf("\n", text.lastIndexOf("\n", m.index) - 1)), m.index + m[0].length).trim() })),
-  );
-  const excused = (h: (typeof hits)[number]) => MARKS.find((m) => m.file === h.file && m.rule.test(h.near));
+      .map((m) => ({ file, rule: ruleAt(text, m.index), near: text.slice(Math.max(0, text.lastIndexOf("\n", text.lastIndexOf("\n", m.index) - 1)), m.index + m[0].length).trim() }));
+  const hits = texts.flatMap(hitsIn);
+  const excused = (h: (typeof hits)[number]) => MARKS.find((m) => m.file === h.file && m.rule.test(h.rule));
+
+  test("a listed mark excuses its own rule only", () => {
+    const css = [".wiki-pin { color: var(--status-warning); }", ".next { color: var(--status-warning); }", ".wiki-pin b { color: var(--status-warning); }"];
+    const found = hitsIn({ file: "dashboard/views/wiki-page.ts", text: css.join("\n") });
+    expect(found.filter((h) => !excused(h)).map((h) => h.rule)).toEqual([".next", ".wiki-pin b"]);
+  });
 
   test("outside the listed marks", () => {
     expect(hits.filter((h) => !excused(h)).map((h) => `${h.file}: ${h.near}`)).toEqual([]);
@@ -329,10 +350,89 @@ describe("no letters are painted with a --status-* token", () => {
   });
 });
 
+test("the tick on a copied code block keeps the mark's green", () => {
+  expect(ruleOf(SHARED_STYLES, ".fence-copy.is-done svg")).toContain("stroke: var(--status-success);");
+});
+
+// A grey that says "nothing special" stays behind the colours it stands beside.
+describe("a grey mark is weaker than a coloured one", () => {
+  const wiki = source("../wiki-page.ts");
+  const css = {
+    wiki,
+    card: source("./wiki-head-card.ts"),
+    header: source("./wiki-quiet-header.ts"),
+    format: source("../../../format/component-styles.ts"),
+    story: source("../../../format/story-view.ts"),
+    trace: source("./search-trace-detail.ts"),
+    memory: source("./memory-panel.ts"),
+    gardener: source("../wiki-gardener-page.ts"),
+    ledger: source("./agents-ledger-section.ts"),
+    bench: source("../benchmark/shared.ts"),
+    chat: chatStyles(),
+    diagram: diagramClassStyles("${s}"),
+  };
+  /** Mark, the coloured token beside it, and the surface when it is not the panel. */
+  const GREY_MARKS: [keyof typeof css, string, string, string?][] = [
+    ["card", ".wiki-hc-cell", "--accent-light"],
+    ["card", ".wiki-hc-spark i.lvl-0", "--accent-light"],
+    ["format", ".pc-dot", "--accent-light"],
+    ["format", ".pc-stop::before", "--accent"],
+    ["format", ".rt-leaf > .rt-row", "--tone-warn"],
+    ["format", ".qv-dot", "--accent-light"],
+    ["format", ".qv-step", "--accent-light"],
+    ["story", ".st-lines path, ${s} .st-line path", "--accent"],
+    ["story", ".st-lines .st-head", "--accent"],
+    ["story", '${off(".st-box", " > rect")}', "--accent"],
+    ["header", ".wiki-sl-dot", "--accent"],
+    ["wiki", ".wiki-status-dot", "--accent"],
+    ["wiki", ".wiki-shelf-dot.st-quiet", "--tone-good"],
+    ["wiki", ".wiki-type-icon", "--accent"],
+    ["wiki", ".wiki-type-icon.ti-note", "--accent"],
+    ["wiki", ".wiki-type-dot", "--accent"],
+    ["wiki", ".wiki-atlas-swatch", "--accent"],
+    ["wiki", ".type-note", "--accent"],
+    ["wiki", ".mini-dot", "--accent"],
+    ["wiki", "circle.t-note", "--accent"],
+    ["wiki", ".wiki-atlas-step.ghost .wiki-atlas-num", "--accent"],
+    ["wiki", ".wiki-atlas-gap", "--accent"],
+    ["memory", ".mg-goal-dot.cancelled", "--accent"],
+    ["gardener", ".gard-backlog .bk-meter-fill", "--accent"],
+    ["ledger", ".lg-slept", "--status-error"],
+    ["trace", ".stt-conf-noise", "--status-cyan", "--bg-inset"],
+    ["trace", ".stt-conf-leg-noise::before", "--status-cyan", "--bg-inset"],
+    ["bench", ".lw-bar.kind-event", "--accent"],
+    ["chat", ".thread-item-dot", "--accent"],
+    ["chat", ".jira-card-pending", "--accent-light", "--bg-surface"],
+    ["diagram", ".a-default", "--status-magenta", "--bg-surface"],
+    ["diagram", ".m-default", "--status-magenta", "--bg-surface"],
+    ["diagram", ".c-external", "--status-magenta", "--bg-surface"],
+    ["diagram", ".s-external", "--status-magenta", "--bg-surface"],
+  ];
+  /** The grey a rule paints its mark with. */
+  const greyOf = (text: string, selector: string) => {
+    const body = new RegExp(`\\n\\s*(?:\\$\\{\\w+\\} )?${RegExp.escape(selector)} ?\\{([^}]*)`).exec(`\n${text}`)?.[1] ?? "";
+    const grey = /(?:background|border(?:-[a-z-]+)?|stroke|fill|color|--sc): (?:[\d.]+px [a-z]+ )?var\((--text-[a-z]+)\)/.exec(body)?.[1];
+    if (!grey) throw new Error(`no grey in ${selector} {${body}`);
+    return grey;
+  };
+
+  for (const { id, tokens } of THEME_SETS) {
+    test(`${id}: beside the colour it was weaker than`, () => {
+      expect(GREY_MARKS.flatMap(([file, selector, than, ground = "--bg-panel"]) => {
+        const [grey, coloured] = [greyOf(css[file], selector), than].map((t) => contrastRatio(colorOf(tokens, t), colorOf(tokens, ground)));
+        return grey! < coloured! ? [] : [`${selector}: ${grey!.toFixed(2)}, ${than} ${coloured!.toFixed(2)}`];
+      })).toEqual([]);
+    });
+  }
+});
+
 describe("letters on a fill of their own", () => {
   const band = ["", "-name", "-model", "-time"].map((part) => `.msg-head${part}`);
   const plans = source("../plans-page.ts");
   const gardener = source("../wiki-gardener-page.ts");
+  /** The page's tokens with the plan board's own names. */
+  const board = (tokens: Tokens): Tokens =>
+    ({ ...tokens, ...Object.fromEntries([...plans.matchAll(/(--pb-[\w-]+): (var\([^)]+\));/g)].map((m) => [m[1]!, m[2]!])) });
 
   test("the band above a chat message is painted with --bg-elevated", () => {
     expect(ruleOf(chatStyles(), ".msg-head")).toContain("background: var(--bg-elevated);");
@@ -343,8 +443,13 @@ describe("letters on a fill of their own", () => {
       expect(under(4.5, band.map((sel) => ({ name: sel, ink: inkOf(tokens, ruleOf(chatStyles(), sel)), ground: colorOf(tokens, "--bg-elevated") })))).toEqual([]);
     });
 
+    test(`${id}: P3 is the weakest of P0, P2 and P3 on the plan board`, () => {
+      const [p0, p2, p3] = ["p0", "p2", "p3"].map((p) => contrastRatio(colorOf(board(tokens), `--pb-${p}`), colorOf(tokens, "--bg-panel")));
+      expect(p3!).toBeLessThan(Math.min(p0!, p2!));
+    });
+
     test(`${id}: the plan board's priorities, on the pill and the pressed button`, () => {
-      const page = { ...tokens, ...Object.fromEntries([...plans.matchAll(/(--pb-[\w-]+): (var\([^)]+\));/g)].map((m) => [m[1]!, m[2]!])) };
+      const page = board(tokens);
       expect(under(4.5, [".pb-pri", '.pb-priset button[aria-pressed="true"]'].flatMap((sel) =>
         ["p0", "p1", "p2", "p3"].map((p) => ({
           name: `${p} on ${sel}`,
@@ -352,6 +457,12 @@ describe("letters on a fill of their own", () => {
           ground: colorOf(page, `--pb-${p}`),
         })),
       ))).toEqual([]);
+    });
+
+    test(`${id}: the number of an atlas step that is not in this view`, () => {
+      const rule = ruleOf(source("../wiki-page.ts"), ".wiki-atlas-step.ghost .wiki-atlas-num");
+      const fill = /background: var\((--[\w-]+)\)/.exec(rule)![1]!;
+      expect(under(4.5, [{ name: "ghost", ink: inkOf(tokens, rule), ground: colorOf(tokens, fill) }])).toEqual([]);
     });
 
     test(`${id}: the grey chips in the gardener's backlog`, () => {

@@ -53,7 +53,7 @@ export function agentsLedgerStyles(): string {
     .lg-empty { background: none; border: 1.5px solid var(--status-warning); }
     .lg-skipped { height: 5px; }
     .lg-step { background: var(--status-warning); }
-    .lg-slept { background: none; border: 1.5px solid var(--text-dim); height: 10px; }
+    .lg-slept { background: none; border: 1.5px solid var(--text-disabled); height: 10px; }
     .lg-failed { background: var(--status-error); }
     .lg-unfinished { background: none; border: 1.5px dashed var(--status-info); }
     .lg-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 11px; color: var(--text-muted); }

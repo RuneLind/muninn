@@ -524,6 +524,7 @@ ${paletteTokenStyles()}
     .fence-copy.is-done { color: var(--ink-success); border-color: var(--status-success); }
     .fence-copy.is-failed { color: var(--ink-error); border-color: var(--status-error); }
     .fence-copy svg { width: 12px; height: 12px; flex: none; }
+    .fence-copy.is-done svg { stroke: var(--status-success); }
 
     /* ========================================================================
        Shared dashboard-redesign primitives (PR 1). Consumed by /agents,

@@ -221,12 +221,12 @@ const PLAN_BOARD_STYLES = `
       --pb-p0: var(--status-error);
       --pb-p1: var(--status-warning);
       --pb-p2: var(--status-info);
-      --pb-p3: var(--text-dim);
+      --pb-p3: var(--text-disabled);
       /* Letters on those four fills. */
       --pb-on-p0: var(--bg-panel);
       --pb-on-p1: var(--on-warning);
       --pb-on-p2: var(--bg-panel);
-      --pb-on-p3: var(--bg-panel);
+      --pb-on-p3: var(--text-primary);
       --pb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       --pb-r: 8px;
 

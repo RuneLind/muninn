@@ -648,7 +648,7 @@ export function quietHeaderCss(): string {
     }
     .wiki-sl-dot {
       display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-      background: var(--text-dim);
+      background: var(--text-disabled);
     }
     .wiki-sl-dot.plan-shipped { background: var(--status-success); }
     .wiki-sl-dot.plan-in-flight { background: var(--accent); }

@@ -122,7 +122,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      border: 1.5px solid var(--text-faint);
+      border: 1.5px solid var(--text-disabled);
       box-sizing: border-box;
       flex-shrink: 0;
     }
@@ -443,7 +443,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: normal;
     }
     .jira-card-failed { border-left-color: var(--status-error); }
-    .jira-card-pending { border-left-color: var(--text-muted); }
+    .jira-card-pending { border-left-color: var(--text-faint); }
     .jira-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     .jira-card-title { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .jira-card-kind {

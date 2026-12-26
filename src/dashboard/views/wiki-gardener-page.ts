@@ -136,7 +136,7 @@ export async function renderWikiGardenerPage(opts?: {
       display: inline-block; width: 54px; height: 6px; border-radius: 3px;
       background: var(--bg-inset, var(--border-secondary)); overflow: hidden; vertical-align: middle;
     }
-    .gard-backlog .bk-meter-fill { display: block; height: 100%; background: var(--text-dim); border-radius: 3px; }
+    .gard-backlog .bk-meter-fill { display: block; height: 100%; background: var(--text-disabled); border-radius: 3px; }
     .gard-backlog .bk-meter-fill.bk-meter-full { background: var(--accent); }
     .gard-backlog .bk-meter-hit { color: var(--accent-light); font-weight: 600; }
     /* Inline informed-consent panel — full-width row below the strip, hidden until confirm. */

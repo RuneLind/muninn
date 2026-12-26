@@ -919,13 +919,13 @@ function buildWikiPageCss(): string {
     /* The type ICON: one fixed 14px lead column on every row (wiki-type-icon.ts),
        centred on the title's first 16.25px line. Coloured with the type dot's
        own tokens, so plan/archive stay dim and explainer amber. */
-    .wiki-type-icon { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1px; color: var(--text-dim); }
+    .wiki-type-icon { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1px; color: var(--text-disabled); }
     .wiki-type-icon.ti-concept { color: var(--accent); }
     .wiki-type-icon.ti-entity { color: var(--status-cyan); }
     .wiki-type-icon.ti-source { color: var(--status-info); }
     .wiki-type-icon.ti-analysis { color: var(--status-magenta); }
     .wiki-type-icon.ti-explainer { color: var(--status-warning); }
-    .wiki-type-icon.ti-note { color: var(--text-dim); }
+    .wiki-type-icon.ti-note { color: var(--text-disabled); }
     .wiki-list-item .wiki-list-meta { margin-top: 2px; }
     .wiki-list-item .wiki-status { margin-top: 1px; }
     .wiki-list-item .wiki-followup-flag { margin-top: 2px; }
@@ -1339,7 +1339,7 @@ function buildWikiPageCss(): string {
       --sc: var(--tone-good); flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%;
       box-shadow: inset 0 0 0 1.5px var(--sc);
     }
-    .wiki-shelf-dot.st-quiet { --sc: var(--text-muted); }
+    .wiki-shelf-dot.st-quiet { --sc: var(--text-faint); }
     .wiki-shelf-count, .wiki-list-group.series.shelf-line .wiki-effort-age {
       flex: 0 0 auto; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums;
     }
@@ -1805,7 +1805,7 @@ function buildWikiPageCss(): string {
        row's height under a moving cursor. */
     .wiki-pin {
       background: none; border: 0; padding: 0; cursor: pointer;
-      font-size: 10.5px; line-height: 1.55; color: var(--ink-warning);
+      font-size: 10.5px; line-height: 1.55; color: var(--status-warning);
       flex-shrink: 0; opacity: 1; transition: opacity .12s;
     }
     /* Hidden-until-hover ONLY where hover is the whole story: a fine pointer and
@@ -1917,7 +1917,7 @@ function buildWikiPageCss(): string {
        worked date = changed since, with no ledger row. */
     .wiki-list-meta.worked { color: var(--worked-ink); font-weight: 600; }
     .wiki-list-meta.fallback { text-decoration: underline dotted var(--text-muted); text-underline-offset: 2px; }
-    .wiki-list-meta.changed-since::after { content: "•"; color: var(--changed-ink); margin-left: 2px; }
+    .wiki-list-meta.changed-since::after { content: "•"; color: var(--wiki-prov-warn); margin-left: 2px; }
     /* A TOUCHED date (D15): the page's in-window events are touches or pass
        markers, so the date is its real one, not focused work. A dotted
        underline in the chip's own ink — weight and colour stay the worked
@@ -1927,18 +1927,18 @@ function buildWikiPageCss(): string {
 
     /* Neutral default so a custom type (no dedicated type-* rule) still shows a
        dot; the specific rules below override for the built-in types. */
-    .wiki-type-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; align-self: center; background: var(--text-dim); }
+    .wiki-type-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; align-self: center; background: var(--text-disabled); }
     /* Neutral fallback for custom-ontology swatches with no dedicated type-* rule.
        Declared BEFORE the .type-* block so those (equal specificity) win by source
        order and each legend swatch shows its real type color; the sizing rule below
        carries no background so it can't re-clobber the palette. */
-    .wiki-atlas-swatch { background: var(--text-dim); }
+    .wiki-atlas-swatch { background: var(--text-disabled); }
     .type-concept { background: var(--accent); }
     .type-entity { background: var(--status-cyan); }
     .type-source { background: var(--status-info); }
     .type-analysis { background: var(--status-magenta); }
     .type-explainer { background: var(--status-warning); }
-    .type-note { background: var(--text-dim); }
+    .type-note { background: var(--text-disabled); }
 
     /* Start-view tabs (Hubs / Timeline) */
     .wiki-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border-primary); margin: 18px 0 10px; }
@@ -2046,13 +2046,13 @@ function buildWikiPageCss(): string {
     .wiki-atlas-intro { border-left: 3px solid var(--accent); padding: 3px 10px; margin: 2px 2px 10px; color: var(--text-dim); font-size: 12px; }
     .wiki-atlas-step { display: grid; grid-template-columns: 22px 1fr; gap: 9px; margin: 10px 2px; }
     .wiki-atlas-num { width: 19px; height: 19px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
-    .wiki-atlas-step.ghost .wiki-atlas-num { background: var(--text-faint); color: var(--bg-panel); }
+    .wiki-atlas-step.ghost .wiki-atlas-num { background: var(--text-disabled); color: var(--text-primary); }
     .wiki-atlas-step b { font-size: 12px; font-family: ui-monospace, Menlo, monospace; color: var(--text-secondary); }
     .wiki-atlas-step.ghost b { color: var(--text-dim); }
     .wiki-atlas-meta { color: var(--text-faint); font-size: 10px; font-family: ui-monospace, monospace; margin-top: 1px; }
     .wiki-atlas-note { font-size: 12px; margin-top: 3px; color: var(--text-tertiary); }
     .wiki-atlas-desc { color: var(--text-dim); font-size: 11.5px; margin-top: 3px; line-height: 1.4; }
-    .wiki-atlas-gap { border-left: 3px solid var(--text-faint); margin: 6px 2px 6px 12px; padding: 2px 10px; color: var(--text-faint); font-size: 10.5px; font-style: italic; }
+    .wiki-atlas-gap { border-left: 3px solid var(--text-disabled); margin: 6px 2px 6px 12px; padding: 2px 10px; color: var(--text-faint); font-size: 10.5px; font-style: italic; }
     .wiki-atlas-open { margin-top: 8px; font-size: 11.5px; color: var(--accent); border: 1px solid var(--accent); border-radius: 7px; padding: 5px 11px; cursor: pointer; background: none; font-family: inherit; }
     .wiki-atlas-open:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
@@ -2173,13 +2173,13 @@ function buildWikiPageCss(): string {
     .mini-center text { fill: var(--text-primary); font-size: 9.5px; font-weight: 600; }
     /* Neutral default for a custom type's mini-graph node; circle.t-* (higher
        specificity) overrides for the built-in types, the hit circle keeps its own. */
-    .mini-dot { fill: var(--text-dim); }
+    .mini-dot { fill: var(--text-disabled); }
     circle.t-concept { fill: var(--accent); }
     circle.t-entity { fill: var(--status-cyan); }
     circle.t-source { fill: var(--status-info); }
     circle.t-analysis { fill: var(--status-magenta); }
     circle.t-explainer { fill: var(--status-warning); }
-    circle.t-note { fill: var(--text-dim); }
+    circle.t-note { fill: var(--text-disabled); }
     .wiki-mini-more { font-size: 10.5px; color: var(--text-dim); text-align: center; padding: 2px 0 4px; }
     /* Issue keys on the mini-graph ring: a diamond, and a dashed edge when the
        key is inferred rather than stamped. */
@@ -2431,7 +2431,7 @@ function buildWikiPageCss(): string {
     .wiki-status-dot {
       width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
       display: inline-block; margin-right: 5px; vertical-align: middle;
-      background: var(--text-dim);
+      background: var(--text-disabled);
     }
     .plan-shipped { background: var(--tint-success); color: var(--ink-success); }
     .plan-in-flight { background: var(--tint-purple); color: var(--accent-light); }
@@ -2447,7 +2447,7 @@ function buildWikiPageCss(): string {
     .wiki-status-dot.plan-blocked { background: var(--status-warning); }
     /* Open follow-ups is the OTHER axis — a separate marker, never a status color,
        so "shipped with loose ends" reads as two facts and not one muddled pill. */
-    .wiki-followup-flag { font-size: 10.5px; color: var(--ink-warning); flex-shrink: 0; }
+    .wiki-followup-flag { font-size: 10.5px; color: var(--status-warning); flex-shrink: 0; }
     .wiki-tag { font-size: 11px; color: var(--text-muted); background: var(--bg-surface); padding: 2px 8px; border-radius: 999px; }
     /* "N pages about <project>" — the hub page's one way into the rest of its
        project. Shaped like the rail's active facet chip (it SETS that filter),
@@ -4313,7 +4313,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     .wiki-rel-meta .wiki-rel-age { font-size: 10.5px; color: var(--text-soft); overflow: visible; }
     .wiki-rel-meta .wiki-rel-age.worked { color: var(--worked-ink); font-weight: 600; }
     .wiki-rel-meta .wiki-rel-age.fallback { text-decoration: underline dotted var(--text-muted); text-underline-offset: 2px; }
-    .wiki-rel-meta .wiki-rel-age.changed-since::after { content: "•"; color: var(--changed-ink); margin-left: 2px; }
+    .wiki-rel-meta .wiki-rel-age.changed-since::after { content: "•"; color: var(--wiki-prov-warn); margin-left: 2px; }
     .wiki-rel-meta .wiki-rel-age.touched { text-decoration: underline dotted currentColor; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
     .wiki-rel-meta .wiki-rel-series {
       font-size: 10px; color: var(--text-soft); border: 1px solid var(--border-secondary);

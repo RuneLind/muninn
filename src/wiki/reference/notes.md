@@ -1678,7 +1678,7 @@ matched nothing for falls back to `updated`.
 
 **The chip MARKS where a worked-on date came from** (`workedSourceOf`, shared
 with the header): cyan + semibold (`--worked-ink`) when a session wrote the page,
-an amber dot after it (`--changed-ink`) when the update signal is more than
+an amber dot after it (`--wiki-prov-warn`) when the update signal is more than
 `CHANGED_SINCE_MIN_MS` (24h) newer — a hand edit, a heredoc script, a lint or
 sync commit the ledger cannot see — and a dotted underline on a FALLBACK date
 (no ledger row, so the chip shows the update date). The 24h bound is measured:
@@ -1686,9 +1686,8 @@ sync commit the ledger cannot see — and a dotted underline on a FALLBACK date
 late-evening-edit-committed-next-morning shape. Colour is never the only cue.
 In Activity, a `changed` row on a wiki whose worked gate is open gets the
 fallback mark when the ledger has no row for its page. The other sort modes
-answer one question each and mark nothing. Both tokens are
-`--ink-cyan`/`--ink-warning`, because the light values of `--status-cyan`/
-`--status-warning` measure under AA at 10.5px (3.68:1, 3.19:1 on white).
+answer one question each and mark nothing. The date is `--ink-cyan`, because the
+light value of `--status-cyan` measures under AA at 10.5px (3.68:1 on white).
 
 **In worked mode the row's hover names the signal** (`2026-07-02 (worked)` /
 `2024-03-01 (updated — no session write recorded)`, `(added — …)` when the

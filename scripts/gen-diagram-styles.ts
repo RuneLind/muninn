@@ -37,9 +37,9 @@ export const TOKEN_MAP: Readonly<Record<string, string>> = {
   "--security-fill": mix("--status-error", 12),
   "--messagebus-stroke": "var(--status-tool)",
   "--messagebus-fill": mix("--status-tool", 14),
-  "--external-stroke": "var(--text-muted)",
+  "--external-stroke": "var(--text-faint)",
   "--external-fill": mix("--text-muted", 10),
-  "--arrow": "var(--text-muted)",
+  "--arrow": "var(--text-faint)",
   "--arrow-emphasis": "var(--accent)",
   "--grid": "var(--border-subtle)",
   "--mask": "var(--bg-surface)",
@@ -57,7 +57,7 @@ export const TEXT_INK_PCT = 55;
 const TEXT_SELECTOR = /^(?:svg\s+)?\.t-[a-z-]+$/;
 /** A label's value: a hue takes its letter token and, like a muted grey, moves toward the text colour; body text stays. */
 const inkFor = (value: string) =>
-  /^var\(--(?:status-[a-z]+|text-muted)\)$/.test(value)
+  /^var\(--(?:status-[a-z]+|text-(?:muted|faint))\)$/.test(value)
     ? `color-mix(in srgb, ${value.replace("--status-", "--ink-")} ${TEXT_INK_PCT}%, var(--text-primary))`
     : value;
 
