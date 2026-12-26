@@ -163,18 +163,28 @@ for (const theme of ["light", "dark"]) {
       await page.getByText("2 more new stories").click();
 
       const seen = await page.evaluate(() => {
+        // A closed fold gives its links no text to compare.
+        for (const fold of document.querySelectorAll("details")) fold.open = true;
         const links = [...document.querySelectorAll<HTMLElement>("main a, main summary")];
+        /** How far the text of a link is from the middle of its box. */
+        const off = (a: HTMLElement) => {
+          const text = document.createRange();
+          text.selectNodeContents(a);
+          const [inner, box] = [text.getBoundingClientRect(), a.getBoundingClientRect()];
+          return Math.abs(inner.top + inner.bottom - box.top - box.bottom) / 2;
+        };
         return {
           wider: document.documentElement.scrollWidth - innerWidth,
           unnamed: links.filter((a) => !a.textContent!.trim() && !a.querySelector("img[alt]")).length,
           low: links.filter((a) => a.getBoundingClientRect().height < 44).map((a) => a.textContent),
           // In a flex box each piece of a link's text gets a column of its own, and `innerText` a line break between them.
           split: links.filter((a) => a.innerText.replace(/\s+/g, " ").trim() !== a.textContent!.replace(/\s+/g, " ").trim()).map((a) => a.innerText),
+          off: links.filter((a) => a.matches("a:not(.day-slide)") && off(a) > 2).map((a) => a.textContent),
           small: [...document.querySelectorAll("main *")].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 12).length,
           columns: getComputedStyle(document.querySelector(".day-cards")!).gridTemplateColumns.split(" ").length,
         };
       });
-      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], columns: width === 375 ? 1 : 3 });
+      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], off: [], columns: width === 375 ? 1 : 3 });
       if (width === 375) expect(seen.low).toEqual([]);
     });
   }
