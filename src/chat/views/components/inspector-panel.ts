@@ -394,7 +394,10 @@ export function inspectorPanelScript(): string {
           if (!live && (!activeConvId || !lastResponseMeta[activeConvId])) {
             renderLastResponseCard(syntheticMeta);
           }
-        } else if (!lastResponseMeta[activeConvId]) {  // else it was asked before the first answer was stored
+        } else {
+          // Asked before this thread's first answer was stored: what that turn told stays.
+          var last = lastResponseMeta[activeConvId];
+          if (last && (last.threadId || null) === activeThreadId) return;
           updateInspectorContextUsage(null);
           if (!live) renderLastResponseCard(null);
         }

@@ -75,9 +75,10 @@ export function loggedThrow(error: unknown): string {
   return orKind(error, () => {
     if (serving && resolveServingProfile() === "nais") return factsWithCauses(error, 10);
     if (!(error instanceof Error)) return String(error);
-    const { name, message, stack } = error;
+    const { stack } = error;
     // Bun has made a stack without the message (seen in CI), and that is the reason of a failed start.
-    return stack?.includes(message) ? stack : [`${name}: ${message}`, stack].filter(Boolean).join("\n");
+    const reason = orKind(error, () => stack?.split("\n    at ")[0]!.includes(error.message) ? "" : `${error.name}: ${error.message}`);
+    return [reason, stack].filter(Boolean).join("\n");
   });
 }
 

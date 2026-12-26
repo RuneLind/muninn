@@ -135,6 +135,16 @@ test("the inspector keeps the last response when an empty answer about the time 
   expect(shown()).toBe(own);
 });
 
+test("an empty thread opened after an answered one shows nothing of that one in the inspector", async () => {
+  const [t, empty] = [await plainThread("answered"), await plainThread("empty")];
+  const page = await openThread(t.id);
+  chatState.publishResponseMeta(await conversation(), { threadId: t.id, inputTokens: 222, outputTokens: 222, durationMs: 1, costUsd: 0, model: "m", numTurns: 3 });
+  const shown = () => [page.$("#insContextUsage")!.textContent, page.$("#insLastResponse")!.textContent];
+  await until("the answered one's", () => shown()[1]!.includes("Turns"));
+  await read(page, empty.id);
+  expect(shown()).toEqual(["", ""]);
+});
+
 /** What each turn is after the read: "~" has streaming text of its own on screen, "=" a text set aside. Then: dots or none. */
 const DOTS: [turns: string, dots: boolean][] = [
   ["", false],
