@@ -171,7 +171,10 @@ export function threadManagerScript(): string {
       if (wanted) leaveThreadModal();
       // Created for another bot or user than the page now shows: listed there.
       if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
-      threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
+      madeThreads.push(data.thread);
+      // The list is not read yet, and the read brings it: alone it could be picked before there is a conversation.
+      if (!wanted && threads.length === 0 && threadListGen === threadPickGen) return;
+      threads = listThread(threads, data.thread);
       renderThreadList();
       if (!wanted) return;
       // Made is chosen: the list it was made from closes, as when a thread in it is picked.
@@ -210,6 +213,21 @@ export function threadManagerScript(): string {
   var threadListFailed = false;
   var threadListLink = undefined;  // the linked thread a retry still has to open
   var deletedThreads = {};         // a read sent before the delete still lists it
+  var madeThreads = [];            // a read sent before the answer to «Create» may lack it
+
+  /** The list with what an answer to «Create» tells of its thread. That is no whole row: a name in
+   *  use gives the thread that has it, without what only a read of the list knows. */
+  function listThread(list, made) {
+    if (deletedThreads[made.id]) return list;
+    var known = list.find(function(t) { return t.id === made.id; });
+    var conn = connectors.find(function(c) { return c.id === made.connectorId; });
+    var row = Object.assign({}, known || made, {
+      description: made.description,
+      connectorId: made.connectorId,
+      connectorName: conn ? conn.name : known && known.connectorName,
+    });
+    return known ? list.map(function(t) { return t === known ? row : t; }) : [row].concat(list);
+  }
 
   // A bot or user switch: nothing of the old pair stays to be picked or sent to.
   function leaveThreads() {
@@ -224,11 +242,13 @@ export function threadManagerScript(): string {
 
   /** The server's list, or null when it could not be read. */
   async function readThreads() {
+    var from = madeThreads.length;
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
       if (!res.ok) return null;
       var data = await res.json();
-      return (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
+      var listed = (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
+      return madeThreads.slice(from).reduce(listThread, listed);
     } catch { return null; }
   }
 

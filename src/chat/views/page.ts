@@ -766,10 +766,11 @@ const CHAT_SCRIPT = `
     var had = document.activeElement;
     chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
     sourcePanel.left();
-    chatInput.disabled = true;
+    // Somebody who writes goes on, for the thread that is opened next: no key of theirs presses a button.
+    chatInput.disabled = had !== chatInput;
     chatSend.disabled = true;
     // What had the focus went with the thread, or takes no key now.
-    if (had !== document.body && (document.activeElement === document.body || document.activeElement.disabled)) sourcePanel.focusThreads();
+    if (had !== document.body && !had.matches('input, textarea') && (document.activeElement === document.body || document.activeElement.disabled)) sourcePanel.focusThreads();
     chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
     document.getElementById('chatDescription').textContent = '';
     renderWikiBar(null, null, false);
