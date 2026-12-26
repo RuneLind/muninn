@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,10 @@ import type { Config } from "../../config.ts";
 import { buildSlideIndex } from "../../summaries/slide-search.ts";
 import type { SlideVideoDeps } from "../../summaries/slide-video.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
+import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { registerSlideVideoRoute } from "./slide-video-route.ts";
+import { registerWikiRoutes } from "./wiki-routes.ts";
 
 const HOSTILE = `<img src=x onerror="alert(1)">`;
 const huginn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (asked.push(new URL(req.url).pathname), Response.json({ text: "", metadata: { author: HOSTILE, duration_sec: 90 } })) });
@@ -52,4 +55,37 @@ test("a document's id cannot lead anywhere else", async () => {
 test("404 for a video without slides, an unknown one, another source and what is no id", async () => {
   const get = setup(null);
   for (const path of ["vimeo/78", "vimeo/79", "youtube/77", "tiktok/77", "vimeo/..%2F77", "vimeo/77x", "vimeo/"]) expect((await get(path)).status, path).toBe(404);
+});
+
+const wikiDir = process.env.WIKI_DIR;
+afterEach(() => {
+  if (wikiDir === undefined) delete process.env.WIKI_DIR;
+  else process.env.WIKI_DIR = wikiDir;
+  __setReadonlyWikiRootsForTest(undefined);
+  __resetWikiCacheForTest();
+});
+
+test("a wiki page sends its video's slides only to one who may fetch the pictures", async () => {
+  const root = testTempDirSync(join(tmpdir(), "slide-video-wiki-"));
+  const frames = join(root, "frames");
+  mkdirSync(join(frames, "youtube", "aaaaaaaaaaa"), { recursive: true });
+  writeFileSync(join(frames, "youtube", "aaaaaaaaaaa", "65.jpg"), "picture");
+  writeFileSync(join(root, "Video Page.mdx"), "---\ntitle: Video Page\nurl: https://youtu.be/aaaaaaaaaaa\n---\n\nBody.\n");
+  process.env.WIKI_DIR = root;
+  __resetWikiCacheForTest();
+  const slides = async (role?: "admin" | "user", profile: "default" | "nais" = "default") => {
+    const app = new Hono();
+    if (role) app.use(async (c, next) => (c.set("role" as never, role as never), await next()));
+    registerWikiRoutes(app, { profile } as Parameters<typeof registerWikiRoutes>[1], undefined, frames);
+    const res = await app.request("/api/wiki/page?relPath=Video%20Page.mdx");
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { slides?: object }).slides;
+  };
+  expect(await slides()).toEqual({ src: "youtube", id: "aaaaaaaaaaa", seconds: [65] });
+  expect(await slides("admin")).toBeDefined();
+  expect(await slides("user")).toBeUndefined();
+  // The read slice serves only a read-only root.
+  __setReadonlyWikiRootsForTest([root]);
+  expect(await slides("admin")).toBeDefined();
+  expect(await slides("admin", "nais")).toBeUndefined();
 });
