@@ -35,8 +35,8 @@ export function sumDiscoverStyles(): string {
     }
     .sum-discover-btn:hover:not([disabled]) { border-color: var(--accent); color: var(--text-primary); }
     .sum-discover-btn[disabled] { cursor: default; opacity: 0.6; }
-    .sum-discover-status { font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--status-success) 70%, var(--text-primary)); }
-    .sum-discover-status.error, .sum-discover-msg.error { color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary)); }
+    .sum-discover-status { font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); }
+    .sum-discover-status.error, .sum-discover-msg.error { color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
     .sum-discover-status a { color: var(--accent-light); font-weight: 400; }
     .sum-discover-msg { margin-top: 8px; font-size: 13px; }
     .sum-discover-shelf { color: var(--accent-light); white-space: nowrap; }

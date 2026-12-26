@@ -1139,6 +1139,26 @@ export async function listOtherRowsForAutoAdd(botName: string, excludeId: string
   }));
 }
 
+export interface AddedSourcePage {
+  targetPath: string;
+  doc: WikiProposalSourceDoc | null;
+  addedAt: number;
+}
+
+/** The source pages added to the bot's own wiki from `from` up to `to`, newest first. A page that was
+ *  undone is not `applied` any more. */
+export async function listSourcePagesAdded(botName: string, from: number, to: number): Promise<AddedSourcePage[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT target_path, source_docs->0 AS doc, resolved_at FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL
+      AND kind = 'source' AND mode = 'create' AND status = 'applied'
+      AND resolved_at >= ${new Date(from)} AND resolved_at < ${new Date(to)}
+    ORDER BY resolved_at DESC
+  `;
+  return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.resolved_at).getTime() }));
+}
+
 /** CAS `draft → approved` with no click: the claim and the mark are one
  *  statement, so an `approved` row with no mark is always a person's. */
 export async function claimAutoAdd(id: string, addedAt: number): Promise<WikiProposal | null> {

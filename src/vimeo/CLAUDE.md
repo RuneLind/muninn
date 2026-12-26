@@ -412,7 +412,9 @@ collection read for a video that kept no frames is the wide read this module
 avoids elsewhere) — scoped to the SOURCE's own directory, or a YouTube capture's
 kept frames would re-open that read on every Vimeo delete. The id is
 charset-gated before anything is removed, so the path is always
-`<root>/vimeo/<digits>`. **Accepted consequence:** a source-drafted
+`<root>/vimeo/<digits>`. A `<digits>.<uuid>.removed` folder that a stopped
+delete left is removed at the next start (`removeLeftFrameFolders`), never by
+another delete. **Accepted consequence:** a source-drafted
 wiki page that quoted the capture's slides (`![Slide at …](/api/frames/vimeo/…)`)
 outlives the vimeo document, and its images break when the document is
 deleted — the frames were only ever served by muninn's UI for the capture,
@@ -439,7 +441,7 @@ vertical, so a link that stays inside it still crosses a boundary: measured,
 `<root>/vimeo/77 → <root>/youtube/<id>` served the YouTube frame at a Vimeo
 address, on the alias too — which carries no source segment for a reader to
 notice it by. Stated residual: a HARDLINK planted under the root is invisible to
-`realpath` and still serves. The root has exactly TWO writers and neither makes
+`realpath` and still serves. The slides have exactly TWO writers and neither makes
 one: the one-time `migrateLegacyVimeoFramesRoot`, which renames a pre-existing
 tree in once at startup — and refuses a SYMLINKED legacy root, which would
 otherwise put a link at the served path — and `keepReferencedFrames` from then

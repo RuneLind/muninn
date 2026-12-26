@@ -173,12 +173,12 @@ export function sumShelfStyles(): string {
       background: var(--bg-surface);
     }
     .source-badge[data-source="youtube"] {
-      color: var(--status-error);
+      color: var(--ink-error);
       border-color: color-mix(in srgb, var(--status-error) 40%, transparent);
       background: color-mix(in srgb, var(--status-error) 12%, transparent);
     }
     .source-badge[data-source="x-article"] {
-      color: var(--status-info);
+      color: var(--ink-info);
       border-color: color-mix(in srgb, var(--status-info) 40%, transparent);
       background: color-mix(in srgb, var(--status-info) 12%, transparent);
     }

@@ -38,11 +38,11 @@ export function tooltipStyles(): string {
       text-transform: uppercase;
       vertical-align: middle;
     }
-    .tip-badge.active { background: var(--tint-success); color: var(--status-success); }
+    .tip-badge.active { background: var(--tint-success); color: var(--ink-success); }
     .tip-badge.completed { background: var(--tint-purple); color: var(--accent); }
     .tip-badge.cancelled { background: var(--tint-neutral); color: var(--text-dim); }
     .tip-badge.personal { background: var(--tint-purple); color: var(--accent); }
-    .tip-badge.shared { background: var(--tint-success); color: var(--status-success); }
+    .tip-badge.shared { background: var(--tint-success); color: var(--ink-success); }
     .tip-preview {
       color: var(--text-soft);
       font-style: italic;

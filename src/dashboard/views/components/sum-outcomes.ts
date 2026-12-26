@@ -85,8 +85,8 @@ export function sumOutcomesStyles(): string {
       font-weight: 700;
       color: var(--text-soft);
     }
-    .outcomes-acc[data-band="high"] { color: var(--status-success); }
-    .outcomes-acc[data-band="low"] { color: var(--status-error); }
+    .outcomes-acc[data-band="high"] { color: var(--ink-success); }
+    .outcomes-acc[data-band="low"] { color: var(--ink-error); }
 
     /* --- Windowed "last N days" block --- */
     .outcomes-window-head {
@@ -115,15 +115,15 @@ export function sumOutcomesStyles(): string {
     }
     /* "Never looked at" must not read like "rejected" — it is amber and bold, while
        the manual-rejection column stays plain. That separation is the whole point. */
-    .outcomes-untriaged { font-weight: 700; color: var(--status-warning); }
+    .outcomes-untriaged { font-weight: 700; color: var(--ink-warning); }
     .outcomes-untriaged[data-zero="1"] { font-weight: 400; color: var(--text-dim); }
     .outcomes-target-note {
       font-size: 12px;
       color: var(--text-dim);
       margin: 8px 0 0;
     }
-    .outcomes-repack[data-band="ok"] { color: var(--status-success); font-weight: 600; }
-    .outcomes-repack[data-band="bad"] { color: var(--status-error); font-weight: 700; }
+    .outcomes-repack[data-band="ok"] { color: var(--ink-success); font-weight: 600; }
+    .outcomes-repack[data-band="bad"] { color: var(--ink-error); font-weight: 700; }
     .outcomes-kind-tag {
       display: inline-block;
       padding: 1px 7px;
@@ -178,7 +178,7 @@ export function sumOutcomesStyles(): string {
       border-radius: 8px;
     }
     .outcomes-empty.error {
-      color: var(--status-error);
+      color: var(--ink-error);
       border-color: color-mix(in srgb, var(--status-error) 40%, transparent);
     }
   `;

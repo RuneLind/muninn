@@ -114,7 +114,7 @@ export function runState(run: LedgerRun): RunState {
 /** The numbers a span keeps about what its job made, by job. */
 function outputUnits(name: string): [attribute: string, unit: string][] {
   if (name.startsWith("watcher:")) return [["alertsSent", "sent"], ["alertsHeld", "held"]];
-  if (name === "alert_digests") return [["digests", "digests"], ["notices", "notices"]];
+  if (name === "alert_digests") return [["digests", "digests"], ["notices", "notices"], ["photos", "photos"]];
   if (name === "decision-triage-pass") return [["cards", "card lines"]];
   if (name === "youtube-discover") return [["shown", "videos"]];
   return [];

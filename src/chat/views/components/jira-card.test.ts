@@ -624,9 +624,11 @@ describe("the page the card is injected into", () => {
 
   test("the amber badge uses a token that EXISTS — `--status-warn` is nobody's", () => {
     const block = /\.jira-card-badge-warn\s*\{([^}]*)\}/.exec(chatStyles())?.[1] ?? "";
-    expect(block).toContain("--status-warning");
+    expect(block).toContain("border-color: color-mix(in srgb, var(--status-warning)");
+    expect(block).toContain("color: var(--ink-warning);");
     expect(block).not.toMatch(/--status-warn\b/);
     expect(SHARED_STYLES).toContain("--status-warning:");
+    expect(SHARED_STYLES).toContain("--ink-warning:");
   });
 
   test("clearChat() resets the cards — a bot or user switch replaces the DOM too", async () => {

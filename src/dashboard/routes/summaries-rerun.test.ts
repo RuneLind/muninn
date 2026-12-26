@@ -909,7 +909,7 @@ describe("the frames listing", () => {
     const dir = join(root, "youtube", VIDEO_ID);
     mkdirSync(dir, { recursive: true });
     for (const sec of [120, 60, 30]) writeFileSync(join(dir, `${sec}.jpg`), "x");
-    // Three strays, and the last two are the ones that matter: `notes.txt` fails
+    // Four strays, and the second and third are the ones that matter: `notes.txt` fails
     // on the digit prefix, so it can never tell whether the EXTENSION half of
     // the pattern is anchored. `30.jpg.tmp` (a half-written copy) and `45.png`
     // both begin with digits, and a rule that took the digits and stopped would
@@ -918,6 +918,8 @@ describe("the frames listing", () => {
     writeFileSync(join(dir, "notes.txt"), "x");
     writeFileSync(join(dir, "30.jpg.tmp"), "x");
     writeFileSync(join(dir, "45.png"), "x");
+    // The slides' text, which muninn itself writes there.
+    writeFileSync(join(dir, "text.json"), '{"v":1,"slides":{"30":[]}}');
     const frames = await listKeptFrames(YOUTUBE_FRAME_SOURCE, VIDEO_ID, root);
     expect(frames.map((f) => f.tSeconds)).toEqual([30, 60, 120]);
     expect(frames.map((f) => f.path).some((x) => x.endsWith(".tmp") || x.endsWith(".png"))).toBe(false);

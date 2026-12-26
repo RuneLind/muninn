@@ -84,13 +84,13 @@ export function overviewSectionStyles(): string {
     .un-name2 { font-size: 12.5px; color: var(--text-tertiary); flex: 1; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap; }
     .un-when2 { font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .un-when2.soon { color: var(--status-success); }
+    .un-when2.soon { color: var(--ink-success); }
 
     /* --- Attention card ----------------------------------------------------- */
     .attn-count {
       display: inline-flex; align-items: center; font-size: 9px; font-weight: 700;
       letter-spacing: 0.5px; padding: 1px 7px; border-radius: 9px; line-height: 1.7;
-      background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--status-warning);
+      background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning);
     }
     .attn-row { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-size: 12.5px; }
     .attn-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
@@ -101,7 +101,7 @@ export function overviewSectionStyles(): string {
     .attn-action { font-size: 11.5px; color: var(--accent-light); text-decoration: none; flex-shrink: 0; }
     .attn-action:hover { text-decoration: underline; color: var(--accent); }
     .attn-ok { padding: 10px 4px; font-size: 12.5px; color: var(--text-faint); }
-    .attn-err { font-size: 11px; color: var(--status-warning); padding: 4px 0; }
+    .attn-err { font-size: 11px; color: var(--ink-warning); padding: 4px 0; }
 
     /* --- Usage chart (slim SVG, theme-aware via CSS classes) ----------------- */
     .uchart-legend { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-muted); }
@@ -135,7 +135,7 @@ export function overviewSectionStyles(): string {
       border-color: color-mix(in srgb, var(--accent) 40%, transparent);
     }
     .live-badge { display: flex; align-items: center; gap: 6px; font-size: 11px;
-      color: var(--status-success); font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
+      color: var(--ink-success); font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
     .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-success);
       animation: pulse-ring 2.4s ease-in-out infinite; }
 
@@ -166,10 +166,10 @@ export function overviewSectionStyles(): string {
       white-space: nowrap; min-width: 40px; padding-top: 1px; }
     .event-badge { font-size: 10px; padding: 1px 6px; border-radius: 3px; font-weight: 600;
       white-space: nowrap; min-width: 30px; text-align: center; height: fit-content; }
-    .type-message_in .event-badge  { background: var(--tint-info);    color: var(--status-info); }
-    .type-message_out .event-badge { background: var(--tint-success); color: var(--status-success); }
-    .type-error .event-badge       { background: var(--tint-error);   color: var(--status-error); }
-    .type-system .event-badge      { background: var(--tint-warning); color: var(--status-warning); }
+    .type-message_in .event-badge  { background: var(--tint-info);    color: var(--ink-info); }
+    .type-message_out .event-badge { background: var(--tint-success); color: var(--ink-success); }
+    .type-error .event-badge       { background: var(--tint-error);   color: var(--ink-error); }
+    .type-system .event-badge      { background: var(--tint-warning); color: var(--ink-warning); }
     .event-main { flex: 1; min-width: 0; }
     .event-text { color: var(--text-soft); word-break: break-word; white-space: pre-wrap; }
     .event-timing { font-size: 10.5px; color: var(--text-faint); font-family: ui-monospace, Menlo, monospace;

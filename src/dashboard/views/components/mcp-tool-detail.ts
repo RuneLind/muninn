@@ -79,7 +79,7 @@ export function mcpToolDetailStyles(): string {
       color: var(--text-soft);
       margin-bottom: 4px;
     }
-    .form-field label .required { color: var(--status-error); }
+    .form-field label .required { color: var(--ink-error); }
     .form-field label .type-hint { color: var(--text-faint); font-style: italic; }
     .form-field input,
     .form-field textarea,
@@ -137,7 +137,7 @@ export function mcpToolDetailStyles(): string {
     }
     .call-error {
       font-size: 12px;
-      color: var(--status-error);
+      color: var(--ink-error);
       margin-top: 4px;
     }
   `;

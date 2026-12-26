@@ -43,7 +43,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
       font-size: 11px;
       font-weight: 500;
     }
-    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--status-cyan); }
+    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
 
     .doc-content {
       max-width: 800px;
@@ -78,7 +78,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     .error-msg {
       text-align: center;
       padding: 60px;
-      color: var(--status-error);
+      color: var(--ink-error);
       font-size: 14px;
     }
   </style>
