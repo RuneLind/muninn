@@ -141,8 +141,8 @@ test("an empty thread opened after an answered one shows nothing of that one in 
   chatState.publishResponseMeta(await conversation(), { threadId: t.id, inputTokens: 222, outputTokens: 222, durationMs: 1, costUsd: 0, model: "m", numTurns: 3 });
   const shown = () => [page.$("#insContextUsage")!.textContent, page.$("#insLastResponse")!.textContent];
   await until("the answered one's", () => shown()[1]!.includes("Turns"));
-  await read(page, empty.id);
-  expect(shown()).toEqual(["", ""]);
+  page.pickThread(empty.id);
+  await until("nothing of it", () => shown().join("") === "");
 });
 
 /** What each turn is after the read: "~" has streaming text of its own on screen, "=" a text set aside. Then: dots or none. */

@@ -69,6 +69,10 @@ let serving = false;
 /** The server takes requests: from here on an error nothing caught can come from a turn. */
 export const markServing = (): void => void (serving = true);
 
+/** Whether a stack begins with the message, with or without a name before it. */
+const saysMessage = (stack = "", message: string): boolean =>
+  !message || [stack, stack.replace(/^[^\n:]+: /, "")].some((text) => `${text}\n`.startsWith(`${message}\n`));
+
 /** For an error nothing caught: its stack. On the shared instance, once a turn can exist, the facts
  *  with each place of the stack in muninn's source. */
 export function loggedThrow(error: unknown): string {
@@ -77,7 +81,7 @@ export function loggedThrow(error: unknown): string {
     if (!(error instanceof Error)) return String(error);
     const { stack } = error;
     // Bun has made a stack without the message (seen in CI), and that is the reason of a failed start.
-    const reason = orKind(error, () => stack?.split("\n    at ")[0]!.includes(error.message) ? "" : `${error.name}: ${error.message}`);
+    const reason = orKind(error, () => saysMessage(stack, error.message) ? "" : `${error.name}: ${error.message}`);
     return [reason, stack].filter(Boolean).join("\n");
   });
 }

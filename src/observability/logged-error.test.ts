@@ -63,6 +63,9 @@ test("an error nothing caught says why, also when its stack was made without the
   const whole = new Error("no such mode");
   expect(on("default", () => [whole, made("no such mode", `TypeError${at}`), made("start", `TypeError${at}`), made("no such mode", undefined)].map(loggedThrow)))
     .toEqual([whole.stack!, `TypeError: no such mode\nTypeError${at}`, `TypeError: start\nTypeError${at}`, "TypeError: no such mode"]);
+  const quoting = new Error(`failed: Error: inner${at}`);
+  expect(on("default", () => [quoting, made("Type", `TypeError${at}`), made("r", `TypeError${at}`), made("start", at.slice(1)), new Error("Error"), new Error("")].map(loggedThrow)))
+    .toEqual([quoting.stack!, `TypeError: Type\nTypeError${at}`, `TypeError: r\nTypeError${at}`, `TypeError: start${at}`, expect.stringMatching(/^Error: Error\n +at /), expect.stringMatching(/^Error\n +at /)]);
   const broken = Object.defineProperty(made("", `TypeError${at}`), "message", { get() { throw new Error(WORDS); } });
   expect(on("default", () => loggedThrow(broken))).toBe(`a thrown object\nTypeError${at}`);
 });
