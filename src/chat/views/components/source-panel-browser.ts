@@ -489,6 +489,8 @@ export function makeSourcePanel(host: Host) {
     drawInline();
     draw();
     coverPage();
+    // The page covers the chat now, and what had the focus there takes no key.
+    if (document.activeElement?.closest("[inert]")) back.focus({ preventScroll: true });
     if (held && !open) focusCard();
     focusColumn();
   });

@@ -83,6 +83,7 @@ export function threadManagerScript(): string {
   var threadModalDesc = document.getElementById('threadModalDesc');
   var threadModalConnector = document.getElementById('threadModalConnector');
   var threadConnectorHint = document.getElementById('threadConnectorHint');
+  var newThreadBtn = document.getElementById('newThreadBtn');
 
   // ── Thread modal functions ──────────────────────────────────────────────
 
@@ -122,6 +123,13 @@ export function threadManagerScript(): string {
     var held = document.activeElement === document.body || threadModal.contains(document.activeElement);
     closeThreadModal();
     if (held) sourcePanel.focusThreads();
+  }
+
+  // Made: the reader writes next. The field gets the focus when the thread is open, for until then Enter
+  // would send to the one before; not on a phone, whose keyboard would come up with it.
+  function writeInMade(threadId) {
+    if (activeThreadId !== threadId || document.activeElement !== document.body || threadModal.classList.contains('visible')) return;
+    if (!matchMedia('(pointer: coarse)').matches) chatInput.focus({ preventScroll: true });
   }
 
   threadModalConnector.addEventListener('change', function() {
@@ -171,16 +179,20 @@ export function threadManagerScript(): string {
       if (!open()) return;
       leaveThreadModal();
       // Created for another bot or user than the page now shows: listed there.
-      if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
-      threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
-      renderThreadList();
-      // Made is chosen: the list it was made from closes, as when a thread in it is picked.
-      sourcePanel.shutDrawers();
-      loadThreads(data.thread.id);
+      var here = data.thread && selectedUserId === userId && selectedBot === botName;
+      if (here) {
+        threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
+        renderThreadList();
+        // Made is chosen: the list it was made from closes, as when a thread in it is picked.
+        sourcePanel.shutDrawers();
+      }
+      // The next Space would open the window again, and write a name into it.
+      if (document.activeElement === newThreadBtn) newThreadBtn.blur();
+      if (here) loadThreads(data.thread.id).then(function() { writeInMade(data.thread.id); });
     }).catch(function() { refused('Failed to create thread'); });
   }
 
-  document.getElementById('newThreadBtn').onclick = openThreadModal;
+  newThreadBtn.onclick = openThreadModal;
   document.getElementById('threadModalClose').onclick = leaveThreadModal;
   document.getElementById('threadModalCancel').onclick = leaveThreadModal;
   document.getElementById('threadModalSave').onclick = submitThreadModal;
