@@ -53,6 +53,38 @@ test("no score is shown when huginn did not rerank", async ({ page }) => {
   await expect(page.locator("#results .chunk-score-bar")).toHaveCount(0);
 });
 
+const ROUGH = "2 results, roughly sorted. Some may not hold your words. Choose a collection for a better answer.";
+
+test("a search over everything that was not reranked says its order is rough, until one collection is searched", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await stubHuginn(page, { reranked: false });
+  await page.goto("/search?q=tide");
+  const count = page.locator("#resultCount");
+  await expect(count).toHaveText(ROUGH);
+  // The row of number cards already makes the page wider than the phone, so the line is measured by itself.
+  expect(await count.evaluate((el) => el.getBoundingClientRect().left + el.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.selectOption("#filterCollection", "beta");
+  await search(page, "tide");
+  await expect(count).toHaveText("1 result");
+});
+
+test("the count stands alone when huginn reranked or does not say", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide");
+  await expect(page.locator("#resultCount")).toHaveText("2 results");
+  await stubHuginn(page, {});
+  await page.reload();
+  await expect(page.locator("#resultCount")).toHaveText("2 results");
+});
+
+test("no results are not called roughly sorted", async ({ page }) => {
+  await stubHuginn(page, { reranked: false, rows: [] });
+  await page.goto("/search?q=tide");
+  await expect(page.locator("#results")).toContainText("No results found");
+  await expect(page.locator("#resultCount")).toHaveText("");
+});
+
 test("a search survives a reload, and Back returns to the one before", async ({ page }) => {
   const asked = await stubHuginn(page, { reranked: true });
   await page.goto("/search");
