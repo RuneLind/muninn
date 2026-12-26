@@ -38,6 +38,7 @@ import { registerWikiReadRoutes } from "./wiki-routes.ts";
 import { QUESTION_ANSWER_MAX, QUESTION_NOT_SURE } from "../../format/question.ts";
 import { __resetAnswerScannerForTest } from "../../wiki/answer-scanner.ts";
 import { sha256 } from "../../gardener/util.ts";
+import { loggedOn } from "../../test/logged.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
 setupTestDb();
@@ -1626,4 +1627,16 @@ describe("arch 11-16 F51: version cap and save rate for role users", () => {
       await getDb()`DELETE FROM wiki_answers`;
     }
   });
+});
+
+test.each(["default", "nais"] as const)("on %s, the log of an answer the database refused has its words only off the shared instance", async (profile) => {
+  const words = "Kari Zeppelin owes tax";
+  // The database's own error, which quotes the text it was given.
+  const refusing = {
+    insert: async (row: { body: string }) => (await getDb()`SELECT ${row.body}::uuid`)[0],
+    getLatest: getLatestWikiAnswerVersion, listLatest: listLatestWikiAnswers, listVersions: listWikiAnswerVersions,
+  } as unknown as WikiAnswerStore;
+  const log = await loggedOn(profile, async () => expect((await post(appFor({ store: refusing }), answer({ body: words }))).status).toBe(500));
+  expect(log).toContain(profile === "nais" ? "answer write failed for answers/plans/questions.mdx: PostgresError 22P02" : `invalid input syntax for type uuid: "${words}"`);
+  expect(log.includes("Zeppelin")).toBe(profile === "default");
 });

@@ -7,6 +7,7 @@ import { startSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
 import { constantJsonErrors } from "./dashboard/routes/json-request.ts";
+import { logUncaughtRouteErrors } from "./dashboard/uncaught-route-error.ts";
 import {
   NAIS_DROPPED_ROUTE_GROUPS,
   droppedRouteGroups,
@@ -423,6 +424,7 @@ const dashboard = createDashboardRoutes(config);
 const app = new Hono();
 // Before everything: no handler may print or log a parse error that quotes the body.
 app.use("*", constantJsonErrors);
+logUncaughtRouteErrors(app);
 // Registered BEFORE any route: Hono matches handlers in registration order, so
 // a `use` added after `route` would never run for those routes. With auth off
 // only the origin guard runs, in its `off` shape (`src/auth/origin.ts`).

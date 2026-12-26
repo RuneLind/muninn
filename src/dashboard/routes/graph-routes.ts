@@ -6,6 +6,7 @@ import {
 } from "../../ai/knowledge-api-client.ts";
 import { renderGraphPage } from "../views/graph-page.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { wikilinkRegExp } from "../../utils/wikilink-scan.ts";
 
 const log = getLog("dashboard", "graph-routes");
@@ -162,7 +163,7 @@ export function registerGraphRoutes(app: Hono, config: Config): void {
         graphData.edges.push(...wikilinkEdges);
       } catch (err) {
         log.warn("Failed to extract wikilink edges: {error}", {
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
         // Continue with similarity-only graph
       }
@@ -170,7 +171,7 @@ export function registerGraphRoutes(app: Hono, config: Config): void {
       return c.json(graphData);
     } catch (err) {
       log.warn("Knowledge API error: {error}", {
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
       return c.json({ error: "Knowledge API unreachable" }, 503);
     }

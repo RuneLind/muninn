@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { existsSync } from "node:fs";
 import { getLog } from "../../logging.ts";
+import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { spec } from "../openapi-spec.ts";
 import { Scalar } from "@scalar/hono-api-reference";
 import { activityLog } from "../../observability/activity-log.ts";
@@ -88,7 +89,7 @@ export function registerDataRoutes(app: Hono): void {
       const rows = await sql`SELECT DISTINCT bot_name FROM messages WHERE bot_name IS NOT NULL ORDER BY bot_name`;
       return c.json({ bots: rows.map((r: Record<string, unknown>) => r.bot_name as string) });
     } catch (err) {
-      log.error("Failed to fetch bots: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch bots: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch bots" }, 500);
     }
   });
@@ -116,7 +117,7 @@ export function registerDataRoutes(app: Hono): void {
       const stats = await getDashboardStats(botName);
       return c.json(stats);
     } catch (err) {
-      log.error("Failed to fetch dashboard stats: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch dashboard stats: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch stats" }, 500);
     }
   });
@@ -128,7 +129,7 @@ export function registerDataRoutes(app: Hono): void {
       const memories = await getRecentMemories(limit, botName);
       return c.json({ memories });
     } catch (err) {
-      log.error("Failed to fetch memories: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch memories: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch memories" }, 500);
     }
   });
@@ -139,7 +140,7 @@ export function registerDataRoutes(app: Hono): void {
       const users = await getMemoriesByUser(botName);
       return c.json({ users });
     } catch (err) {
-      log.error("Failed to fetch memories by user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch memories by user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch memories by user" }, 500);
     }
   });
@@ -157,7 +158,7 @@ export function registerDataRoutes(app: Hono): void {
       const memories = await getMemoriesForUser(userId, limit, botName);
       return c.json({ memories });
     } catch (err) {
-      log.error("Failed to fetch memories for user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch memories for user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch memories for user" }, 500);
     }
   });
@@ -168,7 +169,7 @@ export function registerDataRoutes(app: Hono): void {
       const goals = await getAllGoals(botName);
       return c.json({ goals });
     } catch (err) {
-      log.error("Failed to fetch goals: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch goals: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch goals" }, 500);
     }
   });
@@ -189,7 +190,7 @@ export function registerDataRoutes(app: Hono): void {
       const goals = await getActiveGoals(userId, botName);
       return c.json({ goals });
     } catch (err) {
-      log.error("Failed to fetch goals for user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch goals for user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch goals for user" }, 500);
     }
   });
@@ -200,7 +201,7 @@ export function registerDataRoutes(app: Hono): void {
       const tasks = await getAllScheduledTasks(botName);
       return c.json({ tasks });
     } catch (err) {
-      log.error("Failed to fetch tasks: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch tasks: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch tasks" }, 500);
     }
   });
@@ -218,7 +219,7 @@ export function registerDataRoutes(app: Hono): void {
       const tasks = await getScheduledTasksForUser(userId, botName);
       return c.json({ tasks });
     } catch (err) {
-      log.error("Failed to fetch scheduled tasks for user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch scheduled tasks for user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch scheduled tasks for user" }, 500);
     }
   });
@@ -229,7 +230,7 @@ export function registerDataRoutes(app: Hono): void {
       const threads = await getAllThreadsForBot(botName);
       return c.json({ threads });
     } catch (err) {
-      log.error("Failed to fetch threads: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch threads: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch threads" }, 500);
     }
   });
@@ -246,11 +247,11 @@ export function registerDataRoutes(app: Hono): void {
         return c.json({ error: "Thread not found or is the main thread" }, 404);
       }
       log.info("Deleted thread {threadId} ({threadName}) for user {userId}", {
-        threadId: deleted.id, threadName: deleted.name, userId: deleted.userId,
+        threadId: deleted.id, threadName: loggedText(deleted.name), userId: deleted.userId,
       });
       return c.json({ ok: true, thread: deleted });
     } catch (err) {
-      log.error("Failed to delete thread: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to delete thread: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to delete thread" }, 500);
     }
   });
@@ -261,7 +262,7 @@ export function registerDataRoutes(app: Hono): void {
       const users = await getUsersSummary(botName);
       return c.json({ users });
     } catch (err) {
-      log.error("Failed to fetch users: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch users: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch users" }, 500);
     }
   });
@@ -279,11 +280,11 @@ export function registerDataRoutes(app: Hono): void {
       // Create user in DB + ensure default thread
       await addChatUser({ id: body.userId, name: body.username, bot: body.botName });
       log.info("Created user {userId} ({username}) for bot {botName}", {
-        userId: body.userId, username: body.username, botName: body.botName,
+        userId: body.userId, username: loggedText(body.username), botName: body.botName,
       });
       return c.json({ ok: true, user: { userId: body.userId, username: body.username, botName: body.botName } }, 201);
     } catch (err) {
-      log.error("Failed to create user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to create user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to create user" }, 500);
     }
   });
@@ -296,7 +297,7 @@ export function registerDataRoutes(app: Hono): void {
       const overview = await getUserOverview(userId, botName);
       return c.json(overview);
     } catch (err) {
-      log.error("Failed to fetch user overview: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch user overview: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch user overview" }, 500);
     }
   });
@@ -312,7 +313,7 @@ export function registerDataRoutes(app: Hono): void {
       const settings = await getUserSettings(userId);
       return c.json({ settings });
     } catch (err) {
-      log.error("Failed to fetch user settings: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch user settings: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch user settings" }, 500);
     }
   });
@@ -341,7 +342,7 @@ export function registerDataRoutes(app: Hono): void {
       const analytics = await getSlackAnalytics(botName);
       return c.json(analytics);
     } catch (err) {
-      log.error("Failed to fetch Slack analytics: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch Slack analytics: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch Slack analytics" }, 500);
     }
   });
@@ -377,7 +378,7 @@ export function registerDataRoutes(app: Hono): void {
       );
       return c.json({ watchers: withHealth });
     } catch (err) {
-      log.error("Failed to fetch watchers: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch watchers: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch watchers" }, 500);
     }
   });
@@ -404,7 +405,7 @@ export function registerDataRoutes(app: Hono): void {
       if (!watcher) return c.json({ error: "Watcher not found" }, 404);
       return c.json({ watcher });
     } catch (err) {
-      log.error("Failed to update watcher: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to update watcher: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update watcher" }, 500);
     }
   });
@@ -439,7 +440,7 @@ export function registerDataRoutes(app: Hono): void {
       if (!task) return c.json({ error: "Task not found" }, 404);
       return c.json({ task });
     } catch (err) {
-      log.error("Failed to update task: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to update task: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update task" }, 500);
     }
   });
@@ -499,7 +500,7 @@ export function registerDataRoutes(app: Hono): void {
       await forceRunWatcher(id);
       return c.json({ ok: true, queued: true });
     } catch (err) {
-      log.error("Failed to trigger watcher: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to trigger watcher: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to trigger watcher" }, 500);
     }
   });
@@ -523,7 +524,7 @@ export function registerDataRoutes(app: Hono): void {
       await runScheduledTasksFromList(ctx.api, ctx.config, ctx.botConfig, [task]);
       return c.json({ ok: true });
     } catch (err) {
-      log.error("Failed to trigger task: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to trigger task: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to trigger task" }, 500);
     }
   });
@@ -544,7 +545,7 @@ export function registerDataRoutes(app: Hono): void {
       const events = await getActivityForJob(id, name, limit);
       return c.json({ events });
     } catch (err) {
-      log.error("Failed to fetch job activity: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch job activity: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch job activity" }, 500);
     }
   });
@@ -556,7 +557,7 @@ export function registerDataRoutes(app: Hono): void {
       const connectors = await listConnectors();
       return c.json({ connectors });
     } catch (err) {
-      log.error("Failed to fetch connectors: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch connectors: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch connectors" }, 500);
     }
   });
@@ -596,7 +597,7 @@ export function registerDataRoutes(app: Hono): void {
       if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "23505") {
         return c.json({ error: "A connector with this type, model, base URL and effort already exists" }, 409);
       }
-      log.error("Failed to create connector: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to create connector: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to create connector" }, 500);
     }
   });
@@ -640,7 +641,7 @@ export function registerDataRoutes(app: Hono): void {
       if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "23505") {
         return c.json({ error: "A connector with this type, model, base URL and effort already exists" }, 409);
       }
-      log.error("Failed to update connector: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to update connector: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update connector" }, 500);
     }
   });
@@ -659,7 +660,7 @@ export function registerDataRoutes(app: Hono): void {
       if (msg.includes("referenced by")) {
         return c.json({ error: msg }, 409);
       }
-      log.error("Failed to delete connector: {error}", { error: msg });
+      log.error("Failed to delete connector: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to delete connector" }, 500);
     }
   });

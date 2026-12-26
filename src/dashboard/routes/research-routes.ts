@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { renderResearchPage } from "../views/research-page.ts";
 import { discoverAllBots, resolveResearchBot, DEFAULT_VARIANT_ID, DEFAULT_VARIANT_LABEL } from "../../bots/config.ts";
 import { streamResearchSSE } from "./research-sse.ts";
@@ -65,7 +66,7 @@ export async function researchFactcheck(
   } catch (err) {
     log.warn("Research ask: fact-check lookup failed for {doc}: {error}", {
       doc: `${ref.collection}/${ref.docId}`,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return { rider: "", note: "" };
   }
@@ -140,7 +141,7 @@ export function registerResearchRoutes(
       profile: profile.label,
       turn: history.length + 1,
       factcheck: factcheckRider !== "",
-      q: question.slice(0, 120),
+      q: loggedText(question, 120),
     });
 
     return deps.stream(c, {
@@ -383,7 +384,7 @@ export function registerResearchRoutes(
     } catch (err) {
       log.warn("Failed to birth dev_run for research thread {threadId}: {error}", {
         threadId: thread.id,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     }
 
@@ -404,7 +405,7 @@ export function registerResearchRoutes(
     const prompt = jiraAnalysisTurnText(jiraPrompt, body.text);
 
     log.info("Research chat created: {title} | bot={bot} | thread={threadId}", {
-      title: threadTitle,
+      title: loggedText(threadTitle),
       bot: botConfig.name,
       threadId: thread.id,
     });
@@ -425,9 +426,9 @@ export function registerResearchRoutes(
           description: body.text,
         }),
       }).then(() => {
-        log.info("Jira indexed: {issueKey}", { issueKey: issueKeyMatch[1] });
+        log.info("Jira indexed: {issueKey}", { issueKey: loggedText(issueKeyMatch[1]!) });
       }).catch((err) => {
-        log.warn("Jira ingest failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+        log.warn("Jira ingest failed: {error}", { error: loggedError(err) });
       });
     }
 

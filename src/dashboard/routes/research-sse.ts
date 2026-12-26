@@ -16,6 +16,7 @@ import type { BotConfig } from "../../bots/config.ts";
 import { streamResearchAnswer } from "../../research/ask.ts";
 import type { Citation, ResearchTurn } from "../../research/answer.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("dashboard", "research-sse");
 
@@ -106,7 +107,7 @@ export function streamResearchSSE(c: Context, opts: ResearchSseOptions): Respons
                 out = { ...event, citations: await opts.enrich(event.citations) };
               } catch (err) {
                 log.warn("Citation enrichment failed — emitting raw citations: {error}", {
-                  error: err instanceof Error ? err.message : String(err),
+                  error: loggedError(err),
                 });
                 out = event;
               }
@@ -131,7 +132,7 @@ export function streamResearchSSE(c: Context, opts: ResearchSseOptions): Respons
                 });
               } catch (err) {
                 log.warn("answer_html render failed — keeping streamed text: {error}", {
-                  error: err instanceof Error ? err.message : String(err),
+                  error: loggedError(err),
                 });
               }
             }

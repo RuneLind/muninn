@@ -50,10 +50,19 @@ function factsWithCauses(error: unknown, places: number): string {
   return facts.join(", caused by ") || `a thrown ${typeof error}`;
 }
 
+/** `say()`, or only the kind of `value` when that throws: a log line never does. */
+function orKind(value: unknown, say: () => string): string {
+  try {
+    return say();
+  } catch {
+    return `a thrown ${typeof value}`;
+  }
+}
+
 /** What a log line says of an error: elsewhere `text`, its message. On the shared instance the
  *  facts, since an error's text can quote the question, a page or the answer. */
-export function loggedError(error: unknown, text = error instanceof Error ? error.message : String(error)): string {
-  return resolveServingProfile() === "nais" ? factsWithCauses(error, 1) : text;
+export function loggedError(error: unknown, text?: string): string {
+  return orKind(error, () => resolveServingProfile() === "nais" ? factsWithCauses(error, 1) : text ?? (error instanceof Error ? error.message : String(error)));
 }
 
 let serving = false;
@@ -63,11 +72,36 @@ export const markServing = (): void => void (serving = true);
 /** For an error nothing caught: its stack. On the shared instance, once a turn can exist, the facts
  *  with each place of the stack in muninn's source. */
 export function loggedThrow(error: unknown): string {
-  if (serving && resolveServingProfile() === "nais") return factsWithCauses(error, 10);
-  return error instanceof Error ? (error.stack ?? error.message) : String(error);
+  return orKind(error, () => {
+    if (serving && resolveServingProfile() === "nais") return factsWithCauses(error, 10);
+    return error instanceof Error ? (error.stack ?? error.message) : String(error);
+  });
 }
 
-/** What a log line says of a text from a turn: elsewhere its start, on the shared instance how long it is. */
-export function loggedText(text: string, max = text.length): string {
-  return resolveServingProfile() === "nais" ? `(${text.length} characters)` : text.slice(0, max);
+/** What a log line says of a text a person wrote: elsewhere its start, with `more` after a cut one, on
+ *  the shared instance how long it is. Of a value that is no text, which JSON can hold whatever its
+ *  type says: elsewhere the value, on the shared instance its kind. */
+export function loggedText<T>(text: T, max?: number, more = ""): T | string {
+  const shared = resolveServingProfile() === "nais";
+  if (typeof text !== "string") return shared ? `(no text: ${typeof text})` : text;
+  if (shared) return `(${text.length} characters)`;
+  return text.slice(0, max) + (max !== undefined && text.length > max ? more : "");
+}
+
+/** What a log line says of a stored row's title when it has no property for the row's id: elsewhere
+ *  the title, on the shared instance the id and how long the title is. */
+export function loggedTitle<T>(title: T, id: string): T | string {
+  return resolveServingProfile() === "nais" ? `${typeof id === "string" ? id : loggedText(id)} ${loggedText(title)}` : title;
+}
+
+/** What a log line says of the path of a call to a service: elsewhere all of it. On the shared
+ *  instance only the collections of its query, since a search holds the words searched for, and of a
+ *  collection that is no short code only that there was one. */
+export function loggedPath(path: string): string {
+  if (typeof path !== "string" || resolveServingProfile() !== "nais") return loggedText(path);
+  const [endpoint = "", query] = path.split("?", 2);
+  const collections = new URLSearchParams(query).getAll("collection").map(shortCode);
+  const named = collections.filter(Boolean);
+  const left = collections.length - named.length;
+  return `${endpoint}${named.length ? `?collection=${named.join(",")}` : ""}${left ? ` (${left} collection${left > 1 ? "s" : ""} left out)` : ""}`;
 }

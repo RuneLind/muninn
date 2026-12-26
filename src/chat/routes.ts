@@ -47,7 +47,7 @@ import { getWikiIndex } from "../wiki/store.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("chat");
 
@@ -608,7 +608,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         return c.json({ error: "Thread not found or is the main thread" }, 404);
       }
       log.info("Deleted thread {threadId} ({threadName}) for user {userId}", {
-        threadId: deleted.id, threadName: deleted.name, userId: deleted.userId,
+        threadId: deleted.id, threadName: loggedText(deleted.name), userId: deleted.userId,
       });
       return c.json({ ok: true, thread: deleted });
     } catch (err) {
@@ -1020,6 +1020,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
   // or an entra colleague's report routes 400 for reasons neither file states.
   // (Kept as a local alias so the call sites below are unchanged.)
   const VALID_USER_ID = VALID_USER_ID_PATTERN;
+  /** The key as a log line may hold it: a `research-` one is the start of the conversation's id, any
+   *  other is read from a typed title. */
+  const loggedKey = (key: string) => (key.startsWith("research-") ? key : loggedText(key));
   // dev_run statuses a spec save may set: draft on Save Spec, approved at the fagperson gate.
   const VALID_SPEC_STATUS = new Set(["spec_draft", "spec_approved"]);
 
@@ -1049,7 +1052,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const reportPath = resolve(bot.dir, "reports", userId, `${issueKey}.md`);
     await mkdir(dirname(reportPath), { recursive: true });
     await Bun.write(reportPath, enrichedContent);
-    log.info("Saved research report {path}", { botName, userId, path: reportPath });
+    log.info("Saved research report {path}", { botName, userId, path: resolve(dirname(reportPath), `${loggedKey(issueKey)}.md`) });
     return c.json({ ok: true, path: `reports/${userId}/${issueKey}.md` }, 201);
   });
 
@@ -1123,7 +1126,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const specPath = resolve(bot.dir, "specs", userId, `${issueKey}.md`);
     await mkdir(dirname(specPath), { recursive: true });
     await Bun.write(specPath, enrichedContent);
-    log.info("Saved domain spec {path}", { botName, userId, path: specPath });
+    log.info("Saved domain spec {path}", { botName, userId, path: resolve(dirname(specPath), `${loggedKey(issueKey)}.md`) });
 
     // Best-effort: link the spec to its dev_run (born at research-thread
     // creation, keyed by the same bot/user/issueKey). A DB hiccup or a missing
@@ -1131,7 +1134,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.status) {
       try {
         const linked = await linkSpecToDevRun({ botName, userId, issueKey, specPath: relPath, status: body.status });
-        if (!linked) log.warn("Saved spec but no dev_run to link {issueKey}", { botName, userId, issueKey });
+        if (!linked) log.warn("Saved spec but no dev_run to link {issueKey}", { botName, userId, issueKey: loggedKey(issueKey) });
       } catch (err) {
         log.warn("Failed to link spec to dev_run: {error}", {
           botName,

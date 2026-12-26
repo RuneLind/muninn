@@ -463,6 +463,20 @@ describe("executePrompt — a tool call that streams no arguments", () => {
       const log = await loggedOn("nais", () => run(b));
       expect(log).toContain("Tool call ping failed: SyntaxError src/ai/connectors/openai-compat.ts:");
       expect(log).not.toContain("Nordmann");
+      // A name no tool has: the model wrote it, as it did the arguments.
+      pingFunction = { name: "Kari_Nordmann", arguments: "{}" };
+      const there = await loggedOn("default", () => run(b));
+      expect(there).toContain("Model called unknown tool Kari_Nordmann ");
+      expect(there).toContain("Tool Kari_Nordmann completed in ");
+      let calls: unknown;
+      const shared = await loggedOn("nais", async () => void (calls = (await run(b)).result.toolCalls));
+      expect(shared).toContain("Model called unknown tool (13 characters) ");
+      expect(shared).toContain("Tool (13 characters) completed in ");
+      expect(shared).not.toContain("Nordmann");
+      expect(calls).toEqual([expect.objectContaining({ name: "Kari_Nordmann", unknown: true })]);
+      pingFunction = { name: "ping", arguments: "{}" };
+      expect(await loggedOn("nais", async () => void (calls = (await run(b)).result.toolCalls))).toContain("Tool ping completed in ");
+      expect(calls).toEqual([expect.not.objectContaining({ unknown: true })]);
     } finally {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
     }

@@ -7,7 +7,7 @@ import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("goals");
 
@@ -100,7 +100,7 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
           platform: input.platform,
         });
 
-        log.info("Goal detected: \"{title}\" (id: {goalId})", { botName: input.botName, title: result.title, goalId });
+        log.info("Goal detected: \"{title}\" (id: {goalId})", { botName: input.botName, title: loggedText(result.title), goalId });
         tracer?.finish("ok", { action: "new", title: result.title });
         return;
       }
@@ -151,9 +151,10 @@ async function handleCompletion(
 
   if (match) {
     await updateGoalStatus(match.id, "completed");
-    log.info("Goal completed: \"{title}\" (id: {goalId})", { botName, title: match.title, goalId: match.id });
+    log.info("Goal completed: \"{title}\" (id: {goalId})", { botName, title: loggedText(match.title), goalId: match.id });
   } else {
-    log.info("Goal completion detected for \"{title}\" (id: {goalId}) but no matching active goal found", { botName, title: completed.title ?? "", goalId: completed.id ?? "" });
+    // The model gave this id and no goal has it, so it can be any text.
+    log.info("Goal completion detected for \"{title}\" (id: {goalId}) but no matching active goal found", { botName, title: loggedText(completed.title ?? ""), goalId: loggedText(completed.id ?? "") });
   }
 }
 

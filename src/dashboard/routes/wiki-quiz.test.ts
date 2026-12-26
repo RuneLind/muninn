@@ -9,7 +9,7 @@
  * table's replace-on-re-save rule (the store itself is pinned on the real
  * database in `src/db/wiki-quiz-verdicts.test.ts`).
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, spyOn } from "bun:test";
 import { cp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -25,6 +25,7 @@ import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
 import { parseBankFile } from "../../wiki/quiz/bank.ts";
+import { loggedOn } from "../../test/logged.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../../test/quiz-fixture.ts";
 
@@ -544,6 +545,19 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     expect([refused.status, refused.body.code]).toEqual([503, "comments_not_stored"]);
     expect(rows).toEqual([]);
     expect((await post(app, base)).status).toBe(200);
+  });
+
+  test.each(["default", "nais"] as const)("on %s, the log of a verdict that was not saved has its comment only off the shared instance", async (profile) => {
+    const app = appFor({ groups: FAG });
+    const q = await target(app, "draft");
+    const save = spyOn(memoryStore, "save").mockImplementation(async (row) => { throw new RangeError(`Failing row contains (${row.comment})`); });
+    try {
+      const log = await loggedOn(profile, async () => expect((await post(app, { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: "feil", comment: "Kari Zeppelin owes tax" })).status).toBe(500));
+      expect(log).toContain(profile === "nais" ? "quiz verdict write failed for rowiki: RangeError src/dashboard/routes/wiki-quiz.test.ts:" : "Failing row contains (Kari Zeppelin owes tax)");
+      expect(log.includes("Zeppelin")).toBe(profile === "default");
+    } finally {
+      save.mockRestore();
+    }
   });
 
   test("class check S5: a configured scanner that fails is scanner_unavailable, never comments_not_stored", async () => {

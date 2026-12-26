@@ -9,6 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 import type { AuthConfig, LocalAuthConfig } from "./mode.ts";
 import { secretMatches, verifySession } from "./session.ts";
 
@@ -447,7 +448,7 @@ export function createEntraIntrospector(config: AuthConfig, deps: EntraIntrospec
     } catch (err) {
       log.warn("Token introspection failed to reach {endpoint}: {error}", {
         endpoint: entra.introspectionEndpoint,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
       return UNAVAILABLE;
     }
@@ -509,7 +510,7 @@ export function createEntraIntrospector(config: AuthConfig, deps: EntraIntrospec
       // is a directory-wide personal identifier that adds nothing an operator
       // acting on this line can use. The message says WHAT failed; the DB says
       // who. Same rule in `src/db/user-identities.ts`.
-      log.error("Could not resolve an Entra identity to a users.id: {error}", { error: message });
+      log.error("Could not resolve an Entra identity to a users.id: {error}", { error: loggedError(err) });
       return UNAVAILABLE;
     }
 

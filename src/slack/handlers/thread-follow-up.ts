@@ -6,6 +6,7 @@ import { resolveSlackUser, makePostToChannel } from "../cache.ts";
 import { fetchThreadMessages } from "../message-fetcher.ts";
 import { getOrCreateSlackThread } from "../../db/threads.ts";
 import { getLog } from "../../logging.ts";
+import { loggedText } from "../../observability/logged-error.ts";
 
 const log = getLog("slack", "thread-follow-up");
 
@@ -37,7 +38,7 @@ export async function handleThreadFollowUp(
   // Fetch thread messages for context
   const recentChannelMessages = await fetchThreadMessages(app, client, channel, threadTs, bn);
 
-  log.info("Thread follow-up from {username} ({userId}) in {channel}: \"{preview}\"", { botName: bn, username: userInfo.name, userId, channel: channelName, preview: cleanText.slice(0, 80) + (cleanText.length > 80 ? "..." : "") });
+  log.info("Thread follow-up from {username} ({userId}) in {channel}: \"{preview}\"", { botName: bn, username: userInfo.name, userId, channel: channelName, preview: loggedText(cleanText, 80, "...") });
 
   // Resolve Muninn thread for conversation isolation (reuses same thread as the @mention)
   const muninnThreadId = await getOrCreateSlackThread(userId, botConfig.name, channel, threadTs);

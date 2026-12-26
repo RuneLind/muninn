@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { dashboardSearchMemories, getSearchStats } from "../../db/memories.ts";
 import { generateEmbedding } from "../../ai/embeddings.ts";
 import { parseIntParam } from "./route-utils.ts";
@@ -41,7 +42,7 @@ export function registerMemsearchRoutes(app: Hono): void {
 
       return c.json({ results });
     } catch (err) {
-      log.error("Search failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Search failed: {error}", { error: loggedError(err) });
       return c.json({ error: "Search failed" }, 500);
     }
   });
@@ -52,7 +53,7 @@ export function registerMemsearchRoutes(app: Hono): void {
       const stats = await getSearchStats(botName);
       return c.json(stats);
     } catch (err) {
-      log.error("Failed to fetch search stats: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch search stats: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to fetch search stats" }, 500);
     }
   });

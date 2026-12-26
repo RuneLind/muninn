@@ -10,6 +10,7 @@ const log = getLog("bot", "telegram-send");
  * A chunk Telegram cannot parse is re-sent as plain text. A failure on the first
  * message throws, since nothing arrived and the caller may retry; a later failure
  * is logged and ends the send without throwing, so a retry never repeats what arrived.
+ * `ctx` is only logged, so a caller gives a title as `loggedTitle` (`src/observability/logged-error.ts`).
  * Every proactive send (watcher alerts, scheduled tasks, goal reminders) goes through here.
  * `silent` delivers without sound or vibration.
  * Returns the id of the last message that arrived, the one the chat handler anchors a

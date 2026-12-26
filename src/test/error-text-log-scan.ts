@@ -1,7 +1,7 @@
 /**
  * Finds log calls that write an error's text by hand. On the shared instance others than the person
  * asking read the log, and an error can quote the question, so in the code a chat turn goes through
- * (`TURN_PATHS`) a log line takes that text from a helper in `src/observability/logged-error.ts`.
+ * (`TURN_PATHS`) and in the routes that instance serves (`ROUTE_PATHS`) a log line takes that text from a helper in `src/observability/logged-error.ts`.
  * `error-text-log-guard.test.ts` holds it; `scripts/error-text-log-allowlist.txt` has the exceptions.
  *
  * It reads every argument of a log call (`log`, `logger`, a name bound to `getLog(…)`, `console`),
@@ -16,7 +16,9 @@
  *
  * Not seen: an error's text under another name out of a function or a parameter; one put on an object
  * or in a list after it was made; a log method under another name (`const { warn } = log`);
- * `log.with(…)`; a named handler in `.catch(handler)`; and a text from the turn that is no error.
+ * `log.with(…)`; a named handler in `.catch(handler)`; a text from the turn that is no error; and a route
+ * file registered from inside a file on these lists, as `data-routes.ts` does with `answer-checks-routes.ts`,
+ * unless it is put on one by hand. What `src/dashboard/routes.ts` itself imports, the guard's test checks.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -28,13 +30,23 @@ const COMPARES = new Set(["instanceof", "in", "===", "!==", "==", "!=", "<", ">"
 const LEVELS = new Set(["trace", "debug", "info", "warn", "warning", "error", "fatal", "log"]);
 /** What an array method hands each entry to. */
 const LIST_METHODS = /^(?:map|filter|flatMap|forEach|some|every|find\w*|reduce\w*|sort|toSorted)$/;
-const HELPERS = new Set(["loggedError", "loggedText", "loggedThrow"]);
+const HELPERS = new Set(["loggedError", "loggedText", "loggedTitle", "loggedThrow", "loggedPath"]);
 
 /** Where a turn from the web, Slack or Telegram runs, and what runs for it when it is over. */
 export const TURN_PATHS: readonly string[] = [
   "src/ai/", "src/answer-sources/", "src/bot/", "src/chat/", "src/core/", "src/db/", "src/gcp/", "src/goals/", "src/memory/",
   "src/observability/", "src/research/", "src/scheduler/", "src/slack/", "src/startup/", "src/tracing/", "src/utils/", "src/voice/",
   "src/index.ts", "src/wiki/discuss-engine.ts", "src/wiki/store.ts",
+];
+const routeFile = (name: string) => `src/dashboard/routes/${name}.ts`;
+/** The files whose routes the `nais` profile registers (`src/dashboard/route-groups.ts`), the readiness
+ *  probe, the login in front of them, and what of the wiki code is given a reader's words there. */
+export const ROUTE_PATHS: readonly string[] = [
+  ...["agents-routes", "answer-checks-routes", "data-routes", "graph-routes", "indexing-routes", "jira-routes", "jira-thread-run",
+    "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
+    "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
+    "wiki-start-side", "wiki-work-map"].map(routeFile),
+  "src/auth/", "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
 ];
 const TEXT_FIELDS = new Set(["message", "stack"]);
 export const ERROR_NAMES: ReadonlySet<string> = new Set(["e", "err", "error", "ex", "exception", "reason", "cause", "stderr", "detail", "errorMessage", "errMsg", "errorText"]);
@@ -220,9 +232,11 @@ export function parseExceptions(text: string): Map<string, { count: number; reas
   return out;
 }
 
-export function scanTurn(root: string, paths: readonly string[] = TURN_PATHS): Map<string, Site[]> {
+export const isUnder = (file: string, paths: readonly string[]): boolean => paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
+
+export function scanTurn(root: string, paths: readonly string[] = [...TURN_PATHS, ...ROUTE_PATHS]): Map<string, Site[]> {
   const out = new Map<string, Site[]>();
-  for (const file of sourceFiles(root, ["src"]).filter((f) => paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)))) {
+  for (const file of sourceFiles(root, ["src"]).filter((f) => isUnder(f, paths))) {
     const sites = scanSource(file, readFileSync(path.join(root, file), "utf8"));
     if (sites.length) out.set(file, sites);
   }

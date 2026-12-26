@@ -6,6 +6,7 @@
 import { join } from "node:path";
 import { DEFAULT_QUESTION_LANGUAGE } from "../format/question-labels.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 import { displayTitleOf } from "./core/wiki-filter.ts";
 import { buildStartIndex, type StartHit, type StartIndex, type StartPage } from "./start-search.ts";
 import type { WikiIndex, WikiPageMeta } from "./store.ts";
@@ -97,7 +98,7 @@ function startBuild(held: Held, index: WikiIndex, folders: readonly string[]): v
       });
     } catch (err) {
       held.failedAt = Date.now();
-      log.error("Search for the first page of {root} not built: {error}", { root: index.root, error: err instanceof Error ? err.message : String(err) });
+      log.error("Search for the first page of {root} not built: {error}", { root: index.root, error: loggedError(err) });
     } finally {
       held.building = undefined;
     }

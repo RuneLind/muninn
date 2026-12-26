@@ -15,7 +15,7 @@ import { attachToolSpans } from "../core/tool-spans.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedTitle } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "task-executor");
 
@@ -49,7 +49,7 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       spent = meta;
       agentStatus.set("sending_telegram", task.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      const telegramMessageId = await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: task.title });
+      const telegramMessageId = await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: loggedTitle(task.title, task.id) });
       const threadId = await getActiveThreadId(task.userId, tag);
       await saveMessage({
         userId: task.userId, botName: tag, role: "assistant", content: markdown,
@@ -66,7 +66,7 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
         `Scheduled task fired: ${task.title} (${task.taskType})`,
         { userId: task.userId, botName: tag },
       );
-      log.info("Scheduled task fired: \"{title}\" ({taskType}) to user {userId}", { botName: tag, title: task.title, taskType: task.taskType, userId: task.userId });
+      log.info("Scheduled task fired: \"{title}\" ({taskType}) to user {userId}", { botName: tag, title: loggedTitle(task.title, task.id), taskType: task.taskType, userId: task.userId });
       // Settle the task span on success — last in the try, so a throw from any
       // trailing call can't reach the catch and double-settle it. The
       // `claude`/haiku token attrs land on this span for /traces. task:% is

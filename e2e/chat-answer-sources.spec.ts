@@ -12,7 +12,7 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Request } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -499,9 +499,22 @@ test("the admins' page: the numbers, and a red mark opened by keyboard", async (
 test("a shutdown in the middle of a check does not wait for it; the server that starts again has room for marks from its first load, and the answer reads as not checked", async ({ page }) => {
   const release = holdCheck();
   const thread = await newThread("shutdown");
+  const unanswered = new Set<Request>();
+  page.on("request", (r) => r.resourceType() === "fetch" && unanswered.add(r));
+  page.on("requestfinished", (r) => unanswered.delete(r));
+  page.on("requestfailed", (r) => unanswered.delete(r));
   await open(page, thread);
   await ask(page, LOANS.question);
   await expect(note(page)).toHaveAttribute("data-state", "running");
+  // The check shows before the turn has written its trace and before the check asks the model. A write that
+  // comes after the database is closed is logged as an error, and this test is not about those. The page
+  // draws «Turns» from the turn's last event, and asks for the tools right after.
+  await expect(page.locator("#insLastResponse")).toContainText("Turns");
+  await expect.poll(async () => {
+    const spans = await sql!<{ name: string; ended: boolean }[]>`SELECT name, duration_ms IS NOT NULL AS ended FROM traces
+      WHERE trace_id = (SELECT trace_id FROM messages WHERE thread_id = ${thread} AND role = 'assistant')`;
+    return { open: spans.filter((s) => !s.ended).map((s) => s.name).sort(), root: spans.some((s) => s.name === "web_message"), unanswered: [...unanswered].map((r) => r.url()) };
+  }).toEqual({ open: ["claude:source-places", "source_check"], root: true, unanswered: [] });
   const gone = new Promise((r) => muninn!.once("exit", r));
   const from = Date.now();
   muninn!.kill("SIGTERM");
