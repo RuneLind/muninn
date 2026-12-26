@@ -8,7 +8,7 @@ import type { FencedOneShotOptions } from "../src/core/fenced-one-shot.ts";
 import { testTempDirSync } from "../src/test/temp-dir.ts";
 import type { Tracer } from "../src/tracing/tracer.ts";
 import { type AskModel, type TrialDeps, type TrialOptions, askThroughBot, Calls, findDocuments, mayCost, runTrial } from "./who-says-what.ts";
-import type { ClaimRow } from "./who-says-what-page.ts";
+import { type ClaimRow, renderReport } from "./who-says-what-page.ts";
 import {
   type Claim, type HuginnDoc, type Rule, type Source,
   checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, numbersIn, parseClaims, parseWays, readerPrompt, readSource,
@@ -245,7 +245,6 @@ describe("a run", () => {
     await runTrial(o, world().deps);
     expect(file(o, "page.html")).not.toContain("not finished");
     let during = "";
-    await runTrial({ ...o, question: o.question }, world().deps);
     rmSync(path.join(o.out, "calls"), { recursive: true });
     await runTrial(o, world((_k, n) => (n === 1 ? ((during = file(o, "page.html")), undefined) : undefined)).deps);
     expect(during).toContain("It is still going, or it was cut off.");
@@ -256,6 +255,46 @@ describe("a run", () => {
     expect(await runTrial(o, deps)).toMatchObject({ stoppedBy: "Some calls failed.", documents: { notRead: 1 }, claims: { kept: 4 }, money: { withoutPrice: 1 } });
     expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
   });
+  test("the page and the report say how names are spelled, and how many claims were collected and kept", async () => {
+    const o = options();
+    const { deps } = world((kind, n) => (kind === "collect" && n === 2 ? listed(claim({ quote: "These words are not in the talk." })) : undefined));
+    expect((await runTrial(o, deps)).claims).toMatchObject({ collected: 5, kept: 4 });
+    for (const name of ["page.html", "report.md"]) {
+      expect(file(o, name)).toContain("A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.");
+    }
+    expect(file(o, "page.html")).toContain("Claims collected: 5. Kept: 4.");
+  });
+  test("the page does not say that every claim was read by both models, and warns of no claims when it holds none", async () => {
+    const o = options();
+    await runTrial(o, world((kind) => (kind === "collect" ? listed() : undefined)).deps);
+    expect(file(o, "page.html")).toContain("Claims collected: 0. Kept: 0.");
+    expect(file(o, "page.html")).toContain("A claim is kept only when its quote stands in the transcript, and first claude-sonnet-5-6 and then claude-opus-5-6 find the card fair");
+    expect(file(o, "page.html")).not.toContain("follow the link");
+    expect(file(o, "report.md")).not.toContain("Why it was dropped");
+  });
+  test("at the limit the report asks for a higher one, because the same command would stop again", async () => {
+    const o = options({ maxUsd: 0.15 });
+    const c = await runTrial(o, world().deps);
+    expect(c.money.limitReached).toBe(true);
+    expect(file(o, "report.md")).toContain("Run it again with a higher `--max-usd` to go on");
+    expect(file(o, "report.md")).not.toContain("the same command");
+    const by = renderReport({ ...c, stoppedBy: "It was stopped by hand.", money: { ...c.money, limitReached: false } });
+    expect(by).toContain("Run the same command again to go on");
+  });
+  test("a stop by hand during the last call leaves a finished run", async () => {
+    const byHand = new AbortController();
+    const o = options({ documents: 1 });
+    const { asked, deps } = world((_k, n) => (n === 4 ? (byHand.abort(), undefined) : undefined));
+    expect(await runTrial(o, deps, byHand.signal)).toMatchObject({ stoppedBy: null, claims: { kept: 1, waiting: 0 } });
+    expect(asked).toHaveLength(4);
+    expect(file(o, "report.md")).toContain("The run is finished.");
+  });
+  test("a run that stops before any document is chosen does not count none as left to read", async () => {
+    const o = options();
+    await runTrial(o, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps);
+    expect(file(o, "page.html")).toContain("This run is not finished.");
+    expect(file(o, "page.html")).not.toContain("0 documents are not read yet");
+  });
   test("the page escapes what a document holds", async () => {
     const o = options();
     await runTrial(o, world((kind) => (kind === "collect" ? listed(claim({ short: "says <img src=x>" })) : undefined)).deps);
@@ -264,9 +303,9 @@ describe("a run", () => {
   test("a folder of another question, an unknown price and one model twice are refused", async () => {
     const o = options();
     await runTrial(o, world().deps);
-    expect(runTrial({ ...o, question: "Another?" }, world().deps)).rejects.toThrow("another question");
-    expect(runTrial(options({ models: { ...MODELS, last: "claude-haiku-5-5" } }), world().deps)).rejects.toThrow("price");
-    expect(runTrial(options({ models: { ...MODELS, last: MODELS.collect } }), world().deps)).rejects.toThrow("two different");
+    await expect(runTrial({ ...o, question: "Another?" }, world().deps)).rejects.toThrow("another question");
+    await expect(runTrial(options({ models: { ...MODELS, last: "claude-haiku-5-5" } }), world().deps)).rejects.toThrow("price");
+    await expect(runTrial(options({ models: { ...MODELS, last: MODELS.collect } }), world().deps)).rejects.toThrow("two different");
   });
   test("ranked by how rare the words are that a document holds", async () => {
     const texts: Record<string, string> = { x: "a kite here", y: "a kite here", z: "a kite and a glider here" };
@@ -325,7 +364,7 @@ describe("money", () => {
     writeFileSync(holder, `import { Database } from "bun:sqlite"; const d = new Database(process.argv[2]!); d.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`);
     const proc = Bun.spawn(["bun", holder, path.join(o.out, "lock.db")], { stdout: "pipe" });
     await proc.stdout.getReader().read();
-    expect(runTrial(o, world().deps)).rejects.toThrow("Another run is going on");
+    await expect(runTrial(o, world().deps)).rejects.toThrow("Another run is going on");
     proc.kill("SIGKILL");
     await proc.exited;
     expect((await runTrial(o, world().deps)).claims.kept).toBe(5);

@@ -7,13 +7,15 @@
  *   bun scripts/who-says-what.ts --bot <name> --question "<question>" [--documents 60] [--max-usd 10]
  *     [--out <folder>] [--dry-run] [--model <id>] [--last-reader <id>] [--collections <folder>]
  *
- * The same command goes on after a stop: answers are kept under `<folder>/calls/`, named
- * by their prompt. The page, the claims and the report are always made from those files
- * alone. Prices are in `<folder>/money.jsonl`; a call with no price there counts as the
- * most it was thought to cost. `--collections` is huginn's collection folder: the search
- * answers with parts only. Needs `DATABASE_URL`, where each call leaves its usual trace.
- * With the claude-cli connector, Claude Code also saves each call, the transcript with
- * it, under `~/.claude/projects/`.
+ * The same command goes on after a stop, with a higher `--max-usd` when the limit stopped
+ * it: the limit is for the folder, not for one run. Answers are kept under
+ * `<folder>/calls/`, named by their prompt, and the texts in `<folder>/documents.json`.
+ * The page, the claims and the report are always made from those two. Prices are in
+ * `<folder>/money.jsonl`; a call with no price there counts as the most it was thought to
+ * cost. `--collections` is huginn's collection folder: the search answers with parts only.
+ * Needs `DATABASE_URL`, where each call leaves its usual trace. With the claude-cli
+ * connector, Claude Code also saves each call, the transcript with it, under
+ * `~/.claude/projects/`.
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -83,6 +85,7 @@ export class Calls {
   private startedWith: number;
   /** Set to end the run: no new call starts, and answers that are kept can still be read. */
   stoppedBy: string | null = null;
+  private limitReached = false;
 
   constructor(private dir: string, private maxUsd: number, private askModel: AskModel) {
     this.money = path.join(dir, "money.jsonl");
@@ -107,7 +110,7 @@ export class Calls {
     const all = [...this.prices.values()];
     return {
       calls: all.length, withoutPrice: all.filter((p) => p.usd === undefined).length, overThought: all.filter((p) => (p.usd ?? 0) > p.max).length,
-      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd,
+      usd: this.used(), usdThisRun: this.used() - this.startedWith, maxUsd: this.maxUsd, limitReached: this.limitReached,
     };
   }
   private file(kind: string, model: string, p: Prompt): string {
@@ -120,7 +123,10 @@ export class Calls {
     const old = this.kept(kind, model, p);
     if (old !== null) return old;
     const max = mayCost(model, p);
-    if (!this.stoppedBy && this.used() + max > this.maxUsd) this.stoppedBy = `$${this.used().toFixed(2)} of $${this.maxUsd.toFixed(2)} is used or held for calls under way, and one more call could go over.`;
+    if (!this.stoppedBy && this.used() + max > this.maxUsd) {
+      this.limitReached = true;
+      this.stoppedBy = `$${this.used().toFixed(2)} of $${this.maxUsd.toFixed(2)} is used or held for calls under way, and one more call could go over.`;
+    }
     if (this.stoppedBy) throw new Stop(this.stoppedBy);
     const id = crypto.randomUUID();
     const note = (line: { max: number; usd?: number }, more: object = {}) => {
@@ -229,7 +235,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
     const list = path.join(o.out, "documents.json");
     let found = load<Found>(list);
 
-    const write = async (stoppedBy: string | null): Promise<Counts> => {
+    const write = async (error: string | null): Promise<Counts> => {
       const documents = found?.near.slice(0, o.documents) ?? [];
       const done = await Promise.all(documents.map((s) => readDocument(o, s, async (...a) => calls.kept(...a))));
       const rows = done.flatMap((d) => d.rows);
@@ -239,7 +245,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
       for (const rule of rows.flatMap((r) => r.dropped)) byRule[rule] = (byRule[rule] ?? 0) + 1;
       const waiting = states("notRead") + having("waiting");
       const counts: Counts = {
-        question: o.question, stoppedBy: stoppedBy ?? (waiting ? "Some calls failed." : null), models: o.models,
+        question: o.question, stoppedBy: error ?? (waiting ? calls.stoppedBy ?? "Some calls failed." : null), models: o.models,
         documents: {
           ...(found?.leftOut ?? { found: 0, noTranscript: 0, missing: 0, sameAddress: 0, nothingNear: 0 }), overLimit: (found?.near.length ?? 0) - documents.length,
           withClaims: states("withClaims"), withoutClaims: states("withoutClaims"), unreadable: states("unreadable"), notRead: states("notRead"),
@@ -281,7 +287,7 @@ export async function runTrial(o: TrialOptions, deps: TrialDeps, signal?: AbortS
     } catch (err) {
       error = message(err);
     }
-    return await write(error ?? calls.stoppedBy);
+    return await write(error);
   } finally {
     lock.close();
   }

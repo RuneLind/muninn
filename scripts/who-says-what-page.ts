@@ -23,10 +23,11 @@ export interface Counts {
   /** `collected` is `kept`, `dropped` and `waiting` together; `broken` had a part missing and is not among them. */
   claims: { collected: number; kept: number; dropped: number; waiting: number; broken: number; byRule: Partial<Record<Rule, number>> };
   characters: number;
-  money: { calls: number; withoutPrice: number; overThought: number; usd: number; usdThisRun: number; maxUsd: number };
+  money: { calls: number; withoutPrice: number; overThought: number; usd: number; usdThisRun: number; maxUsd: number; limitReached: boolean };
   seconds: number;
 }
 
+const NAMES = "A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.";
 const read = (d: Counts["documents"]) => d.withClaims + d.withoutClaims + d.unreadable;
 
 export function renderPage(c: Counts, rows: ClaimRow[]): string {
@@ -39,6 +40,7 @@ export function renderPage(c: Counts, rows: ClaimRow[]): string {
 <p class="from">${source.url ? `<a href="${escapeHtml(source.url)}" rel="noopener noreferrer">${place}</a>` : place}<br>${escapeHtml(source.author)}<br>The video ${escapeHtml(day)}.</p>
 </article>`;
   };
+  const left = c.documents.notRead + c.claims.waiting ? ` ${c.documents.notRead} documents are not read yet, and ${c.claims.waiting} claims are not checked yet.` : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(c.question)}</title>
@@ -53,7 +55,7 @@ blockquote { margin: .75rem 0; padding-left: .75rem; border-left: 3px solid var(
 a { color: light-dark(#1f5fa8, #8ab8ee); }
 </style></head><body>
 <h1>${escapeHtml(c.question)}</h1>
-${c.stoppedBy ? `<p class="stop"><strong>This run is not finished.</strong> ${escapeHtml(c.stoppedBy)} ${c.documents.notRead} documents are not read yet, and ${c.claims.waiting} claims are not checked yet.</p>\n` : ""}<p class="lead">This is a trial. ${escapeHtml(c.models.collect)} picked out what people say in ${read(c.documents)} saved videos and read each claim against the transcript, and ${escapeHtml(c.models.last)} read it once more. ${kept.length} of ${c.claims.collected} claims are left. They can still be wrong: follow the link before you use one. This is what has been saved, not what everybody thinks.</p>
+${c.stoppedBy ? `<p class="stop"><strong>This run is not finished.</strong> ${escapeHtml(c.stoppedBy)}${left}</p>\n` : ""}<p class="lead">This is a trial. ${escapeHtml(c.models.collect)} picked out what people say in ${read(c.documents)} saved videos. Claims collected: ${c.claims.collected}. Kept: ${kept.length}. A claim is kept only when its quote stands in the transcript, and first ${escapeHtml(c.models.collect)} and then ${escapeHtml(c.models.last)} find the card fair, each from the title, the opening and the text around the quote.${kept.length ? ` A kept claim can still be wrong: follow the link before you use one. ${NAMES}` : ""} This is what has been saved, not what everybody thinks.</p>
 <main>
 ${kept.map(card).join("\n")}
 </main></body></html>
@@ -65,7 +67,7 @@ export function renderReport(c: Counts): string {
   const rules = (Object.entries(k.byRule) as [Rule, number][]).sort((a, b) => b[1] - a[1]);
   return `# ${c.question}
 
-${c.stoppedBy ? `**The run is not finished.** ${c.stoppedBy} Run the same command again to go on: answers already paid for are used again.` : "The run is finished."}
+${c.stoppedBy ? `**The run is not finished.** ${c.stoppedBy} ${m.limitReached ? "Run it again with a higher `--max-usd` to go on" : "Run the same command again to go on"}: answers already paid for are used again.` : "The run is finished."}
 
 ## Documents
 - Found by the search: ${d.found}
@@ -87,17 +89,19 @@ Characters read: ${c.characters}
 - Dropped: ${k.dropped}
 - Not checked yet: ${k.waiting}
 
+${NAMES}
+${rules.length ? `
 One claim can be dropped for more than one reason.
 
 | Why it was dropped | Claims |
 |---|---|
 ${rules.map(([rule, n]) => `| ${RULES[rule]} (\`${rule}\`) | ${n} |`).join("\n")}
-
+` : ""}
 ## Money and time
 - Models: ${c.models.collect} collects and reads first, ${c.models.last} reads last
 - Used in this folder: $${m.usd.toFixed(2)} of $${m.maxUsd.toFixed(2)}, in ${m.calls} calls. In this run: $${m.usdThisRun.toFixed(2)}
 - Calls with no known price, counted as the most they were thought to cost: ${m.withoutPrice}
 - Calls that cost more than they were thought to: ${m.overThought}
-- Time: ${Math.round(c.seconds)} seconds
+- Time of this run: ${Math.round(c.seconds)} seconds
 `;
 }
