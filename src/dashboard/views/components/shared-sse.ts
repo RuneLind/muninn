@@ -134,7 +134,8 @@ export function sharedSseClient(url: string, handlers: SseHandlers = {}, opts: S
   const listening = new Set<string>();
   /** Per history name, the data this tab's handlers last got (at most the cap).
    *  A new stream opens with the server's replay of rows already shown (a
-   *  takeover, a reconnect), and the consumers prepend without deduping. */
+   *  takeover, a reconnect), and a consumer should get a row once. The home feed also drops an id
+   *  it holds. */
   const delivered = new Map<string, string[]>();
   // By default as an EventSource listener's throw: reported as uncaught, the next one still runs.
   const report =

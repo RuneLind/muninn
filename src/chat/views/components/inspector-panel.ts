@@ -4,6 +4,8 @@
 // string returned by inspectorPanelScript() and call the pure helpers by bare
 // name off globalThis.
 
+import { fmtTokens } from "../../../utils/fmt-tokens.ts";
+
 // ── Types ──────────────────────────────────────────────────────────────
 
 export interface ToolCallInput {
@@ -83,12 +85,8 @@ export function fmtToolTime(ms: number): string {
   return ms + "ms";
 }
 
-/** Format a number with k/M suffixes. */
-export function fmtNum(n: number): string {
-  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
-  if (n >= 1000) return (n / 1000).toFixed(1) + "k";
-  return String(n);
-}
+/** The shared rule for large numbers, under the name the inline scripts call. */
+export const fmtNum = fmtTokens;
 
 /** Compute context usage label, percentage, and bar color from token metadata. */
 export function computeContextUsage(

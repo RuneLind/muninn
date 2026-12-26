@@ -94,6 +94,19 @@ describe("stats", () => {
     expect(stats.tokensByDay[0]!).toHaveProperty("haikuTokens");
   });
 
+  test("the Haiku tokens hold the watchers' tokens, in the totals and per day, for one bot and for all", async () => {
+    const sql = getDb();
+    for (const [bot, times] of [["bot1", 1], ["bot2", 100]] as const) {
+      await sql`INSERT INTO messages (user_id, bot_name, role, content, input_tokens, output_tokens) VALUES ('u1', ${bot}, 'assistant', 'x', ${times}, 0)`;
+      await sql`INSERT INTO haiku_usage (source, bot_name, input_tokens, output_tokens) VALUES ('memory', ${bot}, ${2 * times}, 0), ('watcher-email', ${bot}, 0, ${4 * times})`;
+    }
+    for (const [bot, n] of [["bot1", 1], [undefined, 101]] as const) {
+      const stats = await getDashboardStats(bot);
+      expect(stats).toMatchObject({ totalTokens: 7 * n, tokensToday: 7 * n, watcherTokensTotal: 4 * n, watcherTokensToday: 4 * n });
+      expect(stats.tokensByDay.at(-1)).toMatchObject({ mainTokens: n, haikuTokens: 6 * n, watcherTokens: 4 * n });
+    }
+  });
+
   test("getDashboardStats filters by botName", async () => {
     await saveMessage(makeMessage({ botName: "bot1", content: "bot1 msg" }));
     await saveMessage(makeMessage({ botName: "bot2", content: "bot2 msg" }));

@@ -82,7 +82,6 @@ const small = (parts: (string | false)[]) => {
   const shown = parts.filter(Boolean);
   return shown.length ? `<div class="lg-sub">${escHtml(shown.join(" · "))}</div>` : "";
 };
-const tokens = (n: number) => (n >= 999_950 ? `${(n / 1e6).toFixed(1)}M` : fmtTokens(n)); // up to there fmtTokens says 999.9k
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function costNotes(row: LedgerRow): string {
@@ -120,7 +119,7 @@ function rowHtml(row: LedgerRow): string {
     td(String(row.slept)) +
     td(duration(row.medianMs)) +
     td(duration(row.maxMs)) +
-    td(row.tokens === null ? "—" : tokens(row.tokens)) +
+    td(row.tokens === null ? "—" : fmtTokens(row.tokens)) +
     td(fmtCost(row.costUsd) + costNotes(row)) +
     td(row.output.length === 0 ? "—" : output.map((o) => `${o.count} ${escHtml(o.count === 1 ? o.unit.replace(/s$/, "") : o.unit)}`).join("<br>") || `0 ${escHtml(row.output[0]!.unit)}`) +
     "</tr>";
