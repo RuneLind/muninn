@@ -280,7 +280,7 @@ export function registerDataRoutes(app: Hono): void {
       // Create user in DB + ensure default thread
       await addChatUser({ id: body.userId, name: body.username, bot: body.botName });
       log.info("Created user {userId} ({username}) for bot {botName}", {
-        userId: body.userId, username: body.username, botName: body.botName,
+        userId: body.userId, username: loggedText(body.username), botName: body.botName,
       });
       return c.json({ ok: true, user: { userId: body.userId, username: body.username, botName: body.botName } }, 201);
     } catch (err) {

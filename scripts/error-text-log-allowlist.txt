@@ -4,6 +4,8 @@ src/ai/connectors/mcp-health.ts 1 a probe of whether an MCP server answers; the 
 src/ai/embeddings.ts 1 the load of the embedding model at start-up, which is given no text of anybody
 src/ai/haiku-direct.ts 1 no error: the name of the rule that chose the backend, at boot
 src/ai/mcp-status.ts 2 the same probe of every MCP server, with fixed arguments
+src/auth/origin.ts 1 no error: muninn's own words on why a call from another site is refused, and the call's Sec-Fetch-Site header, which the browser writes
+src/auth/zone-middleware.ts 1 no error: muninn's own words on why a role may not open a path, with the pattern of its own list
 src/dashboard/health.ts 1 the readiness probe, `SELECT 1`, which is given no text of anybody
 src/dashboard/routes/wiki-routes.ts 33 the `wiki` group (Ask, Explain, reindex), which the shared instance does not register
 src/dashboard/routes/wiki-work-map.ts 1 the GitHub check, in the same group

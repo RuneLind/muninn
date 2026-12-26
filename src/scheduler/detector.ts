@@ -10,7 +10,7 @@ import { fillTemplate } from "../utils/fill-template.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
 import type { Notify } from "../utils/chat-notice.ts";
 import { changedNotice, savedNotice } from "./schedule-notice.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "detector");
 
@@ -193,12 +193,12 @@ export function extractScheduleAsync(
             ...scheduleChange,
             ...(promptChanged ? { prompt: newPrompt } : {}),
           });
-          log.info("Scheduled task rescheduled (duplicate detected): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId: existing.id });
+          log.info("Scheduled task rescheduled (duplicate detected): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: loggedText(result.title), taskType, taskId: existing.id });
         } else if (promptChanged) {
           await updateTaskPrompt(existing.id, newPrompt);
-          log.info("Scheduled task updated (duplicate detected): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId: existing.id });
+          log.info("Scheduled task updated (duplicate detected): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: loggedText(result.title), taskType, taskId: existing.id });
         } else {
-          log.info("Scheduled task skipped (duplicate): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId: existing.id });
+          log.info("Scheduled task skipped (duplicate): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: loggedText(result.title), taskType, taskId: existing.id });
         }
         tracer?.finish("ok", { hasSchedule: true, title: result.title, taskType, duplicate: true });
         if (changed || promptChanged) await tellUser(input, config, existing.id, existing);
@@ -219,7 +219,7 @@ export function extractScheduleAsync(
         platform: input.platform,
       });
 
-      log.info("Scheduled task detected: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId });
+      log.info("Scheduled task detected: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: loggedText(result.title), taskType, taskId });
 
       tracer?.finish("ok", { hasSchedule: true, title: result.title, taskType });
       await tellUser(input, config, taskId);

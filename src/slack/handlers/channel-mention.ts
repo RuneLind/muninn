@@ -5,6 +5,7 @@ import { resolveSlackUser, makePostToChannel } from "../cache.ts";
 import { fetchChannelMessages, fetchThreadMessages } from "../message-fetcher.ts";
 import { getOrCreateSlackThread } from "../../db/threads.ts";
 import { getLog } from "../../logging.ts";
+import { loggedText } from "../../observability/logged-error.ts";
 
 const log = getLog("slack", "channel-mention");
 
@@ -37,7 +38,7 @@ export function registerChannelMentionHandler(
     const channelInfo = await client.conversations.info({ channel: event.channel }).catch(() => null);
     const channelName = channelInfo?.channel?.name ? `#${channelInfo.channel.name}` : event.channel;
 
-    log.info("Channel mention from {username} ({userId}) in {channel}: \"{preview}\"", { botName: bn, username: userInfo.name, userId, channel: channelName, preview: text.slice(0, 80) + (text.length > 80 ? "..." : "") });
+    log.info("Channel mention from {username} ({userId}) in {channel}: \"{preview}\"", { botName: bn, username: userInfo.name, userId, channel: channelName, preview: loggedText(text, 80, "...") });
 
     // Fetch recent messages for context
     const recentChannelMessages = event.thread_ts

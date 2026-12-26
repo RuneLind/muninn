@@ -67,9 +67,17 @@ export function loggedThrow(error: unknown): string {
   return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
-/** What a log line says of a text from a turn: elsewhere its start, on the shared instance how long it is. */
-export function loggedText(text: string, max = text.length): string {
-  return resolveServingProfile() === "nais" ? `(${text.length} characters)` : text.slice(0, max);
+/** What a log line says of a text a person wrote: elsewhere its start, with `more` after a cut one, on
+ *  the shared instance how long it is. */
+export function loggedText(text: string, max = text.length, more = ""): string {
+  if (resolveServingProfile() === "nais") return `(${text.length} characters)`;
+  return text.slice(0, max) + (text.length > max ? more : "");
+}
+
+/** What a log line says of a stored row's title when it has no property for the row's id: elsewhere
+ *  the title, on the shared instance the id and how long the title is. */
+export function loggedTitle(title: string, id: string): string {
+  return resolveServingProfile() === "nais" ? `${id} ${loggedText(title)}` : title;
 }
 
 /** What a log line says of the path of a call to a service: elsewhere all of it. On the shared

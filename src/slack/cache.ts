@@ -2,7 +2,7 @@ import type { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import type { UserIdentity } from "../types.ts";
 import { getLog } from "../logging.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("slack", "cache");
 
@@ -98,7 +98,7 @@ export async function resolveChannelId(client: WebClient, channelName: string): 
 export function makePostToChannel(client: WebClient, botName: string) {
   return async (channel: string, message: string) => {
     const channelId = await resolveChannelId(client, channel);
-    log.info("postToChannel: channel=\"{channel}\" → resolved=\"{channelId}\", message=\"{preview}\"", { botName, channel, channelId, preview: message.slice(0, 100) });
+    log.info("postToChannel: channel=\"{channel}\" → resolved=\"{channelId}\", message=\"{preview}\"", { botName, channel, channelId, preview: loggedText(message, 100) });
     const result = await client.chat.postMessage({ channel: channelId, text: message });
     log.info("postToChannel: success, ts={ts}, channel={ch}", { botName, ts: result.ts, ch: result.channel });
   };

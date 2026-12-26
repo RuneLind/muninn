@@ -21,7 +21,7 @@ import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { Tracer } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
-import { loggedError } from "../observability/logged-error.ts";
+import { loggedError, loggedTitle } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "goal-runner");
 
@@ -170,7 +170,7 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
     usage = messageUsage;
     agentStatus.set("sending_telegram", goal.title);
     agentStatus.updatePhase(requestId, "sending_telegram");
-    const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name });
+    const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `${kind.label}: ${loggedTitle(goal.title, goal.id)}` });
     sent = true;
     const failures = [await stampSent(kind, goal, tag)].filter((text) => text !== undefined);
     try {
@@ -188,7 +188,7 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
     agentStatus.completeRequest(requestId, { status, traceId: tracer.traceId });
     agentStatus.set("idle");
     activityLog.push("system", `${kind.label} sent: ${goal.title}`, { userId: goal.userId, botName: tag });
-    log.info("{label} sent: \"{title}\" to user {userId}", { botName: tag, label: kind.label, title: goal.title, userId: goal.userId });
+    log.info("{label} sent: \"{title}\" to user {userId}", { botName: tag, label: kind.label, title: loggedTitle(goal.title, goal.id), userId: goal.userId });
     // Stamp the honest connector + captured model/tokens onto the ROOT span so
     // getRecentTraces renders a non-blank backend (mapRow gives root-own attrs
     // precedence). Settle LAST, so a throw above error-settles exactly ONCE via
