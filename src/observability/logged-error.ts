@@ -71,3 +71,12 @@ export function loggedThrow(error: unknown): string {
 export function loggedText(text: string, max = text.length): string {
   return resolveServingProfile() === "nais" ? `(${text.length} characters)` : text.slice(0, max);
 }
+
+/** What a log line says of the path of a call to a service: elsewhere all of it. On the shared
+ *  instance only the collections of its query, since a search holds the words searched for. */
+export function loggedPath(path: string): string {
+  if (resolveServingProfile() !== "nais") return path;
+  const [endpoint = "", query] = path.split("?", 2);
+  const collections = new URLSearchParams(query).getAll("collection").map(shortCode).filter(Boolean);
+  return collections.length ? `${endpoint}?collection=${collections.join(",")}` : endpoint;
+}

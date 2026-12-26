@@ -50,6 +50,7 @@ import {
 } from "../../jira/finalize.ts";
 import { JIRA_NOTES_MAX, type JiraDepth } from "../../jira/wire.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("dashboard", "jira-thread-run");
 
@@ -143,7 +144,7 @@ export async function runJiraThreadDraft(opts: JiraThreadRunOptions): Promise<vo
     if (turn.messageId) {
       await setJiraDraftMessageId(draftId, turn.messageId).catch((err) => {
         log.warn("Jira thread draft message stamp failed draft={draft} error={error}", {
-          draft: draftId, error: err instanceof Error ? err.message : String(err),
+          draft: draftId, error: loggedError(err),
         });
       });
     }
@@ -259,9 +260,8 @@ export async function runJiraThreadDraft(opts: JiraThreadRunOptions): Promise<vo
       },
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.warn("Jira thread draft failed bot={bot} draft={draft} error={error}", {
-      bot: botConfig.name, draft: draftId, error: message,
+      bot: botConfig.name, draft: draftId, error: loggedError(err),
     });
     // The row carries a GENERIC sentence (it is read back through a CORS-open
     // GET) and the detail goes to the log.

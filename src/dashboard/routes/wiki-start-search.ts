@@ -18,6 +18,7 @@ import { refuseTypedText } from "../../chat/input-scan.ts";
 import { resolveServingProfile, type Config } from "../../config.ts";
 import { codePointLength } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { pagesIn, startIndexFor, startSearch } from "../../wiki/start-search-service.ts";
 import { getWikiIndex, type WikiIndex } from "../../wiki/store.ts";
@@ -93,7 +94,7 @@ export async function warmStartSearch(entry: WikiRegistryEntry, hit: StartPageHi
     warnEmptyFolders(hit, entry.name, index);
     startIndexFor(index, hit.page.folders);
   } catch (e) {
-    log.warn("start search not warmed: {error}", { error: e instanceof Error ? e.message : String(e) });
+    log.warn("start search not warmed: {error}", { error: loggedError(e) });
   }
 }
 

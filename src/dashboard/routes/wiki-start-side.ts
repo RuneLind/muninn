@@ -12,6 +12,7 @@ import { resolveServingProfile, resolveWikiAnswerConfig, type Config } from "../
 import { FAG_GROUP, viewerGroupKeys } from "../../format/question.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { openNotesOf } from "../../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { getWikiIndex, readWikiReaderConfig } from "../../wiki/store.ts";
@@ -65,7 +66,7 @@ export function registerWikiOpenNotesRoute(app: Hono, config: Config): void {
       if (!index) return c.json({ error: "wiki directory not found", code: "wiki_unavailable" }, 503);
       return c.json(await openNotesOf(index, words));
     } catch (e) {
-      log.error("open notes of {wiki} could not be read: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("open notes of {wiki} could not be read: {error}", { wiki: entry.name, error: loggedError(e) });
       return c.json({ error: "the pages could not be read", code: "notes_unavailable" }, 500);
     }
   });

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { setupTestDb } from "../../test/setup-db.ts";
+import { loggedOn } from "../../test/logged.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { ensureUser } from "../../db/users.ts";
 import { createThread, ensureDefaultThread, getOrCreateWikiThread, getThreadById } from "../../db/threads.ts";
@@ -121,4 +122,10 @@ test("a name a CHAT thread holds keeps today's threadExists 409 with its id", as
     userId: USER,
     botName: BOT,
   });
+});
+
+test.each([["default", "Research chat created: Owl of Zeppelin | bot=jiraowl"], ["nais", "Research chat created: (15 characters) | bot=jiraowl"]] as const)("on %s the log says of a new analysis: %s", async (profile, says) => {
+  const log = await loggedOn(profile, async () => expect((await post({ title: "Owl of Zeppelin" })).status).toBe(200));
+  expect(log).toContain(says);
+  expect(/zeppelin/i.test(log)).toBe(profile === "default");
 });

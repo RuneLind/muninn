@@ -7,6 +7,7 @@ import {
 } from "../agents-overview.ts";
 import { assembleAgentsLedger, LEDGER_DAYS } from "../agents-ledger.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("dashboard", "agents");
 
@@ -42,7 +43,7 @@ export function registerAgentsRoutes(
     try {
       return c.json(await assembleAgentsLedger(days));
     } catch (err) {
-      log.error("Agents ledger failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Agents ledger failed: {error}", { error: loggedError(err) });
       return c.json({ error: "The ledger could not be read" }, 500);
     }
   });

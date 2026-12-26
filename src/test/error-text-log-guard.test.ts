@@ -1,16 +1,17 @@
 /**
- * No log line in the code of a chat turn writes an error's text by hand: the shared instance's log
- * is read by others than the person asking. The scan and what it does not see: `error-text-log-scan.ts`.
+ * No log line in the code of a chat turn, or of a route the shared instance serves, writes an error's
+ * text by hand: that instance's log is read by others than the person asking. The scan and what it does not see: `error-text-log-scan.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { parseExceptions, scanSource, scanTurn, TURN_PATHS } from "./error-text-log-scan.ts";
+import { NAIS_DROPPED_ROUTE_GROUPS, ROUTE_GROUPS, type RouteGroup } from "../dashboard/route-groups.ts";
+import { parseExceptions, ROUTE_PATHS, scanSource, scanTurn, TURN_PATHS } from "./error-text-log-scan.ts";
 
 const ROOT = path.join(import.meta.dir, "..", "..");
 const ALLOWLIST = "scripts/error-text-log-allowlist.txt";
 const WHAT_TO_DO = `A log call with an error's text in it: write loggedError(err) for the error, or loggedText(text) for another text of the turn (src/observability/logged-error.ts).
-Change the count in ${ALLOWLIST} only when a call was removed, or when nothing of a chat turn can be in the text or the scan is wrong about it; say which in its reason. A raised count also hides the next call in that file.
+Change the count in ${ALLOWLIST} only when a call was removed, or when nothing a person wrote can be in the text or the scan is wrong about it; say which in its reason. A raised count also hides the next call in that file.
 `;
 const caught = (body: string) => `const log = getLog("a");\ntry { f(); } catch (err) { ${body} }`;
 
@@ -44,7 +45,7 @@ const WRITES: [string, string][] = [
 ];
 
 const CLEAN: [string, string][] = [
-  ["the helpers", caught(`log.error("x", { error: loggedError(err) });\nlog.error("x", { error: loggedError(err, String(err)), raw: loggedText(err.message, 80), stack: loggedThrow(err) });`)],
+  ["the helpers", caught(`log.error("x", { error: loggedError(err) });\nlog.error("x", { error: loggedError(err, String(err)), raw: loggedText(err.message, 80), stack: loggedThrow(err), path: loggedPath(err.path) });`)],
   ["a const from a helper", caught(`const said = loggedError(err);\nlog.error("x: {said}", { said });`)],
   ["the error's class, code and status", caught(`log.error("x", { name: err.name, code: err.code, status: err.status, size: err.message.length });`)],
   ["a test on the error", caught(`log.error("x", { busy: err instanceof BusyError, kind: err instanceof BusyError ? "busy" : "other", said: err.message !== "" });`)],
@@ -79,9 +80,18 @@ describe("the scan", () => {
   });
 });
 
-describe("the code a chat turn goes through", () => {
+describe("the code a chat turn or a served route goes through", () => {
   test("every path of the scan is there", () => {
-    expect(TURN_PATHS.filter((p) => !existsSync(path.join(ROOT, p)))).toEqual([]);
+    expect([...TURN_PATHS, ...ROUTE_PATHS].filter((p) => !existsSync(path.join(ROOT, p)))).toEqual([]);
+  });
+
+  test("has the file of every route group the nais profile registers", () => {
+    const routes = readFileSync(path.join(ROOT, "src/dashboard/routes.ts"), "utf8");
+    const files = new Map([...routes.matchAll(/^import \{ ([^}]+) \} from "\.\/routes\/([^"]+)";$/gm)].flatMap((m) => m[1]!.split(", ").map((name) => [name, `src/dashboard/routes/${m[2]}`])));
+    const groups = [...routes.matchAll(/^ {4}\["([\w-]+)", \(a\) => (.+)\],$/gm)];
+    const served = groups.filter((g) => !NAIS_DROPPED_ROUTE_GROUPS.includes(g[1] as RouteGroup)).flatMap((g) => [...g[2]!.matchAll(/register\w+/g)].map((m) => files.get(m[0])));
+    expect(groups.length).toBe(ROUTE_GROUPS.length);
+    expect(served.filter((f) => !f || !ROUTE_PATHS.includes(f))).toEqual([]);
   });
 
   test(`writes no error's text by hand, but for the calls in ${ALLOWLIST}`, () => {
