@@ -51,7 +51,7 @@ export async function renderModelsPage(): Promise<string> {
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .empty { color: var(--text-disabled); }
-    .err-note { color: var(--status-warning); font-size: 12px; margin: 8px 0; }
+    .err-note { color: var(--ink-warning); font-size: 12px; margin: 8px 0; }
     .empty-msg { color: var(--text-faint); padding: 24px; text-align: center; }
 
     .section { margin-bottom: 26px; }
@@ -110,7 +110,7 @@ export async function renderModelsPage(): Promise<string> {
     .chain-text .cd { color: var(--text-faint); }
     .chain-wins {
       font-size: 9px; font-weight: 700; letter-spacing: 0.5px; padding: 1px 6px; border-radius: 8px;
-      background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--status-success); flex-shrink: 0;
+      background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); flex-shrink: 0;
     }
 
     /* Seen-in-traces section. */
@@ -120,13 +120,13 @@ export async function renderModelsPage(): Promise<string> {
     .seen-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
     .seen-kind { color: var(--text-dim); width: 36px; flex-shrink: 0; }
     .seen-model { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-soft); }
-    .seen-model.warn { color: var(--status-warning); }
+    .seen-model.warn { color: var(--ink-warning); }
     .mismatch-callout {
       margin-top: 10px; background: color-mix(in srgb, var(--status-warning) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-warning) 30%, transparent); border-radius: 8px;
-      padding: 8px 11px; font-size: 11px; color: var(--status-warning); line-height: 1.5;
+      padding: 8px 11px; font-size: 11px; color: var(--ink-warning); line-height: 1.5;
     }
-    .mismatch-callout .mono { color: var(--status-warning); }
+    .mismatch-callout .mono { color: var(--ink-warning); }
 
     /* In-card config editor. */
     .bc-editor[hidden] { display: none; }
@@ -162,16 +162,16 @@ export async function renderModelsPage(): Promise<string> {
     .lc-main { flex: 1; min-width: 0; }
     .lc-title { font-size: 13px; color: var(--text-secondary); }
     .lc-note { font-size: 11px; color: var(--text-dim); margin-top: 1px; }
-    .lc-note.bad { color: var(--status-error); }
-    .lc-note.ok { color: var(--status-success); }
-    .lc-note.warn { color: var(--status-warning); }
+    .lc-note.bad { color: var(--ink-error); }
+    .lc-note.ok { color: var(--ink-success); }
+    .lc-note.warn { color: var(--ink-warning); }
     .lc-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-secondary); flex-shrink: 0; }
     .lc-val.none { color: var(--text-disabled); }
     /* Tone classes for the Pipeline ledger rows — the row VALUE is the number a
        reader scans, so the tone lands there as well as on the note. */
-    .lc-val.warn { color: var(--status-warning); }
-    .lc-val.bad { color: var(--status-error); }
-    .lc-val.ok { color: var(--status-success); }
+    .lc-val.warn { color: var(--ink-warning); }
+    .lc-val.bad { color: var(--ink-error); }
+    .lc-val.ok { color: var(--ink-success); }
     .role-edit { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .role-edit .m-select { width: auto; }
     .lc-wiki { font-size: 13px; font-weight: 600; color: var(--text-primary); width: 150px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -179,26 +179,26 @@ export async function renderModelsPage(): Promise<string> {
     .lc-via { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-dim); margin-top: 1px; }
     .lc-right { text-align: right; flex-shrink: 0; }
     .lc-reason { font-size: 10px; color: var(--text-faint); margin-top: 2px; }
-    .lc-reason.bad { color: var(--status-error); }
+    .lc-reason.bad { color: var(--ink-error); }
 
     /* --- Repo sync card ------------------------------------------------------
        "Behind 0 · dirty 0 · not blocked" is the whole question this card exists
        to answer: do I have everything from both machines? The remote-seen age is
        beside it because that answer is only as fresh as the last fetch. */
     .sync-state { font-size: 12px; font-weight: 600; flex-shrink: 0; }
-    .sync-state.ok { color: var(--status-success); }
-    .sync-state.warn { color: var(--status-warning); }
-    .sync-state.bad { color: var(--status-error); }
+    .sync-state.ok { color: var(--ink-success); }
+    .sync-state.warn { color: var(--ink-warning); }
+    .sync-state.bad { color: var(--ink-error); }
     /* Never-synced is NOT healthy — it is "no evidence yet", so it must not
        borrow the green that means "in sync with both machines". */
     .sync-state.neutral { color: var(--text-dim); }
-    .sync-warn { font-size: 11px; color: var(--status-warning); margin-top: 2px; }
+    .sync-warn { font-size: 11px; color: var(--ink-warning); margin-top: 2px; }
     /* Head actions sit in the head's own flex row rather than a floated span:
        a float escapes the head box and overlapped the sub-line at narrow widths. */
     .lc-head.lc-head-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
     .lc-head.lc-head-actions .lc-head-text { min-width: 0; }
     .sync-counts { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-dim); }
-    .sync-counts .hot { color: var(--status-warning); }
+    .sync-counts .hot { color: var(--ink-warning); }
     .btn-sync {
       background: var(--bg-surface); border: 1px solid var(--border-primary); color: var(--text-secondary);
       font-size: 11px; padding: 4px 10px; border-radius: 6px; cursor: pointer; flex-shrink: 0;
@@ -241,7 +241,6 @@ export async function renderModelsPage(): Promise<string> {
 
     /* --- Decision triage card (decision triage visibility PR 2) --- */
     .tri-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; padding: 10px 12px; font-size: 12px; }
-    /* --text-secondary, not --text-dim: dim measured 3.7:1 in Light. */
     .tri-kv dt { color: var(--text-secondary); }
     .tri-kv dd { margin: 0; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere; }
     /* The --tone-* text tokens: --status-warning text measured 3.2:1 in Light. */
@@ -271,9 +270,9 @@ export async function renderModelsPage(): Promise<string> {
       display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 10px;
       font-size: 10px; font-weight: 600; letter-spacing: 0.2px; white-space: nowrap;
     }
-    .rt-chip.rt-run { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--status-success); }
+    .rt-chip.rt-run { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     .rt-chip.rt-run .pulse-dot { width: 7px; height: 7px; background: var(--status-success); }
-    .rt-chip.rt-next { background: color-mix(in srgb, var(--status-warning) 14%, transparent); color: var(--status-warning); }
+    .rt-chip.rt-next { background: color-mix(in srgb, var(--status-warning) 14%, transparent); color: var(--ink-warning); }
     .rt-chip.rt-last { background: var(--tint-neutral); color: var(--text-muted); font-weight: 500; }
 
     /* Toast (unchanged behavior). */

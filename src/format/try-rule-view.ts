@@ -478,7 +478,7 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-area { grid-column: 2; grid-row: 2; position: relative; height: ${AREA.height}px; touch-action: pan-y; user-select: none; }
     .try-js ${s} .try-area { cursor: ew-resize; }
     ${s} .try-area > * { position: absolute; pointer-events: none; }
-    ${s} .try-field { top: 0; bottom: 0; background: var(--bg-surface); border-inline-start: 1px solid var(--text-muted); }
+    ${s} .try-field { top: 0; bottom: 0; background: var(--bg-surface); border-inline-start: 1px solid var(--text-faint); }
     ${s} .try-field.try-now { background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface)); }
     ${s} .try-grid { left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--text-muted) 45%, transparent); }
     ${s} .try-area svg { inset: 0; width: 100%; height: 100%; overflow: visible; }

@@ -78,7 +78,7 @@ export async function renderAgentsPage(): Promise<string> {
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
     .empty-msg { color: var(--text-faint); padding: 18px; text-align: center; font-size: 13px; }
-    .err-note { color: var(--status-warning); font-size: 12px; margin: 8px 0; }
+    .err-note { color: var(--ink-warning); font-size: 12px; margin: 8px 0; }
 
     /* Section / column titles (uppercase eyebrow + count). */
     .zone-title {
@@ -124,7 +124,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-bar-track.over .shimmer-bar { background: linear-gradient(90deg, transparent, var(--status-warning), transparent); }
     .run-prog-label { font-size: 11px; color: var(--text-muted); }
     .run-eta { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-    .run-eta.over { color: var(--status-warning); }
+    .run-eta.over { color: var(--ink-warning); }
 
     .run-tools { display: flex; flex-direction: column; gap: 2px; max-height: 84px; overflow-y: auto; scrollbar-width: thin; }
     .run-tool { font-size: 11px; color: var(--text-soft); display: flex; gap: 6px; align-items: baseline; }
@@ -148,7 +148,7 @@ export async function renderAgentsPage(): Promise<string> {
     .un-row { display: flex; align-items: center; padding: 7px 12px; border-radius: 8px; }
     .un-when { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-soft);
       width: 88px; flex-shrink: 0; text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; }
-    .un-when.soon { color: var(--status-success); }
+    .un-when.soon { color: var(--ink-success); }
     .un-node { position: relative; width: 7px; height: 7px; border-radius: 50%;
       background: var(--border-secondary); flex-shrink: 0; margin-right: 16px; }
     .un-node.soon { background: var(--status-success); }
@@ -171,7 +171,7 @@ export async function renderAgentsPage(): Promise<string> {
     .rf-cost { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-muted); width: 52px; text-align: right; flex-shrink: 0; }
     .rf-trace { width: 40px; text-align: right; flex-shrink: 0; }
     /* Failed rows stay loud: red time + name (the status dot is already red). */
-    .rf-row.failed .rf-when, .rf-row.failed .rf-name { color: var(--status-error); }
+    .rf-row.failed .rf-when, .rf-row.failed .rf-name { color: var(--ink-error); }
     .rf-more { padding: 9px 12px 5px; font-size: 11px; color: var(--text-faint); }
     .rf-showall { color: var(--accent); cursor: pointer; font-size: 11px; }
     .rf-showall:hover { text-decoration: underline; }

@@ -184,7 +184,7 @@ export function labStateKey(choice: string, prefersDark: boolean): string {
  * The `tokens: { … }` block for `palettes.ts`: the palette's own keys in its
  * order (none for a base), then every required token and every token the
  * sliders changed. Nothing else: a base value a palette need not set (the
- * `--status-*` inks) stays the base's. A token with no value in `tokens` is
+ * `--status-*` colours) stays the base's. A token with no value in `tokens` is
  * listed in a comment instead.
  */
 export function labExport(tokens: Record<string, string>, order: readonly string[], required: readonly string[], changed: readonly string[], header: string): string {

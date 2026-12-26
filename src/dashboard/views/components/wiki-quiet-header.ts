@@ -630,7 +630,6 @@ export function quietHeaderCss(): string {
     .wiki-breadcrumb[data-lens]:not([${TITLE_OUT_ATTR}]) .wiki-bc-sep:has(+ .wiki-bc-cur) { display: none; }
     .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"] { cursor: pointer; }
     .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"]:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
-    /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
     .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
     /* A touched-only page's date (D15): the rail's dotted mark. */
     .wiki-bc-date-one.wiki-bc-date-touched { text-decoration: underline dotted; text-underline-offset: 2px; }
@@ -649,7 +648,7 @@ export function quietHeaderCss(): string {
     }
     .wiki-sl-dot {
       display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-      background: var(--text-dim);
+      background: var(--text-disabled);
     }
     .wiki-sl-dot.plan-shipped { background: var(--status-success); }
     .wiki-sl-dot.plan-in-flight { background: var(--accent); }

@@ -131,13 +131,13 @@ export function storyCss(scope: string): string {
     ${s} .st-svg text { font-family: inherit; fill: var(--text-primary); }
     ${s} .st-lane { fill: var(--bg-surface); }
     ${s} .st-svg .st-who { font-size: ${STORY_SMALL_PX}px; font-weight: 600; fill: var(--text-soft); }
-    ${s} .st-lines path, ${s} .st-line path { fill: none; stroke: var(--text-dim); stroke-width: 1.25px; }
+    ${s} .st-lines path, ${s} .st-line path { fill: none; stroke: var(--text-disabled); stroke-width: 1.25px; }
     ${s} .st-line path { stroke: var(--accent); stroke-width: 2.5px; }
-    ${s} .st-lines .st-head { fill: var(--text-dim); stroke: none; }
+    ${s} .st-lines .st-head { fill: var(--text-disabled); stroke: none; }
     ${s} .st-line .st-head { fill: var(--accent); stroke: none; }
     ${s} .st-box rect { fill: var(--bg-panel); stroke: var(--accent); stroke-width: 2px; }
     ${s} .st-svg .st-box > text { font-size: var(--st-text); font-weight: 400; text-anchor: middle; }
-    ${off(".st-box", " > rect")} { stroke: var(--text-dim); stroke-width: 1px; }
+    ${off(".st-box", " > rect")} { stroke: var(--text-disabled); stroke-width: 1px; }
     ${off(".st-box", " > text")} { fill: var(--text-soft); }
     ${s} .st-num circle { fill: var(--accent-hover); }
     ${s} .st-svg .st-num text { font-size: ${STORY_SMALL_PX}px; font-weight: 700; text-anchor: middle; fill: var(--on-accent); }
