@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
+  keepingText,
   keptByPlace,
   READING_PLACE_KEY,
   readingPlaceIn,
@@ -26,6 +27,19 @@ function openOf(wrap: HTMLElement): boolean[] {
 }
 
 const PLACE: ReadingPlace = { relPath: "plans/a.mdx", hash: "h1", folds: [1, 3], scrollTop: 420 };
+
+test("keepingText writes the pane's place only when something moved: a write ends a smooth scroll", () => {
+  const wrap = pane([true]);
+  wrap.ownerDocument.body.append(wrap);
+  const written: number[] = [];
+  Object.defineProperty(wrap, "scrollTop", { get: () => 300, set: (v: number) => written.push(v) });
+  let top = -20;
+  for (const n of [wrap, ...wrap.querySelectorAll("*")]) n.getBoundingClientRect = () => ({ top, bottom: top + 100 }) as DOMRect;
+  keepingText(wrap, () => {});
+  expect(written).toEqual([]);
+  keepingText(wrap, () => { top += 30; });
+  expect(written).toEqual([330]);
+});
 
 describe("snapshotReadingPlace", () => {
   test("the open folds by index, counting only `details.fold`", () => {

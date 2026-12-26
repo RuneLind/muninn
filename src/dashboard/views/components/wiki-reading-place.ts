@@ -49,15 +49,27 @@ function articleIn(wrap: Element): Element | null {
   return wrap.querySelector(":scope > .wiki-article");
 }
 
+/** Until when {@link goToTop} may be under way. */
+let goingUntil = 0;
+
+/** Scroll `wrap` smoothly to its top. Chrome takes at most 1.5 seconds. */
+export function goToTop(wrap: HTMLElement): void {
+  goingUntil = performance.now() + 2000;
+  wrap.scrollTo({ top: 0, behavior: "smooth" });
+}
+
 /** Run `paint`, which may put something above the article in `wrap` or make it
- *  taller there: what stands at the pane's top edge stays where it is on the screen. */
+ *  taller there: what stands at the pane's top edge stays where it is on the screen,
+ *  except on the way to the top. */
 export function keepingText(wrap: HTMLElement, paint: () => void): void {
   const article = articleIn(wrap);
   const edge = wrap.getBoundingClientRect().top;
   const at = article && ([...article.children].find((el) => el.getBoundingClientRect().bottom > edge) ?? article);
   const top = at?.getBoundingClientRect().top ?? 0;
   paint();
-  if (at?.isConnected) wrap.scrollTop += at.getBoundingClientRect().top - top;
+  const by = at?.isConnected ? at.getBoundingClientRect().top - top : 0;
+  // Any write, also of the same place, ends a smooth scroll that is under way.
+  if (by && performance.now() > goingUntil) wrap.scrollTop += by;
 }
 
 /** The place on the page shown in `wrap`; null when it shows no article
