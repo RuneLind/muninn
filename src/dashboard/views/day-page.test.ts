@@ -105,7 +105,7 @@ describe("the news", () => {
     expect(text({ news: { ...empty, fresh: [story("new")], compared: false } })).toContain("The headlines were not compared, so a story can stand twice here");
     expect(text({ news: { ...empty, fresh: [story("new")] } })).not.toContain("not compared");
   });
-  test("how many alerts are not listed, and «more» only below news or mails that are", () => {
+  test("how many alerts are not listed, and «more» only below news that is", () => {
     const line = (over: Partial<Day>) => /\d+ [a-z ]+ went out[^.]*\./.exec(text(over))?.[0];
     const mail = { sender: "Ann", text: "Berth 4" };
     expect(line(alerts({ unlisted: 14 }))).toBe("14 alerts went out on this day and are not listed here.");
@@ -114,7 +114,7 @@ describe("the news", () => {
     for (const news of [{ fresh: [story("new")] }, { told: [story("old")] }, { anthropic: [{ headline: "post", url: null }] }])
       expect(line({ news: { ...empty, ...news }, ...alerts({ unlisted: 14 }) })).toBe("14 more alerts went out on this day and are not listed here.");
     for (const mails of [{ urgent: [mail] }, { mails: [mail] }, { failedRuns: 1 }])
-      expect(line(alerts({ unlisted: 1, ...mails }))).toBe("1 more alert went out on this day and is not listed here.");
+      expect(line(alerts({ unlisted: 1, ...mails }))).toBe("1 alert went out on this day and is not listed here.");
   });
   test("one line when the alerts sent at once could not be read, and none beside news that could not", () => {
     const unread = "Other alerts of this day could not be read.";

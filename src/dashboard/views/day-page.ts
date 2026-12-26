@@ -177,8 +177,8 @@ function siteOf(url: string | null): string {
 }
 
 function newsHtml({ news, newsKeptDays, alerts }: Day): string {
-  const { urgent, mails, failedRuns, unlisted, sentUnread } = alerts;
-  const more = (news?.fresh.length ?? 0) + (news?.told.length ?? 0) + (news?.anthropic.length ?? 0) + urgent.length + mails.length + failedRuns > 0 ? "more " : "";
+  const { unlisted, sentUnread } = alerts;
+  const more = (news?.fresh.length ?? 0) + (news?.told.length ?? 0) + (news?.anthropic.length ?? 0) > 0 ? "more " : "";
   return [
     news ? storiesHtml(news) + anthropicHtml(news) : note("The news of this day could not be read."),
     newsKeptDays === null ? "" : note(`News is kept for ${plural(newsKeptDays, "day")}.`),

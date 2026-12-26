@@ -380,8 +380,9 @@ describe("the other alerts", () => {
     expect((await sentMails("**Fra:** Tide <post@release.example.org> — CI failed")).failedRuns).toBe(1);
   });
   test("a sender is shown without an address, unless there is nothing else", async () => {
-    const { mails } = await sentMails("**Fra:** Harbour Office <post@example.org> — Storm at nine", '**Fra:** "Ann" <ann@example.org> — Berth 4', "**Fra:** <bo@example.org> — Berth 5", "**Fra:** cy@example.org — Berth 6");
-    expect(mails.map((m) => m.sender)).toEqual(["Harbour Office", "Ann", "bo@example.org", "cy@example.org"]);
+    const { mails } = await sentMails("**Fra:** Harbour Office <post@example.org> — Storm at nine", '**Fra:** "Ann" <ann@example.org> — Berth 4', "**Fra:** <bo@example.org> — Berth 5", "**Fra:** cy@example.org — Berth 6",
+      '**Fra:** "" <di@example.org> — Berth 7', "**Fra:** Harbour <ed@example.org> (via Tide) — Berth 8");
+    expect(mails.map((m) => m.sender)).toEqual(["Harbour Office", "Ann", "bo@example.org", "cy@example.org", "di@example.org", "Harbour (via Tide)"]);
   });
   test("the oldest messages are HTML and are read as the others", async () => {
     expect(await sentMails("🔴 <b>Fra:</b> Harbour Office — Storm at <b>nine</b>", "<b>From:</b> Tide <tide@example.org> — High water", "<b>Fra:</b> GitHub — PR CI failed", "**Fra:** Ann — the <b> tag")).toEqual({
@@ -451,19 +452,22 @@ describe("a source that fails costs its own part", () => {
     expect(log).toContain("could not be read: Error 57014");
     expect(log).not.toContain(SECRET);
   });
-  test.each(cases)("%s, which has not answered after four seconds", async (source, gone) => {
-    jest.useFakeTimers();
-    let done = false;
-    const got = day({ ...full, [source]: never }, { wanted: "2026-06-10" }).finally(() => (done = true));
-    const settle = async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); };
-    await settle();
-    jest.advanceTimersByTime(3_999);
-    await settle();
-    expect(done).toBe(false);
-    jest.advanceTimersByTime(1);
-    await settle();
-    expect(done).toBe(true);
-    expect(unread(await got)).toEqual([...gone]);
+  test.each(cases)("%s, which has not answered after four seconds, and the log says so", async (source, gone) => {
+    const log = await loggedOn("default", async () => {
+      jest.useFakeTimers();
+      let done = false;
+      const got = day({ ...full, [source]: never }, { wanted: "2026-06-10" }).finally(() => (done = true));
+      const settle = async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); };
+      await settle();
+      jest.advanceTimersByTime(3_999);
+      await settle();
+      expect(done).toBe(false);
+      jest.advanceTimersByTime(1);
+      await settle();
+      expect(done).toBe(true);
+      expect(unread(await got)).toEqual([...gone]);
+    });
+    expect(log).toContain("could not be read: Error late");
   });
   test("all of them, with no day asked for, and the saves are asked for once", async () => {
     let asked = 0;

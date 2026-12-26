@@ -391,7 +391,7 @@ function mailOf(alert: string): DayMail {
 }
 
 /** The name in «Name <address>», or the address when there is no name. */
-const senderName = (raw: string) => raw.replace(/<[^<>]*>\s*$/, "").replace(/"/g, "").trim() || raw.replace(/[<>]/g, "").trim();
+const senderName = (raw: string) => raw.replace(/\s*<[^<>]*>|"/g, "").trim() || raw.replace(/[<>"]/g, "").trim();
 
 /** One of `words` as a whole word; `\b` would end one at an «å». */
 const word = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words})(?![\\p{L}\\p{N}_])`, "iu");
