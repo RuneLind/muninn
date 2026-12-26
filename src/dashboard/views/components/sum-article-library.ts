@@ -185,8 +185,6 @@ export function sumArticleLibraryStyles(): string {
       border-radius: 10px;
       padding: 14px;
     }
-    /* --text-soft, not --text-dim: --text-dim measured 3.34:1 light and
-       2.97:1 dark behind the outline's title. Same for .doc-similar h4. */
     .sum-side-title {
       font-size: 12px;
       font-weight: 600;
@@ -1500,7 +1498,7 @@ export function sumArticleLibraryScript(): string {
           linksEl.innerHTML = '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(src.linkLabel) + '</a>';
         }
         var failEl = document.getElementById('sumArticleMain');
-        if (failEl) failEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
+        if (failEl) failEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
       }
     }
 

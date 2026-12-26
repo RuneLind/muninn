@@ -211,7 +211,6 @@ export async function storeSlideText(
   }
   const stored = read.length;
   if (stored === 0) return { stored, unread };
-  // The known entries go last: one that has come meanwhile is of the picture there now.
   // Two processes that write at once can still lose an entry; the next run reads it again.
   const entries = Object.fromEntries([...read, ...known]);
   const file = join(frameDirFor(source, id, root), TEXT_FILE);

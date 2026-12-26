@@ -27,7 +27,7 @@ export async function renderBenchmarkRunLivePage(job: LiveJob): Promise<string> 
       <p class="subtitle">
         trace ${esc(job.traceId)} ·
         started ${fmtTime(job.startedAt)} ·
-        <a href="/benchmark/run-live/${esc(job.traceId)}/kill" onclick="return killLive(event, '${esc(job.traceId)}')" style="color: var(--status-error);">Kill</a>
+        <a href="/benchmark/run-live/${esc(job.traceId)}/kill" onclick="return killLive(event, '${esc(job.traceId)}')" style="color: var(--ink-error);">Kill</a>
       </p>
       <div class="live-metrics">
         <div class="metric"><div class="label">Elapsed</div><div class="value" data-metric-elapsed>0s</div></div>

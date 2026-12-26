@@ -46,8 +46,8 @@ export function discoverPageStyles(): string {
     .dsc-progress { font-size: 13px; color: var(--text-secondary); }
     .dsc-progress:empty { display: none; }
     .dsc-progress a { color: var(--accent-light); }
-    .dsc-fail-list { margin: 4px 0 0; padding-left: 20px; color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary)); }
-    .dsc-error { margin: 0 0 14px; color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary)); }
+    .dsc-fail-list { margin: 4px 0 0; padding-left: 20px; color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
+    .dsc-error { margin: 0 0 14px; color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
     .dsc-empty { color: var(--text-soft); padding: 26px; text-align: center; border: 1px dashed var(--border-secondary); border-radius: 10px; font-size: 13px; }
     .dsc-empty a { color: var(--accent-light); }
 
@@ -87,7 +87,7 @@ export function discoverPageStyles(): string {
     }
     .dsc-btn:hover:not([disabled], [aria-disabled="true"]) { background: var(--bg-hover); }
     .dsc-btn.dsc-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-    .dsc-btn.dsc-done { color: color-mix(in srgb, var(--status-success) 70%, var(--text-primary)); border-color: var(--status-success); background: transparent; }
+    .dsc-btn.dsc-done { color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); border-color: var(--status-success); background: transparent; }
     .dsc-btn[disabled], .dsc-btn[aria-disabled="true"] { cursor: default; opacity: .75; }
 
     .dsc-drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; }
@@ -114,7 +114,7 @@ export function discoverPageStyles(): string {
     .dsc-chapters span { color: var(--accent-light); font-variant-numeric: tabular-nums; margin-right: 6px; }
     .dsc-desc { font-size: 12.5px; color: var(--text-secondary); white-space: pre-line; max-height: 12em; overflow: auto; overflow-wrap: anywhere; }
     .dsc-note { font-size: 12.5px; color: var(--text-soft); font-style: italic; }
-    .dsc-note.dsc-warn { font-style: normal; color: color-mix(in srgb, var(--status-warning) 55%, var(--text-primary)); }
+    .dsc-note.dsc-warn { font-style: normal; color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
 
     .dsc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
     .dsc-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text-primary); color: var(--bg-page); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 60; max-width: calc(100% - 32px); }

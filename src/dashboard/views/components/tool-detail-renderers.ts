@@ -44,12 +44,12 @@ export function toolDetailRenderersStyles(): string {
     .tdr-chip-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .tdr-chip-warn {
       background: color-mix(in srgb, var(--status-warning) 15%, transparent);
-      color: var(--status-warning);
+      color: var(--ink-warning);
       border-color: color-mix(in srgb, var(--status-warning) 35%, transparent);
     }
     .tdr-chip-err {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
       border-color: color-mix(in srgb, var(--status-error) 35%, transparent);
     }
     .tdr-chip-muted {
@@ -59,7 +59,7 @@ export function toolDetailRenderersStyles(): string {
     }
     .tdr-chip-success {
       background: color-mix(in srgb, var(--status-success) 12%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
       border-color: color-mix(in srgb, var(--status-success) 30%, transparent);
     }
 
@@ -105,7 +105,7 @@ export function toolDetailRenderersStyles(): string {
     .tdr-error {
       background: color-mix(in srgb, var(--status-error) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-error) 30%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
       padding: 8px 10px;
       border-radius: 4px;
       font-size: 12px;
@@ -181,7 +181,7 @@ export function toolDetailRenderersStyles(): string {
     }
     .tdr-help:hover { color: var(--text-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
     .tdr-response-meta { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
-    .tdr-response-meta .tdr-response-trunc { color: var(--status-warning); }
+    .tdr-response-meta .tdr-response-trunc { color: var(--ink-warning); }
     .tdr-raw-pre {
       background: var(--bg-inset);
       border: 1px solid var(--border-subtle);

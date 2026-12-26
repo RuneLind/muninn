@@ -122,3 +122,8 @@ test("the page names the traces page to those who may open one, and to nobody el
     expect([role, /id="inspectorContent" data-traces="\/traces"/.test(html)]).toEqual([role, may]);
   }
 });
+
+test("the context line writes a number just under a million as one", () => {
+  const label = (contextTokens: number) => computeContextUsage({ contextTokens, contextWindow: 1_000_000 })!.label;
+  expect([999, 999_949, 999_950].map(label)).toEqual(["999 / 1.0M", "999.9k / 1.0M", "1.0M / 1.0M"]);
+});

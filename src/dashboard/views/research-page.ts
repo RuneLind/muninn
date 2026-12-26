@@ -139,7 +139,7 @@ export async function renderResearchPage(): Promise<string> {
     }
     @keyframes researchSpin { to { transform: rotate(360deg); } }
     .answer-status.done .spinner { display: none; }
-    .answer-status.error { color: var(--status-error); }
+    .answer-status.error { color: var(--ink-error); }
 
     .answer-body {
       color: var(--text-secondary);
@@ -235,7 +235,7 @@ export async function renderResearchPage(): Promise<string> {
       padding: 2px 7px;
       border-radius: 5px;
       border: 1px solid color-mix(in srgb, var(--status-success) 40%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
       background: color-mix(in srgb, var(--status-success) 12%, transparent);
     }
 

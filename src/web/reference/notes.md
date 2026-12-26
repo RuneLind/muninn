@@ -503,7 +503,7 @@ Four wiki-authoring additions, all block-only and all outside `COMPONENT_VOCABUL
 
 The attribute values (`summary`, `since`, `note`, `title`) are plain text on the web, Telegram and email, escaped as text, so markdown in them renders literally. Slack is the exception: its formatter passes them through `renderInline`, so `title="**bold** and [l](https://x.io)"` renders as mrkdwn (`*…and <https://x.io|l>*`).
 
-The muted text (`fold-summary`, `historic-stamp`, the chips) uses `--text-soft`: `--text-muted` measures under 4.5:1 on the light `--bg-surface` fold fill. `e2e/wiki-report-blocks.spec.ts` pins the token and the contrast in both themes.
+The muted text (`fold-summary`, `historic-stamp`, the chips) uses `--text-soft`. `e2e/wiki-report-blocks.spec.ts` pins the token and the contrast in both themes.
 
 ## `<NextMoves>` / `<Lane>` — who has the next move
 

@@ -41,9 +41,9 @@ export function slackPanelStyles(): string {
       font-weight: 600;
       text-transform: uppercase;
     }
-    .slack-platform-badge.slack_dm { background: var(--tint-info); color: var(--status-info); }
-    .slack-platform-badge.slack_channel { background: var(--tint-success); color: var(--status-success); }
-    .slack-platform-badge.slack_assistant { background: var(--tint-magenta); color: var(--status-magenta); }
+    .slack-platform-badge.slack_dm { background: var(--tint-info); color: var(--ink-info); }
+    .slack-platform-badge.slack_channel { background: var(--tint-success); color: var(--ink-success); }
+    .slack-platform-badge.slack_assistant { background: var(--tint-magenta); color: var(--ink-magenta); }
     .slack-user-item {
       display: flex;
       align-items: center;
@@ -98,8 +98,8 @@ export function slackPanelStyles(): string {
       padding: 1px 5px;
       border-radius: 3px;
     }
-    .role-user .slack-msg-role { background: var(--tint-info); color: var(--status-info); }
-    .role-assistant .slack-msg-role { background: var(--tint-success); color: var(--status-success); }
+    .role-user .slack-msg-role { background: var(--tint-info); color: var(--ink-info); }
+    .role-assistant .slack-msg-role { background: var(--tint-success); color: var(--ink-success); }
     .slack-msg-time { color: var(--text-faint); font-family: monospace; font-size: 11px; }
     .slack-msg-model { color: var(--text-dim); font-size: 10px; }
     .slack-msg-content { overflow: hidden; }

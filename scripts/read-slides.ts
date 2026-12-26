@@ -7,13 +7,12 @@
  *   bun scripts/read-slides.ts [--root <folder>] [--processes 4]
  *
  * Safe to stop and to run again: a video is written as soon as the batch it is
- * in has been read, and slides that have text are skipped. When a start of the
- * reader fails, each video in it is tried once more on its own.
+ * in has been read, and slides that have text are skipped.
  *
  * `--root` is a frames folder other than `~/.muninn/frames`, such as a copy.
- * Exit 0 when every slide found has text afterwards (`--dry-run`: when all
- * folders could be listed), 1 when a folder could not be listed, a slide could
- * not be read or the script cannot run, 2 on a wrong argument.
+ * Exit 0 when every folder, `text.json` and slide could be looked at and no slide
+ * it found is left without text (`--dry-run`: only the first), 2 on a wrong
+ * argument, 1 otherwise.
  */
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -76,31 +75,40 @@ function packVideos(videos: readonly Video[]): Video[][] {
 }
 
 /**
- * Read the videos of one batch with one start of the reader. When that fails,
- * each video gets a start of its own, so that one picture the reader cannot
- * take does not cost the others. Never throws.
+ * Read the videos of one batch with one start of the reader. When that fails for
+ * several videos, each gets a start of its own, so that one picture the reader
+ * cannot take does not cost the others. When all of those fail too, `retry.on`
+ * goes off, and the batches after get no second tries. Never throws.
  */
 async function readBatch(
   batch: readonly Video[],
   root: string,
   reader: ReadPictures,
+  retry: { on: boolean },
   error: Output["error"],
-): Promise<{ read: number; failed: number }> {
-  const sum = { read: 0, failed: 0 };
+): Promise<{ read: number; failed: number; answered: boolean }> {
+  const sum = { read: 0, failed: 0, answered: true };
   let answers: Awaited<ReturnType<ReadPictures>>;
   try {
     answers = await reader(batch.flatMap((v) => v.slides.map((s) => s.path)));
   } catch (err) {
-    if (batch.length === 1) {
-      const { source, id, slides } = batch[0]!;
-      error(`${source.name}/${id}: ${message(err)}`);
-      return { read: 0, failed: slides.length };
+    sum.answered = false;
+    const what = batch.length === 1 ? `${batch[0]!.source.name}/${batch[0]!.id}` : `${batch.length} videos`;
+    if (batch.length === 1 || !retry.on) {
+      error(`${what}: ${message(err)}`);
+      sum.failed = batch.reduce((n, v) => n + v.slides.length, 0);
+      return sum;
     }
-    error(`${batch.length} videos: ${message(err)}. Trying each on its own`);
+    error(`${what}: ${message(err)}. Trying each on its own`);
     for (const video of batch) {
-      const { read, failed } = await readBatch([video], root, reader, error);
-      sum.read += read;
-      sum.failed += failed;
+      const one = await readBatch([video], root, reader, retry, error);
+      sum.read += one.read;
+      sum.failed += one.failed;
+      sum.answered ||= one.answered;
+    }
+    if (!sum.answered && retry.on) {
+      retry.on = false;
+      error("the reader failed for each of them too, so there are no more second tries");
     }
     return sum;
   }
@@ -139,12 +147,13 @@ export async function readSlides(
   if (dryRun || found === 0) return code;
 
   const batches = packVideos(videos);
+  const retry = { on: true };
   let read = 0;
   let failed = 0;
   await Promise.all(
     Array.from({ length: processes }, async () => {
       for (let batch = batches.shift(); batch; batch = batches.shift()) {
-        const sum = await readBatch(batch, root, reader, error);
+        const sum = await readBatch(batch, root, reader, retry, error);
         read += sum.read;
         failed += sum.failed;
         log(`${read + failed} of ${found}`);

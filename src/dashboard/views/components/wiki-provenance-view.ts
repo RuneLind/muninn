@@ -1152,10 +1152,7 @@ function mergeRowHtml(
   }
   const verdict = gateVerdict(merge, rulesStandardizedDate);
   if (verdict) {
-    // The ✓ is a MARK and takes the only colour on this row; the WORDS beside it
-    // stay at the row's own text colour. Measured on a body probe: the success
-    // token is 3.0:1 in the light theme, under the 4.5:1 floor every line a
-    // reader has to READ sits at — and a verdict is a line to read.
+    // Only the ✓ takes a colour; the words beside it keep the row's own.
     const gated = verdict.startsWith(GATE_OK_MARK);
     const body = gated ? verdict.slice(GATE_OK_MARK.length).trimStart() : verdict;
     html +=

@@ -162,7 +162,7 @@ export function automationPanelStyles(): string {
     .at-toggle-btn.enabled {
       background: color-mix(in srgb, var(--status-success) 15%, transparent);
       border-color: color-mix(in srgb, var(--status-success) 30%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
     }
     .at-toggle-btn.disabled {
       background: var(--bg-surface);
@@ -286,8 +286,8 @@ export function automationPanelStyles(): string {
       font-size: 11px;
       padding: 4px 0;
     }
-    .at-edit-msg.success { color: var(--status-success); }
-    .at-edit-msg.error { color: var(--status-error); }
+    .at-edit-msg.success { color: var(--ink-success); }
+    .at-edit-msg.error { color: var(--ink-error); }
 
     /* Days checkbox row */
     .at-days-row {
@@ -703,7 +703,7 @@ export function automationPanelScript(): string {
       // Warn if interval < 24h but time-of-day is set (time-of-day wins)
       var conflictWarning = '';
       if (hasSchedule && w.intervalMs < 86400000) {
-        conflictWarning = '<div style="margin-top:8px;padding:8px 10px;background:color-mix(in srgb, var(--status-warning) 10%, transparent);border:1px solid color-mix(in srgb, var(--status-warning) 25%, transparent);border-radius:6px;font-size:11px;color:var(--status-warning)">' +
+        conflictWarning = '<div style="margin-top:8px;padding:8px 10px;background:color-mix(in srgb, var(--status-warning) 10%, transparent);border:1px solid color-mix(in srgb, var(--status-warning) 25%, transparent);border-radius:6px;font-size:11px;color:var(--ink-warning)">' +
           'Run-at time (' + fmtHM(w.config.hour, w.config.minute) + ') overrides the ' + formatInterval(w.intervalMs) + ' interval. This watcher runs once daily. Clear the run-at time in Edit to use the interval instead.' +
         '</div>';
       }
@@ -740,8 +740,8 @@ export function automationPanelScript(): string {
       var sh = w.sourceHealth;
       if (!sh || !sh.length) return '';
       var chips = sh.map(function(s) {
-        var color = s.level === 'ok' ? 'var(--status-success)'
-          : s.level === 'stale' ? 'var(--status-error)' : 'var(--status-warning)';
+        var color = s.level === 'ok' ? 'var(--ink-success)'
+          : s.level === 'stale' ? 'var(--ink-error)' : 'var(--ink-warning)';
         var tint = s.level === 'ok' ? 'var(--tint-success)'
           : s.level === 'stale' ? 'var(--tint-error)' : 'var(--tint-warning)';
         var age = s.lastOkAt ? relTime(s.lastOkAt) : 'never';
@@ -771,7 +771,7 @@ export function automationPanelScript(): string {
       var intervalMin = Math.round(w.intervalMs / 60000);
 
       var scheduleHint = hasSchedule
-        ? '<div style="font-size:10px;color:var(--status-warning);margin-top:4px">Run-at time overrides interval (runs once daily). Clear hour to use interval instead.</div>'
+        ? '<div style="font-size:10px;color:var(--ink-warning);margin-top:4px">Run-at time overrides interval (runs once daily). Clear hour to use interval instead.</div>'
         : '<div style="font-size:10px;color:var(--text-faint);margin-top:4px">Set run-at time for daily scheduling, or leave empty to use interval.</div>';
 
       return '<div class="at-edit-form">' +

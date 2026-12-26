@@ -39,7 +39,7 @@ export function discussCardStyles(): string {
     .wiki-discuss-answer a { color: var(--accent-light); }
     /* The turn's model line (model · connector · 12.3 s), under its answer. */
     .wiki-discuss-model { font-size: 11px; color: var(--text-dim); }
-    .wiki-discuss-error { font-size: 12px; color: var(--status-error); }
+    .wiki-discuss-error { font-size: 12px; color: var(--ink-error); }
     .wiki-discuss-edit-note { font-size: 12px; color: var(--text-secondary); font-style: italic; }
     .wiki-discuss-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .wiki-discuss-continue {
@@ -54,11 +54,11 @@ export function discussCardStyles(): string {
     .wiki-discuss-diff { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
     .wiki-discuss-diff > div { padding: 4px 6px; border-radius: 4px; background: var(--bg-inset); }
     .wiki-discuss-diff-ctx { color: var(--text-dim); }
-    .wiki-discuss-diff del { color: var(--status-error); text-decoration: line-through; }
-    .wiki-discuss-diff ins { color: var(--status-success); text-decoration: none; font-weight: 600; }
-    .wiki-discuss-edit-lint { font-size: 12px; color: var(--status-warning); }
+    .wiki-discuss-diff del { color: var(--ink-error); text-decoration: line-through; }
+    .wiki-discuss-diff ins { color: var(--ink-success); text-decoration: none; font-weight: 600; }
+    .wiki-discuss-edit-lint { font-size: 12px; color: var(--ink-warning); }
     .wiki-discuss-edit-lint ul { margin: 4px 0 0; padding-left: 18px; }
-    .wiki-discuss-edit-done { font-size: 12px; color: var(--status-success); }
+    .wiki-discuss-edit-done { font-size: 12px; color: var(--ink-success); }
     .wiki-discuss-apply {
       padding: 5px 11px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
       border: none; background: var(--accent); color: var(--on-accent);
@@ -87,7 +87,7 @@ export function explainedTabStyles(): string {
     .wiki-explained-words { font-weight: 600; overflow-wrap: anywhere; }
     .wiki-explained-current { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent-light); }
     .wiki-explained-meta { flex-basis: 100%; font-size: 11.5px; color: var(--text-dim); }
-    .wiki-explained-gone { padding: 0 9px 7px; font-size: 11.5px; color: var(--status-warning); line-height: 1.5; }
+    .wiki-explained-gone { padding: 0 9px 7px; font-size: 11.5px; color: var(--ink-warning); line-height: 1.5; }
     .wiki-explained-gone a, .wiki-explained-chat, .wiki-explained-other { color: var(--accent-light); text-decoration: none; }
     .wiki-explained-gone a:hover, .wiki-explained-chat:hover, .wiki-explained-other:hover { text-decoration: underline; }
     .wiki-explained-foot { display: flex; flex-direction: column; gap: 6px; font-size: 12px; padding-top: 6px; border-top: 1px solid var(--border-primary); }
@@ -104,7 +104,7 @@ export function explainedTabStyles(): string {
     .wiki-explained-before-turn { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px dashed var(--border-primary); }
     .wiki-explained-before-turn:last-child { border-bottom: none; }
     .wiki-explained-outcome { padding: 0 9px 7px; font-size: 11.5px; color: var(--text-secondary); line-height: 1.5; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-    .wiki-explained-outcome[data-outcome="applied"] { color: var(--status-success); }
-    .wiki-explained-outcome[data-outcome="refused"] { color: var(--status-warning); }
+    .wiki-explained-outcome[data-outcome="applied"] { color: var(--ink-success); }
+    .wiki-explained-outcome[data-outcome="refused"] { color: var(--ink-warning); }
   `;
 }
