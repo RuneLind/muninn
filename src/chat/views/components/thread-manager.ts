@@ -496,14 +496,12 @@ export function threadManagerScript(): string {
     var paused = thread.autoRespondPaused === true;
     autoRespondPill.hidden = false;
     autoRespondPill.classList.toggle('paused', paused);
-    if (paused) {
-      var reason = thread.pauseReason ? ' \\u00b7 ' + thread.pauseReason : '';
-      autoRespondPill.textContent = 'Auto-respond: PAUSED' + reason;
-      autoRespondPill.title = 'Click to resume autorespond for this peer thread';
-    } else {
-      autoRespondPill.textContent = 'Auto-respond: ON';
-      autoRespondPill.title = 'Click to pause autorespond for this peer thread';
-    }
+    var reason = paused && thread.pauseReason || '';
+    var state = paused ? 'PAUSED' + (reason && ' \\u00b7 ' + reason) : 'ON';
+    autoRespondPill.innerHTML = '<span><span class="pill-what">Auto-respond: </span>' + escapeHtml(state) + '</span>';
+    // A narrow screen cuts what is seen (source-panel-styles.ts), never this.
+    autoRespondPill.setAttribute('aria-label', 'Auto-respond: ' + state);
+    autoRespondPill.title = (reason && 'Paused: ' + reason + '. ') + 'Click to ' + (paused ? 'resume' : 'pause') + ' autorespond for this peer thread';
   }
 
   autoRespondPill.onclick = function() {

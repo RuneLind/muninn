@@ -46,6 +46,7 @@ export interface ResponseMetaInput {
   model?: string;
   numTurns?: number;
   toolCalls?: { displayName: string; durationMs?: number }[];
+  traceId?: string;
 }
 
 export interface LastResponseRow {
@@ -285,6 +286,11 @@ export function inspectorPanelScript(): string {
       html += renderToolList(aggregateToolCalls(meta.toolCalls));
     }
 
+    // The page says where a trace opens only to those who may open one (page.ts).
+    if (meta.traceId && inspectorContent.dataset.traces) {
+      html += '<a class="ins-trace-link" target="_blank" rel="noopener" href="' + escapeAttr(inspectorContent.dataset.traces + '#' + encodeURIComponent(meta.traceId)) + '">View trace</a>';
+    }
+
     html += '</div>';
     container.innerHTML = html;
   }
@@ -365,13 +371,21 @@ export function inspectorPanelScript(): string {
       .catch(function() { aggregateToolUsage = null; });
   }
 
+  var contextUsageAsked = 0;
+
   function loadContextUsage() {
     if (!selectedUserId || !selectedBot) return;
     var url = '/chat/context-usage/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot);
-    if (activeThreadId) url += '?thread=' + encodeURIComponent(activeThreadId);
+    var threadId = activeThreadId;
+    if (threadId) url += '?thread=' + encodeURIComponent(threadId);
+    var asked = ++contextUsageAsked;
     authedFetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
+        // Only the newest request draws, and not for a thread that was left with none asked for since.
+        if (asked !== contextUsageAsked || threadId !== activeThreadId) return;
+        // A turn that ended here told more than its row holds, and this may be from before it.
+        if (lastResponseMeta[activeConvId]) return;
         // A running turn's tools and tokens stay (renderLiveSnapshot).
         var card = document.getElementById('insLastResponse');
         var live = card && card.dataset.live;
@@ -386,14 +400,10 @@ export function inspectorPanelScript(): string {
             durationMs: data.durationMs,
             costUsd: data.costUsd,
             model: data.model,
+            traceId: data.traceId,
           };
           updateInspectorContextUsage(syntheticMeta);
-          // Only populate the last-response card from API if the live event
-          // hasn't already filled it for this conversation (avoid stomping on
-          // fresher data with toolCalls / numTurns we don't persist).
-          if (!live && (!activeConvId || !lastResponseMeta[activeConvId])) {
-            renderLastResponseCard(syntheticMeta);
-          }
+          if (!live) renderLastResponseCard(syntheticMeta);
         } else {
           updateInspectorContextUsage(null);
           if (!live) renderLastResponseCard(null);
@@ -879,7 +889,9 @@ export function inspectorPanelScript(): string {
       + '<div id="insLastResponse"></div>';
     inspectorContent.innerHTML = html;
 
-    // Restore response meta if we have stored data for this conversation
+    // Restore response meta if we have stored data for this conversation, and it is of this thread
+    var last = lastResponseMeta[activeConvId];
+    if (last && (last.threadId || null) !== activeThreadId) delete lastResponseMeta[activeConvId];
     if (activeConvId && lastResponseMeta[activeConvId]) {
       updateInspectorContextUsage(lastResponseMeta[activeConvId]);
       updateInspectorToolUsage();

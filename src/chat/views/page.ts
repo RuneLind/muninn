@@ -27,6 +27,8 @@ import { sourcePanelStyles } from "./components/source-panel-styles.ts";
 import { sourceChecksScript, sourceCheckStyles, sourceCheckTextScript } from "./components/source-checks.ts";
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import { resolveServingProfile } from "../../config.ts";
+import { droppedRouteGroups } from "../../dashboard/route-groups.ts";
+import { decideZone } from "../../auth/zones.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { startExamplesScript } from "./components/start-question.ts";
@@ -34,6 +36,8 @@ import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./c
 
 /** Above the message box for role `user`. */
 export const CHAT_PRIVACY_NOTE = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
+
+const TRACES_PAGE = "/traces";
 
 export async function renderChatPage(opts?: { role?: AuthRole | null; authProvider?: IdentityProvider | null; quizHref?: string | null }): Promise<string> {
   const [webFormatScript, helpersScript, inspectorScript, jiraEntryBundle, jiraCardBundle, sourcePanelBundle] =
@@ -45,6 +49,9 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       jiraCardClientScript(),
       sourcePanelClientScript(),
     ]);
+  // Where the pod serves no such page there is none to open, whoever asks.
+  const mayOpenTraces = !droppedRouteGroups(resolveServingProfile()).has("traces")
+    && decideZone({ method: "GET", path: TRACES_PAGE, role: opts?.role }).allowed;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -120,7 +127,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       <div class="ins-tabs" id="inspectorTabs"></div>
       <div class="ins-body">
         <div id="inspectorDetailsTab">
-          <div id="inspectorContent">
+          <div id="inspectorContent"${mayOpenTraces ? ` data-traces="${TRACES_PAGE}"` : ""}>
             <div class="empty-state">Select a thread</div>
           </div>
           <div id="inspectorMcpStatus"></div>
@@ -1212,10 +1219,13 @@ const CHAT_SCRIPT = `
   }
 
   // The open thread's status line, dots and inspector row; with no status no turn runs.
+  // The status can make the header higher and the list lower.
   function showThreadStatus(status, noDots) {
-    setChatStatusText(status);
-    if (!status) endTurnView();
-    updateTypingIndicator(noDots ? '' : status);
+    keepPlace(function() {
+      setChatStatusText(status);
+      if (!status) endTurnView();
+      updateTypingIndicator(noDots ? '' : status);
+    }, true);
     showInspectorStatus(status);
   }
 
@@ -1743,13 +1753,13 @@ const CHAT_SCRIPT = `
   }
 
   // The sidebar's count and the inspector, after a gap: a running turn's tools and
-  // tokens, else the last response. That one can be of a turn whose end was missed,
-  // or of another thread (one is kept per conversation): then start afresh.
+  // tokens, else the last response. That one can be of a turn whose end was missed:
+  // then start afresh.
   function followCatchUp(threadId, missed, running) {
     var t = findThread(threadId);
     if (t && missed) { t.messageCount = (t.messageCount || 0) + missed; renderThreadList(); }
     var last = lastResponseMeta[activeConvId];
-    if (last && (missed || last.threadId !== threadId)) delete lastResponseMeta[activeConvId];
+    if (last && missed) delete lastResponseMeta[activeConvId];
     updateInspector();
     renderLiveSnapshot(Object.keys(liveSnapshot).filter(function(turn) { return turn in running; }).pop());
   }
@@ -2081,17 +2091,17 @@ const CHAT_SCRIPT = `
 
   // Changes the message list under a reader who did not ask for it: one at the
   // end follows it, one who has scrolled up keeps the line they are on.
-  // \`calm\`: a change that adds no height does not take the reader the last bit down,
-  // and with 'still' none does.
+  // \`calm\`: a change that alters neither the list's height nor its text's does not take the
+  // reader the last bit down, and with 'still' none does.
   function keepPlace(change, calm) {
     var was = chatMessages.scrollTop;
-    var height = chatMessages.scrollHeight;
+    var height = chatMessages.scrollHeight, view = chatMessages.clientHeight;
     var atEnd = listAtEnd();
     var top = chatMessages.getBoundingClientRect().top;
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
     change();
-    if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
+    if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height && chatMessages.clientHeight === view)) scrollToBottom();
     else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
     else chatMessages.scrollTop = was;
   }

@@ -132,7 +132,7 @@ export function sourcePanelStyles(): string {
     @media ${SOURCE_PANEL_NARROW} {
       /* The header takes more rows, never more width: a phone lays out what is fixed (the page
          over the chat) as wide as the page. What goes on stands in the strip under the messages,
-         and for a bot without one (showWaterfall: false) beside the thread's name, with no model. */
+         and for a bot without one (showWaterfall: false) by the thread's name, with no model. */
       .agent-status { display: none; }
       .header-left { min-width: 0; flex-wrap: wrap; row-gap: 6px; }
       /* The links wrap in their own box beside the title, until that has less than 400 px. */
@@ -152,9 +152,30 @@ export function sourcePanelStyles(): string {
     @media ${THREADS_NARROW} {
       .sim-layout { grid-template-columns: minmax(0, 1fr); }
       #threadsBtn { display: block; }
+      /* Under the name is one row that is always there: what goes on stands in it, else what the
+         thread is about. So the header is as high with a status as without, and the name as wide.
+         An empty line holds the row: Chrome's enlarged text leaves a height in px or em as it was. */
+      .chat-header { display: grid; grid-template: auto auto / auto minmax(0, 1fr) auto auto; gap: 0 12px; }
+      .chat-header::before { content: "\\200b"; font-size: 12px; }
+      .chat-header > .drawer-btn { grid-row: 1 / 3; align-self: center; }
+      #sideBtn { grid-column: 4; }
+      .chat-header-left { display: contents; }
+      .chat-title {
+        grid-area: 1 / 2 / 2 / 4; overflow: hidden; overflow-wrap: anywhere;
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+      }
+      .chat-header::before, .chat-description, .chat-status { grid-area: 2 / 2; min-width: 0; max-width: none; margin: 0; line-height: calc(4 / 3); }
+      /* A peer thread's pill ends that row; a finger reaches it 4 px outside too. */
+      .chat-header-pill { grid-area: 2 / 3; position: relative; max-width: 40vw; padding: 0 8px; line-height: 1.27; }
+      .chat-header-pill::after { content: ""; position: absolute; inset: -5px 0; }
+      .chat-header-pill > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+      /* Still there for a screen reader. */
+      .chat-header:has(.chat-status:not(:empty)) .chat-description { opacity: 0; }
       .sim-sidebar { position: absolute; inset: 0 auto 0 0; z-index: 30; width: min(300px, 88vw); visibility: hidden; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.25); }
       .threads-open .sim-sidebar { visibility: visible; }
     }
+    /* On a phone a paused pill has no room for «Auto-respond:» before its state and the reason. */
+    @media (max-width: 480px) { .paused .pill-what { display: none; } }
 
     /* Role user: the side column is the sources'. */
     .sources-only :is(#inspectorTabs, #inspectorDetailsTab, #inspectorAgents, .dev-run-open) { display: none !important; }

@@ -2,6 +2,12 @@
 
 The folder's rules are in `src/chat/CLAUDE.md`, and its `## Index` lists the headings here.
 
+## The chat's header, the dots and the link to a trace
+
+- **Under 800 px** the header is a grid with one row under the conversation's name that is always there: a turn's status stands in it, else what the thread is about, with a peer thread's button at its end. So the header is as high with a status as without, and no message moves. An empty line (`::before`) holds the row, because Chrome's enlarged text leaves a height in px or em as it was. The name has three lines at most. What is cut is cut by CSS, and stays for a screen reader. Up to 480 px a paused button leaves out «Auto-respond:», so that PAUSED and the start of the reason can be read; its accessible name has all of it, and its title the reason.
+- **A turn's status** can make the header higher at 800 px and wider, and it brings or takes the typing dots. `showThreadStatus` changes both inside `keepPlace`: one who was at the end is at the end after it, and one who has scrolled up keeps the message they are on.
+- **«View trace»** stands on the inspector's «Last response» card. The page gives the address (`data-traces`) only where the route group is served and `decideZone` lets the viewer open `/traces`. The trace comes with the numbers it belongs to; a running turn's card has none. `response_meta` names it only with tracing on, and `/chat/context-usage` only while the trace has spans (`getLastResponseMeta`): the message keeps its `trace_id` after `TRACING_RETENTION_DAYS`, and has one with tracing off too. `lastResponseMeta` of another thread is dropped. `loadContextUsage` draws only the answer to its newest request, not for a thread that was left with none asked for since, and never over a turn that ended while the page was open: that request can be from before the turn, and the event holds tools that no row does.
+
 ## The numbers behind an answer's claims
 
 For a bot with `answerSources` (`src/bots/CLAUDE.md`), in a `web` conversation:
