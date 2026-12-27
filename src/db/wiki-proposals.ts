@@ -1166,6 +1166,17 @@ export async function listSourcePagesAdded(botName: string, from: number, to: nu
   return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.at).getTime(), status: r.status }));
 }
 
+/** The documents the bot's source pages were written from, newest first, whatever became of the page. */
+export async function listSourcePageDocs(botName: string): Promise<WikiProposalSourceDoc[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT source_docs->0 AS doc FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL AND kind = 'source' AND source_docs->0 IS NOT NULL
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => r.doc);
+}
+
 /** CAS `draft → approved` with no click: the claim and the mark are one
  *  statement, so an `approved` row with no mark is always a person's. */
 export async function claimAutoAdd(id: string, addedAt: number): Promise<WikiProposal | null> {

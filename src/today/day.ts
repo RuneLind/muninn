@@ -33,9 +33,9 @@ import type { ThemeMap } from "../wiki/work-map/theme-schema.ts";
 import { WORK_MAP_FILE } from "../wiki/work-map/write.ts";
 import { followedThemes, wikiNeeds, type Follows, type WikiNeed } from "./beside.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
-import { atWord, firstSentences, opening, watchUrl } from "./caption.ts";
+import { atWord, firstSentences, opening } from "./caption.ts";
 import { httpUrl, inTime } from "./facts.ts";
-import { pickBestSave, readPage, savedVideo, titleAndBody, type Save } from "./saves.ts";
+import { pickBestSave, readPage, savedVideo, titleAndBody, watchUrl, type Save } from "./saves.ts";
 import type { Shelf, ShelfSources } from "./shelf.ts";
 
 const log = getLog("today", "day");

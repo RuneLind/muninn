@@ -44,6 +44,7 @@ graph TB
 | YouTube | `/youtube` | Submit videos for summarization, track live progress, browse article library |
 | Research | `/research` | Browse knowledge collections by category, view documents |
 | Search | `/search` | Full-text search across all knowledge collections |
+| Slide search | `/search/slides` | Search the text on the slides that are kept from saved videos |
 | Logs | `/logs` | Browse daily JSONL log files with filtering |
 | API Docs | `/docs` | Scalar UI rendering the auto-generated OpenAPI spec |
 
@@ -134,6 +135,7 @@ it cannot drift from what a capture sends; it calls no model and writes nothing.
 **Search / Research:**
 - `GET /api/search/collections` — List knowledge collections
 - `GET /api/search/search` — Cross-collection search
+- `GET /api/slides/search` — Search the text on kept slides
 - `POST /api/research/chat` — Create research thread from Jira issue
 
 **Full spec:** `GET /api/openapi.json` or browse at `/docs`

@@ -178,6 +178,8 @@
     ],
     "unit-2": [
       "scripts/wiki-stale.test.ts",
+      "scripts/who-says-what-start.test.ts",
+      "scripts/who-says-what.test.ts",
       "scripts/wiki-export-html.test.ts",
       "scripts/discuss-apply-scratch.test.ts",
       "scripts/docker-entrypoint.test.ts",
@@ -192,6 +194,7 @@
       "src/core/topic-commands.test.ts",
       "src/chat/views/components/",
       "src/dashboard/routes/search-routes.test.ts",
+      "src/dashboard/routes/slide-search-routes.test.ts",
       "src/dashboard/routes/summaries-context.test.ts",
       "src/dashboard/routes/summaries-rerun.test.ts",
       "src/dashboard/routes/wiki-routes.test.ts",

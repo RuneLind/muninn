@@ -53,7 +53,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   // The first page's side panel: the changed pages, read from disk for the group `fag`.
   ["/api/wiki/open-notes", "reads the wiki's changed pages from disk: no write, outbound call, spawn or model spend"],
   ...[
-    "/", "/status", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/document/:collection/*",
+    "/", "/status", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/slides", "/search/document/:collection/*",
     "/research", "/mcp-debug", "/serena", "/summaries", "/summaries/prompts", "/summaries/discover", "/youtube",
     "/x-articles", "/tiktok", "/vimeo", "/graph", "/wiki", "/wiki/issues", "/wiki/gardener",
     "/benchmark", "/benchmark/retrieval", "/benchmark/run-live/:traceId", "/benchmark/runs/:id",

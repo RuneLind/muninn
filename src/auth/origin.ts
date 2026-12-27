@@ -157,6 +157,8 @@ export const SIDE_EFFECTING_GETS: readonly string[] = [
   // `/api/search/health`) stay unlisted. `side-effecting-gets.test.ts` holds
   // the criterion and classifies every other GET.
   "/api/search/search",
+  // Matches the caller's words against the text on all slides, in memory.
+  "/api/slides/search",
   "/api/memsearch",
   "/api/graph/similarity",
   "/api/graph/author",

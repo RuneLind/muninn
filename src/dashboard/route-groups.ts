@@ -85,7 +85,9 @@ export type RouteGroup = (typeof ROUTE_GROUPS)[number];
  * Everything else STAYS, deliberately: `data`, `traces`, `memsearch`, `sse`,
  * `models`, `agents`, `indexing` and `jira` are DB- or huginn-bound and are the
  * operator surface the zone model already closes to a role `user`; `search`,
- * `research` and `graph` are huginn HTTP clients; `tools` discovers Serena
+ * `research` and `graph` are huginn HTTP clients (`search` serves its slides
+ * page only where `summaries`, with the slides' own routes, is registered);
+ * `tools` discovers Serena
  * instances from the bots' `.mcp.json` project paths and reports an EMPTY list
  * when there are none — which is what a pod has.
  */
