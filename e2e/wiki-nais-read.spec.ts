@@ -61,6 +61,7 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
+import { isCdnOutage } from "./cdn-outage.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { SLIM_NEVER, slimNeverInHtml, withoutEarlierDay } from "../src/test/slim-texts.ts";
 import { FIND_EVERY_DEBOUNCE_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
@@ -438,7 +439,7 @@ function watch(page: Page): { failed: string[]; errors: string[] } {
     if (u.origin === BASE && res.status() >= 400) failed.push(`${res.status()} ${res.request().method()} ${u.pathname}`);
   });
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    if (m.type() === "error" && !isCdnOutage(m)) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(e.message));
   return { failed, errors };

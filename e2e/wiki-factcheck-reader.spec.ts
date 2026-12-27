@@ -30,6 +30,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
+import { isCdnOutage } from "./cdn-outage.ts";
 
 const PORT = e2ePort("wiki-factcheck-reader");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -102,7 +103,7 @@ function collectErrors(page: Page): { console: string[]; page: string[] } {
     const text = msg.text();
     const url = msg.location()?.url || lastFailedUrl;
     const isLoadFailure = /Failed to load resource/i.test(text);
-    if (isLoadFailure && /jsdelivr|mermaid/i.test(url)) return;
+    if (isCdnOutage(msg)) return;
     if (isLoadFailure && /api\/wiki\/similar/.test(url)) return;
     out.console.push(text);
   });
