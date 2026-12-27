@@ -31,10 +31,19 @@ export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefine
       return shot;
     }),
   );
+  shots.addEventListener("focusin", ({ target }) => showWhole(target as HTMLElement, shots));
   row.append(head, shots);
   const firstSection = [...article.children].find((child) => /^H[23]$/.test(child.tagName));
   article.insertBefore(row, firstSection ?? article.firstChild);
   void nameSlides(slides, shots);
+}
+
+/** The browser leaves a focused slide where a part of it is seen. Only the row scrolls, and only for a slide with the ring, not for a click. */
+function showWhole(shot: HTMLElement, shots: HTMLElement): void {
+  if (!shot.matches(":focus-visible")) return;
+  const RING = 3;
+  const [at, row] = [shot.getBoundingClientRect(), shots.getBoundingClientRect()];
+  shots.scrollLeft += Math.min(0, at.left - RING - row.left) + Math.max(0, at.right + RING - row.right);
 }
 
 /** An answer that comes after the reader has left writes on a row that is no longer on screen. */

@@ -1,7 +1,8 @@
 /** A slide's picture and the viewer (`slide-viewer.ts`), for each page that shows them. */
 export function slideViewerStyles(): string {
   return `
-    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; outline: 1px solid var(--border-primary); outline-offset: -1px; }
+    /* The edge is outside: inside, the picture would lie over it, and it over a mark. */
+    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; outline: 1px solid var(--border-secondary); }
     .shot > div { position: absolute; inset: 0; margin: auto; }
     .shot img { display: block; width: 100%; height: 100%; }
     /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
@@ -31,8 +32,9 @@ export function slideViewerStyles(): string {
     .sv-time span { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .sv-time h3 { margin-bottom: 14px; font-size: 16px; font-weight: 650; line-height: 1.35; color: var(--text-primary); }
     .slide-viewer[data-rest="missing"] h3:empty { display: none; }
-    .sv-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
-    .sv-btn:hover { background: var(--accent-hover); }
+    /* --accent-hover, not --accent: white on --accent has 4.3:1 in Dark. */
+    .sv-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--accent-hover); border-radius: 8px; background: var(--accent-hover); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+    .sv-btn:not(.sv-quiet):hover { filter: brightness(1.08); }
     .sv-quiet { background: none; color: var(--text-secondary); border-color: var(--border-secondary); }
     .sv-quiet:hover { background: var(--bg-hover); }
     .sv-ends { display: flex; align-items: center; gap: 12px; padding: 8px var(--sv-pad) 0; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }

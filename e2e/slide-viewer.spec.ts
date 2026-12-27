@@ -18,7 +18,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
-import { contrastOf } from "./contrast.ts";
+import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { contrastOf, paintedContrast } from "./contrast.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
@@ -191,6 +192,40 @@ const countOf = (page: Page, part: string) => {
   page.on("request", (req) => void (req.url().includes(part) && seen.push(req.url())));
   return seen;
 };
+
+const THEMES = [{ id: "light", base: "light" }, { id: "dark", base: "dark" }, ...PALETTES];
+const inTheme = (page: Page, id: string) => page.addInitScript((id) => localStorage.setItem("muninn-theme", id), id);
+
+type Rgb = [number, number, number];
+/** What is painted in this row of pixels, from left to right. */
+async function painted(page: Page, x: number, y: number, width: number): Promise<Rgb[]> {
+  const shot = await page.screenshot({ clip: { x, y, width, height: 1 } });
+  return page.evaluate(async ([png, width]) => {
+    const img = Object.assign(new Image(), { src: `data:image/png;base64,${png}` });
+    await img.decode();
+    const g = Object.assign(document.createElement("canvas"), { width, height: 1 }).getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    return Array.from({ length: width }, (_, i) => [...g.getImageData(i, 0, 1, 1).data].slice(0, 3) as Rgb);
+  }, [shot.toString("base64"), width] as const);
+}
+function contrast(a: Rgb, b: Rgb): number {
+  const light = (c: Rgb) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+  const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
+  return (high! + 0.05) / (low! + 0.05);
+}
+
+/** `--border-secondary` has 1.33 or more here, beside a white slide in the light themes and a dark one in the dark ones; `--border-primary` has 1.2 or less in the search. */
+const SEEN = 1.25;
+/** How much the strongest line at a picture's left side differs from both the picture and the page beside it. */
+async function edgeOf(shot: Locator): Promise<number> {
+  await shot.scrollIntoViewIfNeeded();
+  await expect(shot.locator("img")).toHaveJSProperty("naturalWidth", 1280);
+  const { x, y, height } = (await shot.boundingBox())!;
+  const line = await painted(shot.page(), Math.round(x) - 3, Math.round(y + height / 2), 9);
+  // The picture itself is whole up to its side.
+  expect(contrast(line[4]!, line[8]!)).toBeLessThan(1.02);
+  return Math.max(...line.map((c) => Math.min(contrast(c, line[0]!), contrast(c, line[8]!))));
+}
 
 test.describe("the viewer", () => {
   test("shows the slide with the words marked, what was said, where it stands, and the ways on", async ({ page }) => {
@@ -447,15 +482,47 @@ test.describe("the viewer", () => {
     expect(await page.evaluate(() => (window as { __ran?: number }).__ran)).toBeUndefined();
   });
 
-  for (const colorScheme of ["light", "dark"] as const) {
-    test(`${colorScheme}: every text can be read`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme });
+  for (const { id, base } of THEMES) {
+    test(`${id}: every text can be read, and what has the focus or is on screen can be told`, async ({ page }) => {
+      await inTheme(page, id);
       await openHarbour(page);
       for (const text of ["h2", "h3", ".sv-head p", ".sv-time span", ".sv-side > b", ".sv-side > p", ".sv-said", ".sv-btn", ".sv-quiet", ".sv-ends > span", ".sv-thumbs button[aria-current=true] > span", ".sv-thumbs button[aria-current=false] > span", ".sv-close"]) {
         expect(await contrastOf(viewer(page).locator(text).first()), text).toBeGreaterThanOrEqual(4.5);
       }
       // The picture, the length and the small pictures stand in the window without scrolling.
       expect(await viewer(page).evaluate((d) => d.scrollHeight - d.clientHeight)).toBeLessThanOrEqual(1);
+      expect(await paintedContrast(viewer(page).locator(".sv-track [aria-current=true]"), { fill: true })).toBeGreaterThanOrEqual(3);
+      await page.keyboard.press("Tab"); // the ring comes with the keyboard only
+      for (const name of [/^Play from/, "Wiki page"]) {
+        const link = viewer(page).getByRole("link", { name });
+        const { x, y, height } = (await link.boundingBox())!;
+        const beside = () => painted(page, Math.round(x) - 7, Math.round(y + height / 2), 16);
+        const rest = await beside();
+        await link.focus();
+        const ringed = await beside();
+        expect(Math.max(...ringed.slice(0, 7).map((c) => contrast(c, ringed[0]!)))).toBeGreaterThanOrEqual(3);
+        await close(page).focus();
+        await link.hover();
+        const under = (await beside())[15]!;
+        expect(under).not.toEqual(rest[15]);
+        const ink = await link.evaluate((e) => getComputedStyle(e).color.match(/\d+/g)!.map(Number) as [number, number, number]);
+        expect(contrast(under, ink), `${name} under the pointer`).toBeGreaterThanOrEqual(4.5);
+        await page.mouse.move(5, 5);
+      }
+    });
+
+    test(`${id}: a picture as light or dark as the page has an edge, in the search, the viewer and the row`, async ({ page }) => {
+      await inTheme(page, id);
+      const [words, at] = base === "light" ? ["winch+quay", 7] : ["harbour", 0];
+      await page.goto(`${BASE}/search/slides?q=${words}`);
+      const found = card(page, HARBOUR.title);
+      expect(await edgeOf(found.locator(".shot"))).toBeGreaterThan(SEEN);
+      await found.click();
+      await expect(facts(page)).toContainText("12 slides");
+      expect(await edgeOf(viewer(page).locator(".sv-stage .shot"))).toBeGreaterThan(SEEN);
+      expect(await edgeOf(thumbs(page).nth(at + 2).locator(".shot"))).toBeGreaterThan(SEEN);
+      await page.goto(wikiPage("sources/harbour.md"));
+      expect(await edgeOf(shots(page).nth(at).locator(".shot"))).toBeGreaterThan(SEEN);
     });
   }
 });
@@ -1006,9 +1073,64 @@ test.describe("the row on a wiki page", () => {
     expect(await topOf(last)).toBe(linkTop);
   });
 
-  for (const colorScheme of ["light", "dark"] as const) {
-    test(`${colorScheme}: its texts can be read`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme });
+  for (const [width, relPath, count] of [[1440, "sources/harbour.md", 12], [1440, "sources/winches.md", 2], [375, "sources/harbour.md", 12], [375, "sources/winches.md", 2]] as const) {
+    test(`${width} px, ${count} slides: with the keyboard the focused slide is whole in the row, and the page stays`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto(wikiPage(relPath));
+      await expect(shots(page)).toHaveCount(count);
+      const row = rowOf(page).locator(":scope > div");
+      await row.evaluate((r) => r.scrollIntoView({ block: "center" }));
+      const placeNow = async () => [await paneTop(page), await page.evaluate(() => scrollY)];
+      const place = await placeNow();
+      const isWhole = async (i: number) => {
+        await expect(shots(page).nth(i)).toBeFocused();
+        const { ring, out } = await shots(page).nth(i).evaluate((shot) => {
+          const { outlineWidth, outlineOffset, outlineStyle } = getComputedStyle(shot);
+          const [at, row, more] = [shot.getBoundingClientRect(), shot.parentElement!.getBoundingClientRect(), parseFloat(outlineWidth) + parseFloat(outlineOffset)];
+          return { ring: outlineStyle, out: Math.max(row.left - (at.left - more), at.right + more - row.right) };
+        });
+        expect(ring).toBe("solid");
+        expect(out, `slide ${i + 1}`).toBeLessThan(1);
+        expect(await placeNow()).toEqual(place);
+      };
+      await shots(page).first().evaluate((shot) => shot.focus({ preventScroll: true }));
+      for (let i = 0; i < count; i++) {
+        if (i) await page.keyboard.press("Tab");
+        await isWhole(i);
+      }
+      for (let i = count - 2; i >= 0; i--) {
+        await page.keyboard.press("Shift+Tab");
+        await isWhole(i);
+      }
+      // Clicked where it was half out of the row, and closed with the keyboard.
+      await row.evaluate((r) => (r.scrollLeft = 120));
+      const box = (await shots(page).first().boundingBox())!;
+      await page.mouse.click(box.x + box.width - 20, box.y + 40);
+      await expect(viewer(page)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toBeHidden();
+      await isWhole(0);
+    });
+  }
+
+  test("with the mouse the row stays where the reader scrolled it", async ({ page }) => {
+    await page.goto(wikiPage("sources/harbour.md"));
+    const row = rowOf(page).locator(":scope > div");
+    await row.scrollIntoViewIfNeeded();
+    await row.evaluate((r) => (r.scrollLeft = 120));
+    const box = (await shots(page).first().boundingBox())!;
+    await page.mouse.click(box.x + box.width - 20, box.y + 40);
+    await expect(viewer(page)).toBeVisible();
+    expect(await row.evaluate((r) => r.scrollLeft)).toBe(120);
+    await close(page).click();
+    await expect(viewer(page)).toBeHidden();
+    await expect(shots(page).first()).toBeFocused();
+    expect(await row.evaluate((r) => r.scrollLeft)).toBe(120);
+  });
+
+  for (const { id } of THEMES) {
+    test(`${id}: its texts can be read`, async ({ page }) => {
+      await inTheme(page, id);
       await page.goto(wikiPage("sources/harbour.md"));
       await expect(rowOf(page).getByRole("button").first()).toHaveAccessibleName("1:00 The harbour crane");
       for (const text of ["p b", "p", "button > span", ".page-slides-name"]) {
