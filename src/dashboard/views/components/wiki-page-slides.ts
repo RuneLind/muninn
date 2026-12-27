@@ -31,7 +31,12 @@ export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefine
       return shot;
     }),
   );
-  shots.addEventListener("focusin", ({ target }) => showWhole(target as HTMLElement, shots));
+  // A window that is left and come back to gives the same slide the focus again. Then the row stays where the reader had it.
+  let left: EventTarget | null = null;
+  shots.addEventListener("focusout", ({ target }) => (left = document.activeElement === target ? target : null));
+  shots.addEventListener("focusin", ({ target }) => {
+    if (target !== left) showWhole(target as HTMLElement, shots);
+  });
   row.append(head, shots);
   const firstSection = [...article.children].find((child) => /^H[23]$/.test(child.tagName));
   article.insertBefore(row, firstSection ?? article.firstChild);

@@ -12,7 +12,7 @@ import { loggedError } from "../observability/logged-error.ts";
 import { savedVideo, videoKey } from "../today/saves.ts";
 import { frameAddressRegExp, frameDirFor, parseFrameAddress, referencedFrameSeconds, type FrameSource, type FrameSourceName } from "./frames.ts";
 import { readerDurationSec } from "./reader-article.ts";
-import { commonWords, slideName, wordsOf } from "./slide-name.ts";
+import { commonOn, slideName, wordsOf } from "./slide-name.ts";
 import { buildSlideIndex, type SlideIndex } from "./slide-search.ts";
 import { slideSeconds } from "./slide-text.ts";
 import type { SlideVideos } from "./slide-videos.ts";
@@ -110,7 +110,7 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
   const sections = sectionsOf(body, source, id);
   const length = readerDurationSec(doc?.metadata?.duration_sec);
   const said = saidAround(transcript ?? "", length);
-  const common = commonWords(index);
+  const { words, labels } = commonOn(index);
   const own = wordsOf(`${facts?.title ?? ""} ${text}`);
   const lines = new Map(index.videos.find((v) => v.source === source.name && v.id === id)?.slides.map((slide) => [slide.second, slide.lines]));
   const author = doc?.metadata?.author;
@@ -123,7 +123,7 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
     url: facts?.url,
     slides: seconds.map((second) => ({
       second,
-      name: slideName(lines.get(second) ?? [], (word) => common.has(word) || own.has(word)),
+      name: slideName(lines.get(second) ?? [], (word) => words.has(word) || own.has(word), labels),
       said: said(second),
       section: sections.get(second) ?? null,
     })),

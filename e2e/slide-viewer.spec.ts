@@ -1734,6 +1734,24 @@ test.describe("the row on a wiki page", () => {
     expect(await row.evaluate((r) => r.scrollLeft)).toBe(120);
   });
 
+  test("a window that is left and come back to leaves the row where the reader had it", async ({ page }) => {
+    await page.goto(wikiPage("sources/harbour.md"));
+    const row = rowOf(page).locator(":scope > div");
+    await shots(page).first().evaluate((shot) => shot.focus({ preventScroll: true }));
+    await page.keyboard.press("Tab");
+    await expect(shots(page).nth(1)).toBeFocused();
+    await row.evaluate((r) => (r.scrollLeft = 900));
+    // Playwright keeps every page focused, so these are the events that Chromium and Safari send when a window is left and come back to: the slide stays the focused one.
+    await shots(page).nth(1).evaluate((shot) => {
+      for (const type of ["focusout", "focusin"]) shot.dispatchEvent(new FocusEvent(type, { bubbles: true }));
+    });
+    expect(await row.evaluate((r) => r.scrollLeft)).toBe(900);
+    // The keys still bring a slide in.
+    await page.keyboard.press("Tab");
+    await expect(shots(page).nth(2)).toBeFocused();
+    await expect(shots(page).nth(2)).toBeInViewport({ ratio: 1 });
+  });
+
   for (const { id } of THEMES) {
     test(`${id}: its texts can be read`, async ({ page }) => {
       await inTheme(page, id);

@@ -72,7 +72,7 @@ const TURNED_HEIGHT_PER_LETTER = 6;
 /** The width of a letter as a height: a place is in thousandths of a picture that is 16 wide and 9 high. */
 const letterOf = ([text, , , width]: SlideLine) => (width / widthOf(text)) * (16 / 9);
 const countedHeight = (line: SlideLine) => Math.min(line[4], MAX_HEIGHT_PER_LETTER * letterOf(line));
-const isTurned = (line: SlideLine) => line[4] > TURNED_HEIGHT_PER_LETTER * letterOf(line);
+export const isTurned = (line: SlideLine) => line[4] > TURNED_HEIGHT_PER_LETTER * letterOf(line);
 
 export function indexSlide(second: number, lines: readonly SlideLine[]): IndexedSlide {
   const tokens = lines.map(([text]) => tokensOf(text));
