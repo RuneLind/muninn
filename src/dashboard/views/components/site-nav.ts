@@ -147,7 +147,11 @@ export const SITE_NAV_STYLES = `
     .nav-item.active { color: var(--text-primary); font-weight: 600; background: var(--bg-surface); }
     body > header > :is(.nav-here, .nav-menu) { display: none; }
 
-    body > header > .bot-selector { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+    /* A row too short for its bots is pushed sideways. The chosen one stops at the edge it would go out over, so it is
+       always in sight and no script has to know what changes the row. Others pass under it: its ground must not be
+       see-through, not for a moment. The padding lets Tab bring a bot in beside it. */
+    body > header > .bot-selector { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; scroll-padding: 0 140px; }
+    body > header > .bot-selector > .bot-pill.active { position: sticky; left: 0; right: 0; box-shadow: 0 0 0 3px var(--bg-panel); transition: none; }
     /* What goes on can have any length: it is cut short before a bot is. */
     body > header > .agent-status { flex: 0 1000 auto; min-width: 0; height: 28px; margin-top: 10px; overflow: hidden; white-space: nowrap; }
     body > header > .agent-status > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -195,7 +199,7 @@ export const SITE_NAV_STYLES = `
     }
 `;
 
-/** Points «Wiki» at the wiki on screen or last opened, lets Tab follow the bots, keeps the chosen one in sight, and closes an open menu. `renderNav` puts it in its own script, once a page. */
+/** Points «Wiki» at the wiki on screen or last opened, lets Tab follow the bots, and closes an open menu. `renderNav` puts it in its own script, once a page. */
 export function siteNavScript(role: AuthRole | null | undefined, profile: MuninnProfile): string {
   const wiki = role === "user" ? servesWikiReadSliceOnly(profile) : menuFor(profile).daily.some((e) => e.page === "wiki");
   // `__WIKI_ROOT__` is a string only when the reader serves the wiki it names: `__WIKI_NAME__` alone is also set on the
@@ -217,34 +221,15 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
       document.addEventListener('DOMContentLoaded', function() {
         const header = document.querySelector('body > header'), bots = header && header.querySelector('.bot-selector');
         if (!bots) return;
-        // The chosen bot is brought into sight, with 16 px beside it, once for each choice and each width of the row: the
-        // same list drawn again leaves the row where it was pushed to. After a press on a bot the row stays: moved, it
-        // would lay the next bot under a second press. A hidden header has no places, so its class is watched too.
-        let shown;
-        const key = function(bot) { return bot.dataset.bot + ' ' + bots.clientWidth; };
-        const show = function() {
-          const bot = bots.querySelector('.bot-pill.active');
-          if (!bot || !bots.clientWidth || key(bot) === shown) return;
-          shown = key(bot);
-          const b = bot.getBoundingClientRect(), r = bots.getBoundingClientRect();
-          bots.scrollLeft += Math.min(0, b.left - r.left - 16) + Math.max(0, b.right - r.right + 16);
-        };
         const rows = window.matchMedia('${below}'), place = function() {
           // A move takes the focus away and sets the row back to its start.
-          const at = bots.contains(document.activeElement) && document.activeElement;
+          const at = bots.contains(document.activeElement) && document.activeElement, pushed = bots.scrollLeft;
           header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker'));
+          bots.scrollLeft = pushed;
           if (at) at.focus({ preventScroll: true });
-          shown = null;
-          show();
         };
         place();
         rows.addEventListener('change', place);
-        window.addEventListener('resize', show);
-        // Before the page's own listener, which marks the bot.
-        bots.addEventListener('click', function(e) { const bot = e.target.closest('.bot-pill'); if (bot) shown = key(bot); }, true);
-        const seen = new MutationObserver(show);
-        seen.observe(bots, { childList: true, subtree: true, attributeFilter: ['class'] });
-        seen.observe(document.documentElement, { attributeFilter: ['class'] });
       });
       const closeMenus = function(which) {
         document.querySelectorAll('details.nav-dropdown[open]').forEach(function(d) { if (which(d)) d.removeAttribute('open'); });

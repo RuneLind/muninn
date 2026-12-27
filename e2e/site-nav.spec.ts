@@ -8,6 +8,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { agentStatusHtml, agentStatusStyles } from "../src/dashboard/views/components/agent-status-ui.ts";
 import { botSelectorHtml, botSelectorStyles } from "../src/dashboard/views/components/bot-selector.ts";
 import { connectionStatusHtml, connectionStyles } from "../src/dashboard/views/components/connection.ts";
+import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
 import { SHARED_STYLES, renderNav } from "../src/dashboard/views/shared-styles.ts";
 
@@ -370,7 +371,149 @@ test("Tab out of an open menu closes it, so the focus is not under it; a focus()
   }
 });
 
-test("a bot keeps the focus, and the chosen one is in sight, when the bots move to the other row and back", async ({ page }) => {
+/** Where the chosen bot stands: whole inside its row and the screen, with nothing over it, or not; and how far the row and the page are pushed. */
+const chosen = (page: Page) => page.locator(".bot-selector").evaluate((row) => {
+  const bot = row.querySelector<HTMLElement>(".bot-pill.active")!, b = bot.getBoundingClientRect(), r = row.getBoundingClientRect();
+  // Nothing is there when the page is scrolled past the header.
+  const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+  return { bot: bot.dataset.bot, pushed: row.scrollLeft, page: scrollY, whole: b.left > r.left - 1 && b.right < Math.min(r.right, innerWidth) + 1 && (!hit || hit === bot) };
+});
+/** Pushes the row as a hand does, and says how far it went. */
+const push = (page: Page, by: number) => page.locator(".bot-selector").evaluate((row, by) => { row.scrollLeft = by; return row.scrollLeft; }, by);
+
+test("the chosen bot is whole however far its row is pushed, and nothing but a hand pushes it", async ({ page }) => {
+  const found: string[] = [];
+  let pushed = 0;
+  for (const [name, options, widths] of [
+    ["nine bots", { bots: 9, doing: LONG }, [320, 390, 844, 1390, 1400, 1440]], ["role user", { bots: 9, profile: "nais", role: "user" }, [390, 600, 601]], ["two bots", { bots: 2 }, [390, 1440]],
+  ] as [string, Made, number[]][]) {
+    await made(page, options);
+    for (const width of widths) {
+      await resize(page, width);
+      const seen = await page.locator(".bot-selector").evaluate((row) => {
+        const bad: string[] = [], pills = [...row.querySelectorAll<HTMLElement>(".bot-pill")], room = row.scrollWidth - row.clientWidth;
+        let pushed = 0;
+        for (const at of new Set([0, 90, room / 2, room].map((x) => Math.min(Math.round(x), room)))) {
+          row.scrollLeft = at;
+          if (row.scrollLeft) pushed++;
+          for (const bot of pills) {
+            for (const p of pills) p.classList.toggle("active", p === bot);
+            const b = bot.getBoundingClientRect(), r = row.getBoundingClientRect();
+            const whole = b.left > r.left - 1 && b.right < Math.min(r.right, innerWidth) + 1 && document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2) === bot;
+            if (!whole || Math.abs(row.scrollLeft - at) > 1 || document.documentElement.scrollWidth > innerWidth) bad.push(`«${bot.textContent}», pushed ${at}: ${b.left} to ${b.right} in ${r.left} to ${r.right}, pushed ${row.scrollLeft} now`);
+          }
+        }
+        return { bad, pushed };
+      });
+      pushed += seen.pushed;
+      found.push(...seen.bad.map((b) => `${name} at ${width} px, ${b}`));
+    }
+  }
+  expect(found).toEqual([]);
+  expect(pushed).toBeGreaterThan(15);
+
+  // Where all of them have room nothing moves.
+  await made(page, { bots: 4 });
+  await resize(page, 1440);
+  const places = () => page.locator(".bot-pill").evaluateAll((all) => all.map((n) => n.getBoundingClientRect().left));
+  const before = await places();
+  await page.locator(".bot-pill").evaluateAll((all) => all.forEach((b, i) => b.classList.toggle("active", i === 3)));
+  expect(await places()).toEqual(before);
+});
+
+test("the text beside the row takes room from it, and the chosen bot is still whole", async ({ page }) => {
+  await resize(page, 1440);
+  await made(page, { bots: 9, chosen: "Granary", doing: LONG });
+  await push(page, 9999);
+  const wide = () => page.locator(".bot-selector").evaluate((n) => n.clientWidth);
+  const before = await wide();
+  await page.locator("body > header > .status > span").evaluate((n) => { n.textContent = "Reconnecting..."; });
+  expect(await wide()).toBeLessThan(before);
+  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true });
+});
+
+test("the chat and Traces draw their bots with the chosen one in sight", async ({ page }) => {
+  // One bot of this instance under nine made-up names.
+  const bots = [...BOTS, "Weathervane"].map((b) => b.toLowerCase()), last = bots.at(-1)!;
+  await page.route("**/chat/bots", async (r) => { const real = await (await r.fetch()).json(); await r.fulfill({ json: { ...real, bots: bots.map((name) => ({ ...real.bots[0], name })) } }); });
+  await page.route((url) => url.pathname === "/api/bots", (r) => r.fulfill({ json: { bots } }));
+  await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), last);
+  await resize(page, 390);
+  for (const path of ["/chat", "/traces"]) {
+    await page.goto(path);
+    await expect(page.locator(".bot-pill.active")).toHaveAttribute("data-bot", last);
+    for (const by of [0, 9999]) {
+      await push(page, by);
+      expect([path, by, await chosen(page)]).toMatchObject([path, by, { bot: last, whole: true, page: 0 }]);
+    }
+  }
+});
+
+test("a second press on the same place chooses no other bot, also when the page grows at the first", async ({ playwright }) => {
+  // In Playwright's own browser no scrollbar takes room.
+  const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] }), page = await browser.newPage();
+  await resize(page, 390, 1000);
+  await made(page, { bots: 9 });
+  // As `/logs` and `/agents` do: the list is another one with each bot. The page gets a scrollbar that takes room.
+  await page.addStyleTag({ content: "html::-webkit-scrollbar { width: 15px } main { height: 200px } main.long { height: 3000px }" });
+  await page.locator(".bot-selector").evaluate((row) => row.addEventListener("click", (e) => {
+    const bot = (e.target as Element).closest(".bot-pill");
+    if (!bot) return;
+    for (const p of row.querySelectorAll(".bot-pill")) p.classList.toggle("active", p === bot);
+    document.querySelector("main")!.classList.add("long");
+  }));
+  const room = () => page.evaluate(() => document.documentElement.clientWidth);
+  for (const [name, seen] of [["Quarry", 20], ["Quarry", 40], ["Tideline", 20], ["Tideline", 40]] as const) {
+    await page.evaluate(() => { document.querySelector("main")!.classList.remove("long"); document.querySelectorAll(".bot-pill").forEach((p, i) => p.classList.toggle("active", !i)); });
+    await expect.poll(room).toBe(390);
+    // So much of it at the right edge, and the pointer where the scrollbar will not be.
+    const at = await page.locator(`.bot-pill[data-bot=${name}]`).evaluate((n, seen) => {
+      const row = n.parentElement!, right = row.getBoundingClientRect().right;
+      row.scrollLeft += n.getBoundingClientRect().left - right + seen;
+      const b = n.getBoundingClientRect();
+      return { x: right - seen + 3, y: b.top + b.height / 2, pushed: row.scrollLeft };
+    }, seen);
+    await page.mouse.dblclick(at.x, at.y);
+    await expect.poll(room).toBe(375);
+    expect([name, seen, await chosen(page)]).toMatchObject([name, seen, { bot: name, whole: true, pushed: at.pushed }]);
+  }
+  await browser.close();
+});
+
+/** How much of the focused bot one sees: whether it is whole inside the row, and how many of five points along it are not under another. */
+const focused = (page: Page) => page.evaluate(() => {
+  const n = document.activeElement as HTMLElement, b = n.getBoundingClientRect(), r = n.parentElement!.getBoundingClientRect();
+  const free = [0.1, 0.3, 0.5, 0.7, 0.9].filter((x) => document.elementFromPoint(b.left + b.width * x, b.top + b.height / 2) === n).length;
+  return { bot: n.textContent, whole: b.left > r.left - 1 && b.right < r.right + 1, free };
+});
+
+test("Tab brings each bot in whole and beside the chosen one, in both directions", async ({ page }) => {
+  await resize(page, 390);
+  await made(page, { bots: 9 });
+  const names = ["All Bots", ...BOTS], found: string[] = [];
+  for (const active of ["All Bots", "Lighthouse", "Orchard", "Granary"]) {
+    await page.locator(".bot-pill").evaluateAll((all, active) => all.forEach((b) => b.classList.toggle("active", b.textContent === active)), active);
+    for (const [key, order] of [["Tab", names], ["Shift+Tab", names.toReversed()]] as const) {
+      await page.locator(".bot-pill").filter({ hasText: order[0] }).focus();
+      for (const name of order.slice(1)) {
+        await page.keyboard.press(key);
+        const at = await focused(page);
+        // With wide letters the edge of one can be under the chosen one, not more.
+        if (at.bot !== name || !at.whole || at.free < 4) found.push(`«${active}» chosen, ${key} to «${name}»: ${JSON.stringify(at)}`);
+      }
+    }
+  }
+  expect(found).toEqual([]);
+});
+
+test("a bot keeps the focus and the row its place when the window changes, and the page stays", async ({ page }) => {
+  await resize(page, 390);
+  await made(page, { bots: 9 });
+  await page.locator(".bot-pill").last().focus();
+  await resize(page, 375);
+  expect(await focused(page)).toMatchObject({ bot: "Granary", free: 5 });
+
+  // The bots move to the other row, and back.
   await resize(page, 1440);
   await made(page, { bots: 9, doing: LONG });
   const third = page.locator(".bot-pill").nth(2);
@@ -388,121 +531,34 @@ test("a bot keeps the focus, and the chosen one is in sight, when the bots move 
   await resize(page, 1390);
   expect(await now()).toEqual([true, "none", true]);
 
-  // Role user's bots move at 600 px, where the row is too short on both sides. The page stays where it is.
+  // Role user's bots move at 600 px, where the row is too short on both sides.
   await resize(page, 620, 500);
   await made(page, { bots: 9, chosen: "Granary", profile: "nais", role: "user" });
   await third.focus();
+  await page.evaluate(() => scrollTo(0, 60));
+  await push(page, 40);
   for (const width of [590, 620]) {
-    await page.locator(".bot-selector").evaluate((n) => { n.scrollLeft = 0; scrollTo(0, 60); });
     await resize(page, width, 500);
-    expect([width, await chosen(page), (await now())[0]]).toMatchObject([width, { bot: "Granary", whole: true, page: 60 }, true]);
+    expect([width, await chosen(page), (await now())[0]]).toEqual([width, { bot: "Granary", whole: true, pushed: 40, page: 60 }, true]);
   }
 });
 
-/** Where the chosen bot stands: whole inside its row and the screen or not, and how far the row and the page are pushed. A row is
- *  pushed by whole pixels, so at its end a part of one can be over the edge. */
-const chosen = (page: Page) => page.locator(".bot-selector").evaluate((row) => {
-  const bot = row.querySelector<HTMLElement>(".bot-pill.active")!, b = bot.getBoundingClientRect(), r = row.getBoundingClientRect();
-  return { bot: bot.dataset.bot, whole: b.left > r.left - 1 && b.right < Math.min(r.right, innerWidth) + 1, pushed: row.scrollLeft, page: scrollY };
-});
-
-/** One bot of this instance under nine made-up names, in the chat's list and in that of the other pages. Returns the last. */
-async function madeBots(page: Page): Promise<string> {
-  const bots = [...BOTS, "Weathervane"].map((b) => b.toLowerCase());
-  await page.route("**/chat/bots", async (r) => { const real = await (await r.fetch()).json(); await r.fulfill({ json: { ...real, bots: bots.map((name) => ({ ...real.bots[0], name })) } }); });
-  await page.route((url) => url.pathname === "/api/bots", (r) => r.fulfill({ json: { bots } }));
-  return bots.at(-1)!;
-}
-
-test("the chosen bot is in sight when a page has drawn its bots, and a row pushed by hand stays", async ({ page }) => {
-  const last = await madeBots(page);
-  await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), last);
-  for (const path of ["/chat", "/traces"]) {
-    await resize(page, 390);
-    await page.goto(path);
-    await expect(page.locator(".bot-pill.active")).toHaveAttribute("data-bot", last);
-    await expect.poll(async () => [path, await chosen(page)]).toMatchObject([path, { bot: last, whole: true, page: 0 }]);
-    expect((await chosen(page)).pushed).toBeGreaterThan(0);
-  }
-
-  await resize(page, 390, 500);
-  await made(page, { bots: 9 });
-  const draw = (active: string) => page.locator(".bot-selector").evaluate((row, active) => {
-    row.innerHTML = [...row.querySelectorAll<HTMLElement>(".bot-pill")].map((b) => `<button class="bot-pill${b.dataset.bot === active ? " active" : ""}" data-bot="${b.dataset.bot}">${b.textContent}</button>`).join("");
-  }, active);
-  await page.evaluate(() => scrollTo(0, 30));
-  await draw("Granary");
-  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true, page: 30 });
-  // The same list again does not pull it back; another choice does.
-  await page.locator(".bot-selector").evaluate((row) => { row.scrollLeft = 0; });
-  await draw("Granary");
-  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: false, pushed: 0 });
-  await page.locator(".bot-pill").evaluateAll((all) => all.forEach((b, i) => b.classList.toggle("active", i === 7)));
-  expect(await chosen(page)).toMatchObject({ bot: "Tideline", whole: true, page: 30 });
-  await draw("");
-  expect(await chosen(page)).toMatchObject({ bot: "", whole: true, pushed: 0, page: 30 });
-
-  // Drawn while the header is hidden, it is in sight once the header is shown.
-  await page.evaluate(() => scrollTo(0, 0));
-  await page.keyboard.press("Shift+M");
-  await draw("Granary");
-  await page.keyboard.press("Shift+M");
-  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true });
-
-  // Where all of them have room nothing moves.
-  await made(page, { bots: 4 });
-  await resize(page, 1440);
-  const first = () => page.locator(".bot-pill").first().evaluate((n) => n.getBoundingClientRect().left);
-  const before = await first();
-  await draw("Lighthouse");
-  expect([await first(), (await chosen(page)).pushed]).toEqual([before, 0]);
-});
-
-test("a double click on a bot half in sight chooses that bot, and the row stays under the finger", async ({ page }) => {
-  await madeBots(page);
+test("nothing shows through the chosen bot, in every theme and from the moment it is chosen", async ({ page }) => {
   await resize(page, 390);
-  // Not the same one twice: the second page opens with the bot chosen on the first.
-  for (const [path, name] of [["/chat", "tideline"], ["/traces", "granary"]] as const) {
-    await page.goto(path);
-    const bot = page.locator(`.bot-pill[data-bot=${name}]`);
-    await expect(bot).toHaveCount(1);
-    await expect(page.locator(".bot-pill.active")).toHaveCount(1);
-    await expect(bot).not.toHaveClass(/active/);
-    // 20 px of it at the row's right edge. Brought into sight with 16 px beside it, it would leave the pointer on the next one.
-    const at = await bot.evaluate((n) => {
-      const row = n.parentElement!, right = row.getBoundingClientRect().right;
-      row.scrollLeft += n.getBoundingClientRect().left - right + 20;
-      const b = n.getBoundingClientRect();
-      return { x: right - 7, y: b.top + b.height / 2, seen: Math.round(right - b.left), pushed: row.scrollLeft };
+  await made(page, { bots: 9 });
+  const seen = await page.locator(".bot-pill").evaluateAll((all, palettes) => {
+    const root = document.documentElement, pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    return [["light"], ["dark"], ...palettes].map(([base, palette], i) => {
+      root.dataset.theme = base;
+      if (palette) root.dataset.palette = palette; else delete root.dataset.palette;
+      all.forEach((b, k) => b.classList.toggle("active", k === i));
+      pen.clearRect(0, 0, 1, 1);
+      pen.fillStyle = getComputedStyle(all[i]!).backgroundColor;
+      pen.fillRect(0, 0, 1, 1);
+      return `${palette ?? base} ${pen.getImageData(0, 0, 1, 1).data[3]}`;
     });
-    expect([path, at.seen]).toEqual([path, 20]);
-    await page.mouse.dblclick(at.x, at.y);
-    expect([path, await chosen(page)]).toMatchObject([path, { bot: name, pushed: at.pushed }]);
-    // With the next width it is brought into sight.
-    await resize(page, 380);
-    expect([path, await chosen(page)]).toMatchObject([path, { bot: name, whole: true }]);
-    await resize(page, 390);
-  }
-});
-
-test("the chosen bot is in sight at each new width, and a new height leaves the row where it was pushed to", async ({ page }) => {
-  // The page has its bots in its own markup: nothing is drawn after it is ready.
-  for (const widths of [[1440, 1390, 1440], [844, 390, 844], [1000, 390]]) {
-    await resize(page, widths[0]!);
-    await made(page, { bots: 9, chosen: "Granary", doing: LONG });
-    for (const width of widths) {
-      await resize(page, width);
-      expect([widths, width, await chosen(page)]).toMatchObject([widths, width, { bot: "Granary", whole: true }]);
-    }
-  }
-
-  await made(page, { bots: 9, chosen: "Granary" });
-  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true });
-  expect((await chosen(page)).pushed).toBeGreaterThan(0);
-  // A phone's address bar comes and goes.
-  await page.locator(".bot-selector").evaluate((row) => { row.scrollLeft = 0; });
-  await resize(page, 390, 780);
-  expect(await chosen(page)).toMatchObject({ whole: false, pushed: 0 });
+  }, PALETTES.map((p) => [p.base, p.id]));
+  expect(seen).toEqual(["light", "dark", ...PALETTES.map((p) => p.id)].map((name) => `${name} 255`));
 });
 
 test("in a low window the open menu scrolls to its last link", async ({ page }) => {

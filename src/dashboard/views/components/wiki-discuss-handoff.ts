@@ -390,6 +390,7 @@ export function discussHandoffStyles(): string {
     .wiki-handoff-panel {
       position: fixed; right: 24px; top: calc(var(--header-h) + 79px); z-index: 40;
       width: min(440px, calc(100vw - 32px)); box-sizing: border-box;
+      bottom: 8px; height: fit-content; max-height: stretch; overflow-y: auto; /* it scrolls where a low window ends */
       padding: 12px; border-radius: 10px;
       background: var(--bg-surface); color: var(--text-primary);
       border: 1px solid var(--border-secondary); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
