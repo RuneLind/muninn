@@ -210,6 +210,13 @@ export function sumCandidatesStyles(): string {
       align-items: center;
       gap: 6px;
     }
+    @media (max-width: 700px) {
+      .candidate-item { flex-wrap: wrap; }
+      .candidate-body { flex-basis: calc(100% - 70px); }
+      .candidate-meta { flex-wrap: wrap; row-gap: 2px; }
+      .candidate-title { white-space: normal; overflow-wrap: anywhere; }
+      .candidate-actions { margin-left: 66px; }
+    }
     /* Primary action (Summarize / Retry) stays a full button. */
     .candidate-btn {
       padding: 6px 14px;

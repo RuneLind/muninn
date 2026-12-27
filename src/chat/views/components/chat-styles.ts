@@ -240,11 +240,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       z-index: 1;
       margin: 0;
       padding: 8px 0;
+      align-items: center;
       gap: 8px;
       background: var(--bg-panel);
     }
     /* One line at every width: the phase and the seconds change without a frame to measure on. */
-    .sim-chat .rp-header-left { min-width: 0; }
+    .sim-chat .rp-header-left { flex-wrap: nowrap; min-width: 0; }
     .sim-chat .rp-header span { white-space: nowrap; }
     .sim-chat :is(.rp-phase, .rp-user) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .chat-header {
@@ -954,7 +955,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       color: var(--text-secondary);
       padding: 8px 12px;
       border-radius: 8px;
-      font-size: 14px;
+      font-size: var(--phone-field, 14px);
       font-family: inherit;
       resize: none;
       outline: none;

@@ -7,7 +7,7 @@ import { searchRowFacts, searchRowTitle } from "./search-result-view.ts";
 export function searchResultsStyles(): string {
   return `
     /* Results */
-    .content { padding: 0 24px 24px; }
+    .content { padding: 0 var(--phone-side, 24px) 24px; }
 
     .result-count {
       color: var(--text-dim);

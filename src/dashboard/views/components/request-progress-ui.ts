@@ -73,22 +73,31 @@ export function requestProgressStyles(): string {
     }
     .rp-wf-row {
       display: grid;
-      grid-template-columns: 140px 1fr;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
       align-items: center;
       gap: 8px;
       height: 22px;
       margin-bottom: 2px;
     }
+    /* A step's name and what it was asked, left of its bar: a step that runs has a bar to the right edge. */
+    .rp-wf-what {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
     .rp-wf-label {
+      flex: none;
+      max-width: 100%;
       font-size: 11px;
       color: var(--text-soft);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-align: right;
     }
     .rp-wf-track {
       position: relative;
+      margin-right: 60px; /* the time after a bar that ends here */
       height: 14px;
       background: rgba(255,255,255,0.02);
       border-radius: 3px;
@@ -125,17 +134,14 @@ export function requestProgressStyles(): string {
       font-size: 10px;
       color: var(--text-dim);
       font-variant-numeric: tabular-nums;
-      width: 50px;
-      text-align: right;
-      flex-shrink: 0;
     }
     .rp-wf-input {
-      font-size: 10px;
-      color: var(--text-faint);
+      min-width: 0;
+      font-size: 11px;
+      color: var(--text-dim);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 600px;
     }
 
     /* Now marker */
@@ -174,6 +180,13 @@ export function requestProgressStyles(): string {
     }
     .rp-trace-link:hover {
       text-decoration: underline;
+    }
+    @media (max-width: 700px) {
+      .request-progress { padding: 0 16px; }
+      .request-progress.visible { padding: 12px 16px; overflow-y: auto; }
+      .rp-header { align-items: flex-start; }
+      .rp-header-left, .rp-summary { flex-wrap: wrap; row-gap: 2px; }
+      .rp-wf-row { grid-template-columns: minmax(0, 1fr); height: auto; gap: 2px; margin-bottom: 8px; }
     }
   `;
 }
@@ -272,13 +285,15 @@ export function requestProgressScript(): string {
           const metaStyle = 'left:calc(' + rightEdgePct.toFixed(1) + '% + 4px)';
           waterfallHtml +=
             '<div class="rp-wf-row" data-rp-tool="' + i + '">' +
-              '<span class="rp-wf-label" title="' + escapeHtml(t.displayName) + '">' + escapeHtml(t.displayName) + '</span>' +
+              '<div class="rp-wf-what">' +
+                '<span class="rp-wf-label" title="' + escapeHtml(t.displayName) + '">' + escapeHtml(t.displayName) + '</span>' +
+                (inputText ? '<span class="rp-wf-input" title="' + escapeHtml(inputText) + '">' + escapeHtml(inputText) + '</span>' : '') +
+              '</div>' +
               '<div class="rp-wf-track">' +
                 '<div class="' + barClass + '" data-rp-bar style="left:' + leftPct.toFixed(1) + '%;width:' + widthPct.toFixed(1) + '%"></div>' +
                 (!progress.completed ? '<div class="rp-wf-now" data-rp-now style="left:' + (((now - reqStart) / totalDuration) * 100).toFixed(1) + '%"></div>' : '') +
                 '<div class="rp-wf-meta" data-rp-meta style="' + metaStyle + '">' +
                   '<span class="rp-wf-dur" data-rp-dur>' + dur + '</span>' +
-                  (inputText ? '<span class="rp-wf-input" title="' + escapeHtml(inputText) + '">' + escapeHtml(inputText) + '</span>' : '') +
                 '</div>' +
               '</div>' +
             '</div>';

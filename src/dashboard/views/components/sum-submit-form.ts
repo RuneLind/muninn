@@ -35,7 +35,7 @@ export function sumSubmitFormStyles(): string {
       border: 1px solid var(--border-primary);
       background: var(--bg-surface);
       color: var(--text-primary);
-      font-size: 14px;
+      font-size: var(--phone-field, 14px);
       font-family: inherit;
       box-sizing: border-box;
     }
@@ -86,7 +86,7 @@ export function sumSubmitFormStyles(): string {
       border: 1px solid var(--border-primary);
       background: var(--bg-surface);
       color: var(--text-primary);
-      font-size: 14px;
+      font-size: var(--phone-field, 14px);
       font-family: inherit;
       box-sizing: border-box;
     }

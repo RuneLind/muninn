@@ -42,7 +42,7 @@ export function pageHeaderStyles(): string {
     .pghdr-title { ${PAGE_TITLE} min-width: 0; margin: 0; }
     .pghdr-lead { margin-top: 4px; font-size: 14px; line-height: 1.5; color: var(--text-muted); }
     /* The title and the number strip of a page whose rows reach the edges. */
-    .page-top { padding: 20px 24px 0; }
+    .page-top { padding: 20px var(--phone-side, 24px) 0; }
     .pghdr-help-btn {
       width: 18px; height: 18px; border-radius: 50%;
       border: 1px solid var(--border-secondary); background: transparent;

@@ -67,7 +67,8 @@ export async function renderWikiGardenerPage(opts?: {
     ${SHARED_STYLES}
     ${agentPresenceStyles()}
 
-    .gard-wrap { max-width: 980px; margin: 0 auto; padding: 20px 24px 60px; }
+    .gard-wrap { max-width: 980px; margin: 0 auto; padding: 20px var(--phone-side, 24px) 60px; }
+    .gard-head, .gard-head > div { flex-wrap: wrap; }
     .gard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
     .gard-head h1 { ${PAGE_TITLE} }
     .gard-head a { font-size: 12.5px; color: var(--ink-info); text-decoration: none; }

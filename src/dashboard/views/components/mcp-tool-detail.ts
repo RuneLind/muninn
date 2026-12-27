@@ -5,7 +5,7 @@ export function mcpToolDetailStyles(): string {
     /* Right panel */
     .right-panel {
       overflow-y: auto;
-      padding: 24px;
+      padding: 24px var(--phone-side, 24px);
     }
 
     .empty-state {

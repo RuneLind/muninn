@@ -363,6 +363,10 @@ ${SITE_NAV_STYLES}
 
     :root { --page-title: 24px; }
     @media (max-width: 600px) { :root { --page-title: 20px; } }
+    /* A phone's side margin, the header's own, and the letters of a field one writes in: an
+       iPhone enlarges the page at a tap on smaller ones. A page reads both with its own size
+       as the fallback, so they are not set over 700 px. */
+    @media (max-width: 700px) { :root { --phone-side: 16px; --phone-field: 16px; } }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -374,7 +378,7 @@ ${SITE_NAV_STYLES}
 
     .error-banner {
       display: none;
-      margin: 0 24px 12px;
+      margin: 0 var(--phone-side, 24px) 12px;
       padding: 12px 16px;
       background: color-mix(in srgb, var(--status-error) 10%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-error) 30%, transparent);

@@ -21,7 +21,7 @@ export async function renderLogsPage(): Promise<string> {
 
     /* Filters */
     .filters {
-      padding: 8px 24px;
+      padding: 8px var(--phone-side, 24px);
       display: flex;
       gap: 12px;
       align-items: center;
@@ -34,10 +34,12 @@ export async function renderLogsPage(): Promise<string> {
       padding: 6px 10px;
       border-radius: 6px;
       font-size: 13px;
+      max-width: 100%;
     }
+    .filters input[type="text"] { font-size: var(--phone-field, 13px); }
     .filters select:focus, .filters input:focus { outline: none; border-color: var(--accent); }
 
-    .level-pills { display: flex; gap: 4px; }
+    .level-pills { display: flex; flex-wrap: wrap; gap: 4px; }
     .level-pill {
       padding: 4px 10px;
       border-radius: 14px;
@@ -64,12 +66,13 @@ export async function renderLogsPage(): Promise<string> {
       gap: 6px;
       font-size: 12px;
       color: var(--text-dim);
+      white-space: nowrap;
       cursor: pointer;
       user-select: none;
     }
 
     /* Log Table */
-    .content { padding: 0 24px 24px; }
+    .content { padding: 0 var(--phone-side, 24px) 24px; }
     .log-table {
       width: 100%;
       border-collapse: collapse;
@@ -139,11 +142,29 @@ export async function renderLogsPage(): Promise<string> {
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
     .badge-category { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
 
+    /* No width of its own, so the row's other cells take theirs and it takes the rest. */
     .msg-text {
-      max-width: 600px;
+      width: 100%;
+      max-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    @media (max-width: 900.98px) {
+      /* A line of the log is two: when, how bad and where from; under it the message, whole. */
+      .log-table, .log-table tbody, .log-detail.visible, .log-detail td, .log-table :is(.empty, tr:has(.empty)) { display: block; }
+      .log-table thead { display: none; }
+      .log-table tr.log-row {
+        display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px;
+        padding: 10px 8px; border-bottom: 1px solid var(--border-subtle);
+      }
+      .log-row > td { padding: 0; border: 0; font-size: 12px; }
+      .log-row > td.none { display: none; }
+      .log-row > td.msg-text {
+        flex: 0 0 100%; max-width: none; white-space: normal; overflow-wrap: anywhere;
+        font-size: 14px; line-height: 1.4;
+      }
     }
 
     .empty { color: var(--text-faint); text-align: center; padding: 40px; font-size: 14px; }
@@ -410,7 +431,6 @@ export async function renderLogsPage(): Promise<string> {
         const e = reversed[i];
         const isExpanded = expandedId === e._id;
         const time = fmtTime(e.ts);
-        const msg = e.message.length > 150 ? e.message.slice(0, 150) + '...' : e.message;
         const safeLevel = esc(e.level);
 
         html.push(
@@ -418,8 +438,8 @@ export async function renderLogsPage(): Promise<string> {
             '<td style="white-space:nowrap;color:var(--text-muted)">' + time + '</td>' +
             '<td><span class="badge badge-' + safeLevel + '">' + safeLevel + '</span></td>' +
             '<td><span class="badge badge-category">' + esc(e.category) + '</span></td>' +
-            '<td>' + (e.botName ? '<span class="badge badge-bot">' + esc(e.botName) + '</span>' : '<span style="color:var(--text-disabled)">-</span>') + '</td>' +
-            '<td class="msg-text">' + esc(msg) + '</td>' +
+            '<td' + (e.botName ? '' : ' class="none"') + '>' + (e.botName ? '<span class="badge badge-bot">' + esc(e.botName) + '</span>' : '<span style="color:var(--text-disabled)">-</span>') + '</td>' +
+            '<td class="msg-text">' + esc(e.message) + '</td>' +
           '</tr>'
         );
 

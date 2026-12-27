@@ -32,7 +32,7 @@ export async function renderResearchPage(): Promise<string> {
     .page-content {
       max-width: 860px;
       margin: 0 auto;
-      padding: 24px;
+      padding: 24px var(--phone-side, 24px);
     }
 
     /* --- Ask box --- */
@@ -49,7 +49,7 @@ export async function renderResearchPage(): Promise<string> {
       border: 1px solid var(--border-primary);
       background: var(--bg-surface);
       color: var(--text-primary);
-      font-size: 15px;
+      font-size: var(--phone-field, 15px);
       font-family: inherit;
       resize: none;
       line-height: 1.5;

@@ -47,7 +47,7 @@ export async function renderModelsPage(): Promise<string> {
     ${botSelectorStyles()}
     ${pageHeaderStyles()}
 
-    .page { padding: 22px 28px 56px; max-width: 1560px; margin: 0 auto; }
+    .page { padding: 22px var(--phone-side, 28px) 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .empty { color: var(--text-disabled); }
@@ -59,7 +59,7 @@ export async function renderModelsPage(): Promise<string> {
     .section > .sub { font-size: 12px; color: var(--text-dim); margin-bottom: 12px; }
 
     /* --- Bot cards (3-up) --------------------------------------------------- */
-    .bot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .bot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; }
     .bot-card {
       background: var(--bg-panel); border: 1px solid var(--border-primary);
       border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column;
@@ -160,6 +160,7 @@ export async function renderModelsPage(): Promise<string> {
     .lc-body { padding: 6px 6px 8px; }
     .lc-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; }
     .lc-main { flex: 1; min-width: 0; }
+    @media (max-width: 500px) { .lc-row { flex-wrap: wrap; row-gap: 6px; } .lc-row > .lc-main { flex-basis: 60%; } }
     .lc-title { font-size: 13px; color: var(--text-secondary); }
     .lc-note { font-size: 11px; color: var(--text-dim); margin-top: 1px; }
     .lc-note.bad { color: var(--ink-error); }

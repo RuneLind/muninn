@@ -16,7 +16,7 @@ export async function renderSerenaPage(): Promise<string> {
     .serena-container {
       max-width: 960px;
       margin: 0 auto;
-      padding: 24px;
+      padding: 24px var(--phone-side, 24px);
     }
 
     .page-header {

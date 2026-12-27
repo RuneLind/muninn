@@ -3,8 +3,9 @@ export function tracesFiltersStyles(): string {
   return `
     /* Filters */
     .filters {
-      padding: 8px 24px;
+      padding: 8px var(--phone-side, 24px);
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       align-items: center;
     }
@@ -15,9 +16,12 @@ export function tracesFiltersStyles(): string {
       padding: 6px 10px;
       border-radius: 6px;
       font-size: 13px;
+      max-width: 100%;
     }
     .filters select:focus, .filters input:focus { outline: none; border-color: var(--accent); }
-    .filter-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+    .filter-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+    .filter-check:last-child { margin-left: auto; }
+    @media (max-width: 700px) { .filter-check:last-child { margin-left: 0; } }
     .filters button {
       background: var(--accent);
       color: var(--on-accent-primary);
@@ -58,7 +62,7 @@ export function tracesFiltersHtml(): string {
       <option value="">All types</option>
     </select>
     <label class="filter-check"><input type="checkbox" id="filterFailed" onchange="currentPage=0;loadTraces();loadStats()"> Failed in the last 24 h</label>
-    <label class="filter-check" style="margin-left:auto">
+    <label class="filter-check">
       <input type="checkbox" id="autoRefresh" checked> Auto-refresh (15s)
     </label>
   </div>`;

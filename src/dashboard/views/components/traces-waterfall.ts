@@ -47,6 +47,7 @@ export function tracesWaterfallStyles(): string {
       min-height: 40px;
     }
     .waterfall-row {
+      cursor: pointer;
       display: grid;
       grid-template-columns: 300px 1fr;
       align-items: center;
@@ -148,6 +149,7 @@ export function tracesWaterfallStyles(): string {
     }
     .waterfall-bar-container {
       position: relative;
+      margin-right: 56px; /* the time to the right of a bar that ends here */
       height: 16px;
       background: color-mix(in srgb, white 3%, transparent);
       border-radius: 3px;
@@ -175,9 +177,10 @@ export function tracesWaterfallStyles(): string {
       line-height: 16px;
       width: 55px;
     }
+    /* What a tool was asked: after the time, or before the bar where more room is (.before). */
     .waterfall-input {
       position: absolute;
-      left: calc(100% + 65px);
+      left: calc(var(--end) + 65px);
       top: 0;
       font-size: 10px;
       color: var(--text-faint);
@@ -185,7 +188,21 @@ export function tracesWaterfallStyles(): string {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 300px;
+      max-width: min(300px, calc(100% - var(--end) - 9px));
+    }
+    .waterfall-input.before {
+      left: auto;
+      right: calc(100% - var(--start) + 8px);
+      max-width: min(300px, calc(var(--start) - 8px));
+    }
+    @media (max-width: 700px) {
+      /* A step's name is a line of its own, its bar under it, and what it was asked under that. */
+      .waterfall-container { padding: 14px 12px; }
+      .waterfall-row { grid-template-columns: minmax(0, 1fr); height: auto; gap: 3px; padding: 5px 0; }
+      .waterfall-row:has(.waterfall-input) { padding-bottom: 21px; }
+      .waterfall-bar-container { height: 12px; }
+      .waterfall-duration, .waterfall-input { font-size: 11px; line-height: 12px; }
+      .waterfall-input, .waterfall-input.before { left: 0; right: auto; top: 15px; max-width: calc(100% + 56px); }
     }
 
     /* Span Details — inline panel below the waterfall on narrow viewports.

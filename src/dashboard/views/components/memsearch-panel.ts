@@ -13,12 +13,13 @@ export function memsearchPanelStyles(): string {
     }
     .ms-search-input {
       flex: 1;
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);
       padding: 10px 16px;
       border-radius: 8px;
-      font-size: 15px;
+      font-size: var(--phone-field, 15px);
       outline: none;
       transition: border-color 0.2s;
     }
@@ -49,14 +50,17 @@ export function memsearchPanelStyles(): string {
     }
     .ms-filter-group {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
     }
     .ms-filter-label {
+      white-space: nowrap;
       color: var(--text-dim);
       font-size: 12px;
     }
     .ms-filters select {
+      max-width: 100%;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);

@@ -7,7 +7,7 @@ export const BENCHMARK_STYLES = `
   .bench-container {
     max-width: 1100px;
     margin: 0 auto;
-    padding: 24px;
+    padding: 24px var(--phone-side, 24px);
   }
 
   .page-header {
@@ -22,6 +22,7 @@ export const BENCHMARK_STYLES = `
     color: var(--text-dim);
   }
 
+  .runs-scroll { overflow-x: auto; }
   .runs-table {
     width: 100%;
     border-collapse: collapse;
@@ -601,7 +602,9 @@ export const BENCHMARK_STYLES = `
     gap: 10px;
     align-items: end;
   }
+  @media (max-width: 700px) { .run-form { grid-template-columns: minmax(0, 1fr); } }
   .run-form .field {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -613,6 +616,7 @@ export const BENCHMARK_STYLES = `
     letter-spacing: 0.05em;
   }
   .run-form select {
+    width: 100%;
     background: var(--bg-deep);
     border: 1px solid var(--border-secondary);
     border-radius: 6px;

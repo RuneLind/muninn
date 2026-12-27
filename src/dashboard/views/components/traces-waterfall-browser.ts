@@ -419,23 +419,23 @@ function renderWaterfall(): void {
       const barKind = isToolSpan(s) ? "tool" : s.kind;
       const inputLabel = isToolSpan(s) ? extractToolInputLabel(s.attributes?.input) : "";
       const inputHtml = inputLabel
-        ? `<span class="waterfall-input" title="${escHtml(inputLabel)}">${escHtml(inputLabel)}</span>`
+        ? `<span class="waterfall-input${left > 100 - left - width ? " before" : ""}" title="${escHtml(inputLabel)}">${escHtml(inputLabel)}</span>`
         : "";
       return (
-        `<div class="waterfall-row">` +
+        `<div class="waterfall-row" data-span-index="${i}">` +
         `<div class="waterfall-label" title="${escHtml(labelTooltip)}">${toggleHtml}${labelInner}</div>` +
-        `<div class="waterfall-bar-container">` +
+        `<div class="waterfall-bar-container" style="--start:${left}%;--end:${left + width}%">` +
         `<div class="waterfall-bar kind-${barKind}${statusClass}" ` +
-        `style="left:${left}%;width:${width}%" data-span-index="${i}">` +
-        `<span class="waterfall-duration">${fmtDuration(s.durationMs)}</span>` +
+        `style="left:${left}%;width:${width}%">` +
+        `<span class="waterfall-duration">${fmtDuration(s.durationMs)}</span></div>` +
         inputHtml +
-        `</div></div></div>`
+        `</div></div>`
       );
     })
     .join("");
 }
 
-// Delegated click handler: chevron toggles take priority over bar clicks.
+// Delegated click handler: the arrow only folds; anywhere else on a step opens its details.
 document.getElementById("waterfall")!.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
   const toggle = target.closest<HTMLElement>("[data-toggle-id]");
@@ -444,10 +444,10 @@ document.getElementById("waterfall")!.addEventListener("click", (event) => {
     toggleCollapse(toggle.dataset.toggleId!);
     return;
   }
-  const bar = target.closest<HTMLElement>("[data-span-index]");
-  if (!bar) return;
+  const row = target.closest<HTMLElement>("[data-span-index]");
+  if (!row) return;
   event.stopPropagation();
-  const span = g.waterfallSpans[parseInt(bar.dataset.spanIndex!, 10)];
+  const span = g.waterfallSpans[parseInt(row.dataset.spanIndex!, 10)];
   if (!span) return;
   document.getElementById("spanDetails")!.classList.add("visible");
   const titleName = isAiSpan(span) ? aiSpanLabel(span) : span.name;

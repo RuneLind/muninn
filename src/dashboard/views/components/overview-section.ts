@@ -35,6 +35,7 @@ export function overviewSectionStyles(): string {
       padding: 12px 16px; border-bottom: 1px solid var(--border-primary);
       display: flex; align-items: center; gap: 10px;
     }
+    @media (max-width: 500px) { .home-card-head { flex-wrap: wrap; row-gap: 6px; } }
     .home-card-title {
       ${SECTION_TITLE} white-space: nowrap;
     }

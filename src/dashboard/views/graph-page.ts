@@ -18,6 +18,7 @@ export async function renderGraphPage(): Promise<string> {
 
     .graph-container {
       position: relative;
+      overflow: hidden; /* the closed panel waits outside its right edge */
       width: 100%;
       height: calc(100vh - var(--header-h));
     }
@@ -134,6 +135,7 @@ export async function renderGraphPage(): Promise<string> {
       top: 0;
       right: -380px;
       width: 360px;
+      max-width: 100%;
       height: 100%;
       background: var(--bg-panel);
       border-left: 1px solid var(--border-primary);

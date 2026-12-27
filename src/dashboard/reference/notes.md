@@ -294,3 +294,13 @@ One row on every page: what a day uses in it, the rest under «More ▾», and o
 - **Only an error is solid** (`--status-error` under `--bg-panel`), and `fatal` in the log in its own colour. A new solid mark goes into `MARKS` in `e2e/number-strip-and-marks.spec.ts`, which reads it in every theme.
 - **The kinds of a job** have one list, `JOB_KINDS`, typed by `AgentKind`: a new kind does not compile until it has a name and a colour. The page's `kindChip(kind)` takes the kind as muninn stores it.
 - `PAGE_TITLE` is the title of a page and `SECTION_TITLE` the title of a card or a section. Labels and table heads are words: `components/capitals.test.ts` counts `text-transform: uppercase` per file, and its list only gets shorter.
+
+## A page on a phone (`shared-styles.ts`, `traces-list.ts`, `logs-page.ts`, `agents-page.ts`)
+
+No page is wider than the screen from 320 px up, and nothing is hidden to get there. `e2e/pages-fit-a-phone.spec.ts` holds it.
+
+- **Up to 900 px, where the menu changes too, a row of many values is two lines**: what it is, and under it the rest, small. Traces, Logs and the finished runs on Agents do so. Only a value that is «-» is left out (`.none` on its cell). Table heads go, so a bare number then says what it counts (`.unit`: «2 tools»).
+- **Up to 700 px** a page's content begins `var(--phone-side, <its own>)` from the edge, and a field one writes in has `var(--phone-field, <its own>)` letters: 16 px both. `SHARED_STYLES` sets the two only there, so a new page writes its wide value once, as the fallback. An iPhone enlarges the page at a tap on a field with smaller letters.
+- **Trap: a check for width does not see a squeezed title.** With `min-width: 0` and dots a title can get 3 px on a page that fits. Measure its text against the boxes that cut it (`cut` in the spec), and try long values.
+- A row of filters breaks between the filters: `white-space: nowrap` on the label, `max-width: 100%` on the field. A grid that asks for a width asks for `min(320px, 100%)`.
+- **What stands to the right of a bar needs room of its own**: `margin-right` on the box the bar lies in (an opened run, the panel of a request that runs). A step that runs has a bar to the right edge.

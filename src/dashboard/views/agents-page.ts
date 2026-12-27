@@ -73,7 +73,7 @@ export async function renderAgentsPage(): Promise<string> {
     ${pageHeaderStyles()}
     ${agentsLedgerStyles()}
 
-    .page { padding: 22px 28px 56px; max-width: 1560px; margin: 0 auto; }
+    .page { padding: 22px var(--phone-side, 28px) 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
@@ -87,8 +87,8 @@ export async function renderAgentsPage(): Promise<string> {
     .zone-title .zc { color: var(--text-faint); font-weight: 500; font-size: 11px; }
 
     /* --- Two-column live zone: running cards LEFT, up-next timeline RIGHT ----- */
-    .two-col { display: grid; grid-template-columns: minmax(360px, 440px) 1fr; gap: 14px; align-items: start; margin-bottom: 22px; }
-    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    .two-col { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); gap: 14px; align-items: start; margin-bottom: 22px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
 
     /* --- Running cards (stacked in the left column) ------------------------- */
     .run-col { display: flex; flex-direction: column; gap: 14px; }
@@ -155,6 +155,17 @@ export async function renderAgentsPage(): Promise<string> {
     .un-name { font-size: 13px; color: var(--text-secondary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .un-bot { font-size: 11px; color: var(--text-faint); flex-shrink: 0; margin-left: 8px; }
 
+    @media (max-width: 700px) {
+      /* The kind goes to the right end and the bot under the name. */
+      .un-row { flex-wrap: wrap; padding: 7px 8px; }
+      .un-when { width: 92px; padding-right: 10px; }
+      .un-node { margin-right: 10px; }
+      .un-name { flex: 1 1 100px; margin-right: 8px; white-space: normal; overflow-wrap: anywhere; }
+      .un-row .kind-chip { order: 1; margin: 0 0 0 auto; }
+      .un-bot { order: 2; flex: 0 0 100%; margin-left: 0; padding-left: 109px; }
+      .un-bot:empty { display: none; }
+    }
+
     /* --- Recently finished feed --------------------------------------------- */
     .rf-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; }
     .rf-when { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-faint);
@@ -169,6 +180,16 @@ export async function renderAgentsPage(): Promise<string> {
     .rf-trace { width: 40px; text-align: right; flex-shrink: 0; }
     /* Failed rows stay loud: red time + name (the status dot is already red). */
     .rf-row.failed .rf-when, .rf-row.failed .rf-name { color: var(--ink-error); }
+    @media (max-width: 900.98px) {
+      /* Two lines: when, how it went and its name; under it the rest, its trace at the right end. */
+      .rf-row { flex-wrap: wrap; align-items: baseline; gap: 3px 10px; padding: 9px 8px; }
+      .rf-row::after { content: ""; order: 1; flex-basis: 100%; }
+      .rf-when { width: auto; }
+      .rf-name { flex: 1 1 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+      .rf-row > :is(.kind-chip, .rf-bot, .rf-dur, .rf-cost, .rf-trace) { order: 2; width: auto; }
+      .rf-row > .rf-trace { margin-left: auto; }
+      .rf-row > :empty:not(.run-status) { display: none; }
+    }
     .rf-more { padding: 9px 12px 5px; font-size: 11px; color: var(--text-faint); }
     .rf-showall { color: var(--accent); cursor: pointer; font-size: 11px; }
     .rf-showall:hover { text-decoration: underline; }

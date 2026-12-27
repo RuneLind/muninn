@@ -16,6 +16,10 @@ export function mcpServerPanelStyles(): string {
       overflow-y: auto;
       padding: 16px;
     }
+    @media (max-width: 900.98px) {
+      .mcp-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+      .left-panel { border-right: 0; border-bottom: 1px solid var(--border-primary); max-height: 45vh; }
+    }
 
     .section-title {
       font-size: 11px;

@@ -4,7 +4,7 @@ import { MARK } from "../shared-styles.ts";
 export function tracesListStyles(): string {
   return `
     /* Trace List */
-    .content { padding: 0 24px 24px; }
+    .content { padding: 0 var(--phone-side, 24px) 24px; }
     .trace-table {
       width: 100%;
       border-collapse: collapse;
@@ -23,6 +23,11 @@ export function tracesListStyles(): string {
       border-bottom: 1px solid var(--border-subtle);
       white-space: nowrap;
     }
+    /* Name, Backend and Status hold several parts and may break between them, a job's name at a hyphen. */
+    .trace-table td:is(:nth-child(2), :nth-child(5), :nth-child(7)), .trace-table td:nth-child(2) .badge { white-space: normal; }
+    .tick-hint, .backend-cell > span { display: inline-block; white-space: nowrap; }
+    .trace-table .long { display: inline-block; min-width: 8ch; white-space: normal; overflow-wrap: anywhere; }
+    .unit { display: none; }
     .trace-table tr { cursor: pointer; transition: background 0.15s; }
     .trace-table tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
     .trace-table tr.expanded { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -44,6 +49,28 @@ export function tracesListStyles(): string {
     .tick-hint { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
 
     .empty { color: var(--text-faint); text-align: center; padding: 40px; font-size: 14px; }
+
+    @media (max-width: 1000px) { .trace-table :is(th, td) { padding: 10px 6px; } }
+    @media (max-width: 900.98px) {
+      /* A run is two lines: when, what, how long and how it went; under it the rest, small. */
+      .trace-table, .trace-table tbody, #waterfallHostRow, .trace-table td.waterfall-host-cell, .trace-table :is(.empty, tr:has(> .empty)) { display: block; }
+      .trace-table thead { display: none; }
+      .trace-table tr[data-trace] {
+        display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px;
+        padding: 10px 8px; border-bottom: 1px solid var(--border-subtle);
+      }
+      .trace-table tr[data-trace]::after { content: ""; order: 1; flex-basis: 100%; } /* ends the first line */
+      .trace-table tr[data-trace] > td { padding: 0; border: 0; min-width: 0; }
+      .trace-table tr[data-trace] > td:nth-child(2) { flex: 1 1 90px; }
+      .trace-table tr[data-trace] > td:nth-child(7) { margin-left: auto; }
+      .trace-table tr[data-trace] > td:is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(8), :nth-child(9)) {
+        order: 2; font-size: 12px; color: var(--text-muted); white-space: normal; overflow-wrap: anywhere;
+      }
+      .trace-table tr[data-trace] :is(.badge, .backend-model) { white-space: normal; overflow-wrap: anywhere; }
+      .trace-table tr[data-trace] > td.none { display: none; }
+      .trace-table .badge-tools { margin-left: 0; }
+      .unit { display: inline; }
+    }
   `;
 }
 
@@ -148,11 +175,11 @@ export function tracesListScript(): string {
         if (attrs?.modelErrors) return '<span class="badge badge-error" title="' + esc(String(attrs.modelErrors)) + ' model call(s) failed (timeout / crash / unparseable output) — the run completed without a usable model response">model call failed</span>';
         if (attrs?.quietSkips) return '<span class="badge badge-quiet" title="' + esc(String(attrs.quietSkips)) + ' due watcher(s) skipped by quiet hours — no model call ran">quiet hours</span>';
         if (attrs?.noModelCall) return '<span class="badge badge-quiet" title="Run completed without invoking a model — nothing new to score/summarize this tick">no model call</span>';
-        return '<span style="color:var(--text-disabled)">-</span>';
+        return '';
       }
       const parts = [];
       if (connector) parts.push('<span class="backend-connector">' + esc(connectorLabel(connector)) + '</span>');
-      if (model) parts.push('<span class="backend-model">(' + esc(model) + ')</span>');
+      if (model) parts.push('<span class="backend-model' + (model.length > 30 ? ' long' : '') + '">(' + esc(model) + ')</span>');
       return '<span class="backend-cell">' + parts.join(' ') + '</span>';
     }
 
@@ -214,21 +241,25 @@ export function tracesListScript(): string {
         const tokens = fmtTokensCell(t.attributes);
         const toolCount = t.attributes?.toolCount || 0;
         const toolsBadge = toolCount > 0
-          ? '<span class="badge badge-tools">' + toolCount + '</span>'
-          : '<span style="color:var(--text-disabled)">-</span>';
+          ? '<span class="badge badge-tools">' + toolCount + '<span class="unit"> tool' + (toolCount === 1 ? '' : 's') + '</span></span>'
+          : '';
+        // .none is left out where a run is two lines.
+        const cell = (html, empty) => html ? '<td>' + html + '</td>' : '<td class="none">' + empty + '</td>';
+        const user = String(t.username || t.userId || '');
+        const dash = '<span style="color:var(--text-disabled)">-</span>';
         // Stored values (a Telegram first_name is the username when there is no
         // @handle) go into innerHTML, so every data field is escaped; the trace id
         // reaches the handler through the dataset, never compiled into it.
         return '<tr onclick="loadWaterfall(this.dataset.trace)" data-trace="' + esc(t.traceId) + '">' +
           '<td>' + fmtDate(t.startedAt) + '</td>' +
           '<td>' + fmtName(t) + '</td>' +
-          '<td>' + (t.botName ? '<span class="badge badge-bot">' + esc(t.botName) + '</span>' : '-') + '</td>' +
-          '<td>' + esc(String(t.username || t.userId || '-')) + '</td>' +
-          '<td>' + fmtBackend(t.attributes) + '</td>' +
-          '<td>' + fmtDuration(t.durationMs) + '</td>' +
+          cell(t.botName ? '<span class="badge badge-bot">' + esc(t.botName) + '</span>' : '', '-') +
+          cell(user.length > 20 ? '<span class="long">' + esc(user) + '</span>' : esc(user), '-') +
+          cell(fmtBackend(t.attributes), dash) +
+          cell(t.durationMs == null ? '' : fmtDuration(t.durationMs), '-') +
           '<td>' + fmtStatus(t) + '</td>' +
-          '<td>' + toolsBadge + '</td>' +
-          '<td class="tokens">' + esc(tokens) + '</td>' +
+          cell(toolsBadge, dash) +
+          '<td class="tokens' + (tokens ? '' : ' none') + '">' + esc(tokens) + '</td>' +
           '</tr>';
       }).join('');
       if (typeof refreshWaterfallPlacement === 'function') refreshWaterfallPlacement();

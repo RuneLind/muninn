@@ -41,7 +41,7 @@ export async function renderIndexingPage(): Promise<string> {
     ${SHARED_STYLES}
     ${pageHeaderStyles()}
 
-    .page { padding: 22px 28px 56px; max-width: 1560px; margin: 0 auto; }
+    .page { padding: 22px var(--phone-side, 28px) 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .empty { color: var(--text-disabled); }

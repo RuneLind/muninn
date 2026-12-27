@@ -183,7 +183,7 @@ const JIRA_ARCHIVE_STYLES = `
       --ja-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       max-width: 1080px;
       margin: 0 auto;
-      padding: 18px 24px 48px;
+      padding: 18px var(--phone-side, 24px) 48px;
       color: var(--ja-ink-2);
     }
     .ja h1 { ${PAGE_TITLE} }

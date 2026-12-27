@@ -123,7 +123,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
     .page-content {
       max-width: 960px;
       margin: 0 auto;
-      padding: 24px;
+      padding: 24px var(--phone-side, 24px);
     }
 
     ${sumSubmitFormStyles()}

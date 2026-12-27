@@ -130,6 +130,14 @@ export function sumShelfStyles(): string {
       min-width: 64px;
       text-align: right;
     }
+    @media (max-width: 700px) {
+      /* The title first and whole, a picture before it; the rest under it. */
+      .recent-item { flex-wrap: wrap; gap: 6px 10px; }
+      .recent-item-thumb { order: -2; }
+      .recent-item-title { order: -1; flex: 1 1 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: 15px; line-height: 1.35; }
+      .recent-item-thumb ~ .recent-item-title { flex-basis: calc(100% - 74px); }
+      .recent-item-time { margin-left: auto; }
+    }
     /* "Showing 10 of 1500 · Show 50 more · Show all" under a truncated list. */
     .shelf-more {
       display: flex;
