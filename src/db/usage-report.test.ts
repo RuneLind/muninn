@@ -145,6 +145,26 @@ describe("turns per day", () => {
     expect((await getTurnsPerDay(now, 2)).days[0]!.failed).toBe(failed);
   });
 
+  test.each<[string, string, ("q" | "answer" | "fail" | "peer" | "peer-answer" | "alert")[], number]>([
+    ["sent to the peer, which answers", "peer:ns/a", ["q", "peer", "peer-answer"], 0],
+    ["asked of the bot", "peer:ns/a", ["q", "answer"], 1],
+    ["asked of the bot, which failed", "peer:ns/a", ["q", "fail"], 1],
+    ["asked of the bot while a peer writes", "peer:ns/a", ["q", "peer", "peer-answer", "alert", "answer"], 1],
+    ["one sent to the peer, then one asked of the bot", "peer:ns/a", ["q", "q", "answer"], 1],
+    ["only an alert after it", "peer:ns/a", ["q", "alert"], 0],
+    ["the same rows in a thread of another kind", "about peer:ns/a", ["q", "peer", "peer-answer"], 1],
+  ])("a message in a peer agent's thread is a turn when the bot ran one: %s", async (_, name, rows, turns) => {
+    const t = await createThread("u1", "bot1", name);
+    const other = await createThread("u1", "bot1", "peer:ns/b");
+    for (const [i, kind] of rows.entries()) {
+      const what = kind === "q" ? {} : kind === "peer" ? { role: "peer", name: "a-peer" } : kind === "peer-answer" ? { role: "assistant", name: "a-peer" }
+        : kind === "alert" ? { role: "assistant", source: "watcher:email" } : kind === "fail" ? FAILED : { role: "assistant" };
+      await message(`2026-12-25T09:00:0${i}Z`, { thread: t.id, ...what });
+    }
+    await message("2026-12-25T09:00:09Z", { thread: other.id, role: "assistant" });
+    expect((await getTurnsPerDay(now, 2)).days[0]!.turns).toBe(turns);
+  });
+
   test("the trace decides while it is kept; one whose first spans are gone does not", async () => {
     const t = await createThread("u1", "bot1", "a");
     const add = async (names: string[]) => {
@@ -263,12 +283,32 @@ describe("answers with a thumbs-down", () => {
     const t = await createThread("u1", "bot1", "a");
     const one = await turn(t.id, 0);
     await down(one);
-    await upsertFeedback({ messageId: one, userId: "u1", source: "telegram_reaction", value: -1, raw: "👎" });
     const two = await turn(t.id, 60);
+    await down(two);
+    expect(await Promise.all((await getThumbsDownAnswers()).answers.map(opens))).toEqual([two, one]);
+    await upsertFeedback({ messageId: one, userId: "u1", source: "telegram_reaction", value: -1, raw: "👎" }); // the newest of its two
+    expect(await Promise.all((await getThumbsDownAnswers()).answers.map(opens))).toEqual([one, two]);
     await down(two);
     expect(await Promise.all((await getThumbsDownAnswers()).answers.map(opens))).toEqual([two, one]);
     const limited = await getThumbsDownAnswers(1);
     expect([limited.total, await Promise.all(limited.answers.map(opens))]).toEqual([2, [two]]);
+  });
+
+  test("the person's newest vote on an answer counts, wherever each was given", async () => {
+    const t = await createThread("u1", "bot1", "a");
+    const id = await turn(t.id, 0);
+    const vote = (source: "web" | "telegram_reaction", value: 1 | -1, userId = "u1") => upsertFeedback({ messageId: id, userId, source, value });
+    const seen = async () => { const r = await getThumbsDownAnswers(); return [r.total, r.answers.length, (await getRatedConversation(t.id))?.messages.filter((m) => m.thumbsDown).length ?? null]; };
+    await vote("telegram_reaction", -1);
+    await vote("web", 1, "bystander");
+    expect(await seen()).toEqual([1, 1, 1]);
+    await vote("web", 1);
+    expect(await seen()).toEqual([0, 0, null]);
+    await vote("telegram_reaction", -1);
+    expect(await seen()).toEqual([1, 1, 1]);
+    await vote("web", 1);
+    await deleteFeedback(id, "u1", "web");
+    expect(await seen()).toEqual([1, 1, 1]);
   });
 
   test("not a bystander's vote, not one on a question, and not one on a failed turn's message", async () => {
@@ -457,7 +497,7 @@ describe("tool outcomes", () => {
     await saveSpan({ ...other, id: crypto.randomUUID(), name: "root", kind: "root", attributes: { toolName: "root" } });
     await saveSpan({ ...other, id: crypto.randomUUID(), parentId: crypto.randomUUID(), name: "claude", kind: "span", attributes: {} });
     await getDb()`UPDATE traces SET created_at = now() - interval '5 days'`;
-    expect(await getToolOutcomes(Date.now())).toEqual({ from: null, total: 0, tools: [] });
+    expect(await getToolOutcomes(Date.now())).toEqual({ from: null, total: 0, clean: 0, undecided: 0, tools: [] });
     for (let i = 0; i < 3; i++) await span("busy", { output: "ok" });
     await span("broken", { output: `{"error":"x"}`, offered: true });
     await getDb()`UPDATE traces SET created_at = now() - interval '2 days' WHERE name = 'broken'`;
@@ -466,7 +506,12 @@ describe("tool outcomes", () => {
     const r = await getToolOutcomes(Date.now());
     expect(r.tools.map((t) => t.tool)).toEqual(["broken", "busy"]);
     expect(r.from).toBe(osloDay(Date.now() - 2 * DAY));
+    await span("quiet", { isError: false, offered: true });
+    await span("quiet", { output: "ok" });
+    await span("nothing", { output: "[]" });
+    await span("broken", { isError: false, offered: true });
+    // The rows past the limit are in the three counts.
     const limited = await getToolOutcomes(Date.now(), 7, 1);
-    expect([limited.total, limited.tools.length]).toEqual([2, 1]);
+    expect([limited.total, limited.clean, limited.undecided, limited.tools.length]).toEqual([4, 1, 1, 1]);
   });
 });

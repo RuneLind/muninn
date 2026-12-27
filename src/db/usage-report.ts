@@ -83,6 +83,17 @@ const askedByPerson = (sql: Sql) => sql`CASE
     ORDER BY q.created_at DESC LIMIT 1), false)
   END`;
 
+/** Whether the bot ran a turn for the message `q`. A `>` message in a peer agent's thread goes to
+ *  the peer only (`handlePeerOutbound`) and its row looks like a question's; no answer or failure
+ *  under the person's name comes before their next message. A turn still running there is not counted yet. */
+const ranTurn = (sql: Sql) => sql`(
+  NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = q.thread_id AND starts_with(t.name, 'peer:'))
+  OR coalesce((
+    SELECT n.role = 'assistant' FROM messages n
+    WHERE n.thread_id = q.thread_id AND n.username IS NOT DISTINCT FROM q.username AND n.created_at > q.created_at
+      AND n.role IN ('user', 'assistant') AND (n.source IS NULL OR n.source LIKE ${FAILURE_SOURCE_PREFIX + "%"})
+    ORDER BY n.created_at LIMIT 1), false))`;
+
 /** Distinct users who wrote at least one message, per week, oldest first. A wiki
  *  Discuss question counts; what a bot or a peer agent wrote does not. */
 export async function getActiveUsersPerWeek(nowMs: number, weeks = 8): Promise<ActiveUsersReport> {
@@ -108,7 +119,7 @@ export async function getActiveUsersPerWeek(nowMs: number, weeks = 8): Promise<A
 /** Chat questions and failed turns per day, oldest first. A failed turn is the
  *  failure row it stored (`handleProcessError`), not its `activity_log` error: that
  *  one is also written when an answer was stored and only its delivery threw. Only
- *  a person's turn counts ({@link askedByPerson}). Wiki Discuss is in neither: it
+ *  a person's turn counts ({@link askedByPerson}, {@link ranTurn}). Wiki Discuss is in neither: it
  *  writes no failure row. */
 export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsReport> {
   return withStatementTimeout(BOUND, async (sql) => {
@@ -118,9 +129,10 @@ export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsRep
         FROM (SELECT date_trunc('day', ${new Date(nowMs)}::timestamptz AT TIME ZONE ${USAGE_TIME_ZONE}) AS today) t,
              generate_series(today - ${days - 1}::int * interval '1 day', today, interval '1 day') AS d
       ), asked AS (
-        SELECT date_trunc('day', created_at AT TIME ZONE ${USAGE_TIME_ZONE}) AS d, count(*)::int AS turns
-        FROM messages
-        WHERE role = 'user' AND source IS NULL AND created_at >= (SELECT min(starts_at) FROM days)
+        SELECT date_trunc('day', q.created_at AT TIME ZONE ${USAGE_TIME_ZONE}) AS d, count(*)::int AS turns
+        FROM messages q
+        WHERE q.role = 'user' AND q.source IS NULL AND q.created_at >= (SELECT min(starts_at) FROM days)
+          AND ${ranTurn(sql)}
         GROUP BY 1
       ), failures AS (
         SELECT date_trunc('day', f.created_at AT TIME ZONE ${USAGE_TIME_ZONE}) AS d, count(*)::int AS failed
@@ -155,10 +167,12 @@ export interface ThumbsDownReport {
   answers: ThumbsDownAnswer[];
 }
 
-/** `m` is an answer its own asker gave a thumbs-down with the vote `f`. A failed turn's message is no answer. */
+/** `m` is an answer its own asker gave a thumbs-down with the vote `f`, the newest of theirs on it:
+ *  Telegram and the web store one each. A failed turn's message is no answer. */
 const votedDown = (sql: Sql) => sql`
   f.message_id = m.id AND f.value = -1 AND f.user_id = m.user_id AND m.role = 'assistant'
-  AND (m.source IS NULL OR m.source NOT LIKE ${FAILURE_SOURCE_PREFIX + "%"})`;
+  AND (m.source IS NULL OR m.source NOT LIKE ${FAILURE_SOURCE_PREFIX + "%"})
+  AND NOT EXISTS (SELECT 1 FROM message_feedback l WHERE l.message_id = f.message_id AND l.user_id = f.user_id AND l.updated_at > f.updated_at)`;
 
 /** {@link ThumbsDownAnswer.answer} of the message `m`. */
 const answerToken = (sql: Sql) => sql`left(encode(sha256(convert_to('usage-answer:' || m.id, 'UTF8')), 'hex'), 32)`;
@@ -283,6 +297,10 @@ export interface ToolOutcomesReport {
   from: string | null;
   /** Pairs of bot and tool in the window, the ones past the limit included. */
   total: number;
+  /** Those of them with no failed and no empty call, every result being known. */
+  clean: number;
+  /** Those with none known, and at least one call whose result is not stored. */
+  undecided: number;
   tools: ToolOutcome[];
 }
 
@@ -374,6 +392,8 @@ export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Prom
              count(*) FILTER (WHERE outcome = 'empty')::int AS empty, count(*) FILTER (WHERE outcome = 'unknown')::int AS unknown,
              count(*) FILTER (WHERE outcome = 'unknown' AND is_error IS NULL)::int AS unjudged,
              count(*) OVER ()::int AS total,
+             (sum(bool_and(outcome = 'answered')::int) OVER ())::int AS clean,
+             (sum((bool_and(outcome IN ('answered', 'unknown')) AND bool_or(outcome = 'unknown'))::int) OVER ())::int AS undecided,
              (SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') FROM calls) AS oldest
       FROM named GROUP BY bot_name, tool
       ORDER BY count(*) FILTER (WHERE outcome IN ('failed', 'empty')) DESC, count(*) DESC, tool, bot_name
@@ -381,6 +401,8 @@ export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Prom
     return {
       from: (rows[0]?.oldest as string | undefined) ?? null,
       total: Number(rows[0]?.total ?? 0),
+      clean: Number(rows[0]?.clean ?? 0),
+      undecided: Number(rows[0]?.undecided ?? 0),
       tools: rows.map((r) => ({
         botName: r.bot_name as string | null,
         tool: r.tool as string | null,

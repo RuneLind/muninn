@@ -611,7 +611,7 @@ export const spec = {
           "What the /usage page shows: active users per week (a count, never who), chat turns and failed turns per day, " +
           "the day, the bot and the conversation's address for each thumbs-down, and tool calls that failed or returned nothing. " +
           "`from` is the day of the oldest row a part rests on: a period before it is unknown, not zero. " +
-          "A part that could not be read is null and named in `errors`. Admin-only and audited on an instance with login.",
+          "A part that could not be read is null and named in `errors`. Admin-only; a read is audited where MUNINN_AUTH is entra.",
         operationId: "getUsage",
         responses: {
           "200": { description: "OK", content: { "application/json": { schema: { type: "object" } } } },

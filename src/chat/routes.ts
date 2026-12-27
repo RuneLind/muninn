@@ -667,8 +667,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // Response-quality feedback: a lightweight 👍/👎 on an assistant message.
   // value 1 / -1 upserts; value null clears. user/bot/platform are derived from
-  // the message row (not trusted from the client). Capture-only — nothing
-  // consumes this yet; the point is to accumulate a labeled dataset.
+  // the message row (not trusted from the client). `/usage` lists the answers
+  // whose newest vote by their asker is a 👎.
   app.post("/feedback", async (c) => {
     const body = await c.req.json<{ messageId?: string; value?: number | null }>();
     const messageId = body.messageId;

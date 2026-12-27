@@ -1,6 +1,6 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { markdownContentStyles } from "./components/doc-panel.ts";
-import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
+import { pageHeaderHtml, pageHeaderScript, pageHeaderStyles } from "./components/page-header.ts";
 import { escHtml } from "./components/escape.ts";
 import { componentBlockCss } from "../../format/component-styles.ts";
 import { formatAnswerHtml } from "../../web/answer-html.ts";
@@ -8,8 +8,8 @@ import { USAGE_TIME_ZONE, type ConversationSender, type RatedConversation, type 
 import type { AuthRole } from "../../auth/role.ts";
 import type { UsageReport } from "../usage-report.ts";
 
-/** `/usage` and the conversation a thumbs-down links to: server-rendered, no
- *  script of their own. A period with no rows kept reads «no data», never 0. */
+/** `/usage` and the conversation a thumbs-down links to: server-rendered; the
+ *  only script is the header's «?». A period with no rows kept reads «no data», never 0. */
 
 /** Joined here from the parts: ICU versions put different commas and words between them. */
 const fmt = (opts: Intl.DateTimeFormatOptions) => {
@@ -28,6 +28,7 @@ const whenFull = fmt({ day: "numeric", month: "short", year: "numeric", hour: "2
 const num = (n: number) => n.toLocaleString("en-GB");
 const count = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
+const DAY_MS = 86_400_000;
 const NO_DATA = `<span class="us-none">no data</span>`;
 const UNREAD = `<p class="us-empty us-err">This part could not be read. The error is in the log.</p>`;
 
@@ -35,12 +36,13 @@ const UNREAD = `<p class="us-empty us-err">This part could not be read. The erro
 const noon = (day: string) => Date.parse(`${day}T12:00:00Z`);
 
 /** A bucket's number, or «no data» when every row it could rest on is older than what is kept.
- *  `from` is a day only: its time is when one person wrote. */
-function cell(n: number, b: UsageBucket, from: string | null, flag = ""): string {
+ *  `from` is a day only: its time is when one person wrote. `deletedTo` is how far the deletion has come. */
+function cell(n: number, b: UsageBucket, from: string | null, deletedTo: number, flag = ""): string {
   if (from === null || noon(from) >= b.endsAt) return NO_DATA;
-  const partial = noon(from) > b.startsAt ? ` <span class="us-note">since ${escHtml(shortDay(noon(from)))}</span>` : "";
-  return `<span class="us-num${flag}">${num(n)}</span>${partial}`;
+  const partial = noon(from) - b.startsAt > DAY_MS ? `since ${escHtml(shortDay(noon(from)))}` : deletedTo > b.startsAt ? "partly deleted" : "";
+  return `<span class="us-num${flag}">${num(n)}</span>${partial && ` <span class="us-note">${partial}</span>`}`;
 }
+const deletedTo = (r: UsageReport) => (r.messageDays === null ? 0 : r.generatedAt - r.messageDays * DAY_MS);
 
 const soFar = (b: UsageBucket, nowMs: number) => (b.endsAt > nowMs ? ` <span class="us-note">so far</span>` : "");
 
@@ -49,27 +51,38 @@ function section(id: string, title: string, note: string, body: string): string 
   return `<section class="us-sec" id="${id}"><h2 id="${id}-h">${title}</h2><p class="us-sub">${note}</p>${body}</section>`;
 }
 
-/** `rows` hold their cells as HTML, the first one naming the row. The box scrolls sideways, so it takes focus. */
+/** `rows` hold their cells as HTML, the first one naming the row. The box scrolls sideways, so it takes focus.
+ *  The roles keep it a table where the phone's layout changes `display`. */
 const table = (id: string, head: string[], rows: string[][]) =>
-  `<div class="us-scroll" role="region" tabindex="0" aria-labelledby="${id}-h"><table class="us-table" aria-labelledby="${id}-h">` +
-  `<thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead>` +
-  `<tbody>${rows.map(([first, ...rest]) => `<tr><th scope="row">${first}</th>${rest.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  `<div class="us-scroll" role="region" tabindex="0" aria-labelledby="${id}-h"><table class="us-table" aria-labelledby="${id}-h" role="table">` +
+  `<thead role="rowgroup"><tr role="row">${head.map((h) => `<th scope="col" role="columnheader">${h}</th>`).join("")}</tr></thead>` +
+  `<tbody role="rowgroup">${rows.map(([first, ...rest]) => `<tr role="row"><th scope="row" role="rowheader">${first}</th>${rest.map((c) => `<td role="cell">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 
-/** How far back the messages reach, as a sentence. */
-function messagesKept(r: UsageReport, from: string | null): string {
-  const window = r.messageDays === null ? "Messages are kept until somebody deletes them" : `Messages are deleted after ${count(r.messageDays, "day")}`;
-  return from === null ? `${window}.` : `${window}; the oldest one here is from ${escHtml(fullDay(noon(from)))}.`;
+/** What the numbers leave out, once for the page, behind the header's «?». */
+function help(r: UsageReport, logged: boolean): string {
+  const from = (r.users ?? r.turns)?.from;
+  const kept = (r.messageDays === null ? "Messages are kept until somebody deletes them" : `Messages are deleted after ${count(r.messageDays, "day")}`) +
+    (from ? `; the oldest one here is from ${escHtml(fullDay(noon(from)))}` : "");
+  const items: [string, string][] = [
+    ["How far back.", `${kept}. A time with nothing kept reads «no data», not 0. Messages in a thread its owner deleted are not counted. Weeks run from Monday to Sunday, and days are Oslo's.`],
+    ["Users.", "A person who writes from two places, such as the web and Telegram, can have two user ids and then counts as two. A question on a wiki page counts here, but not as a turn."],
+    ["Turns that are not seen as failed.", "A turn that ended with nothing stored: muninn was restarted in the middle of it (the question still counts), or a voice message could not be turned into text (not counted at all). An answer that was made but not delivered did not fail."],
+    ["Turns, day by day.", `A question just before midnight and its failure after it are on different days. On days older than the ${count(r.traceDays, "day")} a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many. A message sent on to another agent is no turn.`],
+    ["Thumbs-down.", "Only the vote of the person who asked counts, and only their newest vote on an answer. A vote is deleted with its message."],
+    ["Tools.", "Calls from chat and from background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing. A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name."],
+  ];
+  if (logged) items.push(["Your visits.", "A visit to this page is logged, and so is opening another person's conversation. Visits within five minutes count as one."]);
+  return `<ul>${items.map(([what, text]) => `<li><strong>${what}</strong> ${text}</li>`).join("")}</ul>`;
 }
+
+const NOTHING_KEPT = `<p class="us-empty">No messages are kept, so there is nothing to count yet.</p>`;
 
 function usersSection(r: UsageReport): string {
   const u = r.users;
-  const note = "Users who wrote at least one chat message or wiki question that week. Monday to Sunday, Oslo time. A person who writes from two places, such as the web and Telegram, can have two user ids and then counts as two." +
-    (u ? ` ${messagesKept(r, u.from)} Messages in a thread its owner deleted are not counted.` : "");
-  const body = !u ? UNREAD
-    : u.from === null ? `<p class="us-empty">No messages are kept, so there is nothing to count yet.</p>`
+  const body = !u ? UNREAD : u.from === null ? NOTHING_KEPT
     : table("users", ["Week", "Active users"], [...u.weeks].reverse().map((w) =>
-      [`${escHtml(`${shortDay(w.startsAt)} – ${shortDay(w.endsAt - 1)}`)}${soFar(w, r.generatedAt)}`, cell(w.users, w, u.from)]));
-  return section("users", "Active users per week", note, body);
+      [`${escHtml(`${shortDay(w.startsAt)} – ${shortDay(w.endsAt - 1)}`)}${soFar(w, r.generatedAt)}`, cell(w.users, w, u.from, deletedTo(r))]));
+  return section("users", "Active users per week", "Users who wrote at least one chat message or wiki question that week.", body);
 }
 
 function turnsSection(r: UsageReport): string {
@@ -77,40 +90,44 @@ function turnsSection(r: UsageReport): string {
   const since = !t || t.failedFrom === t.from ? ""
     : t.failedFrom === null ? " It is not known since when this instance stores failed turns, so none are shown."
     : ` Failed turns are known from ${escHtml(fullDay(noon(t.failedFrom)))}.`;
-  const note = "Chat questions, and the turns that ended in an error instead of an answer. An answer that was made but not delivered is no failed turn. Questions on a wiki page are in neither." +
-    (t ? ` ${messagesKept(r, t.from)}${since} Turns in a thread its owner deleted are not counted.` : "");
-  const body = !t ? UNREAD
-    : t.from === null ? `<p class="us-empty">No messages are kept, so there is nothing to count yet.</p>`
+  const body = !t ? UNREAD : t.from === null ? NOTHING_KEPT
     : table("turns", ["Day", "Turns", "Failed"], [...t.days].reverse().map((d) =>
-      [`${escHtml(weekday(d.startsAt))}${soFar(d, r.generatedAt)}`, cell(d.turns, d, t.from), cell(d.failed, d, t.failedFrom, d.failed > 0 ? " us-bad" : "")]));
-  return section("turns", "Turns per day", note, body);
+      [`${escHtml(weekday(d.startsAt))}${soFar(d, r.generatedAt)}`, cell(d.turns, d, t.from, deletedTo(r)), cell(d.failed, d, t.failedFrom, deletedTo(r), d.failed > 0 ? " us-bad" : "")]));
+  return section("turns", "Turns per day", `Chat questions, and those that ended in an error.${since}`, body);
 }
 
-function thumbsSection(r: UsageReport, logged: boolean): string {
+function thumbsSection(r: UsageReport): string {
   const v = r.thumbsDown;
   const more = v && v.total > v.answers.length ? ` The newest ${num(v.answers.length)} of ${num(v.total)} are shown.` : "";
-  const note = `The newest vote first. Only the vote of the person who asked counts. A vote is deleted with its message.${more} The link opens what is kept of the conversation, at that answer.` +
-    (logged ? " A visit to this page is logged, and so is opening another person's conversation; visits within five minutes count as one." : "");
+  const onDay = (list: { votedOn: string }[], day: string) => list.filter((a) => a.votedOn === day).length;
   const body = !v ? UNREAD
     : v.answers.length === 0 ? `<p class="us-empty">No thumbs-down on any message that is still kept.</p>`
-    : table("thumbs-down", ["Voted", "Bot", "Conversation"], v.answers.map((a) => {
+    : table("thumbs-down", ["Voted", "Bot", "Conversation"], v.answers.map((a, i) => {
       const day = escHtml(shortDay(noon(a.votedOn)));
+      // From the day's first vote, so a new vote renumbers none.
+      const n = onDay(v.answers, a.votedOn) > 1 ? ` ${onDay(v.answers.slice(i), a.votedOn)}` : "";
       return [day, escHtml(a.botName), a.conversation === null
         ? `<span class="us-none">not in a conversation</span>`
-        : `<a href="${escHtml(a.conversation)}" aria-label="Open the conversation with ${escHtml(a.botName)}, voted ${day}">Open</a>`];
+        : `<a href="${escHtml(a.conversation)}" aria-label="Open${n && `${n},`} the conversation with ${escHtml(a.botName)}, voted ${day}">Open${n}</a>`];
     }));
-  return section("thumbs-down", "Answers with a thumbs-down", note, body);
+  return section("thumbs-down", "Answers with a thumbs-down", `The newest vote first.${more} The link opens what is kept of the conversation, at that answer.`, body);
 }
 
 function toolsSection(r: UsageReport): string {
   const t = r.tools;
-  const reach = t?.from ? ` The oldest call here is from ${escHtml(shortDay(noon(t.from)))}.` : "";
-  const more = t && t.total > t.tools.length ? ` The ${num(t.tools.length)} rows with most failed or empty calls are shown, of ${num(t.total)}.` : "";
-  const note = `The last ${count(Math.min(7, r.traceDays), "day")}, in chat and in background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing here. A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name.${reach}${more}`;
+  const shown = t?.tools.filter((x) => x.failed + x.empty > 0) ?? [];
   const n = (value: number, cls = "") => `<span class="us-num${value > 0 ? cls : ""}">${num(value)}</span>`;
+  let note = `The last ${count(Math.min(7, r.traceDays), "day")}${t?.from ? `, since ${escHtml(shortDay(noon(t.from)))}` : ""}.`;
+  if (t) {
+    const bad = t.total - t.clean - t.undecided;
+    if (bad > shown.length) note += ` The ${num(shown.length)} with the most are shown, of ${num(bad)}.`;
+    if (t.clean > 0) note += ` ${count(t.clean, "other tool")} had none.`;
+    if (t.undecided > 0) note += ` For ${num(t.undecided)} more it is not known.`;
+  }
   const body = !t ? UNREAD
-    : t.tools.length === 0 ? `<p class="us-empty">No tool calls are stored for this period.</p>`
-    : table("tools", ["Tool", "Bot", "Calls", "Failed", "Returned nothing", "Result not stored"], t.tools.map((x) => {
+    : t.total === 0 ? `<p class="us-empty">No tool calls are stored for this period.</p>`
+    : shown.length === 0 ? `<p class="us-empty">No tool call is known to have failed or returned nothing.</p>`
+    : table("tools", ["Tool", "Bot", "Calls", "Failed", "Returned nothing", "Result not stored"], shown.map((x) => {
       const answered = x.calls - x.failed;
       return [
         x.tool === null ? `<span class="us-none">a name that may be no tool</span>` : escHtml(x.tool),
@@ -124,10 +141,11 @@ function toolsSection(r: UsageReport): string {
 /** `logged`: a visit leaves an audit row on this instance, so the page says so. */
 export function renderUsagePage(r: UsageReport, { role, logged }: { role: AuthRole | null; logged: boolean }): string {
   return shell("Usage", role, `
-    ${pageHeaderHtml({ title: "Usage", metaHtml: `as of ${escHtml(when(r.generatedAt))}` })}
+    ${pageHeaderHtml({ title: "Usage", metaHtml: `as of ${escHtml(when(r.generatedAt))}${logged ? " · visits are logged" : ""}`, helpHtml: help(r, logged) })}
     <div class="us-pair">${usersSection(r)}${turnsSection(r)}</div>
-    ${thumbsSection(r, logged)}
-    ${toolsSection(r)}`);
+    ${thumbsSection(r)}
+    ${toolsSection(r)}
+    <script>${pageHeaderScript("usage")}</script>`);
 }
 
 const SENDER: Record<ConversationSender, string> = {
@@ -143,6 +161,9 @@ function withOwnIds(html: string, prefix: string): string {
     .on('a[href^="#"]', { element: (el) => void el.setAttribute("href", `#${prefix}${el.getAttribute("href")!.slice(1)}`) })
     .transform(html);
 }
+
+/** A component's box is followed by two line breaks where a list or a table has one, and `.us-md` shows both. */
+const oneLineAfterBox = (html: string) => html.replace(/(<\/(?:div|details|figure|section)>)\n\n/g, "$1\n");
 
 /** What the page does not show: messages older than the oldest one kept, and where on other pages the votes are. */
 function conversationNotes(t: RatedConversation, answer: string | undefined, href: (page?: number) => string): string {
@@ -165,7 +186,7 @@ export function renderConversationPage(t: RatedConversation, role: AuthRole | nu
     `${t.page < t.pages ? `<a href="${href(t.page + 1)}">Newer messages →</a>` : ""}</nav>`;
   const rows = t.messages.map((m) => {
     const byBot = m.sender === "bot" || m.sender === "proactive";
-    const body = byBot ? `<div class="us-md">${withOwnIds(formatAnswerHtml(m.content), `m${m.position}-`)}</div>` : `<p class="us-plain">${escHtml(m.content)}</p>`;
+    const body = byBot ? `<div class="us-md">${withOwnIds(oneLineAfterBox(formatAnswerHtml(m.content)), `m${m.position}-`)}</div>` : `<p class="us-plain">${escHtml(m.content)}</p>`;
     return `<article class="us-msg${m.sender === "user" ? " us-msg-user" : ""}${m.thumbsDown ? " us-voted" : ""}"${m.linked ? ` id="answer"` : ""}>
       <h2 class="us-msg-head">${SENDER[m.sender]} · ${escHtml(whenFull(m.createdAt))}${m.thumbsDown ? ` · <span class="us-vote">👎 thumbs-down</span>` : ""}${m.linked ? " · the answer you opened" : ""}</h2>${body}</article>`;
   });
@@ -210,6 +231,8 @@ function shell(title: string, role: AuthRole | null, body: string): string {
 const STYLES = `
     .us { max-width: 1180px; margin: 0 auto; padding: 22px clamp(14px, 3vw, 28px) 56px; color: var(--text-secondary); }
     .us > p a, .us-table a, .us-pager a { color: var(--accent-light); text-decoration: underline; text-underline-offset: 2px; }
+    .us .pghdr-help ul { margin: 0; padding-left: 18px; }
+    .us .pghdr-help li + li { margin-top: 6px; }
     .us-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 28px; align-items: start; }
     .us-sec { margin-top: 22px; min-width: 0; }
     .us-sec h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); margin: 0; }
@@ -222,13 +245,22 @@ const STYLES = `
       border-bottom: 1px solid var(--border-primary);
     }
     .us-table tbody th, .us-table td { padding: 7px 14px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; text-align: left; font-weight: 400; }
-    .us-table tr:last-child > * { border-bottom: none; }
+    .us-table tbody tr:last-child > * { border-bottom: none; }
     .us-num { font-variant-numeric: tabular-nums; color: var(--text-primary); }
     .us-num.us-bad { color: var(--tone-err); font-weight: 600; }
     .us-num.us-warn { color: var(--tone-warn); font-weight: 600; }
     .us-note, .us-none { font-size: 12px; color: var(--text-muted); }
     .us-none { font-style: italic; }
     #tools tbody th { overflow-wrap: anywhere; min-width: 14ch; }
+    /* The tool and the bot on a line each, the four numbers under them and under their headings. */
+    @media (max-width: 700px) {
+      #tools :is(table, thead, tbody) { display: block; }
+      #tools tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 10px; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); }
+      #tools thead tr { border-bottom-color: var(--border-primary); }
+      #tools tbody tr:last-child { border-bottom: none; }
+      #tools :is(th, td) { padding: 0; border: none; min-width: 0; }
+      #tools :is(th, td):nth-child(-n + 2) { grid-column: 1 / -1; }
+    }
     .us-empty { font-size: 13px; color: var(--text-muted); border: 1px dashed var(--border-secondary); border-radius: 10px; padding: 14px 16px; }
     .us-err { color: var(--tone-err); }
     .us-back { font-size: 12.5px; margin-bottom: 10px; }
@@ -240,6 +272,14 @@ const STYLES = `
     .us-msg .us-msg-head { font-size: 11.5px; font-weight: 400; color: var(--text-muted); margin: 0 0 6px; }
     .us-vote { color: var(--tone-err); font-weight: 600; }
     .us-md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+    /* As in the chat (chat-styles.ts, .web-content): the line breaks around a block are shown
+       (pre-wrap), so a margin of its own would double the space. A heading has no line break beside it. */
+    .us-md.us-md > :not(h2, h3, h4, h5, h6), .us-md :is(p, ul, ol, pre, blockquote, table, hr) { margin-top: 0; margin-bottom: 0; }
+    .us-md :is(h2, h3, h4, h5, h6) { margin: 14px 0 2px; }
+    .us-md { --box-heading-space: 14px; --box-body-display: flow-root; }
+    .us-md li { margin: 0; }
+    .us-md li + li { margin-top: 4px; }
+    .us-md li > :is(p, blockquote) { margin-top: 0.35em; }
     .us-md table { display: block; overflow-x: auto; overflow-wrap: break-word; }
     .us-plain { font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 `;

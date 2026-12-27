@@ -2,9 +2,10 @@
  * `/usage`, its JSON and the conversation page over the pod's route set, behind
  * the real zone middleware and the real ownership guard.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
+import type { BotConfig } from "../../bots/config.ts";
 import type { Config } from "../../config.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import { getDb } from "../../db/client.ts";
@@ -18,6 +19,8 @@ import { __setAuthPolicyForTest } from "../../auth/policy.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { Identity } from "../../auth/introspect.ts";
 import { createChatRoutes } from "../../chat/routes.ts";
+import { chatState } from "../../chat/state.ts";
+import { hivemindManager } from "../../hivemind/manager.ts";
 import { createDashboardRoutes } from "../routes.ts";
 import { assembleUsageReport, USAGE_DEPS, type UsageReport } from "../usage-report.ts";
 import { renderConversationPage, renderUsagePage } from "../views/usage-page.ts";
@@ -46,7 +49,7 @@ function appAs(role: AuthRole | null, userId = "op"): Hono {
     });
     app.use("*", createZoneMiddleware(ENTRA, { wikiReadSlice: true }));
   }
-  app.route("/chat", createChatRoutes([], CONFIG));
+  app.route("/chat", createChatRoutes([{ name: "bot1", dir: "/nowhere" } as BotConfig], CONFIG));
   app.route("/", createDashboardRoutes(CONFIG));
   return app;
 }
@@ -121,7 +124,8 @@ describe("who may read it", () => {
   test("the page says a visit is logged only where one is", async () => {
     for (const [mode, says] of [["entra", true], ["local", false], ["off", false]] as const) {
       __setAuthPolicyForTest({ mode });
-      expect([mode, (await read("/usage")).includes("A visit to this page is logged")]).toEqual([mode, says]);
+      const html = await read("/usage");
+      expect([mode, html.includes("A visit to this page is logged"), html.includes("visits are logged")]).toEqual([mode, says, says]);
     }
   });
 });
@@ -159,7 +163,7 @@ describe("the page", () => {
 
   test("bot and tool names are escaped", async () => {
     await votedTurn("user-one", "Q", "A", EVIL);
-    await getDb()`INSERT INTO traces (trace_id, parent_id, name, bot_name, attributes) VALUES (${crypto.randomUUID()}, ${crypto.randomUUID()}, ${EVIL}, ${EVIL}, ${getDb().json({ toolName: "t", output: "x" })})`;
+    await getDb()`INSERT INTO traces (trace_id, parent_id, name, bot_name, attributes) VALUES (${crypto.randomUUID()}, ${crypto.randomUUID()}, ${EVIL}, ${EVIL}, ${getDb().json({ toolName: "t", output: "[]" })})`;
     const html = await read("/usage");
     expect(html).not.toContain("<img src=x");
     // The vote's cell and its link's name, the tool and its bot.
@@ -191,14 +195,23 @@ describe("the page", () => {
 
   test("the pod's menu links it, every table has its heading as name, and the limits of the numbers are said", async () => {
     await votedTurn("user-one");
-    await getDb()`INSERT INTO traces (trace_id, parent_id, name, attributes) VALUES (${crypto.randomUUID()}, ${crypto.randomUUID()}, 't', ${getDb().json({ toolName: "t", output: "x" })})`;
+    await getDb()`INSERT INTO traces (trace_id, parent_id, name, attributes) VALUES (${crypto.randomUUID()}, ${crypto.randomUUID()}, 't', ${getDb().json({ toolName: "t", output: "[]" })})`;
     const html = await read("/usage");
     expect(html).toContain(`<a href="/usage" class="nav-dropdown-item active">Usage</a>`);
     const named = [...html.matchAll(/<table class="us-table" aria-labelledby="([^"]+)"/g)].map((m) => m[1]!);
     expect(named).toEqual(["users-h", "turns-h", "thumbs-down-h", "tools-h"]);
     for (const id of named) expect(html).toContain(`<h2 id="${id}">`);
-    expect(html).toContain("can have two user ids and then counts as two");
-    expect(html).toContain("A chat turn that failed stores no tool calls");
+    // The limits are in the header's panel, one line per part is above each table.
+    const help = html.split(`id="pghdrHelp"`)[1]!.split("</div>")[0]!;
+    for (const says of [
+      "can have two user ids and then counts as two", "A chat turn that failed stores no tool calls", "Messages are deleted after 90 days",
+      "their newest vote on an answer", "muninn was restarted in the middle of it", "a voice message could not be turned into text",
+      "just before midnight and its failure after it", "older than the 7 days a trace is kept", "sent on to another agent",
+    ]) expect([says, help.includes(says)]).toEqual([says, true]);
+    expect(html).toContain("muninn-help-usage");
+    const notes = [...html.matchAll(/<p class="us-sub">(.*?)<\/p>/g)].map((m) => m[1]!);
+    expect(notes).toHaveLength(4);
+    expect(notes.filter((n) => n.length > 160)).toEqual([]);
   });
 });
 
@@ -319,20 +332,20 @@ describe("the link from a thumbs-down", () => {
 describe("what a number may claim", () => {
   const DAY = 86_400_000;
   const START = Date.UTC(2026, 11, 20, 23); // Monday 21 December, 00:00 in Oslo
-  const base: UsageReport = { generatedAt: START + 1.5 * DAY, messageDays: 90, traceDays: 7, users: null, turns: null, thumbsDown: { total: 0, answers: [] }, tools: { from: null, total: 0, tools: [] }, errors: [] };
+  const base: UsageReport = { generatedAt: START + 1.5 * DAY, messageDays: 90, traceDays: 7, users: null, turns: null, thumbsDown: { total: 0, answers: [] }, tools: { from: null, total: 0, clean: 0, undecided: 0, tools: [] }, errors: [] };
   const render = (r: Partial<UsageReport>) => renderUsagePage({ ...base, ...r }, { role: null, logged: false });
   const day = (n: number, turns: number, failed: number) => ({ day: "", startsAt: START + n * DAY, endsAt: START + (n + 1) * DAY, turns, failed });
   const cells = (html: string, id: string) =>
-    [...html.slice(html.indexOf(`id="${id}"`)).split("</section>")[0]!.matchAll(/<tr><th scope="row">.*?<\/tr>/g)]
+    [...html.slice(html.indexOf(`id="${id}"`)).split("</section>")[0]!.matchAll(/<tr role="row"><th scope="row".*?<\/tr>/g)]
       .map((m) => m[0].replace(/<\/t[dh]>/g, "|").replace(/<[^>]+>/g, "").trim());
 
-  test("a day before the oldest message reads «no data», the day it falls on says since when, a later zero is 0", () => {
+  test("a day before the oldest message reads «no data», its own day is no part of one, a later zero is 0", () => {
     const html = render({ turns: { from: "2026-12-19", failedFrom: "2026-12-20", days: [day(-3, 0, 0), day(-2, 4, 0), day(-1, 3, 0), day(0, 0, 0), day(1, 7, 1)] } });
     expect(cells(html, "turns")).toEqual([
       "Tue 22 Dec so far|7|1|",
       "Mon 21 Dec|0|0|",
-      "Sun 20 Dec|3|0 since 20 Dec|",
-      "Sat 19 Dec|4 since 19 Dec|no data|",
+      "Sun 20 Dec|3|0|",
+      "Sat 19 Dec|4|no data|",
       "Fri 18 Dec|no data|no data|",
     ]);
     expect(html).toContain("Failed turns are known from 20 Dec 2026.");
@@ -346,20 +359,70 @@ describe("what a number may claim", () => {
     const week = (n: number, users: number) => ({ day: "", startsAt: START + n * 7 * DAY, endsAt: START + (n + 1) * 7 * DAY, users });
     expect(cells(render({ users: { from: "2026-12-16", weeks: [week(-2, 0), week(-1, 12), week(0, 0)] } }), "users"))
       .toEqual(["21 Dec – 27 Dec so far|0|", "14 Dec – 20 Dec|12 since 16 Dec|", "7 Dec – 13 Dec|no data|"]);
+    // A week whose Monday is the oldest day kept is whole.
+    expect(cells(render({ users: { from: "2026-12-14", weeks: [week(-1, 12)] } }), "users")).toEqual(["14 Dec – 20 Dec|12|"]);
+  });
+
+  test("a day the deletion has reached the middle of says so, and only that one", () => {
+    const turns = { from: "2026-12-19", failedFrom: "2026-12-19", days: [day(-2, 4, 1), day(-1, 3, 0)] };
+    expect(cells(render({ messageDays: 3, turns }), "turns")).toEqual(["Sun 20 Dec|3|0|", "Sat 19 Dec|4 partly deleted|1 partly deleted|"]);
+    expect(cells(render({ messageDays: null, turns }), "turns")).toEqual(["Sun 20 Dec|3|0|", "Sat 19 Dec|4|1|"]);
+  });
+
+  test("links on one day are numbered from the day's first vote; a day's only link is not", () => {
+    const vote = (votedOn: string, conversation: string | null = "/c") => ({ botName: "b", votedOn, conversation });
+    const html = render({ thumbsDown: { total: 4, answers: [vote("2026-12-21"), vote("2026-12-21", null), vote("2026-12-21"), vote("2026-12-20")] } });
+    expect([...html.matchAll(/<a href="\/c" aria-label="([^"]*)">([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([
+      ["Open 3, the conversation with b, voted 21 Dec", "Open 3"], ["Open 1, the conversation with b, voted 21 Dec", "Open 1"], ["Open the conversation with b, voted 20 Dec", "Open"],
+    ]);
+  });
+
+  test("tools with nothing failed and nothing empty are a number, not rows", () => {
+    const tool = (tool: string, failed: number, empty: number, unknown: number) => ({ tool, botName: "b", calls: 5, failed, empty, unknown, unjudged: unknown });
+    const says = (tools: ReturnType<typeof tool>[], total: number, clean: number, undecided: number) => {
+      const html = render({ tools: { from: "2026-12-21", total, clean, undecided, tools } });
+      return [cells(html, "tools").map((c) => c.split("|")[0]), html.split(`id="tools"`)[1]!.match(/<p class="us-sub">(.*?)<\/p>/)![1]];
+    };
+    expect(says([tool("a", 1, 0, 0), tool("b", 0, 1, 0), tool("c", 0, 0, 0)], 3, 1, 0)).toEqual([["a", "b"], "The last 7 days, since 21 Dec. 1 other tool had none."]);
+    expect(says([tool("a", 1, 0, 0)], 1, 0, 0)[1]).toBe("The last 7 days, since 21 Dec.");
+    expect(says([tool("a", 1, 0, 0)], 9, 2, 3)[1]).toBe("The last 7 days, since 21 Dec. The 1 with the most are shown, of 4. 2 other tools had none. For 3 more it is not known.");
+    const none = render({ tools: { from: "2026-12-21", total: 1, clean: 1, undecided: 0, tools: [tool("c", 0, 0, 0)] } });
+    expect(none).toContain(`<p class="us-empty">No tool call is known to have failed or returned nothing.</p>`);
   });
 
   test("a tool with no stored result has no failed count; no bot and no real tool are said in words", () => {
     const tool = (tool: string | null, botName: string | null, calls: number, failed: number, empty: number, unknown: number, unjudged: number) => ({ tool, botName, calls, failed, empty, unknown, unjudged });
-    const html = render({ tools: { from: "2026-12-21", total: 6, tools: [tool("a", "bot1", 3, 0, 2, 1, 1), tool("b", null, 2, 0, 0, 2, 2), tool("c", "bot1", 3, 1, 0, 2, 0), tool("d", "bot1", 1, 1, 0, 0, 0), tool("e", "bot1", 2, 0, 0, 2, 0), tool(null, "bot1", 1, 0, 0, 0, 0)] } });
-    expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|no data|no data|2|", "c|bot1|3|1|no data|2|", "d|bot1|1|1|0|0|", "e|bot1|2|0|no data|2|", "a name that may be no tool|bot1|1|0|0|0|"]);
+    const html = render({ tools: { from: "2026-12-21", total: 6, clean: 0, undecided: 0, tools: [tool("a", "bot1", 3, 0, 2, 1, 1), tool("b", null, 2, 2, 0, 0, 0), tool("c", "bot1", 3, 1, 0, 2, 0), tool("d", "bot1", 1, 1, 0, 0, 0), tool("e", "bot1", 2, 0, 0, 2, 0), tool(null, "bot1", 1, 1, 0, 0, 0), tool("f", "bot1", 4, 0, 1, 3, 4)] } });
+    expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|2|0|0|", "c|bot1|3|1|no data|2|", "d|bot1|1|1|0|0|", "a name that may be no tool|bot1|1|1|0|0|", "f|bot1|4|no data|1|3|"]);
     expect(html).toContain("A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows.");
-    expect(html).toContain("The oldest call here is from 21 Dec.");
   });
 
   test("a read that fails is named and says so; the others still show", async () => {
     const report = await assembleUsageReport(CONFIG, { ...USAGE_DEPS, getActiveUsersPerWeek: async () => { throw new Error("down"); } });
-    expect([report.users, report.errors, report.tools]).toEqual([null, ["users"], { from: null, total: 0, tools: [] }]);
+    expect([report.users, report.errors, report.tools]).toEqual([null, ["users"], { from: null, total: 0, clean: 0, undecided: 0, tools: [] }]);
     expect(render(report).match(/This part could not be read/g)).toHaveLength(1);
+  });
+});
+
+describe("what is no turn", () => {
+  test("a `>` message to a peer agent, sent as the chat sends it; a question in the same thread is one", async () => {
+    const thread = await createThread("user-one", "bot1", "peer:ns/a-peer");
+    await getDb()`INSERT INTO messages (user_id, username, bot_name, role, content, thread_id, from_peer_id, created_at) VALUES ('user-one', 'a-peer', 'bot1', 'peer', 'hello', ${thread.id}, 'peer-1', now() - interval '1 second')`;
+    const sent: unknown[] = [];
+    const client = spyOn(hivemindManager, "getClient").mockReturnValue({ isConnected: true, sendMessage: (...a: unknown[]) => { sent.push(a[1]); return true; } } as never);
+    try {
+      const conversation = chatState.createConversation({ type: "web", botName: "bot1", userId: "user-one", username: "One" });
+      const res = await appAs("user", "user-one").request(`/chat/conversations/${conversation.id}/messages`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "> a-peer look at this", threadId: thread.id }),
+      });
+      expect([res.status, sent]).toEqual([202, ["look at this"]]);
+    } finally {
+      client.mockRestore();
+    }
+    const today = async () => { const r = JSON.parse(await read("/api/usage")) as UsageReport; return [r.turns!.days.at(-1)!.turns, r.users!.weeks.at(-1)!.users]; };
+    expect(await today()).toEqual([0, 1]);
+    await getDb()`INSERT INTO messages (user_id, username, bot_name, role, content, thread_id, created_at) VALUES ('user-one', 'One', 'bot1', 'user', 'Q', ${thread.id}, now() + interval '1 millisecond'), ('user-one', 'One', 'bot1', 'assistant', 'A', ${thread.id}, now() + interval '2 milliseconds')`;
+    expect(await today()).toEqual([1, 1]);
   });
 });
 

@@ -33,7 +33,8 @@ const as = (token: string) => ({ authorization: `Bearer ${token}` });
 const ASKER = "e2e-usage-asker";
 const OTHER = "e2e-usage-other";
 const BOT = "e2e-usage-bot";
-const TOOL = "a_long_tool_name_that_has_to_wrap_on_a_phone (knowledge)";
+const TOOL = "a_long_tool_name_that_has_to_wrap_on_a_phone_because_it_is_wider_than_one (knowledge)";
+const CLEAN_TOOL = "e2e_usage_tool_that_always_answers";
 const QUESTION = `How does <b>the usage page</b> count? ${randomUUID()}`;
 const TRACE = randomUUID();
 
@@ -63,12 +64,13 @@ test.beforeAll(async () => {
   await add(ASKER, "user", "An earlier question in the thread", 40);
   await add(ASKER, "assistant", "The answer could not be made. Try again.", 35, "failure:busy");
   await add(ASKER, "user", QUESTION, 30);
-  const answer = await add(ASKER, "assistant", "It counts **badly**.\n\n## The numbers\n\n- one\n- two\n\n| Week | Users | What it is |\n|---|---|---|\n| 51 | 12 | everybody who asked something that week |\n\n```\nselect count(*) from a_table_with_a_long_name where something = 'long enough to scroll'\n```", 25);
+  const answer = await add(ASKER, "assistant", "It counts **badly**.\n\n## The numbers\n\n- one\n\n  more of it\n- two\n\n### Per week\n\n| Week | Users | What it is |\n|---|---|---|\n| 51 | 12 | everybody who asked something that week |\n\n```\nselect count(*) from a_table_with_a_long_name where something = 'long enough to scroll'\n```\n\nOne paragraph.\n\n> A quote.\n\n1. first\n2. second\n\n---\n\n<Callout title=\"Note\">\nIn a box.\n\n### Inside\n\n- a list in it\n\n1. and another\n\nAnd after it.\n</Callout>\n\nThe last words.", 25);
   await add(OTHER, "user", "Someone else asks", 20);
   await sql`INSERT INTO message_feedback (message_id, user_id, bot_name, source, value) VALUES (${answer}, ${ASKER}, ${BOT}, 'web', -1)`;
   for (const output of ["ok", `{"error":"down"}`, `{"messages":[]}`]) {
     await sql`INSERT INTO traces (trace_id, parent_id, name, bot_name, attributes) VALUES (${TRACE}, ${randomUUID()}, ${TOOL}, ${BOT}, ${sql.json({ toolName: TOOL, output })})`;
   }
+  await sql`INSERT INTO traces (trace_id, parent_id, name, bot_name, attributes) VALUES (${TRACE}, ${randomUUID()}, ${CLEAN_TOOL}, ${BOT}, ${sql.json({ toolName: CLEAN_TOOL, output: "ok" })})`;
   conversation = `/usage/conversation/${thread!.id}`;
 
   texas = await new Promise<Server>((resolve) => {
@@ -137,6 +139,11 @@ test("an admin sees the numbers, follows a thumbs-down to its answer, and both v
   expect(Number(await today.nth(1).innerText())).toBeGreaterThanOrEqual(1);
   const tool = page.getByRole("table", { name: /^Tool calls/ }).getByRole("row", { name: TOOL });
   await expect(tool.locator("td")).toHaveText([BOT, "3", "1", "1", "0"]);
+  await expect(page.getByText(CLEAN_TOOL)).toHaveCount(0);
+  const help = page.getByText("can have two user ids");
+  await expect(help).toBeHidden();
+  await page.getByRole("button", { name: "What is this page?" }).click();
+  await expect(help).toBeVisible();
   const html = await page.content();
   for (const secret of [ASKER, "the usage page</b>", "&lt;b&gt;the usage page", "It counts"]) expect(html).not.toContain(secret);
 
@@ -148,7 +155,7 @@ test("an admin sees the numbers, follows a thumbs-down to its answer, and both v
   await expect(messages.nth(2)).toContainText(QUESTION);
   await expect(messages.nth(3)).toHaveId("answer");
   await expect(messages.nth(3).locator(".us-vote")).toBeVisible();
-  await expect(messages.nth(3).locator("strong")).toHaveText("badly");
+  await expect(messages.nth(3).locator("strong").first()).toHaveText("badly");
 
   await expect.poll(async () =>
     (await sql`SELECT metadata->>'audit' AS audit, metadata->>'owner' AS owner FROM activity_log
@@ -199,9 +206,76 @@ test("a link taken before a sweep still opens on its answer, though an earlier o
   await context.close();
 });
 
+/** What of the tables on `/usage` cannot be read: a cell outside its box, a heading or a bot's name broken inside a word, a heading's line. */
+const tableFaults = () => {
+  const faults: string[] = [];
+  for (const box of document.querySelectorAll(".us-scroll")) {
+    const name = box.closest("section")!.id;
+    const edge = box.getBoundingClientRect();
+    if (box.scrollWidth > box.clientWidth) faults.push(`${name}: ${box.scrollWidth - box.clientWidth} px wider than its box`);
+    for (const cell of box.querySelectorAll("th, td")) {
+      const r = cell.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      const t = text.getBoundingClientRect();
+      if (r.width === 0 || t.left < edge.left || t.right > Math.min(edge.right, r.right) + 0.5) faults.push(`${name}: "${cell.textContent}" is outside its box or its cell`);
+    }
+    for (const head of box.querySelectorAll("thead th")) {
+      const node = head.firstChild!;
+      for (const word of node.textContent!.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        if (range.getClientRects().length !== 1) faults.push(`${name}: "${word[0]}" is broken`);
+      }
+    }
+    const row = box.querySelector("thead tr")!;
+    const line = [row, row.lastElementChild!].map((el) => getComputedStyle(el)).filter((s) => s.borderBottomStyle === "solid" && !/, 0\)$/.test(s.borderBottomColor)).map((s) => s.borderBottomWidth);
+    if (line.join() !== "1px") faults.push(`${name}: the line under its headings is "${line.join()}"`);
+  }
+  return faults;
+};
+
+/** The space in px between two blocks of the answer with no text between them, and the height of a line. */
+const blockGaps = () => {
+  const answer = document.querySelector(".us-voted .us-md")!;
+  const gaps = [];
+  const headingAfterText = [];
+  const height = parseFloat(getComputedStyle(answer).lineHeight);
+  for (const root of [answer, answer.querySelector(".callout-body")!]) {
+    for (const block of root.children) {
+      const before = block.previousElementSibling;
+      const text = block.previousSibling;
+      if (/^H\d/.test(block.tagName) && text instanceof Text) {
+        const range = document.createRange();
+        range.selectNode(text);
+        // From the bottom of the text's line, which is higher than its letters.
+        const written = range.getBoundingClientRect();
+        headingAfterText.push(Math.abs(block.getBoundingClientRect().top - written.bottom - (height - written.height) / 2 - 14) < 1.5);
+      }
+      if (!before) continue;
+      const between = document.createRange();
+      between.setStartAfter(before);
+      between.setEndBefore(block);
+      if (!between.toString().trim()) gaps.push([before.tagName, block.tagName, Math.round(block.getBoundingClientRect().top - before.getBoundingClientRect().bottom)]);
+    }
+  }
+  const last = document.createRange();
+  last.selectNode(answer.lastChild!);
+  const box = answer.querySelector(".callout")!.getBoundingClientRect().bottom;
+  return {
+    gaps,
+    headingAfterText,
+    underHead: Math.round(answer.getBoundingClientRect().top - answer.previousElementSibling!.getBoundingClientRect().bottom),
+    itemParagraph: getComputedStyle(answer.querySelector("li > p")!).marginTop,
+    linesAfterBox: Math.round(([...last.getClientRects()].at(-1)!.top - box) / height),
+    line: Math.round(height),
+  };
+};
+
 test("both pages fit a phone, in light and dark", async ({ browser }) => {
   for (const colorScheme of ["light", "dark"] as const) {
-    for (const width of [390, 1280]) {
+    for (const width of [390, 768, 1280]) {
       const context = await browser.newContext({ extraHTTPHeaders: as("admin-token"), viewport: { width, height: 900 }, colorScheme });
       const page = await context.newPage();
       for (const [name, url] of [["usage", "/usage"], ["conversation", conversation]] as const) {
@@ -211,7 +285,22 @@ test("both pages fit a phone, in light and dark", async ({ browser }) => {
         expect(`${name} ${width} ${colorScheme}: ${wide}`).toBe(`${name} ${width} ${colorScheme}: 0`);
         const doc = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(`${name} ${width} ${colorScheme} page: ${doc}`).toBe(`${name} ${width} ${colorScheme} page: 0`);
+        if (name === "usage") {
+          expect.soft(await page.evaluate(tableFaults), `${width} ${colorScheme}`).toEqual([]);
+          await expect(page.getByRole("table", { name: /^Tool calls/ }).getByRole("row", { name: TOOL }).getByRole("cell")).toHaveText([BOT, "3", "1", "1", "0"]);
+          // On a phone the tool's name has the line to itself.
+          if (width === 390) expect((await page.getByRole("rowheader", { name: TOOL }).boundingBox())!.width).toBeGreaterThan(300);
+        } else {
+          // One empty line between two blocks; a heading has its own space.
+          const { line, ...space } = await page.evaluate(blockGaps);
+          expect.soft(space, `${width} ${colorScheme}`).toEqual({ underHead: 6, itemParagraph: "4.9px", linesAfterBox: 1, gaps: [["H3", "UL", 2], ["UL", "H4", 14], ["H4", "TABLE", 2], ["TABLE", "PRE", line], ["BLOCKQUOTE", "OL", line], ["OL", "HR", line], ["HR", "DIV", line], ["H4", "UL", 2], ["UL", "OL", line]], headingAfterText: [true, true] });
+        }
         if (process.env.USAGE_SHOTS) await page.screenshot({ path: path.join(process.env.USAGE_SHOTS, `${name}-${width}-${colorScheme}.png`), fullPage: true });
+      }
+      if (process.env.USAGE_SHOTS) {
+        await page.goto(`${BASE}/usage`);
+        await page.getByRole("button", { name: "What is this page?" }).click();
+        await page.screenshot({ path: path.join(process.env.USAGE_SHOTS, `help-${width}-${colorScheme}.png`) });
       }
       await context.close();
     }
