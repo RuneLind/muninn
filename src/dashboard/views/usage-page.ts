@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { markdownContentStyles } from "./components/doc-panel.ts";
 import { pageHeaderHtml, pageHeaderScript, pageHeaderStyles } from "./components/page-header.ts";
 import { escHtml } from "./components/escape.ts";
@@ -36,10 +36,12 @@ const UNREAD = `<p class="us-empty us-err">This part could not be read. The erro
 const noon = (day: string) => Date.parse(`${day}T12:00:00Z`);
 
 /** A bucket's number, or «no data» when every row it could rest on is older than what is kept.
+ *  A failure stored on a day before `from` shows that a part of that day is known.
  *  `from` is a day only: its time is when one person wrote. `deletedTo` is how far the deletion has come. */
 function cell(n: number, b: UsageBucket, from: string | null, deletedTo: number, flag = ""): string {
-  if (from === null || noon(from) >= b.endsAt) return NO_DATA;
-  const partial = noon(from) - b.startsAt > DAY_MS ? `since ${escHtml(shortDay(noon(from)))}` : deletedTo > b.startsAt ? "partly deleted" : "";
+  const before = from === null || noon(from) >= b.endsAt;
+  if (before && n === 0) return NO_DATA;
+  const partial = before ? "partly known" : noon(from) - b.startsAt > DAY_MS ? `since ${escHtml(shortDay(noon(from)))}` : deletedTo > b.startsAt ? "partly deleted" : "";
   return `<span class="us-num${flag}">${num(n)}</span>${partial && ` <span class="us-note">${partial}</span>`}`;
 }
 const deletedTo = (r: UsageReport) => (r.messageDays === null ? 0 : r.generatedAt - r.messageDays * DAY_MS);
@@ -66,10 +68,10 @@ function help(r: UsageReport, logged: boolean): string {
   const items: [string, string][] = [
     ["How far back.", `${kept}. A time with nothing kept reads «no data», not 0. Messages in a thread its owner deleted are not counted. Weeks run from Monday to Sunday, and days are Oslo's.`],
     ["Users.", "A person who writes from two places, such as the web and Telegram, can have two user ids and then counts as two. A question on a wiki page counts here, but not as a turn."],
-    ["Turns that are not seen as failed.", "A turn that ended with nothing stored: muninn was restarted in the middle of it (the question still counts), or a voice message could not be turned into text (not counted at all). An answer that was made but not delivered did not fail."],
-    ["Turns, day by day.", `A question just before midnight and its failure after it are on different days. On days older than the ${count(r.traceDays, "day")} a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many. A message sent on to another agent is no turn.`],
+    ["Turns that are not seen as failed.", "A turn that ended with nothing stored: muninn was restarted in the middle of it, or a voice message could not be turned into text (not counted at all). An answer that was made but not delivered did not fail."],
+    ["Turns, day by day.", `A question just before midnight and its failure after it are on different days. On days older than the ${count(r.traceDays, "day")} a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many. A message sent on to another agent is no turn. In a thread with another agent a question counts only once the bot has answered it or failed, and of several sent before that only the last one does.`],
     ["Thumbs-down.", "Only the vote of the person who asked counts, and only their newest vote on an answer. A vote is deleted with its message."],
-    ["Tools.", "Calls from chat and from background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing. A result counts as nothing when it is blank or an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name."],
+    ["Tools.", "Calls from chat and from background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing. A result counts as nothing when it is blank or only an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered, also one that found nothing and says so in another way. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name."],
   ];
   if (logged) items.push(["Your visits.", "A visit to this page is logged, and so is opening another person's conversation. Visits within five minutes count as one."]);
   return `<ul>${items.map(([what, text]) => `<li><strong>${what}</strong> ${text}</li>`).join("")}</ul>`;
@@ -235,13 +237,13 @@ const STYLES = `
     .us .pghdr-help li + li { margin-top: 6px; }
     .us-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 28px; align-items: start; }
     .us-sec { margin-top: 22px; min-width: 0; }
-    .us-sec h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); margin: 0; }
+    .us-sec h2 { ${SECTION_TITLE} margin: 0; }
     .us-sub { font-size: 12.5px; line-height: 1.5; color: var(--text-muted); margin: 5px 0 10px; max-width: 90ch; }
     .us-scroll { overflow-x: auto; background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 10px; }
     .us-scroll:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .us-table { width: 100%; border-collapse: collapse; font-size: 13px; }
     .us-table thead th {
-      text-align: left; padding: 8px 14px; font-size: 11px; font-weight: 600; color: var(--text-muted);
+      text-align: left; padding: 8px 14px; font-size: 12px; font-weight: 600; color: var(--text-muted);
       border-bottom: 1px solid var(--border-primary);
     }
     .us-table tbody th, .us-table td { padding: 7px 14px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; text-align: left; font-weight: 400; }
@@ -269,7 +271,7 @@ const STYLES = `
     .us-msg-user { background: var(--bg-surface); }
     .us-voted { border-color: var(--status-error); }
     .us-voted#answer { box-shadow: 0 0 0 1px var(--status-error); }
-    .us-msg .us-msg-head { font-size: 11.5px; font-weight: 400; color: var(--text-muted); margin: 0 0 6px; }
+    .us-msg .us-msg-head { font-size: 12px; font-weight: 400; color: var(--text-muted); margin: 0 0 6px; }
     .us-vote { color: var(--tone-err); font-weight: 600; }
     .us-md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
     /* As in the chat (chat-styles.ts, .web-content): the line breaks around a block are shown

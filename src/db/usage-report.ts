@@ -33,7 +33,8 @@ export interface ActiveUsersReport {
 export interface TurnsReport {
   /** The day of the oldest message kept; turns before it are unknown. */
   from: string | null;
-  /** The day from which a failed turn is known to have left its message; null when nothing says. */
+  /** The first day from which every failed turn is known to have left its message, null when nothing
+   *  says; a count on a day before it is only a part. */
   failedFrom: string | null;
   days: (UsageBucket & { turns: number; failed: number })[];
 }
@@ -50,18 +51,15 @@ async function oldestMessageDay(sql: Sql): Promise<string | null> {
   return first!.day as string | null;
 }
 
-/** The first day whose failed turns are known: the oldest message's on an instance made with code
- *  that stores them, else the first whole day after the upgrade; an older failure row is proof too. */
+/** The first day whose failed turns are all known: the oldest message's on an instance made with code
+ *  that stores them, else the first whole day after the upgrade or after the oldest failure row. */
 async function failuresKnownFrom(sql: Sql): Promise<string | null> {
   const [r] = await sql`
-    WITH first AS (SELECT min(created_at) AS at, min(created_at) FILTER (WHERE role = 'assistant' AND source LIKE ${FAILURE_SOURCE_PREFIX + "%"}) AS failed_at FROM messages)
-    SELECT to_char(least(
-      (SELECT CASE WHEN m.applied_at <= first.at THEN first.at AT TIME ZONE ${USAGE_TIME_ZONE}
-                   ELSE date_trunc('day', m.applied_at AT TIME ZONE ${USAGE_TIME_ZONE}) + interval '1 day' END
-       FROM schema_migrations m WHERE m.version = ${FAILURES_STORED_BY} AND first.at IS NOT NULL),
-      failed_at AT TIME ZONE ${USAGE_TIME_ZONE}), 'YYYY-MM-DD') AS day
-    FROM first`;
-  return r!.day as string | null;
+    SELECT to_char(CASE WHEN m.applied_at <= first.at THEN first.at AT TIME ZONE ${USAGE_TIME_ZONE}
+                        ELSE date_trunc('day', least(m.applied_at, first.failed_at) AT TIME ZONE ${USAGE_TIME_ZONE}) + interval '1 day' END, 'YYYY-MM-DD') AS day
+    FROM (SELECT min(created_at) AS at, min(created_at) FILTER (WHERE role = 'assistant' AND source LIKE ${FAILURE_SOURCE_PREFIX + "%"}) AS failed_at FROM messages) first
+    LEFT JOIN schema_migrations m ON m.version = ${FAILURES_STORED_BY} WHERE first.at IS NOT NULL`;
+  return (r?.day as string | null) ?? null;
 }
 
 /** Whether the failed turn `f` answered a person. A turn a peer agent or muninn itself started
@@ -83,16 +81,16 @@ const askedByPerson = (sql: Sql) => sql`CASE
     ORDER BY q.created_at DESC LIMIT 1), false)
   END`;
 
-/** Whether the bot ran a turn for the message `q`. A `>` message in a peer agent's thread goes to
- *  the peer only (`handlePeerOutbound`) and its row looks like a question's; no answer or failure
- *  under the person's name comes before their next message. A turn still running there is not counted yet. */
-const ranTurn = (sql: Sql) => sql`(
-  NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = q.thread_id AND starts_with(t.name, 'peer:'))
+/** Whether the question `q`, or the failure `f` of one, is a turn. A `>` message in a peer agent's thread
+ *  goes to the peer only (`handlePeerOutbound`) and its row looks like a question's. So there a question and
+ *  its end count when nothing under the person's name is between them, and a turn still running does not. */
+const isTurn = (sql: Sql, row: "q" | "f") => sql`(
+  NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = ${sql(row)}.thread_id AND starts_with(t.name, 'peer:'))
   OR coalesce((
-    SELECT n.role = 'assistant' FROM messages n
-    WHERE n.thread_id = q.thread_id AND n.username IS NOT DISTINCT FROM q.username AND n.created_at > q.created_at
+    SELECT n.role = ${row === "q" ? "assistant" : "user"} FROM messages n
+    WHERE n.thread_id = ${sql(row)}.thread_id AND n.username IS NOT DISTINCT FROM ${sql(row)}.username
       AND n.role IN ('user', 'assistant') AND (n.source IS NULL OR n.source LIKE ${FAILURE_SOURCE_PREFIX + "%"})
-    ORDER BY n.created_at LIMIT 1), false))`;
+      AND ${row === "q" ? sql`n.created_at > q.created_at ORDER BY n.created_at` : sql`n.created_at < f.created_at ORDER BY n.created_at DESC`} LIMIT 1), false))`;
 
 /** Distinct users who wrote at least one message, per week, oldest first. A wiki
  *  Discuss question counts; what a bot or a peer agent wrote does not. */
@@ -119,7 +117,7 @@ export async function getActiveUsersPerWeek(nowMs: number, weeks = 8): Promise<A
 /** Chat questions and failed turns per day, oldest first. A failed turn is the
  *  failure row it stored (`handleProcessError`), not its `activity_log` error: that
  *  one is also written when an answer was stored and only its delivery threw. Only
- *  a person's turn counts ({@link askedByPerson}, {@link ranTurn}). Wiki Discuss is in neither: it
+ *  a person's turn counts ({@link askedByPerson}, {@link isTurn}). Wiki Discuss is in neither: it
  *  writes no failure row. */
 export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsReport> {
   return withStatementTimeout(BOUND, async (sql) => {
@@ -132,14 +130,14 @@ export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsRep
         SELECT date_trunc('day', q.created_at AT TIME ZONE ${USAGE_TIME_ZONE}) AS d, count(*)::int AS turns
         FROM messages q
         WHERE q.role = 'user' AND q.source IS NULL AND q.created_at >= (SELECT min(starts_at) FROM days)
-          AND ${ranTurn(sql)}
+          AND ${isTurn(sql, "q")}
         GROUP BY 1
       ), failures AS (
         SELECT date_trunc('day', f.created_at AT TIME ZONE ${USAGE_TIME_ZONE}) AS d, count(*)::int AS failed
         FROM messages f
         WHERE f.role = 'assistant' AND f.source LIKE ${FAILURE_SOURCE_PREFIX + "%"}
           AND f.created_at >= (SELECT min(starts_at) FROM days)
-          AND ${askedByPerson(sql)}
+          AND ${askedByPerson(sql)} AND ${isTurn(sql, "f")}
         GROUP BY 1
       )
       SELECT to_char(d, 'YYYY-MM-DD') AS day, starts_at, ends_at, coalesce(turns, 0) AS turns, coalesce(failed, 0) AS failed

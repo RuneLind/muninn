@@ -151,10 +151,11 @@ describe("the page", () => {
     expect([html.replace(/as of [^<]*/, "").includes(clock), data.includes(clock)]).toEqual([false, false]);
 
     const day = oslo({ year: "numeric", month: "2-digit", day: "2-digit" });
+    const next = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Oslo" }).format(at.getTime() + 86_400_000); // a stored failure is proof from the day after it
     const href = `/usage/conversation/${t.threadId}?answer=${createHash("sha256").update(`usage-answer:${t.id}`).digest("hex").slice(0, 32)}#answer`;
     const r = JSON.parse(data) as UsageReport;
     expect(r.thumbsDown).toEqual({ total: 1, answers: [{ botName: "bot1", votedOn: day, conversation: href }] });
-    expect([r.users!.from, r.turns!.from, r.turns!.failedFrom, r.tools!.from]).toEqual([day, day, day, day]);
+    expect([r.users!.from, r.turns!.from, r.turns!.failedFrom, r.tools!.from]).toEqual([day, day, next, day]);
     expect(html).toContain(`<a href="${href}" aria-label="Open the conversation with bot1, voted ${oslo({ day: "numeric", month: "short" }, "en-GB")}">Open</a>`);
     const conversation = await read(`/usage/conversation/${t.threadId}`);
     expect(conversation).toContain("the private question");
@@ -363,6 +364,10 @@ describe("what a number may claim", () => {
       "Fri 18 Dec|no data|no data|",
     ]);
     expect(html).toContain("Failed turns are known from 20 Dec 2026.");
+    // A failure stored on the day of the upgrade: what failed before it that day is not known.
+    const upgraded = render({ turns: { from: "2026-12-19", failedFrom: "2026-12-21", days: [day(-2, 5, 0), day(-1, 4, 1), day(0, 2, 0)] } });
+    expect(cells(upgraded, "turns")).toEqual(["Mon 21 Dec|2|0|", "Sun 20 Dec|4|1 partly known|", "Sat 19 Dec|5|no data|"]);
+    expect(upgraded).toContain("Failed turns are known from 21 Dec 2026.");
     expect(render({ turns: { from: "2026-12-21", failedFrom: "2026-12-21", days: [] } })).not.toContain("Failed turns are known");
     const never = render({ turns: { from: "2026-12-19", failedFrom: null, days: [day(0, 5, 0)] } });
     expect(cells(never, "turns")).toEqual(["Mon 21 Dec|5|no data|"]);
@@ -408,7 +413,10 @@ describe("what a number may claim", () => {
     const tool = (tool: string | null, botName: string | null, calls: number, failed: number, empty: number, unknown: number, unjudged: number) => ({ tool, botName, calls, failed, empty, unknown, unjudged });
     const html = render({ tools: { from: "2026-12-21", total: 6, clean: 0, undecided: 0, tools: [tool("a", "bot1", 3, 0, 2, 1, 1), tool("b", null, 2, 2, 0, 0, 0), tool("c", "bot1", 3, 1, 0, 2, 0), tool("d", "bot1", 1, 1, 0, 0, 0), tool("e", "bot1", 2, 0, 0, 2, 0), tool(null, "bot1", 1, 1, 0, 0, 0), tool("f", "bot1", 4, 0, 1, 3, 4)] } });
     expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|2|0|0|", "c|bot1|3|1|no data|2|", "d|bot1|1|1|0|0|", "a name that may be no tool|bot1|1|1|0|0|", "f|bot1|4|no data|1|3|"]);
-    expect(html).toContain("A result counts as nothing when it is blank or an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered.");
+    expect(html).toContain("A result counts as nothing when it is blank or only an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered, also one that found nothing and says so in another way.");
+    // In a peer agent's thread a question cut off by a restart, or still running, does not count.
+    expect(html).toContain("muninn was restarted in the middle of it, or a voice message");
+    expect(html).toContain("In a thread with another agent a question counts only once the bot has answered it or failed, and of several sent before that only the last one does.");
   });
 
   test("a read that fails is named and says so; the others still show", async () => {

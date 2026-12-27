@@ -118,6 +118,13 @@ describe("turns per day", () => {
     expect((await getTurnsPerDay(Date.now(), 1)).days[0]!.failed).toBe(1);
   });
 
+  /** Gives a failed turn's message the trace of a person's turn. */
+  const asked = async (id: string) => {
+    const traceId = crypto.randomUUID();
+    await saveSpan({ id: crypto.randomUUID(), parentId: null, traceId, name: "db_save_user", kind: "span", startedAt: new Date() });
+    await getDb()`UPDATE messages SET trace_id = ${traceId} WHERE id = ${id}`;
+  };
+
   // A trace is kept 7 days: without one the rows of the thread say whose turn failed.
   test.each<[string, ("q" | "answer" | "fail" | "peer" | "peer-answer" | "peer-fail" | "seeded")[], number]>([
     ["a person's turn", ["q", "fail"], 1],
@@ -145,24 +152,31 @@ describe("turns per day", () => {
     expect((await getTurnsPerDay(now, 2)).days[0]!.failed).toBe(failed);
   });
 
-  test.each<[string, string, ("q" | "answer" | "fail" | "peer" | "peer-answer" | "alert")[], number]>([
-    ["sent to the peer, which answers", "peer:ns/a", ["q", "peer", "peer-answer"], 0],
-    ["asked of the bot", "peer:ns/a", ["q", "answer"], 1],
-    ["asked of the bot, which failed", "peer:ns/a", ["q", "fail"], 1],
-    ["asked of the bot while a peer writes", "peer:ns/a", ["q", "peer", "peer-answer", "alert", "answer"], 1],
-    ["one sent to the peer, then one asked of the bot", "peer:ns/a", ["q", "q", "answer"], 1],
-    ["only an alert after it", "peer:ns/a", ["q", "alert"], 0],
-    ["the same rows in a thread of another kind", "about peer:ns/a", ["q", "peer", "peer-answer"], 1],
-  ])("a message in a peer agent's thread is a turn when the bot ran one: %s", async (_, name, rows, turns) => {
+  test.each<[string, string, ("q" | "answer" | "fail" | "peer" | "peer-answer" | "alert")[], [turns: number, failed: number]]>([
+    ["sent to the peer, which answers", "peer:ns/a", ["q", "peer", "peer-answer"], [0, 0]],
+    ["asked of the bot", "peer:ns/a", ["q", "answer"], [1, 0]],
+    ["asked of the bot, which failed", "peer:ns/a", ["q", "fail"], [1, 1]],
+    ["asked of the bot while a peer writes", "peer:ns/a", ["q", "peer", "peer-answer", "alert", "answer"], [1, 0]],
+    ["the same, and it failed", "peer:ns/a", ["q", "peer", "peer-answer", "alert", "fail"], [1, 1]],
+    ["one sent to the peer, then one asked of the bot", "peer:ns/a", ["q", "q", "answer"], [1, 0]],
+    ["two before the first reply, both failed", "peer:ns/a", ["q", "q", "fail", "fail"], [1, 1]],
+    ["two before the first reply, the second failed", "peer:ns/a", ["q", "q", "answer", "fail"], [1, 0]],
+    ["a failure whose question is deleted", "peer:ns/a", ["fail"], [0, 0]],
+    ["only an alert after it", "peer:ns/a", ["q", "alert"], [0, 0]],
+    ["the same rows in a thread of another kind", "about peer:ns/a", ["q", "peer", "peer-answer"], [1, 0]],
+    ["two that both failed in a thread of another kind", "about peer:ns/a", ["q", "q", "fail", "fail"], [2, 2]],
+  ])("a message in a peer agent's thread is a turn, and can fail, when the bot ran one: %s", async (_, name, rows, counted) => {
     const t = await createThread("u1", "bot1", name);
     const other = await createThread("u1", "bot1", "peer:ns/b");
     for (const [i, kind] of rows.entries()) {
       const what = kind === "q" ? {} : kind === "peer" ? { role: "peer", name: "a-peer" } : kind === "peer-answer" ? { role: "assistant", name: "a-peer" }
         : kind === "alert" ? { role: "assistant", source: "watcher:email" } : kind === "fail" ? FAILED : { role: "assistant" };
-      await message(`2026-12-25T09:00:0${i}Z`, { thread: t.id, ...what });
+      const id = await message(`2026-12-25T09:00:0${i}Z`, { thread: t.id, ...what });
+      if (kind === "fail") await asked(id);
     }
     await message("2026-12-25T09:00:09Z", { thread: other.id, role: "assistant" });
-    expect((await getTurnsPerDay(now, 2)).days[0]!.turns).toBe(turns);
+    const day = (await getTurnsPerDay(now, 2)).days[0]!;
+    expect([day.turns, day.failed]).toEqual(counted);
   });
 
   test("the trace decides while it is kept; one whose first spans are gone does not", async () => {
@@ -222,14 +236,17 @@ describe("turns per day", () => {
       expect(await read()).toEqual(["2026-12-24", "2026-12-25"]);
     });
 
-    test("an older failure row is earlier proof, and the only one where the migration is not recorded", async () => {
+    test("a failure row before that day is earlier proof, from the next whole day; its own day keeps its count", async () => {
       await message("2026-12-10T10:00:00Z");
       await applied(null);
       expect(await read()).toEqual(["2026-12-10", null]);
-      await message("2026-12-20T23:30:00Z", FAILED);
-      expect(await read()).toEqual(["2026-12-10", "2026-12-21"]);
+      await message("2026-12-20T23:30:00Z", FAILED); // the 21st in Oslo
+      expect(await read()).toEqual(["2026-12-10", "2026-12-22"]);
       await applied("2026-12-22T10:00:00Z");
-      expect(await read()).toEqual(["2026-12-10", "2026-12-21"]);
+      expect(await read()).toEqual(["2026-12-10", "2026-12-22"]);
+      await applied("2026-12-21T12:00:00Z");
+      expect(await read()).toEqual(["2026-12-10", "2026-12-22"]);
+      expect((await getTurnsPerDay(now, 6)).days[0]).toMatchObject({ day: "2026-12-21", failed: 1 });
       await applied("2026-12-15T10:00:00Z");
       expect(await read()).toEqual(["2026-12-10", "2026-12-16"]);
     });
