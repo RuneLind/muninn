@@ -5,7 +5,6 @@
  */
 import type { Config } from "../config.ts";
 import {
-  CONVERSATION_PAGE_SIZE,
   getActiveUsersPerWeek,
   getThumbsDownAnswers,
   getToolOutcomes,
@@ -37,11 +36,8 @@ export const USAGE_DEPS = { getActiveUsersPerWeek, getTurnsPerDay, getThumbsDown
 export type UsageDeps = typeof USAGE_DEPS;
 export type UsageConfig = Pick<Config, "chatTextRetention" | "tracingRetentionDays">;
 
-/** The address of a conversation's page, at the message on `position`. */
-export function conversationHref(threadId: string, position: number): string {
-  const page = Math.ceil(position / CONVERSATION_PAGE_SIZE);
-  return `/usage/conversation/${threadId}${page > 1 ? `?page=${page}` : ""}#m${position}`;
-}
+/** The address of a conversation's page at one answer. It names no page: the server finds the answer when the link is opened. */
+const conversationHref = (threadId: string, answer: string) => `/usage/conversation/${threadId}?answer=${answer}#answer`;
 
 export async function assembleUsageReport(config: UsageConfig, deps: UsageDeps = USAGE_DEPS, nowMs = Date.now()): Promise<UsageReport> {
   const errors: string[] = [];
@@ -67,7 +63,7 @@ export async function assembleUsageReport(config: UsageConfig, deps: UsageDeps =
     turns,
     thumbsDown: votes && {
       total: votes.total,
-      answers: votes.answers.map(({ botName, votedOn, threadId, position }) => ({ botName, votedOn, conversation: threadId && conversationHref(threadId, position) })),
+      answers: votes.answers.map(({ botName, votedOn, threadId, answer }) => ({ botName, votedOn, conversation: threadId && conversationHref(threadId, answer) })),
     },
     tools,
     errors,

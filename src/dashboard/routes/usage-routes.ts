@@ -35,12 +35,13 @@ export function registerUsageRoutes(app: Hono, config: Config): void {
     const threadId = c.req.param("threadId");
     if (!isValidUuid(threadId)) return missing();
     try {
-      const page = Number(c.req.query("page") ?? 1);
-      const conversation = await getRatedConversation(threadId, Number.isSafeInteger(page) ? page : 1);
+      const answer = c.req.query("answer") || undefined;
+      const page = Number(c.req.query("page") || NaN);
+      const conversation = await getRatedConversation(threadId, { answer, page: Number.isSafeInteger(page) ? page : undefined });
       if (!conversation) return missing();
       // Writes the audit row when an admin reads another person's thread.
       if (!(await requireOwnedResource(c, "thread", threadId)).ok) return missing();
-      return c.html(renderConversationPage(conversation, role), 200, NO_STORE);
+      return c.html(renderConversationPage(conversation, role, answer), 200, NO_STORE);
     } catch (err) {
       log.error("Usage page: a conversation was not read: {error}", { error: loggedError(err) });
       return c.html(renderConversationMissing(role, true), 500, NO_STORE);

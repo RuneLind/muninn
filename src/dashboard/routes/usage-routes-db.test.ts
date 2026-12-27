@@ -3,6 +3,7 @@
  * the real zone middleware and the real ownership guard.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import type { Config } from "../../config.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
@@ -18,7 +19,7 @@ import type { AuthRole } from "../../auth/role.ts";
 import type { Identity } from "../../auth/introspect.ts";
 import { createChatRoutes } from "../../chat/routes.ts";
 import { createDashboardRoutes } from "../routes.ts";
-import { assembleUsageReport, conversationHref, USAGE_DEPS, type UsageReport } from "../usage-report.ts";
+import { assembleUsageReport, USAGE_DEPS, type UsageReport } from "../usage-report.ts";
 import { renderConversationPage, renderUsagePage } from "../views/usage-page.ts";
 
 setupTestDb();
@@ -146,14 +147,14 @@ describe("the page", () => {
     expect([html.replace(/as of [^<]*/, "").includes(clock), data.includes(clock)]).toEqual([false, false]);
 
     const day = oslo({ year: "numeric", month: "2-digit", day: "2-digit" });
-    const href = `/usage/conversation/${t.threadId}#m2`;
+    const href = `/usage/conversation/${t.threadId}?answer=${createHash("sha256").update(`usage-answer:${t.id}`).digest("hex").slice(0, 32)}#answer`;
     const r = JSON.parse(data) as UsageReport;
     expect(r.thumbsDown).toEqual({ total: 1, answers: [{ botName: "bot1", votedOn: day, conversation: href }] });
     expect([r.users!.from, r.turns!.from, r.turns!.failedFrom, r.tools!.from]).toEqual([day, day, day, day]);
     expect(html).toContain(`<a href="${href}" aria-label="Open the conversation with bot1, voted ${oslo({ day: "numeric", month: "short" }, "en-GB")}">Open</a>`);
     const conversation = await read(`/usage/conversation/${t.threadId}`);
     expect(conversation).toContain("the private question");
-    expect(conversation).toMatch(/id="m2">\s*<h2 class="us-msg-head">Answer · [^<]*<span class="us-vote">/);
+    expect(conversation).toMatch(/<article class="us-msg us-voted">\s*<h2 class="us-msg-head">Answer · [^<]*<span class="us-vote">/);
   });
 
   test("bot and tool names are escaped", async () => {
@@ -176,10 +177,8 @@ describe("the page", () => {
     expect(html.split("&lt;img src=x").length - 1).toBe(6);
   });
 
-  test("a long conversation links to its other pages, and a vote on a later page links there", () => {
-    expect(conversationHref("t", 200)).toBe("/usage/conversation/t#m200");
-    expect(conversationHref("t", 201)).toBe("/usage/conversation/t?page=2#m201");
-    const links = (page: number, pages: number) => [...renderConversationPage({ botName: "b", messages: [], page, pages }, null).matchAll(/href="\?page=(\d+)"/g)].map((m) => m[1]);
+  test("a long conversation links to its other pages", () => {
+    const links = (page: number, pages: number) => [...renderConversationPage({ botName: "b", startedAt: 0, oldestAt: 0, messages: [], page, pages, votedPages: [], answerPage: null }, null).matchAll(/href="\?page=(\d+)"/g)].map((m) => m[1]);
     expect([links(1, 1), links(1, 3), links(2, 3), links(3, 3)]).toEqual([[], ["2", "2"], ["1", "3", "1", "3"], ["2", "2"]]);
   });
 
@@ -200,6 +199,120 @@ describe("the page", () => {
     for (const id of named) expect(html).toContain(`<h2 id="${id}">`);
     expect(html).toContain("can have two user ids and then counts as two");
     expect(html).toContain("A chat turn that failed stores no tool calls");
+  });
+});
+
+describe("the link from a thumbs-down", () => {
+  const T0 = Date.UTC(2026, 10, 2, 9); // 2 November, 10:00 in Oslo
+  /** A thread of `user-one` started at T0 whose messages are a minute apart; a content starting with "Q" is a question, a `👎` one is voted down. */
+  async function talk(contents: string[], startedAt = T0, firstAt = T0): Promise<string> {
+    const { id } = await createThread("user-one", "bot1", `t ${crypto.randomUUID()}`);
+    await getDb()`UPDATE threads SET created_at = ${new Date(startedAt)} WHERE id = ${id}`;
+    await getDb()`INSERT INTO messages (user_id, bot_name, role, content, thread_id, created_at)
+      SELECT 'user-one', 'bot1', CASE WHEN c LIKE 'Q%' THEN 'user' ELSE 'assistant' END, c, ${id}, ${new Date(firstAt)}::timestamptz + (n - 1) * interval '1 minute'
+      FROM unnest(${contents}::text[]) WITH ORDINALITY AS u(c, n)`;
+    await getDb()`INSERT INTO message_feedback (message_id, user_id, source, value, updated_at)
+      SELECT id, 'user-one', 'web', -1, created_at FROM messages WHERE thread_id = ${id} AND content LIKE '👎%'`;
+    return id;
+  }
+  /** What the retention sweep leaves: the oldest `n` are gone. */
+  const sweep = (threadId: string, n: number) =>
+    getDb()`DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id = ${threadId} ORDER BY created_at LIMIT ${n})`;
+  /** The links on `/usage`, the oldest vote first. */
+  const links = async () => (JSON.parse(await read("/api/usage")) as UsageReport).thumbsDown!.answers.map((a) => a.conversation!).reverse();
+  const text = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  /** The message a browser scrolls to: the one that holds the first element with the fragment's id. */
+  async function landsOn(href: string): Promise<string | null> {
+    const html = await read(href.split("#")[0]!);
+    const at = html.indexOf(` id="${href.split("#")[1]}"`);
+    if (at < 0) return null;
+    const from = html.lastIndexOf("<article", at);
+    return from < 0 ? "not a message" : text(html.slice(from, html.indexOf("</article>", at))).match(/(Q|👎 A|A)\d+/)![0];
+  }
+  const long = (n: number, voted: number[]) => Array.from({ length: n }, (_, i) => voted.includes(i + 1) ? `👎 A${i + 1}` : i % 2 ? `A${i + 1}` : `Q${i + 1}`);
+
+  test("reaches its own answer after older messages are swept and newer ones added, or says the answer is gone", async () => {
+    const id = await talk(long(8, [4, 6]));
+    const [first, second] = await links();
+    expect([await landsOn(first!), await landsOn(second!)]).toEqual(["👎 A4", "👎 A6"]);
+    // Both votes are on the page, one of them is the link's.
+    expect(await read(first!.split("#")[0]!)).toMatch(/^(?:(?!the answer you opened)[^])*👎 thumbs-down<\/span> · the answer you opened<\/h2>(?:(?!the answer you opened)[^])*👎 A4(?:(?!the answer you opened)[^])*$/);
+    await sweep(id, 2);
+    await getDb()`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES ('user-one', 'bot1', 'user', 'Q99', ${id})`;
+    expect([await landsOn(first!), await landsOn(second!)]).toEqual(["👎 A4", "👎 A6"]);
+    await sweep(id, 2);
+    expect([await landsOn(first!), await landsOn(second!)]).toEqual([null, "👎 A6"]);
+    expect(text(await read(first!.split("#")[0]!))).toContain("The answer you opened is not here any more: it is deleted, or its thumbs-down is taken back.");
+    expect(await read(second!.split("#")[0]!)).not.toContain("not here any more");
+    // The vote taken back instead of the answer deleted; another one still opens the conversation.
+    await getDb()`INSERT INTO message_feedback (message_id, user_id, source, value) SELECT id, 'user-one', 'web', -1 FROM messages WHERE thread_id = ${id} AND content = 'A8'`;
+    await getDb()`DELETE FROM message_feedback WHERE message_id = (SELECT id FROM messages WHERE thread_id = ${id} AND content = '👎 A6')`;
+    expect(await landsOn(second!)).toBeNull();
+    expect(text(await read(second!.split("#")[0]!))).toContain("not here any more");
+    await getDb()`DELETE FROM message_feedback`;
+    expect(text(await read(second!.split("#")[0]!))).toContain("The conversation or the answer is deleted, the vote is taken back, or the link is wrong.");
+  });
+
+  test("finds the page its answer is on, whatever page that was before", async () => {
+    const id = await talk(long(210, [150, 204]));
+    const [first, second] = await links();
+    expect([await landsOn(first!), await landsOn(second!)]).toEqual(["👎 A150", "👎 A204"]);
+    await sweep(id, 10);
+    expect([await landsOn(first!), await landsOn(second!)]).toEqual(["👎 A150", "👎 A204"]);
+  });
+
+  test("no id a message brings is one of the page's own or another message's, and its own links still work", async () => {
+    const ids = `<Fold id="m4" title="F">\nx\n</Fold>\n\n<Fold id="answer" title="F">\nx\n</Fold>\n\n<Fold id="themetoggle" title="F">\nx\n</Fold>\n\n<DecisionLog>\n- **m2** chosen\n- **D3** instead of [m2](#m2)\n</DecisionLog>`;
+    await talk(["Q1", `A2 ${ids}`.replace(" ", "\n\n"), "Q3", `👎 A4\n\n${ids}`]);
+    const [href] = await links();
+    expect(await landsOn(href!)).toBe("👎 A4");
+    const html = await read(href!.split("#")[0]!);
+    const all = [...html.matchAll(/<[a-z][^>]*? id="([^"]*)"/g)].map((m) => m[1]!);
+    expect(all.filter((x, i) => all.indexOf(x) !== i)).toEqual([]);
+    const articles = html.split("<article").slice(1).map((a) => a.split("</article>")[0]!);
+    const within = articles.map((a) => [...a.matchAll(/href="#([^"]*)"/g)].map((m) => a.includes(` id="${m[1]}"`)));
+    expect(within).toEqual([[], [true, true, true], [], [true, true, true]]);
+  });
+
+  test("the page says from when its messages are, and that older ones are deleted", async () => {
+    const id = await talk(long(6, [6]));
+    const [href] = await links();
+    const page = async () => text(await read(href!.split("#")[0]!));
+    expect(await page()).not.toContain("is deleted");
+    expect(await page()).not.toContain("Answers with a thumbs-down are on");
+    expect((await page()).split("the answer you opened")).toHaveLength(2);
+    await sweep(id, 3);
+    expect(await page()).toContain("The conversation was started 2 Nov 2026 10:00. The oldest message kept is from 2 Nov 2026 10:03; anything written before it is deleted.");
+    await getDb()`UPDATE threads SET created_at = ${new Date(T0 + 86_400_000)} WHERE id = ${id}`;
+    expect(await page()).not.toContain("was started");
+    expect(await page()).toContain("The oldest message kept is from 2 Nov 2026 10:03;");
+    const usage = text(await read("/usage"));
+    expect(usage).not.toContain("the whole conversation");
+    expect(usage).toContain("The link opens what is kept of the conversation, at that answer.");
+  });
+
+  test("a conversation of more than one page says which pages have a thumbs-down and where the opened answer is", async () => {
+    const id = await talk(long(450, [204, 410]));
+    const [first] = await links();
+    const path = first!.split("#")[0]!;
+    const base = `/usage/conversation/${id}`;
+    const says = "The answer you opened is on page 2 . Answers with a thumbs-down are on page 2 and page 3 .";
+    expect(text(await read(path))).toContain(says);
+    const third = await read(path)
+      .then((html) => [...html.matchAll(/<a href="([^"]*)">Newer messages/g)][0]![1]!.replaceAll("&amp;", "&"));
+    const next = await read(base + third);
+    expect(text(next)).toContain("Page 3 of 3");
+    expect(text(next)).toContain(says);
+    const back = next.match(/you opened is on <a href="([^"]*)"/)![1]!;
+    expect(await landsOn(base + back)).toBe("👎 A204");
+    const plain = text(await read(base));
+    expect(plain).toContain("Page 1 of 3");
+    expect(plain).toContain("Answers with a thumbs-down are on page 2 and page 3 .");
+    expect(plain).not.toContain("you opened");
+    // The address goes into the pager's links.
+    const odd = await read(`${base}?answer=${encodeURIComponent(EVIL)}`);
+    expect(odd).not.toContain("<img src=x");
+    expect(odd).toContain(`<a href="?answer=${encodeURIComponent(EVIL)}&amp;page=2">Newer messages`);
   });
 });
 

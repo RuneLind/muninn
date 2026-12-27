@@ -89,7 +89,7 @@ function turnsSection(r: UsageReport): string {
 function thumbsSection(r: UsageReport, logged: boolean): string {
   const v = r.thumbsDown;
   const more = v && v.total > v.answers.length ? ` The newest ${num(v.answers.length)} of ${num(v.total)} are shown.` : "";
-  const note = `The newest vote first. Only the vote of the person who asked counts. A vote is deleted with its message.${more} The link opens the whole conversation.` +
+  const note = `The newest vote first. Only the vote of the person who asked counts. A vote is deleted with its message.${more} The link opens what is kept of the conversation, at that answer.` +
     (logged ? " A visit to this page is logged, and so is opening another person's conversation; visits within five minutes count as one." : "");
   const body = !v ? UNREAD
     : v.answers.length === 0 ? `<p class="us-empty">No thumbs-down on any message that is still kept.</p>`
@@ -135,20 +135,44 @@ const SENDER: Record<ConversationSender, string> = {
 };
 const BACK = `<p class="us-back"><a href="/usage#thumbs-down">← Usage</a></p>`;
 
-/** One conversation, read-only. Only the bot's own text is formatted; `formatAnswerHtml` escapes what is in it. */
-export function renderConversationPage(t: RatedConversation, role: AuthRole | null): string {
+/** Text a bot wrote can bring ids (a fold, a decision), each once per text; a `prefix` per
+ *  message keeps them apart from the page's own and from other messages', and its links follow. */
+function withOwnIds(html: string, prefix: string): string {
+  return new HTMLRewriter()
+    .on("[id]", { element: (el) => void el.setAttribute("id", prefix + el.getAttribute("id")) })
+    .on('a[href^="#"]', { element: (el) => void el.setAttribute("href", `#${prefix}${el.getAttribute("href")!.slice(1)}`) })
+    .transform(html);
+}
+
+/** What the page does not show: messages older than the oldest one kept, and where on other pages the votes are. */
+function conversationNotes(t: RatedConversation, answer: string | undefined, href: (page?: number) => string): string {
+  const pageLink = (n: number, to = href(n)) => `<a href="${to}">page ${n}</a>`;
+  const [started, oldest] = [whenFull(t.startedAt), whenFull(t.oldestAt)];
+  const notes = [
+    answer !== undefined && t.answerPage === null ? "<strong>The answer you opened is not here any more: it is deleted, or its thumbs-down is taken back.</strong> Another answer in this conversation has one." : "",
+    started === oldest ? "" : `${t.startedAt < t.oldestAt ? `The conversation was started ${escHtml(started)}. ` : ""}The oldest message kept is from ${escHtml(oldest)}; anything written before it is deleted.`,
+    t.pages === 1 ? "" : (t.answerPage === null ? "" : `The answer you opened is on ${pageLink(t.answerPage, `${href()}#answer`)}. `) +
+      `Answers with a thumbs-down are on ${t.votedPages.map((n) => pageLink(n)).join(" and ")}.`,
+  ];
+  return notes.filter(Boolean).map((n) => `<p class="us-sub">${n}</p>`).join("");
+}
+
+/** One conversation, read-only; `answer` is the one the link is for. Only the bot's own text is formatted; `formatAnswerHtml` escapes what is in it. */
+export function renderConversationPage(t: RatedConversation, role: AuthRole | null, answer?: string): string {
+  const href = (page?: number) => "?" + [answer === undefined ? "" : `answer=${encodeURIComponent(answer)}`, page === undefined ? "" : `page=${page}`].filter(Boolean).join("&amp;");
   const pager = t.pages === 1 ? "" : `<nav class="us-pager" aria-label="Pages of the conversation">` +
-    `${t.page > 1 ? `<a href="?page=${t.page - 1}">← Older messages</a>` : ""}<span>Page ${t.page} of ${t.pages}</span>` +
-    `${t.page < t.pages ? `<a href="?page=${t.page + 1}">Newer messages →</a>` : ""}</nav>`;
+    `${t.page > 1 ? `<a href="${href(t.page - 1)}">← Older messages</a>` : ""}<span>Page ${t.page} of ${t.pages}</span>` +
+    `${t.page < t.pages ? `<a href="${href(t.page + 1)}">Newer messages →</a>` : ""}</nav>`;
   const rows = t.messages.map((m) => {
     const byBot = m.sender === "bot" || m.sender === "proactive";
-    const body = byBot ? `<div class="us-md">${formatAnswerHtml(m.content)}</div>` : `<p class="us-plain">${escHtml(m.content)}</p>`;
-    return `<article class="us-msg${m.sender === "user" ? " us-msg-user" : ""}${m.thumbsDown ? " us-voted" : ""}" id="m${m.position}">
-      <h2 class="us-msg-head">${SENDER[m.sender]} · ${escHtml(whenFull(m.createdAt))}${m.thumbsDown ? ` · <span class="us-vote">👎 thumbs-down</span>` : ""}</h2>${body}</article>`;
+    const body = byBot ? `<div class="us-md">${withOwnIds(formatAnswerHtml(m.content), `m${m.position}-`)}</div>` : `<p class="us-plain">${escHtml(m.content)}</p>`;
+    return `<article class="us-msg${m.sender === "user" ? " us-msg-user" : ""}${m.thumbsDown ? " us-voted" : ""}"${m.linked ? ` id="answer"` : ""}>
+      <h2 class="us-msg-head">${SENDER[m.sender]} · ${escHtml(whenFull(m.createdAt))}${m.thumbsDown ? ` · <span class="us-vote">👎 thumbs-down</span>` : ""}${m.linked ? " · the answer you opened" : ""}</h2>${body}</article>`;
   });
   return shell("Conversation", role, `
     ${BACK}
     ${pageHeaderHtml({ title: "Conversation with a thumbs-down", metaHtml: `${escHtml(t.botName)} · read-only · Oslo time` })}
+    ${conversationNotes(t, answer, href)}
     ${pager}${rows.join("\n")}${pager}`);
 }
 
@@ -157,7 +181,7 @@ export function renderConversationMissing(role: AuthRole | null, failed = false)
   return shell("Conversation", role, `
     ${BACK}
     ${pageHeaderHtml({ title: failed ? "The conversation could not be read" : "Nothing here" })}
-    <p class="us-sub">${failed ? "The error is in the log." : "The conversation is deleted, the vote is taken back, or the link is wrong."}</p>`);
+    <p class="us-sub">${failed ? "The error is in the log." : "The conversation or the answer is deleted, the vote is taken back, or the link is wrong."}</p>`);
 }
 
 function shell(title: string, role: AuthRole | null, body: string): string {
@@ -212,6 +236,7 @@ const STYLES = `
     .us-msg { border: 1px solid var(--border-primary); border-radius: 10px; padding: 10px 14px; margin-top: 10px; background: var(--bg-panel); scroll-margin-top: 80px; }
     .us-msg-user { background: var(--bg-surface); }
     .us-voted { border-color: var(--status-error); }
+    .us-voted#answer { box-shadow: 0 0 0 1px var(--status-error); }
     .us-msg .us-msg-head { font-size: 11.5px; font-weight: 400; color: var(--text-muted); margin: 0 0 6px; }
     .us-vote { color: var(--tone-err); font-weight: 600; }
     .us-md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -141,17 +141,61 @@ test("an admin sees the numbers, follows a thumbs-down to its answer, and both v
   for (const secret of [ASKER, "the usage page</b>", "&lt;b&gt;the usage page", "It counts"]) expect(html).not.toContain(secret);
 
   await page.getByRole("link", { name: `Open the conversation with ${BOT}` }).click();
-  await expect(page).toHaveURL(`${BASE}${conversation}#m4`);
-  await expect(page.locator(".us-msg")).toHaveCount(4);
-  await expect(page.locator("#m2")).toContainText("The turn failed");
-  await expect(page.locator("#m3")).toContainText(QUESTION);
-  await expect(page.locator("#m4 .us-vote")).toBeVisible();
-  await expect(page.locator("#m4 strong")).toHaveText("badly");
+  expect(page.url()).toMatch(new RegExp(`^${BASE}${conversation}\\?answer=[0-9a-f]{32}#answer$`));
+  const messages = page.locator(".us-msg");
+  await expect(messages).toHaveCount(4);
+  await expect(messages.nth(1)).toContainText("The turn failed");
+  await expect(messages.nth(2)).toContainText(QUESTION);
+  await expect(messages.nth(3)).toHaveId("answer");
+  await expect(messages.nth(3).locator(".us-vote")).toBeVisible();
+  await expect(messages.nth(3).locator("strong")).toHaveText("badly");
 
   await expect.poll(async () =>
     (await sql`SELECT metadata->>'audit' AS audit, metadata->>'owner' AS owner FROM activity_log
       WHERE metadata->>'route' IN ('/usage', ${conversation}) AND user_id = 'nav-x555551' ORDER BY 1`).map((r) => [r.audit, r.owner]),
   ).toEqual([["admin-collection-read", null], ["admin-passthrough", ASKER]]);
+  await context.close();
+});
+
+test("a link taken before a sweep still opens on its answer, though an earlier one has the page's own ids in it", async ({ browser }) => {
+  const [thread] = await sql`INSERT INTO threads (user_id, bot_name, name, created_at) VALUES (${ASKER}, ${BOT}, ${`e2e-usage-${randomUUID()}`}, now() - interval '3 days') RETURNING id`;
+  // 230 messages, every second one an answer; the 206th and the 210th get a thumbs-down.
+  await sql`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, created_at)
+    SELECT ${ASKER}, ${BOT}, CASE WHEN n % 2 = 1 THEN 'user' ELSE 'assistant' END,
+      'Text ' || n || '.' || CASE WHEN n = 200 THEN E'\n\n<Fold id="m206" title="F">\nx\n</Fold>\n\n<Fold id="answer" title="G">\nx\n</Fold>' ELSE '' END,
+      'web', ${thread!.id}, now() - interval '2 days' + n * interval '1 minute' FROM generate_series(1, 230) n`;
+  await sql`INSERT INTO message_feedback (message_id, user_id, bot_name, source, value)
+    SELECT id, ${ASKER}, ${BOT}, 'web', -1 FROM messages WHERE thread_id = ${thread!.id} AND content IN ('Text 206.', 'Text 210.')`;
+  const context = await browser.newContext({ extraHTTPHeaders: as("admin-token"), viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${BASE}/usage`);
+  const hrefs = await page.locator(`a[href^="/usage/conversation/${thread!.id}"]`).evaluateAll((as) => as.map((a) => a.getAttribute("href")!));
+  expect(hrefs).toHaveLength(2);
+  await sql`DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id = ${thread!.id} ORDER BY created_at LIMIT 20)`;
+
+  const seen: string[] = [];
+  for (const [i, href] of hrefs.entries()) {
+    await page.goto("about:blank");
+    await page.goto(BASE + href);
+    const target = page.locator(".us-msg:target");
+    await expect(target).toHaveCount(1);
+    await expect(target).toBeInViewport({ ratio: 1 });
+    // At the top, under the page's bar: where the browser put it, not where it happens to be.
+    const atTop = (await target.boundingBox())!.y < 200;
+    seen.push(`${(await target.locator(".us-md").innerText()).trim()} ${await target.locator(".us-vote").count()} ${atTop}`);
+    if (i === 0 && process.env.USAGE_SHOTS) {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto("about:blank");
+        await page.goto(BASE + href);
+        await page.screenshot({ path: path.join(process.env.USAGE_SHOTS, `swept-target-${width}.png`) });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: path.join(process.env.USAGE_SHOTS, `swept-top-${width}.png`) });
+      }
+    }
+  }
+  expect(seen.sort()).toEqual(["Text 206. 1 true", "Text 210. 1 true"]);
+  await expect(page.locator("main")).toContainText("anything written before it is deleted");
   await context.close();
 });
 

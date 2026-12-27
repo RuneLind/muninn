@@ -219,9 +219,16 @@ async function turn(thread: string | null, s: number, user = "u1", bot = "bot1",
   await message(sec(s), { user, bot, thread, text: "Q" });
   return message(sec(s + 5), { user, bot, thread, text: answer, role: "assistant" });
 }
+/** The id of the message a row of the report opens. */
+async function opens(row: { threadId: string | null; answer: string }) {
+  const linked = (await getRatedConversation(row.threadId!, { answer: row.answer }))!.messages.filter((m) => m.linked);
+  const found = await getDb()`SELECT id FROM messages WHERE thread_id = ${row.threadId} AND created_at = ${new Date(linked[0]!.createdAt)}`;
+  expect([linked.length, found.length]).toEqual([1, 1]);
+  return found[0]!.id as string;
+}
 
 describe("answers with a thumbs-down", () => {
-  test("the newest vote first: its day, its bot and the answer's place in its thread, and nothing else", async () => {
+  test("the newest vote first: its day, its bot and what finds the answer, and nothing else", async () => {
     const a = await createThread("user-one", "bot1", "a person's case");
     const b = await createThread("user-two", "bot2", "b");
     const first = await turn(a.id, 0, "user-one");
@@ -233,11 +240,13 @@ describe("answers with a thumbs-down", () => {
     await down(first, "user-one");
     await upsertFeedback({ messageId: await turn(b.id, 1200, "user-two", "bot2"), userId: "user-two", source: "web", value: 1 });
     const votedOn = osloDay(Date.now());
-    expect(await getThumbsDownAnswers()).toEqual({ total: 3, answers: [
-      { botName: "bot1", votedOn, threadId: a.id, position: 2 },
-      { botName: "bot2", votedOn, threadId: b.id, position: 2 },
-      { botName: "bot1", votedOn, threadId: a.id, position: 4 },
+    const votes = await getThumbsDownAnswers();
+    expect(votes).toEqual({ total: 3, answers: [
+      { botName: "bot1", votedOn, threadId: a.id, answer: expect.stringMatching(/^[0-9a-f]{32}$/) },
+      { botName: "bot2", votedOn, threadId: b.id, answer: expect.stringMatching(/^[0-9a-f]{32}$/) },
+      { botName: "bot1", votedOn, threadId: a.id, answer: expect.stringMatching(/^[0-9a-f]{32}$/) },
     ] });
+    expect(await Promise.all(votes.answers.map(opens))).toEqual([first, other, second]);
   });
 
   test("the day of the vote is the day in Oslo", async () => {
@@ -251,10 +260,11 @@ describe("answers with a thumbs-down", () => {
     const one = await turn(t.id, 0);
     await down(one);
     await upsertFeedback({ messageId: one, userId: "u1", source: "telegram_reaction", value: -1, raw: "👎" });
-    await down(await turn(t.id, 60));
-    expect((await getThumbsDownAnswers()).answers.map((x) => x.position)).toEqual([4, 2]);
+    const two = await turn(t.id, 60);
+    await down(two);
+    expect(await Promise.all((await getThumbsDownAnswers()).answers.map(opens))).toEqual([two, one]);
     const limited = await getThumbsDownAnswers(1);
-    expect([limited.total, limited.answers.map((x) => x.position)]).toEqual([2, [4]]);
+    expect([limited.total, await Promise.all(limited.answers.map(opens))]).toEqual([2, [two]]);
   });
 
   test("not a bystander's vote, not one on a question, and not one on a failed turn's message", async () => {
@@ -286,8 +296,9 @@ describe("the conversation of a thumbs-down", () => {
     const t = await createThread("u1", "bot1", "a");
     const other = await createThread("u1", "bot1", "b");
     await message(sec(1), { thread: other.id, text: "elsewhere" });
-    // The question and its answer share a time: the question comes first.
-    const rated = await message(sec(0), { thread: t.id, role: "assistant", text: "first answer" });
+    // The question and its answer share a time: the question comes first, though its id does not.
+    const rated = "00000000-0000-4000-8000-000000000001";
+    await getDb()`UPDATE messages SET id = ${rated} WHERE id = ${await message(sec(0), { thread: t.id, role: "assistant", text: "first answer" })}`;
     await message(sec(0), { thread: t.id, text: "first question" });
     await message(sec(10), { thread: t.id, role: "assistant", source: "watcher:email", text: "an alert" });
     await message(sec(20), { thread: t.id, role: "peer", text: "from a peer" });
@@ -303,7 +314,7 @@ describe("the conversation of a thumbs-down", () => {
       [4, "peer", "from a peer", false], [5, "failure", "it failed", false], [6, "bot", "last answer", false],
     ]);
     expect(c.messages[2]!.createdAt).toBe(T0 + 10_000);
-    expect((await getThumbsDownAnswers()).answers).toMatchObject([{ position: 2 }]);
+    expect((await getThumbsDownAnswers()).answers).toHaveLength(1);
   });
 
   test("a long one comes in pages, and a page outside them is the nearest one", async () => {
@@ -312,7 +323,7 @@ describe("the conversation of a thumbs-down", () => {
       SELECT 'u1', 'bot1', 'user', 'm' || n, ${t.id}, ${sec(0)}::timestamptz + n * interval '1 second' FROM generate_series(1, ${CONVERSATION_PAGE_SIZE + 1}::int) n`;
     await down(await message(sec(1000), { thread: t.id, role: "assistant", text: "rated" }));
     const read = async (page?: number) => {
-      const c = (await getRatedConversation(t.id, page))!;
+      const c = (await getRatedConversation(t.id, { page }))!;
       return [c.page, c.pages, c.messages.length, c.messages[0]!.position, c.messages[0]!.content];
     };
     expect(await read()).toEqual([1, 2, CONVERSATION_PAGE_SIZE, 1, "m1"]);

@@ -146,8 +146,8 @@ export interface ThumbsDownAnswer {
   votedOn: string;
   /** Null for an answer outside any conversation thread. */
   threadId: string | null;
-  /** The answer's place in its conversation, from 1. */
-  position: number;
+  /** Finds the answer again whatever is deleted around it: a hash of its random id, which it does not give away. */
+  answer: string;
 }
 export interface ThumbsDownReport {
   /** Answers with a thumbs-down, the ones past the limit included. */
@@ -160,6 +160,9 @@ const votedDown = (sql: Sql) => sql`
   f.message_id = m.id AND f.value = -1 AND f.user_id = m.user_id AND m.role = 'assistant'
   AND (m.source IS NULL OR m.source NOT LIKE ${FAILURE_SOURCE_PREFIX + "%"})`;
 
+/** {@link ThumbsDownAnswer.answer} of the message `m`. */
+const answerToken = (sql: Sql) => sql`left(encode(sha256(convert_to('usage-answer:' || m.id, 'UTF8')), 'hex'), 32)`;
+
 /** Answers with a thumbs-down, the newest vote first, one row per answer. A vote
  *  goes with its message, so a deleted thread or a swept message leaves the list. */
 export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport> {
@@ -170,9 +173,7 @@ export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport
         FROM message_feedback f JOIN messages m ON ${votedDown(sql)}
         GROUP BY f.message_id ORDER BY voted_at DESC, f.message_id LIMIT ${limit}
       )
-      SELECT m.bot_name, m.thread_id, v.total, to_char(v.voted_at AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS voted_on,
-             (SELECT count(*) FROM messages p WHERE p.thread_id = m.thread_id
-                AND (p.created_at, p.role <> 'user', p.id) <= (m.created_at, m.role <> 'user', m.id)) AS position
+      SELECT m.bot_name, m.thread_id, v.total, to_char(v.voted_at AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS voted_on, ${answerToken(sql)} AS answer
       FROM votes v JOIN messages m ON m.id = v.message_id
       ORDER BY v.voted_at DESC, m.id`;
     return {
@@ -181,7 +182,7 @@ export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport
         botName: r.bot_name as string,
         votedOn: r.voted_on as string,
         threadId: r.thread_id as string | null,
-        position: Number(r.position),
+        answer: r.answer as string,
       })),
     };
   });
@@ -195,12 +196,22 @@ export interface ConversationMessage {
   content: string;
   createdAt: number;
   thumbsDown: boolean;
+  /** The answer the link is for. */
+  linked: boolean;
 }
 export interface RatedConversation {
   botName: string;
+  /** When the thread was made. */
+  startedAt: number;
+  /** The time of the oldest message the thread still has. */
+  oldestAt: number;
   messages: ConversationMessage[];
   page: number;
   pages: number;
+  /** The pages with a thumbs-down, in order. */
+  votedPages: number[];
+  /** The page of the answer the link is for; null when it is deleted or its vote is taken back, or for no answer. */
+  answerPage: number | null;
 }
 
 function senderOf(role: string, source: string | null): ConversationSender {
@@ -209,31 +220,46 @@ function senderOf(role: string, source: string | null): ConversationSender {
   return PROACTIVE_SOURCE_PREFIXES.some((p) => source?.startsWith(p)) ? "proactive" : "bot";
 }
 
-/** One page of a conversation that holds an answer with a thumbs-down, oldest
- *  first. Null for every other thread, so this opens none but the ones linked. */
-export async function getRatedConversation(threadId: string, page = 1): Promise<RatedConversation | null> {
+/** One page of a conversation that holds an answer with a thumbs-down, oldest first:
+ *  `page`, else the one with the answer whose {@link ThumbsDownAnswer.answer} is given.
+ *  Null for every other thread, so this opens none but the ones linked. One
+ *  statement, so a sweep in between cannot move the pages under it. */
+export async function getRatedConversation(threadId: string, opts: { answer?: string; page?: number } = {}): Promise<RatedConversation | null> {
   return withStatementTimeout(BOUND, async (sql) => {
-    const [thread] = await sql`
-      SELECT bot_name, (SELECT count(*) FROM messages WHERE thread_id = ${threadId}) AS total FROM threads
-      WHERE id = ${threadId} AND EXISTS (SELECT 1 FROM messages m JOIN message_feedback f ON ${votedDown(sql)} WHERE m.thread_id = ${threadId})`;
-    if (!thread) return null;
-    const pages = Math.max(1, Math.ceil(Number(thread.total) / CONVERSATION_PAGE_SIZE));
-    const shown = Math.min(Math.max(1, page), pages);
-    const before = (shown - 1) * CONVERSATION_PAGE_SIZE;
     const rows = await sql`
-      SELECT m.role, m.source, m.content, m.created_at, EXISTS (SELECT 1 FROM message_feedback f WHERE ${votedDown(sql)}) AS thumbs_down
-      FROM messages m WHERE m.thread_id = ${threadId}
-      ORDER BY m.created_at, m.role <> 'user', m.id LIMIT ${CONVERSATION_PAGE_SIZE} OFFSET ${before}`;
+      WITH placed AS (
+        SELECT m.id, m.created_at, voted, voted AND ${answerToken(sql)} = ${opts.answer ?? ""} AS linked,
+               row_number() OVER w AS n, ((row_number() OVER w - 1) / ${CONVERSATION_PAGE_SIZE}::int + 1)::int AS page
+        FROM messages m, LATERAL (SELECT EXISTS (SELECT 1 FROM message_feedback f WHERE ${votedDown(sql)}) AS voted) v
+        WHERE m.thread_id = ${threadId}
+        WINDOW w AS (ORDER BY m.created_at, m.role <> 'user', m.id)
+      ), whole AS (
+        SELECT min(created_at) AS oldest_at, max(page) AS pages, min(page) FILTER (WHERE linked) AS answer_page,
+               array_agg(DISTINCT page ORDER BY page) FILTER (WHERE voted) AS voted_pages
+        FROM placed
+      )
+      SELECT t.bot_name, t.created_at AS started_at, whole.*, p.page, p.n, p.voted, p.linked, m.role, m.source, m.content, m.created_at
+      FROM whole JOIN threads t ON t.id = ${threadId}
+      JOIN placed p ON p.page = least(greatest(coalesce(${opts.page ?? null}::bigint, whole.answer_page, 1), 1), whole.pages)
+      JOIN messages m ON m.id = p.id
+      WHERE whole.voted_pages IS NOT NULL ORDER BY p.n`;
+    const first = rows[0];
+    if (!first) return null;
     return {
-      botName: thread.bot_name as string,
-      page: shown,
-      pages,
-      messages: rows.map((r, i) => ({
-        position: before + i + 1,
+      botName: first.bot_name as string,
+      startedAt: ms(first.started_at),
+      oldestAt: ms(first.oldest_at),
+      page: first.page as number,
+      pages: first.pages as number,
+      votedPages: first.voted_pages as number[],
+      answerPage: first.answer_page as number | null,
+      messages: rows.map((r) => ({
+        position: Number(r.n),
         sender: senderOf(r.role as string, r.source as string | null),
         content: r.content as string,
         createdAt: ms(r.created_at),
-        thumbsDown: r.thumbs_down as boolean,
+        thumbsDown: r.voted as boolean,
+        linked: r.linked as boolean,
       })),
     };
   });
