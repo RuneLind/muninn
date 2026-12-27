@@ -32,37 +32,74 @@ const follows = (themes: Record<string, (string | null)[]>, day = TODAY, over: P
 const times = (day: string, n: number) => Array.from({ length: n }, () => day);
 
 describe("what the owner follows", () => {
-  test("the week is seven days with the day itself, and the 21 days before it make a normal week", () => {
-    expect(follows({ Tides: ["2026-06-28", "2026-06-22", "2026-06-21", "2026-06-01", "2026-05-31", "2026-06-29"] })).toEqual([{ id: "tides", name: "Tides", week: 2, normal: 2 / 3 }]);
-    expect(follows({ Tides: ["2026-06-21"] })).toEqual([{ id: "tides", name: "Tides", week: 0, normal: 1 / 3 }]);
-    expect(follows({ Tides: ["2026-06-28"] })).toEqual([{ id: "tides", name: "Tides", week: 1, normal: 0 }]);
+  const row = (week: number, normal: number, isNew = false) => ({ id: "tides", name: "Tides", week, normal, isNew });
+
+  test("the week is seven days up to the last whole day the map knows, and the 21 days before make a normal week", () => {
+    const edges = ["2026-06-27", "2026-06-21", "2026-06-20", "2026-06-01", "2026-05-31"];
+    // Of the 21 days before the map holds 20.
+    expect(follows({ Tides: edges })).toEqual({ upTo: "2026-06-27", themes: [row(2, (2 / 20) * 7)] });
+    expect(follows({ Tides: ["2026-06-20"] })!.themes).toEqual([row(0, (1 / 20) * 7)]);
+    expect(follows({ Tides: ["2026-06-27"] })!.themes).toEqual([row(1, 0, true)]);
+    const wide = { coverage: { ...fixtureThemeMap().coverage, windowDays: 60 } };
+    expect(follows({ Tides: ["2026-05-31", "2026-05-30"] }, TODAY, wide)!.themes).toEqual([row(0, (1 / 21) * 7)]);
   });
-  test("a normal week counts only the days the map holds, and with fewer than 14 of them nothing is said", () => {
+  test("a page from the day the map was made, or from later, is counted on no day", () => {
+    for (const day of ["2026-06-28", "2026-06-29"]) {
+      expect(follows({ Tides: ["2026-06-28", "2026-06-29", "2026-06-27"] }, day)).toEqual({ upTo: "2026-06-27", themes: [row(1, 0, true)] });
+      expect(follows({ Tides: ["2026-06-28", "2026-06-29"] }, day)).toBeNull();
+    }
+  });
+  test.each([
+    ["made this night", "2026-06-28T03:00:00Z", "2026-06-27"],
+    ["made by hand at noon", "2026-06-28T10:00:00Z", "2026-06-27"],
+    ["made last night, for the hours before the next one", "2026-06-27T03:00:00Z", "2026-06-26"],
+    ["made last night ten minutes to twelve, Oslo", "2026-06-27T21:50:00Z", "2026-06-26"],
+    ["made ten minutes past twelve, Oslo", "2026-06-27T22:10:00Z", "2026-06-27"],
+    ["made three nights ago", "2026-06-25T03:00:00Z", "2026-06-24"],
+    ["made a week ago", "2026-06-21T03:00:00Z", "2026-06-20"],
+    ["made eight nights ago", "2026-06-20T03:00:00Z", null],
+    ["made nine nights ago", "2026-06-19T03:00:00Z", null],
+  ])("today, with a map %s", (_, runAt, upTo) => {
+    // One page a day all June, so a wrong day in a week or before it changes a number.
+    const daily = Array.from({ length: 30 }, (_, i) => `2026-06-${String(i + 1).padStart(2, "0")}`);
+    const got = follows({ Tides: daily }, TODAY, { runAtMs: Date.parse(runAt) });
+    expect(got?.upTo ?? null).toBe(upTo);
+    if (upTo) expect(got!.themes[0]!.week).toBe(7);
+  });
+  test("an older map gives the rows it gave on its own day", () => {
+    const themes = { Tides: ["2026-06-27", "2026-06-10"], Lamps: ["2026-06-26"] };
+    expect(follows(themes)!.themes).toEqual([row(1, (1 / 20) * 7), { id: "lamps", name: "Lamps", week: 1, normal: 0, isNew: true }]);
+    expect(follows(themes, "2026-07-01")).toEqual(follows(themes)!);
+    expect(follows(themes, "2026-07-05")).toEqual(follows(themes)!);
+    expect(follows(themes, "2026-07-07")).toBeNull();
+  });
+  test("an older day's week ends with that day; a normal week counts only the days the map holds, and with fewer than 14 of them nothing is said", () => {
     // Of the 21 days before the week of the 21st the map holds 14: 1 to 14 June.
-    expect(follows({ Tides: times("2026-06-01", 4) }, "2026-06-21")).toEqual([{ id: "tides", name: "Tides", week: 0, normal: 2 }]);
-    expect(follows({ Tides: times("2026-06-20", 4) }, "2026-06-20")).toEqual([]);
-    expect(follows({ Tides: times("2026-06-20", 4) }, "2026-06-20", { coverage: { ...fixtureThemeMap().coverage, windowDays: 29 } })).toHaveLength(1);
+    expect(follows({ Tides: times("2026-06-01", 4) }, "2026-06-21")).toEqual({ upTo: "2026-06-21", themes: [row(0, 2)] });
+    expect(follows({ Tides: times("2026-06-20", 4) }, "2026-06-20")).toBeNull();
+    expect(follows({ Tides: times("2026-06-20", 4) }, "2026-06-20", { coverage: { ...fixtureThemeMap().coverage, windowDays: 29 } })!.themes).toHaveLength(1);
   });
-  test("a map from the night before counts for the day, an older one misses days of the week", () => {
-    const at = (day: string) => follows({ Tides: ["2026-06-28"] }, day);
-    expect(at("2026-06-29")).toHaveLength(1);
-    expect(at("2026-06-30")).toEqual([]);
+  test("new is said only of the map's newest week: of an older one the map does not hold all days before", () => {
+    const isNew = (day: string) => follows({ Tides: times("2026-06-21", 2) }, day)!.themes.map((t) => [t.week, t.normal, t.isNew]);
+    expect(isNew("2026-06-28")).toEqual([[2, 0, true]]);
+    expect(isNew("2026-06-27")).toEqual([[2, 0, true]]);
+    expect(isNew("2026-06-26")).toEqual([[2, 0, false]]);
   });
   test("the most new pages first, then the most before; at most six, and none without either", () => {
     const themes = {
-      Quays: ["2026-06-02"], Tides: ["2026-06-28", "2026-06-02"], Lamps: ["2026-06-28", "2026-06-02", "2026-06-03"], Cranes: times("2026-06-27", 3),
+      Quays: ["2026-06-02"], Tides: ["2026-06-27", "2026-06-02"], Lamps: ["2026-06-27", "2026-06-02", "2026-06-03"], Cranes: times("2026-06-26", 3),
       Empty: [], Gone: [null], Nets: ["2026-06-02"], Ropes: ["2026-06-02"], Sails: ["2026-06-02"],
     };
-    expect(follows(themes).map((t) => t.name)).toEqual(["Cranes", "Lamps", "Tides", "Quays", "Nets", "Ropes"]);
+    expect(follows(themes)!.themes.map((t) => t.name)).toEqual(["Cranes", "Lamps", "Tides", "Quays", "Nets", "Ropes"]);
   });
   test("a page that is gone or has no day is not counted", () => {
-    expect(follows({ Tides: ["2026-06-28", null, ""] })).toMatchObject([{ week: 1, normal: 0 }]);
+    expect(follows({ Tides: ["2026-06-27", null, ""] })!.themes).toMatchObject([{ week: 1, normal: 0 }]);
   });
   test("a page without a written day counts on the day of its first commit", () => {
-    const { map } = world({ Tides: ["2026-06-28"] });
+    const { map } = world({ Tides: ["2026-06-27"] });
     const pages = { resolveRelPath: () => ({ gitCreatedMs: Date.parse("2026-06-26T10:00:00Z") }) as WikiPageMeta };
-    expect(followedThemes(map, pages, TODAY)).toMatchObject([{ week: 1 }]);
-    expect(followedThemes(map, pages, "2026-06-25")).toEqual([]);
+    expect(followedThemes(map, pages, TODAY)!.themes).toMatchObject([{ week: 1 }]);
+    expect(followedThemes(map, pages, "2026-06-25")).toBeNull();
   });
 });
 

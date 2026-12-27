@@ -18,7 +18,9 @@ import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { fixtureThemeMap } from "../test/theme-map-fixture.ts";
+import * as days from "../today/day.ts";
 import { daySources } from "../today/day.ts";
+import * as links from "../wiki/cross-wiki.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
@@ -239,6 +241,73 @@ describe("the page from the shelf", () => {
     endless.mockRestore();
     expect(rest).toContain("An older page of harbour.");
     expect(rest).toContain("</html>");
+  });
+  describe("when a part of the page cannot be drawn", () => {
+    const SECRET = "the keeper's older page";
+    const boom = () => { throw Object.assign(new TypeError(SECRET), { code: "E_DRAW" }); };
+    /** A load of the day, with what went to the log and to the console. */
+    const watched = async (from: Hono) => {
+      const consoled = spyOn(console, "error").mockImplementation(() => {});
+      let [status, html] = [0, ""];
+      try {
+        const log = await loggedOn("default", async () => {
+          const res = await from.request("/?day=2026-06-09");
+          [status, html] = [res.status, await res.text()];
+        });
+        return { status, html, log: log.split("\n").filter((l) => l.includes("shelf")), told: log, consoled: consoled.mock.calls.length };
+      } finally {
+        consoled.mockRestore();
+      }
+    };
+    /** The day as it is, but for `over`. */
+    const dayWith = (over: Partial<days.Day>) => {
+      const real = days.assembleDay;
+      return spyOn(days, "assembleDay").mockImplementation(async (...args) => ({ ...(await real(...args)), ...over }));
+    };
+    const wholeWithoutShelf = (got: Awaited<ReturnType<typeof watched>>) => {
+      expect(got.status).toBe(200);
+      expect(got.html).toContain("The day&#39;s lead.");
+      expect(got.html).not.toContain("From the shelf");
+      expect(got.html.split("muninn itself")).toHaveLength(2);
+      expect(got.html).toEndWith("</html>");
+      expect(got.log).toHaveLength(1);
+      expect(got.log[0]).toContain("TypeError E_DRAW");
+      expect(got.told).not.toContain(SECRET);
+      expect(got.consoled).toBe(0);
+    };
+
+    test("the page from the shelf: the page ends without it, and one log line says the kind of error", async () => {
+      const from = on();
+      await loaded(from);
+      const real = links.crossWikiHref;
+      const drawn = spyOn(links, "crossWikiHref").mockImplementation((wiki, relPath) => (relPath === "sources/older.md" ? boom() : real(wiki, relPath)));
+      try {
+        wholeWithoutShelf(await watched(from));
+      } finally {
+        drawn.mockRestore();
+      }
+    });
+    test("a shelf that fails, at once or late, though it never should", async () => {
+      for (const shelf of [() => Promise.resolve().then(boom), () => Bun.sleep(20).then(boom)]) {
+        const spy = dayWith({ get shelf() { return shelf(); } });
+        try {
+          wholeWithoutShelf(await watched(on()));
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    });
+    test("a part that does not need the shelf: an ordinary error page, before anything is sent", async () => {
+      // Below the shelf in the document, so it is sent with it.
+      const spy = dayWith({ needs: [null as never] });
+      try {
+        const { status, html } = await watched(on());
+        expect(status).toBe(500);
+        expect(html).toBe("Internal Server Error");
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
   test("a wiki without a collection, and one that is closed, are not searched", async () => {
     expect(await get("/?day=2026-06-09&bot=meadow", on())).toContain("muninn itself");

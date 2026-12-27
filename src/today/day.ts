@@ -29,7 +29,7 @@ import { readMapFile } from "../wiki/work-map/map-file.ts";
 import { addDays } from "../wiki/work-map/theme-digest.ts";
 import type { ThemeMap } from "../wiki/work-map/theme-schema.ts";
 import { WORK_MAP_FILE } from "../wiki/work-map/write.ts";
-import { followedThemes, wikiNeeds, type FollowedTheme, type WikiNeed } from "./beside.ts";
+import { followedThemes, wikiNeeds, type Follows, type WikiNeed } from "./beside.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
 import { atWord, firstSentences, opening, watchUrl } from "./caption.ts";
 import { httpUrl, kindOf } from "./facts.ts";
@@ -135,8 +135,8 @@ export interface Day {
   /** How many runs failed in the last 24 hours. */
   failedRuns: number | null;
   lateWatchers: number | null;
-  /** From the wiki's theme map; empty without one, or where the map cannot say it of this day. */
-  follows: FollowedTheme[];
+  /** From the wiki's theme map; nothing without one, or where the map cannot say it of this day. */
+  follows: Follows | null;
   needs: WikiNeed[];
   /** The only part that can come later than the others. Null when nothing fits, or in time. It never rejects. */
   shelf: Promise<DayShelf | null>;
@@ -325,7 +325,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
     failedRuns,
     lateWatchers,
-    follows: [],
+    follows: null,
     needs: [],
     ...(typeof map === "object" ? map : null),
     quiet,

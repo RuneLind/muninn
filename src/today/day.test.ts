@@ -507,7 +507,7 @@ describe("beside the day", () => {
   const map = fixtureThemeMap({ runAtMs: RUN_AT, efforts: [fixtureTheme("tides")] });
   const beside = async (over: World, wanted = "2026-06-10") => {
     const { follows, needs } = await day({ themeMap: async () => map, lastIndex: () => wiki(), ...over }, { wanted });
-    return [follows.length, needs.length];
+    return [follows?.themes.length ?? 0, needs.length];
   };
 
   test("the themes of the wiki's map, and what it needs only on today and yesterday", async () => {

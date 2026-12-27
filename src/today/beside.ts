@@ -9,16 +9,26 @@ const DAY_MS = 86_400_000;
 const MAX_THEMES = 6;
 /** Of the 21 days before the week, so many must be in the map's window to say what a normal week is. */
 const MIN_HELD_DAYS = 14;
+const MAX_MAP_AGE_DAYS = 7;
 const MAX_CONTRADICTIONS = 2;
 const MAX_BEHIND = 3;
 
 export interface FollowedTheme {
   id: string;
   name: string;
-  /** Pages created in the seven days up to and with the day. */
+  /** Pages created in the seven days up to and with the last one counted. */
   week: number;
   /** Pages in a normal week, from the 21 days before those; 0 when they have none. */
   normal: number;
+  /** No page in the 21 days before. Said of the map's newest week only: before an older one the map lacks days. */
+  isNew: boolean;
+}
+
+export interface Follows {
+  /** The last day of the week that is counted. */
+  upTo: string;
+  /** Never empty. */
+  themes: FollowedTheme[];
 }
 
 export interface WikiNeed {
@@ -29,29 +39,34 @@ export interface WikiNeed {
 
 type Pages = Pick<WikiIndex, "resolveRelPath">;
 
-/** A map is made at night, so one from the day before is as new as it gets. An older one misses days of the week it counts. */
-const upToDate = (map: ThemeMap, day: string) => osloDay(map.runAtMs) >= addDays(day, -1);
+/** A map is made at night, so one from the day before is as new as it gets. */
+const madeWithin = (days: number, map: ThemeMap, day: string) => osloDay(map.runAtMs) >= addDays(day, -days);
 
-export function followedThemes(map: ThemeMap, pages: Pages, day: string): FollowedTheme[] {
-  const [first, week] = [addDays(day, -27), addDays(day, -6)];
-  const windowStart = addDays(osloDay(map.runAtMs), 1 - map.coverage.windowDays);
-  const held = (Date.parse(week) - Date.parse(windowStart > first ? windowStart : first)) / DAY_MS;
-  if (!upToDate(map, day) || held < MIN_HELD_DAYS) return [];
-  return map.efforts
+/** The week ends with the day, or with the last whole day the map knows: the one before it was made. */
+export function followedThemes(map: ThemeMap, pages: Pages, day: string): Follows | null {
+  const mapDay = osloDay(map.runAtMs);
+  const lastWhole = addDays(mapDay, -1);
+  const upTo = day < lastWhole ? day : lastWhole;
+  const week = addDays(upTo, -6);
+  const first = [addDays(week, -21), addDays(mapDay, 1 - map.coverage.windowDays)].toSorted().at(-1)!;
+  const held = (Date.parse(week) - Date.parse(first)) / DAY_MS;
+  if (!madeWithin(MAX_MAP_AGE_DAYS, map, day) || held < MIN_HELD_DAYS) return null;
+  const themes = map.efforts
     .map(({ id, name, pages: own }) => {
       const days = own.map((p) => pages.resolveRelPath(p.id)).map((p) => (p && createdDayOf(p)) ?? "");
       const count = (from: string, to: string) => days.filter((d) => d >= from && d <= to).length;
-      return { id, name: plainText(name), week: count(week, day), before: count(first, addDays(week, -1)) };
+      return { id, name: plainText(name), week: count(week, upTo), before: count(first, addDays(week, -1)) };
     })
     .filter((t) => t.week + t.before > 0)
     .toSorted((a, b) => b.week - a.week || b.before - a.before)
     .slice(0, MAX_THEMES)
-    .map(({ before, ...theme }) => ({ ...theme, normal: (before / held) * 7 }));
+    .map(({ before, ...theme }) => ({ ...theme, normal: (before / held) * 7, isNew: before === 0 && upTo === lastWhole }));
+  return themes.length === 0 ? null : { upTo, themes };
 }
 
 /** The map says how the wiki is now, so `day` is the owner's today or yesterday. */
 export function wikiNeeds(map: ThemeMap, pages: Pages, day: string): WikiNeed[] {
-  if (!upToDate(map, day)) return [];
+  if (!madeWithin(1, map, day)) return [];
   const of = (...kinds: ThemeMap["needsYou"][number]["kind"][]) =>
     map.needsYou.filter((n) => kinds.includes(n.kind)).flatMap((n) => {
       const page = [...n.hubs, ...n.pages].map((p) => pages.resolveRelPath(p)).find((p) => p !== undefined);

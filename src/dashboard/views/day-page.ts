@@ -43,7 +43,8 @@ export function renderDayPage(day: Day, place: DayPlace): { first: string; rest:
 <body>
   ${renderNav("today")}
   <main class="day">
-    ${heading(day, title, place)}`;
+    ${heading(day, title, place)}
+    <script>${keyScript}</script>`;
   const untilShelf = (quiet: DayShelf | null) => `
     <div class="day-main">
     ${savesHtml(day, place, quiet)}
@@ -58,7 +59,6 @@ export function renderDayPage(day: Day, place: DayPlace): { first: string; rest:
     ${muninnHtml(day)}
     </aside>
   </main>
-  <script>${keyScript}</script>
 </body>
 </html>`;
   return day.quiet
@@ -76,6 +76,7 @@ const oldBookmarkScript = `
     })();
   `;
 
+/** Stands above all that waits: it needs only the links in the heading, and looks for a menu or a dialog at each key. */
 const keyScript = `
     (function () {
       var MODAL_SELECTOR = ${JSON.stringify(MODAL_SELECTOR)};
@@ -181,15 +182,16 @@ function shelfHtml(shelf: DayShelf | null, day: Day, { wiki }: DayPlace): string
     </section>`;
 }
 
-function followsHtml({ follows, today }: Day, { wiki }: DayPlace): string {
-  const most = Math.max(1, ...follows.map((t) => Math.max(t.week, t.normal)));
+function followsHtml({ follows, now }: Day, { wiki }: DayPlace): string {
+  if (!follows) return "";
+  const most = Math.max(1, ...follows.themes.map((t) => Math.max(t.week, t.normal)));
   const percent = (n: number) => `${((n / most) * 100).toFixed(1)}%`;
-  return follows.length === 0 ? "" : `<section>
+  return `<section>
       <h2>What you follow</h2>
-      <p class="day-meta">New pages in the ${today ? "last 7 days" : "7 days up to this day"}. The mark is a normal week for that theme.</p>
-      <ul class="day-follows">${follows.map(({ id, name, week, normal }) => `<li>
-        <span>${link(effortUrl(wiki, id), name)}${normal === 0 ? " (new)" : ""}</span> <b>${week}</b>
-        <div class="day-bar" role="img" aria-label="A normal week has ${plural(+normal.toFixed(1), "new page")}."><i style="width: ${percent(week)}"></i>${normal === 0 ? "" : `<u style="left: ${percent(normal)}"></u>`}</div>
+      <p class="day-meta">New pages in the 7 days up to ${nameOf(follows.upTo, now, undefined)}. The mark is a normal week for that theme.</p>
+      <ul class="day-follows">${follows.themes.map(({ id, name, week, normal, isNew }) => `<li>
+        <span>${link(effortUrl(wiki, id), name)}${isNew ? " (new)" : ""}</span> <b>${week}</b>
+        <div class="day-bar" role="img" aria-label="${normal === 0 ? "There is no normal week to compare with." : `A normal week has ${plural(+normal.toFixed(1), "new page")}.`}"><i style="width: ${percent(week)}"></i>${normal === 0 ? "" : `<u style="left: ${percent(normal)}"></u>`}</div>
       </li>`).join("")}</ul>
     </section>`;
 }

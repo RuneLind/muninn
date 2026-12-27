@@ -11,7 +11,7 @@ const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unl
 const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
   day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
-  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, follows: [], needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
+  saves: { lead: null, also: [] }, news: empty, newsKeptDays: null, alerts: quiet, drafts: [], failedRuns: 0, lateWatchers: 0, follows: null, needs: [], quiet: false, shelf: Promise.resolve(null), ...over,
 });
 const drafts = (...names: string[]) => names.map((name) => ({ name, drafts: 1 }));
 const save = (title: string, over: Partial<DaySave> = {}): DaySave => ({
@@ -210,11 +210,13 @@ test("muninn itself: the failed runs, and a line only when a watcher is late; ea
 describe("beside the day", () => {
   const older = (over: Partial<DayShelf> = {}): DayShelf => ({ title: "Cranes", text: "They lift.", relPath: "sources/Cranes.md", saved: `${YEAR}-02-12`, slide: null, because: null, ...over });
   const slide = { picture: "/api/frames/youtube/harbour_-01/754.jpg", second: 754, watch: "https://www.youtube.com/watch?v=harbour_-01&t=754s" };
-  const theme = { id: "tides", name: "Tides", week: 4, normal: 2 };
+  const theme = { id: "tides", name: "Tides", week: 4, normal: 2, isNew: false };
+  const upTo = (day: string, ...themes: (typeof theme)[]) => ({ follows: { upTo: day, themes } });
+  const follows = (...themes: (typeof theme)[]) => upTo(`${YEAR}-06-08`, ...themes);
   const lead = { lead: save("Lead"), also: [save("Tides")] };
   const withAll: Partial<Day> = {
     saves: lead, news: { ...empty, fresh: [story("new")] }, ...alerts({ urgent: [{ sender: "Ann", text: "Storm" }] }),
-    follows: [theme], needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }],
+    ...follows(theme), needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }],
   };
   const headings = (h: string) => [...h.matchAll(/<h2>([^]*?)<\/h2>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
 
@@ -227,6 +229,14 @@ describe("beside the day", () => {
     const { first, rest } = renderDayPage(day(withAll), PLACE);
     expect(headings(first)).toEqual(["Lead", "Also saved", "From X", "Waits for you", "What you follow"]);
     expect(headings(rest(null))).toEqual(["Where the wiki needs you", "muninn itself"]);
+  });
+  test("the script for the arrow keys stands right after the links it presses, before anything waits", () => {
+    for (const quiet of [false, true]) {
+      const { first, rest } = renderDayPage(day({ quiet }), PLACE);
+      expect(first).toMatch(/rel="next"[^]*?<\/nav>\s*<\/div>\s*<script>[^<]*ArrowLeft/);
+      expect(first.match(/ArrowLeft/g)).toHaveLength(1);
+      expect(rest(older())).not.toContain("<script");
+    }
   });
   test("on a quiet day the shelf leads: only the heading goes before it, and nothing is said twice", () => {
     const { first, rest } = renderDayPage(day({ quiet: true, news: { ...empty, fresh: [story("new")] } }), PLACE);
@@ -253,16 +263,21 @@ describe("beside the day", () => {
     expect(html({ saves: lead })).not.toContain("From the shelf");
   });
   test("what the owner follows: the number, and a bar with a mark at a normal week", () => {
-    const h = html({ follows: [theme, { id: "lamps", name: "Lamps", week: 1, normal: 5 }, { id: "a b", name: "New", week: 2, normal: 0 }] });
+    const h = html(follows(theme, { id: "lamps", name: "Lamps", week: 1, normal: 5, isNew: false }, { id: "a b", name: "New", week: 2, normal: 0, isNew: true }, { id: "nets", name: "Nets", week: 1, normal: 0, isNew: false }));
     const rows = [.../<ul class="day-follows">([^]*?)<\/ul>/.exec(h)![1]!.matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!);
-    expect(rows.map((x) => x.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())).toEqual(["Tides 4", "Lamps 1", "New (new) 2"]);
+    expect(rows.map((x) => x.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())).toEqual(["Tides 4", "Lamps 1", "New (new) 2", "Nets 1"]);
     expect(rows.map((x) => [/<i style="width: ([^"]*)"/.exec(x)?.[1], /<u style="left: ([^"]*)"/.exec(x)?.[1], /aria-label="([^"]*)"/.exec(x)?.[1]])).toEqual([
-      ["80.0%", "40.0%", "A normal week has 2 new pages."], ["20.0%", "100.0%", "A normal week has 5 new pages."], ["40.0%", undefined, "A normal week has 0 new pages."],
+      ["80.0%", "40.0%", "A normal week has 2 new pages."], ["20.0%", "100.0%", "A normal week has 5 new pages."], ["40.0%", undefined, "There is no normal week to compare with."], ["20.0%", undefined, "There is no normal week to compare with."],
     ]);
     expect(rows[2]).toContain('<a href="/wiki?wiki=harbour&amp;effort=a%20b">New</a> (new)');
-    expect(h).toContain("New pages in the 7 days up to this day. The mark is a normal week for that theme.");
-    expect(html({ today: true, next: null, follows: [theme] })).toContain("New pages in the last 7 days. The mark");
-    expect(html({ follows: [{ ...theme, week: 0, normal: 0.25 }] })).toContain('width: 0.0%"></i><u style="left: 25.0%"');
+    expect(html(follows({ ...theme, week: 0, normal: 0.25 }))).toContain('width: 0.0%"></i><u style="left: 25.0%"');
+  });
+  test("the last day of the week by its name on every day, with the year when it is not the owner's now", () => {
+    const said = (over: Partial<Day>) => /<h2>What you follow<\/h2>\s*<p class="day-meta">([^<]*)<\/p>/.exec(html(over))?.[1];
+    const line = (day: string) => `New pages in the 7 days up to ${day}. The mark is a normal week for that theme.`;
+    expect(said(follows(theme))).toBe(line("8 June"));
+    expect(said({ today: true, next: null, ...follows(theme) })).toBe(line("8 June"));
+    expect(said({ now: `${YEAR + 1}-01-01`, ...upTo(`${YEAR}-12-31`, theme) })).toBe(line(`31 December ${YEAR}`));
   });
   test("where the wiki needs the owner: a link and how many sources", () => {
     const h = html({ needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }, { title: "No page for lamps", relPath: "sources/Lamps.md", sources: 1 }, { title: "Old", relPath: "a.md", sources: 0 }] });
@@ -292,10 +307,11 @@ test("every value is text, never markup", () => {
     news: { fresh: [story(bad, { accounts: [bad], url })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], compared: true },
     drafts: drafts(bad),
     ...alerts({ urgent: [{ sender: bad, text: bad }], mails: [{ sender: bad, text: bad }], others: [{ from: bad, text: bad }] }),
-    follows: [{ id: bad, name: bad, week: 1, normal: 1 }], needs: [{ title: bad, relPath: bad, sources: 1 }],
+    follows: { upTo: `${YEAR}-06-08`, themes: [{ id: bad, name: bad, week: 1, normal: 1, isNew: true }] }, needs: [{ title: bad, relPath: bad, sources: 1 }],
   }, { wiki: bad, owner: bad, bot: bad }, shelf);
   const quietDay = html({ quiet: true }, { wiki: bad, owner: bad }, shelf);
-  expect(h + quietDay).not.toContain("<script");
+  // The page's own one, in each of the two.
+  expect((h + quietDay).match(/<script/g)).toHaveLength(2);
   expect((h + quietDay).match(/<img[^>]*>/g)!.every((i) => /^<img src="[^"<]*" alt="[^"<]*"(?: loading="lazy")?>$/.test(i))).toBe(true);
   expect(hrefs(h + quietDay).every((x) => !/[<>]/.test(x))).toBe(true);
 });

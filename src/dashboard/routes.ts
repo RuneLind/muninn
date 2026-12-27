@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { resolveServingProfile, type Config } from "../config.ts";
+import { getLog } from "../logging.ts";
 import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "./route-groups.ts";
 import { sessionRole } from "../auth/guard.ts";
 import { HEALTH_LIVE_PATH, HEALTH_READY_PATH } from "../auth/zones.ts";
@@ -15,6 +16,7 @@ import { dayBots } from "./day-bot.ts";
 import { setHomeShowsDay } from "./home-day.ts";
 import { renderDayPage } from "./views/day-page.ts";
 import { assembleDay, daySources } from "../today/day.ts";
+import { kindOf } from "../today/facts.ts";
 import { createShelf, wikiSearch } from "../today/shelf.ts";
 import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
 import { getAllWatchers } from "../db/watchers.ts";
@@ -49,6 +51,8 @@ import { registerSyncRoutes } from "./routes/sync-routes.ts";
 import { registerClaudeUsageRoutes } from "./routes/claude-usage-routes.ts";
 import { registerPlansRoutes } from "./routes/plans-routes.ts";
 import { registerJiraRoutes } from "./routes/jira-routes.ts";
+
+const log = getLog("dashboard", "day");
 
 /**
  * Every dashboard route, minus whatever the serving profile drops (the drop
@@ -97,10 +101,16 @@ export function createDashboardRoutes(config: Config): Hono {
       { ...daySources, shelf, lateWatchers: async () => (await getAllWatchers()).filter((w) => isWatcherStale(w, Date.now())).length },
     );
     const { first, rest } = renderDayPage(day, { wiki: entry?.name ?? bot.name, owner: bot.name, bot: bot.name === asked ? asked : undefined });
+    // Drawn before the first byte is sent, so an error in what needs no shelf is an ordinary error page.
+    const without = rest(null);
+    const second = day.shelf.then(rest).catch((err) => {
+      log.warn("The page from the shelf could not be drawn: {kind}", { botName: bot.name, kind: kindOf(err) });
+      return without;
+    });
     c.header("Content-Type", "text/html; charset=UTF-8");
     return stream(c, async (out) => {
       await out.write(first);
-      await out.write(rest(await day.shelf));
+      await out.write(await second);
     });
   });
   // The old first page: at `/` too, where that does not show the day.

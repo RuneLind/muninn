@@ -4,7 +4,7 @@
  * the column beside the day, with a stand-in for the search.
  *
  * Boots its own muninn with a throwaway bot, a wiki on disk and a home folder of
- * its own, which holds the slides. The rows are two to four days old, so no
+ * its own, which holds the slides. The rows are two to five days old, so no
  * test depends on what is saved today.
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
@@ -38,10 +38,14 @@ const FULL = dayName(2);
 const BROKEN = dayName(3);
 /** Nothing was saved, and there was news. */
 const QUIET = dayName(4);
+/** The same, and no test before its own opens it, so its search has not been asked. */
+const UNASKED = dayName(5);
 const LONG = "harbour".repeat(72);
 
 let muninn: ChildProcess | undefined;
 let search: Server | undefined;
+/** While set, the search answers when it resolves. */
+let silence: Promise<void> | undefined;
 let root = "";
 let sql: ReturnType<typeof postgres> | undefined;
 
@@ -110,9 +114,13 @@ test.beforeAll(async ({ browser }) => {
   await alert("email", { sender: "Harbour Office <office@example.com>", subject: "Berth 4 is free" }, noon(2));
   await alert("x", { headline: LONG, url: "https://x.com/keeper/status/98" }, noon(3));
   await alert("x", { headline: "Fog lies on the water", url: "https://x.com/keeper/status/97" }, noon(4));
+  await alert("x", { headline: "Gulls follow the ferry", url: "https://x.com/keeper/status/96" }, noon(5));
   await alert("x", { headline: "Swans rest on the quay", url: "https://x.com/keeper/status/99" }, noon(3));
 
-  search = createServer((_, res) => res.setHeader("content-type", "application/json").end(JSON.stringify({ results: [{ id: "sources/Old quay.md", relevance: 0.67 }] })));
+  search = createServer(async (_, res) => {
+    await silence;
+    res.setHeader("content-type", "application/json").end(JSON.stringify({ results: [{ id: "sources/Old quay.md", relevance: 0.67 }] }));
+  });
   await new Promise<void>((resolve) => search!.listen(0, "127.0.0.1", resolve));
   await assertPortFree(PORT);
   muninn = spawn("bun", ["run", "src/index.ts"], {
@@ -274,6 +282,21 @@ test("the day links and the arrow keys go one day at a time, but not from a fiel
   await page.locator("main input").evaluate((el) => el.remove());
   await page.keyboard.press("ArrowLeft");
   await atDay(page, BROKEN);
+});
+
+test("the arrow keys work while the search is silent and the second piece of the page has not come", async ({ page }) => {
+  let answer = () => {};
+  silence = new Promise((resolve) => (answer = resolve));
+  try {
+    await page.goto(`${BASE}/?day=${UNASKED}`, { waitUntil: "commit" });
+    await page.locator('.day-links a[rel="next"]').waitFor();
+    // Once: a key that comes too early is lost.
+    await page.keyboard.press("ArrowRight");
+    await atDay(page, QUIET);
+  } finally {
+    silence = undefined;
+    answer();
+  }
 });
 
 test("an arrow key that is held goes one day, not one for each repeat", async ({ page }) => {
