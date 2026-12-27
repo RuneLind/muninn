@@ -1,7 +1,8 @@
 /**
  * Which X posts of a digest tell one story, and which stories the owner has had. No database:
- * the caller reads the earlier lines. Two posts are one story when they have the same link or
- * their headlines are alike, by the vectors of a small local model, and name the same versions.
+ * the caller reads the earlier lines. Two posts are one story when they have the same link, or
+ * when their headlines are alike, by the vectors of a small local model, and neither names a
+ * version of something that the other names only in others.
  */
 import { generateEmbedding } from "../ai/embeddings.ts";
 import { byScore, linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
@@ -12,7 +13,8 @@ const SAME_STORY = 0.72;
 const NEAR_STORY = 0.68;
 /** Above any likeness of two vectors, so posts with one link are always joined first. */
 const SAME_LINK = 2;
-/** A name and the versions right after it: «Opus 5.6», «GPT-6.3», «Qwen3.5», «Code v2.1.81», «Opus 5.5 and 5.6». */
+/** A name and the versions right after it: «Opus 5.6», «GPT-6.3», «Qwen3.5», «Code v2.1.81», «Opus 5.5 and 5.6».
+ *  The lookbehind only saves time: without it a long word is tried from each of its letters. */
 const NAMED_VERSIONS = /(?<!\p{L})(\p{L}+)([\s\p{Pd}]?)(v?\d+(?:\.\d+)*(?:(?:\/|, | and | or | & )v?\d+(?:\.\d+)+)*)/giu;
 /** For all the vectors of one digest: half of what a shutdown waits (`SHUTDOWN_TICK_WAIT_MS`), so the digest under way is still sent and its rows closed. */
 export const COMPARE_LIMIT_MS = 5_000;

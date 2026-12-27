@@ -65,12 +65,17 @@ describe("a new version is a new story, however alike the words are", () => {
     ["Harbour 6.4 is out", "Harbour 6.5 is out", true],
     ["Harbour 6.4 is out", "Harbour 6.5 is out and beats Harbour 6.4", true],
     ["Harbour 6.5 beats Harbour 6.4", "Harbour 6.5 is out", false],
+    // An older one counts too, because that hides least.
+    ["Harbour 6.5 is out", "Harbour 6.5 is out and beats Harbour 6.4", true],
     ["Harbour 6 is out", "Harbour 6.5 is out", true],
     ["Harbour 2.1.357 mends the ropes", "Harbour v2.1.358 mends the ropes", true],
     ["HARBOUR-6.4 is out", "Harbour 6.5 is out", true],
     ["HARBOUR-6.4 is out", "Harbour 6.4 is out", false],
     ["kvay6.4 is out", "kvay6.5 is out", true],
     ["iQuay 6.4 is out", "iQuay 6.5 is out", true],
+    ["Ørn 6.4 is out", "Ørn 6.5 is out", true],
+    ["harbour-6.4 is out", "harbour-6.5 is out", true],
+    ["Harbour 6.4 is out", "Harbour V6.5 is out", true],
     // Also after a word in small letters when the number can be nothing else.
     ["quay/skills v1.2 is out", "quay/skills v1.3 is out", true],
     ["Harbour version 2.1.357 mends the ropes", "Harbour version 2.1.358 mends the ropes", true],
@@ -79,6 +84,7 @@ describe("a new version is a new story, however alike the words are", () => {
     // A list belongs to the name before it, but «and 12 cranes» is no version.
     ["Harbour 6.4 is out", "Harbour 6.4 and 6.5 are out", true],
     ["Harbour 6.4 is out", "Harbour 6.4 & 6.5 are out", true],
+    ["Harbour v6.4 is out", "Harbour v6.4 and v6.5 are out", true],
     ["Harbour 6.3, 6.4/6.5 or 6.6 is next", "Harbour 6.6 is out", false],
     ["Harbour 6.4 is out", "Harbour 6.4 and 12 cranes are out", false],
     // The number has to stand after the same name.
@@ -99,6 +105,14 @@ describe("a new version is a new story, however alike the words are", () => {
     const [old, both] = ["Harbour 6.4 is out", "Harbour 6.5 beats Harbour 6.4"];
     expect(await ids([post(1, old), post(2, both)], [], same)).toEqual([[[1], false], [[2], false]]);
     expect(await ids([post(1, both), post(2, old)], [], same)).toEqual([[[1], false], [[2], false]]);
+  });
+
+  test("two versions do not share a story through a post that names none", async () => {
+    const [old, none, next] = ["Harbour 6.4 is out", "The next Harbour is out", "Harbour 6.5 is out"];
+    expect(await ids([post(1, old), post(2, none), post(3, next)], [], same)).toEqual([[[1, 2], false], [[3], false]]);
+    // Two posts with one link are joined first, so here the story comes second.
+    const url = "https://example.com/p/2";
+    expect(await ids([post(1, old), post(2, none, { url }), post(3, next, { url })], [], same)).toEqual([[[1], false], [[2, 3], false]]);
   });
 
   test("a story is new when any of its posts names a new version", async () => {
