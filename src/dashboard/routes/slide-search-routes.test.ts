@@ -115,26 +115,39 @@ test("the counts alone wait for no titles, unless a category is asked for", asyn
   expect(asked).toBe(1);
 });
 
+test("the wait for the titles begins when the search does, not when the index is there", async () => {
+  // A minute has gone by when the titles are asked for, so nobody waits for them. Otherwise it would be a minute from there.
+  const ask = setup({ [`youtube/${id(1)}`]: { 1: "crane" } }, [], { list: () => new Promise(() => {}), now: () => performance.now() + 60_000, waitMs: 60_000 });
+  expect((await ask({ q: "crane" })).hits).toHaveLength(1);
+});
+
 test("a folder may have the name of something every object has", async () => {
   const ask = setup({ [`youtube/${id(1)}`]: { 1: "crane" } }, [{ id: "constructor/One.md", url: `https://youtu.be/${id(1)}` }]);
   expect((await ask({ q: "crane" })).categories).toEqual({ constructor: 1 });
   expect((await ask({ q: "crane", cat: "constructor" })).slides).toBe(1);
 });
 
-test("what is searched for never goes to the log", async () => {
-  const records: unknown[] = [];
-  await configure({ reset: true, sinks: { all: (r) => records.push(r) }, loggers: [{ category: [], sinks: ["all"], lowestLevel: "trace" }] });
+test("what is searched for never goes to the log, nor on the shared instance an error's own text", async () => {
+  const records: { properties: { error?: string } }[] = [];
+  const profile = process.env.MUNINN_PROFILE;
+  await configure({ reset: true, sinks: { all: (r) => records.push(r as never) }, loggers: [{ category: [], sinks: ["all"], lowestLevel: "trace" }] });
   try {
     const broken = async () => {
       throw new Error("refused");
     };
-    await setup({ [`youtube/${id(1)}`]: { 1: "secretword stands here" } }, [], { list: broken })({ q: "secretword" });
+    for (const [on, errors] of [["default", ["refused", "refused"]], ["nais", ["Error", "Error"]]] as const) {
+      process.env.MUNINN_PROFILE = on;
+      records.length = 0;
+      await setup({ [`youtube/${id(1)}`]: { 1: "secretword stands here" } }, [], { list: broken, pages: broken })({ q: "secretword" });
+      // Both failures are said, so the log was listened to.
+      expect(records.map((r) => r.properties.error?.replace(/ src.*/, ""))).toEqual([...errors]);
+      expect(JSON.stringify(records)).not.toContain("secretword");
+    }
   } finally {
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
     await reset();
   }
-  // The failure is said, so the log was listened to.
-  expect(JSON.stringify(records)).toContain("refused");
-  expect(JSON.stringify(records)).not.toContain("secretword");
 });
 
 test("markup on a slide or in a title is passed on as it is, as JSON", async () => {

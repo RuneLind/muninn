@@ -5,9 +5,10 @@
 
 /**
  * A question in one line: one space between its words, and at most `most`
- * characters, but never half of one. What the search pages show, send and link
- * goes through this. It uses nothing from outside, because the script of
- * `/search` has it as text.
+ * characters. The cut splits no surrogate pair, but it can split a flag, or a
+ * letter and its accent. What goes to the slides goes through this; the fields
+ * show the text as typed, and `/search` asks the documents for it as typed. It
+ * uses nothing from outside, because the script of `/search` has it as text.
  */
 export function oneLine(question: string, most = Infinity): string {
   return question.replace(/\s+/g, " ").trim().slice(0, most).replace(/[\ud800-\udbff]$/, "").trimEnd();

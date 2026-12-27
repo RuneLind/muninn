@@ -67,7 +67,7 @@ function widthOf(text: string): number {
  * half times the width of a letter or less for 93 in 100, so no more counts.
  */
 const MAX_HEIGHT_PER_LETTER = 2.5;
-/** Higher than this, a line is upright or steep. */
+/** Higher than this, a line is upright or steep, or the box lies over several lines. */
 const TURNED_HEIGHT_PER_LETTER = 6;
 /** The width of a letter as a height: a place is in thousandths of a picture that is 16 wide and 9 high. */
 const letterOf = ([text, , , width]: SlideLine) => (width / widthOf(text)) * (16 / 9);
@@ -201,6 +201,7 @@ interface Term {
   /**
    * Where in `word` a part ends, so that a space may stand there, and what was
    * typed there: `GAP.signs`, `GAP.joined` for a hyphen, `GAP.none` for nothing.
+   * `GAP.joined` also stands before a currency's code where nothing was typed.
    */
   parts: ReadonlyMap<number, number>;
   /** «AT&T» is not `att`: it must stand in a row, or as one word of four letters or more. */

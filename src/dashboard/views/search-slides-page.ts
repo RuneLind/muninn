@@ -78,7 +78,7 @@ const pageStyles = `
     .shot img { display: block; width: 100%; height: 100%; }
     /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
     .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
-    /* In a low window the browser would keep these in place when more cards come, and go to the end of the page with them. */
+    /* With the room above, the browser would keep these in place in a low window when more cards come, and go to the end of the page with them. */
     .more, .elsewhere { overflow-anchor: none; }
     .more { display: block; margin: 28px auto 0; border-radius: 8px; }
     .more[hidden] { display: none; }

@@ -19,7 +19,7 @@ function search(videos: IndexedVideo[], question: Partial<SlideQuestion> | strin
 /** Slides on which a word stands so often that a rare look-alike is a misreading of it. */
 const common = (text: string) => video("common", ...Array.from({ length: 12 }, () => text));
 
-/** Whether a search finds a slide with this text, one line for each part between «/ ». */
+/** Whether a search finds a slide with this text, one line for each part between « // ». */
 function finds(q: string, text: string, beside?: string): boolean {
   const lines = text.split(" // ").map((part, i) => line(part, 40, 100 + 100 * i));
   const videos = [video("v", lines), ...(beside ? [common(beside)] : [])];
@@ -208,6 +208,7 @@ describe("when two words are the same", () => {
     ["4 million", "$4m raised"],
     ["4 million", "4 m$ raised"],
     ["4 million", "4 million kites"],
+    ["4 million", "4mn kites"],
     ["5 million", "$4-5m raised"],
     ["4 million", "Straße 4M"],
     ["4M", "4 million kites"],
@@ -269,6 +270,7 @@ describe("when two words are the same", () => {
     ["4 trillion", "4T kites"],
     ["1.5 million", "1.5–2m kites"],
     ["4M", "4M/s"],
+    ["4M B", "4mb of kites"],
   ])("amounts: «%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
 
   test.each([
@@ -283,6 +285,7 @@ describe("when two words are the same", () => {
     ["kites €20/month", "kites $20/month"],
     ["harbour-5", "harbour $5"],
     ["20/month", "20% month by month"],
+    ["20/month", "20% / month"],
     ["$10B", "Top 10 - $5B lost"],
     ["$10B", "Top 10 — $5B lost"],
     ["$2025M", "Jan 2025 - $20M"],
@@ -396,8 +399,14 @@ describe("when two words are the same", () => {
     expect(ids(search([video("a-small", [line("4m ago", 39)]), video("b-large", "4M kites")], "4m"))).toEqual(["b-large", "a-small"]);
   });
 
-  test("an amount in a row without its sign comes after the one that is written as asked", () => {
-    expect(ids(search([video("a-sign", [line("$20/month", 42)]), video("b-same", "20/month")], "20/month"))).toEqual(["b-same", "a-sign"]);
+  test.each([
+    ["20/month", "$20/month", "20/month", "small"],
+    ["kite-4", "kite-$4", "kite-4", "small"],
+    // A space is worth as much as a hyphen, but where a sign was typed.
+    ["node-js", "node js", "node-js", "large"],
+    ["99USD", "$99 USD", "$99/USD", "large"],
+  ])("«%s»: of a larger «%s» and a smaller «%s» the %s one comes first", (q, large, small, first) => {
+    expect(ids(search([video("large", [line(large, 42)]), video("small", [line(small, 40)])], q))[0]).toBe(first);
   });
 
   test.each([
@@ -452,6 +461,8 @@ describe("when two words are the same", () => {
     ["c", "plan C"],
     ["pier q", "Pier Q#RS"],
     ["c", "C+ or better"],
+    ["c", "C+# or better"],
+    ["c#", "C#12a"],
   ])("signs: «%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
 
   test.each([
@@ -465,8 +476,15 @@ describe("when two words are the same", () => {
     ["be A/T", "beat"],
     ["AI/ML", "AI, ML"],
     ["AI/ML", "AI // ML"],
+    ["ai/ml", "ai, ml"],
+    ["ai/ml", "ai: ml"],
+    ["AI/ML", "AI + ML"],
+    ["AI/ML", "AI | ML"],
+    ["AI-PR", "AI-PRs"],
     ["claude.md", "ask Claude. Many do"],
     ["claude.md", "Ask Claude. MD lists follow"],
+    ["claude.9", "Ask Claude. 9 kites follow"],
+    ["claude.船", "Ask Claude. 船"],
     ["in-house", "log in - house rules"],
     ["GPT5", "GPT / 5 kites"],
     ["10kites", "10 / kites"],
@@ -483,7 +501,7 @@ describe("when two words are the same", () => {
   ])("signs: «%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
 
   test("what is typed with a sign comes first where it stands with one, then with a space", () => {
-    const videos = [video("a-space", [line("node js", 42)]), video("b-apart", [line("node. js", 41)]), video("c-sign", "node.js")];
+    const videos = [video("a-space", [line("node js", 60)]), video("b-apart", [line("node. js", 41)]), video("c-sign", "node.js")];
     expect(ids(search(videos, "node.js"))).toEqual(["b-apart", "c-sign", "a-space"]);
   });
 
@@ -497,6 +515,7 @@ describe("when two words are the same", () => {
 
   test("a word that stands nowhere is answered by a look-alike on one or two slides, not on more", () => {
     expect(finds("openmind", "OpenMlnd")).toBe(true);
+    expect(search([video("v", "OpenMlnd", "OpenMlnd")], "openmind").slides).toBe(2);
     expect(search([video("v", "OpenMlnd", "OpenMlnd", "OpenMlnd")], "openmind").slides).toBe(0);
     expect(search([video("v", "OpenMlnd"), video("w", "OpenMinds")], "openmind").hits.map((h) => h.video.id)).toEqual(["w"]);
   });
@@ -546,6 +565,7 @@ describe("all words", () => {
     expect(finds(`crane${"\n".repeat(250)}winch`, "crane and winch")).toBe(true);
     const word = "c".repeat(150);
     expect(finds(`${word} ${"w".repeat(50)}`, word)).toBe(true);
+    expect(finds(`${word} ${"w".repeat(50)} ship`, word)).toBe(true);
     expect(finds(`${word} ${"w".repeat(49)} ship`, word)).toBe(false);
     expect(finds(`${word} ${"w".repeat(49)} ship`, `${word} ${"w".repeat(49)}`)).toBe(true);
     expect(finds(`${word}${word} ship`, "c".repeat(200))).toBe(true);
@@ -593,7 +613,7 @@ describe("the order", () => {
 
   test("large text before small, a recorded screen a little later", () => {
     expect(ids(search([video("small", [line("crane", 20)]), video("large", [line("crane", 60)])], "crane"))).toEqual(["large", "small"]);
-    expect(ids(search([video("a-both", [line("crane", 20), line("crane", 50)]), video("b-middle", [line("crane", 40)])], "crane"))).toEqual(["a-both", "b-middle"]);
+    expect(ids(search([video("a-both", [line("crane", 20), line("crane", 50), line("crane", 30)]), video("b-middle", [line("crane", 40)])], "crane"))).toEqual(["a-both", "b-middle"]);
     const screen = Array.from({ length: 40 }, (_, i) => line(i ? `row ${i}` : "crane", i ? 10 : 40));
     expect(ids(search([video("screen", screen), video("slide", "crane")], "crane"))).toEqual(["slide", "screen"]);
   });
@@ -605,10 +625,10 @@ describe("the order", () => {
   });
 
   /** `row` stands on many slides and `harbour` on few; the first slide of `v` has `harbour` large, the second the row. */
-  const rareAndCommon = (row: string, often = 100) => [
+  const rareAndCommon = (row: string, often = 100, harbours = 10) => [
     video("v", [line("harbour", 80), line(row, 20, 300)], [line("harbour", 20), line(row, 80, 300)]),
     ...Array.from({ length: often }, (_, i) => video(`row${i}`, row)),
-    ...Array.from({ length: 10 }, (_, i) => video(`harbour${i}`, "harbour")),
+    ...Array.from({ length: harbours }, (_, i) => video(`harbour${i}`, "harbour")),
   ];
 
   test.each([
@@ -620,6 +640,10 @@ describe("the order", () => {
     ["20/month harbour", "$20/month"],
   ])("a row that fits only in part is as common as the slides it stands on: «%s»", (q, row) => {
     expect(search(rareAndCommon(row), q).hits[0]).toMatchObject({ video: { id: "v" }, second: 10 });
+  });
+
+  test("each slide of such a row counts", () => {
+    expect(search(rareAndCommon("on off", 50, 100), "on/off harbour").hits[0]).toMatchObject({ video: { id: "v" }, second: 10 });
   });
 
   test("a row twice on one slide does not make it more common", () => {

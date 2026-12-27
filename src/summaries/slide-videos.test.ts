@@ -64,11 +64,13 @@ test("the wiki fills in for the videos huginn does not have, and is asked only t
 test("the category is the first folder of the document", async () => {
   expect(await setup({ list: async () => listing(doc({ id: "ai/general/T.md" })) }).ask()).toMatchObject({ category: "ai", title: "T" });
   expect(await setup({ list: async () => listing(doc({ id: "T.md" })) }).ask()).toMatchObject({ category: null, title: "T" });
+  // The name of the document is the title too when the list gives an empty one.
+  expect(await setup({ list: async () => listing(doc({ title: " " })) }).ask()).toMatchObject({ title: "Saved title" });
 });
 
-test("a title or author of its own is used, the newest of two documents, and an unlisted video keeps its address", async () => {
+test("a title or author of its own is used, the newest of three documents, and an unlisted video keeps its address", async () => {
   const list = async () =>
-    listing(doc({ date: "2026-04-02T10:00:00Z", title: "Newer", author: "A. Author" }), doc(), { id: "ships/V.md", url: "https://vimeo.com/123456/abcdef1234" }, { id: "no address.md" }, { id: "x.md", url: "javascript:alert(1)" });
+    listing(doc({ date: "2026-02-01" }), doc({ date: "2026-04-02T10:00:00Z", title: "Newer", author: "A. Author" }), doc(), { id: "ships/V.md", url: "https://vimeo.com/123456/abcdef1234" }, { id: "no address.md" }, { id: "x.md", url: "javascript:alert(1)" });
   const { ask } = setup({ list });
   expect(await ask()).toMatchObject({ title: "Newer", author: "A. Author", date: "2026-04-02" });
   expect(await ask("vimeo/123456")).toMatchObject({ title: "V", date: null, url: "https://vimeo.com/123456/abcdef1234" });
@@ -110,8 +112,15 @@ test("huginn and the wiki have two seconds together from the first search, and n
   /** The waits that were asked for. Each ends at once, and the clock is then at its end. */
   let waits: number[] = [];
   let clock = START;
-  const real = globalThis.setTimeout;
-  globalThis.setTimeout = ((end: () => void, ms: number) => (waits.push(ms), real(() => ((clock += ms), end()), 0))) as unknown as typeof setTimeout;
+  const { setTimeout: real, clearTimeout: realClear } = globalThis;
+  const running = new Set<unknown>();
+  globalThis.setTimeout = ((end: () => void, ms: number) => {
+    waits.push(ms);
+    const timer = real(() => ((clock += ms), end()), 0);
+    running.add(timer);
+    return timer;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((timer: Timer) => (running.delete(timer), realClear(timer))) as typeof clearTimeout;
   try {
     // Each search began half a second ago: the index took that long.
     const first = async (list: SlideVideosDeps["list"]) => {
@@ -126,8 +135,9 @@ test("huginn and the wiki have two seconds together from the first search, and n
     expect(await first(never)).toEqual([1_500]);
     // huginn says after 1.3 seconds that it has nothing.
     expect(await first(async () => (await null, (clock = START + 1_300), down))).toEqual([1_500, 700]);
+    expect(running.size).toBe(0);
   } finally {
-    globalThis.setTimeout = real;
+    Object.assign(globalThis, { setTimeout: real, clearTimeout: realClear });
   }
 });
 

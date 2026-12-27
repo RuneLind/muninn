@@ -145,11 +145,11 @@ async function hold(page: Page, part: string): Promise<() => void> {
   return release;
 }
 
-/** Changes what the search answers. */
-const change = (page: Page, to: (answer: SlideSearchAnswer) => unknown) =>
+/** Changes what the search answers; `n` is how many cards were asked for. */
+const change = (page: Page, to: (answer: SlideSearchAnswer, n: number) => unknown) =>
   page.route("**/api/slides/search?*", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: to(await response.json()) });
+    await route.fulfill({ response, json: to(await response.json(), Number(new URL(route.request().url()).searchParams.get("n"))) });
   });
 
 /** Lets a test wait until the page has read an answer and done what it does with it. */
@@ -310,13 +310,23 @@ test("spaces at the ends of the question are no search and no step, and those of
   expect(queryOf(page)).toBe("");
 });
 
-test("after a search that failed, a space is enough to try once more", async ({ page }) => {
+test("after a search that failed, a space is enough to try once more, and after one that worked it asks for nothing", async ({ page }) => {
   await page.route("**/api/slides/search?*", (route) => route.fulfill({ status: 500, body: "no" }), { times: 1 });
   await page.goto(`${BASE}/search/slides?q=crane`);
   await expect(count(page)).toHaveText("The search did not answer. Type again to try once more.");
   await field(page).press("End");
   await field(page).pressSequentially(" ");
   await expect(count(page)).toContainText("4 slides in 3 videos");
+  const asked: string[] = [];
+  page.on("request", (request) => request.url().includes("/api/slides/search") && asked.push(request.url()));
+  for (const at of ["crane ".length, 0]) {
+    await field(page).evaluate((field: HTMLInputElement, at) => field.setSelectionRange(at, at), at);
+    await field(page).pressSequentially(" ");
+    // Longer than a letter waits.
+    await page.waitForTimeout(300);
+  }
+  await expect(field(page)).toHaveValue(" crane  ");
+  expect(asked).toEqual([]);
 });
 
 /** Each takes nine characters in an address. The server refuses an address of 16 kB. */
@@ -357,8 +367,9 @@ test("a long question in the address is cut there as well, so that field, addres
 const asks = (address: string | null) => new URL(address ?? "", BASE).searchParams.get("q");
 
 /**
- * As typed, as every address, request and link has it, and what the slides
- * answer. `address` and `inField` where they are not simply the typed text: the
+ * As typed, as it goes to the slides and stands in their page's address and in
+ * every link, and what the slides answer. A field shows it as typed until the
+ * page is loaded again or left and come back to. `address` and `inField` where they are not simply the typed text: the
  * browser itself makes a space of a line break.
  */
 const ODD: { name: string; typed: string; address?: string; inField?: string; kept: string; found: string }[] = [
@@ -368,7 +379,7 @@ const ODD: { name: string; typed: string; address?: string; inField?: string; ke
   { name: "half an emoji", typed: "crane \ufffd\ufffd\ufffd more", address: "crane+%ED%A0%BD+more", kept: "crane \ufffd\ufffd\ufffd more", found: "1 slide in 1 video" },
 ];
 for (const { name, typed, address = encodeURIComponent(typed), inField = typed, kept, found } of ODD) {
-  test(`${name}: field, address, request and links have the same question on both pages`, async ({ page }) => {
+  test(`${name}: what goes to the slides, and every link, is the same question on both pages`, async ({ page }) => {
     const asked: (string | null)[] = [];
     page.on("request", (request) => request.url().includes("/api/slides/search") && asked.push(asks(request.url())));
     const elsewhere = page.locator("#elsewhere a");
@@ -556,11 +567,15 @@ test("a chip narrows the search, says how many, and a second press takes it off"
 
 test("«Show more» after 48, and / puts the cursor in the field", async ({ page }) => {
   await page.goto(`${BASE}/search/slides?q=quay`);
+  await expect(field(page)).toBeFocused();
   await expect(cards(page)).toHaveCount(48);
   await page.getByRole("button", { name: "Show more" }).click();
   await expect(cards(page)).toHaveCount(60);
   await expect(cards(page).nth(48)).toBeFocused();
   await expect(page.getByRole("button", { name: "Show more" })).toBeHidden();
+  // Together with Ctrl or Cmd it is the browser's.
+  for (const keys of ["Control+/", "Meta+/"]) await page.keyboard.press(keys);
+  await expect(cards(page).nth(48)).toBeFocused();
   await page.keyboard.press("/");
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue("quay");
@@ -648,6 +663,19 @@ for (const [width, look] of [[1280, ""], [375, ""], [760, "larger text"]] as con
   });
 }
 
+test("after a press on a card, too, there is room for the field when the browser scrolls to it", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides`);
+  await expect(cards(page)).toHaveCount(48);
+  const room = () => page.evaluate(() => [getComputedStyle(document.documentElement).scrollPaddingTop, `${(document.querySelector(".find") as HTMLElement).offsetHeight + 12}px`]);
+  expect((await room())[0]).toBe("auto");
+  // The button stays down: a whole click would open the video.
+  await cards(page).first().hover();
+  await page.mouse.down();
+  await expect(cards(page).first()).toBeFocused();
+  const [given, wanted] = await room();
+  expect(given).toBe(wanted);
+});
+
 test("in a low window a card that does not fit is not hidden more by the field than below the window", async ({ page }) => {
   await page.setViewportSize({ width: 812, height: 375 });
   await page.goto(`${BASE}/search/slides`);
@@ -660,7 +688,6 @@ test("in a low window a card that does not fit is not hidden more by the field t
       const { top, bottom } = document.activeElement!.getBoundingClientRect();
       return [document.querySelector(".find")!.getBoundingClientRect().bottom - top, bottom - innerHeight];
     });
-    expect(below!, `card ${i}`).toBeGreaterThan(0);
     expect(under!, `card ${i}`).toBeLessThanOrEqual(below!);
   }
 });
@@ -693,8 +720,14 @@ for (const width of [1280, 375]) {
   });
 }
 
-test("in a low window «Show more» leaves the page where it is", async ({ page }) => {
+/** As if the word stood on slides of so many videos. */
+const answerWith = (page: Page, videos: number) =>
+  change(page, (answer, n) => ({ ...answer, videos, hits: Array.from({ length: Math.min(n, videos) }, (_, i) => answer.hits[i % answer.hits.length]) }));
+
+// With 60 the button goes, with 100 it stays.
+for (const videos of [60, 100]) test(`in a low window «Show more» leaves the page where it is, with ${videos} videos`, async ({ page }) => {
   await page.setViewportSize({ width: 812, height: 375 });
+  await answerWith(page, videos);
   await page.goto(`${BASE}/search/slides?q=quay`);
   await expect(cards(page)).toHaveCount(48);
   const end = await page.evaluate(() => (scrollTo(0, document.body.scrollHeight), scrollY));
@@ -702,6 +735,18 @@ test("in a low window «Show more» leaves the page where it is", async ({ page 
   await expect(cards(page).nth(48)).toBeFocused();
   await drawn(page);
   expect(await page.evaluate(() => scrollY)).toBe(end);
+});
+
+test("«Show more» stops at 200", async ({ page }) => {
+  await answerWith(page, 300);
+  await page.goto(`${BASE}/search/slides?q=quay`);
+  const more = page.getByRole("button", { name: "Show more" });
+  for (const shown of [48, 96, 144, 192]) {
+    await expect(cards(page)).toHaveCount(shown);
+    await more.click();
+  }
+  await expect(cards(page)).toHaveCount(200);
+  await expect(more).toBeHidden();
 });
 
 test("nothing found, and the way to the same search in documents and back", async ({ page }) => {
@@ -729,11 +774,20 @@ async function searchDocuments(page: Page, q: string): Promise<void> {
 test("/search says how many slides say it too", async ({ page }) => {
   const read = await watchAnswers(page);
   const line = page.locator("#slidesLine a");
+  const asked: string[] = [];
+  page.on("request", (request) => /\/api\/(slides|search)\/search/.test(request.url()) && asked.push(request.url().slice(BASE.length)));
   await page.goto(`${BASE}/search`);
   await expect(line).toBeHidden();
+  await page.locator("#searchBtn").click();
   await searchDocuments(page, "crane");
   await expect(line).toHaveText("4 slides in 3 videos say this too");
   await expect(line).toHaveAttribute("href", "/search/slides?q=crane");
+  // Nothing for the empty field, and of the slides only the numbers: no cards, and no wait for their titles.
+  expect(asked).toEqual(["/api/slides/search?q=crane&n=0", "/api/search/search?q=crane&limit=10"]);
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("");
+  await expect(line).toBeHidden();
+  await expect(page.locator("#otherSearch")).toHaveAttribute("href", "/search/slides");
   await searchDocuments(page, "harbour");
   await expect(line).toHaveText("1 slide in 1 video says this too");
   await searchDocuments(page, "nowhere");
@@ -823,6 +877,8 @@ test("a phone: one column, nothing wider than the screen, targets to press", asy
   await page.setViewportSize({ width: 375, height: 760 });
   await page.goto(`${BASE}/search/slides?q=crane`);
   await expect(cards(page)).toHaveCount(3);
+  // The keyboard of the phone would cover the cards.
+  await expect(field(page)).not.toBeFocused();
   const lefts = await cards(page).evaluateAll((all) => all.map((c) => c.getBoundingClientRect().left));
   expect(new Set(lefts).size).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

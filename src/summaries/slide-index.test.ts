@@ -38,11 +38,11 @@ function setup() {
 
 const texts = ({ slides }: SlideIndex) => slides.map(({ video, slide }) => `${video.id[0]}${slide.second} ${slide.lines[0]![0]}`);
 
-async function warnings(run: () => Promise<unknown>): Promise<number> {
+async function warnings(run: () => Promise<unknown>): Promise<LogRecord[]> {
   const records: LogRecord[] = [];
   await configure({ reset: true, sinks: { all: (r) => records.push(r) }, loggers: [{ category: ["muninn"], sinks: ["all"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [] }] });
   await run();
-  return records.length;
+  return records;
 }
 afterEach(reset);
 
@@ -63,7 +63,10 @@ test("a search sees what was there at the first one, and 30 seconds later what h
   await rm(join(dir(A), "10.jpg"));
   expect(texts(await later())).toEqual(["a20 a longer line", "b5 quay"]);
   await rm(dir(B), { recursive: true });
-  expect(texts(await later())).toEqual(["a20 a longer line"]);
+  const without = await later();
+  expect(texts(without)).toEqual(["a20 a longer line"]);
+  // It has seen that they are gone, and makes no new one.
+  expect(await later()).toBe(without);
 
   await keep(B, { 7: "back" });
   expect(texts(await later())).toEqual(["a20 a longer line", "b7 back"]);
@@ -137,7 +140,7 @@ test("a broken text.json, one of a newer version and a folder that is a link are
   await writeFile(join(dir(B), "text.json"), good.slice(0, 20));
   await symlink(dir(A), join(root, "youtube", "ccccccccccc"));
   await mkdir(join(root, "youtube", "no video"));
-  expect(await warnings(async () => expect(texts(await index())).toEqual(["a1 crane"]))).toBe(0);
+  expect(await warnings(async () => expect(texts(await index())).toEqual(["a1 crane"]))).toEqual([]);
   await writeFile(join(dir(B), "text.json"), good.replace('"v":1', '"v":2'));
   expect(texts(await later())).toEqual(["a1 crane"]);
   await writeFile(join(dir(B), "text.json"), good);
@@ -167,15 +170,22 @@ unlessRoot("a source folder that cannot be read keeps what was known, and is sai
   await keep(A, { 1: "crane" });
   await index();
   const folder = join(root, "youtube");
+  const profile = process.env.MUNINN_PROFILE;
   await chmod(folder, 0);
   try {
+    // On the shared instance the log has no error's own text.
+    process.env.MUNINN_PROFILE = "nais";
     const said = await warnings(async () => {
       expect(texts(await later())).toEqual(["a1 crane"]);
       expect(await hasSlides(root)).toBe(true);
       expect(await hasSlides(root)).toBe(true);
     });
-    expect(said).toBe(1);
+    expect(said).toHaveLength(1);
+    expect(said[0]!.properties.error).toMatch(/EACCES/);
+    expect(said[0]!.properties.error).not.toContain(folder);
   } finally {
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
     await chmod(folder, 0o700);
   }
   await rm(folder, { recursive: true });
@@ -187,7 +197,7 @@ test("without a frames folder there is nothing, and that is no error", async () 
   expect(await warnings(async () => {
     expect(await hasSlides(join(root, "none"))).toBe(false);
     expect((await index()).slides).toEqual([]);
-  })).toBe(0);
+  })).toEqual([]);
   await mkdir(join(root, "youtube"));
   await writeFile(join(root, "youtube", ".DS_Store"), "x");
   expect(await hasSlides(root)).toBe(false);

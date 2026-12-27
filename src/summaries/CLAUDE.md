@@ -688,7 +688,7 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 
 `/search/slides` and `GET /api/slides/search` (`routes/slide-search-routes.ts`, registered beside the frames route: same group, same zone).
 
-- `slide-words.ts` takes a line apart into words, `slide-search.ts` finds and orders them: pure, no model, no network. The test has a row for each rule, both ways. The pages show, send and link a question as `oneLine` makes it: cut one nowhere else.
+- `slide-words.ts` takes a line apart into words, `slide-search.ts` finds and orders them: pure, no model, no network. The test has a row for each rule, both ways. What goes to the slides goes through `oneLine`; the fields and the search in the documents have the text as typed, and the server cuts once more, at 200.
 - `slide-index.ts` holds the text in memory from the first search. It looks at the folders at most every 30 s, reads only what has changed, and the old index answers meanwhile. It works in small pieces: keep the pauses.
 - `slide-videos.ts` has the titles, dates and categories: huginn's list, else the bot's wiki page or its `wiki_proposals` row. huginn's list has no author, so a card shows none until it does.
 - What is searched for never goes to the log either.
