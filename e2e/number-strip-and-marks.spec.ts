@@ -145,6 +145,9 @@ test("a box has its tone, also with forced colours and on paper, and the strip i
   expect.soft(kept, "on paper: the lines, the line on top, the dot").toEqual(["exact", "exact", "exact"]);
 
   await page.emulateMedia({ forcedColors: "active" });
+  // The edge is drawn as the letters are, and what is in a box starts as high with the thick line as without.
+  await expect(page.locator("#probe")).toHaveCSS("border-color", await boxes.last().evaluate((e) => getComputedStyle(e).color));
+  expect(new Set(await boxes.evaluateAll((all) => all.map((e) => e.firstElementChild!.getBoundingClientRect().top))).size).toBe(1);
   // The letters and the ground of a box are the system's own, as everywhere on the page.
   expect(await boxes.evaluateAll((all) => all.every((e) => getComputedStyle(e).backgroundColor === getComputedStyle(document.body).backgroundColor))).toBe(true);
   const places = await boxes.evaluateAll((all) => all.map((e) => ({ left: Math.round(e.getBoundingClientRect().left), top: Math.round(e.getBoundingClientRect().top), low: Math.round(e.getBoundingClientRect().bottom) - 3 })));
@@ -160,7 +163,7 @@ test("a box has its tone, also with forced colours and on paper, and the strip i
       const ground = at(left + 60, low);
       let dot = 0;
       for (let y = top + 6; y < low; y++) for (let x = left + 14; x < left + 26; x++) dot += Number(at(x, y) !== ground);
-      return { line: i === 0 || (at(left - 1, low) !== ground && at(left - 2, low) === ground), onTop: at(left + 60, top + 1) !== ground, dot: dot > 30 };
+      return { line: i === 0 || (at(left - 1, low) !== ground && at(left - 2, low) === ground), onTop: at(left + 60, top + 1) !== ground, dot: dot > 30 && dot < 70 };
     });
   }, [png, places] as const);
   expect(seen).toEqual([[true, true], [true, true], [true, false], [true, false], [false, false]].map(([onTop, dot]) => ({ line: true, onTop, dot })));
@@ -187,8 +190,11 @@ type Family = {
 const GREY = "--text-muted", SOLID = "--bg-panel";
 /** Colours that are older than this shape: on an inset row in a light theme the
  *  word has 4.1 to 4.5 to 1, or the ground hardly shows. The muted one shows by
- *  the line around it. */
+ *  the line around it in every theme; the ground of the others shows in the dark ones. */
 const OLDER = ["dchip-config", "dchip-pinned", "badge-name", "badge-category", "badge-concept", "indexing", "status-summarizing", "status-extracting_frames", "status-selecting_frames", "stt-chip-reinjected", "tdr-chip-muted"];
+/** Grey words on a ground with a colour, both as before this shape: the units of
+ *  a run stand on 10% of the accent, the name of a bot in the activity list on 8% of a warning. */
+const TINTED = [".badge badge-unit", ".event-bot plain"];
 /** On every page, so tried where they are used. */
 const SHARED: Record<string, Family> = {
   ".kind-chip": { size: 12, more: "kind-", least: 84, inks: {
@@ -261,7 +267,7 @@ for (const [url, families] of Object.entries(MARKS)) {
     await page.goto(url);
     const themes = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
     const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
-    const handle = await page.evaluateHandle(([families, everywhere, themes, parse, contrast, GREY, SOLID, OLDER]) => {
+    const handle = await page.evaluateHandle(([families, everywhere, themes, parse, contrast, GREY, SOLID, OLDER, TINTED]) => {
       const faults: string[] = [], root = document.documentElement, body = document.createElement("div");
       document.body.append(body);
       const classes = (s: string) => [...s.matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
@@ -321,7 +327,7 @@ for (const [url, families] of Object.entries(MARKS)) {
           if (!ink) for (const other of marks) if (other.f === f && other.mark !== mark && getComputedStyle(other.mark).color === s.color) fault(`the colour of ${other.name}`);
           const line = f.line?.[name];
           if (line ? !s.boxShadow.startsWith(`${color(line)} 0px 0px 0px 1px`) : s.boxShadow !== "none") fault(`the line around it is ${s.boxShadow}`);
-          const ratio = contrast(mark, false, false), older = OLDER.includes(name) && (ground === "--bg-inset" || s.borderTopWidth !== "0px");
+          const ratio = contrast(mark, false, false), lined = s.borderTopWidth !== "0px", older = OLDER.includes(name) && (ground === "--bg-inset" || lined);
           if (ratio < (older ? 4.1 : 4.5)) fault(`its word has ${ratio.toFixed(2)}`);
           if (ink === SOLID) {
             if (s.backgroundColor !== color(f.solid?.[name] ?? "--status-error")) fault(`its ground is ${s.backgroundColor}`);
@@ -329,14 +335,16 @@ for (const [url, families] of Object.entries(MARKS)) {
           }
           if (a === 0) continue; // only the line
           const apart = Math.max(...own.map((v, i) => Math.abs(v - under[i]!)));
-          if (apart < 12 && !older) fault(`its ground is ${apart.toFixed(0)} from the one under it`);
+          if (apart < 12 && !(older && (theme === "light" || lined))) fault(`its ground is ${apart.toFixed(0)} from the one under it`);
           if (theme === "light" && bright(own) < bright(word)) fault("darker than its word");
           const [w, o] = [hue(word), hue([r, g, b])], turn = Math.abs(((w.at - o.at + 540) % 360) - 180);
-          if (ink?.startsWith("--ink") && (o.far < 15 || turn > 40)) fault(`its ground ${s.backgroundColor} is not the colour of its word ${s.color}`);
+          // Within 40 degrees: a neighbour on the wheel passes, cyan for blue or orange for yellow.
+          const wrong = ink?.startsWith("--text") ? o.far >= 20 && !TINTED.includes(`${base} ${name}`) : o.far < 15 || turn > 40;
+          if (wrong) fault(`its ground ${s.backgroundColor} is not the colour of its word ${s.color}`);
         }
       }
       return { faults, paper: marks.map(({ base, name, mark, ink }) => ({ name: `${base} ${name}`, mark, keeps: ink === SOLID ? "exact" : "economy" })) };
-    }, [families, Object.keys(SHARED), themes, parse, contrast, GREY, SOLID, OLDER] as const);
+    }, [families, Object.keys(SHARED), themes, parse, contrast, GREY, SOLID, OLDER, TINTED] as const);
     expect(await handle.evaluate((h) => h.faults)).toEqual([]);
     // A browser prints without grounds, and in a light theme the word of a solid mark is as pale as paper.
     // It darkens the pale words of a dark theme by itself, but not where the ground is kept.
@@ -370,6 +378,7 @@ test("a user's marks and the tooltip say where they write from in words", async 
   const at = Date.now();
   await page.route(/\/api\/users(\?|$)/, (r) => r.fulfill({ json: { users: [
     { userId: "u1", username: "ada", platform: "slack_assistant", messageCount: 2, lastActive: at }, { userId: "u2", username: "bo", platform: "web", messageCount: 1, lastActive: at },
+    { userId: "u3", username: "cy", platform: "<b>x", messageCount: 1, lastActive: at },
   ] } }));
   await page.route("**/api/slack-analytics*", (r) => r.fulfill({ json: {
     totalMessages: 5, uniqueUsers: 1, totalPersonalMemories: 0, totalSharedMemories: 0,
@@ -377,7 +386,7 @@ test("a user's marks and the tooltip say where they write from in words", async 
     users: [{ userId: "u1", username: "christoffer", messageCount: 101, personalMemories: 40, sharedMemories: 4, primaryPlatform: "slack_assistant", lastSeen: at }],
   } }));
   await page.goto("/status#users");
-  await expect(page.locator("#usersMasterList .user-platform-badge")).toHaveText(["Slack assistant", "Web"]);
+  await expect(page.locator("#usersMasterList .user-platform-badge")).toHaveText(["Slack assistant", "Web", "<b>x"]);
   await expect(page.locator("#usersDetailContent .detail-user-name .user-platform-badge")).toHaveText("Slack assistant");
   await page.locator('[data-tab="slack"]').click();
   await expect(page.locator(".slack-breakdown .slack-platform-badge")).toHaveText(["Slack assistant", "Slack DM", "Slack channel", "Slack channel listen"]);
@@ -513,6 +522,7 @@ const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
   "/agents": async (page) => {
     await page.locator("#agLedger > summary").click();
     await expect(page.locator(".lg-table thead th").first()).toBeVisible();
+    await expect(page.locator(".lg-table thead .num").first(), "less room where it is empty").toHaveCSS("padding-left", "7px");
     // A card of its own: the page draws its list again whenever the server says so.
     await page.evaluate(`document.body.insertAdjacentHTML("beforeend", runCardHtml({ requestId: "r1", kind: "gardener_drain", startedAt: Date.now(), progress: { done: 1, total: 3, currentItem: "ferns" } }))`);
     await expect(page.locator(".run-prog-label")).toBeVisible();
@@ -523,6 +533,7 @@ const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
     await page.evaluate(`location.hash = "${RUN}"`);
     await page.locator("#waterfall [data-span-index]").last().click();
     await expect(page.locator(".stt-cands th").first()).toBeVisible();
+    await expect(page.locator(".stt-cands th").first(), "less room where it is empty").toHaveCSS("padding-right", "2px");
     await page.evaluate("openPromptModal()"); // the opened step lies over the button for it
     await expect(page.locator(".prompt-pass-label")).toHaveText("chat");
     await expect(page.locator(".current-message-label")).toBeVisible();

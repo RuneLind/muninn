@@ -54,7 +54,8 @@ export function statusChipsStyles(): string {
  *   - `kindChip(kind)` — takes the kind as muninn stores it; no kind is a chat,
  *       and one missing from {@link JOB_KINDS} is written as a word, in grey
  *   - `jobName(kind)` — what a job with no name of its own is called
- *   - `platformName(platform)` — where someone writes from, by the same rule
+ *   - `platformName(platform)` — where someone writes from; one missing from {@link PLATFORMS}
+ *       is written as a word. It has no default: nothing at all gives «Undefined», so ask only with a platform
  *   - `runStatusChip(status, text)` — full 7-status vocabulary:
  *       succeeded/success → run-success (green)
  *       degraded          → run-warning (amber; degraded is NEVER success)
