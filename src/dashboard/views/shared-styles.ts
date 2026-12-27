@@ -615,8 +615,8 @@ export const HEADER_HIDDEN_KEY = "muninn-header-hidden";
  *  which would now hide the links nobody chose to hide. */
 export const HEADER_HIDDEN_USER_KEY = "muninn-header-hidden-user";
 /** The class on `<html>` that hides the header. It also sets `--header-h` to
- *  0, which the pages sized against the header (`calc(100vh - var(--header-h,
- *  …))`) read, so their content takes the freed height. */
+ *  0, which the pages sized against the header (`calc(100vh -
+ *  var(--header-h))`) read, so their content takes the freed height. */
 export const HEADER_HIDDEN_CLASS = "header-hidden";
 /** The short notice shown when ⇧M hides the header. */
 export const HEADER_HINT_CLASS = "header-hint";

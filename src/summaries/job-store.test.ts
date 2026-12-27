@@ -208,6 +208,8 @@ test("an IN-FLIGHT job outlives the terminal TTL; a settled one does not", async
   expect(store.getJob(running)).toBeDefined();
   expect(store.getJob(running)!.status).toBe("pending");
   expect(store.getJob(settled)).toBeUndefined();
+  // Left running, it is reaped nine seconds from now, and the warning lands in whatever test of another file listens then.
+  store.completeJob(running, "summary", "ai/claude-code");
 });
 
 test("an in-flight job IS reaped once it outruns the in-flight grace, and its stream is told", async () => {
