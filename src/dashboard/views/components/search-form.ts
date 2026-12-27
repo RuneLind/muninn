@@ -108,15 +108,14 @@ export function searchFormHtml(): string {
 export function searchFormScript({ slides }: { slides: boolean }): string {
   return `
     let blocked = false; // until the health check answers, a search is tried
+    let answered = false; // huginn has answered a search: what the health check says is older
 
     async function checkApiHealth() {
       try {
         const res = await fetch('/api/search/health');
         if (!res.ok) throw new Error('not ok');
-        blocked = false;
-        document.getElementById('errorBanner').classList.remove('visible');
-        showButton();
       } catch {
+        if (answered) return;
         blocked = ${!slides};
         document.getElementById('errorBanner').classList.add('visible');
         showButton();
@@ -200,7 +199,6 @@ export function searchFormScript({ slides }: { slides: boolean }): string {
     function doSearch() {
       const wanted = formSearch();
       if (!wanted.query || blocked) return;
-      if (document.getElementById('errorBanner').classList.contains('visible')) checkApiHealth(); // huginn may be back
       const address = searchAddress(wanted);
       if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
       shownAddress = address;
@@ -233,6 +231,11 @@ export function searchFormScript({ slides }: { slides: boolean }): string {
 
         if (!res.ok) {
           throw new Error(data.error || 'Search failed');
+        }
+        if (${slides}) {
+          answered = true;
+          document.getElementById('errorBanner').classList.remove('visible');
+          if (!allCollections) loadCollections();
         }
 
         searchResults = data.results || [];

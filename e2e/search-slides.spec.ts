@@ -727,7 +727,7 @@ for (const width of [1280, 375]) {
     await page.goto(`${BASE}/search?q=crane`);
     await expect(page.locator(".result-card")).toHaveCount(1);
     expect(await spaceUnderSwitch("#statsBar")).toBe(0);
-    await page.route("**/api/search/health", (route) => route.fulfill({ status: 503, body: "{}" }));
+    await page.route("**/api/search/{health,search?*}", (route) => route.fulfill({ status: 503, body: "{}" }));
     await page.reload();
     await expect(page.locator("#errorBanner")).toBeVisible();
     expect(await spaceUnderSwitch("#errorBanner")).toBe(12);

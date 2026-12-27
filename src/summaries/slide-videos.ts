@@ -59,18 +59,22 @@ export function slideVideosDeps(knowledgeApiUrl: string, bot: () => { name: stri
 
 /**
  * Returns a function that gives what is known of these videos. It never throws.
- * huginn is asked first, and the wiki only for what huginn does not have: a wiki
- * not read yet holds the whole process while it is read. The first search waits
- * for both for two seconds in all from `since`, when it began on the clock of `now`.
+ * huginn is asked first, and the wiki only when huginn has finished and lacks one:
+ * reading a wiki holds the whole process. The first search waits for both for
+ * two seconds in all from `since`, when it began on the clock of `now`.
  */
 export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number) => Promise<SlideVideos> {
-  const listed = kept(async () => {
-    const { byCollection } = await list();
-    const lists = Object.values(byCollection).map((docs) => (Array.isArray(docs) ? docs.map(fromListing).filter((d) => d !== null) : []));
-    // A collection without videos could not be read, or huginn has not read it yet.
-    return { videos: videosOf(lists.flat()), complete: lists.every((list) => list.length > 0) };
+  /** By collection. One that gives no video keeps what it gave before: huginn may not have read it yet. */
+  const lists = new Map<string, Found[]>();
+  const huginn = kept(async () => {
+    const { byCollection, errors } = await list();
+    for (const [collection, docs] of Object.entries(byCollection)) {
+      const found = Array.isArray(docs) ? docs.map(fromListing).filter((d) => d !== null) : [];
+      if (found.length > 0) lists.set(collection, found);
+    }
+    return { videos: videosOf([...lists.values()].flat()), complete: errors.length === 0 && lists.size > 0 };
   }, now);
-  const written = kept(async () => {
+  const wiki = kept(async (known) => {
     const problems: unknown[] = [];
     const orNone = (err: unknown) => (problems.push(err), []);
     const [fromDocs, fromPages] = await Promise.all([docs().catch(orNone), pages().catch(orNone)]);
@@ -85,25 +89,34 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
       seen.add(key);
       videos.set(key, { author: null, category: null, url: video.url, ...videos.get(key), title: page.title, date: day(page.created) });
     }
-    // A wiki that cannot be read has no pages.
-    return { videos, complete: problems.length === 0 && fromPages.length > 0 };
+    // A wiki that cannot be read has no pages. What lacks something only adds: its titles may be the worse ones.
+    const complete = problems.length === 0 && fromPages.length > 0;
+    return { videos: complete ? videos : new Map([...videos, ...known]), complete };
   }, now);
 
   let until: number | null = null;
+  /** The last search lacked a title while huginn was at work. */
+  let late = false;
   return async (keys, since = now()) => {
     const wanted = [...keys];
     if (wanted.length === 0) return new Map();
-    const huginn = listed();
+    const lacks = () => wanted.some((key) => !huginn.videos().has(key));
+    // When huginn has finished since. Were it asked again first, rare searches would never get to the wiki.
+    if (late && !huginn.loading() && lacks()) wiki.ask();
+    huginn.ask();
     // From the first search. After that nobody waits, whatever became of it.
     until ??= since + waitMs;
     await inTime(huginn.loading(), until - now());
-    if (wanted.every((key) => huginn.videos().has(key))) return huginn.videos();
-    const wiki = written();
-    // When huginn has used the time up, the wiki is read behind this answer.
-    if (!huginn.loading()) await inTime(wiki.loading(), until - now());
+    late = huginn.loading() !== null && lacks();
+    if (!late && lacks()) {
+      wiki.ask();
+      await inTime(wiki.loading(), until - now());
+    }
     return new Map([...wiki.videos(), ...huginn.videos()]);
   };
 }
+
+type Found = [SavedVideo, SlideVideo];
 
 const isSource = ({ type }: { type?: string }) => type === "source";
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -116,7 +129,7 @@ function day(date: unknown): string | null {
 }
 
 /** Null for a document that is not about a video, or is not a document at all. */
-function fromListing(doc: { [key: string]: unknown } | null): [SavedVideo, SlideVideo] | null {
+function fromListing(doc: { [key: string]: unknown } | null): Found | null {
   if (typeof doc?.id !== "string") return null;
   const video = savedVideo(text(doc.url) ?? "");
   if (!video) return null;
@@ -126,7 +139,7 @@ function fromListing(doc: { [key: string]: unknown } | null): [SavedVideo, Slide
 }
 
 /** The newest document of each video. */
-function videosOf(documents: readonly [SavedVideo, SlideVideo][]): SlideVideos {
+function videosOf(documents: readonly Found[]): SlideVideos {
   const videos = new Map<string, SlideVideo>();
   for (const [video, facts] of documents) {
     const known = videos.get(videoKey(video));
@@ -143,24 +156,20 @@ async function inTime(done: Promise<void> | null, ms: number): Promise<void> {
   clearTimeout(timer);
 }
 
-interface Kept {
-  /** What is there now. */
-  videos: () => SlideVideos;
-  /** Ends when the load that runs now has. */
-  loading: () => Promise<void> | null;
-}
-
-/** What `load` gave, kept for a while; then a newer one is fetched behind it, one at a time. */
-function kept(load: () => Promise<{ videos: SlideVideos; complete: boolean }>, now: () => number): () => Kept {
+/** What `load` made of what was known, kept for a while. `ask` then fetches a newer one, one at a time. */
+function kept(load: (known: SlideVideos) => Promise<{ videos: SlideVideos; complete: boolean }>, now: () => number) {
   let videos: SlideVideos = new Map();
   let goodUntil = -Infinity;
   let running: Promise<void> | null = null;
-  return () => {
-    if (!running && now() >= goodUntil) {
-      running = load()
+  return {
+    videos: () => videos,
+    /** Ends when the load that runs now has. */
+    loading: () => running,
+    ask() {
+      if (running || now() < goodUntil) return;
+      running = load(videos)
         .then((loaded) => {
-          // An incomplete answer only adds: its titles may be the worse ones.
-          videos = loaded.complete ? loaded.videos : new Map([...loaded.videos, ...videos]);
+          videos = loaded.videos;
           goodUntil = now() + (loaded.complete ? KEEP_MS : RETRY_MS);
         })
         .catch((err) => {
@@ -170,7 +179,6 @@ function kept(load: () => Promise<{ videos: SlideVideos; complete: boolean }>, n
         .finally(() => {
           running = null;
         });
-    }
-    return { videos: () => videos, loading: () => running };
+    },
   };
 }
