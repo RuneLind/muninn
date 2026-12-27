@@ -724,7 +724,7 @@ test("a bot with showWaterfall false has no strip", async ({ page }) => {
 
 test("the main dashboard's strip is as it was: a finished run stays, with its tokens and its trace, until × or the run is cleared", async ({ page }) => {
   const steps = await fakeSteps(page);
-  await page.goto("/");
+  await page.goto("/status");
   await steps(run(1, 2));
   await expect(strip(page)).toHaveClass(/visible/);
   await steps(done(1, 2));

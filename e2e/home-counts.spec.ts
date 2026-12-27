@@ -1,5 +1,5 @@
 /**
- * The numbers and the Activity list of the dashboard's first page (`/`).
+ * The numbers and the Activity list of the status page (`/status`).
  *
  * The page is inline scripts over two sources that say the same thing twice:
  * its own reads (`/api/stats`, `/api/activity`) and the live stream's opening
@@ -143,7 +143,7 @@ const list = (page: Page) => page.locator("#feed .event-text").allTextContents()
 async function open(page: Page, bot = ""): Promise<void> {
   await page.route("**/api/bots", (route) => route.fulfill({ json: { bots: BOTS } }));
   await page.addInitScript((b) => localStorage.setItem("muninn-selected-bot", b), bot);
-  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/status`);
 }
 
 /** Waits until the page has put its own answers on the page: it asks for `/api/attention` right after. */

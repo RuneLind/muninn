@@ -10,5 +10,6 @@ src/dashboard/health.ts 1 the readiness probe, `SELECT 1`, which is given no tex
 src/dashboard/routes/wiki-routes.ts 33 the `wiki` group (Ask, Explain, reindex), which the shared instance does not register
 src/dashboard/routes/wiki-work-map.ts 1 the GitHub check, in the same group
 src/index.ts 19 boot, before any turn, and a bot's connection to Telegram or Slack
+src/today/day.ts 2 the name and code of the error alone (`kindOf`): its text can hold the name of a page or the subject of a mail
 src/utils/claude-usage-fetch.ts 2 what claude-usage answered about agent sessions; a chat turn does not ask it
 src/wiki/store.ts 3 muninn's own words on a mistake in a wiki's configuration file

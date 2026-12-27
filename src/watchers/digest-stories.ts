@@ -4,11 +4,7 @@
  * their headlines are alike, by the vectors of a small local model.
  */
 import { generateEmbedding } from "../ai/embeddings.ts";
-import { getLog } from "../logging.ts";
-import { loggedError } from "../observability/logged-error.ts";
 import { linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
-
-const log = getLog("watchers", "digest");
 
 /** Two headlines this alike tell one story. */
 const SAME_STORY = 0.72;
@@ -31,11 +27,23 @@ export interface EarlierLine {
 /** Only an X row with a headline has a story to compare. */
 export const hasStory = (r: DigestAlert): r is DigestAlert & { headline: string } => r.watcherType === "x" && !!r.headline?.trim();
 
+export interface FoundStories {
+  stories: DigestStory[];
+  /** Set when the headlines were not compared, so that the links alone decided. The caller logs it. */
+  notCompared?: { error: unknown };
+}
+
 /** The stories among `rows`. Never throws because of `embed`: without every vector, links alone decide. */
-export async function findStories(rows: readonly DigestAlert[], earlier: readonly EarlierLine[], embed: Embed = generateEmbedding): Promise<DigestStory[]> {
+export async function findStories(rows: readonly DigestAlert[], earlier: readonly EarlierLine[], embed: Embed = generateEmbedding): Promise<FoundStories> {
   const posts = rows.filter(hasStory);
-  if (posts.length === 0) return [];
-  const vectors = posts.length + earlier.length > 1 ? await vectorsOf([...posts, ...earlier], embed) : new Map<string, number[]>();
+  if (posts.length === 0) return { stories: [] };
+  let vectors = new Map<string, number[]>();
+  let notCompared: FoundStories["notCompared"];
+  try {
+    if (posts.length + earlier.length > 1) vectors = await vectorsOf([...posts, ...earlier], embed);
+  } catch (error) {
+    notCompared = { error };
+  }
   const alike = (a: EarlierLine, b: EarlierLine): number => {
     if (a.url && b.url && linkKey(a.url) === linkKey(b.url)) return SAME_LINK;
     const [v, w] = [vectors.get(a.headline ?? ""), vectors.get(b.headline ?? "")];
@@ -53,13 +61,14 @@ export async function findStories(rows: readonly DigestAlert[], earlier: readonl
     A.push(...B);
     for (const y of B) storyOf.set(y, A);
   }
-  return [...new Set(storyOf.values())].map((story) => ({
+  const stories = [...new Set(storyOf.values())].map((story) => ({
     posts: story,
     told: story.some((p) => earlier.some((line) => alike(p, line) >= SAME_STORY)),
   }));
+  return { stories, notCompared };
 }
 
-/** Each headline's vector; none at all when one is missing, fails or the limit passes. */
+/** Each headline's vector; throws when one is missing, fails or the limit passes. */
 async function vectorsOf(lines: readonly EarlierLine[], embed: Embed): Promise<Map<string, number[]>> {
   const vectors = new Map<string, number[]>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,9 +87,6 @@ async function vectorsOf(lines: readonly EarlierLine[], embed: Embed): Promise<M
     });
     await Promise.race([all(), limit]);
     return vectors;
-  } catch (err) {
-    log.warn("Alert digest: headlines not compared, stories go by their links alone: {error}", { error: loggedError(err) });
-    return new Map();
   } finally {
     over = true;
     clearTimeout(timer);

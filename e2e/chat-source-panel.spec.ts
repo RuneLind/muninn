@@ -509,7 +509,8 @@ test.describe("in the frame", () => {
     ["a middle click on it", `<svg width="90" height="30"><a xlink:href="${OUT}">${box}</a></svg>`, (p) => press(p, "rect", { button: "middle" }), OUT],
     ["Ctrl or Cmd with a click", `<svg width="90" height="30"><a xlink:href="${OUT}">${box}</a></svg>`, (p) => press(p, "rect", { modifiers: ["ControlOrMeta"] }), OUT],
     ["Enter on it", `<svg width="90" height="30"><a xlink:href="${OUT}" tabindex="0">${box}</a></svg>`, async (p) => { await inFrame(p).locator("#probe a").focus(); await p.keyboard.press("Enter"); }, OUT],
-    ["an area of a picture", `<img usemap="#m" width="90" height="30" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><map name="m"><area shape="rect" coords="0,0,90,30" href="${OUT}"></map>`, (p) => press(p, "img", { force: true }), OUT],
+    // The page can scroll by itself just after this is put in. A click on what holds the area looks where it lands and tries again; one forced on the picture did not.
+    ["an area of a picture", `<span style="display: inline-block"><img usemap="#m" width="90" height="30" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><map name="m"><area shape="rect" coords="0,0,90,30" href="${OUT}"></map></span>`, (p) => press(p, "span"), OUT],
     ["a link that asks for the whole tab", `<a href="${OUT}" target="_top">out</a>`, (p) => press(p, "a"), OUT],
     ["a form that sends", `<form action="${OUT}"><input name="q" value="a b"><button>Go</button></form>`, (p) => press(p, "button"), `${OUT}?q=a+b`],
     ["a button with an address of its own", `<form action="/wiki"><button formaction="${OUT}" name="b" value="1">Go</button></form>`, (p) => press(p, "button"), `${OUT}?b=1`],

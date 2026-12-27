@@ -531,8 +531,10 @@ export const E2E_PORTS = {
   "search-slides/huginn": 3494,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
-  // The numbers and the Activity list of the dashboard's first page.
+  // The numbers and the Activity list of the status page.
   "home-counts": 3489,
+  // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
+  "day-page": 3493,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

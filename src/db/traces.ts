@@ -396,6 +396,20 @@ export interface TraceStats {
   byName: Record<string, { count: number; avgMs: number }>;
 }
 
+async function failedRuns(botName?: string) {
+  const sql = getDb();
+  return sql`
+    SELECT t.attributes, ${failedSpans(sql)}
+    FROM traces t
+    WHERE t.parent_id IS NULL
+      AND (${botName ?? null}::text IS NULL OR t.bot_name = ${botName ?? null})
+      AND ${failedInLastDay(sql)}
+  `;
+}
+
+/** `errorCount` of {@link getTraceStats} for every bot, without the rest of it. */
+export const countFailedRuns = async (): Promise<number> => (await failedRuns()).length;
+
 export async function getTraceStats(botName?: string): Promise<TraceStats> {
   const sql = getDb();
 
@@ -407,13 +421,7 @@ export async function getTraceStats(botName?: string): Promise<TraceStats> {
       AND started_at > NOW() - INTERVAL '24 hours'
   `;
 
-  const failed = await sql`
-    SELECT t.attributes, ${failedSpans(sql)}
-    FROM traces t
-    WHERE t.parent_id IS NULL
-      AND (${botName ?? null}::text IS NULL OR t.bot_name = ${botName ?? null})
-      AND ${failedInLastDay(sql)}
-  `;
+  const failed = await failedRuns(botName);
 
   const byNameRows = await sql`
     SELECT name, COUNT(*) as count, AVG(duration_ms) as avg_ms

@@ -70,7 +70,7 @@ export async function loadSaves(botName: string, wikiDir: string, from: number, 
 }
 
 /** Null when the page is not there: it was moved, or its commit has not reached this machine. */
-async function readPage(path: string): Promise<string | null> {
+export async function readPage(path: string): Promise<string | null> {
   try {
     return await readFile(path, "utf8");
   } catch (err) {
@@ -79,7 +79,7 @@ async function readPage(path: string): Promise<string | null> {
   }
 }
 
-function titleAndBody(page: string, path: string): Pick<Save, "title" | "body"> {
+export function titleAndBody(page: string, path: string): Pick<Save, "title" | "body"> {
   const body = stripFrontmatter(page);
   const { title } = parseFrontmatter(page);
   const named = (typeof title === "string" && title.trim()) || /^#[ \t]+(.+)$/m.exec(body)?.[1]?.trim();

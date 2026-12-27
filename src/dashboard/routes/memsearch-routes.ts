@@ -10,7 +10,7 @@ const log = getLog("dashboard");
 export function registerMemsearchRoutes(app: Hono): void {
   // Redirect standalone page to dashboard tab
   app.get("/memsearch", (c) => {
-    return c.redirect("/#memsearch", 302);
+    return c.redirect("/status#memsearch", 302);
   });
 
   app.get("/api/memsearch", async (c) => {
