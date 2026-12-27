@@ -11,7 +11,8 @@ The web dashboard (default port 3010) provides real-time monitoring and manageme
 ```mermaid
 graph TB
     subgraph "Dashboard Pages"
-        HOME["/ — Activity Feed<br/>Stats, goals, tasks, watchers"]
+        DAY["/ — Today<br/>What was saved, what is new, what waits"]
+        HOME["/status — Activity Feed<br/>Stats, goals, tasks, watchers"]
         TRACES["/traces — Request Traces<br/>Waterfall visualization"]
         CHAT["/chat — Web Chat<br/>Multi-bot conversations"]
         MEM["/memsearch — Memory Search<br/>Semantic + FTS hybrid"]
@@ -29,7 +30,8 @@ graph TB
 
 | Page | Path | Description |
 |---|---|---|
-| Activity Feed | `/` | Real-time SSE activity feed, stats, goals, tasks, watchers, connectors, Slack analytics |
+| Today | `/` | One day of the bot that saves: what was saved, the news, what waits. `?day=2026-12-25` is another day, `?bot=` another bot with a wiki. Only with auth off, where the summaries are served and the bot has a wiki; elsewhere an admin has the activity feed at `/` |
+| Activity Feed | `/status` | Real-time SSE activity feed, stats, goals, tasks, watchers, connectors, Slack analytics |
 | Wiki reader | `/wiki` | The wiki reader described in the [main README](../../README.md); `/wiki/gardener` holds the review cards and lint findings, `/wiki/issues` the Jira board |
 | Plans | `/plans` | Board over a wiki's `plans/` folder, by `plan_status` |
 | Summaries | `/summaries` | Captured summaries from every source, with re-run, prompts and the paste forms |
@@ -42,6 +44,7 @@ graph TB
 | YouTube | `/youtube` | Submit videos for summarization, track live progress, browse article library |
 | Research | `/research` | Browse knowledge collections by category, view documents |
 | Search | `/search` | Full-text search across all knowledge collections |
+| Slide search | `/search/slides` | Search the text on the slides that are kept from saved videos |
 | Logs | `/logs` | Browse daily JSONL log files with filtering |
 | API Docs | `/docs` | Scalar UI rendering the auto-generated OpenAPI spec |
 
@@ -132,6 +135,7 @@ it cannot drift from what a capture sends; it calls no model and writes nothing.
 **Search / Research:**
 - `GET /api/search/collections` — List knowledge collections
 - `GET /api/search/search` — Cross-collection search
+- `GET /api/slides/search` — Search the text on kept slides
 - `POST /api/research/chat` — Create research thread from Jira issue
 
 **Full spec:** `GET /api/openapi.json` or browse at `/docs`

@@ -3,12 +3,13 @@
  * headline. A wrong or broken name is worse than none, so in doubt there is
  * none, and the slide goes by its number and time. Pure.
  */
-import type { SlideIndex } from "./slide-search.ts";
+import type { IndexedVideo, SlideIndex } from "./slide-search.ts";
 import type { SlideLine } from "./slide-text.ts";
+import { fold, wordAt } from "./slide-words.ts";
 
 /** A headline ends with none of these: more was to come. English and Norwegian. */
 const LEADS_ON = new Set(
-  "a an the and or but nor of to in on for with by from as at is are was were be been am that which who whom whose this these those it its their your our my his her if than then so not no into onto over under about before after between during while when where how what why because using compare compared via per vs can will would could should may might must has have had do does did i we you they he she og eller som til av på med en et den det de alle om fra er å".split(" "),
+  "a an the and or but nor of to in on for with by from as at is are was were be been am that which who whom whose this these those it its their your our my his her if than then so not no into onto over under about before after between during while when where how what why because using compare compared via per vs can will would could should may might must has have had do does did i we you they he she og eller som til av på med en et den det de alle om fra er å".split(" ").map((word) => fold(word).text),
 );
 /** The menus and buttons of a recorded screen. */
 const MENU = new Set(
@@ -26,14 +27,13 @@ const NOT_PROSE =
 /** Capitals run into small letters («THe»; «GPUs» is a word), and signs an icon was read as. */
 const MISREAD = /\p{Lu}{2,}\p{Ll}(?!s?\b)|\b\p{Lu}{2,}(?!s)\p{Ll}\b|\s(?:[+*]|#+)\s|\*$|^1\s/u;
 
-const wordsIn = (text: string): string[] => plain(text).match(/\p{L}[\p{L}'’]*/gu) ?? [];
-const plain = (text: string) => text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+const WORD = /\p{L}[\p{L}\p{M}'’‘ʼ´`′‛]*/gu;
+/** Each word as the index has it, without apostrophes, and what stands before its apostrophe: «video's» is also «video». */
+const wordsIn = (text: string) => (text.match(WORD) ?? []).map((word) => [fold(word).text, fold(word.replace(/['’‘ʼ´`′‛].*/u, "")).text] as const);
 const count = (text: string, sign: RegExp) => text.match(sign)?.length ?? 0;
 
 /** The words of a saved document, each as {@link slideName} looks it up. */
-export const wordsOf = (text: string): ReadonlySet<string> => new Set(wordsIn(text).flatMap(lookups));
-/** The index has its words without apostrophes; «video's» is also «video». */
-const lookups = (word: string) => [word.replace(/['’]/g, ""), word.replace(/['’].*$/, "")];
+export const wordsOf = (text: string): ReadonlySet<string> => new Set(wordsIn(text).flat());
 
 const common = new WeakMap<SlideIndex, ReadonlySet<string>>();
 
@@ -41,22 +41,29 @@ const common = new WeakMap<SlideIndex, ReadonlySet<string>>();
 export function commonWords(index: SlideIndex): ReadonlySet<string> {
   let words = common.get(index);
   if (!words) {
-    const videosOf = (slides: readonly number[]) => new Set(slides.map((i) => index.slides[i]!.video)).size;
-    words = new Set(index.entries.filter(({ slides }) => slides.length >= KNOWN_FROM && videosOf(slides) >= KNOWN_FROM).map(({ word }) => word));
-    common.set(index, words);
+    const { counts, places, placesStart, slideAt, slides } = index;
+    const onFour = (n: number) => {
+      const videos = new Set<IndexedVideo>();
+      for (let at = placesStart[n]!; at < placesStart[n + 1]! && videos.size < KNOWN_FROM; at++) videos.add(slides[slideAt[places[at]!]!]!.video);
+      return videos.size === KNOWN_FROM;
+    };
+    const found = new Set<string>();
+    for (let n = 0; n < counts.length; n++) if (counts[n]! >= KNOWN_FROM && onFour(n)) found.add(wordAt(n));
+    common.set(index, (words = found));
   }
   return words;
 }
 
 function readsAsHeadline(text: string, known: (word: string) => boolean): boolean {
-  const words = wordsIn(text);
+  const forms = wordsIn(text);
+  const words = forms.map(([word]) => word);
   const letters = count(text, /\p{L}/gu);
   if (words.length > 13 || letters < 7 || letters < text.replace(/\s/g, "").length * 0.62) return false;
   if (!/^["“‘«]?[\p{Lu}\d$€£#]/u.test(text) || STARTS_AS_ELSE.test(text) || NOT_PROSE.test(text) || MISREAD.test(text)) return false;
   if (count(text, /["“”]/g) % 2 !== 0 || count(text, /\(/g) !== count(text, /\)/g) || count(text, /«/g) !== count(text, /»/g)) return false;
   const ofMenus = words.filter((word) => MENU.has(word)).length;
   if (LEADS_ON.has(words.at(-1)!) || ofMenus >= 3 || ofMenus === words.length) return false;
-  if (words.some((word) => word.length > 1 && !lookups(word).some(known))) return false;
+  if (forms.some((form) => form[0].length > 1 && !form.some(known))) return false;
   if (words.filter((word) => word.length === 1 && word !== "a" && word !== "i").length > 1) return false;
   return words.filter((word) => word.length >= 3).length >= 2;
 }

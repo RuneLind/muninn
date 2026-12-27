@@ -32,6 +32,9 @@ export function slidePicture({ src, id, second }: SlideAt, alt: string, marks: r
     inner.style.width = `${Math.min(1, shape) * 100}%`;
     inner.style.height = `${Math.min(1, 1 / shape) * 100}%`;
   });
+  img.addEventListener("error", () => {
+    for (const mark of inner.querySelectorAll("mark")) mark.remove();
+  });
   img.src = `/api/frames/${encodeURIComponent(src)}/${encodeURIComponent(id)}/${second}.jpg`;
   inner.append(img);
   for (const [left, top, width, height] of marks) {

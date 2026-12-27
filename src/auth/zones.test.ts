@@ -48,7 +48,7 @@ describe("inPathList", () => {
 
 describe("decideZone", () => {
   test("default-deny: an unlisted route is refused to role `user`", () => {
-    for (const path of ["/traces", "/models", "/plans", "/agents", "/logs", "/api/prompts/abc", "/api/attention"]) {
+    for (const path of ["/status", "/traces", "/models", "/plans", "/agents", "/logs", "/api/prompts/abc", "/api/attention"]) {
       expect(asUser(path).allowed, path).toBe(false);
     }
   });
@@ -61,7 +61,7 @@ describe("decideZone", () => {
   });
 
   test("an admin reaches everything, deny list included", () => {
-    for (const path of ["/traces", "/api/users", "/chat/bot-preferences/jarvis/default-user", "/chat/me"]) {
+    for (const path of ["/status", "/traces", "/api/users", "/chat/bot-preferences/jarvis/default-user", "/chat/me"]) {
       expect(asAdmin(path).allowed, path).toBe(true);
     }
   });

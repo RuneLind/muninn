@@ -470,12 +470,12 @@ test.describe("the viewer", () => {
 
   for (const [how, back] of [["in a new step", 1], ["in a new step", 2], ["in the viewer's step", 1]] as const) {
     test(`a question sent ${how} just as a card is opened, and ${back} back: the answer is the address's`, async ({ page }) => {
-      await page.goto(`${BASE}/search/slides?q=harbour`);
+      const newStep = how === "in a new step";
+      await page.goto(`${BASE}/search/slides?q=${newStep ? "harbour" : "harbou"}`);
       await expect(page.locator("#count")).toContainText("1 slide");
       await page.waitForTimeout(100);
-      const newStep = how === "in a new step";
       if (newStep) await page.evaluate(() => dispatchEvent(new PopStateEvent("popstate"))); // as a pause does
-      else await page.locator("#q").pressSequentially(" "); // the question before went on until now
+      else await page.locator("#q").fill("harbour"); // the question before went on until now
       await page.waitForTimeout(200);
       await page.evaluate(() => {
         const field = document.querySelector<HTMLInputElement>("#q")!;
@@ -488,7 +488,7 @@ test.describe("the viewer", () => {
       await page.keyboard.press("Escape");
       await expect(viewer(page)).toBeHidden();
       const isHarbour = async () => {
-        await expect(page.locator("#q")).toHaveValue(/^harbour ?$/);
+        await expect(page.locator("#q")).toHaveValue("harbour");
         await expect(page.locator(".card")).toHaveCount(1);
         await expect(card(page, HARBOUR.title)).toHaveCount(1);
         expect(page.url()).toContain("q=harbour");
@@ -728,7 +728,7 @@ test.describe("until the answer is there", () => {
       const json = (await response.json()) as { hits: object[] };
       await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, second })) } });
     });
-    await page.goto(`${BASE}/search/slides?q=winch`);
+    await page.goto(`${BASE}/search/slides?q=winc`);
     await card(page, WINCH.title).click();
     await expect(facts(page)).toContainText("2 slides");
     await page.keyboard.press("Escape");
@@ -736,8 +736,7 @@ test.describe("until the answer is there", () => {
     copyFileSync(path.join(folder, "90.jpg"), later);
     try {
       second = 120;
-      await page.locator("#q").press("End");
-      await page.locator("#q").pressSequentially(" ");
+      await page.locator("#q").fill("winch");
       await expect(card(page, WINCH.title)).toHaveAccessibleName(/2:00$/);
       await card(page, WINCH.title).click();
       await expect(viewer(page).locator(".sv-time")).toContainText("2:00");

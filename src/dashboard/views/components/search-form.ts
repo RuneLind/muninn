@@ -104,19 +104,19 @@ export function searchFormHtml(): string {
   </div>`;
 }
 
-export function searchFormScript(): string {
+/** `slides`: whether this machine has slides, which a search finds without huginn. */
+export function searchFormScript({ slides }: { slides: boolean }): string {
   return `
-    let apiDown = false; // until the health check answers, a search is tried
+    let blocked = false; // until the health check answers, a search is tried
+    let answered = false; // huginn has answered a search: what the health check says is older
 
     async function checkApiHealth() {
       try {
         const res = await fetch('/api/search/health');
         if (!res.ok) throw new Error('not ok');
-        apiDown = false;
-        document.getElementById('errorBanner').classList.remove('visible');
-        showButton();
       } catch {
-        apiDown = true;
+        if (answered) return;
+        blocked = ${!slides};
         document.getElementById('errorBanner').classList.add('visible');
         showButton();
       }
@@ -154,7 +154,7 @@ export function searchFormScript(): string {
 
     function showButton() {
       const btn = document.getElementById('searchBtn');
-      btn.disabled = apiDown || running !== null;
+      btn.disabled = blocked || running !== null;
       btn.textContent = running ? 'Searching...' : 'Search';
     }
 
@@ -198,7 +198,7 @@ export function searchFormScript(): string {
 
     function doSearch() {
       const wanted = formSearch();
-      if (!wanted.query || apiDown) return;
+      if (!wanted.query || blocked) return;
       const address = searchAddress(wanted);
       if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
       shownAddress = address;
@@ -231,6 +231,11 @@ export function searchFormScript(): string {
 
         if (!res.ok) {
           throw new Error(data.error || 'Search failed');
+        }
+        if (${slides}) {
+          answered = true;
+          document.getElementById('errorBanner').classList.remove('visible');
+          if (!allCollections) loadCollections();
         }
 
         searchResults = data.results || [];

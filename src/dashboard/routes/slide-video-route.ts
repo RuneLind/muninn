@@ -10,12 +10,12 @@ import type { Config } from "../../config.ts";
 import { frameSourceByName, framesRootDir, isFrameId } from "../../summaries/frames.ts";
 import { isAbout, loadSlideVideo, type SlideVideoDeps } from "../../summaries/slide-video.ts";
 import { encodeDocIdPath, getSummarySource, isSafeDocId } from "../../summaries/sources.ts";
+import { videoOf, watchUrl } from "../../today/saves.ts";
 import { crossWikiHref } from "../../wiki/cross-wiki.ts";
 import { sameWikiRoot } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { getWikiIndex } from "../../wiki/store.ts";
 import type { SlideVideoAnswer } from "../views/components/slide-video-answer.ts";
-import { watchUrl } from "./slide-search-routes.ts";
 
 /** `opts` is for tests, which MUST pass a `framesRoot`, as for the frames route. */
 export function registerSlideVideoRoute(
@@ -45,7 +45,7 @@ export function registerSlideVideoRoute(
     return c.json({
       ...facts,
       title: title?.trim() || null,
-      slides: slides.map((slide) => ({ ...slide, url: watchUrl({ source: source.name, id }, url, slide.second) })),
+      slides: slides.map((slide) => ({ ...slide, url: watchUrl({ ...videoOf(source, id), ...(url && { url }) }, slide.second) })),
     } satisfies SlideVideoAnswer);
   });
 }

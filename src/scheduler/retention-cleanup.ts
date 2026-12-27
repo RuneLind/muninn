@@ -65,7 +65,7 @@ const realDeps: RetentionCleanupDeps = {
 };
 
 /** A held row is a copy of text in `messages`, so it never outlives a shorter chat window. */
-const heldAlertDays = (config: RetentionCleanupConfig) => Math.min(HELD_ALERT_RETENTION_DAYS, config.chatTextRetention.days ?? HELD_ALERT_RETENTION_DAYS);
+export const heldAlertDays = (config: Pick<RetentionCleanupConfig, "chatTextRetention">) => Math.min(HELD_ALERT_RETENTION_DAYS, config.chatTextRetention.days ?? HELD_ALERT_RETENTION_DAYS);
 
 /** Rows the committed batches of a failed batched delete removed. */
 const deletedBefore = (err: unknown): number => (err instanceof BatchedDeleteError ? err.deleted : 0);

@@ -12,7 +12,7 @@ const post = (id: number, headline: string | null, over: Partial<DigestAlert> = 
 const at = (n: number) => [n, Math.sqrt(1 - n * n), 0];
 const embedOf = (vectors: Record<string, number[]>): Embed => async (text) => vectors[text] ?? [0, 0, 1];
 const ids = async (rows: DigestAlert[], earlier: EarlierLine[], embed: Embed) =>
-  (await findStories(rows, earlier, embed)).map((s) => [s.posts.map((p) => p.id).sort(), s.told]);
+  (await findStories(rows, earlier, embed)).stories.map((s) => [s.posts.map((p) => p.id).sort(), s.told]);
 
 describe("posts of one digest", () => {
   test("are one story at 0.72, not at 0.719", async () => {
@@ -64,8 +64,8 @@ describe("the model", () => {
   test("is not asked without an X post with a headline, nor when there is nothing to compare one with", async () => {
     let asked = 0;
     const embed: Embed = async () => (asked++, [1]);
-    expect(await findStories([post(1, "Mail", { watcherType: "email" }), post(2, null), post(3, " ")], [{ headline: "up", url: null }], embed)).toEqual([]);
-    expect((await findStories([post(1, "up")], [], embed)).length).toBe(1);
+    expect(await findStories([post(1, "Mail", { watcherType: "email" }), post(2, null), post(3, " ")], [{ headline: "up", url: null }], embed)).toEqual({ stories: [] });
+    expect(await findStories([post(1, "up")], [], embed)).toMatchObject({ stories: { length: 1 }, notCompared: undefined });
     expect(asked).toBe(0);
   });
 
@@ -73,7 +73,11 @@ describe("the model", () => {
     ["throws", () => { throw new Error("invented"); }],
     ["fails", async () => { throw new Error("invented"); }],
     ["has no vector for one of them", async (t) => (t === "down" ? null : [1])],
-  ]) test(`${name}: links alone decide`, async () => expect(await ids(rows, [], embed)).toEqual([[[1, 3], false], [[2], false]]));
+  ]) test(`${name}: links alone decide, and the caller is told`, async () => {
+    expect(await ids(rows, [], embed)).toEqual([[[1, 3], false], [[2], false]]);
+    expect((await findStories(rows, [], embed)).notCompared?.error).toBeInstanceOf(Error);
+    expect((await findStories(rows, [], embedOf({}))).notCompared).toBeUndefined();
+  });
 
   test("lacks one vector: the others are not compared either", async () => {
     const embed: Embed = async (t) => (t === "down" ? null : [1]);

@@ -22,6 +22,8 @@ export interface SlideCard {
 export interface SlideSearchAnswer {
   slides: number;
   videos: number;
+  /** Whether only the beginning of the question was used. */
+  cut: boolean;
   kinds: Partial<Record<SlideKind, number>>;
   categories: Record<string, number>;
   ofSlides: number;

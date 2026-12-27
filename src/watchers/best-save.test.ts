@@ -267,7 +267,7 @@ describe("what is said and counted", () => {
     expect(activity).toContain(line());
     expect(log).toContain(`The best save sent to ${USER} is not stored yet: not done in 3 s`);
     expect(log).not.toMatch(/left out|may have arrived/);
-    await Bun.sleep(500);
+    for (let i = 0; i < 100 && (await stored()).length === 0; i++) await Bun.sleep(50);
     expect(await stored()).toHaveLength(1);
   });
   test("its row cannot be stored: it is counted", async () => {

@@ -132,6 +132,7 @@
       "src/dashboard/models-overview.test.ts",
       "src/dashboard/models-runtime.test.ts",
       "src/dashboard/home-attention.test.ts",
+      "src/dashboard/views/day-page.test.ts",
       "src/dashboard/indexing-overview.test.ts",
       "src/dashboard/indexing-detail.test.ts",
       "src/research/mcp-server.test.ts",
@@ -177,6 +178,8 @@
     ],
     "unit-2": [
       "scripts/wiki-stale.test.ts",
+      "scripts/who-says-what-start.test.ts",
+      "scripts/who-says-what.test.ts",
       "scripts/wiki-export-html.test.ts",
       "scripts/discuss-apply-scratch.test.ts",
       "scripts/docker-entrypoint.test.ts",
@@ -237,6 +240,7 @@
       "src/watchers/alert-route.test.ts",
       "src/watchers/digest-items.test.ts",
       "src/watchers/digest-stories.test.ts",
+      "src/watchers/format-alerts.test.ts",
       "src/dashboard/routes/wiki-relpath-routes.test.ts",
       "src/dashboard/routes/wiki-near.test.ts",
       "src/dashboard/routes/wiki-stale-check-routes.test.ts",
@@ -360,7 +364,8 @@
       "src/chat/page-start-db.test.ts",
       "src/memory/extractor-log.test.ts",
       "src/watchers/digest-sender-stories.test.ts",
-      "src/watchers/best-save.test.ts"
+      "src/watchers/best-save.test.ts",
+      "src/dashboard/day-routes-db.test.ts"
     ],
     [
       "unit-3",

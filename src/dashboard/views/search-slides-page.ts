@@ -12,7 +12,7 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
     <h2>Slides</h2>
     <p class="lead">What was on the screen in the videos you have saved, found by the words and figures written there.</p>
     <div class="find">
-      <input id="q" type="search" placeholder="A word, a figure, a name on a slide" aria-label="Search the slides" maxlength="200" autocomplete="off" spellcheck="false">
+      <input id="q" type="search" placeholder="A word, a figure, a name on a slide" aria-label="Search the slides" autocomplete="off" spellcheck="false">
       <div class="chips" id="chips" role="group" aria-label="Which slides"></div>
     </div>
     <p class="count" id="count" role="status">Reading the slides…</p>
@@ -46,6 +46,8 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
 }
 
 const pageStyles = `
+    /* A card with the focus is scrolled clear of the field. Only then: with this room always there, the page jumps when somebody types in the field. */
+    html:has(.card:focus) { scroll-padding-top: calc(var(--find-height) + 12px); }
     .slides { max-width: 1320px; margin: 0 auto; padding: 16px 24px 96px; }
     .slides h2 { font-size: 24px; font-weight: 650; letter-spacing: -.015em; color: var(--text-primary); margin-top: 18px; }
     .lead { font-size: 14px; line-height: 1.5; color: var(--text-muted); margin-top: 4px; }
@@ -71,9 +73,12 @@ const pageStyles = `
     .card span { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
     .card .said { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .card:hover .shot { outline: 2px solid var(--accent); }
+    /* With the room above, the browser would keep these in place in a low window when more cards come, and go to the end of the page with them. */
+    .more, .elsewhere { overflow-anchor: none; }
     .more { display: block; margin: 28px auto 0; border-radius: 8px; }
     .more[hidden] { display: none; }
     .elsewhere { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--border-secondary); font-size: 14px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+    .elsewhere a { display: inline-flex; align-items: center; min-height: 40px; }
     @media (max-width: 720px) {
       .slides { padding: 14px 16px 96px; }
       .cards { grid-template-columns: minmax(0, 1fr); }

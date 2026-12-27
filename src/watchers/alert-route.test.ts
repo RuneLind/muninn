@@ -2,7 +2,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { ScheduledTask, Watcher, WatcherAlert, WatcherType } from "../types.ts";
 import { alertRoute, digestSlots, itemMode, type AlertRoute } from "./alert-route.ts";
-import { briefingFollows, latestSlot, startOfLocalDay } from "./digest-slots.ts";
+import { briefingFollows, latestSlot, localDay, startOfDay, startOfLocalDay } from "./digest-slots.ts";
 import { checkNews } from "./news.ts";
 import { HEALTH_ALERT_SOURCE } from "./source-health.ts";
 
@@ -85,6 +85,14 @@ describe("latestSlot", () => {
   test("the local day starts at its own midnight, also on the days of 23 and 25 hours", () => {
     expect(iso(startOfLocalDay(OSLO, Date.parse("2026-03-29T12:00:00Z")))).toBe("2026-03-28T23:00:00.000Z");
     expect(iso(startOfLocalDay(OSLO, Date.parse("2026-10-25T12:00:00Z")))).toBe("2026-10-24T22:00:00.000Z");
+  });
+
+  test("a day by its name starts at local midnight, and a moment is on its local day", () => {
+    for (const [day, start] of [["2026-06-10", "2026-06-09T22:00:00.000Z"], ["2026-03-30", "2026-03-29T22:00:00.000Z"], ["2026-10-26", "2026-10-25T23:00:00.000Z"]] as const) {
+      expect(iso(startOfDay(day, OSLO))).toBe(start);
+      expect(localDay(Date.parse(start), OSLO)).toBe(day);
+      expect(localDay(Date.parse(start) - 1, OSLO)).not.toBe(day);
+    }
   });
 });
 

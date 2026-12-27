@@ -110,31 +110,39 @@ function isSlideLine(value: unknown): value is SlideLine {
   );
 }
 
+/** The entries in the text of a `text.json`. Throws when it is broken or of another shape or version. */
+function parseEntries(json: string): [sec: number, entry: SlideEntry][] {
+  const file = JSON.parse(json) as { v?: unknown; slides?: unknown } | null;
+  const slides = file?.v === VERSION ? file.slides : null;
+  if (typeof slides !== "object" || slides === null || Array.isArray(slides)) throw new SyntaxError("another shape");
+  return Object.entries(slides).map(([key, entry]) => {
+    const sec = slideSecond(`${key}.jpg`);
+    if (sec === null || !isSlideEntry(entry)) throw new SyntaxError("another shape");
+    return [sec, entry];
+  });
+}
+
 /**
  * The entries of `text.json` that are of the slides on disk now. Throws when
- * that cannot be seen, and for an id that is none. See {@link loadSlideText}.
+ * that cannot be seen, and for an id that is none. A file that is wrong has
+ * none, and only `failed` is told. See {@link loadSlideText}.
  */
 async function loadEntries(
   source: FrameSource,
   id: string,
   root: string,
+  failed: (err: unknown) => void = () => {},
   bytesOf: typeof slideBytes = slideBytes,
 ): Promise<[sec: number, entry: SlideEntry][]> {
   const dir = frameDirFor(source, id, root);
-  const json = await readFile(join(dir, TEXT_FILE), "utf8").catch(orIfMissing(""));
-  let file: { v?: unknown; slides?: unknown } | null;
+  const json = await readFile(join(dir, TEXT_FILE), "utf8").catch(orIfMissing(null));
+  if (json === null) return [];
+  let entries: [number, SlideEntry][];
   try {
-    file = JSON.parse(json);
-  } catch {
+    entries = parseEntries(json);
+  } catch (err) {
+    failed(err);
     return [];
-  }
-  const slides = file?.v === VERSION ? file.slides : null;
-  if (typeof slides !== "object" || slides === null || Array.isArray(slides)) return [];
-  const entries: [number, SlideEntry][] = [];
-  for (const [key, entry] of Object.entries(slides)) {
-    const sec = slideSecond(`${key}.jpg`);
-    if (sec === null || !isSlideEntry(entry)) return [];
-    entries.push([sec, entry]);
   }
   const sizes = await Promise.all(entries.map(([sec]) => bytesOf(join(dir, `${sec}.jpg`))));
   return entries.filter(([, entry], i) => entry.bytes === sizes[i]);
@@ -144,15 +152,23 @@ async function loadEntries(
  * The lines on a video's slides, by second. A slide that is gone, or is another
  * picture than the one that was read, has none; nor has one that cannot be
  * looked at. Empty when `text.json` is missing, cannot be read, is broken or is
- * of another shape or version. Never throws.
+ * of another shape or version. Never throws: `failed` is told of each error, but
+ * not of a file or a slide that is missing.
  */
 export async function loadSlideText(
   source: FrameSource,
   id: string,
   root: string = framesRootDir(),
+  failed: (err: unknown) => void = () => {},
 ): Promise<Map<number, SlideLine[]>> {
-  const entries = await loadEntries(source, id, root, (path) => slideBytes(path).catch(() => null)).catch(() => []);
+  const without = <T>(value: T) => (err: unknown): T => (failed(err), value);
+  const entries = await loadEntries(source, id, root, failed, (path) => slideBytes(path).catch(without(null))).catch(without([]));
   return new Map(entries.map(([sec, { lines }]) => [sec, lines]));
+}
+
+/** The same, but it throws when `text.json` or a slide cannot be looked at: what stands there is then not known. */
+export async function loadSlideTextOrThrow(source: FrameSource, id: string, root: string): Promise<Map<number, SlideLine[]>> {
+  return new Map((await loadEntries(source, id, root)).map(([sec, { lines }]) => [sec, lines]));
 }
 
 export interface SlidePicture {

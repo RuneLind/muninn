@@ -83,6 +83,7 @@
 /research | admin-zone |
 /search | admin-zone |
 /serena | admin-zone |
+/status | admin-zone |    # in the menu only where `/` shows the day
 /summaries | admin-zone |
 /traces | admin-zone |
 /wiki | admin-zone |    # on default; under nais it is a read-slice path (zones.ts WIKI_READ_SLICE_PATHS), user zone

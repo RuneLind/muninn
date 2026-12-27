@@ -488,19 +488,18 @@ export function discoverAllBots(): BotConfig[] {
  * silently depends on bot-folder directory order.
  */
 export function resolveSummarizerBot(bots: BotConfig[]): BotConfig | undefined {
-  if (bots.length === 0) return undefined;
+  const { bot, missing } = findSummarizerBot(bots);
+  if (missing && bot) log.warn("SUMMARIZER_BOT=\"{wanted}\" not found among discovered bots — using {fallback}", { wanted: missing, fallback: bot.name });
+  return bot;
+}
+
+/** {@link resolveSummarizerBot} without its warning, for the menu, which asks on every page. */
+export function findSummarizerBot(bots: BotConfig[]): { bot?: BotConfig; missing?: string } {
   // A DB override (edited from /models) beats the env var. The snapshot is
   // primed at startup and refreshed on every write, so this stays sync + hot.
   const wanted = (getRoleOverride("SUMMARIZER_BOT") ?? process.env.SUMMARIZER_BOT)?.trim().toLowerCase();
-  if (wanted) {
-    const match = bots.find((b) => b.name.toLowerCase() === wanted);
-    if (match) return match;
-    log.warn("SUMMARIZER_BOT=\"{wanted}\" not found among discovered bots — using {fallback}", {
-      wanted,
-      fallback: bots[0]!.name,
-    });
-  }
-  return bots[0];
+  const match = wanted ? bots.find((b) => b.name.toLowerCase() === wanted) : undefined;
+  return { bot: match ?? bots[0], missing: wanted && !match ? wanted : undefined };
 }
 
 /**

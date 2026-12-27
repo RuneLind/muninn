@@ -3,6 +3,7 @@ import type { Config } from "../../config.ts";
 import { renderSearchPage } from "../views/search-page.ts";
 import { renderSearchDocumentPage } from "../views/search-document-page.ts";
 import { renderSearchSlidesPage } from "../views/search-slides-page.ts";
+import { droppedRouteGroups } from "../route-groups.ts";
 import { knowledgeApiHandler } from "../../ai/knowledge-api-client.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
 import { hasSlides } from "../../summaries/slide-index.ts";
@@ -10,14 +11,18 @@ import { hasSlides } from "../../summaries/slide-index.ts";
 /** `framesRoot` is only given by tests. */
 export function registerSearchRoutes(app: Hono, config: Config, { framesRoot = framesRootDir() }: { framesRoot?: string } = {}): void {
   const KNOWLEDGE_API_URL = config.knowledgeApiUrl;
+  // The slides' own routes are in this group, and without them there is nothing to search.
+  const slidesServed = !droppedRouteGroups(config.profile).has("summaries");
 
   app.get("/search", async (c) => {
-    return c.html(await renderSearchPage({ slides: await hasSlides(framesRoot) }));
+    return c.html(await renderSearchPage({ slides: slidesServed && (await hasSlides(framesRoot)) }));
   });
 
-  app.get("/search/slides", async (c) => {
-    return c.html(await renderSearchSlidesPage({ slides: await hasSlides(framesRoot) }));
-  });
+  if (slidesServed) {
+    app.get("/search/slides", async (c) => {
+      return c.html(await renderSearchSlidesPage({ slides: await hasSlides(framesRoot) }));
+    });
+  }
 
   app.get("/search/document/:collection/*", async (c) => {
     const collection = c.req.param("collection");

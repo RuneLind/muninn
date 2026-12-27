@@ -678,7 +678,7 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 
 `slide-text.ts` keeps the text on a video's kept slides in `text.json` beside them, read by macOS's own text reader (`slide-text-reader.js`, no model call).
 
-- Read it with `loadSlideText`. It never throws. Empty: no file, a broken one, another version. `[]`: a slide on which the reader found none. An entry counts only while the slide has the size (`bytes`) it had when read.
+- `loadSlideText` never throws; `failed` gets errors. Empty: no file, broken, another version. `[]`: a slide on which the reader found none. An entry counts only while the slide has the size (`bytes`) it had when read.
 - `keepReferencedFrames` tells `frames-kept.ts` when it kept a slide. Only `startSlideTextReader` listens, and only `src/index.ts` calls it, on a Mac: start it in a test with a made-up reader only.
 - Old slides, and what a failure left out: `bun scripts/read-slides.ts` (`--dry-run`, `--root <copy>`).
 - The write never makes the folder, and `removeKeptFrames` moves it aside before it empties it, so a reading under way cannot bring a deleted video back.
@@ -688,8 +688,8 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 
 `/search/slides` and `GET /api/slides/search` (`routes/slide-search-routes.ts`, registered beside the frames route: same group, same zone).
 
-- `slide-search.ts` is the matching: pure, no model, no network. Which words are the same is `fit`; its test has a line for each rule, both ways.
-- `slide-index.ts` holds the text in memory from the first search. It looks at the folders at most every 30 s and reads only those whose folder or `text.json` has changed, so another process may write there.
+- `slide-words.ts` takes a line apart into words, `slide-search.ts` finds and orders them: pure, no model, no network. The test has a row for each rule, both ways. What goes to the slides goes through `oneLine`; the fields and the search in the documents have the text as typed, and the server cuts once more, at 200.
+- `slide-index.ts` holds the text in memory from the first search. It looks at the folders at most every 30 s, reads only what has changed, and the old index answers meanwhile. It works in small pieces: keep the pauses.
 - `slide-videos.ts` has the titles, dates and categories: huginn's list, else the bot's wiki page or its `wiki_proposals` row. huginn's list has no author, so a card shows none until it does.
 - What is searched for never goes to the log either.
 
@@ -698,6 +698,6 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 `GET /api/slides/video/:source/:id` (`routes/slide-video-route.ts`) feeds the viewer (`views/components/slide-viewer.ts`) on `/search/slides` and on a wiki page.
 
 - `slide-video.ts` puts one video together. All its lookups share one wait of 2 s, and what is late or fails is left out: without the search's index the names; without huginn's document what was said, the headings, author, length and some names.
-- `slide-name.ts` is the headline. A broken name is worse than none, so in doubt a slide goes by its number and time. Its test has a line for each rule.
-- The viewer is one step in the browser's history. `installSlideViewer()` must run before the page's own `popstate` listener: it stops the event for its own steps, and `window` calls its listeners in the order they came.
+- `slide-name.ts` is the headline. A broken name is worse than none, so in doubt a slide goes by its number and time.
+- The viewer is one step in the browser's history. `installSlideViewer()` must run before the page's own `popstate` listener: it stops the event for its own steps.
 - The row «Slides from the video» (`views/components/wiki-page-slides.ts`) is drawn by the reader and never written to the page's file. `/api/wiki/page` sends its seconds with the page (`pageSlides`), so its room is there from the start; the names come later. The HTML export removes it (`CHROME_SELECTORS`).

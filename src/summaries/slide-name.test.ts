@@ -114,3 +114,14 @@ test("a word is common from the fourth video on, however many slides one video h
   expect(["crane", "cafe", "quay", "winch"].map((word) => words.has(word))).toEqual([true, true, false, false]);
   expect(commonWords(index)).toBe(words);
 });
+
+describe("a word is looked up as the index has it", () => {
+  const named = (text: string, onSlides = text) => {
+    const video = (i: number) => ({ source: "youtube" as const, id: `video${i}`, slides: [indexSlide(1, [line(onSlides, 100, 50)])] });
+    const words = commonWords(buildSlideIndex([1, 2, 3, 4].map(video)));
+    return slideName([line(text, 100, 50)], (word) => words.has(word));
+  };
+  test.each(["Grønn harbour crane", "Straße with a crane", "Harbour crane™", "The captain‘s crane", "Captain´s crane", "Re\u0301sume with a crane"])("%s", (text) => expect(named(text)).toBe(text));
+  test("the part before an apostrophe is enough", () => expect(named("Grønn’s harbour crane", "Grønn harbour crane")).toBe("Grønn’s harbour crane"));
+  test("«på» leads on", () => expect(named("Harbour crane på")).toBe(""));
+});

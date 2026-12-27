@@ -527,14 +527,16 @@ export const E2E_PORTS = {
   "chat-steps-and-header/nais": 3491,
   // The model service of that spec.
   "chat-steps-and-header/fake": 3492,
-  "search-slides": 3493,
+  "search-slides": 3497,
   "search-slides/huginn": 3494,
   "slide-viewer": 3495,
   "slide-viewer/huginn": 3496,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
-  // The numbers and the Activity list of the dashboard's first page.
+  // The numbers and the Activity list of the status page.
   "home-counts": 3489,
+  // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
+  "day-page": 3493,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;
