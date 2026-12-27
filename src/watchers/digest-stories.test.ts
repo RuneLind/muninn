@@ -56,6 +56,57 @@ describe("a story told before", () => {
   });
 });
 
+describe("a new version is a new story, however alike the words are", () => {
+  /** Every headline is alike, so only what they name can tell them apart. */
+  const same: Embed = async () => [1];
+  const after = async (line: string, headline: string) => !(await findStories([post(1, headline)], [{ headline: line, url: "https://example.com/old" }], same)).stories[0]!.told;
+
+  for (const [line, headline, isNew] of <[string, string, boolean][]>[
+    ["Harbour 6.4 is out", "Harbour 6.5 is out", true],
+    ["Harbour 6.4 is out", "Harbour 6.5 is out and beats Harbour 6.4", true],
+    ["Harbour 6.5 beats Harbour 6.4", "Harbour 6.5 is out", false],
+    ["Harbour 6 is out", "Harbour 6.5 is out", true],
+    ["Harbour 2.1.357 mends the ropes", "Harbour v2.1.358 mends the ropes", true],
+    ["HARBOUR-6.4 is out", "Harbour 6.5 is out", true],
+    ["HARBOUR-6.4 is out", "Harbour 6.4 is out", false],
+    ["kvay6.4 is out", "kvay6.5 is out", true],
+    ["iQuay 6.4 is out", "iQuay 6.5 is out", true],
+    // A list belongs to the name before it, but «and 12 cranes» is no version.
+    ["Harbour 6.4 is out", "Harbour 6.4 and 6.5 are out", true],
+    ["Harbour 6.3, 6.4/6.5 or 6.6 is next", "Harbour 6.6 is out", false],
+    ["Harbour 6.4 is out", "Harbour 6.4 and 12 cranes are out", false],
+    // The number has to stand after the same name.
+    ["Quay 5.6 is close to Harbour 5.5", "Harbour 5.6 is out", true],
+    // Without a version in both, the words decide.
+    ["The next Harbour is out", "Harbour 6.5 is out", false],
+    ["Harbour 6.4 is out", "The next Harbour is out", false],
+    // Other numbers change from post to post about one story.
+    ["Cranes build cranes in 3-6 months", "Cranes build cranes in 10 years", false],
+  ]) test(`«${line}», then «${headline}»: ${isNew ? "new" : "told before"}`, async () => {
+    expect(await after(line, headline)).toBe(isNew);
+  });
+
+  test("two versions in one digest are two stories, and a third post joins one of them", async () => {
+    const posts = [post(1, "Harbour 6.4 is out"), post(2, "Harbour 6.5 is out"), post(3, "Harbour 6.5 is here")];
+    expect(await ids(posts, [], same)).toEqual([[[1], false], [[2, 3], false]]);
+    const [old, both] = ["Harbour 6.4 is out", "Harbour 6.5 beats Harbour 6.4"];
+    expect(await ids([post(1, old), post(2, both)], [], same)).toEqual([[[1], false], [[2], false]]);
+    expect(await ids([post(1, both), post(2, old)], [], same)).toEqual([[[1], false], [[2], false]]);
+  });
+
+  test("a story is new when any of its posts names a new version", async () => {
+    const line = { headline: "Harbour 6.4 is out", url: "https://example.com/old" };
+    expect(await ids([post(1, "The next Harbour is out"), post(2, "Harbour 6.5 is out")], [line], same)).toEqual([[[1, 2], false]]);
+    expect(await ids([post(1, "The next Harbour is out"), post(2, "Harbour 6.5 is out")], [line, { ...line, headline: "Harbour 6.5 is here" }], same)).toEqual([[[1, 2], true]]);
+  });
+
+  test("the same link is still the same story", async () => {
+    const link = { url: "https://example.com/p/1" };
+    expect(await ids([post(1, "Harbour 6.5 is out")], [{ headline: "Harbour 6.4 is out", ...link }], same)).toEqual([[[1], true]]);
+    expect(await ids([post(1, "Harbour 6.5 is out"), post(2, "Harbour 6.4 is out", link)], [], same)).toEqual([[[1, 2], false]]);
+  });
+});
+
 describe("the model", () => {
   let spies: { mockRestore(): void }[] = [];
   afterEach(() => { for (const s of spies.splice(0)) s.mockRestore(); });

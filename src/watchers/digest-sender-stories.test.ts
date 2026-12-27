@@ -72,6 +72,13 @@ describe("a story is told once", () => {
     expect(logged).toEqual([]);
   });
 
+  test("a new version is a line again", async () => {
+    await slot("08:00", [post("a", "Crane 6.4 is up")]);
+    await slot("13:00", [post("b", "Crane 6.5 is up"), post("c", "Crane 6.4 is standing")]);
+    expect(sent[1]!.text).toMatch(/Crane 6\.5 is up[\s\S]*Left out: 1 story you have had before$/);
+    expect(await placements()).toEqual(["line", "line", "repeat"]);
+  });
+
   test("without the switch it is a line again", async () => {
     await slot("08:00", [post("a", "Crane is up")], { b: bot() });
     await slot("13:00", [post("b", "Crane now standing")], { b: bot() });
