@@ -96,12 +96,10 @@ export async function getRecentAgentTraces(limit = 40, windowHours = 48): Promis
   }));
 }
 
-/** One bot's failed runs of one kind, a watcher's by its name. */
+/** One bot's failed chat turns, or its failed runs of the watchers with one name. */
 export interface FailedRunsRow {
-  /** `watcher:<type>`, or `chat` for a chat turn on any platform. */
-  kind: string;
-  /** Null for a chat turn, and for a watcher run whose span carries no name. */
-  watcherName: string | null;
+  /** The watcher's name, or its type when the span carries none. Null for a chat turn on any platform. */
+  watcher: string | null;
   botName: string | null;
   times: number;
   /** The trace of the one started last. */
@@ -109,12 +107,12 @@ export interface FailedRunsRow {
   lastAt: number; // epoch ms
 }
 
-/** The failed runs (a status that is neither empty nor `ok`) by kind, watcher and bot, the one started last first. */
+/** The failed runs (a status that is neither empty nor `ok`) by watcher and bot, the one started last first. */
 export async function getFailedRuns(windowHours = 24): Promise<FailedRunsRow[]> {
   const sql = getDb();
   const rows = await sql`
-    SELECT CASE WHEN t.name LIKE 'watcher:%' THEN t.name ELSE 'chat' END AS kind,
-           CASE WHEN t.name LIKE 'watcher:%' THEN t.attributes->>'watcherName' END AS watcher_name,
+    SELECT CASE WHEN t.name LIKE 'watcher:%'
+             THEN coalesce(nullif(t.attributes->>'watcherName', ''), substr(t.name, 9)) END AS watcher,
            t.bot_name, count(*)::int AS times,
            (array_agg(t.trace_id ORDER BY t.started_at DESC))[1] AS trace_id,
            max(t.started_at) AS last_at
@@ -122,13 +120,12 @@ export async function getFailedRuns(windowHours = 24): Promise<FailedRunsRow[]> 
     WHERE t.created_at >= now() - make_interval(hours => ${windowHours})
       AND lower(coalesce(t.status, '')) NOT IN ('ok', '')
       AND ${isRunFragment(sql)}
-    GROUP BY 1, 2, 3
+    GROUP BY 1, 2
     -- The watchers of one tick start in the same millisecond.
-    ORDER BY last_at DESC, kind, watcher_name, t.bot_name
+    ORDER BY last_at DESC, watcher, t.bot_name
   `;
   return rows.map((r) => ({
-    kind: r.kind,
-    watcherName: r.watcher_name ?? null,
+    watcher: r.watcher ?? null,
     botName: r.bot_name ?? null,
     times: r.times,
     traceId: r.trace_id,

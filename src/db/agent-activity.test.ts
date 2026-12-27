@@ -126,7 +126,7 @@ describe("getFailedRuns", () => {
     await getDb()`UPDATE traces SET status = ${status}, created_at = ${startedAt} WHERE id = ${span.id}`;
   }
 
-  test("counts a bot's failed runs of each kind, the one started last first", async () => {
+  test("counts a bot's failed chat turns and each watcher's runs, the one started last first", async () => {
     const harbour = `failed-${crypto.randomUUID()}`;
     const meadow = `failed-${crypto.randomUUID()}`;
     const save = (span: Parameters<typeof saveSpan>[0], status = "error", minutes = 1, botName = harbour) =>
@@ -151,56 +151,61 @@ describe("getFailedRuns", () => {
     await save(chatRoot("web_message", { parentId: crypto.randomUUID(), kind: "span" }));
 
     const rows = async (hours?: number) => (await getFailedRuns(hours)).filter((r) => r.botName === harbour || r.botName === meadow);
-    const short = (r: Awaited<ReturnType<typeof rows>>[number]) => [r.kind, r.botName, r.times, r.traceId];
+    const short = (r: Awaited<ReturnType<typeof rows>>[number]) => [r.watcher, r.botName, r.times, r.traceId];
     expect((await rows()).map(short)).toEqual([
-      ["watcher:email", harbour, 1, email.traceId],
-      ["chat", meadow, 1, other.traceId],
-      ["chat", harbour, 4, newestChat.traceId],
+      ["email", harbour, 1, email.traceId],
+      [null, meadow, 1, other.traceId],
+      [null, harbour, 4, newestChat.traceId],
     ]);
     expect(Math.round((Date.now() - (await rows())[2]!.lastAt) / 60_000)).toBe(20);
     expect((await rows(48)).map((r) => r.times)).toEqual([1, 1, 5]);
   });
 
-  test("watchers of one type are counted each under its own name, and those without one together", async () => {
+  test("watchers are counted by name whatever their type, and those without one by their type", async () => {
     const bot = `failed-${crypto.randomUUID()}`;
     const save = (span: Parameters<typeof saveSpan>[0], minutes: number) => saveRun(span, "error", new Date(Date.now() - minutes * 60_000), bot);
     await save(watcherChild("x", { watcherName: "Harbour news" }), 1);
     await save(watcherChild("x", { watcherName: "Harbour news" }), 5);
+    await save(watcherChild("email", { watcherName: "Harbour news" }), 7);
     await save(watcherChild("x", { watcherName: "Meadow news" }), 2);
     // Two watchers of one tick share its trace.
     const { traceId } = watcherChild("x");
     await save({ ...watcherChild("x"), traceId }, 3);
     await save({ ...watcherChild("x"), traceId }, 3);
-    // A chat turn is one kind whatever its attributes hold.
+    await save(watcherChild("x", { watcherName: "" }), 8);
+    await save(watcherChild("email"), 9);
+    // A chat turn is a chat turn whatever its attributes hold.
     await save(chatRoot("web_message", { attributes: { watcherName: "Harbour news" } }), 4);
     await save(chatRoot("web_message"), 6);
 
     const rows = (await getFailedRuns()).filter((r) => r.botName === bot);
-    expect(rows.map((r) => [r.kind, r.watcherName, r.times])).toEqual([
-      ["watcher:x", "Harbour news", 2],
-      ["watcher:x", "Meadow news", 1],
-      ["watcher:x", null, 2],
-      ["chat", null, 2],
+    expect(rows.map((r) => [r.watcher, r.times])).toEqual([
+      ["Harbour news", 3],
+      ["Meadow news", 1],
+      ["x", 3],
+      [null, 2],
+      ["email", 1],
     ]);
   });
 
-  test("runs started in the same millisecond come by kind, then watcher, then bot", async () => {
+  test("runs started in the same millisecond come by watcher, then bot, chat turns last", async () => {
     const run = crypto.randomUUID();
     const now = new Date();
-    const expected: [kind: string, watcherName: string | null, botName: string][] = [];
-    for (const [kind, name] of [["chat", null], ["watcher:a", null], ["watcher:b", null], ["watcher:c", "Harbour"], ["watcher:c", "Meadow"], ["watcher:c", null]] as const) {
-      for (const bot of ["harbour", "meadow"]) expected.push([kind, name, `${bot}-${run}`]);
+    const expected: [watcher: string | null, botName: string][] = [];
+    for (const watcher of ["a", "b", "c", "harbour", "meadow", null]) {
+      for (const bot of ["harbour", "meadow"]) expected.push([watcher, `${bot}-${run}`]);
     }
-    for (const [kind, name, bot] of expected) {
-      const span = kind === "chat" ? chatRoot("web_message") : watcherChild(kind.slice("watcher:".length), name ? { watcherName: name } : {});
+    for (const [watcher, bot] of expected) {
+      // The three short ones are types, the other two names on one type.
+      const span = watcher === null ? chatRoot("web_message") : watcher.length === 1 ? watcherChild(watcher) : watcherChild("c", { watcherName: watcher });
       await saveRun(span, "error", now, bot);
     }
-    // One that started later but stands last by its kind: rows already in order would come out as they are.
-    const later = `harbour-${run}`;
-    await saveRun(watcherChild("z"), "error", new Date(now.getTime() + 1), later);
+    // One that started later but stands last by name and bot: rows already in order would come out as they are.
+    const later = `quay-${run}`;
+    await saveRun(chatRoot("web_message"), "error", new Date(now.getTime() + 1), later);
 
     const rows = (await getFailedRuns()).filter((r) => r.botName?.endsWith(run));
-    expect(rows.map((r) => [r.kind, r.watcherName, r.botName])).toEqual([["watcher:z", null, later], ...expected]);
+    expect(rows.map((r) => [r.watcher, r.botName])).toEqual([[null, later], ...expected]);
   });
 });
 
