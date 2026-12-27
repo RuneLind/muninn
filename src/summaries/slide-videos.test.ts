@@ -61,6 +61,17 @@ test("the wiki fills in for the videos huginn does not have, and is asked only t
   expect(calls.wiki).toBe(1);
 });
 
+test("videos that become known only after huginn's list has come count as asked for, and nobody waits for them", async () => {
+  const other = "youtube/bbbbbbbbbbb";
+  const { videos, calls } = setup({ waitMs: 60_000, pages: async () => [{ title: "Only there", url: "https://youtu.be/bbbbbbbbbbb" }] });
+  const index = Promise.withResolvers<string[]>();
+  expect((await videos([KEY], undefined, index.promise)).get(KEY)!.title).toBe("Saved title");
+  index.resolve([KEY, other]);
+  await index.promise;
+  expect((await videos([KEY, other])).get(other)?.title).toBe("Only there");
+  expect(calls).toEqual({ list: 1, wiki: 1 });
+});
+
 test("the category is the first folder of the document", async () => {
   expect(await setup({ list: async () => listing(doc({ id: "ai/general/T.md" })) }).ask()).toMatchObject({ category: "ai", title: "T" });
   expect(await setup({ list: async () => listing(doc({ id: "T.md" })) }).ask()).toMatchObject({ category: null, title: "T" });

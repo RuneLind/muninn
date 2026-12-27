@@ -72,24 +72,28 @@ describe("with the real titles: huginn lists video 77, and only the wiki has 78"
     }
     const app = new Hono();
     const config = { knowledgeApiUrl: huginn.url.origin } as Config;
+    const reads = { list: 0, wiki: 0 };
     const videos: SlideVideosDeps = {
-      list: async () => ({ byCollection: { vimeo: [{ id: "a.md", title: "In the list", url: "https://vimeo.com/77" }] }, errors: [] }) as never,
-      pages: async () => [{ title: "In the wiki", url: "https://vimeo.com/78" }],
+      list: async () => (reads.list++, { byCollection: { vimeo: [{ id: "a.md", title: "In the list", url: "https://vimeo.com/77" }] }, errors: [] }) as never,
+      pages: async () => (reads.wiki++, [{ title: "In the wiki", url: "https://vimeo.com/78" }]),
       docs: async () => [],
     };
     registerSlideVideoRoute(app, config, registerSlideSearchRoutes(app, config, { framesRoot, videos }), { framesRoot, pageOf: async () => null });
-    return async (path: string) => (await app.request(`/api/slides/${path}`)).json();
+    return { reads, get: async (path: string) => (await app.request(`/api/slides/${path}`)).json() };
   }
 
   test("a video opened before the first search: that search still has both titles", async () => {
-    const get = server({ 77: true, 78: true });
+    const { get, reads } = server({ 77: true, 78: true });
     expect(await get("video/vimeo/77")).toMatchObject({ title: "In the list" });
+    // huginn has the opened video, so the wiki is not read for the other one yet.
+    expect(reads).toEqual({ list: 1, wiki: 0 });
     const { hits } = (await get("search?q=crane")) as { hits: { title: string }[] };
     expect(hits.map(({ title }) => title).sort()).toEqual(["In the list", "In the wiki"]);
+    expect(reads).toEqual({ list: 1, wiki: 1 });
   });
 
   test("a video without text on its slides is not in the search, and has its title", async () => {
-    expect(await server({ 77: true })("video/vimeo/78")).toMatchObject({ title: "In the wiki" });
+    expect(await server({ 77: true }).get("video/vimeo/78")).toMatchObject({ title: "In the wiki" });
   });
 });
 

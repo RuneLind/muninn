@@ -6,6 +6,7 @@ import { loggedOn } from "../test/logged.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE } from "./frames.ts";
 import { indexSlide, buildSlideIndex } from "./slide-search.ts";
+import { createSlideVideos, type SlideVideo, type SlideVideos } from "./slide-videos.ts";
 import { loadSlideVideo, pageSlides, saidAround, sectionsOf, type SavedDocument, type SlideVideoDeps } from "./slide-video.ts";
 
 const ID = "aaaaaaaaaaa";
@@ -131,6 +132,7 @@ describe("the heading whose part shows a slide", () => {
 });
 
 const TEXT = `# Cranes\n\n## Loading\n\n![Slide](/api/frames/youtube/${ID}/65.jpg)\n\n## Transcript\n\n${piece("00:00:00", "The zorble lifts")}`;
+const KNOWN: SlideVideo = { title: "Cranes", author: null, date: "2026-03-01", category: "ships", url: URL, docId: "ships/Cranes.md" };
 
 function setup(deps: Partial<SlideVideoDeps> = {}) {
   const asked: string[] = [];
@@ -138,7 +140,7 @@ function setup(deps: Partial<SlideVideoDeps> = {}) {
     loadSlideVideo(source, id, {
       framesRoot: frames(`youtube/${ID}/700.jpg`, `youtube/${ID}/65.jpg`, `youtube/${ID}/notes.txt`),
       slideIndex: async () => buildSlideIndex([{ source: "youtube", id: ID, slides: [indexSlide(65, [["Zorble lifts", 100, 100, 400, 60]])] }]),
-      slideVideos: async () => new Map([[KEY, { title: "Cranes", author: null, date: "2026-03-01", category: "ships", url: URL, docId: "ships/Cranes.md" }]]),
+      slideVideos: async () => new Map([[KEY, KNOWN]]),
       document: async (_, docId) => (asked.push(docId), { text: TEXT, metadata: { author: "A. Author", duration_sec: "900" } }),
       pageOf: async () => "/wiki?wiki=w&relPath=cranes.md",
       ...deps,
@@ -186,7 +188,9 @@ describe("one video", () => {
   });
 
   test("without huginn the slides come without its parts, and nothing waits longer than it may", async () => {
-    for (const deps of [{ slideIndex: never, slideVideos: never, pageOf: never }, { document: never }, { slideVideos: fails, pageOf: fails }, { document: fails }]) {
+    // The titles keep the limit themselves, so here they are the real ones.
+    const noTitles = createSlideVideos({ list: never, pages: never, docs: never, waitMs: 60 });
+    for (const deps of [{ slideIndex: never, slideVideos: noTitles, pageOf: never }, { document: never }, { slideVideos: fails, pageOf: fails }, { document: fails }]) {
       const started = performance.now();
       const video = (await setup({ ...deps, waitMs: 60 }).load())!;
       expect(performance.now() - started).toBeLessThan(400);
@@ -204,12 +208,15 @@ describe("one video", () => {
 
   test.each([
     ["never answers", never, "no answer in time"],
+    ["comes after the limit", () => new Promise<never>((resolve) => setTimeout(resolve, 80, buildSlideIndex([]))), "no answer in time"],
     ["fails", fails, "down"],
     ["throws", thrown, "down"],
   ])("a slide index that %s costs only the names", async (_, slideIndex, said) => {
     const whole = (await setup().load())!;
+    // As from huginn: not there at once.
+    const slideVideos = () => new Promise<SlideVideos>((resolve) => setTimeout(resolve, 5, new Map([[KEY, KNOWN]])));
     const started = performance.now();
-    const { result, lines } = await logged(() => setup({ slideIndex, waitMs: 60 }).load());
+    const { result, lines } = await logged(() => setup({ slideIndex, slideVideos, waitMs: 60 }).load());
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(result).toEqual({ ...whole, slides: whole.slides.map((slide) => ({ ...slide, name: "" })) });
     expect(lines).toEqual([expect.stringContaining(`come without the names: ${said}`)]);
@@ -269,13 +276,6 @@ test("a title that comes just as the wait ends is still there, and the document 
   });
   expect((await load())!.title).toBe("Cranes");
   expect(left).toBe(1);
-});
-
-test("the titles are told when the asking began", async () => {
-  let [indexAsked, began] = [0, Infinity];
-  const slideIndex = async () => ((indexAsked = performance.now()), await Bun.sleep(2), buildSlideIndex([]));
-  await setup({ slideIndex, slideVideos: async (_, since) => ((began = since), new Map()) }).load();
-  expect(began).toBeLessThanOrEqual(indexAsked);
 });
 
 describe("the row on a page", () => {

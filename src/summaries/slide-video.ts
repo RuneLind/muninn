@@ -1,9 +1,9 @@
 /**
  * One video's kept slides in order, each with its name, what was said around
  * it and the heading in the summary whose part shows it. Only the slides must
- * be there, on this disk. The names need the slides' index. What was said, the
- * headings, the author, the length and some of the names need huginn's saved
- * document.
+ * be there, on this disk. The names need the slides' index, and nothing else
+ * waits for that. What was said, the headings, the author, the length and some
+ * of the names need huginn's saved document, which is found with the title.
  */
 import { lstat } from "node:fs/promises";
 import { plainText } from "../format/claims.ts";
@@ -66,8 +66,8 @@ export interface SavedDocument {
 export interface SlideVideoDeps {
   framesRoot: string;
   slideIndex: () => Promise<SlideIndex>;
-  /** Asked when the index is there, and waits no longer than two seconds from `since`, on the clock of `performance.now()`. */
-  slideVideos: (keys: Iterable<string>, since: number) => Promise<SlideVideos>;
+  /** Must keep the limit of two seconds itself: nothing else ends its wait. */
+  slideVideos: (keys: Iterable<string>) => Promise<SlideVideos>;
   document: (source: FrameSource, docId: string, timeoutMs: number) => Promise<SavedDocument>;
   pageOf: (key: string) => Promise<string | null>;
   waitMs?: number;
@@ -96,15 +96,14 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
   const since = performance.now();
   const left = () => since + (deps.waitMs ?? WAIT_MS) - performance.now();
   const inTime = <T, E>(part: string, ask: () => Promise<T>, otherwise: E, ms = left()) => within(ms, part, ask, otherwise);
-  const names = inTime("the names", deps.slideIndex, null);
-  const saved = names.then(async (index) => {
-    // With the index there it has its own limit. The same one here would lose a title that comes at the last moment.
-    const facts = (await inTime("the title", () => deps.slideVideos([key], since), null, index ? Infinity : left()))?.get(key);
+  // It has its own limit. The same one here would lose a title that comes at the last moment.
+  const saved = inTime("the title", () => deps.slideVideos([key]), null, Infinity).then(async (videos) => {
+    const facts = videos?.get(key);
     const docId = facts?.docId;
     const doc = docId ? await inTime("the saved document", () => deps.document(source, docId, Math.max(1, left())), null) : null;
     return { facts, doc };
   });
-  const [{ facts, doc }, page, index] = await Promise.all([saved, inTime("the wiki page", () => deps.pageOf(key), null), names.then((made) => made ?? NO_INDEX)]);
+  const [{ facts, doc }, page, index] = await Promise.all([saved, inTime("the wiki page", () => deps.pageOf(key), null), inTime("the names", deps.slideIndex, NO_INDEX)]);
 
   const text = typeof doc?.text === "string" ? doc.text : "";
   const { body, transcript } = splitTranscript(text);
