@@ -44,7 +44,7 @@ function versionsOf(lines: readonly EarlierLine[]): Map<string, Set<string>> {
 }
 
 /** Whether `post` names a version of something that `lines` name only in others. The vectors hardly
- *  see it: two headlines that differ in nothing but the number score 0.99. */
+ *  see it: two headlines that differ in nothing but the number score 0.96 to 0.99. */
 function namesNewVersion(post: EarlierLine, lines: readonly EarlierLine[]): boolean {
   const had = versionsOf(lines);
   return [...versionsOf([post])].some(([name, versions]) => had.has(name) && !versions.isSubsetOf(had.get(name)!));

@@ -37,7 +37,8 @@ export interface DigestStory {
 
 export interface DigestInput {
   rows: readonly DigestAlert[];
-  /** What {@link rows} holds of X posts with a headline, by story. Absent: each post stands alone. */
+  /** What {@link rows} holds of X posts with a headline, by story. Absent: each post stands alone.
+   *  Their `told` has to count {@link listedUrls} already. */
   stories?: readonly DigestStory[];
   /** Links that were a line in an earlier digest today. */
   listedUrls: ReadonlySet<string>;

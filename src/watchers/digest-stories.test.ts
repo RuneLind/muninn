@@ -76,7 +76,7 @@ describe("a new version is a new story, however alike the words are", () => {
     ["Ørn 6.4 is out", "Ørn 6.5 is out", true],
     ["harbour-6.4 is out", "harbour-6.5 is out", true],
     ["Harbour 6.4 is out", "Harbour V6.5 is out", true],
-    // Also after a word in small letters when the number can be nothing else.
+    // Also after a word in small letters when the number is written like a version.
     ["quay/skills v1.2 is out", "quay/skills v1.3 is out", true],
     ["Harbour version 2.1.357 mends the ropes", "Harbour version 2.1.358 mends the ropes", true],
     ["Harbour\u20106.4 is out", "Harbour\u20116.5 is out", true],
@@ -94,6 +94,7 @@ describe("a new version is a new story, however alike the words are", () => {
     ["Harbour 6.4 is out", "The next Harbour is out", false],
     // Other numbers change from post to post about one story.
     ["Cranes build cranes in 3-6 months", "Cranes build cranes in 10 years", false],
+    ["Cranes build cranes in\u00a03 months", "Cranes build cranes in\u00a010 years", false],
     ["Cranes build cranes in 1.5 hours", "Cranes build cranes in 2.5 hours", false],
     // A dash that joins two clauses names nothing either.
     ["Cranes are here\u20145 ways to lift", "Cranes are here\u20147 ways to lift", false],
@@ -128,6 +129,9 @@ describe("a new version is a new story, however alike the words are", () => {
     const lines = (...headlines: string[]) => headlines.map((headline, k) => ({ headline, url: `https://example.com/old/${k}` }));
     expect(await ids([post(1, "Harbour 6.5 is out")], lines("Harbour 6.4 is out", "The next Harbour is out"), same)).toEqual([[[1], false]]);
     expect(await ids([post(1, "Harbour 6.5 beats Harbour 6.4")], lines("Harbour 6.4 is out", "Harbour 6.5 is out"), same)).toEqual([[[1], true]]);
+    // A line about something else has told nothing, whatever it names.
+    const byTopic: Embed = async (text) => (text.startsWith("Quay") ? [0, 1] : [1, 0]);
+    expect(await ids([post(1, "Harbour 6.5 is out")], lines("Harbour 6.4 is out", "Quay learns from Harbour 6.5"), byTopic)).toEqual([[[1], false]]);
   });
 
   test("the post that tells the news speaks for the story: not the best one, and never one with an earlier line's link", async () => {
