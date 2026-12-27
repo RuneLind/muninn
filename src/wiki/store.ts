@@ -4641,6 +4641,12 @@ export async function getWikiIndex(opts?: { root?: string; refresh?: boolean }):
   return queued;
 }
 
+/** The index as it was last built, however old, or null; it never builds one. Every
+ *  write by muninn refreshes it, so an old one lacks only what came from outside. */
+export function lastWikiIndex(root: string): WikiIndex | null {
+  return caches.get(resolveWikiRoot(root)) ?? null;
+}
+
 /** One build, cached; drops the root's flight when nothing is queued behind it. */
 function runBuild(root: string): Promise<WikiIndex | null> {
   const p: Promise<WikiIndex | null> = buildAndCache(root).finally(() => {

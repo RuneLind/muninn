@@ -63,7 +63,7 @@ const CLEAN: [string, string][] = [
 const ROUTES = "src/dashboard/routes.ts";
 /** What `routes.ts` imports that has no routes. A test proves that none of them logs an error's text. */
 const NOT_ROUTES: readonly string[] = [
-  "src/config.ts", "src/auth/guard.ts", "src/auth/zones.ts", "src/dashboard/dashboard-build-hash.ts", "src/dashboard/home-attention.ts",
+  "src/config.ts", "src/logging.ts", "src/auth/guard.ts", "src/auth/zones.ts", "src/dashboard/dashboard-build-hash.ts", "src/dashboard/home-attention.ts",
   "src/dashboard/route-groups.ts", "src/dashboard/views/components/marked-script.ts", "src/dashboard/views/components/theme-lab.ts",
   "src/dashboard/views/favicon.ts", "src/dashboard/views/page.ts", "src/dashboard/views/day-page.ts", "src/dashboard/day-bot.ts", "src/dashboard/home-day.ts",
 ];

@@ -59,10 +59,15 @@ function orKind(value: unknown, say: () => string): string {
   }
 }
 
+/** What a log line says of an error without a word of its text, on every instance: its class, statuses,
+ *  codes and place. For an error whose text can hold a page's name or a mail's subject. One marked
+ *  `OWN_WORDS` gives its message. */
+export const loggedFacts = (error: unknown): string => orKind(error, () => factsWithCauses(error, 1));
+
 /** What a log line says of an error: elsewhere `text`, its message. On the shared instance the
  *  facts, since an error's text can quote the question, a page or the answer. */
 export function loggedError(error: unknown, text?: string): string {
-  return orKind(error, () => resolveServingProfile() === "nais" ? factsWithCauses(error, 1) : text ?? (error instanceof Error ? error.message : String(error)));
+  return orKind(error, () => resolveServingProfile() === "nais" ? loggedFacts(error) : text ?? (error instanceof Error ? error.message : String(error)));
 }
 
 let serving = false;

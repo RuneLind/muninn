@@ -1,9 +1,10 @@
 /** The front page for a day (`/`), drawn on the server from what `src/today/day.ts` put together. */
-import type { Day, DayMail, DayNews, DaySave, DayStory } from "../../today/day.ts";
+import type { Day, DayMail, DayNews, DaySave, DayShelf, DayStory } from "../../today/day.ts";
 import { escAttr, escHtml, escJsonScript } from "../../utils/escape-html.ts";
 import { crossWikiHref } from "../../wiki/cross-wiki.ts";
 import { formatDuration } from "../../youtube/discover.ts";
 import { DASHBOARD_SECTIONS } from "./components/section-tabs.ts";
+import { effortUrl } from "./components/wiki-effort-page.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./components/wiki-panes.ts";
 import { renderNav, SHARED_STYLES } from "./shared-styles.ts";
 
@@ -20,9 +21,13 @@ export interface DayPlace {
   bot?: string;
 }
 
-export function renderDayPage(day: Day, place: DayPlace): string {
-  const title = nameOf(day.day, day.now) + (day.today ? ", so far" : "");
-  return `<!DOCTYPE html>
+/**
+ * The page in two pieces, so that nothing waits for the shelf but what stands below it. On a day without
+ * a lead the shelf leads the page, and only the heading goes before it.
+ */
+export function renderDayPage(day: Day, place: DayPlace): { first: string; rest: (shelf: DayShelf | null) => string } {
+  const title = nameOf(day.day, day.now, "long") + (day.today ? ", so far" : "");
+  const top = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -39,14 +44,26 @@ export function renderDayPage(day: Day, place: DayPlace): string {
   ${renderNav("today")}
   <main class="day">
     ${heading(day, title, place)}
-    ${savesHtml(day, place)}
+    <script>${keyScript}</script>`;
+  const untilShelf = (quiet: DayShelf | null) => `
+    <div class="day-main">
+    ${savesHtml(day, place, quiet)}
     ${newsHtml(day)}
+    </div>
+    <aside class="day-beside">
     ${waitsHtml(day, place)}
+    ${followsHtml(day, place)}`;
+  const fromShelf = (shelf: DayShelf | null) => `
+    ${shelfHtml(shelf, day, place)}
+    ${needsHtml(day, place)}
     ${muninnHtml(day)}
+    </aside>
   </main>
-  <script>${keyScript}</script>
 </body>
 </html>`;
+  return day.quiet
+    ? { first: top, rest: (shelf) => untilShelf(shelf) + fromShelf(null) }
+    : { first: top + untilShelf(null), rest: fromShelf };
 }
 
 /** The browser never sends the part after `#`, so an old bookmark such as `/#schedules-watchers` is sent on from here. */
@@ -59,6 +76,7 @@ const oldBookmarkScript = `
     })();
   `;
 
+/** Stands above all that waits: it needs only the links in the heading, and looks for a menu or a dialog at each key. */
 const keyScript = `
     (function () {
       var MODAL_SELECTOR = ${JSON.stringify(MODAL_SELECTOR)};
@@ -81,11 +99,13 @@ const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eig
 const word = (n: number) => WORDS[n] ?? String(n);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** For one behind a name: no line ends between the number and its word. */
+const unbroken = (n: number, one: string) => plural(n, one).replace(" ", "\u00a0");
 
 /** "Thursday 25 December", with the year when it is another one than the owner's today. */
-function nameOf(day: string, now: string): string {
+function nameOf(day: string, now: string, weekday: "long" | undefined): string {
   const year = day.slice(0, 4) === now.slice(0, 4) ? undefined : "numeric";
-  return new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year, timeZone: "UTC" }).format(Date.parse(day)).replace(",", "");
+  return new Intl.DateTimeFormat("en-GB", { weekday, day: "numeric", month: "long", year, timeZone: "UTC" }).format(Date.parse(day)).replace(",", "");
 }
 
 function sentence({ saves, news, drafts }: Day): string {
@@ -110,8 +130,8 @@ function heading(day: Day, title: string, { bot }: DayPlace): string {
         ${said && `<p class="day-sum">${escHtml(said)}</p>`}
       </div>
       <nav class="day-links" aria-label="Other days">
-        <a rel="prev" href="${href(day.previous)}">← ${escHtml(nameOf(day.previous, day.now))}</a>
-        ${day.next ? `<a rel="next" href="${href(day.next.day)}">${escHtml(day.next.today ? "Today so far" : nameOf(day.next.day, day.now))} →</a>` : ""}
+        <a rel="prev" href="${href(day.previous)}">← ${escHtml(nameOf(day.previous, day.now, "long"))}</a>
+        ${day.next ? `<a rel="next" href="${href(day.next.day)}">${escHtml(day.next.today ? "Today so far" : nameOf(day.next.day, day.now, "long"))} →</a>` : ""}
       </nav>
     </div>`;
 }
@@ -127,15 +147,61 @@ function linkHtml(href: string | null, html: string, label?: string): string {
   return href ? `<a href="${escAttr(href)}"${label ? ` aria-label="${escAttr(label)}"` : ""}>${html}</a>` : html;
 }
 
-function savesHtml(day: Day, place: DayPlace): string {
+function savesHtml(day: Day, place: DayPlace, quiet: DayShelf | null): string {
   const { saves } = day;
   if (!saves) return note("What was saved on this day could not be read.");
-  if (!saves.lead && saves.also.length === 0) return note("Nothing was saved on this day.");
+  if (!saves.lead && saves.also.length === 0 && !quiet) return note("Nothing was saved on this day.");
   const rest = saves.also.length === 0 ? "" : `<section>
       <h2>${saves.lead ? "Also saved" : "Saved"}</h2>
       <div class="day-cards">${saves.also.map((s) => card(s, place)).join("")}</div>
     </section>`;
-  return (saves.lead ? leadHtml(saves.lead, day, place) : "") + rest;
+  return (saves.lead ? leadHtml(saves.lead, day, place) : quiet ? quietHtml(quiet, day, place) : "") + rest;
+}
+
+const savedOn = ({ saved }: DayShelf, { now }: Day) => nameOf(saved, now, undefined);
+
+function quietHtml(shelf: DayShelf, day: Day, { wiki }: DayPlace): string {
+  const why = day.saves?.also.length ? "One from the shelf" : "A quiet day, so one from the shelf";
+  return `<section class="day-lead${shelf.slide ? "" : " day-lead-bare"}">
+      ${slideHtml(shelf, true)}
+      <div>
+        <p class="day-kick"><b>${why}</b> · saved ${savedOn(shelf, day)}</p>
+        <h2>${link(crossWikiHref(wiki, shelf.relPath), shelf.title)}</h2>
+        <p>${escHtml(shelf.text)}</p>
+        ${shelf.because === null ? "" : `<p class="day-meta">Picked because of ${day.today ? "today's" : "this day's"} news: ${apart(shelf.because)}</p>`}
+      </div>
+    </section>`;
+}
+
+function shelfHtml(shelf: DayShelf | null, day: Day, { wiki }: DayPlace): string {
+  return !shelf ? "" : `<section>
+      <h2>From the shelf</h2>
+      <p class="day-meta">Saved ${savedOn(shelf, day)}. An older page close to the one at the top.</p>
+      ${slideHtml(shelf, false)}
+      <h3>${link(crossWikiHref(wiki, shelf.relPath), shelf.title)}</h3>
+      <p>${escHtml(shelf.text)}</p>
+    </section>`;
+}
+
+function followsHtml({ follows, now }: Day, { wiki }: DayPlace): string {
+  if (!follows) return "";
+  const most = Math.max(1, ...follows.themes.map((t) => Math.max(t.week, t.normal)));
+  const percent = (n: number) => `${((n / most) * 100).toFixed(1)}%`;
+  return `<section>
+      <h2>What you follow</h2>
+      <p class="day-meta">New pages in the 7 days up to ${nameOf(follows.upTo, now, undefined)}. The mark is a normal week for that theme.</p>
+      <ul class="day-follows">${follows.themes.map(({ id, name, week, normal, isNew }) => `<li>
+        <span>${link(effortUrl(wiki, id), name)}${isNew ? " (new)" : ""}</span> <b>${week}</b>
+        <div class="day-bar" role="img" aria-label="${normal === 0 ? "There is no normal week to compare with." : `A normal week has ${plural(+normal.toFixed(1), "new page")}.`}"><i style="width: ${percent(week)}"></i>${normal === 0 ? "" : `<u style="left: ${percent(normal)}"></u>`}</div>
+      </li>`).join("")}</ul>
+    </section>`;
+}
+
+function needsHtml({ needs }: Day, { wiki }: DayPlace): string {
+  return needs.length === 0 ? "" : `<section>
+      <h2>Where the wiki needs you</h2>
+      <ul>${needs.map(({ title, to, sources }) => `<li>${link("theme" in to ? effortUrl(wiki, to.theme) : crossWikiHref(wiki, to.relPath), title)}${sources === 0 ? "" : ` · ${unbroken(sources, "source")}`}</li>`).join("")}</ul>
+    </section>`;
 }
 
 const titleHref = ({ relPath, url }: DaySave, { wiki }: DayPlace) => (relPath === null ? url : crossWikiHref(wiki, relPath));
@@ -164,7 +230,7 @@ function card(save: DaySave, place: DayPlace): string {
       </article>`;
 }
 
-function slideHtml({ slide, title }: DaySave, lead: boolean): string {
+function slideHtml({ slide, title }: Pick<DaySave, "slide" | "title">, lead: boolean): string {
   if (!slide) return "";
   const at = `Slide at ${formatDuration(slide.second)}`;
   const img = `<img src="${escAttr(slide.picture)}" alt="${escAttr(`${at} from ${title}`)}"${lead ? "" : ' loading="lazy"'}>`;
@@ -247,7 +313,7 @@ function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
     ...others.map(({ from, text }) => mail({ sender: from, text })),
     ...(failedRuns === 0 ? [] : [`${plural(failedRuns, "mail")} about failed test runs.`]),
   ];
-  return items.length === 0 ? "" : `<section>
+  return items.length === 0 ? "" : `<section class="day-first">
       <h2>Waits for you</h2>
       <ul class="day-waits">${items.map((i) => `<li>${i}</li>`).join("")}</ul>
     </section>`;
@@ -255,7 +321,7 @@ function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
 
 function draftsHtml(drafts: NonNullable<Day["drafts"]>, owner: string): string {
   const all = drafts.reduce((n, d) => n + d.drafts, 0);
-  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${apart(d.name)}»${d.drafts > 1 ? ` (${d.drafts} drafts)` : ""}`).join(", ");
+  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${apart(d.name)}»${d.drafts > 1 ? ` (${unbroken(d.drafts, "draft")})` : ""}`).join(", ");
   const more = drafts.length > MAX_DRAFTS ? ` and ${plural(drafts.length - MAX_DRAFTS, "other page")}` : "";
   return `<b>${plural(all, "wiki draft")} to say yes or no to.</b> ${names}${more}.<br><a href="${escAttr(`/wiki/gardener?bot=${encodeURIComponent(owner)}`)}">Open the drafts</a>`;
 }
@@ -272,7 +338,7 @@ function muninnHtml({ failedRuns, lateWatchers }: Day): string {
 }
 
 const STYLES = `
-    .day { --serif: ui-serif, "New York", Georgia, "Times New Roman", serif; max-width: 1080px; margin: 0 auto; padding: 22px 24px 96px; font-size: 15px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .day { --serif: ui-serif, "New York", Georgia, "Times New Roman", serif; max-width: 1240px; margin: 0 auto; padding: 22px 24px 96px; font-size: 15px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
     .day a { color: var(--accent-light); }
     .day a:focus-visible, .day summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .day-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 24px; border-bottom: 2px solid var(--text-primary); }
@@ -281,18 +347,22 @@ const STYLES = `
     .day-links { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; }
     .day-links a { text-decoration: none; }
     .day-links a:hover, .day h3 a:hover, .day-lead h2 a:hover, .day-list a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .day-beside { border-top: 1px solid var(--border-secondary); margin-top: 30px; padding-top: 12px; }
     .day section:not(:first-of-type) { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--border-secondary); }
     .day h2 { font: 600 18px/1.3 var(--serif); color: var(--text-primary); }
     .day-lead { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); gap: 26px; align-items: start; }
     .day-lead-bare { grid-template-columns: minmax(0, 640px); }
     .day .day-lead h2 { font-size: 24px; line-height: 1.2; letter-spacing: -.01em; margin-bottom: 10px; }
     .day h2 a, .day h3 a { color: inherit; text-decoration: none; }
+    .day .day-kick { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+    .day-kick b { font-weight: 600; color: var(--accent-light); }
     .day-lead p { font-size: 16px; line-height: 1.55; }
     .day p.day-meta { font-size: 13px; line-height: 1.5; color: var(--text-muted); margin-top: 8px; }
     .day-slide { display: block; text-decoration: none; }
     .day-slide img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 8px; background: var(--bg-surface); outline: 1px solid var(--border-primary); outline-offset: -1px; font-size: 13px; color: var(--text-muted); }
     .day-slide span { display: block; margin-top: 5px; font-size: 12px; color: var(--text-muted); }
-    .day-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 22px; margin-top: 14px; }
+    /* As many in a row as leaves each 244 px: beside the column that is three from 1180 px. */
+    .day-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(244px, 1fr)); gap: 24px 22px; margin-top: 14px; }
     .day h3 { font: 600 16px/1.3 var(--serif); color: var(--text-primary); margin: 8px 0 5px; }
     .day-cards p { font-size: 14px; }
     .day ul { list-style: none; margin-top: 6px; }
@@ -301,20 +371,40 @@ const STYLES = `
     .day .day-list a { color: var(--text-secondary); text-decoration: none; }
     .day-list small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); }
     .day summary { padding: 11px 0; cursor: pointer; font-size: 14px; color: var(--accent-light); }
-    .day-waits li { padding: 8px 0; }
+    .day-beside { font-size: 14px; }
+    .day-beside li { padding: 8px 0; }
+    .day-beside ul:not(.day-follows) li + li { border-top: 1px solid var(--border-primary); }
+    .day-beside .day-slide { margin-top: 10px; }
+    .day .day-follows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; line-height: 1.35; }
+    .day-follows b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+    .day-bar { grid-column: 1 / -1; position: relative; height: 8px; border-radius: 4px; background: var(--border-primary); }
+    .day-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
+    .day-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-primary); }
     .day-waits b { color: var(--text-primary); font-weight: 600; }
     .day-waits .day-urgent { color: var(--ink-error); }
     .day-muninn { margin-top: 6px; }
     .day-note { margin: 24px 0; color: var(--text-muted); }
+    @media (min-width: 1000px) {
+      .day { display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 0 44px; align-items: start; }
+      .day-top { grid-column: 1 / -1; }
+      .day-beside { border-top: 0; margin-top: 0; padding-top: 0; }
+    }
     @media (max-width: 720px) {
       header, .header-left { flex-wrap: wrap; gap: 8px; }
       header { padding: 10px 16px; }
-      .day { padding: 16px 16px 72px; }
+      .day { display: flex; flex-direction: column; padding: 16px 16px 72px; }
+      /* What waits stands right after the lead, not below the news. */
+      .day-main, .day-beside { display: contents; }
+      .day-main > *, .day-beside > * { order: 2; }
+      .day-main > :is(.day-lead, .day-note:first-child) { order: 0; }
+      .day-beside > .day-first { order: 1; }
+      .day section:not(.day-lead) { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--border-secondary); }
       .day h1 { font-size: 26px; }
       .day .day-lead, .day-cards { grid-template-columns: minmax(0, 1fr); }
       .day .day-lead { gap: 12px; }
-      .day-list { columns: 1; }
+      .day-list { columns: auto; }
       .day a:not(.day-slide) { display: inline-block; align-content: center; min-height: 44px; }
       .day summary { min-height: 44px; }
+      .day .day-follows li { align-items: center; }
     }
 `;
