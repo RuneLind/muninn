@@ -335,12 +335,16 @@ for (const [url, families] of Object.entries(MARKS)) {
           if (ink?.startsWith("--ink") && (o.far < 15 || turn > 40)) fault(`its ground ${s.backgroundColor} is not the colour of its word ${s.color}`);
         }
       }
-      return { faults, solid: marks.filter((m) => m.ink === SOLID).map((m) => m.mark) };
+      return { faults, paper: marks.map(({ base, name, mark, ink }) => ({ name: `${base} ${name}`, mark, keeps: ink === SOLID ? "exact" : "economy" })) };
     }, [families, Object.keys(SHARED), themes, parse, contrast, GREY, SOLID, OLDER] as const);
     expect(await handle.evaluate((h) => h.faults)).toEqual([]);
-    // A browser prints without grounds, and the word of a solid mark is as pale as paper.
+    // A browser prints without grounds, and in a light theme the word of a solid mark is as pale as paper.
+    // It darkens the pale words of a dark theme by itself, but not where the ground is kept.
     await page.emulateMedia({ media: "print" });
-    expect(await handle.evaluate((h) => h.solid.map((e) => getComputedStyle(e).printColorAdjust).filter((v) => v !== "exact")), "on paper a solid mark keeps its ground").toEqual([]);
+    expect(await handle.evaluate((h) => h.paper.flatMap(({ name, mark, keeps }) => {
+      const is = getComputedStyle(mark).printColorAdjust;
+      return is === keeps ? [] : [`${name}: ${is}, not ${keeps}`];
+    })), "on paper a solid mark keeps its ground, and no other does").toEqual([]);
   });
 }
 
@@ -370,7 +374,7 @@ test("a user's marks and the tooltip say where they write from in words", async 
   await page.route("**/api/slack-analytics*", (r) => r.fulfill({ json: {
     totalMessages: 5, uniqueUsers: 1, totalPersonalMemories: 0, totalSharedMemories: 0,
     platformBreakdown: ["slack_assistant", "slack_dm", "slack_channel", "slack_channel_listen"].map((platform) => ({ platform, messages: 1, users: 1 })),
-    users: [{ userId: "u1", username: "ada", messageCount: 5, personalMemories: 0, sharedMemories: 0, primaryPlatform: "slack_assistant", lastSeen: at }],
+    users: [{ userId: "u1", username: "christoffer", messageCount: 101, personalMemories: 40, sharedMemories: 4, primaryPlatform: "slack_assistant", lastSeen: at }],
   } }));
   await page.goto("/status#users");
   await expect(page.locator("#usersMasterList .user-platform-badge")).toHaveText(["Slack assistant", "Web"]);
@@ -380,6 +384,14 @@ test("a user's marks and the tooltip say where they write from in words", async 
   await expect(page.locator(".slack-user-item .slack-platform-badge")).toHaveText("Slack assistant");
   await page.locator(".slack-user-item").hover();
   await expect(page.locator("#tooltip")).toContainText("Platform: Slack assistant");
+  // The numbers and the mark beside a name leave it its room: they go under it where both do not fit.
+  for (const [width, under] of [[320, true], [1100, false]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.locator(".slack-user-item").evaluate((e) => {
+      const name = e.querySelector(".slack-user-name")!, meta = e.querySelector(".slack-user-meta")!;
+      return { whole: name.scrollWidth <= name.clientWidth, under: meta.getBoundingClientRect().top >= name.getBoundingClientRect().bottom };
+    }), `the row of a user at ${width} px`).toEqual({ whole: true, under });
+  }
 });
 
 test("a job is written by its kind, in what runs and in what comes next, and one with no name of its own is called by it", async ({ page }) => {
@@ -461,6 +473,7 @@ test("on a small phone a long name on a mark ends in dots, and marks and times g
   };
   await page.goto(`/search/document/${long}/one`);
   await expect(page.locator("#docCollection")).toHaveText(long);
+  await expect(page.locator("#docCollection"), "the whole name under the pointer").toHaveAttribute("title", long);
   expect(await page.locator("#docCollection").evaluate(dots), "a collection on a document's own page").toBe(true);
 
   await page.goto("/status#memsearch");

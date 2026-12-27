@@ -39,8 +39,9 @@ export function slackPanelStyles(): string {
     .slack-platform-badge.slack_assistant { background: var(--tint-magenta); color: var(--ink-magenta); }
     .slack-user-item {
       display: flex;
+      flex-wrap: wrap; /* the numbers go under a name they leave no room for */
       align-items: center;
-      gap: 10px;
+      gap: 2px 10px;
       padding: 8px 12px;
       border-radius: 6px;
       transition: background 0.15s;
@@ -49,7 +50,7 @@ export function slackPanelStyles(): string {
     .slack-user-item:hover { background: var(--bg-hover); }
     .slack-user-item:active { background: #ffffff12; }
     .slack-user-item.active { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); margin: -1px; }
-    .slack-user-name { font-size: 13px; color: var(--text-tertiary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .slack-user-name { font-size: 13px; color: var(--text-tertiary); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .slack-user-meta { font-size: 11px; color: var(--text-faint); display: flex; gap: 8px; align-items: center; }
 
     /* Slack message conversation in detail panel */

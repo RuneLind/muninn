@@ -101,7 +101,8 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     const collection = ${JSON.stringify(collection)};
     const docId = ${JSON.stringify(docId)};
 
-    document.getElementById('docCollection').textContent = collection;
+    const collectionMark = document.getElementById('docCollection');
+    collectionMark.textContent = collectionMark.title = collection; // the mark may end in dots
 
     async function loadDocument() {
       const el = document.getElementById('docContent');

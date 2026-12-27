@@ -1,5 +1,5 @@
 /** Detail panel — right-side slide-in panel for drill-down views */
-import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+import { MARK, MARK_ERROR, SECTION_TITLE } from "../shared-styles.ts";
 
 export function detailPanelStyles(): string {
   return `
@@ -329,7 +329,7 @@ export function detailPanelStyles(): string {
     .overview-event-badge { ${MARK} flex-shrink: 0; min-width: 40px; font-size: 11px; font-weight: 600; text-align: center; }
     .overview-event-badge.in { background: var(--tint-info); color: var(--ink-info, #60a5fa); }
     .overview-event-badge.out { background: var(--tint-success); color: var(--ink-success); }
-    .overview-event-badge.err { background: var(--status-error); color: var(--bg-panel); }
+    .overview-event-badge.err { ${MARK_ERROR} }
     .overview-event-text {
       flex: 1;
       min-width: 0;

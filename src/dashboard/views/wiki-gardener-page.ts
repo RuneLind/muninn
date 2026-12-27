@@ -1,4 +1,4 @@
-import { MARK, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { gardenerClientScript } from "./components/wiki-gardener-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
 import { agentPresenceStyles, agentPresenceHtml, agentPresenceScript } from "./components/agent-presence.ts";
@@ -333,7 +333,7 @@ export async function renderWikiGardenerPage(opts?: {
     .chip-approved { background: var(--tint-info); color: var(--ink-info); }
     .chip-applied { background: var(--tint-success); color: var(--ink-success); }
     .chip-stale { background: var(--tint-warning, var(--tint-neutral)); color: var(--ink-warning, var(--text-muted)); }
-    .chip-error { background: var(--status-error); color: var(--bg-panel); }
+    .chip-error { ${MARK_ERROR} }
     .chip-unresolved { background: color-mix(in srgb, var(--status-warning, #d0a000) 16%, transparent); color: var(--ink-warning, #d0a000); cursor: help; }
     .chip-delinked { cursor: help; }
 

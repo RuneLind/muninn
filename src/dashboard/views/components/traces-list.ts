@@ -1,5 +1,5 @@
 /** Traces list — table of trace rows with status badges and token info */
-import { MARK } from "../shared-styles.ts";
+import { MARK, MARK_ERROR } from "../shared-styles.ts";
 
 export function tracesListStyles(): string {
   return `
@@ -29,7 +29,7 @@ export function tracesListStyles(): string {
 
     .badge { ${MARK} display: inline-block; font-size: 12px; }
     .badge-ok { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--ink-success); }
-    .badge-error { background: var(--status-error); color: var(--bg-panel); }
+    .badge-error { ${MARK_ERROR} }
     .badge-name { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
 
