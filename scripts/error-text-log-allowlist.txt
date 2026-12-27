@@ -7,11 +7,8 @@ src/ai/mcp-status.ts 2 the same probe of every MCP server, with fixed arguments
 src/auth/origin.ts 1 no error: muninn's own words on why a call from another site is refused, with the call's Sec-Fetch-Site header, which any client can write, only when it is one of the four known values
 src/auth/zone-middleware.ts 1 no error: muninn's own words on why a role may not open a path, with the pattern of its own list
 src/dashboard/health.ts 1 the readiness probe, `SELECT 1`, which is given no text of anybody
-src/dashboard/routes.ts 1 the name and code of the error alone (`kindOf`), as in `src/today/day.ts`: its text can hold a page's name
 src/dashboard/routes/wiki-routes.ts 33 the `wiki` group (Ask, Explain, reindex), which the shared instance does not register
 src/dashboard/routes/wiki-work-map.ts 1 the GitHub check, in the same group
 src/index.ts 19 boot, before any turn, and a bot's connection to Telegram or Slack
-src/today/day.ts 3 the name and code of the error alone (`kindOf`): its text can hold the name of a page or the subject of a mail
-src/today/shelf.ts 1 the same `kindOf`: the text of a failed search can hold a headline
 src/utils/claude-usage-fetch.ts 2 what claude-usage answered about agent sessions; a chat turn does not ask it
 src/wiki/store.ts 3 muninn's own words on a mistake in a wiki's configuration file

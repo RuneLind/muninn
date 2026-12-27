@@ -1,5 +1,5 @@
 /** The page from the shelf: which one, how long a page waits for it, and what is kept. Each test has a shelf of its own. */
-import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { loggedOn } from "../test/logged.ts";
 import type { SimilarSearchHit } from "../wiki/similar.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
@@ -24,19 +24,21 @@ function world(pages: Record<string, Meta>, found: string[] = Object.keys(pages)
     metas, hits, asked: [] as string[], read: [] as string[], builds: 0,
     last: index as WikiIndex | null, fresh: index as WikiIndex | null,
     search: async (_: string): Promise<SimilarSearchHit[]> => hits(found),
+    build: async (): Promise<WikiIndex | null> => w.fresh,
+    words: async (path: string): Promise<string | null> => `# A title\n\nWords of ${path}.\n`,
   };
   const shelf = createShelf({
     search: (query, collection) => (w.asked.push(`${collection}: ${query}`), w.search(query)),
     lastIndex: () => w.last,
-    index: async () => (w.builds++, w.fresh),
-    page: async (path) => `# A title\n\nWords of ${path}.\n`,
+    index: async () => (w.builds++, w.build()),
+    page: async (path) => w.words(path),
   });
   const read = async (relPath: string): Promise<OlderPage | null> => {
     w.read.push(relPath);
     const m = metas.get(relPath.toLowerCase());
     return m ? { text: m.text ?? "Some words.", slide: m.slide ? {} : null } : null;
   };
-  const find = (over: Partial<ShelfAsk> = {}) => shelf({ botName: "harbourbot", wikiDir: "/wiki", collection: "quay", day: DAY, lead: "sources/Lead.md", headlines: [], ...over }, read);
+  const find = (over: Partial<ShelfAsk> = {}, by = read) => shelf({ botName: "harbourbot", wikiDir: "/wiki", collection: "quay", day: DAY, lead: "sources/Lead.md", headlines: [], ...over }, by);
   return Object.assign(w, { find, name: async (over?: Partial<ShelfAsk>) => (await find(over))?.relPath.replace(/^sources\/|\.md$/g, "") ?? null });
 }
 const lead: Meta = { created: DAY };
@@ -108,6 +110,7 @@ describe("what is kept", () => {
     for (const [pages, name] of [[{ Lead: lead, Tides: {} }, "Tides"], [{ Lead: lead }, null]] as const) {
       const w = world(pages);
       expect(await now(w.name())).toEqual({ value: name });
+      expect(jest.getTimerCount()).toBe(0);
       jest.advanceTimersByTime(60 * MINUTE - 1);
       expect(await now(w.name())).toEqual({ value: name });
       expect(w.asked).toHaveLength(1);
@@ -123,15 +126,35 @@ describe("what is kept", () => {
     }
     expect(w.asked).toEqual(["quay: Lead — Words of /wiki/sources/Lead.md.", "quay: Better — Words of /wiki/sources/Better.md.", "quay: Lead — Words of /wiki/sources/Lead.md.", "quay: Lead — Words of /other/sources/Lead.md.", "quay: one", "quay: two"]);
   });
-  test("a kept page is read again each time, and one that is gone is not shown", async () => {
-    const w = world({ Lead: lead, Tides: { text: "Before." } });
+  test("a kept page is read again each time; one that is gone is not shown, and the load after that looks anew", async () => {
+    const w = world({ Lead: lead, Tides: { text: "Before." }, Lamps: {}, Nets: {} });
     expect(await now(w.find())).toMatchObject({ value: { page: { text: "Before." } } });
     w.metas.get("sources/tides.md")!.text = "After.";
     expect(await now(w.find())).toMatchObject({ value: { page: { text: "After." } } });
-    w.metas.get("sources/tides.md")!.text = "";
-    expect(await now(w.find())).toEqual({ value: null });
+    for (const gone of [() => (w.metas.get("sources/tides.md")!.text = ""), () => w.metas.delete("sources/lamps.md")]) {
+      gone();
+      const asked = w.asked.length;
+      expect(await now(w.find())).toEqual({ value: null });
+      expect(w.asked).toHaveLength(asked);
+      expect(await now(w.name())).toEqual({ value: asked === 1 ? "Lamps" : "Nets" });
+      expect(await now(w.name())).toEqual({ value: asked === 1 ? "Lamps" : "Nets" });
+      expect(w.asked).toHaveLength(asked + 1);
+    }
+  });
+  test("two loads that find the kept page gone forget it once: what the next load looks for is kept", async () => {
+    const w = world({ Lead: lead, Tides: {}, Lamps: {} });
+    await now(w.name());
     w.metas.delete("sources/tides.md");
+    // The first of the two reads the page slowly, and says that it is gone when the next answer is there already.
+    let gone = () => {};
+    const slow = w.find({}, () => new Promise((resolve) => (gone = () => resolve(null))));
+    await settle();
     expect(await now(w.find())).toEqual({ value: null });
+    expect(await now(w.name())).toEqual({ value: "Lamps" });
+    gone();
+    expect(await now(slow)).toEqual({ value: null });
+    expect(await now(w.name())).toEqual({ value: "Lamps" });
+    expect(w.asked).toHaveLength(2);
   });
   test.each([["a lead", {}, 1_000], ["a day without one", { lead: null, headlines: ["one", "two"] }, 2_000]])("a late answer for %s: the page goes on without it, no later one waits anew, and it is there for the next", async (_, over, limit) => {
     const w = world({ Lead: lead, Tides: {} });
@@ -166,7 +189,7 @@ describe("what is kept", () => {
     answers[1]!(w.hits([]));
     expect(await now(all[2]!)).toEqual({ value: null });
   });
-  test("after an error nothing is searched for five minutes, whatever the day, but what is kept is shown; one line in the log, with its kind", async () => {
+  test("after an error the collection is not searched for five minutes, whatever the day, but what is kept is shown; one line in the log, with its kind", async () => {
     const w = world({ Lead: lead, Tides: {} });
     const log = await loggedOn("default", async () => {
       expect(await now(w.name({ day: "2026-06-08" }))).toEqual({ value: "Tides" });
@@ -186,6 +209,64 @@ describe("what is kept", () => {
     expect(log.match(/could not be looked for/g)).toHaveLength(1);
     expect(log).toContain("could not be looked for: Error ECONNREFUSED");
     expect(log).not.toMatch(/keeper|Lead|Tides|quay/);
+  });
+  test("a search that fails rests its own collection, and no other", async () => {
+    const w = world({ Lead: lead, Tides: {} });
+    w.search = async () => { throw new Error("away"); };
+    expect(await now(w.name({ collection: "field" }))).toEqual({ value: null });
+    w.search = async () => w.hits(["Tides"]);
+    expect(await now(w.name())).toEqual({ value: "Tides" });
+    expect(await now(w.name({ collection: "field", day: "2026-06-09" }))).toEqual({ value: null });
+    expect(w.asked.map((a) => a.split(":")[0])).toEqual(["field", "quay"]);
+    jest.advanceTimersByTime(5 * MINUTE);
+    expect(await now(w.name({ collection: "field", day: "2026-06-09" }))).toEqual({ value: "Tides" });
+  });
+  test("a search that rests is not queued for: a page does not wait for another collection's", async () => {
+    const w = world({ Lead: lead, Tides: {} });
+    w.search = async () => { throw new Error("away"); };
+    await now(w.name({ collection: "field" }));
+    w.search = () => new Promise(() => {});
+    void w.name();
+    await settle();
+    expect(await now(w.name({ collection: "field", day: "2026-06-09" }))).toEqual({ value: null });
+  });
+  test("an error that is not the search's rests nothing, and nothing of it is kept", async () => {
+    const boom = async () => { throw Object.assign(new Error("the keeper's page"), { code: "EACCES" }); };
+    for (const breaks of ["words", "build", "read"] as const) {
+      const w = world({ Lead: lead, Tides: {} });
+      const last = w.last;
+      const log = await loggedOn("default", async () => {
+        if (breaks === "words") w.words = boom;
+        if (breaks === "build") [w.last, w.build] = [null, boom];
+        const got = w.find({}, breaks === "read" ? boom : undefined);
+        jest.advanceTimersByTime(0);
+        expect(await now(got)).toEqual({ value: null });
+      });
+      expect(log.match(/could not be looked for: Error EACCES/g)).toHaveLength(1);
+      expect(log).not.toContain("keeper");
+      [w.last, w.words] = [last, async () => "# A title"];
+      for (const day of ["2026-06-09", DAY]) expect([breaks, await now(w.name({ day }))]).toEqual([breaks, { value: "Tides" }]);
+    }
+  });
+  test.each([
+    ["never read", {}, null],
+    ["never read, on a day without a lead", { lead: null, headlines: ["one"] }, null],
+    ["last read before the lead came", {}, { resolveRelPath: () => undefined }],
+  ])("no page waits for the wiki to be read (%s): it goes on at once, and the shelf is there later", async (_, over, before) => {
+    const w = world({ Lead: lead, Tides: {} });
+    w.last = before && { ...w.last!, ...before };
+    let read = () => {};
+    w.build = () => new Promise((resolve) => (read = () => resolve((w.last = w.fresh))));
+    for (let i = 0; i < 2; i++) {
+      const got = w.name(over);
+      jest.advanceTimersByTime(0);
+      expect(await now(got)).toEqual({ value: null });
+    }
+    expect([w.builds, w.asked.length]).toEqual([1, 0]);
+    read();
+    await settle();
+    expect(await now(w.name(over))).toEqual({ value: "Tides" });
+    expect([w.builds, w.asked.length]).toEqual([1, 1]);
   });
   test("the wiki is read anew only when it was not read since the lead came, and nothing is kept when it is not there yet", async () => {
     const w = world({ Lead: lead, Tides: {} });
@@ -219,6 +300,34 @@ describe("the search", () => {
     const { asked, got } = await answered(() => Response.json({ results: [{ id: "a.md" }] }));
     expect(asked).toEqual(["/api/search?q=Tides+%26+lamps&limit=10&collection=quay&rerank=false"]);
     expect(got).toEqual([{ id: "a.md" }]);
+  });
+  test("an answer that stalls halfway is an error after ten seconds", async () => {
+    const wait = setTimeout;
+    const quick = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: []) => wait(run, ms === 10_000 ? 20 : ms, ...rest)) as typeof setTimeout);
+    try {
+      const half = () => new Response(new ReadableStream({ start: (out) => out.enqueue('{"results": [') }));
+      expect((await answered(half)).got).toBe("KnowledgeApiError late");
+    } finally {
+      quick.mockRestore();
+    }
+  });
+  test("the log tells an error of the search, one that is away and an odd answer apart, without a word of them", async () => {
+    const told = async (answer: () => Response, away = false) => {
+      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: answer });
+      if (away) await server.stop(true);
+      try {
+        const w = world({ Lead: lead, Tides: {} });
+        w.search = (query) => wikiSearch(`http://127.0.0.1:${server.port}`)(query, "quay");
+        const log = await loggedOn("default", async () => expect(await w.find()).toBeNull());
+        expect(log).not.toMatch(/keeper|Lead|Tides|quay/);
+        return /could not be looked for: (.*?)(?: src\/|$)/m.exec(log)?.[1];
+      } finally {
+        await server.stop(true);
+      }
+    };
+    expect(await told(() => Response.json({ detail: "no index for the keeper's letter" }, { status: 500 }))).toBe("KnowledgeApiError 502 500");
+    expect(await told(() => new Response(), true)).toBe("KnowledgeApiError 503");
+    expect(await told(() => Response.json({ results: "the keeper's letter" }))).toBe("Error unreadable");
   });
   test("an error, and an answer that has no list, are errors, not «nothing fits»", async () => {
     expect((await answered(() => new Response("no", { status: 500 }))).got).toBe("KnowledgeApiError");

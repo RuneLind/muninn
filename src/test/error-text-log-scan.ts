@@ -30,7 +30,7 @@ const COMPARES = new Set(["instanceof", "in", "===", "!==", "==", "!=", "<", ">"
 const LEVELS = new Set(["trace", "debug", "info", "warn", "warning", "error", "fatal", "log"]);
 /** What an array method hands each entry to. */
 const LIST_METHODS = /^(?:map|filter|flatMap|forEach|some|every|find\w*|reduce\w*|sort|toSorted)$/;
-const HELPERS = new Set(["loggedError", "loggedText", "loggedTitle", "loggedThrow", "loggedPath"]);
+const HELPERS = new Set(["loggedError", "loggedFacts", "loggedText", "loggedTitle", "loggedThrow", "loggedPath"]);
 
 /** Where a turn from the web, Slack or Telegram runs, and what runs for it when it is over. */
 export const TURN_PATHS: readonly string[] = [

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { resolveServingProfile, type Config } from "../config.ts";
 import { getLog } from "../logging.ts";
+import { loggedFacts } from "../observability/logged-error.ts";
 import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "./route-groups.ts";
 import { sessionRole } from "../auth/guard.ts";
 import { HEALTH_LIVE_PATH, HEALTH_READY_PATH } from "../auth/zones.ts";
@@ -16,7 +17,6 @@ import { dayBots } from "./day-bot.ts";
 import { setHomeShowsDay } from "./home-day.ts";
 import { renderDayPage } from "./views/day-page.ts";
 import { assembleDay, daySources } from "../today/day.ts";
-import { kindOf } from "../today/facts.ts";
 import { createShelf, wikiSearch } from "../today/shelf.ts";
 import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
 import { getAllWatchers } from "../db/watchers.ts";
@@ -104,7 +104,7 @@ export function createDashboardRoutes(config: Config): Hono {
     // Drawn before the first byte is sent, so an error in what needs no shelf is an ordinary error page.
     const without = rest(null);
     const second = day.shelf.then(rest).catch((err) => {
-      log.warn("The page from the shelf could not be drawn: {kind}", { botName: bot.name, kind: kindOf(err) });
+      log.warn("The page from the shelf could not be drawn: {kind}", { botName: bot.name, kind: loggedFacts(err) });
       return without;
     });
     c.header("Content-Type", "text/html; charset=UTF-8");

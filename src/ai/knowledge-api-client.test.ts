@@ -13,7 +13,7 @@
  * so replacing fetch tests the mock.
  */
 
-import { test, expect, describe, beforeAll, afterAll } from "bun:test";
+import { test, expect, describe, beforeAll, afterAll, spyOn } from "bun:test";
 import { fetchKnowledgeApi, fetchKnowledgeApiText, KnowledgeApiError } from "./knowledge-api-client.ts";
 
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -50,6 +50,23 @@ beforeAll(() => {
       if (url.pathname === "/slow") {
         await Bun.sleep(200);
         return new Response("late");
+      }
+      if (url.pathname.startsWith("/stalls")) {
+        // Headers and half a body; the rest never comes.
+        const body = new ReadableStream({ start: (out) => out.enqueue('{"detail": "half') });
+        return new Response(body, { status: Number(url.searchParams.get("status") ?? 200) });
+      }
+      if (url.pathname === "/pieces") {
+        const body = new ReadableStream({
+          async start(out) {
+            for (const piece of ['{"documents":', "[1,", "2]", "}"]) {
+              out.enqueue(piece);
+              await Bun.sleep(5);
+            }
+            out.close();
+          },
+        });
+        return new Response(body);
       }
       if (url.pathname === "/gone") return new Response("nope", { status: 404 });
       if (url.pathname === "/broken") return new Response("nope", { status: 500 });
@@ -113,6 +130,44 @@ describe("the request half both share", () => {
         (e: unknown) => e as KnowledgeApiError,
       );
       expect(err!.statusCode).toBe(503);
+    }
+  });
+
+  const failure = (call: Promise<unknown>) => call.then(() => null, (e: unknown) => e as KnowledgeApiError);
+
+  test("an answer that stalls after its headers ends at the limit, and the error says that it was late", async () => {
+    for (const call of [fetchKnowledgeApi, fetchKnowledgeApiText]) {
+      expect(await failure(call(base, "/stalls", { timeoutMs: 50 }))).toMatchObject({ statusCode: 503, code: "late", message: "Knowledge API unreachable" });
+    }
+  });
+
+  test("an error answer whose body stalls keeps its status, without a detail", async () => {
+    const err = await failure(fetchKnowledgeApi(base, "/stalls?status=409", { timeoutMs: 50 }));
+    expect(err).toMatchObject({ statusCode: 502, upstreamStatus: 409 });
+    expect(err!.upstreamDetail).toBeUndefined();
+  });
+
+  test("a caller's signal ends a body that stalls, and that is not late", async () => {
+    const caller = new AbortController();
+    const got = failure(fetchKnowledgeApi(base, "/stalls", { timeoutMs: 60_000, signal: caller.signal }));
+    setTimeout(() => caller.abort(), 20);
+    expect(await got).toMatchObject({ statusCode: 503, code: undefined });
+  });
+
+  test("an answer in pieces is read to its end, and no timer is left behind by any way out", async () => {
+    const started = spyOn(globalThis, "setTimeout");
+    const cleared = spyOn(globalThis, "clearTimeout");
+    try {
+      // A limit that no other timer has.
+      const timeoutMs = 54_321;
+      expect(await fetchKnowledgeApi(base, "/pieces", { timeoutMs })).toEqual({ documents: [1, 2] });
+      for (const [host, path] of [[base, "/broken"], [base, "/notjson"], ["http://127.0.0.1:1", "/json"]] as const) expect(await failure(fetchKnowledgeApi(host, path, { timeoutMs }))).not.toBeNull();
+      const timers = started.mock.calls.flatMap(([, ms], i) => (ms === timeoutMs ? [started.mock.results[i]!.value] : []));
+      expect(timers).toHaveLength(4);
+      for (const timer of timers) expect(cleared.mock.calls.some(([t]) => (t as unknown) === timer)).toBe(true);
+    } finally {
+      started.mockRestore();
+      cleared.mockRestore();
     }
   });
 

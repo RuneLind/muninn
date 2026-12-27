@@ -1,9 +1,14 @@
-import { shortCode } from "../observability/logged-error.ts";
-
-/** What the log says of an error: only its kind, because its text can hold a page's name or a subject. */
-export function kindOf(err: unknown): string {
-  const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
-  return [name, code].map(shortCode).filter(Boolean).join(" ") || "error";
+/** `answer`, or an error with the code `late` when it takes longer than `ms`. */
+export async function inTime<T>(answer: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("no answer in time"), { code: "late" })), ms);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const httpUrl = (url: string | null | undefined): string | null =>

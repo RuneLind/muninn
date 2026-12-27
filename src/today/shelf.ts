@@ -6,11 +6,12 @@
 import { join } from "node:path";
 import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
 import { getLog } from "../logging.ts";
+import { loggedFacts } from "../observability/logged-error.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { buildSimilarQuery, buildSimilarSearchPath, resolveSimilarHits, type SimilarSearchHit } from "../wiki/similar.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
 import { addDays, createdDayOf } from "../wiki/work-map/theme-digest.ts";
-import { httpUrl, kindOf } from "./facts.ts";
+import { httpUrl, inTime } from "./facts.ts";
 
 const log = getLog("today", "shelf");
 
@@ -23,7 +24,7 @@ const SLIDE_PLACES = 3;
 const MAX_HEADLINES = 3;
 
 const KEPT_MS = 3_600_000;
-/** After an error nothing is asked for so long: a search that is away or busy slows no page meanwhile. */
+/** After an error the collection is not searched for so long: a search that is away or busy slows no page meanwhile. */
 const REST_MS = 300_000;
 const LEAD_WAIT_MS = 1_000;
 const HEADLINE_WAIT_MS = 2_000;
@@ -82,18 +83,20 @@ const RESTS = new Error("the search rests");
 /** A shelf with a memory of its own. It never rejects. */
 export function createShelf({ search, lastIndex, index, page: textOf }: ShelfSources): Shelf {
   const kept = new Map<string, { at: number; pick: Promise<Choice | null> }>();
-  let failedAt = -Infinity;
+  const failedAt = new Map<string, number>();
   let last: Promise<unknown> = Promise.resolve();
-  const resting = () => Date.now() - failedAt < REST_MS;
+  const resting = (collection: string) => Date.now() - (failedAt.get(collection) ?? -Infinity) < REST_MS;
 
   /** One search at a time, whatever page asks. */
   const inTurn: ShelfSources["search"] = (query, collection) => {
     const next = last.then(() => {
-      if (resting()) throw RESTS;
-      return search(query, collection);
+      if (resting(collection)) throw RESTS;
+      return search(query, collection).catch((err) => {
+        failedAt.set(collection, Date.now());
+        throw err;
+      });
     });
-    // Here, and not where the error is told: the next in line would be asked before that.
-    last = next.catch((err) => void (err !== RESTS && (failedAt = Date.now())));
+    last = next.catch(() => {});
     return next;
   };
 
@@ -103,10 +106,12 @@ export function createShelf({ search, lastIndex, index, page: textOf }: ShelfSou
     if (collection === null || (lead === null && headlines.length === 0)) return null;
     for (const [key, { at }] of kept) if (Date.now() - at >= KEPT_MS) kept.delete(key);
     const key = JSON.stringify([wikiDir, day, lead, headlines]);
+    const lastRead = lastIndex(wikiDir);
+    /** The wiki, when it has been read since the lead came. */
+    const known = lastRead && (lead === null || lastRead.resolveRelPath(lead)) ? lastRead : null;
 
     const look = async (): Promise<Choice | null> => {
-      let wiki = lastIndex(wikiDir);
-      if (!wiki || (lead !== null && !wiki.resolveRelPath(lead))) wiki = await index(wikiDir);
+      const wiki = known ?? (await index(wikiDir));
       const leadPage = (lead !== null && wiki?.resolveRelPath(lead)) || null;
       if (!wiki || (lead !== null && !leadPage)) {
         // The wiki has not been read since the page came, so there is nothing to keep yet.
@@ -143,26 +148,22 @@ export function createShelf({ search, lastIndex, index, page: textOf }: ShelfSou
 
     let entry = kept.get(key);
     if (!entry) {
-      if (resting()) return null;
+      if (resting(collection)) return null;
       const pick = look().catch((err) => {
         kept.delete(key);
-        if (err !== RESTS) {
-          failedAt = Date.now();
-          log.warn("The page from the shelf could not be looked for: {kind}", { botName, kind: kindOf(err) });
-        }
+        if (err !== RESTS) log.warn("The page from the shelf could not be looked for: {kind}", { botName, kind: loggedFacts(err) });
         return null;
       });
       kept.set(key, (entry = { at: Date.now(), pick }));
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // From when it was asked for: a second page does not wait anew for the same slow answer.
-    const left = entry.at + (lead === null ? HEADLINE_WAIT_MS : LEAD_WAIT_MS) - Date.now();
-    const late = new Promise<null>((resolve) => (timer = setTimeout(resolve, Math.max(0, left), null)));
-    const pick = await Promise.race([entry.pick, late]);
-    clearTimeout(timer);
+    // No page waits for the wiki to be read. A search's time runs from when it was asked for: a second page does not wait anew.
+    const left = known ? entry.at + (lead === null ? HEADLINE_WAIT_MS : LEAD_WAIT_MS) - Date.now() : 0;
+    const pick = await inTime(entry.pick, left).catch(() => null);
     if (!pick) return null;
-    // Read again for every page: it can have been taken away since.
+    // Read again for every page: it can have been taken away since, and then the next load looks for another.
     const page = await read(pick.relPath, pick.url);
-    return page?.text ? { ...pick, page } : null;
+    if (page?.text) return { ...pick, page };
+    if (kept.get(key) === entry) kept.delete(key);
+    return null;
   };
 }

@@ -176,7 +176,7 @@ describe("what was saved", () => {
     const log = await loggedOn("default", async () => {
       got = await day({
         rows, pages,
-        page: async (path) => { if (path.includes("Tides")) throw secret(path); return pages[path.replace("/wiki/", "")]!; },
+        page: async (path) => { if (/Tides|Quays/.test(path)) throw secret(path); return pages[path.replace("/wiki/", "")]!; },
         slides: (source, id, _, failed) => loadSlideText(source, id, root, failed),
       }, { wanted: "2026-06-10" });
     });
@@ -185,14 +185,23 @@ describe("what was saved", () => {
       { title: "Cranes", noPage: null, slide: undefined },
       { title: "Kites", noPage: null, slide: undefined },
       { title: "Lamps", noPage: null, slide: 5 },
-      { title: "Quays", noPage: null, slide: undefined },
+      { title: "Quays as it was called", noPage: "gone", slide: undefined },
       { title: "Tides as it was called", noPage: "gone", slide: undefined },
     ]);
     const said = log.split("\n").filter((l) => l.includes("could not be read"));
-    expect(said).toEqual([expect.stringContaining("3 page(s) or slide file(s) of the day's saves could not be read: ")]);
-    // Two of the three are of one kind.
-    expect(said[0]!.match(/Error EACCES|SyntaxError/g)!.sort()).toEqual(["Error EACCES", "SyntaxError"]);
+    expect(said).toEqual([expect.stringContaining("4 page(s) or slide file(s) of the day's saves could not be read: ")]);
+    // The two pages failed in one place, so they are one kind; a slide file is read elsewhere.
+    expect(said[0]!.match(/Error EACCES|SyntaxError/g)!.sort()).toEqual(["Error EACCES", "Error EACCES", "SyntaxError"]);
     expect(log).not.toMatch(new RegExp([...names, "wiki/", root].join("|")));
+  });
+  test("a save that waits for its page has none to read, and the log says nothing of it", async () => {
+    const read: string[] = [];
+    const log = await loggedOn("default", async () => {
+      const { saves } = await day({ rows: [saved("Cranes"), saved("Tides", { status: "draft" })], page: async (path) => (read.push(path), page("Cranes")["sources/Cranes.md"]!) }, { wanted: "2026-06-10" });
+      expect(saves!.also).toMatchObject([{ relPath: null, noPage: "waiting" }]);
+    });
+    expect(read).toEqual(["/wiki/sources/Cranes.md"]);
+    expect(log).not.toContain("could not be read");
   });
   test("a stored title, link or id that is no text costs only itself", async () => {
     const odd = (name: string, doc: object) => saved(name, { doc: { ...saved(name).doc!, ...doc } });

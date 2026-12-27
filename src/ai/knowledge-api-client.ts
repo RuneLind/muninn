@@ -17,6 +17,9 @@ export class KnowledgeApiError extends Error {
     /** The upstream error body's `detail` string (FastAPI's shape), when it
      *  had one — which of several same-status refusals huginn meant. */
     public readonly upstreamDetail?: string,
+    /** Set when the time limit ended the request: for the log, which else could
+     *  not tell a slow API from one that is away. */
+    public readonly code?: "late",
   ) {
     super(message);
     this.name = "KnowledgeApiError";
@@ -24,6 +27,8 @@ export class KnowledgeApiError extends Error {
 }
 
 interface KnowledgeApiOptions {
+  /** For the whole answer, its body too. huginn makes an answer whole before it
+   *  sends the headers, so a body takes no time of its own. */
   timeoutMs?: number;
   method?: string;
   body?: string;
@@ -49,15 +54,13 @@ async function readErrorDetail(res: Response): Promise<string | undefined> {
  * The request half both public fetchers share: AbortController timeout, the
  * optional method/body/headers, and the 502/503 mapping.
  *
- * PRIVATE, and it hands back the `Response` rather than a body — the two
- * exported wrappers below differ in exactly one line (`.json()` vs `.text()`)
+ * PRIVATE — the two exported wrappers below differ in exactly one line (`.json()` vs `.text()`)
  * and everything before that line is the contract. It used to be two
  * byte-identical copies, which is two places for a timeout or a status mapping
  * to change on its own.
  *
- * The body read stays INSIDE each wrapper's own try, because a `.json()` on a
- * malformed body must map to the same 503 the transport failure does; that is
- * the behaviour both copies had.
+ * The body is read in here, by the wrapper's `readBody`: the limit covers it, and
+ * a `.json()` on a malformed body maps to the same 503 the transport failure does.
  */
 async function fetchKnowledgeApiRes(
   baseUrl: string,
@@ -76,18 +79,13 @@ async function fetchKnowledgeApiRes(
     if (options?.headers) fetchOptions.headers = options.headers;
 
     const res = await fetch(`${baseUrl}${path}`, fetchOptions);
-    if (!res.ok) {
-      // Read under the timeout: a stalled error body aborts like the request.
-      const detail = await readErrorDetail(res);
-      clearTimeout(timeout);
-      throw new KnowledgeApiError("API returned " + res.status, 502, res.status, detail);
-    }
-    clearTimeout(timeout);
+    if (!res.ok) throw new KnowledgeApiError("API returned " + res.status, 502, res.status, await readErrorDetail(res));
     return await readBody(res);
   } catch (err) {
-    clearTimeout(timeout);
     if (err instanceof KnowledgeApiError) throw err;
-    throw new KnowledgeApiError("Knowledge API unreachable", 503);
+    throw new KnowledgeApiError("Knowledge API unreachable", 503, undefined, undefined, controller.signal.aborted ? "late" : undefined);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -96,7 +94,7 @@ async function fetchKnowledgeApiRes(
  *
  * @param baseUrl  The Knowledge API base URL (e.g. "http://localhost:8321")
  * @param path     The API path (e.g. "/api/tags?collection=foo")
- * @param options  Optional: timeoutMs (default 5000), method, body, headers
+ * @param options  Optional: timeoutMs (default 5000, body included), method, body, headers
  * @returns        Parsed JSON response
  * @throws         KnowledgeApiError with statusCode 502 (upstream error) or 503 (unreachable)
  */
