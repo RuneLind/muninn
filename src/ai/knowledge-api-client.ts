@@ -18,7 +18,8 @@ export class KnowledgeApiError extends Error {
      *  had one — which of several same-status refusals huginn meant. */
     public readonly upstreamDetail?: string,
     /** Set when the time limit ended the request: for the log, which else could
-     *  not tell a slow API from one that is away. */
+     *  not tell a slow API from one that is away. An error answer whose body
+     *  stalls is ended by the limit too, and has its own status instead. */
     public readonly code?: "late",
   ) {
     super(message);

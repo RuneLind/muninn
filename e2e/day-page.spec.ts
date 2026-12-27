@@ -4,7 +4,7 @@
  * the column beside the day, with a stand-in for the search.
  *
  * Boots its own muninn with a throwaway bot, a wiki on disk and a home folder of
- * its own, which holds the slides. The rows are two to five days old, so no
+ * its own, which holds the slides. The rows are two to seven days old, so no
  * test depends on what is saved today.
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
@@ -40,6 +40,10 @@ const BROKEN = dayName(3);
 const QUIET = dayName(4);
 /** The same, and no test before its own opens it, so its search has not been asked. */
 const UNASKED = dayName(5);
+/** The same, and the page from the shelf has no slide. */
+const BARE = dayName(6);
+/** Nothing was saved, there was no news, and a mail came. */
+const EMPTY = dayName(7);
 const LONG = "harbour".repeat(72);
 /** Two points of the theme map with a theme, and one without. */
 const NEEDS = [
@@ -74,6 +78,7 @@ test.beforeAll(async ({ browser }) => {
   page("Long words", `A ${LONG} and 12 more.`, LONG);
   page("Longer words", `The ${LONG}.`, LONG);
   writeFileSync(path.join(wikiDir, "sources", "Old quay.md"), `---\ntitle: Old quay\ntype: source\ncreated: ${dayName(100)}\nurl: https://www.youtube.com/watch?v=${OLD_VIDEO}\n---\n\nThe old quay had two cranes. ${"It was built of stone and stood for a long time. ".repeat(12)}\n`);
+  writeFileSync(path.join(wikiDir, "sources", "Old wharf.md"), `---\ntitle: Old wharf\ntype: source\ncreated: ${dayName(100)}\nurl: https://example.com/wharf\n---\n\nThe old wharf had no crane.\n`);
   const pages = [1, 2, 3, 12].map((ago) => {
     writeFileSync(path.join(wikiDir, "sources", `Theme ${ago}.md`), `---\ntype: source\ncreated: ${dayName(ago)}\n---\n\nA page.\n`);
     return { id: `sources/Theme ${ago}.md`, role: "source" as const };
@@ -106,6 +111,7 @@ test.beforeAll(async ({ browser }) => {
     INSERT INTO messages (user_id, bot_name, role, content, source, created_at)
     VALUES (${USER}, ${BOT}, 'assistant', ${`E2E\n${alerts}`}, 'watcher:email', ${at})`;
   await message(" 🔴 **Fra:** Harbour Office — Storm at nine\n\n 🟡 **Fra:** Keeper — The lamp is out", noon(2));
+  await message(" 🟡 **Fra:** Keeper — The bell is cracked", noon(7));
   await message(` 🔴 **Fra:** ${LONG} — ${LONG}`, noon(3));
   let n = 0;
   const alert = (type: string, over: { headline?: string; url?: string; sender?: string; subject?: string }, at: Date) => sql!`
@@ -121,11 +127,12 @@ test.beforeAll(async ({ browser }) => {
   await alert("x", { headline: LONG, url: "https://x.com/keeper/status/98" }, noon(3));
   await alert("x", { headline: "Fog lies on the water", url: "https://x.com/keeper/status/97" }, noon(4));
   await alert("x", { headline: "Gulls follow the ferry", url: "https://x.com/keeper/status/96" }, noon(5));
+  await alert("x", { headline: "Herons nest by the wharf", url: "https://x.com/keeper/status/95" }, noon(6));
   await alert("x", { headline: "Swans rest on the quay", url: "https://x.com/keeper/status/99" }, noon(3));
 
-  search = createServer(async (_, res) => {
+  search = createServer(async (req, res) => {
     await silence;
-    res.setHeader("content-type", "application/json").end(JSON.stringify({ results: [{ id: "sources/Old quay.md", relevance: 0.67 }] }));
+    res.setHeader("content-type", "application/json").end(JSON.stringify({ results: [{ id: `sources/${req.url!.includes("Herons") ? "Old wharf" : "Old quay"}.md`, relevance: 0.67 }] }));
   });
   await new Promise<void>((resolve) => search!.listen(0, "127.0.0.1", resolve));
   await assertPortFree(PORT);
@@ -148,7 +155,7 @@ test.beforeAll(async ({ browser }) => {
   });
   await waitForOwnServer(muninn, `${BASE}/api/live`);
   // The first load goes on without the wiki, which is read behind it, and without a page from the shelf that comes late.
-  for (const day of [FULL, QUIET]) await expect.poll(async () => (await fetch(`${BASE}/?day=${day}`)).text(), { timeout: 60_000 }).toMatch(/What you follow[^]*Old quay|Old quay[^]*What you follow/);
+  for (const day of [FULL, QUIET, BARE]) await expect.poll(async () => (await fetch(`${BASE}/?day=${day}`)).text(), { timeout: 60_000 }).toMatch(/What you follow[^]*Old (?:quay|wharf)|Old (?:quay|wharf)[^]*What you follow/);
 });
 
 test.afterAll(async () => {
@@ -223,9 +230,15 @@ for (const theme of ["light", "dark"]) {
           columns: getComputedStyle(document.querySelector(".day-cards")!).gridTemplateColumns.split(" ").length,
           // WebKit centres no text of a link inside a multi-column box, also one of a single column; Chromium, which runs this, does.
           list: getComputedStyle(document.querySelector(".day-list")!).columnCount,
+          bar: (([track, fill, mark]) => ({
+            // With no colour at all and the page's own that makes five.
+            colours: new Set(["rgba(0, 0, 0, 0)", ...[document.body, track!, fill!, mark!].map((e) => getComputedStyle(e).backgroundColor)]).size,
+            fill: fill!.offsetWidth > 20 && fill!.offsetWidth <= track!.offsetWidth && fill!.offsetHeight === track!.offsetHeight,
+            mark: mark!.offsetWidth === 2 && mark!.offsetHeight > track!.offsetHeight,
+          }))([...document.querySelectorAll<HTMLElement>(".day-follows li:first-child :is(.day-bar, i, u)")]),
         };
       });
-      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], off: [], columns: width === 375 ? 1 : 3, list: width === 375 ? "auto" : "2" });
+      expect(seen).toMatchObject({ wider: 0, unnamed: 0, small: 0, split: [], off: [], columns: width === 375 ? 1 : 3, list: width === 375 ? "auto" : "2", bar: { colours: 5, fill: true, mark: true } });
       if (width === 375) expect(seen.low).toEqual([]);
     });
   }
@@ -244,17 +257,20 @@ test("the column stands beside the day from 1000 px, and under it on anything na
     await page.setViewportSize({ width, height: 900 });
     const box = (sel: string) => page.locator(sel).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width}`).toBe(0);
-    return { main: await box(".day-main"), aside: await box(".day-beside") };
+    const line = await page.locator(".day-beside").evaluate((el) => getComputedStyle(el).borderTop);
+    return { main: await box(".day-main"), aside: await box(".day-beside"), line };
   };
   await open(page, FULL);
   for (const width of [1440, 1000]) {
-    const { main, aside } = await at(width);
+    const { main, aside, line } = await at(width);
+    expect(line).toMatch(/^0px /);
     expect(aside.width).toBe(312);
     expect(aside.left).toBeGreaterThan(main.right);
     expect(aside.top).toBe(main.top);
   }
   for (const width of [999, 721]) {
-    const { main, aside } = await at(width);
+    const { main, aside, line } = await at(width);
+    expect(line).toMatch(/^1px solid rgb\(/);
     expect(aside.top).toBeGreaterThanOrEqual(main.bottom);
     expect(aside.width).toBe(main.width);
   }
@@ -285,8 +301,9 @@ test("in the column's lists of points a thin line stands between two of them, th
   }
 });
 
-test("cards stand three in a row only where each is at least 244 px wide", async ({ page }) => {
+test("cards stand three in a row only where each is at least 244 px wide, and one alone is as wide as one of three", async ({ page }) => {
   await open(page, FULL);
+  const alone: Record<number, number> = {};
   for (const cards of [1, 2, 3, 4]) {
     await page.locator(".day-cards").evaluate((box, n) => {
       const all = [...box.children];
@@ -298,8 +315,10 @@ test("cards stand three in a row only where each is at least 244 px wide", async
         inARow: getComputedStyle(box).gridTemplateColumns.split(" ").length,
         narrow: [...box.children].map((c) => c.getBoundingClientRect().width).filter((w) => w < 244),
         wider: document.documentElement.scrollWidth - innerWidth,
+        first: box.children[0]!.getBoundingClientRect().width,
       }));
-      expect(seen, `${cards} at ${width}`).toEqual({ inARow, narrow: [], wider: 0 });
+      alone[width] ??= seen.first;
+      expect(seen, `${cards} at ${width}`).toEqual({ inARow, narrow: [], wider: 0, first: alone[width] });
     }
   }
 });
@@ -354,6 +373,22 @@ test("a day with nothing saved: a page from the shelf leads, and says which news
   await expect(page.locator(".day-beside")).not.toContainText("From the shelf");
   expect((await downTheScreen(page))[0]).toBe("Old quay");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+});
+
+test("a quiet page without a slide stands in one column, no wider than is good to read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, BARE);
+  const lead = page.locator(".day-lead");
+  await expect(lead.getByRole("heading", { name: "Old wharf" })).toBeVisible();
+  expect(await lead.evaluate((el) => getComputedStyle(el).gridTemplateColumns)).toBe("640px");
+});
+
+test("on a phone «Nothing was saved» stands above what waits", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await open(page, EMPTY);
+  const top = async (what: Locator) => (await what.boundingBox())!.y;
+  await expect(page.locator(".day-waits")).toContainText("The bell is cracked");
+  expect(await top(page.getByText("Nothing was saved on this day."))).toBeLessThan(await top(page.getByRole("heading", { name: "Waits for you" })));
 });
 
 test("the day links and the arrow keys go one day at a time, but not from a field", async ({ page }) => {

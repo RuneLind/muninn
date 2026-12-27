@@ -245,6 +245,7 @@ describe("beside the day", () => {
     const led = rest(older({ because: "Cranes & co", slide }));
     expect(headings(led)).toEqual(["Cranes", "From X", "muninn itself"]);
     expect(led).toContain('<h2><a href="/wiki?wiki=harbour&amp;relPath=sources%2FCranes.md">Cranes</a></h2>');
+    expect(led).toContain("Picked because of this day's news: <bdi>Cranes &amp; co</bdi></p>");
     expect(led).not.toContain("Nothing was saved");
     expect(rest(null)).toContain("Nothing was saved on this day.");
     expect(rest(null)).not.toContain("quiet day");
@@ -289,6 +290,7 @@ describe("beside the day", () => {
     ]);
     expect(rows[2]).toContain('<a href="/wiki?wiki=harbour&amp;effort=a%20b">New</a> (new)');
     expect(html(follows({ ...theme, week: 0, normal: 0.25 }))).toContain('width: 0.0%"></i><u style="left: 25.0%"');
+    for (const [normal, words] of [[2.345, "2.3 new pages"], [1.04, "1 new page"]] as const) expect(html(follows({ ...theme, normal }))).toContain(`aria-label="A normal week has ${words}."`);
   });
   test("the last day of the week by its name on every day, with the year when it is not the owner's now", () => {
     const said = (over: Partial<Day>) => /<h2>What you follow<\/h2>\s*<p class="day-meta">([^<]*)<\/p>/.exec(html(over))?.[1];

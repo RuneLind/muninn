@@ -207,11 +207,12 @@ describe("the page from the shelf", () => {
   afterEach(() => __setReadonlyWikiRootsForTest());
   /** The first load's search, and the read of the wiki before it, can take longer than a page waits. */
   const loaded = async (from: Hono) => {
-    for (;;) {
+    for (const until = Date.now() + 4_000; Date.now() < until; ) {
       const html = await get("/?day=2026-06-09", from);
       if (html.includes("From the shelf")) return html;
       await Bun.sleep(5);
     }
+    throw new Error("the page from the shelf never came");
   };
 
   test("comes from the wiki's first collection, and is searched for once", async () => {
@@ -231,16 +232,22 @@ describe("the page from the shelf", () => {
     // The page's wait for the shelf, one second, never runs out here, so only the answer ends it.
     const wait = setTimeout;
     const endless = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: []) => wait(run, ms && ms <= 1_000 ? 1e8 : ms, ...rest)) as typeof setTimeout);
-    const reader = (await from.request("/?day=2026-06-08")).body!.getReader();
-    const piece = async () => new TextDecoder().decode((await reader.read()).value);
-    const first = await piece();
-    expect(first).toContain("The day&#39;s lead.");
-    expect(first).not.toMatch(/From the shelf|muninn itself|<\/html>/);
-    open();
-    const rest = await piece();
-    endless.mockRestore();
-    expect(rest).toContain("An older page of harbour.");
-    expect(rest).toContain("</html>");
+    try {
+      const res = await from.request("/?day=2026-06-08");
+      expect(res.headers.get("content-type")).toBe("text/html; charset=UTF-8");
+      const reader = res.body!.getReader();
+      const piece = async () => new TextDecoder().decode((await reader.read()).value);
+      const first = await piece();
+      expect(first).toContain("The day&#39;s lead.");
+      expect(first).not.toMatch(/From the shelf|muninn itself|<\/html>/);
+      open();
+      const rest = await piece();
+      expect(rest).toContain("An older page of harbour.");
+      expect(rest).toContain("</html>");
+    } finally {
+      endless.mockRestore();
+      open();
+    }
   });
   describe("when a part of the page cannot be drawn", () => {
     const SECRET = "the keeper's older page";

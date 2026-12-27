@@ -68,6 +68,8 @@ beforeAll(() => {
         });
         return new Response(body);
       }
+      if (url.pathname === "/refused") return Response.json({ detail: "another edit came first" }, { status: 409 });
+      if (url.pathname === "/unprocessable") return Response.json({ detail: [{ msg: "no id" }] }, { status: 422 });
       if (url.pathname === "/gone") return new Response("nope", { status: 404 });
       if (url.pathname === "/broken") return new Response("nope", { status: 500 });
       return new Response("unexpected", { status: 418 });
@@ -141,9 +143,16 @@ describe("the request half both share", () => {
     }
   });
 
+  test("an error answer's `detail` goes with the error when it is a text; both fetchers agree", async () => {
+    for (const call of [fetchKnowledgeApi, fetchKnowledgeApiText]) {
+      const said = async (path: string) => { const err = await failure(call(base, path)); return [err!.upstreamStatus, err!.upstreamDetail]; };
+      expect([await said("/refused"), await said("/unprocessable"), await said("/gone")]).toEqual([[409, "another edit came first"], [422, undefined], [404, undefined]]);
+    }
+  });
+
   test("an error answer whose body stalls keeps its status, without a detail", async () => {
     const err = await failure(fetchKnowledgeApi(base, "/stalls?status=409", { timeoutMs: 50 }));
-    expect(err).toMatchObject({ statusCode: 502, upstreamStatus: 409 });
+    expect(err).toMatchObject({ statusCode: 502, upstreamStatus: 409, code: undefined });
     expect(err!.upstreamDetail).toBeUndefined();
   });
 

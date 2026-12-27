@@ -1,8 +1,9 @@
 /**
  * One day of a bot, for the front page: what was saved, what is new and what waits. Put together by
  * rules from what muninn has: no model is asked but the small local one that compares headlines. Each
- * part reads its own source. One that cannot be read is null, and the alerts have `heldUnread` and
- * `sentUnread`, so the page is never an error. The page itself: `src/dashboard/views/day-page.ts`.
+ * part reads its own source, and one that cannot be read makes no error of the page: it is null, and the
+ * alerts have `heldUnread` and `sentUnread`. Of the theme map and the shelf only the log says that they
+ * failed. The page itself: `src/dashboard/views/day-page.ts`.
  */
 import { basename, extname, join } from "node:path";
 import { generateEmbedding } from "../ai/embeddings.ts";

@@ -45,8 +45,8 @@ const lead: Meta = { created: DAY };
 const settle = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
 
 describe("which page", () => {
-  test("the first that fits: not the lead, saved 60 days before or earlier, with an address, of the type source", async () => {
-    const w = world({ Lead: lead, Young: { created: "2026-04-12" }, Hub: { type: "concept" }, Bare: { url: undefined }, Odd: { url: "ftp://example.com/a" }, Undated: { created: undefined }, Tides: { created: "2026-04-11" }, Later: {} });
+  test("the first that fits: not the lead, saved 60 days before or earlier, with an address, of the type source, not retired", async () => {
+    const w = world({ Lead: lead, Young: { created: "2026-04-12" }, Hub: { type: "concept" }, Bare: { url: undefined }, Odd: { url: "ftp://example.com/a" }, Undated: { created: undefined }, Retired: { culled: true }, Tides: { created: "2026-04-11" }, Later: {} });
     expect(await w.find()).toEqual({ relPath: "sources/Tides.md", url: "https://example.com/Tides", saved: "2026-04-11", because: null, page: { text: "Some words.", slide: null } });
     expect(w.asked).toEqual(["quay: Lead — Words of /wiki/sources/Lead.md."]);
   });
@@ -92,6 +92,17 @@ describe("which page", () => {
     for (const over of [{ lead: null }, { collection: null }, { collection: null, lead: null, headlines: ["one"] }]) expect(await w.find(over)).toBeNull();
     expect(w.asked).toHaveLength(1);
   });
+});
+
+test("a day without a lead whose wiki cannot be read: nothing is asked or logged, and the next load has it", async () => {
+  const w = world({ Tides: {} });
+  const over = { lead: null, headlines: ["one"] };
+  const there = w.last;
+  [w.last, w.fresh] = [null, null];
+  expect(await loggedOn("default", async () => { await w.find(over); await settle(); })).toBe("");
+  expect([w.builds, w.asked]).toEqual([1, []]);
+  w.last = there;
+  expect(await w.find(over)).toMatchObject({ because: "one" });
 });
 
 describe("what is kept", () => {

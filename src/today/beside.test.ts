@@ -60,7 +60,7 @@ describe("what the owner follows", () => {
     ["made eight nights ago", "2026-06-20T03:00:00Z", null],
     ["made nine nights ago", "2026-06-19T03:00:00Z", null],
   ])("today, with a map %s", (_, runAt, upTo) => {
-    // One page a day all June, so a wrong day in a week or before it changes a number.
+    // One page a day all June, so any week in it has seven.
     const daily = Array.from({ length: 30 }, (_, i) => `2026-06-${String(i + 1).padStart(2, "0")}`);
     const got = follows({ Tides: daily }, TODAY, { runAtMs: Date.parse(runAt) });
     expect(got?.upTo ?? null).toBe(upTo);
@@ -90,6 +90,7 @@ describe("what the owner follows", () => {
     ["a page on the 28th day before the map's", [["2026-05-25", 1]], false],
     ["a page nine weeks back", [["2026-04-20", 1], ["2026-04-27", 0], ["2026-05-25", 0]], false],
     ["a page in a week that was not counted whole", [["2026-05-25", 1, true]], false],
+    ["a page in a week the map holds, which is gone from the wiki since", [["2026-06-08", 1]], false],
     ["no page in any week", [["2026-04-20", 0], ["2026-05-25", 0]], true],
     ["a week of which nothing is known", [["2026-05-25", 0, true]], true],
     ["no weeks at all", [], true],
@@ -105,6 +106,11 @@ describe("what the owner follows", () => {
       Empty: [], Gone: [null], Nets: ["2026-06-02"], Ropes: ["2026-06-02"], Sails: ["2026-06-02"],
     };
     expect(follows(themes)!.themes.map((t) => t.name)).toEqual(["Cranes", "Lamps", "Tides", "Quays", "Nets", "Ropes"]);
+  });
+  test("a theme's name is plain text", () => {
+    const { map, pages } = world({ Tides: ["2026-06-27"] });
+    map.efforts[0]!.name = "**Tides** and `lamps`";
+    expect(followedThemes(map, pages, TODAY)!.themes[0]!.name).toBe("Tides and lamps");
   });
   test("a page that is gone or has no day is not counted", () => {
     expect(follows({ Tides: ["2026-06-27", null, ""] })!.themes).toMatchObject([{ week: 1, normal: 0 }]);
@@ -135,13 +141,15 @@ describe("where the wiki needs the owner", () => {
     const map = (over: Partial<Item>) => fixtureThemeMap({
       runAtMs: RUN_AT, needsYou: [item("gap", "g", over)], efforts: [fixtureTheme("tides")], retired: [{ id: "ropes", name: "Ropes", lastActive: RUN_AT, weekly: [] }],
     });
-    // A theme's page has the item near its top, with its sources. A retired theme's page has not.
+    // A theme's page has the item under «Worth a look», with its sources. A retired theme's page has not.
     test.each<[string, Partial<Item>, WikiNeed["to"] | null]>([
       ["a theme, hubs and pages", { effort: "tides", hubs: [hub], pages: [source] }, theme],
       ["a theme and hubs only", { effort: "tides", hubs: [hub], pages: [] }, theme],
       ["a theme and pages only", { effort: "tides", hubs: [], pages: [source] }, theme],
       ["a theme and neither", { effort: "tides", hubs: [], pages: [] }, theme],
       ["a theme, and pages that are gone", { effort: "tides", hubs: [goneHub], pages: [gonePage] }, theme],
+      ["a drift with a theme", { kind: "drift", effort: "tides", hubs: [hub], pages: [source] }, theme],
+      ["a contradiction with a theme", { kind: "contradiction", effort: "tides", hubs: [hub], pages: [source] }, theme],
       ["no theme, hubs and pages: the first hub", { hubs: [hub, hub2], pages: [source] }, page(hub)],
       ["no theme, the first hub gone: the next one", { hubs: [goneHub, hub2], pages: [source] }, page(hub2)],
       ["no theme, every hub gone: the first page that is there", { hubs: [goneHub], pages: [gonePage, source] }, page(source)],
@@ -156,6 +164,9 @@ describe("where the wiki needs the owner", () => {
   test("an item that leads nowhere takes no place from the next one", () => {
     const lost = { hubs: [], pages: [] };
     expect(needs([item("gap", "a", lost), item("gap", "b"), item("gap", "c"), item("gap", "d")]).map((n) => n.title)).toEqual(["b", "c", "d"]);
+  });
+  test("a title is plain text", () => {
+    expect(needs([item("gap", "**No page** for `lamps`")])[0]!.title).toBe("No page for lamps");
   });
   test("nothing from a map that is days old", () => {
     expect(needs([item("gap", "g")], "2026-06-29")).toHaveLength(1);
