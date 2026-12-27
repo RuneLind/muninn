@@ -178,6 +178,8 @@
     ],
     "unit-2": [
       "scripts/wiki-stale.test.ts",
+      "scripts/who-says-what-start.test.ts",
+      "scripts/who-says-what.test.ts",
       "scripts/wiki-export-html.test.ts",
       "scripts/discuss-apply-scratch.test.ts",
       "scripts/docker-entrypoint.test.ts",
