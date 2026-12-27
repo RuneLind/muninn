@@ -50,12 +50,13 @@ async function until(ready: () => boolean): Promise<void> {
   }
 }
 
+/** The warnings of this folder only: another test file's timer can fire meanwhile. */
 async function withWarnings(run: (warnings: LogRecord[]) => Promise<void>): Promise<void> {
   const records: LogRecord[] = [];
   await configure({
     sinks: { capture: (r: LogRecord) => records.push(r) },
     loggers: [
-      { category: ["muninn"], sinks: ["capture"], lowestLevel: "warning" },
+      { category: ["muninn", "summaries"], sinks: ["capture"], lowestLevel: "warning" },
       { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
     ],
     reset: true,
