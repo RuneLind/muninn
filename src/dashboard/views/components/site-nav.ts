@@ -95,8 +95,8 @@ export function siteHeaderHtml({ active, profile, role, quizHref, extra, theme, 
   </header>`;
 }
 
-/** Where the bots have a row of their own, and where role `user` has it. */
-const BELOW = "(max-width: 1399.98px)", FEW_BELOW = "(max-width: 600.98px)";
+/** Where the bots have a row of their own, where role `user` has it, and where the menu is a button with a sheet. */
+const BELOW = "(max-width: 1399.98px)", FEW_BELOW = "(max-width: 600.98px)", SHEET_BELOW = "(max-width: 900.98px)";
 /** The bots in a row of their own, under the first. `header` says whose. */
 const botsBelow = (header: string) => `
       html:not(.header-hidden):has(> body > ${header} > .bot-selector) { --header-h: 89px; }
@@ -163,7 +163,7 @@ export const SITE_NAV_STYLES = `
       body > header > .status { width: 20px; gap: 0; justify-content: center; }
       body > header > .status > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     }
-    @media (max-width: 900.98px) {
+    @media ${SHEET_BELOW} {
       body > header .theme-toggle { width: 44px; height: 44px; }
       .nav-few .nav-link:not(.active) { height: 44px; }
       body > header:not(.nav-few) { gap: 0; padding: 0 6px 0 16px; }
@@ -256,5 +256,5 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
         if (e.key === 'Tab') setTimeout(function() { closeMenus(function(d) { return !d.contains(document.activeElement); }); });
       });
       // The other width has the other button: a menu left open there would be open unseen, and ⇧M waits for it.
-      window.matchMedia('(max-width: 900.98px)').addEventListener('change', function() { closeMenus(function() { return true; }); });`;
+      window.matchMedia('${SHEET_BELOW}').addEventListener('change', function() { closeMenus(function() { return true; }); });`;
 }

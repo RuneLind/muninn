@@ -1869,10 +1869,10 @@ test("Escape with something of the site's open takes that first, wherever the fo
   expect([await earlier.getAttribute("open"), await over(page).isVisible()]).toEqual([null, true]);
   await page.keyboard.press("Escape");
   await expect(over(page)).toBeHidden();
-  // A press in the page is a press beside the menus.
+  // A press in the page is a press beside the menus: low in it, where an open menu does not reach.
   await showPage(page, a, 1);
   await markedPlace(page);
-  await putIn(page, `<a href="/wiki?relPath=index.md">out</a>`);
+  await putIn(page, `<a href="/wiki?relPath=index.md" style="position: fixed; bottom: 25%; left: 40px">out</a>`);
   for (const [open, menu] of [[page.locator("#themeToggle"), theme], [tools.locator("summary"), tools.locator("summary + *")]] as const) {
     await open.click();
     await expect(menu).toBeVisible();

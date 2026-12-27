@@ -385,8 +385,9 @@ export function discussHandoffStyles(): string {
     }
     .wiki-bc-handoff:hover { background: var(--tint-neutral); color: var(--text-primary); }
     ${DISCUSS_TEXT_HIDDEN.split(", ").map((sel) => `.${READING_CLASS} ${sel}`).join(", ")} { display: none !important; }
+    /* Under its button, which is in the bar's second row on a wide window. */
     .wiki-handoff-panel {
-      position: fixed; right: 24px; top: 112px; z-index: 40;
+      position: fixed; right: 24px; top: calc(var(--header-h) + 79px); z-index: 40;
       width: min(440px, calc(100vw - 32px)); box-sizing: border-box;
       padding: 12px; border-radius: 10px;
       background: var(--bg-surface); color: var(--text-primary);

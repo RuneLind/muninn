@@ -450,9 +450,14 @@ test("Escape, a click beside, a click on a link and another width close the menu
     await page.keyboard.press("Shift+M");
     expect([width, await height()]).toEqual([width, [high, `${high}px`]]);
   }
-  await button(page).click();
-  await resize(page, 390);
-  await expect(openMenus(page)).toHaveCount(0);
+  // The two widths on each side of the one where the other button comes.
+  for (const [from, to] of [[901, 900], [900, 901]] as const) {
+    await resize(page, from);
+    await button(page).click();
+    await expect(openMenus(page)).toHaveCount(1);
+    await resize(page, to);
+    await expect(openMenus(page), `${from} to ${to} px`).toHaveCount(0);
+  }
 });
 
 test("both links to the wiki lead to the wiki last opened", async ({ page }) => {

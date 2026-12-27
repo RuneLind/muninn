@@ -270,4 +270,22 @@ test.describe("Wiki reader: Ask Claude Code", () => {
     expect(clip).toContain("Question: When does it open on Sundays?");
     expect(clip).not.toContain("plan-card");
   });
+
+  test("the panel stands right under its button, with the header shown and hidden", async ({ page }) => {
+    for (const width of [1000, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await openPage(page, WIKI);
+      const btn = page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`), panel = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`);
+      await btn.click();
+      await expect(panel).toBeVisible();
+      // ⇧M is a letter in the panel's field, and the header's key outside it. Twice: the choice is remembered.
+      await panel.locator("textarea.wiki-handoff-q").blur();
+      for (const height of [49, 0]) {
+        const [header, b, p] = [await page.locator("body > header").boundingBox(), (await btn.boundingBox())!, (await panel.boundingBox())!];
+        const gap = p.y - (b.y + b.height);
+        expect([width, header?.height ?? 0, gap >= 0 && gap <= 4 ? "right under" : `${gap} px`]).toEqual([width, height, "right under"]);
+        await page.keyboard.press("Shift+M");
+      }
+    }
+  });
 });
