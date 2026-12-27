@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import { upsertFeedback, deleteFeedback } from "./message-feedback.ts";
@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { HivemindMcpServer } from "../hivemind/mcp-server.ts";
 import { wikiGrepTool, wikiHistoryTool } from "../research/wiki-tools.ts";
+import { truncateOutput } from "../ai/truncate-output.ts";
 import type { ToolCall } from "../types.ts";
 
 setupTestDb();
@@ -22,10 +23,10 @@ const osloDay = (ms: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Eu
 const at = (iso: string) => new Date(iso).getTime();
 const DAY = 86_400_000;
 
-async function message(createdAt: string | Date, m: { user?: string; bot?: string; role?: string; source?: string | null; thread?: string | null; text?: string } = {}): Promise<string> {
+async function message(createdAt: string | Date, m: { user?: string; bot?: string; role?: string; source?: string | null; thread?: string | null; text?: string; name?: string } = {}): Promise<string> {
   const [row] = await getDb()`
-    INSERT INTO messages (user_id, bot_name, role, content, source, thread_id, created_at)
-    VALUES (${m.user ?? "u1"}, ${m.bot ?? "bot1"}, ${m.role ?? "user"}, ${m.text ?? "x"}, ${m.source ?? null}, ${m.thread ?? null}, ${createdAt})
+    INSERT INTO messages (user_id, username, bot_name, role, content, source, thread_id, created_at)
+    VALUES (${m.user ?? "u1"}, ${m.name ?? "Name"}, ${m.bot ?? "bot1"}, ${m.role ?? "user"}, ${m.text ?? "x"}, ${m.source ?? null}, ${m.thread ?? null}, ${createdAt})
     RETURNING id`;
   return row!.id as string;
 }
@@ -113,13 +114,51 @@ describe("turns per day", () => {
     expect((await getTurnsPerDay(Date.now(), 1)).days[0]!.failed).toBe(1);
   });
 
-  test("the failure of a turn a peer agent started is left out, as its question is", async () => {
-    const t = await createThread("u1", "bot1", "peer:a/b");
+  // A trace is kept 7 days: without one the rows of the thread say whose turn failed.
+  test.each<[string, ("q" | "answer" | "fail" | "peer" | "peer-answer" | "peer-fail" | "seeded")[], number]>([
+    ["a person's turn", ["q", "fail"], 1],
+    ["with a peer's message in between", ["q", "peer", "fail"], 1],
+    ["with a peer's whole turn in between", ["q", "peer", "peer-answer", "fail"], 1],
+    ["with a peer's failed turn in between", ["q", "peer", "peer-fail", "fail"], 1],
+    ["a person's second turn", ["q", "answer", "q", "fail"], 1],
+    ["a turn muninn started before the question came", ["fail", "q"], 0],
+    ["a turn after a message muninn itself stored as the person's", ["q", "answer", "seeded", "fail"], 0],
+    ["a peer's turn", ["peer", "peer-fail"], 0],
+    ["a peer's turn after an answered question", ["q", "answer", "peer", "peer-fail"], 0],
+    ["a peer's turn while the person's still runs", ["q", "peer", "peer-fail", "answer"], 0],
+    ["a turn muninn started, with no question", ["fail"], 0],
+    ["a turn muninn started after an answered question", ["q", "answer", "fail"], 0],
+    ["a turn muninn started after a failed question", ["q", "fail", "fail"], 1],
+  ])("whose turn failed, by the rows alone: %s", async (_, rows, failed) => {
+    const t = await createThread("u1", "bot1", "a");
+    const other = await createThread("u1", "bot1", "b");
+    await message("2026-12-25T08:59:00Z", { thread: other.id });
+    for (const [i, kind] of rows.entries()) {
+      const peer = kind.startsWith("peer") ? { name: "a-peer" } : {};
+      const what = kind === "q" ? {} : kind === "seeded" ? { source: "task:briefing" } : kind === "peer" ? { role: "peer" } : kind.endsWith("answer") ? { role: "assistant" } : FAILED;
+      await message(`2026-12-25T09:00:0${i}Z`, { thread: t.id, ...peer, ...what });
+    }
+    expect((await getTurnsPerDay(now, 2)).days[0]!.failed).toBe(failed);
+  });
+
+  test("the trace decides while it is kept; one whose first spans are gone does not", async () => {
+    const t = await createThread("u1", "bot1", "a");
+    const add = async (names: string[]) => {
+      const traceId = crypto.randomUUID();
+      const root = crypto.randomUUID();
+      for (const name of names) await saveSpan({ id: name === "root" ? root : crypto.randomUUID(), parentId: name === "root" ? null : root, traceId, name, kind: name === "root" ? "root" : "span", startedAt: new Date() });
+      await getDb()`UPDATE messages SET trace_id = ${traceId} WHERE id = ${await message("2026-12-25T09:00:05Z", { thread: t.id, ...FAILED })}`;
+    };
+    const failed = async () => (await getTurnsPerDay(now, 2)).days[0]!.failed;
+    await add(["root", "db_save_user", "claude"]); // no question row says so
+    expect(await failed()).toBe(1);
+    await getDb()`DELETE FROM messages`;
     await message("2026-12-25T09:00:00Z", { thread: t.id });
-    await message("2026-12-25T09:00:01Z", { thread: t.id, ...FAILED });
-    await message("2026-12-25T09:01:00Z", { thread: t.id, role: "peer" });
-    await message("2026-12-25T09:01:01Z", { thread: t.id, ...FAILED });
-    expect((await getTurnsPerDay(now, 2)).days[0]).toMatchObject({ turns: 1, failed: 1 });
+    await add(["root", "claude"]); // muninn's own turn while the question waits
+    expect(await failed()).toBe(0);
+    await getDb()`DELETE FROM messages WHERE role = 'assistant'`;
+    await add(["claude"]);
+    expect(await failed()).toBe(1);
   });
 
   test("the day turns at midnight in Oslo for turns and failures, also where the clock changes", async () => {
@@ -131,12 +170,45 @@ describe("turns per day", () => {
     expect(await read("2027-11-01T12:00:00Z")).toEqual([["2027-10-31", 2, 2, 25], ["2027-11-01", 1, 1, 24]]);
   });
 
-  test("failures are known from the first day a turn could store one, or from the oldest message when that is later", async () => {
-    expect(await getTurnsPerDay(now, 1)).toMatchObject({ from: null, failedFrom: null });
-    await message("2026-12-22T10:00:00Z");
-    expect(await getTurnsPerDay(now, 1)).toMatchObject({ from: "2026-12-22", failedFrom: "2026-12-22" });
-    await message("2026-12-10T23:30:00Z"); // the 11th in Oslo
-    expect(await getTurnsPerDay(now, 1)).toMatchObject({ from: "2026-12-11", failedFrom: "2026-12-20" });
+  describe("from when failures are known", () => {
+    const applied = (at: string | null) => at === null
+      ? getDb()`DELETE FROM schema_migrations WHERE version = '101'`
+      : getDb()`INSERT INTO schema_migrations (version, name, applied_at) VALUES ('101', 'x', ${at}) ON CONFLICT (version) DO UPDATE SET applied_at = excluded.applied_at`;
+    let row: Record<string, unknown>;
+    beforeEach(async () => { row = (await getDb()`SELECT * FROM schema_migrations WHERE version = '101'`)[0]!; });
+    afterEach(async () => { await applied(null); await getDb()`INSERT INTO schema_migrations ${getDb()(row)}`; });
+    const read = async () => { const r = await getTurnsPerDay(now, 1); return [r.from, r.failedFrom]; };
+
+    test("the first whole Oslo day after the upgrade; the oldest message when that is later", async () => {
+      await applied("2026-12-22T22:59:00Z"); // 23:59 on the 22nd in Oslo
+      expect(await read()).toEqual([null, null]);
+      await message("2026-12-24T10:00:00Z");
+      expect(await read()).toEqual(["2026-12-24", "2026-12-24"]);
+      await message("2026-12-10T23:30:00Z"); // the 11th in Oslo
+      expect(await read()).toEqual(["2026-12-11", "2026-12-23"]);
+      await applied("2026-12-22T23:00:00Z");
+      expect(await read()).toEqual(["2026-12-11", "2026-12-24"]);
+    });
+
+    test("an instance made after the upgrade knows them from its first message, also on the day it was made", async () => {
+      await applied("2026-12-24T09:00:00Z");
+      await message("2026-12-24T09:00:01Z");
+      expect(await read()).toEqual(["2026-12-24", "2026-12-24"]);
+      await message("2026-12-24T08:59:59Z");
+      expect(await read()).toEqual(["2026-12-24", "2026-12-25"]);
+    });
+
+    test("an older failure row is earlier proof, and the only one where the migration is not recorded", async () => {
+      await message("2026-12-10T10:00:00Z");
+      await applied(null);
+      expect(await read()).toEqual(["2026-12-10", null]);
+      await message("2026-12-20T23:30:00Z", FAILED);
+      expect(await read()).toEqual(["2026-12-10", "2026-12-21"]);
+      await applied("2026-12-22T10:00:00Z");
+      expect(await read()).toEqual(["2026-12-10", "2026-12-21"]);
+      await applied("2026-12-15T10:00:00Z");
+      expect(await read()).toEqual(["2026-12-10", "2026-12-16"]);
+    });
   });
 });
 
@@ -286,7 +358,7 @@ describe("tool outcomes", () => {
       ],
       unknown: [[text("a result"), {}, false]],
     };
-    for (const [name, list] of Object.entries(results)) for (const r of list) await span(name, await call(...r));
+    for (const [name, list] of Object.entries(results)) for (const r of list) await span(name, { ...(await call(...r)), offered: true });
     const r = await getToolOutcomes(Date.now());
     expect(Object.fromEntries(r.tools.map((t) => [t.tool, [t.calls, t.failed, t.empty, t.unknown]]))).toEqual({
       failed: [7, 7, 0, 0], empty: [9, 0, 9, 0], fine: [8, 0, 0, 0], unknown: [1, 0, 0, 1],
@@ -316,16 +388,44 @@ describe("tool outcomes", () => {
     expect(Object.fromEntries(r.tools.map((t) => [t.tool, [t.failed, t.empty]]))).toEqual({ wiki_grep: [0, 1], wiki_history: [0, 1], list_peers: [0, 1] });
   });
 
-  test("a row is a bot and a tool; a name the model made up is not shown", async () => {
+  test("a row is a bot and a tool; the name is shown only for a tool that was offered or has answered", async () => {
     await span("search", { output: "ok" });
     await span("search", { output: "ok" }, "bot2");
     await span("search", { output: '{"error":"x"}' }, "bot2");
     await span("nobody", { output: "ok" }, null as never);
-    await span("what is ola's case", { output: `{"error":"Unknown tool: what is ola's case"}` });
-    await span("another case", { output: "<tool_use_error>Error: No such tool available: another case</tool_use_error>" });
+    await span("offered", { isError: true, offered: true });
+    await span("offered", { unterminated: true }, "bot2"); // known from the other bot's call
+    await span("late", { isError: true, offered: false }); // its server connected later
+    await span("late", { isError: false, offered: false });
     const r = await getToolOutcomes(Date.now());
-    expect(r.tools.map((t) => [t.botName, t.tool, t.calls, t.failed])).toEqual([["bot1", null, 2, 2], ["bot2", "search", 2, 1], [null, "nobody", 1, 0], ["bot1", "search", 1, 0]]);
-    expect(r.total).toBe(4);
+    expect(r.tools.map((t) => [t.botName, t.tool, t.calls, t.failed]).sort()).toEqual([
+      [null, "nobody", 1, 0], ["bot1", "late", 2, 1], ["bot1", "offered", 1, 1], ["bot1", "search", 1, 0], ["bot2", "offered", 1, 1], ["bot2", "search", 2, 1],
+    ]);
+    expect(r.total).toBe(6);
+  });
+
+  test("no error, and no missing result, shows the name the model gave", async () => {
+    const said = (n: string) => `Tool '${n}' does not exist. Available tools that can be called are view.`;
+    const name = "what is ola's case";
+    const errors: Record<string, unknown>[] = [
+      { output: `{"error":"Unknown tool: ${name}"}` }, { output: `{"error":{"message":"${said(name)}","code":"failure"}}` },
+      { output: `{\n  "error": {\n    "message": "${said(name)}"\n  }\n}` }, { output: `{"error":[{"type":"text","text":"${said(name)}"}]}` },
+      { output: `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>` },
+      { output: truncateOutput({ error: said(name) + "x".repeat(20_000) }) }, { output: truncateOutput(`<tool_use_error>${"x".repeat(20_000)}`) },
+      { output: said(name), isError: true, offered: false }, { unterminated: true },
+    ];
+    for (const e of errors) await span(name, e);
+    await span(name, {});
+    expect((await getToolOutcomes(Date.now())).tools).toEqual([{ botName: "bot1", tool: null, calls: 10, failed: 9, empty: 0, unknown: 1, unjudged: 1 }]);
+  });
+
+  test("the connector's word goes before the text", async () => {
+    await span("a", { output: '{"error":"in the answer itself"}', isError: false, offered: true });
+    await span("a", { output: "it went wrong", isError: true, offered: true });
+    await span("a", { output: "[]", isError: true, offered: true });
+    await span("a", { output: "[]", isError: false, offered: true });
+    await span("a", { isError: false, offered: true });
+    expect((await getToolOutcomes(Date.now())).tools).toEqual([{ botName: "bot1", tool: "a", calls: 5, failed: 2, empty: 1, unknown: 1, unjudged: 0 }]);
   });
 
   test("other spans and older traces are out, the oldest day is a tool call's, and the worst tool comes first", async () => {
@@ -335,7 +435,7 @@ describe("tool outcomes", () => {
     await getDb()`UPDATE traces SET created_at = now() - interval '5 days'`;
     expect(await getToolOutcomes(Date.now())).toEqual({ from: null, total: 0, tools: [] });
     for (let i = 0; i < 3; i++) await span("busy", { output: "ok" });
-    await span("broken", { output: `{"error":"x"}` });
+    await span("broken", { output: `{"error":"x"}`, offered: true });
     await getDb()`UPDATE traces SET created_at = now() - interval '2 days' WHERE name = 'broken'`;
     await span("old", { output: "ok" });
     await getDb()`UPDATE traces SET created_at = now() - interval '8 days' WHERE name = 'old'`;

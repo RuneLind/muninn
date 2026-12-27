@@ -224,6 +224,9 @@ describe("what a number may claim", () => {
     ]);
     expect(html).toContain("Failed turns are known from 20 Dec 2026.");
     expect(render({ turns: { from: "2026-12-21", failedFrom: "2026-12-21", days: [] } })).not.toContain("Failed turns are known");
+    const never = render({ turns: { from: "2026-12-19", failedFrom: null, days: [day(0, 5, 0)] } });
+    expect(cells(never, "turns")).toEqual(["Mon 21 Dec|5|no data|"]);
+    expect(never).toContain("It is not known since when this instance stores failed turns");
   });
 
   test("the same for weeks", () => {
@@ -233,9 +236,9 @@ describe("what a number may claim", () => {
   });
 
   test("a tool with no stored result has no failed count; no bot and no real tool are said in words", () => {
-    const tool = (tool: string | null, botName: string | null, calls: number, empty: number, unknown: number) => ({ tool, botName, calls, failed: 0, empty, unknown });
-    const html = render({ tools: { from: "2026-12-21", total: 3, tools: [tool("a", "bot1", 3, 2, 1), tool("b", null, 2, 0, 2), tool(null, "bot1", 1, 0, 0)] } });
-    expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|no data|no data|2|", "a tool that does not exist|bot1|1|0|0|0|"]);
+    const tool = (tool: string | null, botName: string | null, calls: number, failed: number, empty: number, unknown: number, unjudged: number) => ({ tool, botName, calls, failed, empty, unknown, unjudged });
+    const html = render({ tools: { from: "2026-12-21", total: 6, tools: [tool("a", "bot1", 3, 0, 2, 1, 1), tool("b", null, 2, 0, 0, 2, 2), tool("c", "bot1", 3, 1, 0, 2, 0), tool("d", "bot1", 1, 1, 0, 0, 0), tool("e", "bot1", 2, 0, 0, 2, 0), tool(null, "bot1", 1, 0, 0, 0, 0)] } });
+    expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|no data|no data|2|", "c|bot1|3|1|no data|2|", "d|bot1|1|1|0|0|", "e|bot1|2|0|no data|2|", "a name that may be no tool|bot1|1|0|0|0|"]);
     expect(html).toContain("The oldest call here is from 21 Dec.");
   });
 

@@ -4,7 +4,7 @@ import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
 import { escHtml } from "./components/escape.ts";
 import { componentBlockCss } from "../../format/component-styles.ts";
 import { formatAnswerHtml } from "../../web/answer-html.ts";
-import { FAILED_TURNS_SINCE, USAGE_TIME_ZONE, type ConversationSender, type RatedConversation, type UsageBucket } from "../../db/usage-report.ts";
+import { USAGE_TIME_ZONE, type ConversationSender, type RatedConversation, type UsageBucket } from "../../db/usage-report.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { UsageReport } from "../usage-report.ts";
 
@@ -74,7 +74,9 @@ function usersSection(r: UsageReport): string {
 
 function turnsSection(r: UsageReport): string {
   const t = r.turns;
-  const since = t && t.failedFrom !== t.from ? ` Failed turns are known from ${escHtml(fullDay(noon(FAILED_TURNS_SINCE)))}.` : "";
+  const since = !t || t.failedFrom === t.from ? ""
+    : t.failedFrom === null ? " It is not known since when this instance stores failed turns, so none are shown."
+    : ` Failed turns are known from ${escHtml(fullDay(noon(t.failedFrom)))}.`;
   const note = "Chat questions, and the turns that ended in an error instead of an answer. An answer that was made but not delivered is no failed turn. Questions on a wiki page are in neither." +
     (t ? ` ${messagesKept(r, t.from)}${since} Turns in a thread its owner deleted are not counted.` : "");
   const body = !t ? UNREAD
@@ -104,17 +106,16 @@ function toolsSection(r: UsageReport): string {
   const t = r.tools;
   const reach = t?.from ? ` The oldest call here is from ${escHtml(shortDay(noon(t.from)))}.` : "";
   const more = t && t.total > t.tools.length ? ` The ${num(t.tools.length)} rows with most failed or empty calls are shown, of ${num(t.total)}.` : "";
-  const note = `The last ${count(Math.min(7, r.traceDays), "day")}, in chat and in background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing here. Judged by the stored result: a tool that reports an error in plain words counts as answered.${reach}${more}`;
+  const note = `The last ${count(Math.min(7, r.traceDays), "day")}, in chat and in background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing here. A tool that reports an error only in the words of its answer counts as answered. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name.${reach}${more}`;
   const n = (value: number, cls = "") => `<span class="us-num${value > 0 ? cls : ""}">${num(value)}</span>`;
   const body = !t ? UNREAD
     : t.tools.length === 0 ? `<p class="us-empty">No tool calls are stored for this period.</p>`
     : table("tools", ["Tool", "Bot", "Calls", "Failed", "Returned nothing", "Result not stored"], t.tools.map((x) => {
-      // With no result stored at all, neither number is known.
-      const known = x.unknown < x.calls;
+      const answered = x.calls - x.failed;
       return [
-        x.tool === null ? `<span class="us-none">a tool that does not exist</span>` : escHtml(x.tool),
+        x.tool === null ? `<span class="us-none">a name that may be no tool</span>` : escHtml(x.tool),
         x.botName === null ? `<span class="us-none">none</span>` : escHtml(x.botName),
-        n(x.calls), known ? n(x.failed, " us-bad") : NO_DATA, known ? n(x.empty, " us-warn") : NO_DATA, n(x.unknown),
+        n(x.calls), x.unjudged < x.calls ? n(x.failed, " us-bad") : NO_DATA, answered > 0 && x.unknown === answered ? NO_DATA : n(x.empty, " us-warn"), n(x.unknown),
       ];
     }));
   return section("tools", "Tool calls that failed or returned nothing", note, body);

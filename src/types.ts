@@ -92,11 +92,14 @@ export interface ToolCall {
    */
   searchTraceFetch?: Promise<unknown | null>;
   /**
-   * The tool result came back `is_error` (a denied permission, a failed MCP call,
-   * an unknown tool). Set by the claude-cli `StreamParser`; absent elsewhere. The
-   * email watcher's Gmail liveness predicate counts such a call as not reached.
+   * The connector's own word for how the call ended: true for a denied permission,
+   * an MCP result with `isError` or an unknown tool. Absent when no result came. The
+   * email watcher's Gmail liveness predicate counts a failed call as not reached.
    */
   isError?: boolean;
+  /** Whether the tool was among those the run was given. False is no proof that the
+   *  tool does not exist: its server may have connected later. Absent when not known. */
+  offered?: boolean;
 }
 
 export interface ClaudeResult {

@@ -32,6 +32,10 @@ export interface RecordToolSpanArgs {
    * `processMcpToolResult` → `truncateOutput` pipeline on it exactly once.
    */
   rawResult: unknown;
+  /** See {@link ToolCall.isError}; `processMcpToolResult` keeps only the text of a result. */
+  isError: boolean;
+  /** See {@link ToolCall.offered}. */
+  offered: boolean | undefined;
   /** `performance.now()` when the tool started. */
   startMs: number;
   /** `performance.now()` when the tool result arrived. */
@@ -99,6 +103,8 @@ export function recordToolSpan(args: RecordToolSpanArgs): RecordedToolSpan {
     searchTrace: processed.searchTrace,
     searchTracePointer: processed.searchTracePointer,
     searchTraceFetch: processed.searchTraceFetch,
+    isError: args.isError,
+    offered: args.offered,
   };
 
   const toolEndEvent = {
@@ -107,6 +113,8 @@ export function recordToolSpan(args: RecordToolSpanArgs): RecordedToolSpan {
     name: args.name,
     displayName,
     outputSize: truncated ? truncated.length : undefined,
+    isError: args.isError,
+    offered: args.offered,
   };
 
   return { toolCall, toolEndEvent, cleanedText: processed.cleanedText };

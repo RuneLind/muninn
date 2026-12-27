@@ -156,6 +156,7 @@ export async function executePrompt(
 
   const toolCalls: ToolCall[] = [];
   const pendingTools = new Map<string, PendingTool>();
+  let offeredTools: Set<string> | undefined;
 
   let resultText = "";
   /** The SDK's word for the API error it wrote as an assistant message. */
@@ -263,6 +264,7 @@ export async function executePrompt(
   function handleEvent(event: SDKMessage): void {
     if (event.type === "system" && event.subtype === "init") {
       if (event.model) reportedModel = event.model;
+      if (Array.isArray(event.tools)) offeredTools = new Set(event.tools);
       return;
     }
 
@@ -336,6 +338,8 @@ export async function executePrompt(
           name: pending.name,
           input: pending.input,
           rawResult: rawPayload,
+          isError: block.is_error === true,
+          offered: offeredTools?.has(pending.name),
           startMs: pending.startMs,
           endMs: performance.now(),
           wallStart,

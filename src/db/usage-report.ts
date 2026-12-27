@@ -12,8 +12,9 @@ import { FAILURE_SOURCE_PREFIX, PROACTIVE_SOURCE_PREFIXES, WIKI_THREAD_SOURCE } 
 
 /** Weeks start on Monday and days at midnight in this zone. */
 export const USAGE_TIME_ZONE = "Europe/Oslo";
-/** The first whole day on which a failed turn can have left its message (#1019). */
-export const FAILED_TURNS_SINCE = "2026-12-20";
+/** The first migration merged after a failed turn began to leave its message (#1019, which
+ *  had none): code that recorded it also stores failures. */
+const FAILURES_STORED_BY = "101";
 /** Messages on one page of a conversation. */
 export const CONVERSATION_PAGE_SIZE = 200;
 const BOUND = { statementTimeoutMs: 10_000 };
@@ -32,7 +33,7 @@ export interface ActiveUsersReport {
 export interface TurnsReport {
   /** The day of the oldest message kept; turns before it are unknown. */
   from: string | null;
-  /** The same, but never before {@link FAILED_TURNS_SINCE}. */
+  /** The day from which a failed turn is known to have left its message; null when nothing says. */
   failedFrom: string | null;
   days: (UsageBucket & { turns: number; failed: number })[];
 }
@@ -48,6 +49,39 @@ async function oldestMessageDay(sql: Sql): Promise<string | null> {
   const [first] = await sql`SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS day FROM messages`;
   return first!.day as string | null;
 }
+
+/** The first day whose failed turns are known: the oldest message's on an instance made with code
+ *  that stores them, else the first whole day after the upgrade; an older failure row is proof too. */
+async function failuresKnownFrom(sql: Sql): Promise<string | null> {
+  const [r] = await sql`
+    WITH first AS (SELECT min(created_at) AS at, min(created_at) FILTER (WHERE role = 'assistant' AND source LIKE ${FAILURE_SOURCE_PREFIX + "%"}) AS failed_at FROM messages)
+    SELECT to_char(least(
+      (SELECT CASE WHEN m.applied_at <= first.at THEN first.at AT TIME ZONE ${USAGE_TIME_ZONE}
+                   ELSE date_trunc('day', m.applied_at AT TIME ZONE ${USAGE_TIME_ZONE}) + interval '1 day' END
+       FROM schema_migrations m WHERE m.version = ${FAILURES_STORED_BY} AND first.at IS NOT NULL),
+      failed_at AT TIME ZONE ${USAGE_TIME_ZONE}), 'YYYY-MM-DD') AS day
+    FROM first`;
+  return r!.day as string | null;
+}
+
+/** Whether the failed turn `f` answered a person. A turn a peer agent or muninn itself started
+ *  stores no question, so its trace has no `db_save_user` span. Without a trace (deleted before
+ *  the message, or tracing is off) the thread's rows decide: the newest question under the turn's
+ *  own name, a peer's turn being stored under the peer's, has no answer or failure before this one. */
+const askedByPerson = (sql: Sql) => sql`CASE
+  WHEN EXISTS (SELECT 1 FROM traces s WHERE s.trace_id = f.trace_id AND s.name = 'db_save_user') THEN true
+  WHEN EXISTS (SELECT 1 FROM traces s WHERE s.trace_id = f.trace_id AND s.parent_id IS NULL) THEN false
+  WHEN f.thread_id IS NULL THEN true
+  ELSE coalesce((
+    SELECT NOT EXISTS (
+      SELECT 1 FROM messages e
+      WHERE e.thread_id = f.thread_id AND e.role = 'assistant' AND e.username IS NOT DISTINCT FROM f.username
+        AND (e.source IS NULL OR e.source LIKE ${FAILURE_SOURCE_PREFIX + "%"}) AND e.created_at > q.created_at AND e.created_at < f.created_at)
+    FROM messages q
+    WHERE q.thread_id = f.thread_id AND q.role = 'user' AND q.source IS NULL
+      AND q.username IS NOT DISTINCT FROM f.username AND q.created_at <= f.created_at
+    ORDER BY q.created_at DESC LIMIT 1), false)
+  END`;
 
 /** Distinct users who wrote at least one message, per week, oldest first. A wiki
  *  Discuss question counts; what a bot or a peer agent wrote does not. */
@@ -73,9 +107,9 @@ export async function getActiveUsersPerWeek(nowMs: number, weeks = 8): Promise<A
 
 /** Chat questions and failed turns per day, oldest first. A failed turn is the
  *  failure row it stored (`handleProcessError`), not its `activity_log` error: that
- *  one is also written when an answer was stored and only its delivery threw. A
- *  peer agent's failed turn is left out, as its question is. Wiki Discuss is in
- *  neither: it writes no failure row. */
+ *  one is also written when an answer was stored and only its delivery threw. Only
+ *  a person's turn counts ({@link askedByPerson}). Wiki Discuss is in neither: it
+ *  writes no failure row. */
 export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsReport> {
   return withStatementTimeout(BOUND, async (sql) => {
     const rows = await sql`
@@ -93,19 +127,14 @@ export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsRep
         FROM messages f
         WHERE f.role = 'assistant' AND f.source LIKE ${FAILURE_SOURCE_PREFIX + "%"}
           AND f.created_at >= (SELECT min(starts_at) FROM days)
-          AND coalesce((
-            SELECT p.role FROM messages p
-            WHERE p.thread_id = f.thread_id AND p.role IN ('user', 'peer') AND p.created_at <= f.created_at
-            ORDER BY p.created_at DESC LIMIT 1
-          ), 'user') = 'user'
+          AND ${askedByPerson(sql)}
         GROUP BY 1
       )
       SELECT to_char(d, 'YYYY-MM-DD') AS day, starts_at, ends_at, coalesce(turns, 0) AS turns, coalesce(failed, 0) AS failed
       FROM days LEFT JOIN asked USING (d) LEFT JOIN failures USING (d) ORDER BY d`;
-    const from = await oldestMessageDay(sql);
     return {
-      from,
-      failedFrom: from !== null && from < FAILED_TURNS_SINCE ? FAILED_TURNS_SINCE : from,
+      from: await oldestMessageDay(sql),
+      failedFrom: await failuresKnownFrom(sql),
       days: rows.map((r) => ({ ...bucket(r), turns: Number(r.turns), failed: Number(r.failed) })),
     };
   });
@@ -213,13 +242,15 @@ export async function getRatedConversation(threadId: string, page = 1): Promise<
 export interface ToolOutcome {
   /** Null for a call made for no bot. */
   botName: string | null;
-  /** Null for a name no tool has: the model wrote it, so it can hold any text. */
+  /** Null for a name that was neither offered nor has answered: the model wrote it, so it can hold any text. */
   tool: string | null;
   calls: number;
   failed: number;
   empty: number;
-  /** Calls whose result was not stored, so neither of the two is known. */
+  /** Calls that did not fail and whose result is not stored, so they may have been empty. */
   unknown: number;
+  /** Those of them that no connector's word covers either: they may have failed. */
+  unjudged: number;
 }
 export interface ToolOutcomesReport {
   /** The day of the oldest tool call in the window, or null with none. */
@@ -234,35 +265,44 @@ export interface ToolOutcomesReport {
  *  wiki_grep, wiki_history and list_peers. */
 const NOTHING_FOUND = `(^|\\n)\\s*(No results found for |Ingen treff for (?!hele teksten))|^\\s*(No tracked file in "|No commit in "|No peers found \\()`;
 
+/** The text of a failed call in a row without the connector's word, also inside `truncateOutput`'s
+ *  envelope. Every connector's words for an unknown tool are among them. */
+const FAILED_TEXT = `^\\s*(\\{"_truncated":true,"_originalBytes":\\d+,"head":")?(\\s|\\\\n)*(\\{(\\s|\\\\n)*\\\\?"error\\\\?"\\s*:(?!\\s*(null|false)\\M)|<tool_use_error>|research_knowledge failed:)`;
+
 /** Tool calls per bot and tool from the stored trace spans, most failed or empty
- *  first. The result text is all there is to judge by. Three connectors store a
- *  failed call as `{"error":…}`; a tool that reports its failure in plain text
- *  reads as answered. One `jsonb_to_record` per span: an operator per field
+ *  first. The connector's word on the span (`isError`, `attachToolSpans`) goes first,
+ *  the result's text only where there is none (a row from before it was stored). The
+ *  exception is muninn's own sentence for a search whose every part failed, which is no
+ *  error to the connector. One `jsonb_to_record` per span: an operator per field
  *  unpacks the stored output each time (5.4 s against 0.5 s on 12,000 calls). */
 export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Promise<ToolOutcomesReport> {
   const since = new Date(nowMs - days * 86_400_000);
   return withStatementTimeout(BOUND, async (sql) => {
     const rows = await sql`
       WITH calls AS MATERIALIZED (
-        SELECT bot_name, name, created_at, a.unterminated, length(a.output) AS size, left(a.output, 500) AS head, right(a.output, 500) AS tail
-        FROM traces, LATERAL jsonb_to_record(attributes) AS a("toolName" text, unterminated boolean, output text)
+        SELECT bot_name, name, created_at, a.unterminated, a."isError" AS is_error, a.offered,
+               length(a.output) AS size, left(a.output, 500) AS head, right(a.output, 500) AS tail
+        FROM traces, LATERAL jsonb_to_record(attributes) AS a("toolName" text, unterminated boolean, "isError" boolean, offered boolean, output text)
         WHERE created_at >= ${since} AND parent_id IS NOT NULL AND a."toolName" IS NOT NULL
-      ), judged AS (
-        SELECT bot_name, CASE WHEN head ~ '^\\s*(\\{"error":\\s*")?(<tool_use_error>)?(Error: )?(Unknown tool: |No such tool)' THEN NULL ELSE name END AS tool,
-          CASE
-          WHEN unterminated OR head ~ '^\\s*(\\{\\s*"error"\\s*:(?!\\s*(null|false)\\M)|<tool_use_error>|research_knowledge failed:)'
-            OR tail LIKE '%**Knowledge search is UNAVAILABLE%' THEN 'failed'
+      ), judged AS MATERIALIZED (
+        SELECT bot_name, name, offered, is_error, CASE
+          WHEN unterminated OR is_error OR tail LIKE '%**Knowledge search is UNAVAILABLE%' OR (is_error IS NULL AND head ~ ${FAILED_TEXT}) THEN 'failed'
           WHEN size IS NULL THEN 'unknown'
           WHEN size < 60 AND regexp_replace(head, '\\s', '', 'g') ~ '^(|\\[\\]|\\{\\}|null|""|\\{"\\w+":\\[\\]\\})$'
             OR head ~ ${NOTHING_FOUND} OR tail ~ '\\n(No results across \\d|\\*\\*No results, )' THEN 'empty'
-          END AS outcome
+          ELSE 'answered' END AS outcome
         FROM calls
+      ), known AS (
+        SELECT DISTINCT name FROM judged WHERE offered OR is_error = false OR outcome IN ('empty', 'answered')
+      ), named AS (
+        SELECT bot_name, known.name AS tool, outcome, is_error FROM judged LEFT JOIN known USING (name)
       )
       SELECT bot_name, tool, count(*)::int AS calls, count(*) FILTER (WHERE outcome = 'failed')::int AS failed,
              count(*) FILTER (WHERE outcome = 'empty')::int AS empty, count(*) FILTER (WHERE outcome = 'unknown')::int AS unknown,
+             count(*) FILTER (WHERE outcome = 'unknown' AND is_error IS NULL)::int AS unjudged,
              count(*) OVER ()::int AS total,
              (SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') FROM calls) AS oldest
-      FROM judged GROUP BY bot_name, tool
+      FROM named GROUP BY bot_name, tool
       ORDER BY count(*) FILTER (WHERE outcome IN ('failed', 'empty')) DESC, count(*) DESC, tool, bot_name
       LIMIT ${limit}`;
     return {
@@ -275,6 +315,7 @@ export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Prom
         failed: Number(r.failed),
         empty: Number(r.empty),
         unknown: Number(r.unknown),
+        unjudged: Number(r.unjudged),
       })),
     };
   });

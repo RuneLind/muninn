@@ -434,7 +434,7 @@ describe("checkEmail coverage reporting", () => {
     ];
     for (const content of shapes) {
       const toolCalls = await parsedSearch(content);
-      expect(toolCalls?.[0]?.isError).toBeUndefined();
+      expect(toolCalls?.[0]?.isError).toBe(false);
       expect(gmailLiveness(toolCalls, botDirWithGmail)).toEqual({
         reached: false,
         failure: expect.stringContaining("mcp__gmail__search_emails (Error: result text)"),
