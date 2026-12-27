@@ -731,6 +731,38 @@ export const spec = {
       },
     },
 
+    "/api/slides/search": {
+      get: {
+        tags: ["Knowledge Search"],
+        summary: "Search the text on slides",
+        description: "Finds the slides kept from saved videos by the words and figures written on them. One card for each video, the best first; without words the newest first. No model and no search at huginn.",
+        operationId: "searchSlides",
+        parameters: [
+          { name: "q", in: "query", schema: { type: "string" }, description: "The words; the first 200 characters and twelve different words count", required: false },
+          { name: "kind", in: "query", schema: { type: "string", enum: ["numbers", "text", "code", "screen", "little"] }, description: "Kind of slide", required: false },
+          { name: "cat", in: "query", schema: { type: "string" }, description: "Category: the first folder of the saved document", required: false },
+          { name: "n", in: "query", schema: { type: "integer", default: 48, maximum: 200 }, description: "Max cards; 0 gives the counts alone", required: false },
+        ],
+        responses: {
+          "200": { description: "Counts, and a card for each video" },
+        },
+      },
+    },
+
+    "/api/slides/video/{source}/{id}": {
+      get: {
+        tags: ["Knowledge Search"],
+        summary: "One video's slides",
+        description: "The slides kept from a video in order, each with its headline, what was said around it, the heading in the summary that shows it and the video at that second. What does not come in two seconds is left out.",
+        operationId: "getSlideVideo",
+        parameters: [pathId("source", "`youtube` or `vimeo`"), pathId("id", "The video's id at its source")],
+        responses: {
+          "200": { description: "The video's facts and its slides" },
+          "404": { description: "No slides are kept of it" },
+        },
+      },
+    },
+
     // ===================== Research =====================
 
     "/api/research/bots": {
