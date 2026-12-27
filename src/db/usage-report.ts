@@ -215,10 +215,6 @@ export interface ConversationMessage {
 }
 export interface RatedConversation {
   botName: string;
-  /** When the thread was made. */
-  startedAt: number;
-  /** The time of the oldest message the thread still has. */
-  oldestAt: number;
   messages: ConversationMessage[];
   page: number;
   pages: number;
@@ -248,11 +244,11 @@ export async function getRatedConversation(threadId: string, opts: { answer?: st
         WHERE m.thread_id = ${threadId}
         WINDOW w AS (ORDER BY m.created_at, m.role <> 'user', m.id)
       ), whole AS (
-        SELECT min(created_at) AS oldest_at, max(page) AS pages, min(page) FILTER (WHERE linked) AS answer_page,
+        SELECT max(page) AS pages, min(page) FILTER (WHERE linked) AS answer_page,
                array_agg(DISTINCT page ORDER BY page) FILTER (WHERE voted) AS voted_pages
         FROM placed
       )
-      SELECT t.bot_name, t.created_at AS started_at, whole.*, p.page, p.n, p.voted, p.linked, m.role, m.source, m.content, m.created_at
+      SELECT t.bot_name, whole.*, p.page, p.n, p.voted, p.linked, m.role, m.source, m.content, m.created_at
       FROM whole JOIN threads t ON t.id = ${threadId}
       JOIN placed p ON p.page = least(greatest(coalesce(${opts.page ?? null}::bigint, whole.answer_page, 1), 1), whole.pages)
       JOIN messages m ON m.id = p.id
@@ -261,8 +257,6 @@ export async function getRatedConversation(threadId: string, opts: { answer?: st
     if (!first) return null;
     return {
       botName: first.bot_name as string,
-      startedAt: ms(first.started_at),
-      oldestAt: ms(first.oldest_at),
       page: first.page as number,
       pages: first.pages as number,
       votedPages: first.voted_pages as number[],
@@ -312,7 +306,7 @@ const NOTHING_FOUND: [tool: string, start: string][] = [
   ["list_collections", "No collections loaded\\."],
   ["list_tags", "(No tag data available\\.|(\\*\\*[^\\n]+\\*\\*: no tags\\s*)+$)"],
   ["get_graph_node|get_graph_subtree", "Node '[^\\n]*' not found in graph\\."],
-  ["search_\\w+", `\\{\\s*"results": \\[\\](?!.*"graph_answer")`],
+  ["search_[\\w-]+", `\\{\\s*"results": \\[\\](?!.*"graph_answer")`],
   // yggdrasil
   ["symbol_context|impact", "No symbol found matching: "],
   ["search_pattern", "(No matches found for pattern: |No indexed repositories found)"],
@@ -333,25 +327,20 @@ const SAID_FAILED: typeof NOTHING_FOUND = [[
   "(Knowledge API server is not running at |API returned \\d{3}: |Error calling Knowledge API: |Knowledge graph not loaded on the server\\.|Collection '[^\\n]*' is not available\\. Available: )",
 ]];
 /** How `research_knowledge` ends when it has nothing, and when every search failed. With hits its text ends in a newline. */
-const RESEARCH_NOTHING: typeof NOTHING_FOUND = [["research_knowledge", ".*\\n(No results across \\d+ [^\\n]*|\\*\\*No results, [^\\n]*\\n\\n[^\\n]*)$"]];
-const RESEARCH_FAILED: typeof NOTHING_FOUND = [["research_knowledge", ".*\\n\\*\\*Knowledge search is UNAVAILABLE[^\\n]*\\n\\n[^\\n]*$"]];
+const RESEARCH_NOTHING = "\\n(No results across \\d+ [^\\n]*|\\*\\*No results, [^\\n]*\\n\\n[^\\n]*)$";
+const RESEARCH_FAILED = "\\n\\*\\*Knowledge search is UNAVAILABLE[^\\n]*\\n\\n[^\\n]*$";
 /** Matches a tool's name, with the server's before it as each connector writes it (`isToolNamed`), a newline and its text. */
-const says = (list: typeof NOTHING_FOUND) => `^(\\S*(__|-))?(${list.map(([tool, start]) => `(${tool})\\n\\s*${start}`).join("|")})`;
+const says = (list: typeof NOTHING_FOUND, before = "") => `^(\\S*(__|-))?(${list.map(([tool, start]) => `(${tool})\\n${before}\\s*${start}`).join("|")})`;
 
-/** What the Agent SDK's text blocks and `truncateOutput` put before a text, which is JSON-escaped then. */
-const ENVELOPE = `^(\\[\\{"type":"text","text":"|\\{"_truncated":true,"_originalBytes":\\d+,"head":"(\\[\\{\\\\"type\\\\":\\\\"text\\\\",\\\\"text\\\\":\\\\")?)`;
-/** How much of a result is read; a longer one is cut, and is then no JSON. */
-const SAID_MAX = 4000;
-/** The part `text` of the stored result `a.output` as the tool wrote it. */
-const asSaid = (sql: Sql, text: ReturnType<Sql>) => sql`CASE WHEN a.output ~ ${ENVELOPE}
-  THEN replace(replace(replace(regexp_replace(regexp_replace(${text}, ${ENVELOPE}, ''), '"\\}\\]?$', ''), '\\n', chr(10)), '\\"', '"'), '\\\\', '\\') ELSE ${text} END`;
-/** Whether the JSON object `said` has an empty list and nothing else: only empty values, zeros, false, and what the call itself sent. */
-const onlyEmptyLists = (sql: Sql) => sql`CASE WHEN said ~ '^\\s*\\{' AND pg_input_is_valid(said, 'jsonb') THEN
-  jsonb_path_exists(said::jsonb, 'strict $.** ? (@.type() == "array")') AND NOT EXISTS (
-    SELECT 1 FROM jsonb_path_query(said::jsonb, 'strict $.**') v
-    WHERE CASE jsonb_typeof(v) WHEN 'array' THEN jsonb_array_length(v) > 0 WHEN 'number' THEN v <> '0' WHEN 'boolean' THEN v <> 'false'
-               WHEN 'string' THEN v <> '""' AND strpos(coalesce(input, ''), v::text) = 0 ELSE false END)
-  ELSE false END`;
+/** What the Agent SDK's text blocks and `truncateOutput` put before a text. */
+const ENVELOPE = `(\\[\\{"type":"text","text":"|\\{"_truncated":true,"_originalBytes":\\d+,"head":"(\\[\\{\\\\"type\\\\":\\\\"text\\\\",\\\\"text\\\\":\\\\")?)?`;
+/** The longest stored result that is looked at for being empty: reading longer ones costs seconds. A longer one counts as answered. */
+const SHORT = 1000;
+/** No text, an empty list, or an MCP result without content, which `openai-compat` stores whole. */
+const EMPTY = `^\\s*(\\[\\s*\\]|\\{"content":\\[\\](,"isError":false)?\\})?\\s*$`;
+/** A part of a stored result without the Agent SDK's text block: enough for the sentences above, not all of JSON's escapes. */
+const unblocked = (sql: Sql, part: ReturnType<Sql>) => sql`CASE WHEN starts_with(a.output, '[{"type":"text","text":"')
+  THEN replace(replace(regexp_replace(${part}, '^\\[\\{"type":"text","text":"|"\\}\\]$', '', 'g'), '\\n', chr(10)), '\\"', '"') ELSE ${part} END`;
 
 /** The text of a failed call in a row without the connector's word, also inside `truncateOutput`'s
  *  envelope. Every connector's words for an unknown tool are among them. */
@@ -367,22 +356,22 @@ export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Prom
   const since = new Date(nowMs - days * 86_400_000);
   return withStatementTimeout(BOUND, async (sql) => {
     const rows = await sql`
-      WITH calls AS MATERIALIZED (
-        SELECT bot_name, name, created_at, a."toolName" AS tool, a.input, a.unterminated, a."isError" AS is_error, a.offered,
-               length(a.output) AS size, left(a.output, 500) AS head,
-               ${asSaid(sql, sql`left(a.output, ${SAID_MAX})`)} AS said, ${asSaid(sql, sql`right(a.output, 500)`)} AS tail
-        FROM traces, LATERAL jsonb_to_record(attributes) AS a("toolName" text, input text, unterminated boolean, "isError" boolean, offered boolean, output text)
-        WHERE created_at >= ${since} AND parent_id IS NOT NULL AND a."toolName" IS NOT NULL
-      ), judged AS MATERIALIZED (
-        SELECT bot_name, name, offered, is_error, CASE
+      WITH judged AS MATERIALIZED (
+        SELECT bot_name, name, created_at, offered, is_error, CASE
           WHEN unterminated OR is_error OR (is_error IS NULL AND head ~ ${FAILED_TEXT})
-            OR tool || chr(10) || said ~ ${says(SAID_FAILED)} OR tool || chr(10) || tail ~ ${says(RESEARCH_FAILED)} THEN 'failed'
+            OR tool || chr(10) || head ~ ${says(SAID_FAILED, ENVELOPE)} OR tail ~ ${RESEARCH_FAILED} THEN 'failed'
           WHEN size IS NULL THEN 'unknown'
-          WHEN said ~ '^\\s*(\\[\\s*\\]|\\{\\s*\\}|null|"")?\\s*$' OR said = '(' || tool || ' completed with no output)'
-            OR tool || chr(10) || said ~ ${says(NOTHING_FOUND)} OR tool || chr(10) || tail ~ ${says(RESEARCH_NOTHING)}
-            OR ${onlyEmptyLists(sql)} THEN 'empty'
+          WHEN said ~ ${EMPTY} OR said = '(' || tool || ' completed with no output)'
+            OR tool || chr(10) || said ~ ${says(NOTHING_FOUND)} OR tail ~ ${RESEARCH_NOTHING} THEN 'empty'
           ELSE 'answered' END AS outcome
-        FROM calls
+        FROM (
+          SELECT bot_name, name, created_at, a."toolName" AS tool, a.unterminated, a."isError" AS is_error, a.offered,
+                 length(a.output) AS size, left(a.output, 500) AS head,
+                 CASE WHEN length(a.output) <= ${SHORT} THEN ${unblocked(sql, sql`a.output`)} END AS said,
+                 CASE WHEN a."toolName" ~ '(^|__|-)research_knowledge$' THEN ${unblocked(sql, sql`right(a.output, 500)`)} END AS tail
+          FROM traces, LATERAL jsonb_to_record(attributes) AS a("toolName" text, unterminated boolean, "isError" boolean, offered boolean, output text)
+          WHERE created_at >= ${since} AND parent_id IS NOT NULL AND a."toolName" IS NOT NULL
+          OFFSET 0) calls
       ), known AS (
         SELECT DISTINCT name FROM judged WHERE offered OR is_error = false OR outcome IN ('empty', 'answered')
       ), named AS (
@@ -394,7 +383,7 @@ export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Prom
              count(*) OVER ()::int AS total,
              (sum(bool_and(outcome = 'answered')::int) OVER ())::int AS clean,
              (sum((bool_and(outcome IN ('answered', 'unknown')) AND bool_or(outcome = 'unknown'))::int) OVER ())::int AS undecided,
-             (SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') FROM calls) AS oldest
+             (SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') FROM judged) AS oldest
       FROM named GROUP BY bot_name, tool
       ORDER BY count(*) FILTER (WHERE outcome IN ('failed', 'empty')) DESC, count(*) DESC, tool, bot_name
       LIMIT ${limit}`;

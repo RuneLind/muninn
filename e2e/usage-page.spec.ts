@@ -67,7 +67,7 @@ test.beforeAll(async () => {
   const answer = await add(ASKER, "assistant", "It counts **badly**.\n\n## The numbers\n\n- one\n\n  more of it\n- two\n\n### Per week\n\n| Week | Users | What it is |\n|---|---|---|\n| 51 | 12 | everybody who asked something that week |\n\n```\nselect count(*) from a_table_with_a_long_name where something = 'long enough to scroll'\n```\n\nOne paragraph.\n\n> A quote.\n\n1. first\n2. second\n\n---\n\n<Callout title=\"Note\">\nIn a box.\n\n### Inside\n\n- a list in it\n\n1. and another\n\nAnd after it.\n</Callout>\n\nThe last words.", 25);
   await add(OTHER, "user", "Someone else asks", 20);
   await sql`INSERT INTO message_feedback (message_id, user_id, bot_name, source, value) VALUES (${answer}, ${ASKER}, ${BOT}, 'web', -1)`;
-  for (const output of ["ok", `{"error":"down"}`, `{"messages":[]}`]) {
+  for (const output of ["ok", `{"error":"down"}`, "[]"]) {
     await sql`INSERT INTO traces (trace_id, parent_id, name, bot_name, attributes) VALUES (${TRACE}, ${randomUUID()}, ${TOOL}, ${BOT}, ${sql.json({ toolName: TOOL, output })})`;
   }
   await sql`INSERT INTO traces (trace_id, parent_id, name, bot_name, attributes) VALUES (${TRACE}, ${randomUUID()}, ${CLEAN_TOOL}, ${BOT}, ${sql.json({ toolName: CLEAN_TOOL, output: "ok" })})`;
@@ -202,7 +202,7 @@ test("a link taken before a sweep still opens on its answer, though an earlier o
     }
   }
   expect(seen.sort()).toEqual(["Text 206. 1 true", "Text 210. 1 true"]);
-  await expect(page.locator("main")).toContainText("anything written before it is deleted");
+  await expect(page.locator("main")).toContainText("Earlier messages, if there were any, are not shown here.");
   await context.close();
 });
 

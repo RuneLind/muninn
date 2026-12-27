@@ -403,22 +403,21 @@ describe("tool outcomes", () => {
         [undefined, { output: undefined, unterminated: true }], ["<tool_use_error>File does not exist</tool_use_error>"],
       ],
       empty: [
-        [text("")], [text(" []\n")], [{ content: [] }], [text('{"messages":[]}')], [text('{ "messages": [ ] }')],
+        [text("")], [text(" []\n")], [{ content: [] }], [{ content: [], isError: false }], [undefined], [null],
         [text("No results found for 'x' (low confidence)."), {}, true, search], [text(research([ran, ran])), {}, true, asked], [text(research([ran, threw])), {}, true, asked],
-        [{ content: [], isError: false }], [undefined], [null], [{}], [text("null")], [text('""')], [text('{"next":"","items":[]}')], [text('{"results":[],"total":0}')], [text('{"items":[],"errors":0}')], [text('{"data":{"rows":[],"next":null},"more":false}')],
-        [text('{"query":"kai 4","results":[]}'), { input: '{"query":"kai 4"}' }],
       ],
       fine: [
-        [text("The word error is in this answer, and no results found for it.")], [text("x".repeat(40_000))], [text('{"title":"Kai 4","tags":[]}')], [text('{"ok":true,"warnings":[]}')],
-        [text('{"rows":[0]}')], [text('{"imported":5,"failures":[]}')], [text('{"count":0}')], [text('{"a":[],"b":"\\u0000"}')], [text('{"a":[]')], [text('{"query":"kai 4","results":[]}')],
-        [text('{"error":null}')], [text('{"error": null, "rows": 3}')], [text('{"error":false,"rows":3}')], [text('{"messages":["one"]}')],
+        [text("The word error is in this answer, and no results found for it.")], [text("x".repeat(40_000))], [text('{"error":null}')], [text('{"error": null, "rows": 3}')], [text('{"error":false,"rows":3}')],
+        // No other empty result is known: a write that answers with what it was sent looks the same.
+        [text('{"title":"Kai 4","tags":[]}'), { input: '{"title":"Kai 4"}' }], [text('{"messages":[]}')], [text('{"results":[],"total":0}')], [{}], [text("null")], [text('""')],
+        [text(`No results found for '${"x".repeat(1000)}'.`), {}, true, search],
       ],
       unknown: [[text("a result"), {}, false]],
     };
     for (const [name, list] of Object.entries(results)) for (const r of list) await span(r[3] ?? "t", { ...(await call(r[0], r[1], r[2])), toolName: r[3] ?? "t", offered: true }, name);
     const r = await getToolOutcomes(Date.now());
     const sums = Object.keys(results).map((name) => [name, (["calls", "failed", "empty", "unknown"] as const).map((k) => r.tools.reduce((n, t) => n + (t.botName === name ? t[k] : 0), 0))]);
-    expect(Object.fromEntries(sums)).toEqual({ failed: [7, 7, 0, 0], empty: [19, 0, 19, 0], fine: [14, 0, 0, 0], unknown: [1, 0, 0, 1] });
+    expect(Object.fromEntries(sums)).toEqual({ failed: [7, 7, 0, 0], empty: [9, 0, 9, 0], fine: [12, 0, 0, 0], unknown: [1, 0, 0, 1] });
   });
 
   test("muninn's own tools' words for nothing are empty, as those tools write them", async () => {

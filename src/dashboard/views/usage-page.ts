@@ -69,7 +69,7 @@ function help(r: UsageReport, logged: boolean): string {
     ["Turns that are not seen as failed.", "A turn that ended with nothing stored: muninn was restarted in the middle of it (the question still counts), or a voice message could not be turned into text (not counted at all). An answer that was made but not delivered did not fail."],
     ["Turns, day by day.", `A question just before midnight and its failure after it are on different days. On days older than the ${count(r.traceDays, "day")} a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many. A message sent on to another agent is no turn.`],
     ["Thumbs-down.", "Only the vote of the person who asked counts, and only their newest vote on an answer. A vote is deleted with its message."],
-    ["Tools.", "Calls from chat and from background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing. A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name."],
+    ["Tools.", "Calls from chat and from background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing. A result counts as nothing when it is blank or an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name."],
   ];
   if (logged) items.push(["Your visits.", "A visit to this page is logged, and so is opening another person's conversation. Visits within five minutes count as one."]);
   return `<ul>${items.map(([what, text]) => `<li><strong>${what}</strong> ${text}</li>`).join("")}</ul>`;
@@ -165,13 +165,13 @@ function withOwnIds(html: string, prefix: string): string {
 /** A component's box is followed by two line breaks where a list or a table has one, and `.us-md` shows both. */
 const oneLineAfterBox = (html: string) => html.replace(/(<\/(?:div|details|figure|section)>)\n\n/g, "$1\n");
 
-/** What the page does not show: messages older than the oldest one kept, and where on other pages the votes are. */
+/** What the page does not show: earlier messages, and where on other pages the votes are. Whether
+ *  there were earlier ones is not known: `/chat` also shows rows without a thread in `main`. */
 function conversationNotes(t: RatedConversation, answer: string | undefined, href: (page?: number) => string): string {
   const pageLink = (n: number, to = href(n)) => `<a href="${to}">page ${n}</a>`;
-  const [started, oldest] = [whenFull(t.startedAt), whenFull(t.oldestAt)];
   const notes = [
     answer !== undefined && t.answerPage === null ? "<strong>The answer you opened is not here any more: it is deleted, or its thumbs-down is taken back.</strong> Another answer in this conversation has one." : "",
-    started === oldest ? "" : `${t.startedAt < t.oldestAt ? `The conversation was started ${escHtml(started)}. ` : ""}The oldest message kept is from ${escHtml(oldest)}; anything written before it is deleted.`,
+    t.page > 1 ? "" : `The oldest message shown is from ${escHtml(whenFull(t.messages[0]!.createdAt))}. Earlier messages, if there were any, are not shown here.`,
     t.pages === 1 ? "" : (t.answerPage === null ? "" : `The answer you opened is on ${pageLink(t.answerPage, `${href()}#answer`)}. `) +
       `Answers with a thumbs-down are on ${t.votedPages.map((n) => pageLink(n)).join(" and ")}.`,
   ];
@@ -180,7 +180,7 @@ function conversationNotes(t: RatedConversation, answer: string | undefined, hre
 
 /** One conversation, read-only; `answer` is the one the link is for. Only the bot's own text is formatted; `formatAnswerHtml` escapes what is in it. */
 export function renderConversationPage(t: RatedConversation, role: AuthRole | null, answer?: string): string {
-  const href = (page?: number) => "?" + [answer === undefined ? "" : `answer=${encodeURIComponent(answer)}`, page === undefined ? "" : `page=${page}`].filter(Boolean).join("&amp;");
+  const href = (page?: number) => "?" + [answer === undefined ? "" : `answer=${answer}`, page === undefined ? "" : `page=${page}`].filter(Boolean).join("&amp;");
   const pager = t.pages === 1 ? "" : `<nav class="us-pager" aria-label="Pages of the conversation">` +
     `${t.page > 1 ? `<a href="${href(t.page - 1)}">← Older messages</a>` : ""}<span>Page ${t.page} of ${t.pages}</span>` +
     `${t.page < t.pages ? `<a href="${href(t.page + 1)}">Newer messages →</a>` : ""}</nav>`;

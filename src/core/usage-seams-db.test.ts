@@ -199,24 +199,24 @@ const NOTHING: [tool: string, said: string, source: string][] = [
   ["get_graph_node", "Node 'issue:X-1' not found in graph.", "huginn knowledge_api_mcp_adapter.py:97"],
   ["get_graph_subtree", "Node 'epic:X-1' not found in graph.", "huginn knowledge_api_mcp_adapter.py:97"],
   ["search_harbour", '{\n  "results": [],\n  "bestScore": 0.0,\n  "reranked": true,\n  "noConfidentResults": true\n}', "huginn main/core/search_response_formatter.py:367"],
+  ["search_my-harbour-notes", '{\n  "results": [],\n  "bestScore": 0.0,\n  "reranked": false,\n  "retryHints": {\n    "broaderQuery": "kai"\n  }\n}', "the same; the name: huginn multi_collection_search_mcp_adapter.py:66"],
   ["symbol_context", "No symbol found matching: a.B.c", "yggdrasil src/mcp/server.ts:250"],
   ["impact", "No symbol found matching: a.B.c", "yggdrasil src/mcp/server.ts:229"],
   ["search_pattern", "No matches found for pattern: x.*y", "yggdrasil src/mcp/server.ts:670"],
   ["search_pattern", "No indexed repositories found", "yggdrasil src/mcp/server.ts:560"],
   ["list_files", 'No files found in repo "harbour" with the given filters', "yggdrasil src/mcp/server.ts:706"],
   ["search", "[]", "yggdrasil src/mcp/server.ts:352"],
-  ["wiki_grep", 'No tracked file in "harbour" has a line matching "x".', "muninn src/research/wiki-tools.ts:80"],
-  ["wiki_history", 'No commit in "harbour" added or removed "x".', "muninn src/research/wiki-tools.ts:127"],
-  ["wiki_read", 'plans/kai.md (wiki "harbour") is empty: it has no lines.', "muninn src/research/wiki-tools.ts:107"],
-  ["wiki_read", "plans/kai.md has 3 line(s); offset 9 is past its end.", "muninn src/research/wiki-tools.ts:108"],
+  ["wiki_grep", 'No tracked file in "harbour" has a line matching "x".', "muninn src/research/wiki-tools.ts:76"],
+  ["wiki_history", 'No commit in "harbour" added or removed "x".', "muninn src/research/wiki-tools.ts:119"],
+  ["wiki_read", 'plans/kai.md (wiki "harbour") is empty: it has no lines.', "muninn src/research/wiki-tools.ts:100"],
+  ["wiki_read", "plans/kai.md has 3 line(s); offset 9 is past its end.", "muninn src/research/wiki-tools.ts:101"],
   ["research_knowledge", "# Research summary\n\n1. kai 4\n\nNo results across 1 sub-question.", "muninn src/ai/research-knowledge.ts:335"],
-  ["list_peers", "No peers found (scope: namespace, joined namespaces=ns).", "muninn src/hivemind/mcp-server.ts:307"],
-  ["ask_peer", "[timed out] No reply within 5 s.", "muninn src/hivemind/mcp-server.ts:359"],
+  ["list_peers", "No peers found (scope: namespace, joined namespaces=ns).", "muninn src/hivemind/mcp-server.ts:305"],
+  ["ask_peer", "[timed out] No reply within 5 s.", "muninn src/hivemind/mcp-server.ts:358"],
   ["search_tools", "No tools available. No Serena code analysis servers are currently running.", "muninn src/serena/tool-proxy.ts:296"],
-  ["any_tool", '{"results":[],"total":0}', "any tool that answers in JSON"],
   ["fagwiki_sok", "Ingen treff for «kai 4» i fagwikien.", "the fag wiki tool's search"],
 ];
-/** huginn's failures, which it returns as ordinary text (knowledge_api_mcp_adapter.py:94-101, :123, :155-159). */
+/** huginn's failures, which it returns as ordinary text (knowledge_api_mcp_adapter.py:94-101, :133, :155-159, :179). */
 const HUGINN_DOWN = [
   "Knowledge API server is not running at http://localhost:8321. Start it with: uv run knowledge_api_server.py --collections <name>",
   'API returned 500: {"detail":"x"}', "API returned 502: " + "<p>bad gateway</p>\n".repeat(1000), "Error calling Knowledge API: timed out",
@@ -261,7 +261,8 @@ describe("what a result says", () => {
         ["research_knowledge", `# Research summary\n\n1. kai 4\n\n## Results (1 unique documents)\n\n### [harbour] Notes\nrelevance: 0.800\n\n${said}\n`],
       ]);
       const named = NOTHING.map(([t, said]): [string, string] => ["read_page", `${t}\n${said}`]); // the tool's name on the line before
-      const json: [string, string][] = [["search_harbour", '{\n  "results": [],\n  "graph_answer": "Kai 4 is a pier"\n}'], ["read_page", '{\n  "results": [],\n  "title": "Kai 4"\n}']];
+      const json: [string, string][] = [["search_harbour", '{\n  "results": [],\n  "graph_answer": "Kai 4 is a pier"\n}'], ["read_page", '{\n  "results": [],\n  "title": "Kai 4"\n}'],
+        ["save_note", '{"title":"Kai 4","tags":[]}'], ["list_tags", "**harbour**: no tags\n**piers** (1 tags):\n  kai: 2 docs"]];
       expect(await misread(calls, [...list, ...named, ...json], [1, 0, 0, 0])).toEqual([]);
     });
   }
@@ -273,10 +274,10 @@ describe("what a result says", () => {
 
   // The real CLI and Agent SDK write «(<tool> completed with no output)» for a result without text (2.1.358).
   const none = (t: string, content?: unknown): ClaudeCalls[number] => [t, content];
-  const claudeNone: ClaudeCalls = [none("mcp__stub__good"), none("mcp__stub__good", null), none("mcp__stub__good", []), none("mcp__stub__good", block("")), none("mcp__stub__good", "(mcp__stub__good completed with no output)")];
+  const claudeNone: ClaudeCalls = [none("mcp__stub__good", []), none("mcp__stub__good", block("")), none("mcp__stub__good", "(mcp__stub__good completed with no output)")];
   const cases: [string, () => ToolCall[] | Promise<ToolCall[]>, number][] = [
-    ["claude-cli", () => cliCalls(claudeNone), 5],
-    ["claude-sdk", () => sdkCalls(claudeNone), 5],
+    ["claude-cli", () => cliCalls(claudeNone), 3],
+    ["claude-sdk", () => sdkCalls([none("mcp__stub__good"), none("mcp__stub__good", null), ...claudeNone]), 5],
     ["copilot-sdk", () => copilotCalls([start("c0", "stub-good", { mcpServerName: "stub" }), { type: "tool.execution_complete", data: { toolCallId: "c0", success: true } }, start("c1", "stub-good", { mcpServerName: "stub" }), done("c1", true, "")]), 2],
     ["openai-compat", () => openaiCalls("seams", ["nothing"]), 1],
   ];

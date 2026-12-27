@@ -490,6 +490,8 @@ describe("checkEmail coverage reporting", () => {
   test("the parser hands the count the text as Gmail wrote it", async () => {
     expect(searchedMailIds(await parsedSearch([{ type: "text", text: TWO_MAILS }]), botDirWithGmail)?.size).toBe(2);
     expect(searchedMailIds(await parsedSearch(NO_MAILS), botDirWithGmail)?.size).toBe(0);
+    expect(searchedMailIds(await parsedSearch(""), botDirWithGmail)?.size).toBe(0);
+    expect(searchedMailIds(await parsedSearch(undefined), botDirWithGmail)).toBeNull();
   });
 
   test("gmailLiveness: only the bot's Gmail server key and the exact search tool name count", () => {

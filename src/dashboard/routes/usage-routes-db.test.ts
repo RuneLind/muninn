@@ -182,7 +182,7 @@ describe("the page", () => {
   });
 
   test("a long conversation links to its other pages", () => {
-    const links = (page: number, pages: number) => [...renderConversationPage({ botName: "b", startedAt: 0, oldestAt: 0, messages: [], page, pages, votedPages: [], answerPage: null }, null).matchAll(/href="\?page=(\d+)"/g)].map((m) => m[1]);
+    const links = (page: number, pages: number) => [...renderConversationPage({ botName: "b", messages: [{ createdAt: 0 } as never], page, pages, votedPages: [], answerPage: null }, null).matchAll(/href="\?page=(\d+)"/g)].map((m) => m[1]);
     expect([links(1, 1), links(1, 3), links(2, 3), links(3, 3)]).toEqual([[], ["2", "2"], ["1", "3", "1", "3"], ["2", "2"]]);
   });
 
@@ -217,12 +217,11 @@ describe("the page", () => {
 
 describe("the link from a thumbs-down", () => {
   const T0 = Date.UTC(2026, 10, 2, 9); // 2 November, 10:00 in Oslo
-  /** A thread of `user-one` started at T0 whose messages are a minute apart; a content starting with "Q" is a question, a `👎` one is voted down. */
-  async function talk(contents: string[], startedAt = T0, firstAt = T0): Promise<string> {
+  /** A thread of `user-one` whose messages are a minute apart; a content starting with "Q" is a question, a `👎` one is voted down. */
+  async function talk(contents: string[]): Promise<string> {
     const { id } = await createThread("user-one", "bot1", `t ${crypto.randomUUID()}`);
-    await getDb()`UPDATE threads SET created_at = ${new Date(startedAt)} WHERE id = ${id}`;
     await getDb()`INSERT INTO messages (user_id, bot_name, role, content, thread_id, created_at)
-      SELECT 'user-one', 'bot1', CASE WHEN c LIKE 'Q%' THEN 'user' ELSE 'assistant' END, c, ${id}, ${new Date(firstAt)}::timestamptz + (n - 1) * interval '1 minute'
+      SELECT 'user-one', 'bot1', CASE WHEN c LIKE 'Q%' THEN 'user' ELSE 'assistant' END, c, ${id}, ${new Date(T0)}::timestamptz + (n - 1) * interval '1 minute'
       FROM unnest(${contents}::text[]) WITH ORDINALITY AS u(c, n)`;
     await getDb()`INSERT INTO message_feedback (message_id, user_id, source, value, updated_at)
       SELECT id, 'user-one', 'web', -1, created_at FROM messages WHERE thread_id = ${id} AND content LIKE '👎%'`;
@@ -287,18 +286,21 @@ describe("the link from a thumbs-down", () => {
     expect(within).toEqual([[], [true, true, true], [], [true, true, true]]);
   });
 
-  test("the page says from when its messages are, and that older ones are deleted", async () => {
+  test("the page says from when its messages are, and claims no loss", async () => {
     const id = await talk(long(6, [6]));
     const [href] = await links();
     const page = async () => text(await read(href!.split("#")[0]!));
-    expect(await page()).not.toContain("is deleted");
+    const says = (time: string) => `The oldest message shown is from 2 Nov 2026 ${time}. Earlier messages, if there were any, are not shown here.`;
+    expect(await page()).toContain(says("10:00"));
+    // A row from before threads existed: /chat shows it in `main`, and nothing is deleted.
+    await getDb()`UPDATE threads SET name = 'main' WHERE id = ${id}`;
+    await getDb()`INSERT INTO messages (user_id, bot_name, role, content, created_at) VALUES ('user-one', 'bot1', 'user', 'old', ${new Date(T0 - 86_400_000)})`;
+    expect(await page()).toContain(says("10:00"));
+    expect(await page()).not.toContain("deleted");
     expect(await page()).not.toContain("Answers with a thumbs-down are on");
     expect((await page()).split("the answer you opened")).toHaveLength(2);
     await sweep(id, 3);
-    expect(await page()).toContain("The conversation was started 2 Nov 2026 10:00. The oldest message kept is from 2 Nov 2026 10:03; anything written before it is deleted.");
-    await getDb()`UPDATE threads SET created_at = ${new Date(T0 + 86_400_000)} WHERE id = ${id}`;
-    expect(await page()).not.toContain("was started");
-    expect(await page()).toContain("The oldest message kept is from 2 Nov 2026 10:03;");
+    expect(await page()).toContain(says("10:03"));
     const usage = text(await read("/usage"));
     expect(usage).not.toContain("the whole conversation");
     expect(usage).toContain("The link opens what is kept of the conversation, at that answer.");
@@ -315,6 +317,7 @@ describe("the link from a thumbs-down", () => {
       .then((html) => [...html.matchAll(/<a href="([^"]*)">Newer messages/g)][0]![1]!.replaceAll("&amp;", "&"));
     const next = await read(base + third);
     expect(text(next)).toContain("Page 3 of 3");
+    expect(text(next)).not.toContain("The oldest message shown"); // page 1 has older ones
     expect(text(next)).toContain(says);
     const back = next.match(/you opened is on <a href="([^"]*)"/)![1]!;
     expect(await landsOn(base + back)).toBe("👎 A204");
@@ -322,10 +325,21 @@ describe("the link from a thumbs-down", () => {
     expect(plain).toContain("Page 1 of 3");
     expect(plain).toContain("Answers with a thumbs-down are on page 2 and page 3 .");
     expect(plain).not.toContain("you opened");
-    // The address goes into the pager's links.
-    const odd = await read(`${base}?answer=${encodeURIComponent(EVIL)}`);
-    expect(odd).not.toContain("<img src=x");
-    expect(odd).toContain(`<a href="?answer=${encodeURIComponent(EVIL)}&amp;page=2">Newer messages`);
+    expect(await read(`${base}?answer=`)).toBe(await read(base));
+  });
+
+  test("an answer that is no token of ours is the page for an answer that is gone, never an error", async () => {
+    const id = await talk(long(6, [6]));
+    const token = (await links())[0]!.match(/answer=([0-9a-f]{32})#/)![1]!;
+    const open = async (answer: string) => {
+      const res = await appAs("admin").request(`/usage/conversation/${id}?answer=${answer}`);
+      return [answer, res.status, text(await res.text())];
+    };
+    const [, , gone] = await open("0".repeat(32));
+    expect(gone).toContain("The answer you opened is not here any more");
+    for (const answer of ["%00", `%00${token}`, "x", token.toUpperCase(), token.slice(1), `${token}0`, `${token}%0A`, `${token}%00`, encodeURIComponent(EVIL)]) {
+      expect(await open(answer)).toEqual([answer, 200, gone!]);
+    }
   });
 });
 
@@ -394,7 +408,7 @@ describe("what a number may claim", () => {
     const tool = (tool: string | null, botName: string | null, calls: number, failed: number, empty: number, unknown: number, unjudged: number) => ({ tool, botName, calls, failed, empty, unknown, unjudged });
     const html = render({ tools: { from: "2026-12-21", total: 6, clean: 0, undecided: 0, tools: [tool("a", "bot1", 3, 0, 2, 1, 1), tool("b", null, 2, 2, 0, 0, 0), tool("c", "bot1", 3, 1, 0, 2, 0), tool("d", "bot1", 1, 1, 0, 0, 0), tool("e", "bot1", 2, 0, 0, 2, 0), tool(null, "bot1", 1, 1, 0, 0, 0), tool("f", "bot1", 4, 0, 1, 3, 4)] } });
     expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|2|0|0|", "c|bot1|3|1|no data|2|", "d|bot1|1|1|0|0|", "a name that may be no tool|bot1|1|1|0|0|", "f|bot1|4|no data|1|3|"]);
-    expect(html).toContain("A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows.");
+    expect(html).toContain("A result counts as nothing when it is blank or an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered.");
   });
 
   test("a read that fails is named and says so; the others still show", async () => {

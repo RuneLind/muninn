@@ -530,8 +530,8 @@ function readUrgency(raw: unknown, botName: string | undefined): WatcherAlert["u
 
 /**
  * The ids of the mails the run's answered searches returned: the Gmail server writes one
- * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
- * cannot be read (none, cut at the 16 KB cap, or another shape).
+ * `ID: …` line per mail, and an empty text for none. `null` when there was no such search, or when
+ * one gave no text at all or one that cannot be read (cut at the 16 KB cap, or another shape).
  */
 export function searchedMailIds(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): Set<string> | null {
   const prefixes = toolCalls ? gmailToolPrefixes(botDir) : null;

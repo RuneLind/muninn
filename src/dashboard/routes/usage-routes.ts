@@ -12,6 +12,8 @@ import { renderConversationMissing, renderConversationPage, renderUsagePage } fr
 import { isValidUuid } from "./route-utils.ts";
 
 const log = getLog("dashboard", "usage");
+/** The form of {@link ThumbsDownAnswer.answer}. */
+const ANSWER = /^[0-9a-f]{32}$/;
 const NO_STORE = { "Cache-Control": "no-store" };
 
 /**
@@ -35,7 +37,8 @@ export function registerUsageRoutes(app: Hono, config: Config): void {
     const threadId = c.req.param("threadId");
     if (!isValidUuid(threadId)) return missing();
     try {
-      const answer = c.req.query("answer") || undefined;
+      const asked = c.req.query("answer") || undefined;
+      const answer = asked && (ANSWER.test(asked) ? asked : "none"); // no answer's token, so it is not found
       const page = Number(c.req.query("page") || NaN);
       const conversation = await getRatedConversation(threadId, { answer, page: Number.isSafeInteger(page) ? page : undefined });
       if (!conversation) return missing();
