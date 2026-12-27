@@ -118,7 +118,7 @@ export const stands = (text: string, words: string, partOfNumber = false): boole
 export const quoteAt = (s: Source, quote: string) => places(s.text, quote).at(-1) ?? null;
 
 const tokens = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-/** One name or one quote, however it is spelled: case, spaces and marks do not count. */
+/** One name or one quote. Case, marks and how many spaces stand in a row do not count, but «NoraQuill» and «Nora Quill» are two. */
 export const sameWords = (a: string, b: string): boolean => tokens(fold(a).s).join(" ") === tokens(fold(b).s).join(" ");
 export function holdsName(words: string, name: string): boolean {
   const held = new Set(tokens(words));
@@ -353,6 +353,7 @@ export function checkReader(s: Source, c: Claim, raw: string): Rule[] {
   // What the script itself says where a field is empty, or where the name stands, proves nothing.
   const shown = shownParts(s, c);
   const parts = [shown.TITLE, s.author, shown.OPENING, c.shownBy.in === "transcript" ? shown["WHERE THE NAME STANDS"] : "", shown.PASSAGE];
+  // Counted between spaces, so a proof in a language written without them is too short.
   const twoWords = (proof: string) => proof.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length >= 2;
   const good = answers.every(({ key, a }) => {
     const proof = str(a!.proof);

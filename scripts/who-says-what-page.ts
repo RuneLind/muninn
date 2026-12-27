@@ -36,7 +36,7 @@ export interface Counts {
 
 const NAMES = "A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.";
 export const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-export const furtherDown = (n: number) => `From further down the list than \`--documents\`, documents that already have an answer are used too: ${n}.`;
+export const furtherDown = (n: number) => `From further down the list than \`--documents\`, documents that already have an answer are used too: ${n}. The checks that their claims still need are paid for.`;
 const are = (n: number, noun: string) => `${many(n, noun)} ${n === 1 ? "is" : "are"}`;
 
 export function renderPage(c: Counts, rows: ClaimRow[]): string {
@@ -79,7 +79,7 @@ export function renderStart(question: string, began: Date, hasPage: boolean): st
   return `# ${question}
 
 **A run began here at ${began.toISOString().slice(0, 16).replace("T", " ")} UTC.** If it is still going on, wait for it: a second one is refused. If it was cut off, run the same command again: answers already paid for are used again.
-${hasPage ? "\n`page.html` and `claims.json` are from the last run that ended.\n" : ""}`;
+${hasPage ? "\nOther files here can be from an earlier run.\n" : ""}`;
 }
 
 export function renderReport(c: Counts): string {
@@ -104,7 +104,7 @@ ${c.furtherDown ? `\n${furtherDown(c.furtherDown)}\n` : ""}
 Characters read: ${c.characters}
 
 ## Claims
-- Collected: ${k.collected}${k.broken ? ` (${k.broken} more had a part missing and are left out)` : ""}
+- Collected: ${k.collected}${k.broken ? ` (${k.broken} more had a part missing and ${k.broken === 1 ? "is" : "are"} left out)` : ""}
 - Kept: ${k.kept}
 - Dropped: ${k.dropped}
 - Not checked yet: ${k.waiting}

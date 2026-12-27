@@ -13,16 +13,18 @@
  * that is made once. The page, the claims and the report are always made from those two. A run
  * reads the first `--documents` of the list, and those further down that already have an answer.
  * An answer that cannot be read counts as none. Prices are in `<folder>/money.jsonl`; a call with
- * no price there counts as the most it was thought to cost. A folder that has answers and no list
- * or no price that can be read is refused. While a run goes on, `report.md` only says when it began.
- * `--collections` is huginn's collection folder: the search answers with parts only.
+ * no price there counts as the most it was thought to cost. A folder is refused when it has answers
+ * about documents and no list that can be read, or any answer and no price that can be read.
+ * While a run goes on, `report.md` only says when it began.
+ * `--collections` is the folder where huginn keeps its documents, which are read there whole.
  * To stop a run without losing the calls under way, `kill` the process id it prints:
  * Ctrl-C reaches the `claude` programs too, and their answers are lost.
  * The bot must run on claude-cli or claude-sdk: the others give no price for a call.
- * Needs `DATABASE_URL`, where each call leaves its usual trace. With the claude-cli
- * connector, Claude Code also saves each call, the transcript with it, under
- * `~/.claude/projects/`. No CLAUDE.md, memory, tool or MCP server reaches a call, but what
- * a SessionStart or UserPromptSubmit hook prints does, the bot's or the owner's.
+ * Needs `DATABASE_URL`, where each call leaves its usual trace. Claude Code also saves each
+ * call, the transcript with it, under `~/.claude/projects/`. No CLAUDE.md, memory, tool or MCP
+ * server reaches a call. On claude-cli what a SessionStart or UserPromptSubmit hook prints does,
+ * the bot's or the owner's, and so do `outputStyle` and `language` from the bot folder's settings;
+ * a Stop hook that blocks makes the model answer a second time.
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";

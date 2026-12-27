@@ -379,7 +379,7 @@ describe("a run", () => {
     expect(Math.abs(Date.now() - Date.parse(`${/\d{4}-\d\d-\d\d \d\d:\d\d/.exec(during[0]!)![0].replace(" ", "T")}Z`))).toBeLessThan(120_000);
     expect(during[0]).toContain("If it is still going on, wait for it: a second one is refused.");
     expect(during[0]).toContain("If it was cut off, run the same command again: answers already paid for are used again.");
-    expect(during[0]).not.toMatch(/\$|Found by|finished|page\.html/);
+    expect(during[0]).not.toMatch(/\$|Found by|finished|Other files/);
 
     const ended = standing();
     expect(ended[0]).toContain("The run is finished.");
@@ -388,7 +388,7 @@ describe("a run", () => {
     rmSync(path.join(o.out, "documents.json"));
     await run();
     expect(during.slice(1)).toEqual(ended.slice(1));
-    expect(during[0]).toContain("`page.html` and `claims.json` are from the last run that ended.");
+    expect(during[0]).toContain("\n\nOther files here can be from an earlier run.\n");
     expect(standing()[0]).toContain("The run is finished.");
   });
   test("the page is made one document after the other, because one text at a time is remembered", async () => {
@@ -507,7 +507,7 @@ describe("a run", () => {
       const said: string[] = [];
       const c = await runTrial({ ...o, documents }, { ...now.deps, say: (line) => said.push(`${now.asked.length} ${line}`) });
       expect({ asked: now.asked.sort(), stopped: c.stoppedBy, kept: c.claims.kept, left: c.documents.overLimit }).toEqual({ asked: asked.sort(), stopped: null, kept, left: 5 - kept });
-      const FURTHER = `From further down the list than \`--documents\`, documents that already have an answer are used too: ${further}.`;
+      const FURTHER = `From further down the list than \`--documents\`, documents that already have an answer are used too: ${further}. The checks that their claims still need are paid for.`;
       expect([said[0] === `0 ${FURTHER}`, file(o, "report.md").includes(`\n\n${FURTHER}\n\n`), said.concat(file(o, "report.md")).join().includes("From further down")]).toEqual(Array(3).fill(further > 0));
     });
     test("the last line about the money is cut off: that call counts as the most it could cost, and the next line can be read", async () => {
@@ -609,6 +609,8 @@ describe("a run", () => {
     expect(page(0, 0)).toContain("It was stopped by hand.</p>");
     expect(page(0, 0)).toContain("picked out what people say in 1 saved video. Claims collected");
     expect(renderReport({ ...c, money: { ...c.money, calls: 1 } })).toContain(", in 1 call. In this run");
+    const collected = (broken: number) => /- Collected: .*/.exec(renderReport({ ...c, claims: { ...c.claims, broken } }))![0];
+    expect([0, 1, 2].map(collected)).toEqual(["- Collected: 1", "- Collected: 1 (1 more had a part missing and is left out)", "- Collected: 1 (2 more had a part missing and are left out)"]);
   });
   test("a video whose answer could not be used is not one that claims were picked out of", async () => {
     const o = options({ documents: 3 });
