@@ -251,8 +251,8 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
     <div class="sum-page-head">
       <h2>Summaries</h2>
       <span class="sum-presence-slot">${agentPresenceHtml("sumPresence")}</span>
-      <!-- The entry points to /summaries/discover and /summaries/prompts: both are
-           sub-pages of this one, and the top-level nav row already carries ten links. -->
+      <!-- Two sub-pages of this one. The header's menu has them too, as Discover and
+           Capture prompts. -->
       <a class="prompts-link" id="discoverLink" href="/summaries/discover">Discover</a>
       <a class="prompts-link" id="promptsLink" href="/summaries/prompts">Prompts</a>
       <button class="paste-toggle" id="pasteToggleBtn" type="button" aria-expanded="false" aria-controls="pasteFormWrap">+ Paste article</button>

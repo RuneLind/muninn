@@ -125,7 +125,7 @@ const covered = (page: Page) => page.evaluate(() => {
   }).map((m) => m.textContent!.slice(0, 40));
 });
 const fromEnd = (page: Page) => page.locator("#chatMessages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
-/** In the list: the site's header can take one row more while a run goes on, and the list starts lower then. */
+/** In the list, not on the screen: two tests below make what stands above the list higher, and the list starts lower then. */
 const topOf = (page: Page, text: string) => page.locator("#chatMessages .msg", { hasText: text }).evaluate((el) => el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top);
 const stripHeight = (page: Page) => strip(page).evaluate((el) => el.getBoundingClientRect().height);
 /** What the list holds under its last message. */
@@ -219,8 +219,8 @@ for (const [size, use] of Object.entries({
     await chat.steps(done(1, 5));
     const slid = await topOf(page, "Row 17.") - before;
     expect(slid).toBeGreaterThan(20);
-    // The site's header can give back a row too.
-    expect(slid).toBeLessThan(height + 25);
+    // They were 45 px from the end and get the strip's room, no more: nothing above the list changes its height with it.
+    expect(Math.abs(slid - (height - 45))).toBeLessThan(1);
     // Now they are at the end, and stay there.
     for (const step of [run(2, 0), run(2, 5), done(2, 5)]) {
       expect(await fromEnd(page)).toBeLessThan(1);

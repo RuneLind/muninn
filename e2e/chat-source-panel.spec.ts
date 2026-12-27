@@ -1835,12 +1835,12 @@ test("Escape with something of the site's open takes that first, wherever the fo
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAnswered(page);
   const a = answers[3]!;
-  const tools = page.locator("details.nav-dropdown").first();
+  const more = page.locator("details.nav-more");
   const theme = page.locator("#themeMenu");
   const doc = page.locator("#docOverlay");
   for (const where of ["frame", "head", "number", "nothing"] as const) {
     for (const [what, open, isOpen] of [
-      ["Tools", () => tools.locator("summary").press("Enter"), async () => (await tools.getAttribute("open")) !== null],
+      ["More", () => more.locator("summary").press("Enter"), async () => (await more.getAttribute("open")) !== null],
       ["document", () => page.evaluate(() => document.getElementById("docOverlay")!.classList.add("visible")), () => doc.isVisible()],
     ] as const) {
       await showPage(page, a, 1);
@@ -1873,7 +1873,7 @@ test("Escape with something of the site's open takes that first, wherever the fo
   await showPage(page, a, 1);
   await markedPlace(page);
   await putIn(page, `<a href="/wiki?relPath=index.md" style="position: fixed; bottom: 25%; left: 40px">out</a>`);
-  for (const [open, menu] of [[page.locator("#themeToggle"), theme], [tools.locator("summary"), tools.locator("summary + *")]] as const) {
+  for (const [open, menu] of [[page.locator("#themeToggle"), theme], [more.locator("summary"), more.locator("summary + *")]] as const) {
     await open.click();
     await expect(menu).toBeVisible();
     // A link too, whose click the reader keeps to itself.
@@ -3153,7 +3153,8 @@ test.describe("on a phone", () => {
     });
   }
 
-  for (const [who, base, links] of [["a teammate", NAIS_BASE, 2], ["an instance with no roles", BASE, 8]] as const) {
+  const theme = ["#themeToggle", ".theme-menu-item"] as const, menu = ["header .nav-dropdown > summary", ".nav-item"] as const;
+  for (const [who, base, links, menus] of [["a teammate", NAIS_BASE, 2, [theme]], ["an instance with no roles", BASE, 8, [theme, menu]]] as const) {
     test(`everything in the header can be reached, and its menus are whole, for ${who}`, async ({ page }) => {
       await threeBots(page);
       await open(page, answered, base);
@@ -3173,9 +3174,9 @@ test.describe("on a phone", () => {
           return (!bot && (r.left < 0 || r.right > w)) || r.bottom > innerHeight || !n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
         }).map((n) => n.textContent), width);
         expect([await widths(page), await outOfReach("header :is(a, button, summary)")]).toEqual([[width, width, width], []]);
-        for (const [opener, items] of [["#themeToggle", ".theme-menu-item"], ["header .nav-dropdown > summary", ".nav-item"]] as const) {
+        for (const [opener, items] of menus) {
           const button = page.locator(opener).filter({ visible: true });
-          if (!(await button.count())) continue;
+          await expect(button, `${opener} at ${width} px`).toHaveCount(1);
           await button.click();
           await expect(page.locator(items).filter({ visible: true }).first()).toBeVisible();
           expect([width, opener, await outOfReach(items)]).toEqual([width, opener, []]);

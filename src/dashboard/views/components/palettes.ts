@@ -175,8 +175,7 @@ export const PALETTES: readonly Palette[] = [
 
       // A step darker than the preset's #a35f2f (owner decision D18), which
       // read 4.07:1 as text on the card. #925427 measures 5.29 page, 5.72
-      // panel, 5.11 card, and 4.64 as the active nav link on its own 15 %
-      // tint (plain light 4.13). The hover keeps the preset's ~1.3 step
+      // panel, 5.11 card. The hover keeps the preset's ~1.3 step
       // below it. White reads 5.97 on the accent and 7.86 on the hover, so
       // all three inks are white. --accent-light keeps the preset's text
       // accent, 5.99 page / 5.79 card.

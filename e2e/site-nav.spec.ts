@@ -11,7 +11,7 @@ import { connectionStatusHtml, connectionStyles } from "../src/dashboard/views/c
 import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
 import { SHARED_STYLES, renderNav } from "../src/dashboard/views/shared-styles.ts";
 
-const WIDTHS = [360, 390, 900, 901, 1099, 1100, 1399, 1400, 1440];
+const WIDTHS = [320, 360, 390, 900, 901, 1099, 1100, 1399, 1400, 1440];
 /** Letters are wider on some machines. */
 const SPACINGS = [0, 0.6];
 /** These fill the screen, and scroll inside. */
@@ -33,6 +33,15 @@ const faults = (page: Page, width: number, few = false) => page.evaluate(({ widt
   const wanted = bots && width < (few ? 601 : 1400) ? 89 : 49, token = getComputedStyle(document.documentElement).getPropertyValue("--header-h").trim();
   if (h.height !== wanted || token !== `${wanted}px`) bad.push(`the header is ${h.height} px, --header-h ${token}, wanted ${wanted}`);
   if (full && document.documentElement.scrollHeight > innerHeight) bad.push(`the page is ${document.documentElement.scrollHeight - innerHeight} px higher than the screen`);
+  if (width < 1100 && header.querySelector(".agent-status")?.checkVisibility()) bad.push("what goes on is shown");
+  // Where one sees only a dot, a screen reader still gets the words.
+  if (header.querySelector(".status > span")?.checkVisibility({ visibilityProperty: true }) === false) bad.push("the connection has no words");
+  // With or without links, bots and a menu, the last thing stands at the right end.
+  const end = h.right - parseFloat(getComputedStyle(header).paddingRight), last = Math.max(...[...header.querySelectorAll(".theme-toggle, .nav-menu > summary")].map((n) => n.getBoundingClientRect().right));
+  if (Math.abs(end - last) > 1) bad.push(`the header's right end is ${end}, the last thing in it ends at ${last}`);
+  // The mark of the page one is on does not lift its word off the line of the others.
+  const words = [...header.querySelectorAll(".nav-row .nav-link")].filter((n) => n.checkVisibility()).map((n) => { const r = document.createRange(); r.selectNode(n.firstChild!); return r.getBoundingClientRect().top; });
+  if (Math.max(...words) - Math.min(...words) > 0.5) bad.push(`the words of the links stand at ${words.join(", ")}`);
   const seen = [...header.querySelectorAll<HTMLElement>("h1, a, button, summary, .status, .status-dot, .agent-status")].filter((n) => n.checkVisibility());
   for (const n of seen) {
     const r = n.getBoundingClientRect(), pill = n.matches(".bot-pill"), name = n.textContent!.trim().slice(0, 20) || n.className;
@@ -67,6 +76,7 @@ const menuFaults = (page: Page, width: number) => button(page).evaluate((b, widt
   if (panel.scrollWidth > panel.clientWidth) bad.push("must be pushed sideways");
   if (p.left < 0 || p.right > width || p.bottom > innerHeight) bad.push(`is off the screen: ${p.left} to ${p.right}, down to ${p.bottom}`);
   if (width <= 900 && p.width !== width) bad.push(`is ${p.width} px wide`);
+  if (!getComputedStyle(panel).backgroundColor.startsWith("rgb(")) bad.push("lets one see what is under it");
   // Where every page is served the row has room for all the groups.
   if (width > 900 && new Set([...panel.children].map((g) => g.getBoundingClientRect().top)).size > 1) bad.push("has its groups under each other");
   if (width > 900 && (Math.abs(p.right - at.right) > 1 || p.top < at.bottom - 1 || p.top > 49)) bad.push(`does not hang at its button: ${p.right}, ${p.top} at ${at.right}, ${at.bottom}`);
@@ -114,6 +124,28 @@ for (let at = 0; at < PAGES.length; at += 6) {
     expect(found.flat()).toEqual([]);
   });
 }
+
+test("a page that fills the screen ends where the screen does, with a header of 49 px, of 89 and with none", async ({ page }) => {
+  await page.route((url) => url.hostname !== "localhost", (r) => r.abort());
+  for (const [path, what, headers] of [["/status#users", ".md-layout", [49, 89, 0]], ["/plans", ".pb-col", [49, 49, 0]], ["/wiki", ".wiki-layout", [49, 49, 0]], ["/graph", ".graph-container", [49, 49, 0]], ["/mcp-debug", ".mcp-layout", [49, 49, 0]]] as const) {
+    await resize(page, 1440);
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+    // A column of the plans is as high as its cards, up to the screen's end.
+    await page.addStyleTag({ content: '.pb-col::after { content: ""; flex: none; height: 2000px; }' });
+    const box = page.locator(what).filter({ visible: true }).first();
+    /** The header's height, and what is left of the screen beside it and the box. */
+    const left = () => box.evaluate((n) => { const header = document.querySelector("body > header")!.getBoundingClientRect().height; return [header, innerHeight - header - n.getBoundingClientRect().height]; });
+    const seen = [await left()];
+    await resize(page, 1000);
+    seen.push(await left());
+    await page.keyboard.press("Shift+M");
+    seen.push(await left());
+    await page.keyboard.press("Shift+M");
+    // `/status` and the board have something above the box, always as much.
+    const rest = FULL.includes(path) ? 0 : seen[0]![1];
+    expect([path, seen]).toEqual([path, headers.map((h) => [h, rest])]);
+  }
+});
 
 /** The links and the button with the line of the current page under them. */
 const lined = (page: Page) => page.locator("body > header .nav-row :is(a, summary)").filter({ visible: true }).evaluateAll((all) => all.filter((n) => getComputedStyle(n).borderBottomStyle !== "none").map((n) => n.textContent!.trim()));
@@ -207,9 +239,17 @@ test("the page one is on: its own link from 1100 px, More up to 1099, its name b
   await button(page).click();
   await expect(lists).toHaveCount(1);
   await expect(lists.locator('[aria-current="page"]')).toHaveText("Tracesevery run, step by step");
+  // More than its colour tells it from its neighbours.
+  const look = (name: string) => lists.getByRole("link", { name }).evaluate((n) => { const s = getComputedStyle(n); return `${s.backgroundColor} ${s.fontWeight}`; });
+  expect(await look("Traces")).not.toBe(await look("Agents"));
   await resize(page, 1440);
   await expect(lists).toHaveCount(1);
   await expect(lists.getByRole("link").and(page.locator('[aria-current="page"]'))).toHaveText(["Traces"]);
+  // A name with no room ends in «…», which only a block can do.
+  await made(page, {}, "prompts");
+  await space(page, 0.6);
+  await resize(page, 320);
+  expect(await page.locator(".nav-here").evaluate((n) => [n.scrollWidth > n.clientWidth, getComputedStyle(n).textOverflow, getComputedStyle(n).display])).toEqual([true, "ellipsis", "block"]);
 });
 
 test("the arrow of More turns, and the open Menu has another ground", async ({ page }) => {
@@ -252,8 +292,11 @@ test("forced colours take grounds and shadows, and one still sees the connection
   // The three bars of «Menu».
   expect([await drawn(".nav-bars"), await drawn(".nav-bars", "Top", "::after"), await drawn(".nav-bars", "Bottom")]).toEqual([[2, 16], [2, 16], [2, 16]]);
   expect(await drawn(".nav-menu > summary")).toBe("nothing");
+  const closed = await button(page).boundingBox();
   await button(page).click();
   expect((await drawn(".nav-menu > summary"))[0]).toBe(1);
+  // It takes the room it had: what stands beside it does not jump.
+  expect(await button(page).boundingBox()).toEqual(closed);
   for (const [width, line] of [[1000, "More"], [1440, "Traces"]] as const) {
     await resize(page, width);
     expect([width, await lined(page)]).toEqual([width, [line]]);
@@ -261,8 +304,12 @@ test("forced colours take grounds and shadows, and one still sees the connection
 });
 
 test("Tab goes through the header in the order of the eye, and each stop can be seen", async ({ page }) => {
-  await made(page, { bots: 2 });
-  for (const [width, stops] of [[390, "◐ Menu All Bots Harbour"], [1000, "Today Wiki Chat Summaries Slides Research Search Plans More ◐ All Bots Harbour"], [1440, "Today Wiki Chat Summaries Slides Research Search Plans Traces More All Bots Harbour ◐"]] as const) {
+  const user: Made = { profile: "nais", role: "user" };
+  for (const [options, width, stops] of [
+    [{}, 390, "◐ Menu All Bots Harbour"], [{}, 1000, "Today Wiki Chat Summaries Slides Research Search Plans More ◐ All Bots Harbour"], [{}, 1440, "Today Wiki Chat Summaries Slides Research Search Plans Traces More All Bots Harbour ◐"],
+    [user, 600, "Wiki Chat ◐ All Bots Harbour"], [user, 1000, "Wiki Chat All Bots Harbour ◐"],
+  ] as const) {
+    await made(page, { bots: 2, ...options });
     // This instance has no page for a day.
     const wanted = stops.replace("Today", "Dashboard");
     await resize(page, width);
