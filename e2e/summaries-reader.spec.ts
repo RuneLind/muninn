@@ -357,6 +357,8 @@ const pillKeys = (page: Page) => pills(page).evaluateAll((els) => els.map((e) =>
 const pill = (page: Page, key: string) => page.locator(`#sumArticleMain .sum-pill[data-pill="${key}"] .sum-pill-v`);
 
 test("new shape: pills, TL;DR, takeaways card, outline and transcript links", async ({ page }) => {
+  // The day this file loaded on, also when UTC midnight has passed since: the pill counts from the browser's clock.
+  await page.clock.setFixedTime(`${TODAY}T12:00:00Z`);
   seedReaderDocs();
   await openReaderDoc(page, NEW_DOC, "youtube", "Telling versus showing");
   expect(await pillKeys(page)).toEqual(["source", "captured", "kind", "category", "length", "read"]);
@@ -423,3 +425,24 @@ async function withProposals(rows: Array<{ bot: string; topic: string; status: s
     await sql.end();
   }
 }
+
+test("a summary has the focus when it opens, and gives it back, also after another was opened in it", async ({ page }) => {
+  await page.goto(`${BASE}/summaries`);
+  const link = page.locator(".recent-item-link").first();
+  const panel = page.locator("#docOverlay");
+  await page.getByRole("tab", { name: /^Shelf/ }).or(page.getByRole("button", { name: /^Shelf/ })).first().click();
+  // The row itself takes no focus: its link has it, as when a list is read with the keyboard.
+  await link.focus();
+  await page.locator(".recent-item").first().dispatchEvent("click");
+  await expect(panel).toBeVisible();
+  await expect(page.locator("#docPanelBody")).toBeFocused();
+  // Another one in the open window: what opened the window is still the row.
+  await page.locator('.sum-rail-view[data-view="category"]').press("Enter");
+  const other = page.locator("#sumCatPanel .sum-cat-article:not(.current)").filter({ visible: true }).first();
+  await other.press("Enter");
+  await page.locator(".doc-panel-close").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(panel).toBeHidden();
+  await expect(link).toBeFocused();
+});

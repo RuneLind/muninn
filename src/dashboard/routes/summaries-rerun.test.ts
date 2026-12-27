@@ -204,6 +204,11 @@ async function settle(): Promise<void> {
   await Bun.sleep(5);
 }
 
+/** Waits for what a job with real files behind it writes, which a busy machine can hold up past `settle`. */
+async function until(done: () => boolean): Promise<void> {
+  for (const end = Date.now() + 3000; Date.now() < end && !done(); ) await Bun.sleep(5);
+}
+
 const tempRoots: string[] = [];
 function tempFramesRoot(): string {
   const root = testTempDirSync(join(tmpdir(), "rerun-frames-"));
@@ -860,6 +865,18 @@ describe("the shared save path", () => {
     expect(job.error).toContain("422");
   });
 
+  test("a blank model answer fails the job; the stored Links section does not make it a summary", async () => {
+    const stored = youtubeDoc().trimEnd() + "\n\n## Links\n\n- 📄 [Invented](https://example.org/paper) · from description\n";
+    const { deps, rec } = makeDeps(stored, { answer: "CATEGORY: ai/general\n\nSUMMARY:\n" });
+    const res = await post(appFor(deps), { source: "youtube", docId: DOC_ID });
+    await settle();
+    expect(rec.prompts).toHaveLength(1);
+    expect(rec.ingests).toHaveLength(0);
+    const job = getJob(String(res.json.job_id))!;
+    expect(job.status).toBe("error");
+    expect(job.error).toContain("empty summary");
+  });
+
   test("an ingest that wrote a sibling FAILS the job (forked) and names the sibling", async () => {
     const sibling = "ai/general/A Talk About Things (2).md";
     const { deps } = makeDeps(youtubeDoc(), {
@@ -892,7 +909,7 @@ describe("the frames listing", () => {
     const dir = join(root, "youtube", VIDEO_ID);
     mkdirSync(dir, { recursive: true });
     for (const sec of [120, 60, 30]) writeFileSync(join(dir, `${sec}.jpg`), "x");
-    // Three strays, and the last two are the ones that matter: `notes.txt` fails
+    // Four strays, and the second and third are the ones that matter: `notes.txt` fails
     // on the digit prefix, so it can never tell whether the EXTENSION half of
     // the pattern is anchored. `30.jpg.tmp` (a half-written copy) and `45.png`
     // both begin with digits, and a rule that took the digits and stopped would
@@ -901,6 +918,8 @@ describe("the frames listing", () => {
     writeFileSync(join(dir, "notes.txt"), "x");
     writeFileSync(join(dir, "30.jpg.tmp"), "x");
     writeFileSync(join(dir, "45.png"), "x");
+    // The slides' text, which muninn itself writes there.
+    writeFileSync(join(dir, "text.json"), '{"v":1,"slides":{"30":[]}}');
     const frames = await listKeptFrames(YOUTUBE_FRAME_SOURCE, VIDEO_ID, root);
     expect(frames.map((f) => f.tSeconds)).toEqual([30, 60, 120]);
     expect(frames.map((f) => f.path).some((x) => x.endsWith(".tmp") || x.endsWith(".png"))).toBe(false);
@@ -925,7 +944,7 @@ describe("the frames listing", () => {
       answer: `CATEGORY: ai/general\n\nSUMMARY:\n\nA fresh summary.\n\n${quote}\n`,
     });
     await post(appFor(deps), { source: "youtube", docId: DOC_ID });
-    await settle();
+    await until(() => rec.ingests.length > 0);
 
     // Both frames were offered to the model…
     expect(rec.prompts[0]!.user).toContain(join(dir, "30.jpg"));

@@ -37,6 +37,8 @@ class FakeTracer {
 mock.module("../tracing/index.ts", () => ({ Tracer: FakeTracer }));
 
 const { runHaikuExtraction } = await import("./haiku-extraction.ts");
+const { getLog } = await import("../logging.ts");
+const { loggedOn } = await import("../test/logged.ts");
 
 // A silent logger stub — extraction logging is fire-and-forget and irrelevant here.
 const log = {
@@ -62,6 +64,24 @@ function baseOpts<T>(over: Partial<Parameters<typeof runHaikuExtraction<T>>[0]> 
 
 /** Let the fire-and-forget extraction settle (runTrackedExtraction schedules it). */
 const settle = () => new Promise((r) => setTimeout(r, 15));
+
+test("on nais, neither the model's reply nor what could not be stored of it is logged", async () => {
+  const extract = async () => {
+    mockResult = "Ola Nordmann, not JSON";
+    runHaikuExtraction(baseOpts({ log: getLog("memory") }));
+    await settle();
+    mockResult = "{}";
+    runHaikuExtraction(baseOpts({ log: getLog("memory"), onResult: async () => { throw new RangeError("invalid date: Ola Nordmann"); } }));
+    await settle();
+  };
+  const open = await loggedOn("default", extract);
+  expect(open).toContain("failed to parse result: Ola Nordmann, not JSON");
+  expect(open).toContain("memory_extraction failed: invalid date: Ola Nordmann");
+  const log = await loggedOn("nais", extract);
+  expect(log).toContain("failed to parse result: (22 characters)");
+  expect(log).toContain("memory_extraction failed: RangeError");
+  expect(log).not.toContain("Nordmann");
+});
 
 describe("runHaikuExtraction — AgentRun registry mirror", () => {
   beforeEach(() => agentStatus.clearRequest()); // reset the singleton between cases

@@ -24,6 +24,7 @@ import {
   DOC_PANEL_RERUN_STATUS_ID,
   DOC_PANEL_COPY_LINK_ID,
   DOC_PANEL_MORE_WRAP_ID,
+  docPanelFocusScript,
 } from "./doc-panel.ts";
 import { SHARE_DIALOG_ID, summaryShareTargetScript } from "./wiki-share-dialog.ts";
 import { SIMILAR_CHUNK_CHARS, SIMILAR_DEBOUNCE_MS } from "./sum-reader.ts";
@@ -184,8 +185,6 @@ export function sumArticleLibraryStyles(): string {
       border-radius: 10px;
       padding: 14px;
     }
-    /* --text-soft, not --text-dim: --text-dim measured 3.34:1 light and
-       2.97:1 dark behind the outline's title. Same for .doc-similar h4. */
     .sum-side-title {
       font-size: 12px;
       font-weight: 600;
@@ -275,6 +274,7 @@ export function sumArticleLibraryHtml(): string {
 export function sumArticleLibraryScript(): string {
   return `
     ${docPanelMenuScript()}
+    ${docPanelFocusScript()}
 
     // A summary's \`url\` is stored data of any scheme: a live href only when safe.
     var sumSafeHref = ${isSafeLinkHref.toString()};
@@ -430,8 +430,7 @@ export function sumArticleLibraryScript(): string {
       handOffRerunStream();
       closeDocPanelMenus(false);
       setRerunStatus('');
-      document.getElementById('docOverlay').classList.remove('visible');
-      document.body.style.overflow = '';
+      hideDocPanel();
     }
     /**
      * Is something up over the doc panel that owns the keyboard? The share
@@ -1009,7 +1008,7 @@ export function sumArticleLibraryScript(): string {
       var proposals = body.proposals || { deleted: [], kept: [] };
       var parts = ['Deleted "' + title + '"'];
       if (proposals.deleted.length) parts.push('and ' + proposals.deleted.length + ' wiki draft' + (proposals.deleted.length === 1 ? '' : 's') + ' written from it');
-      if (proposals.kept.length) parts.push('(kept the applied page' + (proposals.kept.length === 1 ? ' ' : 's ') + proposals.kept.map(function(p) { return p.targetPath; }).join(', ') + ')');
+      if (proposals.kept.length) parts.push('(kept ' + proposals.kept.map(function(p) { return (p.status === 'approved' ? 'the half-added page ' : 'the applied page ') + p.targetPath; }).join(', ') + ')');
       // The document IS gone; a failed bookkeeping step rides every later notice
       // in the warning tone, so a reindex caveat cannot overwrite it.
       var warning = typeof body.warning === 'string' ? body.warning : '';
@@ -1364,7 +1363,6 @@ export function sumArticleLibraryScript(): string {
       // ▶ Find on YouTube: shown only on a registered youtube document.
       if (typeof sumDiscoverOnOpen === 'function') sumDiscoverOnOpen(docId, _shareDoc ? source : null, null);
 
-      var overlay = document.getElementById('docOverlay');
       var titleEl = document.getElementById('docPanelTitle');
       var linksEl = document.getElementById('docPanelLinks');
       var bodyEl = document.getElementById('docPanelBody');
@@ -1423,8 +1421,7 @@ export function sumArticleLibraryScript(): string {
       document.getElementById('docSimilarPanel').innerHTML =
         '<h4>Similar Articles</h4>' +
         '<div style="color:var(--text-dim);font-size:12px;">Searching...</div>';
-      overlay.classList.add('visible');
-      document.body.style.overflow = 'hidden';
+      showDocPanel();
       bodyEl.scrollTop = 0;
 
       // Left column: move .current in the Latest rail (built on first open).
@@ -1501,7 +1498,7 @@ export function sumArticleLibraryScript(): string {
           linksEl.innerHTML = '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(src.linkLabel) + '</a>';
         }
         var failEl = document.getElementById('sumArticleMain');
-        if (failEl) failEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
+        if (failEl) failEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
       }
     }
 

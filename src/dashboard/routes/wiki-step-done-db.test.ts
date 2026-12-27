@@ -14,6 +14,7 @@ import { setupTestDb } from "../../test/setup-db.ts";
 import type { Config } from "../../config.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
+import { openConflict, unmerged } from "../../test/git-conflict.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
 import { __setStaleProposalStoreForTest, dbStaleProposalStore } from "../../gardener/stale-proposals.ts";
@@ -268,6 +269,21 @@ describe("/api/wiki/step-done", () => {
     const form = await app.request("/api/wiki/step-done", { method: "POST", headers: { "content-type": "text/plain" }, body: "x" });
     expect(form.status).toBe(415);
     expect((await post({ step: key, baseHash: l.baseHash })).status).toBe(400);
+  });
+
+  test("while git waits for a person: 409 says for what, and the page is as it was", async () => {
+    await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+    git("add", "aside.md");
+    git("commit", "-q", "-m", "aside");
+    await openConflict(root, "aside.md", "stash pop");
+    __resetWikiCacheForTest();
+    const { body: p } = await previewOf("Read the second note.");
+    const { body: l } = await list();
+    const res = await post({ step: keyOf(l, "Read the second note."), baseHash: p.baseHash, previewHash: p.previewHash });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ locked: true, error: expect.stringMatching(/^The wiki's git repository waits for a person: unmerged paths \(aside\.md\)/) });
+    expect(await pageText()).toBe(PAGE);
+    expect(await unmerged(root)).not.toBe("");
   });
 
   test("a page with uncommitted edits is refused, naming both causes", async () => {

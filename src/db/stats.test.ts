@@ -5,7 +5,10 @@ import { saveMessage } from "./messages.ts";
 import { saveMemory } from "./memories.ts";
 import { saveGoal, updateGoalStatus } from "./goals.ts";
 import { saveScheduledTask } from "./scheduled-tasks.ts";
-import { getDashboardStats } from "./stats.ts";
+import { getDashboardStats, getUsersSummary } from "./stats.ts";
+import { getDb } from "./client.ts";
+import { cleanupOldMessages } from "./chat-text-retention.ts";
+import { switchThread } from "./threads.ts";
 
 setupTestDb();
 
@@ -91,11 +94,50 @@ describe("stats", () => {
     expect(stats.tokensByDay[0]!).toHaveProperty("haikuTokens");
   });
 
+  test("the Haiku tokens hold the watchers' tokens, in the totals and per day, for one bot and for all", async () => {
+    const sql = getDb();
+    for (const [bot, times] of [["bot1", 1], ["bot2", 100]] as const) {
+      await sql`INSERT INTO messages (user_id, bot_name, role, content, input_tokens, output_tokens) VALUES ('u1', ${bot}, 'assistant', 'x', ${times}, 0)`;
+      await sql`INSERT INTO haiku_usage (source, bot_name, input_tokens, output_tokens) VALUES ('memory', ${bot}, ${2 * times}, 0), ('watcher-email', ${bot}, 0, ${4 * times})`;
+    }
+    for (const [bot, n] of [["bot1", 1], [undefined, 101]] as const) {
+      const stats = await getDashboardStats(bot);
+      expect(stats).toMatchObject({ totalTokens: 7 * n, tokensToday: 7 * n, watcherTokensTotal: 4 * n, watcherTokensToday: 4 * n });
+      expect(stats.tokensByDay.at(-1)).toMatchObject({ mainTokens: n, haikuTokens: 6 * n, watcherTokens: 4 * n });
+    }
+  });
+
   test("getDashboardStats filters by botName", async () => {
     await saveMessage(makeMessage({ botName: "bot1", content: "bot1 msg" }));
     await saveMessage(makeMessage({ botName: "bot2", content: "bot2 msg" }));
 
     const stats = await getDashboardStats("bot1");
     expect(stats.totalMessages).toBe(1);
+  });
+
+  test("first seen survives the retention sweep, and is never later than the first message or the user row", async () => {
+    const sql = getDb();
+    // [user, user row's age, message ages]
+    for (const [id, rowAge, ages] of [
+      ["row-first", 400, [365, 5]],
+      ["message-first", 30, [60]],
+      ["all-swept", 400, [365]],
+      ["silent", 20, []],
+    ] as const) {
+      await sql`INSERT INTO users (id, username, created_at) VALUES (${id}, ${id}, NOW() - make_interval(days => ${rowAge}))`;
+      await switchThread(id, "bot1", "main");
+      for (const age of ages) {
+        await sql`
+          INSERT INTO messages (user_id, bot_name, role, content, created_at)
+          VALUES (${id}, 'bot1', 'user', 'x', NOW() - make_interval(days => ${age}))`;
+      }
+    }
+    const firstSeenDays = async (bot?: string) =>
+      Object.fromEntries((await getUsersSummary(bot)).map((u) => [u.userId, Math.round((Date.now() - u.firstSeen) / 86_400_000)]));
+    const expected = { "row-first": 400, "message-first": 60, "all-swept": 400, silent: 20 };
+    const before = await firstSeenDays();
+    await cleanupOldMessages(90);
+    expect({ before, after: await firstSeenDays(), afterForBot: await firstSeenDays("bot1") })
+      .toEqual({ before: expected, after: expected, afterForBot: expected });
   });
 });

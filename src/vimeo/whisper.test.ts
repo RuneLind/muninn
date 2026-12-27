@@ -219,6 +219,15 @@ describe("transcribeOpusRendition", () => {
     expect(err).toBeInstanceOf(VimeoTranscriptionError);
     expect(err.message).toContain("whisper-cli failed (exit 2): failed to initialize");
 
+    // A cause line above a long backtrace tail still reaches the message (2026-12-16 Metal abort).
+    const cause = "ggml_metal_init: error: failed to initialize the Metal library";
+    const aborted = fakeRun({ whisper: { exitCode: 134, stderr: `${cause}\n${"9   libwhisper.dylib   0x0000000104cd8224 frame\n".repeat(20)}` } });
+    const errAbort = await transcribeOpusRendition(
+      { manifestUrl: MANIFEST_URL, manifest: m, durationSec: 60, workDir: workDir() },
+      { modelPath: "/m/x.bin", fetchImpl: cdnFetch(m).impl, run: aborted.run },
+    ).catch((e) => e);
+    expect(errAbort.message).toContain(`whisper-cli failed (exit 134): ${cause}`);
+
     const dir = workDir();
     const good = fakeRun();
     // The production reader: the file was never written, so Bun.file().text() throws ENOENT.

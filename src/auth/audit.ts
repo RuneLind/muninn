@@ -69,7 +69,8 @@ export function __resetAuditDedupForTest(): void {
   lastPassthroughRow.clear();
 }
 
-function auditingEnabled(mode: AuthMode): boolean {
+/** Whether an admin's reads leave a row. The admin page that says so asks this too. */
+export function auditingEnabled(mode: AuthMode): boolean {
   return mode === "entra";
 }
 

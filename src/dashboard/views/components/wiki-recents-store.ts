@@ -25,6 +25,7 @@ import {
   parseRelPathList,
   parseThreadPin,
   pinsKey,
+  railTabKey,
   relatedOrderKey,
   type RelatedOrder,
   serializeRelPathList,
@@ -34,6 +35,7 @@ import {
   toggleFold,
 } from "./wiki-recents.ts";
 import { parseWikiSortMode, type WikiSortMode } from "./wiki-filter.ts";
+import { parseRailTab, type RailTab } from "./wiki-effort-rail.ts";
 import { readWorkGroupRecord, serializeWorkGroupRecord, workGroupKey, type WorkGroupRecord } from "./wiki-work-group-record.ts";
 
 /** The slice of `Storage` the purge below needs, so a unit test can hand it a
@@ -107,6 +109,24 @@ export function readSort(wiki: string): WikiSortMode | null {
 export function writeSort(wiki: string, mode: WikiSortMode): void {
   try {
     localStorage.setItem(sortKey(wiki), mode);
+  } catch {
+    /* best-effort */
+  }
+}
+
+/** The rail tab this reader chose on this wiki (plan `muninn-wiki-rail-tabs`,
+ *  PR 1); Efforts when never chosen, unreadable or unknown. */
+export function readRailTab(wiki: string): RailTab {
+  try {
+    return parseRailTab(localStorage.getItem(railTabKey(wiki)));
+  } catch {
+    return "efforts";
+  }
+}
+
+export function writeRailTab(wiki: string, tab: RailTab): void {
+  try {
+    localStorage.setItem(railTabKey(wiki), tab);
   } catch {
     /* best-effort */
   }

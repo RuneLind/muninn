@@ -1,4 +1,5 @@
 import { getLog } from "../logging.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { decomposeQuestion, type DecomposeResult } from "./knowledge-decomposer.ts";
 import { fetchKnowledgeApi, KnowledgeApiError } from "./knowledge-api-client.ts";
 import { fetchHuginnTrace } from "./huginn-trace-pointer.ts";
@@ -205,7 +206,7 @@ export async function researchKnowledge(opts: ResearchKnowledgeOptions): Promise
         durationMs,
         { subQuestion, error: message, collections },
       );
-      log.warn("sub_search_failed botName={botName} subQuestion={subQuestion} error={error}", { botName, subQuestion, error: message });
+      log.warn("sub_search_failed botName={botName} subQuestion={subQuestion} error={error}", { botName, subQuestion: loggedText(subQuestion), error: loggedError(err) });
     }
   });
 

@@ -123,4 +123,50 @@ describe("researchCardScript", () => {
     const script = researchCardScript();
     expect(script).toContain("if (approved) specApproved = true;");
   });
+
+  describe("what a save takes from the thread", () => {
+    type Msg = { sender: string; text: string; failure?: boolean };
+    const user = (text: string): Msg => ({ sender: "user", text });
+    const bot = (text: string): Msg => ({ sender: "bot", text });
+    const failed: Msg = { sender: "bot", text: "The model service is busy right now.", failure: true };
+    const RESEARCH = user("<!-- research:jira -->\n# TEST-1 A task");
+    const [SPEC, INVESTIGATE, DEEP] = ["specDomain", "investigate", "deepAnalysis"].map((p) => user(`<!-- prompt:${p} -->Go`)) as [Msg, Msg, Msg];
+    const OTHER = [user("What is the weather?"), bot("Rain.")];
+
+    /** What the button posts for a thread of `messages`; undefined when it posts nothing. */
+    async function posted(button: "saveDomainSpec" | "saveResearchReport", messages: Msg[]): Promise<string | undefined> {
+      let content: string | undefined;
+      const scope: Record<string, unknown> = {
+        activeConvId: "c", activeThreadId: "thread-1", selectedBot: "ivar", selectedUserId: "kari", researchIssueKey: "TEST-1",
+        threads: [], getBotInfo: () => null, console: { error: () => {} },
+        authedFetch: async (_url: string, init?: { body: string }) => {
+          if (init) content = JSON.parse(init.body).content;
+          return { ok: !init, status: 500, json: async () => ({ messages }) };
+        },
+      };
+      await new Function(...Object.keys(scope), `${researchCardScript()}\nreturn ${button}(false);`)(...Object.values(scope));
+      return content;
+    }
+
+    test.each<[string, Msg[], string | undefined]>([
+      ["a failed try, then another question", [SPEC, bot("The spec."), SPEC, failed, ...OTHER], "The spec."],
+      ["a question typed while it was being written", [SPEC, user("What is the weather?"), bot("The spec."), bot("Rain.")], "The spec."],
+      ["a failed try, then a message nobody asked for", [SPEC, bot("The spec."), SPEC, failed, bot("A reminder.")], "The spec."],
+      ["only a failed try, then another question", [SPEC, failed, ...OTHER], undefined],
+      ["a failed try, then a good one", [SPEC, bot("The spec."), SPEC, failed, SPEC, bot("A newer spec.")], "A newer spec."],
+    ])("Save Spec after %s", async (_, messages, spec) => {
+      expect((await posted("saveDomainSpec", messages))?.split("---\n\n")[1]).toBe(spec);
+    });
+
+    const sections = async (messages: Msg[]) =>
+      Object.fromEntries([...((await posted("saveResearchReport", messages)) ?? "").matchAll(/^## (.+)\n\n(.+)/gm)].map((m) => [m[1], m[2]]));
+    const task = { "Task Description": "# TEST-1 A task" };
+
+    test.each<[string, Msg[], Record<string, string>]>([
+      ["every step answered", [RESEARCH, bot("A"), INVESTIGATE, bot("C"), DEEP, bot("D")], { "Research Findings": "A", "Code Analysis": "C", "Deep Analysis": "D" }],
+      ["a failed research, then a good one", [RESEARCH, failed, RESEARCH, bot("A")], { "Research Findings": "A" }],
+    ])("Create Workplan after %s", async (_, messages, expected) => {
+      expect(await sections(messages)).toEqual({ ...task, ...expected });
+    });
+  });
 });

@@ -2,6 +2,7 @@
  * The fag quiz's routes (plan muninn-fag-quiz, P1 and P2):
  *
  *   GET  /api/wiki/quiz?wiki=                         (P1; the read slice)
+ *   GET  /api/wiki/quiz/overview?wiki=                (P8; the read slice, answer groups only)
  *   POST /api/wiki/quiz/verdict  {wiki, file, id, hash, verdict?, option?, comment?, expectedRevision?}   (P2; the read slice)
  *   GET  /api/wiki/quiz/export?wiki=                  (P2; admin)
  *   POST /api/wiki/quiz/export/confirm  {wiki, rows: [[id, revision], …]}             (P2; admin)
@@ -30,7 +31,8 @@
  * toward confirmation (D8). The question is found in the bank by
  * file and id, and the POST names the hash it rendered: a question edited since
  * is a 409. An ordinary question takes a verdict and no option (D7); a «fag
- * must decide» question takes an option and stores the verdict `usikker` (D8).
+ * must decide» question takes an option and stores the verdict `usikker` (D8),
+ * or the verdict `usikker` and no option (D17), a row D9 does not count.
  * The comment is optional and goes through the answer scanner
  * (`WIKI_ANSWER_SCANNER`) before it is stored; with no scanner on `nais` a
  * comment is refused (503 `comments_not_stored`) and a POST without one is
@@ -39,6 +41,12 @@
  * replaces that author's row, but only from the revision the tab saw
  * (`expectedRevision`, absent = 0 = no row yet): a row saved since by another
  * tab is a 409 `stale` with the stored row (`current`), never overwritten.
+ *
+ * The overview GET (P8, D15) is for a member of an answer group only (403
+ * `not_in_group` otherwise, as the verdict POST): every stored row with the
+ * author's name and groups, and the status the next export would give each
+ * question (`buildQuizOverview`, which runs the export's own count). It reads
+ * the rows and writes nothing. Its bank answers are the GET's.
  *
  * Answers of the GET: `{state: "none"}` for a wiki with no bank configured,
  * `{state: "loading"}` while the bank directory does not exist and the wiki
@@ -53,12 +61,15 @@ import type { Context, Hono } from "hono";
 import { resolveServingProfile, resolveWikiAnswerConfig, resolveWikiBucketMirrorConfig, resolveWikiQuizBanks, type Config } from "../../config.ts";
 import { sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
+import type { AuthRole } from "../../auth/role.ts";
 import { authorGroupsOf, codePointLength, QUESTION_ANSWER_MAX, viewerGroupKeys, type AnswerGroups } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, QUIZ_CONFIRMING_GROUP, questionsForViewer, quizVerdictKey } from "../../wiki/quiz/evaluate.ts";
 import { buildQuizExport, formatQuizExport, type QuizStoredObjection } from "../../wiki/quiz/export.ts";
 import { quizOthersByQuestion } from "../../wiki/quiz/others.ts";
+import { buildQuizOverview } from "../../wiki/quiz/overview.ts";
 import { quizBankPlacementProblem } from "../../wiki/quiz/placement.ts";
 import { readQuizBank, readRestsOnPage, type BankRead } from "../../wiki/quiz/read.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -78,11 +89,12 @@ import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import { answerAuthorFor, answerBodyLimit } from "./wiki-answers.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { isValidUuid } from "./route-utils.ts";
-import { resolveReadRequest } from "./wiki-read-scope.ts";
+import { readScopeRegistry, resolveReadRequest } from "./wiki-read-scope.ts";
 
 const log = getLog("dashboard", "wiki-quiz");
 
 export const WIKI_QUIZ_PATH = "/api/wiki/quiz";
+export const WIKI_QUIZ_OVERVIEW_PATH = "/api/wiki/quiz/overview";
 export const WIKI_QUIZ_VERDICT_PATH = "/api/wiki/quiz/verdict";
 export const WIKI_QUIZ_EXPORT_PATH = "/api/wiki/quiz/export";
 export const WIKI_QUIZ_EXPORT_CONFIRM_PATH = "/api/wiki/quiz/export/confirm";
@@ -123,6 +135,23 @@ export function quizBankDirFor(wikiName: string | undefined, config: Partial<Pic
   return (config.wikiQuizBanks ?? resolveWikiQuizBanks()).byWiki.get(wikiName.toLowerCase()) ?? null;
 }
 
+/**
+ * The quiz page role `user`'s nav links to: the first wiki the read slice
+ * serves whose bank the GET would place and read, with a question in it; else
+ * null. Null for every other role, which has no such link, and off the read
+ * slice, where role `user` gets 403 on `/wiki`.
+ */
+export async function quizNavHref(config: BankConfig & Partial<Pick<Config, "profile">>, role: AuthRole | null): Promise<string | null> {
+  if (role !== "user" || !servesWikiReadSliceOnly(config.profile ?? resolveServingProfile())) return null;
+  for (const entry of readScopeRegistry(true)) {
+    const dir = quizBankDirFor(entry.name, config);
+    if (!dir || bankMisplaced(dir, entry, config)) continue;
+    const bank = await readQuizBank(dir);
+    if (bank.state === "ok" && bank.questions.length > 0) return `/wiki?wiki=${encodeURIComponent(entry.name)}&quiz=1`;
+  }
+  return null;
+}
+
 const err = (c: Context, status: 400 | 403 | 404 | 409 | 422 | 429 | 500 | 503, code: string, error: string) => c.json({ error, code }, status);
 
 /** Admin, or auth off: the export and its confirm. */
@@ -133,14 +162,20 @@ const hasUnstorableText = (s: string) => s.includes("\u0000") || !s.isWellFormed
 
 type WikiEntry = NonNullable<ReturnType<typeof resolveReadRequest>["entry"]>;
 
+type BankConfig = Partial<Pick<Config, "wikiQuizBanks" | "wikiBucketMirrors">>;
+
+/** D4, checked per request against the whole registry (memoised until restart) and the mirror roots. */
+function bankMisplaced(dir: string, entry: WikiEntry, config: BankConfig): string | null {
+  const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
+  const mirrorRoots = (config.wikiBucketMirrors ?? resolveWikiBucketMirrorConfig()).mirrors.map((m) => m.root);
+  return quizBankPlacementProblem(dir, roots, mirrorRoots);
+}
+
 /** The wiki's bank read, with D4's placement check, or why not. */
 async function bankFor(entry: WikiEntry, config: Config): Promise<{ dir: null } | { dir: string; misplaced: string } | { dir: string; bank: BankRead }> {
   const dir = quizBankDirFor(entry.name, config);
   if (!dir) return { dir: null };
-  // D4, checked per request against the whole registry (memoised until restart) and the mirror roots.
-  const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
-  const mirrorRoots = (config.wikiBucketMirrors ?? resolveWikiBucketMirrorConfig()).mirrors.map((m) => m.root);
-  const misplaced = quizBankPlacementProblem(dir, roots, mirrorRoots);
+  const misplaced = bankMisplaced(dir, entry, config);
   if (misplaced) return { dir, misplaced };
   const root = resolveWikiRoot(entry.root);
   // A missing bank is `loading` only until the wiki has pages (the mirror's first poll).
@@ -210,7 +245,7 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
             if (o) q.others = o;
           }
         } catch (e) {
-          log.warn("quiz others read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+          log.warn("quiz others read failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
         }
       }
       return c.json({
@@ -222,8 +257,38 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
         ...(groups.length ? { skipped: bank.problems.length } : {}),
       });
     } catch (e) {
-      log.error("quiz read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz read failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return c.json({ state: "error", wiki: entry.name, error: "the quiz could not be read" }, 500);
+    }
+  });
+
+  app.get(WIKI_QUIZ_OVERVIEW_PATH, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { entry, unknownWiki } = resolveReadRequest(readSliceOnly, c.req.query("wiki"), undefined);
+    if (unknownWiki || !entry) return err(c, 404, "no_wiki", "no wiki configured for that name");
+    const answers = config.wikiAnswers ?? resolveWikiAnswerConfig();
+    const groupMap = answers.groups ?? new Map();
+    // D6, D15: names per person go to the answer groups only, checked on the server.
+    const groups = viewerGroupKeys(authMode(), sessionIdentity(c), answers.owner, groupMap);
+    if (groups.length === 0) return err(c, 403, "not_in_group", "only a member of an answer group sees the overview");
+    try {
+      const found = await bankFor(entry, config);
+      if (found.dir === null) return c.json({ state: "none", wiki: entry.name });
+      if ("misplaced" in found) return c.json({ state: "error", wiki: entry.name, error: found.misplaced });
+      const bank = found.bank;
+      if (bank.state === "loading") return c.json({ state: "loading", wiki: entry.name });
+      if (bank.state === "error") return c.json({ state: "error", wiki: entry.name, error: bank.error });
+      const root = resolveWikiRoot(entry.root);
+      const rows = await activeStore(store).list(entry.name);
+      // As the export route: exported `fag` objections still stored block D8.
+      const storedObjections = fagObjections(rows, groupMap, (r) => r.exportedAt !== null);
+      const states = await evaluateQuiz(bank.questions, (page) => readRestsOnPage(root, page), new Set(fagObjections(rows, groupMap).keys()));
+      const author = answerAuthorFor(c, answers.owner);
+      const overview = buildQuizOverview({ bank: bank.questions, states, rows, groups: groupMap, storedObjections, viewerKey: author ? authorKeyOf(author) : null });
+      return c.json({ state: "ok", wiki: entry.name, groups, ...overview });
+    } catch (e) {
+      log.error("quiz overview failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
+      return c.json({ state: "error", wiki: entry.name, error: "the overview could not be read" }, 500);
     }
   });
 }
@@ -312,14 +377,16 @@ export function registerWikiQuizVerdictRoutes(
     let option: number | null = null;
     if (q.fagDecides) {
       // D8: a pick and an optional comment, no verdict; the row stores `usikker`.
+      // D17: or `usikker` with no pick, which counts for nothing in D9.
       if (b.verdict !== undefined && b.verdict !== null && b.verdict !== "usikker") {
-        return err(c, 400, "bad_verdict", "a «fag must decide» question takes a pick, not a verdict");
+        return err(c, 400, "bad_verdict", "a «fag must decide» question takes a pick or «usikker», not a verdict");
       }
-      if (typeof b.option !== "number" || b.option < 0 || b.option >= q.options.length) {
-        return err(c, 400, "bad_option", `option must be 0–${q.options.length - 1}`);
+      const unsure = b.verdict === "usikker" && (b.option === undefined || b.option === null);
+      if (!unsure && (typeof b.option !== "number" || b.option < 0 || b.option >= q.options.length)) {
+        return err(c, 400, "bad_option", `option must be 0–${q.options.length - 1}, or verdict «usikker» with no option`);
       }
       verdict = "usikker";
-      option = b.option;
+      option = unsure ? null : (b.option as number);
     } else {
       // D7: an ordinary question's row holds no picked option.
       if (b.option !== undefined && b.option !== null) return err(c, 400, "bad_option", "an ordinary question takes a verdict, not an option");
@@ -373,7 +440,7 @@ export function registerWikiQuizVerdictRoutes(
       const saved = res.saved;
       return c.json({ id: saved.id, revision: saved.revision, verdict: saved.verdict, option: saved.pickedOption, comment: saved.comment, savedAt: saved.updatedAt });
     } catch (e) {
-      log.error("quiz verdict write failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz verdict write failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return err(c, 500, "store_failed", "verdict not saved");
     }
   });
@@ -415,7 +482,7 @@ export function registerWikiQuizVerdictRoutes(
       });
       return c.json({ block: formatQuizExport(exp), rows: exp.confirmRows, count: exp.confirmRows.length });
     } catch (e) {
-      log.error("quiz export failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz export failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return err(c, 500, "store_failed", "export unavailable");
     }
   });
@@ -447,7 +514,7 @@ export function registerWikiQuizVerdictRoutes(
     try {
       return c.json({ marked: await activeStore(store).markExported(entry.name, rows) });
     } catch (e) {
-      log.error("quiz export confirm failed: {error}", { error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz export confirm failed: {error}", { error: loggedError(e) });
       return err(c, 500, "store_failed", "export not confirmed");
     }
   });

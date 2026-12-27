@@ -5,6 +5,8 @@
  * `?quiz=1` pane, the rail's «Quiz» link, and Øv's score in localStorage (D7).
  * P2: Kontroll's verdicts and «fag must decide» picks are saved as they are
  * given (`POST /api/wiki/quiz/verdict`), and the GET's `mine` seeds them on load.
+ * P8: the «Oversikt» tab fetches `GET /api/wiki/quiz/overview` each time it is
+ * entered; it reads only, and touches none of the save state.
  * The markup is `wiki-quiz.ts`.
  *
  * Importing this module runs nothing. The shell calls {@link initQuiz} at boot
@@ -15,11 +17,13 @@ import { urlWithJira, urlWithProject, type WikiFilters } from "./wiki-filter.ts"
 import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel, enterFocusMode } from "./wiki-pane-toggle.ts";
 import { enterView, viewIsLive } from "./wiki-pane-view.ts";
+import { hasStartSide } from "./wiki-start-side.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import {
   kontrollOffered,
   ovDraft,
   QUIZ_GROUP_BYS,
+  QUIZ_FILTERS,
   QUIZ_PARAM,
   QUIZ_VERDICTS,
   quizGroups,
@@ -30,6 +34,7 @@ import {
   questionKey,
   type QuizBody,
   type QuizFetchState,
+  type QuizFilter,
   type QuizGroupBy,
   type QuizMode,
   type QuizQuestionView,
@@ -37,6 +42,7 @@ import {
   type QuizVerdict,
 } from "./wiki-quiz.ts";
 import { QUIZ_VERDICT_ERROR_CODES, type QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
+import { QUIZ_KPIS, type QuizKpi, type QuizOverviewBody, type QuizOverviewFetch } from "./wiki-quiz-overview.ts";
 
 export interface QuizDeps {
   WIKI(): string;
@@ -182,13 +188,104 @@ function setListPref(next: Partial<{ groupBy: QuizGroupBy; drafts: boolean }>): 
     /* kept in memory for this tab */
   }
 }
+/** P7: an ordinary Kontroll question's pick, kept in this browser only, by question key: D7 keeps
+ *  it off the server. It lets a returning viewer see «ditt svar». Pruned to the bank's current
+ *  keys on every write, so an edited question (new hash) drops its old pick. */
+const KONTROLL_PICKS_KEY = (wiki: string) => `muninn.wiki.quizKontrollPicks.${wiki}`;
+function readKontrollPicks(): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStore()?.getItem(KONTROLL_PICKS_KEY(deps.WIKI())) ?? "null") as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (Number.isInteger(v) && (v as number) >= 0) out[k] = v as number;
+    return out;
+  } catch {
+    return {};
+  }
+}
+function keepKontrollPick(key: string, n: number): void {
+  const body = fetched?.state.kind === "body" ? fetched.state.body : null;
+  const live = new Set(body?.state === "ok" ? body.questions.map(questionKey) : [key]);
+  const next: Record<string, number> = {};
+  for (const [k, v] of Object.entries({ ...readKontrollPicks(), [key]: n })) if (live.has(k)) next[k] = v;
+  try {
+    localStore()?.setItem(KONTROLL_PICKS_KEY(deps.WIKI()), JSON.stringify(next));
+  } catch {
+    /* this tab still shows it */
+  }
+}
+
+/** P7: this browser's previous visit to a wiki's quiz, read once per wiki per page load when
+ *  its GET lands, and now written as the new one. Held per wiki, so a switch to another wiki
+ *  and back keeps the marks. A comment saved after `since` is «new». */
+const SEEN_KEY = (wiki: string) => `muninn.wiki.quizSeen.${wiki}`;
+let seen: Record<string, number | null> = {};
+function markSeen(wiki: string): void {
+  // `Object.hasOwn`: a wiki may be named «constructor».
+  if (Object.hasOwn(seen, wiki)) return;
+  let since: number | null = null;
+  try {
+    const v = Number(localStore()?.getItem(SEEN_KEY(wiki)));
+    since = Number.isFinite(v) && v > 0 ? v : null;
+    localStore()?.setItem(SEEN_KEY(wiki), String(Date.now()));
+  } catch {
+    /* no «new» marks */
+  }
+  seen = { ...seen, [wiki]: since };
+}
+
+/** P7: Kontroll's list filter. */
+let filter: QuizFilter = "alle";
+
+/** P8: the «Oversikt» tab is on (Kontroll/Øv's `mode` is kept for when it is left);
+ *  its fetch, renewed each time the tab is entered; its count filter and the rows opened. */
+let overviewOn = false;
+let overviewFetched: { wiki: string; state: QuizOverviewFetch } | null = null;
+let overviewGen = 0;
+let kpi: QuizKpi | null = null;
+let ovOpen: Record<string, boolean> = {};
+
+function fetchOverview(wiki: string): void {
+  const gen = ++overviewGen;
+  overviewFetched = { wiki, state: { kind: "loading" } };
+  const settle = (state: QuizOverviewFetch) => {
+    if (gen !== overviewGen || wiki !== deps.WIKI()) return;
+    overviewFetched = { wiki, state };
+    paint();
+  };
+  fetch(deps.withWiki("/api/wiki/quiz/overview"))
+    .then(async (r) => {
+      const body = (await r.json().catch(() => null)) as QuizOverviewBody | null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!body || typeof body !== "object" || typeof body.state !== "string") throw new Error("malformed response");
+      if (body.state === "ok" && (!Array.isArray(body.questions) || !Array.isArray(body.people))) throw new Error("malformed response");
+      settle({ kind: "body", body });
+    })
+    .catch((err: Error) => settle({ kind: "failed", detail: err.message }));
+}
+
+function overviewState(): QuizOverviewFetch {
+  const wiki = deps.WIKI();
+  if (overviewFetched?.wiki !== wiki) fetchOverview(wiki);
+  return overviewFetched!.state;
+}
+
+function resetOverview(): void {
+  overviewOn = false;
+  overviewFetched = null;
+  overviewGen++;
+  kpi = null;
+  ovOpen = {};
+}
+
 /** Kontroll's groups the viewer opened or closed by hand, by group key. The
  *  group the current question moves into is open again (see {@link moveTo}). */
 let groupOpen: Record<string, boolean> = {};
 
 /** From each listing: does this wiki have a quiz bank? */
 export function setQuizListing(on: boolean): void {
-  if (listing.wiki !== deps.WIKI()) {
+  // Not on the first listing where the first page's panel can open the quiz before it.
+  if (listing.wiki !== deps.WIKI() && (listing.wiki || !hasStartSide())) {
     fetched = null;
     mode = null;
     at = 0;
@@ -201,7 +298,9 @@ export function setQuizListing(on: boolean): void {
     chains = {};
     edits = {};
     groupOpen = {};
+    filter = "alle";
     generation++;
+    resetOverview();
   }
   listing = { wiki: deps.WIKI(), on };
 }
@@ -214,6 +313,23 @@ export function quizHref(): string {
   const w = deps.WIKI();
   const base = "/wiki?" + (w ? "wiki=" + encodeURIComponent(w) + "&" : "") + QUIZ_PARAM + "=1";
   return urlWithJira(urlWithProject(base, deps.filters.project), deps.filters.jira);
+}
+
+/** The quiz with its «Oversikt» tab open: the first page's side panel links to it. */
+const OVERVIEW_VALUE = "overview";
+export function quizOverviewHref(): string {
+  return quizHref().replace(`${QUIZ_PARAM}=1`, `${QUIZ_PARAM}=${OVERVIEW_VALUE}`);
+}
+const overviewInUrl = () => new URLSearchParams(location.search).get(QUIZ_PARAM) === OVERVIEW_VALUE;
+
+/** Enter or leave «Oversikt»; on a wiki whose first page links to it the address
+ *  follows, with no new step for Back. One that is not the quiz's belongs to a
+ *  page on its way, and stays. */
+function setOverview(on: boolean): void {
+  overviewOn = on;
+  if (hasStartSide() && quizFromUrl(new URLSearchParams(location.search)) && overviewInUrl() !== on) {
+    history.replaceState(history.state, "", on ? quizOverviewHref() : quizHref());
+  }
 }
 
 function shown(): boolean {
@@ -246,8 +362,19 @@ function fetchQuiz(wiki: string): void {
     inFlight = null;
     if (wiki !== deps.WIKI()) return;
     // Seeded only here, after the wiki check: an old wiki's `mine` never lands in this one's state.
-    if (state.kind === "body" && state.body.state === "ok") seedSaved(state.body.questions);
+    const ok = state.kind === "body" && state.body.state === "ok";
+    if (state.kind === "body" && state.body.state === "ok") {
+      seedSaved(state.body.questions);
+      seedKontrollPicks(state.body.questions);
+      markSeen(wiki);
+    }
     fetched = { wiki, state };
+    // P7: a first load in Kontroll opens at the first question the viewer has not judged.
+    if (ok && mode === null && at === 0) {
+      const l = list();
+      const n = l.findIndex((q) => !judged(q));
+      if (n > 0 && modeFor(currentState()) === "kontroll") moveTo(n);
+    }
     paint();
   };
   fetch(deps.withWiki("/api/wiki/quiz"))
@@ -278,9 +405,10 @@ function withOwnObjections(state: QuizFetchState): QuizFetchState {
   return { kind: "body", body: { ...body, questions } };
 }
 
-/** A stored row's verdict (or pick) as this question takes it; null when it holds none that fits. */
+/** A stored row's verdict (or pick) as this question takes it; null when it holds none that fits.
+ *  P8b (D17): a «fag must decide» row is a pick, or «usikker» with no pick; never both. */
 function rowAnswer(q: QuizQuestionView, row: { verdict?: unknown; option?: unknown }): Answer | null {
-  if (q.fagDecides) return typeof row.option === "number" ? { option: row.option } : null;
+  if (q.fagDecides) return typeof row.option === "number" ? { option: row.option } : row.verdict === "usikker" ? { verdict: "usikker" } : null;
   return (QUIZ_VERDICTS as readonly unknown[]).includes(row.verdict) ? { verdict: row.verdict as QuizVerdict } : null;
 }
 
@@ -298,10 +426,29 @@ function seedSaved(questions: readonly QuizQuestionView[]): void {
   }
 }
 
-/** This tab's shown verdict (or pick) on question `q`. */
+/** P7: this browser's kept picks for the ordinary Kontroll questions, under what this tab holds. */
+function seedKontrollPicks(questions: readonly QuizQuestionView[]): void {
+  const kept = readKontrollPicks();
+  for (const q of questions) {
+    const key = questionKey(q);
+    const n = kept[key];
+    if (!q.kontroll || q.fagDecides || n === undefined || n >= q.options.length || kontrollPicked[key] !== undefined) continue;
+    kontrollPicked = { ...kontrollPicked, [key]: n };
+  }
+}
+
+/** Judged by the viewer, as the view's «vurdert av deg» counts it. */
+function judged(q: QuizQuestionView): boolean {
+  const key = questionKey(q);
+  return verdicts[key] !== undefined || (q.fagDecides && kontrollPicked[key] !== undefined);
+}
+
+/** This tab's shown verdict (or pick) on question `q`. A «fag must decide» question shows a
+ *  pick or «usikker», never both: {@link setAnswer} and the clicks keep them apart (D17). */
 function currentAnswer(q: QuizQuestionView): Answer {
   const key = questionKey(q);
-  return q.fagDecides ? { option: kontrollPicked[key] } : { verdict: verdicts[key] };
+  if (!q.fagDecides) return { verdict: verdicts[key] };
+  return kontrollPicked[key] !== undefined ? { option: kontrollPicked[key] } : verdicts[key] === "usikker" ? { verdict: "usikker" } : {};
 }
 
 /** Show `a` as question `q`'s verdict (or pick): none when `a` holds none. */
@@ -310,6 +457,8 @@ function setAnswer(q: QuizQuestionView, a: Answer): void {
   if (q.fagDecides) {
     const { [key]: _drop, ...rest } = kontrollPicked;
     kontrollPicked = a.option === undefined ? rest : { ...rest, [key]: a.option };
+    const { [key]: _was, ...others } = verdicts;
+    verdicts = a.option === undefined && a.verdict === "usikker" ? { ...others, [key]: "usikker" } : others;
   } else {
     const { [key]: _drop, ...rest } = verdicts;
     verdicts = a.verdict === undefined ? rest : { ...rest, [key]: a.verdict };
@@ -378,7 +527,8 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
     }
   }
   const payload: Record<string, unknown> = { wiki: intent.wiki, file: q.file, id: q.id, hash: q.hash, expectedRevision: (stored[key] ?? NO_ROW).revision };
-  if (q.fagDecides) payload.option = answer.option;
+  // D17: «usikker» on a «fag must decide» question goes with no option.
+  if (q.fagDecides && answer.option !== undefined) payload.option = answer.option;
   else payload.verdict = answer.verdict;
   saves = { ...saves, [key]: { state: "saving" } };
   paint();
@@ -456,6 +606,12 @@ const FOCUS_ATTRS = [
   "data-quiz-group-by",
   "data-quiz-drafts",
   "data-quiz-group",
+  "data-quiz-filter",
+  "data-quiz-welcome-filter",
+  "data-quiz-next-todo",
+  "data-quiz-kpi",
+  "data-quiz-ov-toggle",
+  "data-quiz-ov-retry",
 ];
 /** An attribute value inside a `[attr="…"]` selector: a group key is a topic, free text. */
 const attrValue = (v: string) => v.replace(/["\\]/g, "\\$&");
@@ -508,11 +664,20 @@ function savedKeys(): Record<string, boolean> {
   return out;
 }
 
+/** The stored answer by key, for the keys {@link savedKeys} gives: the disagreement mark reads it. */
+function savedAnswers(): Record<string, Answer> {
+  const out: Record<string, Answer> = {};
+  for (const [k, s] of Object.entries(stored)) if (s.revision > 0) out[k] = s.answer;
+  return out;
+}
+
 function paint(): void {
   const wrap = document.getElementById("articleWrap");
   if (!wrap || !shown()) return;
   const state = currentState();
   const m = modeFor(state);
+  // A viewer in no answer group has no overview, whatever address they came by.
+  if (overviewOn && state.kind === "body" && state.body.state === "ok" && !kontrollOffered(state.body)) setOverview(false);
   const focusMark = focusedControl(wrap);
   const { groupBy, drafts } = listPrefs();
   wrap.innerHTML = quizPaneHtml(state, {
@@ -523,10 +688,14 @@ function paint(): void {
     groupBy,
     drafts,
     groupOpen,
+    filter,
+    since: Object.hasOwn(seen, deps.WIKI()) ? (seen[deps.WIKI()] ?? null) : null,
+    ...(overviewOn ? { overview: { lang: railLanguage(), state: overviewState(), kpi, open: ovOpen, now: Date.now() } } : {}),
     verdicts,
     comments,
     savedComments: savedComments(),
     savedKeys: savedKeys(),
+    savedAnswers: savedAnswers(),
     saves,
     pageHref: (rel) => deps.pageHrefIfListed(rel),
   });
@@ -534,13 +703,12 @@ function paint(): void {
 }
 
 /** Open the quiz from a click: push its URL (unless already there), render. */
-export function openQuiz(): void {
-  const target = quizHref();
+export function openQuiz(target = quizHref()): void {
   if (location.pathname + location.search !== target) history.pushState({}, "", target);
   renderQuiz();
 }
 
-/** `?quiz=1` fills the article pane, as `?area=` does. */
+/** The quiz fills the article pane, as `?area=` does; `?quiz=overview` shows its «Oversikt» on a wiki with the first page's panel. */
 export function renderQuiz(): void {
   closeRailPanel();
   deps.applyPendingPages();
@@ -550,11 +718,32 @@ export function renderQuiz(): void {
   const entering = !shown();
   open = { view: enterView("quiz") };
   if (entering) enterFocusMode();
+  // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
+  const wasOn = overviewOn;
+  if (hasStartSide()) overviewOn = overviewInUrl();
+  if (overviewOn && (entering || !wasOn)) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
   deps.renderList();
   paint();
   document.getElementById("articleWrap")?.scrollTo?.(0, 0);
+}
+
+/** The first page list came. A quiz on screen stays as the reader has it, but for
+ *  the names of pages the list has, which become links; false when none is shown. */
+export function keepQuiz(): boolean {
+  if (!shown()) return false;
+  for (const name of document.querySelectorAll<HTMLElement>("#wikiQuizPage [data-unlisted]")) {
+    const rel = name.dataset.unlisted!;
+    const href = deps.pageHrefIfListed(rel);
+    if (!href) continue;
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.setAttribute("data-relpath", rel);
+    link.textContent = name.textContent;
+    name.replaceWith(link);
+  }
+  return true;
 }
 
 function list() {
@@ -594,15 +783,59 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   if (link) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return true;
     e.preventDefault();
-    openQuiz();
+    openQuiz(link.getAttribute("data-quiz-open") === OVERVIEW_VALUE ? quizOverviewHref() : quizHref());
     return true;
   }
   if (!target.closest("#wikiQuizPage")) return false;
   const modeBtn = target.closest<HTMLElement>("[data-quiz-mode]");
   if (modeBtn) {
-    mode = modeBtn.getAttribute("data-quiz-mode") === "kontroll" ? "kontroll" : "ov";
-    at = 0;
+    const m = modeBtn.getAttribute("data-quiz-mode");
+    if (m === "oversikt") {
+      // P8: fresh on each entry, so it shows the saves made in Kontroll since.
+      if (!overviewOn) fetchOverview(deps.WIKI());
+      setOverview(true);
+    } else {
+      setOverview(false);
+      mode = m === "kontroll" ? "kontroll" : "ov";
+      at = 0;
+    }
     paint();
+    return true;
+  }
+  // P8: the overview's counts filter its table; a second press (or «Vis alle») clears it.
+  const k = target.closest<HTMLElement>("[data-quiz-kpi]");
+  if (k) {
+    const v = k.getAttribute("data-quiz-kpi");
+    if ((QUIZ_KPIS as readonly (string | null)[]).includes(v)) kpi = kpi === v ? null : (v as QuizKpi);
+    paint();
+    return true;
+  }
+  const row = target.closest<HTMLElement>("[data-quiz-ov-toggle]");
+  if (row) {
+    const key = row.getAttribute("data-quiz-ov-toggle") ?? "";
+    ovOpen = { ...ovOpen, [key]: !ovOpen[key] };
+    paint();
+    return true;
+  }
+  if (target.closest("[data-quiz-ov-retry]")) {
+    fetchOverview(deps.WIKI());
+    paint();
+    return true;
+  }
+  // P8: «Åpne spørsmålet» goes to the question by file and id (its hash may have moved), the list unfiltered.
+  const openQ = target.closest<HTMLElement>("[data-quiz-open-q]");
+  if (openQ) {
+    const key = openQ.getAttribute("data-quiz-open-q") ?? "";
+    const state = currentState();
+    const n = state.kind === "body" && state.body.state === "ok" ? quizList(state.body, "kontroll", listPrefs()).findIndex((q) => `${q.file}#${q.id}` === key) : -1;
+    // Not in Kontroll's list (the quiz GET predates a bank edit): stay, never open another question.
+    if (n < 0) return true;
+    setOverview(false);
+    mode = "kontroll";
+    filter = "alle";
+    moveTo(n);
+    paint();
+    document.getElementById("articleWrap")?.scrollTo?.(0, 0);
     return true;
   }
   // D14: a group's summary opens or closes it, and the repaint keeps that.
@@ -616,6 +849,24 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   }
   // The select and the toggle act on their `input` event (handleQuizInput); their clicks are theirs.
   if (target.closest("[data-quiz-group-by], .wiki-quiz-drafts")) return true;
+  // P7: a filter narrows Kontroll's list only; the current question stays.
+  // The welcome line's links have their own attribute, so a repaint puts focus back on the control pressed.
+  const f = target.closest<HTMLElement>("[data-quiz-filter], [data-quiz-welcome-filter]");
+  if (f) {
+    const v = f.getAttribute("data-quiz-filter") ?? f.getAttribute("data-quiz-welcome-filter");
+    if ((QUIZ_FILTERS as readonly (string | null)[]).includes(v)) filter = v as QuizFilter;
+    paint();
+    return true;
+  }
+  if (target.closest("[data-quiz-next-todo]")) {
+    const l = list();
+    const after = l.findIndex((q, i) => i > at && !judged(q));
+    const n = after >= 0 ? after : l.findIndex((q) => !judged(q));
+    if (n >= 0) moveTo(n);
+    paint();
+    document.getElementById("articleWrap")?.scrollTo?.(0, 0);
+    return true;
+  }
   const go = target.closest<HTMLElement>("[data-quiz-go]");
   if (go) {
     moveTo(Number(go.getAttribute("data-quiz-go")) || 0);
@@ -639,7 +890,15 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     // after a network error it sends again (K2u, I6).
     if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n && !(q.fagDecides && storedUnknown(questionKey(q)))) return true;
     if (modeFor(currentState()) === "ov") setOvPick(scoreFor(q), questionKey(q), n);
-    else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
+    else {
+      kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
+      if (!q.fagDecides) keepKontrollPick(questionKey(q), n);
+      // D17: a pick replaces an «usikker» shown on a «fag must decide» question.
+      else {
+        const { [questionKey(q)]: _was, ...rest } = verdicts;
+        verdicts = rest;
+      }
+    }
     paint();
     // A «fag must decide» pick in Kontroll is the answer itself: saved at once (D8).
     if (q.fagDecides && modeFor(currentState()) === "kontroll") void saveVerdict(q);
@@ -652,9 +911,14 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     // The verdict pressed sends nothing: it is stored, or the latest click of a
     // pending chain; after a network error it sends again (K2u, I6).
     if (q && verdicts[questionKey(q)] === v && !storedUnknown(questionKey(q))) return true;
-    if (q && (QUIZ_VERDICTS as readonly string[]).includes(v)) {
+    // A «fag must decide» question takes «usikker» only, which lets its pick go (D17).
+    if (q && (QUIZ_VERDICTS as readonly string[]).includes(v) && (!q.fagDecides || v === "usikker")) {
       // Saved at once; a stored verdict is changed by giving another, never withdrawn.
       verdicts = { ...verdicts, [questionKey(q)]: v };
+      if (q.fagDecides) {
+        const { [questionKey(q)]: _was, ...rest } = kontrollPicked;
+        kontrollPicked = rest;
+      }
       paint();
       void saveVerdict(q);
     }
@@ -758,4 +1022,7 @@ export function resetQuizForTest(): void {
   }
   prefs = null;
   groupOpen = {};
+  filter = "alle";
+  seen = {};
+  resetOverview();
 }

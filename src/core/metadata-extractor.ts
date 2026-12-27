@@ -3,6 +3,7 @@ import type { Platform } from "../types.ts";
 import type { TraceContext } from "../tracing/index.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
+import type { Notify } from "../utils/chat-notice.ts";
 import { extractMemoryAsync } from "../memory/extractor.ts";
 import { extractGoalAsync } from "../goals/detector.ts";
 import { extractScheduleAsync } from "../scheduler/detector.ts";
@@ -18,6 +19,10 @@ export interface ExtractionParams {
   connector?: ConnectorType;
   /** Per-bot override from `BotConfig.haikuBackend`. */
   haikuBackend?: HaikuBackend;
+  /** Others than the user read the chat (`isSharedChat`). */
+  sharedChat?: boolean;
+  /** Tells the user in chat what was stored. */
+  notify?: Notify;
 }
 
 /**
@@ -29,7 +34,7 @@ export function runExtractionPipelines(
   config: Config,
   traceCtx: TraceContext,
 ): void {
-  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, connector, haikuBackend } = params;
+  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, connector, haikuBackend, sharedChat, notify } = params;
 
   extractMemoryAsync(
     { userId, botName, userMessage, assistantResponse, sourceMessageId, connector, haikuBackend },
@@ -42,7 +47,7 @@ export function runExtractionPipelines(
     traceCtx,
   );
   extractScheduleAsync(
-    { userId, botName, userMessage, assistantResponse, platform, connector, haikuBackend },
+    { userId, botName, userMessage, assistantResponse, platform, connector, haikuBackend, sharedChat, notify },
     config,
     traceCtx,
   );

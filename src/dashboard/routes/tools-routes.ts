@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { renderMcpDebugPage } from "../views/mcp-debug-page.ts";
 import { renderSerenaPage } from "../views/serena-page.ts";
 import { loadMcpConfig, connectToServer, callTool, disconnectServer } from "../../ai/mcp-tool-caller.ts";
@@ -61,7 +62,7 @@ export function registerToolsRoutes(app: Hono): void {
       retryFailedServersNow(botName);
       return c.json(result);
     } catch (err) {
-      log.error("MCP connect failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("MCP connect failed: {error}", { error: loggedError(err) });
       return c.json({ error: err instanceof Error ? err.message : "Connection failed" }, 500);
     }
   });
@@ -78,7 +79,7 @@ export function registerToolsRoutes(app: Hono): void {
       const result = await callTool(botName, serverName, toolName, args);
       return c.json(result);
     } catch (err) {
-      log.error("MCP call failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("MCP call failed: {error}", { error: loggedError(err) });
       return c.json({ error: err instanceof Error ? err.message : "Call failed" }, 500);
     }
   });
@@ -91,7 +92,7 @@ export function registerToolsRoutes(app: Hono): void {
       await disconnectServer(botName, serverName);
       return c.json({ ok: true });
     } catch (err) {
-      log.error("MCP disconnect failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("MCP disconnect failed: {error}", { error: loggedError(err) });
       return c.json({ error: err instanceof Error ? err.message : "Disconnect failed" }, 500);
     }
   });

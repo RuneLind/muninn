@@ -502,7 +502,7 @@ export function splitFirstSentence(
 
 /** The entities a page's prose may spell, decoded; a numeric one no code
  *  point holds is U+FFFD. */
-function decodeEntities(s: string): string {
+export function decodeEntities(s: string): string {
   return s
     .replace(/&#(\d+);/g, (_m, d: string) => codePointText(Number(d)))
     .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => codePointText(parseInt(h, 16)))

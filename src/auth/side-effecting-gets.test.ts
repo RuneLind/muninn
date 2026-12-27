@@ -40,24 +40,31 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   // Living facts PR 4: the cross-page id hover renders ONE page off disk (its
   // own sibling files) and reads the asked ids off it.
   ["/api/wiki/ref", "renders one page from disk and reads its id targets: no outbound call, spawn, search or model spend"],
+  // Its one write is idempotent and the caller's own: an empty list gets their «main» thread, as opening /chat does.
+  ["/chat/threads/:userId/:botName", "lists threads from the DB and may insert the caller's own «main» thread: no outbound call, spawn or model spend"],
   // Discuss v2 PR 3: the page's wiki thread, its messages and old one-shot turns, read from the DB.
   ["/api/wiki/discuss/thread", "reads the page's wiki thread and turns from the DB: no write, outbound call, spawn or model spend"],
   // The fag quiz (plan muninn-fag-quiz, P1): the bank and the pages it rests on, from disk.
   ["/api/wiki/quiz", "reads the quiz bank and the wiki pages it quotes from disk: no write, outbound call, spawn or model spend"],
   // P2: the admin export, built from the stored verdicts and the bank. It marks nothing (its confirm is a POST).
   ["/api/wiki/quiz/export", "reads the stored verdicts and the bank: no write, outbound call, spawn or model spend"],
+  // P8: the overview reads the same rows as the export, for the answer groups.
+  ["/api/wiki/quiz/overview", "reads the stored verdicts, the bank and the pages it quotes: no write, outbound call, spawn or model spend"],
+  // The first page's side panel: the changed pages, read from disk for the group `fag`.
+  ["/api/wiki/open-notes", "reads the wiki's changed pages from disk: no write, outbound call, spawn or model spend"],
   ...[
-    "/", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/document/:collection/*",
+    "/", "/status", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/slides", "/search/document/:collection/*",
     "/research", "/mcp-debug", "/serena", "/summaries", "/summaries/prompts", "/summaries/discover", "/youtube",
     "/x-articles", "/tiktok", "/vimeo", "/graph", "/wiki", "/wiki/issues", "/wiki/gardener",
     "/benchmark", "/benchmark/retrieval", "/benchmark/run-live/:traceId", "/benchmark/runs/:id",
-    "/models", "/indexing", "/agents", "/plans", "/jira", "/chat",
+    "/models", "/indexing", "/agents", "/plans", "/jira", "/chat", "/answer-checks",
   ].map((p) => [p, PAGE] as const),
   ...[
-    "/api/live", "/api/ready", "/favicon.svg", "/favicon.ico", "/theme-lab.js", "/wiki/assets/:file", "/api/dashboard-build-hash",
+    "/api/live", "/api/ready", "/favicon.svg", "/favicon.ico", "/theme-lab.js", "/marked.min.js", "/wiki/assets/:file", "/api/dashboard-build-hash",
     "/api/attention", "/api/openapi.json", "/api/bots", "/api/bots/config", "/api/stats",
     "/api/memories", "/api/memories/by-user", "/api/memories/user/:userId", "/api/goals",
     "/api/goals/:userId", "/api/tasks", "/api/scheduled-tasks/:userId", "/api/threads",
+    "/api/answer-checks", "/api/answer-checks/:messageId",
     "/api/users", "/api/users/:userId/overview", "/api/user-settings/:userId",
     "/api/messages/:userId", "/api/slack-analytics", "/api/watchers", "/api/activity",
     "/api/activity/job/:id", "/api/connectors", "/api/traces", "/api/traces/:traceId",
@@ -72,15 +79,15 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/x-articles/video-options", "/api/tiktok/jobs", "/api/tiktok/options", "/api/vimeo/jobs",
     "/api/wiki/related", "/api/wiki/decision-chain", "/api/wiki/html",
     "/api/wiki/share/presets", "/api/wiki/chat-target", "/api/wiki/answers",
-    "/api/wiki/answers/export", "/api/wiki/proposals", "/api/wiki/linter-findings", "/api/wiki/stale", "/api/wiki/claim-check",
-    "/api/wiki/work-map", "/api/wiki/status-sweep", "/api/wiki/sources", "/api/wiki/sources/overview", "/api/wiki/status", "/api/wiki/areas", "/api/wiki/step-done", "/api/wiki/decision-triage/status", "/api/wiki/decision-triage/overview",
+    "/api/wiki/answers/export", "/api/wiki/proposals", "/api/wiki/proposals/:id/undo", "/api/wiki/gardener/added", "/api/wiki/linter-findings", "/api/wiki/stale", "/api/wiki/claim-check",
+    "/api/wiki/work-map", "/api/wiki/status-sweep", "/api/wiki/sources", "/api/wiki/sources/overview", "/api/wiki/status", "/api/wiki/areas", "/api/wiki/efforts", "/api/wiki/step-done", "/api/wiki/decision-triage/status", "/api/wiki/decision-triage/overview",
     "/api/benchmark/preview", "/api/benchmark/cells/live/:traceId", "/api/benchmark/runs",
     "/api/benchmark/runs/:id", "/api/benchmark/runs/:id/rejudge-children",
-    "/api/models/overview", "/api/agents/overview", "/api/sync/status", "/api/jira/archive",
+    "/api/models/overview", "/api/agents/overview", "/api/agents/ledger", "/api/sync/status", "/api/jira/archive",
     "/api/jira/templates", "/api/jira/draft/:id", "/api/jira/drafts",
     "/chat/knowledge-config", "/chat/bots", "/chat/me", "/chat/preferences/:userId/:botName",
     "/chat/bot-preferences/:botName/default-user", "/chat/conversations",
-    "/chat/conversations/:id", "/chat/threads/:userId/:botName", "/chat/threads/:id",
+    "/chat/conversations/:id", "/chat/threads/:id",
     "/chat/conversations/:id/messages", "/chat/context-usage/:userId/:botName",
     "/chat/tool-usage/:userId/:botName", "/chat/reports/:botName/:userId/:issueKey",
     "/chat/specs/:botName/:userId/:issueKey", "/chat/dev-run/by-thread/:threadId",
@@ -107,6 +114,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/youtube/stream/:jobId", "/api/x-articles/stream/:jobId", "/api/tiktok/stream/:jobId",
     "/api/vimeo/stream/:jobId", "/api/benchmark/runs/:id/judge-stream",
   ].map((p) => [p, STREAM] as const),
+  ["/api/slides/video/:source/:id", "reads the slides' folders on this disk, huginn's lists, one saved document and the proposals, and reads or builds the slides' index and the wiki's, which runs `git`; it waits two seconds at most: no search, write or model spend"],
   ["/api/claude-usage/overview", LEDGER],
   ["/api/plans/board", `${LEDGER}, plus the local plans directory`],
   ["/api/wiki/page", "the cached wiki index and one page file; it reads no `refresh` parameter"],

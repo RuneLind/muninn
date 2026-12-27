@@ -137,6 +137,11 @@ describe("article popover prefill + hint", () => {
     expect(html).not.toContain(ARTICLE_QUESTION_PLACEHOLDER);
   });
 
+  // The HTML parser drops the one newline right after the start tag; happy-dom does not, so the markup is read here.
+  test("a question that starts with a newline keeps it", () => {
+    expect(chatOptQuestionHtml("direct", "\nfirst <b>")).toContain(">\n\nfirst &lt;b&gt;</textarea>");
+  });
+
   test("page text is escaped at every sink", () => {
     const html =
       articleChatContextHtml(page({ title: "<img src=x>", desc: '"><script>alert(1)</script>' })) +
@@ -377,10 +382,13 @@ describe("wiki reader chat-dialog wiring", () => {
 
   test("the breadcrumb renders Discuss beside the whole-article fact check", async () => {
     // One row for the article-level actions: split across two, neither is findable.
-    const body = fnBody(await browserSrc(), "renderBreadcrumb");
-    expect(body).toContain("wikiFactcheckArticleBtn");
-    expect(body).toContain("discussArticleBtnHtml()");
-    // And it stamps the open page for the popover to read.
+    const src = await browserSrc();
+    const bar = fnBody(src, "breadcrumbHtml");
+    expect(bar).toContain("wikiFactcheckArticleBtn");
+    expect(bar).toContain("discussArticleBtnHtml()");
+    // And the render stamps the open page for the popover to read.
+    const body = fnBody(src, "renderBreadcrumb");
+    expect(body).toContain("breadcrumbHtml(m, reader)");
     expect(body).toContain("currentArticle = m");
   });
 

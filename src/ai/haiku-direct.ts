@@ -16,6 +16,8 @@ import type { HaikuCliFallback } from "./haiku-cli-unavailable.ts";
 import { callHaikuViaVertex, resolveVertexHaikuTarget } from "./haiku-vertex.ts";
 import { resolveCopilotModelId } from "./connectors/copilot-model-id.ts";
 import { resolveAgentCwd } from "./agent-cwd.ts";
+import { withoutProviderText } from "./failure.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 // The refusal every path here ends at, re-exported so a caller catching it does
 // not have to know that `spawnHaiku` — not this router — is what throws it.
@@ -438,7 +440,7 @@ export async function callHaikuViaCopilot(
       // A failed delete leaves the session (and its handler closures) in the
       // singleton client's registry — disconnect releases them, best-effort.
       session.disconnect().catch(() => {});
-      log.warn("Failed to delete Copilot Haiku session: {error}", { error: String(e) });
+      log.warn("Failed to delete Copilot Haiku session: {error}", { error: loggedError(e, String(e)) });
     });
   }
 }
@@ -454,6 +456,16 @@ const NON_CLI_BACKENDS: Record<Exclude<HaikuBackend, "cli">, HaikuBackendHandler
   copilot: callHaikuViaCopilot,
   vertex: callHaikuViaVertex,
 };
+
+/** The one way to a backend: what it throws is logged by the router and by its
+ *  callers, so on `nais` a provider's text stops here. */
+async function runBackend(backend: Exclude<HaikuBackend, "cli">, prompt: string, opts: HaikuRouterOptions): Promise<HaikuResult> {
+  try {
+    return await NON_CLI_BACKENDS[backend](prompt, opts);
+  } catch (err) {
+    throw withoutProviderText(err, backend);
+  }
+}
 
 /**
  * Why `backend` cannot run in this process — or null when it can be attempted.
@@ -490,7 +502,7 @@ async function backendWithinShare(
   if (share <= 0) throw new Error(`no time left before the deadline for the ${backend} attempt`);
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const attempt = NON_CLI_BACKENDS[backend](prompt, { ...opts, timeoutMs: share, signal: abort.signal } as HaikuRouterOptions);
+  const attempt = runBackend(backend, prompt, { ...opts, timeoutMs: share, signal: abort.signal } as HaikuRouterOptions);
   attempt.catch(() => {});
   try {
     return await Promise.race([
@@ -541,12 +553,12 @@ export async function callHaikuWithFallback(
   } else if (backend !== "cli") {
     try {
       return opts.deadlineAt === undefined
-        ? await NON_CLI_BACKENDS[backend](prompt, opts)
+        ? await runBackend(backend, prompt, opts)
         : await backendWithinShare(backend, prompt, opts, opts.deadlineAt);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       cliFallback = { backend, reason: message, cause: err };
-      log.warn("haiku-router {backend} failed, falling back to CLI: {error}", { botName, backend, error: message });
+      log.warn("haiku-router {backend} failed, falling back to CLI: {error}", { botName, backend, error: loggedError(err, message) });
     }
   }
   let spawnOpts: HaikuRouterOptions = cliFallback ? { ...opts, cliFallback } : opts;
@@ -619,7 +631,7 @@ export async function callHaikuMessageWithFallback(
   } catch (err) {
     log.warn("haiku-router message call failed, returning fallback text: {error}", {
       botName: opts.botName ?? "haiku",
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return { text: fallback, usage: null };
   }

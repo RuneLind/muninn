@@ -228,7 +228,8 @@ export function findWiki(
  * The wikis a bot's wiki read tools reach: its own `wikiDir` entry, plus every
  * `WIKI_EXTRA` entry pinned to it as synthesis bot (names compared ignoring
  * case). A root `isReadonlyRoot` matches is left out: `WIKI_READONLY_ROOTS`
- * promises it is never sent to a model.
+ * promises it is never sent to a model (`src/answer-sources/` has the one
+ * exception).
  */
 export function botWikis(
   registry: readonly WikiRegistryEntry[],

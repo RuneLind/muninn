@@ -30,6 +30,8 @@ export { LENSES, parseDefaultLens, parseLens, parseWikiDefaultLens, type Lens, t
  *  size line): on screen, but not in the page's source, so a selection sent
  *  to Explain or fact-check leaves it out. */
 export const READER_ONLY_ATTR = "data-reader-only";
+/** On the root for one `toString()` (`readerSelectionText`): takes the reader's additions out of layout. */
+export const READER_ONLY_OFF_CLASS = "reader-only-off";
 
 /** D23: the attribute on the «Oppfølging» block the page render drew above
  *  its place, and the comment's text at the place the source holds it. Discuss

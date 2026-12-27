@@ -25,6 +25,7 @@ src/hivemind/broker.ts 1
 src/scheduler/executor.ts 1
 src/serena/manager.ts 3
 src/summaries/frames.ts 1
+src/test/git-conflict.ts 3
 src/vimeo/whisper.ts 1
 src/voice/stt.ts 2
 src/voice/tts.ts 3

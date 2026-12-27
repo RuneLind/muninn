@@ -18,6 +18,8 @@ import { registerSummariesExportRoutes } from "./summaries-export.ts";
 import { registerSummariesPromptRoutes } from "./summaries-prompt.ts";
 import { registerSummariesRerunRoutes } from "./summaries-rerun.ts";
 import { registerFramesRoutes } from "./frames-routes.ts";
+import { registerSlideSearchRoutes } from "./slide-search-routes.ts";
+import { registerSlideVideoRoute } from "./slide-video-route.ts";
 import { registerSummariesContextRoutes } from "./summaries-context.ts";
 import { registerSummariesFactcheckRoutes } from "./summaries-factcheck.ts";
 import { registerSummariesFactcheckWritebackRoutes } from "./summaries-factcheck-writeback.ts";
@@ -210,6 +212,7 @@ export function registerSummariesRoutes(
   // Production reads the real root; a test calls `registerFramesRoutes`
   // directly with a temp one.
   registerFramesRoutes(app, config);
+  registerSlideVideoRoute(app, config, registerSlideSearchRoutes(app, config));
 
   // The doc panel's right-rail context: Same story this week (one search
   // across every summary source) and In your wiki (the doc's source proposals).

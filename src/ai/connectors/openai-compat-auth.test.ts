@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { createAuthorizer } from "./openai-compat-auth.ts";
-import { OpenAiCompatHttpError } from "./openai-compat-stream.ts";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { createAuthorizer, withTimeLimit } from "./openai-compat-auth.ts";
+import { ModelTimeoutError, OpenAiCompatHttpError } from "./openai-compat-errors.ts";
 import { VertexTokenProvider, type VertexAccessToken } from "../vertex-access.ts";
 
 const VERTEX_URL = "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi";
@@ -119,4 +119,24 @@ describe("vertex authorizer", () => {
     )).toThrow(/global/);
     expect(issued()).toBe(0);
   });
+});
+
+test("a limit that has passed already is an error at once, however long the token takes", async () => {
+  const slow = { headers: () => new Promise<never>(() => {}), refreshAfterFailure: () => false };
+  const failed = await withTimeLimit(slow, AbortSignal.abort(), 50).headers().then(() => null, (e: unknown) => e);
+  expect(failed).toEqual(new ModelTimeoutError(50));
+});
+
+test("a token fetch that fails before the limit fails at once, and leaves no listener on the limit", async () => {
+  const stop = new AbortController().signal;
+  const added = spyOn(stop, "addEventListener");
+  const removed = spyOn(stop, "removeEventListener");
+  const failing = { headers: () => Promise.reject(new Error("no login")), refreshAfterFailure: () => false };
+  const failed = await Promise.race([withTimeLimit(failing, stop, 50).headers().catch((e: Error) => e.message), Bun.sleep(500)]);
+  expect(failed).toBe("no login");
+  const ok = { headers: async () => ({ a: "b" }), refreshAfterFailure: () => false };
+  expect(await withTimeLimit(ok, stop, 50).headers()).toEqual({ a: "b" });
+  await Bun.sleep(0);
+  expect(added).toHaveBeenCalledTimes(2);
+  expect(removed.mock.calls.map((c) => c[1])).toEqual(added.mock.calls.map((c) => c[1]));
 });

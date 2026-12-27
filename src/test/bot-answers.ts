@@ -1,0 +1,23 @@
+/** Twenty invented answers of a bot, with a heading after each kind of block, sums, lists, tables and quotes. */
+export const ANSWERS = [
+  "You may keep a book for three weeks.\n### Late returns\nA late book costs $1 a day.",
+  "## Opening hours\nThe library opens at nine.",
+  "- Bread\n- Buns\n\n## Baking days\n\nMonday and Friday.",
+  "| Size | Price |\n|---|---|\n| Small | $5 |\n\n### Pickup\nAt the desk.",
+  "```sql\nSELECT '$$3 \\times 4$$';\n```\n### What it does\nIt reads one row.",
+  "> Keep it dry.\n### Why\nPaper swells.",
+  "# One\n## Two\n### Three\nText.",
+  String.raw`$$0.25 \times 1{,}200 = \mathbf{300\,\text{kr}}$$`,
+  String.raw`A parcel costs $3 \times 4 = 12$ in all.`,
+  String.raw`$$\sqrt{16} \times 2$$ stays as written.`,
+  String.raw`$$\frac{40 + 20}{3} \le 21$$`,
+  "Between $5 and $10 a box.",
+  "Write `$3 \\times 4$` for a sum.",
+  "- The rule says:\n  > Keep it for three weeks.\n- Then bring it back.",
+  "1. First:\n\n   > Knock twice.\n\n2. Then wait.",
+  "- More than:\n  - > 21 days: a fee",
+  "**Yes.** See [the rules](https://example.com/rules) and *ask* at the desk.",
+  "One paragraph.\n\nAnother one,\nover two lines.",
+  "- [ ] Weigh it\n- [x] Seal it\n\n---\n\nDone.",
+  "<Callout tone=\"warn\" title=\"Fragile\">\n### Handle with care\nGlass inside.\n</Callout>",
+];

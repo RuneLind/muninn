@@ -35,9 +35,6 @@ export function tracesPromptModalStyles(): string {
        (a selection pass and a summary pass), so an unnamed modal is ambiguous. */
     .prompt-pass-label {
       font-size: 11px;
-      /* --text-muted, not --text-faint: measured against --bg-panel, faint is
-         2.50:1 (dark) / 2.62:1 (light) and dim 3.24 / 3.74, while muted is
-         5.26 / 4.94. At 11px this is the label least able to afford 2.5:1. */
       color: var(--text-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
@@ -232,7 +229,7 @@ export function tracesPromptModalStyles(): string {
 
     /* Current message highlight */
     .current-message-wrapper { margin-top: 8px; }
-    .current-message-label { font-size: 11px; font-weight: 600; color: var(--status-success); margin-bottom: 6px; }
+    .current-message-label { font-size: 11px; font-weight: 600; color: var(--ink-success); margin-bottom: 6px; }
     .current-message {
       border: 1px solid color-mix(in srgb, var(--status-success) 30%, transparent);
       background: color-mix(in srgb, var(--status-success) 5%, transparent);
@@ -506,6 +503,8 @@ export function tracesPromptModalScript(): string {
       { key: 'alerts', label: 'Alerts', marker: 'Recent proactive messages sent to user (last 24h):', color: 'alerts' },
       { key: 'alerts', label: 'Alerts', marker: 'Recent watcher alerts sent to user (last 24h):', color: 'alerts' },
     ];
+    // The user turn only: an older system prompt has this line under its own '## Channel Context' heading.
+    var CHANNEL_MARKER = { key: 'channel-context', label: 'Channel Context', marker: 'Recent messages in the channel/thread (for context):', color: 'slack' };
 
     function parseSystemSections(text) {
       var markers = [
@@ -589,7 +588,7 @@ export function tracesPromptModalScript(): string {
       }
       if (end < 0) return null;
       var body = text.slice(bodyStart, end);
-      var marked = parseMarkedSections(body, CONTEXT_MARKERS);
+      var marked = parseMarkedSections(body, CONTEXT_MARKERS.concat([CHANNEL_MARKER]));
       if (marked.sections.length === 0 || body.slice(0, marked.firstPos).trim() !== '') return null;
       return { sections: marked.sections, rest: text.slice(end + close.length) };
     }

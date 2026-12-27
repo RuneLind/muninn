@@ -232,17 +232,56 @@ test.beforeAll(async () => {
   await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${WIKI}`);
 });
 
-test.afterAll(async () => {
-  for (const p of [server, roServer, fake]) {
-    if (!p?.pid) continue;
-    try {
-      process.kill(-p.pid, "SIGTERM");
-    } catch {
-      p.kill("SIGTERM");
-    }
+/** Whether any process of the group `pid` leads is still there. */
+const groupAlive = (pid: number): boolean => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
   }
-  await sql?.end({ timeout: 2 });
-  if (scratch) await rm(scratch, { recursive: true, force: true });
+};
+
+/**
+ * Stops a spawned process and waits until its whole process group is gone: SIGTERM to the group, SIGKILL after
+ * `graceMs`, and no wait past twice that. The leader's exit is not enough: a muninn exits within about 0.1 s of
+ * SIGTERM without waiting for a running agent turn, whose CLI (a child in the same group) writes on after it
+ * (measured 0.3 s to 2.5 s more). `groupAlive` is also the check `afterAll` asserts, so a wrong answer from it
+ * passes both; a Linux container whose PID 1 reaps no orphans would read a zombie group as alive for the full wait.
+ */
+async function stopGroup(p: ChildProcess | undefined, graceMs = 5_000): Promise<void> {
+  const pid = p?.pid;
+  if (!pid) return;
+  const signal = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      // the group is gone
+    }
+  };
+  signal("SIGTERM");
+  const start = Date.now();
+  let killed = false;
+  while (groupAlive(pid) && Date.now() - start < 2 * graceMs) {
+    if (!killed && Date.now() - start >= graceMs) {
+      signal("SIGKILL");
+      killed = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+test.afterAll(async () => {
+  // An agent turn's CLI writes its project folder under `scratch` (the claude config) until it exits, and the last
+  // test returns while its turn still streams. Removing the folder while that CLI lived failed with ENOTEMPTY on CI,
+  // or left the folder behind when the write came after the removal. So every group is gone before the removal.
+  await Promise.all([server, roServer, fake].map((p) => stopGroup(p)));
+  try {
+    expect([server, roServer, fake].filter((p) => p?.pid && groupAlive(p.pid)).length).toBe(0);
+  } finally {
+    await sql?.end({ timeout: 2 });
+    if (scratch) await rm(scratch, { recursive: true, force: true });
+  }
 });
 
 test.beforeEach(async ({ page }) => {

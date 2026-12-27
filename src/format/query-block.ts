@@ -10,6 +10,7 @@
 import type { Block, CodeBlock } from "./markdown-ast.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";
 import { resolveEmbedRelPath } from "./embed.ts";
+import type { QuestionLanguage } from "./question-labels.ts";
 
 /** What the loader read for one `csv=`/`sql=` value. "Not found" and "outside
  *  the wiki root" are one reason, `unavailable`, so a page cannot tell them
@@ -46,8 +47,9 @@ export type PageFileKind = "csv" | "sql" | "yaml" | "diagram";
  *  replaces). Here so the pure renderer never imports the sanitizer. */
 export const DIAGRAM_ID_MARK = "__dgm-id__";
 /** The archify JSON suffixes, one per diagram flavor. Never bare `.json`. */
-export const DIAGRAM_SUFFIXES = [".architecture.json", ".workflow.json", ".lifecycle.json"] as const;
-export type DiagramFlavor = "architecture" | "workflow" | "lifecycle";
+export const DIAGRAM_FLAVORS = ["architecture", "workflow", "lifecycle", "dataflow", "sequence"] as const;
+export type DiagramFlavor = (typeof DIAGRAM_FLAVORS)[number];
+export const DIAGRAM_SUFFIXES = DIAGRAM_FLAVORS.map((f) => `.${f}.json` as const);
 export const PAGE_FILE_KIND_EXTENSIONS: Readonly<Record<PageFileKind, readonly string[]>> = {
   csv: [".csv"],
   sql: [".sql"],
@@ -85,9 +87,7 @@ export function pageFileExtension(p: string): string {
 /** The flavor a `<Diagram src=>` value names by its suffix, or null. */
 export function diagramFlavor(ref: string): DiagramFlavor | null {
   const ext = pageFileExtension(ref);
-  if (ext === ".architecture.json") return "architecture";
-  if (ext === ".workflow.json") return "workflow";
-  return ext === ".lifecycle.json" ? "lifecycle" : null;
+  return DIAGRAM_FLAVORS.find((f) => ext === `.${f}.json`) ?? null;
 }
 
 /** The HTML sibling of a diagram file: the kind suffix dropped, `.html` added
@@ -318,6 +318,11 @@ export function queryResultLine(q: QueryAttrs): string {
 }
 
 export const CASEBOARD_NO_SRC = "CaseBoard without src";
+/** The same for a `view="limit"` board, in the reader and in lint check 13. */
+export const CASE_LIMIT_NO_SRC: Record<QuestionLanguage, string> = {
+  en: "src= is missing: the file with the cases",
+  no: "src= mangler: filen med sakene",
+};
 export const DIAGRAM_NO_SRC = "Diagram without src";
 export const STEPS_NO_SRC = "Steps without src";
 

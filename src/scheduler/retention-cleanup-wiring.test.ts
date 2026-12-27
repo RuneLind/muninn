@@ -10,11 +10,18 @@ import { readFile } from "node:fs/promises";
 const INDEX = "src/index.ts";
 
 describe("src/index.ts: retention cleanup wiring", () => {
-  test("the cleanup starts at top level, so on every profile and without a Telegram bot", async () => {
+  test("the cleanup starts at top level, so on every profile and without a Telegram bot, and logs its boot line", async () => {
     const text = await readFile(INDEX, "utf8");
     // Unindented: a call inside any `if (…)` block or the scheduler's setTimeout would be indented.
-    expect(text).toMatch(/^if \(startRetentionCleanup\(config\)\) \{$/m);
+    expect(text).toMatch(/^if \(startRetentionCleanup\(config\)\) \{\n  log\.info\("\{line\}", \{ line: retentionCleanupBootLine\(config\) \}\);\n\}$/m);
     expect(text.indexOf("startRetentionCleanup(config)")).toBeGreaterThan(text.indexOf("await setupLogging("));
+  });
+
+  test("each chat-text warning is logged once, after the start", async () => {
+    const text = await readFile(INDEX, "utf8");
+    const warn = text.search(/^for \(const line of chatTextRetentionWarnings\(config, config\.schedulerEnabled\)\) log\.warn\("\{line\}", \{ line \}\);$/m);
+    expect(warn).toBeGreaterThan(text.indexOf("startRetentionCleanup(config)"));
+    expect(text.split("chatTextRetentionWarnings(").length - 1).toBe(1);
   });
 
   test("shutdown stops the timers first and awaits the stop before closing the pool", async () => {
@@ -39,6 +46,14 @@ describe("src/index.ts: retention cleanup wiring", () => {
     expect(stop).toBeGreaterThan(shutdown);
     expect(awaited).toBeGreaterThan(stop);
     expect(text.indexOf("await closeDb(", shutdown)).toBeGreaterThan(awaited);
+  });
+
+  test("shutdown stops the checks of answers before its first wait, so none starts while it waits for the rest", async () => {
+    const text = await readFile(INDEX, "utf8");
+    const shutdown = text.slice(text.indexOf("async function shutdown()"));
+    const stop = shutdown.search(/^  sourceCheckQueue\.stop\(\);$/m);
+    expect(stop).toBeGreaterThan(-1);
+    expect(stop).toBeLessThan(shutdown.search(/\bawait /));
   });
 
   test("shutdown closes the pool with a timeout, so a statement blocked on a lock cannot hold the exit", async () => {

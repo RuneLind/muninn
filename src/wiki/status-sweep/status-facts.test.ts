@@ -301,16 +301,19 @@ describe("PRs whose lookup failed", () => {
 
 // Class check (round 3 on these lines): every failed lookup the sweep records is classified once —
 // kind × whether this row holds the PR × the list it is under — and the run line and the row's PR
-// lines read only that class. The table is the cross product, plus failure texts outside the three forms.
+// lines read only that class. The table is the cross product over the sweep's own texts, plus other texts.
 describe("the facts text's failed lookups, by class", () => {
   const GRAMMAR = { owner: "example", aliases: { app: "app" }, noProd: [] };
   const PAGE = "---\ntitle: Ferry plan\nplan_status: in-flight\nstatus_date: 2026-11-01\nowns: [TEST-11]\n---\n\n# Ferry plan\n\nexample/app#23 is the change.\n";
   const ID = "example/app#23";
-  // The sweep's own failure texts: sweep.ts `getPR` ("gh pr view failed: <gh error>") and sweep-lib.ts `prodState` (a release list or compare).
+  // The sweep's own failure texts: sweep.ts `getPR` ("gh pr view failed: <gh error>"), sweep-lib.ts `prodState` (a release list
+  // or compare) and sweep.ts `lostMergeSha` (claude-skills #55: for a merged PR GitHub records no merge commit for, the read of
+  // its base branch's commits failed or answered something that is no commit list; a commit that is merely not found is no failure).
   const KINDS = [
     { kind: "not found", failure: "gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 23. (repository.pullRequest)" },
     { kind: "failed to answer", failure: "gh pr view failed: error connecting to api.github.com" },
     { kind: "release", failure: "compare 0123456789...v1.4.0 in example/app failed" },
+    { kind: "release", failure: "merge commit lookup on main in example/app failed" },
   ] as const;
   type Kind = (typeof KINDS)[number]["kind"];
   const IN_ROW = [true, false] as const;
@@ -363,20 +366,24 @@ describe("the facts text's failed lookups, by class", () => {
   };
 
   const CELLS = KINDS.flatMap(({ kind, failure }) => IN_ROW.flatMap((inRow) => LISTS.map((list) => ({ kind, failure, inRow, list }))));
-  test("the table is the cross product: 3 kinds × in the row or not × missing or kept", () => {
-    expect(CELLS).toHaveLength(12);
+  test("the table is the cross product: 4 texts of 3 kinds × in the row or not × missing or kept", () => {
+    expect(CELLS).toHaveLength(16);
+    expect(new Set(KINDS.map((k) => k.kind)).size).toBe(3);
   });
   for (const c of CELLS) {
-    test(`${c.kind}, ${c.inRow ? "in the row" : "not in the row"}, under ${c.list}`, () => check(c.kind, c.failure, c.inRow, c.list));
+    test(`${c.kind} («${c.failure.slice(0, 20)}…»), ${c.inRow ? "in the row" : "not in the row"}, under ${c.list}`, () => check(c.kind, c.failure, c.inRow, c.list));
   }
-  // Texts outside the three recognised forms: the sweep's fallback, and anything unrecognised, read as «failed to answer».
+  // Other texts. The sweep's fallback and anything unrecognised read as «failed to answer»; the release list's text is a
+  // release lookup; a text that only resembles the merge commit lookup's (more after «failed», more before «merge») is unrecognised.
   const EXTRA: { kind: Kind; failure: string }[] = [
     { kind: "failed to answer", failure: "the network ate it" },
     { kind: "failed to answer", failure: "gh pr view failed" },
     { kind: "release", failure: "release list for example/app failed" },
+    { kind: "failed to answer", failure: "merge commit lookup on main in example/app failed: HTTP 502" },
+    { kind: "failed to answer", failure: "the merge commit lookup on main in example/app failed" },
   ];
   for (const c of EXTRA) {
-    test(`an outside text «${c.failure}» reads as ${c.kind}`, () => {
+    test(`the text «${c.failure}» reads as ${c.kind}`, () => {
       check(c.kind, c.failure, false, "missing");
       check(c.kind, c.failure, true, "kept");
     });

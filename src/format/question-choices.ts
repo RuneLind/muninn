@@ -51,6 +51,9 @@ function plainInline(md: string): string {
     .trim();
 }
 
+/** A line that is one lettered choice. */
+export const CHOICE_ROW_RE = /^\s*[-*]\s+\*\*(.+?)(?:\s+[—–-]\s+(.+?))?(?::\*\*|\*\*:)\s*(.*)$/;
+
 /**
  * The body's choice rows and recommendation, or null when the body is not in that
  * shape: no rows, row letters other than `choices` (same set, same order), or
@@ -60,7 +63,6 @@ function plainInline(md: string): string {
  * between the question line and the first row.
  */
 export function parseQuestionChoices(body: string, choices: readonly string[]): QuestionChoices | null {
-  const row = /^\s*[-*]\s+\*\*(.+?)(?:\s+[—–-]\s+(.+?))?(?::\*\*|\*\*:)\s*(.*)$/;
   const rec = /^\*\*(?:Recommendation|Anbefaling):\s*(.+?)\.?\*\*\s*(.*)$/;
   const lines = splitQuestionLine(body).rest.split("\n");
   const rows: QuestionChoiceRow[] = [];
@@ -68,7 +70,7 @@ export function parseQuestionChoices(body: string, choices: readonly string[]): 
   let recommendation: QuestionChoices["recommendation"] = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const r = recommendation ? null : row.exec(line);
+    const r = recommendation ? null : CHOICE_ROW_RE.exec(line);
     if (r) {
       rows.push({ letter: r[1]!.trim(), label: (r[2] ?? "").trim(), why: r[3]!.trim() });
       continue;

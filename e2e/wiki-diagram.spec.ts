@@ -19,7 +19,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
@@ -232,6 +232,27 @@ const HOSTILE_HTML =
   `</svg></body></html>`;
 const HOSTILE_JSON = { meta: { title: "Hostile map" }, components: [{ id: "a", label: "A", type: "frontend" }] };
 
+/**
+ * A dataflow and a sequence as archify draws them: `e2e/fixtures/archify/`
+ * holds two synthetic JSON files and the one `<svg>` of the HTML archify
+ * rendered from each (`archify render <type> x.json x.html`, the slice kept,
+ * the 700 KB viewer dropped).
+ */
+const FIXTURES = path.join(REPO_ROOT, "e2e", "fixtures", "archify");
+const FLAVORS_REL = "flows/flavors.mdx";
+const FLAVORS_PAGE = [
+  "---",
+  "title: Flavors",
+  "---",
+  "",
+  "# Flavors",
+  "",
+  '<Diagram src="./pipe.dataflow.json" />',
+  "",
+  '<Diagram src="./call.sequence.json" />',
+  "",
+].join("\n");
+
 let server: ChildProcess | undefined;
 let root = "";
 
@@ -255,6 +276,13 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, HOSTILE_REL), HOSTILE_PAGE, "utf8");
   await writeFile(path.join(root, "flows", "hostile.architecture.json"), JSON.stringify(HOSTILE_JSON), "utf8");
   await writeFile(path.join(root, "flows", "hostile.html"), HOSTILE_HTML, "utf8");
+  await writeFile(path.join(root, FLAVORS_REL), FLAVORS_PAGE, "utf8");
+  for (const name of ["pipe", "call"]) {
+    const json = name === "pipe" ? "pipe.dataflow.json" : "call.sequence.json";
+    await copyFile(path.join(FIXTURES, json), path.join(root, "flows", json));
+    const svg = await readFile(path.join(FIXTURES, `${name}.svg`), "utf8");
+    await writeFile(path.join(root, "flows", `${name}.html`), `<!doctype html><html><head><title>x</title></head><body>${svg}</body></html>`, "utf8");
+  }
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
     env: {
@@ -349,6 +377,62 @@ test.describe("Wiki reader: Diagram", () => {
       await expect(arch(page).locator(".dgm-svg svg")).toBeVisible();
     });
   }
+});
+
+test.describe("Wiki reader: a dataflow and a sequence Diagram", () => {
+  const flow = (page: Page) => page.locator(".wiki-article figure.dgm-dataflow");
+  const seq = (page: Page) => page.locator(".wiki-article figure.dgm-sequence");
+  for (const scheme of ["dark", "light"] as const) {
+    test(`${scheme}: drawn inline in reader tokens, views as buttons, the text form per kind`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(FLAVORS_REL)}`);
+      await expect(page.locator(".wiki-article figure.dgm .dgm-svg svg")).toHaveCount(2);
+      expect(await page.locator(".wiki-article iframe").count()).toBe(0);
+      for (const fig of [flow(page), seq(page)]) {
+        await expect(fig.locator(".dgm-svg svg")).toBeVisible();
+        // The archify classes take the reader's tokens: a node box is filled, not default black.
+        expect(await fig.locator(".dgm-svg rect.c-backend").first().evaluate((e) => getComputedStyle(e).fill)).not.toBe("rgb(0, 0, 0)");
+        expect(await fig.locator(".dgm-svg rect.c-backend").first().evaluate((e) => getComputedStyle(e).stroke)).toBe(await token(page, "--status-success"));
+      }
+      await expect(flow(page).locator(".dgm-views button")).toHaveText(["All", "Intake", "Reports"]);
+      await expect(seq(page).locator(".dgm-views button")).toHaveText(["All", "Check", "Store"]);
+      const sections = (fig: ReturnType<typeof flow>) =>
+        fig.locator(".dgm-text").evaluate((t) => Array.from(t.querySelectorAll(".dgm-text-h")).map((h) => [h.textContent, Array.from(h.nextElementSibling!.querySelectorAll("li")).map((li) => li.textContent)]));
+      expect(await sections(flow(page))).toEqual([
+        ["Intake", ["Shop"]],
+        ["Queue", ["Order queue"]],
+        ["Store", ["Warehouse"]],
+        ["Read", ["Reports"]],
+        ["Flows", ["Shop → Order queue (order)", "Order queue → Warehouse (rows, PII)", "Warehouse → Reports (daily totals)"]],
+        ["Views", ["Intake: Orders enter through the queue."]],
+      ]);
+      expect(await sections(seq(page))).toEqual([
+        ["Participants", ["Web — browser", "Order API", "Orders DB"]],
+        ["Check", ["Web → Order API (POST /orders)", "Order API → Web (400 if invalid)"]],
+        ["Store", ["Order API → Orders DB (INSERT order) — one transaction", "Orders DB → Order API (id)"]],
+        ["Messages", ["Order API → Web (201 Created)"]],
+        ["Views", ["Check: The API rejects a bad order before it stores anything."]],
+      ]);
+    });
+  }
+
+  test("a view dims the participants and messages outside its focus in archify's own drawing", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(FLAVORS_REL)}`);
+    await seq(page).locator(".dgm-views button", { hasText: "Store" }).click();
+    const dims = await dimmed(page, seq(page));
+    expect(dims).toContain("web");
+    expect(dims).not.toContain("api");
+    expect(dims).not.toContain("db");
+    expect(dims).toContain("api>web");
+    expect(dims).not.toContain("api>db");
+    await flow(page).locator(".dgm-views button", { hasText: "Intake" }).click();
+    const flowDims = await dimmed(page, flow(page));
+    expect(flowDims).toEqual(expect.arrayContaining(["warehouse", "report"]));
+    expect(flowDims).not.toContain("shop");
+    await expect(flow(page).locator(".dgm-note:not([hidden])")).toHaveText("Orders enter through the queue.");
+  });
 });
 
 /** WCAG contrast of every label against what is drawn behind it: the last

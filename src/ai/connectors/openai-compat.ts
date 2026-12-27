@@ -8,23 +8,27 @@ import { recordToolSpan } from "./tool-span.ts";
 import { callTool } from "../mcp-tool-caller.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { getLog } from "../../logging.ts";
-import { doStreamRequest, type StreamResult } from "./openai-compat-stream.ts";
+import { loggedError, loggedText } from "../../observability/logged-error.ts";
+import { doStreamRequest } from "./openai-compat-stream.ts";
 import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
-import { createAuthorizer, requestWithRefresh } from "./openai-compat-auth.ts";
+import { TurnRetry } from "./openai-compat-retry.ts";
+import { createAuthorizer, withTimeLimit } from "./openai-compat-auth.ts";
 import { optionalEnvInt } from "../../config.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
 import { refuseFencedSurface, refuseMcpToolsSurface } from "../tool-surface.ts";
 
 const log = getLog("ai", "openai-compat");
 
-const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_TOOL_TURNS = 50;
+/** Requests left, the answer included, when the model is told to finish its lookups. */
+const WRAP_UP_REQUESTS_LEFT = 5;
+/** The whole answer when the last request brought no answer (`model-bench/spec.ts` matches it). */
+const EXCEEDED_ANSWER = "(Exceeded maximum tool call turns)";
 
 type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> }
+  | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown }> }
   | { role: "tool"; tool_call_id: string; content: string };
 
 // ── Main entry point ─────────────────────────────────────────────
@@ -59,14 +63,7 @@ export async function executePrompt(
   // before every request: a Vertex access token expires inside a long thread.
   const authorizer = createAuthorizer(baseUrl, botConfig.name);
 
-  // Safe to re-send: `doStreamRequest` throws on a non-2xx BEFORE reading the
-  // body, so a refused request has emitted no `text_delta` to replay. It nests
-  // inside the empty-response retry loop below, so the ceiling on requests per
-  // TURN is `MAX_RETRIES + 1` × 2 = 8 — reachable only against a server that
-  // both 401s and returns empty streams, which is neither Vertex nor LM Studio.
-  const requestWithAuth = (body: Record<string, unknown>): Promise<StreamResult> =>
-    requestWithRefresh(authorizer, (headers) =>
-      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress));
+  const retry = new TurnRetry(botConfig.name, timeoutMs, onProgress);
 
   // For thinking models (Qwen3 etc.), max_tokens covers both thinking + answer.
   const maxTokens = botConfig.thinkingMaxTokens && botConfig.thinkingMaxTokens > 0
@@ -97,6 +94,20 @@ export async function executePrompt(
   // ── Agent loop: send → tool_calls? → execute → send again ──
   for (let turn = 0; turn < maxToolTurns; turn++) {
     turnCount++;
+    // The last request may not call tools, so a long search ends in an answer
+    // and not in EXCEEDED_ANSWER. `turn > 0`: a limit of 1 leaves the prompt as it is.
+    const requestsLeft = maxToolTurns - turn;
+    const isLastRequest = requestsLeft === 1 && openaiTools.length > 0;
+    if (turn > 0 && openaiTools.length > 0 && (isLastRequest || requestsLeft === WRAP_UP_REQUESTS_LEFT)) {
+      // Its own `user` message: at the end of the last tool result, gemini-4-neon
+      // ignored `tool_choice: "none"` and called a tool in 8 of 8 runs (0 of 8 this way).
+      messages.push({ role: "user", content: toolLimitNotice(requestsLeft) });
+      log.warn("Tool limit near: {left} of {max} requests left", {
+        botName: botConfig.name,
+        left: requestsLeft,
+        max: maxToolTurns,
+      });
+    }
 
     const body: Record<string, unknown> = {
       model,
@@ -105,42 +116,25 @@ export async function executePrompt(
       stream_options: { include_usage: true },
       max_tokens: maxTokens,
       ...(openaiTools.length > 0 ? { tools: openaiTools } : {}),
+      ...(isLastRequest ? { tool_choice: "none" } : {}),
     };
 
-    // Retry loop for empty responses from LM Studio
-    let streamResult: StreamResult | null = null;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      streamResult = await requestWithAuth(body);
+    const stop = AbortSignal.timeout(timeoutMs);
+    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), async (headers) => {
+      const reply = await doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress, stop);
+      if (!botConfig.toolsDisabled || !reply.calledTool) return reply;
+      // Text beside a call is narration or reasoning, not an answer, so the reply is
+      // empty and `round` asks again. The call is the model's text: its name stays out of the log.
+      log.warn("The model called a tool in a run without tools; the reply counts as empty", { botName: botConfig.name });
+      return { ...reply, resultText: "", toolCalls: [] };
+    }, stop);
 
-      const hasContent = streamResult.resultText.trim() || streamResult.toolCalls.length > 0;
-      if (hasContent || attempt === MAX_RETRIES) {
-        if (attempt > 0 && hasContent) {
-          log.info("Succeeded on attempt {attempt}", {
-            botName: botConfig.name,
-            attempt: attempt + 1,
-          });
-        }
-        break;
-      }
-
-      log.warn(
-        "Empty response from server (attempt {attempt}/{max}, retrying in {delay}ms)",
-        {
-          botName: botConfig.name,
-          attempt: attempt + 1,
-          max: MAX_RETRIES + 1,
-          delay: RETRY_DELAY_MS,
-        },
-      );
-      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    }
-
-    lastTurnInputTokens = streamResult!.inputTokens;
+    lastTurnInputTokens = streamResult.inputTokens;
     totalInputTokens += lastTurnInputTokens;
-    totalOutputTokens += streamResult!.outputTokens;
-    totalApiMs += streamResult!.apiMs;
-    if (streamResult!.reportedModel !== model) {
-      reportedModel = streamResult!.reportedModel;
+    totalOutputTokens += streamResult.outputTokens;
+    totalApiMs += streamResult.apiMs;
+    if (streamResult.reportedModel !== model) {
+      reportedModel = streamResult.reportedModel;
     }
     onProgress?.({
       type: "usage_progress",
@@ -150,7 +144,7 @@ export async function executePrompt(
     });
 
     // No tool calls → we have the final answer
-    if (streamResult!.toolCalls.length === 0) {
+    if (streamResult.toolCalls.length === 0) {
       const wallClockMs = performance.now() - wallStart;
       log.info(
         "Completed in {durationMs}ms ({turns} turns, model: {model}, in: {inputTokens}, out: {outputTokens})",
@@ -165,7 +159,7 @@ export async function executePrompt(
       );
 
       return {
-        result: streamResult!.resultText,
+        result: isLastRequest && !streamResult.resultText.trim() ? EXCEEDED_ANSWER : streamResult.resultText,
         costUsd: 0,
         durationMs: Math.round(wallClockMs),
         durationApiMs: Math.round(totalApiMs),
@@ -179,19 +173,24 @@ export async function executePrompt(
       };
     }
 
+    // The server ignored `tool_choice`. No request is left to read a result, and
+    // text beside a call is narration or reasoning, not an answer.
+    if (isLastRequest) break;
+
     // Model wants to call tools — add assistant message with tool_calls
     messages.push({
       role: "assistant",
-      content: streamResult!.resultText || null,
-      tool_calls: streamResult!.toolCalls.map((tc) => ({
+      content: streamResult.resultText || null,
+      tool_calls: streamResult.toolCalls.map((tc) => ({
         id: tc.id,
         type: "function" as const,
         function: { name: tc.name, arguments: tc.arguments },
+        ...(tc.extraContent !== undefined ? { extra_content: tc.extraContent } : {}),
       })),
     });
 
     // Execute each tool call against MCP servers
-    for (const tc of streamResult!.toolCalls) {
+    for (const tc of streamResult.toolCalls) {
       const toolStart = performance.now();
       const displayName = formatToolDisplayName(tc.name);
       // Align input abbreviation with the SDK connectors: parse the model's raw
@@ -210,13 +209,15 @@ export async function executePrompt(
       onProgress?.({ type: "tool_start", id: tc.id, name: tc.name, displayName, input });
 
       let rawResult: unknown;
+      const serverName = toolServerMap.get(tc.name);
+      // A name no loaded server has can be any text the model wrote. A tool of a server that is down counts too.
+      const loggedTool = serverName ? tc.name : loggedText(tc.name);
       try {
-        const serverName = toolServerMap.get(tc.name);
         if (!serverName) {
           rawResult = { error: `Unknown tool: ${tc.name}` };
           log.warn("Model called unknown tool {tool}", {
             botName: botConfig.name,
-            tool: tc.name,
+            tool: loggedTool,
           });
         } else {
           const args = JSON.parse(tc.arguments);
@@ -226,8 +227,8 @@ export async function executePrompt(
         rawResult = { error: e instanceof Error ? e.message : String(e) };
         log.warn("Tool call {tool} failed: {error}", {
           botName: botConfig.name,
-          tool: tc.name,
-          error: e instanceof Error ? e.message : String(e),
+          tool: loggedTool,
+          error: loggedError(e),
         });
       }
 
@@ -246,6 +247,7 @@ export async function executePrompt(
         botName: botConfig.name,
         turn: activeTurn,
       });
+      if (!serverName) toolCall.unknown = true;
       const toolDurationMs = toolCall.durationMs;
 
       onProgress?.(toolEndEvent);
@@ -260,20 +262,20 @@ export async function executePrompt(
 
       log.info("Tool {tool} completed in {ms}ms", {
         botName: botConfig.name,
-        tool: tc.name,
+        tool: loggedTool,
         ms: toolDurationMs,
       });
     }
   }
 
-  // Exceeded max turns — return what we have
+  // The last request still brought tool calls.
   log.warn("Exceeded max tool turns ({max})", {
     botName: botConfig.name,
     max: maxToolTurns,
   });
   const wallClockMs = performance.now() - wallStart;
   return {
-    result: "(Exceeded maximum tool call turns)",
+    result: EXCEEDED_ANSWER,
     costUsd: 0,
     durationMs: Math.round(wallClockMs),
     durationApiMs: Math.round(totalApiMs),
@@ -285,6 +287,16 @@ export async function executePrompt(
     contextTokens: lastTurnInputTokens || undefined,
     toolCalls: trackedToolCalls.length > 0 ? trackedToolCalls : undefined,
   };
+}
+
+/** The message that tells the model how many requests it has left in this turn. */
+export function toolLimitNotice(requestsLeft: number): string {
+  const answer = "Answer my original request in the language and format it asks for, " +
+    "from what you have found, and say what you did not get to check. Do not mention this message.";
+  return requestsLeft <= 1
+    ? `[Tool status] The tool limit for this turn is reached, so you cannot call more tools. ${answer}`
+    : `[Tool status] You have ${requestsLeft - 1} rounds of tool calls left in this turn. ` +
+      `Make only the lookups the answer still needs, then stop. ${answer}`;
 }
 
 /**

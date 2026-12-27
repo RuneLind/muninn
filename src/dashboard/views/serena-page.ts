@@ -117,10 +117,10 @@ export async function renderSerenaPage(): Promise<string> {
       letter-spacing: 0.5px;
     }
     .status-badge.stopped { background: color-mix(in srgb, var(--text-disabled) 20%, transparent); color: var(--text-dim); }
-    .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--status-warning); }
+    .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); }
     .status-badge.indexing { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
-    .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--status-success); }
-    .status-badge.error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--status-error); }
+    .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
+    .status-badge.error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--ink-error); }
 
     .instance-link {
       color: var(--accent-light);
@@ -131,7 +131,7 @@ export async function renderSerenaPage(): Promise<string> {
 
     .instance-error {
       font-size: 11px;
-      color: var(--status-error);
+      color: var(--ink-error);
       margin-top: 4px;
       max-width: 500px;
       overflow: hidden;
@@ -158,12 +158,12 @@ export async function renderSerenaPage(): Promise<string> {
     .btn:disabled { opacity: 0.4; cursor: default; }
     .btn-start {
       background: color-mix(in srgb, var(--status-success) 20%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
     }
     .btn-start:hover:not(:disabled) { background: color-mix(in srgb, var(--status-success) 35%, transparent); }
     .btn-stop {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
     }
     .btn-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--status-error) 30%, transparent); }
     .btn-index {

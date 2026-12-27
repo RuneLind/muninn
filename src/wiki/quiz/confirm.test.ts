@@ -214,6 +214,18 @@ describe("applyQuizExport", () => {
     expect(again.files[0]!.changed).toBe(false);
   });
 
+  test("D17: a fag «usikker» with no pick counts for nothing: no picks entry of its own, no key from it", () => {
+    const text = bankText([quizBlock({ id: "d", fagDecides: true })]);
+    const unsure: RowSpec = { id: "d", verdict: "usikker" };
+    // One pick beside two no-pick rows: one author, never three, and no KEY READY.
+    const res = apply(text, exportFor(text, [{ id: "d", option: 1 }, unsure, unsure]));
+    expect(question(res.files[0]!.text, "d").picks.map((p) => [(p as { option: string }).option, (p as { authors: string }).authors])).toEqual([["B", "1"]]);
+    expect(res.notes.join("\n")).toContain("one author picked B");
+    // Only no-pick rows: nothing written.
+    const only = apply(text, exportFor(text, [unsure, unsure]));
+    expect([only.files[0]!.changed, only.counts.picks]).toEqual([false, 0]);
+  });
+
   test("D9: a differing pick goes to Rune, no key", () => {
     const text = bankText([quizBlock({ id: "d", fagDecides: true })]);
     const res = apply(text, exportFor(text, [{ id: "d", option: 1 }, { id: "d", option: 1 }, { id: "d", option: 0 }]));

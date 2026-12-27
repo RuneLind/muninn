@@ -7,7 +7,7 @@
  * watcher (report-only) and the `/api/wiki/linter-findings` route both call
  * `lintWiki`.
  *
- * Fifty-one check keys, each finding `{ check, relPath, message, detail?, line?, severity?, fix? }`:
+ * Fifty-six check keys, each finding `{ check, relPath, message, detail?, line?, severity?, fix? }`:
  *  1. broken-link    — [[wikilink]] / relative .md link that resolves to no page.
  *  2. orphan         — a page with no inbound links (reserved files discounted as
  *                      both subjects and sole-linkers).
@@ -55,6 +55,13 @@
  *                      or a `questions_to:` written as a block list, which
  *                      `parseFrontmatter` does not read. Rules:
  *                      `src/format/question.ts`.
+ * 10b. question-no-lane / question-no-recommendation / question-no-card — the
+ *                      card shape: an open `<Question>` no live waiting lane
+ *                      holds (`cardsOutsideWaitingLanes`, the reader's own
+ *                      D13 pre-pass), an open card decision triage shows
+ *                      no recommendation for (`cardRecommendation`), and, on a `proposed` or
+ *                      `in-flight` plan, an open `O`/`S` DecisionLog item
+ *                      with no card. Rules: `checkCardShape`.
  * 11. decision-first-sentence / status-row-long — the top of a report page:
  *                      a DecisionLog item whose first sentence (what the
  *                      Overview lens shows) runs over 160 chars, and a
@@ -77,7 +84,9 @@
  * 13. case-board-labels — a `<CaseBoard labels=>` entry whose key is not a
  *                      case status (`hold`, `wait`, `wrong`, `none`, `ok`), or
  *                      that has no `key:label` shape (the board ignores it
- *                      and shows the status), and a key given twice (D42).
+ *                      and shows the status), and a key given twice (D42); and
+ *                      a `view="limit"` board the reader cannot draw, or its
+ *                      attributes on a board with another view.
  * 14. state-outside-home / state-not-owner / state-owns-unread — volatile
  *                      state (a PR's, a release's, a Jira issue's) written
  *                      outside its home on a live report page, a home stating
@@ -93,7 +102,7 @@
  *                      that reads as no tag; a `<PageChain>` body that is not
  *                      a list of page links. Not culled. Rules:
  *                      `lint-components.ts`. `scripts/wiki-check.ts` runs it with checks
- *                      5, 6, 6b, 10, 11, 12, 13, 16, 17 and 18 (`checkPageText`).
+ *                      5, 6, 6b, 10, 10b, 11, 12, 13, 16, 17 and 18 (`checkPageText`).
  * 16. ledger-row-state / chain-close-conflict / plan-no-ledger — what the decision views
  *                      cannot draw: a PR ledger row whose state no rule reads
  *                      (the strip shows `unknown`), and a decision's «Lukker
@@ -173,6 +182,15 @@
  *                      `sister:` twin whose own `sister:` does not name the
  *                      page back (warnings). Silent without `deps.crossWiki`.
  *                      Rules: `lint-cross-wiki.ts`.
+ * 33. story          — on any page that is not culled, why the reader shows a
+ *                      `<Story>` as its two tables and not as a drawing
+ *                      (warning). Rules: `lint-story.ts`.
+ * 34. try-rule       — the same for a `<TryRule>`: why the reader shows the
+ *                      rule and its examples and no picture (warning). Rules:
+ *                      `lint-try-rule.ts`.
+ * 35. question-visit — the same for the visit in a `<Question>` card: why the
+ *                      reader shows its steps as a table, and wrong names under
+ *                      `Needs` (warning). Rules: `lint-visit.ts`.
  *
  * The store's index builder silently drops unresolved link targets
  * (`store.ts:389-399`), so broken-link recomputes resolution here from the raw
@@ -201,7 +219,7 @@ import {
   stripLineCodeSpans,
 } from "./core/wiki-integrate.ts";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
-import { stripLineCodeSpansKeepingLinks } from "./park-links.ts";
+import { parkLinksThenCodeSpans, stripLineCodeSpansKeepingLinks } from "./park-links.ts";
 import { checkSeries, SERIES_LINT_CHECKS, type LintFix } from "./lint-series.ts";
 import { checkDrift, driftContext, DRIFT_LINT_CHECKS } from "./lint-drift.ts";
 import { checkReportTop, checkTldr, REPORT_TOP_LINT_CHECKS } from "./lint-report-top.ts";
@@ -217,6 +235,9 @@ import { checkGlossaries, GLOSSARY_LINT_CHECKS } from "./lint-glossary.ts";
 import { checkTextDiagrams, TEXT_DIAGRAM_LINT_CHECKS } from "./lint-text-diagram.ts";
 import { checkDiagrams, DIAGRAM_LINT_CHECKS } from "./lint-diagram.ts";
 import { checkSteps, STEPS_LINT_CHECKS } from "./lint-steps.ts";
+import { checkStories, STORY_LINT_CHECKS } from "./lint-story.ts";
+import { checkTryRules, TRY_RULE_LINT_CHECKS } from "./lint-try-rule.ts";
+import { checkVisits, VISIT_LINT_CHECKS } from "./lint-visit.ts";
 import { checkSystemMapDrift, checkSystemMaps, SYSTEM_MAP_DRIFT_LINT_CHECKS, SYSTEM_MAP_LINT_CHECKS, type SystemMapPage } from "./lint-system-map.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { declaredEffortOf, effortHead, EFFORT_ID_RE, sameEffortName } from "./work-map/ids.ts";
@@ -225,20 +246,28 @@ import { checkCrossRefs, CROSS_REF_LINT_CHECKS, queryCardText, scanXrefPage, typ
 import { checkPlanFold, FOLD_LINT_CHECKS } from "./lint-fold.ts";
 import { CROSS_WIKI_LINT_CHECKS, crossWikiLint, type CrossWikiLintDeps } from "./lint-cross-wiki.ts";
 import { parseWorkMap } from "./work-map/schema.ts";
-import { COMPONENT_OPEN_RE, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
+import { COMPONENT_OPEN_RE, componentBlocks, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
 import {
   closeNearMisses,
   itemReopened,
   parseQuestionAttrs,
   parseQuestionPage,
   parseQuestionsTo,
+  decisionLogEntryLine,
+  QUESTION_ID_RE,
+  type DecisionLogEntry,
+  type QuestionPage,
   type QuestionState,
 } from "../format/question.ts";
 import { unclosedCards, type UnclosedCard } from "../format/question-unclosed.ts";
+import { cardRecommendation, triageQuestionPage } from "./card-recommendation.ts";
 import { normalizeRoleKey } from "../format/lane-roles.ts";
-import { CASE_STATUSES, parseCaseLabels } from "../format/case-board.ts";
+import { CASE_STATUSES, CASEBOARD_NONE, caseBoardWarnings, parseCaseBoard, parseCaseLabels } from "../format/case-board.ts";
+import { caseLimitAttrFault, readCaseLimit } from "../format/case-limit.ts";
+import { readCaseBoardView } from "../format/component-spec.ts";
+import { CASE_LIMIT_NO_SRC, lookupPageFile, pageFileFailureText, pageFileName } from "../format/query-block.ts";
 import type { Block } from "../format/markdown-ast.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { cardsOutsideWaitingLanes, formatWebHtml, type LaneCardSite } from "../web/web-format.ts";
 
 export const LINT_CHECKS = [
   "broken-link",
@@ -250,6 +279,9 @@ export const LINT_CHECKS = [
   "unrendered-fact-mark",
   "stem-collision",
   "question-block",
+  "question-no-lane",
+  "question-no-recommendation",
+  "question-no-card",
   "role-key",
   "case-board-labels",
   "effort-unknown",
@@ -267,6 +299,9 @@ export const LINT_CHECKS = [
   ...DIAGRAM_LINT_CHECKS,
   ...STEPS_LINT_CHECKS,
   ...SYSTEM_MAP_LINT_CHECKS,
+  ...STORY_LINT_CHECKS,
+  ...TRY_RULE_LINT_CHECKS,
+  ...VISIT_LINT_CHECKS,
   ...SYSTEM_MAP_DRIFT_LINT_CHECKS,
   ...STALE_LINT_CHECKS,
   ...GENRE_LINT_CHECKS,
@@ -278,10 +313,11 @@ export const LINT_CHECKS = [
 export type LintCheck = (typeof LINT_CHECKS)[number];
 
 /** The checks that read a page's own text, its relPath and the reader
- *  config's `roleKeys` (checks 5, 6, 6b, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20 and 26),
+ *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20, 26, 33, 34 and 35),
  *  and for check 15 the data files the page names ({@link pageTextFiles}). Check
- *  11's Tldr half reads `plan_status`, which the index parses from the page's
- *  own frontmatter ({@link readPlanStatus}). `lintWiki` runs them per page
+ *  11's Tldr half and check 10b's `question-no-card` read `plan_status`, which
+ *  the index parses from the page's own frontmatter ({@link readPlanStatus}).
+ *  `lintWiki` runs them per page
  *  through {@link checkPageText}, and `scripts/wiki-check.ts` runs the same
  *  function with no index. Not here: `stale-updated` and check 9 (drift):
  *  `stale-updated` and `draft-lane-stale` read the clock, and `checkDrift`
@@ -293,6 +329,9 @@ export const PAGE_TEXT_LINT_CHECKS = [
   "nested-annotation",
   "unrendered-fact-mark",
   "question-block",
+  "question-no-lane",
+  "question-no-recommendation",
+  "question-no-card",
   "decision-first-sentence",
   "status-row-long",
   "status-tones",
@@ -310,6 +349,9 @@ export const PAGE_TEXT_LINT_CHECKS = [
   ...DIAGRAM_LINT_CHECKS,
   ...STEPS_LINT_CHECKS,
   ...SYSTEM_MAP_LINT_CHECKS,
+  ...STORY_LINT_CHECKS,
+  ...TRY_RULE_LINT_CHECKS,
+  ...VISIT_LINT_CHECKS,
   ...GENRE_LINT_CHECKS,
 ] as const satisfies readonly LintCheck[];
 
@@ -640,7 +682,7 @@ function questionCloses(lines: readonly string[], fenced: readonly boolean[], i:
  * the frontmatter or a fence are skipped. Like the parser, an indented tag or
  * one inside an HTML comment counts.
  */
-function questionTagLines(lines: readonly string[]): QuestionTagLine[] {
+export function questionTagLines(lines: readonly string[]): QuestionTagLine[] {
   const fenced = fencedLineMask(lines);
   const out: QuestionTagLine[] = [];
   for (let i = frontmatterEndLine(lines); i < lines.length; i++) {
@@ -667,7 +709,7 @@ function questionTagLines(lines: readonly string[]): QuestionTagLine[] {
  * past its depth limit, say). On a page where every tag is a block this is
  * plain source order; a stray tag costs only the blocks sharing its id.
  */
-function questionLines(questions: readonly { id: string | null }[], tags: readonly QuestionTagLine[]): (number | undefined)[] {
+export function questionLines(questions: readonly { id: string | null }[], tags: readonly QuestionTagLine[]): (number | undefined)[] {
   const tagsById = new Map<string | null, number[]>();
   for (const t of tags) tagsById.set(t.id, [...(tagsById.get(t.id) ?? []), t.line]);
   const blocksById = new Map<string | null, number>();
@@ -779,6 +821,123 @@ function checkQuestions(page: PageRef, rawContent: string): LintFinding[] {
     const card = unclosed.get(q.id);
     if (card && !words.some((w) => w === "Answered" || w === "Besvart")) push(unclosedCardMessage(card), line);
   });
+  return findings;
+}
+
+/** The page body as the reader parses it for D13: frontmatter dropped and
+ *  every `[[…]]` parked as the reader's sentinel (`renderWikiHtml`), so an id
+ *  or a close written inside a link names nothing, as on the drawn page. */
+export function readerQuestionBody(rawContent: string): { text: string; links: string[] } {
+  return parkLinksThenCodeSpans(stripFrontmatter(rawContent), (i) => `\x00WIKIPAGELINK${i}\x00`, null);
+}
+
+/** {@link cardsNoLaneTakes} over a parse already made. */
+function laneSites(blocks: Block[], parsed: QuestionPage): LaneCardSite[] {
+  return cardsOutsideWaitingLanes(blocks, { states: parsed.states, duplicates: duplicateIds(parsed) });
+}
+
+const duplicateIds = (parsed: QuestionPage): Set<string> =>
+  new Set(parsed.questions.filter((q) => q.duplicate && q.id !== null).map((q) => q.id!));
+
+/**
+ * The open `<Question>` cards the reader draws outside every live waiting
+ * lane, in source order: `cardsOutsideWaitingLanes` (`web-format.ts`), the
+ * function the reader's own pre-pass calls, over the page as the reader parses
+ * it. Check 10b's `question-no-lane`; its parity test holds it to the HTML.
+ */
+export function cardsNoLaneTakes(rawContent: string): LaneCardSite[] {
+  if (!rawContent.includes("<Question")) return [];
+  const blocks = parseBlocks(readerQuestionBody(rawContent).text);
+  return laneSites(blocks, parseQuestionPage(blocks));
+}
+
+/** The plan statuses whose open questions should each have a card. */
+const CARD_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "in-flight"]);
+
+/**
+ * Check 10b — the card shape: an open `<Question>` no live waiting lane holds
+ * (`question-no-lane`, the reader's own D13 pre-pass), an open card decision
+ * triage shows no recommendation for (`question-no-recommendation`,
+ * `cardRecommendation` over triage's unparked parse), and, on a `proposed` or
+ * `in-flight` plan, an open `O`/`S` DecisionLog item with no card of its id
+ * (`question-no-card`, its line the one the parser read the entry from). "Open"
+ * is the state the card and check 10 read (`parseQuestionPage`), over the page
+ * as the reader parses it (links parked), one parse for all three findings.
+ */
+function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
+  const hasCard = rawContent.includes("<Question");
+  const wantsCards = page.plan_status !== undefined && CARD_PLAN_STATUSES.has(page.plan_status) && rawContent.includes("<DecisionLog");
+  if (!hasCard && !wantsCards) return [];
+  const { text: body, links } = readerQuestionBody(rawContent);
+  const blocks = parseBlocks(body);
+  const parsed = parseQuestionPage(blocks);
+  // The raw frontmatter lines, then the parked body: a link never spans a line,
+  // so line numbers hold and a tag's id reads as the parse reads it.
+  const rawLines = rawContent.split("\n");
+  const bodyLines = body.split("\n");
+  const frontLines = rawLines.length - bodyLines.length;
+  const lines = [...rawLines.slice(0, frontLines), ...bodyLines];
+  const findings: LintFinding[] = [];
+  // A message quotes an id or a choice as written: each parked link put back.
+  const unpark = (text: string) => text.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m);
+  const push = (check: LintCheck, message: string, line?: number) =>
+    findings.push({ check, relPath: page.relPath, message: unpark(message), ...(line ? { line } : {}) });
+  // A log entry's line: where the parser read it, in the body, moved past the frontmatter.
+  const entryLine = (e: DecisionLogEntry) => {
+    const at = decisionLogEntryLine(e);
+    return at === undefined ? undefined : frontLines + at + 1;
+  };
+  const isOpen = (id: string) => (parsed.states.get(id)?.kind ?? "open") === "open";
+  // Each card's line: the Nth card of an id on the Nth tag line carrying it.
+  const blockLines = questionLines(parsed.questions, questionTagLines(lines));
+  const linesById = new Map<string, (number | undefined)[]>();
+  parsed.questions.forEach((q, k) => {
+    if (q.id !== null) linesById.set(q.id, [...(linesById.get(q.id) ?? []), blockLines[k]]);
+  });
+
+  if (hasCard) {
+    const duplicates = duplicateIds(parsed);
+    for (const site of laneSites(blocks, parsed)) {
+      push(
+        "question-no-lane",
+        duplicates.has(site.id)
+          ? `open <Question id="${site.id}"> is in no waiting lane: the id is on more than one card, and the reader leaves each copy where it is written; remove or rename this copy`
+          : `open <Question id="${site.id}"> is in no waiting lane: no open item of a live <Lane kind="waiting"> names ${site.id}, so the card shows where it is written; name it in one (- **${site.id}** …)`,
+        linesById.get(site.id)?.[site.nth],
+      );
+    }
+    // Which cards are open is the reader's (the parked parse); whether one
+    // shows a recommendation is triage's, which reads the page unparked, so a
+    // choice and a recommendation written as the same link still match.
+    let triage: QuestionPage | undefined;
+    const seen = new Set<string>();
+    for (const q of parsed.questions) {
+      if (q.id === null || seen.has(q.id)) continue;
+      seen.add(q.id);
+      if (!isOpen(q.id)) continue;
+      triage ??= triageQuestionPage(rawContent).page;
+      if (cardRecommendation(triage, unpark(q.id)) !== null) continue;
+      const why = q.choices.length
+        ? `no **Recommendation:** or **Anbefaling:** in its body opens with one of its choices (${q.choices.join(", ")})`
+        : "it has no choices=, so no recommendation can name one";
+      push("question-no-recommendation", `open <Question id="${q.id}"> shows no recommendation: ${why}`, linesById.get(q.id)?.[0]);
+    }
+  }
+
+  if (wantsCards) {
+    const cards = new Set(parsed.questions.map((q) => q.id).filter((id): id is string => id !== null));
+    const seen = new Set<string>();
+    for (const e of parsed.entries) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      if (!QUESTION_ID_RE.test(e.id) || cards.has(e.id) || !isOpen(e.id)) continue;
+      push(
+        "question-no-card",
+        `open question ${e.id} in the DecisionLog has no <Question id="${e.id}"> card, so it cannot be answered on the page; add one, or close the item`,
+        entryLine(e),
+      );
+    }
+  }
   return findings;
 }
 
@@ -1137,16 +1296,21 @@ function checkRoleKeys(page: PageRef, rawContent: string, roleKeys: readonly str
  * that is not a case status, or an entry with no `key:label` shape. The board
  * ignores it and shows the status itself, so the finding names the entry and
  * the keys it may use. The line is the board's own tag line, off the parser.
+ *
+ * A `view="limit"` board whose picture the reader cannot draw is named here
+ * too, with the reader's own reason (`readCaseLimit`); without the file, only
+ * what the attributes say by themselves. On a board with another view, the
+ * attributes only that view reads are named once.
  */
-function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] {
-  if (!rawContent.includes("<CaseBoard") || !rawContent.includes("labels=")) return [];
+function checkCaseBoards(page: PageTextRef, rawContent: string, files?: LoadedPageFiles): LintFinding[] {
+  if (!rawContent.includes("<CaseBoard")) return [];
   const body = stripFrontmatter(rawContent);
   const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
   const findings: LintFinding[] = [];
   const walk = (bs: Block[]) => {
     for (const b of bs) {
       if (b.type !== "component") continue;
-      if (b.name === "CaseBoard" && b.attrs.labels !== undefined) {
+      if (b.name === "CaseBoard") {
         const line = b.line === undefined ? undefined : bodyAt + b.line + 1;
         const { bad, duplicates } = parseCaseLabels(b.attrs.labels);
         const messages = [
@@ -1155,6 +1319,8 @@ function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] 
               `<CaseBoard labels=> entry "${entry}" is not status:label with a status of ${CASE_STATUSES.join(", ")}; the board shows the status unlabelled`,
           ),
           ...duplicates.map((d) => `<CaseBoard labels=> key "${d.key}" is given more than once; the last label, "${d.label}", applies`),
+          ...caseLimitFaults(b.attrs, page.culled ? undefined : files),
+          ...unreadLimitAttrs(page, b.attrs),
         ];
         for (const message of messages) {
           findings.push({ check: "case-board-labels", relPath: page.relPath, message, ...(line ? { line } : {}) });
@@ -1167,14 +1333,48 @@ function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] 
   return findings;
 }
 
+/** Why the reader draws no `view="limit"` picture for a board, and what it
+ *  shows instead, as a finding's message; empty when it draws one. With no
+ *  `files` (a culled page's are not read), only what holds for any file. */
+function caseLimitFaults(attrs: Record<string, string>, files: LoadedPageFiles | undefined): string[] {
+  if (readCaseBoardView(attrs.view).value !== "limit") return [];
+  const src = (attrs.src ?? "").trim();
+  if (!src) return [`<CaseBoard view="limit">: ${CASE_LIMIT_NO_SRC.en}; the reader shows no rows`];
+  if (!files) {
+    const fault = caseLimitAttrFault(attrs);
+    return fault ? [`<CaseBoard view="limit">: ${fault.en}; the reader draws no picture`] : [];
+  }
+  const file = lookupPageFile(files, src, "yaml");
+  const board = file.ok ? parseCaseBoard(file.text) : null;
+  if (!board?.ok || board.total === 0) {
+    const said = board?.ok ? [CASEBOARD_NONE, ...caseBoardWarnings(board)].join(", ") : board?.reason;
+    const why = file.ok ? `${said}: ${pageFileName(src)}` : pageFileFailureText(file.reason, src, "Cases");
+    return [`<CaseBoard view="limit">: ${why}; the reader shows no rows`];
+  }
+  const read = readCaseLimit(board, attrs, "en");
+  return "fault" in read ? [`<CaseBoard view="limit">: ${read.fault.en}; the reader shows the rows alone`] : [];
+}
+
+/** The limit view's attributes on a board with another view, in one message.
+ *  None beside a misspelled `view=` where check 15 runs: it names that fault. */
+function unreadLimitAttrs(page: PageTextRef, attrs: Record<string, string>): string[] {
+  const view = readCaseBoardView(attrs.view);
+  if (view.value === "limit" || (view.fellBack && judgesComponents(page))) return [];
+  const names = ["number", "limit", "unit"].filter((k) => attrs[k] !== undefined).map((k) => `${k}=`);
+  if (names.length === 0) return [];
+  const [verb, them] = names.length === 1 ? ["is", "it"] : ["are", "them"];
+  return [`<CaseBoard>: ${names.join(", ").replace(/, ([^,]*)$/, " and $1")} ${verb} read only with view="limit"; the reader leaves ${them} out`];
+}
+
 /**
  * The {@link PAGE_TEXT_LINT_CHECKS} over one page, in `lintWiki`'s order.
  * Checks 5, 6 and 6b run on every page, reserved infra included: index.md is
  * where the truncated one-liners land, and log.md and index.md carry
  * [[links]] like any page. Check 10 runs on every page (a card's state is the
  * page's own business), 12 on a page with a role lane or a role-shaped
- * question target, 13 on a page with a labelled CaseBoard, 11's first half on a
- * page with a DecisionLog or StatusRows, 15 on an `.mdx` page that is not
+ * question target, 13 on a page with a CaseBoard, 11's first half on a
+ * page with a DecisionLog or StatusRows, 10b on a page with a `<Question>` or
+ * (its `question-no-card` half) a `proposed`/`in-flight` plan with a DecisionLog, 15 on an `.mdx` page that is not
  * culled, 11's Tldr half on an `.mdx` page that is a live report page or a
  * reference page and is not reserved or culled, 20 on a page outside
  * `archive/` and `plans/` that is not reserved or culled, and 26 on an `.mdx`
@@ -1191,14 +1391,15 @@ export function checkPageText(
     ...checkNestedAnnotation(page, content),
     ...checkUnrenderedFactMarks(page, content),
     ...checkQuestions(page, content),
+    ...checkCardShape(page, content),
     ...checkRoleKeys(page, content, roleKeys),
-    ...checkCaseBoardLabels(page, content),
+    ...checkCaseBoards(page, content, files),
     ...checkReportTop(page, content),
     ...checkDecisionChain(page, content),
   ];
   if (judgesComponents(page)) findings.push(...checkComponents(page.relPath, content, undefined, files), ...checkPageChains(page.relPath, content), ...checkCharts(page, content), ...checkRuleTrees(page, content), ...checkGlossaries(page, content), ...checkDiagrams(page, content, files), ...checkSteps(page, content, files), ...checkGenre(page, content, files));
-  // The reader draws a `<SystemMap>` on `.md` pages too, so its checks skip only culled pages.
-  if (!page.culled) findings.push(...checkSystemMaps(page, content));
+  // The reader draws a `<SystemMap>`, a `<Story>`, a `<TryRule>` and a card's visit on `.md` pages too, so their checks skip only culled pages.
+  if (!page.culled) findings.push(...checkSystemMaps(page, content), ...checkStories(page, content), ...checkTryRules(page, content), ...checkVisits(page, content));
   if (!reservedBasename(page.relPath) && !page.culled) findings.push(...checkTldr(page, content), ...checkTextDiagrams(page, content));
   return findings;
 }
@@ -1212,9 +1413,12 @@ export const judgesComponents = (page: Pick<PageTextRef, "relPath" | "culled">):
  *  check): every `<Query>` `csv=`/`sql=` and every `<CaseBoard>`/`<DeltaTable>`
  *  `src=`, not only a `<CaseBoard>`'s YAML, on every lint run. A file with no
  *  component name in it is read and not rendered. None for a page the check
- *  skips. */
+ *  skips, unless check 13 has a `view="limit"` board to judge there. */
 export async function pageTextFiles(root: string, page: Pick<PageTextRef, "relPath" | "culled">, content: string): Promise<LoadedPageFiles> {
-  return judgesComponents(page) ? loadPageFiles(root, page.relPath, content) : new Map();
+  const limitBoard = () =>
+    content.includes("<CaseBoard") && componentBlocks(parseBlocks(stripFrontmatter(content)), "CaseBoard").some((b) => readCaseBoardView(b.attrs.view).value === "limit");
+  const reads = judgesComponents(page) || (!page.culled && limitBoard());
+  return reads ? loadPageFiles(root, page.relPath, content) : new Map();
 }
 
 /** Checks 29 and 30 over the scanned pages: a page's neighbours are the pages

@@ -1,11 +1,30 @@
 import { test, expect, describe } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
+import { getDb } from "./client.ts";
 import { makeMessage } from "../test/fixtures.ts";
-import { saveMessage, getRecentMessages, getRecentAlerts, getSimMessages, getSimConversations } from "./messages.ts";
+import { saveMessage, getRecentMessages, getRecentAlerts, listAlertsSentAtOnce, getSimMessages, getSimConversations, getLastResponseMeta, type SaveMessageParams } from "./messages.ts";
 import { createThread } from "./threads.ts";
 import { ensureUser } from "./users.ts";
+import { cleanupOldTraces, saveSpan } from "./traces.ts";
 
 setupTestDb();
+
+test("the last response names its trace only while the trace has spans", async () => {
+  const traceId = crypto.randomUUID();
+  const messageId = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", role: "assistant", inputTokens: 10, traceId }));
+  const read = () => getLastResponseMeta("u1", "bot1");
+  // Tracing off: the row has an id, and no span was ever written.
+  expect(await read()).toMatchObject({ messageId, inputTokens: 10, traceId: undefined });
+  const span = (id: string) => saveSpan({ id: crypto.randomUUID(), traceId: id, name: "web_text", kind: "root", startedAt: new Date() });
+  await span(crypto.randomUUID());
+  expect((await read())!.traceId).toBeUndefined();
+  await span(traceId);
+  await span(traceId);
+  expect((await read())!.traceId).toBe(traceId);
+  await getDb()`UPDATE traces SET created_at = now() - interval '8 days'`;
+  await cleanupOldTraces(7);
+  expect(await read()).toMatchObject({ inputTokens: 10, traceId: undefined });
+});
 
 describe("messages", () => {
   test("saveMessage returns an id", async () => {
@@ -177,6 +196,19 @@ describe("messages", () => {
       expect(all.map((m) => m.content)).toEqual(["web msg", "slack msg", "tg msg"]);
     });
 
+    test("`webAnswer`: the bot's own answer to a web chat turn, and nothing else", async () => {
+      const say = (content: string, over: Partial<SaveMessageParams>) => saveMessage(makeMessage({ userId: "u1", botName: "bot1", platform: "web", role: "assistant", content, ...over }));
+      await say("answer", {});
+      await say("question", { role: "user" });
+      await say("alert", { source: "watcher:email" });
+      await say("wiki answer", { source: "wiki" });
+      await say("telegram answer", { platform: "telegram" });
+      await say("slack answer", { platform: "slack_dm" });
+      const all = await getSimMessages("u1", "bot1", "web", 50, undefined, true);
+      expect(all).toHaveLength(6);
+      expect(all.filter((m) => m.webAnswer).map((m) => m.content)).toEqual(["answer"]);
+    });
+
     test("allPlatforms without threadId returns all messages", async () => {
       await saveMessage(makeMessage({ userId: "u1", botName: "bot1", platform: "web", content: "w" }));
       await saveMessage(makeMessage({ userId: "u1", botName: "bot1", platform: "telegram", content: "t" }));
@@ -245,6 +277,23 @@ describe("messages", () => {
       expect(alerts).toHaveLength(2);
     });
 
+    test("photos of the best save stand in their place and do not count towards the limit", async () => {
+      const at = async (hoursAgo: number, source: string) => {
+        const id = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", source, content: `${source} ${hoursAgo}` }));
+        await getDb()`UPDATE messages SET created_at = now() - make_interval(hours => ${hoursAgo}) WHERE id = ${id}`;
+      };
+      const day: [number, string][] = [
+        [23, "watcher:best-save"], [22, "watcher:digest"], [20, "task:briefing"], [14, "watcher:best-save"], [13, "watcher:digest"],
+        [9, "watcher:email"], [3, "watcher:best-save"], [2, "watcher:digest"],
+      ];
+      await at(25, "watcher:best-save");
+      for (const [hoursAgo, source] of day) await at(hoursAgo, source);
+
+      const read = async (limit: number) => (await getRecentAlerts("u1", "bot1", 24, limit)).map((a) => a.content);
+      expect(await read(5)).toEqual(day.map(([h, source]) => `${source} ${h}`));
+      expect(await read(1)).toEqual(["watcher:best-save 23", "watcher:best-save 14", "watcher:best-save 3", "watcher:digest 2"]);
+    });
+
     test("scopes to the three proactive prefixes, not every non-NULL source", async () => {
       await saveMessage(makeMessage({ userId: "ap", botName: "bot1", source: "watcher:email", content: "w" }));
       await saveMessage(makeMessage({ userId: "ap", botName: "bot1", source: "task:briefing", content: "t" }));
@@ -257,4 +306,23 @@ describe("messages", () => {
       expect(alerts.map((a) => a.content).sort()).toEqual(["g", "t", "w"]);
     });
   });
+});
+
+test("listAlertsSentAtOnce: what watchers sent the owner in that time, not the digests, muninn's own health or a save", async () => {
+  const at = (h: number) => Date.UTC(2026, 5, 9, h);
+  const add = async (content: string, source: string | null, time: number, over: Partial<SaveMessageParams> = {}) => {
+    const id = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", role: "assistant", content, source: source ?? undefined, ...over }));
+    await getDb()`UPDATE messages SET created_at = ${new Date(time)} WHERE id = ${id}`;
+  };
+  await add("last", "watcher:email", at(24) - 1);
+  await add("first", "watcher:x", at(0));
+  await add("early", "watcher:x", at(0) - 1);
+  await add("late", "watcher:x", at(24));
+  await add("theirs", "watcher:x", at(5), { userId: "u2" });
+  await add("elsewhere", "watcher:x", at(5), { botName: "bot2" });
+  await add("asked by the owner", "watcher:x", at(5), { role: "user" });
+  for (const source of ["watcher:digest", "watcher:health", "watcher:best-save", "task:briefing", null]) await add("another kind", source, at(5));
+  expect(await listAlertsSentAtOnce("bot1", "u1", at(0), at(24))).toEqual([
+    { watcherType: "x", content: "first", createdAt: at(0) }, { watcherType: "email", content: "last", createdAt: at(24) - 1 },
+  ]);
 });

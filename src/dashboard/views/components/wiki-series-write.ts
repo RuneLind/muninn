@@ -63,6 +63,7 @@ export interface SeriesPostAnswer {
   status: number;
   body: {
     error?: string;
+    locked?: boolean;
     hash?: string;
     written?: boolean;
     clearedLabel?: { series?: string; label?: string };
@@ -82,8 +83,8 @@ export interface SeriesWriteOutcome {
   /** The page hash each landed write answered, by relPath as sent. */
   hashes: Map<string, string>;
   /** The write that stopped the sequence: no base or a network error
-   *  (`status` 0), or refused. */
-  failure?: { write: SeriesWrite; status: number; error: string };
+   *  (`status` 0), or refused; `locked` when the page itself has not changed. */
+  failure?: { write: SeriesWrite; status: number; error: string; locked?: boolean };
 }
 
 /** Run `writes` in order against `bases` (relPath as sent → CAS hash),
@@ -117,7 +118,7 @@ async function runSeriesWrites(
       return out;
     }
     if (!res.ok) {
-      out.failure = { write, status: res.status, error: res.body?.error || `Write refused (${res.status})` };
+      out.failure = { write, status: res.status, error: res.body?.error || `Write refused (${res.status})`, ...(res.body?.locked ? { locked: true } : {}) };
       return out;
     }
     out.written++;

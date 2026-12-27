@@ -5,8 +5,9 @@
  * `wiki-inbox-answer.test.ts`, `wiki-respond-tab.test.ts`); what only a real
  * server and page hold: the tab between Overview and Status, one queue built in
  * the browser from the map, the GitHub check, the real decision inbox and the
- * Status list over a stored sweep, a score opening its parts, Done on an
- * overtaken item taking it off Overview too, and «Take the default» answering
+ * Status list over a stored sweep, a score opening its parts, Done on a
+ * Needs you row (overtaken or ranked) taking it off Overview too, the stored
+ * sweep's release line on a row, and «Take the default» answering
  * through the real `POST /api/wiki/answers` with one card refused, said per card.
  *
  * Its own muninn: a temp `HOME` holding the stored sweep result
@@ -100,7 +101,9 @@ test.beforeAll(async () => {
     report: [{
       page: "plans/cards.mdx", title: "Respond cards", plan_status: "in-flight", status_date: daysAgo(10), contentHash: null, drafts: [], code: null, answers: [], stale: { row: null, flags: [] },
       jira: [], untracked: [], flags: [],
-      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: null, firstProd: null }],
+      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: true, firstProd: { tag: "26.340.1", publishedAt: `${daysAgo(1)}T09:00:00Z` } },
+        // A repo the wiki lists as publishing no release: the sweep reads none for it. Merged before the status date, so it adds no «Facts moved».
+        { repo: "example/tests", number: 12, state: "MERGED", mergedAt: `${daysAgo(12)}T10:00:00Z`, url: "https://github.com/example/tests/pull/12", inProd: null, firstProd: null, noProd: true }],
     }],
   };
   await writeFile(path.join(home, ".muninn", "status-sweep", `${WIKI}.json`), JSON.stringify(sweep), "utf8");
@@ -160,6 +163,9 @@ const answerPosts = (page: Page): string[] => {
   return ids;
 };
 
+// The day-shift case below needs a zone east of UTC; a runner is in UTC.
+test.use({ timezoneId: "Europe/Oslo" });
+
 test.describe.serial("the Respond tab", () => {
   test("Respond sits between Overview and Status; one queue in groups; a score opens its parts", async ({ page }) => {
     await openRespond(page);
@@ -185,6 +191,115 @@ test.describe.serial("the Respond tab", () => {
     // The choice is kept across a reload.
     await page.reload();
     await expect(tab(page, "Respond")).toHaveAttribute("aria-selected", "true");
+  });
+
+  // The row says what it asks (the stored action) and what GitHub says, as Overview's card does.
+  test("a Needs you row prints its action and GitHub's note; a card row and an item with no action print none", async ({ page }) => {
+    // Late on a one-digit UTC day: the next day in Oslo.
+    const unasked = { kind: "resume", title: "Resume other", pr: 7, state: "MERGED" as const, mergedAt: "2026-12-09T23:30:00Z", asksForIt: false, repo: "o/r" };
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => route.fulfill({ json: { ...CHECKS, needs: [...CHECKS.needs, unasked] } }));
+    await openRespond(page);
+    const followup = item(page, "need:followup|Answer fag on ⟦plans/cards.mdx⟧");
+    await expect(followup.locator(".wiki-rs-action")).toHaveText("Reply.");
+    await expect(followup.locator(".wiki-rs-ghnote")).toHaveCount(0);
+    // A merge the item does not ask for is said on the row; the item is not overtaken.
+    const resume = item(page, "need:resume|Resume other");
+    await expect(resume.locator(".wiki-rs-action")).toHaveCount(0);
+    // One row, one day: the note and the score's reason name the merge with the same words.
+    await expect(resume.locator(".wiki-rs-ghnote")).toHaveText("GitHub: #7 merged 09.12");
+    await resume.locator(".wiki-rs-score").click();
+    await expect(resume.locator(".wiki-rs-breakdown")).toContainText("the facts moved: GitHub: #7 merged 09.12 +15");
+    // Overtaken: the ask shows, and the merge once, as its fact.
+    const over = group(page, "overtaken").locator(".wiki-rs-row");
+    await expect(over.locator(".wiki-rs-action")).toHaveText("Merge #4.");
+    await expect(over.locator(".wiki-rs-ghnote")).toHaveCount(0);
+    await expect(item(page, "card:plans/cards.mdx#O1").locator(".wiki-rs-action, .wiki-rs-ghnote")).toHaveCount(0);
+    // Overview says the same of the same item, with the viewer's day: the next one in Oslo.
+    await tab(page, "Overview").click();
+    await expect(card(page).locator(".wiki-wm-need", { hasText: "Resume other" }).locator(".wiki-wm-ghnote")).toHaveText("GitHub: #7 merged 10.12");
+  });
+
+  test("a ranked Needs you row says its merged PR is finished when the repo has no release", async ({ page }) => {
+    const swept = { kind: "resume", title: "Resume other", pr: 12, state: "MERGED" as const, mergedAt: `${daysAgo(12)}T10:00:00Z`, asksForIt: false, repo: "example/tests" };
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => route.fulfill({ json: { ...CHECKS, needs: [...CHECKS.needs, swept] } }));
+    await openRespond(page);
+    const d = daysAgo(12);
+    await expect(item(page, "need:resume|Resume other").locator(".wiki-rs-swept")).toHaveText(`Merged ${d.slice(8, 10)}.${d.slice(5, 7)}: #12, this repo has no release`);
+    await expect(item(page, "need:resume|Resume other").locator(".wiki-rs-swept")).toHaveClass(/\bdone\b/);
+  });
+
+  // The stored sweep's release fact for a PR GitHub reports merged, and Done on a ranked row.
+  test("a ranked Needs you row says its merged PR is in prod, from the stored sweep, and its Done takes it off both tabs", async ({ page }) => {
+    const swept = { kind: "resume", title: "Resume other", pr: 9, state: "MERGED" as const, mergedAt: `${daysAgo(2)}T10:00:00Z`, asksForIt: false, repo: "example/app" };
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => route.fulfill({ json: { ...CHECKS, needs: [...CHECKS.needs, swept] } }));
+    await openRespond(page);
+    const resume = item(page, "need:resume|Resume other");
+    const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+    await expect(resume.locator(".wiki-rs-swept")).toHaveText(`In prod: #9 since ${dm(daysAgo(1))} (release 26.340.1)`);
+    await expect(resume.locator(".wiki-rs-swept")).toHaveAttribute("title", `From the status sweep of ${daysAgo(0)} 05:00: Status has the row, Sync its age`);
+    // The item is not overtaken: the merge is not its whole ask.
+    await expect(group(page, "overtaken").locator(".wiki-rs-row")).toHaveCount(1);
+    await resume.getByRole("button", { name: "Done" }).click();
+    await expect(item(page, "need:resume|Resume other")).toHaveCount(0);
+    await tab(page, "Overview").click();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(2);
+    await expect(card(page).locator(".wiki-wm-needs")).not.toContainText("Resume other");
+  });
+
+  // Fix round 1 batch 1: a Done removes its row, so the next row's Done lands under the pointer.
+  test("a double click on a row's Done drops that row only: the second press does not reach the row that moved up", async ({ page }) => {
+    // Two Needs you rows next to each other in one band.
+    await page.route((u) => u.pathname === "/api/wiki/work-map", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { map: { needsYou: unknown[] } };
+      body.map.needsYou.push({ title: "Resume more", kind: "resume", why: "", action: "", pages: ["plans/other.mdx"] });
+      await route.fulfill({ response: res, json: body });
+    });
+    await openRespond(page);
+    const rows = group(page, "later").locator(".wiki-rs-row");
+    await expect(rows.nth(1)).toHaveAttribute("data-rs-item", "need:resume|Resume more");
+    await expect(rows.nth(2)).toHaveAttribute("data-rs-item", "need:resume|Resume other");
+    await item(page, "need:resume|Resume more").getByRole("button", { name: "Done" }).dblclick();
+    await expect(item(page, "need:resume|Resume more")).toHaveCount(0);
+    await expect(item(page, "need:resume|Resume other")).toBeVisible();
+    // A single click after it still works.
+    await item(page, "need:resume|Resume other").getByRole("button", { name: "Done" }).click();
+    await expect(item(page, "need:resume|Resume other")).toHaveCount(0);
+  });
+
+  // Fix round 2 batch 1: Overview's ✓ is the same store and the same move, so the same later press.
+  test("a double click on Overview's ✓ marks that item only", async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(3);
+    await expect(card(page).locator(".wiki-wm-need").nth(1)).toHaveAttribute("data-wm-need", "1");
+    await card(page).locator(".wiki-wm-need").first().getByRole("button", { name: "Mark done" }).dblclick();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(2);
+    await expect(card(page).locator(".wiki-wm-need").first()).toHaveAttribute("data-wm-need", "1");
+    // A single click after it still works.
+    await card(page).locator(".wiki-wm-need").first().getByRole("button", { name: "Mark done" }).click();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(1);
+  });
+
+  // Fix round 2 batch 1: the path round 1's status rule serves, driven through the real tabs.
+  test("a plan closed from the Status tab no longer asks to be closed on its Respond row", async ({ page }) => {
+    await page.route((u) => u.pathname === "/api/wiki/status", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { rows: { relPath: string; verdicts: { id: string; label: string; reason: string }[] }[] };
+      for (const r of body.rows) if (r.relPath === "plans/cards.mdx") r.verdicts.push({ id: "close-plan", label: "Close the plan?", reason: "TEST-1 «Ferdig» in Jira, and the plan is in-flight" });
+      return route.fulfill({ response: res, json: body });
+    });
+    // The write is answered here, in the real route's 200 shape: the spec's wiki keeps its page, and the row's own answer is what the card patches in.
+    await page.route((u) => u.pathname === "/api/wiki/plan-status", (route) => route.fulfill({ json: { relPath: "plans/cards.mdx", written: true, planStatus: "shipped", statusDate: daysAgo(0), hash: "0".repeat(64) } }));
+    await openRespond(page);
+    const followup = item(page, "need:followup|Answer fag on ⟦plans/cards.mdx⟧");
+    await expect(followup.locator(".wiki-rs-swept")).toHaveText(["Close the plan? TEST-1 «Ferdig» in Jira, and the plan is in-flight"]);
+    await tab(page, "Status").click();
+    const row = card(page).locator('[data-st-row="plans/cards.mdx"]');
+    await row.getByRole("combobox", { name: "Set status" }).selectOption("shipped");
+    await expect(row.locator(".wiki-st-msg")).toContainText("The plan is shipped now");
+    await tab(page, "Respond").click();
+    await expect(followup).toBeVisible();
+    await expect(followup.locator(".wiki-rs-swept")).toHaveCount(0);
   });
 
   test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {
@@ -386,6 +501,55 @@ test.describe.serial("the Respond tab", () => {
     expect(await page.evaluate(() => getSelection()!.toString().trim())).not.toBe("");
   });
 
+  test("a card with an unsent note is left out of the batch, by name, and keeps its note", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    const posts = answerPosts(page);
+    await tab(page, "Overview").click();
+    const o2 = card(page).locator('[data-wi-key="plans/cards.mdx#O2"]');
+    await card(page).locator('details[data-wi-lane="default"] > summary').click();
+    await o2.locator(".wiki-wi-row").click();
+    await o2.locator("[data-wi-note]").fill("Not this week.");
+    await tab(page, "Respond").click();
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await expect(batch.locator("#wikiRsBatchHeld")).toContainText("1 card is left out: it has a note you have not sent.");
+    await expect(batch.locator("#wikiRsBatchHeld li")).toHaveText(["O2 Second default?"]);
+    await batch.getByRole("button", { name: "Answer 2 with the recommendation" }).click();
+    await expect(batch).toContainText("2 answered, 0 not answered, 0 not sent.");
+    expect(posts).toEqual(["O1", "O3"]);
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(1);
+    await tab(page, "Overview").click();
+    await expect(o2.locator("[data-wi-note]")).toHaveValue("Not this week.");
+  });
+
+  test("the rail, the effort page and the head card drop a step the GitHub check found done, as Overview does", async ({ page }) => {
+    // The merged step belongs to an effort here; the check's answer is held.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/work-map?*", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { map: { needsYou: { title: string; effort?: string }[] } };
+      for (const n of body.map.needsYou) if (n.title === MERGE) n.effort = "respond";
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.route("**/api/wiki/work-map/checks*", async (route) => {
+      await held;
+      await route.fulfill({ json: CHECKS });
+    });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    const moves = page.locator('#wikiList [data-effort="respond"] .wiki-effort-moves');
+    await expect(moves).toHaveText("✋ 2");
+    release();
+    await expect(card(page).locator(".wiki-wm-need.gh-done")).toHaveCount(1);
+    await expect(moves).toHaveText("✋ 1");
+    await card(page).locator('a[data-effort-link="respond"]').first().click();
+    await expect(page.locator(".wiki-ef-need")).toHaveCount(1);
+    await expect(page.locator(".wiki-ef-note")).toContainText(["1 item done: GitHub merged the PRs it asks for."]);
+    await page.locator('#articleWrap a[data-relpath="plans/cards.mdx"]').first().click();
+    await expect(page.locator(".wiki-article-head [data-need]")).toHaveCount(1);
+  });
+
   // Fix round 2 (2), class check: a keyboard send keeps focus on the batch box through the progress and the summary.
   test("a keyboard send keeps focus on the batch box while it sends and when the summary paints", async ({ page }) => {
     await deleteRows();
@@ -558,6 +722,8 @@ test.describe("«Take the default»: every step change × every input", () => {
         if (step === "done") {
           release();
           await expect(batch).toContainText(SUMMARY);
+          // The inbox reload repaints the card and moves Close: measure it after that, as «close» does above.
+          await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(1);
           // The summary's Close is the next step's control: the later presses land on it.
           second = await center(page, "#wikiRsBatchClose");
         } else if (mouse) {

@@ -1,6 +1,7 @@
 import type { ActivityEvent, ActivityEventType } from "../types.ts";
 import { saveActivity, getRecentActivity } from "../db/activity.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "./logged-error.ts";
 
 const log = getLog("observability", "activity");
 
@@ -38,6 +39,7 @@ class ActivityLog {
   private events: ActivityEvent[] = [];
   private subscribers = new Set<Subscriber>();
   private dbReady = false;
+  private lastTime = 0;
 
   /** Call after DB is initialized to load persisted events */
   async loadFromDb(): Promise<void> {
@@ -46,16 +48,20 @@ class ActivityLog {
       this.events = persisted;
       this.dbReady = true;
     } catch (err) {
-      log.error("Failed to load activity from DB: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to load activity from DB: {error}", { error: loggedError(err) });
       this.dbReady = true; // still allow writes
     }
   }
 
   push(type: ActivityEventType, text: string, extra?: Partial<ActivityEvent>) {
+    // One millisecond apart within a burst: the saved rows are sorted by time alone.
+    // Further behind than a second, the clock was set back.
+    const now = Date.now();
+    this.lastTime = this.lastTime >= now && this.lastTime < now + 1000 ? this.lastTime + 1 : now;
     const event: ActivityEvent = {
       id: crypto.randomUUID(),
       type,
-      timestamp: Date.now(),
+      timestamp: this.lastTime,
       text,
       ...extra,
     };
@@ -71,17 +77,8 @@ class ActivityLog {
 
     // Write-through to DB (fire and forget)
     if (this.dbReady) {
-      saveActivity({
-        type: event.type,
-        userId: event.userId,
-        username: event.username,
-        botName: event.botName,
-        text: event.text,
-        durationMs: event.durationMs,
-        costUsd: event.costUsd,
-        metadata: event.metadata,
-      }).catch((err) => {
-        log.error("Failed to persist activity event: {error}", { error: err instanceof Error ? err.message : String(err) });
+      saveActivity(event).catch((err) => {
+        log.error("Failed to persist activity event: {error}", { error: loggedError(err) });
       });
     }
 
@@ -94,6 +91,14 @@ class ActivityLog {
 
   getAll(): ActivityEvent[] {
     return [...this.events];
+  }
+
+  /** Drop a deleted thread's message events; the delete of its rows is `src/db/threads.ts`'s.
+   *  `threadId` is the database's lower-case id; an event keeps the case the client sent. */
+  forgetThread(threadId: string): void {
+    this.events = this.events.filter(
+      (e) => !((e.type === "message_in" || e.type === "message_out") && e.metadata?.threadId?.toLowerCase() === threadId),
+    );
   }
 
   subscribe(fn: Subscriber): () => void {

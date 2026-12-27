@@ -10,7 +10,13 @@
 import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { caseLimitState } from "../src/format/case-limit.ts";
+import { installCasePictures } from "../src/dashboard/views/components/wiki-case-picture.ts";
+import { NO_ANSWER } from "../src/format/question-package.ts";
+import { parseQuestionLanguage } from "../src/format/question-labels.ts";
+import { paintPackage, readPackage, wireVisits } from "../src/dashboard/views/components/wiki-package-picture.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { formatNumber, tryRuleReader, wireTryRules } from "../src/format/try-rule-paint.ts";
 import { unDropHeadDates } from "../src/dashboard/views/components/wiki-head-dates.ts";
 
 /** A stylesheet rule as the browser half serializes it. */
@@ -19,7 +25,7 @@ export type RuleNode =
   | { k: "keep"; css: string }
   | { k: "group"; head: string; kids: RuleNode[] };
 
-/** Reader chrome that means nothing outside muninn: staleness pills and the provenance (session cost) strip. */
+/** Reader chrome that means nothing outside muninn: staleness pills, the provenance (session cost) strip and lists only a reader sees. */
 export const CHROME_SELECTORS = [
   "#wikiStalePill",
   "#wikiStatusDate",
@@ -39,8 +45,17 @@ export const CHROME_SELECTORS = [
   ".wiki-series-head",
   // The twins slot: pages in other wikis the page's `sister:` names, each a reader link.
   ".wiki-sl-twins",
+  // An areas wiki's page line and, a sibling of it, its hidden work list: both painted from the work map, not the page.
+  ".wiki-sl-areas",
+  ".wiki-sl-work-list",
+  // An answer's earlier versions, in their closed fold; the current answer stays.
+  "details.q-log",
+  // The row of a video's slides: its pictures and its viewer are the reader's, and the page's file has neither.
+  ".page-slides",
   // An Explained mark: says the passage was discussed and opens a reader card.
   "[data-explained-mark]",
+  // «Click a box to choose that answer»: the boxes are off in the file.
+  ".qt-hint",
 ];
 
 /** Controls the exported page wires up itself; every other button or field is disabled. */
@@ -49,6 +64,11 @@ export const WIRED_CONTROLS = [
   ".wiki-status-line > .wiki-about-btn",
   ".wiki-count-pill-decisions",
   "section.vc button[data-vc-mode]",
+  "section.st button[data-st-pick]",
+  "section.try input.try-slider",
+  "section.try :is(button[data-try-example], button[data-try-own])",
+  ".cbl button",
+  "input.cbl-range",
   "button.dl-more",
   "section.decision-log > button.dl-all",
   "section.status-rows > button.sr-all",
@@ -66,6 +86,8 @@ export function normalizeSelector(sel: string): string {
   return sel
     .replace(/(html|:root)\[data-(theme|palette)(="[^"]*")?\]/g, "$1")
     .replace(/:not\(\[data-(theme|palette)(="[^"]*")?\]\)/g, "")
+    // The capture's scripts have run: a rule for a page without them (`:root:not(.try-js)`) matches nothing there.
+    .replace(/:not\(\.[a-z]+-js\)/g, "")
     .replace(
       /::?(hover|focus-visible|focus-within|focus|active|visited|target|before|after|marker|placeholder|selection|first-letter|first-line|backdrop|-webkit-[a-z-]+|-moz-[a-z-]+)(\([^)]*\))?/g,
       "",
@@ -452,6 +474,17 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
     f.replaceWith(note);
   });
 
+  // The capture shows the answer of the one who exports. In the file «Choose a
+  // package» is as the server draws it, with the recommended rows ticked.
+  box.querySelectorAll("section.qp").forEach((picture) => {
+    const pkg = readPackage(picture as unknown as Element);
+    if (!pkg) return;
+    const { language } = parseQuestionLanguage(picture.closest("section.question")?.getAttribute("data-question-lang") ?? undefined);
+    paintPackage(picture as unknown as Element, pkg, NO_ANSWER, false, language);
+    picture.querySelectorAll(".qt-answer").forEach((b) => b.classList.remove("qt-chosen"));
+    picture.querySelectorAll(".qt-pick").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  });
+
   box.querySelectorAll("details[data-export-was-open]").forEach((d) => {
     if (d.getAttribute("data-export-was-open") === "1") d.setAttribute("open", "");
     else d.removeAttribute("open");
@@ -510,7 +543,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 /**
  * Copies of the article in each state the exported page's script can switch to, so
  * the CSS for those states survives pruning: charts in table mode, decisions
- * expanded, every decision shown, folds flipped, and the Overview and All lenses.
+ * expanded, every decision shown, folds flipped, every case of a story, every set of numbers of a rule to try, a visit pointed at, and the Overview and All lenses.
  */
 export function stateVariants(articleHtml: string): string[] {
   const stashed = stashMermaid(articleHtml);
@@ -520,14 +553,28 @@ export function stateVariants(articleHtml: string): string[] {
   states.querySelectorAll(".dl-item").forEach((e) => e.classList.add("dl-expanded"));
   states.querySelectorAll("section.decision-log").forEach((e) => e.classList.add("lens-show-all"));
   states.querySelectorAll("details").forEach((d) => (d.hasAttribute("open") ? d.removeAttribute("open") : d.setAttribute("open", "")));
+  // A mark that is pressed, in a case board's limit view.
+  states.querySelectorAll(".cbl button.cb-dot").forEach((e) => e.setAttribute("aria-pressed", "true"));
+  // The room its script puts under the text, which print hides.
+  if (states.querySelector(".cbl")) states.querySelector(".wiki-article")?.insertAdjacentHTML("beforeend", '<div class="cbl-room"></div>');
+  states.querySelectorAll(".qp [data-qv-rows], .qp:has(.qv) .qp-row").forEach((e) => e.classList.add("qv-lit"));
   const lens = (l: string) => {
     const b = parse(articleHtml);
     const art = b.querySelector(".wiki-article");
     if (art) art.className = `${art.className.replace(/\blens-[a-z]+\b/g, "").trim()} lens-${l}`;
     return b.innerHTML;
   };
+  // Each case of a story past the first, which the file opens on.
+  const picks = Math.max(0, ...Array.from(states.querySelectorAll("[data-st-pick]"), (b) => Number(b.getAttribute("data-st-pick"))));
+  const cases = Array.from({ length: picks }, (_, i) => {
+    const b = parse(articleHtml);
+    b.querySelectorAll("section.st").forEach((s) => s.setAttribute("data-st-case", String(i + 1)));
+    return b.innerHTML;
+  });
+  // A rule to try with every set's picture shown, and the line for changed numbers.
+  states.querySelectorAll("section.try [hidden]").forEach((e) => e.removeAttribute("hidden"));
   // Both lenses: a capture from Overview needs All's hide rules (D7's view) too.
-  return [states.innerHTML, lens("overview"), lens("all")].map((h) => restoreMermaid(h, stashed.svgs));
+  return [states.innerHTML, ...cases, lens("overview"), lens("all")].map((h) => restoreMermaid(h, stashed.svgs));
 }
 
 /** Copies of the head in the other lens's state, so the CSS for «Om siden»
@@ -650,7 +697,7 @@ ${script}
 
 
 
-/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, decision expand and show-all, in-page links, diagram full-window. */
+/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, a story's case, a rule to try, a case board's line, decision expand and show-all, in-page links, diagram full-window. */
 export function exportScript(labels: ExportLabels): string {
   return `(() => {
   const root = document.documentElement;
@@ -685,6 +732,19 @@ export function exportScript(labels: ExportLabels): string {
     b.closest("section.vc").classList.toggle("vc-mode-table", b.dataset.vcMode === "table");
     b.closest(".vc-group")?.querySelectorAll("button").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
   }));
+  // The reader's applyStoryCase (wiki-visuals.ts); its class on the root shows the buttons.
+  root.classList.add("st-js");
+  document.querySelectorAll("section.st button[data-st-pick]").forEach((b) => b.addEventListener("click", () => {
+    const story = b.closest("section.st");
+    story.dataset.stCase = b.dataset.stPick;
+    story.querySelectorAll("button[data-st-pick]").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+  }));
+  // The reader's own code for a rule to try, by its source: it needs nothing around it.
+  (${wireTryRules.toString()})(document, ${tryRuleReader.toString()}, ${formatNumber.toString()});
+  // A case board's limit view: the reader's own code, by its source.
+  (${installCasePictures.toString()})(document, ${caseLimitState.toString()});
+  // The reader's own code for a card's visit, by its source: it needs nothing around it.
+  (${wireVisits.toString()})(document);
   const labels = ${JSON.stringify(labels)};
   // The reader's setExpanded and setAllShown (wiki-lens.ts), both labels from its word tables.
   const setExpanded = (item, on) => {
@@ -736,6 +796,9 @@ export function exportScript(labels: ExportLabels): string {
     if (item?.querySelector(":scope > .dl-text > .dl-more")) setExpanded(item, true);
     const section = t.closest(".dl-older")?.closest("section.decision-log");
     if (section) setAllShown(section, true);
+    // And a case row its group folds away is shown; the group's own button does nothing in the file.
+    const group = t.closest(".cb-folded")?.closest(".cb-group");
+    if (group) { group.classList.add("lens-show-all"); group.querySelectorAll(":scope > button").forEach((b) => { b.hidden = true; }); }
     // And anything past a status block's cut shows the block.
     const rows = t.closest(".sr-folded")?.closest("section.status-rows");
     if (rows) setRowsShown(rows, true);
@@ -800,7 +863,9 @@ export const URL_ATTRIBUTES = {
  *    declarative shadow root (`template[shadowrootmode]`), an SVG `set`/`animate`
  *    that targets `href`, and the `srcdoc`, `ping`, `attributionsrc`, `background`
  *    and `codebase` attributes, whatever their value. The reader's article emits
- *    none of these (an embedded reader page becomes a note).
+ *    none of these (an embedded reader page becomes a note);
+ *  - a reader-only list {@link CHROME_SELECTORS} should have removed, found by a
+ *    marker other than the class it goes by, so renaming that class fails the file.
  * Not covered: CSS text inside a kept `<style>` element.
  * `isReader` is {@link isReaderUrl} and `attrs` is {@link URL_ATTRIBUTES}, passed in
  * because this runs in the page (`page.evaluate` of its source) and must be
@@ -816,6 +881,7 @@ export function selfCheck(
   // `frame` is unreachable today: the parser drops it outside a frameset, and an
   // export always has a body. Kept in case the file is ever parsed another way.
   const FLAG_TAGS = ["iframe", "frame", "object", "embed", "noscript", "base"];
+  const READER_ONLY = ["[data-page-areas]", "[data-page-work-list]", ".q-log-item"];
   const fine = (v: string, tag: string) =>
     /^(#|mailto:|tel:)/i.test(v) ||
     (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(v) && (tag === "img" || tag === "source")) ||
@@ -882,6 +948,7 @@ export function selfCheck(
     // whatever its attributeName says. Kept so the list reads as SVG's animation set.
     if (["set", "animate", "animatemotion"].includes(tag) && /^(xlink:)?href$/i.test((el.getAttribute("attributeName") ?? "").trim())) out.push(`<${tag} attributeName="${el.getAttribute("attributeName")}">`);
     for (const name of FLAG_ATTRS) if (el.hasAttribute(name)) out.push(`<${tag} ${name}>`);
+    for (const sel of READER_ONLY) if (el.matches(sel)) out.push(`<${tag}> (reader-only: ${sel})`);
     for (const a of Array.from(el.attributes)) {
       const name = a.name.toLowerCase();
       if (/^on/.test(name)) out.push(`<${tag} ${a.name}>`);

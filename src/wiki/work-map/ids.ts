@@ -5,7 +5,7 @@
  * in; the one import is the reader's own future-date rule.
  */
 
-import { isImplausibleFutureDate } from "../core/wiki-filter.ts";
+import { isImplausibleFutureDate, isMetaStem, pageStemOf } from "../core/wiki-filter.ts";
 import { SERIES_DATE_RANK } from "../core/wiki-groups.ts";
 import { normalizeRel } from "../core/wiki-nav.ts";
 
@@ -89,6 +89,16 @@ export function roleFromFolder(relPath: string): "plan" | "report" | "explainer"
   return "reference";
 }
 
+/** The folders whose pages are work, and not reference. */
+const WORK_FOLDERS = ["plans", "archive", "blogs"];
+
+/** Is this a page of work: in a work folder, and no culled page, attachment or
+ *  bookkeeping page? With «no effort holds it» this is what the rail's «Not in
+ *  an effort» lists and what `scripts/work-map-earlier-rest.ts` asks about. */
+export function isWorkPage(p: { relPath: string; culled?: boolean; parent?: string }): boolean {
+  return !p.culled && !p.parent && !isMetaStem(pageStemOf(p.relPath)) && WORK_FOLDERS.includes(normalizeRel(p.relPath).split("/")[0]!);
+}
+
 /** A page's declared effort as the run and the reader read it: the
  *  frontmatter value when it passes {@link EFFORT_ID_RE} as written, else
  *  none (lint warns about it; the run never slugs a declaration). */
@@ -132,6 +142,23 @@ export function pageNewestMs(p: DatedPage, now: number = Date.now()): number {
  *  real post-run date implausible. */
 export function pageNewerThanRun(p: DatedPage, runAtMs: number, now: number = Date.now()): boolean {
   return p.gitDirty === true || pageNewestMs(p, Math.max(now, runAtMs)) > runAtMs;
+}
+
+/** The day of last work of an earlier effort, as an instant: the newest worked
+ *  time among its listed pages, or their newest git touch when none was worked
+ *  on (plan `muninn-wiki-rail-tabs`, D23); 0 when neither. */
+export function earlierLastWorkMs(pages: readonly { workedMs?: number; gitTouchedMs?: number }[]): number {
+  const newest = (ms: (number | undefined)[]) => Math.max(0, ...ms.filter((v): v is number => typeof v === "number" && Number.isFinite(v)));
+  return newest(pages.map((p) => p.workedMs)) || newest(pages.map((p) => p.gitTouchedMs));
+}
+
+/** An earlier entry's `lastWork` day (`.efforts.json`) as an instant on that
+ *  day: noon UTC, which is the same day in Oslo all year, so `osloDay` reads
+ *  it back unchanged. 0 for none or for a value that is no calendar day. */
+export function lastWorkDayMs(day: string | undefined): number {
+  if (day === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+  const ms = Date.parse(day + "T12:00:00Z");
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day ? ms : 0;
 }
 
 // ── The effort's head page (plan muninn-wiki-effort-names, P2) ─────────────

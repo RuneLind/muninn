@@ -451,16 +451,19 @@ test("P3: Apply on an inline card: the page renders again and the card comes bac
   expectAppliedCardAtNewText(card, "Applied to the page, with a log.md entry and a commit.");
 });
 
-test("P3: Apply on an inline card whose commit failed: that outcome on the card at the new text", async () => {
+test.each([
+  ["failed", { commitReason: "error" }, "The change is saved, but the commit failed: commit it by hand."],
+  ["was refused by git", { commitReason: "git-operation", commitDetail: "unmerged paths (log.md)" }, "The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done."],
+])("P3: Apply on an inline card whose commit %s: that outcome on the card at the new text", async (_how, fields, note) => {
   const card = await followCardWithEdit("turn-7", 7);
-  applyAnswer = () => json({ ok: true, committed: false, uncommitted: true });
+  applyAnswer = () => json({ ok: true, committed: false, uncommitted: true, ...fields });
   try {
     (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
     await settle();
   } finally {
     applyAnswer = () => json({ ok: true, committed: true });
   }
-  expectAppliedCardAtNewText(card, "Applied to the page, but the commit failed: the page now has changes no commit holds.");
+  expectAppliedCardAtNewText(card, `Applied to the page. ${note}`);
 });
 
 test("P3: Apply on an inline card whose answer was lost, the check finding it written: that outcome on the card at the new text", async () => {

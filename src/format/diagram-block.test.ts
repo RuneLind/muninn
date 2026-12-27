@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DIAGRAM_CHROME_CLASSES, diagramLabelSizes, diagramViewHtml, humanizeId, readDiagram, type DiagramTextSection } from "./diagram-block.ts";
+import { DIAGRAM_CHROME_CLASSES, diagramLabelSizes, diagramNodeIds, diagramViewHtml, humanizeId, readDiagram, type DiagramTextSection } from "./diagram-block.ts";
 import { DIAGRAM_ID_MARK, type DiagramSvgResult, type PageFiles } from "./query-block.ts";
 import { formatWebHtml } from "../web/web-format.ts";
 import { renderWikiHtml } from "../wiki/render.ts";
@@ -53,7 +53,7 @@ function narrowest(open: string): number {
  * boundary or group, every edge exactly once, and no heading is a raw id.
  */
 describe("readDiagram: the text form is complete", () => {
-  const EDGE_HEADINGS = new Set(["Connections", "Steps", "Transitions", "Views"]);
+  const EDGE_HEADINGS = new Set(["Connections", "Steps", "Transitions", "Flows", "Views"]);
   const KNOWN_TYPES = ["frontend", "backend", "database", "cloud", "security", "messagebus", "external"];
 
   /** mulberry32: a small seeded PRNG, so a failure names its seed. */
@@ -73,11 +73,11 @@ describe("readDiagram: the text form is complete", () => {
   }
 
   type Doc = Record<string, unknown>;
-  interface Case { flavor: "architecture" | "workflow" | "lifecycle"; doc: Doc; nodes: Doc[]; edges: Doc[]; rawIds: Set<string>; innermost: Map<Doc, string> }
+  interface Case { flavor: "architecture" | "workflow" | "lifecycle" | "dataflow"; doc: Doc; nodes: Doc[]; edges: Doc[]; rawIds: Set<string>; innermost: Map<Doc, string> }
 
   function makeCase(seed: number): Case {
     const r = rng(seed);
-    const flavor = r.pick(["architecture", "workflow", "lifecycle"] as const);
+    const flavor = r.pick(["architecture", "workflow", "lifecycle", "dataflow"] as const);
     const n = 1 + r.int(9);
     const ids = Array.from({ length: n }, (_, i) => `n${i}`);
     const rawIds = new Set<string>();
@@ -121,6 +121,15 @@ describe("readDiagram: the text form is complete", () => {
         innermost.set(node, (best.label as string) || kindName);
       }
       doc = { meta: { legend: { entries } }, components: nodes, boundaries: bounds, connections: edges };
+    } else if (flavor === "dataflow") {
+      // Stages with and without a label; a node in a stage, past the last one, or in none.
+      const stages: Doc[] = Array.from({ length: 2 + r.int(3) }, (_, i) => (r.next() < 0.8 ? { label: `Stage label ${i}` } : {}));
+      for (const node of nodes) {
+        const stage = r.pick([...stages.keys(), stages.length + 1, -1, null]);
+        if (stage !== null) node.stage = stage;
+        if (r.next() < 0.8) node.row = r.int(4);
+      }
+      doc = { stages, nodes, flows: edges };
     } else {
       const laneIds = ["main", "side-lane", "ops_team"].slice(0, 1 + r.int(3));
       const lanes: Doc[] = laneIds.map((id) => (r.next() < 0.7 ? { id, label: `Lane ${id.toUpperCase()}` } : { id }));
@@ -196,6 +205,191 @@ describe("readDiagram: the text form is complete", () => {
         expect({ seed, part, raw: c.rawIds.has(part) || part === "" }).toEqual({ seed, part, raw: false });
       }
     }
+  });
+});
+
+describe("readDiagram: a dataflow", () => {
+  const FLOW = {
+    meta: { title: "Pipeline", views: [{ id: "in", label: "In", focus: ["src", "load"], note: "Where it starts." }] },
+    stages: [{ label: "Ingest" }, { label: "" }, { label: "Serve" }],
+    nodes: [
+      { id: "load", type: "backend", label: "Loader", stage: 0, row: 2 },
+      { id: "src", type: "external", label: "Source", sublabel: "S3", stage: 0, row: 0 },
+      { id: "mid", type: "backend", label: "Mid (x)", stage: 1, row: 0 },
+      { id: "api", type: "frontend", label: "API", stage: 2, row: 0 },
+      { id: "lost", type: "backend", label: "Lost", row: 0 },
+    ],
+    flows: [
+      { from: "src", to: "load", label: "raw" },
+      { from: "load", to: "mid", label: "rows", classification: "PII" },
+      { from: "mid", to: "api", label: "agg" },
+    ],
+  };
+
+  test("nodes by stage label in row order, an unlabelled stage numbered, a stageless node last; flows carry their classification", () => {
+    expect(readDiagram("dataflow", JSON.stringify(FLOW))!.sections).toEqual([
+      { heading: "Ingest", lines: ["Source — S3", "Loader"] },
+      { heading: "Stage 2", lines: ["Mid (x)"] },
+      { heading: "Serve", lines: ["API"] },
+      { heading: "Other", lines: ["Lost"] },
+      { heading: "Flows", lines: ["Source → Loader (raw)", "Loader → Mid (x) (rows, PII)", "Mid (x) → API (agg)"] },
+      { heading: "Views", lines: ["In: Where it starts."] },
+    ]);
+  });
+
+  test("a node's yOffset counts toward where it is drawn in its stage, as archify places it (row step 114 px)", () => {
+    const shifted = { stages: [{ label: "In" }], nodes: [
+      { id: "x", label: "X", stage: 0, row: 0, yOffset: 200 },
+      { id: "y", label: "Y", stage: 0, row: 1 },
+      { id: "z", label: "Z", stage: 0, row: 1, yOffset: -100 },
+    ] };
+    // archify draws X at 328, Y at 242, Z at 142: top to bottom Z, Y, X.
+    expect(readDiagram("dataflow", JSON.stringify(shifted))!.sections[0]).toEqual({ heading: "In", lines: ["Z", "Y", "X"] });
+    // Either side of one step: archify draws Q at 242, P at 128 + 113 = 241, R at 128 + 115 = 243.
+    const close = { stages: [{ label: "In" }], nodes: [
+      { id: "r", label: "R", stage: 0, row: 0, yOffset: 115 },
+      { id: "q", label: "Q", stage: 0, row: 1 },
+      { id: "p", label: "P", stage: 0, row: 0, yOffset: 113 },
+    ] };
+    expect(readDiagram("dataflow", JSON.stringify(close))!.sections[0]!.lines).toEqual(["P", "Q", "R"]);
+  });
+
+  test("its node ids are its nodes", () => {
+    expect([...diagramNodeIds("dataflow", JSON.stringify(FLOW))!].sort()).toEqual(["api", "load", "lost", "mid", "src"]);
+  });
+});
+
+describe("readDiagram: a sequence", () => {
+  const SEQ = {
+    meta: { title: "Call", views: [{ id: "v", label: "Validate", focus: ["ui", "api"] }] },
+    participants: [
+      { id: "ui", type: "frontend", label: "Browser", sublabel: "user" },
+      { id: "api", type: "backend", label: "API" },
+      { id: "db", type: "database", label: "DB" },
+    ],
+    segments: [
+      { from: 150, to: 250, label: "Validate" },
+      { from: 300, to: 400, label: "Store" },
+      { from: 300, to: 500, label: "Overlap" },
+    ],
+    messages: [
+      { from: "api", to: "db", y: 320, label: "insert", note: "one transaction" },
+      { from: "ui", to: "api", y: 170, label: "POST" },
+      { from: "api", to: "ui", y: 200, label: "400", variant: "dashed" },
+      { from: "db", to: "api", y: 450, label: "ok" },
+      { from: "api", to: "ui", y: 600, label: "200" },
+      { from: "api", to: "ghost", y: 170, label: "log" },
+    ],
+  };
+
+  test("participants in file order, then messages top to bottom under the segments that hold each", () => {
+    expect(readDiagram("sequence", JSON.stringify(SEQ))!.sections).toEqual([
+      { heading: "Participants", lines: ["Browser — user", "API", "DB"] },
+      { heading: "Validate", lines: ["Browser → API (POST)", "API → ghost (log)", "API → Browser (400)"] },
+      { heading: "Overlap › Store", lines: ["API → DB (insert) — one transaction"] },
+      { heading: "Overlap", lines: ["DB → API (ok)"] },
+      { heading: "Messages", lines: ["API → Browser (200)"] },
+    ]);
+  });
+
+  test("a message between two runs of one segment starts a new section, and no segment means one Messages section", () => {
+    const split = { ...SEQ, segments: [{ from: 100, to: 300, label: "A" }], messages: [
+      { from: "ui", to: "api", y: 170, label: "one" },
+      { from: "ui", to: "api", y: 400, label: "out" },
+      { from: "ui", to: "api", y: 200, label: "two" },
+    ] };
+    expect(readDiagram("sequence", JSON.stringify(split))!.sections.map((s) => [s.heading, s.lines.length])).toEqual([
+      ["Participants", 3], ["A", 2], ["Messages", 1],
+    ]);
+    const none = { ...SEQ, segments: undefined };
+    expect(readDiagram("sequence", JSON.stringify(none))!.sections.map((s) => s.heading)).toEqual(["Participants", "Messages"]);
+  });
+
+  test("every message is listed exactly once over seeded files, in y order", () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      let a = seed;
+      const next = () => ((a = (a * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const ids = ["p0", "p1", "p2"];
+      const segments = Array.from({ length: Math.floor(next() * 4) }, (_, i) => {
+        const from = 150 + Math.floor(next() * 400);
+        return { from, to: from + Math.floor(next() * 200), label: `S${i}` };
+      });
+      const messages = Array.from({ length: 1 + Math.floor(next() * 12) }, (_, i) => ({
+        from: ids[Math.floor(next() * 3)]!, to: ids[Math.floor(next() * 3)]!, y: 160 + Math.floor(next() * 600), label: `m${i}`,
+      }));
+      const doc = { participants: ids.map((id) => ({ id, label: id.toUpperCase() })), segments, messages };
+      const lines = readDiagram("sequence", JSON.stringify(doc))!.sections.filter((s) => s.heading !== "Participants").flatMap((s) => s.lines);
+      const want = messages
+        .map((m, i) => ({ m, i }))
+        .sort((x, y) => x.m.y - y.m.y || x.i - y.i)
+        .map(({ m }) => `${m.from.toUpperCase()} → ${m.to.toUpperCase()} (${m.label})`);
+      expect({ seed, lines }).toEqual({ seed, lines: want });
+    }
+  });
+
+  test("a message inside nested segments goes under its innermost one, named with the segments around it", () => {
+    const nested = { ...SEQ, segments: [
+      { from: 170, to: 420, label: "Whole call" },
+      { from: 230, to: 320, label: "Auth" },
+    ], messages: [
+      { from: "ui", to: "api", y: 200, label: "start" },
+      { from: "api", to: "db", y: 270, label: "check" },
+      { from: "api", to: "ui", y: 380, label: "done" },
+    ] };
+    expect(readDiagram("sequence", JSON.stringify(nested))!.sections.slice(1)).toEqual([
+      { heading: "Whole call", lines: ["Browser → API (start)"] },
+      { heading: "Whole call › Auth", lines: ["API → DB (check)"] },
+      { heading: "Whole call", lines: ["API → Browser (done)"] },
+    ]);
+  });
+
+  test("partly overlapping or equal segments are all named, joined with + since neither is drawn inside the other", () => {
+    const at = (segments: object[]) =>
+      readDiagram("sequence", JSON.stringify({ ...SEQ, segments, messages: [{ from: "ui", to: "api", y: 300, label: "m" }] }))!.sections[1]!.heading;
+    expect(at([{ from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("Check + Tail");
+    expect(at([{ from: 160, to: 440, label: "Outer" }, { from: 160, to: 440, label: "Twin" }])).toBe("Outer + Twin");
+    expect(at([{ from: 100, to: 500, label: "All" }, { from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("All + Check + Tail");
+    // A strict chain only: A holds B, but C runs past A's frame.
+    expect(at([{ from: 100, to: 310, label: "A" }, { from: 150, to: 305, label: "B" }, { from: 250, to: 350, label: "C" }])).toBe("A + B + C");
+    expect(at([{ from: 100, to: 500, label: "A" }, { from: 150, to: 400, label: "B" }, { from: 250, to: 350, label: "C" }])).toBe("A › B › C");
+  });
+
+  test("every segment that holds a message heads a section, over seeded files", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      let a = seed;
+      const next = () => ((a = (a * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const segments = Array.from({ length: 1 + Math.floor(next() * 4) }, (_, i) => {
+        const from = 150 + Math.floor(next() * 4) * 50;
+        return { from, to: from + 50 + Math.floor(next() * 4) * 50, label: `S${i}` };
+      });
+      const messages = Array.from({ length: 1 + Math.floor(next() * 10) }, (_, i) => ({ from: "ui", to: "api", y: 160 + Math.floor(next() * 400), label: `m${i}` }));
+      const headings = readDiagram("sequence", JSON.stringify({ ...SEQ, segments, messages }))!.sections.map((x) => x.heading);
+      const named = new Set(headings.flatMap((h) => h.split(/ › | \+ /)));
+      const holding = segments.filter((g) => messages.some((m) => g.from <= m.y && m.y <= g.to)).map((g) => g.label);
+      expect({ seed, missing: holding.filter((l) => !named.has(l)) }).toEqual({ seed, missing: [] });
+      // › only when every segment in the heading strictly contains every later one.
+      for (const h of headings.filter((x) => x.includes(" › "))) {
+        expect({ seed, h, plus: h.includes(" + ") }).toEqual({ seed, h, plus: false });
+        const chain = h.split(" › ").map((l) => segments.find((g) => g.label === l)!);
+        chain.slice(1).forEach((inner, k) => chain.slice(0, k + 1).forEach((outer) => {
+          const strict = outer.from <= inner.from && inner.to <= outer.to && (outer.from !== inner.from || outer.to !== inner.to);
+          expect({ seed, h, outer: outer.label, inner: inner.label, strict }).toEqual({ seed, h, outer: outer.label, inner: inner.label, strict: true });
+        }));
+      }
+    }
+  });
+
+  test("its node ids are its participants", () => {
+    expect([...diagramNodeIds("sequence", JSON.stringify(SEQ))!].sort()).toEqual(["api", "db", "ui"]);
+  });
+
+  test("the reader draws it as figure.dgm-sequence with its views as buttons", () => {
+    const f: PageFiles = new Map([["./c.sequence.json", { ok: true, text: JSON.stringify(SEQ), svg: svgOf(PICTURE) }]]);
+    const html = renderWikiHtml('<Diagram src="./c.sequence.json" />\n', () => undefined, { files: f, views: true });
+    expect(html).toContain('class="dgm dgm-sequence dgm-has-svg"');
+    expect(html).toContain('data-dgm-view="v" data-dgm-focus="ui api"');
+    expect(html).toContain('<p class="dgm-text-h">Participants</p>');
+    expect(html).toContain("<svg");
   });
 });
 

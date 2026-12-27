@@ -16,6 +16,7 @@ import type { BotConfig } from "../../bots/config.ts";
 import { streamResearchAnswer } from "../../research/ask.ts";
 import type { Citation, ResearchTurn } from "../../research/answer.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("dashboard", "research-sse");
 
@@ -32,6 +33,9 @@ export interface ResearchSseOptions {
   /** Route-computed preflight error (unknown wiki, no collection, …). When set,
    *  the helper emits it as an `app_error` and skips retrieval/synthesis. */
   preflightError?: string | null;
+  /** Rides on that `app_error` as `code`. `/research` sends one only for a
+   *  question it refused, and the page then puts the question back. */
+  preflightCode?: string;
   /** Optional final-render hook. When set, after the terminal `done` event the
    *  helper renders the final answer markdown to HTML (via this fn, using the
    *  enriched citations seen on the `sources` event) and emits it as a trailing
@@ -70,12 +74,12 @@ export function streamResearchSSE(c: Context, opts: ResearchSseOptions): Respons
     }, 30_000);
     stream.onAbort(() => { alive = false; clearInterval(heartbeat); });
 
-    const appError = (message: string) =>
-      stream.writeSSE({ event: "app_error", data: JSON.stringify({ type: "error", message }) });
+    const appError = (message: string, code?: string) =>
+      stream.writeSSE({ event: "app_error", data: JSON.stringify({ type: "error", message, code }) });
 
     try {
       if (opts.preflightError) {
-        await appError(opts.preflightError);
+        await appError(opts.preflightError, opts.preflightCode);
       } else if (!opts.botConfig) {
         await appError("No bots configured to synthesize an answer.");
       } else {
@@ -103,7 +107,7 @@ export function streamResearchSSE(c: Context, opts: ResearchSseOptions): Respons
                 out = { ...event, citations: await opts.enrich(event.citations) };
               } catch (err) {
                 log.warn("Citation enrichment failed — emitting raw citations: {error}", {
-                  error: err instanceof Error ? err.message : String(err),
+                  error: loggedError(err),
                 });
                 out = event;
               }
@@ -128,7 +132,7 @@ export function streamResearchSSE(c: Context, opts: ResearchSseOptions): Respons
                 });
               } catch (err) {
                 log.warn("answer_html render failed — keeping streamed text: {error}", {
-                  error: err instanceof Error ? err.message : String(err),
+                  error: loggedError(err),
                 });
               }
             }

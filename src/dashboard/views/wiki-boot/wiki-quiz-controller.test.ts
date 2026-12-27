@@ -59,6 +59,10 @@ type PostReply = { status: number; body: unknown };
 /** A reply, or a promise of one: a held reply builds a save queued behind it. */
 let postReply: (body: Record<string, unknown>) => PostReply | Promise<PostReply> = () => ({ status: 200, body: { id: "x", revision: 1 } });
 
+/** P8: the overview GET's reply, and how many times it was fetched. */
+let overviewGets = 0;
+let overviewReply: () => PostReply | Promise<PostReply> = () => ({ status: 200, body: { state: "none" } });
+
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => bunSetTimeout(r, 0));
 };
@@ -114,6 +118,10 @@ beforeAll(async () => {
       posts.push(sent);
       return Promise.resolve(postReply(sent)).then((reply) => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
     }
+    if (String(input).startsWith("/api/wiki/quiz/overview")) {
+      overviewGets++;
+      return Promise.resolve(overviewReply()).then((reply) => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
+    }
     if (!String(input).startsWith("/api/wiki/quiz")) return Promise.resolve(new Response("{}", { status: 404 }));
     const wiki = new URL(String(input), "http://localhost").searchParams.get("wiki") ?? "";
     return Promise.resolve(getReply(wiki)).then((body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
@@ -130,7 +138,10 @@ afterAll(() => {
   }
 });
 
+/** The wiki's first page has the side panel, which links to «Oversikt» and can open the quiz before the page list. */
+const withPanel = () => void (g.__WIKI_START_SIDE__ = { openNote: null, quiz: true });
 beforeEach(() => {
+  g.__WIKI_START_SIDE__ = null;
   lensMod.resetRailLensForTest();
   ctl.resetQuizForTest();
   ctl.initQuiz(deps);
@@ -140,13 +151,24 @@ beforeEach(() => {
   qs = QS;
   posts = [];
   postReply = () => ({ status: 200, body: { id: "x", revision: 1 } });
+  overviewGets = 0;
+  overviewReply = () => ({ status: 200, body: overviewBody() });
   wikiName = WIKI;
   getReply = (wiki) => ({ state: "ok", wiki, groups, questions: qs });
   pageHref = () => null;
   localStorage.clear();
   document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
   ctl.setQuizListing(true);
+  // The address decides the tab: each test starts at the quiz's own.
+  history.replaceState({}, "", ctl.quizHref());
 });
+
+/** Show q1 and answer it. P7: a q1 with a saved verdict opens the quiz at the next question,
+ *  and its card already shows the key, its options locked: go back to it, pick only when open. */
+function answerFirst(): void {
+  if (wrap().querySelector("[data-quiz-key]")?.getAttribute("data-quiz-key") !== keyOf(qs[0]!)) press('[data-quiz-go="0"]');
+  if (!(el('[data-quiz-pick="0"]') as HTMLButtonElement).disabled) press('[data-quiz-pick="0"]');
+}
 
 async function openQuiz(): Promise<void> {
   ctl.renderQuiz();
@@ -182,7 +204,7 @@ test("a picked option moves focus to the result, which is a status region; Neste
 test("a Kontroll verdict keeps focus on the same verdict button after the repaint", async () => {
   groups = ["fag"];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="bred"]');
   expect(focused()).toBe("BUTTON data-quiz-verdict=bred");
   expect(el('[data-quiz-verdict="bred"]').getAttribute("aria-pressed")).toBe("true");
@@ -242,7 +264,7 @@ test("a repaint the user did not trigger keeps focus on a plain link in the pane
 test("P2: a Kontroll verdict is saved as it is given, with the comment typed so far", async () => {
   groups = ["fag"];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
   box.value = "only for ferries";
   ctl.handleQuizInput(box);
@@ -265,7 +287,7 @@ test("P2: with no scanner the comment is refused, and the verdict is saved alone
   groups = ["fag"];
   postReply = (b) => (b.comment ? { status: 503, body: { code: "comments_not_stored", error: "no scanner" } } : { status: 200, body: { id: "x", revision: 1 } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
   box.value = "a reason";
   ctl.handleQuizInput(box);
@@ -281,7 +303,7 @@ test("P2: a refused save says why, in the reader's language", async () => {
   groups = ["fag"];
   postReply = () => ({ status: 409, body: { code: "question_changed", error: "x" } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("error");
@@ -292,7 +314,7 @@ test("P2: the GET's `mine` seeds the saved verdict and its comment", async () =>
   groups = ["fag"];
   qs = [{ ...question("q1"), mine: { verdict: "stemmer", option: null, comment: "fine", savedAt: 1, revision: 1 } }, question("q2")];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   expect(el('[data-quiz-verdict="stemmer"]').getAttribute("aria-pressed")).toBe("true");
   expect((el("[data-quiz-comment]") as HTMLTextAreaElement).value).toBe("fine");
   expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("saved");
@@ -318,7 +340,7 @@ test("batch 2: each save names the revision this tab saw: 0 at first, the seeded
   let rev = 4;
   postReply = () => ({ status: 200, body: { id: "x", revision: ++rev } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   press('[data-quiz-verdict="bred"]');
@@ -334,7 +356,7 @@ test("batch 2: a 409 stale adopts the stored verdict and comment and says anothe
   groups = ["fag"];
   postReply = () => ({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 3, savedAt: 1 } } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect(el('[data-quiz-verdict="feil"]').getAttribute("aria-pressed")).toBe("true");
@@ -353,7 +375,7 @@ test("batch 2: a comment the scanner refuses: the verdict is saved without it, t
   groups = ["fag"];
   postReply = (b) => (b.comment ? { status: 422, body: { code: "scanner_refused", error: "scanner_refused" } } : { status: 200, body: { id: "x", revision: 1 } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
   box.value = "see 12345678901";
   ctl.handleQuizInput(box);
@@ -371,7 +393,7 @@ test("batch 2: when the save without the comment fails too, the verdict is not s
   groups = ["fag"];
   postReply = (b) => (b.comment ? { status: 422, body: { code: "scanner_refused", error: "scanner_refused" } } : { status: 500, body: { code: "store_failed", error: "verdict not saved" } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
   box.value = "see 12345678901";
   ctl.handleQuizInput(box);
@@ -433,7 +455,7 @@ test("batch 3: the GET's objection is the floor; another group's feil changes no
   groups = ["fag"];
   qs = [{ ...question("q1"), status: "objection", ov: false, mine: { verdict: "feil", option: null, comment: "", savedAt: 1, revision: 1 } }, question("q2")];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect(posts.length).toBe(1);
@@ -445,7 +467,7 @@ test("batch 3: the GET's objection is the floor; another group's feil changes no
   groups = ["utvikler"];
   qs = [{ ...question("q1"), audience: "utvikler" }, question("q2")];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect(chip()).toBe("confirmed");
@@ -455,7 +477,7 @@ test("batch 3: the GET's objection is the floor; another group's feil changes no
 test("batch 3: the verdict already pressed sends nothing; after a failed save it sends again", async () => {
   groups = ["fag"];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="bred"]');
   await settle();
   press('[data-quiz-verdict="bred"]');
@@ -475,7 +497,7 @@ test("batch 3: a 409 stale that adopts another tab's feil marks the objection to
   groups = ["fag"];
   postReply = () => ({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 3, savedAt: 1 } } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect(chip()).toBe("objection");
@@ -490,7 +512,7 @@ test("batch 5: a Norwegian reader's refused save reads in Norwegian, never the s
   groups = ["fag"];
   postReply = () => ({ status: 403, body: { code: "not_in_group", error: "only a member of an answer group gives verdicts" } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect(saveLine()).not.toContain("only a member of an answer group gives verdicts");
@@ -511,6 +533,8 @@ test("batch 5: every code in the route's list shows its own words, in Norwegian 
     lensMod.adoptRailListing(undefined, lang, undefined);
     // `stale` adopts the stored row and says so with its own save state.
     for (const code of QUIZ_VERDICT_ERROR_CODES.filter((c) => c !== "stale")) {
+      // P7 keeps a Kontroll pick in localStorage: each code starts from a fresh browser.
+      localStorage.clear();
       ctl.resetQuizForTest();
       ctl.initQuiz(deps);
       ctl.setQuizListing(true);
@@ -529,7 +553,7 @@ test("batch 5: every code in the route's list shows its own words, in Norwegian 
 test("batch 5: the Kontroll summary lists the saved comment, not one only typed in the box", async () => {
   groups = ["fag"];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
   box.value = "the saved one";
   ctl.handleQuizInput(box);
@@ -548,7 +572,7 @@ test("batch 5: the Kontroll summary lists the saved comment, not one only typed 
 test("batch 5: «Lagre kommentaren» from the keyboard leaves focus in the comment box", async () => {
   groups = ["fag"];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="bred"]');
   await settle();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
@@ -571,7 +595,7 @@ test("round 2 batch 2: «Lagre kommentaren» refused by the scanner still sends 
       ? { status: 422, body: { code: "scanner_refused", error: "scanner_refused" } }
       : { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 6, savedAt: 2 } } };
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
   box.value = "see 12345678901";
   ctl.handleQuizInput(box);
@@ -597,7 +621,7 @@ test("round 2 batch 2: a save queued behind a 409 stale is dropped, never re-sen
   const held = deferred();
   postReply = () => held.reply;
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   press('[data-quiz-verdict="bred"]');
@@ -615,7 +639,7 @@ test("round 2 batch 2: saves queued behind one in flight send the verdict each c
   let rev = 0;
   postReply = (b) => (b.verdict === "stemmer" ? held.reply : { status: 200, body: { id: "x", revision: ++rev } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   const type = (text: string) => {
@@ -680,7 +704,7 @@ test("class check S6/Z1 (I1): a refused save settles on the stored verdict; the 
   qs = [{ ...question("q1"), mine: mineRow("bred", "", 1) }, question("q2")];
   postReply = () => ({ status: 429, body: { code: "rate_limited", error: "x" } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), lineState()]).toEqual(["bred", "error"]);
@@ -704,7 +728,7 @@ test("class check S7 (I1): a network failure settles on the stored verdict and s
   qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
   postReply = () => Promise.reject(new TypeError("Failed to fetch"));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), lineState(), saveLine()]).toEqual(["stemmer", "error", "Failed to fetch"]);
@@ -715,7 +739,7 @@ test("class check S3c (I1, I5): a 422 whose retry fails on the network settles o
   qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
   postReply = replyQueue({ status: 422, body: { code: "scanner_refused", error: "x" } }, () => Promise.reject(new TypeError("Failed to fetch")));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("see 12345678901");
   press('[data-quiz-verdict="feil"]');
   await settle();
@@ -728,7 +752,7 @@ test("class check Z1 (I1): a pending chain shows its latest click; [200, 429] se
   const second = deferred();
   postReply = replyQueue(first.reply, second.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   press('[data-quiz-verdict="bred"]');
@@ -754,7 +778,7 @@ test("class check S3 then S1 (defect A, I1): an earlier 422 whose retry fails do
     OK(2),
   );
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("see 12345678901");
   press('[data-quiz-verdict="bred"]');
   press('[data-quiz-verdict="feil"]');
@@ -779,7 +803,7 @@ test("class check K2: the verdict of a save still in flight, clicked again, send
   const held = deferred();
   postReply = () => held.reply;
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   press('[data-quiz-verdict="stemmer"]');
   held.release(OK(1));
@@ -792,7 +816,7 @@ test("class check K5/Q1 (defect C, I4): a wiki switch drops the queued save and 
   const held = deferred();
   postReply = replyQueue(held.reply, OK(1));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   press('[data-quiz-verdict="bred"]');
   await settle();
@@ -834,7 +858,7 @@ test("class check S5 (defect D, I5): a configured scanner that fails is an error
   groups = ["fag"];
   postReply = () => ({ status: 503, body: { code: "scanner_unavailable", error: "the answer scanner failed" } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("a reason");
   press('[data-quiz-verdict="feil"]');
   await settle();
@@ -848,7 +872,7 @@ test("class check S4a (defect E, I5): text typed while the never-stores refusal 
   const held = deferred();
   postReply = replyQueue(held.reply, OK(1));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("a reason");
   press('[data-quiz-verdict="feil"]');
   typeText("a reason, and more");
@@ -863,7 +887,7 @@ test("class check S2 (I5): a 409 adopt keeps text this tab typed; «Lagre kommen
   groups = ["fag"];
   postReply = () => ({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 3, savedAt: 1 } } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("my reason");
   press('[data-quiz-verdict="stemmer"]');
   await settle();
@@ -879,7 +903,7 @@ test("class check K5 (I4): replies to a switched-away wiki change nothing: no 42
   const h3 = deferred();
   postReply = replyQueue(h1.reply, h2, h3.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   press('[data-quiz-step="1"]');
   press('[data-quiz-pick="0"]');
@@ -888,7 +912,7 @@ test("class check K5 (I4): replies to a switched-away wiki change nothing: no 42
   wikiName = "other-wiki";
   ctl.setQuizListing(true);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   h1.release({ status: 422, body: { code: "scanner_refused", error: "x" } });
@@ -909,7 +933,7 @@ test("class check K5 (I4): a 422 retry answered after a wiki switch is not appli
   const retry = deferred();
   postReply = replyQueue({ status: 422, body: { code: "scanner_refused", error: "x" } }, retry.reply, OK(1));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("see 12345678901");
   press('[data-quiz-verdict="stemmer"]');
   await settle();
@@ -942,7 +966,7 @@ test("follow-up K2u (I6): after a network error the stored verdict, pressed agai
     OK(3),
   );
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
@@ -994,7 +1018,8 @@ test("follow-up K7: a refused first «fag must decide» pick keeps typed text in
   // Scanner down: refused again, the text still in sight; the user empties the box and the pick saves.
   expect([pressedPick(), lineState(), boxText()]).toEqual([null, "error", "a reason"]);
   typeText("");
-  expect(wrap().querySelector("[data-quiz-comment]")).toBeNull();
+  // P8b (D17): the box stays on a «fag must decide» card in Kontroll, empty: what is in sight is what is sent.
+  expect(boxText()).toBe("");
   click(el('[data-quiz-pick="1"]'));
   await settle();
   expect(posts.map((p) => [p.option, p.comment])).toEqual([[0, ""], [1, "a reason"], [1, ""]]);
@@ -1006,7 +1031,7 @@ test("follow-up S1 (I5): text edited back to the old stored comment while the sa
   const held = deferred();
   postReply = replyQueue(held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("new text");
   press('[data-quiz-verdict="feil"]');
   typeText("");
@@ -1023,7 +1048,7 @@ test("follow-up S2 (I5): a 409 adopt moves an untouched box, also one typed and 
   const held = deferred();
   postReply = replyQueue(adopt, held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect([pressedVerdict(), boxText()]).toEqual(["feil", "from tab B"]);
@@ -1040,7 +1065,7 @@ test("follow-up S4a (I5): text retyped to the sent value during the never-stores
   const held = deferred();
   postReply = replyQueue(held.reply, OK(1));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("a reason");
   press('[data-quiz-verdict="feil"]');
   typeText("a reaso");
@@ -1055,7 +1080,7 @@ test("follow-up: the own objection follows the stored verdict, not the pressed o
   const held = deferred();
   postReply = replyQueue(held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), chip()]).toEqual(["feil", "confirmed"]);
@@ -1067,7 +1092,7 @@ test("follow-up: the own objection follows the stored verdict, not the pressed o
 test("follow-up: «Lagre kommentaren» with no answer pressed sends nothing", async () => {
   groups = ["fag"];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("a reason");
   expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
   // A stray button (a repaint the click raced): the controller itself refuses.
@@ -1087,7 +1112,7 @@ test("fix D1 (S2, I5): text typed and deleted during a save leaves the box untou
   const held = deferred();
   postReply = replyQueue(held.reply, OK(3));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   typeText("c0x");
   typeText("c0");
@@ -1105,7 +1130,7 @@ test("fix D1 (S2, I5): text edited back to the old stored comment, away from its
   const held = deferred();
   postReply = replyQueue(held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("y");
   press('[data-quiz-verdict="feil"]');
   typeText("x");
@@ -1120,7 +1145,7 @@ test("fix D2 (K2u, Q1a): the pressed verdict clicked 3 times after a network err
   const held = deferred();
   postReply = replyQueue(FAIL, held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
@@ -1159,7 +1184,7 @@ test("fix D3 (Q1a): a duplicate queued behind a re-send that stores the row is n
   const held = deferred();
   postReply = replyQueue(FAIL, held.reply, { status: 429, body: { code: "rate_limited", error: "x" } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   press('[data-quiz-verdict="stemmer"]');
@@ -1177,7 +1202,7 @@ test("fix D2 (Q1a, Z1): a click back to the stored verdict behind a refused save
   const held = deferred();
   postReply = replyQueue(held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   press('[data-quiz-verdict="stemmer"]');
   held.release({ status: 429, body: { code: "rate_limited", error: "x" } });
@@ -1192,7 +1217,7 @@ test("fix D1 (I5, pending > 0): a box an earlier reply moved, with no edit, is s
   const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "usikker", option: null, comment: "c1", revision: 2, savedAt: 2 } } };
   postReply = replyQueue(held.reply, OK(1), adopt);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("a reason");
   press('[data-quiz-verdict="feil"]');
   press('[data-quiz-verdict="bred"]');
@@ -1210,7 +1235,7 @@ test("fix round 1 batch 2 (S7, K2u, K2): a 409 to the re-send adopts another row
   qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
   postReply = replyQueue(FAIL, { status: 409, body: { code: "stale", error: "x", current: { verdict: "bred", option: null, comment: "", revision: 2, savedAt: 2 } } });
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
@@ -1228,7 +1253,7 @@ test("fix round 1 batch 2 (S7, K2u, K2): a 200 to the re-send stores the row; th
   qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
   postReply = replyQueue(FAIL, OK(2));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
@@ -1257,7 +1282,7 @@ test("fix round 2 F1 (K2u, Q1a, S3a): after a network error, 3 clicks on the pre
     return b.comment === "bad" ? SCANNER_REFUSED : OK(1);
   };
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("bad");
   press('[data-quiz-verdict="feil"]');
   await settle();
@@ -1284,7 +1309,7 @@ test("fix round 2 F1 (K2u, Q1a, S4a): on an instance that never stores comments,
     return b.comment ? NEVER_STORES : OK(1);
   };
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("bad");
   press('[data-quiz-verdict="feil"]');
   await settle();
@@ -1306,7 +1331,7 @@ test("fix round 2 F2 (Q1 before Q1a): a save queued before a 409 that adopts its
   const held = deferred();
   postReply = replyQueue(held.reply);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   press('[data-quiz-verdict="bred"]');
   held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "bred", option: null, comment: "", revision: 2, savedAt: 2 } } });
@@ -1321,7 +1346,7 @@ test("fix round 2 F3 (Q1a, click text): a save queued with «y» posts «y» tho
   const held = deferred();
   postReply = replyQueue(held.reply, OK(2));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   expect(boxText()).toBe("x");
   press('[data-quiz-verdict="feil"]');
   typeText("y");
@@ -1342,7 +1367,7 @@ test("fix round 2 F1 (Q1a × S2): a 409 adopt clears the refused-comment record,
   const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 3, savedAt: 3 } } };
   postReply = replyQueue(SCANNER_REFUSED, OK(2), adopt, SCANNER_REFUSED, OK(3));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("bad");
   press('[data-quiz-verdict="feil"]');
   await settle();
@@ -1367,7 +1392,7 @@ test("fix round 2 F1 (Q1a × K5/K6): a refused-comment record from one wiki neve
   getReply = (wiki) => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), mine: mineRow("stemmer", "", wiki === WIKI ? 1 : 5) }] });
   postReply = (b) => (b.comment === "bad" ? SCANNER_REFUSED : OK(b.wiki === WIKI ? 1 : 5));
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("bad");
   click(el("[data-quiz-save]"));
   await settle();
@@ -1375,7 +1400,7 @@ test("fix round 2 F1 (Q1a × K5/K6): a refused-comment record from one wiki neve
   wikiName = "other-wiki";
   ctl.setQuizListing(true);
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   typeText("bad");
   click(el("[data-quiz-save]"));
   await settle();
@@ -1402,7 +1427,7 @@ test("D13 round 2: a refused save or a 409 with no stored row shows no others' b
     OK(1),
   );
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([lineState(), hasOthers()]).toEqual(["error", false]);
@@ -1418,7 +1443,7 @@ test("D13 round 2: the GET's `mine` shows the others' block once the question is
   groups = ["fag"];
   qs = [{ ...question("q1"), others: othersOf(), mine: mineRow("stemmer", "", 1) }, question("q2")];
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   expect(hasOthers()).toBe(true);
 });
 
@@ -1428,7 +1453,7 @@ test("D13 round 2: a verdict pressed while its save is still in flight shows no 
   const held = deferred();
   postReply = () => held.reply;
   await openQuiz();
-  press('[data-quiz-pick="0"]');
+  answerFirst();
   press('[data-quiz-verdict="feil"]');
   await settle();
   expect([pressedVerdict(), hasOthers()]).toEqual(["feil", false]);
@@ -1608,6 +1633,24 @@ test("D14: opening the quiz enters the reader's focus mode; Esc leaves it, and n
   expect(layout.classList.contains("focus-mode")).toBe(true);
 });
 
+test("the first page ends the quiz's full page: the Focus button is up again, and the width is told of once", async () => {
+  const panes = await import("../components/wiki-pane-toggle.ts");
+  document.body.innerHTML = '<div class="wiki-layout"><button data-pane-toggle="focus" aria-pressed="false"></button><div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div></div>';
+  panes.initPaneToggles();
+  const now = () => [document.querySelector(".wiki-layout")!.classList.contains("focus-mode"), document.querySelector("button")!.getAttribute("aria-pressed")];
+  groups = ["fag"];
+  await openQuiz();
+  expect(now()).toEqual([true, "true"]);
+  let resized = 0;
+  const count = () => void resized++;
+  window.addEventListener("resize", count);
+  panes.endViewFocusMode();
+  // Nothing left to end.
+  panes.endViewFocusMode();
+  window.removeEventListener("resize", count);
+  expect([...now(), resized]).toEqual([false, "false", 1]);
+});
+
 // Fix round 1 (#992 review).
 test("D14 fix 1: Neste in Øv onto a draft of a group opened by hand in Kontroll leaves that group open", async () => {
   groups = ["fag"];
@@ -1657,4 +1700,626 @@ test("D14 fix 3: another tab's draft pick (a storage event on the draft-score ke
   window.dispatchEvent(new StorageEvent("storage", { key: DRAFT_SCORE_KEY }));
   expect(cardId()).toBe("b");
   expect(wrap().querySelector(".wiki-quiz-verdict")).not.toBeNull();
+});
+
+// P7: coming back to Kontroll.
+const shownKey = () => wrap().querySelector("[data-quiz-key]")?.getAttribute("data-quiz-key");
+const PICKS_KEY = `muninn.wiki.quizKontrollPicks.${WIKI}`;
+const SEEN_KEY = `muninn.wiki.quizSeen.${WIKI}`;
+
+/** A reload: the tab's state goes, this browser's localStorage stays. */
+async function reload(): Promise<void> {
+  ctl.resetQuizForTest();
+  ctl.initQuiz(deps);
+  ctl.setQuizListing(true);
+  document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
+  await openQuiz();
+}
+
+test("P7: a first load opens Kontroll at the first question the viewer has not judged; none judged stays at the first", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  await openQuiz();
+  expect(shownKey()).toBe(keyOf(qs[1]!));
+  qs = QS;
+  await reload();
+  expect(shownKey()).toBe(keyOf(QS[0]!));
+});
+
+test("P7: the pick before the key is kept in this browser only: a reload shows it as «ditt svar», the POST never carries it", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-pick="1"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}")).toEqual({ [keyOf(QS[0]!)]: 1 });
+  expect(posts.map((p) => "option" in p)).toEqual([false]);
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  await reload();
+  press('[data-quiz-go="0"]');
+  expect(el('[data-quiz-pick="1"]').querySelector(".yours")).not.toBeNull();
+  expect(el('[data-quiz-pick="1"]').classList.contains("wrong")).toBe(true);
+  expect(el('[data-quiz-verdict="stemmer"]').getAttribute("aria-pressed")).toBe("true");
+  // Picked wrong, then said the key holds: the mirror note.
+  expect(wrap().querySelector("[data-quiz-mirror]")).not.toBeNull();
+});
+
+test("P7: a kept pick for an edited question (new hash) is dropped on the next write and never shown", async () => {
+  groups = ["fag"];
+  localStorage.setItem(PICKS_KEY, JSON.stringify({ "bank/demo.md#q1@old-hash": 1 }));
+  await openQuiz();
+  expect(wrap().querySelector("[data-quiz-verdict]")).toBeNull();
+  press('[data-quiz-pick="0"]');
+  expect(JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}")).toEqual({ [keyOf(QS[0]!)]: 0 });
+});
+
+test("P7: «Neste ikke-vurderte» skips judged questions and wraps to the first unjudged", async () => {
+  groups = ["fag"];
+  qs = [question("q1"), { ...question("q2"), mine: mineRow("stemmer", "", 1) }, question("q3")];
+  await openQuiz();
+  expect(shownKey()).toBe(keyOf(qs[0]!));
+  press("[data-quiz-next-todo]");
+  expect(shownKey()).toBe(keyOf(qs[2]!));
+  press("[data-quiz-next-todo]");
+  expect(shownKey()).toBe(keyOf(qs[0]!));
+});
+
+test("P7: a filter narrows the list and keeps the question on screen; a wiki switch resets it", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  await openQuiz();
+  press('[data-quiz-filter="todo"]');
+  expect(el('[data-quiz-filter="todo"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector('[data-quiz-go="0"]')).toBeNull();
+  expect(shownKey()).toBe(keyOf(qs[1]!));
+  wikiName = "other";
+  ctl.setQuizListing(true);
+  wikiName = WIKI;
+  ctl.setQuizListing(true);
+  await openQuiz();
+  expect(el('[data-quiz-filter="alle"]').getAttribute("aria-pressed")).toBe("true");
+});
+
+test("P7: a comment saved after this browser's previous visit is new; the visit is then recorded", async () => {
+  groups = ["fag"];
+  localStorage.setItem(SEEN_KEY, "200");
+  const others = { counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "after", savedAt: 300 }] };
+  qs = [{ ...question("q1"), others, mine: mineRow("stemmer", "", 1) }, question("q2")];
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')?.textContent).toMatch(/^1 (ny kommentar|new comment)$/);
+  expect(Number(localStorage.getItem(SEEN_KEY))).toBeGreaterThan(300);
+  await reload();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).toBeNull();
+});
+
+test("fix round 1: a filter pressed in the filter bar keeps focus there, though the welcome line links to the same filter", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, { ...question("q2"), mineEarlier: true }];
+  await openQuiz();
+  expect(wrap().querySelector('.wiki-quiz-welcome button')).not.toBeNull();
+  press('.wiki-quiz-filters [data-quiz-filter="chg"]');
+  expect(document.activeElement?.closest(".wiki-quiz-filters")).not.toBeNull();
+  expect(el('.wiki-quiz-filters [data-quiz-filter="chg"]').getAttribute("aria-pressed")).toBe("true");
+});
+
+test("fix round 1 batch 2: switching to another wiki and back in the same tab keeps «Nytt siden sist»: one visit per wiki per page load", async () => {
+  groups = ["fag"];
+  localStorage.setItem(SEEN_KEY, "200");
+  const others = { counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "after", savedAt: 300 }] };
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: wiki === WIKI ? [{ ...question("q1"), others, mine: mineRow("stemmer", "", 1) }, question("q2")] : [question("q1")] });
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+  wikiName = "other";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  wikiName = WIKI;
+  ctl.setQuizListing(true);
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+});
+
+test("fix round 1 batch 2: a welcome link sets the filter, the bar shows it pressed, and focus stays on the link", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, { ...question("q2"), mineEarlier: true }];
+  await openQuiz();
+  press('.wiki-quiz-welcome [data-quiz-welcome-filter="chg"]');
+  expect(el('.wiki-quiz-filters [data-quiz-filter="chg"]').getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement?.getAttribute("data-quiz-welcome-filter")).toBe("chg");
+});
+
+test("fix round 2: a wiki named like an Object.prototype member («constructor») still reads its previous visit", async () => {
+  groups = ["fag"];
+  wikiName = "constructor";
+  ctl.setQuizListing(true);
+  localStorage.setItem("muninn.wiki.quizSeen.constructor", "200");
+  const others = { counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "after", savedAt: 300 }] };
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), others, mine: mineRow("stemmer", "", 1) }, question("q2")] });
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+});
+
+// P8: the «Oversikt» tab.
+function overviewBody() {
+  const row = (person: number, verdict: string, comment = "") => ({ person, verdict, option: null, comment, savedAt: 1, current: true, groups: ["fag"] });
+  const base = { file: "bank/demo.md", topic: "Demo", audience: "fag", fagDecides: false, options: [], status: "draft", pageChanged: false, stemmer: 0, objections: 0, storedObjections: 0, bankObjection: false, picks: [] };
+  return {
+    state: "ok",
+    wiki: WIKI,
+    total: 2,
+    questions: [
+      { ...base, id: "q1", hash: "h-q1", question: "Question q1?", next: "ready", stemmer: 1, disagreement: null, rows: [row(0, "stemmer")] },
+      { ...base, id: "q2", hash: "h-q2", question: "Question q2?", next: "objection", objections: 1, disagreement: "fag", rows: [row(0, "stemmer"), row(1, "feil", "Not so")] },
+    ],
+    people: [
+      { name: "Ada Demo", groups: ["fag"], you: true, judged: 2, lastActive: 1, verdicts: { stemmer: 2, feil: 0, bred: 0, usikker: 0 }, picks: 0 },
+      { name: "Bo Demo", groups: ["fag"], you: false, judged: 1, lastActive: 1, verdicts: { stemmer: 0, feil: 1, bred: 0, usikker: 0 }, picks: 0 },
+    ],
+  };
+}
+
+test("P8: a group member's third tab fetches the overview once per entry, not per repaint, and leaves the save state alone", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-mode="oversikt"]');
+  expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector('[data-quiz-ov-state="loading"]')).not.toBeNull();
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("false");
+  expect(focused()).toBe("BUTTON data-quiz-mode=oversikt");
+  expect(overviewGets).toBe(1);
+  // A KPI and a row toggle repaint without a fetch.
+  press('[data-quiz-kpi="objection"]');
+  press('[data-quiz-ov-toggle="bank/demo.md#q2"]');
+  expect(overviewGets).toBe(1);
+  // Back to Kontroll and in again: fetched afresh, so saves made since show.
+  press('[data-quiz-mode="kontroll"]');
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  press('[data-quiz-mode="oversikt"]');
+  await settle();
+  expect(overviewGets).toBe(2);
+  expect(posts).toEqual([]);
+});
+
+test("the first page's link opens the overview, a reload does too, and another tab takes it out of the address", async () => {
+  withPanel();
+  groups = ["fag"];
+  const link = document.createElement("a");
+  link.setAttribute("data-quiz-open", "overview");
+  document.body.append(link);
+  click(link);
+  await settle();
+  expect(new URLSearchParams(location.search).get("quiz")).toBe("overview");
+  expect(location.search).toBe(ctl.quizOverviewHref().slice(ctl.quizOverviewHref().indexOf("?")));
+  expect(ctl.quizFromUrl(new URLSearchParams(location.search))).toBe(true);
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(overviewGets).toBe(1);
+  press('[data-quiz-mode="kontroll"]');
+  expect(new URLSearchParams(location.search).get("quiz")).toBe("1");
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  // Drawn again, as when the page list arrives: Kontroll stays.
+  ctl.renderQuiz();
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  // The quiz on screen, and the overview's address: what a reload or Back gives.
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(overviewGets).toBe(2);
+  link.remove();
+  history.pushState({}, "", ctl.quizHref());
+});
+
+const quizParam = () => new URLSearchParams(location.search).get("quiz");
+/** Compared as a word: a failed assertion on an element prints the whole DOM. */
+const overviewShown = () => wrap().querySelector("[data-quiz-ov-state]")?.getAttribute("data-quiz-ov-state") ?? "no";
+
+test("the tab «Oversikt» puts itself in the address, with no new step for Back", async () => {
+  withPanel();
+  groups = ["fag"];
+  history.pushState({ at: 7 }, "", ctl.quizHref());
+  await openQuiz();
+  const steps = history.length;
+  press('[data-quiz-mode="oversikt"]');
+  expect([quizParam(), history.length, history.state]).toEqual(["overview", steps, { at: 7 }]);
+  press('[data-quiz-mode="ov"]');
+  expect([quizParam(), history.length, history.state]).toEqual(["1", steps, { at: 7 }]);
+});
+
+test("the tab leaves an address that is not the quiz's alone: Back is on its way to a page", async () => {
+  withPanel();
+  groups = ["fag"];
+  await openQuiz();
+  history.pushState({}, "", `/wiki?wiki=${WIKI}&relPath=concepts%2FOne.md`);
+  press('[data-quiz-mode="oversikt"]');
+  expect(new URLSearchParams(location.search).get("relPath")).toBe("concepts/One.md");
+  expect(quizParam()).toBeNull();
+});
+
+test("`?quiz=1` after the overview has been open shows another tab, on the quiz and from another view", async () => {
+  withPanel();
+  groups = ["fag"];
+  const view = await import("../components/wiki-pane-view.ts");
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  expect(overviewShown()).toBe("ok");
+  // Back to the quiz's own address, the quiz on screen.
+  history.pushState({}, "", ctl.quizHref());
+  ctl.renderQuiz();
+  expect(overviewShown()).toBe("no");
+  // The overview, the first page, and then the «Quiz» link in the page list.
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  view.enterView("start");
+  history.pushState({}, "", ctl.quizHref());
+  ctl.renderQuiz();
+  expect(overviewShown()).toBe("no");
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
+  expect(overviewGets).toBe(2);
+});
+
+test("somebody in no group at the overview's address: the address says the tab they see", async () => {
+  withPanel();
+  history.pushState({}, "", ctl.quizOverviewHref());
+  await openQuiz();
+  expect(overviewShown()).toBe("no");
+  expect(quizParam()).toBe("1");
+});
+
+test("a wiki with no panel: no tab is in the address, «Oversikt» stands when the reader comes back, and the first list starts the quiz anew", async () => {
+  groups = ["fag"];
+  history.pushState({}, "", ctl.quizHref().replace("quiz=1", "quiz=overview"));
+  await openQuiz();
+  expect(overviewShown()).toBe("no");
+  press('[data-quiz-mode="oversikt"]');
+  await settle();
+  expect([quizParam(), overviewShown()]).toEqual(["overview", "ok"]);
+  press('[data-quiz-mode="kontroll"]');
+  history.pushState({}, "", ctl.quizHref());
+  press('[data-quiz-mode="oversikt"]');
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  ctl.renderQuiz();
+  await settle();
+  expect([quizParam(), overviewShown()]).toEqual(["1", "ok"]);
+  ctl.resetQuizForTest();
+  await openQuiz();
+  const at = () => el("[data-quiz-key]").getAttribute("data-quiz-key");
+  press('[data-quiz-step="1"]');
+  expect(at()).toBe(keyOf(QS[1]!));
+  ctl.setQuizListing(true);
+  ctl.renderQuiz();
+  await settle();
+  expect(at()).toBe(keyOf(QS[0]!));
+});
+
+test("the first list comes under the open quiz: only the names of listed pages change, into the links the quiz draws", async () => {
+  await openQuiz();
+  // Each place that names a page: a question's sources, and Øv's pages to read.
+  const links = () => wrap().querySelectorAll("a[data-relpath]").length;
+  const check = () => {
+    const page = wrap().firstElementChild as HTMLElement;
+    const text = page.textContent;
+    pageHref = () => null;
+    expect([ctl.keepQuiz(), links()]).toEqual([true, 0]);
+    pageHref = (rel) => `/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}`;
+    expect(ctl.keepQuiz()).toBe(true);
+    expect([links() > 0, wrap().firstElementChild === page, page.textContent === text]).toEqual([true, true, true]);
+    const kept = wrap().innerHTML;
+    ctl.renderQuiz();
+    expect(wrap().innerHTML === kept).toBe(true);
+    pageHref = () => null;
+    ctl.renderQuiz();
+  };
+  for (let i = 0; i < QS.length; i++) {
+    const wrong = QS[i]!.options.findIndex((o) => !o.right);
+    click(el(`[data-quiz-pick="${wrong}"]`));
+    if (i === 0) check();
+    click(el('[data-quiz-step="1"]'));
+  }
+  expect(el("[data-quiz-summary]").getAttribute("data-quiz-summary")).toBe("ov");
+  check();
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  expect(ctl.keepQuiz()).toBe(false);
+});
+
+test("the quiz opened before the first page list: the list that comes keeps what was answered and is being saved", async () => {
+  withPanel();
+  groups = ["fag"];
+  ctl.resetQuizForTest();
+  let release!: () => void;
+  postReply = () => new Promise((r) => (release = () => r({ status: 200, body: { id: "x", revision: 1 } })));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts).toHaveLength(1);
+  ctl.setQuizListing(true);
+  ctl.renderQuiz();
+  release();
+  await settle();
+  expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(QS[0]!));
+  expect(wrap().querySelector('[data-quiz-verdict="stemmer"]')?.getAttribute("aria-pressed")).toBe("true");
+});
+
+test("P8: a KPI filters the table and keeps focus; pressed again it clears", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  const rows = () => Array.from(wrap().querySelectorAll("[data-quiz-ov-row]"), (e) => e.getAttribute("data-quiz-ov-row"));
+  expect(rows()).toEqual(["bank/demo.md#q1", "bank/demo.md#q2"]);
+  press('.wiki-quiz-kpis [data-quiz-kpi="objection"]');
+  expect(rows()).toEqual(["bank/demo.md#q2"]);
+  expect(focused()).toContain("data-quiz-kpi=objection");
+  press('.wiki-quiz-kpis [data-quiz-kpi="objection"]');
+  expect(rows()).toEqual(["bank/demo.md#q1", "bank/demo.md#q2"]);
+});
+
+test("P8: a row opens its comments; «Åpne spørsmålet» goes to that question, the list unfiltered", async () => {
+  withPanel();
+  groups = ["fag"];
+  await openQuiz();
+  click(el('.wiki-quiz-filters [data-quiz-filter="todo"]'));
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  press('[data-quiz-ov-toggle="bank/demo.md#q2"]');
+  expect(el('[data-quiz-ov-detail="bank/demo.md#q2"]').textContent).toContain("«Not so»");
+  expect(focused()).toBe("BUTTON class=t data-quiz-ov-toggle=bank/demo.md#q2");
+  expect(quizParam()).toBe("overview");
+  click(el('[data-quiz-ov-detail="bank/demo.md#q2"] [data-quiz-open-q]'));
+  expect([quizParam(), overviewShown()]).toEqual(["1", "no"]);
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(QS[1]!));
+  expect(el('[data-quiz-filter="alle"]').getAttribute("aria-pressed")).toBe("true");
+});
+
+test("P8: a refused overview says so with no retry; a failed one retries", async () => {
+  groups = ["fag"];
+  overviewReply = () => ({ status: 403, body: { code: "not_in_group" } });
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="forbidden"]')).not.toBeNull();
+  expect(wrap().querySelector("[data-quiz-ov-retry]")).toBeNull();
+  overviewReply = () => ({ status: 500, body: { state: "error" } });
+  click(el('[data-quiz-mode="kontroll"]'));
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="failed"]')).not.toBeNull();
+  overviewReply = () => ({ status: 200, body: overviewBody() });
+  click(el("[data-quiz-ov-retry]"));
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+});
+
+test("P8: a viewer in no answer group gets no overview tab", async () => {
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-mode="oversikt"]')).toBeNull();
+  expect(overviewGets).toBe(0);
+});
+
+test("P8: a reply for the wiki left behind never lands in the new one", async () => {
+  groups = ["fag"];
+  let release!: () => void;
+  overviewReply = () => new Promise((r) => (release = () => r({ status: 200, body: overviewBody() })));
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  wikiName = "other";
+  ctl.setQuizListing(true);
+  history.replaceState({}, "", ctl.quizHref());
+  overviewReply = () => ({ status: 200, body: { ...overviewBody(), questions: [] } });
+  await openQuiz();
+  release();
+  await settle();
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+});
+
+test("P8 (P7's follow-up): a «fag must decide» pick pressed while its save runs leaves the disagreement mark on the stored pick", async () => {
+  groups = ["fag"];
+  const others = { counts: [{ verdict: "usikker", option: 1, fag: 1, other: 0 }], comments: [] };
+  qs = [{ ...decide(), others, mine: { verdict: "usikker", option: 1, comment: "", savedAt: 1, revision: 1 } }];
+  let release!: () => void;
+  postReply = () => new Promise((r) => (release = () => r({ status: 200, body: { id: "x", revision: 2, verdict: "usikker", option: 0, comment: "" } })));
+  await openQuiz();
+  expect(wrap().querySelector("[data-quiz-dis]")).toBeNull();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.map((p) => p.option)).toEqual([0]);
+  // Pressed A, stored still B (agrees with fag): no mark yet.
+  expect(el('[data-quiz-pick="0"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector("[data-quiz-dis]")).toBeNull();
+  release();
+  await settle();
+  // Stored A now, against fag's B.
+  expect(el("[data-quiz-dis]").getAttribute("data-quiz-dis")).toBe("fag");
+});
+
+test("P8 fix round 1 batch 2, finding 5: an older overview reply for the same wiki never overwrites a newer one", async () => {
+  groups = ["fag"];
+  const first = overviewBody();
+  const second = { ...overviewBody(), questions: overviewBody().questions.slice(0, 1) };
+  let release!: () => void;
+  overviewReply = () => new Promise((r) => (release = () => r({ status: 200, body: first })));
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  const releaseFirst = release;
+  // Leave and come back: a second fetch, answered at once.
+  click(el('[data-quiz-mode="kontroll"]'));
+  overviewReply = () => ({ status: 200, body: second });
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(wrap().querySelectorAll("[data-quiz-ov-row]").length).toBe(1);
+  releaseFirst();
+  await settle();
+  expect(wrap().querySelectorAll("[data-quiz-ov-row]").length).toBe(1);
+});
+
+test("P8 fix round 1 batch 2, finding 6: an «open» for a question not in Kontroll's list leaves the overview as it is", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  const b = document.createElement("button");
+  b.setAttribute("data-quiz-open-q", "bank/demo.md#gone");
+  el('[data-quiz-ov-state="ok"]').appendChild(b);
+  click(b);
+  expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
+});
+
+test("P8 fix round 1 batch 3, finding 7: coming back to the quiz on Oversikt fetches the overview afresh", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(overviewGets).toBe(1);
+  // Another view takes the pane (a page), then Back: the address still says the overview.
+  (await import("../components/wiki-pane-view.ts")).enterView("page");
+  ctl.renderQuiz();
+  await settle();
+  expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
+  expect(overviewGets).toBe(2);
+});
+
+test("P8 fix round 2 batch 2, (h): a repaint of the quiz on screen (a listing reload) fetches no overview", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  ctl.renderQuiz();
+  await settle();
+  expect(overviewGets).toBe(1);
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+});
+
+// P8b (D17): «usikker» with no pick on a «fag must decide» question. The save
+// protocol's table gains one answer kind on such a question, {verdict: usikker}
+// beside {option}; the two never show together, and every cell above runs on it
+// unchanged: the same chain, revision, Q1a short-cut, 409 adopt and S7 re-send.
+const unsureRow = (revision: number, comment = "") => ({ verdict: "usikker", option: null, comment, savedAt: 1, revision });
+
+test("P8b: «usikker» on a «fag must decide» question posts no option; a pick replaces it, and «usikker» lets the pick go, each at the last revision", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  postReply = replyQueue(OK(1), OK(2), OK(3));
+  await openQuiz();
+  // The case is there before the pick (D17), and nothing is pressed.
+  expect(el(".wiki-quiz-explain").textContent).toContain("Because.");
+  expect([pressedPick(), pressedVerdict()]).toEqual([null, null]);
+  typeText("depends on the posting");
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(focused()).toBe("BUTTON data-quiz-verdict=usikker");
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "saved"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect([pressedPick(), pressedVerdict()]).toEqual([null, "usikker"]);
+  expect(posts).toEqual([
+    { wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 0, verdict: "usikker", comment: "depends on the posting" },
+    { wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 1, option: 1, comment: "depends on the posting" },
+    { wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 2, verdict: "usikker", comment: "depends on the posting" },
+  ]);
+  // Stored and pressed again: nothing sent (Q1a).
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.length).toBe(3);
+});
+
+test("P8b: the GET's no-pick `mine` seeds «usikker», no pick; the quiz opens past it; «Lagre kommentaren» sends usikker with the text", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: unsureRow(2, "first") }, question("q2")];
+  await openQuiz();
+  // Judged: the first load opens at the next question not judged.
+  expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(qs[1]!));
+  press('[data-quiz-go="0"]');
+  expect([pressedPick(), pressedVerdict(), lineState(), boxText()]).toEqual([null, "usikker", "saved", "first"]);
+  typeText("second");
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 2, verdict: "usikker", comment: "second" }]);
+  expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
+});
+
+test("P8b: a pick met by a 409 stale holding a no-pick «usikker» adopts it: the pick unpressed, «usikker» pressed, the next save at its revision", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  postReply = replyQueue({ status: 409, body: { code: "stale", error: "x", current: unsureRow(4, "from tab B") } }, OK(5));
+  await openQuiz();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect([pressedPick(), pressedVerdict(), lineState(), boxText()]).toEqual([null, "usikker", "stale", "from tab B"]);
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([[0, 0], [0, 4]]);
+  expect([pressedPick(), pressedVerdict()]).toEqual(["0", null]);
+});
+
+test("P8b (S7, I6): «usikker» lost to a network error settles on the stored pick and, pressed again, sends again", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 1, comment: "", savedAt: 1, revision: 1 } }];
+  postReply = replyQueue(FAIL, OK(2));
+  await openQuiz();
+  expect([pressedPick(), pressedVerdict()]).toEqual(["1", null]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  // Z1: the chain settles on what is known stored, the pick.
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "error"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 1], ["usikker", 1]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+  // The pick stored before is pressed again: it is no longer the stored answer, so it sends.
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(posts.length).toBe(3);
+});
+
+test("P8b: an ordinary question's verdicts are unchanged: «usikker» there is a verdict with no option, as before", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  answerFirst();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "q1", hash: "h-q1", expectedRevision: 0, verdict: "usikker", comment: "" }]);
+  expect(wrap().querySelectorAll("[data-quiz-verdict]").length).toBe(4);
+});
+
+// Fix round 1 (finding 3): a pick and «usikker» clear each other on every path that shows an
+// answer, or the next press of the other is taken for the one already shown and dropped.
+test("P8b fix round 1: «usikker», a pick still saving, then «usikker» again: the third press is sent", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  const held = deferred();
+  postReply = replyQueue(OK(1), () => held.reply, OK(3));
+  await openQuiz();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  press('[data-quiz-verdict="usikker"]');
+  held.release(OK(2));
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 0], [0, 1], ["usikker", 2]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+});
+
+test("P8b fix round 1: «usikker» met by a 409 holding another tab's pick adopts the pick; «usikker» pressed again is sent", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 0, comment: "", savedAt: 1, revision: 1 } }];
+  postReply = replyQueue({ status: 409, body: { code: "stale", error: "x", current: { verdict: "usikker", option: 1, comment: "", revision: 2, savedAt: 2 } } }, OK(3));
+  await openQuiz();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  // The adopt goes through setAnswer with «usikker» still shown from the click: the pick replaces it.
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "stale"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 1], ["usikker", 2]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
 });

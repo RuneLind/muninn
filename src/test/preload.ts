@@ -20,6 +20,7 @@
 
 import { afterAll } from "bun:test";
 import { AMBIENT_INSTANCE_ENV, AMBIENT_INSTANCE_ENV_PREFIXES } from "./ambient-env.ts";
+import { pathWithoutClaude } from "./no-claude.ts";
 import { removeTestTempDirs } from "./temp-dir.ts";
 
 for (const name of AMBIENT_INSTANCE_ENV) {
@@ -34,6 +35,11 @@ for (const name of Object.keys(process.env)) {
   }
 }
 
+// No test asks a real model through the `claude` program.
+process.env.PATH = pathWithoutClaude();
+
 // Remove the temp dirs `src/test/temp-dir.ts` handed out, once the run ends.
 // An `afterAll` in a preload is scoped to the whole `bun test` run.
-afterAll(removeTestTempDirs);
+// The time limit is its own: 228 dirs took 2.8 s on a laptop and 5.0 s on a CI
+// runner, and bun fails a run whose hook passes the default 5 s.
+afterAll(removeTestTempDirs, 60_000);

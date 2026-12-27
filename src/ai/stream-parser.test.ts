@@ -1,5 +1,6 @@
 import { test, expect, describe, mock } from "bun:test";
-import { StreamParser, formatToolDisplayName, isReportIntentTool, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
+import { classifyFailure } from "./failure.ts";
+import { StreamParser, formatToolDisplayName, isReportIntentTool, isToolNamed, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
 import { truncateOutput, TOOL_OUTPUT_MAX_BYTES } from "./truncate-output.ts";
 
 /** Helper to build a stream-json NDJSON string from events */
@@ -266,6 +267,19 @@ describe("StreamParser", () => {
     }).toThrow("Claude error: Rate limited");
   });
 
+  test("an error result carries the API's status and the CLI's own word for it", () => {
+    const thrown = (assistant: object[], result: object) => {
+      const parser = new StreamParser();
+      try {
+        for (const e of [...assistant, makeResult({ is_error: true, result: "Something", ...result })]) parser.parseLine(JSON.stringify(e));
+      } catch (e) {
+        return classifyFailure(e);
+      }
+    };
+    expect(thrown([], { api_error_status: 529 })).toBe("busy");
+    expect(thrown([{ ...makeAssistant([{ type: "text", text: "Something" }]), error: "authentication_failed" }], {})).toBe("login");
+  });
+
   test("throws if no result event received", () => {
     const parser = new StreamParser();
     parser.parseLine(JSON.stringify(systemEvent));
@@ -433,7 +447,7 @@ describe("StreamParser", () => {
 describe("StreamParser progress callbacks", () => {
   test("fires tool_start and tool_end for tool calls", () => {
     const events: StreamProgressEvent[] = [];
-    const onProgress = mock((e: StreamProgressEvent) => events.push(e));
+    const onProgress = mock((e: StreamProgressEvent) => void (e.type !== "text_whole" && events.push(e)));
 
     const t0 = 1000;
     const parser = new StreamParser(t0, onProgress);
@@ -659,6 +673,16 @@ describe("StreamParser report_intent → intent event", () => {
     expect(events.filter((e) => e.type === "intent")).toHaveLength(0);
     // tool_start still emitted
     expect(events.filter((e) => e.type === "tool_start")).toHaveLength(1);
+  });
+});
+
+describe("isToolNamed", () => {
+  test.each([
+    ["library_read", true], ["mcp__library__library_read", true], ["mcp__my__shelf__library_read", true], ["my-shelf-library_read", true],
+    ["mcp__library__library_read_all", false], ["library-library_read_all", false], ["library_read_all", false], ["mcp__library__old-library_read", false],
+    ["old_library_read", false], ["Library_Read", false],
+  ])("is `%s` the tool `library_read` on some server: %p", (called, is) => {
+    expect(isToolNamed(called, "library_read")).toBe(is);
   });
 });
 

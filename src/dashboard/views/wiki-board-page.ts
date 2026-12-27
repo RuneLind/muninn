@@ -48,7 +48,7 @@ export async function renderWikiBoardPage(opts: {
     .board-wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; }
     .board-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
     .board-head h1 { font-size: 20px; color: var(--text-primary); }
-    .board-head a { font-size: 12.5px; color: var(--status-info); text-decoration: none; }
+    .board-head a { font-size: 12.5px; color: var(--ink-info); text-decoration: none; }
     .board-head a:hover { text-decoration: underline; }
     .board-sub { font-size: 12.5px; color: var(--text-muted); margin: 0 0 14px; }
     .board-kpis { display: flex; gap: 22px; flex-wrap: wrap; margin: 6px 0 14px; }
@@ -69,8 +69,7 @@ export async function renderWikiBoardPage(opts: {
     }
     .board-shown { font-size: 12px; color: var(--text-muted); }
     .board-note { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 8px; }
-    /* Light theme on --bg-page: 5.53:1 (--status-error alone is 4.39:1); dark 8.26:1. */
-    .board-error { color: color-mix(in srgb, var(--status-error) 85%, var(--text-primary)); }
+    .board-error { color: color-mix(in srgb, var(--ink-error) 85%, var(--text-primary)); }
     .board-scroll { overflow-x: auto; border: 1px solid var(--border-primary); border-radius: 10px; }
     .board-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     .board-table th {
@@ -95,8 +94,7 @@ export async function renderWikiBoardPage(opts: {
     .board-plan-cell { min-width: 140px; max-width: 240px; }
     .board-table .wiki-issue-status { white-space: nowrap; }
     .board-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
-    /* --text-soft: 5.90:1 light, 8.50:1 dark (--text-muted is 4.49:1 light). The
-       td form outranks .board-table td, which would otherwise win. */
+    /* The td form outranks .board-table td, which would otherwise win. */
     .board-dim, .board-table td.board-dim { color: var(--text-soft); }
     .board-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .board-pr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; white-space: nowrap; }

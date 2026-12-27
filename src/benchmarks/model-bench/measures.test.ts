@@ -75,6 +75,22 @@ describe("measureRun on the synthetic fixture", () => {
     });
   }
 
+  test("a link the input text holds is given, not cited unread", () => {
+    const given = link("begreper/Trekkspillregelen.md"), other = link("enheter/Øvelse på særregler 10.md");
+    const m = measureRun({ question: `Analysen: [a](${given})`, answer: `[a](${given}) [b](${other})`, toolCalls: [], stagingRoot: root });
+    expect(m.links).toHaveLength(2);
+    expect(m.linksReadThisTurn).toBe(0);
+    expect(m.linksNotRead).toBe(1);
+  });
+
+  test("a bare link is the same page with punctuation or Jira's link suffix after it", () => {
+    const url = link("begreper/Trekkspillregelen.md");
+    for (const input of [`Se ${url}.`, `Se ${url}, og`, `Se ${url}:`, `[a|${url}|smart-link]`]) {
+      expect(linkedPages(input)).toEqual(["begreper/Trekkspillregelen.md"]);
+      expect(measureRun({ question: input, answer: `[a](${url})`, toolCalls: [], stagingRoot: root }).linksNotRead).toBe(0);
+    }
+  });
+
   test("a run that read nothing, and a link that climbs out of the root", () => {
     const m = measureRun({
       question: "Q",
@@ -150,7 +166,7 @@ describe("armRows", () => {
     linksNotRead: 0, noPageRead: pagesRead.length === 0, unsourcedMelosysKeys: [],
   });
   const run = (over: Partial<ScoredRun>): ScoredRun => ({
-    arm: "flash", questionId: "Q1", dateDependent: false, failed: false, totalMs: 10_000, setupMs: 0, modelMs: 10_000,
+    arm: "flash", questionId: "Q1", kind: "question", dateDependent: false, failed: false, totalMs: 10_000, setupMs: 0, modelMs: 10_000,
     measures: measures(["a.md"]), cutOff: false, inputTokens: 100, outputTokens: 10, costUsd: 0.01, ...over,
   });
 
@@ -176,6 +192,17 @@ describe("armRows", () => {
     expect(rows[2]!.medianSetupS).toBe(4);
     expect(rows[2]!.medianModelS).toBe(6);
     expect(armTable(rows).split("\n")).toHaveLength(5);
+  });
+
+  test("each kind is a row of its own, named in the table", () => {
+    const rows = armRows([
+      run({ kind: "jira-draft", totalMs: 7_000 }), run({ kind: "analysis", totalMs: 221_000 }), run({ arm: "neon", kind: "analysis" }),
+    ]);
+    expect(rows.map((r) => [r.arm, r.kind, r.runs, r.medianS])).toEqual([
+      ["flash", "analysis", 1, 221], ["flash", "jira-draft", 1, 7], ["neon", "analysis", 1, 10],
+    ]);
+    expect(armTable(rows)).toStartWith("| Arm | Kind | Scope | Runs |");
+    expect(armTable(rows).split("\n")[2]).toStartWith("| flash | analysis | date-free | 1 |");
   });
 
   test("a failed run still counts as cut off, and its billed tokens and cost still count", () => {

@@ -5,6 +5,7 @@
  * Pure; the route reads the files and calls {@link statusRow}.
  */
 
+import type { StatusSweepState } from "./state.ts";
 import { DONE_STATUSES, OWN_SOURCES, planVerdicts, prCountsFor, shortPrId, type CurrentHalf, type Verdict, type VerdictContext } from "./verdicts.ts";
 
 export interface StatusPr {
@@ -17,8 +18,12 @@ export interface StatusPr {
   mergedDay: string | null;
   /** The first published release that holds it. */
   release: string | null;
+  /** The day that release was published. */
+  releaseDay: string | null;
   /** true/false for a merged PR in a repo with releases; null unknown or not applicable. */
   inProd: boolean | null;
+  /** The wiki lists the repo as publishing no release: a merged PR there is finished, and `inProd` stays null. */
+  noProd: boolean;
 }
 
 export interface StatusJira {
@@ -39,6 +44,10 @@ export interface StatusRow {
   swept: boolean;
   verdicts: Verdict[];
   unknown: Verdict[];
+  /** PRs (`owner/repo#n`) whose lookup failed in the sweep: the row is not checked against them. */
+  notChecked: string[];
+  /** PRs the sweep read whose release lookup failed: whether they are in prod is not known. */
+  releaseUnknown: string[];
   pageChanged: boolean;
   noteChanged: boolean;
   prs: StatusPr[];
@@ -48,6 +57,14 @@ export interface StatusRow {
   jiraComment: string | null;
 }
 
+export interface StatusRunFailure {
+  /** Its start as `sweptAt` is written (UTC, "YYYY-MM-DD HH:MM"), so the two compare. */
+  startedAt: string;
+  error: string;
+  /** The machine slept through it. */
+  slept: boolean;
+}
+
 export interface StatusListBody {
   wiki: string;
   jiraOn: boolean;
@@ -55,6 +72,8 @@ export interface StatusListBody {
   lineBehindOn: boolean;
   /** `meta.checkedAt` of the stored sweep ("YYYY-MM-DD HH:MM"), or null when there is none. */
   sweptAt: string | null;
+  /** The newest finished run, when it failed: the rows are then from an older one. */
+  lastFailure?: StatusRunFailure;
   rows: StatusRow[];
 }
 
@@ -72,6 +91,7 @@ export function sweptPrs(swept: unknown): StatusPr[] {
   return swept.prs.filter(isObj).flatMap((p) => {
     if (!str(p.repo) || (typeof p.number !== "number" && typeof p.number !== "string")) return [];
     const first = isObj(p.firstProd) ? str(p.firstProd.tag) : null;
+    const firstDay = isObj(p.firstProd) && first ? day(p.firstProd.publishedAt) : null;
     return [{
       id: `${p.repo}#${p.number}`,
       url: str(p.url),
@@ -79,7 +99,9 @@ export function sweptPrs(swept: unknown): StatusPr[] {
       state: str(p.state) ?? "?",
       mergedDay: day(p.mergedAt),
       release: first,
+      releaseDay: firstDay,
       inProd: typeof p.inProd === "boolean" ? p.inProd : null,
+      noProd: p.noProd === true,
     }];
   });
 }
@@ -123,6 +145,14 @@ export function jiraCommentText(title: string, prs: readonly StatusPr[], jira: r
     blocks.push(`${k.key}: merget siden saken sist ble endret (${norDay(k.changedDay)}):\n${lines.join("\n")}`);
   }
   return blocks.length ? `${title}\n\n${blocks.join("\n\n")}` : null;
+}
+
+/** The newest finished run's failure, or undefined when it did not fail. An `aborted` attempt, which a run in
+ *  flight is too, says nothing about the rows and is skipped; the Sync tab reports it. */
+export function lastFailureOf(state: StatusSweepState | null): StatusRunFailure | undefined {
+  const a = state?.attempts.find((x) => x.outcome !== "aborted");
+  if (a?.outcome !== "failed") return undefined;
+  return { startedAt: new Date(a.startedAt).toISOString().slice(0, 16).replace("T", " "), error: a.error ?? "no message", slept: a.slept === true };
 }
 
 /** One row from the page's index entry, its current half and its swept row (null: not swept). */

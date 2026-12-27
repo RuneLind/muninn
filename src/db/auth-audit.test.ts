@@ -71,7 +71,7 @@ describe("the admin audit rows reach activity_log", () => {
     expect(meta(rows[0]!)).toMatchObject({ audit: "admin-passthrough", reader, owner: "B999999", kind: "trace" });
   });
 
-  test("the collection shape lands for all seven collections / eight path entries", async () => {
+  test("the collection shape lands for all eight collections / nine path entries", async () => {
     __resetAuditDedupForTest();
     const reader = `audit-coll-${crypto.randomUUID()}`;
     // Driven from the single path list the zone middleware reads, so a path
@@ -79,7 +79,7 @@ describe("the admin audit rows reach activity_log", () => {
     for (const path of AUDITED_COLLECTION_PATHS) auditAdminCollectionRead({ mode: "entra", reader, path });
     const rows = await waitForRows(reader, AUDITED_COLLECTION_PATHS.length);
     expect(rows).toHaveLength(AUDITED_COLLECTION_PATHS.length);
-    // Compared as a SET: eight inserts land inside one `now()` tick, so
+    // Compared as a SET: the inserts land inside one `now()` tick, so
     // `created_at` cannot order them and an ordered assertion would be a flake.
     expect(rows.map((r) => String(meta(r).route)).sort()).toEqual([...AUDITED_COLLECTION_PATHS].sort());
     for (const row of rows) {

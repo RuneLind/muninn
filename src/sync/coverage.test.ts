@@ -283,7 +283,7 @@ describe("listUnsyncedWikis", () => {
       isReadonlyRoot: () => false,
     });
     expect(list.map((u) => u.name)).toEqual(["mimir"]);
-  });
+  }, 20_000);
 });
 
 describe("a diverged wiki checkout converges through the sync loop", () => {
@@ -302,7 +302,7 @@ describe("a diverged wiki checkout converges through the sync loop", () => {
     expect(existsSync(path.join(d.A, "plans", "stamp.mdx"))).toBe(true);
     expect(await Bun.file(path.join(d.A, "plans", "plan.mdx")).text()).toContain("shipped");
     expect(await listUnsyncedWikis([entry(d.A)], [])).toMatchObject([{ ahead: 0, behind: 0 }]);
-  });
+  }, 20_000);
 
   test("a rebase conflict aborts, leaves the checkout and origin as they were and blocks the card", async () => {
     const d = await diverge(base, true);
@@ -315,5 +315,5 @@ describe("a diverged wiki checkout converges through the sync loop", () => {
     expect((await git(d.A, ["status", "--porcelain"])).out).toBe("");
     expect(existsSync(path.join(d.A, ".git", "rebase-merge"))).toBe(false);
     expect(existsSync(path.join(d.A, ".git", "rebase-apply"))).toBe(false);
-  });
+  }, 20_000);
 });

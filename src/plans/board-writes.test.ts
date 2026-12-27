@@ -11,7 +11,6 @@ import {
   archiveControlState,
   ARCHIVE_READONLY_TITLE,
   classifyWriteFailure,
-  LOCKED_MESSAGE,
   foldRefusedPriority,
   isRankableColumn,
   NUDGE_OFF_SORT,
@@ -251,7 +250,7 @@ describe("classifyWriteFailure", () => {
     for (const surface of ["priority", "order", "status"] as const) {
       expect(
         classifyWriteFailure(409, { error: "another process holds the lock", locked: true }, surface),
-      ).toEqual({ kind: "locked", message: LOCKED_MESSAGE, reload: false });
+      ).toEqual({ kind: "locked", message: "another process holds the lock", reload: false });
     }
   });
 

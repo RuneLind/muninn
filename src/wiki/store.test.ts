@@ -440,6 +440,9 @@ describe("buildWikiIndex", () => {
     // …with or without the .md suffix, but a missing path stays unresolved.
     expect(index.resolve("sources/Own the Folder.md")?.name).toBe("Own the Folder");
     expect(index.resolve("flows/missing")).toBeUndefined();
+    // …and a file name without a folder is a name, not a path from the root.
+    await Bun.write(path.join(root, "Top.md"), "x");
+    expect((await buildWikiIndex(root)).resolve("Top.md")).toBeUndefined();
     // Both resolved targets join the outgoing graph for the linking page.
     expect(index.outgoing.get("flows/aarsavregning.md")).toEqual([
       "concepts/harness engineering.md",
@@ -1216,6 +1219,8 @@ describe("buildWikiIndex", () => {
       expect(index.pages.some((p) => p.relPath === "blogs/Collide.html")).toBe(false);
       // resolve() points only at the .md winner.
       expect(index.resolve("collide")!.relPath).toBe("concepts/Collide.md");
+      await buildWikiIndex(root); // the same two losers: said already
+      expect(warnings.filter((r) => r.rawMessage.includes("shadowed")).map((r) => r.properties.root)).toEqual([root, root]);
     } finally {
       await reset();
     }
@@ -2003,9 +2008,11 @@ describe("buildWikiIndex — plan status fields", () => {
     let index: Awaited<ReturnType<typeof buildWikiIndex>>;
     try {
       index = await buildWikiIndex(root);
+      await buildWikiIndex(root);
     } finally {
       await reset();
     }
+    expect(records.filter((r) => r.level === "warning" && r.rawMessage.includes("plan-status"))).toHaveLength(1); // two builds
 
     for (const name of ["Feb 31", "Month 13", "All Nines", "Zeroes", "Day Zero", "Fake Leap"]) {
       expect(index.resolve(name)!.status_date).toBeUndefined();

@@ -1,4 +1,5 @@
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
 
 /**
  * Is this a JSON POST?
@@ -22,3 +23,23 @@ export function requireJsonRequest(c: Context): Response | null {
   if (isJsonRequest(c)) return null;
   return c.json({ error: "This endpoint takes application/json.", code: "bad_content_type" }, 415);
 }
+
+/**
+ * Makes `c.req.json()` fail with a constant message. The parser's own error
+ * quotes the token it stopped at, and a handler that logs or returns it, or
+ * lets Hono print it, then publishes what was typed. Uncaught it is this 400.
+ * Mounted on the top-level app, so every route is covered.
+ */
+export const constantJsonErrors: MiddlewareHandler = (c, next) => {
+  const parse = c.req.json.bind(c.req);
+  c.req.json = async () => {
+    try {
+      return await parse();
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      const error = "The request body is not valid JSON.";
+      throw new HTTPException(400, { message: error, res: Response.json({ error, code: "bad_json" }, { status: 400 }) });
+    }
+  };
+  return next();
+};

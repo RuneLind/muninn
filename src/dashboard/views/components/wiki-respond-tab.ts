@@ -3,8 +3,8 @@
  * Pure and DOM-free: `wiki-start-cards.ts` builds the queue (`respond-queue.ts`)
  * from what the card already holds, keeps the open rows and the batch, and
  * handles the clicks. Every model and page string is escaped; a Needs you
- * title and each score reason go through the card's `proseHtml`, so their page
- * markers (a `waits` naming a page) link by title.
+ * title, its action and each score reason go through the card's `proseHtml`,
+ * so their page markers (a `waits` naming a page) link by title.
  */
 
 import { defaultBatch, type RespondItem, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
@@ -15,7 +15,8 @@ import { escHtml as esc } from "./escape.ts";
 /** «Take the default»'s state, held by the DOM half. */
 export type BatchView =
   | { phase: "idle" }
-  | { phase: "confirm"; cards: (BatchCard & { question: string; moved?: string })[] }
+  /** `held`: the lane's cards with a note the reader has not sent. They are left out. */
+  | { phase: "confirm"; cards: (BatchCard & { question: string; moved?: string })[]; held?: readonly (BatchCard & { question: string })[] }
   | { phase: "sending"; cards: (BatchCard & { question: string })[]; results: readonly BatchResult[] }
   | { phase: "done"; results: readonly BatchResult[] };
 
@@ -29,10 +30,16 @@ export interface RespondTabInput {
   queue: RespondQueue;
   /** A Needs you item's title (the joined map's, so a renamed page still links), as HTML. */
   needTitleHtml(i: number): string;
+  /** A Needs you item's action (what it asks the reader to do), as HTML; "" when it has none. */
+  needActionHtml(i: number): string;
+  /** What GitHub says on a Needs you item, as Overview reads it (`needMarksReader`). */
+  needNotes(i: number): readonly { tone: "done" | "warn" | "info"; text: string }[];
   hrefFor(rel: string): string;
   pageTitle(rel: string): string;
   /** Escaped prose with `⟦relPath⟧` markers as page links (the card's `proseHtml`). */
   proseHtml(text: string): string;
+  /** When the stored sweep ran (`StatusListBody.sweptAt`), for the age of a row's sweep facts. */
+  sweptAt?: string | null;
   /** What the queue could not read, each said above the groups. `stale`: a failed read over an older answer still shown. */
   missing: {
     inbox: "reading" | { failed: string; stale: boolean } | null;
@@ -63,8 +70,23 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
       `<div class="wiki-rs-breakdown"><b>Score ${s.total}</b> = ${s.parts.length ? s.parts.map((p) => `<span class="wiki-rs-part">${i.proseHtml(p.reason)}&nbsp;<span class="wiki-rs-pts">+${p.points}</span></span>`).join('<span class="wiki-wm-sep">&nbsp;· </span>') : "nothing counts yet"}</div>`
     : "";
   const facts = it.overtakenBy?.length ? `<div class="wiki-rs-fact">${esc(it.overtakenBy.join(" · "))}</div>` : "";
+  // Overview prints both for the same item; without them the row names a topic, not what to do.
+  const action = it.need !== undefined ? i.needActionHtml(it.need) : "";
+  const ask = action ? `<div class="wiki-rs-action">${action}</div>` : "";
+  // An overtaken row's merges are its facts line already.
+  const notes =
+    it.need !== undefined && band !== "overtaken"
+      ? i
+          .needNotes(it.need)
+          .map((n) => `<div class="wiki-rs-ghnote ${n.tone}">${esc(n.text)}</div>`)
+          .join("")
+      : "";
+  // The stored sweep's lines (the queue's rule 10), under GitHub's: a stored run, so older than that live check.
+  const sweptTitle = `From the status sweep${i.sweptAt ? " of " + i.sweptAt : ""}: Status has the row, Sync its age`;
+  const swept = (it.sweepFacts ?? []).map((f) => `<div class="wiki-rs-swept ${f.tone}" title="${esc(sweptTitle)}">${esc(f.text)}</div>`).join("");
+  // Every Needs you row: a ranked one whose ask the facts settled without saying so in its words leaves here too.
   const done =
-    band === "overtaken" && it.needKey !== undefined
+    it.needKey !== undefined
       ? `<button type="button" class="wiki-rs-done" data-rs-done="${esc(it.needKey)}" title="Mark done: it leaves this card for this run, as ✓ on Overview does">Done</button>`
       : "";
   const cls = band === "overtaken" || band === "default" ? "" : ` b-${band}`;
@@ -73,7 +95,10 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
     `<button type="button" class="wiki-rs-score${cls}" data-rs-score="${esc(it.key)}" aria-expanded="${open}" title="How the score is built">${s.total}</button>` +
     `<div class="wiki-rs-main"><div class="wiki-rs-title">${title}</div>` +
     `<div class="wiki-rs-sub"><span class="wiki-rs-kind">${esc(it.kind)}</span>${pageLinks(it, i)}</div>` +
+    ask +
+    notes +
     facts +
+    swept +
     breakdown +
     `</div>${done}</li>`
   );
@@ -93,12 +118,22 @@ function batchHtml(i: RespondTabInput, readonly: boolean): string {
   if (b.phase === "confirm") {
     const moved = (c: { moved?: string }) => (c.moved ? `<div class="wiki-rs-moved">${esc(c.moved)}</div>` : "");
     const list = b.cards.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.question)} → <b>${esc(c.recommendation ?? "")}</b>${moved(c)}</li>`).join("");
+    const held = b.held ?? [];
+    const heldHtml = held.length
+      ? `<div class="wiki-rs-warn" id="wikiRsBatchHeld">${held.length === 1 ? "1 card is left out: it has" : `${held.length} cards are left out: each has`} a note you have not sent. Answer ${held.length === 1 ? "it" : "them"} one at a time under Decisions on Overview.<ul class="wiki-rs-batchlist">${held.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.question)}</li>`).join("")}</ul></div>`
+      : "";
+    const parts = [...(b.cards.length ? ["Intro", "List"] : []), ...(held.length ? ["Held"] : []), ...(b.cards.length ? ["Warn"] : [])].map((x) => "wikiRsBatch" + x).join(" ");
     // Opening takes focus here, not to the send button: the Enter that opened the step cannot also confirm it.
     return (
-      `<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="wikiRsBatchIntro wikiRsBatchList wikiRsBatchWarn">` +
-      `<p id="wikiRsBatchIntro">${b.cards.length === 1 ? "This card gets its recommended choice" : `These ${b.cards.length} cards get their recommended choice, one at a time,`} as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>` +
-      `<p class="wiki-rs-warn" id="wikiRsBatchWarn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>` +
-      `<div class="wiki-rs-acts"><button type="button" class="wiki-wi-btn primary" data-rs-batch="send"${readonly ? " disabled" : ""}>Answer ${b.cards.length} with the recommendation</button><button type="button" class="wiki-wi-btn" data-rs-batch="cancel">Cancel</button></div></div>`
+      `<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="${parts}">` +
+      (b.cards.length
+        ? `<p id="wikiRsBatchIntro">${b.cards.length === 1 ? "This card gets its recommended choice" : `These ${b.cards.length} cards get their recommended choice, one at a time,`} as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>`
+        : "") +
+      heldHtml +
+      (b.cards.length
+        ? `<p class="wiki-rs-warn" id="wikiRsBatchWarn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>`
+        : "") +
+      `<div class="wiki-rs-acts">${b.cards.length ? `<button type="button" class="wiki-wi-btn primary" data-rs-batch="send"${readonly ? " disabled" : ""}>Answer ${b.cards.length} with the recommendation</button>` : ""}<button type="button" class="wiki-wi-btn" data-rs-batch="cancel">Cancel</button></div></div>`
     );
   }
   if (b.phase === "sending" || b.phase === "done") {

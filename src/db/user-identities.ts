@@ -38,8 +38,8 @@
  *
  * It does not create a default thread. `ensureDefaultThread` opens its own
  * connection and takes no `sql` handle, and at first-login time no bot has been
- * chosen anyway — the thread is created on the first turn, where the existing
- * upsert is already idempotent. Provisioning is `users` + `user_identities`,
+ * chosen anyway — the first thread listing (the chat page or the wiki reader's
+ * Explained tab) or the first turn creates it, and that upsert is idempotent. Provisioning is `users` + `user_identities`,
  * in one transaction, and nothing else.
  */
 import type { Sql } from "postgres";

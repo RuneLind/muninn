@@ -1,5 +1,6 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
-import { markdownContentStyles, docPanelStyles, docPanelHtml, docPanelScript, MARKED_CDN_SCRIPT } from "./components/doc-panel.ts";
+import { markdownContentStyles, docPanelStyles, docPanelHtml, docPanelScript } from "./components/doc-panel.ts";
+import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { webFormatClientScript } from "../../chat/views/components/web-format-client.ts";
@@ -138,7 +139,7 @@ export async function renderResearchPage(): Promise<string> {
     }
     @keyframes researchSpin { to { transform: rotate(360deg); } }
     .answer-status.done .spinner { display: none; }
-    .answer-status.error { color: var(--status-error); }
+    .answer-status.error { color: var(--ink-error); }
 
     .answer-body {
       color: var(--text-secondary);
@@ -234,7 +235,7 @@ export async function renderResearchPage(): Promise<string> {
       padding: 2px 7px;
       border-radius: 5px;
       border: 1px solid color-mix(in srgb, var(--status-success) 40%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
       background: color-mix(in srgb, var(--status-success) 12%, transparent);
     }
 
@@ -377,7 +378,7 @@ export async function renderResearchPage(): Promise<string> {
 
   ${docPanelHtml()}
 
-  ${MARKED_CDN_SCRIPT}
+  ${MARKED_SCRIPT}
   <script>
     ${helpers}
     ${webFormat}
@@ -757,13 +758,24 @@ export async function renderResearchPage(): Promise<string> {
         // 'end' sentinel still follows and closes the stream.
         app_error: function(e) {
           var msg = 'Something went wrong.';
-          try { msg = JSON.parse(e.data).message || msg; } catch {}
+          var refused = false;
+          // 'noAnswer': what was streamed is no part of an answer, so it goes.
+          try { var d = JSON.parse(e.data); msg = d.message || msg; refused = !!d.code; if (d.noAnswer) a.buffer = ''; } catch {}
           a.finalized = true;
           cancelStreamRender(a);
           setCardStatus(a, msg, 'error');
           if (!a.buffer) { a.bodyEl.className = 'answer-body'; a.bodyEl.innerHTML = ''; }
-          active = null;
           btn.disabled = false;
+          // The question itself was refused: it goes back to the box as it was
+          // sent, trimmed, so the line it names is the box's. Its card stays
+          // 'active', so the next ask removes it.
+          if (refused) {
+            a.statusWrap.lang = 'nb';
+            input.value = input.value ? q + '\\n' + input.value : q;
+            if (document.activeElement === document.body || document.activeElement === btn) input.focus();
+            return;
+          }
+          active = null;
         },
 
         // Server sends an explicit 'end' sentinel after the stream is done.

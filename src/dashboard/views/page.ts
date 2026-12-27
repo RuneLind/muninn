@@ -123,7 +123,7 @@ export async function renderDashboardPage(): Promise<string> {
     ${summaryTilesScript()}
     ${statusChipsScript()}
     ${requestProgressScript()}
-    ${agentStatusScript()}
+    ${agentStatusScript("en")}
     ${connectionScript()}
   </script>
 </body>

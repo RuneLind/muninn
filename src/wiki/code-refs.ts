@@ -27,6 +27,9 @@ import { renderedCodeRegions, inRenderedCode } from "../format/rendered-code.ts"
 export const CODE_REF_CLASS = "code-ref";
 export const CODE_REF_LINK_CLASS = "code-ref-link";
 export const CODE_REF_GROUP_CLASS = "code-ref-group";
+/** On a chip that can be longer than a line of a phone, so it may break. */
+export const CODE_REF_LONG_CLASS = "code-ref-long";
+const LONG_REF = 28;
 
 const RANGE = String.raw`\d{1,6}(?:[-–]\d{1,6})?`;
 const LIST = String.raw`${RANGE}(?:\s*,\s*:?${RANGE})*`;
@@ -164,7 +167,8 @@ export function chipLineRefs(html: string, codeAt: CodeAt | null): string {
     if (!eligible(at)) return null;
     const kind = lineRefKind(text);
     if (kind === null || (kind === "bare" && !inGroup)) return null;
-    const code = `<code class="${CODE_REF_CLASS}">${text}</code>`;
+    const long = text.length > LONG_REF ? ` ${CODE_REF_LONG_CLASS}` : "";
+    const code = `<code class="${CODE_REF_CLASS}${long}">${text}</code>`;
     // The author's own link wins: never an `<a>` inside an `<a>`.
     const url = inAnchor(at) ? null : lineRefUrl(text, codeAt);
     return url

@@ -8,8 +8,9 @@
  *   <bench>/node_modules           a link to muninn's, where wiki-sok finds the MCP SDK as on the pod
  *   <bench>/bench-source.json      the commit the files came from, a dirty flag and their hashes
  *
- * Only `.mcp.json`'s wiki-sok `args` are rewritten; `CLAUDE.md`, `config.json`
- * and the blanked `env` block stay byte-identical. P3's folder has its own bot
+ * Only `.mcp.json` is rewritten: wiki-sok's `args`, and yggdrasil's `url` when
+ * prepare is given one, because the checkout's address resolves only on the pod.
+ * `CLAUDE.md`, `config.json` and the blanked `env` block stay byte-identical. P3's folder has its own bot
  * name because openai-compat pools MCP connections by bot and server name
  * (`mcp-tool-caller.ts`, `connectionKey`): under `melosys` it would reuse the
  * connected wiki-sok over the 120 pages.
@@ -36,6 +37,8 @@ export interface BenchSource {
   contentHash: string;
   wikiRoot: string;
   refusedRoot: string;
+  /** The code search address the bots use; null when `.mcp.json` has no yggdrasil server. */
+  yggdrasilUrl: string | null;
   preparedAt: string;
 }
 
@@ -69,12 +72,17 @@ export async function refuseInsideRepo(dir: string): Promise<void> {
   }
 }
 
-/** Rewrite only wiki-sok's `args`; everything else in `.mcp.json` is kept as written. */
-export function rewriteMcpJson(raw: string, wikiSokScript: string, root: string): string {
-  const parsed = JSON.parse(raw) as { mcpServers?: Record<string, { args?: string[] }> };
+/** Rewrite wiki-sok's `args`, and yggdrasil's `url` when one is given; everything else in `.mcp.json` is kept as written. */
+export function rewriteMcpJson(raw: string, wikiSokScript: string, root: string, yggdrasilUrl?: string): string {
+  const parsed = JSON.parse(raw) as { mcpServers?: Record<string, { args?: string[]; url?: string }> };
   const entry = parsed.mcpServers?.["wiki-sok"];
   if (!entry) throw new Error(".mcp.json has no wiki-sok server");
   entry.args = [wikiSokScript, root];
+  if (yggdrasilUrl !== undefined) {
+    const yggdrasil = parsed.mcpServers?.yggdrasil;
+    if (!yggdrasil) throw new Error(".mcp.json has no yggdrasil server to give another address");
+    yggdrasil.url = yggdrasilUrl;
+  }
   return `${JSON.stringify(parsed, null, 2)}\n`;
 }
 
@@ -87,12 +95,21 @@ export function wikiSokRoot(botDir: string): string {
   return root;
 }
 
+function yggdrasilUrlOf(botDir: string): string | null {
+  const parsed = JSON.parse(readFileSync(join(botDir, ".mcp.json"), "utf8")) as { mcpServers?: Record<string, { url?: string }> };
+  return parsed.mcpServers?.yggdrasil?.url ?? null;
+}
+
 export async function prepareBenchFolder(opts: {
   melosysMuninnDir: string;
   benchDir: string;
   wikiRoot: string;
   muninnRoot: string;
+  yggdrasilUrl?: string;
 }): Promise<BenchSource> {
+  if (opts.yggdrasilUrl !== undefined && !/^https?:$/.test(URL.parse(opts.yggdrasilUrl)?.protocol ?? "")) {
+    throw new Error(`the yggdrasil address must be an http(s) URL, got "${opts.yggdrasilUrl}"`);
+  }
   const bench = resolve(opts.benchDir);
   const wikiRoot = resolve(opts.wikiRoot);
   await refuseInsideRepo(bench);
@@ -118,7 +135,7 @@ export async function prepareBenchFolder(opts: {
   for (const [bot, root] of [[MAIN_BOT, wikiRoot], [REFUSED_BOT, refusedRoot]] as const) {
     for (const f of BOT_FILES) {
       const raw = readFileSync(join(src, "bots", "melosys", f));
-      write(`bots/${bot}/${f}`, f === ".mcp.json" ? rewriteMcpJson(raw.toString("utf8"), script, root) : raw);
+      write(`bots/${bot}/${f}`, f === ".mcp.json" ? rewriteMcpJson(raw.toString("utf8"), script, root, opts.yggdrasilUrl) : raw);
     }
   }
   symlinkSync(join(resolve(opts.muninnRoot), "node_modules"), join(bench, "node_modules"), "dir");
@@ -131,6 +148,7 @@ export async function prepareBenchFolder(opts: {
     contentHash: contentHashOf(files),
     wikiRoot,
     refusedRoot,
+    yggdrasilUrl: yggdrasilUrlOf(join(bench, "bots", MAIN_BOT)),
     preparedAt: new Date().toISOString(),
   };
   writeFileSync(join(bench, "bench-source.json"), `${JSON.stringify(source, null, 2)}\n`);

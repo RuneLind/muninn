@@ -8,7 +8,7 @@
  * language, and every answer text is escaped and rendered as plain text
  * (`white-space: pre-wrap`), never as markup.
  */
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import {
   codePointLength,
   isChoiceOffered,
@@ -285,6 +285,8 @@ export interface ComposerView {
   editing: string | null;
   choice: string | null;
   body: string;
+  /** The text's first line is an own mix, which Clear choice removes too. */
+  mix?: boolean;
   sending: boolean;
   /** A new-answer composer holding a draft carried from an editor whose answer
    *  is gone: it offers Cancel, which discards that draft. */
@@ -298,7 +300,7 @@ export function overCapText(body: string, L: QuestionLabels): string {
 }
 
 /** The composer: choice radios (plus Not sure yet, and Clear choice once one
- *  is picked) when the question has choices, a textarea, a counter, Save
+ *  is picked or the text holds an own mix) when the question has choices, a textarea, a counter, Save
  *  (plus Cancel when editing), and the reason Save is disabled when the body
  *  is over the cap. */
 export function composerHtml(v: ComposerView, L: QuestionLabels): string {
@@ -312,7 +314,7 @@ export function composerHtml(v: ComposerView, L: QuestionLabels): string {
             `<label class="q-choice"><input type="radio" name="${esc(group)}" value="${esc(c)}"${v.choice === c ? " checked" : ""}${v.sending ? " disabled" : ""}> <span>${esc(choiceText(c, L))}</span></label>`,
         )
         .join("") +
-      `<button type="button" class="q-clear-choice"${v.choice === null ? " hidden" : ""}${v.sending ? " disabled" : ""}>${esc(C.clearChoice)}</button>` +
+      `<button type="button" class="q-clear-choice"${v.choice === null && !v.mix ? " hidden" : ""}${v.sending ? " disabled" : ""}>${esc(C.clearChoice)}</button>` +
       `</div>`
     : "";
   const len = codePointLength(v.body);
@@ -320,7 +322,7 @@ export function composerHtml(v: ComposerView, L: QuestionLabels): string {
   return (
     `<form class="q-composer${v.editing ? " q-composer-edit" : ""}"${v.editing ? ` data-answer-id="${esc(v.editing)}"` : ""}>` +
     radios +
-    `<textarea class="q-text" aria-label="${esc(C.answer)}" placeholder="${esc(C.placeholder)}"${v.sending ? " readonly" : ""}>${esc(v.body)}</textarea>` +
+    `<textarea class="q-text" aria-label="${esc(C.answer)}" placeholder="${esc(C.placeholder)}"${v.sending ? " readonly" : ""}>${escTextarea(v.body)}</textarea>` +
     `<div class="q-row">` +
     `<button type="submit" class="q-save"${v.sending || !composerCanSave(v.choice, v.body) ? " disabled" : ""}>${esc(v.sending ? C.saving : v.editing ? C.saveEdit : C.save)}</button>` +
     (v.editing || v.carried ? `<button type="button" class="q-cancel"${v.sending ? " disabled" : ""}>${esc(C.cancel)}</button>` : "") +

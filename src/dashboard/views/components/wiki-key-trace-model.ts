@@ -11,7 +11,7 @@
 
 import { escHtml as esc } from "./escape.ts";
 import { prsHtml, whereElseHtml } from "./wiki-selection-menu-model.ts";
-import { DISCUSS_WAITING_HTML, discussPhaseWords } from "./wiki-discuss-state.ts";
+import { DISCUSS_WAITING_HTML, discussPhaseWords, storedTimeoutWords } from "./wiki-discuss-state.ts";
 import type { MentionsBody } from "../../../wiki/mentions.ts";
 import { KEY_MARK_CHIPPED_CLASS } from "../../../wiki/core/live-facts-chip.ts";
 
@@ -210,7 +210,6 @@ export function traceReadOf(body: unknown): { read: TraceThreadRead; thread: { i
 /** The status a read-back turn still running on the server shows. */
 export const TRACE_RUNNING_STATUS = "Still running on the server…";
 const TRACE_END_WORDS: Record<string, string> = {
-  timeout: "The turn ran past its time limit and was stopped.",
   abandoned: "The turn was abandoned: its run stopped before it ended.",
 };
 
@@ -231,7 +230,7 @@ export function traceTurnsFromThread(messages: TraceThreadMessage[]): TraceTurnV
         return { question: t.question, text: a?.role === "assistant" ? a.content : t.answer, state: "done", turnId: t.id };
       }
       const words = TRACE_END_WORDS[t.endState] ?? "The turn failed.";
-      return { question: t.question, text: t.error ? `${words} ${t.error}` : words, state: "error", turnId: t.id };
+      return { question: t.question, text: t.endState === "timeout" ? storedTimeoutWords(t.error) : t.error ? `${words} ${t.error}` : words, state: "error", turnId: t.id };
     });
 }
 

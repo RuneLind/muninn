@@ -481,3 +481,12 @@ describe("fix round 3: every cell of both tables against the plan's rules R1-R4"
     expect(row({ live: "elsewhere", lastAttempt: { startedAt: NOW - 60_000, outcome: "aborted", pages: 2 } })).toMatchObject({ tone: "off", note: "not set up on this machine: STATUS_SWEEP_WIKIS does not list this wiki" });
   });
 });
+
+test("a run record that could not be read is amber beside what is known, red when that is old enough, and promises no run where the sweep is off", () => {
+  const sweep = (over: Partial<SourceFacts["sweep"]>) => byId(buildSources(facts({ sweep: { off: null, runnable: true, live: null, fault: "the file is not JSON", ...over } }), NOW), "status-sweep");
+  const next = "the run record could not be read: the file is not JSON; the next run writes it again";
+  expect(sweep({})).toMatchObject({ tone: "amber", at: null, note: next });
+  expect(sweep({ lastSuccessAt: NOW - 3 * H })).toMatchObject({ tone: "amber", at: NOW - 3 * H, note: next });
+  expect(sweep({ lastSuccessAt: NOW - NIGHTLY_RED_MS - H }).tone).toBe("red");
+  expect(sweep({ off: "STATUS_SWEEP_BIN is not set", runnable: false })).toMatchObject({ tone: "amber", note: "the run record could not be read: the file is not JSON" });
+});

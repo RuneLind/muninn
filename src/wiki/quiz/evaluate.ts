@@ -17,6 +17,7 @@
  */
 import type { QuizQuestion } from "./bank.ts";
 import { quoteOccurs } from "./normalise.ts";
+import { FAG_GROUP } from "../../format/question.ts";
 import { unpublishedPageReason } from "./read.ts";
 import type { QuizOthers } from "./others.ts";
 
@@ -46,7 +47,7 @@ export interface QuizQuestionState {
 export type RestsOnReader = (page: string) => Promise<string | null>;
 
 /** The group whose verdicts confirm and object (D8). */
-export const QUIZ_CONFIRMING_GROUP = "fag";
+export const QUIZ_CONFIRMING_GROUP = FAG_GROUP;
 
 /** A question version's key: bank file, id and hash (lowercased). */
 export function quizVerdictKey(file: string, id: string, hash: string): string {

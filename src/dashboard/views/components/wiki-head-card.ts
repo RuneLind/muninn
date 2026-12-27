@@ -9,7 +9,8 @@
  *   `work` map. It opens with the ARBEIDET line (D2 in mimir
  *   `plans/muninn-wiki-effort-line-and-page-chain`), a button that sums up the
  *   work and folds the rest of the card, per lens; then the effort's one line,
- *   what it needs from you (less the items marked done), its next step, its pages as a tree by `derivedFrom` with this page
+ *   what it needs from you (less the items marked done or struck by the
+ *   GitHub check), its next step, its pages as a tree by `derivedFrom` with this page
  *   marked, its activity, the series bar and «continue at» when the page is in
  *   a series, and a foot with «edit series» and the map's run time.
  * - **Series card** (`.wiki-series-head`): a series page in no `work` effort,
@@ -66,8 +67,8 @@ export interface HeadCardInput {
   now: number;
   /** The cached work map for the listing's run, or null (none yet, a failed GET, no map). */
   map: AnyWorkMap | null;
-  /** The Needs-you items marked done for a map run (`workMapDoneSet`), asked
-   *  with the map's own `runAtMs`, the key the start card writes under. */
+  /** The Needs-you keys the card leaves out: marked done, or struck by the
+   *  GitHub check (`workMapSettledSet`). Called with the map's own `runAtMs`. */
   doneFor: (runAtMs: number) => ReadonlySet<string>;
   /** A page's reader URL. */
   hrefFor: (rel: string) => string;
@@ -81,6 +82,9 @@ export interface HeadCardInput {
   fold: HeadFold;
   /** The lens on screen, or null before one is applied (All's state then). */
   lens: Lens | null;
+  /** The map is the pod's slim effort file (rail tabs slice 5): it holds no
+   *  activity and no run time worth a line, so the card draws neither. */
+  slim?: boolean;
 }
 
 /** Whether the effort card is open, per lens group: Overview, and All (Agent
@@ -322,7 +326,8 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const sessionsSince = "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined;
   const needs = openNeeds(effortNeedItems(map.needsYou, id), i.doneFor(map.runAtMs)).flatMap((n) => {
     const need = map.needsYou[n.i];
-    return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}</li>`] : [];
+    // The action says what to do; the title alone names a topic.
+    return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}${need.action ? `<div class="wiki-hc-need-action">${prose(need.action)}</div>` : ""}</li>`] : [];
   });
   const tree = lineageOrder(joined.pages)
     .map((r) => {
@@ -338,12 +343,17 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const seriesPart = series
     ? `<div class="wiki-hc-series"><span class="wiki-hc-label">${esc(w.series)} ${esc(series.label)}</span>${seriesBarHtml(series, open, i.lang)}${continueHtml(series, i.lang)}</div>`
     : "";
-  const foot =
-    `<div class="wiki-hc-foot">` +
-    // Its own span, so Overview hides it with its separator (D2).
-    (series && i.editHtml ? `<span class="${FOOT_EDIT_CLASS}">${i.editHtml}${sep}</span>` : "") +
-    `<span>${esc(w.workMapFrom)} ${esc(runTimeLabel(map.runAtMs, i.lang))}</span>` +
-    `</div>`;
+  // On a slim map the run time is no organize run's: the foot keeps «edit series» only.
+  const edit = series && i.editHtml ? `<span class="${FOOT_EDIT_CLASS}">${i.editHtml}${i.slim ? "" : sep}</span>` : "";
+  const foot = i.slim
+    ? edit
+      ? `<div class="wiki-hc-foot">${edit}</div>`
+      : ""
+    : `<div class="wiki-hc-foot">` +
+      // Its own span, so Overview hides it with its separator (D2).
+      edit +
+      `<span>${esc(w.workMapFrom)} ${esc(runTimeLabel(map.runAtMs, i.lang))}</span>` +
+      `</div>`;
   const bodyId = `wikiHcBody-${id}`;
   const shown = i.lens === "overview" ? i.fold.overview : i.fold.all;
   return (
@@ -355,7 +365,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
     (needs.length ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ ${esc(w.needsYou)}</span><ul>${needs.join("")}</ul></div>` : "") +
     (raw.next ? `<p class="wiki-hc-next"><span class="wiki-hc-label">${esc(w.next)}</span> ${prose(raw.next)}</p>` : "") +
     `<ul class="wiki-hc-tree">${tree}</ul>` +
-    activityStripHtml(raw.daily, map.runAtMs, sessionsSince, "div", i.lang) +
+    (i.slim ? "" : activityStripHtml(raw.daily, map.runAtMs, sessionsSince, "div", i.lang)) +
     seriesPart +
     foot +
     `</div></div>`
@@ -370,7 +380,9 @@ const foldWord = (open: boolean) => (open ? "open" : "folded");
  * with session days marked, the commits and sessions over those days, the
  * open Needs-you count, and the page's session cost. Each count names its
  * scope: the needs are the effort's, the cost the sessions that wrote this
- * page. The cost sits in its own span, which Overview hides.
+ * page. The cost sits in its own span, which Overview hides. On a slim map
+ * (`i.slim`) the day, the sparkline and the commits and sessions are left
+ * out: the pod's file holds no activity, and zeros would read as fact.
  */
 function effortLineHtml(
   i: HeadCardInput,
@@ -383,9 +395,14 @@ function effortLineHtml(
   bodyId: string,
 ): string {
   const w = HEAD_CARD_WORDS[i.lang];
-  const worked = lastWorkedDay(raw.daily);
+  const worked = i.slim ? null : lastWorkedDay(raw.daily);
   const totals = stripTotals(raw.daily, runAtMs, sessionsSince);
   const spark = totals.days.map((d) => `<i class="lvl-${d.level}${d.session ? " sess" : ""}"></i>`).join("");
+  const activity = i.slim
+    ? ""
+    : sep +
+      `<span class="wiki-hc-spark" title="${esc(w.spark)}">${spark}</span>` +
+      `<span class="wiki-hc-meta">${esc(countOf(totals.commits, w.commit))} · ${esc(countOf(totals.sessions, w.session))}</span>`;
   const cost = i.cost ? headCostText(i.cost, i.lang) : null;
   return (
     `<button type="button" class="${LINE_CLASS}" aria-expanded="${shown}" aria-controls="${esc(bodyId)}" aria-label="${esc(`${w.effort}: ${raw.name}`)}">` +
@@ -396,9 +413,7 @@ function effortLineHtml(
     (worked ? sep + `<span class="wiki-hc-meta">${esc(w.lastWorked)} ${esc(cardDay(worked, i.lang))}</span>` : "") +
     sep +
     `<span class="wiki-hc-meta">${esc(countOf(pages, w.page))}</span>` +
-    sep +
-    `<span class="wiki-hc-spark" title="${esc(w.spark)}">${spark}</span>` +
-    `<span class="wiki-hc-meta">${esc(countOf(totals.commits, w.commit))} · ${esc(countOf(totals.sessions, w.session))}</span>` +
+    activity +
     (needs ? sep + `<span class="wiki-hc-need">✋ ${needs} ${esc(w.inEffort)}</span>` : "") +
     (cost ? `<span class="${COST_CLASS}">${sep}<span class="wiki-hc-cost-text" title="${esc(cost.title)}">${esc(cost.text)}</span></span>` : "") +
     `<span class="wiki-hc-caret" aria-hidden="true"><span class="wiki-hc-caret-open">${esc(w.hide)} ▴</span><span class="wiki-hc-caret-shut">${esc(w.show)} ▾</span></span>` +
@@ -515,7 +530,7 @@ export function headCardCss(): string {
     .wiki-hc-spark { display: inline-flex; align-items: flex-end; gap: 1px; height: 14px; }
     /* Heights by shade; a session day carries an underline in the accent. */
     .wiki-hc-spark i { display: block; width: 3px; border-radius: 1px; background: var(--accent-light); }
-    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-muted); }
+    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-faint); }
     .wiki-hc-spark i.lvl-1 { height: 4px; } .wiki-hc-spark i.lvl-2 { height: 7px; }
     .wiki-hc-spark i.lvl-3 { height: 10px; } .wiki-hc-spark i.lvl-4 { height: 14px; }
     .wiki-hc-spark i.sess { box-shadow: 0 2px 0 var(--accent); }
@@ -535,6 +550,8 @@ export function headCardCss(): string {
     .${BODY_CLASS} > :first-child { margin-top: 0; }
     .wiki-hc-needs { margin-top: 8px; }
     .wiki-hc-needs ul { margin: 4px 0 0; padding-left: 18px; }
+    .wiki-hc-need-action { color: var(--text-secondary); overflow-wrap: anywhere; }
+    .wiki-hc-need-action::before { content: "→ "; color: var(--accent-light); }
     .wiki-hc-tree { list-style: none; margin: 8px 0 0; padding: 0; }
     .wiki-hc-page { padding-left: calc(var(--hc-depth, 0) * 16px); line-height: 1.6; }
     .wiki-hc-go {
@@ -547,8 +564,8 @@ export function headCardCss(): string {
     .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
     .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
     /* A state with no colour of its own (proposed, ready, superseded, abandoned, none) is
-       --text-muted, which holds 4.5:1 as text and so 3:1 as a graphic. */
-    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-muted); }
+       --text-faint. */
+    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-faint); }
     .wiki-hc-cell.plan-in-flight { background: var(--accent); }
     .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
     .wiki-hc-cell.plan-shipped { background: var(--status-success); }

@@ -60,6 +60,7 @@ import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { localStore } from "./wiki-local-store.ts";
 import { EFFORT_CARD_CLASS, LINE_CLASS, syncHeadCardFold } from "./wiki-head-card.ts";
+import { goToTop } from "./wiki-reading-place.ts";
 import { wireTwinMenu } from "./wiki-twin-menu.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
@@ -386,7 +387,7 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
   // (header follow-up). It shows only once the title is out (the CSS), so
   // it is a control only then.
   const leaf = bar.querySelector<HTMLElement>(".wiki-bc-cur");
-  const toTop = () => wrap.scrollTo({ top: 0, behavior: "smooth" });
+  const toTop = () => goToTop(wrap);
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
@@ -629,7 +630,6 @@ export function quietHeaderCss(): string {
     .wiki-breadcrumb[data-lens]:not([${TITLE_OUT_ATTR}]) .wiki-bc-sep:has(+ .wiki-bc-cur) { display: none; }
     .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"] { cursor: pointer; }
     .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"]:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
-    /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
     .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
     /* A touched-only page's date (D15): the rail's dotted mark. */
     .wiki-bc-date-one.wiki-bc-date-touched { text-decoration: underline dotted; text-underline-offset: 2px; }
@@ -648,7 +648,7 @@ export function quietHeaderCss(): string {
     }
     .wiki-sl-dot {
       display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-      background: var(--text-dim);
+      background: var(--text-disabled);
     }
     .wiki-sl-dot.plan-shipped { background: var(--status-success); }
     .wiki-sl-dot.plan-in-flight { background: var(--accent); }

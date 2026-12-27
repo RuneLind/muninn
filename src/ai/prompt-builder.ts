@@ -10,10 +10,13 @@ import type { RestrictedTools } from "../bots/config.ts";
 import { getRestrictedToolsForUser, buildToolRestrictionPrompt } from "./tool-restrictions.ts";
 import type { ConversationMessage, Goal, Memory, ScheduledTask, UserIdentity } from "../types.ts";
 import { COMPONENT_VOCABULARY_RULES } from "../research/answer.ts";
+import { neutralizeChatBlockTags, toPromptLine } from "../utils/prompt-fence.ts";
 
 export interface PromptBuildResult {
   systemPrompt: string;
   userPrompt: string;
+  /** The rows the history was made from, the question's own among them, oldest first. */
+  recentMessages: ConversationMessage[];
   meta: {
     dbHistoryMs: number;
     embeddingMs: number;
@@ -44,6 +47,8 @@ export interface BuildPromptOptions {
    *  block so the bot may emit Callout/Verdict/etc. in chat. Caller sets this
    *  from `botConfig.componentAnswers`. */
   componentAnswersEnabled?: boolean;
+  /** Recent messages of the Slack channel or thread, for the `<context>` block. */
+  recentChannelMessages?: string[];
   /**
    * A system-prompt block that applies to THIS TURN ONLY.
    *
@@ -61,7 +66,7 @@ export const RESEARCH_KNOWLEDGE_NUDGE =
   "For multi-part or comparison questions (e.g. \"how does X differ from Y\", \"what triggers Z and W\"), prefer `research_knowledge` — it decomposes the question and searches each part. For simple single-topic lookups, use `search_knowledge`.";
 
 export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuildResult> {
-  const { userId, currentMessage, persona, botName, restrictedTools, userIdentity, threadId, researchKnowledgeAvailable, componentAnswersEnabled, turnInstruction } = opts;
+  const { userId, currentMessage, persona, botName, restrictedTools, userIdentity, threadId, researchKnowledgeAvailable, componentAnswersEnabled, recentChannelMessages, turnInstruction } = opts;
   const t0 = performance.now();
   let dbHistoryMs = 0;
   let embeddingMs = 0;
@@ -108,9 +113,9 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
 
   if (userIdentity) {
     const identity = typeof userIdentity === "string" ? { name: userIdentity } : userIdentity;
-    const lines = [`You are currently talking to: ${identity.name}`];
-    if (identity.displayName) lines.push(`- Display name: ${identity.displayName}`);
-    if (identity.title) lines.push(`- Title: ${identity.title}`);
+    const lines = [`You are currently talking to: ${toPromptLine(identity.name)}`];
+    if (identity.displayName) lines.push(`- Display name: ${toPromptLine(identity.displayName)}`);
+    if (identity.title) lines.push(`- Title: ${toPromptLine(identity.title)}`);
     systemParts.push(lines.join("\n"));
   }
 
@@ -124,7 +129,10 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   if (relevantMemories.length > 0) contextParts.push(formatMemories(relevantMemories));
   if (activeGoals.length > 0) contextParts.push(formatGoals(activeGoals));
   if (scheduledTasks.length > 0) contextParts.push(formatScheduledTasks(scheduledTasks));
-  if (recentAlerts.length > 0) contextParts.push(formatAlerts(recentAlerts));
+  if (recentAlerts.length > 0) contextParts.push(formatAlerts(recentAlerts, DIGEST_CONTENT_MAX));
+  if (recentChannelMessages?.length) {
+    contextParts.push(`Recent messages in the channel/thread (for context):\n${recentChannelMessages.join("\n")}`);
+  }
 
   // Placed last so it sits closest to the user turn, where instruction-following
   // is best.
@@ -161,7 +169,7 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   // Tagged so the user's own words follow a clear boundary; the /traces prompt
   // modal splits the user turn on these tags too.
   if (contextParts.length > 0) {
-    userParts.push(`<context>\n${contextParts.join("\n\n")}\n</context>`);
+    userParts.push(formatContextBlock(contextParts));
   }
 
   userParts.push(currentMessage);
@@ -169,6 +177,7 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   return {
     systemPrompt: systemParts.join("\n\n"),
     userPrompt: userParts.join("\n\n"),
+    recentMessages,
     meta: {
       dbHistoryMs,
       embeddingMs,
@@ -182,6 +191,11 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
       goalDetails: activeGoals.map((g) => ({ id: g.id, title: g.title })),
     },
   };
+}
+
+/** The `<context>` block of a turn. Every row comes from elsewhere, so none may end the block. */
+export function formatContextBlock(parts: string[]): string {
+  return `<context>\n${neutralizeChatBlockTags(parts.join("\n\n"))}\n</context>`;
 }
 
 export function formatMemories(memories: Memory[]): string {
@@ -241,17 +255,20 @@ export function formatScheduledTasks(tasks: ScheduledTask[]): string {
 
 /** Max chars of a single alert's content injected into the prompt. */
 const ALERT_CONTENT_MAX = 300;
+/** The same for a `watcher:digest` row in a chat turn: one row holds a third of a day's alerts. */
+const DIGEST_CONTENT_MAX = 2000;
 
 /** Truncate at a word boundary within the cap and append an ellipsis. */
-function truncateAlertContent(content: string): string {
-  if (content.length <= ALERT_CONTENT_MAX) return content;
-  const slice = content.slice(0, ALERT_CONTENT_MAX);
+function truncateAlertContent(content: string, max: number): string {
+  if (content.length <= max) return content;
+  const slice = content.slice(0, max);
   const lastSpace = slice.lastIndexOf(" ");
   const cut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
   return `${cut.trimEnd()}…`;
 }
 
-export function formatAlerts(alerts: AlertMessage[]): string {
+/** `digestMax` is the cut of a digest row; the briefing leaves it at every alert's. */
+export function formatAlerts(alerts: AlertMessage[], digestMax = ALERT_CONTENT_MAX): string {
   const items = alerts
     .map((a) => {
       const time = new Date(a.timestamp).toLocaleTimeString("en-US", {
@@ -261,7 +278,7 @@ export function formatAlerts(alerts: AlertMessage[]): string {
         timeZone: "Europe/Oslo",
       });
       const type = a.source.replace(/^(watcher|task|goal):/, "");
-      return `- [${time}] ${type}: ${truncateAlertContent(a.content)}`;
+      return `- [${time}] ${type}: ${truncateAlertContent(a.content, a.source === "watcher:digest" ? digestMax : ALERT_CONTENT_MAX)}`;
     })
     .join("\n");
   return `Recent proactive messages sent to user (last 24h):\n${items}`;
@@ -271,7 +288,7 @@ function formatConversationHistory(messages: ConversationMessage[]): string {
   const items = messages
     .map((m) => {
       const label = m.role === "user" && m.username ? `user/${m.username}` : m.role;
-      return `[${label}] ${m.text}`;
+      return neutralizeChatBlockTags(`[${label}] ${m.text}`);
     })
     .join("\n\n");
   return `<conversation_history>\n${items}\n</conversation_history>`;

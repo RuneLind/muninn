@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { setupTestDb } from "../../test/setup-db.ts";
+import { loggedOn } from "../../test/logged.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { ensureUser } from "../../db/users.ts";
 import { createThread, ensureDefaultThread, getOrCreateWikiThread, getThreadById } from "../../db/threads.ts";
@@ -47,14 +48,14 @@ beforeEach(async () => {
   await ensureDefaultThread(USER, BOT);
 });
 
-function app() {
+function app(knowledgeApiUrl: string) {
   const a = new Hono();
-  registerResearchRoutes(a, { knowledgeApiUrl: "http://127.0.0.1:1" } as unknown as Config);
+  registerResearchRoutes(a, { knowledgeApiUrl } as unknown as Config);
   return a;
 }
 
-const post = (body: Record<string, unknown>) =>
-  app().request("/api/research/chat", {
+const post = (body: Record<string, unknown>, knowledgeApiUrl = "http://127.0.0.1:1") =>
+  app(knowledgeApiUrl).request("/api/research/chat", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ bot: BOT, text: "Analyse this task.", ...body }),
@@ -121,4 +122,26 @@ test("a name a CHAT thread holds keeps today's threadExists 409 with its id", as
     userId: USER,
     botName: BOT,
   });
+});
+
+test.each([["default", "Research chat created: Owl of Zeppelin | bot=jiraowl"], ["nais", "Research chat created: (15 characters) | bot=jiraowl"]] as const)("on %s the log says of a new analysis: %s", async (profile, says) => {
+  const log = await loggedOn(profile, async () => expect((await post({ title: "Owl of Zeppelin" })).status).toBe(200));
+  expect(log).toContain(says);
+  expect(/zeppelin/i.test(log)).toBe(profile === "default");
+});
+
+test.each(["FNR-12345678901", "KARI-1"])("a key typed as %s is in the log of an indexed Jira issue elsewhere and not on the shared instance", async (key) => {
+  const knowledge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({}) });
+  try {
+    const logOn = (profile: "default" | "nais") => loggedOn(profile, async (lines) => {
+      expect((await post({ title: `${key} x`, forceNew: true }, knowledge.url.origin)).status).toBe(200);
+      while (!lines.some((l) => l.startsWith("Jira indexed"))) await Bun.sleep(5);
+    });
+    expect(await logOn("default")).toContain(`Jira indexed: ${key} {\n  issueKey: "${key}",\n}`);
+    const here = await logOn("nais");
+    expect(here).toContain(`Jira indexed: (${key.length} characters) `);
+    expect(here).not.toContain(key.split("-")[1]!.length > 6 ? key.split("-")[1]! : key);
+  } finally {
+    await knowledge.stop(true);
+  }
 });

@@ -44,6 +44,7 @@ mock.module("../db/messages.ts", () => ({
   saveMessage: mockSaveMessage,
   getRecentMessages: mock(() => Promise.resolve([])),
   getRecentAlerts: mock(() => Promise.resolve([])),
+  getMessageById: mock(() => Promise.resolve(null)),
 }));
 
 mock.module("../memory/extractor.ts", () => ({
@@ -189,7 +190,7 @@ describe("Slack handler", () => {
   });
 
   test("handles Claude error gracefully", async () => {
-    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("Claude timed out"));
+    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("Claude timed out after 300000ms"));
 
     const handler = createSlackMessageHandler(config, botConfig);
 
@@ -204,7 +205,7 @@ describe("Slack handler", () => {
     // Should send error message
     expect(sayMock).toHaveBeenCalledTimes(1);
     const errorMsg = (sayMock.mock.calls[0] as any[])[0] as string;
-    expect(errorMsg).toContain("Something went wrong");
+    expect(errorMsg).toBe("The answer took too long and was stopped. Try again, perhaps with a smaller question.");
   });
 
   describe("Slack channel reference normalization", () => {

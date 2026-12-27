@@ -25,7 +25,7 @@
  */
 
 import { daysSince } from "../../../format/calendar-day.ts";
-import { CODE_REF_CLASS, CODE_REF_GROUP_CLASS, CODE_REF_LINK_CLASS } from "../../../wiki/code-refs.ts";
+import { CODE_REF_CLASS, CODE_REF_GROUP_CLASS, CODE_REF_LINK_CLASS, CODE_REF_LONG_CLASS } from "../../../wiki/code-refs.ts";
 import { DL_DECISION_CLASS, DL_ORDER_ATTR, READER_ONLY_ATTR, type IdLabels } from "../../../format/reader-lens.ts";
 import { DECISION_ID_RE } from "../../../format/question.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../../format/question-labels.ts";
@@ -39,7 +39,7 @@ import { revealElement } from "./wiki-hash-target.ts";
 import { localStore } from "./wiki-local-store.ts";
 import { PEEK_CLASS } from "./wiki-ref-links.ts";
 
-export { CODE_REF_CLASS, CODE_REF_GROUP_CLASS, CODE_REF_LINK_CLASS };
+export { CODE_REF_CLASS, CODE_REF_GROUP_CLASS, CODE_REF_LINK_CLASS, CODE_REF_LONG_CLASS };
 export const LINE_REFS_KEY = "muninn.wiki.lineRefs.v1";
 export const CODE_REFS_OFF_CLASS = "code-refs-off";
 export const HISTORIC_PILL_CLASS = "wiki-historic-pill";

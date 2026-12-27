@@ -14,37 +14,39 @@
  * the sweep covers a bot's `wikiDir` only.
  */
 
-import { callWorkMapModel, usageOf, type Built, type BuiltMap } from "./run-shared.ts";
+import { callWorkMapModel, usageOf, WORK_MAP_TIMEOUT_MS, type Built, type BuiltMap } from "./run-shared.ts";
 import { resolveFencedAgentCwd } from "../../ai/agent-cwd.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config, MuninnProfile, WorkMapEffort } from "../../config.ts";
 import { runFencedOneShot } from "../../core/fenced-one-shot.ts";
 import { getLog } from "../../logging.ts";
+import type { Clocks } from "../../utils/slept.ts";
 import { pageAddedMs } from "../core/wiki-filter.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { buildWorkMapDigest, WORK_MAP_SYSTEM_PROMPT, WORK_MAP_TOUCH_WINDOW_DAYS } from "./digest.ts";
 import { gatherWarmInputs, type WarmInputDeps } from "./inputs.ts";
 import { declaredEffortOf, effortLabelsOf } from "./ids.ts";
-import { normalizeWorkMapAnswer } from "./normalize.ts";
+import { normalizeWorkMapAnswer, slugifyEffortId } from "./normalize.ts";
+import { readEarlierList, restoreOneLines, UNREADABLE_MAP_FILE, withEarlierIds, type FileRead } from "./earlier.ts";
 import { WORK_MAP_VERSION, workMapAnswerSchema, type WorkMap, type WorkMapAnswer } from "./schema.ts";
 import { workMapKindFromReaderText } from "./kind.ts";
-import { previousMapOf } from "./map-file.ts";
+import { previousMapOf, readMapFile } from "./map-file.ts";
 import type { ThemeMap } from "./theme-schema.ts";
 import { buildThemeMap } from "./theme-run.ts";
 import type { AreasMap } from "./areas-schema.ts";
 import { buildAreasKindMap } from "./areas-run.ts";
 import type { GhCheckDeps } from "./gh-check.ts";
 import type { WorkMapStateStore } from "./state.ts";
-import { WORK_MAP_FILE, writeWorkMapFile, type WorkMapWriteOptions, type WorkMapWriteOutcome } from "./write.ts";
+import { WORK_MAP_FILE, writeEffortsFile, writeWorkMapFile, type WorkMapWriteOptions, type WorkMapWriteOutcome } from "./write.ts";
 import path from "node:path";
+
+export { WORK_MAP_TIMEOUT_MS } from "./run-shared.ts";
 
 const log = getLog("wiki", "work-map");
 /** The wiki's reader config, where the work map's kind is declared. */
 export const WIKI_READER_FILE = ".wiki-reader.json";
 
-/** The model call's own budget. The prototype measured 93 s on mimir's digest. */
-export const WORK_MAP_TIMEOUT_MS = 300_000;
 /** A run whose active pages fall below this share of the previous run's gets a
  *  coverage warning (not a refusal: commits leaving the window halve it alone). */
 export const WORK_MAP_DROP_WARN_RATIO = 0.5;
@@ -69,7 +71,7 @@ export const WORK_MAP_SPAWN_ARGS = [
  * `WORK_MAP_EFFORT` names one; no thinking budget at all, not even one
  * inherited from muninn's own env.
  */
-export function workMapBotConfig(opts: { model: string; effort?: WorkMapEffort; dir: string }): BotConfig {
+export function workMapBotConfig(opts: { model: string; effort?: WorkMapEffort; dir: string; timeoutMs?: number }): BotConfig {
   return {
     name: "work-map",
     dir: opts.dir,
@@ -79,7 +81,7 @@ export function workMapBotConfig(opts: { model: string; effort?: WorkMapEffort; 
     connector: "claude-cli",
     model: opts.model,
     toolSurface: "none",
-    timeoutMs: WORK_MAP_TIMEOUT_MS,
+    timeoutMs: opts.timeoutMs ?? WORK_MAP_TIMEOUT_MS,
     spawnArgs: [...WORK_MAP_SPAWN_ARGS],
     spawnEnvOmit: ["MAX_THINKING_TOKENS"],
     ...(opts.effort ? { effort: opts.effort } : {}),
@@ -105,10 +107,11 @@ export interface ModelReply {
 
 /** The real call: one tool-less `runFencedOneShot` under its own trace root
  *  and `/agents` run. `thinkingMaxTokens: null` sends no budget and no effort,
- *  so the CLI runs at its own default unless `WORK_MAP_EFFORT` is set. */
-export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof runFencedOneShot>[0], "oneShot" | "tracer"> = {}) {
+ *  so the CLI runs at its own default unless `WORK_MAP_EFFORT` is set.
+ *  `timeoutMs` is the call's own limit; the nightly run passes none. */
+export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof runFencedOneShot>[0], "oneShot" | "tracer"> = {}, timeoutMs: number = WORK_MAP_TIMEOUT_MS) {
   return async (req: ModelRequest): Promise<ModelReply> => {
-    const botConfig = workMapBotConfig({ model: req.model, effort: req.effort, dir: resolveFencedAgentCwd() });
+    const botConfig = workMapBotConfig({ model: req.model, effort: req.effort, dir: resolveFencedAgentCwd(), timeoutMs });
     const result = await runFencedOneShot({
       traceName: "work-map",
       platform: "wiki",
@@ -121,7 +124,7 @@ export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof r
       systemPrompt: req.systemPrompt,
       config,
       botConfig,
-      timeoutMs: WORK_MAP_TIMEOUT_MS,
+      timeoutMs,
       thinkingMaxTokens: null,
       startAttrs: { wiki: req.wiki, promptChars: req.prompt.length },
       ...seams,
@@ -150,6 +153,8 @@ export interface WorkMapRunConfig {
 export interface WorkMapRunDeps {
   config: WorkMapRunConfig;
   now: () => number;
+  /** Tells a slept model call from a hung one; default the real clocks. */
+  clocks?: Clocks;
   registry: () => readonly WikiRegistryEntry[];
   isReadonly?: () => boolean;
   isReadonlyRoot?: (root: string) => boolean;
@@ -158,16 +163,33 @@ export interface WorkMapRunDeps {
   /** Whether a file exists, to tell an unreadable `.wiki-reader.json` from an
    *  absent one; without it, an unreadable file reads as absent. */
   exists?: (absPath: string) => Promise<boolean>;
+  /** A stored file with «missing» told apart from «could not be read» (the
+   *  map and the earlier list); absent, {@link storedReader} derives it. */
+  readStored?: (absPath: string) => Promise<FileRead>;
   /** A directory's entry names (the `areas` run); default `readdir`. */
   listDir?: (absPath: string) => Promise<string[]>;
   model: (req: ModelRequest) => Promise<ModelReply>;
   write?: (opts: WorkMapWriteOptions) => Promise<WorkMapWriteOutcome>;
+  /** The pod's effort file, written after the map (`writeEffortsFile`). */
+  writeEfforts?: typeof writeEffortsFile;
   /** The commit tail handed to the write seam; `null` commits nothing. */
   commit?: WorkMapWriteOptions["commit"];
   state: WorkMapStateStore;
   /** The GitHub check's seam (`GET /api/wiki/work-map/checks`); absent, the
    *  check is off and nothing spawns `gh`. */
   ghCheck?: GhCheckDeps;
+}
+
+/** `deps.readStored`, or the same answer from `readText` and `exists`. */
+export function storedReader(deps: Pick<WorkMapRunDeps, "readStored" | "readText" | "exists">): (absPath: string) => Promise<FileRead> {
+  return (
+    deps.readStored ??
+    (async (abs) => {
+      const text = await deps.readText(abs);
+      if (text !== null) return { kind: "text", text };
+      return (await deps.exists?.(abs)) ? { kind: "error", reason: "could not be read" } : { kind: "missing" };
+    })
+  );
 }
 
 export type Organizable = { ok: true; entry: WikiRegistryEntry } | { ok: false; reason: string };
@@ -252,9 +274,9 @@ export function __resetWorkMapRunsForTest(): void {
 }
 
 async function organizeWorkMap(wiki: string, deps: WorkMapRunDeps, runStart: number, signal?: AbortSignal): Promise<WorkMapRunResult> {
-  const record = async (outcome: "ok" | "refused" | "failed", error?: string) => {
+  const record = async (outcome: "ok" | "refused" | "failed", error?: string, slept?: boolean) => {
     try {
-      await deps.state.record(wiki, { at: runStart, outcome, ...(error ? { error } : {}) });
+      await deps.state.record(wiki, { at: runStart, outcome, ...(error ? { error } : {}), ...(slept ? { slept } : {}) });
     } catch (err) {
       log.warn("Work map: state file write failed for {wiki}: {error}", { wiki, error: err instanceof Error ? err.message : String(err) });
     }
@@ -264,9 +286,9 @@ async function organizeWorkMap(wiki: string, deps: WorkMapRunDeps, runStart: num
     await record("refused", reason);
     return { outcome: "refused", reason };
   };
-  const fail = async (reason: string): Promise<WorkMapRunResult> => {
+  const fail = async (reason: string, slept?: boolean): Promise<WorkMapRunResult> => {
     log.warn("Work map run failed for {wiki}: {reason}", { wiki, reason });
-    await record("failed", reason);
+    await record("failed", reason, slept);
     return { outcome: "failed", reason };
   };
 
@@ -284,8 +306,9 @@ async function organizeWorkMap(wiki: string, deps: WorkMapRunDeps, runStart: num
 
 export interface RunOutcomes {
   refuse: (reason: string) => Promise<WorkMapRunResult>;
-  fail: (reason: string) => Promise<WorkMapRunResult>;
-  record: (outcome: "ok" | "refused" | "failed", error?: string) => Promise<void>;
+  /** `slept`: a timeout the machine slept through, which does not count towards the day's two tries. */
+  fail: (reason: string, slept?: boolean) => Promise<WorkMapRunResult>;
+  record: (outcome: "ok" | "refused" | "failed", error?: string, slept?: boolean) => Promise<void>;
 }
 
 async function organizeSteps(
@@ -338,7 +361,18 @@ async function buildWorkKindMap(
   const index = warm.index;
   const work = index.work!;
 
-  const previous = previousMapOf(await deps.readText(path.join(entry.root, WORK_MAP_FILE)), "work");
+  // What the earlier list needs is settled before the model is paid (D24); the
+  // write reads both files again inside its lock.
+  const readStored = storedReader(deps);
+  const earlier = await readEarlierList(entry.root, readStored);
+  if (!earlier.ok) return { result: await refuse(`the earlier work could not be read: ${earlier.reason}`) };
+  if (earlier.fromCopy) log.warn("Work map run for {wiki}: {why}; its copy is used", { wiki: entry.name, why: earlier.fromCopy });
+  const storedMap = await readStored(path.join(entry.root, WORK_MAP_FILE));
+  if (storedMap.kind === "error") return { result: await refuse(`${WORK_MAP_FILE} exists but could not be read`) };
+  const storedText = storedMap.kind === "text" ? storedMap.text : null;
+  const previous = previousMapOf(storedText, "work");
+  // The ids the model may bring back (D18, D22); in memory only.
+  const known = withEarlierIds(previous, earlier.list, index.pages);
   const logText = await deps.readText(path.join(entry.root, "log.md"));
   // Effort-names P2: each declared effort's authored name, from the full index.
   const labels = effortLabelsOf(index.pages);
@@ -354,7 +388,7 @@ async function buildWorkKindMap(
     ...(index.gitMetadataFilter ? { metadataFilter: index.gitMetadataFilter } : {}),
     logText,
     resolveLink: (t) => index.resolve(t)?.relPath,
-    previous,
+    previous: known,
     labels,
   });
 
@@ -362,6 +396,9 @@ async function buildWorkKindMap(
   const filter = index.gitMetadataFilter;
   const filterWarning = metadataFilterWarning(filter);
   if (filterWarning) warnings.push(filterWarning);
+  if (storedText !== null && !readMapFile(storedText)) {
+    warnings.push(`The stored map did not parse, so the efforts it held were not kept as earlier work; its bytes are in ${UNREADABLE_MAP_FILE}.`);
+  }
   const prevActive = previous?.coverage.activePages;
   if (prevActive && digest.active.length < prevActive * WORK_MAP_DROP_WARN_RATIO) {
     warnings.push(`Active pages fell from ${prevActive} to ${digest.active.length} since the previous run.`);
@@ -390,7 +427,7 @@ async function buildWorkKindMap(
         const slug = declaredEffortOf(p);
         return slug === undefined ? [] : [[p.relPath, slug] as const];
       })),
-      previous,
+      previous: known,
       lastWorkMs: (rel) => Math.max(byRel.get(rel)?.gitTouchedMs ?? 0, byRel.get(rel)?.workedMs ?? 0),
       labels,
     },
@@ -418,10 +455,15 @@ async function buildWorkKindMap(
       warnings,
     },
     ...normalized,
+    efforts: restoreOneLines(normalized.efforts, new Set(answer.efforts.map((e) => slugifyEffortId(e.id))), known, earlier.list),
     usage: usageOf(reply),
   };
   return {
     map,
+    tonight: map,
+    placing: { index, now: runStart },
+    // The work kind gathers claude-usage's worked times (`gatherWarmInputs`).
+    effortsPages: index.pages,
     commitMessage: `work-map: organize ${entry.name} (${map.efforts.length} efforts)`,
     logDone: () =>
       log.info("Work map for {wiki}: {efforts} effort(s), {needs} needs-you, {pages} active page(s)", {
@@ -447,6 +489,8 @@ async function writeMap(
     wikiDir: entry.root,
     content: `${JSON.stringify(map, null, 1)}\n`,
     commitMessage: built.commitMessage,
+    ...(built.tonight ? { tonight: built.tonight } : {}),
+    ...(built.placing ? { placing: built.placing } : {}),
     proceed: () => !signal?.aborted,
     ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
     ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
@@ -465,6 +509,23 @@ async function writeMap(
   }
   await record("ok");
   built.logDone();
+  // The pod's effort file follows the map; it logs its own failure and stops nothing.
+  if (!signal?.aborted) {
+    const efforts = (deps.writeEfforts ?? writeEffortsFile)({
+      wikiDir: entry.root,
+      pages: built.effortsPages ?? [],
+      worked: built.effortsPages !== undefined,
+      proceed: () => !signal?.aborted,
+      ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
+      ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
+    });
+    pendingWrites.add(efforts);
+    try {
+      await efforts;
+    } finally {
+      pendingWrites.delete(efforts);
+    }
+  }
   return { outcome: "ok", map, written: wrote.outcome === "written" };
 }
 

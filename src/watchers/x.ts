@@ -13,16 +13,19 @@ import {
 import { readIntKnob } from "./config-knobs.ts";
 import { isRepackagingShaped, REPACKAGING_SCORE_CAP } from "./repackaging-shape.ts";
 import { upsertCandidate, upsertDestinationCandidate } from "../db/summary-candidates.ts";
+import { listHeldAlertIds } from "../db/held-alerts.ts";
 import { recordAmplifierVote, getAmplifierGroup } from "../db/x-link-amplifiers.ts";
 import { normalizeHandle, getAuthorScore, getAuthorTierThresholds, type AuthorTierThresholds } from "../summaries/author-scores.ts";
 import { openSourceHealth, type SourceHealthRecorder } from "./source-health.ts";
 import { extractDocLinks } from "../summaries/doc-links.ts";
 import { destinationGroupKey } from "../summaries/destination-url.ts";
 import { applyAmplification, resolveAmplificationConfig, type AmplificationConfig } from "./x-amplification.ts";
+import { DIGEST_ITEM_FORMAT, pickItems, X_ITEM_ID_PREFIX } from "./digest-items.ts";
 import { WATCHER_TIMEOUT_MARGIN_MS, TICK_TIMEOUT_MS } from "./timeout.ts";
 import { loadInterestProfile } from "../profile/generator.ts";
 import { withInterestProfile } from "../profile/inject.ts";
 import { getLog } from "../logging.ts";
+import { answerText } from "../utils/answer-text.ts";
 import path from "node:path";
 
 const log = getLog("watchers", "x");
@@ -66,6 +69,15 @@ Otherwise, produce a short alert with 1–3 items maximum:
 - No preamble, no heading — start directly with the first item
 
 Err on the side of SKIP. The user will get a full digest later today anyway.`;
+
+/** Item mode's prompt for every X row. It replaces the row's own `prompt`, which asks for prose. */
+export const DEFAULT_X_ITEM_PROMPT = `Choose the posts that get a line in the user's next alert digest. It covers AI, LLMs and agents, developer tools, software engineering, open source, cloud/infrastructure, and tech industry news.
+
+Prioritize: articles/long-form notes, original insights, threads, and news the user would want to know about.
+Skip: ads, spam, generic motivational, low-effort retweets, engagement bait, promotional.
+Skip: content outside those topics — sport, football, celebrity, politics, viral memes — regardless of how high its engagement is.
+
+${DIGEST_ITEM_FORMAT}`;
 
 interface XWatcherConfig extends AmplificationConfig {
   pages?: number;
@@ -170,8 +182,7 @@ const OSLO_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo"
  * surrounding punctuation so the model doesn't have to be pixel-perfect.
  */
 export function isSkipResult(text: string): boolean {
-  const stripped = text.trim().replace(/^[`*_~"'.\s]+|[`*_~"'.\s]+$/g, "");
-  return stripped.toUpperCase() === "SKIP";
+  return /^[`*_~"'.\s]*SKIP[`*_~"'.\s]*$/i.test(text);
 }
 
 /** Build the set of acceptable date prefixes (YYYY-MM-DD, Europe/Oslo) for a rolling N-day window. */
@@ -522,9 +533,47 @@ function extractTweetId(docId: string): string {
   return match ? match[1]! : docId;
 }
 
+/**
+ * No new post for this long means the feed has stopped. Healthy gaps were under 1.5 hours in December 2026, and
+ * quiet hours can hold a run back for eight.
+ */
+const STALLED_AFTER_MS = 12 * 3_600_000;
+
+/** An X post id carries the time it was made (a snowflake id), which the listing does not. */
+function stalledFeed(docs: CollectionDoc[], collection: string): NoInput | undefined {
+  const times = docs.map((d) => extractTweetId(d.id)).filter((id) => /^\d+$/.test(id))
+    .map((id) => Number((BigInt(id) >> 22n) + 1288834974657n));
+  if (times.length === 0) return undefined;
+  const age = Date.now() - Math.max(...times);
+  if (age < STALLED_AFTER_MS) return undefined;
+  return { outcome: "skipped", detail: `no new post in ${collection} for ${Math.floor(age / 3_600_000)} hours` };
+}
+
+/** One post as the prompt shows it, with what item mode looks up by its number. */
+interface ListedPost {
+  /** The id of the post's own alert. */
+  id: string;
+  trackingId: string;
+  text: string;
+  title: string;
+  url: string;
+  score?: number;
+}
+
+/** The alert ids among these that a row in item mode has handed over. Undefined outside item mode. */
+type HandedOver = (alertIds: string[]) => Promise<Set<string>>;
+
+interface NoInput { outcome: "skipped" | "error"; detail: string }
+
+const nothing = (noInput?: NoInput): FetchResult => ({ listed: [], trackingIds: [], noInput });
+const unread = (detail: string): FetchResult => nothing({ outcome: "error", detail });
+
 interface FetchResult {
-  texts: string[];
+  /** In prompt order. */
+  listed: ListedPost[];
   trackingIds: string[];
+  /** Why nothing was delivered, when that is a problem and not a quiet moment. */
+  noInput?: NoInput;
   /** Highest rankScore among fetched tweets, used by checkX's minScore gate. Undefined when nothing was fetched. */
   topScore?: number;
   /**
@@ -540,7 +589,8 @@ export async function fetchFromCollection(
   config: XWatcherConfig,
   known: Set<string>,
   botName?: string,
-): Promise<FetchResult | null> {
+  handedOver?: HandedOver,
+): Promise<FetchResult> {
   const apiUrl = config.apiUrl || DEFAULT_API_URL;
   const collection = config.collection!;
 
@@ -553,13 +603,15 @@ export async function fetchFromCollection(
     const resp = await fetch(`${apiUrl}/api/collection/${encodeURIComponent(collection)}/documents?include_scores=1`);
     if (!resp.ok) {
       log.error("Failed to list collection documents: HTTP {status}", { botName, status: resp.status });
-      return null;
+      return unread(`huginn answered ${resp.status} for the list of posts`);
     }
-    const data = await resp.json() as { documents: CollectionDoc[] };
+    const data = await resp.json() as { documents?: CollectionDoc[] };
+    if (!Array.isArray(data.documents)) throw new Error("the answer has no list of documents");
     docs = data.documents;
   } catch (err) {
-    log.error("Failed to reach knowledge API: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
-    return null;
+    const error = err instanceof Error ? err.message : String(err);
+    log.error("Failed to reach knowledge API: {error}", { botName, error });
+    return unread(`huginn could not be read: ${error}`);
   }
 
   // Oslo timezone — must match huginn's indexer date convention, or we'd get off-by-one near midnight
@@ -569,7 +621,11 @@ export async function fetchFromCollection(
 
   // Daily/weekly digests disable this to re-rank the full window on every run
   const dedupByTweetId = config.dedupByTweetId ?? true;
-  const candidateDocs = recentDocs.filter((d) => !dedupByTweetId || !known.has(`tw:${extractTweetId(d.id)}`));
+  const unseenDocs = dedupByTweetId ? recentDocs.filter((d) => !known.has(`tw:${extractTweetId(d.id)}`)) : recentDocs;
+  // Also on a row that re-ranks its whole window: there `tw:` marks a post seen, this one a post handed over.
+  const itemId = (d: CollectionDoc) => X_ITEM_ID_PREFIX + extractTweetId(d.id);
+  const gone = await handedOver?.(unseenDocs.map(itemId));
+  const candidateDocs = gone ? unseenDocs.filter((d) => !gone.has(itemId(d))) : unseenDocs;
   // Coverage is the honest measure of how much the score-ordering actually did. A
   // partially-scored window (huginn's scorer running behind its fetcher) leaves the
   // cap mostly alphabetical, so it warns — not just the all-or-nothing zero case.
@@ -582,7 +638,8 @@ export async function fetchFromCollection(
 
   if (newDocs.length === 0) {
     log.info("No new recent tweets ({recent} recent, all seen)", { botName, recent: recentDocs.length });
-    return { texts: [], trackingIds: [] };
+    if (recentDocs.length > 0) return nothing(stalledFeed(recentDocs, collection));
+    return nothing({ outcome: "skipped", detail: `none of the ${docs.length} posts in ${collection} is from the last ${windowDays} day(s)` });
   }
 
   // Fetch full content for new documents (cap to avoid huge prompts)
@@ -659,7 +716,17 @@ export async function fetchFromCollection(
     });
   }
   const ranked = amplified.listing.slice(0, topN);
-  const texts = ranked.map((r) => r.text);
+  const listed = ranked.map((r): ListedPost => {
+    const postId = extractTweetId(r.docId);
+    return {
+      id: X_ITEM_ID_PREFIX + postId,
+      trackingId: `tw:${postId}`,
+      text: r.text,
+      title: candidateTitle(r),
+      url: r.url,
+      score: r.rankScore || undefined, // 0 is the fallback for a post without one
+    };
+  });
 
   // Always emit the top score alongside counts so silent runs (minScore / quietMode)
   // still leave a breadcrumb the user can use to calibrate the gate from log history.
@@ -685,7 +752,11 @@ export async function fetchFromCollection(
   // exactly as it did — a collapsed amplifier is still a real, fetched tweet the run
   // considered. Known + accepted; likewise on Highlights (`dedupByTweetId: true`) a collapsed
   // amplifier is marked seen without having been shown, since `trackingIds` rides `compacted`.
-  return { texts, trackingIds, topScore: compacted[0]?.rankScore, docs: tweetDocs };
+  if (compacted.length === 0) {
+    // One post that never loads stays "new" on every run, so alone it says nothing about the feed.
+    return toFetch.length > 1 ? unread(`none of the ${toFetch.length} new posts could be loaded`) : nothing(stalledFeed(recentDocs, collection));
+  }
+  return { listed, trackingIds, topScore: compacted[0]?.rankScore, docs: tweetDocs };
 }
 
 // --- Legacy path (spawns huginn Python fetcher directly) ---
@@ -718,7 +789,8 @@ async function fetchFromPython(
   config: XWatcherConfig,
   known: Set<string>,
   botName?: string,
-): Promise<FetchResult | null> {
+  handedOver?: HandedOver,
+): Promise<FetchResult> {
   const pages = Math.min(config.pages ?? 3, MAX_PAGES);
 
   let tweets: XTweet[];
@@ -742,19 +814,26 @@ async function fetchFromPython(
 
     if (exitCode !== 0) {
       log.error("X fetcher failed (exit {code}): {stderr}", { botName, code: exitCode, stderr: stderr.slice(0, 500) });
-      return null;
+      return unread(`the X fetcher failed (exit ${exitCode})`);
     }
 
     tweets = JSON.parse(stdout);
   } catch (err) {
-    log.error("Failed to run X fetcher: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
-    return null;
+    const error = err instanceof Error ? err.message : String(err);
+    log.error("Failed to run X fetcher: {error}", { botName, error });
+    return unread(`the X fetcher could not be run: ${error}`);
   }
 
-  const newTweets = tweets.filter((t) => !known.has(`tw:${t.id}`));
+  if (tweets.length === 0) {
+    return nothing({ outcome: "skipped", detail: "the X fetcher returned no posts" });
+  }
+
+  const unseen = tweets.filter((t) => !known.has(`tw:${t.id}`));
+  const gone = await handedOver?.(unseen.map((t) => X_ITEM_ID_PREFIX + t.id));
+  const newTweets = gone ? unseen.filter((t) => !gone.has(X_ITEM_ID_PREFIX + t.id)) : unseen;
 
   if (newTweets.length === 0) {
-    return { texts: [], trackingIds: [] };
+    return { listed: [], trackingIds: [] };
   }
 
   // Sort by engagement score (already sorted by fetcher, but re-sort after dedup filtering)
@@ -769,7 +848,7 @@ async function fetchFromPython(
   const trackingIds = ranked.map((t) => `tw:${t.id}`);
 
   // Build text summaries with engagement signals (tweets are pre-ranked by engagement_score)
-  const texts = ranked.map((t) => {
+  const listed = ranked.map((t): ListedPost => {
     let line = `@${t.handle}: ${t.text}`;
     if (t.is_retweet) line = `[RT] ${line}`;
 
@@ -783,10 +862,18 @@ async function fetchFromPython(
     if (t.tweet_type === "note" || t.tweet_type === "article") line = `[ARTICLE/NOTE] ${line}`;
     if (t.quoted_tweet) line += `\n  > @${t.quoted_tweet.handle}: ${t.quoted_tweet.text}`;
     line += `\n  URL: ${t.url}`;
-    return line;
+    const words = String(t.text ?? ""); // the script's JSON, unchecked
+    return {
+      id: X_ITEM_ID_PREFIX + t.id,
+      trackingId: `tw:${t.id}`,
+      text: line,
+      title: candidateTitle({ handle: `@${t.handle}`, firstLine: words.trim().split("\n")[0]!, text: words }),
+      url: t.url,
+      // No score: `engagement_score` is on another scale than the collection's.
+    };
   });
 
-  return { texts, trackingIds };
+  return { listed, trackingIds };
 }
 
 // --- Candidate capture (Claude Learning Center, Phase B — X → summaries inbox) ---
@@ -1892,7 +1979,30 @@ function silentAlert(trackingIds: string[]): WatcherAlert {
   };
 }
 
-export async function checkX(watcher: Watcher, botName?: string, telemetry?: HaikuTelemetry): Promise<WatcherAlert[]> {
+/** The post's `tw:` id is on its own alert: one neither queued nor sent is then offered again. */
+function toItemAlert({ id, trackingId, text, title, url, score }: ListedPost, picked: string | null): WatcherAlert {
+  const headline = picked ?? title;
+  return { id, source: "x", headline, url, score, summary: `**${headline}**\n${text}`, urgency: "low", trackingIds: [trackingId] };
+}
+
+/** `known` is a window of 600 ids that a busy row fills in a day, so the queue is asked too. Only for this
+ *  row: a post another row left in "+N more" can still become a line here. Without the queue, `known` has to do. */
+function handedOverBy(watcher: Watcher, known: Set<string>, botName?: string): HandedOver {
+  return async (alertIds) => {
+    const gone = new Set(alertIds.filter((id) => known.has(id)));
+    try {
+      for (const id of await listHeldAlertIds(watcher.id, alertIds)) gone.add(id);
+    } catch (err) {
+      log.warn("Could not read which posts \"{name}\" has handed over, going by its recorded ids: {error}", {
+        botName, name: watcher.name, error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return gone;
+  };
+}
+
+/** `perItem`: one alert per picked post instead of one block, see `itemMode`. */
+export async function checkX(watcher: Watcher, botName?: string, telemetry?: HaikuTelemetry, perItem = false): Promise<WatcherAlert[]> {
   const config = watcher.config as XWatcherConfig;
   const known = new Set(watcher.lastNotifiedIds);
 
@@ -1912,11 +2022,10 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
     );
   }
 
+  const handedOver = perItem ? handedOverBy(watcher, known, botName) : undefined;
   const data = config.collection
-    ? await fetchFromCollection(config, known, botName)
-    : await fetchFromPython(config, known, botName);
-
-  if (!data) return []; // fetch error
+    ? await fetchFromCollection(config, known, botName, handedOver)
+    : await fetchFromPython(config, known, botName, handedOver);
 
   // Load the bot user's interest profile ONCE per run (not per candidate). Null
   // when the bot has no default user / no profile / on any error, in which case
@@ -1961,7 +2070,7 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
   // alerts are prepended to whatever the alert path returned.
   let alerts: WatcherAlert[];
   try {
-    alerts = await runAlertPath(data, config, watcher, botName, interestProfile, telemetry, health);
+    alerts = await runAlertPath(data, config, watcher, botName, interestProfile, telemetry, health, perItem);
   } finally {
     // Every checkX exit waits for capture to settle so the runner's timeout net and the
     // scheduler tick never leave an orphaned in-flight Haiku call behind.
@@ -1987,6 +2096,7 @@ async function runAlertPath(
   interestProfile: string | null = null,
   telemetry?: HaikuTelemetry,
   health?: SourceHealthRecorder,
+  perItem = false,
 ): Promise<WatcherAlert[]> {
   // Score-based quality gate: if the top tweet doesn't clear the bar, track IDs silently
   // so the same tweets aren't re-evaluated, and skip the LLM call entirely.
@@ -2004,15 +2114,17 @@ async function runAlertPath(
     return [silentAlert(data.trackingIds)];
   }
 
-  if (data.texts.length === 0) {
+  if (data.listed.length === 0) {
     log.info("No new tweets to digest", { botName });
-    health?.mark(SRC_DIGEST, "ok");
+    if (data.noInput) health?.mark(SRC_DIGEST, data.noInput.outcome, data.noInput.detail);
+    else health?.mark(SRC_DIGEST, "ok");
     return [];
   }
 
-  const { texts, trackingIds } = data;
+  const { listed, trackingIds } = data;
+  const texts = listed.map((p, i) => (perItem ? `${i + 1}. ${p.text}` : p.text));
   const separator = config.collection ? "\n\n---\n\n" : "\n---\n";
-  const userPrompt = withInterestProfile(config.prompt || DEFAULT_X_PROMPT, interestProfile);
+  const userPrompt = withInterestProfile(perItem ? DEFAULT_X_ITEM_PROMPT : config.prompt || DEFAULT_X_PROMPT, interestProfile);
 
   const prompt = `You are curating a user's X/Twitter timeline into a digest.
 
@@ -2039,7 +2151,17 @@ ${userPrompt}`;
       botName, duration: (durationMs / 1000).toFixed(1), model, count: texts.length,
     });
 
-    if (config.quietMode && isSkipResult(result)) {
+    if (perItem) {
+      const picks = pickItems(isSkipResult(result) ? "[]" : result, listed, watcher.name);
+      if (picks) {
+        log.info("Picked {picked} of {count} tweets", { botName, picked: picks.length, count: texts.length });
+        // Also for an empty list: `skipped` three times in a row is a health alert.
+        health?.mark(SRC_DIGEST, "ok");
+        const picked = new Set(picks.map((p) => p.post.trackingId));
+        const rest = trackingIds.filter((id) => !picked.has(id));
+        return [...picks.map((p) => toItemAlert(p.post, p.headline)), ...(rest.length > 0 ? [silentAlert(rest)] : [])];
+      }
+    } else if (config.quietMode && isSkipResult(result)) {
       log.info("Quiet mode: LLM returned SKIP, silencing {count} tweets", { botName, count: trackingIds.length });
       // Same shape as the minScore gate one layer up: a prompt or model regression that
       // makes SKIP the fixed point is 100% dead and 100% indistinguishable from a
@@ -2047,6 +2169,10 @@ ${userPrompt}`;
       health?.mark(SRC_DIGEST, "skipped", "model returned SKIP");
       return [silentAlert(trackingIds)];
     }
+
+    // Exit 0 with no visible text would send a bare header and mark every post seen; the
+    // catch below returns no ids instead, so the posts are offered again.
+    if (!answerText(result)) throw new Error("digest model returned empty output");
 
     health?.mark(SRC_DIGEST, "ok");
     return [{

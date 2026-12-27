@@ -2,6 +2,7 @@ import type { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import type { UserIdentity } from "../types.ts";
 import { getLog } from "../logging.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("slack", "cache");
 
@@ -50,7 +51,7 @@ export async function resolveSlackUser(app: App, userId: string): Promise<UserId
     userInfoCache.set(userId, { identity: info, cachedAt: Date.now() });
     return info;
   } catch (err) {
-    log.warn("Failed to resolve username for {userId} — check users:read scope: {error}", { userId, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to resolve username for {userId} — check users:read scope: {error}", { userId, error: loggedError(err) });
     return { name: userId };
   }
 }
@@ -97,7 +98,10 @@ export async function resolveChannelId(client: WebClient, channelName: string): 
 export function makePostToChannel(client: WebClient, botName: string) {
   return async (channel: string, message: string) => {
     const channelId = await resolveChannelId(client, channel);
-    log.info("postToChannel: channel=\"{channel}\" → resolved=\"{channelId}\", message=\"{preview}\"", { botName, channel, channelId, preview: message.slice(0, 100) });
+    // The model wrote the channel: its name is in the log when Slack has one of that name.
+    const known = channelIdCache.get(channel.replace(/^#/, ""))?.id === channelId;
+    const named = (text: string) => (known ? text : loggedText(text));
+    log.info("postToChannel: channel=\"{channel}\" → resolved=\"{channelId}\", message=\"{preview}\"", { botName, channel: named(channel), channelId: named(channelId), preview: loggedText(message, 100) });
     const result = await client.chat.postMessage({ channel: channelId, text: message });
     log.info("postToChannel: success, ts={ts}, channel={ch}", { botName, ts: result.ts, ch: result.channel });
   };

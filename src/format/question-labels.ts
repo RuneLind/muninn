@@ -66,6 +66,8 @@ export interface QuestionLabels {
     choices: string;
     answer: string;
     placeholder: string;
+    /** In place of the form, in the chat's source panel. */
+    elsewhere: string;
     save: string;
     saveEdit: string;
     saving: string;
@@ -129,11 +131,75 @@ export interface QuestionLabels {
     /** The redact landed; the reload after it did not. */
     reloadFailed: string;
   };
+  /** The picture of a card's answers side by side (`question-table-view.ts`). */
+  compare: {
+    title: string;
+    /** The toggle between the boxes and the table as written. */
+    view: string;
+    boxes: string;
+    table: string;
+    recommended: string;
+    /** On a cell that differs from the column «Before». */
+    changed: string;
+    /** The box picked in the form, and the box of the saved answer. */
+    yourChoice: string;
+    yourAnswer: string;
+    /** Under the boxes while a click on one does something. */
+    hint: string;
+  };
+  /** The picture of a table with ticks and prices: rows to tick (`question-package.ts`).
+   *  `recommended`, `view` and `table` are {@link QuestionLabels.compare}'s. */
+  package: {
+    title: string;
+    /** The toggle's name for the picture. */
+    picture: string;
+    /** The list of rows, for a screen reader. */
+    rows: string;
+    /** What the box says about the ticks. */
+    yourAnswer: (answer: string) => string;
+    yourMix: (n: number, all: number) => string;
+    recommendedTicked: string;
+    count: (n: string, all: string, what: string) => string;
+    leftOut: string;
+    nothingLeftOut: string;
+    hint: string;
+    /** The same on the Your work board, where a press on the row itself does nothing. */
+    boardHint: string;
+    /** An own mix as the first line of the answer's text: `mixLead`, a colon and
+     *  the ticked rows' names, or `mixNothing`. Saved answers hold these words
+     *  in both languages, so a new wording must keep reading the old one. */
+    mixLead: string;
+    mixNothing: string;
+    /** The ticked rows that need one that is not, and the button that ticks it. */
+    needs: (rows: readonly string[], need: string) => string;
+    tickToo: string;
+  };
+  /** One visit under the package (`question-visit-view.ts`). */
+  visit: {
+    title: string;
+    /** The two looks of a step, and the word on a changed one. */
+    asToday: string;
+    byTicked: string;
+    changed: string;
+    /** Before the ticked rows that change a step, in the list of changes. */
+    changedBy: string;
+    /** The two lists: the heading, how many of all, and an empty list. */
+    changes: string;
+    stays: string;
+    of: (n: number, all: number) => string;
+    none: string;
+    /** Before the reason why the table is shown as written; a full stop follows it. */
+    notDrawn: string;
+  };
   redacted: string;
   /** The log fold: an answer's earlier versions. */
   earlier: (n: number) => string;
   version: (n: number) => string;
 }
+
+/** «a», «b» and «c». */
+const listed = (names: readonly string[], and: string): string =>
+  names.map((n, i) => `${i === 0 ? "" : i === names.length - 1 ? ` ${and} ` : ", "}«${n}»`).join("");
 
 export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
   en: {
@@ -172,6 +238,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       choices: "Choice",
       answer: "Your answer",
       placeholder: "Your answer …",
+      elsewhere: "Open the page in a new tab to answer.",
       save: "Save answer",
       saveEdit: "Save change",
       saving: "Saving …",
@@ -211,6 +278,46 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       network: "The answer was not redacted: could not reach the server.",
       http: (status) => `The answer was not redacted (HTTP ${status}).`,
       reloadFailed: "The answer was redacted, but the answers could not be loaded again.",
+    },
+    compare: {
+      title: "What each answer leads to",
+      view: "View",
+      boxes: "Side by side",
+      table: "Table",
+      recommended: "Recommended",
+      changed: "changed",
+      yourChoice: "Your choice",
+      yourAnswer: "Your answer",
+      hint: "Click a box to choose that answer. It counts when you press save further down.",
+    },
+    package: {
+      title: "Choose a package",
+      picture: "Package",
+      rows: "What you can tick",
+      yourAnswer: (answer) => `Your answer: ${answer}`,
+      yourMix: (n, all) => `Your own mix: ${n} of ${all}`,
+      recommendedTicked: "The recommended rows are ticked",
+      count: (n, all, what) => `${n} of ${all} ${what}`,
+      leftOut: "Left out",
+      nothingLeftOut: "Nothing is left out",
+      hint: "Click a row to tick it or leave it out, or click an answer. It counts when you press save further down.",
+      boardHint: "Click the box in front of a row to tick it or leave it out, or click an answer's name. It counts when you press «Answer» further down.",
+      mixLead: "My own mix",
+      mixNothing: "nothing",
+      needs: (rows, need) => `${listed(rows, "and")} ${rows.length > 1 ? "need" : "needs"} «${need}», which is not ticked.`,
+      tickToo: "Tick it too",
+    },
+    visit: {
+      title: "One visit, step by step",
+      asToday: "as today",
+      byTicked: "changed by a ticked row",
+      changed: "changed",
+      changedBy: "changed by",
+      changes: "Changes",
+      stays: "Stays as today",
+      of: (n, all) => `${n} of ${all}`,
+      none: "Nothing.",
+      notDrawn: "Shown as a table and not as a picture:",
     },
     redacted: "redacted",
     earlier: (n) => `Earlier versions (${n})`,
@@ -252,6 +359,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       choices: "Valg",
       answer: "Svaret ditt",
       placeholder: "Svaret ditt …",
+      elsewhere: "Åpne siden i en ny fane for å svare.",
       save: "Lagre svar",
       saveEdit: "Lagre endring",
       saving: "Lagrer …",
@@ -291,6 +399,46 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       network: "Svaret ble ikke fjernet: fikk ikke kontakt med serveren.",
       http: (status) => `Svaret ble ikke fjernet (HTTP ${status}).`,
       reloadFailed: "Svaret ble fjernet, men svarene kunne ikke hentes på nytt.",
+    },
+    compare: {
+      title: "Hva hvert svar fører til",
+      view: "Visning",
+      boxes: "Side ved side",
+      table: "Tabell",
+      recommended: "Anbefalt",
+      changed: "endret",
+      yourChoice: "Ditt valg",
+      yourAnswer: "Svaret ditt",
+      hint: "Klikk på en boks for å velge det svaret. Det teller når du lagrer lenger ned.",
+    },
+    package: {
+      title: "Velg en pakke",
+      picture: "Pakke",
+      rows: "Dette kan du krysse av",
+      yourAnswer: (answer) => `Svaret ditt: ${answer}`,
+      yourMix: (n, all) => `Ditt eget utvalg: ${n} av ${all}`,
+      recommendedTicked: "De anbefalte radene er krysset av",
+      count: (n, all, what) => `${n} av ${all} ${what}`,
+      leftOut: "Ikke med",
+      nothingLeftOut: "Alt er med",
+      hint: "Klikk på en rad for å ta den med eller la den være, eller klikk på et svar. Det teller når du lagrer lenger ned.",
+      boardHint: "Klikk i ruten foran en rad for å ta den med eller la den være, eller klikk på navnet på et svar. Det teller når du trykker «Answer» lenger ned.",
+      mixLead: "Mitt eget utvalg",
+      mixNothing: "ingenting",
+      needs: (rows, need) => `${listed(rows, "og")} trenger «${need}», som ikke er krysset av.`,
+      tickToo: "Kryss av den også",
+    },
+    visit: {
+      title: "Ett besøk, steg for steg",
+      asToday: "som i dag",
+      byTicked: "endret av en rad som er krysset av",
+      changed: "endret",
+      changedBy: "endret av",
+      changes: "Endres",
+      stays: "Blir som i dag",
+      of: (n, all) => `${n} av ${all}`,
+      none: "Ingenting.",
+      notDrawn: "Vist som tabell og ikke som tegning:",
     },
     redacted: "fjernet",
     earlier: (n) => `Tidligere versjoner (${n})`,

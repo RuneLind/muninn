@@ -53,7 +53,7 @@ export function createReactionHandler(_config: Config, botConfig: BotConfig) {
     const chatId = reaction.chat.id;
     const telegramMessageId = reaction.message_id;
 
-    const owner = await getMessageByTelegramId(chatId, telegramMessageId);
+    const owner = await getMessageByTelegramId(botConfig.name, chatId, telegramMessageId);
     if (!owner) {
       // Reaction on an untracked message (the user's own message, or a reply we
       // never stamped). Nothing to attribute.

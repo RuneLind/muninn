@@ -103,7 +103,7 @@ test("the column heads count every effort in the column, nested included, in the
   await expect(moves.locator('.wiki-wm-kid[data-effort-id="sub"]')).toHaveCount(1);
   // A sub-effort in another column stands on its own, naming its parent.
   await expect(boardCard(page).locator('[data-wm-lane="cooling"] .wiki-wm-tile[data-effort-id="away"] .wiki-wm-partof')).toHaveText("part of moves work");
-  await expect(boardCard(page).locator('[data-wm-lane="you"] .wiki-wm-tile[data-effort-id="waiting"] .wiki-wm-pill.warn')).toHaveText("1 decision · 4 d");
+  await expect(boardCard(page).locator('[data-wm-lane="you"] .wiki-wm-tile[data-effort-id="waiting"] .wiki-wm-pill.warn')).toHaveText(/^1 decision · [45] d$/); // 5 when midnight passed since the seed
 });
 
 // Fix round 1 batch 3: where the columns land beside a tall Waiting on you.

@@ -12,6 +12,7 @@ import path from "node:path";
 import type { WatcherAlert } from "../types.ts";
 import type { WikiIndex } from "../wiki/store.ts";
 import type { Tracer } from "../tracing/index.ts";
+import { randomUUID } from "node:crypto";
 import type {
   InsertWikiProposalParams,
   WikiProposal,
@@ -469,6 +470,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       today: todayOslo(runStart),
       currentBody,
       related,
+      nonce: randomUUID().slice(0, 8),
     });
 
     let draftText: string;

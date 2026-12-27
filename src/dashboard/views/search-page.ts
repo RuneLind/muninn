@@ -1,11 +1,13 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
-import { docPanelStyles, docPanelHtml, docPanelScript, MARKED_CDN_SCRIPT } from "./components/doc-panel.ts";
+import { docPanelStyles, docPanelHtml, docPanelScript } from "./components/doc-panel.ts";
+import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import { searchStatsStyles, searchStatsHtml, searchStatsScript } from "./components/search-stats.ts";
 import { searchFormStyles, searchFormHtml, searchFormScript } from "./components/search-form.ts";
 import { searchResultsStyles, searchResultsHtml, searchResultsScript } from "./components/search-results.ts";
+import { searchSwitchHtml, searchSwitchStyles, slidesLineHtml, slidesLineScript, slidesLineStyles } from "./components/search-switch.ts";
 
-export async function renderSearchPage(): Promise<string> {
+export async function renderSearchPage({ slides }: { slides: boolean }): Promise<string> {
   const helpers = await helpersClientScript();
   return `<!DOCTYPE html>
 <html lang="en">
@@ -20,10 +22,12 @@ export async function renderSearchPage(): Promise<string> {
     ${searchFormStyles()}
     ${searchResultsStyles()}
     ${docPanelStyles()}
+    ${slides ? searchSwitchStyles() + slidesLineStyles() : ""}
   </style>
 </head>
 <body>
   ${renderNav("search")}
+  ${slides ? `<div class="search-switch-row">${searchSwitchHtml("documents")}${slidesLineHtml}</div>` : ""}
 
   <div class="error-banner" id="errorBanner">
     Knowledge API is not available. This feature requires an external knowledge/vector search server.
@@ -36,7 +40,7 @@ export async function renderSearchPage(): Promise<string> {
 
   ${docPanelHtml()}
 
-  ${MARKED_CDN_SCRIPT}
+  ${MARKED_SCRIPT}
 
   ${searchResultsHtml()}
 
@@ -44,7 +48,8 @@ export async function renderSearchPage(): Promise<string> {
     ${helpers}
     ${searchResultsScript()}
     ${searchStatsScript()}
-    ${searchFormScript()}
+    ${slides ? slidesLineScript() : "function slidesSearch() {}"}
+    ${searchFormScript({ slides })}
     ${docPanelScript()}
 
     // Delegated click handler for index links
@@ -57,9 +62,9 @@ export async function renderSearchPage(): Promise<string> {
     });
 
     // Init
-    checkApiHealth().then(ok => {
-      if (ok) loadCollections();
-    });
+    checkApiHealth();
+    loadCollections();
+    searchFromAddress();
   </script>
 </body>
 </html>`;

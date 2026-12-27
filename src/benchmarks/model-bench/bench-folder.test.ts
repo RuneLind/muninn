@@ -9,7 +9,7 @@ import { MAIN_BOT, REFUSED_BOT, checkBenchFolder, prepareBenchFolder, refuseInsi
 const MUNINN_ROOT = resolve(import.meta.dir, "../../..");
 
 const mcpJson = JSON.stringify(
-  { mcpServers: { "wiki-sok": { command: "bun", args: ["/app/nais-skanner/build/wiki-sok.ts", "/tmp/wikis/melosys-fagwiki"], env: { DATABASE_URL: "", WIKI_EXTRA: "" } } } },
+  { mcpServers: { "wiki-sok": { command: "bun", args: ["/app/nais-skanner/build/wiki-sok.ts", "/tmp/wikis/melosys-fagwiki"], env: { DATABASE_URL: "", WIKI_EXTRA: "" } }, yggdrasil: { type: "http", url: "http://pod-only/mcp" } } },
   null,
   2,
 );
@@ -87,6 +87,39 @@ describe("prepareBenchFolder", () => {
     await expect(refuseInsideRepo(join(mm, "bench"))).rejects.toThrow(/inside a git work tree/);
     await expect(refuseInsideRepo(join(mm, "bots", "melosys", "CLAUDE.md"))).rejects.toThrow(/inside a git work tree/);
     await expect(refuseInsideRepo(join(tmpdir(), "model-bench-nowhere", "x.json"))).resolves.toBeUndefined();
+  });
+});
+
+describe("prepareBenchFolder — the yggdrasil address", () => {
+  const prepare = (melosysMuninnDir: string, yggdrasilUrl?: string) => {
+    const benchDir = join(testTempDirSync(join(tmpdir(), "model-bench-ygg-")), "bench");
+    return prepareBenchFolder({ melosysMuninnDir, benchDir, wikiRoot, muninnRoot: MUNINN_ROOT, yggdrasilUrl }).then((src) => ({ src, benchDir }));
+  };
+  const yggdrasil = (dir: string, bot: string) => JSON.parse(readFileSync(join(dir, "bots", bot, ".mcp.json"), "utf8")).mcpServers.yggdrasil;
+
+  test("without one, the checkout's address is kept and recorded", () => {
+    expect(yggdrasil(bench, MAIN_BOT)).toEqual({ type: "http", url: "http://pod-only/mcp" });
+    expect(source.yggdrasilUrl).toBe("http://pod-only/mcp");
+  });
+
+  test("a given one replaces only the url in both bots, is recorded, and passes the check", async () => {
+    const { src, benchDir } = await prepare(mm, "http://127.0.0.1:9131/mcp");
+    for (const bot of [MAIN_BOT, REFUSED_BOT]) {
+      expect(yggdrasil(benchDir, bot)).toEqual({ type: "http", url: "http://127.0.0.1:9131/mcp" });
+    }
+    expect(src.yggdrasilUrl).toBe("http://127.0.0.1:9131/mcp");
+    expect(checkBenchFolder(benchDir, goodEnv).yggdrasilUrl).toBe("http://127.0.0.1:9131/mcp");
+  });
+
+  test("an address that is no http URL, or a bot without yggdrasil, is refused", async () => {
+    await expect(prepare(mm, "127.0.0.1:9131/mcp")).rejects.toThrow(/http\(s\) URL/);
+    await expect(prepare(mm, "")).rejects.toThrow(/http\(s\) URL/);
+    const without = await fakeMelosysMuninn();
+    const parsed = JSON.parse(mcpJson);
+    delete parsed.mcpServers.yggdrasil;
+    writeFileSync(join(without, "bots", "melosys", ".mcp.json"), JSON.stringify(parsed));
+    await expect(prepare(without, "http://127.0.0.1:9131/mcp")).rejects.toThrow(/no yggdrasil server/);
+    expect((await prepare(without)).src.yggdrasilUrl).toBeNull();
   });
 });
 

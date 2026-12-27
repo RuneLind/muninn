@@ -201,7 +201,7 @@ CREATE TABLE memories (
   tags TEXT[] NOT NULL DEFAULT '{}',
   search_vector TSVECTOR,
   embedding vector(384),
-  source_message_id UUID REFERENCES messages(id),
+  source_message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
   scope TEXT NOT NULL DEFAULT 'personal' CHECK (scope IN ('personal', 'shared')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -212,6 +212,8 @@ CREATE INDEX idx_memories_bot_user ON memories(bot_name, user_id, created_at DES
 CREATE INDEX idx_memories_embedding ON memories USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX idx_memories_bot_shared ON memories(bot_name, created_at DESC)
   WHERE scope = 'shared';
+-- Serves the FK to messages: a deleted message looks up the memories naming it (migration 098).
+CREATE INDEX idx_memories_source_message ON memories (source_message_id) WHERE source_message_id IS NOT NULL;
 
 -- Trigger to auto-update search_vector on insert/update
 CREATE OR REPLACE FUNCTION memories_search_vector_update() RETURNS trigger AS $$
@@ -812,6 +814,7 @@ CREATE TABLE wiki_proposals (
   group_key     TEXT,                    -- lint fixes: the id the rows of ONE finding share (NULL = single-row proposal) (migration 077)
   lint_meta     JSONB,                   -- lint fixes: {seededBy, findingRelPath} — the seeder and the page the finding was filed against (migration 078)
   stale_meta    JSONB,                   -- Stale check fixes: {changed, edits, supersedes} (migration 086)
+  auto_meta     JSONB,                   -- added with no click: {addedAt, hashes, undo}; a draft that could not be: {held} (migration 101)
   status        TEXT NOT NULL DEFAULT 'draft',  -- draft|approved|applied|rejected|stale|error
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   resolved_at   TIMESTAMPTZ
@@ -1126,6 +1129,71 @@ CREATE INDEX idx_wiki_discuss_turns_running ON wiki_discuss_turns (heartbeat_at)
 CREATE INDEX idx_wiki_discuss_turns_thread ON wiki_discuss_turns (thread_id) WHERE thread_id IS NOT NULL;
 -- Migration 095: the self-referencing FK's index (a deleted turn looks up the rows naming it).
 CREATE INDEX idx_wiki_discuss_turns_origin ON wiki_discuss_turns (origin_turn_id) WHERE origin_turn_id IS NOT NULL;
+
+-- ============================================================================
+-- Watcher alerts held for the next digest, one row per alert (migration 099).
+-- ============================================================================
+CREATE TABLE held_alerts (
+  id              BIGSERIAL PRIMARY KEY,
+  bot_name        TEXT NOT NULL,
+  user_id         TEXT NOT NULL,
+  watcher_id      UUID REFERENCES watchers(id) ON DELETE SET NULL,
+  watcher_type    TEXT NOT NULL,
+  watcher_name    TEXT NOT NULL,
+  alert_id        TEXT NOT NULL,
+  sender          TEXT,
+  subject         TEXT,
+  headline        TEXT,
+  url             TEXT,
+  score           DOUBLE PRECISION,
+  -- No CHECK: a mail alert's urgency is written by a model, and one odd value must not lose the batch.
+  urgency         TEXT NOT NULL,
+  body            TEXT NOT NULL,
+  queued_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  claimed_at      TIMESTAMPTZ,
+  sent_at         TIMESTAMPTZ,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT,
+  retry_at        TIMESTAMPTZ,
+  failed_at       TIMESTAMPTZ,
+  notice_attempts INTEGER NOT NULL DEFAULT 0,
+  notice_done_at  TIMESTAMPTZ,
+  -- 'line': the message told it. 'more': only counted in '+N more'. 'repeat': the same link, or story, is another row or an earlier line.
+  placement       TEXT CHECK (placement IN ('line', 'more', 'repeat')),
+  message_id      UUID REFERENCES messages(id) ON DELETE SET NULL,
+  CONSTRAINT held_alerts_watcher_alert_key UNIQUE (watcher_id, alert_id),
+  CONSTRAINT held_alerts_placement_sent_check CHECK ((placement IS NULL) = (sent_at IS NULL))
+);
+
+CREATE INDEX idx_held_alerts_open ON held_alerts (bot_name, user_id, queued_at) WHERE sent_at IS NULL AND failed_at IS NULL;
+CREATE INDEX idx_held_alerts_listed ON held_alerts (bot_name, user_id, sent_at) WHERE placement = 'line' AND url IS NOT NULL;
+-- Deleting a message looks up the rows that name it: without this, 5,000 deletes took 1.7 s instead of 67 ms.
+CREATE INDEX idx_held_alerts_message ON held_alerts (message_id) WHERE message_id IS NOT NULL;
+
+-- ============================================================================
+-- The check of a chat answer against the wiki, one row per answer (migration 102).
+-- ============================================================================
+CREATE TABLE answer_source_checks (
+  message_id     UUID PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  question_id    UUID REFERENCES messages(id) ON DELETE SET NULL,
+  earlier_id     UUID REFERENCES messages(id) ON DELETE SET NULL,
+  -- Tells a deleted earlier question from an answer that had none.
+  had_earlier    BOOLEAN NOT NULL DEFAULT false,
+  state          TEXT NOT NULL CHECK (state IN ('done', 'failed', 'left_out')),
+  reason         TEXT,
+  claims         JSONB,
+  model          TEXT NOT NULL,
+  ms             INTEGER NOT NULL,
+  claims_version INTEGER NOT NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT answer_source_checks_claims_check CHECK ((state = 'done') = (claims IS NOT NULL)),
+  CONSTRAINT answer_source_checks_reason_check CHECK ((state = 'done') = (reason IS NULL))
+);
+
+CREATE INDEX idx_answer_source_checks_created ON answer_source_checks (created_at DESC);
+-- Deleting a message looks up the rows that name it.
+CREATE INDEX idx_answer_source_checks_question ON answer_source_checks (question_id) WHERE question_id IS NOT NULL;
+CREATE INDEX idx_answer_source_checks_earlier ON answer_source_checks (earlier_id) WHERE earlier_id IS NOT NULL;
 
 -- ============================================================================
 -- Schema migrations: tracks which migrations have been applied

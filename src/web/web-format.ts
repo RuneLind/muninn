@@ -40,6 +40,7 @@ import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
+  CASE_LIMIT_NO_SRC,
   CASEBOARD_NO_SRC,
   DIAGRAM_NO_SRC,
   STEPS_NO_SRC,
@@ -85,6 +86,7 @@ import { questionLabels, type QuestionLanguage } from "../format/question-labels
 import { laneCountText, laneSumPhrase, laneUnit, laneWords, type LaneCount } from "../format/lane-roles.ts";
 import { leadSentence } from "../format/lead-sentence.ts";
 import {
+  decodeEntities,
   isMoreBlock,
   markStatePhrases,
   MORE_LABELS,
@@ -102,6 +104,10 @@ import { readCaseBoardView, readChartKind, readStatusRowsView, type CaseBoardVie
 import { chartBody, chartTable, readChart, type ChartViewRenderer } from "../format/chart-block.ts";
 import { readSystemMapBlock, type SystemMapViewInput, type SystemMapViewRenderer } from "../format/system-map.ts";
 import { readRuleTree, type RuleTreeViewRenderer } from "../format/rule-tree.ts";
+import type { QuestionTableViewRenderer } from "../format/question-table-view.ts";
+import type { StoryViewRenderer } from "../format/story-view.ts";
+import type { TryRuleViewRenderer } from "../format/try-rule-view.ts";
+import { UNSEEN } from "../format/unseen.ts";
 import type { DiagramViewRenderer } from "../format/diagram-block.ts";
 import type { StepsViewRenderer } from "../format/steps-block.ts";
 import { stepItemCaption, stepItemFocus, stepItemOpen } from "../format/steps-focus.ts";
@@ -128,10 +134,14 @@ import {
   caseNoteHead,
   caseStatusLabel,
   groupCases,
+  CASEBOARD_NONE,
   parseCaseBoard,
+  oneLine,
   parseCaseLabels,
   type BoardCase,
   type CaseDotsViewRenderer,
+  type CaseLimitAttrs,
+  type CaseLimitViewRenderer,
   type CaseLabels,
 } from "../format/case-board.ts";
 import {
@@ -317,6 +327,18 @@ export function formatWebHtml(
      *  `ruleTreeViewHtml`), passed in like `chartView`. Absent ⇒ a rule tree
      *  prints its list as written. */
     ruleTreeView?: RuleTreeViewRenderer;
+    /** With `views`: a `<Question>` card's answer table as boxes
+     *  (`renderWikiHtml` passes `questionTableViewHtml`), passed in like
+     *  `chartView`. Absent ⇒ the table prints as written. */
+    questionTableView?: QuestionTableViewRenderer;
+    /** With `views`: the `<Story>` view (`renderWikiHtml` passes
+     *  `storyViewHtml`), passed in like `chartView`. Absent ⇒ a story prints
+     *  its two tables as written. */
+    storyView?: StoryViewRenderer;
+    /** With `views`: the `<TryRule>` view (`renderWikiHtml` passes
+     *  `tryRuleViewHtml`), passed in like `chartView`. Absent ⇒ a rule prints
+     *  its two tables as written. */
+    tryRuleView?: TryRuleViewRenderer;
     /** With `views`: the `<Diagram>` view (`renderWikiHtml` passes
      *  `diagramViewHtml`), passed in like `chartView`. Absent ⇒ a diagram is
      *  its not-loaded line. */
@@ -329,6 +351,9 @@ export function formatWebHtml(
      *  passes `caseDotsViewHtml`), passed in like `chartView`. Absent ⇒ the
      *  board's rows alone. */
     caseDotsView?: CaseDotsViewRenderer;
+    /** With `views`: the `<CaseBoard view="limit">` picture (`renderWikiHtml`
+     *  passes `caseLimitViewHtml`). Absent ⇒ the board's rows alone. */
+    caseLimitView?: CaseLimitViewRenderer;
     /** With `views` and `itemDates`: the timeline lanes after the decision
      *  views (`renderWikiHtml` passes `timelineLanesHtml`). Absent ⇒ none. */
     timelineLanes?: TimelineLanesRenderer;
@@ -336,6 +361,9 @@ export function formatWebHtml(
      *  empty slot: `renderWikiHtml` passes `checkSlotHtml` (`check-tag.ts`), so
      *  the bundle carries no slot. Absent ⇒ the tag prints nothing. */
     checkSlot?: (attrs: string) => string;
+    /** For a surface that shows line breaks as they are (the chat's
+     *  `pre-wrap`): none beside a heading, whose margins are its spacing. */
+    tightHeadings?: boolean;
   },
 ): string {
   // `files` is read by the `Query`, `CaseBoard` and `DeltaTable` cases, deep
@@ -359,6 +387,9 @@ export function formatWebHtml(
   const prevLedgerRows = currentLedgerRows;
   const prevLogIds = currentLogIds;
   const prevRuleTreeView = currentRuleTreeView;
+  const prevQuestionTableView = currentQuestionTableView;
+  const prevStoryView = currentStoryView;
+  const prevTryRuleView = currentTryRuleView;
   const prevDiagramView = currentDiagramView;
   const prevDiagramCount = currentDiagramCount;
   const prevStepsView = currentStepsView;
@@ -366,12 +397,17 @@ export function formatWebHtml(
   const prevSystemMapCount = currentSystemMapCount;
   const prevCaseKorts = currentCaseKorts;
   const prevCaseDotsView = currentCaseDotsView;
+  const prevCaseLimitView = currentCaseLimitView;
   const prevCaseDotsPending = currentCaseDotsPending;
   currentCaseDotsPending = [];
   currentViews = opts?.views === true;
   currentCheckSlot = opts?.checkSlot;
   currentCaseDotsView = currentViews && text.includes("<CaseBoard") ? (opts?.caseDotsView ?? null) : null;
+  currentCaseLimitView = currentViews && text.includes("<CaseBoard") ? (opts?.caseLimitView ?? null) : null;
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
+  currentQuestionTableView = currentViews && text.includes("<Question") ? (opts?.questionTableView ?? null) : null;
+  currentStoryView = currentViews && text.includes("<Story") ? (opts?.storyView ?? null) : null;
+  currentTryRuleView = currentViews && text.includes("<TryRule") ? (opts?.tryRuleView ?? null) : null;
   currentDiagramView = currentViews && text.includes("<Diagram") ? (opts?.diagramView ?? null) : null;
   currentDiagramCount = 0;
   currentStepsView = currentViews && text.includes("<Steps") ? (opts?.stepsView ?? null) : null;
@@ -505,7 +541,7 @@ export function formatWebHtml(
     // Cases first; then Fold and RunChecklist-step anchors, yielding to every
     // case and to every other id as written; then a Query card that collides
     // with a case or block anchor yields; a DecisionLog item yields to all.
-    const anchored = unlinkQueryIds(uniqueLogAnchors(uniqueAnchors(uniqueBlockAnchors(uniqueCaseAnchors(collapseBlockSpacing(rendered).trim())))));
+    const anchored = unlinkQueryIds(uniqueLogAnchors(uniqueAnchors(uniqueBlockAnchors(uniqueCaseAnchors(collapseBlockSpacing(rendered, opts?.tightHeadings === true).trim())))));
     const questionLinked = currentQuestionPage?.options ? retargetQuestionLinks(anchored) : anchored;
     const linked = slot >= 0 || charted ? retargetViewLinks(questionLinked) : questionLinked;
     // Last, after both anchor passes, whose regexes read `<li …><a class="dl-id">`
@@ -533,6 +569,9 @@ export function formatWebHtml(
     currentLedgerRows = prevLedgerRows;
     currentLogIds = prevLogIds;
     currentRuleTreeView = prevRuleTreeView;
+    currentQuestionTableView = prevQuestionTableView;
+    currentStoryView = prevStoryView;
+    currentTryRuleView = prevTryRuleView;
     currentSystemMapView = prevSystemMapView;
     currentSystemMapCount = prevSystemMapCount;
     currentDiagramView = prevDiagramView;
@@ -540,6 +579,7 @@ export function formatWebHtml(
     currentStepsView = prevStepsView;
     currentCaseKorts = prevCaseKorts;
     currentCaseDotsView = prevCaseDotsView;
+    currentCaseLimitView = prevCaseLimitView;
     currentCaseDotsPending = prevCaseDotsPending;
   }
 }
@@ -641,7 +681,7 @@ let currentShapes = false;
 /** Components that only wrap a section of the page: a table or list in one is
  *  still the page's own, so the reader shapes reach it. Every other component
  *  draws its own table or list, or is a card whose body stays as written. */
-const SHAPE_TRANSPARENT: ReadonlySet<ComponentName> = new Set<ComponentName>(["Fold", "More", "Historic", "ComparisonTable", "Figure"]);
+export const SHAPE_TRANSPARENT: ReadonlySet<ComponentName> = new Set<ComponentName>(["Fold", "More", "Historic", "ComparisonTable", "Figure"]);
 
 /** True when a table or list rendered now takes the reader shapes (number
  *  columns, verdict cells, the label grid): the reader's article render, outside any
@@ -676,17 +716,28 @@ let currentSystemMapCount = 0;
 /** `opts.ruleTreeView` for the call in progress; null ⇒ a `<RuleTree>` is its list. */
 let currentRuleTreeView: RuleTreeViewRenderer | null = null;
 
+/** `opts.questionTableView` for the call in progress; null ⇒ a card's table prints as written. */
+let currentQuestionTableView: QuestionTableViewRenderer | null = null;
+
+/** `opts.storyView` for the call in progress; null ⇒ a `<Story>` is its two tables. */
+let currentStoryView: StoryViewRenderer | null = null;
+
+/** `opts.tryRuleView` for the call in progress; null ⇒ a `<TryRule>` is its two tables. */
+let currentTryRuleView: TryRuleViewRenderer | null = null;
+
 /** `opts.caseDotsView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
 let currentCaseDotsView: CaseDotsViewRenderer | null = null;
-/** The dots views asked for so far, each left in the output as a
+/** `opts.caseLimitView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
+let currentCaseLimitView: CaseLimitViewRenderer | null = null;
+/** The dots and limit views asked for so far, each left in the output as a
  *  `\x00CASEDOTS<i>\x00` sentinel and drawn by {@link fillCaseDots} once the
  *  page is rendered: a `<Lane>` or `<More>` renders its children twice and
  *  keeps one copy, so only a board in the final output takes an ordinal. */
-let currentCaseDotsPending: Array<(nth: number) => { file: string; html: string }> = [];
+let currentCaseDotsPending: Array<(nth: number) => { file: string; html: string; drawn?: boolean }> = [];
 const CASE_DOTS_SENTINEL = /\x00CASEDOTS(\d+)\x00/g;
 
-/** Draw each dots view left in `html`, in page order: the second board drawn
- *  from one src is «(2)», and a board drawing no squares takes no number. */
+/** Draw each case picture left in `html`, in page order: the second board drawn
+ *  from one src is «(2)», and a board drawing no picture takes no number. */
 function fillCaseDots(html: string, pending: typeof currentCaseDotsPending): string {
   if (!pending.length) return html;
   const seen = new Map<string, number>();
@@ -694,7 +745,7 @@ function fillCaseDots(html: string, pending: typeof currentCaseDotsPending): str
     const draw = pending[Number(i)];
     if (!draw) return "";
     const probe = draw(1);
-    if (!probe.html) return "";
+    if (!probe.html || probe.drawn === false) return probe.html;
     const nth = (seen.get(probe.file) ?? 0) + 1;
     seen.set(probe.file, nth);
     return nth === 1 ? probe.html : draw(nth).html;
@@ -762,6 +813,44 @@ function retargetQuestionLinks(html: string): string {
     const anchor = anchorOf.get(text);
     return anchor ? `<a class="${cls}" href="#${anchor}">${text}</a>` : whole;
   });
+}
+
+/** A run of inline markdown as the text the reader prints for it, read off its
+ *  own render: a raw tag or an entity is text there, and an image keeps its
+ *  source. Wikilink sentinels stay for the caller to resolve. */
+export function readerCellText(raw: string): string {
+  return htmlText(withoutFactChrome(renderInlineWith(raw, false))).replace(/\s+/g, " ").trim();
+}
+
+/** Whether the reader prints all of `raw` that can be seen in bold, read off its own render. */
+export function readerCellBold(raw: string): boolean {
+  const html = withoutFactChrome(renderInlineWith(raw, false));
+  const rest = html.replace(/<strong>.*?<\/strong>/gs, "");
+  return rest !== html && htmlText(rest).replace(UNSEEN, "").trim() === "";
+}
+
+/** {@link readerCellText}, each wikilink of the call in progress as its text. */
+const linkedCellText = (raw: string): string => peekText(readerCellText(raw)).trim();
+
+/** A text of the page in words, for an attribute: on one line, or the paragraph pass would write `<br><br>` into it. Other white space stays, so a text without signs comes back as written. */
+const attrWords = (raw: string): string => oneLine(decodeEntities(peekText(htmlText(withoutFactChrome(renderInlineWith(raw, false))))).replace(/<br\b[^>]*>/gi, "\n"));
+
+/** A card's body: `plain`, the blocks as written, or on the reader's page
+ *  render the same blocks with the answer table as boxes. */
+function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] }, plain: string): string {
+  if (!currentQuestionTableView || !currentQuestionPage?.options) return plain;
+  const inCard = (render: () => string) => (webRenderer.inComponent ? webRenderer.inComponent("Question", render) : render());
+  const drawn = currentQuestionTableView({
+    children: q.children,
+    choices: parseQuestionAttrs(q.attrs).choices,
+    language: currentQuestionPage.options.language,
+    resolve: peekText,
+    text: linkedCellText,
+    // The cells are a second copy: a fact-check mark and its chip stay on the table's.
+    inline: (raw) => withoutFactChrome(renderInline(raw)),
+    blocks: (blocks) => inCard(() => renderBlocks([...blocks], webRenderer)),
+  });
+  return drawn ?? plain;
 }
 
 /**
@@ -964,6 +1053,8 @@ function uniqueBlockAnchors(html: string): string {
 const CASEBOARD_RE = /<section class="caseboard">[\s\S]*?<\/section>/g;
 const CASE_ROW_RE = /<div class="cb-row" id="([^"]+)">([\s\S]*?)<a class="cb-id" href="#\1">/g;
 
+const CASE_LINK_RE = /<a class="cbl-ref" href="#([^"]+)">/g;
+
 /** A second `CaseBoard` on the page repeating an anchor of an earlier one:
  *  the repeat gets the first free `-2`, `-3` past every anchor either board
  *  holds. Within one board the anchors are already unique, in file order
@@ -973,15 +1064,18 @@ function uniqueCaseAnchors(html: string): string {
   const taken = new Set<string>();
   return html.replace(CASEBOARD_RE, (board) => {
     const own = new Set([...board.matchAll(CASE_ROW_RE)].map((m) => m[1]!));
+    const renamed = new Map<string, string>();
     const out = board.replace(CASE_ROW_RE, (m, slug: string, between: string) => {
       if (!taken.has(slug)) return m;
       let k = 2;
       while (taken.has(`${slug}-${k}`) || own.has(`${slug}-${k}`)) k++;
       own.add(`${slug}-${k}`);
+      renamed.set(slug, `${slug}-${k}`);
       return `<div class="cb-row" id="${slug}-${k}">${between}<a class="cb-id" href="#${slug}-${k}">`;
     });
     for (const a of own) taken.add(a);
-    return out;
+    // The limit view's links to this board's own rows follow.
+    return renamed.size ? out.replace(CASE_LINK_RE, (m, slug: string) => (renamed.has(slug) ? `<a class="cbl-ref" href="#${renamed.get(slug)}">` : m)) : out;
   });
 }
 
@@ -1046,9 +1140,9 @@ function caseLineHtml(c: BoardCase): string {
 }
 
 /** A `<CaseBoard src labels>`: the count strip, then the rows grouped by status. */
-function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBoardView): string {
+function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBoardView, limitAttrs: CaseLimitAttrs): string {
   const section = (inner: string) => `<section class="caseboard">${inner}</section>`;
-  if (!src) return section(blockNote("cb-unavailable", CASEBOARD_NO_SRC));
+  if (!src) return section(blockNote("cb-unavailable", view === "limit" && currentCaseLimitView ? CASE_LIMIT_NO_SRC[currentLanguage] : CASEBOARD_NO_SRC));
   const file = lookupPageFile(currentPageFiles, src, "yaml");
   if (!file.ok) return section(blockNote("cb-unavailable", pageFileFailureText(file.reason, src, "Cases")));
   const board = parseCaseBoard(file.text);
@@ -1059,7 +1153,7 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     ? parts
         .map(([n, s]) => `<span class="cb-count cb-count-${s}"><span class="cb-n">${formatCount(n)}</span> ${escapeHtml(caseStatusLabel(s, labels))}</span>`)
         .join(`<span class="cb-sep"> · </span>`)
-    : `<span class="cb-count">0 cases</span>`;
+    : `<span class="cb-count">${CASEBOARD_NONE}</span>`;
   const notes =
     (board.total > board.cases.length
       ? blockNote("cb-truncated", `showing ${formatCount(board.cases.length)} of ${formatCount(board.total)} cases`)
@@ -1072,13 +1166,17 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     )
     .join("");
   let dots = "";
-  if (view === "dots" && currentCaseDotsView) {
-    const view = currentCaseDotsView;
+  const [dotsView, limitView] = [currentCaseDotsView, currentCaseLimitView];
+  // With no case there is no row either, and the strip has said so.
+  if (view === "dots" ? dotsView : view === "limit" && board.total > 0 && limitView) {
     // The src as written, not its basename: `a/x.yaml` and `b/x.yaml` are two files.
     const file = src;
     const language = currentLanguage;
     dots = `\x00CASEDOTS${currentCaseDotsPending.length}\x00`;
-    currentCaseDotsPending.push((nth) => ({ file, html: view(board.cases, labels, { language, file, nth }) }));
+    currentCaseDotsPending.push((nth) => {
+      const at = { language, file, nth, printed: peekText, words: attrWords };
+      return { file, ...(view === "dots" ? { html: dotsView!(board.cases, labels, at) } : limitView!(board, labels, limitAttrs, at)) };
+    });
   }
   return section(`<p class="cb-strip">${strip}</p>${notes}${dots}${groups}`);
 }
@@ -1228,6 +1326,37 @@ function systemMapBlockHtml(attrs: Record<string, string>, rawChildren: Block[],
     prefix: `sm${currentSystemMapCount}-`,
     resolveNode: currentSystemMapView.nodes,
   });
+}
+
+/** A `<Story>`: on the reader's page render with a story view, the drawing over
+ *  its two tables; else, or when it cannot be drawn, the body as written. */
+function storyBlockHtml(attrs: Record<string, string>, rawChildren: Block[], children: string): string {
+  return (
+    currentStoryView?.({
+      children: rawChildren,
+      title: visibleText(peekText(attrs.title ?? "")).trim(),
+      language: currentLanguage,
+      text: linkedCellText,
+      // The cells are a second copy: a fact-check mark and its chip stay on the table's.
+      inline: (raw) => withoutFactChrome(renderInline(raw)),
+      blocks: (blocks) => renderBlocks([...blocks], webRenderer),
+    }) ?? children
+  );
+}
+
+/** A `<TryRule>`: on the reader's page render with its view, the picture over
+ *  the two tables, or the tables and why there is none; else the body as written. */
+function tryRuleBlockHtml(attrs: Record<string, string>, rawChildren: Block[], children: string): string {
+  return (
+    currentTryRuleView?.({
+      children: rawChildren,
+      title: visibleText(peekText(attrs.title ?? "")).trim(),
+      language: currentLanguage,
+      text: linkedCellText,
+      bold: readerCellBold,
+      blocks: (blocks) => renderBlocks([...blocks], webRenderer),
+    }) ?? children
+  );
 }
 
 /** Every case id the page's CaseBoards hold, first board first, with its
@@ -1455,6 +1584,34 @@ function itemHtml(text: string): string {
   return text.split("\n").map(renderInline).join("\n");
 }
 
+/** What can stand between a «more than» sign and its number: spaces, bold signs,
+ *  a sign, a currency, a word for «about». Lower case: `- > About 30 …` is a quote, and so are
+ *  `- > - 5 …` and `- > * 5 …`, a bullet. */
+const MORE_THAN_RE = /^(?!\s*\*\s)(?:[\s≈*_~−]|-(?!\s)|\\?\$|[€£]|(?:ca\.?|circa|cirka|omtrent|about|approx\.?|kr\.?|NOK|USD|EUR|GBP))*\d/;
+
+/** A list item's text cut into its quotes (without their `>`) and the lines
+ *  between them, by the page's own quote rule. `own` is false for a further
+ *  paragraph, which has no marker line: on that line a `>` before a number is
+ *  «more than», as in `- > 21 days`. */
+export function itemQuoteParts(text: string, own = true): { quote: boolean; lines: string[] }[] {
+  const parts: { quote: boolean; lines: string[] }[] = [];
+  text.split("\n").forEach((line, i) => {
+    const quoted = /^\s*>(?!=)\s?(.*)$/.exec(line);
+    const quote = quoted !== null && !(own && i === 0 && MORE_THAN_RE.test(quoted[1]!));
+    if (parts.at(-1)?.quote !== quote) parts.push({ quote, lines: [] });
+    parts.at(-1)!.lines.push(quote ? quoted![1]! : line);
+  });
+  return parts;
+}
+
+/** A list item's text with its `> ` lines as quotes ({@link itemQuoteParts}). */
+function itemWithQuotesHtml(text: string, own = true): string {
+  if (!text.includes(">")) return own ? itemHtml(text) : `<p>${itemHtml(text)}</p>`;
+  return itemQuoteParts(text, own)
+    .map((p) => (p.quote ? webRenderer.blockquote(p.lines) : own ? itemHtml(p.lines.join("\n")) : `<p>${itemHtml(p.lines.join("\n"))}</p>`))
+    .join("");
+}
+
 /** Item `k`'s trailing `<Check>` (`renderList` took it off) as the reader's
  *  slot, after the item's text; nothing without `checkSlot`. */
 function checkSlot(nest: ListNest, k: number): string {
@@ -1471,7 +1628,7 @@ function liValue(values: (number | undefined)[] | undefined, k: number): string 
 /** What sits under an item: child lists and code as rendered, a further
  *  paragraph of the item as a `<p>` inside the `<li>`. */
 function childrenHtml(children: RenderedChild[] | undefined): string {
-  return children?.map((c) => (c.kind === "para" ? `<p>${itemHtml(c.text)}</p>` : c.out)).join("") ?? "";
+  return children?.map((c) => (c.kind === "para" ? itemWithQuotesHtml(c.text, false) : c.out)).join("") ?? "";
 }
 
 /** A `RunChecklist` step's id: the bold run its text opens with, `**R11 …**`. */
@@ -1614,31 +1771,65 @@ let currentLinkTexts: readonly string[] | undefined;
 /** `opts.wikiLinkSources` for the call in progress. */
 let currentLinkSources: readonly string[] | undefined;
 
+/** What {@link waitingLaneCards} reads of the page parse: each DecisionLog
+ *  id's state and the ids two `<Question>` blocks share. */
+export interface LaneCardsPage {
+  states: ReadonlyMap<string, QuestionState>;
+  duplicates: ReadonlySet<string>;
+}
+
+/** One `<Question>` with an id, as {@link waitingLaneCards} found it. */
+export interface LaneCardSite {
+  id: string;
+  block: ComponentBlock;
+  /** The `children` of every `<Lane>` the card is written inside, outermost first. */
+  lanes: Block[][];
+  /** Written inside a settled section (`isSettledSection`). */
+  settledSection: boolean;
+  /** How many `<Question>` blocks with this id come before it. */
+  nth: number;
+}
+
+/** The waiting-lane half of D13, with no module state: which live waiting lane
+ *  takes which open `<Question>` card. The reader's pre-pass (`laneCardsFor`)
+ *  and lint's `question-no-lane` both call it, so the check reports what the
+ *  reader draws. */
+export interface WaitingLaneCards {
+  /** Every card with an id that is not duplicated, first block per id, in source order. */
+  questions: Map<string, LaneCardSite>;
+  /** Every `<Question>` with an id, duplicates included, in source order. */
+  cards: LaneCardSite[];
+  /** Every `<NextMoves>` outside a settled section, in source order. */
+  nextMoves: ComponentBlock[];
+  /** The waiting lanes of {@link nextMoves}, each with its block. */
+  waiting: (NextMovesLane & { block: ComponentBlock })[];
+  /** Lane `children` → the cards it takes, in item order. */
+  byLane: Map<Block[], ComponentBlock[]>;
+  /** Question id → the block and lane that took its card, in take order. */
+  taken: Map<string, { block: ComponentBlock; lane: Block[] }>;
+}
+
 /**
  * The pre-pass behind D13: the first waiting lane (in document order) whose
  * open items name a `<Question>` on the page takes that card. A duplicated id
  * stays where it is (its card is read-only), and so does a card written inside
  * a lane that names it. A `<NextMoves>` in a settled section
  * (`isSettledSection`) takes no card: its lanes are history, as in
- * `countedNextMovesLanes`.
- *
- * A decided or closed card goes to no waiting lane: the page's first live
- * `<NextMoves>` with a lane takes it into its render-only «Avklart» lane
- * (settled questions plan, D1, D10) — unless it sits in a settled section or
- * inside a lane, where it stays. A page with no such block gets an empty one,
- * spliced into `blocks`, so deleting a page's last lane does not unfold its
- * decided cards and they leave the same pointer lines.
+ * `countedNextMovesLanes`. Mutates nothing; the lane objects carry their block.
  */
-function laneCardsFor(blocks: Block[], page: QuestionPage): LaneCards {
-  const questions = new Map<string, { block: ComponentBlock; lanes: Block[][]; settledSection: boolean }>();
+export function waitingLaneCards(blocks: Block[], page: LaneCardsPage): WaitingLaneCards {
+  const questions = new Map<string, LaneCardSite>();
+  const cards: LaneCardSite[] = [];
   const nextMoves: ComponentBlock[] = [];
   const walk = (bs: Block[], lanes: Block[][], settled: boolean) => {
     for (const b of bs) {
       if (b.type !== "component") continue;
       if (b.name === "Question") {
         const id = parseQuestionAttrs(b.attrs).id;
-        if (id !== null && !page.duplicates.has(id) && !questions.has(id)) {
-          questions.set(id, { block: b, lanes, settledSection: settled });
+        if (id !== null) {
+          const site = { id, block: b, lanes, settledSection: settled, nth: cards.filter((c) => c.id === id).length };
+          cards.push(site);
+          if (!page.duplicates.has(id) && !questions.has(id)) questions.set(id, site);
         }
       }
       if (b.name === "NextMoves" && !settled) nextMoves.push(b);
@@ -1658,26 +1849,62 @@ function laneCardsFor(blocks: Block[], page: QuestionPage): LaneCards {
   for (const lane of waiting) {
     for (const id of named(lane)) if (questions.get(id)!.lanes.includes(lane.children)) stays.add(id);
   }
-  const out: LaneCards = { byLane: new Map(), moved: new Map(), settled: new Map(), stubs: new Map() };
-  /** Question id → the `<NextMoves>` block whose lane took its card, and that lane. */
-  const takenBy = new Map<string, ComponentBlock>();
-  const takenLane = new Map<string, Block[]>();
-  const take = (id: string, block: ComponentBlock, lane: Block[], list: ComponentBlock[]) => {
-    out.moved.set(id, ""); // the anchor is given below, once every card is taken
-    takenBy.set(id, block);
-    takenLane.set(id, lane);
-    list.push(questions.get(id)!.block);
-  };
+  const byLane = new Map<Block[], ComponentBlock[]>();
+  const taken = new Map<string, { block: ComponentBlock; lane: Block[] }>();
   for (const lane of waiting) {
     for (const item of lane.items) {
       for (const id of namedQuestionIds(item, questions.keys())) {
-        if (stays.has(id) || out.moved.has(id) || isSettled(id)) continue;
-        const list = out.byLane.get(lane.children) ?? [];
-        out.byLane.set(lane.children, list);
-        take(id, lane.block, lane.children, list);
+        if (stays.has(id) || taken.has(id) || isSettled(id)) continue;
+        const list = byLane.get(lane.children) ?? [];
+        byLane.set(lane.children, list);
+        list.push(questions.get(id)!.block);
+        taken.set(id, { block: lane.block, lane: lane.children });
       }
     }
   }
+  return { questions, cards, nextMoves, waiting, byLane, taken };
+}
+
+/** The open `<Question>` cards no live waiting lane holds, in source order:
+ *  not taken by one ({@link waitingLaneCards}) and not written inside one. A
+ *  duplicated id's cards stay where they are written, each judged there. Lint's
+ *  `question-no-lane`; its parity test holds it to the reader's HTML. */
+export function cardsOutsideWaitingLanes(blocks: Block[], page: LaneCardsPage): LaneCardSite[] {
+  const w = waitingLaneCards(blocks, page);
+  const live = new Set(w.waiting.map((l) => l.children));
+  return w.cards.filter(
+    (c) =>
+      (page.states.get(c.id)?.kind ?? "open") === "open" &&
+      !(w.questions.get(c.id) === c && w.taken.has(c.id)) &&
+      !c.lanes.some((l) => live.has(l)),
+  );
+}
+
+/**
+ * The reader's whole D13 pre-pass: {@link waitingLaneCards}, then the settled
+ * cards and the anchors.
+ *
+ * A decided or closed card goes to no waiting lane: the page's first live
+ * `<NextMoves>` with a lane takes it into its render-only «Avklart» lane
+ * (settled questions plan, D1, D10) — unless it sits in a settled section or
+ * inside a lane, where it stays. A page with no such block gets an empty one,
+ * spliced into `blocks`, so deleting a page's last lane does not unfold its
+ * decided cards and they leave the same pointer lines.
+ */
+function laneCardsFor(blocks: Block[], page: QuestionPage): LaneCards {
+  const { questions, nextMoves, byLane, taken } = waitingLaneCards(blocks, page);
+  const isSettled = (id: string) => (page.states.get(id)?.kind ?? "open") !== "open";
+  const out: LaneCards = { byLane, moved: new Map(), settled: new Map(), stubs: new Map() };
+  /** Question id → the `<NextMoves>` block whose lane took its card, and that lane. */
+  const takenBy = new Map<string, ComponentBlock>();
+  const takenLane = new Map<string, Block[]>();
+  const take = (id: string, block: ComponentBlock, lane: Block[], list?: ComponentBlock[]) => {
+    out.moved.set(id, ""); // the anchor is given below, once every card is taken
+    takenBy.set(id, block);
+    takenLane.set(id, lane);
+    list?.push(questions.get(id)!.block);
+  };
+  for (const [id, t] of taken) take(id, t.block, t.lane);
   // A block with no lane renders as plain markdown, so it has no lane list to
   // add the «Avklart» lane to.
   const settledIds = [...questions].filter(([id, q]) => isSettled(id) && !q.settledSection && q.lanes.length === 0).map(([id]) => id);
@@ -1712,7 +1939,7 @@ const isPictureBlock = (b: Block): boolean =>
   b.type === "table" ||
   (b.type === "code_block" && b.lang === "mermaid") ||
   (b.type === "component" && PICTURE_COMPONENTS.has(b.name));
-const PICTURE_COMPONENTS: ReadonlySet<string> = new Set(["Chart", "ComparisonTable", "DeltaTable", "Diagram", "Figure", "RuleTree", "CaseBoard", "Steps", "SystemMap"]);
+const PICTURE_COMPONENTS: ReadonlySet<string> = new Set(["Chart", "ComparisonTable", "DeltaTable", "Diagram", "Figure", "RuleTree", "CaseBoard", "Steps", "Story", "SystemMap", "TryRule"]);
 
 /** Splices an empty `<NextMoves>` into a page that has none to hold its decided
  *  cards: at the top level, so no fold can hide it. It goes where a written one
@@ -1827,8 +2054,12 @@ function planMovedStubs(
  *  sentinel reads as the link's text, and no NUL survives (a literal one
  *  reaches a list item as written). */
 function peekText(item: string): string {
+  return linksAs(currentLinkTexts, item);
+}
+
+function linksAs(links: readonly string[] | undefined, item: string): string {
   return item
-    .replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => currentLinkTexts?.[Number(i)] ?? "")
+    .replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => links?.[Number(i)] ?? "")
     .replace(/\x00/g, "");
 }
 
@@ -1874,19 +2105,31 @@ function renderedLaneOrder<T extends { kind: NextMovesLane["kind"] }>(lanes: T[]
 /** Each lane kind's icon in the compact head (D36). */
 const LANE_ICONS: Record<NextMovesLane["kind"], string> = { waiting: "⏳", you: "✋", draft: "✉", blocked: "⛔" };
 
-/** A lane's body as the grid renders it: a task list through the checklist
- *  marks. `taken` are the ids of the cards the lane holds: a top-level item
- *  that is only those ids (D2) is not rendered, since the card under it
- *  stands for it. The lane's counts still read it. */
-function laneBodyHtml(lane: NextMovesLane, taken: readonly string[] = []): string {
-  return lane.children
-    .map((raw) => {
-      const b = taken.length && (raw.type === "ul" || raw.type === "ol") ? withoutIdOnlyItems(raw, taken) : raw;
-      if (b === null) return "";
-      return (b.type === "ul" || b.type === "ol") && isTaskList(b)
+/** The ids of the cards a lane holds. */
+const heldIds = (held: readonly ComponentBlock[]): string[] => held.map((q) => parseQuestionAttrs(q.attrs).id!);
+
+/** Per waiting lane (its `children`), the ids of the cards the page render puts in it. */
+export function laneCardIds(blocks: Block[]): Map<Block[], string[]> {
+  const drawn = answerFirstOrder(blocks)?.blocks ?? blocks;
+  return new Map(Array.from(waitingLaneCards(drawn, questionPage(drawn, undefined)).byLane, ([lane, held]) => [lane, heldIds(held)]));
+}
+
+/** What a lane draws of its body. `taken` are the ids of the cards it holds: a
+ *  top-level item that is only those ids (D2) is not drawn, since the card
+ *  under it stands for it. The lane's counts still read it. */
+export function laneBlocks(children: readonly Block[], taken: readonly string[]): Block[] {
+  return children.flatMap((b) => (taken.length && (b.type === "ul" || b.type === "ol") ? (withoutIdOnlyItems(b, taken) ?? []) : b));
+}
+
+/** A lane's body as the grid renders it ({@link laneBlocks}): a task list
+ *  through the checklist marks. */
+function laneBodyHtml(lane: NextMovesLane, taken: readonly string[]): string {
+  return laneBlocks(lane.children, taken)
+    .map((b) =>
+      (b.type === "ul" || b.type === "ol") && isTaskList(b)
         ? checklistHtml(taskListRows(b), b.type === "ol", b.type === "ol" ? b.start : 1, b.type === "ol" ? b.values : undefined)
-        : renderBlocks([b], webRenderer);
-    })
+        : renderBlocks([b], webRenderer),
+    )
     .filter((html) => html !== "")
     .join("\n");
 }
@@ -2031,7 +2274,7 @@ function settledLaneHtml(cards: readonly ComponentBlock[], lang: QuestionLanguag
         (lead ? `<span class="q-row-title">${lead}</span>` : "") +
         `<span class="q-row-cta"><span class="q-row-open">${escapeHtml(words.action.see)}</span><span class="q-row-close">${escapeHtml(words.action.hide)}</span></span>` +
         `${out}</summary>` +
-        `<div class="q-row-body">${questionCardHtml(r.q.attrs, body)}</div></details>`
+        `<div class="q-row-body">${questionCardHtml(r.q.attrs, questionBodyHtml(r.q, body))}</div></details>`
       );
     })
     .join("");
@@ -2102,12 +2345,12 @@ function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): str
     const action =
       lane.kind === "waiting" && qids.length ? words.action.questions : lane.kind === "blocked" ? words.action.see : words.action.seeAll;
     const held = currentLaneCards?.byLane.get(lane.children) ?? [];
-    const taken = held.map((q) => parseQuestionAttrs(q.attrs).id!);
+    const taken = heldIds(held);
     const cards = held
       .map((q) => {
         const id = parseQuestionAttrs(q.attrs).id!;
         const anchor = currentLaneCards!.moved.get(id)!;
-        return `<div class="nm-qcard" id="${anchor}">${questionCardHtml(q.attrs, renderBlocks(q.children, webRenderer))}</div>`;
+        return `<div class="nm-qcard" id="${anchor}">${questionCardHtml(q.attrs, questionBodyHtml(q, renderBlocks(q.children, webRenderer)))}</div>`;
       })
       .join("");
     const unknown = lane.known ? "" : " nm-kind-unknown";
@@ -2461,6 +2704,10 @@ function hiddenSep(sep: string): string {
   return `${m[1] ? " " : ""}<span class="lg-c">${escapeHtml(m[2]!)}</span>${m[3] ? " " : ""}`;
 }
 
+/** A list's bold label as the text it shows, which the label grid's limit counts. A wikilink
+ *  counts as its own text, unpadded; `links` are the texts, outside a render. */
+export const gridLabelText = (label: string, links = currentLinkTexts): string => linksAs(links, htmlText(renderInline(label))).replace(/\s+/g, " ");
+
 /** One labelled row. A command that is one code span renders as a one-line
  *  code block, so the reader's copy button reaches it; anything under the
  *  entry follows as written. (A fence cannot sit this deep; one directly under
@@ -2500,16 +2747,15 @@ const webRenderer: BlockRenderer = {
       ? labelGridItems(
           items,
           (k) => (nest.children[k] ?? []).some((c) => c.kind === "list"),
-          // A wikilink counts as its own text, unpadded: the cap reads what the label shows.
-          (label) => peekText(htmlText(renderInline(label))).replace(/\s+/g, " "),
+          (label) => gridLabelText(label),
         )
       : null;
     if (grid) return labelGridHtml(grid, nest);
-    return `<ul>${items.map((i, k) => `<li>${itemHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("")}</ul>`;
+    return `<ul>${items.map((i, k) => `<li>${itemWithQuotesHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("")}</ul>`;
   },
   ol: (items, start, nest) =>
     `<ol${start !== 1 ? ` start="${start}"` : ""}>` +
-    items.map((i, k) => `<li${liValue(nest.values, k)}>${itemHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("") +
+    items.map((i, k) => `<li${liValue(nest.values, k)}>${itemWithQuotesHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("") +
     `</ol>`,
   table(headers, rows) {
     if (readerShapesOn()) return readerTableHtml(headers, rows);
@@ -2795,7 +3041,7 @@ const webRenderer: BlockRenderer = {
       }
       case "CaseBoard": {
         // Self-closing in the authoring rule; a body, if written, follows the board.
-        const board = caseBoardHtml((attrs.src ?? "").trim(), attrs.labels, readCaseBoardView(attrs.view).value);
+        const board = caseBoardHtml((attrs.src ?? "").trim(), attrs.labels, readCaseBoardView(attrs.view).value, attrs);
         return rawChildren.some((b) => !isBlankTextBlock(b)) ? `${board}${children}` : board;
       }
       case "DeltaTable":
@@ -2813,6 +3059,10 @@ const webRenderer: BlockRenderer = {
         return chartBlockHtml(attrs, rawChildren, children);
       case "SystemMap":
         return systemMapBlockHtml(attrs, rawChildren, children);
+      case "Story":
+        return storyBlockHtml(attrs, rawChildren, children);
+      case "TryRule":
+        return tryRuleBlockHtml(attrs, rawChildren, children);
       case "Diagram":
         return diagramBlockHtml(attrs);
       case "Steps":
@@ -2877,7 +3127,7 @@ const webRenderer: BlockRenderer = {
           if (stub === null) return "";
           return `<p class="q-moved" ${READER_ONLY_ATTR}><a class="q-moved-link" href="#${stub.anchor}">${escapeHtml(laneWords(currentLanguage).movedLink(stub.ids, stub.arrow))}</a></p>`;
         }
-        return questionCardHtml(attrs, children);
+        return questionCardHtml(attrs, questionBodyHtml({ attrs, children: rawChildren }, children));
       }
       case "Check":
         // Off its step's line it names no step (lint `check-placement`): a
@@ -3028,11 +3278,15 @@ function renderInlineWith(text: string, chips: boolean): string {
 const BLOCK_TAG = "(?:h[2-6]|blockquote|ul|ol|hr|table|thead|tbody|tr|pre|p)";
 const NL_BEFORE_BLOCK = new RegExp(`\\n+(</?${BLOCK_TAG}[>\\s])`, "g");
 const NL_AFTER_BLOCK = new RegExp(`(</${BLOCK_TAG}>|<hr>)\\n+`, "g");
+const NL_BESIDE_HEADING = /\n+(?=<h[2-6]>)|(?<=<\/h[2-6]>)\n+/g;
 
 /** Collapse excess blank lines, especially around block-level elements,
  *  outside rendered code: a fence's blank lines are its text (F54). */
-function collapseBlockSpacing(text: string): string {
-  const collapse = (s: string) => s.replace(/\n{3,}/g, "\n\n").replace(NL_BEFORE_BLOCK, "\n$1").replace(NL_AFTER_BLOCK, "$1\n");
+export function collapseBlockSpacing(text: string, tightHeadings = false): string {
+  const collapse = (s: string) => {
+    const spaced = s.replace(/\n{3,}/g, "\n\n").replace(NL_BEFORE_BLOCK, "\n$1").replace(NL_AFTER_BLOCK, "$1\n");
+    return tightHeadings ? spaced.replace(NL_BESIDE_HEADING, "") : spaced;
+  };
   let out = "";
   let from = 0;
   for (const r of renderedCodeRegions(text)) {

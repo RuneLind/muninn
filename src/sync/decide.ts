@@ -240,11 +240,6 @@ export interface StagingDecision {
   quietHeld: boolean;
 }
 
-/** True for a porcelain status that means "unmerged / conflicted". */
-export function isUnmergedStatus(xy: string): boolean {
-  return xy.includes("U") || xy === "AA" || xy === "DD";
-}
-
 /** True for a status carrying an unstaged TRACKED modification — the only dirt
  *  that makes `git rebase` refuse (verified empirically: untracked-only dirt
  *  rebases fine, an unstaged tracked modification exits 1 with

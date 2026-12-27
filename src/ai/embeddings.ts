@@ -30,7 +30,9 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
     const output = await pipe(text, { pooling: "mean", normalize: true });
     return Array.from(output.data as Float32Array);
   } catch (err) {
-    log.error("Embedding generation failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+    // Loaded here: the image build runs this file with only `src/logging.ts` beside it (`Dockerfile`).
+    const { loggedError } = await import("../observability/logged-error.ts");
+    log.error("Embedding generation failed: {error}", { error: loggedError(err) });
     return null;
   }
 }
@@ -57,6 +59,7 @@ export async function warmupEmbeddings(): Promise<void> {
     await getExtractor();
     log.info("Embedding model ready");
   } catch (err) {
+    // Its words on every profile: the load is given no text of anybody.
     log.error("Failed to load embedding model: {error}", { error: err instanceof Error ? err.message : String(err) });
   }
 }

@@ -14,7 +14,7 @@
  * `synthesisTopicKey` precedent).
  */
 import { deriveAskThreadTitle, deriveAskThreadTitleOrNull, type DeclineReason } from "../../../wiki/ask-chat.ts";
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import { explainSelectionFromLabel } from "./wiki-explain.ts";
 
 /**
@@ -841,7 +841,7 @@ export function chatOptQuestionHtml(mode: ChatOptMode, value: string): string {
     : DIRECT_QUESTION_PLACEHOLDER;
   return (
     '<textarea class="wiki-chatopt-q" id="' + CHAT_OPT_QUESTION_ID + '" rows="3" ' +
-    'placeholder="' + esc(placeholder) + '">' + esc(value) + "</textarea>"
+    'placeholder="' + esc(placeholder) + '">' + escTextarea(value) + "</textarea>"
   );
 }
 

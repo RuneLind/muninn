@@ -371,6 +371,34 @@ describe("an ingest whose answer never arrived", () => {
     claims.clear();
   });
 
+  test("a connection dropped after the request was read is write_unknown and says to reload first", async () => {
+    // Reads the POST, then hangs up without an answer.
+    const dropping = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data: (socket) => void socket.end() },
+    });
+    const claims = new SummarySaveClaims();
+    const res = await saveSummaryBody({
+      descriptor: requireSaveDescriptor("article"),
+      stored: readStoredCapture(ARTICLE),
+      docId: DOC_ID,
+      summary: "A new summary.",
+      claim: claims.claim("article", DOC_ID, 1_000)!,
+      knowledgeApiUrl: `http://127.0.0.1:${dropping.port}`,
+    });
+    dropping.stop(true);
+    expect(res).toEqual({
+      ok: false,
+      status: 502,
+      code: "write_unknown",
+      error:
+        "Ingest failed: the connection closed before an answer arrived. " +
+        "The document may have been written anyway — Reload it before retrying.",
+    });
+    claims.clear();
+  });
+
   test("a refused connection is still a plain write_failed: nothing was sent", async () => {
     const claims = new SummarySaveClaims();
     const res = await saveSummaryBody({

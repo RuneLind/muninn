@@ -1,3 +1,4 @@
+import { configure, reset as resetLogs, type LogRecord } from "@logtape/logtape";
 import { test, expect, describe, beforeEach, afterEach, spyOn } from "bun:test";
 import { Tracer } from "../../tracing/tracer.ts";
 import type { BotConfig } from "../../bots/config.ts";
@@ -48,6 +49,7 @@ import {
 import { computeWatcherNextRun } from "../agents-overview.ts";
 import type { Watcher } from "../../types.ts";
 import { SUMMARY_SOURCES } from "../../summaries/sources.ts";
+import { openConflict } from "../../test/git-conflict.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { linkingBuckets } from "../../wiki/stale.ts";
 import { __setStaleVerdictStoreForTest, changedHashOf, memoryStaleVerdictStore, passageVerdictKey } from "../../wiki/stale-confirm.ts";
@@ -2817,10 +2819,11 @@ describe("lint proposals — seeding and the group verbs", () => {
   // A commit that did not land is reported in Done's shape; the rows settle
   // exactly as they do after a commit that landed.
   describe("a group verb reports a commit that did not land", () => {
-    type Commit = { committed: boolean; reason?: "not-a-repo" | "not-default-branch" | "nothing-to-commit" | "error" };
+    type Commit = { committed: boolean; reason?: "not-a-repo" | "not-default-branch" | "git-operation" | "nothing-to-commit" | "error"; detail?: string };
     const CASES: Array<[string, Commit, Record<string, unknown>]> = [
       ["error", { committed: false, reason: "error" }, { commitReason: "error", uncommitted: true }],
       ["not-default-branch", { committed: false, reason: "not-default-branch" }, { commitReason: "not-default-branch", uncommitted: true }],
+      ["git-operation", { committed: false, reason: "git-operation", detail: "x" }, { commitReason: "git-operation", commitDetail: "x", uncommitted: true }],
       ["nothing-to-commit", { committed: false, reason: "nothing-to-commit" }, { commitReason: "nothing-to-commit", uncommitted: false }],
       ["committed", { committed: true }, {}],
     ];
@@ -3749,6 +3752,38 @@ describe("lint proposals — seeding and the group verbs", () => {
       expect(statusesOf(store)).toEqual(["approved", "approved"]);
     });
 
+    test.each(["answers false", "throws"])("a renewal still on its way when the verb finishes, which then %s, is not reported as a lost lease", async (how) => {
+      const store = groupStore(await gitWiki());
+      let answer!: () => void;
+      const released = new Promise<void>((r) => (answer = r));
+      let asked!: () => void;
+      const renewing = new Promise<void>((r) => (asked = r));
+      const records: LogRecord[] = [];
+      await configure({ sinks: { capture: (r: LogRecord) => records.push(r) }, loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }], reset: true });
+      try {
+        registerWikiGardenerRoutes(app, deps({
+          ...store.deps,
+          groupLeaseRenewMs: 5,
+          renewGroupLease: async () => {
+            asked();
+            await released;
+            if (how === "throws") throw new Error("gone");
+            return false;
+          },
+          applyProposalGroup: (async (rows, applyDeps, opts) => {
+            await renewing;
+            return applyWikiProposalGroup(rows, applyDeps, opts);
+          }) as typeof applyWikiProposalGroup,
+        }));
+        expect((await app.request(ACCEPT, JSON_POST)).status).toBe(200);
+        answer();
+        await Bun.sleep(10);
+      } finally {
+        await resetLogs();
+      }
+      expect(records.map((r) => r.rawMessage.toString()).filter((m) => /lost its lease|renewal failed/.test(m))).toEqual([]);
+    });
+
     test("D4 a log append that throws (log.md 0444): Dismiss settles and rejects nothing, commits nothing; the next Accept logs the page once", async () => {
       const [r1, r2] = await gitWiki();
       await Bun.write(path.join(root, PAGE_A), (r1 as { draft: string }).draft);
@@ -3768,6 +3803,108 @@ describe("lint proposals — seeding and the group verbs", () => {
       const next = await fresh(store).request(ACCEPT, JSON_POST);
       expect(await next.json()).toMatchObject({ outcome: "applied", recovered: [PAGE_A], applied: [PAGE_B] });
       expect([await entries(PAGE_A), await commits(PAGE_A)]).toEqual([1, 1]);
+    });
+
+    /** PAGE_A as a dead Accept left it, in a wiki whose git waits for a person. */
+    async function conflictedWiki() {
+      await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+      const [r1, r2] = await gitWiki();
+      await openConflict(root, "aside.md", "merge");
+      return { rows: [{ ...(r1 as object), status: "approved" }, r2], draftA: (r1 as { draft: string }).draft };
+    }
+
+    test.each(["uncommitted", "committed"])("D10 git waits for a person, a page is written (%s): Dismiss says why, and writes and settles nothing; after it, the next one does", async (how) => {
+      const { rows, draftA } = await conflictedWiki();
+      const store = groupStore(rows);
+      if (how === "committed") {
+        await g("merge", "--abort");
+        await Bun.write(path.join(root, PAGE_A), draftA);
+        await g("commit", "-qam", "by hand");
+        await g("merge", "side");
+      } else await Bun.write(path.join(root, PAGE_A), draftA);
+      const before = [await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout, (await g("rev-parse", "HEAD")).stdout];
+      expect(before[1]).toContain("UU aside.md");
+      registerWikiGardenerRoutes(app, deps(store.deps));
+      const res = await app.request(DISMISS, JSON_POST);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({
+        status: 409,
+        body: { outcome: "conflict", git: true, rejected: 0, error: expect.stringMatching(/^The wiki's git repository waits for a person: .*git merge --abort/) },
+      });
+      expect(statusesOf(store)).toEqual(["approved", "draft"]);
+      expect([await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout, (await g("rev-parse", "HEAD")).stdout]).toEqual(before);
+
+      expect((await g("merge", "--abort")).code).toBe(0);
+      const next = await fresh(store).request(DISMISS, JSON_POST);
+      expect(await next.json()).toEqual({ outcome: "rejected", rejected: 1, alreadyWritten: [PAGE_A] });
+      expect(statusesOf(store)).toEqual(["applied", "rejected"]);
+      expect(await entries(PAGE_A)).toBe(how === "committed" ? 0 : 1);
+      expect(await clean()).toBe(true);
+    });
+
+    /** The group's rows with PAGE_A written and committed by a dead Accept, and
+     *  then a git state in which the page on disk is not its draft. */
+    async function hiddenPageWiki(how: "rebase" | "page in conflict") {
+      await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+      const [r1, r2] = await gitWiki();
+      const landed = async () => {
+        await Bun.write(path.join(root, PAGE_A), (r1 as { draft: string }).draft);
+        await g("commit", "-qam", "landed");
+      };
+      if (how === "rebase") await openConflict(root, "aside.md", "rebase", landed);
+      else {
+        await Bun.write(path.join(root, PAGE_A), (r1 as { draft: string }).draft.replace("series: prov", "series: mine"));
+        await g("stash", "-q");
+        await landed();
+        expect((await g("stash", "pop")).code).not.toBe(0);
+      }
+      expect(await Bun.file(path.join(root, PAGE_A)).text()).not.toBe((r1 as { draft: string }).draft);
+      return [{ ...(r1 as object), status: "approved" }, r2];
+    }
+    const onDisk = async () => [await Bun.file(path.join(root, PAGE_A)).text(), await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout, (await g("rev-parse", "HEAD")).stdout];
+
+    test.each([
+      ["a paused rebase has not replayed the page's commit", "rebase", ["rebase", "--skip"]],
+      ["the page is the file in conflict", "page in conflict", ["checkout", "HEAD", "--", PAGE_A]],
+    ] as const)("D10 git waits for a person and the page on disk is not the draft it was written with (%s): 409, and the next Dismiss settles it `applied`", async (_name, how, end) => {
+      const store = groupStore(await hiddenPageWiki(how));
+      const before = await onDisk();
+      registerWikiGardenerRoutes(app, deps(store.deps));
+      const res = await app.request(DISMISS, JSON_POST);
+      expect(statusesOf(store)).toEqual(["approved", "draft"]);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { outcome: "conflict", git: true, rejected: 0, error: expect.stringContaining("waits for a person") } });
+      expect(await onDisk()).toEqual(before);
+
+      expect((await g(...end)).code).toBe(0);
+      expect(await (await fresh(store).request(DISMISS, JSON_POST)).json()).toEqual({ outcome: "rejected", rejected: 1, alreadyWritten: [PAGE_A] });
+      expect(statusesOf(store)).toEqual(["applied", "rejected"]);
+    });
+
+    test("D10 an Accept git refused puts the written row back to `draft`: Dismiss still says why, and settles nothing", async () => {
+      const store = groupStore(await hiddenPageWiki("rebase"));
+      expect(await (await fresh(store).request(ACCEPT, JSON_POST)).json()).toMatchObject({ outcome: "stopped", applied: [] });
+      expect(statusesOf(store)).toEqual(["draft", "draft"]);
+      const res = await fresh(store).request(DISMISS, JSON_POST);
+      expect(statusesOf(store)).toEqual(["draft", "draft"]);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { outcome: "conflict", git: true, rejected: 0 } });
+    });
+
+    test("D10 git waits for a person and a row is `approved`, its page never written: 409; after it, the group is dismissed", async () => {
+      const store = groupStore((await conflictedWiki()).rows);
+      const res = await fresh(store).request(DISMISS, JSON_POST);
+      expect(statusesOf(store)).toEqual(["approved", "draft"]);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { outcome: "conflict", git: true } });
+      await g("merge", "--abort");
+      expect(await (await fresh(store).request(DISMISS, JSON_POST)).json()).toEqual({ outcome: "rejected", rejected: 2 });
+    });
+
+    test("D11 git waits for a person, no Accept ever touched the group: Dismiss works as before and touches no file", async () => {
+      const store = groupStore((await conflictedWiki()).rows.map((r) => ({ ...(r as object), status: "draft" })));
+      const before = [await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout];
+      registerWikiGardenerRoutes(app, deps(store.deps));
+      const res = await app.request(DISMISS, JSON_POST);
+      expect({ status: res.status, body: await res.json() }).toEqual({ status: 200, body: { outcome: "rejected", rejected: 2 } });
+      expect(statusesOf(store)).toEqual(["rejected", "rejected"]);
+      expect([await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout]).toEqual(before);
     });
 
     test("D7 lease gone after the log entry, before the settle CAS: logged and committed once, nothing settled, 409; the next Dismiss settles without logging again", async () => {

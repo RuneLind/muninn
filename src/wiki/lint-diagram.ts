@@ -34,7 +34,7 @@
  * focus ids are check 22's (`lint-steps.ts`).
  */
 
-import { diagramNodeIds, readDiagram } from "../format/diagram-block.ts";
+import { DIAGRAM_NODE_LIST, diagramNodeIds, readDiagram } from "../format/diagram-block.ts";
 import {
   diagramFlavor,
   diagramSiblingHtml,
@@ -43,6 +43,7 @@ import {
   PAGE_FILE_MAX_PER_PAGE,
   pageFileRefKinds,
   DIAGRAM_ID_MARK,
+  DIAGRAM_SUFFIXES,
   type DiagramFlavor,
   type PageFileFailure,
 } from "../format/query-block.ts";
@@ -62,7 +63,7 @@ export const DIAGRAM_FINDINGS = {
   file: {
     unavailable: `file is missing or unreadable; ${ONE_LINE}`,
     invalid: `file path is not a relative wiki path; ${ONE_LINE}`,
-    extension: `file is not a diagram file (.architecture.json, .workflow.json, .lifecycle.json); ${ONE_LINE}`,
+    extension: `file is not a diagram file (${DIAGRAM_SUFFIXES.join(", ")}); ${ONE_LINE}`,
     "too-large": `file is over its ${PAGE_FILE_MAX_BYTES / 1024 / 1024} MB cap; ${ONE_LINE}`,
     limit: `file is past the page's ${PAGE_FILE_MAX_PER_PAGE}-file limit; ${ONE_LINE}`,
     budget: `file is over the page's file budget; ${ONE_LINE}`,
@@ -82,9 +83,6 @@ export const DIAGRAM_FINDINGS = {
   unknownAttrs: (names: string) => `picture had attributes the reader drops: ${names}`,
   unknownClasses: (names: string) => `picture has classes the reader does not style: ${names}`,
 } as const;
-
-/** The key of each flavor's node list, as `diagramNodeIds` reads it. */
-const NODE_LIST: Record<DiagramFlavor, string> = { architecture: "components", workflow: "nodes", lifecycle: "states" };
 
 /** At most this many names per list in one message. */
 const LIST_MAX = 8;
@@ -145,7 +143,7 @@ export function checkDiagrams(page: { relPath: string }, rawContent: string, fil
       push(DIAGRAM_FINDINGS.notObject);
       continue;
     }
-    if (!diagramNodeIds(flavor, result.text)?.size) push(DIAGRAM_FINDINGS.noNodes(NODE_LIST[flavor]));
+    if (!diagramNodeIds(flavor, result.text)?.size) push(DIAGRAM_FINDINGS.noNodes(DIAGRAM_NODE_LIST[flavor]));
     const rel = diagramSiblingRelPath(page.relPath, ref);
     const sharers = rel === null ? [] : (bySibling.get(rel) ?? []);
     if (new Set(sharers.map((s) => s.flavor)).size > 1) {

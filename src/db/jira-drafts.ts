@@ -417,9 +417,9 @@ export interface ListJiraDraftsOptions {
  * index cannot serve.
  *
  * **`savedOnly` is the whole reason `saved_at` exists.** Every 🧾 click mints a
- * row and nothing prunes them, so the unfiltered list is mostly attempts nobody
- * kept; the page defaults to the kept ones and the all-attempts toggle asks for
- * the rest.
+ * row and nothing prunes them unless `CHAT_TEXT_RETENTION_DAYS` is set, so the
+ * unfiltered list is mostly attempts nobody kept; the page defaults to the kept
+ * ones and the all-attempts toggle asks for the rest.
  *
  * Three things are computed in SQL rather than in TypeScript, all for the same
  * reason — the alternative is shipping the wide payload to throw it away:

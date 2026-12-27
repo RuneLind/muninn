@@ -124,6 +124,14 @@ async function goTo(page: Page, n: number): Promise<void> {
   await li.locator("button").click();
 }
 const focusMode = (page: Page) => page.locator(".wiki-layout.focus-mode");
+/** Answer the question on screen. P7: one this viewer has judged before (the GET's `mine`, or
+ *  a pick kept in this browser) already shows its key with the options locked: nothing to click. */
+async function answerIfOpen(p: Page): Promise<boolean> {
+  const first = p.locator('[data-quiz-pick="0"]');
+  if (!(await first.isEnabled())) return false;
+  await first.click();
+  return true;
+}
 
 test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the key and the verdict buttons", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}`);
@@ -146,11 +154,12 @@ test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the 
   await expect(page.locator("[data-quiz-verdict]")).toHaveCount(4);
   await page.locator('[data-quiz-verdict="stemmer"]').click();
   await expect(page.locator('[data-quiz-verdict="stemmer"]')).toHaveAttribute("aria-pressed", "true");
-  // The fag-decides question asks for a pick and a comment, no verdict.
+  // The fag-decides question asks for a pick and a comment; its only verdict is «usikker» (D17).
   await goTo(page, 0);
   await expect(page.locator(".wiki-quiz-ask")).toBeVisible();
   await page.locator('[data-quiz-pick="1"]').click();
-  await expect(page.locator("[data-quiz-verdict]")).toHaveCount(0);
+  await expect(page.locator("[data-quiz-verdict]")).toHaveCount(1);
+  await expect(page.locator('[data-quiz-verdict="usikker"]')).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[data-quiz-comment]")).toBeVisible();
   // Øv holds the confirmed question and, for a member, the 9 drafts with a key (D14).
   await page.locator('[data-quiz-mode="ov"]').click();
@@ -193,7 +202,9 @@ test("D14: the quiz opens full page; Kontroll is grouped and the grouping persis
   await expect(summaries.locator(".gname")).toHaveText(["Fag must decide", "Harbour", "Tables"]);
   // The first two depend on what earlier tests saved; no test before this one touches Tables.
   await expect(summaries.locator(".gcount")).toHaveText([/^[01]\/1$/, /^[0-2]\/2$/, "0/8"]);
-  await expect(page.locator("#wikiQuizPage details.wiki-quiz-group[open] > summary .gname")).toHaveText(["Fag must decide"]);
+  // P7 opens at the first question this viewer has not judged, which depends on earlier tests:
+  // one group open, the one holding the question on screen.
+  await expect(page.locator("#wikiQuizPage details.wiki-quiz-group[open]")).toHaveCount(1);
   // Esc leaves focus mode, and a repaint (a group opened) does not bring it back.
   await page.locator("body").press("Escape");
   await expect(focusMode(page)).toHaveCount(0);
@@ -279,7 +290,7 @@ test("the page links in the quiz navigate in-app: Kontroll's verdict survives «
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await page.evaluate(() => ((window as unknown as { __kept: number }).__kept = 1));
   await goTo(page, 1);
-  await page.locator('[data-quiz-pick="0"]').click();
+  await answerIfOpen(page);
   await page.locator('[data-quiz-verdict="stemmer"]').click();
   await page.locator(".wiki-quiz-src li", { hasText: "Rests on" }).locator("a").click();
   await expect(page).toHaveURL(/relPath=concepts%2FHarbour(%20|\+)fees\.md/);
@@ -304,7 +315,7 @@ test("batch 2: a stale tab's comment save does not replace another tab's newer v
     await p.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
     await goTo(p, 2);
     await expect(p.locator(".wiki-quiz-card h2")).toHaveText("Which fee does a cargo ship pay?");
-    await p.locator('[data-quiz-pick="0"]').click();
+    await answerIfOpen(p);
   };
   const draftRow = async () =>
     (await sql!`SELECT verdict, revision FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'draft'`).map((r) => [r.verdict, r.revision]);
@@ -340,6 +351,46 @@ test("batch 2: a «fag must decide» pick is changed in Kontroll, and the stored
   await expect(page.locator('[data-quiz-pick="1"]')).toHaveAttribute("aria-pressed", "true");
 });
 
+// P8b (D17): the case before the pick, and «usikker» with no pick.
+test("P8b: a «fag must decide» card shows its case before the pick; «usikker» saves with no pick, comes back, and a pick replaces it", async ({ page }) => {
+  const decideRow = async () =>
+    (await sql!`SELECT verdict, picked_option, revision FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide' AND author_key <> 'user:other-test'`).map((r) => [r.verdict, r.picked_option, r.revision]);
+  await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
+  // Another member's pick is stored: D13 keeps it out of sight until the viewer's own verdict.
+  const member = (await (await fetch(`${FAG_BASE}/api/wiki/quiz?wiki=${WIKI}`)).json()) as { questions: { id: string; hash: string }[] };
+  const hash = member.questions.find((q) => q.id === "decide")!.hash;
+  await sql!`INSERT INTO wiki_quiz_verdicts (wiki, bank_file, question_id, question_hash, verdict, picked_option, comment, author_key, author_user_id, author_nav_ident, author_name)
+    VALUES (${WIKI}, 'harbour.md', 'decide', ${hash}, 'usikker', 2, '', 'user:other-test', 'other-test', 'X900009', 'Other Test')`;
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await goTo(page, 0);
+  const card = page.locator("#wikiQuizPage .wiki-quiz-card");
+  // Before any pick: the explanation, the Confluence note and the sources, the options still open.
+  await expect(card.locator(".wiki-quiz-explain")).toContainText("Cargo ships always pay the full fee.");
+  await expect(card.locator(".wiki-quiz-cstat")).toContainText("The older page predates the short-stay rule.");
+  await expect(card.locator(".wiki-quiz-src a", { hasText: "Port tariff" })).toBeVisible();
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
+  // «Usikker» with no pick: stored as usikker, no option.
+  await page.locator('[data-quiz-verdict="usikker"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  await expect.poll(decideRow).toEqual([["usikker", null, 1]]);
+  // Now the viewer has a verdict: the other member's pick shows.
+  await expect(page.locator("[data-quiz-others]")).toContainText("No fee");
+  // Back after a reload: «usikker» pressed, no option pressed.
+  await page.reload();
+  await goTo(page, 0);
+  await expect(page.locator('[data-quiz-verdict="usikker"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  // A pick replaces it on the same row, and «usikker» lets go of the pick again.
+  await page.locator('[data-quiz-pick="1"]').click();
+  await expect.poll(decideRow).toEqual([["usikker", 1, 2]]);
+  await expect(page.locator('[data-quiz-verdict="usikker"]')).toHaveAttribute("aria-pressed", "false");
+  await page.locator('[data-quiz-verdict="usikker"]').click();
+  await expect.poll(decideRow).toEqual([["usikker", null, 3]]);
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
+});
+
 // Save-protocol follow-ups. K2u/I6: after a network error the pressed verdict
 // sends again; whatever the server then holds, the reply corrects the tab.
 test("follow-up K2u: after a lost verdict request, the stored verdict pressed again is posted", async ({ page }) => {
@@ -349,7 +400,7 @@ test("follow-up K2u: after a lost verdict request, the stored verdict pressed ag
   expect(before).toEqual([["feil", 2]]);
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await goTo(page, 2);
-  await page.locator('[data-quiz-pick="0"]').click();
+  await answerIfOpen(page);
   await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   const verdictPost = () => page.waitForRequest((r) => r.url().endsWith("/api/wiki/quiz/verdict") && r.method() === "POST");
 
@@ -516,12 +567,57 @@ test("D13: another member's row shows in Kontroll with name, group, comment and 
   await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
 });
 
+test("P8: the overview names who said what to a group member, filters, opens comments and leads to Kontroll; a colleague in no group is refused", async ({ page }) => {
+  const member = (await (await fetch(`${FAG_BASE}/api/wiki/quiz?wiki=${WIKI}`)).json()) as { questions: { id: string; hash: string }[] };
+  const dev2 = member.questions.find((q) => q.id === "dev2")!;
+  const row = (userId: string, ident: string, name: string, verdict: string, comment: string) => sql!`
+    INSERT INTO wiki_quiz_verdicts (wiki, bank_file, question_id, question_hash, verdict, comment, author_key, author_user_id, author_nav_ident, author_name)
+    VALUES (${WIKI}, 'harbour.md', 'dev2', ${dev2.hash}, ${verdict}, ${comment}, ${`user:${userId}-p8`}, ${`${userId}-p8`}, ${ident}, ${name})`;
+  // A fag member's feil with a comment, an utvikler member's stemmer with none: disagreement (advice).
+  await row("per-test", "X900001", "Per Test", "feil", "Wrong <i>table</i>");
+  await row("kari-test", "X900002", "Kari Test", "stemmer", "");
+  try {
+    const refused = await fetch(`${NONE_BASE}/api/wiki/quiz/overview?wiki=${WIKI}`);
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).not.toContain("Per Test");
+
+    await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+    await page.locator('[data-quiz-mode="oversikt"]').click();
+    const ov = page.locator('[data-quiz-ov-state="ok"]');
+    await expect(ov).toBeVisible();
+    // Everyone on the current version by name, the comment-less row too.
+    const att = page.locator('[data-quiz-att="harbour.md#dev2"]');
+    await expect(att.locator(".why")).toContainText("Per Test (fag): wrong");
+    await expect(att.locator(".why")).toContainText("Kari Test (utvikler): holds");
+    // The disagreement count filters the table to the questions with one.
+    await page.locator('.wiki-quiz-kpis [data-quiz-kpi="dis"]').click();
+    await expect(page.locator('[data-quiz-ov-row="harbour.md#dev2"]')).toBeVisible();
+    await expect(page.locator('[data-quiz-ov-row="harbour.md#confirmed"]')).toHaveCount(0);
+    // A row opens its comments, escaped.
+    await page.locator('[data-quiz-ov-toggle="harbour.md#dev2"]').click();
+    await expect(page.locator('[data-quiz-ov-detail="harbour.md#dev2"] blockquote')).toHaveText("«Wrong <i>table</i>»");
+    await expect(page.locator('.wiki-quiz-person[data-quiz-person="Per Test"] .sub').first()).toContainText(/of 11 judged/);
+    // «Open the question» goes to the question.
+    await page.locator('[data-quiz-ov-detail="harbour.md#dev2"] [data-quiz-open-q]').click();
+    await expect(page.locator('[data-quiz-mode="kontroll"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 2?");
+
+    // No tab for a colleague in no group.
+    await page.goto(`${NONE_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+    await expect(page.locator("#wikiQuizPage")).toBeVisible();
+    await expect(page.locator('[data-quiz-mode="oversikt"]')).toHaveCount(0);
+  } finally {
+    await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND author_user_id LIKE '%-p8'`;
+  }
+});
+
 // Last: its stored `feil` hides the confirmed question from Øv for the rest of the run.
 test("P2: a fag member's feil is saved from the browser, comes back after a reload, and hides the question from Øv", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await expect(items(page)).toHaveCount(KONTROLL);
   await goTo(page, 1);
-  await page.locator('[data-quiz-pick="0"]').click();
+  // An earlier test may have judged this question already (one database, one user).
+  const picked = await answerIfOpen(page);
   await page.locator("[data-quiz-comment]").fill("Only for ferries under six hours.");
   await page.locator('[data-quiz-verdict="feil"]').click();
   // The preview runs `nais` with no scanner: the comment is refused, the verdict saved alone.
@@ -534,7 +630,9 @@ test("P2: a fag member's feil is saved from the browser, comes back after a relo
 
   await page.reload();
   await goTo(page, 1);
-  await page.locator('[data-quiz-pick="0"]').click();
+  // P7: the stored verdict shows at once, the key with it, the pick from this browser marked.
+  await expect(page.locator('[data-quiz-pick="0"]')).toBeDisabled();
+  await expect(page.locator('[data-quiz-pick="0"] .yours')).toHaveCount(picked ? 1 : 0);
   await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
   await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="objection"]')).toBeVisible();

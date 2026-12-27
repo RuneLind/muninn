@@ -278,3 +278,33 @@ describe("fellesFjernVerdict reads the script's --fjern lines", () => {
     expect(felles.fellesFjernVerdict(r, targets)).toBe(want as felles.FellesFjernVerdict);
   });
 });
+
+// Rail tabs slice 5: after its deletes, `--fjern` reports the effort file on
+// lines of its own, outside «Oppsummering: …», that start «Innsatsfila: » and
+// never «Feil: sletting av », and a failure there changes no exit code. The
+// verdict reads none of them. The two lines have the publisher's form
+// (`innsatsfilEtterFjern` in navikt/melosys-muninn's publiser-felles-wiki.ts,
+// as of its commit 6741f65): the upload on stdout, a listing that failed on
+// stderr.
+describe("fellesFjernVerdict and the effort file's own lines", () => {
+  const BUCKET = "eksempel-wiki-bucket";
+  const EFFORT_LINES = {
+    out: `Innsatsfila: gs://${BUCKET}/.efforts.json er lastet opp uten de slettede sidene.\n`,
+    err:
+      `Innsatsfila: bøtta kunne ikke listes (gcloud storage objects list feilet (exit 1): ERROR: falsk feil), ` +
+      `så det er ikke sjekket om en .efforts.json der fortsatt nevner de slettede sidene. Har bøtta en: ` +
+      `Neste steg er en synk fra wiki-roten denne bøtta er publisert fra, som selv skriver om innsatsfila ble lastet opp eller hvorfor ikke: ` +
+      `bun scripts/publiser-felles-wiki.ts --synk --bucket ${BUCKET} -- /sti/til/wiki-roten — avviser den fila, er neste forsøk en opplasting ved navn: ` +
+      `bun scripts/publiser-felles-wiki.ts --bucket ${BUCKET} -- /sti/til/wiki-roten .efforts.json\n`,
+  };
+  const withLines = (r: { exitCode: number; stdout: string; stderr: string }) => ({ ...r, stdout: r.stdout + EFFORT_LINES.out, stderr: r.stderr + EFFORT_LINES.err });
+  test.each([
+    ["deleted", run([PAGE], [PAGE]), 1],
+    ["missing", run([PAGE], []), 1],
+    ["missing", run(DATA, DATA.slice(0, 2)), 3],
+    ["failed", run([PAGE], [PAGE], () => GCLOUD_LOGGED_OUT), 1],
+  ] as const)("%s is unchanged by the lines", (want, r, targets) => {
+    expect(felles.fellesFjernVerdict(r, targets)).toBe(want);
+    expect(felles.fellesFjernVerdict(withLines(r), targets)).toBe(want);
+  });
+});

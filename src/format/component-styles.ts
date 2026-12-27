@@ -47,22 +47,30 @@ export function componentBlockCss(scope: string): string {
     ${scope} .callout-info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
     ${scope} .callout-info .callout-title { color: var(--accent-light); }
     ${scope} .callout-good { border-left-color: var(--status-success); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
-    ${scope} .callout-good .callout-title { color: var(--status-success); }
+    ${scope} .callout-good .callout-title { color: var(--ink-success); }
     ${scope} .callout-bad { border-left-color: var(--status-error); background: color-mix(in srgb, var(--status-error) 14%, transparent); }
-    ${scope} .callout-bad .callout-title { color: var(--status-error); }
+    ${scope} .callout-bad .callout-title { color: var(--ink-error); }
     ${scope} .callout-warn { border-left-color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 14%, transparent); }
-    ${scope} .callout-warn .callout-title { color: var(--status-warning); }
+    ${scope} .callout-warn .callout-title { color: var(--ink-warning); }
     /* A resolved callout: one compact good-tone row, body behind the fold. */
     ${scope} .callout-resolved { padding: 0.45rem 0.9rem; margin: 1rem 0; }
     ${scope} .callout-resolved > summary { cursor: pointer; color: var(--text-secondary); }
     ${scope} .callout-resolved > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    ${scope} .callout-resolved-mark { color: var(--status-success); font-weight: 700; }
+    ${scope} .callout-resolved-mark { color: var(--ink-success); font-weight: 700; }
     ${scope} .callout-resolved-date { font-variant-numeric: tabular-nums; }
     ${scope} .callout-resolved-title { font-weight: 600; }
     ${scope} .callout-resolved > .callout-body { margin-top: 0.6rem; }
+    /* A heading after plain text is its box's :first-child too, so the box's rule takes the
+       space above it. The chat sets these two variables and gets it back there; a heading that
+       is first still stands at the top, since the empty line takes the space in. Unset: as before. */
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) { display: var(--box-body-display, block); }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes)::before {
+      content: ""; display: block; margin: calc(-1 * var(--box-heading-space, 0px)) 0 var(--box-heading-space, 0px);
+    }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) > :is(h2, h3, h4, h5, h6):first-child { margin-top: var(--box-heading-space, 0px); }
     ${scope} .verdict { font-weight: 600; }
-    ${scope} .verdict-yes { color: var(--status-success); }
-    ${scope} .verdict-no { color: var(--status-error); }
+    ${scope} .verdict-yes { color: var(--ink-success); }
+    ${scope} .verdict-no { color: var(--ink-error); }
     ${scope} .pill {
       display: inline-block;
       font-size: 0.75em;
@@ -74,8 +82,8 @@ export function componentBlockCss(scope: string): string {
       vertical-align: middle;
       margin-left: 0.4rem;
     }
-    ${scope} .pill-rec { border-color: var(--status-success); color: var(--status-success); }
-    ${scope} .pill-warn { border-color: var(--status-warning); color: var(--status-warning); }
+    ${scope} .pill-rec { border-color: var(--status-success); color: var(--ink-success); }
+    ${scope} .pill-warn { border-color: var(--status-warning); color: var(--ink-warning); }
     ${scope} .tablewrap { overflow-x: auto; margin: 1.2rem 0; }
     ${scope} .tablewrap table {
       border-collapse: collapse;
@@ -105,11 +113,11 @@ export function componentBlockCss(scope: string): string {
        move 30% toward --text-primary. The table holds each token's value, so
        the cell's own definition is no cycle. */
     ${scope} table {
-      --vc-info: var(--status-info); --vc-accent: var(--accent); --vc-accent-light: var(--accent-light);
+      --vc-info: var(--ink-info); --vc-accent: var(--accent); --vc-accent-light: var(--accent-light);
       --vc-muted: var(--text-muted); --vc-soft: var(--text-soft);
     }
     ${scope} :is(td.v-good, td.v-warn, td.v-bad) {
-      --status-info: color-mix(in oklab, var(--vc-info) 70%, var(--text-primary));
+      --ink-info: color-mix(in oklab, var(--vc-info) 70%, var(--text-primary));
       --accent: color-mix(in oklab, var(--vc-accent) 70%, var(--text-primary));
       --accent-light: color-mix(in oklab, var(--vc-accent-light) 70%, var(--text-primary));
       --text-muted: color-mix(in oklab, var(--vc-muted) 70%, var(--text-primary));
@@ -185,7 +193,6 @@ export function componentBlockCss(scope: string): string {
        a heading tag, so dropping the element would move every following
        paragraph into the previous section. */
     ${scope} .fold-heading-dup { display: none; }
-    /* --text-soft, not --text-muted: muted sits under 4.5:1 on the light fold fill. */
     ${scope} .fold-summary {
       margin-left: 0.6rem;
       font-weight: 400;
@@ -494,7 +501,7 @@ export function componentBlockCss(scope: string): string {
     }
     /* DeltaTable: runs right-aligned, the delta last. better= colours a change
        good or bad; a change with no better= and no change stay uncoloured. */
-    ${scope} .delta-table { margin: 1.2rem 0; --dt-good: var(--tok-str); --dt-bad: var(--status-error); }
+    ${scope} .delta-table { margin: 1.2rem 0; --dt-good: var(--tok-str); --dt-bad: var(--ink-error); }
     ${scope} .dt-body > :first-child { margin-top: 0; }
     ${scope} .dt-wrap { overflow-x: auto; }
     ${scope} .dt-table { margin: 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -757,7 +764,7 @@ export function componentBlockCss(scope: string): string {
        parent row it is nested in (a parent's todo text colour sits on its
        .check-text, not on the <li> that also holds the child rows; a flat row
        carries a .check-text too, in the same colour as its <li>). */
-    ${scope} .check-done > .check-mark { color: var(--status-success); }
+    ${scope} .check-done > .check-mark { color: var(--ink-success); }
     ${scope} .check-todo > .check-mark { color: var(--text-muted); }
     ${scope} .check-todo:not(.check-parent), ${scope} .check-todo > .check-text { color: var(--text-muted); }
     ${scope} .annotated-code {
@@ -902,17 +909,17 @@ export function componentBlockCss(scope: string): string {
       overflow: hidden; clip-path: inset(50%); white-space: nowrap;
     }
     ${scope} .fc-chip-ok {
-      color: var(--status-success);
+      color: var(--ink-success);
       background: color-mix(in srgb, var(--status-success) 16%, transparent);
       border-color: color-mix(in srgb, var(--status-success) 40%, transparent);
     }
     ${scope} .fc-chip-warn {
-      color: var(--status-warning);
+      color: var(--ink-warning);
       background: color-mix(in srgb, var(--status-warning) 18%, transparent);
       border-color: var(--status-warning);
     }
     ${scope} .fc-chip-bad {
-      color: var(--status-error);
+      color: var(--ink-error);
       background: color-mix(in srgb, var(--status-error) 18%, transparent);
       border-color: var(--status-error);
     }
@@ -950,9 +957,9 @@ export function componentBlockCss(scope: string): string {
       font-size: 0.85em;
       font-weight: 600;
     }
-    ${scope} .fc-count-ok { border-color: var(--status-success); color: var(--status-success); }
-    ${scope} .fc-count-warn { border-color: var(--status-warning); color: var(--status-warning); }
-    ${scope} .fc-count-bad { border-color: var(--status-error); color: var(--status-error); }
+    ${scope} .fc-count-ok { border-color: var(--status-success); color: var(--ink-success); }
+    ${scope} .fc-count-warn { border-color: var(--status-warning); color: var(--ink-warning); }
+    ${scope} .fc-count-bad { border-color: var(--status-error); color: var(--ink-error); }
     ${scope} .fc-block-body {
       padding: 0.2rem 1rem 0.9rem;
       border-top: 1px solid var(--border-secondary);
@@ -1230,15 +1237,15 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .qg-id { font-weight: 700; font-size: 0.85em; padding-top: 0.08em; }
     ${scope} .qg-id a { color: inherit; text-decoration: none; }
     ${scope} .qg-id a:hover { text-decoration: underline; }
-    ${scope} .qg-open .qg-id { color: var(--status-warning); }
-    ${scope} .qg-done .qg-id { color: var(--status-success); }
+    ${scope} .qg-open .qg-id { color: var(--ink-warning); }
+    ${scope} .qg-done .qg-id { color: var(--ink-success); }
     ${scope} .qg-q { line-height: 1.35; overflow-wrap: anywhere; }
     ${scope} .qg-a { grid-column: 2; color: var(--text-soft); line-height: 1.35; font-size: 0.94em; overflow-wrap: anywhere; }
     ${scope} .qg-chip { display: inline-block; font-size: 0.82em; font-weight: 700; padding: 0 0.4em; border-radius: 4px; margin-right: 0.35em; white-space: nowrap; }
     ${scope} .qg-chip a { color: inherit; text-decoration: none; }
     ${scope} .qg-chip a:hover { text-decoration: underline; }
-    ${scope} .qg-chip-done { color: var(--status-success); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
-    ${scope} .qg-chip-open { color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 15%, transparent); }
+    ${scope} .qg-chip-done { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
+    ${scope} .qg-chip-open { color: var(--ink-warning); background: color-mix(in srgb, var(--status-warning) 15%, transparent); }
     ${scope} .qg-chip-reversed { text-decoration: line-through; color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 14%, transparent); }
     ${scope} .qg-reversed { font-style: normal; font-weight: 600; color: var(--text-muted); }
     ${scope} .qg-who { color: var(--text-muted); }
@@ -1361,7 +1368,7 @@ export function chartViewCss(scope: string): string {
     ${scope} .vc-bar { display: block; min-width: 0; }
     ${scope} .vc-num { font-size: 0.85em; color: var(--text-soft); font-variant-numeric: tabular-nums; min-width: 0; }
     ${scope} .vc-svg { display: block; width: 100%; height: 1.1rem; overflow: visible; }
-    ${scope} .vc-track { fill: none; stroke: var(--text-muted); stroke-width: 1px; }
+    ${scope} .vc-track { fill: none; stroke: var(--text-faint); stroke-width: 1px; }
     ${scope} .vc-value { fill: var(--accent); }
     ${scope} .vc-band { fill: var(--tone-warn); }
     ${scope} .vc-hold { fill: none; stroke: var(--accent); stroke-width: 1.5px; stroke-dasharray: 3 2; }
@@ -1370,7 +1377,7 @@ export function chartViewCss(scope: string): string {
     ${scope} .vc-zero { stroke: var(--text-secondary); stroke-width: 1px; }
     ${scope} .vc-point { stroke: var(--accent); stroke-width: 3px; }
     ${scope} .vc-span { stroke: var(--accent); stroke-width: 8px; }
-    ${scope} .vc-rule { grid-column: 1 / -1; border-top: 1px solid var(--text-muted); }
+    ${scope} .vc-rule { grid-column: 1 / -1; border-top: 1px solid var(--text-faint); }
     ${scope} .vc-total { font-weight: 600; }
     ${scope} .vc-gap { color: var(--tone-warn); }
     ${scope} .vc-verdict { display: block; font-weight: 600; }
@@ -1384,7 +1391,7 @@ export function chartViewCss(scope: string): string {
     ${scope} .vc-steps { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-rows: 9rem auto; column-gap: 0.4rem; }
     ${scope} .vc-yaxis { position: relative; font-size: 0.75em; color: var(--text-soft); min-width: 2.5rem; }
     ${scope} .vc-ylab { position: absolute; inset-inline-end: 0; transform: translateY(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
-    ${scope} .vc-area { min-width: 0; border-inline-start: 1px solid var(--text-muted); border-block-end: 1px solid var(--text-muted); }
+    ${scope} .vc-area { min-width: 0; border-inline-start: 1px solid var(--text-faint); border-block-end: 1px solid var(--text-faint); }
     ${scope} .vc-area .vc-svg { height: 100%; }
     ${scope} .vc-xaxis { grid-column: 2; position: relative; height: 1.4em; font-size: 0.75em; color: var(--text-soft); }
     ${scope} .vc-xlab { position: absolute; top: 0.15em; transform: translateX(-50%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
@@ -1450,6 +1457,135 @@ export function chartViewCss(scope: string): string {
   `;
 }
 
+/** The picture of a question card's answers (`question-table-view.ts`): boxes on
+ *  one grid, so a row is level across the boxes of a line, at least 150 px each,
+ *  wrapping to a new line when they do not fit. A package (`qp`) has its answers
+ *  as such boxes, then a list of rows to tick and the box with their sum. The
+ *  frame, the toggle and the hidden table are `chartViewCss`'s. */
+export function questionTableCss(scope: string): string {
+  return `
+    ${scope} .qt-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 0.6rem; }
+    ${scope} .qt-box {
+      display: grid; grid-row: span var(--qt-rows); grid-template-rows: subgrid; row-gap: 0.45rem; align-content: start;
+      min-width: 0; box-sizing: border-box; padding: 0.55rem 0.7rem 0.65rem; border-radius: 8px; overflow-wrap: anywhere;
+      color: var(--text-primary); background: var(--bg-surface); border: 2px solid var(--border-secondary);
+    }
+    ${scope} .qt-before { border-style: dashed; border-color: var(--text-muted); background: transparent; }
+    ${scope} .qt-other { background: transparent; border-width: 1px; }
+    ${scope} .qt-name { font-weight: 600; }
+    ${scope} .qt-pick {
+      font: inherit; font-weight: 600; text-align: start; padding: 0; margin: 0; border: 0; border-radius: 4px;
+      background: none; color: inherit; overflow-wrap: anywhere;
+    }
+    ${scope} .qt-pick:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qt-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+    ${scope} .qt-tags:not(:has(> :not([hidden]))) { display: none; }
+    ${scope} .qt-tag, ${scope} .qt-changed {
+      display: inline-block; padding: 0 0.4rem; border-radius: 4px; font-size: 0.78em; color: var(--text-primary);
+    }
+    ${scope} .qt-tag { margin-top: 0.25rem; }
+    ${scope} .qt-tag[hidden], ${scope} .qt-hint[hidden] { display: none; }
+    ${scope} .qt-rec { background: var(--tint-success); }
+    ${scope} .qt-you { background: var(--accent-hover); color: var(--on-accent); font-weight: 600; }
+    ${scope} .qt-row { min-width: 0; font-size: 0.92em; line-height: 1.4; }
+    ${scope} .qt-what { display: block; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qt-changed { background: var(--tint-warning); border: 1px solid var(--status-warning); font-weight: 600; }
+    ${scope} .qt-chosen { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+    ${scope} .qt-live .qt-answer:has(> .qt-top > .qt-pick:not(:disabled)), ${scope} .qt-live .qt-pick:not(:disabled) { cursor: pointer; }
+    ${scope} .qt-live .qt-answer:has(> .qt-top > .qt-pick:not(:disabled)):hover { border-color: var(--accent); }
+    ${scope} .qt-hint { margin: 0.6rem 0 0; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qp-rows { margin: 0.7rem 0; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-surface); overflow: hidden; }
+    ${scope} .qp-row {
+      display: grid; grid-template-columns: 1.3rem minmax(0, 1fr) auto; gap: 0.1rem 0.6rem; align-items: start;
+      padding: 0.45rem 0.7rem; line-height: 1.4; overflow-wrap: anywhere; color: var(--text-primary);
+    }
+    ${scope} .qp-row + .qp-row { border-top: 1px solid var(--border-secondary); }
+    ${scope} .qp-name { grid-column: 2; min-width: 0; }
+    ${scope} .qp-price { grid-column: 3; text-align: end; max-width: 12rem; font-variant-numeric: tabular-nums; }
+    ${scope} .qp-more { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0.1rem 1rem; font-size: 0.9em; }
+    ${scope} .qp-cell { min-width: 0; }
+    ${scope} .qp-cell > .qt-what { display: inline; font-size: 1em; }
+    ${scope} .qp-total { background: var(--bg-panel); }
+    /* The scroll margin holds the focus ring. */
+    ${scope} .qp-tick {
+      grid-column: 1; scroll-margin: 5px; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
+      font: inherit; font-size: 0.85em; line-height: 1; color: var(--on-accent); background: var(--bg-panel); border: 2px solid var(--text-faint);
+    }
+    ${scope} .qp-tick[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); }
+    ${scope} .qp-tick[aria-pressed="true"]::before { content: "✓"; }
+    ${scope} .qp-tick:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qt-live .qp-row:has(> .qp-tick:not(:disabled)), ${scope} .qt-live .qp-tick:not(:disabled) { cursor: pointer; }
+    ${scope} .qt-live .qp-row:has(> .qp-tick:not(:disabled)):hover { background: var(--tint-neutral); }
+    ${scope} .qp-sum { padding: 0.55rem 0.7rem; border-radius: 8px; border: 2px solid var(--accent); color: var(--text-primary); overflow-wrap: anywhere; }
+    ${scope} .qp-sum p { margin: 0; }
+    ${scope} .qp-said { font-weight: 600; }
+    ${scope} .qp-key { color: var(--text-soft); }
+    ${scope} .qp-amount { font-size: 1.25em; font-variant-numeric: tabular-nums; }
+    ${scope} .qp-out ul { display: inline; margin: 0; padding: 0; list-style: none; }
+    ${scope} .qp-out li { display: inline; margin: 0; }
+    ${scope} .qp-out li:not(:last-child)::after { content: " · "; color: var(--text-soft); }
+    ${scope} .qp-needs { color: var(--text-primary); overflow-wrap: anywhere; }
+    ${scope} .qp-needs p { margin: 0 0 0.5rem; padding: 0.35rem 0.7rem; border-left: 3px solid var(--status-warning); border-radius: 0 6px 6px 0; background: var(--tint-warning); }
+    ${scope} .qp-add { font: inherit; font-size: 0.9em; padding: 0.1rem 0.6rem; border-radius: 6px; cursor: pointer; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--text-muted); }
+    ${scope} .qp-add:focus-visible, ${scope} .qv-step:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qv { margin-top: 1rem; padding-top: 0.7rem; border-top: 1px solid var(--border-secondary); color: var(--text-primary); }
+    ${scope} .qv p { margin: 0; }
+    ${scope} .qv [hidden] { display: none; }
+    ${scope} .qv-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2rem 1rem; }
+    ${scope} .qv-title, ${scope} .qv-h { font-weight: 600; }
+    ${scope} .qv-keys { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qv-dot { display: inline-block; width: 0.75rem; height: 0.75rem; box-sizing: border-box; border-radius: 3px; border: 2px solid var(--text-faint); vertical-align: -0.05rem; }
+    /* Its own box scrolls sideways when the steps do not fit, never the page. The
+       padding keeps a step's focus ring inside it, and the last column is the shadow's. */
+    ${scope} .qv-strip {
+      display: grid; grid-template-columns: minmax(min-content, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr)) 0.75rem;
+      position: relative; isolation: isolate; column-gap: 0.35rem; margin: 0.5rem 0 0.7rem; padding: 0.3rem 0 0.5rem; overflow-x: auto; scroll-padding-left: 9rem; border-radius: 8px;
+      background: var(--bg-surface); border: 1px solid var(--border-secondary);
+    }
+    ${scope} .qv-lane { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: stretch; padding: 0.35rem 0; }
+    ${scope} .qv-lane + .qv-lane { border-top: 1px dashed var(--border-secondary); }
+    /* The names stay while the steps scroll under them. Their column is never narrower than the longest word in one, up to the widest a name may be. */
+    ${scope} .qv-who { position: sticky; left: 0; z-index: 3; grid-column: 1; grid-row: 1; align-content: center; box-sizing: border-box; min-width: 4.5rem; max-width: 8.5rem; margin: -0.3rem 0.75rem -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: break-word; }
+    /* An edge that hides steps is shaded, over the steps. Each lane's two shadows stay at the edges, and
+       a plain cover scrolls with the steps: before the first and after the last it lies on the shadow. */
+    ${scope} :is(.qv-lane, .qv-strip)::before, ${scope} :is(.qv-lane, .qv-strip)::after { content: ""; box-sizing: border-box; width: 0.75rem; pointer-events: none; }
+    ${scope} .qv-lane::before, ${scope} .qv-lane::after { position: sticky; z-index: 1; grid-row: 1; margin: -0.35rem 0; background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent); }
+    ${scope} .qv-lane::before { left: 0; grid-column: 1; width: auto; background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent) right / 0.75rem 100% no-repeat; }
+    ${scope} .qv-lane::after { right: 0; grid-column: 1 / -1; justify-self: end; }
+    ${scope} .qv-strip::before, ${scope} .qv-strip::after { position: absolute; z-index: 2; inset-block: 0; right: 0; background: var(--bg-surface); }
+    ${scope} .qv-strip::before { grid-column: 1 / 2; }
+    ${scope} .qv-strip::after { grid-column: -2 / -1; }
+    ${scope} .qv-step {
+      grid-row: 1; min-width: 0; box-sizing: border-box; padding: 0.3rem 0.45rem; border-radius: 6px; font-size: 0.85em; line-height: 1.3;
+      overflow-wrap: break-word; border: 2px solid var(--text-faint); background: var(--bg-panel);
+    }
+    ${scope} .qv-on { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+    ${scope} .qv-on :is(a, code) { color: inherit; background: none; }
+    ${scope} .qv-changed { display: block; font-size: 0.85em; }
+    ${scope} .qv-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.7rem 1.2rem; }
+    ${scope} .qv-n { font-weight: 400; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    ${scope} .qv-list ul { margin: 0.2rem 0 0; padding: 0; list-style: none; }
+    ${scope} .qv-list li { margin: 0; padding: 0.3rem 0.45rem; border-radius: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+    ${scope} .qv-list li .qv-name { font-weight: 600; }
+    ${scope} .qv-by { font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qv-text { display: block; font-size: 0.92em; }
+    ${scope} [data-qv-list="on"] .qv-was, ${scope} .qv-to { color: var(--text-soft); }
+    ${scope} .qv-cause { color: var(--text-soft); }
+    ${scope} .qv-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre; }
+    ${scope} .qv-list .qv-none { padding: 0.3rem 0.45rem; color: var(--text-soft); }
+    ${scope} :is(.qp-row, .qv-list li).qv-lit { background: var(--tint-neutral); box-shadow: inset 3px 0 0 var(--accent); }
+    ${scope} .qv-step.qv-lit { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent-light); }
+    /* On a phone the two lists say it all. */
+    @media (max-width: 480px) { ${scope} .qv-strip, ${scope} .qv-keys { display: none; } }
+    @media (forced-colors: active) {
+      ${scope} .qv-on { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+      ${scope} .qv-lit { outline: 2px solid Highlight; }
+      ${scope} .qt-chosen { border-color: Highlight; }
+      ${scope} .qp-tick[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+    }
+  `;
+}
+
 /** The reader's `<PageChain>` path (`page-chain.ts`, painted by
  *  `wiki-page-chain.ts`): one dot per page on a line, coloured by its
  *  `plan_status` with the series bar's tokens (`.wiki-hc-cell`); the list it
@@ -1470,14 +1606,14 @@ export function pageChainCss(scope: string): string {
       text-align: center; padding: 0 0.2rem; font-size: 0.85em; line-height: 1.3; margin: 0;
     }
     ${s} .pc-stop::before {
-      /* --text-dim, not --border-secondary: that drew 1.34:1 on the dark panel; dim clears 3:1 in both themes. */
-      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--text-dim);
+      /* --text-disabled, not --border-secondary: that drew 1.34:1 on the dark panel; this clears 3:1 in every theme. */
+      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--text-disabled);
     }
     ${s} .pc-stop:first-child::before { left: 50%; }
     ${s} .pc-stop:last-child::before { right: 50%; }
     ${s} .pc-dot {
       position: relative; flex: none; width: 0.8rem; height: 0.8rem; border-radius: 50%; margin-bottom: 0.3rem;
-      background: var(--text-muted);
+      background: var(--text-faint);
     }
     ${s} .pc-stop.pc-s-in-flight > .pc-dot { background: var(--accent); }
     ${s} .pc-stop.pc-s-blocked > .pc-dot { background: var(--status-warning); }
@@ -1540,22 +1676,22 @@ export function ruleTreeCss(scope: string): string {
     ${s} .rt-kort[hidden] { display: none; }
     ${s} .rt-list { list-style: none; margin: 0; padding: 0; }
     ${s} ol.rt-list { list-style: decimal inside; }
-    ${s} .rt-list .rt-list { margin-inline-start: 0.55rem; padding-inline-start: 0.9rem; border-inline-start: 1px solid var(--text-muted); }
+    ${s} .rt-list .rt-list { margin-inline-start: 0.55rem; padding-inline-start: 0.9rem; border-inline-start: 1px solid var(--text-faint); }
     ${s} .rt-node { position: relative; margin: 0.3rem 0; }
     ${s} .rt-list .rt-list > .rt-node::before {
-      content: ""; position: absolute; inset-inline-start: -0.9rem; top: 0.8em; width: 0.7rem; border-top: 1px solid var(--text-muted);
+      content: ""; position: absolute; inset-inline-start: -0.9rem; top: 0.8em; width: 0.7rem; border-top: 1px solid var(--text-faint);
     }
     ${s} .rt-row {
       display: inline-block; max-width: 100%; box-sizing: border-box; padding: 0.1rem 0.45rem; border-radius: 6px;
       border: 1px solid transparent; color: var(--text-primary); overflow-wrap: anywhere;
     }
     ${s} .rt-edge { color: var(--text-secondary); }
-    ${s} .rt-leaf > .rt-row { border-color: var(--text-muted); border-inline-start-width: 4px; background: var(--bg-surface); }
+    ${s} .rt-leaf > .rt-row { border-color: var(--text-faint); border-inline-start-width: 4px; background: var(--bg-surface); }
     ${s} .rt-tone-good > .rt-row { border-inline-start-color: var(--tone-good); background: var(--tint-success); }
     ${s} .rt-tone-warn > .rt-row { border-inline-start-color: var(--tone-warn); background: var(--tint-warning); }
     ${s} .rt-tone-info > .rt-row { border-inline-start-color: var(--tone-info); background: var(--tint-info); }
     ${s} .rt-tone-muted > .rt-row { border-inline-start-color: var(--text-soft); background: var(--tint-neutral); }
-    ${s} .rt-case { display: inline-block; max-width: 100%; padding: 0 0.3rem; border: 1px solid var(--text-muted); border-radius: 4px; font-size: 0.85em; }
+    ${s} .rt-case { display: inline-block; max-width: 100%; padding: 0 0.3rem; border: 1px solid var(--text-faint); border-radius: 4px; font-size: 0.85em; }
     /* The pick is screen-only: print shows the tree unpicked, as it hides the picker. */
     @media not print {
       ${s} .rt-picked .rt-off > .rt-row { color: var(--text-soft); border-style: dashed; background: none; }

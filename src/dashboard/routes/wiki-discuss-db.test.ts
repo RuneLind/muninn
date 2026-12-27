@@ -23,6 +23,9 @@ import {
 } from "../../db/wiki-discuss-turns.ts";
 import * as turns from "../../db/wiki-discuss-turns.ts";
 import { getDb } from "../../db/client.ts";
+import { deleteThreadById } from "../../db/threads.ts";
+import { chatState, type ChatEvent } from "../../chat/state.ts";
+import { chatWikiMirror } from "../../chat/wiki-mirror.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { DISCUSS_EDIT_END_MARKER, DISCUSS_EDIT_START_MARKER, WIKI_AGENT_RULES_FILE } from "../../wiki/discuss-agent.ts";
@@ -324,3 +327,44 @@ test("status loop PR 5: an Explore status-row turn on a wiki whose rules pair th
   expect(prompts[1]).toContain("When a line of the page's body is behind these facts, propose the edit");
   expect(prompts[1]).not.toContain("This turn cannot propose an edit");
 });
+
+for (const ends of ["answers", "fails"] as const) {
+  test(`a thread deleted while its turn runs, and the turn ${ends}: the chat state takes none of its text, and /chat is told`, async () => {
+    const asked = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const a = new Hono();
+    registerWikiDiscussRoute(a, config, {
+      store: real, bots: () => [copilot], surfaceBlocker: async () => null, log: quiet, defaultUser: async () => "kari",
+      oneShot: async () => {
+        asked.resolve();
+        await go.promise;
+        if (ends === "fails") throw new Error("the model broke off");
+        return { result: "late answer", costUsd: 0, toolCalls: [] } as never;
+      },
+      mirror: chatWikiMirror(),
+    });
+    const conv = await chatState.findOrCreateBotConversation({ userId: "kari", botName: "ivar" });
+    const held = () => chatState.getConversation(conv.id)!.messages.map((m) => m.text);
+    const before = held();
+    const events: ChatEvent[] = [];
+    const unsubscribe = chatState.subscribe((e) => events.push(e));
+    try {
+      const res = await post(a, { wiki: "harbour", relPath: "notes/harbour.md", question: "Which thread goes?" });
+      await asked.promise;
+      const [thread] = await getDb()`SELECT id FROM threads WHERE kind = 'wiki' AND closed_at IS NULL`;
+      expect(held()).toEqual([...before, "Which thread goes?"]);
+      await deleteThreadById(thread!.id as string);
+      go.resolve();
+      await res.text();
+
+      expect(held()).toEqual(before);
+      expect(events.filter((e) => e.type === "message" && e.message.sender === "bot")).toEqual([]);
+      expect(events.filter((e) => e.type === "transient_error")).toEqual([
+        { type: "transient_error", conversationId: conv.id, threadId: thread!.id, message: "This thread was deleted, so the message was not kept." },
+      ]);
+    } finally {
+      go.resolve();
+      unsubscribe();
+    }
+  });
+}

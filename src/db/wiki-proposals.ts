@@ -83,6 +83,39 @@ export interface StaleCheckMeta {
   edits: StaleFixEdit[];
   supersedes?: string | null;
 }
+
+/** Rows added with no click only (`auto_meta`, migration 101). `addedAt` (epoch
+ *  ms) is the mark; `hashes` is the sha256 of the page as it was created and
+ *  after each `## See also` line an apply added while the page still matched one
+ *  of them. Any other change, an approved update included, adds none, so undo
+ *  reads the page as edited. */
+export interface AutoMeta {
+  addedAt: number;
+  hashes: string[];
+  undo?: AutoUndo;
+}
+
+/** How far an undo has come (`src/gardener/undo.ts`). Saved before its first
+ *  write, so a second run finishes what a stopped one began. */
+export interface AutoUndo {
+  finishedAt?: number;
+  /** The exact `log.md` entry, date included, and how many of it stood there
+   *  before: an earlier undo the same day can have written the same words. */
+  logEntry: string;
+  logEntriesBefore: number;
+  /** Each page undo takes a link out of → sha256 of what it writes there. */
+  pages: Record<string, string>;
+  /** Saved just before the page is deleted, and taken away by a run that sees the
+   *  page. So a missing page is one undo removed only while this is set. */
+  removing?: boolean;
+}
+
+/** Why a draft that could have been added with no click waits in the queue
+ *  (`auto_meta.held`, `src/gardener/auto-add.ts`). Such a row has no `addedAt`. */
+export interface AutoHeld {
+  reason: string;
+  at: number;
+}
 export type WikiProposalMode = "create" | "update";
 export type WikiProposalStatus =
   | "draft"
@@ -116,6 +149,9 @@ export interface WikiProposal {
   lintMeta: LintMeta | null;
   /** `stale-check` rows only; NULL (or absent) on every other kind. */
   staleMeta?: StaleCheckMeta | null;
+  /** NULL (or absent) unless the page was added with no click. */
+  autoMeta?: AutoMeta | null;
+  autoHeld?: AutoHeld | null;
   kind: WikiProposalKind;
   mode: WikiProposalMode;
   targetPath: string;
@@ -329,15 +365,20 @@ export async function countDraftWikiProposalsByWiki(wikiName: string): Promise<n
  * CAS the given proposal `draft → approved`. Mirrors the dev_runs claim pattern:
  * the `WHERE … AND status = 'draft'` predicate makes concurrent approvers race
  * cleanly — exactly one wins the row, the loser gets `null` (surfaced as 409).
+ * What auto-add wrote on the draft goes: from here it is a person's.
  */
 export async function approveWikiProposal(id: string): Promise<WikiProposal | null> {
-  const sql = getDb();
-  const [row] = await sql`
-    UPDATE wiki_proposals SET status = 'approved'
-    WHERE id = ${id} AND status = 'draft'
-    RETURNING *
-  `;
-  return row ? mapRow(row) : null;
+  return getDb().begin(async (sql) => {
+    const [row] = await sql`
+      UPDATE wiki_proposals SET status = 'approved'
+      WHERE id = ${id} AND status = 'draft'
+      RETURNING *
+    `;
+    if (!row?.auto_meta) return row ? mapRow(row) : null;
+    // Only when it is set, so that Approve does not need migration 101.
+    const [cleared] = await sql`UPDATE wiki_proposals SET auto_meta = NULL WHERE id = ${id} RETURNING *`;
+    return mapRow(cleared!);
+  });
 }
 
 /** CAS `draft → rejected` (+ resolved_at). A lost race returns `null` (409). */
@@ -1077,6 +1118,206 @@ export async function supersedeStaleCheckGroup(params: {
   });
 }
 
+/** One other row, as far as auto-add's holds need it. */
+export type OtherProposalRow = Pick<WikiProposal, "kind" | "status" | "targetPath" | "sourceDocs">;
+
+/** The bot's other rows that can hold a draft back: every `source` row, whatever
+ *  its status, and every live row. */
+export async function listOtherRowsForAutoAdd(botName: string, excludeId: string): Promise<OtherProposalRow[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT kind, status, target_path, source_docs FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL AND id <> ${excludeId}
+      AND (kind = 'source' OR status IN ('draft', 'approved'))
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => ({
+    kind: r.kind as WikiProposalKind,
+    status: r.status as WikiProposalStatus,
+    targetPath: r.target_path as string,
+    sourceDocs: Array.isArray(r.source_docs) ? r.source_docs : [],
+  }));
+}
+
+export interface AddedSourcePage {
+  targetPath: string;
+  doc: WikiProposalSourceDoc | null;
+  /** With `by: "saved"`, when it was first saved. */
+  addedAt: number;
+  status: WikiProposalStatus;
+}
+
+/** The source pages added to the bot's own wiki from `from` up to `to`, newest first. A page that was
+ *  undone is not `applied` any more. With `by: "saved"` it is the documents first saved in that time
+ *  instead, each once with the page it has now, also one that has none: its draft waits or was refused. */
+export async function listSourcePagesAdded(botName: string, from: number, to: number, by: "added" | "saved" = "added"): Promise<AddedSourcePage[]> {
+  const sql = getDb();
+  const pages = sql`bot_name = ${botName} AND wiki_name IS NULL AND kind = 'source' AND mode = 'create'`;
+  // A draft that was refused or went stale is often written again on a later day, in a row of its own.
+  const document = sql`source_docs->0->>'collection', COALESCE(source_docs->0->>'docId', target_path)`;
+  const found = by === "saved"
+    ? sql`SELECT DISTINCT ON (${document}) target_path, source_docs, status, MIN(created_at) OVER (PARTITION BY ${document}) AS at
+          FROM wiki_proposals WHERE ${pages} ORDER BY ${document}, status = 'applied' DESC, created_at DESC`
+    : sql`SELECT target_path, source_docs, status, resolved_at AS at FROM wiki_proposals WHERE ${pages} AND status = 'applied'`;
+  const rows = await sql`
+    SELECT target_path, source_docs->0 AS doc, status, at FROM (${found}) found
+    WHERE at >= ${new Date(from)} AND at < ${new Date(to)} ORDER BY at DESC
+  `;
+  return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.at).getTime(), status: r.status }));
+}
+
+/** The documents the bot's source pages were written from, newest first, whatever became of the page. */
+export async function listSourcePageDocs(botName: string): Promise<WikiProposalSourceDoc[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT source_docs->0 AS doc FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL AND kind = 'source' AND source_docs->0 IS NOT NULL
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => r.doc);
+}
+
+/** CAS `draft → approved` with no click: the claim and the mark are one
+ *  statement, so an `approved` row with no mark is always a person's. */
+export async function claimAutoAdd(id: string, addedAt: number): Promise<WikiProposal | null> {
+  const sql = getDb();
+  const [row] = await sql`
+    UPDATE wiki_proposals SET status = 'approved', auto_meta = ${sql.json({ addedAt, hashes: [] })}
+    WHERE id = ${id} AND status = 'draft' AND kind = 'source' AND mode = 'create'
+      AND group_key IS NULL AND wiki_name IS NULL
+    RETURNING *
+  `;
+  return row ? mapRow(row) : null;
+}
+
+/** Take over the oldest row auto-add claimed before `before` and never settled.
+ *  Its time is renewed in the same statement, so two processes never take one row. */
+export async function takeStrandedAutoAdd(botName: string, now: number, before: number): Promise<WikiProposal | null> {
+  const sql = getDb();
+  const [row] = await sql`
+    UPDATE wiki_proposals SET auto_meta = jsonb_set(auto_meta, '{addedAt}', to_jsonb(${now}::bigint))
+    WHERE id = (
+      SELECT id FROM wiki_proposals
+      WHERE bot_name = ${botName} AND wiki_name IS NULL AND status = 'approved'
+        AND (auto_meta->>'addedAt')::numeric < ${before}
+      ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    RETURNING *
+  `;
+  return row ? mapRow(row) : null;
+}
+
+/** The rows added with no click that the shelf can show: added at or after
+ *  `since`, being added, or with an undo begun. Newest first. */
+export async function listAutoAdded(botName: string, since: number): Promise<WikiProposal[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT * FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL AND auto_meta ? 'addedAt' AND status IN ('approved', 'applied')
+      AND (status = 'approved' OR auto_meta ? 'undo' OR (auto_meta->>'addedAt')::numeric >= ${since})
+    ORDER BY (auto_meta->>'addedAt')::numeric DESC
+  `;
+  return rows.map(mapRow);
+}
+
+/** Say on a draft why it was not added. False when it is no longer a draft. */
+export async function holdAutoAdd(id: string, reason: string, at: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals SET auto_meta = ${sql.json({ held: { reason, at } })}
+    WHERE id = ${id} AND status = 'draft'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/** CAS `approved → draft` for the claim made at `addedAt`: the mark goes and the
+ *  reason stays. False when another run holds or has settled the row. */
+export async function releaseAutoAdd(id: string, addedAt: number, reason: string, at: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals SET status = 'draft', auto_meta = ${sql.json({ held: { reason, at } })}
+    WHERE id = ${id} AND status = 'approved' AND (auto_meta->>'addedAt')::numeric = ${addedAt}
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/**
+ * Record the content muninn is about to write as the page of a row added with no
+ * click. Call it BEFORE the write: a stop in between then leaves a hash with no
+ * page, never a page no undo will touch. False when the row is not a marked,
+ * claimed `create`, so the caller must not write: an update's page existed
+ * before muninn, and undo must never delete it. With `addedAt`, false too when
+ * another run has taken the claim over.
+ */
+export async function saveAutoPageHash(id: string, hash: string, addedAt?: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals
+    SET auto_meta = jsonb_set(auto_meta, '{hashes}',
+      (COALESCE(auto_meta->'hashes', '[]'::jsonb) - ${hash}::text) || to_jsonb(${hash}::text))
+    WHERE id = ${id} AND status = 'approved' AND mode = 'create' AND auto_meta ? 'addedAt'
+      ${addedAt === undefined ? sql`` : sql`AND (auto_meta->>'addedAt')::numeric = ${addedAt}`}
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/**
+ * Muninn is about to change `relPath` itself, from the content hashed `before` to
+ * `after`. When that page was added with no click and `before` is one of its
+ * recorded hashes, `after` is recorded too; a page changed any other way
+ * matches none and is left alone. `approved` counts: a page gets a link while its own
+ * apply is still committing. True when `before` was recorded: the page is as
+ * muninn left it.
+ */
+export async function addAutoPageHash(scope: string, relPath: string, before: string, after: string): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals
+    SET auto_meta = jsonb_set(auto_meta, '{hashes}',
+      ((auto_meta->'hashes') - ${after}::text) || to_jsonb(${after}::text))
+    WHERE COALESCE(wiki_name, bot_name) = ${scope} AND target_path = ${relPath}
+      AND status IN ('approved', 'applied')
+      AND auto_meta ? 'addedAt' AND auto_meta->'hashes' ? ${before}
+    RETURNING id`;
+  return rows.length > 0;
+}
+
+/** Save an undo's state. False when the row is no longer a page added with no
+ *  click that is still up, so nothing may be written. */
+export async function saveAutoUndo(id: string, undo: AutoUndo): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals SET auto_meta = jsonb_set(auto_meta, '{undo}', ${sql.json(undo as any)})
+    WHERE id = ${id} AND status = 'applied' AND auto_meta ? 'addedAt'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/** The end of an undo: `applied → rejected`, marked undone in the same
+ *  statement. False when another run finished it first. */
+export async function finishAutoUndo(id: string, finishedAt: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals
+    SET status = 'rejected', resolved_at = now(),
+      auto_meta = jsonb_set(auto_meta, '{undo,finishedAt}', to_jsonb(${finishedAt}::bigint))
+    WHERE id = ${id} AND status = 'applied' AND auto_meta ? 'undo'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+function mapAutoMeta(raw: any): AutoMeta | null {
+  if (typeof raw?.addedAt !== "number") return null;
+  const hashes = Array.isArray(raw.hashes) ? raw.hashes.filter((h: unknown): h is string => typeof h === "string") : [];
+  const undo = raw.undo as AutoUndo | undefined;
+  return { addedAt: raw.addedAt, hashes, ...(undo ? { undo } : {}) };
+}
+
 function mapRow(r: Record<string, any>): WikiProposal {
   return {
     id: r.id,
@@ -1086,6 +1327,8 @@ function mapRow(r: Record<string, any>): WikiProposal {
     groupKey: r.group_key ?? null,
     lintMeta: (r.lint_meta ?? null) as LintMeta | null,
     staleMeta: r.stale_meta && typeof r.stale_meta.changed === "string" && Array.isArray(r.stale_meta.edits) ? (r.stale_meta as StaleCheckMeta) : null,
+    autoMeta: mapAutoMeta(r.auto_meta),
+    autoHeld: typeof r.auto_meta?.held?.reason === "string" ? (r.auto_meta.held as AutoHeld) : null,
     kind: r.kind as WikiProposalKind,
     mode: r.mode as WikiProposalMode,
     targetPath: r.target_path,
@@ -1135,6 +1378,12 @@ export interface DeletedSourceProposal {
  * provenance of a wiki page that still exists on disk, and deleting the row would only
  * turn that page's source into an unexplained gap in the coverage view.
  *
+ * An `approved` row with a page hash is kept and reported the same way: auto-add is
+ * writing that page, or was stopped there, and only the row can finish or undo it.
+ *
+ * An UNDONE row stays too, in neither list: a page Rune took out again must wait for
+ * a review when the same video is captured once more, and this row is what says so.
+ *
  * Matched through `source_docs @> [{collection, docId}]` — array containment, so a
  * row naming the doc under a DIFFERENT collection does not match (probed: two
  * elements `{A,X}`,`{B,Y}` do not contain `{A,Y}`). `kind = 'source'` only: a weekly
@@ -1152,13 +1401,15 @@ export async function deleteSourceProposalsForDoc(
     targetPath: r.target_path as string,
     status: r.status as WikiProposalStatus,
   });
+  const halfAdded = sql`(status = 'approved' AND COALESCE(jsonb_array_length(auto_meta->'hashes'), 0) > 0)`;
   const kept = await sql`
     SELECT id, target_path, status FROM wiki_proposals
-    WHERE bot_name = ${botName} AND status = 'applied' AND ${sourceProposalsForDoc(collection, docId)}
+    WHERE bot_name = ${botName} AND (status = 'applied' OR ${halfAdded}) AND ${sourceProposalsForDoc(collection, docId)}
   `;
   const deleted = await sql`
     DELETE FROM wiki_proposals
-    WHERE bot_name = ${botName} AND status <> 'applied' AND ${sourceProposalsForDoc(collection, docId)}
+    WHERE bot_name = ${botName} AND status <> 'applied' AND NOT ${halfAdded} AND ${sourceProposalsForDoc(collection, docId)}
+      AND (auto_meta->'undo'->'finishedAt') IS NULL
     RETURNING id, target_path, status
   `;
   return { deleted: deleted.map(toRow), kept: kept.map(toRow) };

@@ -271,6 +271,15 @@ describe("renderWikiHtml: a wikilink inside code is CODE", () => {
   });
 });
 
+describe("line-reference chips", () => {
+  test("only one of more than 28 characters may break over two lines", () => {
+    const ref = (length: number) => `${"L".repeat(length - "ate.kt:12-140".length)}ate.kt:12-140`;
+    const drawn = (length: number) => renderWikiHtml(`See \`${ref(length)}\`.`, resolve);
+    expect(drawn(28)).toContain(`<code class="code-ref">${ref(28)}</code>`);
+    expect(drawn(29)).toContain(`<code class="code-ref code-ref-long">${ref(29)}</code>`);
+  });
+});
+
 describe("paragraphGaps", () => {
 
   test("a blank line inside a fenced block keeps its bytes", () => {

@@ -1,6 +1,6 @@
 /**
- * Home "Attention" assembler — the "what needs you" surface on the dashboard
- * home page (`GET /api/attention`). Mirrors the injectable-assembler pattern of
+ * "Attention" assembler — the "what needs you" surface on the status page
+ * (`/status`, `GET /api/attention`). Mirrors the injectable-assembler pattern of
  * `assembleAgentsOverview` / `assembleIndexingOverview` / `assembleModelsOverview`:
  * pure over its injected deps (the route wires DB/registry defaults, the test
  * wires fabricated ones), and **never 5xx** — a degraded source lands in
@@ -176,7 +176,7 @@ export async function assembleAttention(
       tone: "warning",
       text: `Watcher "${label}" (${w.botName})${overdue ? ` hasn't run in ${overdue}` : " is overdue"}`,
       actionLabel: "Configure →",
-      actionHref: "/#schedules-watchers",
+      actionHref: "/status#schedules-watchers",
     });
   }
 

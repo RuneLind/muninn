@@ -25,6 +25,7 @@ import {
   streamClosed,
   type DiscussionView,
 } from "./wiki-discuss-state.ts";
+import { WIKI_MODEL_ROOT_REASON, wikiNoEgressReason } from "../../../wiki/readonly.ts";
 import * as discussState from "./wiki-discuss-state.ts";
 import { discussCardStyles } from "./wiki-discuss-tab-view.ts";
 import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
@@ -564,6 +565,14 @@ const pair = (t: discussState.StoredDiscussTurn): discussState.StoredThreadMessa
 
 describe("the page's thread read back (Discuss v2 PR 4)", () => {
 
+  test("a stored timeout reads as its sentence alone", () => {
+    const read = (error: string | null) => discussState.turnFromStored(stored({ id: "r1", seq: 1, endState: "timeout", error })).message;
+    expect(read("Svaret tok for lang tid.")).toBe("Svaret tok for lang tid.");
+    expect(read(null)).toBe("The turn ran past its time limit and was stopped.");
+    // What a row from before the sentences holds.
+    expect(read("the model call ran past 300000 ms")).toBe("The turn ran past its time limit and was stopped.");
+  });
+
   test("merge adds the read's turns, keeps the tab's own copy of a turn, and never drops one", () => {
     const own = newTurn("t1", "q1", null);
     applyDiscussFrame(own, "turn", { turnId: "r1", seq: 1, discussionId: "th-1" });
@@ -624,4 +633,12 @@ test("startsWithPrompt: a box keeps the Edit mark of the prompt that put it only
   expect(startsWithPrompt("Can this plan close?", q)).toBe(false);
   // A prompt's trailing space may be edited away.
   expect(startsWithPrompt("Do this:", "Do this: ")).toBe(true);
+});
+
+test("a turn refused on a read-only wiki says what the server says of that wiki, and never that nothing goes to a model where the bot may send its pages", () => {
+  const said = (error?: string) => discussRefusalMessage(403, { readonly: true, ...(error ? { error } : {}) });
+  // The page's own flag can be older than the refusal, so it is not asked.
+  expect(said(WIKI_MODEL_ROOT_REASON)).toBe(`The turn could not start: ${WIKI_MODEL_ROOT_REASON}.`);
+  expect(said(wikiNoEgressReason("harbour", null))).toBe(`The turn could not start: ${wikiNoEgressReason("harbour", null)}.`);
+  expect(said()).toBe("Your question was not sent: Discuss is off on this read-only wiki. No page of it goes to a model.");
 });

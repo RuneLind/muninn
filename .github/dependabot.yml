@@ -1,0 +1,46 @@
+# Weekly version updates, grouped so that a normal week is at most a few PRs.
+# `bun audit` in ci.yml is the check for published advisories; this only keeps
+# the versions moving.
+version: 2
+updates:
+  # The workflow pins major tags (`@v4`), so every update here is a major one:
+  # one group for all of them.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Oslo
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Direct dependencies only. The pins in package.json's `overrides` and the
+  # rest of the lockfile are not updated by this.
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Oslo
+    open-pull-requests-limit: 3
+    # Majors are left out: several wait today, and ungrouped ones would fill
+    # the limit above and stop the routine updates. Find them with `bun outdated`.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    # A dependency joins the first group it matches. CI green is not enough for
+    # the first two groups.
+    groups:
+      # No CI job calls a real model: run a real turn on each connector.
+      ai-sdks:
+        patterns: ["@anthropic-ai/*", "@github/copilot-sdk"]
+      # Vimeo capture needs `bunx playwright install chromium` on each machine,
+      # and no test opens a real Vimeo page (src/vimeo/CLAUDE.md).
+      playwright:
+        patterns: ["@playwright/test", "playwright-core"]
+      minor-patch:
+        patterns: ["*"]

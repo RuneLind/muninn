@@ -11,6 +11,7 @@ import path from "node:path";
 import type { Config } from "../../config.ts";
 import { silentTracer } from "../../test/one-shot-drive.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { REST_TIMEOUT_MS } from "./earlier-rest-run.ts";
 import { realWorkMapModel, WORK_MAP_SPAWN_ARGS, WORK_MAP_TIMEOUT_MS, workMapBotConfig } from "./run.ts";
 
 const config = { claudeModel: "claude-sonnet-4-5", claudeTimeoutMs: 30_000, tracingEnabled: false, tracingCaptureToolOutputs: false } as unknown as Config;
@@ -63,6 +64,21 @@ test("no --effort and no MAX_THINKING_TOKENS when WORK_MAP_EFFORT is unset", asy
   // The empty agent home, not a bot folder.
   expect(opts.cwd).toBe(path.join(process.env.MUNINN_AGENT_CWD!, ".fenced"));
   expect(reply).toMatchObject({ text: '{"ok":true}', costUsd: 0.42 });
+});
+
+test("the call's own limit: 5 minutes unless the caller names one, and 10 for the run over the rest", async () => {
+  expect([WORK_MAP_TIMEOUT_MS, REST_TIMEOUT_MS]).toEqual([300_000, 600_000]);
+  const limits = async (...limit: number[]) => {
+    const timeouts: (number | undefined)[] = [];
+    const oneShot = (async (_prompt: string, _config: unknown, bot: { timeoutMs?: number }, opts: { timeoutMs?: number }) => {
+      timeouts.push(bot.timeoutMs, opts.timeoutMs);
+      return { result: "{}", model: "m" };
+    }) as never;
+    await realWorkMapModel(config, { tracer: silentTracer(), oneShot }, ...limit)({ wiki: "w", prompt: "p", systemPrompt: "s", model: "m" });
+    return timeouts;
+  };
+  expect(await limits()).toEqual([300_000, 300_000]);
+  expect(await limits(REST_TIMEOUT_MS)).toEqual([600_000, 600_000]);
 });
 
 test("the BotConfig is built from scratch: nothing from a synthesis bot that sets effort and a budget", () => {

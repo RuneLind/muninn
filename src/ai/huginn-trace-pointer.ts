@@ -2,6 +2,7 @@ import { loadConfig } from "../config.ts";
 import { getLog } from "../logging.ts";
 import { extractMcpResultText, parseHuginnTrace } from "./huginn-trace.ts";
 import { parseYggdrasilTracePointer } from "./yggdrasil-trace-pointer.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "huginn-trace-pointer");
 
@@ -245,7 +246,7 @@ export async function fetchHuginnTrace(
   } catch (e) {
     log.warn("Trace fetch failed for {url}: {error}", {
       url,
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
     });
     return null;
   }

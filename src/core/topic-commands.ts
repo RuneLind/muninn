@@ -1,6 +1,7 @@
 import type { Thread } from "../db/threads.ts";
 import { switchThread, listThreads, getActiveThread, deleteThread, getThreadMessageCount, WikiThreadRefused } from "../db/threads.ts";
 import { getLog } from "../logging.ts";
+import { loggedText, loggedTitle } from "../observability/logged-error.ts";
 
 const log = getLog("core", "topics");
 
@@ -38,7 +39,7 @@ export async function handleTopicCommand(
   }
   const count = await getThreadMessageCount(thread.id);
 
-  log.info("User {userId} switched to topic \"{topic}\" ({count} msgs)", { userId, topic: thread.name, count });
+  log.info("User {userId} switched to topic \"{topic}\" ({count} msgs)", { userId, topic: loggedTitle(thread.name, thread.id), count });
   await reply(
     count === 0
       ? `Created and switched to topic: *${thread.name}*\nStarting fresh conversation.`
@@ -74,10 +75,15 @@ export async function handleDelTopicCommand(
     return;
   }
 
+  const wasActive = (await getActiveThread(userId, botName))?.name === arg.toLowerCase().trim();
   const deleted = await deleteThread(userId, botName, arg);
   if (deleted) {
-    log.info("User {userId} deleted topic \"{topic}\"", { userId, topic: arg });
-    await reply(`Deleted topic: *${arg}* (messages and memories removed).\nSwitched back to *main*.`);
+    log.info("User {userId} deleted topic \"{topic}\"", { userId, topic: loggedText(arg) });
+    // "still linked": the retention sweep unlinks a memory, which then stays.
+    await reply(
+      `Deleted topic: *${arg}* (its messages, and the memories still linked to them).` +
+      (wasActive ? "\nSwitched back to *main*." : ""),
+    );
   } else {
     await reply(`Topic not found: \`${arg}\``);
   }

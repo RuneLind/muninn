@@ -15,7 +15,7 @@
  */
 
 import { getLog } from "../logging.ts";
-import { parseSummaryResponse } from "../utils/summary-parser.ts";
+import { parseCaptureSummary } from "../utils/summary-parser.ts";
 import { VIMEO_FRAME_SOURCE, keepReferencedFrames, type CaptureFrame } from "../summaries/frames.ts";
 
 // The CATEGORY stays the vertical's own, not this file's — see the note in
@@ -44,7 +44,7 @@ export async function finishVimeoSummary(
   input: FinishVimeoSummaryInput,
 ): Promise<FinishedVimeoSummary> {
   const { raw, jobId, videoId, frames } = input;
-  const { category, summary } = parseSummaryResponse(raw);
+  const { category, summary } = parseCaptureSummary(raw);
   input.onCategory?.(category);
 
   // The frames the summary QUOTES are copied out of the work dir to the served

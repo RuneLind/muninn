@@ -48,13 +48,20 @@ describe("inPathList", () => {
 
 describe("decideZone", () => {
   test("default-deny: an unlisted route is refused to role `user`", () => {
-    for (const path of ["/traces", "/models", "/plans", "/agents", "/logs", "/api/prompts/abc", "/api/attention"]) {
+    for (const path of ["/status", "/traces", "/models", "/plans", "/agents", "/logs", "/api/prompts/abc", "/api/attention"]) {
       expect(asUser(path).allowed, path).toBe(false);
     }
   });
 
+  test("the slides and the search over them are for the same people", () => {
+    for (const path of ["/api/frames/youtube/aaaaaaaaaaa/1.jpg", "/api/slides/search", "/api/slides/video/youtube/aaaaaaaaaaa", "/search/slides"]) {
+      expect(asUser(path).allowed, path).toBe(false);
+      expect(asAdmin(path).allowed, path).toBe(true);
+    }
+  });
+
   test("an admin reaches everything, deny list included", () => {
-    for (const path of ["/traces", "/api/users", "/chat/bot-preferences/jarvis/default-user", "/chat/me"]) {
+    for (const path of ["/status", "/traces", "/api/users", "/chat/bot-preferences/jarvis/default-user", "/chat/me"]) {
       expect(asAdmin(path).allowed, path).toBe(true);
     }
   });
@@ -133,8 +140,8 @@ describe("the health paths", () => {
 });
 
 describe("isAuditedCollectionRead", () => {
-  test("all seven collections, eight path entries — by-user is a separate registration", () => {
-    expect(AUDITED_COLLECTION_PATHS).toHaveLength(8);
+  test("all eight collections, nine path entries — by-user is a separate registration", () => {
+    expect(AUDITED_COLLECTION_PATHS).toHaveLength(9);
     for (const path of AUDITED_COLLECTION_PATHS) {
       expect(isAuditedCollectionRead("GET", path), path).toBe(true);
       expect(isAuditedCollectionRead("HEAD", path), path).toBe(true);
@@ -204,7 +211,7 @@ describe("every `admin-zone` inventory row is CHECKED against decideZone", () =>
 describe("AUDITED_COLLECTION_PATHS name REAL registered routes", () => {
   // The list drives the admin-collection audit hook, but nothing ties it to the
   // route table. Mutation proof: renaming `/api/watchers` → `/api/watcherz`
-  // leaves the suite green (`toHaveLength(8)` cannot see a substitution), so a
+  // leaves the suite green (`toHaveLength(9)` cannot see a substitution), so a
   // typo'd or renamed route silently drops out of the audit forever. Cross-check
   // each entry against a real `app.get("<path>", …)` registration.
   async function registeredGetPaths(): Promise<Set<string>> {
@@ -265,6 +272,11 @@ describe("the wiki read slice in the user zone", () => {
     expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/areas")).toBe(true);
     expect(asSliceUser("/api/wiki/areas")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
     expect(asUser("/api/wiki/areas").allowed).toBe(false);
+    // The slim effort file (rail tabs slice 5): in the read group and the slice; default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/efforts")).toBe(true);
+    expect(asSliceUser("/api/wiki/efforts")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asSliceUser("/api/wiki/efforts", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/efforts").allowed).toBe(false);
     // The fag quiz's GET (plan muninn-fag-quiz, P1): in the slice, GET only; default stays admin.
     expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/quiz")).toBe(true);
     expect(asSliceUser("/api/wiki/quiz")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
@@ -275,7 +287,24 @@ describe("the wiki read slice in the user zone", () => {
     expect(asSliceUser("/api/wiki/quiz/verdict").allowed).toBe(false);
     expect(asUser("/api/wiki/quiz/verdict", "POST").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/quiz/export").allowed).toBe(false);
+    // The search box of a wiki's first page: a POST only, and nothing under it.
+    expect(asSliceUser("/api/wiki/start-search", "POST").allowed).toBe(true);
+    expect(asSliceUser("/api/wiki/start-search").allowed).toBe(false);
+    expect(asSliceUser("/api/wiki/start-search/x", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/start-search", "POST").allowed).toBe(false);
+    // The question that box sends goes to the chat, in the user zone on every profile.
+    expect(asUser("/chat/questions", "POST")).toMatchObject({ allowed: true, zone: "user" });
     expect(asSliceUser("/api/wiki/quiz/export/confirm", "POST").allowed).toBe(false);
+    // P8: the overview GET is in the slice (the handler gates the answer groups); default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/quiz/overview")).toBe(true);
+    expect(asSliceUser("/api/wiki/quiz/overview")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asSliceUser("/api/wiki/quiz/overview", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/quiz/overview").allowed).toBe(false);
+    // The notes that wait for the experts: the handler gates the group; default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/open-notes")).toBe(true);
+    expect(asSliceUser("/api/wiki/open-notes")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asSliceUser("/api/wiki/open-notes", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/open-notes").allowed).toBe(false);
     for (const r of wikiRouteTable("read", "nais")) {
       const d = asSliceUser(r.path, r.method);
       expect(`${r.method} ${r.path} → ${d.allowed ? d.zone : d.reason}`).toBe(`${r.method} ${r.path} → user`);
@@ -299,6 +328,7 @@ describe("the wiki read slice in the user zone", () => {
       expect(routes.some((r) => r.path === must), must).toBe(true);
     }
     expect(routes.some((r) => r.path === "/api/wiki/areas")).toBe(false);
+    expect(routes.some((r) => r.path === "/api/wiki/efforts")).toBe(false);
     for (const r of routes) {
       for (const d of [asUser(r.path, r.method), asSliceUser(r.path, r.method)]) {
         expect(`${r.method} ${r.path} → ${d.allowed ? "allowed" : d.reason}`).toBe(`${r.method} ${r.path} → default deny`);

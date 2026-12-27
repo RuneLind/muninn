@@ -18,6 +18,7 @@ import type { StreamProgressCallback } from "./stream-parser.ts";
 import { resolveConnector } from "./connector.ts";
 import { type ToolSurface, validateToolSurface } from "./tool-surface.ts";
 import { getLog } from "../logging.ts";
+import { loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "one-shot");
 
@@ -41,7 +42,7 @@ export function checkPromptResolved(prompt: string): void {
   if (marker) {
     log.warn(
       'One-shot prompt contains "{marker}" — possible unresolved template variable. Prompt head: {head}',
-      { marker, head: prompt.slice(0, 160) },
+      { marker, head: loggedText(prompt, 160) },
     );
   }
 }

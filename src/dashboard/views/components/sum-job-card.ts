@@ -94,21 +94,21 @@ export function sumJobCardStyles(): string {
       letter-spacing: 0.5px;
     }
     .status-pending { background: color-mix(in srgb, var(--text-dim) 20%, transparent); color: var(--text-dim); }
-    .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--status-info); }
+    .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); --spinner: var(--status-info); }
     .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
-    .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--status-warning); }
-    .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--status-success); }
-    .status-error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--status-error); }
+    .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); --spinner: var(--status-warning); }
+    .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
+    .status-error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--ink-error); }
     /* Not a job status the server ever sends — the card's own badge for a
        capture route answering "this video is already in the archive". It is
        terminal and it is not an error, so it takes the info tone rather than
        either of the two above. */
-    .status-duplicate { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--status-info); }
+    .status-duplicate { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); }
 
     .status-badge .spinner {
       width: 12px;
       height: 12px;
-      border: 2px solid currentColor;
+      border: 2px solid var(--spinner, currentColor);
       border-top-color: transparent;
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
@@ -172,6 +172,20 @@ export function sumJobCardStyles(): string {
       color: var(--text-secondary);
     }
     #errorBanner.notice a { color: var(--accent-light); }
+
+    /* The summary on this card was not stored: outside the detail, so a
+       collapsed card still says it. */
+    .job-not-saved {
+      padding: 10px 16px;
+      border-top: 1px solid color-mix(in srgb, var(--status-warning) 35%, transparent);
+      background: color-mix(in srgb, var(--status-warning) 12%, transparent);
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    /* No box while empty, but never display:none: a screen reader announces only
+       a change in a live region that was already rendered. */
+    .job-not-saved:empty { padding: 0; border: 0; }
 
     /* --- Similar articles --- */
     .similar-panel {
@@ -254,6 +268,7 @@ export function sumJobCardHtml(): string {
         <button class="job-expand" id="jobExpandBtn" type="button" aria-expanded="true">Collapse &#9652;</button>
       </div>
       <div class="job-progress" id="jobProgress"><div class="job-progress-fill"></div></div>
+      <div class="job-not-saved" id="jobNotSaved" role="status"></div>
       <div class="job-detail" id="jobDetail">
         <div class="summary-area empty" id="summaryArea">
           Waiting for summary...
@@ -437,6 +452,13 @@ export function sumJobCardScript(): string {
         setJobDetailExpanded(detail ? detail.hasAttribute('hidden') : true);
       });
     })();
+
+    /** Say (or, with nothing, stop saying) that the finished summary was not stored. */
+    function showNotSaved(notSaved) {
+      var note = document.getElementById('jobNotSaved');
+      if (!note) return;
+      note.textContent = (notSaved && notSaved.message) || '';
+    }
 
     function showCategory(category) {
       var badge = document.getElementById('categoryBadge');
@@ -648,6 +670,7 @@ export function sumJobCardScript(): string {
               if (payload && typeof payload.summary === 'string') {
                 accumulatedText = payload.summary;
               }
+              if (payload) showNotSaved(payload.notSaved);
             } catch (err) {}
           }
           finalizeSummary();
@@ -710,6 +733,7 @@ export function sumJobCardScript(): string {
       // BOTH tones: a card that opens with the previous capture's "Already being
       // captured" still on it is reporting the wrong thing about this one.
       clearCaptureBanner();
+      showNotSaved(null);
       setJobDetailExpanded(true);  // streaming text is the point — start expanded
       updateStatusBadge('pending');
     }
