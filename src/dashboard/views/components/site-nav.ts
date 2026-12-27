@@ -87,7 +87,7 @@ export function siteHeaderHtml({ active, profile, role, quizHref, extra, theme, 
   const link = (e: NavEntry) => `<a href="${e.href}" class="nav-link${e === current ? " nav-current" : ""}${e === here ? " active" : ""}"${mark(e === here)}>${e.label}</a>`;
   const item = (e: NavEntry) => `<a href="${e.href}" class="nav-item${e === here ? " active" : ""}"${mark(e === here)}>${e.label}${e.what ? `<small>${e.what}</small>` : ""}</a>`;
   const groups = more.map((g) => `<div class="nav-group"><b>${g.title}</b>${g.entries.map(item).join("")}</div>`).join("");
-  const panel = groups && `<details class="nav-dropdown nav-more${current ? " has-current" : ""}"><summary class="nav-link">More <span class="nav-caret" aria-hidden="true">▾</span></summary><div class="nav-more-panel">${groups}</div></details>`;
+  const panel = groups && `<details class="nav-dropdown nav-more${current ? " has-current" : ""}"><summary class="nav-link">More <span class="nav-caret" aria-hidden="true"></span></summary><div class="nav-more-panel">${groups}</div></details>`;
   return `<header>${title}
     <nav class="nav-row" aria-label="Main">${daily.map(link).join("")}${current ? link(current) : ""}${panel}</nav>
     <span class="nav-here">${here?.label ?? ""}</span>${extra}${theme}
@@ -101,8 +101,8 @@ const BELOW = "(max-width: 1399.98px)", FEW_BELOW = "(max-width: 600.98px)";
 const botsBelow = (header: string) => `
       html:not(.header-hidden):has(> body > ${header} > .bot-selector) { --header-h: 89px; }
       body > ${header} > .bot-selector { position: absolute; inset: 48px 0 auto; height: 40px; padding: 0 16px; border-top: 1px solid var(--border-subtle); }`;
-/** The mark of the page one is on: a line under it. */
-const LINE = "height: 48px; border-radius: 0; color: var(--text-primary); font-weight: 600; background: none; box-shadow: inset 0 -2px 0 var(--accent);";
+/** The mark of the page one is on: a line under it. A border, because forced colours take shadows and grounds away. */
+const LINE = "height: 48px; padding-top: 2px; border-bottom: 2px solid var(--accent); border-radius: 0; color: var(--text-primary); font-weight: 600; background: none;";
 
 export const SITE_NAV_STYLES = `
     /* The header (components/site-nav.ts). --header-h is its real height; a page that fills the screen subtracts it. */
@@ -121,13 +121,15 @@ export const SITE_NAV_STYLES = `
       display: inline-flex; align-items: center; height: 30px; padding: 0 10px; border-radius: 8px;
       font-size: 13px; white-space: nowrap; color: var(--text-muted); text-decoration: none; transition: color 0.15s, background 0.15s;
     }
-    .nav-link:hover, .nav-dropdown[open] > .nav-link { color: var(--text-primary); background: var(--bg-hover); }
+    .nav-link:hover, .nav-dropdown[open] > summary { color: var(--text-primary); background: var(--bg-hover); }
     .nav-link.active { ${LINE} }
     body > header :is(a, button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
     .nav-dropdown > summary { list-style: none; cursor: pointer; user-select: none; gap: 4px; }
     .nav-dropdown > summary::-webkit-details-marker { display: none; }
-    .nav-caret { font-size: 9px; color: var(--text-dim); transition: transform 0.15s ease; }
-    .nav-dropdown[open] .nav-caret { transform: rotate(180deg); }
+    /* Drawn: the sign for it is another one in each browser, and very small. Its own colour: with the button's, which
+       changes slowly, Safari's engine turns it in jerks. */
+    .nav-caret { width: 6px; height: 6px; margin: 0 2px 0 3px; color: var(--text-muted); border: solid; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s ease; }
+    .nav-dropdown[open] .nav-caret { transform: translateY(1px) rotate(225deg); }
     /* The panel hangs from the right end of the row, where its button is, and is never wider than the row: so it is never
        off the screen, whatever stands in the row. In a short row its groups stand under each other. */
     .nav-more-panel {
@@ -137,7 +139,7 @@ export const SITE_NAV_STYLES = `
       background: var(--bg-panel); border: 1px solid var(--border-secondary); border-radius: 0 0 12px 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
     }
     .nav-group { display: flex; flex-direction: column; gap: 1px; }
-    .nav-more-panel .nav-group { flex: 1 1 160px; min-width: 0; }
+    .nav-more-panel .nav-group { flex: 1 1 160px; min-width: 160px; }
     .nav-group > b { padding: 2px 10px 6px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
     .nav-item { display: block; padding: 7px 10px; border-radius: 8px; font-size: 14px; line-height: 1.3; color: var(--text-secondary); text-decoration: none; }
     .nav-item small { display: block; font-size: 12px; font-weight: 400; color: var(--text-dim); }
@@ -171,7 +173,7 @@ export const SITE_NAV_STYLES = `
       body > header > .nav-menu { display: flex; }
       .nav-menu > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; font-size: 14px; color: var(--text-secondary); }
       .nav-bars { width: 16px; height: 10px; border-block: 2px solid currentColor; position: relative; }
-      .nav-bars::after { content: ""; position: absolute; inset: 2px 0 auto; height: 2px; background: currentColor; }
+      .nav-bars::after { content: ""; position: absolute; inset: 2px 0 auto; border-top: 2px solid; }
       .nav-sheet {
         position: absolute; top: 49px; left: 0; right: 0; z-index: 60; max-height: calc(100dvh - 49px); overflow-y: auto; overscroll-behavior: contain;
         display: grid; grid-template-columns: 1fr 1fr; gap: 14px 6px; padding: 10px 10px 32px;
@@ -184,6 +186,12 @@ export const SITE_NAV_STYLES = `
     }
     @media ${FEW_BELOW} {${botsBelow("header.nav-few")}
       body > header.nav-few { gap: 4px; padding: 0 6px 0 16px; }
+    }
+    /* Forced colours take the ground of the dot and of the open «Menu»: the dot is full when connected and a ring when not. */
+    @media (forced-colors: active) {
+      body > header .status-dot { border: 2px solid; }
+      body > header .status-dot.connected { border-width: 4px; }
+      .nav-menu[open] > summary { padding: 0 9px; border: 1px solid; }
     }
 `;
 

@@ -67,6 +67,8 @@ const menuFaults = (page: Page, width: number) => button(page).evaluate((b, widt
   if (panel.scrollWidth > panel.clientWidth) bad.push("must be pushed sideways");
   if (p.left < 0 || p.right > width || p.bottom > innerHeight) bad.push(`is off the screen: ${p.left} to ${p.right}, down to ${p.bottom}`);
   if (width <= 900 && p.width !== width) bad.push(`is ${p.width} px wide`);
+  // Where every page is served the row has room for all the groups.
+  if (width > 900 && new Set([...panel.children].map((g) => g.getBoundingClientRect().top)).size > 1) bad.push("has its groups under each other");
   if (width > 900 && (Math.abs(p.right - at.right) > 1 || p.top < at.bottom - 1 || p.top > 49)) bad.push(`does not hang at its button: ${p.right}, ${p.top} at ${at.right}, ${at.bottom}`);
   for (const a of links) {
     a.scrollIntoView({ block: "nearest" });
@@ -113,6 +115,9 @@ for (let at = 0; at < PAGES.length; at += 6) {
   });
 }
 
+/** The links and the button with the line of the current page under them. */
+const lined = (page: Page) => page.locator("body > header .nav-row :is(a, summary)").filter({ visible: true }).evaluateAll((all) => all.filter((n) => getComputedStyle(n).borderBottomStyle !== "none").map((n) => n.textContent!.trim()));
+
 const HOST = "http://header.test";
 const BOTS = ["Harbour", "Meadow", "Lighthouse", "Orchard", "Quarry", "Windmill", "Tideline", "Granary"];
 type Made = { bots?: number; doing?: string } & Parameters<typeof renderNav>[1];
@@ -147,6 +152,24 @@ test("headers no page here has: many bots, one, a long text of what goes on, rol
   expect(found).toEqual([]);
 });
 
+test("the groups of More stand side by side where the row has room, and in a short row the panel is not wider than it", async ({ page }) => {
+  // No «Status» here, and letters as they are: its small line and wider letters both make the panel wider.
+  await made(page);
+  for (const width of [901, 1100, 1440]) {
+    await resize(page, width);
+    await button(page).click();
+    expect(await menuFaults(page, width)).toEqual([]);
+    await button(page).click();
+  }
+  await made(page, { profile: "nais" });
+  for (const width of [901, 1440]) {
+    await resize(page, width);
+    await button(page).click();
+    expect([width, await page.locator(".nav-more-panel").evaluate((n) => [n.children.length > 1, n.getBoundingClientRect().width <= n.closest(".nav-row")!.getBoundingClientRect().width, n.scrollWidth <= n.clientWidth])]).toEqual([width, [true, true, true]]);
+    await button(page).click();
+  }
+});
+
 test("to the right: what goes on, the bots, the connection, the theme; the bots stand still and each can be pushed into sight", async ({ page }) => {
   await resize(page, 1440);
   await made(page, { bots: 4, doing: "Idle" });
@@ -174,10 +197,9 @@ test("to the right: what goes on, the bots, the connection, the theme; the bots 
 
 test("the page one is on: its own link from 1100 px, More up to 1099, its name beside the title up to 900", async ({ page }) => {
   await made(page);
-  const lined = () => page.locator("body > header .nav-row :is(a, summary)").filter({ visible: true }).evaluateAll((all) => all.filter((n) => getComputedStyle(n).boxShadow !== "none").map((n) => n.textContent!.trim()));
-  for (const [width, line, name] of [[1100, ["Traces"], 0], [1099, ["More ▾"], 0], [901, ["More ▾"], 0], [900, [], 1]] as const) {
+  for (const [width, line, name] of [[1100, ["Traces"], 0], [1099, ["More"], 0], [901, ["More"], 0], [900, [], 1]] as const) {
     await resize(page, width);
-    expect([width, await lined(), await page.locator(".nav-here").filter({ visible: true }).count()]).toEqual([width, line, name]);
+    expect([width, await lined(page), await page.locator(".nav-here").filter({ visible: true }).count()]).toEqual([width, line, name]);
   }
   // One list at a time for a screen reader, with one page marked in it.
   const lists = page.getByRole("navigation", { name: "Main" });
@@ -190,9 +212,57 @@ test("the page one is on: its own link from 1100 px, More up to 1099, its name b
   await expect(lists.getByRole("link").and(page.locator('[aria-current="page"]'))).toHaveText(["Traces"]);
 });
 
+test("the arrow of More turns, and the open Menu has another ground", async ({ page }) => {
+  await resize(page, 1000);
+  await made(page, {}, "plans");
+  /** Which way the drawn arrow points: 45 is down, -135 up. */
+  const arrow = () => page.locator(".nav-caret").evaluate((n) => {
+    const s = getComputedStyle(n), m = new DOMMatrix(s.transform);
+    return [n.textContent, s.borderRightStyle, s.borderBottomStyle, parseFloat(s.width) >= 6, Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI)];
+  });
+  const color = () => page.locator(".nav-caret").evaluate((n) => getComputedStyle(n).color);
+  const before = await color();
+  expect(await arrow()).toEqual(["", "solid", "solid", true, 45]);
+  await button(page).click();
+  await expect.poll(arrow).toEqual(["", "solid", "solid", true, -135]);
+  // A colour that changes with the button's makes the arrow turn in jerks in Safari's engine.
+  expect(await color()).toBe(before);
+  await button(page).click();
+
+  await resize(page, 390);
+  const ground = () => button(page).evaluate((n) => getComputedStyle(n).backgroundColor);
+  const closed = await ground();
+  await button(page).click();
+  expect(await ground()).not.toBe(closed);
+});
+
+test("forced colours take grounds and shadows, and one still sees the connection, the three bars, the open Menu and the page one is on", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await resize(page, 390);
+  await made(page, { doing: "Idle" });
+  // What is drawn with a border: how wide it is, and how wide the thing itself.
+  const drawn = (what: string, side: "Top" | "Bottom" = "Top", pseudo?: string) => page.locator(what).evaluate((n, [side, pseudo]) => {
+    const s = getComputedStyle(n, pseudo || null);
+    return s[`border${side}Style` as "borderTopStyle"] === "solid" ? [parseFloat(s[`border${side}Width` as "borderTopWidth"]), parseFloat(s.width)] : "nothing";
+  }, [side, pseudo ?? ""] as const);
+  // The dot is a ring, and full once connected.
+  expect(await drawn(".status-dot")).toEqual([2, 8]);
+  await page.locator(".status-dot").evaluate((n) => n.classList.add("connected"));
+  expect(await drawn(".status-dot")).toEqual([4, 8]);
+  // The three bars of «Menu».
+  expect([await drawn(".nav-bars"), await drawn(".nav-bars", "Top", "::after"), await drawn(".nav-bars", "Bottom")]).toEqual([[2, 16], [2, 16], [2, 16]]);
+  expect(await drawn(".nav-menu > summary")).toBe("nothing");
+  await button(page).click();
+  expect((await drawn(".nav-menu > summary"))[0]).toBe(1);
+  for (const [width, line] of [[1000, "More"], [1440, "Traces"]] as const) {
+    await resize(page, width);
+    expect([width, await lined(page)]).toEqual([width, [line]]);
+  }
+});
+
 test("Tab goes through the header in the order of the eye, and each stop can be seen", async ({ page }) => {
   await made(page, { bots: 2 });
-  for (const [width, stops] of [[390, "◐ Menu All Bots Harbour"], [1000, "Today Wiki Chat Summaries Slides Research Search Plans More ▾ ◐ All Bots Harbour"], [1440, "Today Wiki Chat Summaries Slides Research Search Plans Traces More ▾ All Bots Harbour ◐"]] as const) {
+  for (const [width, stops] of [[390, "◐ Menu All Bots Harbour"], [1000, "Today Wiki Chat Summaries Slides Research Search Plans More ◐ All Bots Harbour"], [1440, "Today Wiki Chat Summaries Slides Research Search Plans Traces More All Bots Harbour ◐"]] as const) {
     // This instance has no page for a day.
     const wanted = stops.replace("Today", "Dashboard");
     await resize(page, width);
