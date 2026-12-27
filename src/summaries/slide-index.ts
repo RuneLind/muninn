@@ -1,8 +1,9 @@
 /**
- * The index behind the slide search, kept in memory: made at the first search,
- * and brought up to date from the frames folder by later ones. Another process
- * may write there (`scripts/read-slides.ts`), so it looks at the disk rather
- * than listen for events.
+ * The index behind the slide search, kept in memory: made at the first search
+ * or for the first video that is opened, and brought up to date from the frames
+ * folder by later ones. Another process may write there
+ * (`scripts/read-slides.ts`), so it looks at the disk rather than listen for
+ * events.
  */
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";

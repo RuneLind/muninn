@@ -9,6 +9,7 @@ import type { SlideVideoDeps } from "../../summaries/slide-video.ts";
 import type { SlideVideosDeps } from "../../summaries/slide-videos.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
+import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { registerSlideSearchRoutes } from "./slide-search-routes.ts";
 import { registerSlideVideoRoute } from "./slide-video-route.ts";
@@ -18,7 +19,8 @@ const HOSTILE = `<img src=x onerror="alert(1)">`;
 const huginn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (asked.push(new URL(req.url).pathname), Response.json({ text: "", metadata: { author: HOSTILE, duration_sec: 90 } })) });
 const asked: string[] = [];
 
-function setup(docId: string | null, title = HOSTILE) {
+/** An app, and a video of one slide, whose title, address and document are known when it has one. */
+function parts(docId: string | null, title = HOSTILE) {
   const framesRoot = testTempDirSync(join(tmpdir(), "slide-video-route-"));
   mkdirSync(join(framesRoot, "vimeo", "77"), { recursive: true });
   writeFileSync(join(framesRoot, "vimeo", "77", "5.jpg"), "picture");
@@ -26,7 +28,12 @@ function setup(docId: string | null, title = HOSTILE) {
   const app = new Hono();
   const known = docId === null ? new Map() : new Map([["vimeo/77", { title, author: null, date: null, category: null, url: "https://vimeo.com/77/abcdef1234", docId }]]);
   const shared: Pick<SlideVideoDeps, "slideIndex" | "slideVideos"> = { slideIndex: async () => buildSlideIndex([]), slideVideos: async () => known };
-  registerSlideVideoRoute(app, { knowledgeApiUrl: huginn.url.origin } as Config, shared, { framesRoot, pageOf: async () => null });
+  return { app, shared, opts: { framesRoot, pageOf: async () => null } };
+}
+
+function setup(...known: Parameters<typeof parts>) {
+  const { app, shared, opts } = parts(...known);
+  registerSlideVideoRoute(app, { knowledgeApiUrl: huginn.url.origin } as Config, shared, opts);
   asked.length = 0;
   return (path: string) => app.request(`/api/slides/video/${path}`);
 }
@@ -97,12 +104,50 @@ describe("with the real titles: huginn lists video 77, and only the wiki has 78"
   });
 });
 
-const wikiDir = process.env.WIKI_DIR;
+test("a document that does not come is not waited for any longer than the answer is", async () => {
+  const gone = Promise.withResolvers<string>();
+  const slow = Bun.listen({ port: 0, hostname: "127.0.0.1", socket: { data() {}, close: () => gone.resolve("given up") } });
+  try {
+    const { app, shared, opts } = parts("talks/a.md");
+    registerSlideVideoRoute(app, { knowledgeApiUrl: `http://127.0.0.1:${slow.port}` } as Config, shared, { ...opts, waitMs: 50 });
+    expect(await (await app.request("/api/slides/video/vimeo/77")).json()).toMatchObject({ title: HOSTILE, author: null });
+    // By itself the client would keep the request for five seconds.
+    expect(await Promise.race([gone.promise, Bun.sleep(4_000).then(() => "still there")])).toBe("given up");
+  } finally {
+    slow.stop(true);
+  }
+});
+
+const before = { WIKI_DIR: process.env.WIKI_DIR, MUNINN_BOTS_DIR: process.env.MUNINN_BOTS_DIR };
 afterEach(() => {
-  if (wikiDir === undefined) delete process.env.WIKI_DIR;
-  else process.env.WIKI_DIR = wikiDir;
+  for (const [name, value] of Object.entries(before)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  __resetWikiRegistryForTest();
   __setReadonlyWikiRootsForTest(undefined);
   __resetWikiCacheForTest();
+});
+
+test("the wiki page is the one about this video, in the summarizer bot's wiki", async () => {
+  const root = testTempDirSync(join(tmpdir(), "slide-video-page-"));
+  const bot = join(root, "bots", "slidebot");
+  mkdirSync(bot, { recursive: true });
+  writeFileSync(join(bot, "CLAUDE.md"), "# Slide bot\n");
+  writeFileSync(join(bot, "config.json"), JSON.stringify({ wikiDir: join(root, "wiki") }));
+  mkdirSync(join(root, "wiki"));
+  for (const [file, url] of [["a", "https://vimeo.com/78"], ["b", "https://vimeo.com/77/abcdef1234"], ["c", "https://example.com/77"]]) writeFileSync(join(root, "wiki", `${file}.md`), `---\ntitle: Page ${file}\nurl: ${url}\n---\n\nBody.\n`);
+  process.env.MUNINN_BOTS_DIR = join(root, "bots");
+  delete process.env.WIKI_DIR;
+  __resetWikiRegistryForTest();
+  __resetWikiCacheForTest();
+  const { app, shared, opts: { framesRoot } } = parts(null);
+  mkdirSync(join(framesRoot, "vimeo", "79"));
+  writeFileSync(join(framesRoot, "vimeo", "79", "5.jpg"), "picture");
+  registerSlideVideoRoute(app, { knowledgeApiUrl: huginn.url.origin } as Config, shared, { framesRoot });
+  const pageOf = async (id: string) => ((await (await app.request(`/api/slides/video/vimeo/${id}`)).json()) as { page: string | null }).page;
+  expect(await pageOf("77")).toBe("/wiki?wiki=slidebot&relPath=b.md");
+  expect(await pageOf("79")).toBeNull();
 });
 
 test("a wiki page sends its video's slides only to one who may fetch the pictures", async () => {

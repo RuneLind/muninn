@@ -177,9 +177,17 @@ describe("one video", () => {
     expect(asked).toEqual(["ships/Cranes.md"]);
   });
 
-  test("a word is known from the video's own document, and not without it", async () => {
+  test("a word is known from the video's own document or its title, and not without them", async () => {
     const { load } = setup({ document: async () => ({}) });
     expect((await load())!.slides[0]).toEqual({ second: 65, name: "", said: null, section: null });
+    const titled = setup({ document: async () => ({}), slideVideos: async () => new Map([[KEY, { ...KNOWN, title: "What a zorble lifts" }]]) });
+    expect((await titled.load())!.slides[0]!.name).toBe("Zorble lifts");
+  });
+
+  test("the author is the list's, else the document's, without spaces around it", async () => {
+    const document = async () => ({ text: TEXT, metadata: { author: " A. Author " } });
+    expect((await setup({ document }).load())!.author).toBe("A. Author");
+    expect((await setup({ document, slideVideos: async () => new Map([[KEY, { ...KNOWN, author: "B. Author" }]]) }).load())!.author).toBe("B. Author");
   });
 
   test("a video that is not known, or without slides, is none", async () => {
@@ -222,10 +230,15 @@ describe("one video", () => {
     expect(lines).toEqual([expect.stringContaining(`come without the names: ${said}`)]);
   });
 
-  test("a lookup that throws at once costs only its own part", async () => {
-    expect(await setup({ pageOf: thrown }).load()).toMatchObject({ title: "Cranes", page: null, length: 900 });
-    expect(await setup({ document: thrown }).load()).toMatchObject({ title: "Cranes", length: null, slides: [{ second: 65, said: null }, { second: 700 }] });
-    expect(await setup({ slideVideos: thrown }).load()).toMatchObject({ title: null, slides: [{ second: 65 }, { second: 700 }] });
+  test.each([
+    ["the wiki page", { pageOf: thrown }, { title: "Cranes", page: null, length: 900 }],
+    ["the saved document", { document: thrown }, { title: "Cranes", length: null, slides: [{ second: 65, said: null }, { second: 700 }] }],
+    ["the title", { slideVideos: thrown }, { title: null, slides: [{ second: 65 }, { second: 700 }] }],
+    ["the names", { slideIndex: thrown }, { title: "Cranes", length: 900, slides: [{ name: "" }, { name: "" }] }],
+  ])("a lookup that throws at once costs only its own part, and has one line in the log: %s", async (part, deps, rest) => {
+    const { result, lines } = await logged(() => setup(deps).load());
+    expect(result).toMatchObject(rest);
+    expect(lines).toEqual([expect.stringContaining(`come without ${part}: down`)]);
   });
 
   test("the last words are found by the length the document gives", async () => {
@@ -238,8 +251,9 @@ describe("one video", () => {
 
   test.each([
     ["a number", 5],
-    ["a list", ["x"]],
-    ["an object", { a: "## Transcript" }],
+    // As text each of these would be a whole document.
+    ["a list", [TEXT]],
+    ["an object", { toString: () => TEXT }],
     ["null", null],
   ])("a document whose text is %s counts as one without text", async (_, text) => {
     const { result, lines } = await logged(() => setup({ document: async () => ({ text, metadata: { author: "A. Author", duration_sec: 900 } }) }).load());
@@ -270,7 +284,7 @@ test("a title that comes just as the wait ends is still there, and the document 
   let left = 0;
   const { load } = setup({
     waitMs,
-    // This timer begins after the one of the wait, so it ends after it.
+    // All of the wait: at its end nothing is left for the document.
     slideVideos: () => new Promise((resolve) => setTimeout(resolve, waitMs, new Map([[KEY, { title: "Cranes", author: null, date: null, category: null, url: URL, docId: "a.md" }]]))),
     document: async (_, __, timeoutMs) => ((left = timeoutMs), { text: TEXT }),
   });

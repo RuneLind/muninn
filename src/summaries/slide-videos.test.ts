@@ -72,6 +72,15 @@ test("videos that become known only after huginn's list has come count as asked 
   expect(calls).toEqual({ list: 1, wiki: 1 });
 });
 
+test("a video that becomes known while the list is still good does not count as asked for", async () => {
+  const other = "youtube/bbbbbbbbbbb";
+  const { videos, calls } = setup({ waitMs: 60_000 });
+  await videos([KEY]);
+  await videos([KEY], undefined, Promise.resolve([other]));
+  expect((await videos([KEY, other])).has(other)).toBe(false);
+  expect(calls).toEqual({ list: 1, wiki: 0 });
+});
+
 test("the category is the first folder of the document", async () => {
   expect(await setup({ list: async () => listing(doc({ id: "ai/general/T.md" })) }).ask()).toMatchObject({ category: "ai", title: "T" });
   expect(await setup({ list: async () => listing(doc({ id: "T.md" })) }).ask()).toMatchObject({ category: null, title: "T" });

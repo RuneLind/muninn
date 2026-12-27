@@ -64,8 +64,8 @@ export function slideVideosDeps(knowledgeApiUrl: string, bot: () => { name: stri
  * huginn is asked first, and the wiki only for a title that huginn was asked for
  * and does not have: reading a wiki holds the whole process. The first search
  * waits for both for two seconds in all from `since`, when it began on the clock
- * of `now`. huginn counts as asked for `more` too, when those are known; nobody
- * waits for them.
+ * of `now`. While huginn is being asked it counts as asked for `more` too, when
+ * those are known. Nobody waits for them, and at other times they are left out.
  */
 export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number, more?: Promise<Iterable<string>>) => Promise<SlideVideos> {
   /** By collection. One that gives no video keeps what it gave before: huginn may just not have been able to read its list. */

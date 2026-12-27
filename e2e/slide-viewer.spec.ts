@@ -261,6 +261,11 @@ test.describe("the viewer", () => {
     const places = await viewer(page).locator(".sv-track i").evaluateAll((marks) => marks.map((m) => (m as HTMLElement).style.left));
     expect(places.slice(0, 3)).toEqual(["2.5%", "25%", "50%"]);
     await expect(viewer(page).locator(".sv-ends > span").last()).toHaveText("40:00");
+    // A screen reader hears of the next slide, and has the small pictures in place of the marks.
+    await expect(viewer(page).locator(".sv-time")).toHaveAttribute("aria-live", "polite");
+    await expect(viewer(page).locator(".sv-track")).toHaveAttribute("aria-hidden", "true");
+    // The line around the picture lies on it, so it needs the picture's round corners.
+    await expect(viewer(page).locator(".sv-stage img")).toHaveCSS("border-radius", "8px");
   });
 
   test("the keys go through all slides and around, and only the first keeps its marks", async ({ page }) => {
@@ -280,6 +285,17 @@ test.describe("the viewer", () => {
     await expect(current(page)).toBeInViewport({ ratio: 0.9 });
     for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight");
     await expect(heading(page)).toHaveText("The crane at quay 9");
+    // With another key held it is the browser's, and alone it is only the viewer's.
+    await page.evaluate(() => {
+      const w = window as { __taken?: boolean[] };
+      w.__taken = [];
+      window.addEventListener("keydown", (e: KeyboardEvent) => e.key.startsWith("Arrow") && setTimeout(() => w.__taken!.push(e.defaultPrevented)), true);
+    });
+    for (const key of ["Control+ArrowRight", "Alt+ArrowRight", "Meta+ArrowRight"]) await page.keyboard.press(key);
+    await expect(heading(page)).toHaveText("The crane at quay 9");
+    await page.keyboard.press("ArrowRight");
+    await expect(heading(page)).toHaveText("The harbour crane");
+    await expect.poll(() => page.evaluate(() => (window as { __taken?: boolean[] }).__taken)).toEqual([false, false, false, true]);
   });
 
   test("a small picture or a place on the length leads to its slide, and the focus follows the keys", async ({ page }) => {
@@ -319,7 +335,8 @@ test.describe("the viewer", () => {
       () => page.goBack(),
     ];
     for (const way of ways) {
-      if (!(await viewer(page).isVisible())) await found.click();
+      // As in Safari, which gives no focus to what is clicked.
+      if (!(await viewer(page).isVisible())) await found.evaluate((card: HTMLElement) => (card.blur(), card.click()));
       await expect(viewer(page)).toBeVisible();
       await way();
       await expect(viewer(page)).toBeHidden();
@@ -327,10 +344,17 @@ test.describe("the viewer", () => {
       expect(page.url()).toBe(address);
       // So Back leaves the page it was opened on.
       await stepIsGone(page);
-      // And the browser still finds the page's place by itself after Back from another page.
+      // And what the browser does with the page's place after Back from another page is as it was.
       await expect.poll(() => page.evaluate(() => history.scrollRestoration)).toBe("auto");
     }
     expect(searches).toEqual([]);
+    // A step that the page makes at the same address is the page's own: it hears of the way back.
+    await page.evaluate(() => {
+      history.pushState({ own: true }, "");
+      addEventListener("popstate", () => ((window as { __heard?: boolean }).__heard = true));
+    });
+    await page.goBack();
+    await expect.poll(() => page.evaluate(() => (window as { __heard?: boolean }).__heard)).toBe(true);
     await page.goBack();
     expect(page.url()).toBe("about:blank");
   });
@@ -357,8 +381,12 @@ test.describe("the viewer", () => {
     await expect(viewer(page).locator(".sv-stage mark")).toHaveCount(1);
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => page.evaluate(() => (history.state as { slideViewer: { at: number } }).slideViewer.at)).toBe(600);
+    const release = await hold(page, HARBOUR.id);
     await page.reload();
-    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page).locator(".sv-time")).toHaveText("10:00");
+    // The card's address is that of its own slide's second, not of this one's.
+    await expect(viewer(page).locator(".sv-go a:visible, .sv-go a[href]")).toHaveCount(0);
+    await release();
     await expect(facts(page)).toContainText("12 slides");
     await expect(heading(page)).toHaveText("Slide 2 of 12");
     await expect(viewer(page).locator("mark")).toHaveCount(0);
@@ -540,12 +568,13 @@ test.describe("the viewer", () => {
     await release();
     await expect(viewer(page)).toHaveAccessibleName(WINCH.title);
     await expect(viewer(page).locator(".sv-thumbs button")).toHaveCount(2);
-    // Nobody knows how long this one is.
+    // Nobody knows how long this one is, but it goes on after its last slide.
     await expect(viewer(page).locator(".sv-ends > span").last()).toHaveText("");
+    expect(await viewer(page).locator(".sv-track i").evaluateAll((marks) => marks.map((mark) => parseFloat((mark as HTMLElement).style.left) < 100))).toEqual([true, true]);
   });
 
-  test("when the rest does not load, the slide is still there and it says so", async ({ page }) => {
-    await page.route("**/api/slides/video/**", (route) => route.fulfill({ status: 500 }));
+  test("when the connection is lost, the slide is still there and it says so", async ({ page }) => {
+    await page.route("**/api/slides/video/**", (route) => route.abort());
     await page.goto(`${BASE}/search/slides?q=harbour`);
     await card(page, HARBOUR.title).click();
     await expect(facts(page)).toContainText("did not load");
@@ -642,7 +671,7 @@ const onLength = (page: Page) => viewer(page).locator(".sv-track i").evaluateAll
 const rowAt = (page: Page) => viewer(page).locator(".sv-thumbs").evaluate((row) => row.scrollLeft);
 
 /** Gives the answers in turn: what huginn's documents add is left out, or none comes. The rest are the server's own. */
-async function answers(page: Page, ...turns: ("without texts" | "fails" | { title: string | null } | { page: null })[]): Promise<void> {
+async function answers(page: Page, ...turns: ("without texts" | "fails" | { title: string | null } | { page: string | null })[]): Promise<void> {
   await page.route("**/api/slides/video/**", async (route) => {
     const turn = turns.shift();
     if (!turn) return route.continue();
@@ -733,19 +762,23 @@ test.describe("until the answer is there", () => {
   });
 
   test("after an answer that fails or lacks the texts or the wiki page, the next opening has them", async ({ page }) => {
-    await answers(page, "fails", "without texts", { page: null });
+    await answers(page, "fails", { page: null }, "without texts", { page: "//elsewhere.test/page" });
     await page.goto(`${BASE}/search/slides?q=harbour`);
     const wiki = viewer(page).getByRole("link", { name: "Wiki page" });
+    const withoutPage = async () => {
+      await expect(facts(page)).toContainText("40 min");
+      await expect(said(page)).toBeVisible();
+      await expect(wiki).toHaveCount(0);
+    };
+    // The last answer stands until the new one is there, so each has other facts than the one before.
     const seen = [
       async () => expect(facts(page)).toContainText("did not load"),
+      withoutPage,
       async () => {
         await expect(facts(page)).toHaveText("1 Mar 2026 · 12 slides");
         await expect(said(page)).toHaveCount(0);
       },
-      async () => {
-        await expect(said(page)).toBeVisible();
-        await expect(wiki).toHaveCount(0);
-      },
+      withoutPage,
       async () => {
         await expect(wiki).toBeVisible();
         await expect(facts(page)).toHaveText("A. Pilot · 1 Mar 2026 · 40 min · 12 slides");
@@ -916,6 +949,34 @@ test.describe("until the answer is there", () => {
     await isFirst();
   });
 
+  test("an answer with another slide in place of one shows that one's small picture", async ({ page }) => {
+    const slides = HARBOUR.slides.map(([second, name], i) => ({ second: i === 11 ? second + 30 : second, name, section: null, said: null, url: i === 0 ? "javascript:void 0" : watch(HARBOUR.id) }));
+    const release = await hold(page, HARBOUR.id, { slides });
+    await page.goto(wikiPage("sources/harbour.md"));
+    await shots(page).nth(0).click();
+    await expect(thumbs(page).nth(11).locator("img")).toHaveAttribute("src", /\/1740\.jpg$/);
+    await release();
+    await expect(thumbs(page).nth(11).locator("img")).toHaveAttribute("src", /\/1770\.jpg$/);
+    await expect(thumbs(page).nth(11)).toHaveText("29:30");
+    // And an address that is not one of the web is no link.
+    await expect(play(page)).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(play(page)).toBeVisible();
+  });
+
+  test("a small picture that did not load gets another try at the next opening", async ({ page }) => {
+    let lost = true;
+    await page.route("**/api/frames/**/600.jpg", (route) => (lost ? route.abort() : route.continue()));
+    const missing = page.waitForEvent("requestfailed", (req) => req.url().endsWith("/600.jpg"));
+    const found = await openHarbour(page);
+    await missing;
+    lost = false;
+    await page.keyboard.press("Escape");
+    await stepIsGone(page);
+    await found.click();
+    await expect(thumbs(page).nth(1).locator("img")).toHaveJSProperty("naturalWidth", 1280);
+  });
+
   // A name of two lines on a phone, facts of two lines, and texts higher than the picture in a low window.
   const WINCH_AT = 1500;
   const winchName = HARBOUR.slides.find(([second]) => second === WINCH_AT)![1];
@@ -1021,10 +1082,11 @@ test.describe("until the answer is there", () => {
 
   test("it keeps the title it was opened with, and takes the answer's only when it had none", async ({ page }) => {
     let title = HARBOUR.title;
+    let from = {};
     await page.route("**/api/slides/search?**", async (route) => {
       const response = await route.fetch();
       const json = (await response.json()) as { hits: object[] };
-      await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, title })) } });
+      await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, ...from, title })) } });
     });
     const cases: [string, string | null, string][] = [
       [HARBOUR.title, null, HARBOUR.title],
@@ -1047,6 +1109,12 @@ test.describe("until the answer is there", () => {
       // A long one is cut on screen, and can be read whole there too.
       await expect(viewer(page).getByRole("heading", { level: 2 })).toHaveAttribute("title", shown);
     }
+    // The name of the place the video is at, when nobody knows more.
+    title = "";
+    from = { src: "vimeo", id: "77" };
+    await page.goto(`${BASE}/search/slides?q=harbou`);
+    await page.locator(".card").click();
+    await expect(viewer(page)).toHaveAccessibleName("Video from Vimeo");
   });
 });
 
@@ -1137,6 +1205,16 @@ test.describe("on a phone", () => {
     await drag(page, [stage.x + 300, stage.y + 150], [stage.x + 100, stage.y + 150]);
     await expect(heading(page)).toHaveText("Slide 2 of 12");
     expect((await look(page)).scrolled).toBe(40);
+    // So do the arrow keys from the button and from the picture, and with two fingers the picture was made larger: then one moves it about.
+    for (const [part, name] of [[play(page), "The crane at quay 0"], [viewer(page).locator(".sv-stage"), "The crane at quay 1"]] as const) {
+      await part.evaluate((e) => e.focus({ preventScroll: true }));
+      await page.keyboard.press("ArrowRight");
+      await expect(heading(page)).toHaveText(name);
+      expect(await still(viewer(page))).toBe(40);
+    }
+    await page.evaluate(() => Object.defineProperty(visualViewport, "scale", { value: 2 }));
+    await drag(page, [stage.x + 300, stage.y + 150], [stage.x + 100, stage.y + 150]);
+    await expect(heading(page)).toHaveText("The crane at quay 1");
   });
 
   test("the row on a wiki page scrolls by itself, and the page is no wider than the screen", async ({ page }) => {
@@ -1235,6 +1313,8 @@ test.describe("where there is little room", () => {
 
   test("a window that gets higher does not get a much smaller picture", async ({ page }) => {
     await openHarbour(page);
+    // In a low one the head is as high as the cross.
+    const headIsLow = async () => expect((await viewer(page).locator(".sv-head").boundingBox())!.height).toBeLessThan(56);
     for (const width of [1280, 1024]) {
       let last = 0;
       for (const height of [320, 340, 375, 400, 430, 460, 499, 500, 501, 520, 560, 600, 640, 680, 700, 720, 800, 1000]) {
@@ -1243,10 +1323,13 @@ test.describe("where there is little room", () => {
         expect((await look(page)).whole, `${width}×${height}`).toBe(true);
         expect(picture.width, `${width}×${height}`).toBeGreaterThan((last * 5) / 6);
         last = picture.width;
+        if (height <= 500) await headIsLow();
       }
       // Where all fits, only the viewer's own width is the limit.
       expect(last).toBeGreaterThan(width === 1280 ? 870 : 620);
     }
+    await page.setViewportSize({ width: 320, height: 480 });
+    await headIsLow();
   });
 
   test("opened again, by a click or by Forward, it stands at its top", async ({ page }) => {
@@ -1475,12 +1558,17 @@ test.describe("the row on a wiki page", () => {
     await expect(row.getByRole("button").nth(0)).toHaveAccessibleName("1:00 The harbour crane");
     await expect(row.getByRole("button").nth(1)).toHaveAccessibleName("10:00 Slide 2");
     expect(await row.evaluate((r) => [r.previousSibling?.textContent?.includes("Sentence about the quay."), r.nextElementSibling?.textContent?.includes("First section")])).toEqual([true, true]);
+    // It is the reader's, not the page's own text.
+    await expect(row).toHaveAttribute("data-reader-only", "");
     const reads = countOf(page, "/api/wiki/page?");
     await row.getByRole("button").nth(2).click();
     await expect(heading(page)).toHaveText("The crane at quay 0");
     await expect(viewer(page)).toHaveAccessibleName(`Page ${HARBOUR.id}`);
-    // The reader's own keys do nothing under it.
+    // The reader's own keys and link handling hear nothing from it.
+    await page.evaluate(() => ["keydown", "click"].forEach((type) => document.addEventListener(type, () => ((window as { __reached?: string }).__reached = type))));
+    await viewer(page).locator(".sv-head h2").click();
     await page.keyboard.press("h");
+    expect(await page.evaluate(() => (window as { __reached?: string }).__reached)).toBeUndefined();
     await page.keyboard.press("ArrowRight");
     await expect(heading(page)).toHaveText("The crane at quay 1");
     await page.goBack();
@@ -1693,7 +1781,7 @@ test.describe("the row on a wiki page", () => {
         const { ring, out } = await shots(page).nth(i).evaluate((shot) => {
           const { outlineWidth, outlineOffset, outlineStyle } = getComputedStyle(shot);
           const [at, row, more] = [shot.getBoundingClientRect(), shot.parentElement!.getBoundingClientRect(), parseFloat(outlineWidth) + parseFloat(outlineOffset)];
-          return { ring: outlineStyle, out: Math.max(row.left - (at.left - more), at.right + more - row.right) };
+          return { ring: outlineStyle, out: Math.max(row.left - (at.left - more), at.right + more - row.right, row.top - (at.top - more)) };
         });
         expect(ring).toBe("solid");
         expect(out, `slide ${i + 1}`).toBeLessThan(1);
@@ -1750,6 +1838,10 @@ test.describe("the row on a wiki page", () => {
     await page.keyboard.press("Tab");
     await expect(shots(page).nth(2)).toBeFocused();
     await expect(shots(page).nth(2)).toBeInViewport({ ratio: 1 });
+    // And no further than it takes: this one begins at 224, and its ring is 3 px wide.
+    await row.evaluate((r) => (r.scrollLeft = 300));
+    await shots(page).nth(1).evaluate((shot) => shot.focus({ preventScroll: true }));
+    expect(await row.evaluate((r) => r.scrollLeft)).toBe(224);
   });
 
   for (const { id } of THEMES) {

@@ -270,7 +270,7 @@ function draw(): void {
   );
 }
 
-/** The last step smoothly: in Chromium only that stops a scroll that still moves. Half a pixel is one there, and none in Safari. */
+/** The last half pixel smoothly: in Chromium only that leads a scroll that still moves back to the start, in up to 0.16 s. In Safari half a pixel is none. */
 function toTop(box: HTMLElement): void {
   box.scrollTop = 0.5;
   box.scrollTo({ top: 0, behavior: "smooth" });

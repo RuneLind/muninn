@@ -1,9 +1,10 @@
 /**
  * One video's kept slides in order, each with its name, what was said around
  * it and the heading in the summary whose part shows it. Only the slides must
- * be there, on this disk. The names need the slides' index, and nothing else
- * waits for that. What was said, the headings, the author, the length and some
- * of the names need huginn's saved document, which is found with the title.
+ * be there, on this disk. The names need the slides' index. The other lookups do
+ * not wait for that, but the answer does. What was said, the headings, the
+ * author, the length and some of the names need huginn's saved document, which
+ * is found with the title.
  */
 import { lstat } from "node:fs/promises";
 import { plainText } from "../format/claims.ts";
