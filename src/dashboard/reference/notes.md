@@ -283,3 +283,14 @@ One row on every page: what a day uses in it, the rest under «More ▾», and o
 - **Trap: Tab and the bots.** Where the bots have a row of their own the script moves them to the end of the header, so Tab comes to them after ◐ and «Menu», and back when the row is one again. `reading-flow` in CSS does not do it: Chromium then never comes to «Menu».
 - **Trap: page styles come later.** They follow `SHARED_STYLES`, so a rule here for `.status`, `.agent-status` or `.bot-selector` starts at `body > header >`, or theirs wins.
 - **Role `user`** has two or three links, always in the row, with no «Menu».
+
+## The number strip, the marks and the page title (`summary-tiles.ts`, `status-chips.ts`, `shared-styles.ts`)
+
+- **A page's numbers are one strip**: `summaryTilesHtml(id, tiles)` on the server, `tiles.map(tileHtml).join("")` in the page. It is one function, sent to the browser as its source, so it may use nothing outside itself. Do not give a page its own number boxes. `/plans` keeps `.pb-meters`, and the benchmark its own.
+- A page whose script fills the numbers one by one gives the tiles ids (`id`, `labelId`, `subId`). A box with `onclick` is a button.
+- `tone` means "needs attention": a line on top and, for an error or a warning, a dot before the label. A number that is only a number has none.
+- The strip breaks into rows by itself. Up to 600 px it has two columns, and a number too long for half of it takes a row of its own (`min-width: auto`; with 0 the number is cut).
+- **A mark's shape is the constant `MARK`**, which the class's own rule starts with; the rule adds the size (12 px in a table or as a card's own mark, 11 px beside small text), a `display` and the colours. `MARK` holds the grey ground, so the rule with a colour must come after it. It is no rule in `SHARED_STYLES`, because the wiki, the chat and the benchmark use the same class names (`.badge`, `.status-badge`) for other things.
+- **Only an error is solid** (`--status-error` under `--bg-panel`), and `fatal` in the log in its own colour. A new solid mark goes into `MARKS` in `e2e/number-strip-and-marks.spec.ts`, which reads it in every theme.
+- **The kinds of a job** have one list, `JOB_KINDS`, typed by `AgentKind`: a new kind does not compile until it has a name and a colour. The page's `kindChip(kind)` takes the kind as muninn stores it.
+- `PAGE_TITLE` is the title of a page and `SECTION_TITLE` the title of a card or a section. Labels and table heads are words: `components/capitals.test.ts` counts `text-transform: uppercase` per file, and its list only gets shorter.

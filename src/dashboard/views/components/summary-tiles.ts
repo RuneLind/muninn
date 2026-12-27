@@ -1,53 +1,56 @@
 /**
- * Summary tiles (dashboard redesign, PR 1) — the stat row that sits under a
- * page header on `/agents`, `/models` and `/indexing`.
+ * The number strip: a page's numbers in one box with a thin line between them.
+ * Every page that shows numbers uses it; `/plans` has its own (`.pb-meters`).
  *
- * `summaryTilesHtml(id)` renders an empty flex row; the page fills it client-side
- * from its JSON payload by joining `tileHtml({...})` calls (the builder is a
- * global installed by `summaryTilesScript()`).
+ * `summaryTilesHtml(id, tiles)` writes the strip. A page that has no numbers yet
+ * leaves the tiles out and fills it later with `tiles.map(tileHtml).join("")`,
+ * where `tileHtml` is the global `summaryTilesScript()` installs: the same
+ * function as here, so there is one markup.
  *
- * The tile CSS lives in `shared-styles.ts` (SHARED_STYLES) so it is available on
- * every dashboard page without per-page injection — like `.pulse-dot` /
- * `.shimmer-bar`. `summaryTilesStyles()` therefore returns "" (kept for the
- * three-export component convention).
- *
- * Attention rule: `tone` drives the attention border + label color. A tile with
- * no tone stays neutral (no colored border) — colored borders mean "needs
- * attention", nothing more.
+ * The CSS is in SHARED_STYLES (`shared-styles.ts`). `tone` means "needs
+ * attention" and nothing more: a line on top and a coloured label. Leave it out
+ * for a number that is only a number.
  */
+
+export interface Tile {
+  label?: unknown;
+  value?: unknown;
+  /** The small line under the number. "" is none, but with a `subId` it is there to be filled. */
+  sub?: unknown;
+  tone?: string;
+  /** Ids a page's script fills the number, the label and the small line by. */
+  id?: string;
+  labelId?: string;
+  subId?: string;
+  /** Code to run on a press: the box is then a button. Trusted. */
+  onclick?: string;
+  title?: string;
+}
+
+/** One number in the strip, every text escaped. Also sent to the browser as its source, so it uses nothing outside itself. */
+export function tileHtml(t: Tile): string {
+  const signs: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const esc = (v: unknown) => (v == null ? "" : String(v)).replace(/[&<>"']/g, (c) => signs[c]!);
+  const attr = (name: string, v: unknown) => (v ? ` ${name}="${esc(v)}"` : "");
+  const [box, part] = t.onclick ? ["button", "span"] : ["div", "div"];
+  const sub = esc(t.sub);
+  return `<${box}${t.onclick ? ' type="button"' : ""} class="s-tile${t.tone ? ` s-tile-${esc(t.tone)}` : ""}"${attr("onclick", t.onclick)}${attr("title", t.title)}>` +
+    `<${part} class="s-tile-label"${attr("id", t.labelId)}>${esc(t.label)}</${part}>` +
+    `<${part} class="s-tile-value"${attr("id", t.id)}>${esc(t.value)}</${part}>` +
+    (sub || t.subId ? `<${part} class="s-tile-sub"${attr("id", t.subId)}>${sub}</${part}>` : "") +
+    `</${box}>`;
+}
 
 /** Styles live centrally in SHARED_STYLES (shared-styles.ts). */
 export function summaryTilesStyles(): string {
   return "";
 }
 
-/** An empty flex row the page fills client-side via `tileHtml(...)`. */
-export function summaryTilesHtml(id: string): string {
-  return `<div class="summary-tiles" id="${id}"></div>`;
+export function summaryTilesHtml(id: string, tiles: Tile[] = []): string {
+  return `<div class="summary-tiles" id="${id}">${tiles.map(tileHtml).join("")}</div>`;
 }
 
-/**
- * Installs the global `tileHtml({label, value, sub, tone?})` builder used by the
- * three pages' client render loops. `tone` ∈ warning | success | error | info
- * (absent ⇒ neutral). Fields are text or numbers (escaped).
- */
+/** Installs `window.tileHtml`. */
 export function summaryTilesScript(): string {
-  return `
-    if (!window.__summaryTiles) {
-      window.__summaryTiles = true;
-      window.tileHtml = function(t) {
-        var escText = window.esc || function(s){ return s.replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
-        // As text first: esc() reads the number 0 as nothing.
-        var e = function(v){ return escText(v == null ? '' : String(v)); };
-        t = t || {};
-        var cls = 's-tile' + (t.tone ? ' s-tile-' + String(t.tone) : '');
-        var sub = (t.sub != null && t.sub !== '') ? '<div class="s-tile-sub">' + e(t.sub) + '</div>' : '';
-        return '<div class="' + cls + '">' +
-          '<div class="s-tile-label">' + e(t.label) + '</div>' +
-          '<div class="s-tile-value">' + e(t.value) + '</div>' +
-          sub +
-        '</div>';
-      };
-    }
-  `;
+  return `window.tileHtml = ${tileHtml.toString()};`;
 }

@@ -1,0 +1,227 @@
+import { expect, test, type Page } from "@playwright/test";
+import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { contrastOf, token } from "./contrast.ts";
+
+/**
+ * The number strip, the marks and the page titles, as a browser draws them. A
+ * unit test reads the CSS, and cannot see that a number is cut, that a box has
+ * left its strip, or that a page's own rule wins over the shared one.
+ *
+ * On the shared server. The strips are filled by the pages' own scripts and then
+ * with numbers of the spec's own; the marks are put in with the classes the
+ * pages' scripts write, so no rows are needed.
+ *
+ * Not tried: the title of /benchmark, whose table is not in `db/init.sql`.
+ */
+
+test.beforeEach(async ({ page }) => {
+  // What these pages ask the search service for.
+  await page.route("**/api/search/health", (r) => r.fulfill({ json: { status: "ok" } }));
+  await page.route("**/api/search/collections", (r) => r.fulfill({ json: { collections: [{ name: "alpha", document_count: 29_602, chunk_count: 301_458, embedding_count: 301_458 }] } }));
+  await page.route("**/api/{indexing,search,research}/{overview,document/**}", (r) => r.fulfill({ status: 503, json: { error: "not in this spec" } }));
+});
+
+/** Every page with a strip, and its strip. */
+const STRIPS: [string, string][] = [
+  ["/status#overview", "#overviewTiles"],
+  ["/status#memsearch", "#msStatsBar"],
+  ["/traces", "#statsBar"],
+  ["/logs", "#statsBar"],
+  ["/search", "#statsBar"],
+  ["/agents", ".summary-tiles"],
+  ["/models", ".summary-tiles"],
+  ["/indexing", ".summary-tiles"],
+  ["/answer-checks", ".summary-tiles"],
+];
+const WIDTHS = [320, 390, 600, 601, 1100, 1440];
+/** Verdana is as wide as the letters get on another machine. */
+const WIDER = "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }";
+
+type Strip = { faults: string[]; columns: number; boxes: number };
+
+/** What is wrong with a strip: a box or a text that is cut, broken inside a word, or outside. */
+function strip(page: Page, selector: string, values: string[] | null): Promise<Strip> {
+  return page.evaluate(([selector, values]) => {
+    const el = document.querySelector<HTMLElement>(selector)!;
+    const tileHtml = (window as unknown as { tileHtml?: (t: object) => string }).tileHtml;
+    if (!el.children.length) el.innerHTML = ["Running", "Up next", "Finished", "Spend · last hr"].map((label) => tileHtml!({ label, value: "0", sub: "none so far" })).join("");
+    const boxes = [...el.querySelectorAll<HTMLElement>(".s-tile")];
+    if (values) boxes.forEach((b, i) => (b.querySelector(".s-tile-value")!.textContent = values[i % values.length]!));
+    const faults: string[] = [], outer = el.getBoundingClientRect(), wide = document.documentElement.clientWidth;
+    if (outer.left < 0 || outer.right > wide + 0.5) faults.push(`the strip is ${outer.left} to ${outer.right} on a screen of ${wide}`);
+    if (el.scrollWidth > el.clientWidth) faults.push("the strip hides something");
+    for (const b of boxes) {
+      const name = b.textContent!.trim(), r = b.getBoundingClientRect();
+      if (r.width === 0) faults.push(`«${name}» is not shown`);
+      if (r.left < outer.left || r.right > outer.right + 0.5) faults.push(`«${name}» is outside its strip`);
+      for (const part of b.children) {
+        if (part.scrollWidth > part.clientWidth + 1 || part.getBoundingClientRect().right > r.right + 0.5) faults.push(`«${part.textContent}» is cut`);
+        for (const node of part.childNodes) for (const word of node.textContent!.matchAll(/[^\s–—-]+/g)) {
+          const range = document.createRange();
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          if (new Set([...range.getClientRects()].map((x) => Math.round(x.top))).size > 1) faults.push(`«${word[0]}» is broken`);
+        }
+      }
+    }
+    return { faults, columns: new Set(boxes.map((b) => Math.round(b.getBoundingClientRect().left))).size, boxes: boxes.length };
+  }, [selector, values] as const);
+}
+
+for (const [url, selector] of STRIPS) {
+  test(`${url}: no number is cut and no box leaves the strip, at any width`, async ({ page }) => {
+    await page.goto(url);
+    await expect(page.locator(selector)).toBeAttached();
+    for (const wider of [false, true]) {
+      if (wider) await page.addStyleTag({ content: WIDER });
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        const where = `${width} px${wider ? ", wider letters" : ""}`;
+        const received = await strip(page, selector, null);
+        expect(received.boxes, where).toBeGreaterThan(3);
+        expect(received.faults, `${where}, as received`).toEqual([]);
+        const short = await strip(page, selector, ["42", "17.5s", "301,458"]);
+        expect(short.faults, `${where}, short numbers`).toEqual([]);
+        if (width <= 600) expect(short.columns, `${where}: two columns`).toBe(2);
+        expect((await strip(page, selector, ["1,234,567,890,123", "7", "$1,234,567.89"])).faults, `${where}, long numbers`).toEqual([]);
+      }
+    }
+  });
+}
+
+test("the box to press on /traces is told apart by a pointer and by the keyboard, inside the strip", async ({ page }) => {
+  await page.goto("/traces");
+  const box = page.locator("#statsBar button.s-tile");
+  await expect(box).toHaveCount(1);
+  const ground = () => box.evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await ground()).toBe(await token(page, "--bg-panel", "backgroundColor"));
+  await box.hover();
+  expect(await ground()).toBe(await token(page, "--bg-surface", "backgroundColor"));
+  await page.locator("#filterName").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveCSS("outline-style", "solid");
+  await expect(box).toHaveCSS("outline-offset", "-2px");
+});
+
+type Mark = { cls: string; size: 11 | 12; ink?: string; in?: string; weight?: string; least?: number };
+/** The marks of each page, by the classes its script writes. `in` is the class of the box around one. */
+const MARKS: Record<string, Mark[]> = {
+  "/traces": [
+    { cls: "badge badge-ok", size: 12, ink: "--ink-success" }, { cls: "badge badge-error", size: 12, ink: "--bg-panel" },
+    { cls: "badge badge-quiet", size: 12, ink: "--text-muted" }, { cls: "badge badge-unit", size: 12, ink: "--text-muted" },
+    { cls: "stt-chip", size: 11 }, { cls: "stt-badge", size: 11 }, { cls: "tdr-chip", size: 11 },
+  ],
+  "/logs": [
+    { cls: "badge badge-info", size: 12, ink: "--ink-success" }, { cls: "badge badge-warning", size: 12, ink: "--ink-warning" },
+    { cls: "badge badge-error", size: 12, ink: "--bg-panel" }, { cls: "badge badge-fatal", size: 12, ink: "--bg-panel" },
+  ],
+  "/search": [{ cls: "badge badge-collection", size: 12, ink: "--ink-cyan" }],
+  "/search/document/alpha/one": [{ cls: "badge badge-collection", size: 12 }],
+  "/status": [
+    { cls: "ms-badge ms-badge-bot", size: 12, ink: "--ink-warning" }, { cls: "connector-type-badge", size: 12, ink: "--text-muted" },
+    { cls: "kind-chip kind-watcher", size: 12, least: 84 },
+    { cls: "detail-badge active", size: 11, ink: "--ink-success" }, { cls: "mini-badge", size: 11, in: "detail-mini-item" },
+    { cls: "overview-event-badge err", size: 11, in: "overview-event", ink: "--bg-panel", weight: "600", least: 40 },
+    { cls: "event-badge", size: 11, in: "event type-error", ink: "--bg-panel", weight: "600", least: 40 },
+    { cls: "event-badge", size: 11, in: "event type-system", ink: "--ink-warning", weight: "600", least: 40 },
+    { cls: "event-bot", size: 11 }, { cls: "user-platform-badge", size: 11 }, { cls: "slack-platform-badge", size: 11 },
+    { cls: "task-badge reminder", size: 11, ink: "--ink-info" }, { cls: "watcher-badge news", size: 11, ink: "--ink-warning" },
+    { cls: "watcher-badge", size: 11, ink: "--text-muted" }, { cls: "tip-badge shared", size: 11, ink: "--ink-success" },
+  ],
+  "/agents": [{ cls: "kind-chip kind-task", size: 12, least: 84 }, { cls: "kind-chip", size: 12, ink: "--text-muted", least: 84 }],
+  "/models": [{ cls: "dchip dchip-env", size: 11, ink: "--ink-info" }, { cls: "rt-chip rt-run", size: 11, ink: "--ink-success" }, { cls: "bc-conn", size: 11 }],
+  "/indexing": [{ cls: "dchip dchip-attn", size: 11, ink: "--ink-warning" }],
+  "/serena": [{ cls: "status-badge running", size: 12, ink: "--ink-success" }, { cls: "status-badge error", size: 12, ink: "--bg-panel" }],
+  "/summaries": [{ cls: "status-badge status-pending", size: 12 }, { cls: "candidate-source-badge", size: 11 }],
+  "/wiki/gardener": [{ cls: "gard-badge badge-source", size: 12, ink: "--ink-warning" }, { cls: "gard-badge badge-group", size: 12, ink: "--text-muted" }],
+};
+
+/** Puts one mark in the page, in the box a script would write it in. */
+function put(page: Page, mark: Mark): Promise<void> {
+  return page.evaluate(([cls, around]) => {
+    document.getElementById("probe")?.remove();
+    const box = document.createElement("div");
+    box.id = "probe";
+    box.innerHTML = `<div class="${around ?? ""}"><span class="${cls}">ok</span></div>`;
+    document.body.append(box);
+  }, [mark.cls, mark.in] as const);
+}
+
+for (const [url, marks] of Object.entries(MARKS)) {
+  test(`${url}: its marks have one shape`, async ({ page }) => {
+    await page.goto(url);
+    for (const mark of marks) {
+      const name = `.${mark.cls}${mark.in ? ` in .${mark.in}` : ""}`;
+      await put(page, mark);
+      const seen = await page.locator("#probe span").evaluate((e) => {
+        const s = getComputedStyle(e);
+        return {
+          padding: s.padding, corners: s.borderRadius, weight: s.fontWeight, size: s.fontSize, lines: Number.parseFloat(s.lineHeight) / Number.parseFloat(s.fontSize),
+          spread: s.letterSpacing, capitals: s.textTransform, wrap: s.whiteSpace, color: s.color, width: e.getBoundingClientRect().width,
+        };
+      });
+      const { color, width, ...shape } = seen;
+      expect(shape, name).toEqual({ padding: "1px 8px", corners: "4px", weight: mark.weight ?? "500", size: `${mark.size}px`, lines: 1.5, spread: "normal", capitals: "none", wrap: "nowrap" });
+      if (mark.ink) expect(color, `${name}: its colour`).toBe(await token(page, mark.ink));
+      if (mark.least) expect(width, `${name}: its width`).toBe(mark.least);
+    }
+  });
+}
+
+test("every kind of job is as wide as the next, with wider letters too", async ({ page }) => {
+  await page.goto("/agents");
+  const names = page.locator("#probe .kind-chip");
+  const widths = () => page.evaluate(() => {
+    document.getElementById("probe")?.remove();
+    const box = document.createElement("div");
+    box.id = "probe";
+    const kindChip = (window as unknown as { kindChip: (kind: string) => string }).kindChip;
+    box.innerHTML = ["chat", "scheduled_task", "watcher", "gardener_drain", "capture", "research", "digest", "factcheck", "extractor", "profile", "work_map", "decision_triage"].map(kindChip).join("");
+    document.body.append(box);
+    return [...box.children].map((e) => e.getBoundingClientRect().width);
+  });
+  expect(new Set(await widths())).toEqual(new Set([84]));
+  await expect(names).toHaveText(["Chat", "Task", "Watcher", "Gardener", "Capture", "Research", "Digest", "Fact check", "Extractor", "Profile", "Work map", "Triage"]);
+  await page.addStyleTag({ content: WIDER });
+  expect(new Set(await widths())).toEqual(new Set([84]));
+});
+
+test("a solid mark can be read in every theme", async ({ page }) => {
+  const themes = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
+  for (const [url, marks] of Object.entries(MARKS)) {
+    const solid = marks.filter((m) => m.ink === "--bg-panel");
+    if (!solid.length) continue;
+    await page.goto(url);
+    for (const mark of solid) for (const theme of themes) {
+      await put(page, mark);
+      await page.evaluate(([base, palette]) => {
+        document.documentElement.dataset.theme = base;
+        if (palette) document.documentElement.dataset.palette = palette;
+        else delete document.documentElement.dataset.palette;
+      }, theme);
+      expect(await contrastOf(page.locator("#probe span")), `${url} .${mark.cls} in ${theme.join(" ")}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+test("a page's title has one size, and is whole on a small phone", async ({ page }) => {
+  const pages: [string, string][] = [
+    ...["/agents", "/models", "/indexing", "/traces", "/logs", "/search"].map((url): [string, string] => [url, ".pghdr-title"]),
+    ["/plans", ".pb h1"], ["/answer-checks", ".ac-page h2"], ["/serena", ".page-header h1"], ["/wiki/gardener", ".gard-head h1"],
+    ["/summaries", ".sum-page-head h2"], ["/summaries/discover", ".dsc-head h2"], ["/summaries/prompts", ".pm-head h2"],
+    ["/jira", ".ja h1"],
+  ];
+  for (const [url, selector] of pages) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const title = page.locator(selector).first();
+    for (const [width, size] of [[1440, "24px"], [320, "20px"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      const seen = await title.evaluate((e) => {
+        const s = getComputedStyle(e), r = e.getBoundingClientRect();
+        return { size: s.fontSize, weight: s.fontWeight, whole: e.scrollWidth <= e.clientWidth + 1 && r.left >= 0 && r.right <= document.documentElement.clientWidth };
+      });
+      expect(seen, `${url} at ${width} px`).toEqual({ size, weight: "650", whole: true });
+    }
+  }
+});

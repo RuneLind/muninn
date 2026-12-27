@@ -1,25 +1,17 @@
 /**
- * Status chips (dashboard redesign, PR 1) — the one unified chip vocabulary for
- * `/agents`, `/models` and `/indexing`, replacing the per-page badge zoos.
+ * The marks `/status`, `/agents`, `/models` and `/indexing` share. Their shape is
+ * `MARK` and their CSS is in SHARED_STYLES (`shared-styles.ts`).
+ *   - attention («Stale»): only when something is wrong
+ *   - origin / routing: the full 11-value {@link Origin} union
+ *   - the kind of a job: {@link JOB_KINDS}, one width for all
+ *   - run status: a dot and a word, which is no mark
  *
- * Four families, all sharing the 9px chip geometry (see `.dchip` / `.kind-chip`
- * / `.run-status` in SHARED_STYLES):
- *   - attention (STALE)         — shown ONLY when something is wrong
- *   - origin / routing          — the FULL 11-value {@link Origin} union
- *   - job-kind (WATCHER/TASK/…) — fixed 68px, centered
- *   - run-status               — 7px dot + lowercase text (not a pill)
- *
- * The CSS lives centrally in `shared-styles.ts`, so `statusChipsStyles()` returns
- * "" (kept for the three-export convention). Pages render chips either server-side
- * via the pure helpers below, or client-side via the globals installed by
- * `statusChipsScript()`.
- *
- * The `ORIGIN_CHIP_CLASS` record is typed `Record<Origin, string>` so the
- * compiler enforces that every origin the runtime can emit has a chip class —
- * this is the "chip class map, exported once" that `/models` migrates onto in a
- * later PR (dropping its local `.chip-*` definitions).
+ * Pages write them with the server helpers below or with the globals
+ * `statusChipsScript()` installs. `ORIGIN_CHIP_CLASS` and `JOB_KINDS` are typed
+ * by the union they name, so the compiler asks for a new value.
  */
 
+import type { AgentKind } from "../../../observability/agent-status.ts";
 import type { Origin } from "../../models-overview.ts";
 
 /** Origin → chip modifier class. Exhaustive over the 11-value Origin union. */
@@ -37,22 +29,20 @@ export const ORIGIN_CHIP_CLASS: Record<Origin, string> = {
   none: "dchip-none",
 };
 
-/** AgentKind chip label → chip modifier class. Unknown kinds fall back to task.
- *  The first four are the design-canonical job kinds; the rest are the remaining
- *  AgentKinds the `/agents` page emits (see shared-styles `.kind-*`). */
-export const KIND_CHIP_CLASS: Record<string, string> = {
-  WATCHER: "kind-watcher",
-  TASK: "kind-task",
-  CAPTURE: "kind-capture",
-  DIGEST: "kind-digest",
-  FACTCHECK: "kind-factcheck",
-  CHAT: "kind-chat",
-  GARDENER: "kind-gardener",
-  RESEARCH: "kind-research",
-  EXTRACTOR: "kind-extractor",
-  PROFILE: "kind-profile",
-  WORKMAP: "kind-digest",
-  TRIAGE: "kind-digest",
+/** The kind of a job as muninn stores it → the word on its mark, and its colour. */
+export const JOB_KINDS: Record<AgentKind, { name: string; cls: string }> = {
+  chat: { name: "Chat", cls: "kind-chat" },
+  scheduled_task: { name: "Task", cls: "kind-task" },
+  watcher: { name: "Watcher", cls: "kind-watcher" },
+  gardener_drain: { name: "Gardener", cls: "kind-gardener" },
+  capture: { name: "Capture", cls: "kind-capture" },
+  research: { name: "Research", cls: "kind-research" },
+  digest: { name: "Digest", cls: "kind-digest" },
+  factcheck: { name: "Fact check", cls: "kind-factcheck" },
+  extractor: { name: "Extractor", cls: "kind-extractor" },
+  profile: { name: "Profile", cls: "kind-profile" },
+  work_map: { name: "Work map", cls: "kind-digest" },
+  decision_triage: { name: "Triage", cls: "kind-digest" },
 };
 
 /**
@@ -80,16 +70,9 @@ export function originChipHtml(origin: Origin): string {
   return `<span class="dchip ${ORIGIN_CHIP_CLASS[origin]}">${origin}</span>`;
 }
 
-/** Server-side attention chip (default label STALE). */
-export function attentionChipHtml(label = "STALE"): string {
+/** Server-side attention chip (default label «Stale»). */
+export function attentionChipHtml(label = "Stale"): string {
   return `<span class="dchip dchip-attn">${escapeHtml(label)}</span>`;
-}
-
-/** Server-side job-kind chip (fixed 68px). `kind` is the uppercase label. */
-export function kindChipHtml(kind: string): string {
-  const upper = String(kind).toUpperCase();
-  const cls = KIND_CHIP_CLASS[upper] ?? "kind-task";
-  return `<span class="kind-chip ${cls}">${escapeHtml(upper)}</span>`;
 }
 
 /** Server-side run-status (7px dot + lowercase text). */
@@ -109,9 +92,10 @@ export function statusChipsStyles(): string {
  * import, so `runStatusChip` differs by design — the server `runStatusHtml`
  * takes a resolved {@link RunStatusTone}, whereas the client maps a RAW run
  * status (as emitted by huginn's indexing ledger) onto a tone. Globals:
- *   - `originChip(origin)` — origin lowercased, rendered uppercase via CSS
- *   - `attentionChip(label)` — default "STALE"
- *   - `kindChip(kind)` — uppercased, fixed 68px
+ *   - `originChip(origin)` — origin lowercased
+ *   - `attentionChip(label)` — default «Stale»
+ *   - `kindChip(kind)` — takes the kind as muninn stores it; no kind is a chat,
+ *       and one missing from {@link JOB_KINDS} is written as a word, in grey
  *   - `runStatusChip(status, text)` — full 7-status vocabulary:
  *       succeeded/success → run-success (green)
  *       degraded          → run-warning (amber; degraded is NEVER success)
@@ -125,8 +109,7 @@ export function statusChipsScript(): string {
     if (!window.__statusChips) {
       window.__statusChips = true;
       var _e = window.esc || function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
-      var KIND = { WATCHER:'kind-watcher', TASK:'kind-task', CAPTURE:'kind-capture', DIGEST:'kind-digest',
-        FACTCHECK:'kind-factcheck', CHAT:'kind-chat', GARDENER:'kind-gardener', RESEARCH:'kind-research', EXTRACTOR:'kind-extractor', PROFILE:'kind-profile', WORKMAP:'kind-digest', TRIAGE:'kind-digest' };
+      var KINDS = ${JSON.stringify(JOB_KINDS)};
       var RUN_TONE = {
         succeeded:'run-success', success:'run-success',
         degraded:'run-warning', warning:'run-warning', stale:'run-warning',
@@ -140,11 +123,12 @@ export function statusChipsScript(): string {
         return '<span class="dchip dchip-' + _e(o) + '">' + _e(o) + '</span>';
       };
       window.attentionChip = function(label){
-        return '<span class="dchip dchip-attn">' + _e(label || 'STALE') + '</span>';
+        return '<span class="dchip dchip-attn">' + _e(label || 'Stale') + '</span>';
       };
       window.kindChip = function(kind){
-        var k = String(kind || '').toUpperCase();
-        return '<span class="kind-chip ' + (KIND[k] || 'kind-task') + '">' + _e(k) + '</span>';
+        var word = String(kind || 'chat').replace(/_/g, ' ');
+        var k = Object.hasOwn(KINDS, kind || 'chat') ? KINDS[kind || 'chat'] : { name: word.charAt(0).toUpperCase() + word.slice(1), cls: '' };
+        return '<span class="kind-chip ' + k.cls + '">' + _e(k.name) + '</span>';
       };
       window.runStatusChip = function(status, text){
         var s = String(status || '').toLowerCase();

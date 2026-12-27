@@ -1,4 +1,6 @@
 /** Tooltip — shared hover tooltip with delay and viewport-aware positioning */
+import { MARK } from "../shared-styles.ts";
+
 export function tooltipStyles(): string {
   return `
     #tooltip {
@@ -22,22 +24,12 @@ export function tooltipStyles(): string {
     }
     .tip-label {
       color: var(--text-faint);
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
     }
     .tip-value {
       color: var(--text-tertiary);
     }
-    .tip-badge {
-      display: inline-block;
-      font-size: 9px;
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-weight: 600;
-      text-transform: uppercase;
-      vertical-align: middle;
-    }
+    .tip-badge { ${MARK} display: inline-block; font-size: 11px; vertical-align: middle; }
     .tip-badge.active { background: var(--tint-success); color: var(--ink-success); }
     .tip-badge.completed { background: var(--tint-purple); color: var(--accent); }
     .tip-badge.cancelled { background: var(--tint-neutral); color: var(--text-dim); }

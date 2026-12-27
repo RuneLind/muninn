@@ -5,7 +5,7 @@ import { authMode } from "../../auth/policy.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { escJsonScript } from "../../utils/escape-html.ts";
 import { answerChecksLabel } from "./components/site-nav.ts";
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 
 export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 
@@ -124,7 +124,7 @@ export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile 
   <style>
     ${SHARED_STYLES}
     .ac-page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
-    .ac-page h2 { font-size: 20px; margin: 0 0 4px; color: var(--text-primary); }
+    .ac-page h2 { ${PAGE_TITLE} margin: 0 0 4px; }
     .ac-page h3 { font-size: 14px; margin: 0 0 10px; color: var(--text-primary); }
     .ac-intro { font-size: 13px; line-height: 1.5; color: var(--text-muted); margin: 0 0 14px; max-width: 70ch; }
     .ac-period { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
@@ -142,7 +142,7 @@ export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile 
     .ac-red { background: var(--bg-panel); border: 1px solid var(--border-primary); border-left: 3px solid var(--status-error); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
     .ac-meta { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; overflow-wrap: anywhere; }
     .ac-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px 20px; margin-bottom: 10px; }
-    .ac-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); margin-bottom: 2px; }
+    .ac-label { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 2px; }
     .ac-text { font-size: 13.5px; line-height: 1.5; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
     .ac-open { margin-top: 12px; display: grid; gap: 10px; }
     .ac-open .ac-gone, .ac-note { font-size: 13px; color: var(--text-muted); }

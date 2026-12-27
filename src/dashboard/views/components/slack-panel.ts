@@ -1,4 +1,6 @@
 /** Slack analytics panel — message stats, platform breakdown, user drill-down */
+import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+
 export function slackPanelStyles(): string {
   return `
     .slack-summary {
@@ -14,12 +16,9 @@ export function slackPanelStyles(): string {
       border-radius: 6px;
     }
     .slack-stat-value { font-size: 20px; font-weight: 700; color: var(--text-primary); }
-    .slack-stat-label { font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+    .slack-stat-label { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
     .slack-section-title {
-      font-size: 11px;
-      color: var(--text-faint);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      ${SECTION_TITLE}
       padding: 8px 12px 4px;
     }
     .slack-breakdown {
@@ -34,13 +33,7 @@ export function slackPanelStyles(): string {
       border-bottom: 1px solid var(--bg-surface);
     }
     .slack-breakdown-row:last-child { border-bottom: none; }
-    .slack-platform-badge {
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-weight: 600;
-      text-transform: uppercase;
-    }
+    .slack-platform-badge { ${MARK} font-size: 11px; }
     .slack-platform-badge.slack_dm { background: var(--tint-info); color: var(--ink-info); }
     .slack-platform-badge.slack_channel { background: var(--tint-success); color: var(--ink-success); }
     .slack-platform-badge.slack_assistant { background: var(--tint-magenta); color: var(--ink-magenta); }
@@ -93,8 +86,7 @@ export function slackPanelStyles(): string {
     }
     .slack-msg-role {
       font-weight: 600;
-      text-transform: uppercase;
-      font-size: 10px;
+      font-size: 12px;
       padding: 1px 5px;
       border-radius: 3px;
     }
@@ -176,7 +168,7 @@ export function slackPanelScript(): string {
 
       const usersHtml = data.users.map(u => {
         const memCount = u.personalMemories + u.sharedMemories;
-        const badge = u.primaryPlatform ? '<span class="slack-platform-badge ' + escapeAttr(u.primaryPlatform) + '" style="font-size:9px">' + escapeHtml(platformLabel[u.primaryPlatform] || u.primaryPlatform) + '</span>' : '';
+        const badge = u.primaryPlatform ? '<span class="slack-platform-badge ' + escapeAttr(u.primaryPlatform) + '">' + escapeHtml(platformLabel[u.primaryPlatform] || u.primaryPlatform) + '</span>' : '';
         const tipData = JSON.stringify({ type: 'user', platform: u.primaryPlatform || 'slack', messageCount: u.messageCount, lastActive: timeAgo(u.lastSeen) });
         return '<div class="slack-user-item" data-user-id="' + escapeAttr(u.userId) + '" data-username="' + escapeAttr(u.username) + '" data-tip=\\'' + escapeAttr(tipData) + '\\'>' +
           '<span class="slack-user-name">' + escapeHtml(u.username) + '</span>' +

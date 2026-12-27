@@ -1,4 +1,6 @@
 /** Traces list — table of trace rows with status badges and token info */
+import { MARK } from "../shared-styles.ts";
+
 export function tracesListStyles(): string {
   return `
     /* Trace List */
@@ -11,11 +13,9 @@ export function tracesListStyles(): string {
     .trace-table th {
       text-align: left;
       padding: 10px 12px;
-      color: var(--text-dim);
+      color: var(--text-muted);
       font-weight: 500;
-      text-transform: uppercase;
-      font-size: 11px;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       border-bottom: 1px solid var(--border-primary);
     }
     .trace-table td {
@@ -27,15 +27,9 @@ export function tracesListStyles(): string {
     .trace-table tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
     .trace-table tr.expanded { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
+    .badge { ${MARK} display: inline-block; font-size: 12px; }
     .badge-ok { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--ink-success); }
-    .badge-error { background: color-mix(in srgb, var(--status-error) 15%, transparent); color: var(--ink-error); }
+    .badge-error { background: var(--status-error); color: var(--bg-panel); }
     .badge-name { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
 
@@ -44,10 +38,10 @@ export function tracesListStyles(): string {
     .backend-cell { font-size: 12px; color: var(--text-muted); }
     .backend-connector { color: var(--accent-light); font-weight: 500; }
     .backend-model { color: var(--text-dim); }
-    .badge-quiet { background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted); font-weight: 400; }
+    .badge-quiet { background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted); }
     /* Work-unit naming on scheduler ticks */
-    .badge-unit { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-muted); font-weight: 400; margin-left: 4px; }
-    .tick-hint { color: var(--text-muted); font-size: 11px; margin-left: 6px; text-transform: uppercase; letter-spacing: 0.4px; }
+    .badge-unit { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-muted); margin-left: 4px; }
+    .tick-hint { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
 
     .empty { color: var(--text-faint); text-align: center; padding: 40px; font-size: 14px; }
   `;

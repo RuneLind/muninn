@@ -1,5 +1,5 @@
 import { VERTEX_NOTE_TEXT } from "../models-overview.ts";
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { pageHeaderHtml, pageHeaderScript, pageHeaderStyles } from "./components/page-header.ts";
@@ -70,8 +70,8 @@ export async function renderModelsPage(): Promise<string> {
     .bc-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .bc-name { font-size: 15px; font-weight: 600; color: var(--text-primary); }
     .bc-conn {
-      font-size: 11px; color: var(--text-soft); background: var(--bg-surface);
-      border: 1px solid var(--border-primary); padding: 2px 8px; border-radius: 6px; white-space: nowrap;
+      ${MARK} font-size: 11px; color: var(--text-soft); background: var(--bg-surface);
+      border: 1px solid var(--border-primary);
     }
     .ghost-btn {
       background: transparent; border: 1px solid var(--border-secondary); color: var(--text-muted);
@@ -85,7 +85,7 @@ export async function renderModelsPage(): Promise<string> {
       display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
       padding: 7px 0; border-bottom: 1px solid var(--border-subtle);
     }
-    .bc-flabel { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; flex-shrink: 0; }
+    .bc-flabel { font-size: 12px; color: var(--text-dim); flex-shrink: 0; }
     .bc-fval { display: flex; align-items: center; gap: 7px; min-width: 0; }
     .bc-fval code { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -109,13 +109,13 @@ export async function renderModelsPage(): Promise<string> {
     .chain-row.win .chain-text .cv { color: var(--text-primary); }
     .chain-text .cd { color: var(--text-faint); }
     .chain-wins {
-      font-size: 9px; font-weight: 700; letter-spacing: 0.5px; padding: 1px 6px; border-radius: 8px;
+      font-size: 12px; font-weight: 500; padding: 1px 6px; border-radius: 8px;
       background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); flex-shrink: 0;
     }
 
     /* Seen-in-traces section. */
     .bc-seen { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--border-primary); }
-    .bc-seen-label { font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-dim); font-weight: 600; margin-bottom: 7px; }
+    .bc-seen-label { font-size: 12px; color: var(--text-dim); font-weight: 600; margin-bottom: 7px; }
     .seen-rows { display: flex; flex-direction: column; gap: 4px; }
     .seen-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
     .seen-kind { color: var(--text-dim); width: 36px; flex-shrink: 0; }
@@ -136,7 +136,7 @@ export async function renderModelsPage(): Promise<string> {
       display: flex; flex-direction: column; gap: 10px;
     }
     .editor-fld { display: flex; flex-direction: column; gap: 3px; }
-    .editor-fld label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-dim); }
+    .editor-fld label { font-size: 12px; color: var(--text-dim); }
     .m-select, .m-input {
       background: var(--bg-surface); border: 1px solid var(--border-primary); color: var(--text-primary);
       font-size: 12px; padding: 4px 7px; border-radius: 5px; font-family: inherit; width: 100%;
@@ -253,7 +253,7 @@ export async function renderModelsPage(): Promise<string> {
       display: grid; grid-template-columns: minmax(280px, 2fr) minmax(150px, 1fr) minmax(180px, 1.2fr) minmax(140px, 1fr);
       gap: 14px; align-items: start; padding: 10px 16px;
     }
-    .pl-head { border-bottom: 1px solid var(--border-primary); font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-faint); }
+    .pl-head { border-bottom: 1px solid var(--border-primary); font-size: 12px; font-weight: 500; color: var(--text-muted); }
     .pl-row { border-bottom: 1px solid var(--border-subtle); }
     .pl-row:last-child { border-bottom: none; }
     .pl-job { font-size: 13px; color: var(--text-secondary); }
@@ -266,14 +266,10 @@ export async function renderModelsPage(): Promise<string> {
 
     /* Live runtime chips (hand-mirror of models-runtime.ts). */
     .rt-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-    .rt-chip {
-      display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 10px;
-      font-size: 10px; font-weight: 600; letter-spacing: 0.2px; white-space: nowrap;
-    }
+    .rt-chip { ${MARK} display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
     .rt-chip.rt-run { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     .rt-chip.rt-run .pulse-dot { width: 7px; height: 7px; background: var(--status-success); }
     .rt-chip.rt-next { background: color-mix(in srgb, var(--status-warning) 14%, transparent); color: var(--ink-warning); }
-    .rt-chip.rt-last { background: var(--tint-neutral); color: var(--text-muted); font-weight: 500; }
 
     /* Toast (unchanged behavior). */
     .toast {
@@ -618,7 +614,7 @@ export async function renderModelsPage(): Promise<string> {
       return (chain || []).map(function (c) {
         var val = c.value != null ? '<span class="cv">' + esc(c.value) + '</span>' : '<span class="empty">unset</span>';
         var det = c.detail ? ' <span class="cd">(' + esc(c.detail) + ')</span>' : '';
-        var wins = c.wins ? '<span class="chain-wins">WINS</span>' : '';
+        var wins = c.wins ? '<span class="chain-wins">Wins</span>' : '';
         return '<div class="chain-row' + (c.wins ? ' win' : '') + '">' +
           '<span class="chain-dot"></span>' +
           '<span class="chain-text">' + esc(c.label) + ' — ' + val + det + '</span>' + wins +

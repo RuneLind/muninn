@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { escHtml, escJsonScript } from "./components/escape.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { planBoardClientScript } from "./components/plan-board-client.ts";
@@ -237,7 +237,7 @@ const PLAN_BOARD_STYLES = `
     }
     .pb code { font-family: var(--pb-mono); font-size: 12px; color: var(--pb-ink-2); }
     .pb button { font: inherit; color: inherit; cursor: pointer; }
-    .pb h1 { font-size: 21px; font-weight: 600; color: var(--pb-ink); }
+    .pb h1 { ${PAGE_TITLE} }
 
     .pb-mast .pb-sub { color: var(--pb-muted); font-size: 12.5px; max-width: 96ch; margin-top: 6px; line-height: 1.5; }
 
@@ -257,11 +257,11 @@ const PLAN_BOARD_STYLES = `
     .pb-meters {
       display: grid; gap: 1px; background: var(--pb-line-soft);
       grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-      border: 1px solid var(--pb-line); border-radius: var(--pb-r); overflow: hidden; margin: 16px 0 0;
+      border: 1px solid var(--pb-line); border-radius: 12px; overflow: hidden; margin: 16px 0 0;
     }
     .pb-meter { background: var(--pb-surface); padding: 11px 14px 12px; }
-    .pb-meter .pb-k { font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--pb-faint); font-weight: 600; }
-    .pb-meter .pb-v { font-family: var(--pb-mono); font-size: 20px; font-weight: 600; margin-top: 3px; display: flex; align-items: baseline; gap: 5px; color: var(--pb-ink); }
+    .pb-meter .pb-k { font-size: 12px; color: var(--pb-muted); }
+    .pb-meter .pb-v { font-size: 20px; font-weight: 600; letter-spacing: -.01em; margin-top: 2px; display: flex; align-items: baseline; gap: 5px; color: var(--pb-ink); }
     .pb-meter .pb-v small { font-family: inherit; font-size: 11.5px; font-weight: 500; color: var(--pb-muted); }
     .pb-meter .pb-n { font-size: 11.5px; color: var(--pb-muted); margin-top: 2px; }
 
@@ -271,7 +271,7 @@ const PLAN_BOARD_STYLES = `
       padding: 13px 0 12px; border-bottom: 1px solid var(--pb-line); margin-top: 12px;
     }
     .pb-ctl { display: flex; align-items: center; gap: 7px; }
-    .pb-lab { font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--pb-faint); font-weight: 600; }
+    .pb-lab { font-size: 12px; color: var(--pb-faint); font-weight: 600; }
     .pb-chips { display: flex; flex-wrap: wrap; gap: 5px; }
     .pb-chip {
       border: 1px solid var(--pb-line); background: var(--pb-surface); color: var(--pb-ink-2);
@@ -309,7 +309,7 @@ const PLAN_BOARD_STYLES = `
     /* ---- draft note ----------------------------------------------------- */
     .pb-draft { display: none; align-items: center; gap: 10px; margin-top: 10px; font-size: 12.5px; color: var(--pb-muted); }
     .pb-draft.pb-visible { display: flex; flex-wrap: wrap; }
-    .pb-draft-pill { font-size: 10px; font-family: var(--pb-mono); color: var(--ink-warning); border: 1px solid var(--status-warning); border-radius: 3px; padding: 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+    .pb-draft-pill { font-size: 12px; font-family: var(--pb-mono); color: var(--ink-warning); border: 1px solid var(--status-warning); border-radius: 3px; padding: 0 4px; }
     .pb-discard { border: 1px solid var(--pb-line); background: var(--pb-surface-2); border-radius: 5px; padding: 3px 10px; font-size: 12px; color: var(--pb-muted); }
     .pb-discard:hover { border-color: var(--pb-accent); color: var(--pb-accent-ink); }
 
@@ -330,7 +330,7 @@ const PLAN_BOARD_STYLES = `
       flex-wrap: wrap; row-gap: 4px;
     }
     .pb-swatch { width: 8px; height: 8px; border-radius: 2px; background: var(--pb-tone); flex: none; }
-    .pb-name { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--pb-tone-ink); }
+    .pb-name { font-size: 14px; font-weight: 600; color: var(--pb-tone-ink); }
     /* The count's is the ONE auto margin in this header — everything else sits
        with the column's own labels, in DOM order. Two autos split the free
        space between them, and the difference came out of the neighbours: on a
@@ -423,10 +423,10 @@ const PLAN_BOARD_STYLES = `
     }
     .pb-db { overflow-y: auto; padding: 16px 20px 28px; display: flex; flex-direction: column; gap: 16px; }
     .pb-desc { font-size: 13px; color: var(--text-secondary); }
-    .pb-sec > h3 { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 700; margin-bottom: 7px; }
+    .pb-sec > h3 { ${SECTION_TITLE} margin-bottom: 7px; }
     .pb-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 1px; background: var(--border-subtle); border: 1px solid var(--border-primary); border-radius: 8px; overflow: hidden; }
     .pb-kv > div { background: var(--bg-panel); padding: 7px 10px; }
-    .pb-kv .pb-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); font-weight: 600; }
+    .pb-kv .pb-k { font-size: 12px; color: var(--text-muted); }
     .pb-kv .pb-v { font-family: var(--pb-mono); font-size: 15px; font-weight: 600; margin-top: 1px; color: var(--text-primary); }
     .pb-basis { font-size: 12px; color: var(--text-muted); margin-top: 7px; }
     .pb-note { font-size: 12.5px; color: var(--text-secondary); background: var(--bg-surface); border: 1px solid var(--border-primary); border-left: 3px solid var(--pb-tone); border-radius: 5px; padding: 8px 11px; }
@@ -451,7 +451,7 @@ const PLAN_BOARD_STYLES = `
     /* ---- footer --------------------------------------------------------- */
     .pb-foot { color: var(--pb-muted); font-size: 12px; margin-top: 8px; }
     .pb-fgrid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); border-top: 1px solid var(--pb-line); padding-top: 14px; }
-    .pb-foot h3 { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--pb-faint); font-weight: 700; margin-bottom: 5px; }
+    .pb-foot h3 { ${SECTION_TITLE} margin-bottom: 5px; }
     .pb-foot ul { margin: 0; padding-left: 16px; }
     .pb-foot li { margin-bottom: 4px; }
 

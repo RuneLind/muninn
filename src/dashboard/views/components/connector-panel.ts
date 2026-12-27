@@ -1,4 +1,5 @@
 /** Connector admin panel — CRUD for AI connector configurations */
+import { MARK } from "../shared-styles.ts";
 
 export function connectorPanelStyles(): string {
   return `
@@ -57,13 +58,7 @@ export function connectorPanelStyles(): string {
       line-height: 1.4;
     }
     .connector-card-desc:empty { display: none; }
-    .connector-type-badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
+    .connector-type-badge { ${MARK} display: inline-block; font-size: 12px; }
     .connector-type-badge.claude-cli {
       background: color-mix(in srgb, var(--status-info) 15%, transparent);
       color: var(--ink-info);
@@ -85,9 +80,7 @@ export function connectorPanelStyles(): string {
     }
     .connector-field-label {
       color: var(--text-dim);
-      text-transform: uppercase;
-      font-size: 10px;
-      letter-spacing: 0.5px;
+      font-size: 12px;
     }
     .connector-field-value {
       color: var(--text-secondary);
@@ -164,10 +157,8 @@ export function connectorPanelStyles(): string {
     }
     .connector-form-group label {
       display: block;
-      font-size: 11px;
+      font-size: 12px;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       margin-bottom: 4px;
     }
     .connector-form-group input,

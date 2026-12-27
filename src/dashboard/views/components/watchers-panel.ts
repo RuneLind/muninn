@@ -1,14 +1,9 @@
 /** Watchers panel — data setter only (rendering handled by automation-panel.ts) + feed filter */
+import { MARK } from "../shared-styles.ts";
+
 export function watchersPanelStyles(): string {
   return `
-    .watcher-badge {
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-weight: 600;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
+    .watcher-badge { ${MARK} font-size: 11px; }
     .watcher-badge.email { background: var(--tint-info); color: var(--ink-info); }
     .watcher-badge.calendar { background: var(--tint-magenta); color: var(--ink-magenta); }
     .watcher-badge.github { background: var(--island-success); color: #4ade80; }

@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { markdownContentStyles } from "./components/doc-panel.ts";
 import { escHtml } from "./components/escape.ts";
 import { jiraArchiveClientScript } from "./components/jira-archive-client.ts";
@@ -186,7 +186,7 @@ const JIRA_ARCHIVE_STYLES = `
       padding: 18px 24px 48px;
       color: var(--ja-ink-2);
     }
-    .ja h1 { font-size: 21px; font-weight: 600; color: var(--ja-ink); }
+    .ja h1 { ${PAGE_TITLE} }
     .ja code { font-family: var(--ja-mono); font-size: 12px; color: var(--ja-ink-2); }
     .ja button { font: inherit; color: inherit; cursor: pointer; }
     .ja-sub { color: var(--ja-muted); font-size: 12.5px; max-width: 100ch; margin-top: 6px; line-height: 1.5; }

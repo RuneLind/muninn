@@ -12,6 +12,8 @@
  * (summary-tiles.ts / status-chips.ts). The live data is wired in connection.ts:
  * this file owns the render functions, connection.ts owns the SSE + fetches.
  */
+import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+
 export function overviewSectionStyles(): string {
   return `
     /* --- Home two-column layout --------------------------------------------- */
@@ -34,8 +36,7 @@ export function overviewSectionStyles(): string {
       display: flex; align-items: center; gap: 10px;
     }
     .home-card-title {
-      font-size: 12px; font-weight: 600; color: var(--text-muted);
-      text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap;
+      ${SECTION_TITLE} white-space: nowrap;
     }
     .home-card-sub { font-size: 11px; color: var(--text-faint); }
     .home-card-link {
@@ -54,7 +55,6 @@ export function overviewSectionStyles(): string {
       border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;
     }
     .now-run-top { display: flex; align-items: center; gap: 9px; }
-    .now-run .kind-chip { width: auto; }
     .now-dot {
       width: 9px; height: 9px; border-radius: 50%; background: var(--status-success);
       position: relative; flex-shrink: 0;
@@ -80,7 +80,6 @@ export function overviewSectionStyles(): string {
     .un-node2 { width: 7px; height: 7px; border-radius: 50%; background: var(--border-secondary);
       flex-shrink: 0; margin: 0 1px; }
     .un-node2.soon { background: var(--status-success); }
-    .un-row2 .kind-chip { flex-shrink: 0; }
     .un-name2 { font-size: 12.5px; color: var(--text-tertiary); flex: 1; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap; }
     .un-when2 { font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -88,8 +87,8 @@ export function overviewSectionStyles(): string {
 
     /* --- Attention card ----------------------------------------------------- */
     .attn-count {
-      display: inline-flex; align-items: center; font-size: 9px; font-weight: 700;
-      letter-spacing: 0.5px; padding: 1px 7px; border-radius: 9px; line-height: 1.7;
+      display: inline-flex; align-items: center; font-size: 12px; font-weight: 600;
+      padding: 0 7px; border-radius: 9px; line-height: 1.7;
       background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning);
     }
     .attn-row { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-size: 12.5px; }
@@ -134,8 +133,8 @@ export function overviewSectionStyles(): string {
       color: var(--accent-light); background: color-mix(in srgb, var(--accent) 15%, transparent);
       border-color: color-mix(in srgb, var(--accent) 40%, transparent);
     }
-    .live-badge { display: flex; align-items: center; gap: 6px; font-size: 11px;
-      color: var(--ink-success); font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
+    .live-badge { display: flex; align-items: center; gap: 6px; font-size: 12px;
+      color: var(--ink-success); font-weight: 500; }
     .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-success);
       animation: pulse-ring 2.4s ease-in-out infinite; }
 
@@ -164,20 +163,19 @@ export function overviewSectionStyles(): string {
     .event.feed-dim { opacity: 0.15; }
     .event-time { color: var(--text-faint); font-size: 11px; font-family: ui-monospace, Menlo, monospace;
       white-space: nowrap; min-width: 40px; padding-top: 1px; }
-    .event-badge { font-size: 10px; padding: 1px 6px; border-radius: 3px; font-weight: 600;
-      white-space: nowrap; min-width: 30px; text-align: center; height: fit-content; }
+    .event-badge { ${MARK} min-width: 40px; height: fit-content; font-size: 11px; font-weight: 600; text-align: center; }
     .type-message_in .event-badge  { background: var(--tint-info);    color: var(--ink-info); }
     .type-message_out .event-badge { background: var(--tint-success); color: var(--ink-success); }
-    .type-error .event-badge       { background: var(--tint-error);   color: var(--ink-error); }
+    .type-error .event-badge       { background: var(--status-error); color: var(--bg-panel); }
     .type-system .event-badge      { background: var(--tint-warning); color: var(--ink-warning); }
     .event-main { flex: 1; min-width: 0; }
     .event-text { color: var(--text-soft); word-break: break-word; white-space: pre-wrap; }
     .event-timing { font-size: 10.5px; color: var(--text-faint); font-family: ui-monospace, Menlo, monospace;
       margin-top: 2px; }
     .event-timing .t-val { color: var(--accent-muted); }
-    .event-bot { font-size: 10px; color: var(--text-faint); padding: 1px 6px; border-radius: 3px;
+    .event-bot { ${MARK} font-size: 11px; color: var(--text-faint);
       background: color-mix(in srgb, var(--status-warning) 8%, transparent);
-      border: 1px solid color-mix(in srgb, var(--status-warning) 15%, transparent); white-space: nowrap;
+      border: 1px solid color-mix(in srgb, var(--status-warning) 15%, transparent);
       height: fit-content; }
     .event-meta { color: var(--text-faint); font-size: 11px; white-space: nowrap; }
   `;
@@ -301,11 +299,6 @@ export function overviewSectionScript(): string {
       chat: 'Chat', scheduled_task: 'Task', watcher: 'Watcher', gardener_drain: 'Gardener',
       capture: 'Capture', research: 'Research', digest: 'Wiki digest', extractor: 'Extractor', profile: 'Profile'
     };
-    var KIND_SHORT_OV = {
-      chat: 'Chat', scheduled_task: 'Task', watcher: 'Watcher', gardener_drain: 'Gardener',
-      capture: 'Capture', research: 'Research', digest: 'Digest', extractor: 'Extractor', profile: 'Profile'
-    };
-    function kindChipOv(kind) { return kindChip(KIND_SHORT_OV[kind] || kind || 'chat'); }
     function matchesBotOv(bot) { return !selectedBot || bot === selectedBot; }
 
     function fmtUntilOv(ts) {
@@ -338,7 +331,7 @@ export function overviewSectionScript(): string {
       return '<div class="now-run">' +
         '<div class="now-run-top">' +
           '<span class="now-dot"></span>' +
-          kindChipOv(kind) +
+          kindChip(kind) +
           '<span class="now-run-name" title="' + escapeAttr(name) + '">' + esc(name) + '</span>' +
           '<span class="now-run-elapsed" data-now-elapsed data-start="' + r.startedAt + '">' + fmtMs(Date.now() - r.startedAt) + '</span>' +
         '</div>' +
@@ -355,7 +348,7 @@ export function overviewSectionScript(): string {
         : esc(u.name);
       return '<div class="un-row2">' +
         '<span class="un-node2' + (soon ? ' soon' : '') + '"></span>' +
-        kindChipOv(u.kind) +
+        kindChip(u.kind) +
         '<span class="un-name2">' + nameHtml + '</span>' +
         '<span class="un-when2' + (soon ? ' soon' : '') + '">' + esc(when) + '</span>' +
       '</div>';

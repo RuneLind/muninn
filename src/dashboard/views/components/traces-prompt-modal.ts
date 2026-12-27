@@ -219,9 +219,8 @@ export function tracesPromptModalStyles(): string {
     .conv-message-user { border-left: 3px solid #60a5fa; background: rgba(96,165,250,0.05); }
     .conv-message-assistant { border-left: 3px solid #c084fc; background: rgba(192,132,252,0.05); }
     .conv-message-label {
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
       margin-bottom: 2px;
     }
     .conv-message-user .conv-message-label { color: #60a5fa; }

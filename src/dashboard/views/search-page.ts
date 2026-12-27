@@ -2,7 +2,8 @@ import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { docPanelStyles, docPanelHtml, docPanelScript } from "./components/doc-panel.ts";
 import { MARKED_SCRIPT } from "./components/marked-script.ts";
-import { searchStatsStyles, searchStatsHtml, searchStatsScript } from "./components/search-stats.ts";
+import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
+import { searchStatsHtml, searchStatsScript } from "./components/search-stats.ts";
 import { searchFormStyles, searchFormHtml, searchFormScript } from "./components/search-form.ts";
 import { searchResultsStyles, searchResultsHtml, searchResultsScript } from "./components/search-results.ts";
 import { searchSwitchHtml, searchSwitchStyles, slidesLineHtml, slidesLineScript, slidesLineStyles } from "./components/search-switch.ts";
@@ -18,7 +19,7 @@ export async function renderSearchPage({ slides }: { slides: boolean }): Promise
   <title>Muninn - Search</title>
   <style>
     ${SHARED_STYLES}
-    ${searchStatsStyles()}
+    ${pageHeaderStyles()}
     ${searchFormStyles()}
     ${searchResultsStyles()}
     ${docPanelStyles()}
@@ -34,7 +35,10 @@ export async function renderSearchPage({ slides }: { slides: boolean }): Promise
     Set <code>KNOWLEDGE_API_URL</code> in your <code>.env</code> file to connect.
   </div>
 
-  ${searchStatsHtml()}
+  <div class="page-top">
+    ${pageHeaderHtml({ title: "Search", lead: "Finds documents by what they are about, in all collections or one." })}
+    ${searchStatsHtml()}
+  </div>
 
   ${searchFormHtml()}
 

@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
 import { boardClientScript } from "./components/wiki-board-client.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
@@ -47,7 +47,7 @@ export async function renderWikiBoardPage(opts: {
     ${ISSUE_STATUS_STYLES}
     .board-wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; }
     .board-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
-    .board-head h1 { font-size: 20px; color: var(--text-primary); }
+    .board-head h1 { ${PAGE_TITLE} }
     .board-head a { font-size: 12.5px; color: var(--ink-info); text-decoration: none; }
     .board-head a:hover { text-decoration: underline; }
     .board-sub { font-size: 12.5px; color: var(--text-muted); margin: 0 0 14px; }

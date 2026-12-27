@@ -7,7 +7,9 @@ export function botSelectorStyles(): string {
       font-size: 12px; font-weight: 500; white-space: nowrap; user-select: none; color: var(--text-muted); transition: color 0.15s, background 0.15s;
     }
     .bot-pill:hover { color: var(--text-primary); background: var(--bg-hover); }
-    .bot-pill.active { border-color: var(--border-secondary); background: var(--bg-surface); color: var(--text-primary); }
+    /* The colours of a chosen .section-tab. The pill lies on the header, where the
+       tab's 40% edge has 1.9:1 at worst; 75% has 3:1 or more in every theme. */
+    .bot-pill.active { border-color: color-mix(in srgb, var(--accent) 75%, transparent); background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--text-primary); }
   `;
 }
 
