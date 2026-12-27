@@ -27,8 +27,8 @@ export interface Counts {
   documents: { found: number; noTranscript: number; missing: number; sameAddress: number; nothingNear: number; overLimit: number; withClaims: number; withoutClaims: number; unreadable: number; notRead: number };
   /** `collected` is `kept`, `dropped` and `waiting` together; `broken` had a part missing and is not among them. */
   claims: { collected: number; kept: number; dropped: number; waiting: number; broken: number; byRule: Partial<Record<Rule, number>> };
-  /** `--documents` as this run was given it, and how many documents it was to read. */
-  documentsOption: { given: number; used: number };
+  /** How many documents are read beyond the first `--documents`. */
+  furtherDown: number;
   characters: number;
   money: { calls: number; withoutPrice: number; overThought: number; usd: number; usdThisRun: number; maxUsd: number; limitReached: boolean };
   seconds: number;
@@ -36,8 +36,7 @@ export interface Counts {
 
 const NAMES = "A name is spelled as the transcript, the title or the channel spells it. Transcripts are often made by a machine, so a name can be wrong or only half, or be the channel's and not the person's.";
 export const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-/** Said when a run reads more than it was asked to; else nothing. */
-export const raised = ({ given, used }: Counts["documentsOption"]) => (given < used ? `This folder holds answers up to document ${used} of its list. This run was given \`--documents ${given}\` and used ${used}, so that no claim is lost.` : "");
+export const furtherDown = (n: number) => `From further down the list than \`--documents\`, documents that already have an answer are used too: ${n}.`;
 const are = (n: number, noun: string) => `${many(n, noun)} ${n === 1 ? "is" : "are"}`;
 
 export function renderPage(c: Counts, rows: ClaimRow[]): string {
@@ -84,7 +83,7 @@ ${hasPage ? "\n`page.html` and `claims.json` are from the last run that ended.\n
 }
 
 export function renderReport(c: Counts): string {
-  const { documents: d, documentsOption: n, claims: k, money: m } = c;
+  const { documents: d, claims: k, money: m } = c;
   const rules = (Object.entries(k.byRule) as [Rule, number][]).sort((a, b) => b[1] - a[1]);
   return `# ${c.question}
 
@@ -101,7 +100,7 @@ ${c.stoppedBy ? `**The run is not finished.**\n\n${c.stoppedBy.map((r) => `- ${r
 - Read, without a claim: ${d.withoutClaims}
 - Read, but the answer could not be used: ${d.unreadable}
 - Not read yet: ${d.notRead}
-${raised(n) && `\n${raised(n)}\n`}
+${c.furtherDown ? `\n${furtherDown(c.furtherDown)}\n` : ""}
 Characters read: ${c.characters}
 
 ## Claims

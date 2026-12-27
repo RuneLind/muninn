@@ -1,6 +1,6 @@
 /** Every text, name and quote here is made up, and no test calls a model. */
 import { describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../src/bots/config.ts";
@@ -380,99 +380,130 @@ describe("a run", () => {
     expect(await runTrial(o, deps)).toMatchObject({ stoppedBy: [{ why: '1 call failed. The last one said: "line gone".' }], documents: { notRead: 1 }, claims: { kept: 4 }, money: { withoutPrice: 1 } });
     expect(await runTrial(o, world().deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 } });
   });
-  test("an answer that cannot be read is asked for again", async () => {
-    const o = options();
-    await runTrial(o, world().deps);
-    const before = rowsOf(o);
-    const answers = readdirSync(path.join(o.out, "calls"));
-    const collected = answers.filter((f) => f.startsWith("collect-"));
-    for (const [i, text] of ["", '{"text": "half', '{"text": 5}', "null"].entries()) writeFileSync(path.join(o.out, "calls", collected[i]!), text);
-    writeFileSync(path.join(o.out, "calls", answers.find((f) => f.startsWith("read-"))!), "");
-    const again = world();
-    expect(await runTrial(o, again.deps)).toMatchObject({ stoppedBy: null, claims: { kept: 5 }, money: { calls: 21 } });
-    expect(again.asked.map((a) => a.split(" ")[0]).sort()).toEqual(["collect", "collect", "collect", "collect", "read"]);
-    expect(rowsOf(o)).toEqual(before);
-  });
-  test("a folder with a file that cannot be read is refused, and nothing in it is changed", async () => {
-    const o = options();
-    await runTrial(o, world().deps);
-    const list = JSON.parse(file(o, "documents.json"));
-    const LIST = "documents.json cannot be read. Delete it, and the documents are looked for again; the answers paid for are kept.";
-    const QUESTION = "question.json cannot be read, so which question the folder is for is not known. Name another folder with --out.";
-    const text = (name: string, data: unknown) => (out: string) => writeFileSync(path.join(out, name), typeof data === "string" ? data : JSON.stringify(data));
-    const folder = (name: string) => (out: string) => (rmSync(path.join(out, name), { recursive: true, force: true }), mkdirSync(path.join(out, name)));
-    const cases: [spoil: (out: string) => void, words: string][] = [
-      ...["", "{}", '{"question": "When', { question: 5 }].map((data): [(out: string) => void, string] => [text("question.json", data), QUESTION]),
-      ...["", '{"near": [', "{}", { ...list, leftOut: undefined }, { ...list, near: "abc" }, { ...list, near: [null] }, { ...list, near: [{ ...list.near[0], title: undefined }] }].map((data): [(out: string) => void, string] => [text("documents.json", data), LIST]),
-      [folder("documents.json"), LIST],
-      [folder("calls/collect-1.json"), "calls/collect-1.json is not a file, so no answer can be kept there. Move it away."],
-      [(out) => (rmSync(path.join(out, "calls"), { recursive: true }), writeFileSync(path.join(out, "calls"), "")), "calls is not a folder, so no answer can be kept there. Move it away."],
-      [(out) => rmSync(path.join(out, "money.jsonl")), "money.jsonl is gone"],
-    ];
-    /** The lock is taken before the money is looked at, and that alone sets a new time on the folder. */
-    const standing = (out: string, locked: boolean) => ["", ...(readdirSync(out, { recursive: true }) as string[]).sort()].map((name) => {
-      const { mode, mtimeMs, size, ino } = statSync(path.join(out, name));
-      return { name, mode, mtimeMs: name || !locked ? mtimeMs : 0, size, ino };
+  describe("what the folder may hold when a run begins", () => {
+    const NO_LIST = "documents.json is not there or cannot be read, and a folder's list is made only once. Name another folder with --out.";
+    const NO_PRICE = "money.jsonl does not say what the answers beside it cost. Name another folder with --out.";
+    const NO_ANSWERS = "calls cannot take an answer: ";
+    const gone = (f: string) => rmSync(f, { recursive: true, force: true });
+    const deadLink = (f: string) => (gone(f), symlinkSync("/nowhere/at/all", f));
+    const folder = (f: string) => (gone(f), mkdirSync(f));
+    const elsewhere = (f: string) => { const to = path.join(path.resolve(testTempDirSync("who-elsewhere-")), "it"); renameSync(f, to); symlinkSync(to, f); };
+    /** The kept answer about one of the talks a to e. */
+    const answer = (out: string, k: string, kind = "collect") => readdirSync(path.join(out, "calls")).filter((f) => f.startsWith(kind)).map((f) => path.join(out, "calls", f)).find((f) => readFileSync(f, "utf8").includes(`Talk ${k}`))!;
+    /** `asked` tells the talk too. */
+    const told = () => {
+      const { deps } = world();
+      const asked: string[] = [];
+      const ask: AskModel = (kind, model, p) => (asked.push([kind, /Talk (.)/.exec(p.user)?.[1]].filter(Boolean).join(" ")), deps.ask(kind, model, p));
+      return { asked, deps: { ...deps, ask } };
+    };
+    const all = (ks: string) => [...ks].flatMap((k) => [`collect ${k}`, `read ${k}`, `read ${k}`]);
+    /** Either the talks a to d were read, of the five on the list, or the run was cut off while it searched. */
+    const folderOf = async (state: "read" | "searching") => {
+      const o = options({ documents: 4 });
+      const { deps } = world();
+      await runTrial(o, state === "read" ? deps : { ...deps, search: async () => { throw new Error("cut off"); } });
+      return o;
+    };
+    const standing = (out: string) => (readdirSync(out, { recursive: true }) as string[]).filter((f) => !f.startsWith("lock.db")).sort().map((f) => {
+      const { mode, mtimeMs, size, ino } = lstatSync(path.join(out, f));
+      return [f, mode, mtimeMs, size, ino];
     });
-    const got: unknown[] = [];
-    for (const [spoil, words] of cases) {
-      const out = path.join(testTempDirSync("who-says-what-"), "run");
-      cpSync(o.out, out, { recursive: true });
-      spoil(out);
-      const locked = words.startsWith("money");
-      // Without the lock's file one sees whether it was made.
-      if (!locked) rmSync(path.join(out, "lock.db"));
-      chmodSync(out, 0o755);
-      const before = standing(out, locked);
-      const { asked, deps } = world();
-      const said = await runTrial({ ...o, out }, deps).catch(String);
-      got.push({ words: typeof said === "string" && said.includes(`${out}/${words}`) ? words : said, paid: asked.length, same: Bun.deepEquals(standing(out, locked), before) });
-    }
-    expect(got).toEqual(cases.map(([, words]) => ({ words, paid: 0, same: true })));
-  });
-  test("a list that was deleted is looked for again, with the answers paid for", async () => {
-    const o = options({ documents: 4 });
-    await runTrial(o, world().deps);
-    const before = rowsOf(o);
-    rmSync(path.join(o.out, "documents.json"));
-    const { asked, deps } = world();
-    // As many are read as before, though the folder held no list when the run began.
-    expect(await runTrial({ ...o, documents: 2 }, deps)).toMatchObject({ stoppedBy: null, documentsOption: { given: 2, used: 4 } });
-    expect([asked, rowsOf(o)]).toEqual([[], before]);
-  });
-  const RAISED = "This folder holds answers up to document 4 of its list. This run was given `--documents 2` and used 4, so that no claim is lost.";
-  test("a later run with fewer documents reads as many as have an answer, and says so before a call is paid", async () => {
-    const o = options({ documents: 4 });
-    await runTrial(o, world().deps);
-    const before = rowsOf(o);
-    rmSync(path.join(o.out, "calls", readdirSync(path.join(o.out, "calls")).find((f) => f.startsWith("read-"))!));
-    const { asked, deps } = world();
-    const c = await runTrial({ ...o, documents: 2 }, { ...deps, say: (line) => asked.push(line) });
-    expect(c).toMatchObject({ stoppedBy: null, documents: { overLimit: 1 }, claims: { kept: 4 } });
-    expect(asked.slice(0, 3)).toEqual([RAISED, expect.stringMatching(/^4 documents to read/), expect.stringMatching(/^read /)]);
-    expect(rowsOf(o)).toEqual(before);
-    expect(file(o, "report.md")).toContain(RAISED);
-    for (const documents of [4, 5]) {
-      expect((await runTrial({ ...o, documents }, world().deps)).claims.kept).toBe(documents);
-      expect(file(o, "report.md")).not.toContain("This folder holds answers up to");
-    }
-    expect((await runTrial({ ...o, documents: 1 }, world().deps)).claims.kept).toBe(5);
-  });
-  test("a large number that was given and not read binds nothing, nor does one that an older run left", async () => {
-    const collected = (asked: string[]) => asked.filter((a) => a.startsWith("collect")).length;
-    const o = options({ documents: 5 });
-    await runTrial(o, { ...world().deps, search: async () => { throw new Error("nobody answers"); } });
-    const first = world();
-    expect(await runTrial({ ...o, documents: 2 }, first.deps)).toMatchObject({ stoppedBy: null, claims: { kept: 2 }, documentsOption: { given: 2, used: 2 } });
-    expect(collected(first.asked)).toBe(2);
-    expect(JSON.parse(file(o, "question.json"))).toEqual({ question: o.question });
 
-    for (const documents of [5, "many"]) {
-      writeFileSync(path.join(o.out, "question.json"), JSON.stringify({ question: o.question, documents }));
-      const { asked, deps } = world();
-      expect((await runTrial({ ...o, documents: 1 }, deps)).documentsOption).toEqual({ given: 1, used: 2 });
-      expect(asked).toEqual([]);
-    }
+    const refused: [state: string, "read" | "searching", spoil: (out: string) => void, words: string][] = [
+      ...["", "{}", '{"question": "When', '{"question": 5}'].map((text): (typeof refused)[number] => [`question.json is ${text || "empty"}`, "read", (out) => writeFileSync(path.join(out, "question.json"), text), "question.json cannot be read, so which question the folder is for is not known. Name another folder with --out."]),
+      ["no list, and answers", "read", (out) => gone(path.join(out, "documents.json")), NO_LIST],
+      ["no list, and one answer that cannot be read", "searching", (out) => writeFileSync(path.join(out, "calls", "collect-1.json"), ""), NO_LIST],
+      ["a list that is a folder", "read", (out) => folder(path.join(out, "documents.json")), NO_LIST],
+      ...["", '{"near": [', "{}", '{"near": "abc"}', '{"near": []}'].flatMap((text) => (["read", "searching"] as const).map((from): (typeof refused)[number] => [`${from}, and the list is ${text || "empty"}`, from, (out) => writeFileSync(path.join(out, "documents.json"), text), NO_LIST])),
+      ["no money.jsonl, and answers", "read", (out) => gone(path.join(out, "money.jsonl")), NO_PRICE],
+      ["no money.jsonl, and the answer with the ways", "searching", (out) => gone(path.join(out, "money.jsonl")), NO_PRICE],
+      ...["", "half a li\n", "{}\n"].map((text): (typeof refused)[number] => [`money.jsonl is ${JSON.stringify(text)}`, "read", (out) => writeFileSync(path.join(out, "money.jsonl"), text), NO_PRICE]),
+      ["money.jsonl is a folder", "read", (out) => folder(path.join(out, "money.jsonl")), NO_PRICE],
+      ["calls is a file", "read", (out) => (gone(path.join(out, "calls")), writeFileSync(path.join(out, "calls"), "")), NO_ANSWERS],
+      ["calls is a dead link", "read", (out) => deadLink(path.join(out, "calls")), NO_ANSWERS],
+      ["an answer is a folder", "read", (out) => folder(answer(out, "b")), NO_ANSWERS],
+      ["an answer is a dead link", "read", (out) => deadLink(answer(out, "b")), NO_ANSWERS],
+      // Root may read and write everything.
+      ...(process.getuid!() === 0 ? [] : [0, 0o300, 0o500, 0o600]).flatMap((mode): typeof refused => [
+        [`the access of calls is ${mode.toString(8)}`, "read", (out) => chmodSync(path.join(out, "calls"), mode), NO_ANSWERS],
+        [`the access of calls is ${mode.toString(8)}, and it is empty`, "searching", (out) => (folder(path.join(out, "calls")), chmodSync(path.join(out, "calls"), mode)), NO_ANSWERS],
+      ]),
+    ];
+    test.each(refused)("refused before a call is paid, and left as it is: %s", async (state, from, spoil, words) => {
+      const o = await folderOf(from);
+      spoil(o.out);
+      chmodSync(o.out, 0o755);
+      const seen = () => { try { return standing(o.out); } catch { return "closed"; } };
+      const before = seen();
+      const { asked, deps } = told();
+      const said = String(await runTrial(o, deps).catch(String));
+      const after = [asked, statSync(o.out).mode & 0o777, seen()];
+      // Else the folder could not be taken away again.
+      if (state.includes("access")) chmodSync(path.join(o.out, "calls"), 0o700);
+      expect(said).toStartWith(`Error: ${o.out}/${words}`);
+      expect(said).toEndWith(words === NO_ANSWERS ? ". Put that right, or name another folder with --out." : " Name another folder with --out.");
+      expect(after).toEqual([[], 0o755, before]);
+    });
+
+    const goesOn: [state: string, "read" | "searching", documents: number, spoil: (out: string) => void, asked: string[], kept: number, further: number][] = [
+      ["whole", "read", 4, () => {}, [], 4, 0],
+      ["an older question.json, with a number", "read", 4, (out) => writeFileSync(path.join(out, "question.json"), '{"question": "When will kites fly?", "documents": 60}'), [], 4, 0],
+      ["no list, and no answer about a document", "searching", 4, () => {}, all("abcd"), 4, 0],
+      ["no list, and half an answer that was cut off", "searching", 1, (out) => writeFileSync(path.join(out, "calls", "collect-1.json.part"), "{"), all("a"), 1, 0],
+      ["no money.jsonl and no answers", "searching", 1, (out) => (gone(path.join(out, "money.jsonl")), folder(path.join(out, "calls")), writeFileSync(path.join(out, "calls", ".DS_Store"), "")), ["ways", ...all("a")], 1, 0],
+      ["no calls", "searching", 1, (out) => gone(path.join(out, "calls")), ["ways", ...all("a")], 1, 0],
+      ["calls is a link to a folder", "read", 4, (out) => elsewhere(path.join(out, "calls")), [], 4, 0],
+      ["an answer is a link to a whole one", "read", 4, (out) => elsewhere(answer(out, "b")), [], 4, 0],
+      ["a .part and a .DS_Store beside the answers", "read", 4, (out) => [".DS_Store", "collect-1.json.part"].forEach((f) => writeFileSync(path.join(out, "calls", f), "")), [], 4, 0],
+      ...["", '{"text": "half', '{"text": 5}', "null"].flatMap((text): typeof goesOn => [
+        [`the second answer is ${text || "empty"}`, "read", 4, (out) => writeFileSync(answer(out, "b"), text), ["collect b"], 4, 0],
+        [`the third is ${text || "empty"}, and --documents 2`, "read", 2, (out) => writeFileSync(answer(out, "c"), text), [], 3, 1],
+        [`the last is ${text || "empty"}, and --documents 2`, "read", 2, (out) => writeFileSync(answer(out, "d"), text), [], 3, 1],
+      ]),
+      ["fewer documents", "read", 2, () => {}, [], 4, 2],
+      ["more documents", "read", 5, () => {}, all("e"), 5, 0],
+      ["more documents than the list has", "read", 99, () => {}, all("e"), 5, 0],
+      ["a gap, further down", "read", 1, (out) => gone(answer(out, "b")), [], 3, 2],
+      ["a gap at the last one asked for", "read", 2, (out) => gone(answer(out, "b")), ["collect b"], 4, 2],
+      ["a gap, as many as before", "read", 4, (out) => gone(answer(out, "b")), ["collect b"], 4, 0],
+      ["a gap, more than the list has", "read", 99, (out) => gone(answer(out, "b")), ["collect b", ...all("e")], 5, 0],
+      // The claims are collected; what they still need is asked, wherever the document stands.
+      ["a reader's answer is gone further down", "read", 2, (out) => gone(answer(out, "d", "read")), ["read d"], 4, 2],
+    ];
+    test.each(goesOn)("goes on, and asks only what is not there: %s", async (_state, from, documents, spoil, asked, kept, further) => {
+      const o = await folderOf(from);
+      spoil(o.out);
+      const now = told();
+      const said: string[] = [];
+      const c = await runTrial({ ...o, documents }, { ...now.deps, say: (line) => said.push(`${now.asked.length} ${line}`) });
+      expect({ asked: now.asked.sort(), stopped: c.stoppedBy, kept: c.claims.kept, left: c.documents.overLimit }).toEqual({ asked: asked.sort(), stopped: null, kept, left: 5 - kept });
+      const FURTHER = `From further down the list than \`--documents\`, documents that already have an answer are used too: ${further}.`;
+      expect([said[0] === `0 ${FURTHER}`, file(o, "report.md").includes(`\n\n${FURTHER}\n\n`), said.concat(file(o, "report.md")).join().includes("From further down")]).toEqual(Array(3).fill(further > 0));
+    });
+    test("the last line about the money is cut off: that call counts as the most it could cost, and the next line can be read", async () => {
+      const o = await folderOf("read");
+      const before = file(o, "money.jsonl").trimEnd();
+      writeFileSync(path.join(o.out, "money.jsonl"), before.slice(0, -9));
+      gone(answer(o.out, "b"));
+      const c = await runTrial(o, world().deps);
+      expect(c).toMatchObject({ stoppedBy: null, money: { calls: 14, withoutPrice: 1 } });
+      expect((await runTrial(o, world().deps)).money).toMatchObject({ calls: 14, withoutPrice: 1, usd: c.money.usd });
+    });
+    test("answers of another model count as none, and stay", async () => {
+      const o = await folderOf("read");
+      const before = readdirSync(path.join(o.out, "calls"));
+      const { asked, deps } = told();
+      expect(await runTrial({ ...o, documents: 1, models: { collect: MODELS.last, last: MODELS.collect } }, deps)).toMatchObject({ stoppedBy: null, claims: { kept: 1 } });
+      expect(asked).toEqual(["collect a"]);
+      expect(readdirSync(path.join(o.out, "calls"))).toEqual(expect.arrayContaining(before));
+    });
+    test("a large number that was given and not read binds nothing", async () => {
+      const o = await folderOf("searching");
+      const { asked, deps } = told();
+      expect(await runTrial({ ...o, documents: 2 }, deps)).toMatchObject({ stoppedBy: null, claims: { kept: 2 } });
+      expect(asked.sort()).toEqual(all("ab").sort());
+    });
   });
   test("the page and the report say how names are spelled, and how many claims were collected and kept", async () => {
     const o = options();
@@ -785,7 +816,7 @@ describe("money", () => {
     await calls(dir, 9, async () => ({ text: "x", usd: 0.5 })).ask("read", MODELS.collect, prompt);
     void calls(dir, 9, () => new Promise(() => {})).ask("read", MODELS.collect, { ...prompt, user: "V" });
     rmSync(path.join(dir, "calls"), { recursive: true });
-    appendFileSync(path.join(dir, "money.jsonl"), '{"id": "half a li');
+    appendFileSync(path.join(dir, "money.jsonl"), '\n{"id": "half a li');
     const later = calls(dir, 9, async () => ({ text: "x", usd: null }));
     expect(later.counts()).toMatchObject({ calls: 2, withoutPrice: 1, usdThisRun: 0 });
     expect(later.counts().usd).toBeCloseTo(0.5 + each, 5);
@@ -831,13 +862,26 @@ describe("money", () => {
     await ask("6");
     expect([c.stopped, await late, c.stopped]).toEqual([true, "x", true]);
   });
-  test("answers without their money file are refused, and a dearer call is told", async () => {
-    const dir = testTempDirSync("who-money-");
-    const c = calls(dir, 9, async () => ({ text: "x", usd: 5 }));
+  test("a dearer call than thought is told", async () => {
+    const c = calls(testTempDirSync("who-money-"), 9, async () => ({ text: "x", usd: 5 }));
     await c.ask("read", MODELS.collect, prompt);
     expect(c.counts().overThought).toBe(1);
-    rmSync(path.join(dir, "money.jsonl"));
-    expect(() => calls(dir, 9, async () => ({ text: "x", usd: 1 }))).toThrow("is gone");
+  });
+  test("three calls that fail at once all count before anything waits, so no fourth starts", async () => {
+    let asked = 0;
+    const c = calls(testTempDirSync("who-money-"), 9, async () => { asked++; throw new Error("no login"); });
+    const worker = async (n: number) => { for (const k of [1, 2]) await c.ask("read", MODELS.collect, { ...prompt, user: `${n} ${k}` }).catch(() => {}); };
+    await Promise.all([1, 2, 3].map(worker));
+    expect(asked).toBe(3);
+  });
+  test("a call that waits for money hears of a failed one only when a Ctrl-C has had time to arrive", async () => {
+    const asked: string[] = [];
+    const c = calls(testTempDirSync("who-money-"), each * 2.2, async (_k, _m, p) => { asked.push(p.user); setTimeout(() => (c.byHand = true), 10); throw new Error("killed"); });
+    const first = c.ask("read", MODELS.collect, prompt).catch(() => {});
+    // Twice as dear, so it waits, and does not fit in the end either. The cheap one after it would.
+    await c.ask("read", MODELS.last, prompt).catch(() => c.ask("read", MODELS.collect, { ...prompt, user: "cheap" })).catch(() => {});
+    await first;
+    expect(asked).toEqual(["U"]);
   });
   test("two runs in one folder: the second refuses, and one that is gone holds nothing", async () => {
     const o = options();
