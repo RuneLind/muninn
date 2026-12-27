@@ -217,26 +217,31 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
       document.addEventListener('DOMContentLoaded', function() {
         const header = document.querySelector('body > header'), bots = header && header.querySelector('.bot-selector');
         if (!bots) return;
-        const rows = window.matchMedia('${below}'), place = function() {
-          // A move takes the focus away and may push the row back.
-          const at = bots.contains(document.activeElement) && document.activeElement, pushed = bots.scrollLeft;
-          header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker'));
-          if (at) at.focus({ preventScroll: true });
-          bots.scrollLeft = pushed;
-        };
-        place();
-        rows.addEventListener('change', place);
-        // The chosen bot is brought into sight, with 16 px beside it, once for each choice: the same list drawn again leaves
-        // the row where it was pushed to. A hidden header has no places, so its class is watched too.
+        // The chosen bot is brought into sight, with 16 px beside it, once for each choice and each width of the row: the
+        // same list drawn again leaves the row where it was pushed to. After a press on a bot the row stays: moved, it
+        // would lay the next bot under a second press. A hidden header has no places, so its class is watched too.
         let shown;
+        const key = function(bot) { return bot.dataset.bot + ' ' + bots.clientWidth; };
         const show = function() {
           const bot = bots.querySelector('.bot-pill.active');
-          if (!bot || !bots.clientWidth || bot.dataset.bot === shown) return;
-          shown = bot.dataset.bot;
+          if (!bot || !bots.clientWidth || key(bot) === shown) return;
+          shown = key(bot);
           const b = bot.getBoundingClientRect(), r = bots.getBoundingClientRect();
           bots.scrollLeft += Math.min(0, b.left - r.left - 16) + Math.max(0, b.right - r.right + 16);
         };
-        show();
+        const rows = window.matchMedia('${below}'), place = function() {
+          // A move takes the focus away and sets the row back to its start.
+          const at = bots.contains(document.activeElement) && document.activeElement;
+          header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker'));
+          if (at) at.focus({ preventScroll: true });
+          shown = null;
+          show();
+        };
+        place();
+        rows.addEventListener('change', place);
+        window.addEventListener('resize', show);
+        // Before the page's own listener, which marks the bot.
+        bots.addEventListener('click', function(e) { const bot = e.target.closest('.bot-pill'); if (bot) shown = key(bot); }, true);
         const seen = new MutationObserver(show);
         seen.observe(bots, { childList: true, subtree: true, attributeFilter: ['class'] });
         seen.observe(document.documentElement, { attributeFilter: ['class'] });

@@ -23,7 +23,8 @@ const resize = async (page: Page, width: number, height = 844) => {
   await page.setViewportSize({ width, height });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 };
-const spaced = (page: Page) => page.addStyleTag({ content: "* { letter-spacing: var(--test-spacing, 0px) !important; }" });
+const SPACED = "* { letter-spacing: var(--test-spacing, 0px) !important; }";
+const spaced = (page: Page) => page.addStyleTag({ content: SPACED });
 const space = (page: Page, px: number) => page.evaluate((v) => document.documentElement.style.setProperty("--test-spacing", `${v}px`), px);
 
 /** What is wrong with the closed header at this width. `few` is role `user`'s, whose bots are in the row from 601 px. */
@@ -152,18 +153,17 @@ const lined = (page: Page) => page.locator("body > header .nav-row :is(a, summar
 
 const HOST = "http://header.test";
 const BOTS = ["Harbour", "Meadow", "Lighthouse", "Orchard", "Quarry", "Windmill", "Tideline", "Granary"];
-type Made = { bots?: number; doing?: string } & Parameters<typeof renderNav>[1];
+type Made = { bots?: number; chosen?: string; doing?: string } & Parameters<typeof renderNav>[1];
 /** A page with nothing but this header on it. It has an address of its own: the scripts read the browser's storage. */
-async function made(page: Page, { bots = 0, doing, ...options }: Made = {}, active: Parameters<typeof renderNav>[0] = "traces"): Promise<void> {
+async function made(page: Page, { bots = 0, chosen = "All Bots", doing, ...options }: Made = {}, active: Parameters<typeof renderNav>[0] = "traces"): Promise<void> {
   await page.route(`${HOST}/**`, (r) => r.fulfill({ contentType: "text/html", body: "<!DOCTYPE html>" }));
   await page.goto(`${HOST}/`);
   const names = ["All Bots", ...BOTS].slice(0, bots);
-  const pills = botSelectorHtml().replace(/<button[\s\S]*<\/button>/, names.map((n, i) => `<button class="bot-pill${i ? "" : " active"}" data-bot="${i ? n : ""}">${n}</button>`).join(""));
+  const pills = botSelectorHtml().replace(/<button[\s\S]*<\/button>/, names.map((n, i) => `<button class="bot-pill${n === chosen ? " active" : ""}" data-bot="${i ? n : ""}">${n}</button>`).join(""));
   const status = agentStatusHtml().replace('class="agent-status"', 'class="agent-status working"').replace("Idle", doing ?? "Idle");
-  await page.setContent(`<!DOCTYPE html><html><head><style>${SHARED_STYLES}${connectionStyles()}${agentStatusStyles()}${botSelectorStyles()}</style></head><body>${
+  await page.setContent(`<!DOCTYPE html><html><head><style>${SHARED_STYLES}${connectionStyles()}${agentStatusStyles()}${botSelectorStyles()}${SPACED}</style></head><body>${
     renderNav(active, { headerLeftExtra: (doing === undefined ? "" : status) + (bots ? pills : ""), headerRight: doing === undefined ? "" : connectionStatusHtml(), ...options })
   }<main style="padding: 700px 20px 20px"><button id="below">Below</button></main></body></html>`);
-  await spaced(page);
 }
 const LONG = "read_a_page_of_the_parcel_service_rules_and_tariffs_for_2031";
 
@@ -370,7 +370,7 @@ test("Tab out of an open menu closes it, so the focus is not under it; a focus()
   }
 });
 
-test("a bot keeps the focus, and its row the place it was pushed to, when the bots move to the other row and back", async ({ page }) => {
+test("a bot keeps the focus, and the chosen one is in sight, when the bots move to the other row and back", async ({ page }) => {
   await resize(page, 1440);
   await made(page, { bots: 9, doing: LONG });
   const third = page.locator(".bot-pill").nth(2);
@@ -388,29 +388,34 @@ test("a bot keeps the focus, and its row the place it was pushed to, when the bo
   await resize(page, 1390);
   expect(await now()).toEqual([true, "none", true]);
 
-  // Role user's bots move at 600 px, where the row is too short on both sides.
+  // Role user's bots move at 600 px, where the row is too short on both sides. The page stays where it is.
   await resize(page, 620, 500);
-  await made(page, { bots: 9, profile: "nais", role: "user" });
-  const pushed = () => page.locator(".bot-selector").evaluate((n) => [n.scrollLeft, scrollY, n.contains(document.activeElement)]);
+  await made(page, { bots: 9, chosen: "Granary", profile: "nais", role: "user" });
   await third.focus();
-  await page.locator(".bot-selector").evaluate((n) => { n.scrollLeft = 40; scrollTo(0, 60); });
   for (const width of [590, 620]) {
+    await page.locator(".bot-selector").evaluate((n) => { n.scrollLeft = 0; scrollTo(0, 60); });
     await resize(page, width, 500);
-    expect([width, ...await pushed()]).toEqual([width, 40, 60, true]);
+    expect([width, await chosen(page), (await now())[0]]).toMatchObject([width, { bot: "Granary", whole: true, page: 60 }, true]);
   }
 });
 
-/** Where the chosen bot stands: whole inside its row and the screen or not, and how far the row and the page are pushed. */
+/** Where the chosen bot stands: whole inside its row and the screen or not, and how far the row and the page are pushed. A row is
+ *  pushed by whole pixels, so at its end a part of one can be over the edge. */
 const chosen = (page: Page) => page.locator(".bot-selector").evaluate((row) => {
   const bot = row.querySelector<HTMLElement>(".bot-pill.active")!, b = bot.getBoundingClientRect(), r = row.getBoundingClientRect();
-  return { bot: bot.dataset.bot, whole: b.left >= r.left && b.right <= Math.min(r.right, innerWidth), pushed: row.scrollLeft, page: scrollY };
+  return { bot: bot.dataset.bot, whole: b.left > r.left - 1 && b.right < Math.min(r.right, innerWidth) + 1, pushed: row.scrollLeft, page: scrollY };
 });
 
-test("the chosen bot is in sight when a page has drawn its bots, and a row pushed by hand stays", async ({ page }) => {
-  // One bot of this instance under nine made-up names; the chat's list and that of the other pages.
-  const bots = [...BOTS, "Weathervane"].map((b) => b.toLowerCase()), last = bots.at(-1)!;
+/** One bot of this instance under nine made-up names, in the chat's list and in that of the other pages. Returns the last. */
+async function madeBots(page: Page): Promise<string> {
+  const bots = [...BOTS, "Weathervane"].map((b) => b.toLowerCase());
   await page.route("**/chat/bots", async (r) => { const real = await (await r.fetch()).json(); await r.fulfill({ json: { ...real, bots: bots.map((name) => ({ ...real.bots[0], name })) } }); });
   await page.route((url) => url.pathname === "/api/bots", (r) => r.fulfill({ json: { bots } }));
+  return bots.at(-1)!;
+}
+
+test("the chosen bot is in sight when a page has drawn its bots, and a row pushed by hand stays", async ({ page }) => {
+  const last = await madeBots(page);
   await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), last);
   for (const path of ["/chat", "/traces"]) {
     await resize(page, 390);
@@ -451,6 +456,53 @@ test("the chosen bot is in sight when a page has drawn its bots, and a row pushe
   const before = await first();
   await draw("Lighthouse");
   expect([await first(), (await chosen(page)).pushed]).toEqual([before, 0]);
+});
+
+test("a double click on a bot half in sight chooses that bot, and the row stays under the finger", async ({ page }) => {
+  await madeBots(page);
+  await resize(page, 390);
+  // Not the same one twice: the second page opens with the bot chosen on the first.
+  for (const [path, name] of [["/chat", "tideline"], ["/traces", "granary"]] as const) {
+    await page.goto(path);
+    const bot = page.locator(`.bot-pill[data-bot=${name}]`);
+    await expect(bot).toHaveCount(1);
+    await expect(page.locator(".bot-pill.active")).toHaveCount(1);
+    await expect(bot).not.toHaveClass(/active/);
+    // 20 px of it at the row's right edge. Brought into sight with 16 px beside it, it would leave the pointer on the next one.
+    const at = await bot.evaluate((n) => {
+      const row = n.parentElement!, right = row.getBoundingClientRect().right;
+      row.scrollLeft += n.getBoundingClientRect().left - right + 20;
+      const b = n.getBoundingClientRect();
+      return { x: right - 7, y: b.top + b.height / 2, seen: Math.round(right - b.left), pushed: row.scrollLeft };
+    });
+    expect([path, at.seen]).toEqual([path, 20]);
+    await page.mouse.dblclick(at.x, at.y);
+    expect([path, await chosen(page)]).toMatchObject([path, { bot: name, pushed: at.pushed }]);
+    // With the next width it is brought into sight.
+    await resize(page, 380);
+    expect([path, await chosen(page)]).toMatchObject([path, { bot: name, whole: true }]);
+    await resize(page, 390);
+  }
+});
+
+test("the chosen bot is in sight at each new width, and a new height leaves the row where it was pushed to", async ({ page }) => {
+  // The page has its bots in its own markup: nothing is drawn after it is ready.
+  for (const widths of [[1440, 1390, 1440], [844, 390, 844], [1000, 390]]) {
+    await resize(page, widths[0]!);
+    await made(page, { bots: 9, chosen: "Granary", doing: LONG });
+    for (const width of widths) {
+      await resize(page, width);
+      expect([widths, width, await chosen(page)]).toMatchObject([widths, width, { bot: "Granary", whole: true }]);
+    }
+  }
+
+  await made(page, { bots: 9, chosen: "Granary" });
+  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true });
+  expect((await chosen(page)).pushed).toBeGreaterThan(0);
+  // A phone's address bar comes and goes.
+  await page.locator(".bot-selector").evaluate((row) => { row.scrollLeft = 0; });
+  await resize(page, 390, 780);
+  expect(await chosen(page)).toMatchObject({ whole: false, pushed: 0 });
 });
 
 test("in a low window the open menu scrolls to its last link", async ({ page }) => {
