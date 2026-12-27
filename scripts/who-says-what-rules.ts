@@ -90,8 +90,12 @@ function fold(text: string): Folded {
   return folded;
 }
 
-/** A cut, here a line break, through one number of a folded text, which holds no other: `2.⏎5`, `10-⏎20`, `1⏎/3`, `12:⏎30`, `-⏎5`, `1 ⏎000`. */
-const CUT_NUMBER = /\d[.,:/-]?\n[.,:/-]?\d|(?<![\p{L}\p{N}])[.-]\n\d|(?<!\d)\d{1,3}(?: \n|\n )\d{3}(?!\d)/u;
+/**
+ * A cut, here a line break, inside a number of a folded text, which holds no other. Either a digit on both
+ * sides with at most one sign on each side between them (`2.⏎5`, `10⏎-20`, `1/⏎3`), or a minus or a point
+ * right before the first digit, with no letter, minus or point before it (`-⏎5`, but not `kite-⏎4` or `...⏎5`).
+ */
+const CUT_NUMBER = /\d[.,:/-]?\n[.,:/-]?\d|(?<![\p{L}.-])[.-]\n\d/u;
 /** Every place where `words` stand in `text` as whole words, and unless `partOfNumber` as whole numbers: «5 percent» does not stand in «2.5 percent». */
 export function places(text: string, words: string, partOfNumber = false): { from: number; to: number }[] {
   const needle = fold(words).s.trim();

@@ -79,16 +79,26 @@ describe("the checks in code, both ways", () => {
       expect([whole, of(said, whole)]).toEqual([whole, []]);
     }
   });
+  // «|» is the cut. What stands before it and what stands after it are looked for, each by itself.
+  const cuts = (stand: boolean, ...rows: string[]) => rows.map((row) => [row, stand] as const);
   test.each([
-    ["10-20 percent of all kites", "20 percent of all kites", false], ["10–20 percent of all kites", "20 percent of all kites", false], ["10-20 percent of all kites", "10-20 percent", true], ["from 10-20 kites", "from 10", false],
-    ["1/3 of all kites", "3 of all kites", false], ["on 24/7 watch", "on 24", false], ["at 12:30 kites fly", "30 kites fly", false], ["at 12:30 kites fly", "at 12", false], ["at 12:30 kites fly", "at 12:", false],
-    [".5 percent of kites", "5 percent of kites", false], [".5 percent of kites", ".5 percent", true], ["it fell -5 percent last year", "5 percent last year", false], ["it fell −5 percent last year", "5 percent last year", false], ["it fell -5 percent last year", "-5 percent last year", true],
-    ["we have 2.5 percent", "5 percent", false], ["we have 2.5 percent", "we have 2", false], ["we sold 1,000 kites", "we sold 1", false], ["we sell 1 000 kites", "we sell 1", false], ["we sell 1 000 kites", "000 kites", false], ["we sell 1 000 kites", "1 000 kites", true],
-    ["In 2026 100 kites flew", "100 kites flew", true], ["In 2026 100 kites flew", "In 2026", true], ["On May 10 2026 kites flew", "2026 kites flew", true], ["On May 10 2026 kites flew", "On May 10", true], ["the years 2025 2026 were good", "2026 were good", true],
-    ["We sold 20. 30 more came", "We sold 20", true], ["We sold 20. 30 more came", "30 more came", true], ["We sold 20, 30 more came", "30 more came", true], ["We sold 20 (30 last year)", "30 last year", true], ["It is 5.", "It is 5", true], ["It is 5.", "It is 5.", true],
-    ["kite-4 is new", "4 is new", true], ["Kite 4 is new", "4 is new", true], ["we use GPT-5 and it works", "5 and it works", true], ["the top-10 list", "10 list", true], ["Kites cost $5 each", "5 each", true], ["it is 100% kites", "it is 100", true],
-    ["kites: 5 of them", "5 of them", true], ["yes - 5 of them", "5 of them", true], ["from 10 to 20 percent", "20 percent", true], ["it cost 5-", "it cost 5", true], ["we saw 12|30 kites", "we saw 12|30", true],
-  ] as const)("in «%s», «%s» stands: %p", (text, words, stand) => expect(places(text, words)).toHaveLength(stand ? 1 : 0));
+    // A digit on both sides, with at most one sign on each side between them.
+    ...cuts(false, "in 2|5 years", "only 2|.5 percent", "only 2.|5 percent", "we sold 1|,000 kites", "we sold 1,|000 kites", "from 10|-20 kites", "from 10-|20 kites", "from 10–|20 kites", "about 1|/3 of them", "about 1/|3 of them", "at 12|:30 kites fly", "at 12:|30 kites fly", "from 5-|-10 kites"),
+    // A minus or a point before the first digit, with no letter, digit or second sign before it.
+    ...cuts(false, "it fell -|5 percent", "it fell −|5 percent", "it fell (-|5 percent)", "only .|5 percent", "-|5 percent", ".|5 percent", "from 5%-|10% of them"),
+    ...cuts(true, "we sold 5|, and more", "a 5|-year plan", "in 2026|.", "we sold 20|. 30 more came", "we sold 20. |30 more came", "we sold 20, |30 more came", "we sold 20 (|30 last year)", "yes - |5 of them", "it is 100|% kites"),
+    // Two numbers one after the other.
+    ...cuts(true, "we did 10| 100 times", "we did 10 |100 times", "at 12:30 |100 people came", "at 12:30\n|100 people came", "in 2026| 100 kites flew", "we sell 1| 000 kites", "we sell 1 |000 kites"),
+    ...cuts(true, "the kite-|4 is new", "we use GPT-|5 here", "kites v.|5 are new", "well...|5 kites", "well…|5 kites", "well ...|5 kites", "kites--|5 of them", "kites --|5 of them", "we had 5...|6 kites", "we had 5--|6 kites"),
+    // Known: these cut a number too, and stand.
+    ...cuts(true, "it is $|5 a day", "it is +|5 percent", "it is ~|5 percent", "it is <|5 percent", "it is ,|5 percent", "it is :|5 percent", "it is /|5 percent", "it fell -|$5 a day", "it fell -.|5 percent", "it fell -|.5 percent", "from 10 - |20 kites", "from 10 -| 20 kites", "from 5%|-10% of them", "from $5|-$10 each", "some 5k|-10k kites", "about 1⁄|3 of them"),
+  ])("a cut in «%s» stands: %p", (row, stand) => {
+    const sides = row.split("|");
+    expect(sides.map((words) => places(sides.join(""), words).length)).toEqual(stand ? [1, 1] : [0, 0]);
+  });
+  test("a whole number stands, and a line in the text is no cut", () => {
+    for (const [text, words] of [["10-20 percent of all kites", "10-20 percent"], [".5 percent of kites", ".5 percent"], ["it fell -5 percent", "-5 percent"], ["we sell 1 000 kites", "1 000 kites"], ["we saw 12|30 kites", "we saw 12|30"]] as const) expect([text, places(text, words).length]).toEqual([text, 1]);
+  });
   test("a name and a proof may not begin or end inside a number either", () => {
     const s = talk("x\n\n## Transcript\n\nThis is Studio 12:30. I think 10-20 percent of all kites come back.");
     const c = (name: string) => claim({ speaker: name, shownBy: { in: "transcript", words: `This is ${name}` }, quote: "I think 10-20 percent of all kites come back.", short: "says so" });
@@ -969,6 +979,8 @@ describe("the command itself, with a stand-in for `claude`", () => {
     const said = async (question: string) => (await command(0, { args: ["--dry-run", "--question", question] }).end()).said;
     expect(await said("Who pays for it?")).toMatch(/^ *\d+ characters {2}A talk on kites\n.*"nothingNear":0}, 1 to read\. /);
     expect(await said("Who pays for soups?")).toContain('"nothingNear":1}, 0 to read. ');
+    // A capital inside a short word makes it a long one: «Who» stands in the talk, «GPT» does not.
+    expect(await said("Who has GPT?")).toContain('"nothingNear":1}, 0 to read. ');
   }, 20_000);
   test("Ctrl-C says that the calls under way are lost, and they are", async () => {
     const run = command(60);
