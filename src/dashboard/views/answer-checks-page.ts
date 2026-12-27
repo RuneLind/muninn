@@ -5,6 +5,7 @@ import { authMode } from "../../auth/policy.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { escJsonScript } from "../../utils/escape-html.ts";
 import { answerChecksLabel } from "./components/site-nav.ts";
+import { summaryTilesScript } from "./components/summary-tiles.ts";
 import { PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 
 export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
@@ -106,7 +107,8 @@ const TEXTS = {
 const READS_LOGGED = { nb: "Å lese andres svar blir logget.", en: "Reading another person's answer is logged." };
 
 /**
- * The page is a shell; its script fills it, with text only, never HTML from a row.
+ * The page is a shell; its script fills it, with text only, never HTML from a row
+ * (`tileHtml` escapes what stands in the strip).
  * `checked`: some bot's answers are checked now.
  */
 export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile = resolveServingProfile()): string {
@@ -160,7 +162,8 @@ export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile 
     <div id="acBody" aria-live="polite"></div>
   </main>
   <script type="application/json" id="acTexts">${escJsonScript(t)}</script>
-  <script>${CLIENT}</script>
+  <script>${summaryTilesScript()}
+${CLIENT}</script>
 </body>
 </html>`;
 }
@@ -187,11 +190,6 @@ const CLIENT = `(function() {
   }
   var seconds = function(ms) { return ms === null ? '–' : (ms / 1000).toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 }) + ' s'; };
 
-  function tile(label, value, sub, tone) {
-    var n = under(el('div', 's-tile' + (tone ? ' s-tile-' + tone : '')), el('div', 's-tile-label', label), el('div', 's-tile-value', String(value)));
-    if (sub) n.appendChild(el('div', 's-tile-sub', sub));
-    return n;
-  }
   function table(title, rows) {
     var tb = el('tbody');
     rows.forEach(function(r) {
@@ -243,13 +241,15 @@ const CLIENT = `(function() {
     if (wasOn) wasOn.hidden = !d.outcomes.length;
     var of = function(state) { return d.outcomes.filter(function(o) { return o.state === state; }).reduce(function(n, o) { return n + o.count; }, 0); };
     var done = of('done'), failed = of('failed'), leftOut = of('left_out');
-    var tiles = under(el('div', 'summary-tiles'),
-      tile(t.checks, done + failed + leftOut),
-      tile(t.failed, failed, '', failed ? 'warning' : ''),
-      tile(t.leftOut, leftOut),
-      tile(t.time, seconds(d.medianMs), t.slowest + ' ' + seconds(d.slowestMs)),
-      tile(t.withRed, done ? Math.round(100 * d.answersWithRed / done) + ' %' : '–', d.answersWithRed + ' ' + t.of + ' ' + done, d.answersWithRed ? 'error' : ''),
-      tile(t.long, d.longAnswers, t.longSub));
+    var tiles = el('div', 'summary-tiles');
+    tiles.innerHTML = [
+      { label: t.checks, value: done + failed + leftOut },
+      { label: t.failed, value: failed, tone: failed ? 'warning' : '' },
+      { label: t.leftOut, value: leftOut },
+      { label: t.time, value: seconds(d.medianMs), sub: t.slowest + ' ' + seconds(d.slowestMs) },
+      { label: t.withRed, value: done ? Math.round(100 * d.answersWithRed / done) + ' %' : '–', sub: d.answersWithRed + ' ' + t.of + ' ' + done, tone: d.answersWithRed ? 'error' : '' },
+      { label: t.long, value: d.longAnswers, sub: t.longSub }
+    ].map(window.tileHtml).join('');
     var reds = under(el('section'), el('h3', '', t.reds + ' (' + d.redCount + ')'));
     if (!d.redCount) reds.appendChild(el('p', 'ac-note', t.redsNone));
     if (d.redCount > d.reds.length) reds.appendChild(el('p', 'ac-note', t.newest + ' ' + d.reds.length + ' ' + t.of + ' ' + d.redCount + '.'));

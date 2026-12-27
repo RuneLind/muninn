@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { summaryTilesHtml, summaryTilesScript, tileHtml, type Tile } from "./summary-tiles.ts";
 
@@ -41,4 +42,12 @@ for (const [name, tile] of [["on the server", tileHtml], ["in the page", inThePa
 test("the strip holds its boxes, or none until the page has its numbers", () => {
   expect(summaryTilesHtml("bar", [{ label: "A", value: 1 }])).toBe(`<div class="summary-tiles" id="bar">${tileHtml({ label: "A", value: 1 })}</div>`);
   expect(summaryTilesHtml("bar")).toBe('<div class="summary-tiles" id="bar"></div>');
+});
+
+test("no page writes a box of its own", async () => {
+  const views = join(import.meta.dir, ".."), writers: string[] = [];
+  for await (const file of new Bun.Glob("**/*.ts").scan(views)) {
+    if (!file.endsWith(".test.ts") && /["'` ]s-tile-value["'` ]/.test(await Bun.file(join(views, file)).text())) writers.push(file);
+  }
+  expect(writers).toEqual(["components/summary-tiles.ts"]);
 });

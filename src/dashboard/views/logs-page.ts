@@ -1,4 +1,4 @@
-import { MARK, SHARED_STYLES, renderNav, twoLineRow } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, SHARED_STYLES, renderNav, twoLineRow } from "./shared-styles.ts";
 import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
 import { summaryTilesHtml } from "./components/summary-tiles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
@@ -134,9 +134,9 @@ export async function renderLogsPage(): Promise<string> {
     .badge { ${MARK} display: inline-block; font-size: 12px; }
     .badge-info { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--ink-success); }
     .badge-warning { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); box-shadow: inset 0 0 0 1px var(--status-warning); }
-    .badge-error { background: var(--status-error); color: var(--bg-panel); }
+    .badge-error { ${MARK_ERROR} }
     .badge-debug { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
-    .badge-fatal { background: var(--status-magenta); color: var(--bg-panel); }
+    .badge-fatal { ${MARK_ERROR} background: var(--status-magenta); }
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
     .badge-category { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
 

@@ -352,8 +352,9 @@ function assembleRingKinds(
 }
 
 
-// NB: mirror of the client `kindLabels` map in views/agents-page.ts — a new
-// AgentKind must be added to BOTH (server Recent labels + client pill labels).
+// What a finished run with no name of its own is called. Kept by hand beside
+// `JOB_KINDS` (views/components/status-chips.ts), whose words are shorter: a new
+// AgentKind goes into both, and only there does the compiler ask for it.
 function kindLabel(kind?: AgentKind): string {
   switch (kind) {
     case "gardener_drain": return "Gardener drain";

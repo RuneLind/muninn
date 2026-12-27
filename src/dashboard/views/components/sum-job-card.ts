@@ -2,7 +2,7 @@
  * streaming, and similar articles. Source-aware: streaming + similar calls are
  * routed to the active job's source (SOURCES[source].apiBase). */
 
-import { MARK } from "../shared-styles.ts";
+import { MARK, MARK_ERROR } from "../shared-styles.ts";
 import { factcheckCalloutScript } from "../../../summaries/factcheck-callout.ts";
 import { markdownContentStyles, sanitizedMarkedInstallScript } from "./doc-panel.ts";
 import { isSafeLinkHref } from "../../../format/safe-link-href.ts";
@@ -93,7 +93,7 @@ export function sumJobCardStyles(): string {
     .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
     .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); --spinner: var(--status-warning); }
     .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
-    .status-error { background: var(--status-error); color: var(--bg-panel); }
+    .status-error { ${MARK_ERROR} }
     /* Not a job status the server ever sends — the card's own badge for a
        capture route answering "this video is already in the archive". It is
        terminal and it is not an error, so it takes the info tone rather than

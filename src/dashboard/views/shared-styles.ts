@@ -291,11 +291,17 @@ export function baseTokenNames(): string[] {
  * or where it is from. The own rule of each class starts with it and adds a
  * size, a display and its colours; one with no colour of its own stays grey.
  * That grey is see-through, so it shows on a panel and on an inset row alike.
- * A browser prints without grounds, and a solid mark's word is as pale as paper.
  * Not a rule in SHARED_STYLES: the wiki, the chat and the benchmark have classes
- * with the same names. An error is the only solid mark.
+ * with the same names.
  */
-export const MARK = `padding: 1px 8px; border-radius: 4px; font-weight: 500; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; print-color-adjust: exact; background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted);`;
+export const MARK = `padding: 1px 8px; border-radius: 4px; font-weight: 500; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted);`;
+
+/**
+ * What an error adds to it, and `fatal` in the log: the only solid marks. A browser prints without
+ * grounds, and in a light theme the word is as pale as paper. The other marks are printed best as
+ * the browser does it, which darkens pale words.
+ */
+export const MARK_ERROR = `background: var(--status-error); color: var(--bg-panel); print-color-adjust: exact;`;
 
 /** The title of a page; its size is smaller on a phone (`--page-title` below). */
 export const PAGE_TITLE = `font-size: var(--page-title); font-weight: 650; letter-spacing: -0.015em; line-height: 1.2; color: var(--text-primary); overflow-wrap: break-word;`;
@@ -573,10 +579,8 @@ ${SITE_NAV_STYLES}
     .kind-task    { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
     .kind-capture { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
     .kind-digest  { background: color-mix(in srgb, var(--status-cyan) 13%, transparent); color: var(--ink-cyan); }
-    /* Remaining AgentKind chips (Agents page). GARDENER→success, EXTRACTOR→warning;
-       chat, research, factcheck and profile have no rule: the mark's own grey (the
-       4 hue slots above are the design-canonical kinds, error stays reserved for
-       run-status failures). */
+    /* Chat, research, factcheck and profile have no rule: the mark's own grey. No
+       kind is red, which is for a run that failed. */
     .kind-gardener  { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     .kind-extractor { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
 

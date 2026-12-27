@@ -1,4 +1,4 @@
-import { MARK, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 
 export async function renderSerenaPage(): Promise<string> {
@@ -110,7 +110,7 @@ export async function renderSerenaPage(): Promise<string> {
     .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); }
     .status-badge.indexing { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
     .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
-    .status-badge.error { background: var(--status-error); color: var(--bg-panel); }
+    .status-badge.error { ${MARK_ERROR} }
 
     .instance-link {
       color: var(--accent-light);

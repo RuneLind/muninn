@@ -1,7 +1,7 @@
 /**
  * Overview (Home) section — the dashboard's landing view, rebuilt for the
  * dashboard-ux-w2 redesign:
- *   - a summary-tiles stat row (attention-border rule) replacing the emoji strip
+ *   - the number strip (summary-tiles.ts)
  *   - a two-column body: LEFT = Now (live runs + up-next) · Attention · Usage;
  *     RIGHT = a single Activity column (the former bottom drawer, folded in here
  *     with inline All/Chat/System/Errors filter chips)
@@ -12,7 +12,7 @@
  * (summary-tiles.ts / status-chips.ts). The live data is wired in connection.ts:
  * this file owns the render functions, connection.ts owns the SSE + fetches.
  */
-import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+import { MARK, MARK_ERROR, SECTION_TITLE } from "../shared-styles.ts";
 
 export function overviewSectionStyles(): string {
   return `
@@ -167,7 +167,7 @@ export function overviewSectionStyles(): string {
     .event-badge { ${MARK} min-width: 40px; height: fit-content; font-size: 11px; font-weight: 600; text-align: center; }
     .type-message_in .event-badge  { background: var(--tint-info);    color: var(--ink-info); }
     .type-message_out .event-badge { background: var(--tint-success); color: var(--ink-success); }
-    .type-error .event-badge       { background: var(--status-error); color: var(--bg-panel); }
+    .type-error .event-badge       { ${MARK_ERROR} }
     .type-system .event-badge      { background: var(--tint-warning); color: var(--ink-warning); }
     .event-main { flex: 1; min-width: 0; }
     .event-text { color: var(--text-soft); word-break: break-word; white-space: pre-wrap; }
