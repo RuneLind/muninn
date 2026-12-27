@@ -1347,8 +1347,8 @@ test.describe("where there is little room", () => {
   }
 
   const LONG_TEXTS = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: "A name for this slide that is quite a bit longer than most and takes three lines", section: "What the pilots said about the second crane and the long quay", said: LONG }));
-  async function longTexts(page: Page): Promise<void> {
-    const release = await hold(page, HARBOUR.id, { slides: LONG_TEXTS });
+  async function openWith(page: Page, slides: object[]): Promise<void> {
+    const release = await hold(page, HARBOUR.id, { slides });
     await page.goto(`${BASE}/search/slides?q=harbour`);
     await card(page, HARBOUR.title).click();
     await release();
@@ -1428,7 +1428,7 @@ test.describe("where there is little room", () => {
   });
 
   test("a window made narrow and wide again keeps the focus on the texts, and the next slide's stand at their start", async ({ page }) => {
-    await longTexts(page);
+    await openWith(page, LONG_TEXTS);
     await said(page).click({ position: { x: 20, y: 5 } });
     await texts(page).evaluate((e) => void (e.scrollTop = 90));
     await page.setViewportSize({ width: 700, height: 720 });
@@ -1443,7 +1443,8 @@ test.describe("where there is little room", () => {
   });
 
   test("Tab from the cross leads to the texts where they scroll, and else to «Play from …»", async ({ page }) => {
-    await openHarbour(page);
+    // At 900px there is room for all of it, also in the wider letters of a CI runner, and at 340px in no letters.
+    await openWith(page, LONG_TEXTS.map((s) => ({ ...s, name: "The harbour crane", said: LONG.slice(0, 250) })));
     for (const height of [900, 340, 900]) {
       await page.setViewportSize({ width: 1280, height });
       await close(page).focus();
