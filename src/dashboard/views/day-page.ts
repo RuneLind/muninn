@@ -157,17 +157,16 @@ function savesHtml(day: Day, place: DayPlace, quiet: DayShelf | null): string {
 }
 
 const savedOn = ({ saved }: DayShelf, { now }: Day) => nameOf(saved, now, undefined);
-/** An older day has news of its own, not today's. */
-const daysOwn = ({ today }: Day) => (today ? "today's" : "this day's");
 
 function quietHtml(shelf: DayShelf, day: Day, { wiki }: DayPlace): string {
+  const why = day.saves?.also.length ? "One from the shelf" : "A quiet day, so one from the shelf";
   return `<section class="day-lead${shelf.slide ? "" : " day-lead-bare"}">
       ${slideHtml(shelf, true)}
       <div>
-        <p class="day-kick"><b>A quiet day, so one from the shelf</b> · saved ${savedOn(shelf, day)}</p>
+        <p class="day-kick"><b>${why}</b> · saved ${savedOn(shelf, day)}</p>
         <h2>${link(crossWikiHref(wiki, shelf.relPath), shelf.title)}</h2>
         <p>${escHtml(shelf.text)}</p>
-        ${shelf.because === null ? "" : `<p class="day-meta">Picked because of ${daysOwn(day)} news: ${apart(shelf.because)}</p>`}
+        ${shelf.because === null ? "" : `<p class="day-meta">Picked because of ${day.today ? "today's" : "this day's"} news: ${apart(shelf.because)}</p>`}
       </div>
     </section>`;
 }
@@ -175,7 +174,7 @@ function quietHtml(shelf: DayShelf, day: Day, { wiki }: DayPlace): string {
 function shelfHtml(shelf: DayShelf | null, day: Day, { wiki }: DayPlace): string {
   return !shelf ? "" : `<section>
       <h2>From the shelf</h2>
-      <p class="day-meta">Saved ${savedOn(shelf, day)}. The older page closest to ${daysOwn(day)} first story.</p>
+      <p class="day-meta">Saved ${savedOn(shelf, day)}. An older page close to the one at the top.</p>
       ${slideHtml(shelf, false)}
       <h3>${link(crossWikiHref(wiki, shelf.relPath), shelf.title)}</h3>
       <p>${escHtml(shelf.text)}</p>
@@ -199,7 +198,7 @@ function followsHtml({ follows, now }: Day, { wiki }: DayPlace): string {
 function needsHtml({ needs }: Day, { wiki }: DayPlace): string {
   return needs.length === 0 ? "" : `<section>
       <h2>Where the wiki needs you</h2>
-      <ul>${needs.map((n) => `<li>${link(crossWikiHref(wiki, n.relPath), n.title)}${n.sources === 0 ? "" : ` · ${plural(n.sources, "source")}`}</li>`).join("")}</ul>
+      <ul>${needs.map(({ title, to, sources }) => `<li>${link("theme" in to ? effortUrl(wiki, to.theme) : crossWikiHref(wiki, to.relPath), title)}${sources === 0 ? "" : ` · ${plural(sources, "source")}`}</li>`).join("")}</ul>
     </section>`;
 }
 
@@ -360,7 +359,8 @@ const STYLES = `
     .day-slide { display: block; text-decoration: none; }
     .day-slide img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 8px; background: var(--bg-surface); outline: 1px solid var(--border-primary); outline-offset: -1px; font-size: 13px; color: var(--text-muted); }
     .day-slide span { display: block; margin-top: 5px; font-size: 12px; color: var(--text-muted); }
-    .day-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 22px; margin-top: 14px; }
+    /* As many in a row as leaves each 244 px: beside the column that is three from 1180 px. */
+    .day-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(244px, 1fr)); gap: 24px 22px; margin-top: 14px; }
     .day h3 { font: 600 16px/1.3 var(--serif); color: var(--text-primary); margin: 8px 0 5px; }
     .day-cards p { font-size: 14px; }
     .day ul { list-style: none; margin-top: 6px; }
@@ -371,6 +371,7 @@ const STYLES = `
     .day summary { padding: 11px 0; cursor: pointer; font-size: 14px; color: var(--accent-light); }
     .day-beside { font-size: 14px; }
     .day-beside li { padding: 8px 0; }
+    .day-beside ul:not(.day-follows) li + li { border-top: 1px solid var(--border-primary); }
     .day-beside .day-slide { margin-top: 10px; }
     .day .day-follows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; line-height: 1.35; }
     .day-follows b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }

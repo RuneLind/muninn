@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { fixtureTheme, fixtureThemeMap } from "../test/theme-map-fixture.ts";
 import type { WikiPageMeta } from "../wiki/store.ts";
 import type { ThemeMap } from "../wiki/work-map/theme-schema.ts";
-import { followedThemes, wikiNeeds } from "./beside.ts";
+import { followedThemes, wikiNeeds, type WikiNeed } from "./beside.ts";
 
 /** The map of the night to 28 June holds the pages from 1 June. */
 const RUN_AT = Date.parse("2026-06-28T03:00:00Z");
@@ -113,14 +113,35 @@ describe("where the wiki needs the owner", () => {
     const items = [item("gap", "g1"), item("contradiction", "c1"), item("drift", "d1"), item("shift", "s1"), item("contradiction", "c2"), item("gap", "g2"), item("contradiction", "c3"), item("drift", "d2")];
     expect(needs(items).map((n) => n.title)).toEqual(["c1", "c2", "g1", "d1", "g2"]);
   });
-  test("a link to the first hub, or else to the first page, that is still there; with neither the item is left out", () => {
-    const got = needs([
-      item("drift", "a", { hubs: ["concepts/One.md", "concepts/Two.md"] }), item("gap", "b", { hubs: [], pages: ["sources/One.md"], count: 1 }),
-      item("contradiction", "c", { hubs: ["concepts/Gone.md"], pages: ["sources/Gone.md", "sources/Two.md"] }), item("gap", "d", { hubs: ["Gone"], pages: [] }), item("gap", "e"),
-    ]);
-    expect(got).toEqual([
-      { title: "c", relPath: "sources/Two.md", sources: 4 }, { title: "a", relPath: "concepts/One.md", sources: 4 }, { title: "b", relPath: "sources/One.md", sources: 1 }, { title: "e", relPath: "concepts/e.md", sources: 4 },
-    ]);
+  describe("where a line leads", () => {
+    const theme = { theme: "tides" };
+    const page = (relPath: string) => ({ relPath });
+    const [hub, hub2, source] = ["concepts/One.md", "concepts/Two.md", "sources/One.md"];
+    const [goneHub, gonePage] = ["concepts/Gone.md", "sources/Gone.md"];
+    const map = (over: Partial<Item>) => fixtureThemeMap({
+      runAtMs: RUN_AT, needsYou: [item("gap", "g", over)], efforts: [fixtureTheme("tides")], retired: [{ id: "ropes", name: "Ropes", lastActive: RUN_AT, weekly: [] }],
+    });
+    // A theme's page has the item near its top, with its sources. A retired theme's page has not.
+    test.each<[string, Partial<Item>, WikiNeed["to"] | null]>([
+      ["a theme, hubs and pages", { effort: "tides", hubs: [hub], pages: [source] }, theme],
+      ["a theme and hubs only", { effort: "tides", hubs: [hub], pages: [] }, theme],
+      ["a theme and pages only", { effort: "tides", hubs: [], pages: [source] }, theme],
+      ["a theme and neither", { effort: "tides", hubs: [], pages: [] }, theme],
+      ["a theme, and pages that are gone", { effort: "tides", hubs: [goneHub], pages: [gonePage] }, theme],
+      ["no theme, hubs and pages: the first hub", { hubs: [hub, hub2], pages: [source] }, page(hub)],
+      ["no theme, the first hub gone: the next one", { hubs: [goneHub, hub2], pages: [source] }, page(hub2)],
+      ["no theme, every hub gone: the first page that is there", { hubs: [goneHub], pages: [gonePage, source] }, page(source)],
+      ["no theme and pages only", { hubs: [], pages: [source] }, page(source)],
+      ["no theme and neither: left out", { hubs: [], pages: [] }, null],
+      ["no theme, and all of it gone: left out", { hubs: [goneHub], pages: [gonePage] }, null],
+      ["a theme the map does not have", { effort: "nets", hubs: [hub], pages: [source] }, page(hub)],
+      ["a theme the map does not have, and neither: left out", { effort: "nets", hubs: [], pages: [] }, null],
+      ["a retired theme", { effort: "ropes", hubs: [], pages: [source] }, page(source)],
+    ])("%s", (_, over, to) => expect(wikiNeeds(map(over), all, TODAY)).toEqual(to ? [{ title: "g", to, sources: 4 }] : []));
+  });
+  test("an item that leads nowhere takes no place from the next one", () => {
+    const lost = { hubs: [], pages: [] };
+    expect(needs([item("gap", "a", lost), item("gap", "b"), item("gap", "c"), item("gap", "d")]).map((n) => n.title)).toEqual(["b", "c", "d"]);
   });
   test("nothing from a map that is days old", () => {
     expect(needs([item("gap", "g")], "2026-06-29")).toHaveLength(1);

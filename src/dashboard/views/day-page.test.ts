@@ -216,7 +216,7 @@ describe("beside the day", () => {
   const lead = { lead: save("Lead"), also: [save("Tides")] };
   const withAll: Partial<Day> = {
     saves: lead, news: { ...empty, fresh: [story("new")] }, ...alerts({ urgent: [{ sender: "Ann", text: "Storm" }] }),
-    ...follows(theme), needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }],
+    ...follows(theme), needs: [{ title: "Tides differ", to: { theme: "tides" }, sources: 4 }],
   };
   const headings = (h: string) => [...h.matchAll(/<h2>([^]*?)<\/h2>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
 
@@ -244,7 +244,6 @@ describe("beside the day", () => {
     expect(first).not.toContain("<h2>");
     const led = rest(older({ because: "Cranes & co", slide }));
     expect(headings(led)).toEqual(["Cranes", "From X", "muninn itself"]);
-    expect(led.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("Slide at 12:34 A quiet day, so one from the shelf · saved 12 February Cranes They lift. Picked because of this day's news: Cranes &amp; co");
     expect(led).toContain('<h2><a href="/wiki?wiki=harbour&amp;relPath=sources%2FCranes.md">Cranes</a></h2>');
     expect(led).not.toContain("Nothing was saved");
     expect(rest(null)).toContain("Nothing was saved on this day.");
@@ -252,14 +251,33 @@ describe("beside the day", () => {
     const waits = html({ quiet: true, saves: { lead: null, also: [save("Waits", { relPath: null, noPage: "waiting" })] } }, PLACE, older({ because: "new" }));
     expect(headings(waits)).toEqual(["Cranes", "Saved", "muninn itself"]);
   });
+  describe("why a page from the shelf leads", () => {
+    const waiting = { lead: null, also: [save("Waits", { relPath: null, noPage: "waiting" })] };
+    const none = { lead: null, also: [] };
+    const said = (over: Partial<Day>, shelf: Partial<DayShelf>) =>
+      /<section class="day-lead[^]*?<\/section>/.exec(html({ quiet: true, ...over }, PLACE, older(shelf)))![0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const quietDay = "A quiet day, so one from the shelf · saved 12 February Cranes They lift.";
+    const saved = "One from the shelf · saved 12 February Cranes They lift.";
+    test.each<[string, Partial<Day>, Partial<DayShelf>, string]>([
+      ["nothing saved", { saves: none }, { because: "Fog & co" }, `${quietDay} Picked because of this day's news: Fog &amp; co`],
+      ["nothing saved, with a slide", { saves: none }, { because: "Fog", slide }, `Slide at 12:34 ${quietDay} Picked because of this day's news: Fog`],
+      ["nothing saved today", { saves: none, today: true, next: null }, { because: "Fog" }, `${quietDay} Picked because of today's news: Fog`],
+      ["nothing saved, and no headline", { saves: none }, {}, quietDay],
+      ["every save waits for its page", { saves: waiting }, { because: "Fog" }, `${saved} Picked because of this day's news: Fog`],
+      ["every save waits, with a slide", { saves: waiting }, { because: "Fog", slide }, `Slide at 12:34 ${saved} Picked because of this day's news: Fog`],
+      ["every save of today waits", { saves: waiting, today: true, next: null }, { because: "Fog" }, `${saved} Picked because of today's news: Fog`],
+      ["every save waits, and no headline", { saves: waiting }, {}, saved],
+    ])("%s", (_, over, shelf, words) => expect(said(over, shelf)).toBe(words));
+  });
   test("the shelf: when it was saved, with the year when it is another, its slide, its title and its first sentences", () => {
     const said = (shelf: DayShelf, over: Partial<Day> = {}) => /<h2>From the shelf<\/h2>([^]*?)<\/section>/.exec(html({ saves: lead, ...over }, PLACE, shelf))![1]!;
     expect(said(older({ slide }))).toContain('<img src="/api/frames/youtube/harbour_-01/754.jpg" alt="Slide at 12:34 from Cranes" loading="lazy">');
     expect(said(older())).toContain('<h3><a href="/wiki?wiki=harbour&amp;relPath=sources%2FCranes.md">Cranes</a></h3>');
     expect(said(older())).toContain("<p>They lift.</p>");
-    expect(said(older())).toContain("Saved 12 February. The older page closest to this day's first story.");
     expect(said(older({ saved: `${YEAR - 1}-12-01` }))).toContain(`Saved 1 December ${YEAR - 1}.`);
-    expect(said(older(), { today: true, next: null })).toContain("closest to today's first story.");
+    // The same on every day, with a slide and without.
+    for (const over of [{}, { today: true, next: null }])
+      for (const shelf of [older(), older({ slide })]) expect(said(shelf, over)).toContain('<p class="day-meta">Saved 12 February. An older page close to the one at the top.</p>');
     expect(html({ saves: lead })).not.toContain("From the shelf");
   });
   test("what the owner follows: the number, and a bar with a mark at a normal week", () => {
@@ -279,9 +297,12 @@ describe("beside the day", () => {
     expect(said({ today: true, next: null, ...follows(theme) })).toBe(line("8 June"));
     expect(said({ now: `${YEAR + 1}-01-01`, ...upTo(`${YEAR}-12-31`, theme) })).toBe(line(`31 December ${YEAR}`));
   });
-  test("where the wiki needs the owner: a link and how many sources", () => {
-    const h = html({ needs: [{ title: "Tides differ", relPath: "concepts/Tides.md", sources: 4 }, { title: "No page for lamps", relPath: "sources/Lamps.md", sources: 1 }, { title: "Old", relPath: "a.md", sources: 0 }] });
-    expect(/needs you<\/h2>\s*<ul>([^]*?)<\/ul>/.exec(h)![1]).toBe('<li><a href="/wiki?wiki=harbour&amp;relPath=concepts%2FTides.md">Tides differ</a> · 4 sources</li><li><a href="/wiki?wiki=harbour&amp;relPath=sources%2FLamps.md">No page for lamps</a> · 1 source</li><li><a href="/wiki?wiki=harbour&amp;relPath=a.md">Old</a></li>');
+  test("where the wiki needs the owner: a link to the theme, or else to a page, and how many sources", () => {
+    const needs = [{ title: "Tides differ", to: { theme: "a b" }, sources: 4 }, { title: "No page for lamps", to: { relPath: "sources/Lamps.md" }, sources: 1 }, { title: "Old", to: { relPath: "a.md" }, sources: 0 }];
+    const h = html({ needs, ...follows({ ...theme, id: "a b" }) });
+    expect(/needs you<\/h2>\s*<ul>([^]*?)<\/ul>/.exec(h)![1]).toBe('<li><a href="/wiki?wiki=harbour&amp;effort=a%20b">Tides differ</a> · 4 sources</li><li><a href="/wiki?wiki=harbour&amp;relPath=sources%2FLamps.md">No page for lamps</a> · 1 source</li><li><a href="/wiki?wiki=harbour&amp;relPath=a.md">Old</a></li>');
+    // The same address as in «What you follow».
+    expect(hrefs(h).filter((x) => x.includes("effort="))).toEqual(Array(2).fill("/wiki?wiki=harbour&amp;effort=a%20b"));
     expect(html({})).not.toContain("needs you");
     expect(html({})).not.toContain("What you follow");
   });
@@ -307,7 +328,7 @@ test("every value is text, never markup", () => {
     news: { fresh: [story(bad, { accounts: [bad], url })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], compared: true },
     drafts: drafts(bad),
     ...alerts({ urgent: [{ sender: bad, text: bad }], mails: [{ sender: bad, text: bad }], others: [{ from: bad, text: bad }] }),
-    follows: { upTo: `${YEAR}-06-08`, themes: [{ id: bad, name: bad, week: 1, normal: 1, isNew: true }] }, needs: [{ title: bad, relPath: bad, sources: 1 }],
+    follows: { upTo: `${YEAR}-06-08`, themes: [{ id: bad, name: bad, week: 1, normal: 1, isNew: true }] }, needs: [{ title: bad, to: { theme: bad }, sources: 1 }, { title: bad, to: { relPath: bad }, sources: 1 }],
   }, { wiki: bad, owner: bad, bot: bad }, shelf);
   const quietDay = html({ quiet: true }, { wiki: bad, owner: bad }, shelf);
   // The page's own one, in each of the two.

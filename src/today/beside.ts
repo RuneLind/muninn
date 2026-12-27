@@ -33,7 +33,8 @@ export interface Follows {
 
 export interface WikiNeed {
   title: string;
-  relPath: string;
+  /** Its theme, whose page in the reader explains it and names its sources; without one, a page it names. */
+  to: { theme: string } | { relPath: string };
   sources: number;
 }
 
@@ -67,10 +68,13 @@ export function followedThemes(map: ThemeMap, pages: Pages, day: string): Follow
 /** The map says how the wiki is now, so `day` is the owner's today or yesterday. */
 export function wikiNeeds(map: ThemeMap, pages: Pages, day: string): WikiNeed[] {
   if (!madeWithin(1, map, day)) return [];
+  const themes = new Set(map.efforts.map((t) => t.id));
   const of = (...kinds: ThemeMap["needsYou"][number]["kind"][]) =>
-    map.needsYou.filter((n) => kinds.includes(n.kind)).flatMap((n) => {
+    map.needsYou.filter((n) => kinds.includes(n.kind)).flatMap((n): WikiNeed[] => {
+      const found = { title: plainText(n.title), sources: n.count };
+      if (n.effort !== undefined && themes.has(n.effort)) return [{ ...found, to: { theme: n.effort } }];
       const page = [...n.hubs, ...n.pages].map((p) => pages.resolveRelPath(p)).find((p) => p !== undefined);
-      return page ? [{ title: plainText(n.title), relPath: page.relPath, sources: n.count }] : [];
+      return page ? [{ ...found, to: { relPath: page.relPath } }] : [];
     });
   return [...of("contradiction").slice(0, MAX_CONTRADICTIONS), ...of("drift", "gap").slice(0, MAX_BEHIND)];
 }

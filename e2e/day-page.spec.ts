@@ -9,7 +9,7 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -41,6 +41,12 @@ const QUIET = dayName(4);
 /** The same, and no test before its own opens it, so its search has not been asked. */
 const UNASKED = dayName(5);
 const LONG = "harbour".repeat(72);
+/** Two points of the theme map with a theme, and one without. */
+const NEEDS = [
+  { title: "Two pages give different heights for the quay", kind: "contradiction" as const, effort: "cranes", hubs: [], pages: ["sources/Theme 1.md", "sources/Theme 2.md"] },
+  { title: "No page says how a lamp is lit", kind: "gap" as const, effort: "new", hubs: ["sources/Tide tables.md"], pages: ["sources/Theme 3.md"] },
+  { title: "The tide tables are behind", kind: "drift" as const, hubs: ["sources/Tide tables.md"], pages: [] },
+].map((n) => ({ why: "A reader is told two things.", action: "Look at both.", count: 2, ...n }));
 
 let muninn: ChildProcess | undefined;
 let search: Server | undefined;
@@ -73,7 +79,7 @@ test.beforeAll(async ({ browser }) => {
     return { id: `sources/Theme ${ago}.md`, role: "source" as const };
   });
   const themes = [fixtureTheme("cranes", { name: "Cranes, quays and how ships are emptied", pages }), fixtureTheme("long", { name: LONG, pages: pages.slice(3) }), fixtureTheme("new", { name: "Lamps", pages: pages.slice(2, 3) })];
-  writeFileSync(path.join(wikiDir, ".work-map.json"), JSON.stringify(fixtureThemeMap({ runAtMs: Date.now(), efforts: themes })));
+  writeFileSync(path.join(wikiDir, ".work-map.json"), JSON.stringify(fixtureThemeMap({ runAtMs: Date.now(), efforts: themes, needsYou: NEEDS })));
   const canvas = await browser.newPage({ viewport: { width: 640, height: 360 } });
   await canvas.setContent('<body style="font: 28px Georgia; background: #f7f3e8; padding: 24px"><h1>Lifting plan</h1><p>Two large: 78 minutes</p><p>Four small: 34 minutes</p>');
   const slide = await canvas.screenshot({ type: "jpeg", path: path.join(frames, "754.jpg") });
@@ -254,6 +260,64 @@ test("the column stands beside the day from 1000 px, and under it on anything na
   }
   await page.setViewportSize({ width: 720, height: 900 });
   expect(await downTheScreen(page)).toEqual([main[0], beside[0], ...main.slice(1), ...beside.slice(1)]);
+});
+
+test("in the column's lists of points a thin line stands between two of them, the one between the news, and none at the ends", async ({ page }) => {
+  /** Of each item the line above it and the one under it. */
+  const lines = (items: Locator) => items.evaluateAll((all) => all.map((li) => {
+    const { borderTopWidth, borderTopStyle, borderTopColor, borderBottomWidth } = getComputedStyle(li);
+    return [parseFloat(borderTopWidth) === 0 ? "" : `${borderTopWidth} ${borderTopStyle} ${borderTopColor}`, parseFloat(borderBottomWidth)];
+  }));
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, FULL);
+    const news = await page.locator(".day-list li").first().evaluate((li) => getComputedStyle(li).borderBottom);
+    expect(news).toMatch(/^1px solid /);
+    const [none, line] = [["", 0], [news, 0]];
+    expect(await lines(page.locator(".day-waits li"))).toEqual([none, line, line]);
+    // Their bars part the themes.
+    expect(await lines(page.locator(".day-follows li"))).toEqual([none, none, none]);
+    await open(page, BROKEN);
+    expect(await lines(page.locator(".day-waits li"))).toEqual([none]);
+    await open(page, dayName(0));
+    const needs = page.locator("section", { has: page.getByRole("heading", { name: "Where the wiki needs you" }) }).locator("li");
+    expect(await lines(needs)).toEqual([none, line, line]);
+  }
+});
+
+test("cards stand three in a row only where each is at least 244 px wide", async ({ page }) => {
+  await open(page, FULL);
+  for (const cards of [1, 2, 3, 4]) {
+    await page.locator(".day-cards").evaluate((box, n) => {
+      const all = [...box.children];
+      box.replaceChildren(...Array.from({ length: n }, (_, i) => all[i % all.length]!.cloneNode(true)));
+    }, cards);
+    for (const [width, inARow] of [[375, 1], [720, 1], [721, 2], [823, 2], [824, 3], [999, 3], [1000, 2], [1100, 2], [1179, 2], [1180, 3], [1440, 3]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      const seen = await page.locator(".day-cards").evaluate((box) => ({
+        inARow: getComputedStyle(box).gridTemplateColumns.split(" ").length,
+        narrow: [...box.children].map((c) => c.getBoundingClientRect().width).filter((w) => w < 244),
+        wider: document.documentElement.scrollWidth - innerWidth,
+      }));
+      expect(seen, `${cards} at ${width}`).toEqual({ inARow, narrow: [], wider: 0 });
+    }
+  }
+});
+
+test("a point where the wiki needs the owner leads to its theme, whose page shows it on the first screen; without a theme to a page", async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [375, 812]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const { title, effort } of NEEDS) {
+      await open(page, dayName(0));
+      await page.getByRole("link", { name: title }).click();
+      if (effort === undefined) {
+        await expect(page).toHaveURL(/&relPath=sources%2FTide%20tables\.md/);
+        continue;
+      }
+      await expect(page).toHaveURL(new RegExp(`&effort=${effort}$`));
+      await expect(page.locator(".wiki-ef-need", { hasText: title })).toBeInViewport({ ratio: 1 });
+    }
+  }
 });
 
 test("a day with nothing saved: a page from the shelf leads, and says which news it was picked by", async ({ page }) => {
