@@ -35,13 +35,26 @@ export interface RecentTraceRow {
 }
 
 /**
- * Recent chat turns (root `%_message` / `telegram_voice` spans) UNION watcher
- * child spans (`watcher:%`), keyed by span NAME — NOT `parent_id IS NULL`
+ * What counts as a run in `traces t`: chat turns (root `%_message` /
+ * `telegram_voice` spans) UNION watcher child spans (`watcher:%`), keyed by
+ * span NAME — NOT `parent_id IS NULL`
  * (watchers are child spans of the scheduler_tick root). No-op skip spans
  * (quiet-hours + in-flight guard) finish "ok" with ~0ms and carry the
  * `quietHoursSkipped` / `skippedInFlight` JSONB attributes — excluded here so
- * Recent shows real runs only.
+ * the readers see real runs only.
  */
+function isRunFragment(sql: ReturnType<typeof getDb>) {
+  return sql`(
+    (t.parent_id IS NULL AND (t.name LIKE '%_message' OR t.name = 'telegram_voice'))
+    OR (
+      t.name LIKE 'watcher:%'
+      AND NOT (t.attributes ? 'quietHoursSkipped')
+      AND NOT (t.attributes ? 'skippedInFlight')
+    )
+  )`;
+}
+
+/** The newest runs, whatever their status. */
 export async function getRecentAgentTraces(limit = 40, windowHours = 48): Promise<RecentTraceRow[]> {
   const sql = getDb();
   const rows = await sql`
@@ -65,14 +78,7 @@ export async function getRecentAgentTraces(limit = 40, windowHours = 48): Promis
       LIMIT 1
     ) c ON true
     WHERE t.created_at >= now() - make_interval(hours => ${windowHours})
-      AND (
-        (t.parent_id IS NULL AND (t.name LIKE '%_message' OR t.name = 'telegram_voice'))
-        OR (
-          t.name LIKE 'watcher:%'
-          AND NOT (t.attributes ? 'quietHoursSkipped')
-          AND NOT (t.attributes ? 'skippedInFlight')
-        )
-      )
+      AND ${isRunFragment(sql)}
     ORDER BY t.started_at DESC
     LIMIT ${limit}
   `;
@@ -87,6 +93,41 @@ export async function getRecentAgentTraces(limit = 40, windowHours = 48): Promis
     costUsd: r.cost_usd != null ? Number(r.cost_usd) : null,
     inputTokens: r.input_tokens != null ? Number(r.input_tokens) : null,
     outputTokens: r.output_tokens != null ? Number(r.output_tokens) : null,
+  }));
+}
+
+/** One bot's failed runs of one kind. */
+export interface FailedRunsRow {
+  /** `watcher:<type>`, or `chat` for a chat turn on any platform. */
+  kind: string;
+  botName: string | null;
+  times: number;
+  /** The newest failure's trace. */
+  traceId: string;
+  lastAt: number; // epoch ms
+}
+
+/** The failed runs (a status that is neither empty nor `ok`) by kind and bot, the last to fail first. */
+export async function getFailedRuns(windowHours = 24): Promise<FailedRunsRow[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT CASE WHEN t.name LIKE 'watcher:%' THEN t.name ELSE 'chat' END AS kind,
+           t.bot_name, count(*)::int AS times,
+           (array_agg(t.trace_id ORDER BY t.started_at DESC))[1] AS trace_id,
+           max(t.started_at) AS last_at
+    FROM traces t
+    WHERE t.created_at >= now() - make_interval(hours => ${windowHours})
+      AND lower(coalesce(t.status, '')) NOT IN ('ok', '')
+      AND ${isRunFragment(sql)}
+    GROUP BY 1, 2
+    ORDER BY last_at DESC
+  `;
+  return rows.map((r) => ({
+    kind: r.kind,
+    botName: r.bot_name ?? null,
+    times: r.times,
+    traceId: r.trace_id,
+    lastAt: new Date(r.last_at).getTime(),
   }));
 }
 

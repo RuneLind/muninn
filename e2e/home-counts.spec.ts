@@ -603,6 +603,39 @@ test("the tiles take three rows on a phone", async ({ page }) => {
   expect(rows).toEqual({ 360: 3, 375: 3, 390: 3 });
 });
 
+test("an equal warning stands once with how many times, whole on a phone and no higher for it", async ({ page }) => {
+  const failure = (text: string, times?: number) => ({ kind: "failed_run", tone: "error", text, times, actionLabel: "Trace →", actionHref: "/traces#t" });
+  const long = "Watcher consolidation-gardener (e2ehomeharbour) failed";
+  let items = [failure("Chat turn (e2ehomeharbour) failed", 6), failure("Watcher email (e2ehomeharbour) failed")];
+  await page.route("**/api/attention", (route) => route.fulfill({ json: { generatedAt: 0, items } }));
+  await open(page);
+  const lines = page.locator("#attnBody .attn-row");
+  const number = page.locator("#attnBody .attn-times");
+  await expect(lines.locator(".attn-text")).toHaveText(["Chat turn (e2ehomeharbour) failed ×6", "Watcher email (e2ehomeharbour) failed"]);
+  await expect(number).toHaveText("×6");
+  await expect(number).toHaveAttribute("title", "6 times in the last 24 hours");
+  await expect(page.locator("#attnCount")).toHaveText("2");
+  const heights = await lines.evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height));
+  expect(heights[0]).toBe(heights[1]!);
+
+  items = [failure(long, 1048)];
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.reload();
+  await expect(number).toHaveText("×1048");
+  // Whole: on one line, inside the text's own box, and with nothing over its ends.
+  expect(await number.evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+    const box = el.getBoundingClientRect();
+    const text = el.parentElement!.getBoundingClientRect();
+    const y = (box.top + box.bottom) / 2;
+    return {
+      lines: el.getClientRects().length,
+      inside: box.left >= text.left && box.right <= text.right,
+      seen: [box.left + 1, box.right - 1].map((x) => document.elementFromPoint(x, y) === el),
+    };
+  })).toEqual({ lines: 1, inside: true, seen: [true, true] });
+});
+
 test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {
   await withoutLive(page);
   const reads = await statsReads(page);

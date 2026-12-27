@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
 import { saveSpan } from "./traces.ts";
-import { getRecentAgentRuns, getRecentAgentTraces, getRecentExtractorUsage } from "./agent-activity.ts";
+import { getFailedRuns, getRecentAgentRuns, getRecentAgentTraces, getRecentExtractorUsage } from "./agent-activity.ts";
 import { getDb } from "./client.ts";
 import { Tracer } from "../tracing/tracer.ts";
 import { createJobStore } from "../summaries/job-store.ts";
@@ -117,6 +117,44 @@ describe("getRecentAgentTraces", () => {
     const rows = await getRecentAgentTraces(300);
     expect(rows.some((r) => r.name.startsWith("task:"))).toBe(false);
     expect(rows.some((r) => r.traceId === tick.traceId)).toBe(false);
+  });
+});
+
+describe("getFailedRuns", () => {
+  test("counts a bot's failed runs of each kind, the last to fail first", async () => {
+    const harbour = `failed-${crypto.randomUUID()}`;
+    const meadow = `failed-${crypto.randomUUID()}`;
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    async function save(span: Parameters<typeof saveSpan>[0], status = "error", minutes = 1, botName = harbour) {
+      await saveSpan({ ...span, botName, startedAt: at(minutes) });
+      await getDb()`UPDATE traces SET status = ${status}, created_at = ${at(minutes)} WHERE id = ${span.id}`;
+    }
+    const newestChat = chatRoot("web_message");
+    const email = watcherChild("email");
+    const other = chatRoot("web_message");
+    await save(chatRoot("telegram_message"), "error", 30);
+    await save(newestChat, "ERROR", 20);
+    await save(chatRoot("telegram_voice"), "error", 40);
+    await save(email, "error", 10);
+    await save(other, "error", 15, meadow);
+    // None of these counts.
+    await save(chatRoot("web_message"), "error", 25 * 60);
+    await save(chatRoot("web_message"), "ok");
+    await save(chatRoot("web_message"), "OK");
+    await save(chatRoot("web_message"), "");
+    await save(watcherChild("email", { quietHoursSkipped: true }));
+    await save(watcherChild("email", { skippedInFlight: true }));
+    await save(chatRoot("scheduler_tick"));
+
+    const rows = async (hours?: number) => (await getFailedRuns(hours)).filter((r) => r.botName === harbour || r.botName === meadow);
+    const short = (r: Awaited<ReturnType<typeof rows>>[number]) => [r.kind, r.botName, r.times, r.traceId];
+    expect((await rows()).map(short)).toEqual([
+      ["watcher:email", harbour, 1, email.traceId],
+      ["chat", meadow, 1, other.traceId],
+      ["chat", harbour, 3, newestChat.traceId],
+    ]);
+    expect(Math.round((Date.now() - (await rows())[2]!.lastAt) / 60_000)).toBe(20);
+    expect((await rows(48)).map((r) => r.times)).toEqual([1, 1, 4]);
   });
 });
 
