@@ -215,11 +215,9 @@ interface Question {
   cut: boolean;
 }
 
-/** What begins with a letter has small letters only, as on a slide: `Kite4M` is `kite4m`. */
-function join(a: string, b: string): string {
-  const word = /\d$/.test(a) && /^\d/.test(b) ? `${a}-${b}` : a + b;
-  return /^\p{L}/u.test(word) ? word.toLowerCase() : word;
-}
+const join = (a: string, b: string) => (/\d$/.test(a) && /^\d/.test(b) ? `${a}-${b}` : a + b);
+/** «99USD» is read as «99-USD»: the slide may have a sign and a space there. */
+const CURRENCIES = new Set(["usd", "eur", "gbp", "nok", "sek", "dkk"]);
 
 function questionOf(asked: string): Question {
   const terms: Term[] = [];
@@ -242,8 +240,11 @@ function questionOf(asked: string): Question {
       if (word) parts.set(word.length, typed);
       word = join(word, part);
       const start = word.length - part.length;
-      for (const { index } of part.matchAll(/(?<=\d)(?=\p{L})|(?<=\p{L})(?=\d)/gu)) parts.set(start + index, GAP.none);
+      const cut = CURRENCIES.has(amountOf(part)?.unit ?? "") ? GAP.joined : GAP.none;
+      for (const { index } of part.matchAll(/(?<=\d)(?=\p{L})|(?<=\p{L})(?=\d)/gu)) parts.set(start + index, cut);
     }
+    // With a word in it, it is a name, and its letters are small: «3D-Kite-4M». Without one, a capital M is a million.
+    if (piece.some(({ word: part }) => /^\p{L}/u.test(part))) word = word.toLowerCase();
     const signed = piece.some(({ typed }) => typed === GAP.signs);
     let k = terms.findIndex((term) => term.word === word && term.signed === signed);
     if (k < 0) {
@@ -340,9 +341,12 @@ function runsFor(index: SlideIndex, { word, parts }: Term): Run[] {
     const start = word.slice(0, at);
     const first = knownNumber(start);
     const firsts: [n: number, fit: number][] = first === undefined ? [] : [[first, WHOLE], ...(index.misreadOf.get(first) ?? []).map((n): [number, number] => [n, MISREAD])];
-    // «20/month» finds `$20/month`, but «15m» does not find `$15/m`.
-    const amount = parts.get(at) ? amountOf(start) : null;
-    for (const n of amount ? withNumber(amount.number) : []) if (n !== first) firsts.push([n, amountFit(amount, amountOf(wordAt(n)))]);
+    const amount = amountOf(start);
+    for (const n of amount ? withNumber(amount.number) : []) {
+      const fit = amountFit(amount, amountOf(wordAt(n)));
+      // «20/month» finds `$20/month`, but «15m» does not find `$15/m`. «4mkite» finds `4M-Kite`.
+      if (n !== first && (parts.get(at) || fit === WHOLE)) firsts.push([n, fit]);
+    }
     for (const [n, fit] of firsts) {
       if (fit === 0 || n >= index.counts.length) continue;
       // `20% month` is not «20/month», but `10–20%` is «10-20».
@@ -431,7 +435,7 @@ function find(index: SlideIndex, question: Question): Found {
     const [a, b] = [order[i]!, order[i + 1]!];
     if (a === b || asked[a]!.signed || asked[b]!.signed) continue;
     const [first, second] = [asked[a]!.word, asked[b]!.word];
-    for (const [n, fit] of wordsFor(index, join(first, second), first.length >= 4 && second.length >= 4)) {
+    for (const [n, fit] of wordsFor(index, join(first, second).toLowerCase(), first.length >= 4 && second.length >= 4)) {
       for (const k of [a, b]) answers[k]!.words.set(n, Math.max(fit, answers[k]!.words.get(n) ?? 0));
       each(n, (place) => {
         terms[place]! |= (1 << a) | (1 << b);

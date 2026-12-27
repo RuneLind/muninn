@@ -249,6 +249,26 @@ describe("when two words are the same", () => {
     ["4 million", "4 M kites"],
     ["4 million", "𝟰𝗠 kites"],
     ["10/4M/kites", "10/4M/kites"],
+    ["99", "$99 a month"],
+    ["99k", "$99k"],
+    ["99k", "$99 k"],
+    ["99m", "$99m"],
+    ["99USD", "$99 USD"],
+    ["99usd", "$99/USD"],
+    ["99USD", "99$ USD"],
+    ["99USD", "99 USD"],
+    ["99USD", "$99 USD/month"],
+    ["99USD/month", "$99 USD/month"],
+    ["99nok", "$99-NOK"],
+    ["99eur", "€99 EUR"],
+    ["99gbp", "£99 GBP"],
+    ["99sek", "$99 SEK"],
+    ["99dkk", "$99 DKK"],
+    ["99-min", "$99/min"],
+    ["10-4M", "10-$4M"],
+    ["4 trillion", "4T kites"],
+    ["1.5 million", "1.5–2m kites"],
+    ["4M", "4M/s"],
   ])("amounts: «%s» finds «%s»", (q, text) => expect(finds(q, text)).toBe(true));
 
   test.each([
@@ -286,6 +306,22 @@ describe("when two words are the same", () => {
     ["3d", "$3 d"],
     ["4x", "4 € x"],
     ["1a", "$1 billion-a kite"],
+    ["99k", "$99/k"],
+    ["99k", "99$ k"],
+    ["99m", "$99/m"],
+    ["99%", "$99/%"],
+    ["99min", "$99 min"],
+    ["99h", "$99/h"],
+    ["99d", "99$ d"],
+    ["99x", "$99 x"],
+    ["99pro", "$99 pro"],
+    ["99USD", "$99k USD"],
+    ["99USD", "$990 USD"],
+    ["99USD", "$99 or USD"],
+    ["99USD", "$99"],
+    ["$99USD", "€99 USD"],
+    ["10-20M", "10-20m"],
+    ["4M/8M", "4m/8m"],
   ])("amounts: «%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
 
   test.each(rows([
@@ -310,6 +346,51 @@ describe("when two words are the same", () => {
     ["kite4m", "Kite 4M2"],
     ["10-4M", "10 4m"],
   ])("a name with a number: «%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
+
+  /** What a name finds and what not, with # for K, M and T. */
+  const NAMES: [q: string, found: string[], not: string[]][] = [
+    ["Kite4#", ["Kite 4#", "Kite4#", "Kite-4#", "Kite/4#"], ["Kite 40#", "Kite 4", "Kite 4#2", "4# Kite"]],
+    ["Kite-4#", ["Kite 4#", "Kite4#", "Kite/4#", "Kite / 4#"], ["Kite, 4#", "Kite 40#"]],
+    ["4#Kite", ["4#-Kite", "4#Kite"], ["40#-Kite", "$4#-Kite"]],
+    ["4#-Kite", ["4#-Kite", "4#Kite", "4# Kite", "$4#-Kite"], ["40#-Kite", "4-Kite"]],
+    ["3D-Kite-4#", ["3D-Kite4#", "3D Kite4#", "3D-Kite 4#", "3DKite4#"], ["3D-Kite", "2D-Kite-4#"]],
+    ["7-day-4#", ["7-day4#", "7 day 4#", "7-day-4#"], ["7-day-40#", "17-day-4#"]],
+    ["Kite-4#-2#", ["Kite4#2#", "Kite 4#-2#", "Kite-4#/2#"], ["Kite-4#", "Kite-2#-4#"]],
+    ["Αετός-4#", ["Αετός4#", "ΑΕΤΌΣ 4#"], ["Αετός 40#"]],
+    ["4#-C++", ["4# C++"], ["4# C"]],
+  ];
+  const namesWith = (unit: string) =>
+    NAMES.flatMap(([q, found, not]) =>
+      [...found.map((text) => [text, true] as const), ...not.map((text) => [text, false] as const)].map(
+        ([text, wanted]): [string, string, boolean] => [q.replaceAll("#", unit), text.replaceAll("#", unit), wanted],
+      ),
+    );
+  test.each([...namesWith("K"), ...namesWith("M"), ...namesWith("T"), ...namesWith("m")])("a name with a number: «%s» and «%s»: %p", (q, text, wanted) => {
+    expect([q, q.toLowerCase(), q.toUpperCase()].map((asked) => finds(asked, text))).toEqual([wanted, wanted, wanted]);
+  });
+
+  test("a name with M or T is found where the same name with K is, however both are joined and written", () => {
+    const PARTS: Record<string, string[]> = { W: ["Kite", "Tile"], U: ["4#", "2#"], D: ["3D"], N: ["7"] };
+    const SHAPES = ["WU", "UW", "NWU", "DWU", "UWU", "WUW", "WNU", "WWU", "UWW", "WUN", "NUW", "WUU", "WDU"];
+    /** Each shape, joined in each way. */
+    const written = (joiners: string[]) =>
+      SHAPES.flatMap((shape) => {
+        const used: Record<string, number> = {};
+        const parts = [...shape].map((kind) => PARTS[kind]![(used[kind] = (used[kind] ?? -1) + 1)]!);
+        return parts.slice(1).reduce((all, part) => all.flatMap((text) => joiners.map((joiner) => text + joiner + part)), [parts[0]!]);
+      });
+    const slides = written(["", "-", "/", "&", "–", " ", " / "]);
+    const questions = written(["", "-", "/", "&", "–"]).flatMap((q) => [q, q.toLowerCase(), q.toUpperCase()]);
+    const answers = (typed: string, shown: string) => {
+      const index = buildSlideIndex(slides.map((text, i) => video(String(i), text.replaceAll("#", shown))));
+      return questions.map((q) => {
+        const { hits } = searchSlides(index, { q: q.replaceAll("#", typed), kind: "", category: "", n: slides.length }, () => undefined);
+        return `${q}: ${hits.map(({ video }) => slides[Number(video.id)]).sort().join(", ")}`;
+      });
+    };
+    const withK = answers("K", "K");
+    for (const [typed, shown] of [["M", "M"], ["M", "m"], ["T", "T"], ["T", "t"]] as const) expect(answers(typed, shown).filter((answer, i) => answer !== withK[i])).toEqual([]);
+  }, 30_000);
 
   test("a small m is as good as a capital for one who types it small", () => {
     expect(ids(search([video("a-small", [line("4m ago", 39)]), video("b-large", "4M kites")], "4m"))).toEqual(["b-large", "a-small"]);
