@@ -337,6 +337,7 @@
       "src/watchers/proactive-telegram-ids.test.ts",
       "src/scheduler/chat-text-guard.test.ts",
       "src/dashboard/self-check.test.ts",
+      "src/dashboard/self-check-stop.test.ts",
       "src/dashboard/routes/wiki-remember-log.test.ts",
       "src/ai/haiku-provider-text-db.test.ts",
       "src/scheduler/alert-digest-tick.test.ts",

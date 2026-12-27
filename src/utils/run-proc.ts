@@ -218,6 +218,41 @@ export function trackProcessGroup(pgid: number): () => void {
 }
 
 /**
+ * For a run whose child streams, so that {@link runProc} does not fit: the
+ * child, started `detached`, and all it started end when `signal` aborts or
+ * `end` is called (SIGTERM, SIGKILL after the grace). `end` resolves when the
+ * child is gone; after a normal exit it takes what the child left behind.
+ */
+export function endGroupOnAbort(pid: number, exit: Promise<unknown>, signal: AbortSignal): { end: () => Promise<void> } {
+  const untrack = trackProcessGroup(pid);
+  let exited = false;
+  void exit.then(() => {
+    exited = true;
+    untrack();
+  });
+  const kill = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      /* already gone */
+    }
+  };
+  let ending: Promise<void> | undefined;
+  const end = () => (ending ??= (async () => {
+    signal.removeEventListener("abort", end);
+    if (!exited) {
+      kill("SIGTERM");
+      await Promise.race([exit, Bun.sleep(RUN_PROC_KILL_GRACE_MS)]);
+    }
+    kill("SIGKILL");
+    await Promise.race([exit, Bun.sleep(POST_KILL_WAIT_MS)]);
+  })());
+  if (signal.aborted) void end();
+  else signal.addEventListener("abort", end, { once: true });
+  return { end };
+}
+
+/**
  * Spawn a process, draining stdout AND stderr concurrently with exit (awaiting
  * `exited` first can deadlock if the pipe buffer fills — same fix as stt.ts),
  * and kill it if it runs past `timeoutMs` (mirrors executor.ts's timeout).

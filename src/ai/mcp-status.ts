@@ -176,14 +176,14 @@ const probeClient = () => new Client({ name: "muninn-mcp-status", version: "1.0.
  * collections then get the panel's limit.
  */
 export async function pingMcpServer(
-  entry: RawMcpServerEntry, botDir: string, timeoutMs: number, connector?: ConnectorType, collectionsMs = CALL_TIMEOUT_MS,
+  entry: RawMcpServerEntry, botDir: string, timeoutMs: number, connector?: ConnectorType, collectionsMs = CALL_TIMEOUT_MS, stop?: AbortSignal,
 ): Promise<{ tools: string[]; collectionsError?: string }> {
   return withMcpServer(mcpTarget(entry, botDir, connector), timeoutMs, async (client, limit) => {
     const { tools } = await client.listTools();
     limit(collectionsMs);
     const { collectionsError } = await readCollections(client, tools).catch((e) => ({ collectionsError: String(e) }));
     return { tools: tools.map((t) => t.name), collectionsError };
-  });
+  }, stop);
 }
 
 /** The server's collections, or why its answer holds none; neither without a tool that lists them. Throws when the call fails. */

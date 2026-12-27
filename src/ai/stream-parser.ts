@@ -181,9 +181,14 @@ export class StreamParser {
       this.handleResult(event);
     } else if (type === "stream_event") {
       reportClaudeText(event, this.onProgress);
+    } else if (event.subtype === "api_retry") {
+      this.retriedStatus = event.error_status ?? this.retriedStatus;
     }
-    // "system" type is ignored
+    // The rest of the "system" type is ignored
   }
+
+  /** The HTTP error Claude Code last said it would retry: it can go on past the caller's time limit. */
+  retriedStatus?: number;
 
   /** Parse all lines from completed stdout (no real-time timestamps). */
   parseAll(stdout: string): void {

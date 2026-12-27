@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { query, type Options, type SDKMessage, type ThinkingConfig } from "@anthropic-ai/claude-agent-sdk";
 import type {
   BetaContentBlock,
@@ -22,6 +23,7 @@ import type { ToolCall } from "../../types.ts";
 import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./claude-sdk-mcp.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
+import { endGroupOnAbort } from "../../utils/run-proc.ts";
 import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
 import { getLog } from "../../logging.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
@@ -158,6 +160,7 @@ export async function executePrompt(
   const pendingTools = new Map<string, PendingTool>();
 
   let resultText = "";
+  let retriedStatus: number | undefined;
   /** The SDK's word for the API error it wrote as an assistant message. */
   let errorReason: string | undefined;
   let totalInputTokens = 0;
@@ -172,6 +175,17 @@ export async function executePrompt(
   let costUsd = 0;
 
   const abortController = new AbortController();
+  const stop = botConfig.abortSignal;
+  stop?.throwIfAborted();
+  const onStop = () => abortController.abort();
+  stop?.addEventListener("abort", onStop, { once: true });
+  /** A run that can be stopped starts Claude Code itself, as a process group it can end. */
+  let group: ReturnType<typeof endGroupOnAbort> | undefined;
+  const startGroup: Options["spawnClaudeCodeProcess"] = ({ command, args, cwd, env }) => {
+    const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "ignore"], detached: true });
+    if (child.pid !== undefined) group = endGroupOnAbort(child.pid, new Promise((resolve) => child.once("exit", resolve)), stop!);
+    return child;
+  };
   let timedOut = false;
   const timeoutTimer = setTimeout(() => {
     timedOut = true;
@@ -180,10 +194,14 @@ export async function executePrompt(
       timeoutMs,
     });
     abortController.abort();
+    // The SDK's own abort waits 2 s before it ends the process.
+    void group?.end();
   }, timeoutMs);
 
   const options: Options = {
     abortController,
+    // `argv` is the SDK's default; unsaid beside a spawn of one's own it prints a warning.
+    ...(stop ? { spawnClaudeCodeProcess: startGroup, settingsDelivery: "argv" as const } : {}),
     model,
     ...(fencedOptions ?? {
       cwd: botConfig.dir,
@@ -236,9 +254,12 @@ export async function executePrompt(
   } catch (err) {
     clearTimeout(timeoutTimer);
     if (timedOut) {
-      throw new ModelTimeoutError(timeoutMs, "Claude Agent SDK");
+      throw new ModelTimeoutError(timeoutMs, "Claude Agent SDK", stop && retriedStatus);
     }
     throw err;
+  } finally {
+    stop?.removeEventListener("abort", onStop);
+    await group?.end();
   }
   clearTimeout(timeoutTimer);
 
@@ -263,6 +284,11 @@ export async function executePrompt(
   function handleEvent(event: SDKMessage): void {
     if (event.type === "system" && event.subtype === "init") {
       if (event.model) reportedModel = event.model;
+      return;
+    }
+
+    if (event.type === "system" && event.subtype === "api_retry") {
+      retriedStatus = event.error_status ?? retriedStatus;
       return;
     }
 

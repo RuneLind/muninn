@@ -22,6 +22,9 @@ import { loggedOn } from "../../test/logged.ts";
 const sessions: Array<Record<string, unknown>> = [];
 const deleted: string[] = [];
 const sent: string[] = [];
+const abortedSessions: string[] = [];
+/** Called at that step of a call that a signal can stop. */
+let at: { list?: () => void; create?: () => void; send?: () => void } = {};
 /** A `session.error` the runtime reports, then throws the message of, as the SDK does. */
 let sessionError: { message: string; errorType: string; statusCode?: number } | undefined;
 /** What the fake runtime reports as the session's tools; by default, what `availableTools` allowed. */
@@ -32,10 +35,11 @@ mock.module("@github/copilot-sdk", () => ({
   CopilotClient: class {
     async start() {}
     async stop() {}
-    async listModels() { return []; }
+    async listModels() { at.list?.(); return []; }
     async deleteSession(id: string) { deleted.push(id); }
     async createSession(opts: Record<string, unknown>) {
       sessions.push(opts);
+      at.create?.();
       const id = `s${sessions.length}`;
       const allowed = ((opts.availableTools as string[] | undefined) ?? []).map((t) => ({ name: t.replace(/^mcp:/, "") }));
       const handlers: ((e: unknown) => void)[] = [];
@@ -44,6 +48,10 @@ mock.module("@github/copilot-sdk", () => ({
         on: (handler: (e: unknown) => void) => { handlers.push(handler); return () => {}; },
         sendAndWait: async () => {
           sent.push(id);
+          if (at.send) {
+            at.send();
+            return new Promise(() => {}); // the runtime never says that it stopped
+          }
           if (sessionError) {
             const events = [
               { type: "assistant.message_delta", data: { deltaContent: "First." } },
@@ -60,7 +68,7 @@ mock.module("@github/copilot-sdk", () => ({
           }
           return { data: { content: "ok" } };
         },
-        abort: async () => {},
+        abort: async () => { abortedSessions.push(id); },
         disconnect: async () => {},
         rpc: { tools: {
           initializeAndValidate: async () => ({}),
@@ -73,6 +81,8 @@ mock.module("@github/copilot-sdk", () => ({
 
 const { driveBot, driveCapture, driveConfig } = await import("../../test/one-shot-drive.ts");
 const { copilotNamedToolsSession, executePrompt } = await import("./copilot-sdk.ts");
+const { executeOneShot } = await import("../one-shot.ts");
+const { callHaikuViaCopilot } = await import("../haiku-direct.ts");
 
 let botDir: string;
 let agentRoot: string;
@@ -99,6 +109,8 @@ beforeEach(() => {
   sessions.length = 0;
   deleted.length = 0;
   sent.length = 0;
+  abortedSessions.length = 0;
+  at = {};
   reportTools = undefined;
   sessionError = undefined;
 });
@@ -156,6 +168,35 @@ test("a failed subagent's error is logged, on nais without its text", async () =
   const log = await loggedOn("nais", ask);
   expect(log).toContain("Subagent failed: Helper — (26 characters)");
   expect(log).not.toContain("Nordmann");
+});
+
+describe("a call with a signal, the chat connector's and the helper's", () => {
+  const calls = {
+    chat: (signal: AbortSignal) => executeOneShot("p", driveConfig, copilotBot(), { toolSurface: "none", signal }),
+    helper: (signal: AbortSignal) => callHaikuViaCopilot("p", { source: "t", model: "m", signal }),
+  };
+  for (const [name, call] of Object.entries(calls)) {
+    test(`${name}: aborted before, while its session is made, and while it waits`, async () => {
+      const stopped = new Error("stopped");
+      await expect(call(AbortSignal.abort(stopped))).rejects.toBe(stopped);
+      const early = new AbortController();
+      at = { list: () => early.abort(stopped) };
+      await expect(call(early.signal)).rejects.toBe(stopped);
+      expect(sessions).toHaveLength(0);
+      for (const step of ["create", "send"] as const) {
+        const stop = new AbortController();
+        at = { [step]: () => stop.abort(stopped) };
+        await expect(call(stop.signal)).rejects.toBe(stopped);
+      }
+      expect(sent).toEqual(["s2"]);
+      expect(abortedSessions).toContain("s2");
+      expect(deleted).toEqual(["s1", "s2"]);
+    });
+  }
+
+  test("openai-compat refuses one, since it would not end the turn", async () => {
+    await expect(executeOneShot("p", driveConfig, driveBot(botDir, { connector: "openai-compat" }), { toolSurface: "none", signal: new AbortController().signal })).rejects.toThrow("takes no signal");
+  });
 });
 
 describe("copilot-sdk { mcpTools }: an allow list of tool names", () => {

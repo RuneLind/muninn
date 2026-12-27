@@ -173,13 +173,16 @@ let stopping = false;
 
 /**
  * Connect, run `use`, close. Rejects when `timeoutMs` has passed; `use` may ask
- * for a new limit from now. The close is not awaited: it can take some seconds.
+ * for a new limit from now. `signal` ends it too. The close is not awaited: it
+ * can take some seconds ({@link openMcpShortLived}).
  */
 export async function withMcpServer<T>(
   target: McpTarget,
   timeoutMs: number,
   use: (client: Client, limit: (ms: number) => void) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
+  signal?.throwIfAborted();
   if (stopping) throw new Error("muninn is shutting down");
   const client = new Client({ name: "muninn-self-check", version: "1.0.0" }, { capabilities: {} });
   const transport = openTransport(target);
@@ -192,6 +195,8 @@ export async function withMcpServer<T>(
     clearTimeout(timer);
     timer = setTimeout(() => ended.reject(new Error(`MCP server timed out after ${ms}ms`)), ms);
   };
+  const onAbort = () => ended.reject(signal!.reason);
+  signal?.addEventListener("abort", onAbort, { once: true });
   live.set(stop, closed.promise);
   limit(timeoutMs);
   const connected = client.connect(transport);
@@ -203,6 +208,7 @@ export async function withMcpServer<T>(
   } finally {
     over = true;
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
     void (async () => {
       if (transport instanceof StreamableHTTPClientTransport) await endSession(target as HttpTarget, transport, connected).catch(() => {});
       await transport.close().catch(() => {});
@@ -211,6 +217,9 @@ export async function withMcpServer<T>(
     })();
   }
 }
+
+/** How many of the connections above are not closed yet. */
+export const openMcpShortLived = (): number => live.size;
 
 /** For shutdown: ends every connection above, opens no new one, and resolves when they are closed. */
 export async function stopMcpShortLived(): Promise<void> {

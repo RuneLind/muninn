@@ -1,5 +1,6 @@
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
+import { withTimeLimit } from "./openai-compat-auth.ts";
 import { buildInitialMessages, requestBody, requestSettings } from "./openai-compat.ts";
 import { doStreamRequest, type StreamResult } from "./openai-compat-stream.ts";
 import type { LoadedTools } from "./openai-compat-tools.ts";
@@ -19,12 +20,14 @@ export async function askOnce(
   systemPrompt: string,
   tools: LoadedTools,
   timeoutMs: number,
+  stop: AbortSignal,
 ): Promise<"text" | "tool-call"> {
   const settings = requestSettings(config, botConfig);
   const { openaiTools, toolServerMap, failedServers } = tools;
   const mustAnswer = settings.maxToolTurns === 1 && openaiTools.length > 0;
   const body = requestBody(settings, buildInitialMessages(prompt, systemPrompt, failedServers), openaiTools, mustAnswer);
-  const result = await doStreamRequest(settings.url, await settings.authorizer.headers(), body, timeoutMs, settings.model, botConfig);
+  const headers = await withTimeLimit(settings.authorizer, stop, timeoutMs).headers();
+  const result = await doStreamRequest(settings.url, headers, body, timeoutMs, settings.model, botConfig, undefined, stop);
 
   const problem = result.toolCalls.length > 0 ? callProblem(result, toolServerMap, mustAnswer) : textProblem(result);
   if (problem) {

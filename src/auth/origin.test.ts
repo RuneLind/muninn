@@ -133,6 +133,11 @@ describe("decideOrigin — the pure rule", () => {
     expect(isSideEffectingRequest("GET", "/simulator/pending/t1")).toBe(true);
   });
 
+  test("the self-check spends model calls: another site cannot start it, curl can", () => {
+    expect(decideOrigin({ ...base, method: "GET", path: "/api/self-check", secFetchSite: "cross-site" }).allowed).toBe(false);
+    expect(decideOrigin({ ...base, method: "GET", path: "/api/self-check" }).allowed).toBe(true);
+  });
+
   test("isSideEffectingRequest matches the enumerated GET list by PATH", () => {
     expect(SIDE_EFFECTING_GETS).toContain("/chat/pending/");
     expect(isSideEffectingRequest("GET", "/chat/pending/t1")).toBe(true);

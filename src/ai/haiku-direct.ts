@@ -16,6 +16,8 @@ import type { HaikuCliFallback } from "./haiku-cli-unavailable.ts";
 import { callHaikuViaVertex, resolveVertexHaikuTarget } from "./haiku-vertex.ts";
 import { resolveCopilotModelId } from "./connectors/copilot-model-id.ts";
 import { resolveAgentCwd } from "./agent-cwd.ts";
+import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
+import { untilAborted } from "../utils/abort.ts";
 import { withoutProviderText } from "./failure.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
@@ -92,10 +94,10 @@ export interface HaikuRouterOptions extends SpawnHaikuOptions {
    * deadline throws instead.
    */
   deadlineAt?: number;
+  /** Under `deadlineAt`, the backend attempt may take all the time left. The
+   *  CLI fallback then runs only after a failure that came before that. */
+  backendMayUseAll?: boolean;
 }
-
-/** {@link callHaikuDirect}'s options: the router's abort for a backend attempt under `deadlineAt`. */
-type DirectOptions = SpawnHaikuOptions & { signal?: AbortSignal };
 
 let cachedAnthropic: Anthropic | null = null;
 let cachedAuthSource: "api-key" | "oauth" | null = null;
@@ -270,7 +272,7 @@ export function _getAuthSourceForTests(): "api-key" | "oauth" | null {
 
 export async function callHaikuDirect(
   prompt: string,
-  opts: DirectOptions,
+  opts: SpawnHaikuOptions,
 ): Promise<HaikuResult> {
   const { source, botName, timeoutMs = HAIKU_TIMEOUT_MS, model, maxTokens } = opts;
   const effectiveModel = model || DEFAULT_MODEL;
@@ -367,7 +369,8 @@ export async function callHaikuViaCopilot(
 ): Promise<HaikuResult> {
   // Lazy import: avoids pulling @github/copilot-sdk into bots that never use it.
   const { getCopilotClient, copilotSessionTools } = await import("./connectors/copilot-sdk.ts");
-  const cl = await getCopilotClient();
+  const { signal } = opts;
+  const cl = await untilAborted(getCopilotClient(), signal);
   const model = opts.model ? await copilotCatalogId(cl, opts.model) : COPILOT_HAIKU_MODEL;
   const timeoutMs = opts.timeoutMs ?? HAIKU_TIMEOUT_MS;
   // Tool-less, the way the fenced one-shots are on copilot-sdk: the
@@ -385,6 +388,7 @@ export async function callHaikuViaCopilot(
     toolsDisabled: true,
   });
 
+  signal?.throwIfAborted();
   const session = await cl.createSession({
     model,
     streaming: false,
@@ -411,8 +415,11 @@ export async function callHaikuViaCopilot(
     }
   });
 
+  const onStop = () => void session.abort().catch(() => {});
+  signal?.addEventListener("abort", onStop, { once: true });
   try {
-    const response = await session.sendAndWait({ prompt }, timeoutMs);
+    signal?.throwIfAborted();
+    const response = await untilAborted(session.sendAndWait({ prompt }, timeoutMs), signal);
     const resultText = response?.data?.content ?? "";
     // The hardcoded COPILOT_HAIKU_MODEL id is what we requested; if Copilot's
     // registry lacks it the request silently runs on Copilot's default. The usage
@@ -435,6 +442,7 @@ export async function callHaikuViaCopilot(
     };
   } finally {
     unsubscribe();
+    signal?.removeEventListener("abort", onStop);
     // One-shot extraction session — delete permanently (disk state included).
     cl.deleteSession(session.sessionId).catch((e: unknown) => {
       // A failed delete leaves the session (and its handler closures) in the
@@ -498,11 +506,14 @@ async function backendWithinShare(
   opts: HaikuRouterOptions,
   deadlineAt: number,
 ): Promise<HaikuResult> {
-  const share = Math.min(opts.timeoutMs ?? HAIKU_TIMEOUT_MS, Math.floor((deadlineAt - Date.now()) / 2));
+  const left = deadlineAt - Date.now();
+  const share = Math.min(opts.timeoutMs ?? HAIKU_TIMEOUT_MS, opts.backendMayUseAll ? left : Math.floor(left / 2));
   if (share <= 0) throw new Error(`no time left before the deadline for the ${backend} attempt`);
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const attempt = runBackend(backend, prompt, { ...opts, timeoutMs: share, signal: abort.signal } as HaikuRouterOptions);
+  const attempt = runBackend(backend, prompt, {
+    ...opts, timeoutMs: share, signal: opts.signal ? AbortSignal.any([abort.signal, opts.signal]) : abort.signal,
+  });
   attempt.catch(() => {});
   try {
     return await Promise.race([
@@ -510,7 +521,9 @@ async function backendWithinShare(
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           abort.abort();
-          reject(new Error(`${backend} attempt passed its ${share} ms share of the deadline`));
+          reject(opts.backendMayUseAll
+            ? new ModelTimeoutError(share, `The ${backend} backend`)
+            : new Error(`${backend} attempt passed its ${share} ms share of the deadline`));
         }, share);
       }),
     ]);
@@ -535,6 +548,7 @@ export async function callHaikuWithFallback(
 ): Promise<HaikuResult> {
   const backend = resolveBackend(opts);
   const botName = opts.botName ?? "haiku";
+  opts.signal?.throwIfAborted();
   // WHY this call is about to spawn the CLI — accumulated, not acted on. The
   // refusal itself lives in `spawnHaiku` (one door: the watchers reach it
   // without passing through here), and this is the context
@@ -556,6 +570,8 @@ export async function callHaikuWithFallback(
         ? await runBackend(backend, prompt, opts)
         : await backendWithinShare(backend, prompt, opts, opts.deadlineAt);
     } catch (err) {
+      opts.signal?.throwIfAborted();
+      if (opts.backendMayUseAll && err instanceof ModelTimeoutError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       cliFallback = { backend, reason: message, cause: err };
       log.warn("haiku-router {backend} failed, falling back to CLI: {error}", { botName, backend, error: loggedError(err, message) });

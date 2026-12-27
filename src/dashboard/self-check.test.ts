@@ -22,6 +22,7 @@ import type { Config, MuninnProfile } from "../config.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { registerBucketMirrorStatus, type BucketMirrorStatus } from "../wiki/bucket-mirror-status.ts";
+import { startBootRecord } from "../wiki/step-checks/boot-record.ts";
 import { createDashboardRoutes } from "./index.ts";
 import {
   __resetSelfCheckForTest, failureSentence, imageTag, migrationOutcome, mirrorOutcome, selfCheckAtBoot, startBootSelfCheck, stopSelfCheck,
@@ -69,6 +70,7 @@ async function modelAnswer(req: Request, streaming: boolean): Promise<Response> 
   const kind = model.split("/").at(-1)!.split("-")[0];
   if (kind === "missing") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 404 });
   if (kind === "denied") return Response.json({ error: { message: `bad key ${TOKEN}` } }, { status: 401 });
+  if (kind === "busy") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 429 });
   if (kind === "hang") return hang();
   const refuses = { limited: (body.max_tokens ?? 0) > 4096, toolless: body.tools !== undefined, systemless: body.messages.some((m) => m.role === "system") };
   if (refuses[kind as keyof typeof refuses]) return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 400 });
@@ -511,6 +513,13 @@ describe("the chat-model item", () => {
     expect((await loadToolsForBot(discoverAllBots()[0]!)).openaiTools).toHaveLength(2);
   });
 
+  test("a 429 names the limit, and a full resource name is cut to its last part", async () => {
+    expect(await ask(`projects/${PROJECT}/locations/x/publishers/google/models/busy-chat`)).toMatchObject({
+      status: "failed", model: "busy-chat", detail: "The service is refusing calls over a rate or quota limit (HTTP 429).",
+    });
+    expect(JSON.stringify(ownLogs().map(logText))).not.toContain(PROJECT);
+  });
+
   test("an unreadable .mcp.json is said too", async () => {
     instance({ alfa: { model: "ok-chat" } });
     writeFileSync(path.join(process.env.MUNINN_BOTS_DIR!, "alfa", ".mcp.json"), "{ half");
@@ -589,6 +598,16 @@ describe("after boot", () => {
     expect(calls).toEqual([]);
   });
 
+  test("a process that has nothing else to do does not wait for it", async () => {
+    const child = Bun.spawn([process.execPath, "-e", `(await import(${JSON.stringify(path.join(import.meta.dir, "self-check.ts"))})).startBootSelfCheck({ profile: "nais" }, { env: {} }); console.log("armed")`], { stdout: "pipe", stderr: "ignore" });
+    const killer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+    const start = performance.now();
+    expect(await new Response(child.stdout).text()).toBe("armed\n");
+    expect(await child.exited).toBe(0);
+    expect(performance.now() - start).toBeLessThan(10_000);
+    clearTimeout(killer);
+  }, 15_000);
+
   test("a bots folder that does not exist is an error line", async () => {
     process.env.MUNINN_BOTS_DIR = path.join(tmpdir(), "muninn-no-such-bots-dir");
     startBootSelfCheck(CONFIG, { env: {}, delayMs: 1 });
@@ -632,6 +651,19 @@ describe("the verdicts", () => {
   test("an error of no known shape gives the fixed sentence", () => {
     expect(failureSentence("chat-model", new Error(`exploded at ${PROJECT}`), 1)).toBe("The check failed; the log has the error.");
     expect(failureSentence("mcp-server", Object.assign(new Error("x"), { code: 404 }), 1)).toBe("The service answered HTTP 404.");
+  });
+});
+
+describe("the running ref", () => {
+  test("a boot record that does not come leaves the ref unknown, within the local limit", async () => {
+    delete process.env.NAIS_APP_IMAGE;
+    void startBootRecord(".", () => new Promise(() => {}));
+    __resetSelfCheckForTest({ modelMs: 600, localMs: 200 });
+    instance({ alfa: { model: "ok-chat" } });
+    const { result, item } = await check();
+    expect(result).toMatchObject({ ok: true, ref: null });
+    expect(item("ref")).toMatchObject({ status: "skipped", detail: "This instance does not know which ref it runs." });
+    expect(result.durationMs).toBeLessThan(500);
   });
 });
 

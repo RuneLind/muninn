@@ -196,9 +196,9 @@ async function openConnection(
 }
 
 /** A server's tools, read on a connection of its own that the pool never holds, as `openai-compat` reaches it. */
-export async function listServerTools(serverConfig: McpServerConfig, botDir: string, timeoutMs: number): Promise<ToolInfo[]> {
+export async function listServerTools(serverConfig: McpServerConfig, botDir: string, timeoutMs: number, stop?: AbortSignal): Promise<ToolInfo[]> {
   return withMcpServer(mcpTarget(serverConfig, botDir, "openai-compat"), timeoutMs, async (client) =>
-    (await client.listTools()).tools.map(toToolInfo));
+    (await client.listTools()).tools.map(toToolInfo), stop);
 }
 
 /** Whether a live connection for this bot and server is held. */

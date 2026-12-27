@@ -17,6 +17,7 @@ import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./copilot-mcp.ts";
 import { resolveCopilotModelId } from "./copilot-model-id.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
+import { untilAborted } from "../../utils/abort.ts";
 import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
 import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { getLog } from "../../logging.ts";
@@ -130,7 +131,9 @@ export async function executePrompt(
   // shared long-lived transport (see `research/thread-citations.ts`).
   const activeTurn = currentActiveTurn();
   const wallStart = performance.now();
-  const cl = await getCopilotClient();
+  // The shared client's start goes on after a stop; nothing of this call does.
+  const stop = botConfig.abortSignal;
+  const cl = await untilAborted(getCopilotClient(), stop);
 
   const model = await resolveModelForRequest(cl, botConfig.model ?? config.claudeModel, botConfig.name);
   const timeoutMs = botConfig.timeoutMs ?? config.claudeTimeoutMs;
@@ -145,6 +148,7 @@ export async function executePrompt(
     await preflightMcpForRequest(botConfig, onProgress);
   }
 
+  stop?.throwIfAborted();
   // Create session per request (system prompt is dynamic — memories, goals, history change per message)
   const session = await createCopilotSession(cl, botConfig, model, systemPrompt, tools);
   // Track tool calls for waterfall
@@ -294,6 +298,8 @@ export async function executePrompt(
   });
 
   // Send with timeout
+  const onStop = () => void session.abort().catch(() => {});
+  stop?.addEventListener("abort", onStop, { once: true });
   let timeoutTimer: ReturnType<typeof setTimeout>;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutTimer = setTimeout(() => {
@@ -306,10 +312,11 @@ export async function executePrompt(
   try {
     // SDK timeout is longer so our manual timeout fires first (with session.abort + error).
     // The SDK timeout is a safety net for internal cleanup if our timeout somehow fails.
-    const response = await Promise.race([
+    stop?.throwIfAborted();
+    const response = await untilAborted(Promise.race([
       session.sendAndWait({ prompt }, timeoutMs + 5000),
       timeoutPromise,
-    ]);
+    ]), stop);
     clearTimeout(timeoutTimer!);
 
     const wallClockMs = performance.now() - wallStart;
@@ -335,6 +342,7 @@ export async function executePrompt(
     throw sessionError && error instanceof Error && error.message === sessionError.message ? sessionError : error;
   } finally {
     unsubscribe();
+    stop?.removeEventListener("abort", onStop);
     // Sessions are per-request throwaways — delete permanently (disk state
     // included) rather than disconnect(), which keeps them resumable on disk.
     cl.deleteSession(session.sessionId).catch((e: unknown) => {

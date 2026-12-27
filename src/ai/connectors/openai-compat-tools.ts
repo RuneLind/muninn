@@ -170,9 +170,10 @@ function offeredTools(entry: BotEntry, usable: (serverName: string, state: Serve
  * The same list for the self-check, which must leave no trace: a server a turn
  * has connected gives its held tools, any other is asked on a connection of its
  * own. Nothing is stored, or a server that is down during a check would be held
- * failed for the next turns too. Null when `.mcp.json` cannot be read.
+ * failed for the next turns too. Null when `.mcp.json` cannot be read; rejects,
+ * and logs nothing, once `stop` has aborted.
  */
-export async function loadToolsForCheck(botConfig: BotConfig, timeoutMs: number): Promise<LoadedTools | null> {
+export async function loadToolsForCheck(botConfig: BotConfig, timeoutMs: number, stop?: AbortSignal): Promise<LoadedTools | null> {
   const { name: botName, dir } = botConfig;
   const cached = botCache.get(botName);
   const held = (name: string) => isUsable(botName, name, cached?.state.get(name));
@@ -187,8 +188,9 @@ export async function loadToolsForCheck(botConfig: BotConfig, timeoutMs: number)
       return;
     }
     try {
-      entry.state.set(name, { kind: "loaded", tools: await listServerTools(servers[name]!, dir, timeoutMs), loadedAt: now() });
+      entry.state.set(name, { kind: "loaded", tools: await listServerTools(servers[name]!, dir, timeoutMs, stop), loadedAt: now() });
     } catch (e) {
+      stop?.throwIfAborted();
       log.warn("MCP server {server} gave no tools for the self-check: {error}", { botName, server: name, error: loggedError(e, String(e)) });
     }
   }));
