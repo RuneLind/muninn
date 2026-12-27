@@ -180,21 +180,25 @@ test("the state of muninn, and for how long news is kept, come from the database
 describe("the page from the shelf", () => {
   const wikiPage = (bot: string, name: string, created: string, text: string) =>
     writeFileSync(path.join(wikis, bot, "sources", `${name}.md`), `---\ntitle: ${name}\ntype: source\ncreated: ${created}\nurl: https://example.com/${encodeURIComponent(name)}\n---\n\n${text}\n`);
+  /** This test's searches, told by their address: a search goes on behind its page, so one of an earlier test can still come. */
   let asked: string[] = [];
+  let round = 0;
   let gate: Promise<void> = Promise.resolve();
   let open = () => {};
   const search = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     fetch: async (req) => {
-      asked.push(new URL(req.url).search);
+      const url = new URL(req.url);
+      if (url.pathname.startsWith(`/${round}/`)) asked.push(url.search);
       await gate;
       return Response.json({ results: [{ id: "sources/lead.md", relevance: 0.7 }, { id: "sources/older.md", relevance: 0.6 }] });
     },
   });
   afterAll(() => search.stop(true));
-  const on = () => app("default", undefined, { knowledgeApiUrl: `http://127.0.0.1:${search.port}` });
+  const on = () => app("default", undefined, { knowledgeApiUrl: `http://127.0.0.1:${search.port}/${round}` });
   beforeEach(async () => {
     asked = [];
+    round++;
     gate = Promise.resolve();
     __resetWikiCacheForTest();
     for (const bot of ["harbour", "meadow"]) {
@@ -317,6 +321,8 @@ describe("the page from the shelf", () => {
     });
   });
   test("a wiki without a collection, and one that is closed, are not searched", async () => {
+    // Read by now, so a page that searched would wait for the answer.
+    for (const bot of ["harbour", "meadow"]) await daySources.index(path.join(wikis, bot));
     expect(await get("/?day=2026-06-09&bot=meadow", on())).toContain("muninn itself");
     __setReadonlyWikiRootsForTest([path.join(wikis, "harbour")]);
     expect(await get("/?day=2026-06-09", on())).toContain("muninn itself");
