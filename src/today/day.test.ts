@@ -9,6 +9,9 @@ import type { AddedSourcePage } from "../db/wiki-proposals.ts";
 import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
 import { loggedOn } from "../test/logged.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { fixtureTheme, fixtureThemeMap } from "../test/theme-map-fixture.ts";
+import type { WikiIndex } from "../wiki/store.ts";
+import type { ShelfAsk } from "./shelf.ts";
 import { assembleDay, rememberVectors, type DayRequest, type DaySources } from "./day.ts";
 
 const oslo = (text: string, offset = "+02:00") => Date.parse(`${text}:00${offset}`);
@@ -37,9 +40,13 @@ const world = ({ rows = [], pages = {}, slidesOf = {}, queued = [], sent = [], w
   failedRuns: async () => 0,
   lateWatchers: async () => 0,
   embed: async (text) => VECTORS[text.split(":")[0]!] ?? null,
+  themeMap: async () => null,
+  lastIndex: () => null,
+  index: async () => null,
+  shelf: async () => null,
   ...over,
 });
-const day = (w: World, over: Partial<DayRequest> = {}) => assembleDay({ bot: { name: "harbourbot", wikiDir: "/wiki" }, now: NOW, newsDays: 90, ...over }, world(w));
+const day = (w: World, over: Partial<DayRequest> = {}) => assembleDay({ bot: { name: "harbourbot", wikiDir: "/wiki" }, collection: "quay", now: NOW, newsDays: 90, ...over }, world(w));
 
 let ids = 0;
 const saved = (name: string, over: Partial<AddedSourcePage> & { url?: string } = {}): AddedSourcePage => ({
@@ -169,7 +176,7 @@ describe("what was saved", () => {
     const log = await loggedOn("default", async () => {
       got = await day({
         rows, pages,
-        page: async (path) => { if (path.includes("Tides")) throw secret(path); return pages[path.replace("/wiki/", "")]!; },
+        page: async (path) => { if (/Tides|Quays/.test(path)) throw secret(path); return pages[path.replace("/wiki/", "")]!; },
         slides: (source, id, _, failed) => loadSlideText(source, id, root, failed),
       }, { wanted: "2026-06-10" });
     });
@@ -178,14 +185,23 @@ describe("what was saved", () => {
       { title: "Cranes", noPage: null, slide: undefined },
       { title: "Kites", noPage: null, slide: undefined },
       { title: "Lamps", noPage: null, slide: 5 },
-      { title: "Quays", noPage: null, slide: undefined },
+      { title: "Quays as it was called", noPage: "gone", slide: undefined },
       { title: "Tides as it was called", noPage: "gone", slide: undefined },
     ]);
     const said = log.split("\n").filter((l) => l.includes("could not be read"));
-    expect(said).toEqual([expect.stringContaining("3 page(s) or slide file(s) of the day's saves could not be read: ")]);
-    // Two of the three are of one kind.
-    expect(said[0]!.match(/Error EACCES|SyntaxError/g)!.sort()).toEqual(["Error EACCES", "SyntaxError"]);
+    expect(said).toEqual([expect.stringContaining("4 page(s) or slide file(s) of the day's saves could not be read: ")]);
+    // The two pages failed in one place, so they are one kind; a slide file is read elsewhere.
+    expect(said[0]!.match(/Error EACCES|SyntaxError/g)!.sort()).toEqual(["Error EACCES", "Error EACCES", "SyntaxError"]);
     expect(log).not.toMatch(new RegExp([...names, "wiki/", root].join("|")));
+  });
+  test("a save that waits for its page has none to read, and the log says nothing of it", async () => {
+    const read: string[] = [];
+    const log = await loggedOn("default", async () => {
+      const { saves } = await day({ rows: [saved("Cranes"), saved("Tides", { status: "draft" })], page: async (path) => (read.push(path), page("Cranes")["sources/Cranes.md"]!) }, { wanted: "2026-06-10" });
+      expect(saves!.also).toMatchObject([{ relPath: null, noPage: "waiting" }]);
+    });
+    expect(read).toEqual(["/wiki/sources/Cranes.md"]);
+    expect(log).not.toContain("could not be read");
   });
   test("a stored title, link or id that is no text costs only itself", async () => {
     const odd = (name: string, doc: object) => saved(name, { doc: { ...saved(name).doc!, ...doc } });
@@ -386,7 +402,14 @@ describe("the other alerts", () => {
   test("a sender is shown without an address, unless there is nothing else", async () => {
     const { mails } = await sentMails("**Fra:** Harbour Office <post@example.org> — Storm at nine", '**Fra:** "Ann" <ann@example.org> — Berth 4', "**Fra:** <bo@example.org> — Berth 5", "**Fra:** cy@example.org — Berth 6",
       '**Fra:** "" <di@example.org> — Berth 7', "**Fra:** Harbour <ed@example.org> (via Tide) — Berth 8", "**Fra:** <fi@example.org> (via Tide) — Berth 9");
-    expect(mails.map((m) => m.sender)).toEqual(["Harbour Office", "Ann", "bo@example.org", "cy@example.org", "di@example.org", "Harbour (via Tide)", "fi@example.org (via Tide)"]);
+    expect(mails.map((m) => m.sender)).toEqual(["Harbour Office", "Ann", "bo@example.org", "cy@example.org", "di@example.org", "Harbour (via Tide)", "fi@example.org"]);
+  });
+  test.each([
+    ["Ann <a@b.example>, Bo <c@b.example>", "Ann, Bo"], ["<a@b.example> Harbour", "Harbour"], ["<> <a@b.example>", "a@b.example"], ["<a@b.example>, <c@b.example>", "a@b.example"],
+    ["<a@b.example>, Bo <c@b.example>", "Bo"], ["Harbour<a@b.example>", "Harbour"], ["< a >", "a"], ['"Harbour, North" <a@b.example>', "Harbour, North"], ["Harbour <a@b.example", "Harbour a@b.example"],
+    ["a@b.example, c@b.example", "a@b.example, c@b.example"], ["<>", ""], ['""', ""], ["  ", ""], ["", ""],
+  ])("a held mail's sender %p is %p", async (raw, name) => {
+    expect((await alerts({ queued: [mailAlert(raw, "Berth 4")] })).mails).toEqual([{ sender: name, text: "Berth 4" }]);
   });
   test("the sender ends at the first dash, long or short", async () => {
     expect((await sentMails("**Fra:** Harbour Office — Storm at nine — and at ten", "**Fra:** Ann – Berth 4", "**Fra:** Bo-Tide — High water")).mails)
@@ -450,7 +473,7 @@ describe("a source that fails costs its own part", () => {
   ];
   const cases = [
     ["saves", ["saves"]], ["page", []], ["slides", []], ["alerts", ["news", "heldUnread"]], ["sentAtOnce", ["sentUnread"]], ["drafts", ["drafts"]],
-    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread"]],
+    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread"]], ["themeMap", []],
   ] as const;
   afterEach(() => void jest.useRealTimers());
 
@@ -484,6 +507,104 @@ describe("a source that fails costs its own part", () => {
     expect(got.day).toBe("2026-06-09");
     expect(unread(got)).toHaveLength(7);
     expect(asked).toBe(1);
+  });
+});
+
+describe("beside the day", () => {
+  const RUN_AT = oslo("2026-06-10T04:00");
+  const wiki = (scannedAt = RUN_AT) => ({ scannedAt, resolveRelPath: (relPath: string) => ({ relPath, created: "2026-06-09" }) }) as unknown as WikiIndex;
+  const map = fixtureThemeMap({ runAtMs: RUN_AT, efforts: [fixtureTheme("tides")] });
+  const beside = async (over: World, wanted = "2026-06-10") => {
+    const { follows, needs } = await day({ themeMap: async () => map, lastIndex: () => wiki(), ...over }, { wanted });
+    return [follows?.themes.length ?? 0, needs.length];
+  };
+
+  test("the themes of the wiki's map, and what it needs only on today and yesterday", async () => {
+    expect(await beside({})).toEqual([1, 2]);
+    expect(await beside({}, "2026-06-09")).toEqual([1, 2]);
+    // The day before has themes with pages of its own, but the map says how the wiki is now.
+    expect(await beside({ lastIndex: () => ({ ...wiki(), resolveRelPath: () => ({ relPath: "a.md", created: "2026-06-08" }) }) as unknown as WikiIndex }, "2026-06-08")).toEqual([1, 0]);
+  });
+  test("no map, or one that cannot be read: nothing of it, and the log has the kind of error", async () => {
+    expect(await beside({ themeMap: async () => null })).toEqual([0, 0]);
+    const log = await loggedOn("default", async () => expect(await beside({ themeMap: async () => { throw Object.assign(new Error("the keeper's map"), { code: "unreadable" }); } })).toEqual([0, 0]));
+    expect(log).toContain("The day's theme map could not be read: Error unreadable");
+    expect(log).not.toContain("keeper");
+  });
+  test("a wiki that was read before the map was made, or never, is read anew behind the page", async () => {
+    let read = 0;
+    const index = async () => (read++, null);
+    for (const last of [null, wiki(RUN_AT - 1)]) expect(await beside({ index, lastIndex: () => last })).toEqual([0, 0]);
+    expect(read).toBe(2);
+    expect(await beside({ index, lastIndex: () => wiki(RUN_AT) })).toEqual([1, 2]);
+    // One that never ends, and one that fails, cost nothing.
+    for (const never of [() => new Promise<never>(() => {}), async () => { throw new Error("away"); }]) expect(await beside({ index: never, lastIndex: () => null })).toEqual([0, 0]);
+    expect(read).toBe(2);
+  });
+});
+
+describe("the page from the shelf", () => {
+  const found = { relPath: "sources/Old.md", url: "https://www.youtube.com/watch?v=Old________", saved: "2026-02-01", because: null };
+  /** The day's shelf when the search gives `found`, and what was asked for. */
+  const from = async (over: World) => {
+    const asked: ShelfAsk[] = [];
+    const got = await day({
+      shelf: async (ask, read) => {
+        asked.push(ask);
+        const page = await read(found.relPath, found.url);
+        return page && { ...found, because: ask.lead === null ? ask.headlines[0]! : null, page };
+      }, ...over,
+    }, { wanted: "2026-06-10" });
+    return { asked, quiet: got.quiet, saves: got.saves, shelf: await got.shelf };
+  };
+  const text = Array.from({ length: 20 }, (_, i) => `Sentence ${"abcdefghijklmnopqrst"[i]} is about forty characters long.`).join(" ");
+  const old = page("Old", text);
+  const stories = [post("Tides: high"), post("Cranes: up"), post("Lamps: told before"), post("Lamps: first", { queuedAt: NOW - 24 * 3_600_000, placement: "line" })];
+
+  test("with a lead: asked for by its page, and shown with its slide and at most 170 characters", async () => {
+    const { asked, quiet, shelf } = await from({ rows: [saved("Cranes")], pages: { ...page("Cranes"), ...old }, slidesOf: { Old________: { 5: ["Low tide", "one"] } }, queued: stories });
+    expect(asked).toEqual([{ botName: "harbourbot", wikiDir: "/wiki", collection: "quay", day: "2026-06-10", lead: "sources/Cranes.md", headlines: ["Tides: high", "Cranes: up"] }]);
+    expect(quiet).toBe(false);
+    expect(shelf).toMatchObject({ title: "Old", relPath: "sources/Old.md", saved: "2026-02-01", because: null, slide: { second: 5, picture: "/api/frames/youtube/Old________/5.jpg", watch: "https://www.youtube.com/watch?v=Old________&t=5s" } });
+    expect(shelf!.text).toEndWith("long.");
+    expect(shelf!.text.length).toBeWithin(120, 171);
+  });
+  test("a quiet day: nothing saved, or nothing that has a page yet; asked for by the new stories, at most 420 characters", async () => {
+    for (const rows of [[], [saved("Waits", { status: "draft" })]]) {
+      const { asked, quiet, shelf } = await from({ rows, pages: old, queued: stories });
+      expect(asked).toMatchObject([{ lead: null, headlines: ["Tides: high", "Cranes: up"] }]);
+      expect(quiet).toBe(true);
+      expect(shelf).toMatchObject({ because: "Tides: high", slide: null });
+      expect(shelf!.text.length).toBeWithin(370, 421);
+    }
+  });
+  test("no quiet day when the saves, or the page of one, cannot be read: nothing is asked for", async () => {
+    for (const over of [{ saves: async () => { throw new Error("away"); } }, { rows: [saved("Gone"), saved("Waits", { status: "draft" })] }]) expect(await from({ queued: stories, ...over })).toMatchObject({ asked: [], quiet: false, shelf: null });
+  });
+  test("the page does not wait for it", async () => {
+    let come = () => {};
+    const got = await day({ rows: [saved("Cranes")], pages: { ...page("Cranes"), ...old }, shelf: (_, read) => new Promise((resolve) => (come = () => void read(found.relPath, found.url).then((page) => resolve(page && { ...found, page })))) }, { wanted: "2026-06-10" });
+    expect(got.saves!.lead!.title).toBe("Cranes");
+    come();
+    expect(await got.shelf).toMatchObject({ title: "Old" });
+  });
+  test("a file that is gone, or cannot be read, is no page, and the log has the error's kind", async () => {
+    const rows = [saved("Cranes")];
+    expect((await from({ rows, pages: page("Cranes") })).shelf).toBeNull();
+    const log = await loggedOn("default", async () => {
+      expect((await from({ rows, pages: page("Cranes"), page: async (path) => { if (path.includes("Old")) throw Object.assign(new Error(path), { code: "EACCES" }); return page("Cranes")["sources/Cranes.md"]!; } })).shelf).toBeNull();
+    });
+    expect(log).toContain("A page or a slide file from the shelf could not be read: Error EACCES");
+    expect(log).not.toContain("Old");
+  });
+  test.each([
+    ["Source: YouTube, 2026-01-10 — https://www.youtube.com/watch?v=Old________", "The tide turns."],
+    ["URL: https://example.com/a.b Date: 2026-01-10 (a talk)", "The tide turns."],
+    ["[A talk](https://example.com/a) says that the tide turns.", "A talk says that the tide turns."],
+    ["The tide turns at https://example.com/a. It does.", "The tide turns at https://example.com/a. It does."],
+    ["A list without a full stop", "A list without a full stop"],
+  ])("a first paragraph that only says where it is from is no first sentence: %s", async (first, shown) => {
+    expect((await from({ rows: [saved("Cranes")], pages: { ...page("Cranes"), ...page("Old", `${first}\n\nThe tide turns.`) } })).shelf!.text).toBe(shown);
   });
 });
 

@@ -2,7 +2,7 @@
  *  instance no word of it. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { MUNINN_PROFILES, type MuninnProfile } from "../config.ts";
-import { loggedError, loggedPath, loggedText, loggedThrow, loggedTitle, markServing } from "./logged-error.ts";
+import { loggedError, loggedFacts, loggedPath, loggedText, loggedThrow, loggedTitle, markServing } from "./logged-error.ts";
 
 const WORDS = "Kari Zeppelin";
 const bad = { note: WORDS, toString() { throw new Error(WORDS); } };
@@ -44,6 +44,19 @@ test.each(ODD)("a thrown value that is %s", (_, value, text) => {
   }
 });
 
+test("the facts of an error are the same on every instance, and no text gets in by another field", () => {
+  const fields = (over: object) => Object.assign(new Error(WORDS), over);
+  for (const profile of MUNINN_PROFILES) {
+    const facts = (error: unknown) => on(profile, () => loggedFacts(error)).replace(/ ?src\/[^\s,]+/g, "");
+    expect(facts(fields({ code: "EACCES", path: WORDS, detail: WORDS, upstreamDetail: WORDS }))).toBe("Error EACCES");
+    expect(facts(fields({ statusCode: 502, upstreamStatus: 500, code: "late" }))).toBe("Error 502 500 late");
+    expect(facts(fields({ name: WORDS, code: WORDS, status: WORDS, statusCode: WORDS, upstreamStatus: WORDS }))).toBe("");
+    expect(facts(fields({ cause: Object.assign(new TypeError(WORDS), { code: 7 }) }))).toBe("Error, caused by TypeError 7");
+    for (const odd of [undefined, null, WORDS, { message: WORDS, name: WORDS }]) expect(facts(odd)).toBe(`a thrown ${typeof odd}`);
+  }
+  expect(on("default", () => loggedFacts(new Error(WORDS)))).toMatch(/^Error src\/observability\/logged-error\.test\.ts:\d+$/);
+});
+
 test("a text is cut, and marked only where it was cut", () => {
   expect(on("default", () => [loggedText("abcd"), loggedText("abcd", 3), loggedText("abcd", 3, "..."), loggedText("abcd", 4, "...")])).toEqual(["abcd", "abc", "abc...", "abcd"]);
   expect(on("nais", () => loggedText("abcd", 3, "..."))).toBe("(4 characters)");
@@ -54,6 +67,7 @@ test("an error with a part that cannot be read", () => {
   const bare = Object.assign(new Error(WORDS), { constructor: undefined });
   for (const error of [broken, bare]) for (const profile of MUNINN_PROFILES) {
     expect(on(profile, () => loggedError(error))).toBe(profile !== "nais" && error === bare ? WORDS : "a thrown object");
+    expect(on(profile, () => loggedFacts(error))).toBe("a thrown object");
   }
 });
 

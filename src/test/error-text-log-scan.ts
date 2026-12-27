@@ -30,7 +30,7 @@ const COMPARES = new Set(["instanceof", "in", "===", "!==", "==", "!=", "<", ">"
 const LEVELS = new Set(["trace", "debug", "info", "warn", "warning", "error", "fatal", "log"]);
 /** What an array method hands each entry to. */
 const LIST_METHODS = /^(?:map|filter|flatMap|forEach|some|every|find\w*|reduce\w*|sort|toSorted)$/;
-const HELPERS = new Set(["loggedError", "loggedText", "loggedTitle", "loggedThrow", "loggedPath"]);
+const HELPERS = new Set(["loggedError", "loggedFacts", "loggedText", "loggedTitle", "loggedThrow", "loggedPath"]);
 
 /** Where a turn from the web, Slack or Telegram runs, and what runs for it when it is over. */
 export const TURN_PATHS: readonly string[] = [
@@ -47,7 +47,7 @@ export const ROUTE_PATHS: readonly string[] = [
     "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "wiki-start-side", "wiki-work-map"].map(routeFile),
   "src/auth/", "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/wiki/start-search-service.ts",
-  "src/today/", "src/wiki/registry-memo.ts",
+  "src/today/", "src/wiki/readonly.ts", "src/wiki/registry-memo.ts",
 ];
 const TEXT_FIELDS = new Set(["message", "stack"]);
 export const ERROR_NAMES: ReadonlySet<string> = new Set(["e", "err", "error", "ex", "exception", "reason", "cause", "stderr", "detail", "errorMessage", "errMsg", "errorText"]);
