@@ -136,7 +136,7 @@ describe("MUNINN_PROFILE=nais route surface", () => {
 
   test("the surfaces the profile KEEPS are still registered", () => {
     const paths = registeredPaths(build("nais"));
-    for (const path of ["/api/stats", "/traces", "/api/events", "/models", "/agents", "/jira", "/graph", "/research", "/answer-checks", "/api/answer-checks", "/api/answer-checks/:messageId"]) {
+    for (const path of ["/api/stats", "/traces", "/api/events", "/models", "/agents", "/jira", "/graph", "/research", "/answer-checks", "/api/answer-checks", "/api/answer-checks/:messageId", "/usage", "/api/usage", "/usage/conversation/:threadId"]) {
       expect(`${path} → ${paths.has(path)}`).toBe(`${path} → true`);
     }
   });

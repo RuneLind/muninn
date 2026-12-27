@@ -81,6 +81,7 @@ describe("the live chain", () => {
       "src/dashboard/routes/summaries-transcript-check-db.test.ts",
       "src/dashboard/routes/summary-save-delete-race-db.test.ts",
       "src/dashboard/routes/wiki-answers-db.test.ts",
+      "src/dashboard/routes/usage-routes-db.test.ts",
       "src/dashboard/routes/wiki-answers-export-db.test.ts",
       "src/dashboard/routes/wiki-decision-inbox-db.test.ts",
       "src/dashboard/routes/wiki-decision-close-db.test.ts",

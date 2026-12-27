@@ -51,6 +51,7 @@ import { registerSyncRoutes } from "./routes/sync-routes.ts";
 import { registerClaudeUsageRoutes } from "./routes/claude-usage-routes.ts";
 import { registerPlansRoutes } from "./routes/plans-routes.ts";
 import { registerJiraRoutes } from "./routes/jira-routes.ts";
+import { registerUsageRoutes } from "./routes/usage-routes.ts";
 
 const log = getLog("dashboard", "day");
 
@@ -208,6 +209,7 @@ export function createDashboardRoutes(config: Config): Hono {
     ["claude-usage", (a) => registerClaudeUsageRoutes(a, config)],
     ["plans", (a) => registerPlansRoutes(a, config)],
     ["jira", (a) => registerJiraRoutes(a, config)],
+    ["usage", (a) => registerUsageRoutes(a, config)],
   ] as const satisfies readonly (readonly [RouteGroup, (a: Hono) => void])[];
 
   // Exhaustiveness tie: a group named in `ROUTE_GROUPS` but never registered

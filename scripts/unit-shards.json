@@ -365,7 +365,8 @@
       "src/memory/extractor-log.test.ts",
       "src/watchers/digest-sender-stories.test.ts",
       "src/watchers/best-save.test.ts",
-      "src/dashboard/day-routes-db.test.ts"
+      "src/dashboard/day-routes-db.test.ts",
+      "src/dashboard/routes/usage-routes-db.test.ts"
     ],
     [
       "unit-3",

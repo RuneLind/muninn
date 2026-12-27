@@ -537,6 +537,9 @@ export const E2E_PORTS = {
   "home-counts": 3489,
   // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
   "day-page": 3493,
+  // `/usage` as the shared instance serves it, for an admin and a teammate, and its login service.
+  "usage-page": 3500,
+  "usage-page/texas": 3501,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

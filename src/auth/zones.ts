@@ -261,6 +261,9 @@ export const AUDITED_COLLECTION_PATHS: readonly string[] = [
   "/api/users",
   // The red marks quote answers; opening one goes through its owner's guard.
   "/api/answer-checks",
+  // The operator's usage page and its JSON link to the conversations people voted down.
+  "/usage",
+  "/api/usage",
 ];
 
 /** `:name` matches one non-empty segment; everything else is compared verbatim. */

@@ -45,6 +45,7 @@ graph TB
 | Research | `/research` | Browse knowledge collections by category, view documents |
 | Search | `/search` | Full-text search across all knowledge collections |
 | Slide search | `/search/slides` | Search the text on the slides that are kept from saved videos |
+| Usage | `/usage` | For the operator of a shared instance: active users per week (a count, never who), turns and failed turns per day, a link to the conversation of each thumbs-down, tool calls that failed or returned nothing |
 | Logs | `/logs` | Browse daily JSONL log files with filtering |
 | API Docs | `/docs` | Scalar UI rendering the auto-generated OpenAPI spec |
 
