@@ -100,6 +100,15 @@ describe("what the owner follows", () => {
     map.efforts[0]!.weekly = weeks.map(([start, count, partial]) => ({ week: start, start, count, partial }));
     expect(followedThemes(map, pages, TODAY)!.themes).toEqual([row(1, 0, isNew)]);
   });
+  // A map made on Monday the 29th holds the pages from Tuesday 2 June, and its counted week begins on Monday the 22nd.
+  test.each<[string, [start: string, count: number][]]>([
+    ["the day before the map's first one, in a week the map holds the rest of", [["2026-05-25", 0], ["2026-06-01", 1]]],
+    ["the week right before the counted one, and is gone from the wiki since", [["2026-06-08", 0], ["2026-06-15", 1]]],
+  ])("nor is one new with a page in %s", (_, weeks) => {
+    const { map, pages } = world({ Tides: ["2026-06-22"] }, { runAtMs: Date.parse("2026-06-29T03:00:00Z") });
+    map.efforts[0]!.weekly = weeks.map(([start, count]) => ({ week: start, start, count }));
+    expect(followedThemes(map, pages, "2026-06-29")!.themes).toEqual([row(1, 0)]);
+  });
   test("the most new pages first, then the most before; at most six, and none without either", () => {
     const themes = {
       Quays: ["2026-06-02"], Tides: ["2026-06-27", "2026-06-02"], Lamps: ["2026-06-27", "2026-06-02", "2026-06-03"], Cranes: times("2026-06-26", 3),
