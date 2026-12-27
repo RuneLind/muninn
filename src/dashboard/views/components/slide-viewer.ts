@@ -39,7 +39,9 @@ interface Parts {
   facts: HTMLElement;
   close: HTMLButtonElement;
   stage: HTMLElement;
+  texts: HTMLElement;
   time: HTMLElement;
+  more: HTMLElement;
   play: HTMLAnchorElement;
   page: HTMLAnchorElement;
   ends: HTMLElement;
@@ -251,31 +253,34 @@ function goTo(i: number): void {
 
 /** The picture of the slide on screen, and what stands beside it. */
 function draw(): void {
-  const { stage, time, play, page } = parts!;
-  const go = play.parentElement!;
+  const { stage, texts, time, more, play, page } = parts!;
   const { second, section, said, url } = video.slides[now]!;
   if (stage.dataset.second !== String(second) || !stage.firstChild) {
     stage.dataset.second = String(second);
     stage.replaceChildren(slidePicture({ ...opened!, second }, `Slide at ${clock(second)}`, second === opened!.second ? opened!.marks : []));
-    go.parentElement!.scrollTop = 0;
+    toTop(texts);
   }
   time.replaceChildren(el("span", "", clock(second)), el("h3", "", nameOf(now)));
   lead(play, url, /^https?:\/\//, `Play from ${clock(second)}`);
   // On `/wiki` it was opened from that page's own row.
   lead(page, location.pathname === "/wiki" ? null : video.page, /^\/(?!\/)/, "Wiki page");
-  // The time stays where it is, or a screen reader would not hear it change.
-  while (time.nextSibling !== go) time.nextSibling!.remove();
-  time.after(
+  more.replaceChildren(
     ...(section ? [el("b", "", "In the summary, under"), el("p", "", section)] : []),
     ...(said ? [el("b", "", "Said around then"), el("p", "sv-said", said)] : []),
   );
+}
+
+/** The last step smoothly: in Chromium only that stops a scroll that still moves. Half a pixel is one there, and none in Safari. */
+function toTop(box: HTMLElement): void {
+  box.scrollTop = 0.5;
+  box.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 /** A slide chosen below the picture, which may be out of sight from there. A focus that would be out of sight then goes to the picture. */
 function choose(i: number): void {
   goTo(i);
   const { dialog, stage, thumbs } = parts!;
-  dialog.scrollTop = 0;
+  toTop(dialog);
   const focused = document.activeElement!;
   if (thumbs.contains(focused) && focused.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom) stage.focus({ preventScroll: true });
 }
@@ -300,15 +305,18 @@ function build(): Parts {
   close.addEventListener("click", () => dialog.close());
   const stage = el("div", "sv-stage");
   stage.tabIndex = -1;
-  const side = el("div", "sv-side");
-  const time = el("div", "sv-time");
+  const [side, texts, time, more] = [el("div", "sv-side"), el("div", "sv-texts"), el("div", "sv-time"), el("div", "sv-more")];
+  texts.tabIndex = -1;
+  texts.setAttribute("role", "group");
+  texts.setAttribute("aria-label", "About this slide");
   time.setAttribute("aria-live", "polite");
   const go = el("p", "sv-go");
   const [play, page] = [el("a", "sv-btn"), el("a", "sv-btn sv-quiet")];
   play.target = "_blank";
   play.rel = "noopener noreferrer";
   go.append(play, page);
-  side.append(time, go);
+  texts.append(time, more);
+  side.append(texts, go);
   const track = el("div", "sv-track");
   // The small pictures below lead to the same slides, with names and with the keyboard.
   track.setAttribute("aria-hidden", "true");
@@ -318,6 +326,7 @@ function build(): Parts {
   const [head, names, main, ends] = [el("div", "sv-head"), el("div"), el("div", "sv-main"), el("div", "sv-ends")];
   names.append(title, facts);
   head.append(names, close);
+  new ResizeObserver(() => dialog.style.setProperty("--sv-head", `${head.offsetHeight}px`)).observe(head, { box: "border-box" });
   main.append(stage, side);
   ends.append(el("span", "", "0:00"), track, el("span"));
   dialog.append(head, main, ends, thumbs);
@@ -329,6 +338,9 @@ function build(): Parts {
   // The page's own keys and link handling stay out of the dialog.
   dialog.addEventListener("keydown", (e) => {
     e.stopPropagation();
+    dialog.toggleAttribute("data-tab", e.key === "Tab");
+    // Safari makes no stop for Tab of what only scrolls.
+    texts.tabIndex = texts.scrollHeight > texts.clientHeight ? 0 : -1;
     const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
     e.preventDefault();
@@ -355,7 +367,7 @@ function build(): Parts {
   });
   turnByFinger(stage);
   document.body.append(dialog);
-  return { dialog, title, facts, close, stage, time, play, page, ends, track, thumbs };
+  return { dialog, title, facts, close, stage, texts, time, more, play, page, ends, track, thumbs };
 }
 
 /** A finger that moves sideways across the picture turns to the next slide. Up and down is the browser's: it scrolls. */

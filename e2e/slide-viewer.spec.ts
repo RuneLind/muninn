@@ -569,7 +569,7 @@ test.describe("the viewer", () => {
     test(`${id}: every text can be read, and what has the focus or is on screen can be told`, async ({ page }) => {
       await inTheme(page, id);
       await openHarbour(page);
-      for (const text of ["h2", "h3", ".sv-head p", ".sv-time span", ".sv-side > b", ".sv-side > p", ".sv-said", ".sv-btn", ".sv-quiet", ".sv-ends > span", ".sv-thumbs button[aria-current=true] > span", ".sv-thumbs button[aria-current=false] > span", ".sv-close"]) {
+      for (const text of ["h2", "h3", ".sv-head p", ".sv-time span", ".sv-side b", ".sv-side p", ".sv-said", ".sv-btn", ".sv-quiet", ".sv-ends > span", ".sv-thumbs button[aria-current=true] > span", ".sv-thumbs button[aria-current=false] > span", ".sv-close"]) {
         expect(await contrastOf(viewer(page).locator(text).first()), text).toBeGreaterThanOrEqual(4.5);
       }
       // The picture, the length and the small pictures stand in the window without scrolling.
@@ -635,6 +635,8 @@ const videoAsked = (page: Page) => countOf(page, "/api/slides/video/");
 const thumbs = (page: Page) => viewer(page).locator(".sv-thumbs button");
 const play = (page: Page) => viewer(page).getByRole("link", { name: /^Play from/ });
 const said = (page: Page) => viewer(page).locator(".sv-said");
+/** The box beside the picture that scrolls. */
+const texts = (page: Page) => viewer(page).getByRole("group", { name: "About this slide" });
 /** Which marks on the length are the current one. */
 const onLength = (page: Page) => viewer(page).locator(".sv-track i").evaluateAll((marks) => marks.flatMap((mark, i) => (mark.getAttribute("aria-current") === "true" ? [i] : [])));
 const rowAt = (page: Page) => viewer(page).locator(".sv-thumbs").evaluate((row) => row.scrollLeft);
@@ -806,6 +808,7 @@ test.describe("until the answer is there", () => {
     await isWhole();
     // Made anew, a small picture is blank for a moment.
     const small = await thumbs(page).nth(3).elementHandle();
+    await still(texts(page));
     const before = await places(page, ["dialog", "h2", ".sv-head p", ".sv-stage", ".sv-time h3", ".sv-said", ".sv-btn", ".sv-track", ".sv-thumbs"]);
     await release();
     await isWhole();
@@ -1098,18 +1101,21 @@ test.describe("on a phone", () => {
       if (height < 740) expect((await look(page)).whole).toBe(false);
       await thumb.tap();
       await expect(heading(page)).toHaveText("The crane at quay 2");
+      expect(await still(viewer(page))).toBe(0);
       expect(await look(page)).toMatchObject({ whole: true, focusSeen: true });
       const { left, right } = await thumb.evaluate((e) => e.getBoundingClientRect());
       expect([left >= 0, right <= width]).toEqual([true, true]);
       await scrollTo(page, 9_999);
       await track.tap({ position: { x: 5, y: 20 } });
       await expect(heading(page)).toHaveText("The harbour crane");
+      expect(await still(viewer(page))).toBe(0);
       expect((await look(page)).whole).toBe(true);
       // With the keyboard, by Enter and from slide to slide, the focus is never out of sight.
       for (const key of ["Enter", "ArrowRight"]) {
         await thumb.focus();
         await page.keyboard.press(key);
         await expect(heading(page)).toHaveText("The crane at quay 2");
+        expect(await still(viewer(page))).toBe(0);
         expect(await look(page)).toMatchObject({ whole: true, focusSeen: true });
         await page.keyboard.press("ArrowLeft");
         await expect(heading(page)).toHaveText("The crane at quay 1");
@@ -1151,6 +1157,24 @@ test.describe("on a phone", () => {
   });
 });
 
+const standsAt = (box: Locator) => box.evaluate((e) => e.scrollTop);
+/** Where a box stands once it has not moved in ten frames. */
+const still = (box: Locator) =>
+  box.evaluate((e) => new Promise<number>((resolve) => {
+    let [last, same] = [e.scrollTop, 0];
+    const look = () => {
+      same = e.scrollTop === last ? same + 1 : 0;
+      last = e.scrollTop;
+      if (same < 10) requestAnimationFrame(look);
+      else resolve(last);
+    };
+    requestAnimationFrame(look);
+  }));
+/** End, and on while the box is on its way there. */
+async function pressEnd(page: Page, box: Locator): Promise<void> {
+  await page.keyboard.press("End");
+  await expect.poll(() => standsAt(box), { intervals: [5] }).toBeGreaterThan(0);
+}
 const scrollTo = (page: Page, top: number) => viewer(page).evaluate((d, top) => void (d.scrollTop = top), top);
 /** What stands in the window below the head: the whole picture, and what has the focus. */
 const look = (page: Page) =>
@@ -1163,16 +1187,18 @@ const look = (page: Page) =>
   });
 
 test.describe("where there is little room", () => {
+  const titled = (page: Page, title: () => string) =>
+    page.route("**/api/slides/search?**", async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as { hits: object[] };
+      await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, title: title() })) } });
+    });
   const LONG_TITLE = "How the harbour at the end of the long quay got its second crane, and what the pilots said about it afterwards, part two of three. ".repeat(3).trim();
   for (const [width, height] of [[812, 375], [667, 375], [568, 320], [932, 430], [1280, 400], [820, 520], [320, 568]] as const) {
     test(`${width}×${height}: the slide is seen whole and not small, under a low head, whatever the title`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       let title = HARBOUR.title;
-      await page.route("**/api/slides/search?**", async (route) => {
-        const response = await route.fetch();
-        const json = (await response.json()) as { hits: object[] };
-        await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, title })) } });
-      });
+      await titled(page, () => title);
       // A slide of 4:3 stands in the middle, with its mark on its word.
       const narrow = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720"><rect width="960" height="720" fill="#246"/></svg>`;
       for (const shape of [16 / 9, 4 / 3]) {
@@ -1238,20 +1264,48 @@ test.describe("where there is little room", () => {
     }
   });
 
-  for (const [width, height] of [[568, 320], [414, 736], [820, 520]] as const) {
-    test(`${width}×${height}: back with Shift+Tab nothing that has the focus stands under the head, and the cross moves nothing`, async ({ page }) => {
+  test("chosen while the window still scrolls, a slide is seen from the top", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 340 });
+    await openHarbour(page);
+    await pressEnd(page, viewer(page));
+    await thumbs(page).nth(4).evaluate((e: HTMLElement) => e.click());
+    await expect(heading(page)).toHaveText("The crane at quay 2");
+    expect(await still(viewer(page))).toBe(0);
+  });
+
+  test("Page Down from the cross skips nothing, at the opening and after Tab has come back to it", async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 520 });
+    await titled(page, () => LONG_TITLE);
+    await page.goto(`${BASE}/search/slides?q=harbour`);
+    await page.locator(".card").click();
+    await expect(facts(page)).toContainText("12 slides");
+    const seen = await viewer(page).evaluate((d) => d.clientHeight - d.querySelector(".sv-head")!.clientHeight);
+    for (const back of [false, true]) {
+      if (back) {
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        await scrollTo(page, 0);
+      }
+      await expect(close(page)).toBeFocused();
+      expect(await still(viewer(page))).toBe(0);
+      await page.keyboard.press("PageDown");
+      await expect.poll(() => standsAt(viewer(page))).toBeGreaterThan(0);
+      expect(await still(viewer(page))).toBeLessThanOrEqual(seen);
+    }
+  });
+
+  for (const [width, height, letters] of [[568, 320, 0], [414, 736, 0], [820, 520, 0], [568, 320, 20], [375, 740, 20]] as const) {
+    test(`${width}×${height}${letters ? ", with larger letters" : ""}: back with Shift+Tab nothing that has the focus stands under the head, and the cross moves nothing`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const texts = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: null, section: null, said: LONG }));
-      const release = await hold(page, HARBOUR.id, { slides: texts, author: "The very long name of a channel about harbours, cranes and winches in the far north" });
-      await page.route("**/api/slides/search?**", async (route) => {
-        const response = await route.fetch();
-        const json = (await response.json()) as { hits: object[] };
-        await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, title: LONG_TITLE })) } });
-      });
+      const slides = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: null, section: null, said: LONG }));
+      const release = await hold(page, HARBOUR.id, { slides, author: "The very long name of a channel about harbours, cranes and winches in the far north" });
+      await titled(page, () => LONG_TITLE);
       await page.goto(`${BASE}/search/slides?q=harbour`);
+      if (letters) await page.addStyleTag({ content: `.slide-viewer * { font-size: ${letters}px !important; }` });
       await page.locator(".card").click();
       await release();
       await expect(thumbs(page)).toHaveCount(12);
+      const belowHead = (link: Locator) => link.evaluate((a) => a.getBoundingClientRect().top - document.querySelector(".sv-head")!.getBoundingClientRect().bottom);
       // The buttons stand just under the head, where the browser alone takes them for seen.
       await viewer(page).evaluate((d) => {
         d.querySelector<HTMLElement>(".sv-thumbs button")!.focus({ preventScroll: true });
@@ -1261,30 +1315,49 @@ test.describe("where there is little room", () => {
         await page.keyboard.press("Shift+Tab");
         const link = viewer(page).getByRole("link", { name });
         await expect(link).toBeFocused();
-        expect(await link.evaluate((a) => a.getBoundingClientRect().top - document.querySelector(".sv-head")!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
+        // With the ring, which reaches 4 px out.
+        expect(await belowHead(link)).toBeGreaterThanOrEqual(4);
       }
       const { scrolled } = await look(page);
       expect(scrolled).toBeGreaterThan(0);
       await page.keyboard.press("Shift+Tab");
       await expect(close(page)).toBeFocused();
       expect((await look(page)).scrolled).toBe(scrolled);
-      if (height > 500) return;
-      // Every head has the same height there, and a button that is seen below it stays where it is.
-      const seen = await viewer(page).evaluate((d) => {
-        d.querySelector<HTMLElement>(".sv-thumbs button")!.focus({ preventScroll: true });
-        d.scrollTop += d.querySelector(".sv-btn")!.getBoundingClientRect().top - d.querySelector(".sv-head")!.getBoundingClientRect().bottom - 10;
-        return Math.round(d.scrollTop);
-      });
-      await page.keyboard.press("Shift+Tab");
-      await expect(viewer(page).getByRole("link", { name: "Wiki page" })).toBeFocused();
-      expect((await look(page)).scrolled).toBe(seen);
+      // A button that is seen below the head stays where it is, but not where the head would cut its ring.
+      const wiki = viewer(page).getByRole("link", { name: "Wiki page" });
+      for (const gap of [10, 1]) {
+        const from = await viewer(page).evaluate((d, gap) => {
+          d.querySelector<HTMLElement>(".sv-thumbs button")!.focus({ preventScroll: true });
+          d.scrollTop += d.querySelector(".sv-btn")!.getBoundingClientRect().top - d.querySelector(".sv-head")!.getBoundingClientRect().bottom - gap;
+          return Math.round(d.scrollTop);
+        }, gap);
+        await page.keyboard.press("Shift+Tab");
+        await expect(wiki).toBeFocused();
+        expect(await belowHead(wiki)).toBeGreaterThanOrEqual(4);
+        if (gap === 10) expect((await look(page)).scrolled).toBe(from);
+      }
+      // The lower edge does not cut one either.
+      const toEdge = () => viewer(page).evaluate((d) => d.getBoundingClientRect().bottom - d.querySelector(".sv-thumbs button")!.getBoundingClientRect().bottom);
+      await viewer(page).evaluate((d, by) => void (d.scrollTop -= by), (await toEdge()) - 1);
+      expect(Math.round(await toEdge())).toBeLessThan(4);
+      await page.keyboard.press("Tab");
+      await expect(thumbs(page).first()).toBeFocused();
+      expect(await toEdge()).toBeGreaterThanOrEqual(4);
     });
   }
 
+  const LONG_TEXTS = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: "A name for this slide that is quite a bit longer than most and takes three lines", section: "What the pilots said about the second crane and the long quay", said: LONG }));
+  async function longTexts(page: Page): Promise<void> {
+    const release = await hold(page, HARBOUR.id, { slides: LONG_TEXTS });
+    await page.goto(`${BASE}/search/slides?q=harbour`);
+    await card(page, HARBOUR.title).click();
+    await release();
+    await expect(said(page)).toBeAttached();
+  }
+
   test("texts longer than the picture is high scroll beside it, and what is below it is still seen", async ({ page }) => {
-    const slides = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: "A name for this slide that is quite a bit longer than most and takes three lines", section: "What the pilots said about the second crane and the long quay", said: LONG }));
     await page.setViewportSize({ width: 844, height: 340 });
-    const release = await hold(page, HARBOUR.id, { slides });
+    const release = await hold(page, HARBOUR.id, { slides: LONG_TEXTS });
     await page.goto(`${BASE}/search/slides?q=harbour`);
     await card(page, HARBOUR.title).click();
     const parts = ["dialog", ".sv-stage", ".sv-time span", ".sv-btn", ".sv-ends", ".sv-thumbs"];
@@ -1295,44 +1368,95 @@ test.describe("where there is little room", () => {
     const measure = () =>
       viewer(page).evaluate((d) => {
         const at = (part: string) => d.querySelector(part)!.getBoundingClientRect();
-        const [side, go] = [at(".sv-side"), at(".sv-btn")];
-        return { side: Math.round(side.height), picture: Math.round(at(".sv-stage").height), mark: d.getBoundingClientRect().bottom - at(".sv-track i").top, buttonsSeen: go.top > side.top && go.bottom <= side.bottom, lastLine: Math.round(go.top - at(".sv-said").bottom) };
+        const [side, box, go] = [at(".sv-side"), at(".sv-texts"), at(".sv-btn")];
+        return { side: Math.round(side.height), picture: Math.round(at(".sv-stage").height), mark: d.getBoundingClientRect().bottom - at(".sv-track i").top, buttonsSeen: go.top > side.top && go.bottom <= side.bottom, apart: go.top - box.bottom, lastLine: Math.round(box.bottom - at(".sv-said").bottom) };
       });
     for (const [width, height] of [[844, 340], [844, 390], [1280, 400], [844, 700], [1280, 720]] as const) {
       await page.setViewportSize({ width, height });
       const size = `${width}×${height}`;
-      const { side, picture, mark, buttonsSeen, lastLine } = await measure();
+      const { side, picture, mark, buttonsSeen, apart, lastLine } = await measure();
       expect(mark, size).toBeGreaterThanOrEqual(10);
       expect(buttonsSeen, size).toBe(true);
-      // As high as the picture, with room for the texts where there is some, and 4 px for the ring of a button.
-      expect(side, size).toBe(Math.max(picture, height > 500 ? 290 : 0) + 4);
+      // Under buttons that lie on the texts a strip of cut letters can show.
+      expect(apart, size).toBeGreaterThanOrEqual(0);
+      // As high as the picture, with room for the texts where there is some.
+      expect(side, size).toBe(Math.max(picture, height > 500 ? 290 : 0));
       expect(lastLine, size).toBeLessThan(0);
-      // Between the buttons nothing of the text under them is seen.
+      // Tab leads to them, and the keys that scroll reach their end.
       await close(page).focus();
-      const { x, y, width: wide } = (await play(page).boundingBox())!;
-      const between = await painted(page, Math.ceil(x + wide) + 1, Math.ceil(y) + 1, 5, 36);
-      expect(Math.max(...between.map((c) => contrast(c, between[0]!))), size).toBeLessThan(1.02);
-      // The keys that scroll reach the end from the button, where no line is under it.
-      await play(page).focus();
+      await page.keyboard.press("Tab");
+      await expect(texts(page)).toBeFocused();
       await page.keyboard.press("End");
-      await expect.poll(async () => (await measure()).lastLine, size).toBeGreaterThan(0);
-      expect((await measure()).buttonsSeen, size).toBe(true);
-      // The next slide's texts are seen from their start.
+      // Clear of the lower edge, where they fade.
+      await expect.poll(async () => (await measure()).lastLine, size).toBeGreaterThanOrEqual(16);
+      // The next slide's texts are seen from their start, also while the last ones still move.
+      await page.keyboard.press("Home");
+      await expect.poll(() => standsAt(texts(page)), size).toBe(0);
+      await pressEnd(page, texts(page));
       await page.keyboard.press("ArrowRight");
-      expect(await viewer(page).evaluate((d) => d.querySelector(".sv-time")!.getBoundingClientRect().top - d.querySelector(".sv-side")!.getBoundingClientRect().top), size).toBe(0);
+      expect(await still(texts(page)), size).toBe(0);
+      await expect(texts(page)).toBeFocused();
     }
     // An answer that changes nothing on this slide leaves the texts where the reader is in them.
     await page.keyboard.press("Escape");
     await stepIsGone(page);
     await page.unroute(`**/api/slides/video/youtube/${HARBOUR.id}`);
-    const other = await hold(page, HARBOUR.id, { slides, author: "B. Pilot" });
+    const other = await hold(page, HARBOUR.id, { slides: LONG_TEXTS, author: "B. Pilot" });
     await card(page, HARBOUR.title).click();
-    const texts = viewer(page).locator(".sv-side");
-    await expect.poll(() => texts.evaluate((side) => side.scrollTop)).toBe(0);
-    await texts.evaluate((side) => (side.scrollTop = 90));
+    expect(await still(texts(page))).toBe(0);
+    await texts(page).evaluate((box) => (box.scrollTop = 90));
     await other();
     await expect(facts(page)).toContainText("B. Pilot");
-    expect(await texts.evaluate((side) => side.scrollTop)).toBe(90);
+    expect(await still(texts(page))).toBe(90);
+  });
+
+  test("no letters are seen below the buttons, wherever the texts stand", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const release = await hold(page, HARBOUR.id, { slides: LONG_TEXTS });
+    // From the search Chromium draws the texts in another way, and no strip was seen there.
+    await page.goto(wikiPage("sources/harbour.md"));
+    await rowOf(page).getByRole("button").first().click();
+    await release();
+    await expect(said(page)).toBeAttached();
+    const box = (await viewer(page).locator(".sv-side").boundingBox())!;
+    const below = Math.ceil(await play(page).evaluate((a) => a.getBoundingClientRect().bottom)) + 1;
+    for (const top of [20, 35, 50, 65, 80]) {
+      await texts(page).evaluate((e, top) => void (e.scrollTop = top), top);
+      const strip = await painted(page, Math.ceil(box.x), below, 300, 6);
+      expect(Math.max(...strip.map((c) => contrast(c, strip.at(-1)!))), `${top}`).toBeLessThan(1.02);
+    }
+  });
+
+  test("a window made narrow and wide again keeps the focus on the texts, and the next slide's stand at their start", async ({ page }) => {
+    await longTexts(page);
+    await said(page).click({ position: { x: 20, y: 5 } });
+    await texts(page).evaluate((e) => void (e.scrollTop = 90));
+    await page.setViewportSize({ width: 700, height: 720 });
+    await page.keyboard.press("ArrowRight");
+    await expect(viewer(page).locator(".sv-time span")).toHaveText("10:00");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    expect(await still(texts(page))).toBe(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(viewer(page).locator(".sv-time span")).toHaveText("20:00");
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => standsAt(texts(page))).toBeGreaterThan(0);
+  });
+
+  test("Tab from the cross leads to the texts where they scroll, and else to «Play from …»", async ({ page }) => {
+    await openHarbour(page);
+    for (const height of [900, 340, 900]) {
+      await page.setViewportSize({ width: 1280, height });
+      await close(page).focus();
+      await page.keyboard.press("Tab");
+      await expect(height === 340 ? texts(page) : play(page)).toBeFocused();
+      if (height > 340) continue;
+      // The ring is whole: it lies inside, where the head cannot cover it.
+      const [x, y, wide, high] = await texts(page).evaluate((e) => { const { left, top, width, height } = e.getBoundingClientRect(); return [left, top, width, height].map(Math.round) as [number, number, number, number]; });
+      const sides = [await painted(page, x, y + 60, 5), await painted(page, x + wide - 5, y + 60, 5), await painted(page, x + wide - 30, y, 1, 5), await painted(page, x + wide - 30, y + high - 5, 1, 5)];
+      for (const side of sides) expect(Math.max(...side.map((c) => contrast(c, sides[0]![4]!)))).toBeGreaterThanOrEqual(3);
+      await page.keyboard.press("ArrowDown");
+      await expect.poll(() => standsAt(texts(page))).toBeGreaterThan(0);
+    }
   });
 });
 

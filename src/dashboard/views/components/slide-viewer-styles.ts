@@ -9,7 +9,7 @@ export function slideViewerStyles(): string {
     .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
 
     /* As wide as lets the picture, the length and the small pictures stand in the window together. In a lower window the picture keeps 400px of its height as long as it fits. */
-    .slide-viewer { --sv-pad: 20px; --sv-high: max(100dvh - 300px, min(100dvh - 190px, 400px)); scroll-padding-top: 200px; width: min(1240px, 100vw - 32px, var(--sv-high) * 16 / 9 + 360px); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
+    .slide-viewer { --sv-pad: 20px; --sv-high: max(100dvh - 300px, min(100dvh - 190px, 400px)); scroll-padding: calc(var(--sv-head) + 6px) 0 6px; width: min(1240px, 100vw - 32px, var(--sv-high) * 16 / 9 + 360px); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
     .slide-viewer::backdrop { background: rgba(10, 8, 6, .62); }
     .slide-viewer h2, .slide-viewer h3, .slide-viewer p { margin: 0; }
     .slide-viewer [hidden] { display: none; }
@@ -21,14 +21,15 @@ export function slideViewerStyles(): string {
     .sv-head p { min-height: 1.5em; margin-top: 3px; font-size: 13px; color: var(--text-muted); }
     .sv-close { flex: none; width: 44px; height: 44px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font-size: 16px; cursor: pointer; }
     .sv-close:hover { background: var(--bg-hover); }
-    /* scroll-padding-top is as high as the head can be, or what gets the focus with Shift+Tab would stand under it. The cross stands in the head, so nothing has to move for it. */
-    .slide-viewer:has(.sv-close:focus) { scroll-padding-top: 0; }
+    /* What gets the focus stops below the head, with room for its ring. The cross stands in the head: when Tab comes to it nothing has to move. */
+    .slide-viewer[data-tab]:has(.sv-close:focus) { scroll-padding-top: 0; }
     .sv-main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 0 var(--sv-pad); }
     .slide-viewer.sv-one[data-rest="missing"] .sv-main { padding-bottom: var(--sv-pad); }
     .sv-stage { touch-action: pan-y pinch-zoom; }
     .sv-side { display: flex; flex-direction: column; overflow-wrap: anywhere; }
-    .sv-side b { font-size: 12px; font-weight: 600; color: var(--text-muted); }
-    .sv-side > p { margin-bottom: 14px; }
+    .sv-texts { margin: 0 -6px; padding: 0 6px; overflow-y: auto; }
+    .sv-more b { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+    .sv-more p { margin-bottom: 14px; }
     .sv-side .sv-go { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
     .sv-time span { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .sv-time h3 { margin-bottom: 14px; font-size: 16px; font-weight: 650; line-height: 1.35; color: var(--text-primary); }
@@ -47,9 +48,12 @@ export function slideViewerStyles(): string {
     .sv-thumbs button { display: grid; gap: 3px; padding: 3px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 12px; text-align: left; color: var(--text-muted); font-variant-numeric: tabular-nums; cursor: pointer; }
     .sv-thumbs button[aria-current="true"] { background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 0 0 2px var(--accent); }
     @media (min-width: 821px) {
-      /* As tall as the picture, whatever the texts are: they scroll, and the buttons stay in view. They stand in the same box, so that the keys that scroll work from them. The 4px are for their focus ring. */
-      .sv-side { contain: size; min-height: 294px; margin: 0 -4px -4px; padding: 0 4px; overflow-y: auto; }
-      .sv-side .sv-go { position: sticky; bottom: 0; margin: auto 0 0; padding: 1.2em 0 4px; background: linear-gradient(transparent, var(--bg-panel) 1.2em); }
+      /* As tall as the picture, whatever the texts are: they scroll above the buttons. Under buttons that lie on them a strip of letters would show. */
+      .sv-side { min-height: 290px; }
+      .sv-texts { flex: 1 1 0; padding-bottom: 1.2em; mask-image: linear-gradient(#000 calc(100% - 1.2em), transparent); }
+      /* Inside, for the head would cover its upper edge. */
+      .slide-viewer .sv-texts:focus-visible { outline-offset: -2px; mask-image: none; }
+      .sv-side .sv-go { margin: 8px 0 0; }
     }
     @media (max-width: 820px) {
       .slide-viewer { --sv-pad: 16px; width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
@@ -58,7 +62,10 @@ export function slideViewerStyles(): string {
       /* Never higher than the window less the head, whose title has four lines at most. */
       .sv-stage { justify-self: center; width: min(100%, var(--sv-stage, (100dvh - 160px) * 16 / 9)); }
       /* The texts push down what is below them, so the buttons stand above, and the small pictures come with the texts. */
-      .sv-side > :not(.sv-time, .sv-go) { order: 1; }
+      .sv-side { display: grid; }
+      .sv-texts { grid-area: 1 / 1 / 4; display: grid; grid-template-rows: subgrid; }
+      .sv-more { grid-row: 3; }
+      .sv-go { grid-area: 2 / 1; }
       .slide-viewer[data-rest="waiting"] .sv-thumbs { visibility: hidden; }
       /* Two lines: a name that comes moves nothing. */
       .sv-time h3 { min-height: 2.7em; }
@@ -69,7 +76,7 @@ export function slideViewerStyles(): string {
     }
     /* A phone turned sideways, or a low window: the head is as low as the cross, and the picture gets the height, less a little that shows what comes below it. */
     @media (max-height: 500px) {
-      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; --sv-high: (100dvh - 130px); scroll-padding-top: 56px; }
+      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; --sv-high: (100dvh - 130px); }
       .sv-head { padding-block: 4px; }
       .sv-head h2 { display: block; font-size: 16px; }
       .sv-head h2, .sv-head p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
