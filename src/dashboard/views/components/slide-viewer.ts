@@ -7,7 +7,7 @@
  * An open viewer has its own step in the browser's history: what it shows is
  * kept in that step's state, beside what the page keeps there. So Back closes
  * it, Forward opens it again and so does a reload. The page's own `popstate`
- * listeners do not hear of these steps, since nothing under the viewer moved.
+ * listeners do not hear of these steps, as long as nothing under the viewer moved.
  */
 import { readerFormatDuration } from "../../../summaries/reader-article.ts";
 import type { Mark } from "../../../summaries/slide-search.ts";
@@ -52,7 +52,7 @@ let opened: OpenedSlide | null = null;
 let video: Shown = { slides: [] };
 let now = 0;
 let asked = 0;
-/** The address the viewer was last opened at, until the history goes anywhere else. */
+/** The address the viewer was last opened at, until the page is at any other. */
 let here: string | null = null;
 /** The history stands at the viewer's step, also for the moment after the viewer was closed. */
 let atStep = false;
@@ -76,6 +76,8 @@ const button = (className = "", text = ""): HTMLButtonElement => Object.assign(e
  */
 export function installSlideViewer(): void {
   addEventListener("popstate", onStep);
+  // The page's own steps have no `popstate`: one that it makes under the open viewer is only told here.
+  steps()?.addEventListener("currententrychange", lookWhere);
   const kept = keptIn(history.state);
   if (kept) show(kept.slide, kept.at);
 }
@@ -85,11 +87,10 @@ export function openSlides({ src, id, second, title, marks, url }: OpenedSlide, 
   const slide = { src, id, second, title, marks, url };
   // Safari does not focus what is clicked, and the dialog gives the focus back to what had it.
   from.focus({ preventScroll: true });
-  // For Safari, where `stayPut` comes too late: it has scrolled before `popstate`.
-  if (location.hash) history.scrollRestoration = "manual";
+  // Before the new step, which takes over how the browser scrolls.
+  show(slide, second, seconds);
   // The step of a viewer closed a moment ago may still be there: this one takes it over.
   history[keptIn(history.state) ? "replaceState" : "pushState"](stateWith(slide, second), "");
-  show(slide, second, seconds);
 }
 
 const stateWith = (slide: OpenedSlide, at: number) => ({ ...history.state, [STATE_KEY]: { slide, at } });
@@ -100,14 +101,21 @@ function keptIn(state: unknown): { slide: OpenedSlide; at: number } | null {
   return kept?.slide && typeof kept.at === "number" ? { slide: kept.slide, at: kept.at } : null;
 }
 
+/**
+ * At any other address than its own the viewer knows nothing of the steps. At
+ * its own the browser must not go to the `#…` again at each step to or from
+ * the viewer: that would take the reader's place and the focus.
+ */
+function lookWhere(): void {
+  if (location.href !== here) here = null;
+  history.scrollRestoration = here && location.hash ? "manual" : "auto";
+}
+
 function onStep(e: PopStateEvent): void {
   const kept = keptIn(history.state);
   const isOpen = parts?.dialog.open ?? false;
-  if (location.href !== here) here = null;
-  else if (kept || atStep) {
-    e.stopImmediatePropagation();
-    stayPut();
-  }
+  lookWhere();
+  if (here && (kept || atStep)) e.stopImmediatePropagation();
   // Opened again while the last step was on its way out: it gets a step of its own.
   if (leaving && isOpen && !kept) history.pushState(stateWith(opened!, video.slides[now]!.second), "");
   else if (kept) show(kept.slide, kept.at);
@@ -121,11 +129,14 @@ interface Steps {
   entries(): { key: string }[];
   currentEntry: { index: number } | null;
   traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>>;
+  addEventListener(type: "currententrychange", listener: () => void): void;
 }
+
+const steps = () => (window as { navigation?: Steps }).navigation;
 
 /** To the step before by its name: `history.back()` would go one too far when the reader's own Back is under way. */
 function stepBack(): void {
-  const { navigation } = window as { navigation?: Steps };
+  const navigation = steps();
   const before = navigation?.entries()[(navigation.currentEntry?.index ?? 0) - 1];
   if (!before) return history.back();
   const { committed, finished } = navigation!.traverseTo(before.key);
@@ -133,40 +144,43 @@ function stepBack(): void {
   for (const going of [committed, finished]) going.catch(() => {});
 }
 
-/** Else the browser goes to the address's `#…` again after `popstate`, and that takes the focus too. */
-function stayPut(): void {
-  history.scrollRestoration = "manual";
-  setTimeout(() => (history.scrollRestoration = "auto"));
-}
-
 function show(slide: OpenedSlide, at: number, seconds?: readonly number[]): void {
   parts ??= build();
+  // The video that was open last is shown as it was until the new answer is here, and also when that fails.
+  const again = hasAnswer() && opened?.src === slide.src && opened.id === slide.id && video.slides.some(({ second }) => second === at);
   opened = slide;
   here = location.href;
+  lookWhere();
   atStep = true;
-  const slides = (seconds ?? [at]).map((second) => ({ second, url: second === slide.second ? slide.url : undefined }));
-  video = { slides, one: !seconds };
-  now = Math.max(0, slides.findIndex(({ second }) => second === at));
+  if (!again) video = { slides: (seconds ?? [at]).map((second) => ({ second, url: second === slide.second ? slide.url : undefined })), one: !seconds };
+  now = Math.max(0, video.slides.findIndex(({ second }) => second === at));
   parts.stage.replaceChildren();
-  fill("", "waiting");
+  fill(again ? "here" : "waiting");
   if (!parts.dialog.open) parts.dialog.showModal();
   parts.close.focus({ preventScroll: true });
   goTo(now);
   void load(slide);
 }
 
+/** What is on screen, or was when it closed, is an answer and not only what the page knew. */
+const hasAnswer = () => parts!.dialog.dataset.rest === "here";
+
 async function load(slide: OpenedSlide): Promise<void> {
   const mine = ++asked;
   const answer = await slideVideo(slide);
   if (mine !== asked || !parts!.dialog.open) return;
-  if (!answer) return fill("The rest about this video did not load. Close and open to try again.", "missing");
+  if (!answer) return hasAnswer() ? undefined : fill("missing");
+  // Drawn anew, the small pictures would be blank for a moment.
+  if (JSON.stringify(answer) === JSON.stringify(video)) return;
   const second = video.slides[now]!.second;
   video = answer;
   now = Math.max(0, answer.slides.findIndex((s) => s.second === second));
-  const { author, date, length, slides } = answer;
-  const facts = [author, date && day(date), length && readerFormatDuration(length), `${slides.length} slide${slides.length === 1 ? "" : "s"}`];
-  fill(facts.filter(Boolean).join(" · "), "here");
+  fill("here");
   goTo(now);
+}
+
+function factsOf({ author, date, length, slides }: Shown): string {
+  return [author, date && day(date), length && readerFormatDuration(length), `${slides.length} slide${slides.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
 }
 
 /** The title it was opened with, so that a late answer does not change it. A card may have the stand-in for its title. */
@@ -176,13 +190,13 @@ function titleOf({ src, title }: OpenedSlide): string {
 }
 
 /** What stays the same from slide to slide. `rest` is what the answer adds: until it is here its room is kept, unseen. */
-function fill(facts: string, rest: "waiting" | "here" | "missing"): void {
+function fill(rest: "waiting" | "here" | "missing"): void {
   const { dialog, title, facts: line, ends, track, thumbs } = parts!;
   dialog.dataset.rest = rest;
   dialog.classList.toggle("sv-one", video.one === true);
   ends.hidden = thumbs.hidden = rest === "missing" && video.one === true;
   title.textContent = titleOf(opened!);
-  line.textContent = facts;
+  line.textContent = { waiting: "", here: factsOf(video), missing: "The rest about this video did not load. Close and open to try again." }[rest];
   const last = video.slides.at(-1)!.second;
   // Without a known length the last slide stands near the end.
   const end = Math.max(video.length ?? 0, last + 1);
