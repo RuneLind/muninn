@@ -197,16 +197,16 @@ const THEMES = [{ id: "light", base: "light" }, { id: "dark", base: "dark" }, ..
 const inTheme = (page: Page, id: string) => page.addInitScript((id) => localStorage.setItem("muninn-theme", id), id);
 
 type Rgb = [number, number, number];
-/** What is painted in this row of pixels, from left to right. */
-async function painted(page: Page, x: number, y: number, width: number): Promise<Rgb[]> {
-  const shot = await page.screenshot({ clip: { x, y, width, height: 1 } });
-  return page.evaluate(async ([png, width]) => {
+/** What is painted in this row of pixels, from left to right, or in this column, from top to bottom. */
+async function painted(page: Page, x: number, y: number, width: number, height = 1): Promise<Rgb[]> {
+  const shot = await page.screenshot({ clip: { x, y, width, height } });
+  return page.evaluate(async ([png, width, height]) => {
     const img = Object.assign(new Image(), { src: `data:image/png;base64,${png}` });
     await img.decode();
-    const g = Object.assign(document.createElement("canvas"), { width, height: 1 }).getContext("2d")!;
+    const g = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d")!;
     g.drawImage(img, 0, 0);
-    return Array.from({ length: width }, (_, i) => [...g.getImageData(i, 0, 1, 1).data].slice(0, 3) as Rgb);
-  }, [shot.toString("base64"), width] as const);
+    return Array.from({ length: width * height }, (_, i) => [...g.getImageData(i % width, Math.floor(i / width), 1, 1).data].slice(0, 3) as Rgb);
+  }, [shot.toString("base64"), width, height] as const);
 }
 function contrast(a: Rgb, b: Rgb): number {
   const light = (c: Rgb) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i]!, 0);
@@ -216,15 +216,26 @@ function contrast(a: Rgb, b: Rgb): number {
 
 /** `--border-secondary` has 1.33 or more here, beside a white slide in the light themes and a dark one in the dark ones; `--border-primary` has 1.2 or less in the search. */
 const SEEN = 1.25;
-/** How much the strongest line at a picture's left side differs from both the picture and the page beside it. */
+/** How much the strongest line at a picture's side differs from both the picture and what is beside it: the least of its four sides. */
 async function edgeOf(shot: Locator): Promise<number> {
   await shot.scrollIntoViewIfNeeded();
   await expect(shot.locator("img")).toHaveJSProperty("naturalWidth", 1280);
-  const { x, y, height } = (await shot.boundingBox())!;
-  const line = await painted(shot.page(), Math.round(x) - 3, Math.round(y + height / 2), 9);
-  // The picture itself is whole up to its side.
-  expect(contrast(line[4]!, line[8]!)).toBeLessThan(1.02);
-  return Math.max(...line.map((c) => Math.min(contrast(c, line[0]!), contrast(c, line[8]!))));
+  const { x, y, width, height } = (await shot.boundingBox())!;
+  const [left, right, top, bottom] = [x, x + width, y, y + height].map(Math.round) as [number, number, number, number];
+  const [across, down] = [Math.round(x + width * 0.7), Math.round(y + height / 2)];
+  const sides = {
+    left: await painted(shot.page(), left - 3, down, 9),
+    right: (await painted(shot.page(), right - 6, down, 9)).reverse(),
+    top: await painted(shot.page(), across, top - 3, 1, 9),
+    bottom: (await painted(shot.page(), across, bottom - 6, 1, 9)).reverse(),
+  };
+  return Math.min(
+    ...Object.entries(sides).map(([side, line]) => {
+      // The picture itself is whole up to its side.
+      expect(contrast(line[5]!, line[8]!), side).toBeLessThan(1.02);
+      return Math.max(...line.map((c) => Math.min(contrast(c, line[0]!), contrast(c, line[8]!))));
+    }),
+  );
 }
 
 test.describe("the viewer", () => {
@@ -590,8 +601,28 @@ test.describe("the viewer", () => {
       expect(await edgeOf(viewer(page).locator(".sv-stage .shot"))).toBeGreaterThan(SEEN);
       expect(await edgeOf(thumbs(page).nth(at + 2).locator(".shot"))).toBeGreaterThan(SEEN);
       await page.goto(wikiPage("sources/harbour.md"));
-      expect(await edgeOf(shots(page).nth(at).locator(".shot"))).toBeGreaterThan(SEEN);
+      // The first and the last one of its colour.
+      for (const i of [at % 2, 10 + (at % 2)]) expect(await edgeOf(shots(page).nth(i).locator(".shot"))).toBeGreaterThan(SEEN);
     });
+  }
+});
+
+test("a card half under the search field shows nothing beside it", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 420 });
+  await page.goto(`${BASE}/search/slides`);
+  const shot = page.locator(".card .shot").first();
+  await expect(page.locator(".card")).toHaveCount(3);
+  const { x, right, y } = await shot.evaluate((picture) => {
+    const field = document.querySelector(".find")!;
+    // Scrolled, the field stands at the top of the window.
+    scrollBy(0, picture.getBoundingClientRect().top - field.getBoundingClientRect().height + 60);
+    const [under, over] = [picture.getBoundingClientRect(), field.getBoundingClientRect()];
+    return { x: Math.round(under.left), right: Math.round(under.right), y: Math.round(over.bottom) - 30 };
+  });
+  expect((await shot.boundingBox())!.y).toBeLessThan(y - 20);
+  for (const [side, from] of [["left", x - 4], ["right", right]] as const) {
+    const beside = await painted(page, from, y, 4);
+    expect(beside, side).toEqual(Array(4).fill(beside[side === "left" ? 0 : 3]));
   }
 });
 

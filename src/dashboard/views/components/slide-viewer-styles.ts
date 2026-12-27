@@ -1,10 +1,10 @@
 /** A slide's picture and the viewer (`slide-viewer.ts`), for each page that shows them. */
 export function slideViewerStyles(): string {
   return `
-    /* The edge is outside: inside, the picture would lie over it, and it over a mark. */
-    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; outline: 1px solid var(--border-secondary); }
-    .shot > div { position: absolute; inset: 0; margin: auto; }
-    .shot img { display: block; width: 100%; height: 100%; }
+    .shot { position: relative; aspect-ratio: 16 / 9; background: var(--bg-deep); border-radius: 8px; overflow: hidden; }
+    .shot > div { position: absolute; inset: 0; margin: auto; border-radius: inherit; }
+    /* The edge lies on the picture and under the marks. Outside, what stands beside the picture could cover it. */
+    .shot img { display: block; width: 100%; height: 100%; border-radius: inherit; outline: 1px solid var(--border-secondary); outline-offset: -1px; }
     /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
     .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
 
