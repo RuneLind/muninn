@@ -9,7 +9,7 @@ export function slideViewerStyles(): string {
     .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
 
     /* As wide as lets the picture, the length and the small pictures stand in the window together. In a lower window the picture keeps 400px of its height as long as it fits. */
-    .slide-viewer { --sv-pad: 20px; --sv-high: max(100dvh - 300px, min(100dvh - 190px, 400px)); width: min(1240px, 100vw - 32px, var(--sv-high) * 16 / 9 + 360px); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
+    .slide-viewer { --sv-pad: 20px; --sv-high: max(100dvh - 300px, min(100dvh - 190px, 400px)); scroll-padding-top: 200px; width: min(1240px, 100vw - 32px, var(--sv-high) * 16 / 9 + 360px); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
     .slide-viewer::backdrop { background: rgba(10, 8, 6, .62); }
     .slide-viewer h2, .slide-viewer h3, .slide-viewer p { margin: 0; }
     .slide-viewer [hidden] { display: none; }
@@ -21,7 +21,10 @@ export function slideViewerStyles(): string {
     .sv-head p { min-height: 1.5em; margin-top: 3px; font-size: 13px; color: var(--text-muted); }
     .sv-close { flex: none; width: 44px; height: 44px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font-size: 16px; cursor: pointer; }
     .sv-close:hover { background: var(--bg-hover); }
+    /* scroll-padding-top is as high as the head can be, or what gets the focus with Shift+Tab would stand under it. The cross stands in the head, so nothing has to move for it. */
+    .slide-viewer:has(.sv-close:focus) { scroll-padding-top: 0; }
     .sv-main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 0 var(--sv-pad); }
+    .slide-viewer.sv-one[data-rest="missing"] .sv-main { padding-bottom: var(--sv-pad); }
     .sv-stage { touch-action: pan-y pinch-zoom; }
     .sv-side { display: flex; flex-direction: column; overflow-wrap: anywhere; }
     .sv-side b { font-size: 12px; font-weight: 600; color: var(--text-muted); }
@@ -66,7 +69,7 @@ export function slideViewerStyles(): string {
     }
     /* A phone turned sideways, or a low window: the head is as low as the cross, and the picture gets the height, less a little that shows what comes below it. */
     @media (max-height: 500px) {
-      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; --sv-high: (100dvh - 130px); }
+      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; --sv-high: (100dvh - 130px); scroll-padding-top: 56px; }
       .sv-head { padding-block: 4px; }
       .sv-head h2 { display: block; font-size: 16px; }
       .sv-head h2, .sv-head p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

@@ -155,8 +155,10 @@ function show(slide: OpenedSlide, at: number, seconds?: readonly number[]): void
   if (!again) video = { slides: (seconds ?? [at]).map((second) => ({ second, url: second === slide.second ? slide.url : undefined })), one: !seconds };
   now = Math.max(0, video.slides.findIndex(({ second }) => second === at));
   parts.stage.replaceChildren();
+  makeThumbs();
   fill(again ? "here" : "waiting");
   if (!parts.dialog.open) parts.dialog.showModal();
+  parts.dialog.scrollTop = 0;
   parts.close.focus({ preventScroll: true });
   goTo(now);
   void load(slide);
@@ -170,14 +172,19 @@ async function load(slide: OpenedSlide): Promise<void> {
   const answer = await slideVideo(slide);
   if (mine !== asked || !parts!.dialog.open) return;
   if (!answer) return hasAnswer() ? undefined : fill("missing");
-  // Drawn anew, the small pictures would be blank for a moment.
   if (JSON.stringify(answer) === JSON.stringify(video)) return;
   const second = video.slides[now]!.second;
+  const same = String(secondsOf(answer)) === String(secondsOf(video));
   video = answer;
-  now = Math.max(0, answer.slides.findIndex((s) => s.second === second));
+  now = Math.max(0, secondsOf(answer).indexOf(second));
+  if (!same) makeThumbs();
   fill("here");
-  goTo(now);
+  // With the same slides the row of small pictures stays where the reader scrolled it.
+  if (same) draw();
+  else goTo(now);
 }
+
+const secondsOf = ({ slides }: Shown) => slides.map(({ second }) => second);
 
 function factsOf({ author, date, length, slides }: Shown): string {
   return [author, date && day(date), length && readerFormatDuration(length), `${slides.length} slide${slides.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
@@ -201,19 +208,25 @@ function fill(rest: "waiting" | "here" | "missing"): void {
   // Without a known length the last slide stands near the end.
   const end = Math.max(video.length ?? 0, last + 1);
   track.replaceChildren(
-    ...video.slides.map(({ second }) => {
+    ...video.slides.map(({ second }, i) => {
       const mark = el("i");
       mark.style.left = `${(second / end) * 100}%`;
+      mark.setAttribute("aria-current", String(i === now));
       return mark;
     }),
   );
   (track.nextElementSibling as HTMLElement).textContent = video.length ? clock(video.length) : "";
+  for (const [i, second] of secondsOf(video).entries()) thumbs.children[i]!.setAttribute("aria-label", `${nameOf(i)}, at ${clock(second)}`);
+}
+
+/** Not for each answer: a press on one of them, its focus and its picture would be lost. */
+function makeThumbs(): void {
+  const { thumbs } = parts!;
   const focused = thumbs.contains(document.activeElement);
   thumbs.replaceChildren(
-    ...video.slides.map((slide, i) => {
+    ...secondsOf(video).map((second, i) => {
       const thumb = button();
-      thumb.setAttribute("aria-label", `${nameOf(i)}, at ${clock(slide.second)}`);
-      thumb.append(slidePicture({ ...opened!, second: slide.second }, ""), el("span", "", clock(slide.second)));
+      thumb.append(slidePicture({ ...opened!, second }, ""), el("span", "", clock(second)));
       thumb.addEventListener("click", () => choose(i));
       return thumb;
     }),
@@ -225,31 +238,37 @@ const nameOf = (i: number) => video.slides[i]!.name || (video.one ? "" : `Slide 
 
 function goTo(i: number): void {
   now = (i + video.slides.length) % video.slides.length;
-  const { stage, time, play, page, track, thumbs } = parts!;
-  const { second, section, said, url } = video.slides[now]!;
-  if (stage.dataset.second !== String(second) || !stage.firstChild) {
-    stage.dataset.second = String(second);
-    stage.replaceChildren(slidePicture({ ...opened!, second }, `Slide at ${clock(second)}`, second === opened!.second ? opened!.marks : []));
-  }
-  time.replaceChildren(el("span", "", clock(second)), el("h3", "", nameOf(now)));
-  lead(play, url, /^https?:\/\//, `Play from ${clock(second)}`);
-  // On `/wiki` it was opened from that page's own row.
-  lead(page, location.pathname === "/wiki" ? null : video.page, /^\/(?!\/)/, "Wiki page");
-  // The time stays where it is, or a screen reader would not hear it change.
-  const go = play.parentElement!;
-  while (time.nextSibling !== go) time.nextSibling!.remove();
-  time.after(
-    ...(section ? [el("b", "", "In the summary, under"), el("p", "", section)] : []),
-    ...(said ? [el("b", "", "Said around then"), el("p", "sv-said", said)] : []),
-  );
-  go.parentElement!.scrollTop = 0;
+  draw();
+  const { track, thumbs } = parts!;
   for (const row of [track, thumbs]) {
     for (const [k, mark] of [...row.children].entries()) mark.setAttribute("aria-current", String(k === now));
   }
   const thumb = thumbs.children[now] as HTMLElement;
   if (thumbs.contains(document.activeElement)) thumb.focus({ preventScroll: true });
   thumbs.scrollLeft = thumb.offsetLeft - (thumbs.clientWidth - thumb.clientWidth) / 2;
-  keepPlace(second);
+  keepPlace(video.slides[now]!.second);
+}
+
+/** The picture of the slide on screen, and what stands beside it. */
+function draw(): void {
+  const { stage, time, play, page } = parts!;
+  const go = play.parentElement!;
+  const { second, section, said, url } = video.slides[now]!;
+  if (stage.dataset.second !== String(second) || !stage.firstChild) {
+    stage.dataset.second = String(second);
+    stage.replaceChildren(slidePicture({ ...opened!, second }, `Slide at ${clock(second)}`, second === opened!.second ? opened!.marks : []));
+    go.parentElement!.scrollTop = 0;
+  }
+  time.replaceChildren(el("span", "", clock(second)), el("h3", "", nameOf(now)));
+  lead(play, url, /^https?:\/\//, `Play from ${clock(second)}`);
+  // On `/wiki` it was opened from that page's own row.
+  lead(page, location.pathname === "/wiki" ? null : video.page, /^\/(?!\/)/, "Wiki page");
+  // The time stays where it is, or a screen reader would not hear it change.
+  while (time.nextSibling !== go) time.nextSibling!.remove();
+  time.after(
+    ...(section ? [el("b", "", "In the summary, under"), el("p", "", section)] : []),
+    ...(said ? [el("b", "", "Said around then"), el("p", "sv-said", said)] : []),
+  );
 }
 
 /** A slide chosen below the picture, which may be out of sight from there. A focus that would be out of sight then goes to the picture. */

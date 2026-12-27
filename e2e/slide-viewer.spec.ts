@@ -635,6 +635,9 @@ const videoAsked = (page: Page) => countOf(page, "/api/slides/video/");
 const thumbs = (page: Page) => viewer(page).locator(".sv-thumbs button");
 const play = (page: Page) => viewer(page).getByRole("link", { name: /^Play from/ });
 const said = (page: Page) => viewer(page).locator(".sv-said");
+/** Which marks on the length are the current one. */
+const onLength = (page: Page) => viewer(page).locator(".sv-track i").evaluateAll((marks) => marks.flatMap((mark, i) => (mark.getAttribute("aria-current") === "true" ? [i] : [])));
+const rowAt = (page: Page) => viewer(page).locator(".sv-thumbs").evaluate((row) => row.scrollLeft);
 
 /** Gives the answers in turn: what huginn's documents add is left out, or none comes. The rest are the server's own. */
 async function answers(page: Page, ...turns: ("without texts" | "fails" | { title: string | null } | { page: null })[]): Promise<void> {
@@ -861,6 +864,55 @@ test.describe("until the answer is there", () => {
     expect(asked).toHaveLength(2);
   });
 
+  test("the answer leaves the small pictures as they stand: the row's place, the focus and a press", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 720 });
+    const release = await hold(page, HARBOUR.id);
+    await page.goto(wikiPage("sources/harbour.md"));
+    await shots(page).nth(0).click();
+    await expect(thumbs(page)).toHaveCount(12);
+    await viewer(page).locator(".sv-thumbs").evaluate((row) => (row.scrollLeft = 300));
+    const { x, y } = (await thumbs(page).nth(5).boundingBox())!;
+    await page.mouse.move(x + 60, y + 30);
+    await page.mouse.down();
+    await expect(thumbs(page).nth(5)).toBeFocused();
+    await release();
+    await expect(facts(page)).toContainText("12 slides");
+    expect(await rowAt(page)).toBe(300);
+    await expect(thumbs(page).nth(5)).toBeFocused();
+    await expect(thumbs(page).nth(5)).toHaveAccessibleName("The crane at quay 3, at 23:00");
+    await expect(current(page)).toHaveAccessibleName("The harbour crane, at 1:00");
+    expect(await onLength(page)).toEqual([0]);
+    await page.mouse.up();
+    await expect(heading(page)).toHaveText("The crane at quay 3");
+    await expect(current(page)).toHaveAccessibleName("The crane at quay 3, at 23:00");
+  });
+
+  test("an answer without the opened slide shows the first one, in the row and after a reload too", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 720 });
+    const slides = HARBOUR.slides.slice(0, 10).map(([second, name]) => ({ second, name, section: null, said: null, url: watch(HARBOUR.id) }));
+    const release = await hold(page, HARBOUR.id, { slides });
+    await page.goto(wikiPage("sources/harbour.md"));
+    await shots(page).nth(11).click();
+    await expect(heading(page)).toHaveText("Slide 12 of 12");
+    await expect.poll(() => rowAt(page)).toBeGreaterThan(300);
+    await thumbs(page).nth(11).focus();
+    await release();
+    const isFirst = async () => {
+      await expect(facts(page)).toContainText("10 slides");
+      await expect(heading(page)).toHaveText("The harbour crane");
+      await expect(viewer(page).locator(".sv-stage img")).toHaveAttribute("src", /\/60\.jpg$/);
+      await expect(thumbs(page)).toHaveCount(10);
+      await expect(current(page)).toHaveAccessibleName("The harbour crane, at 1:00");
+      expect(await onLength(page)).toEqual([0]);
+      expect(await rowAt(page)).toBe(0);
+    };
+    await isFirst();
+    await expect(current(page)).toBeFocused();
+    await expect.poll(() => page.evaluate(() => (history.state as { slideViewer: { at: number } }).slideViewer.at)).toBe(60);
+    await page.reload();
+    await isFirst();
+  });
+
   // A name of two lines on a phone, facts of two lines, and texts higher than the picture in a low window.
   const WINCH_AT = 1500;
   const winchName = HARBOUR.slides.find(([second]) => second === WINCH_AT)![1];
@@ -892,6 +944,10 @@ test.describe("until the answer is there", () => {
       for (const later of [".sv-thumbs button", ".sv-track", ".sv-ends > span"]) await expect(viewer(page).locator(later).first(), later).toBeVisible();
       await expect(play(page)).toBeFocused();
       expect(await places(page, parts)).toEqual(before);
+      await expect(current(page)).toHaveAccessibleName(`${winchName}, at 25:00`);
+      expect(await onLength(page)).toEqual([7]);
+      const { row, small } = await viewer(page).evaluate((d) => ({ row: d.getBoundingClientRect(), small: d.querySelector(".sv-thumbs [aria-current=true]")!.getBoundingClientRect() }));
+      expect([small.left >= row.left, small.right <= row.right]).toEqual([true, true]);
     });
 
     test(`${width}×${height}: from the row, nothing that is seen moves when the rest comes`, async ({ page }) => {
@@ -927,12 +983,20 @@ test.describe("until the answer is there", () => {
       await expect(viewer(page)).not.toContainText(" of 1");
       await expect(play(page)).toHaveAttribute("href", `${watch(HARBOUR.id)}&t=60s`);
       for (const gone of [".sv-thumbs", ".sv-ends", "h3"]) expect(await viewer(page).locator(gone).evaluate((e) => e.getClientRects().length), gone).toBe(0);
+      // Scrolled to its end, there is room under what is lowest, as at the other sides.
+      const room = await viewer(page).evaluate((d) => {
+        d.scrollTop = d.scrollHeight;
+        return d.getBoundingClientRect().bottom - Math.max(...[".sv-stage", ".sv-btn"].map((part) => d.querySelector(part)!.getBoundingClientRect().bottom));
+      });
+      expect(room).toBeGreaterThanOrEqual(16);
       await page.goto(wikiPage("sources/harbour.md"));
       await shots(page).nth(2).click();
       await expect(facts(page)).toContainText("did not load");
       await expect(heading(page)).toHaveText("Slide 3 of 12");
       await expect(thumbs(page).nth(2)).toBeVisible();
+      await expect(current(page)).toHaveAccessibleName("Slide 3 of 12, at 20:00");
       await expect(viewer(page).locator(".sv-track")).toBeVisible();
+      expect(await onLength(page)).toEqual([2]);
       await expect(play(page)).toHaveCount(0);
     });
   }
@@ -1159,6 +1223,64 @@ test.describe("where there is little room", () => {
     }
   });
 
+  test("opened again, by a click or by Forward, it stands at its top", async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await page.goto(`${BASE}/search/slides`);
+    const open = (title: string) => () => card(page, title).click();
+    for (const again of [open(WINCH.title), open(HARBOUR.title), open(HARBOUR.title), () => page.goForward()]) {
+      await again();
+      await expect(facts(page)).toContainText(" slides");
+      expect(await look(page)).toMatchObject({ whole: true, scrolled: 0 });
+      await scrollTo(page, 9_999);
+      expect((await look(page)).whole).toBe(false);
+      await page.keyboard.press("Escape");
+      await stepIsGone(page);
+    }
+  });
+
+  for (const [width, height] of [[568, 320], [414, 736], [820, 520]] as const) {
+    test(`${width}×${height}: back with Shift+Tab nothing that has the focus stands under the head, and the cross moves nothing`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const texts = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: null, section: null, said: LONG }));
+      const release = await hold(page, HARBOUR.id, { slides: texts, author: "The very long name of a channel about harbours, cranes and winches in the far north" });
+      await page.route("**/api/slides/search?**", async (route) => {
+        const response = await route.fetch();
+        const json = (await response.json()) as { hits: object[] };
+        await route.fulfill({ response, json: { ...json, hits: json.hits.map((hit) => ({ ...hit, title: LONG_TITLE })) } });
+      });
+      await page.goto(`${BASE}/search/slides?q=harbour`);
+      await page.locator(".card").click();
+      await release();
+      await expect(thumbs(page)).toHaveCount(12);
+      // The buttons stand just under the head, where the browser alone takes them for seen.
+      await viewer(page).evaluate((d) => {
+        d.querySelector<HTMLElement>(".sv-thumbs button")!.focus({ preventScroll: true });
+        d.scrollTop += d.querySelector(".sv-btn")!.getBoundingClientRect().bottom - d.querySelector(".sv-head")!.getBoundingClientRect().bottom;
+      });
+      for (const name of ["Wiki page", /^Play from/]) {
+        await page.keyboard.press("Shift+Tab");
+        const link = viewer(page).getByRole("link", { name });
+        await expect(link).toBeFocused();
+        expect(await link.evaluate((a) => a.getBoundingClientRect().top - document.querySelector(".sv-head")!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
+      }
+      const { scrolled } = await look(page);
+      expect(scrolled).toBeGreaterThan(0);
+      await page.keyboard.press("Shift+Tab");
+      await expect(close(page)).toBeFocused();
+      expect((await look(page)).scrolled).toBe(scrolled);
+      if (height > 500) return;
+      // Every head has the same height there, and a button that is seen below it stays where it is.
+      const seen = await viewer(page).evaluate((d) => {
+        d.querySelector<HTMLElement>(".sv-thumbs button")!.focus({ preventScroll: true });
+        d.scrollTop += d.querySelector(".sv-btn")!.getBoundingClientRect().top - d.querySelector(".sv-head")!.getBoundingClientRect().bottom - 10;
+        return Math.round(d.scrollTop);
+      });
+      await page.keyboard.press("Shift+Tab");
+      await expect(viewer(page).getByRole("link", { name: "Wiki page" })).toBeFocused();
+      expect((await look(page)).scrolled).toBe(seen);
+    });
+  }
+
   test("texts longer than the picture is high scroll beside it, and what is below it is still seen", async ({ page }) => {
     const slides = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: "A name for this slide that is quite a bit longer than most and takes three lines", section: "What the pilots said about the second crane and the long quay", said: LONG }));
     await page.setViewportSize({ width: 844, height: 340 });
@@ -1199,6 +1321,18 @@ test.describe("where there is little room", () => {
       await page.keyboard.press("ArrowRight");
       expect(await viewer(page).evaluate((d) => d.querySelector(".sv-time")!.getBoundingClientRect().top - d.querySelector(".sv-side")!.getBoundingClientRect().top), size).toBe(0);
     }
+    // An answer that changes nothing on this slide leaves the texts where the reader is in them.
+    await page.keyboard.press("Escape");
+    await stepIsGone(page);
+    await page.unroute(`**/api/slides/video/youtube/${HARBOUR.id}`);
+    const other = await hold(page, HARBOUR.id, { slides, author: "B. Pilot" });
+    await card(page, HARBOUR.title).click();
+    const texts = viewer(page).locator(".sv-side");
+    await expect.poll(() => texts.evaluate((side) => side.scrollTop)).toBe(0);
+    await texts.evaluate((side) => (side.scrollTop = 90));
+    await other();
+    await expect(facts(page)).toContainText("B. Pilot");
+    expect(await texts.evaluate((side) => side.scrollTop)).toBe(90);
   });
 });
 
