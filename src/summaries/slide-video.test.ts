@@ -186,7 +186,7 @@ describe("one video", () => {
   });
 
   test("without huginn the slides come without its parts, and nothing waits longer than it may", async () => {
-    for (const deps of [{ slideVideos: never, pageOf: never }, { document: never }, { slideVideos: fails, pageOf: fails }, { document: fails }]) {
+    for (const deps of [{ slideIndex: never, slideVideos: never, pageOf: never }, { document: never }, { slideVideos: fails, pageOf: fails }, { document: fails }]) {
       const started = performance.now();
       const video = (await setup({ ...deps, waitMs: 60 }).load())!;
       expect(performance.now() - started).toBeLessThan(400);
@@ -256,6 +256,26 @@ describe("one video", () => {
     const video = (await load())!;
     expect([video.title, video.slides[0]!.said]).toEqual(["Cranes", null]);
   });
+});
+
+test("a title that comes just as the wait ends is still there, and the document gets what is left", async () => {
+  const waitMs = 20;
+  let left = 0;
+  const { load } = setup({
+    waitMs,
+    // This timer begins after the one of the wait, so it ends after it.
+    slideVideos: () => new Promise((resolve) => setTimeout(resolve, waitMs, new Map([[KEY, { title: "Cranes", author: null, date: null, category: null, url: URL, docId: "a.md" }]]))),
+    document: async (_, __, timeoutMs) => ((left = timeoutMs), { text: TEXT }),
+  });
+  expect((await load())!.title).toBe("Cranes");
+  expect(left).toBe(1);
+});
+
+test("the titles are told when the asking began", async () => {
+  let [indexAsked, began] = [0, Infinity];
+  const slideIndex = async () => ((indexAsked = performance.now()), await Bun.sleep(2), buildSlideIndex([]));
+  await setup({ slideIndex, slideVideos: async (_, since) => ((began = since), new Map()) }).load();
+  expect(began).toBeLessThanOrEqual(indexAsked);
 });
 
 describe("the row on a page", () => {

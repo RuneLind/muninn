@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,9 +6,11 @@ import { join } from "node:path";
 import type { Config } from "../../config.ts";
 import { buildSlideIndex } from "../../summaries/slide-search.ts";
 import type { SlideVideoDeps } from "../../summaries/slide-video.ts";
+import type { SlideVideosDeps } from "../../summaries/slide-videos.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
+import { registerSlideSearchRoutes } from "./slide-search-routes.ts";
 import { registerSlideVideoRoute } from "./slide-video-route.ts";
 import { registerWikiRoutes } from "./wiki-routes.ts";
 
@@ -56,6 +58,39 @@ test("a document's id cannot lead anywhere else", async () => {
 test("404 for a video without slides, an unknown one, another source and what is no id", async () => {
   const get = setup(null);
   for (const path of ["vimeo/78", "vimeo/79", "youtube/77", "tiktok/77", "vimeo/..%2F77", "vimeo/77x", "vimeo/"]) expect((await get(path)).status, path).toBe(404);
+});
+
+describe("with the real titles: huginn lists video 77, and only the wiki has 78", () => {
+  /** Both routes as the server has them. `text` says which of the two has text on its slides, and so is in the search. */
+  function server(text: Record<string, boolean>) {
+    const framesRoot = testTempDirSync(join(tmpdir(), "slide-video-titles-"));
+    for (const id of ["77", "78"]) {
+      const dir = join(framesRoot, "vimeo", id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "5.jpg"), "picture");
+      if (text[id]) writeFileSync(join(dir, "text.json"), JSON.stringify({ v: 1, slides: { 5: { bytes: 7, lines: [["crane", 100, 200, 300, 40]] } } }));
+    }
+    const app = new Hono();
+    const config = { knowledgeApiUrl: huginn.url.origin } as Config;
+    const videos: SlideVideosDeps = {
+      list: async () => ({ byCollection: { vimeo: [{ id: "a.md", title: "In the list", url: "https://vimeo.com/77" }] }, errors: [] }) as never,
+      pages: async () => [{ title: "In the wiki", url: "https://vimeo.com/78" }],
+      docs: async () => [],
+    };
+    registerSlideVideoRoute(app, config, registerSlideSearchRoutes(app, config, { framesRoot, videos }), { framesRoot, pageOf: async () => null });
+    return async (path: string) => (await app.request(`/api/slides/${path}`)).json();
+  }
+
+  test("a video opened before the first search: that search still has both titles", async () => {
+    const get = server({ 77: true, 78: true });
+    expect(await get("video/vimeo/77")).toMatchObject({ title: "In the list" });
+    const { hits } = (await get("search?q=crane")) as { hits: { title: string }[] };
+    expect(hits.map(({ title }) => title).sort()).toEqual(["In the list", "In the wiki"]);
+  });
+
+  test("a video without text on its slides is not in the search, and has its title", async () => {
+    expect(await server({ 77: true })("video/vimeo/78")).toMatchObject({ title: "In the wiki" });
+  });
 });
 
 const wikiDir = process.env.WIKI_DIR;

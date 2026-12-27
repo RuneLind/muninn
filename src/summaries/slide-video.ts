@@ -66,7 +66,8 @@ export interface SavedDocument {
 export interface SlideVideoDeps {
   framesRoot: string;
   slideIndex: () => Promise<SlideIndex>;
-  slideVideos: (keys: Iterable<string>) => Promise<SlideVideos>;
+  /** Asked when the index is there, and waits no longer than two seconds from `since`, on the clock of `performance.now()`. */
+  slideVideos: (keys: Iterable<string>, since: number) => Promise<SlideVideos>;
   document: (source: FrameSource, docId: string, timeoutMs: number) => Promise<SavedDocument>;
   pageOf: (key: string) => Promise<string | null>;
   waitMs?: number;
@@ -92,19 +93,18 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
   const seconds = await keptSlides(source, id, deps.framesRoot);
   if (seconds.length === 0) return null;
   const key = `${source.name}/${id}`;
-  const until = Date.now() + (deps.waitMs ?? WAIT_MS);
-  const inTime = <T, E>(part: string, ask: () => Promise<T>, otherwise: E) => within(until - Date.now(), part, ask, otherwise);
-  const saved = inTime("the title", () => deps.slideVideos([key]), null).then(async (videos) => {
-    const facts = videos?.get(key);
+  const since = performance.now();
+  const left = () => since + (deps.waitMs ?? WAIT_MS) - performance.now();
+  const inTime = <T, E>(part: string, ask: () => Promise<T>, otherwise: E, ms = left()) => within(ms, part, ask, otherwise);
+  const names = inTime("the names", deps.slideIndex, null);
+  const saved = names.then(async (index) => {
+    // With the index there it has its own limit. The same one here would lose a title that comes at the last moment.
+    const facts = (await inTime("the title", () => deps.slideVideos([key], since), null, index ? Infinity : left()))?.get(key);
     const docId = facts?.docId;
-    const doc = docId ? await inTime("the saved document", () => deps.document(source, docId, Math.max(1, until - Date.now())), null) : null;
+    const doc = docId ? await inTime("the saved document", () => deps.document(source, docId, Math.max(1, left())), null) : null;
     return { facts, doc };
   });
-  const [{ facts, doc }, page, index] = await Promise.all([
-    saved,
-    inTime("the wiki page", () => deps.pageOf(key), null),
-    inTime("the names", deps.slideIndex, NO_INDEX),
-  ]);
+  const [{ facts, doc }, page, index] = await Promise.all([saved, inTime("the wiki page", () => deps.pageOf(key), null), names.then((made) => made ?? NO_INDEX)]);
 
   const text = typeof doc?.text === "string" ? doc.text : "";
   const { body, transcript } = splitTranscript(text);
@@ -134,7 +134,9 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
 /** What `ask` gives, or `otherwise` when it fails or is not there in time. */
 async function within<T, E>(ms: number, part: string, ask: () => Promise<T>, otherwise: E): Promise<T | E> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), Math.max(0, ms))));
+  const late = new Promise<never>((_, reject) => {
+    if (ms < Infinity) timer = setTimeout(() => reject(new Error("no answer in time")), Math.max(0, ms));
+  });
   try {
     return await Promise.race([ask(), late]);
   } catch (err) {
