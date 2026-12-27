@@ -114,13 +114,14 @@ for (let at = 0; at < PAGES.length; at += 6) {
 }
 
 const HOST = "http://header.test";
+const BOTS = ["Harbour", "Meadow", "Lighthouse", "Orchard", "Quarry", "Windmill", "Tideline", "Granary"];
 type Made = { bots?: number; doing?: string } & Parameters<typeof renderNav>[1];
 /** A page with nothing but this header on it. It has an address of its own: the scripts read the browser's storage. */
 async function made(page: Page, { bots = 0, doing, ...options }: Made = {}, active: Parameters<typeof renderNav>[0] = "traces"): Promise<void> {
   await page.route(`${HOST}/**`, (r) => r.fulfill({ contentType: "text/html", body: "<!DOCTYPE html>" }));
   await page.goto(`${HOST}/`);
-  const names = ["All Bots", "Harbour", "Meadow", "Lighthouse", "Orchard", "Quarry", "Windmill", "Tideline", "Granary"].slice(0, bots);
-  const pills = botSelectorHtml().replace(/<button[\s\S]*<\/button>/, names.map((n, i) => `<button class="bot-pill${i ? "" : " active"}">${n}</button>`).join(""));
+  const names = ["All Bots", ...BOTS].slice(0, bots);
+  const pills = botSelectorHtml().replace(/<button[\s\S]*<\/button>/, names.map((n, i) => `<button class="bot-pill${i ? "" : " active"}" data-bot="${i ? n : ""}">${n}</button>`).join(""));
   const status = agentStatusHtml().replace('class="agent-status"', 'class="agent-status working"').replace("Idle", doing ?? "Idle");
   await page.setContent(`<!DOCTYPE html><html><head><style>${SHARED_STYLES}${connectionStyles()}${agentStatusStyles()}${botSelectorStyles()}</style></head><body>${
     renderNav(active, { headerLeftExtra: (doing === undefined ? "" : status) + (bots ? pills : ""), headerRight: doing === undefined ? "" : connectionStatusHtml(), ...options })
@@ -208,6 +209,131 @@ test("Tab goes through the header in the order of the eye, and each stop can be 
     }
     expect([width, seen.join(" ")]).toEqual([width, wanted]);
   }
+});
+
+test("Tab out of an open menu closes it, so the focus is not under it; a focus() by script leaves it open", async ({ page }) => {
+  await made(page, { bots: 3 });
+  // The header looks at the focus in a timer that Tab starts; one started after it ends after it.
+  const press = async (key: string) => { await page.keyboard.press(key); await page.evaluate(() => new Promise((r) => setTimeout(r))); };
+  // Where the focus is, and what lies there.
+  const at = () => page.evaluate(() => {
+    const n = document.activeElement!, r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return `${n.textContent!.trim()}${n.contains(hit) ? "" : " (not seen)"}`;
+  });
+  for (const [width, after, before] of [[390, "All Bots", "◐"], [1000, "◐", "Plans"]] as const) {
+    await resize(page, width);
+    const links = openMenus(page).locator(".nav-item");
+    await button(page).press("Enter");
+    // From link to link, and back to the button, it stays.
+    await press("Tab");
+    await expect(links.first()).toBeFocused();
+    await expect(openMenus(page)).toHaveCount(1);
+    await links.nth(-2).focus();
+    await press("Tab");
+    await expect(links.last()).toBeFocused();
+    await press("Tab");
+    await expect(openMenus(page), `Tab at ${width} px`).toHaveCount(0);
+    expect([width, await at()]).toEqual([width, after]);
+
+    await button(page).press("Enter");
+    await links.first().focus();
+    await press("Shift+Tab");
+    await expect(button(page)).toBeFocused();
+    await expect(openMenus(page)).toHaveCount(1);
+    await press("Shift+Tab");
+    await expect(openMenus(page), `Shift+Tab at ${width} px`).toHaveCount(0);
+    expect([width, await at()]).toEqual([width, before]);
+
+    await button(page).click();
+    await page.locator("#below").focus();
+    await page.evaluate(() => new Promise((r) => setTimeout(r)));
+    await expect(openMenus(page)).toHaveCount(1);
+    await button(page).click();
+    await expect(openMenus(page)).toHaveCount(0);
+  }
+});
+
+test("a bot keeps the focus, and its row the place it was pushed to, when the bots move to the other row and back", async ({ page }) => {
+  await resize(page, 1440);
+  await made(page, { bots: 9, doing: LONG });
+  const third = page.locator(".bot-pill").nth(2);
+  const now = () => third.evaluate((n) => [n === document.activeElement, getComputedStyle(n).outlineStyle, n.parentElement!.nextElementSibling === null]);
+  await page.locator(".bot-pill").nth(1).focus();
+  await page.keyboard.press("Tab");
+  expect(await now()).toEqual([true, "solid", false]);
+  await resize(page, 1390);
+  expect(await now()).toEqual([true, "solid", true]);
+  await resize(page, 1440);
+  expect(await now()).toEqual([true, "solid", false]);
+  // After a press with the mouse there is no ring, and none comes.
+  await page.locator("#below").focus();
+  await third.click();
+  await resize(page, 1390);
+  expect(await now()).toEqual([true, "none", true]);
+
+  // Role user's bots move at 600 px, where the row is too short on both sides.
+  await resize(page, 620, 500);
+  await made(page, { bots: 9, profile: "nais", role: "user" });
+  const pushed = () => page.locator(".bot-selector").evaluate((n) => [n.scrollLeft, scrollY, n.contains(document.activeElement)]);
+  await third.focus();
+  await page.locator(".bot-selector").evaluate((n) => { n.scrollLeft = 40; scrollTo(0, 60); });
+  for (const width of [590, 620]) {
+    await resize(page, width, 500);
+    expect([width, ...await pushed()]).toEqual([width, 40, 60, true]);
+  }
+});
+
+/** Where the chosen bot stands: whole inside its row and the screen or not, and how far the row and the page are pushed. */
+const chosen = (page: Page) => page.locator(".bot-selector").evaluate((row) => {
+  const bot = row.querySelector<HTMLElement>(".bot-pill.active")!, b = bot.getBoundingClientRect(), r = row.getBoundingClientRect();
+  return { bot: bot.dataset.bot, whole: b.left >= r.left && b.right <= Math.min(r.right, innerWidth), pushed: row.scrollLeft, page: scrollY };
+});
+
+test("the chosen bot is in sight when a page has drawn its bots, and a row pushed by hand stays", async ({ page }) => {
+  // One bot of this instance under nine made-up names; the chat's list and that of the other pages.
+  const bots = [...BOTS, "Weathervane"].map((b) => b.toLowerCase()), last = bots.at(-1)!;
+  await page.route("**/chat/bots", async (r) => { const real = await (await r.fetch()).json(); await r.fulfill({ json: { ...real, bots: bots.map((name) => ({ ...real.bots[0], name })) } }); });
+  await page.route((url) => url.pathname === "/api/bots", (r) => r.fulfill({ json: { bots } }));
+  await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), last);
+  for (const path of ["/chat", "/traces"]) {
+    await resize(page, 390);
+    await page.goto(path);
+    await expect(page.locator(".bot-pill.active")).toHaveAttribute("data-bot", last);
+    await expect.poll(async () => [path, await chosen(page)]).toMatchObject([path, { bot: last, whole: true, page: 0 }]);
+    expect((await chosen(page)).pushed).toBeGreaterThan(0);
+  }
+
+  await resize(page, 390, 500);
+  await made(page, { bots: 9 });
+  const draw = (active: string) => page.locator(".bot-selector").evaluate((row, active) => {
+    row.innerHTML = [...row.querySelectorAll<HTMLElement>(".bot-pill")].map((b) => `<button class="bot-pill${b.dataset.bot === active ? " active" : ""}" data-bot="${b.dataset.bot}">${b.textContent}</button>`).join("");
+  }, active);
+  await page.evaluate(() => scrollTo(0, 30));
+  await draw("Granary");
+  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true, page: 30 });
+  // The same list again does not pull it back; another choice does.
+  await page.locator(".bot-selector").evaluate((row) => { row.scrollLeft = 0; });
+  await draw("Granary");
+  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: false, pushed: 0 });
+  await page.locator(".bot-pill").evaluateAll((all) => all.forEach((b, i) => b.classList.toggle("active", i === 7)));
+  expect(await chosen(page)).toMatchObject({ bot: "Tideline", whole: true, page: 30 });
+  await draw("");
+  expect(await chosen(page)).toMatchObject({ bot: "", whole: true, pushed: 0, page: 30 });
+
+  // Drawn while the header is hidden, it is in sight once the header is shown.
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.keyboard.press("Shift+M");
+  await draw("Granary");
+  await page.keyboard.press("Shift+M");
+  expect(await chosen(page)).toMatchObject({ bot: "Granary", whole: true });
+
+  // Where all of them have room nothing moves.
+  await made(page, { bots: 4 });
+  await resize(page, 1440);
+  const first = () => page.locator(".bot-pill").first().evaluate((n) => n.getBoundingClientRect().left);
+  const before = await first();
+  await draw("Lighthouse");
+  expect([await first(), (await chosen(page)).pushed]).toEqual([before, 0]);
 });
 
 test("in a low window the open menu scrolls to its last link", async ({ page }) => {

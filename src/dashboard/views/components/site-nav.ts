@@ -187,7 +187,7 @@ export const SITE_NAV_STYLES = `
     }
 `;
 
-/** Points «Wiki» at the wiki on screen or last opened, lets Tab follow the bots, and closes an open menu. `renderNav` puts it in its own script, once a page. */
+/** Points «Wiki» at the wiki on screen or last opened, lets Tab follow the bots, keeps the chosen one in sight, and closes an open menu. `renderNav` puts it in its own script, once a page. */
 export function siteNavScript(role: AuthRole | null | undefined, profile: MuninnProfile): string {
   const wiki = role === "user" ? servesWikiReadSliceOnly(profile) : menuFor(profile).daily.some((e) => e.page === "wiki");
   // `__WIKI_ROOT__` is a string only when the reader serves the wiki it names: `__WIKI_NAME__` alone is also set on the
@@ -209,9 +209,29 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
       document.addEventListener('DOMContentLoaded', function() {
         const header = document.querySelector('body > header'), bots = header && header.querySelector('.bot-selector');
         if (!bots) return;
-        const rows = window.matchMedia('${below}'), place = function() { header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker')); };
+        const rows = window.matchMedia('${below}'), place = function() {
+          // A move takes the focus away and may push the row back.
+          const at = bots.contains(document.activeElement) && document.activeElement, pushed = bots.scrollLeft;
+          header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker'));
+          if (at) at.focus({ preventScroll: true });
+          bots.scrollLeft = pushed;
+        };
         place();
         rows.addEventListener('change', place);
+        // The chosen bot is brought into sight, with 16 px beside it, once for each choice: the same list drawn again leaves
+        // the row where it was pushed to. A hidden header has no places, so its class is watched too.
+        let shown;
+        const show = function() {
+          const bot = bots.querySelector('.bot-pill.active');
+          if (!bot || !bots.clientWidth || bot.dataset.bot === shown) return;
+          shown = bot.dataset.bot;
+          const b = bot.getBoundingClientRect(), r = bots.getBoundingClientRect();
+          bots.scrollLeft += Math.min(0, b.left - r.left - 16) + Math.max(0, b.right - r.right + 16);
+        };
+        show();
+        const seen = new MutationObserver(show);
+        seen.observe(bots, { childList: true, subtree: true, attributeFilter: ['class'] });
+        seen.observe(document.documentElement, { attributeFilter: ['class'] });
       });
       const closeMenus = function(which) {
         document.querySelectorAll('details.nav-dropdown[open]').forEach(function(d) { if (which(d)) d.removeAttribute('open'); });
@@ -224,6 +244,8 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
           if (d.contains(document.activeElement)) d.querySelector('summary').focus();
           return true;
         });
+        // Out of an open menu the focus would go on under it. The browser moves it after this event.
+        if (e.key === 'Tab') setTimeout(function() { closeMenus(function(d) { return !d.contains(document.activeElement); }); });
       });
       // The other width has the other button: a menu left open there would be open unseen, and ⇧M waits for it.
       window.matchMedia('(max-width: 900.98px)').addEventListener('change', function() { closeMenus(function() { return true; }); });`;
