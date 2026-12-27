@@ -1,5 +1,6 @@
 /** Every text, name and quote here is made up, and no test calls a model. */
 import { describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { BotConfig } from "../src/bots/config.ts";
@@ -12,7 +13,7 @@ import { type ClaimRow, type Reason, renderPage, renderReport } from "./who-says
 import { allYes, claim, doc, listed, TALK, yes } from "./who-says-what-fixtures.ts";
 import {
   type Claim, type HuginnDoc, type Rule, type Source,
-  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, numbersIn, parseClaims, parseWays, places, readerPrompt, readSource,
+  checkClaim, checkReader, collectPrompt, dayOnCard, linkTo, numbersIn, parseClaims, parseWays, places, readerPrompt, readSource, waysPrompt,
 } from "./who-says-what-rules.ts";
 
 const talk = (text = TALK, meta = {}): Source => readSource("youtube-summaries", "kites/A talk on kites.md", doc(text, meta))!;
@@ -115,8 +116,23 @@ describe("where the words come from", () => {
   });
   test("the link leads to the second, and only over the web", () => {
     expect(linkTo(talk(), claim().quote)).toEqual({ href: "https://www.youtube.com/watch?v=abcdefghijk&t=115s", second: 115 });
+    expect(linkTo({ ...talk(), url: "https://vimeo.com/123" }, claim().quote).href).toBe("https://vimeo.com/123#t=115s");
     expect(linkTo({ ...talk(), url: "javascript:alert(1)" }, claim().quote).href).toBeNull();
   });
+});
+
+test("the prompts and what a reader sees are to the letter those of the trial, because what it measured holds for no others", () => {
+  const hash = (p: object) => createHash("sha256").update(JSON.stringify(p)).digest("hex").slice(0, 16);
+  // Longer than every part a reader sees, and with the words that show the name in three places, the first inside a number.
+  const far = (word: string) => Array.from({ length: 1500 }, (_, i) => `${word}${i}`).join(" ");
+  const s = talk(`x\n\n## Transcript\n\n${far("a")} This is Kite Studio 7.5 here. ${far("b")} This is Kite Studio 7. ${far("c")} This is Kite Studio 7. ${far("d")} Kites will fly over Mars by 2041. ${far("e")}`, { title: "Kites,\nwhole", author: "Kite\nStudio 7" });
+  const c = claim({ speaker: "Kite\nStudio 7", short: "says\nso", shownBy: { in: "transcript", words: "This is Kite Studio 7" } });
+  const [title, author] = [talk(TALK, { author: "", upload_date: undefined }), talk()];
+  const question = "When will\nkites fly?";
+  expect({
+    ways: hash(waysPrompt(question)), collect: hash(collectPrompt(question, s)), reader: hash(readerPrompt(s, c)),
+    byTitle: hash(readerPrompt(title, claim({ shownBy: { in: "title", words: "A talk" } }))), byAuthor: hash(readerPrompt(author, claim({ shownBy: { in: "author", words: "Kite Channel" } }))),
+  }).toEqual({ ways: "399d16dcda02f7f9", collect: "8f2e2a073b6a52d4", reader: "c2c5776d8d5f0543", byTitle: "c9c0f6bcf282e5af", byAuthor: "ce5625aab916dbe9" });
 });
 
 describe("the text of a document is data", () => {
@@ -166,6 +182,8 @@ describe("reading an answer", () => {
     expect(parseClaims(listed(claim()))).toEqual({ claims: [claim()], broken: 0 });
     for (const raw of [`${listed()}\n${listed(claim())}`, listed(claim()).slice(0, -3), `Here: ${listed(claim())}`, "[]", ""]) expect(parseClaims(raw)).toBeNull();
     expect(parseWays('{"ways": ["When do kites fly?"], "words": []}')).toBeNull();
+    const many = Array.from({ length: 30 }, (_, i) => `w${i}`);
+    expect(parseWays(JSON.stringify({ ways: many, words: many }))).toEqual({ ways: many.slice(0, 8), words: many.slice(0, 20) });
   });
   test("a claim with a part missing is left out and counted", () => expect(parseClaims(listed(claim({ speaker: "" }), claim()))).toEqual({ claims: [claim()], broken: 1 }));
 
@@ -181,7 +199,7 @@ describe("reading an answer", () => {
   test("a proof has two words or more, but a name of one word is a whole name", () => {
     const s = talk(TALK.replace("Welcome to the show.", "Welcome to the show in the U.S. We don't stop."));
     for (const key of ["sure", "says", "when"] as const) {
-      for (const proof of [undefined, "", ".", "a", "Mars", "U.S.", "don't"]) {
+      for (const proof of [undefined, "", ".", "a", "Mars", "- Then", "U.S.", "don't"]) {
         expect([proof, checkReader(s, claim(), JSON.stringify({ ...allYes, [key]: { ...yes, proof } }))]).toEqual([proof, ["proof"]]);
       }
       expect(checkReader(s, claim(), JSON.stringify({ ...allYes, [key]: { ...yes, proof: "the U.S." } }))).toEqual([]);
@@ -203,6 +221,12 @@ describe("reading an answer", () => {
     const nobody = [talk(TALK, { author: "" }), claim({ speaker: "Empty", shownBy: { in: "transcript", words: "Empty" } })] as const;
     expect(from({ ...nobody[0], text: `${nobody[0].text} ${"far ".repeat(2000)}Empty` }, nobody[1], { who: { ...yes, proof: "Empty" } })).toEqual([]);
     expect(from(nobody[0], claim({ speaker: "Empty" }), { who: { ...yes, proof: "(empty)" } })).toEqual(["proof"]);
+  });
+  test("a proof stands in what the reader was shown, and not only on the card or elsewhere in the transcript", () => {
+    const s = talk(TALK.replace("Welcome", `The wind is up. ${"so ".repeat(1000)}The sea is out. ${"so ".repeat(1500)}Welcome`));
+    const of = (proof: string) => checkReader(s, claim(), JSON.stringify({ ...allYes, when: { ...yes, proof } }));
+    for (const proof of ["The sea is out", "says that kites will fly", "Nora Quill says", "came out on 2026-03-04"]) expect([proof, of(proof)]).toEqual([proof, ["proof"]]);
+    for (const proof of ["The wind is up", "A talk on kites", "Kite Channel"]) expect([proof, of(proof)]).toEqual([proof, []]);
   });
   test("and an answer that is not one whole object", () => {
     const whole = JSON.stringify(allYes);
@@ -235,12 +259,12 @@ const rowsOf = (o: TrialOptions) => (JSON.parse(file(o, "claims.json")) as { row
 
 describe("a run", () => {
   test("every document found is in one of the counts", async () => {
-    const more: Record<string, HuginnDoc> = { ...DOCS, twice: DOCS.a!, summary: doc("Only a summary."), far: doc("x\n\n## Transcript\n\nWe talk about soup.", {}, "https://e.org/far") };
+    const more: Record<string, HuginnDoc> = { ...DOCS, twice: DOCS.a!, summary: doc("Only a summary."), far: doc("x\n\n## Transcript\n\nWe talk about soup.", {}, "https://e.org/far"), bare: doc(TALK, {}, ""), bare2: doc(TALK, {}, "") };
     const o = options({ documents: 3 });
     const { deps } = world((kind, n) => (kind === "collect" ? [listed(claim()), listed(), "half an ans"][n - 2] : undefined));
     const c = await runTrial(o, { ...deps, search: async () => [...Object.keys(more), "gone"].map((id) => ({ collection: "youtube-summaries", id })), readDoc: async (_c, id) => more[id] ?? null });
     const { found, ...rest } = c.documents;
-    expect(rest).toEqual({ noTranscript: 1, missing: 1, sameAddress: 1, nothingNear: 1, overLimit: 2, withClaims: expect.any(Number), withoutClaims: expect.any(Number), unreadable: expect.any(Number), notRead: 0 });
+    expect(rest).toEqual({ noTranscript: 1, missing: 1, sameAddress: 1, nothingNear: 1, overLimit: 4, withClaims: expect.any(Number), withoutClaims: expect.any(Number), unreadable: expect.any(Number), notRead: 0 });
     expect(Object.values(rest).reduce((a, b) => a + b)).toBe(found);
     expect(c.claims.kept + c.claims.dropped + c.claims.waiting).toBe(c.claims.collected);
   });
@@ -248,6 +272,16 @@ describe("a run", () => {
     const { asked, deps } = world();
     await runTrial(options(), deps);
     for (const model of Object.values(MODELS)) expect(asked.filter((a) => a === `read ${model}`)).toHaveLength(5);
+  });
+  test("a claim that the second model does not let through is not kept, and one that it has not read is not shown as kept", async () => {
+    const of = async (last: () => string) => {
+      const o = options({ documents: 1 });
+      const { claims } = await runTrial(o, world((kind, _n, model) => (kind === "read" && model === MODELS.last ? last() : undefined)).deps);
+      return { status: rowsOf(o).map((r) => [r.status, r.readers.length, r.dropped]), claims: [claims.kept, claims.dropped, claims.waiting], cards: file(o, "page.html").split("<article").length - 1 };
+    };
+    expect(await of(() => JSON.stringify({ ...allYes, who: { ...yes, fits: false } }))).toEqual({ status: [["dropped", 2, ["who"]]], claims: [0, 1, 0], cards: 0 });
+    expect(await of(() => { throw new Error("no answer"); })).toEqual({ status: [["waiting", 1, []]], claims: [0, 0, 1], cards: 0 });
+    expect(await of(() => JSON.stringify(allYes))).toEqual({ status: [["kept", 2, []]], claims: [1, 0, 0], cards: 1 });
   });
   test("one quote counts once, and a fourth claim of one person in a document is dropped", async () => {
     const quotes = ["Kites will fly over Mars by 2041.", "Kites will fly over Mars by 2041.", "I think a kite could cross the sea", "Nobody pays for a kite of that size today.", "Then we will have to wait for the money."];
@@ -279,6 +313,10 @@ describe("a run", () => {
     const no = JSON.stringify({ ...allYes, sure: { ...yes, fits: false } });
     expect((await droppedIn(SAID.map((quote) => claim({ quote, short: "says so" })), (n) => (n === 1 ? no : undefined))).dropped).toEqual([["sure"], [], [], []]);
     expect((await droppedIn([claim({ short: "says that kites will fly over Mars by 2042" }), claim()])).dropped).toEqual([["number-not-in-quote"], []]);
+  });
+  test("a claim that waits for a reader takes a place, and its quote", async () => {
+    const { dropped } = await droppedIn([SAID[0]!, ...SAID].map((quote) => claim({ quote, short: "says so" })), () => { throw new Error("no answer"); });
+    expect(dropped).toEqual([[], ["same-quote"], [], [], ["over-three"]]);
   });
   test("the second model is asked only about what the first let through", async () => {
     const { asked, deps } = world((kind, _n, model) => (kind === "read" && model === MODELS.collect ? JSON.stringify({ ...allYes, sure: { ...yes, fits: false } }) : undefined));
@@ -338,6 +376,7 @@ describe("a run", () => {
     await run();
     expect(during.slice(1)).toEqual([null, null]);
     expect(during[0]).toMatch(/^# When will kites fly\?\n\n\*\*A run began here at \d{4}-\d\d-\d\d \d\d:\d\d UTC\.\*\* /);
+    expect(Math.abs(Date.now() - Date.parse(`${/\d{4}-\d\d-\d\d \d\d:\d\d/.exec(during[0]!)![0].replace(" ", "T")}Z`))).toBeLessThan(120_000);
     expect(during[0]).toContain("If it is still going on, wait for it: a second one is refused.");
     expect(during[0]).toContain("If it was cut off, run the same command again: answers already paid for are used again.");
     expect(during[0]).not.toMatch(/\$|Found by|finished|page\.html/);
@@ -439,6 +478,7 @@ describe("a run", () => {
       ["whole", "read", 4, () => {}, [], 4, 0],
       ["an older question.json, with a number", "read", 4, (out) => writeFileSync(path.join(out, "question.json"), '{"question": "When will kites fly?", "documents": 60}'), [], 4, 0],
       ["no list, and no answer about a document", "searching", 4, () => {}, all("abcd"), 4, 0],
+      ["no list, and only readers' answers", "read", 4, (out) => [path.join(out, "documents.json"), ...[..."abcd"].map((k) => answer(out, k))].forEach(gone), [..."abcd"].map((k) => `collect ${k}`), 4, 0],
       ["no list, and half an answer that was cut off", "searching", 1, (out) => writeFileSync(path.join(out, "calls", "collect-1.json.part"), "{"), all("a"), 1, 0],
       ["no money.jsonl and no answers", "searching", 1, (out) => (gone(path.join(out, "money.jsonl")), folder(path.join(out, "calls")), writeFileSync(path.join(out, "calls", ".DS_Store"), "")), ["ways", ...all("a")], 1, 0],
       ["no calls", "searching", 1, (out) => gone(path.join(out, "calls")), ["ways", ...all("a")], 1, 0],
@@ -558,6 +598,7 @@ describe("a run", () => {
     await runTrial(o, world((kind) => (kind === "ways" ? "I cannot" : undefined)).deps);
     expect(file(o, "page.html")).toContain("This run is not finished.");
     expect(file(o, "page.html")).not.toContain("0 documents are not read yet");
+    expect(file(o, "page.html")).toContain("picked out what people say in 0 saved videos. ");
   });
   test("the page counts in words that fit, and says nothing of a zero", async () => {
     const c = await runTrial(options({ documents: 1 }), world().deps);
@@ -571,7 +612,8 @@ describe("a run", () => {
   });
   test("a video whose answer could not be used is not one that claims were picked out of", async () => {
     const o = options({ documents: 3 });
-    await runTrial(o, world((kind, n) => (kind === "collect" && n === 2 ? "half an ans" : undefined)).deps);
+    await runTrial(o, world((kind, n) => (kind === "collect" ? [, , "half an ans", listed()][n] : undefined)).deps);
+    // The two are one with a claim and one without.
     expect(file(o, "page.html")).toContain("picked out what people say in 2 saved videos; its answer about 1 more could not be used. Claims collected");
     await runTrial({ ...o, documents: 5 }, world().deps);
     expect(file(o, "page.html")).toContain("in 4 saved videos; its answer about 1 more could not");
@@ -594,10 +636,19 @@ describe("a run", () => {
     // Without an address there is no link to speak of.
     expect((await pageOf(doc(TALK, {}, "javascript:alert(1)"))).page).not.toContain(NO_TIME);
   });
-  test("the page escapes what a document holds", async () => {
-    const o = options();
-    await runTrial(o, world((kind) => (kind === "collect" ? listed(claim({ short: "says <img src=x>" })) : undefined)).deps);
-    expect(file(o, "page.html")).toContain("says &lt;img src=x&gt;");
+  test("the page escapes all that comes from outside, and the report holds nothing of a document", async () => {
+    const o = options({ question: "When will <i>kites</i> & birds fly?", documents: 1 });
+    const c = claim({ speaker: "Nora <b>Quill", shownBy: { in: "transcript", words: "This is Nora <b>Quill" }, quote: "I think that <b>kites</b> will fly & land by 2041.", short: "thinks <img src=x> & so" });
+    const d = doc(`x\n\n## Transcript\n\n### [00:00:00]\nThis is Nora <b>Quill. ${c.quote}`, { title: "<b>Kites</b> & all", author: "<b>Kite</b> & Co" }, "https://www.youtube.com/watch?v=a&b=<b>");
+    const read = JSON.stringify({ who: { ...yes, proof: c.shownBy.words }, ...Object.fromEntries(["sure", "says", "when"].map((k) => [k, { ...yes, proof: "I think" }])) });
+    await runTrial(o, { ...world((kind) => (kind === "collect" ? listed(c) : kind === "read" ? read : undefined)).deps, readDoc: async () => d });
+    const page = file(o, "page.html");
+    expect(page).not.toMatch(/<\/?[bi]>|<img|& /);
+    for (const text of [
+      "<title>When will &lt;i&gt;kites&lt;/i&gt; &amp; birds fly?</title>", "<h1>When will &lt;i&gt;kites&lt;/i&gt; &amp; birds fly?</h1>", "<h2>Nora &lt;b&gt;Quill <span>thinks &lt;img src=x&gt; &amp; so</span></h2>",
+      "<blockquote>I think that &lt;b&gt;kites&lt;/b&gt; will fly &amp; land by 2041.</blockquote>", 'href="https://www.youtube.com/watch?v=a&amp;b=', ">&lt;b&gt;Kites&lt;/b&gt; &amp; all at 00:00:33</a><br>&lt;b&gt;Kite&lt;/b&gt; &amp; Co<br>",
+    ]) expect(page).toContain(text);
+    expect(file(o, "report.md")).not.toMatch(/<b>|<img/);
   });
   describe("a run that is not finished tells each reason, with what helps", () => {
     const top = (o: TrialOptions) => file(o, "report.md").split("\n\n## Documents")[0]!.split("\n").slice(2);
@@ -698,6 +749,7 @@ describe("a run", () => {
       const q = options();
       await runTrial(q, { ...world().deps, search: async () => { throw new Error("nobody answers"); } });
       expect(top(q).slice(2)).toEqual(['- The run ended on an error: "nobody answers". The same command tries again: answers already paid for are used again. If it ends the same way, that has to be put right first.']);
+      expect(JSON.parse(file(q, "claims.json"))).toMatchObject({ stoppedBy: [{ why: 'The run ended on an error: "nobody answers".' }], rows: [] });
       const later = world();
       expect((await runTrial(q, later.deps)).stoppedBy).toBeNull();
       expect(later.asked[0]).toBe(`collect ${MODELS.collect}`);
@@ -708,10 +760,15 @@ describe("a run", () => {
       expect(top(r).slice(2)).toEqual([expect.stringMatching(/^- The run ended on an error: ".*documents\.json.*"\. The same command tries again: /)]);
       expect(file(r, "page.html")).toContain("5 documents are not read yet");
     });
-    test("a stop by hand is no reason where the run ended on something else", async () => {
+    test("neither a stop by hand nor the limit is a reason where the run ended on something else, and none is said to be left to read", async () => {
       const byHand = new AbortController();
-      const o = options();
-      await runTrial(o, { ...world().deps, search: async () => (byHand.abort(), []) }, byHand.signal);
+      // The same first call would not fit again.
+      const o = options({ maxUsd: mayCost(MODELS.collect, waysPrompt("When will kites fly?")) });
+      const said: string[] = [];
+      const c = await runTrial(o, { ...world().deps, search: async () => (byHand.abort(), []), say: (line) => said.push(line) }, byHand.signal);
+      expect([c.money.limitReached, said]).toEqual([false, []]);
+      const again = await runTrial(options({ maxUsd: o.maxUsd }), { ...world().deps, search: async () => { throw new Error("nobody answers"); } });
+      expect(again).toMatchObject({ stoppedBy: [{ why: expect.stringContaining("ended on an error") }], money: { limitReached: false } });
       expect(top(o).slice(2)).toEqual([expect.stringContaining("- The search found no document.")]);
     });
     test("a Ctrl-C that is heard of only after the calls it ended starts no new one, and is the reason", async () => {
@@ -793,6 +850,16 @@ describe("a run", () => {
     const texts: Record<string, string> = { x: "a kite here", y: "a kite here", z: "a kite and a glider here" };
     const f = await findDocuments({ search: async () => Object.keys(texts).map((id) => ({ collection: "c", id })), readDoc: async (_c, id) => doc(`s\n\n## Transcript\n\n${texts[id]}`, {}, `https://e.org/${id}`) }, ["q"], ["kite", "glider"]);
     expect(f.near.map((s) => s.id)).toEqual(["z", "x", "y"]);
+  });
+  test("the place in the searches and the rare words weigh as in the trial", async () => {
+    // «one» is first in one search, «two» the eleventh in both, and «far» the 41st in one, with a word that no other holds.
+    const at = (places: Record<number, string>) => Array.from({ length: 41 }, (_, i) => ({ collection: "c", id: places[i] ?? `gone ${i}` }));
+    const found: Record<string, string> = { one: "a kite", two: "a kite", far: "a kite and a glider" };
+    const f = await findDocuments({
+      search: async (way) => at(way === "first" ? { 0: "one", 10: "two", 40: "far" } : { 10: "two" }),
+      readDoc: async (_c, id) => (found[id] ? doc(`s\n\n## Transcript\n\n${found[id]}`, {}, `https://e.org/${id}`) : null),
+    }, ["first", "second"], ["kite", "glider"]);
+    expect(f.near.map((s) => s.id)).toEqual(["far", "two", "one"]);
   });
 });
 
