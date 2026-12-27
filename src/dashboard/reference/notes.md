@@ -286,7 +286,7 @@ One row on every page: what a day uses in it, the rest under «More ▾», and o
 
 ## The number strip, the marks and the page title (`summary-tiles.ts`, `status-chips.ts`, `shared-styles.ts`)
 
-- **A page's numbers are one strip**: `summaryTilesHtml(id, tiles)` on the server, `tiles.map(tileHtml).join("")` in the page. `tileHtml` is one function, sent to the browser as its source (`summaryTilesScript()`), so it may use nothing outside itself. Do not give a page its own number boxes: a test finds one built with the strip's classes. `/plans` keeps `.pb-meters`, and the benchmark and the Slack tab of `/status` have their own.
+- **A page's numbers are one strip**: `summaryTilesHtml(id, tiles)` on the server, `tiles.map(tileHtml).join("")` in the page. `tileHtml` is one function, sent to the browser as its source (`summaryTilesScript()`), so it may use nothing outside itself. Do not give a page its own number boxes: a test finds one built with the strip's classes. Other places have boxes of their own, among them `/plans` (`.pb-meters`), the benchmark and, on `/status`, the Slack tab and the panels at the side (`.detail-stat-box`).
 - A page whose script fills the numbers one by one gives the tiles ids (`id`, `labelId`, `subId`). A box with `onclick` is a button.
 - `tone` means "needs attention": a line on top and, for an error or a warning, a dot before the label. A number that is only a number has none.
 - The lines between the boxes are the strip's ground, seen through its gaps. Forced colours (the contrast themes of Windows) and paper take grounds away, so the strip has a rule of its own for each.

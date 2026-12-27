@@ -101,7 +101,16 @@ test("on /answer-checks failed checks and red marks have their tones, and a labe
   });
   await page.goto("/answer-checks");
   await expect(page.locator(".s-tile-label")).toHaveText(["Checks", "<b>Failed", "Left out", "Time, median", "Answers with a red mark", /^Answers with over/]);
-  expect(await page.locator(".s-tile").evaluateAll((all) => all.map((e) => e.className))).toEqual(["s-tile", "s-tile s-tile-warning", "s-tile", "s-tile", "s-tile s-tile-error", "s-tile"]);
+  const tones = () => page.locator(".s-tile").evaluateAll((all) => all.map((e) => e.className));
+  expect(await tones()).toEqual(["s-tile", "s-tile s-tile-warning", "s-tile", "s-tile", "s-tile s-tile-error", "s-tile"]);
+  await expect(page.locator(".s-tile-sub")).toHaveText(["slowest 17.5 s", "2 of 8", "the rest is not checked"]);
+
+  await page.route("**/api/answer-checks?*", (r) => r.fulfill({ json: {
+    outcomes: [{ state: "done", reason: null, count: 8 }], marks: { full: 8 }, medianMs: 4200, slowestMs: 17_500, answersWithRed: 0, longAnswers: 0, redCount: 0, reds: [],
+  } }));
+  await page.reload();
+  await expect(page.locator(".s-tile-sub").nth(1)).toHaveText("0 of 8");
+  expect(await tones(), "nothing failed and nothing is red").toEqual(Array(6).fill("s-tile"));
 });
 
 test("the box to press on /traces is told apart by a pointer and by the keyboard, inside the strip", async ({ page }) => {
@@ -174,8 +183,9 @@ test("a box has its tone, also with forced colours and on paper, and the strip i
  * Every mark in the page's own style sheet is tried, named here or not: each
  * rule with a colour whose class starts as `more` says, or stands beside the
  * mark's class. A name under an ink says that the mark has it; a mark with a
- * colour that no name has must have an ink of its own. So a grey mark, two of
- * one colour and a solid one are always meant.
+ * colour that no name has must have an ink of its own. Not seen unless it is
+ * named: a grey mark with no rule, a rule inside `@media` or with `:` in its
+ * selector, a class that starts in another way, and a colour in a `style`.
  */
 type Family = {
   size: 11 | 12; more?: string; weight?: string; least?: number;
