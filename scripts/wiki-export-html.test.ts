@@ -123,6 +123,14 @@ describe("cleanExport: reader chrome", () => {
     }
   });
 
+  test("drops the row of a video's slides, which is not in the page's file", () => {
+    const row = '<section class="page-slides" data-reader-only><button type="button"><img src="/api/frames/youtube/aaaaaaaaaaa/5.jpg" alt=""></button></section>';
+    const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>lead</p>${row}<h2>First</h2></div>` });
+    expect(articleHtml).not.toContain("frames");
+    expect(articleHtml).not.toContain("page-slides");
+    expect(articleHtml).toContain("First");
+  });
+
   test("drops an Explained mark, which says the page was discussed and opens a reader card", () => {
     const mark = '<button type="button" class="wiki-explained-mark" data-reader-only data-explained-mark="g1" data-turns="2" aria-label="Explained: 2 turns. Open its card" title="Explained: 2 turns. Open its card"></button>';
     const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>passage${mark} after</p></div>` });

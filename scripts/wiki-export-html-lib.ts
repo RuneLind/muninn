@@ -50,6 +50,8 @@ export const CHROME_SELECTORS = [
   ".wiki-sl-work-list",
   // An answer's earlier versions, in their closed fold; the current answer stays.
   "details.q-log",
+  // The row of a video's slides: its pictures and its viewer are the reader's, and the page's file has neither.
+  ".page-slides",
   // An Explained mark: says the passage was discussed and opens a reader card.
   "[data-explained-mark]",
   // «Click a box to choose that answer»: the boxes are off in the file.

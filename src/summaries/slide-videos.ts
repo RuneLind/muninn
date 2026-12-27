@@ -28,6 +28,8 @@ export interface SlideVideo extends VideoFacts {
   author: string | null;
   /** The video's own address, which for an unlisted one holds more than its id. */
   url: string;
+  /** The saved document in the source's collection; null for a video only the wiki knows. */
+  docId: string | null;
 }
 
 /** Videos by `<source>/<id>`. */
@@ -62,9 +64,10 @@ export function slideVideosDeps(knowledgeApiUrl: string, bot: () => { name: stri
  * huginn is asked first, and the wiki only for a title that huginn was asked for
  * and does not have: reading a wiki holds the whole process. The first search
  * waits for both for two seconds in all from `since`, when it began on the clock
- * of `now`.
+ * of `now`. While huginn is being asked it counts as asked for `more` too, when
+ * those are known. Nobody waits for them, and at other times they are left out.
  */
-export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number) => Promise<SlideVideos> {
+export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number, more?: Promise<Iterable<string>>) => Promise<SlideVideos> {
   /** By collection. One that gives no video keeps what it gave before: huginn may just not have been able to read its list. */
   const lists = new Map<string, Found[]>();
   const huginn = kept(async () => {
@@ -88,7 +91,7 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
       const key = video && videoKey(video);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      videos.set(key, { author: null, category: null, url: video.url, ...videos.get(key), title: page.title, date: day(page.created) });
+      videos.set(key, { author: null, category: null, url: video.url, docId: null, ...videos.get(key), title: page.title, date: day(page.created) });
     }
     // A wiki that cannot be read has no pages. What lacks something only adds: its titles may be the worse ones.
     const complete = problems.length === 0 && fromPages.length > 0;
@@ -100,7 +103,7 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
   const asked = new Set<string>();
   /** huginn was asked after the wiki was. */
   let huginnLast = false;
-  return async (keys, since = now()) => {
+  return async (keys, since = now(), more) => {
     const wanted = [...keys];
     if (wanted.length === 0) return new Map();
     const hasNot = () => !huginn.loading() && wanted.some((key) => asked.has(key) && !huginn.videos().has(key));
@@ -110,6 +113,7 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
     if (huginn.loading()) {
       huginnLast = true;
       for (const key of wanted) asked.add(key);
+      void more?.then((others) => { for (const key of others) asked.add(key); });
     }
     // From the first search. After that nobody waits, whatever became of it.
     until ??= since + waitMs;
@@ -142,7 +146,7 @@ function fromListing(doc: { [key: string]: unknown } | null): Found | null {
   if (!video) return null;
   // The folder it is filed under, without the folders in that one.
   const category = categoryFromDocId(doc.id).split("/")[0] || null;
-  return [video, { title: text(doc.title) ?? titleFromDocId(doc.id), author: text(doc.author), date: day(doc.date), category, url: video.url }];
+  return [video, { title: text(doc.title) ?? titleFromDocId(doc.id), author: text(doc.author), date: day(doc.date), category, url: video.url, docId: doc.id }];
 }
 
 /** The newest document of each video. */

@@ -36,7 +36,7 @@ function setup(deps: Partial<SlideVideosDeps> = {}) {
 
 test("huginn's list gives the title, date and category, before the wiki", async () => {
   const { ask, calls } = setup({ pages: async () => [{ title: "From the wiki", type: "source", url: URL }] });
-  expect(await ask()).toEqual({ title: "Saved title", author: null, date: "2026-03-01", category: "ships", url: URL });
+  expect(await ask()).toEqual({ title: "Saved title", author: null, date: "2026-03-01", category: "ships", url: URL, docId: "ships/Saved title.md" });
   expect(calls).toEqual({ list: 1, wiki: 0 });
 });
 
@@ -59,6 +59,26 @@ test("the wiki fills in for the videos huginn does not have, and is asked only t
   const titles = await videos([KEY, other]);
   expect([titles.get(KEY)!.title, titles.get(other)!.title]).toEqual(["Saved title", "Only there"]);
   expect(calls.wiki).toBe(1);
+});
+
+test("videos that become known only after huginn's list has come count as asked for, and nobody waits for them", async () => {
+  const other = "youtube/bbbbbbbbbbb";
+  const { videos, calls } = setup({ waitMs: 60_000, pages: async () => [{ title: "Only there", url: "https://youtu.be/bbbbbbbbbbb" }] });
+  const index = Promise.withResolvers<string[]>();
+  expect((await videos([KEY], undefined, index.promise)).get(KEY)!.title).toBe("Saved title");
+  index.resolve([KEY, other]);
+  await index.promise;
+  expect((await videos([KEY, other])).get(other)?.title).toBe("Only there");
+  expect(calls).toEqual({ list: 1, wiki: 1 });
+});
+
+test("a video that becomes known while the list is still good does not count as asked for", async () => {
+  const other = "youtube/bbbbbbbbbbb";
+  const { videos, calls } = setup({ waitMs: 60_000 });
+  await videos([KEY]);
+  await videos([KEY], undefined, Promise.resolve([other]));
+  expect((await videos([KEY, other])).has(other)).toBe(false);
+  expect(calls).toEqual({ list: 1, wiki: 0 });
 });
 
 test("the category is the first folder of the document", async () => {
@@ -314,7 +334,9 @@ test("huginn down: the wiki page's title, else that of the row it was drafted in
   const draft = { collection: "youtube-summaries", docId: "ships/Draft.md", title: "Drafted title", url: URL };
   const page = { title: "Page title", url: `${URL}&t=5`, created: "2026-05-05" };
   const withBoth = setup({ list: async () => down, docs: async () => [draft], pages: async () => [page, { title: "No address" }] });
-  expect(await withBoth.ask()).toEqual({ title: "Page title", author: null, date: "2026-05-05", category: "ships", url: URL });
+  expect(await withBoth.ask()).toEqual({ title: "Page title", author: null, date: "2026-05-05", category: "ships", url: URL, docId: "ships/Draft.md" });
+  const onlyPage = setup({ list: async () => down, pages: async () => [page] });
+  expect((await onlyPage.ask())!.docId).toBeNull();
   const withRow = setup({ list: async () => down, docs: async () => [draft] });
   expect(await withRow.ask()).toMatchObject({ title: "Drafted title", category: "ships", date: null });
   expect(await setup({ list: async () => down }).ask()).toBeUndefined();

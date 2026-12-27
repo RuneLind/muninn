@@ -529,6 +529,8 @@ export const E2E_PORTS = {
   "chat-steps-and-header/fake": 3492,
   "search-slides": 3497,
   "search-slides/huginn": 3494,
+  "slide-viewer": 3495,
+  "slide-viewer/huginn": 3496,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
   // The numbers and the Activity list of the status page.

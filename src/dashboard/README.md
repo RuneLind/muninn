@@ -136,6 +136,7 @@ it cannot drift from what a capture sends; it calls no model and writes nothing.
 - `GET /api/search/collections` — List knowledge collections
 - `GET /api/search/search` — Cross-collection search
 - `GET /api/slides/search` — Search the text on kept slides
+- `GET /api/slides/video/:source/:id` — One video's slides, for the viewer
 - `POST /api/research/chat` — Create research thread from Jira issue
 
 **Full spec:** `GET /api/openapi.json` or browse at `/docs`

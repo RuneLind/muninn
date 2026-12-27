@@ -114,6 +114,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/youtube/stream/:jobId", "/api/x-articles/stream/:jobId", "/api/tiktok/stream/:jobId",
     "/api/vimeo/stream/:jobId", "/api/benchmark/runs/:id/judge-stream",
   ].map((p) => [p, STREAM] as const),
+  ["/api/slides/video/:source/:id", "reads the slides' folders on this disk, huginn's lists, one saved document and the proposals, and reads or builds the slides' index and the wiki's, which runs `git`; it waits two seconds at most: no search, write or model spend"],
   ["/api/claude-usage/overview", LEDGER],
   ["/api/plans/board", `${LEDGER}, plus the local plans directory`],
   ["/api/wiki/page", "the cached wiki index and one page file; it reads no `refresh` parameter"],

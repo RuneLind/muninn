@@ -631,7 +631,12 @@ test("a white slide has an edge on the light page, and the ring at hover is seen
     probe.remove();
     return colour;
   });
-  expect(await coloursOf(page, ".shot", [[0, 60], [1, 60]])).toEqual([accent, accent]);
+  // Beside the picture, where nothing can lie over it.
+  expect(await coloursOf(page, "main", await page.locator(".shot").first().evaluate((shot) => {
+    const [picture, main] = [shot.getBoundingClientRect(), shot.closest("main")!.getBoundingClientRect()];
+    const [x, y] = [Math.round(picture.left - main.left), Math.round(picture.top - main.top + 60)];
+    return [[x - 2, y], [x - 1, y]] as [number, number][];
+  }))).toEqual([accent, accent]);
 });
 
 test("the field stays in view, and pictures far down are not fetched yet", async ({ page }) => {

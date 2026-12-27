@@ -25,7 +25,14 @@ export interface SlideSearchRouteOptions {
 
 const keyOf = ({ source, id }: IndexedVideo) => `${source}/${id}`;
 
-export function registerSlideSearchRoutes(app: Hono, config: Config, opts: SlideSearchRouteOptions = {}): void {
+/**
+ * Returns the index and the titles for the other route that reads them: there is
+ * one of each. huginn counts as asked for the index's videos too, and nothing
+ * waits for those: the wiki is read only for what huginn was asked for, and huginn
+ * is asked at most every ten minutes, or every minute after an answer that lacks
+ * something.
+ */
+export function registerSlideSearchRoutes(app: Hono, config: Config, opts: SlideSearchRouteOptions = {}) {
   const slideIndex = createSlideIndex(opts.framesRoot ?? framesRootDir());
   const slideVideos = createSlideVideos(opts.videos ?? slideVideosDeps(config.knowledgeApiUrl, () => resolveSummarizerBot(discoverAllBots())));
 
@@ -71,4 +78,5 @@ export function registerSlideSearchRoutes(app: Hono, config: Config, opts: Slide
       hits: cards,
     } satisfies SlideSearchAnswer);
   });
+  return { slideIndex, slideVideos: (keys: Iterable<string>) => slideVideos(keys, undefined, slideIndex().then(({ videos }) => videos.map(keyOf))) };
 }

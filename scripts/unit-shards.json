@@ -195,6 +195,7 @@
       "src/chat/views/components/",
       "src/dashboard/routes/search-routes.test.ts",
       "src/dashboard/routes/slide-search-routes.test.ts",
+      "src/dashboard/routes/slide-video-route.test.ts",
       "src/dashboard/routes/summaries-context.test.ts",
       "src/dashboard/routes/summaries-rerun.test.ts",
       "src/dashboard/routes/wiki-routes.test.ts",
