@@ -16,6 +16,7 @@ import {
   extractIntentText,
   ofSubagent,
   reportClaudeText,
+  RetriedStatus,
   type StreamProgressCallback,
 } from "../stream-parser.ts";
 import { hasHaikuDirectAuth } from "../haiku-direct.ts";
@@ -160,6 +161,8 @@ export async function executePrompt(
   const pendingTools = new Map<string, PendingTool>();
 
   let resultText = "";
+  const retries = new RetriedStatus();
+  /** When the time ran out: the run ends some time after that. */
   let retriedStatus: number | undefined;
   /** The SDK's word for the API error it wrote as an assistant message. */
   let errorReason: string | undefined;
@@ -189,6 +192,7 @@ export async function executePrompt(
   let timedOut = false;
   const timeoutTimer = setTimeout(() => {
     timedOut = true;
+    if (stop) retriedStatus = retries.current;
     log.error("Claude Agent SDK timed out after {timeoutMs}ms", {
       botName: botConfig.name,
       timeoutMs,
@@ -254,7 +258,7 @@ export async function executePrompt(
   } catch (err) {
     clearTimeout(timeoutTimer);
     if (timedOut) {
-      throw new ModelTimeoutError(timeoutMs, "Claude Agent SDK", stop && retriedStatus);
+      throw new ModelTimeoutError(timeoutMs, "Claude Agent SDK", retriedStatus);
     }
     throw err;
   } finally {
@@ -282,13 +286,9 @@ export async function executePrompt(
   };
 
   function handleEvent(event: SDKMessage): void {
+    retries.read(event);
     if (event.type === "system" && event.subtype === "init") {
       if (event.model) reportedModel = event.model;
-      return;
-    }
-
-    if (event.type === "system" && event.subtype === "api_retry") {
-      retriedStatus = event.error_status ?? retriedStatus;
       return;
     }
 

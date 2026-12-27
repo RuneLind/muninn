@@ -17,7 +17,7 @@ import { callHaikuViaVertex, resolveVertexHaikuTarget } from "./haiku-vertex.ts"
 import { resolveCopilotModelId } from "./connectors/copilot-model-id.ts";
 import { resolveAgentCwd } from "./agent-cwd.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
-import { untilAborted } from "../utils/abort.ts";
+import { allEnded, runsOn, untilAborted } from "../utils/abort.ts";
 import { withoutProviderText } from "./failure.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
@@ -415,7 +415,7 @@ export async function callHaikuViaCopilot(
     }
   });
 
-  const onStop = () => void session.abort().catch(() => {});
+  const onStop = () => runsOn(signal, session.abort().catch(() => {}));
   signal?.addEventListener("abort", onStop, { once: true });
   try {
     signal?.throwIfAborted();
@@ -444,12 +444,13 @@ export async function callHaikuViaCopilot(
     unsubscribe();
     signal?.removeEventListener("abort", onStop);
     // One-shot extraction session — delete permanently (disk state included).
-    cl.deleteSession(session.sessionId).catch((e: unknown) => {
+    runsOn(signal, cl.deleteSession(session.sessionId).catch((e: unknown) => {
       // A failed delete leaves the session (and its handler closures) in the
       // singleton client's registry — disconnect releases them, best-effort.
-      session.disconnect().catch(() => {});
+      const released = session.disconnect().catch(() => {});
       log.warn("Failed to delete Copilot Haiku session: {error}", { error: loggedError(e, String(e)) });
-    });
+      return released;
+    }));
   }
 }
 
@@ -511,10 +512,10 @@ async function backendWithinShare(
   if (share <= 0) throw new Error(`no time left before the deadline for the ${backend} attempt`);
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const attempt = runBackend(backend, prompt, {
-    ...opts, timeoutMs: share, signal: opts.signal ? AbortSignal.any([abort.signal, opts.signal]) : abort.signal,
-  });
-  attempt.catch(() => {});
+  const signal = opts.signal ? AbortSignal.any([abort.signal, opts.signal]) : abort.signal;
+  const attempt = runBackend(backend, prompt, { ...opts, timeoutMs: share, signal });
+  // The race below may leave the attempt running: a Copilot session creation cannot be ended.
+  runsOn(opts.signal, attempt.catch(() => {}).then(() => allEnded(signal)));
   try {
     return await Promise.race([
       attempt,

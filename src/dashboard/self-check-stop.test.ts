@@ -11,12 +11,15 @@ import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { vertexTokens } from "../ai/vertex-access.ts";
 import { callHaikuWithFallback } from "../ai/haiku-direct.ts";
+import { executeOneShot } from "../ai/one-shot.ts";
 import { __resetMcpShortLivedForTest } from "../ai/mcp-short-lived.ts";
 import type { Config } from "../config.ts";
+import { openPostgres } from "../../db/postgres-connection.ts";
 import { setupTestDb } from "../test/setup-db.ts";
+import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { killLiveProcessGroups } from "../utils/run-proc.ts";
-import { __resetSelfCheckForTest, selfCheck, stopSelfCheck, type SelfCheckResult } from "./self-check.ts";
+import { __resetSelfCheckForTest, selfCheck, stopSelfCheck, type SelfCheckItem, type SelfCheckResult } from "./self-check.ts";
 
 setupTestDb();
 
@@ -25,6 +28,10 @@ const PROVIDER_TEXT = "ring leverandøren";
 const calls: string[] = [];
 const dropped: string[] = [];
 let helperMs = 0;
+/** The chat model of an `ok-*` bot answers 500. */
+let broken = false;
+/** The Google token comes when this does. */
+let token: Promise<void> | undefined;
 
 const apiError = (type: string, status: number) => Response.json({ type: "error", error: { type, message: PROVIDER_TEXT } }, { status });
 /** The Messages API as the SDK's Claude Code meets it, by the model id. */
@@ -33,6 +40,7 @@ function messagesAnswer(model: string): Response | null {
   if (model.includes("forbidden")) return apiError("permission_error", 403);
   if (model.includes("missing")) return apiError("not_found_error", 404);
   if (model.includes("wrapped")) return apiError("api_error", 200);
+  if (model.includes("stumbles") && calls.filter((c) => c === model).length === 1) return apiError("overloaded_error", 529);
   return null; // hangs
 }
 
@@ -47,12 +55,13 @@ const server = Bun.serve({
       await Bun.sleep(helperMs);
       return Response.json({ model, choices: [{ message: { content: "OK" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
     }
-    const answer = req.url.includes("/claude/") ? messagesAnswer(model) : model.startsWith("ok") ? new Response(`data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n`) : null;
+    const answer = req.url.includes("/claude/") ? messagesAnswer(model) : broken ? new Response(null, { status: 500 }) : model.startsWith("ok") ? new Response(`data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n`) : null;
     return answer ?? new Promise<Response>(() => {});
   },
 });
 const base = `http://127.0.0.1:${server.port}`;
 const realFetch = globalThis.fetch;
+const tokenAnswer = () => Response.json({ access_token: "t", expires_in: 3600 });
 
 const ENV = ["PATH", "MUNINN_BOTS_DIR", "MUNINN_PROFILE", "MUNINN_AGENT_CWD", "HAIKU_BACKEND", "HAIKU_VERTEX_MODEL", "VERTEX_PROJECT_ID", "VERTEX_REGION",
   "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] as const;
@@ -98,22 +107,23 @@ const limits = (override: Parameters<typeof __resetSelfCheckForTest>[0]) => {
   __resetSelfCheckForTest(override);
   __resetMcpShortLivedForTest(50); // each step of closing a server that never answers
 };
-/** The first run that is not `previous`: its last work may end a moment after its processes. */
-async function runAfter(previous: SelfCheckResult): Promise<SelfCheckResult> {
-  for (const end = performance.now() + 2_000; performance.now() < end; await Bun.sleep(20)) {
-    const result = await run();
-    if (result.startedAt !== previous.startedAt) return result;
-  }
-  throw new Error("no new run started");
-}
 const item = (result: SelfCheckResult, kind: string) => result.items.find((i) => i.kind === kind)!;
+const HELD = "Not checked again: a call from an earlier check has not ended.";
+/** The item once it is checked again: the last of its work may end a moment after its processes. */
+async function checkedAgain(kind: string): Promise<SelfCheckItem> {
+  for (const end = performance.now() + 2_000; performance.now() < end; await Bun.sleep(20)) {
+    const found = item(await run(), kind);
+    if (found.detail !== HELD) return found;
+  }
+  throw new Error(`${kind} is still held back`);
+}
 /** A stdio server that starts and never answers. */
 const SLOW_START = { treg: { command: "/bin/sleep", args: ["60"] } };
 
 beforeAll(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.includes("metadata.google.internal")) return Response.json({ access_token: "t", expires_in: 3600 });
+    if (url.includes("metadata.google.internal")) return token ? token.then(tokenAnswer) : tokenAnswer();
     return realFetch(url.includes("aiplatform.googleapis.com") ? `${base}/helper` : input, init);
   }) as typeof fetch;
 });
@@ -127,6 +137,8 @@ beforeEach(async () => {
   calls.length = 0;
   dropped.length = 0;
   helperMs = 0;
+  broken = false;
+  token = undefined;
   logs = [];
   limits({ modelMs: 5_000, mcpMs: 5_000, reuseMs: 0 });
   await configure({
@@ -210,6 +222,39 @@ describe("after a stop", () => {
     expect(said()).toEqual([]);
   });
 
+  test("claude-sdk: the stop waits for a Claude Code that does not hear it", async () => {
+    instance({ alfa: { model: "claude-hang", config: { connector: "claude-sdk" } } });
+    void run();
+    await until(() => calls.includes("claude-hang"));
+    const [pid] = children();
+    process.kill(pid!, "SIGSTOP"); // only SIGKILL reaches it now, 2 s after the stop
+    await stopSelfCheck();
+    await until(() => !alive(pid!), 200);
+  });
+
+  test("vertex: a token that does not come is not waited for, the chat model's and the helper's", async () => {
+    const waiting = [
+      { model: "google/chat", config: { baseUrl: "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi" } },
+      { model: "ok-chat" },
+    ];
+    for (const bot of waiting) {
+      vertexTokens.invalidate((await vertexTokens.acquire()).generation);
+      process.env.HAIKU_BACKEND = bot.config ? "anthropic" : "vertex";
+      limits({ modelMs: 20_000 });
+      const late = Promise.withResolvers<void>();
+      token = late.promise;
+      instance({ alfa: bot });
+      void run();
+      await Bun.sleep(200);
+      const start = performance.now();
+      await stopSelfCheck();
+      const took = performance.now() - start;
+      token = undefined;
+      late.resolve();
+      expect(took).toBeLessThan(1_000);
+    }
+  });
+
   test("a helper backend that was stopped does not start the Claude CLI", async () => {
     process.env.MUNINN_PROFILE = "default";
     helperMs = 3_000;
@@ -240,7 +285,7 @@ describe("after an item's deadline", () => {
     await until(() => children().length === 1, 1_500); // the mcp-server item has more time
   });
 
-  test("claude-cli: the whole process group ends, SIGTERM ignored or not, and until then no new run starts", async () => {
+  test("claude-cli: the whole process group ends, SIGTERM ignored or not, and until then only this item is held back", async () => {
     limits({ modelMs: 500, reuseMs: 0 });
     fakeClaude(`trap '' TERM; ${HANGS}; wait; sleep 60`);
     instance({ alfa: { model: "sonnet", config: { connector: "claude-cli" } } });
@@ -248,23 +293,27 @@ describe("after an item's deadline", () => {
     expect(item(first, "chat-model")).toMatchObject({ status: "failed", detail: expect.stringMatching(/^No answer/) });
     expect(first.durationMs).toBeLessThan(1_500); // the process has 2 s more
     expect(pids().filter(alive).length).toBeGreaterThan(0);
-    expect((await run()).startedAt).toBe(first.startedAt);
+    const second = await run();
+    expect(item(second, "chat-model")).toMatchObject({ status: "failed", detail: HELD, model: "sonnet" });
+    expect(item(second, "helper-model").status).toBe("ok");
+    expect(calls).toHaveLength(2); // the helper's
     expect(pids()).toHaveLength(2);
     await until(() => pids().filter(alive).length === 0);
     fakeClaude(`echo '{"type":"result","result":"OK","usage":{"input_tokens":1,"output_tokens":1}}'`);
-    const next = await runAfter(first);
-    expect(item(next, "chat-model").status).toBe("ok");
+    expect((await checkedAgain("chat-model")).status).toBe("ok");
   });
 
-  test("a tool server that is still being closed holds back a new run", async () => {
+  test("a tool server that is still being closed holds back its own item, and the chat model that asked for its tools", async () => {
     limits({ modelMs: 2_000, mcpMs: 100, reuseMs: 0 });
     __resetMcpShortLivedForTest(400);
     instance({ alfa: { model: "ok-chat", mcp: SLOW_START } });
-    const first = await run();
-    expect(children().length).toBeGreaterThan(0);
-    expect((await run()).startedAt).toBe(first.startedAt);
+    await run();
+    expect(children()).toHaveLength(2);
+    const second = await run();
+    expect(["mcp-server", "chat-model", "helper-model"].map((kind) => item(second, kind).detail)).toEqual([HELD, HELD, "The model answered."]);
+    expect(children()).toHaveLength(2);
     await until(() => children().length === 0);
-    await runAfter(first);
+    expect((await checkedAgain("mcp-server")).detail).toStartWith("No answer");
   });
 
   test("a finished `claude`, the chat connector's and the helper's, leaves nothing it started", async () => {
@@ -275,6 +324,36 @@ describe("after an item's deadline", () => {
     expect(item(await run(), "chat-model").status).toBe("ok");
     await until(() => pids().length === 2 && !pids().some(alive), 500);
   });
+});
+
+test("a stuck item holds back itself and nothing else", async () => {
+  limits({ localMs: 300, reuseMs: 0 });
+  instance({ alfa: { model: "ok-chat" } });
+  const waiting = async () => (await db`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%schema_migrations%'`)[0]!.n as number;
+  const { sql: db } = openPostgres(TEST_DATABASE_URL, { max: 2 });
+  const locked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const lock = db.begin(async (tx) => {
+    await tx`LOCK TABLE schema_migrations IN ACCESS EXCLUSIVE MODE`;
+    locked.resolve();
+    await release.promise;
+  });
+  try {
+    await locked.promise;
+    const first = await run();
+    expect([item(first, "chat-model").status, item(first, "migrations").detail]).toEqual(["ok", "No answer within 0.3 s."]);
+    broken = true;
+    for (let i = 0; i < 3; i++) {
+      const later = await run();
+      expect([item(later, "chat-model").detail, item(later, "migrations")]).toMatchObject(["The service answered HTTP 500.", { status: "failed", detail: HELD }]);
+    }
+    expect(await waiting()).toBe(1);
+  } finally {
+    release.resolve();
+    await lock;
+    await db.end();
+  }
+  expect((await checkedAgain("migrations")).status).toBe("ok");
 });
 
 describe("the helper model's time", () => {
@@ -302,8 +381,49 @@ describe("the helper model's time", () => {
 });
 
 describe("what a failed call on a Claude connector is called", () => {
+  const says = (o: object) => `echo '${JSON.stringify(o)}'`;
+  const RETRY = { type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 100, error_status: 401, error: "authentication_failed" };
+
+  test("a status Claude Code retries is named only while it is still the reason", async () => {
+    process.env.MUNINN_PROFILE = "default";
+    process.env.HAIKU_BACKEND = "cli";
+    limits({ modelMs: 4_000 });
+    const scripts = {
+      "always-401": `sleep 1.5; ${says(RETRY)}`, // each try takes 1.5 s; the next one is under way when the time is out
+      "got-past": `${says({ ...RETRY, retry_delay_ms: 60_000 })}; ${says({ type: "stream_event", event: { type: "message_start" } })}`,
+      "then-refused": `${says({ ...RETRY, retry_delay_ms: 0 })}; ${says({ ...RETRY, retry_delay_ms: 60_000, error_status: null })}`,
+    };
+    // The helper's call comes last: 529, and the next try is accepted and hangs.
+    fakeClaude(`case "$*" in\n${Object.entries(scripts).map(([model, script]) => `*${model}*) ${script};;`).join("\n")}\n*) ${says({ ...RETRY, error_status: 529 })};;\nesac\nsleep 60 & echo "$!" >> "$(dirname "$0")/pids"; wait`);
+    instance({
+      ...Object.fromEntries(Object.keys(scripts).map((model) => [model, { model, config: { connector: "claude-cli" } }])),
+      sdk: { model: "claude-stumbles", config: { connector: "claude-sdk" } },
+    });
+    const { items } = await run();
+    const detail = (name: string) => items.find((i) => i.name === name && i.kind !== "mcp-server")!.detail.replace(/ Not tested with .*/, "");
+    expect(calls.filter((c) => c === "claude-stumbles")).toHaveLength(2);
+    expect(Object.fromEntries([...Object.keys(scripts), "sdk", "cli"].map((name) => [name, detail(name)]))).toEqual({
+      "always-401": "The service refused the credential or the caller (HTTP 401).",
+      "got-past": "No answer before the time limit.",
+      "then-refused": "No answer before the time limit.",
+      sdk: "No answer before the time limit.",
+      cli: "No answer before the time limit.",
+    });
+  });
+
+  test("a chat turn's time-out says nothing of the retries", async () => {
+    fakeClaude(`${says({ ...RETRY, retry_delay_ms: 60_000 })}; sleep 60`);
+    instance({ alfa: { model: "sonnet" } });
+    const dir = path.join(process.env.MUNINN_BOTS_DIR!, "alfa");
+    const turn = (connector: "claude-cli" | "claude-sdk") =>
+      executeOneShot("p", CONFIG, { name: "alfa", dir, connector, model: "claude-denied", persona: "", telegramAllowedUserIds: [], slackAllowedUserIds: [] }, { toolSurface: "none", timeoutMs: 1_500 })
+        .then(() => "an answer", (err: Error) => err.message);
+    expect(await Promise.all([turn("claude-cli"), turn("claude-sdk")])).toEqual(["Claude timed out after 1500ms", "Claude Agent SDK timed out after 1500ms"]);
+    expect(calls.length).toBeGreaterThan(1);
+  });
+
   const line = (o: object) => `echo '${JSON.stringify({ type: "result", subtype: "success", is_error: true, ...o })}'; exit 1`;
-  const retry = `echo '{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"error_status":401,"error":"authentication_failed"}'; sleep 60`;
+  const retry = `${says({ ...RETRY, retry_delay_ms: 2_200 })}; sleep 60`;
   const WRAPPED = "API Error: API returned an empty or malformed response (HTTP 200) — check for a proxy or gateway intercepting the request.";
   const cases = [
     ["denied", "The service refused the credential or the caller (HTTP 401).", retry],

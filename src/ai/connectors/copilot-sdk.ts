@@ -17,7 +17,7 @@ import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./copilot-mcp.ts";
 import { resolveCopilotModelId } from "./copilot-model-id.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
-import { untilAborted } from "../../utils/abort.ts";
+import { runsOn, untilAborted } from "../../utils/abort.ts";
 import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
 import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { getLog } from "../../logging.ts";
@@ -298,13 +298,13 @@ export async function executePrompt(
   });
 
   // Send with timeout
-  const onStop = () => void session.abort().catch(() => {});
+  const onStop = () => runsOn(stop, session.abort().catch(() => {}));
   stop?.addEventListener("abort", onStop, { once: true });
   let timeoutTimer: ReturnType<typeof setTimeout>;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutTimer = setTimeout(() => {
       log.error("Copilot SDK timed out after {timeoutMs}ms", { botName: botConfig.name, timeoutMs });
-      session.abort().catch(() => {});
+      onStop();
       reject(new ModelTimeoutError(timeoutMs, "Copilot SDK"));
     }, timeoutMs);
   });
@@ -345,12 +345,13 @@ export async function executePrompt(
     stop?.removeEventListener("abort", onStop);
     // Sessions are per-request throwaways — delete permanently (disk state
     // included) rather than disconnect(), which keeps them resumable on disk.
-    cl.deleteSession(session.sessionId).catch((e: unknown) => {
+    runsOn(stop, cl.deleteSession(session.sessionId).catch((e: unknown) => {
       // A failed delete leaves the session (and its handler closures) in the
       // singleton client's registry — disconnect releases them, best-effort.
-      session.disconnect().catch(() => {});
+      const released = session.disconnect().catch(() => {});
       log.warn("Failed to delete Copilot SDK session: {error}", { error: loggedError(e, String(e)) });
-    });
+      return released;
+    }));
   }
 }
 

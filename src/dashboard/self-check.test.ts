@@ -4,6 +4,7 @@
  * under `MUNINN_BOTS_DIR`; the helper model's Vertex host and the metadata
  * server's token are answered by a `fetch` stub.
  */
+import { ModelCallError } from "../ai/connectors/openai-compat-errors.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -82,6 +83,7 @@ async function modelAnswer(req: Request, streaming: boolean): Promise<Response> 
 
 /** What the knowledge service says when its server asks for the collections. */
 let knowledge: "up" | "slow" | "down" | "hangs" = "up";
+let knowledgeDropped = 0;
 let mcpUp = true;
 async function mcpAnswer(req: Request, tools: number, named?: string): Promise<Response> {
   if (!mcpUp) return new Response("restarting", { status: 503 });
@@ -111,6 +113,7 @@ const server = Bun.serve({
     if (p === "/mcp") return mcpAnswer(req, 2);
     if (p === "/mcp-knowledge") return mcpAnswer(req, 1, "list_collections");
     if (p === "/mcp-research") return mcpAnswer(req, 1, "research_knowledge");
+    if (p === "/api/collections") req.signal.addEventListener("abort", () => void knowledgeDropped++);
     if (p === "/api/collections") return knowledge === "up" || knowledge === "slow" ? Response.json([]) : knowledge === "hangs" ? hang() : new Response("down", { status: 503 });
     if (p === "/mcp-empty") return mcpAnswer(req, 0);
     if (p === "/mcp-keyed") return req.headers.get("x-key") === "riktig" ? mcpAnswer(req, 1) : new Response("no", { status: 401 });
@@ -433,6 +436,19 @@ describe("the mcp-server item", () => {
   });
 });
 
+test("a stop drops the request to the knowledge service", async () => {
+  __resetSelfCheckForTest({ collectionsMs: 5_000 });
+  knowledge = "hangs";
+  instance({ alfa: { model: "ok-chat", mcp: { research: { type: "http", url: `${base}/mcp-research` } } } });
+  const running = check();
+  for (let i = 0; i < 200 && hung.length === 0; i++) await Bun.sleep(10);
+  const before = knowledgeDropped;
+  await stopSelfCheck();
+  await running;
+  for (let i = 0; i < 50 && knowledgeDropped === before; i++) await Bun.sleep(10);
+  expect(knowledgeDropped).toBe(before + 1);
+});
+
 describe("the chat-model item", () => {
   const kunnskap = { kunnskap: { type: "http", url: `${base}/mcp` } };
   const ask = async (model: string, rest: { mcp?: Record<string, McpEntry>; config?: object } = { mcp: kunnskap }) => {
@@ -646,6 +662,12 @@ describe("the verdicts", () => {
     expect(imageTag("europe.example.dev/project-x/team/app:2026.1-ab12")).toBe("2026.1-ab12");
     expect(imageTag(`app:v1@sha256:${"a".repeat(64)}`)).toBe("v1");
     for (const none of [undefined, "", "host:5000/app", "app", "app@sha256:abc"]) expect(imageTag(none)).toBeNull();
+  });
+
+  test("a limit the service names without a status", () => {
+    for (const reason of ["rate_limit", "billing_error"]) {
+      expect(failureSentence("chat-model", new ModelCallError("x", undefined, reason), 1)).toBe("The service is refusing calls over a rate or quota limit.");
+    }
   });
 
   test("an error of no known shape gives the fixed sentence", () => {

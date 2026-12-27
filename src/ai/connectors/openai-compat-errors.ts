@@ -72,7 +72,7 @@ export class ModelTimeoutError extends Error {
   constructor(
     timeoutMs: number,
     who = "OpenAI-compat request",
-    /** The last HTTP error the client was still retrying when the time ran out. */
+    /** The HTTP error the client was retrying when the time ran out; not one a later try got past. */
     readonly status?: number,
   ) {
     super(`${who} timed out after ${timeoutMs}ms${status ? `, retrying HTTP ${status}` : ""}`);

@@ -12,6 +12,7 @@ import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/s
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import type { ConnectorType } from "../bots/config.ts";
+import { runsOn } from "../utils/abort.ts";
 import { trackProcessGroup } from "../utils/run-proc.ts";
 import { resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
 
@@ -174,7 +175,7 @@ let stopping = false;
 /**
  * Connect, run `use`, close. Rejects when `timeoutMs` has passed; `use` may ask
  * for a new limit from now. `signal` ends it too. The close is not awaited: it
- * can take some seconds ({@link openMcpShortLived}).
+ * can take some seconds, and is noted under `signal` (`runsOn`).
  */
 export async function withMcpServer<T>(
   target: McpTarget,
@@ -198,6 +199,7 @@ export async function withMcpServer<T>(
   const onAbort = () => ended.reject(signal!.reason);
   signal?.addEventListener("abort", onAbort, { once: true });
   live.set(stop, closed.promise);
+  runsOn(signal, closed.promise);
   limit(timeoutMs);
   const connected = client.connect(transport);
   // `endSession` may wait for a connect that came too late: nothing is asked on it.
@@ -217,9 +219,6 @@ export async function withMcpServer<T>(
     })();
   }
 }
-
-/** How many of the connections above are not closed yet. */
-export const openMcpShortLived = (): number => live.size;
 
 /** For shutdown: ends every connection above, opens no new one, and resolves when they are closed. */
 export async function stopMcpShortLived(): Promise<void> {

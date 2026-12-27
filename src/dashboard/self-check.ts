@@ -9,7 +9,8 @@
  *   while it runs, and its result is reused for {@link SELF_CHECK_REUSE_MS}.
  * - Items run at once, each under its own deadline, so the answer takes at most
  *   the longest one. The deadline and muninn's stop abort the item's signal,
- *   which ends its work; no new run starts while some of it is alive.
+ *   which ends its work. An item whose earlier work is alive all the same is
+ *   not checked again until that has ended; the others are.
  * - An error's text can carry a project id or a provider body: the answer gets
  *   a sentence from {@link failureSentence}, the log gets the error. On `nais`
  *   a model call's error has already lost the provider's text
@@ -27,14 +28,14 @@ import { loadMcpConfig } from "../ai/mcp-tool-caller.ts";
 import { describeFailure } from "../ai/failure.ts";
 import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
 import { pingMcpServer } from "../ai/mcp-status.ts";
-import { __resetMcpShortLivedForTest, openMcpShortLived, stopMcpShortLived } from "../ai/mcp-short-lived.ts";
+import { __resetMcpShortLivedForTest, stopMcpShortLived } from "../ai/mcp-short-lived.ts";
 import { discoverAllBots, type BotConfig } from "../bots/config.ts";
 import { resolveServingProfile, type Config } from "../config.ts";
 import { getDb } from "../db/client.ts";
 import { isMigrationFilename } from "../../db/migrate.ts";
 import { getLog } from "../logging.ts";
 import { DEFAULT_MODEL } from "../scheduler/executor.ts";
-import { untilAborted } from "../utils/abort.ts";
+import { allEnded, untilAborted } from "../utils/abort.ts";
 import { bucketMirrorStatuses, type BucketMirrorStatus } from "../wiki/bucket-mirror-status.ts";
 import { findWikiByRoot, getWikiRegistry } from "../wiki/registry-memo.ts";
 import { bootRecord } from "../wiki/step-checks/boot-record.ts";
@@ -119,8 +120,8 @@ let running: Promise<SelfCheckResult> | null = null;
 let last: SelfCheckResult | null = null;
 /** Aborted by {@link stopSelfCheck}. */
 let stop = new AbortController();
-/** The items' work that has not ended, some of it after its item was answered. */
-let alive = new Set<Promise<void>>();
+/** By item, its work that has not ended: some of it goes on after the item was answered. */
+let alive = new Map<string, Promise<void>>();
 
 /** Test-only: shorter limits (null restores them), and no running or kept result. */
 export function __resetSelfCheckForTest(override: Partial<Limits> | null = null): void {
@@ -128,7 +129,7 @@ export function __resetSelfCheckForTest(override: Partial<Limits> | null = null)
   running = null;
   last = null;
   stop = new AbortController();
-  alive = new Set();
+  alive = new Map();
   __resetMcpShortLivedForTest();
 }
 
@@ -359,6 +360,10 @@ async function buildChecks(config: Config): Promise<Check[]> {
 // ── The run ──────────────────────────────────────────────────────────────────
 
 async function runCheck(check: Check, errors: Record<string, string>): Promise<SelfCheckItem> {
+  const key = `${check.kind} ${check.name}`;
+  if (alive.has(key)) {
+    return { kind: check.kind, name: check.name, ...check.about, ...failed("Not checked again: a call from an earlier check has not ended."), durationMs: 0 };
+  }
   const start = performance.now();
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(new DeadlineError(`no answer within ${check.timeoutMs} ms`)), check.timeoutMs);
@@ -367,12 +372,12 @@ async function runCheck(check: Check, errors: Record<string, string>): Promise<S
   try {
     signal.throwIfAborted();
     const work = check.run(check.timeoutMs, signal);
-    const ended = work.then(() => {}, () => {}).finally(() => alive.delete(ended));
-    alive.add(ended);
+    const from = alive; // a test's reset starts a new map
+    from.set(key, work.then(() => {}, () => {}).then(() => allEnded(signal)).then(() => void from.delete(key)));
     outcome = await untilAborted(work, signal);
   } catch (err) {
     outcome = failed(failureSentence(check.kind, err, check.timeoutMs));
-    errors[`${check.kind} ${check.name}`] = fullError(err);
+    errors[key] = fullError(err);
   } finally {
     clearTimeout(timer);
   }
@@ -419,12 +424,10 @@ function logResult(result: SelfCheckResult, trigger: SelfCheckTrigger, errors: R
   });
 }
 
-/** Run the check, join the run in progress, or reuse a result: one younger than
- *  {@link SELF_CHECK_REUSE_MS}, and an older one while work of its run is alive. */
+/** Run the check, join the run in progress, or reuse a result younger than {@link SELF_CHECK_REUSE_MS}. */
 export function selfCheck(config: Config, trigger: SelfCheckTrigger = "request"): Promise<SelfCheckResult> {
   if (stop.signal.aborted) return Promise.reject(stop.signal.reason);
   if (running) return running;
-  if (last && (alive.size > 0 || openMcpShortLived() > 0)) return Promise.resolve(last);
   if (last && Date.now() - last.finishedAt < limits.reuseMs) return Promise.resolve(last);
   const current = run(config, trigger).then((result) => {
     if (running === current) last = result;
@@ -440,7 +443,7 @@ export function selfCheck(config: Config, trigger: SelfCheckTrigger = "request")
 export async function stopSelfCheck(): Promise<void> {
   stop.abort(new StoppedError("muninn is shutting down."));
   const closed = stopMcpShortLived();
-  await Promise.race([Promise.all(alive), Bun.sleep(STOP_WAIT_MS)]);
+  await Promise.race([Promise.all(alive.values()), Bun.sleep(STOP_WAIT_MS)]);
   await closed;
 }
 

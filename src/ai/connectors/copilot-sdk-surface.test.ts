@@ -11,7 +11,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -25,6 +25,13 @@ const sent: string[] = [];
 const abortedSessions: string[] = [];
 /** Called at that step of a call that a signal can stop. */
 let at: { list?: () => void; create?: () => void; send?: () => void } = {};
+/** What the runtime never answers, by step, and what it was asked then. */
+let stuck: { step: string; answer: Promise<never> } | undefined;
+const asked: string[] = [];
+async function step(name: string): Promise<void> {
+  asked.push(name);
+  if (stuck?.step === name) await stuck.answer;
+}
 /** A `session.error` the runtime reports, then throws the message of, as the SDK does. */
 let sessionError: { message: string; errorType: string; statusCode?: number } | undefined;
 /** What the fake runtime reports as the session's tools; by default, what `availableTools` allowed. */
@@ -35,11 +42,12 @@ mock.module("@github/copilot-sdk", () => ({
   CopilotClient: class {
     async start() {}
     async stop() {}
-    async listModels() { at.list?.(); return []; }
-    async deleteSession(id: string) { deleted.push(id); }
+    async listModels() { at.list?.(); await step("list"); return []; }
+    async deleteSession(id: string) { deleted.push(id); await step("delete"); if (stuck?.step === "disconnect") throw new Error("not deleted"); }
     async createSession(opts: Record<string, unknown>) {
       sessions.push(opts);
       at.create?.();
+      await step(opts.streaming ? "create" : "create-helper");
       const id = `s${sessions.length}`;
       const allowed = ((opts.availableTools as string[] | undefined) ?? []).map((t) => ({ name: t.replace(/^mcp:/, "") }));
       const handlers: ((e: unknown) => void)[] = [];
@@ -68,8 +76,8 @@ mock.module("@github/copilot-sdk", () => ({
           }
           return { data: { content: "ok" } };
         },
-        abort: async () => { abortedSessions.push(id); },
-        disconnect: async () => {},
+        abort: async () => { abortedSessions.push(id); await step("abort"); },
+        disconnect: () => step("disconnect"),
         rpc: { tools: {
           initializeAndValidate: async () => ({}),
           getCurrentMetadata: async () => ({ tools: reportTools ? reportTools(opts) : allowed }),
@@ -83,6 +91,7 @@ const { driveBot, driveCapture, driveConfig } = await import("../../test/one-sho
 const { copilotNamedToolsSession, executePrompt } = await import("./copilot-sdk.ts");
 const { executeOneShot } = await import("../one-shot.ts");
 const { callHaikuViaCopilot } = await import("../haiku-direct.ts");
+const { __resetSelfCheckForTest, selfCheck } = await import("../../dashboard/self-check.ts");
 
 let botDir: string;
 let agentRoot: string;
@@ -111,6 +120,8 @@ beforeEach(() => {
   sent.length = 0;
   abortedSessions.length = 0;
   at = {};
+  stuck = undefined;
+  asked.length = 0;
   reportTools = undefined;
   sessionError = undefined;
 });
@@ -316,5 +327,62 @@ describe("copilot-sdk { mcpTools }: an allow list of tool names", () => {
     await expect(driveCapture(copilotBot(), { mcpTools: { serena: ["find_symbol"] } })).rejects.toThrow(/names server "serena"/);
     await expect(driveCapture(copilotBot(), { mcpTools: { yggdrasil: ["read_source"] } })).rejects.toThrow(/may not list yggdrasil\/read_source/);
     expect(sessions).toHaveLength(0);
+  });
+});
+
+describe("the self-check beside a Copilot call that never answers", () => {
+  const HELD = "Not checked again: a call from an earlier check has not ended.";
+  const savedBots = process.env.MUNINN_BOTS_DIR;
+  const savedBackend = process.env.HAIKU_BACKEND;
+  beforeEach(() => {
+    const bots = testTempDirSync(join(tmpdir(), "copilot-self-check-"));
+    mkdirSync(join(bots, "alfa"));
+    writeFileSync(join(bots, "alfa", "CLAUDE.md"), "# Bot\n");
+    writeFileSync(join(bots, "alfa", "config.json"), JSON.stringify({ connector: "copilot-sdk", model: "m" }));
+    process.env.MUNINN_BOTS_DIR = bots;
+    process.env.HAIKU_BACKEND = "copilot";
+    __resetSelfCheckForTest({ modelMs: 200, localMs: 50, reuseMs: 0 });
+  });
+  afterAll(() => {
+    __resetSelfCheckForTest();
+    for (const [name, value] of [["MUNINN_BOTS_DIR", savedBots], ["HAIKU_BACKEND", savedBackend]] as const) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  const details = async () => {
+    const { items } = await selfCheck(driveConfig);
+    return ["chat-model", "helper-model"].map((kind) => items.find((i) => i.kind === kind)!.detail.replace(/ Not tested with .*/, ""));
+  };
+  const OK = "The model answered.";
+  // By the step that hangs: what each of the two items says at the first check, and which are held back after it.
+  const cases = {
+    list: [[expect.stringMatching(/^No answer/), OK], [HELD, OK]],
+    create: [[expect.stringMatching(/^No answer/), OK], [HELD, OK]],
+    "create-helper": [[OK, "No answer before the time limit."], [OK, HELD]],
+    delete: [[OK, OK], [HELD, HELD]],
+    disconnect: [[OK, OK], [HELD, HELD]],
+  } as const;
+  for (const [name, [first, later]] of Object.entries(cases)) {
+    test(`${name}: at most one such call is alive, and the item is checked again when it has ended`, async () => {
+      const { promise, reject } = Promise.withResolvers<never>();
+      promise.catch(() => {});
+      stuck = { step: name, answer: promise };
+      expect(await details()).toEqual([...first]);
+      for (let i = 0; i < 4; i++) expect(await details()).toEqual([...later]);
+      expect(asked.filter((s) => s === name)).toHaveLength(name.startsWith("d") ? 2 : 1);
+      stuck = undefined;
+      reject(new Error("gone"));
+      await Bun.sleep(10);
+      expect(await details()).toEqual([OK, OK]);
+    });
+  }
+
+  test("abort: a session that is not ended holds back both", async () => {
+    const { promise, reject } = Promise.withResolvers<never>();
+    promise.catch(() => {});
+    stuck = { step: "abort", answer: promise };
+    at = { send: () => {} }; // hangs until it is aborted
+    await details();
+    for (let i = 0; i < 3; i++) expect(await details()).toEqual([HELD, HELD]);
+    expect(abortedSessions.length).toBeLessThanOrEqual(3); // the chat session's own time limit and its item's both abort it
+    reject(new Error("gone"));
   });
 });
