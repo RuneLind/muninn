@@ -330,6 +330,39 @@ describe("the page from the shelf", () => {
   });
 });
 
+/** A run that failed `hoursAgo`, a chat turn unless `over` says another; answers with its trace. */
+async function saveFailed(hoursAgo: number, over: Partial<Parameters<typeof saveSpan>[0]> = {}): Promise<string> {
+  const [id, traceId, startedAt] = [crypto.randomUUID(), crypto.randomUUID(), new Date(Date.now() - hoursAgo * 3_600_000)];
+  await saveSpan({ id, traceId, name: "web_message", kind: "root", botName: "harbour", startedAt, ...over });
+  await getDb()`UPDATE traces SET status = 'error', created_at = ${startedAt} WHERE id = ${id}`;
+  return traceId;
+}
+const failedLines = async () => (await assembleAttention()).items.filter((i) => i.kind === "failed_run");
+
+test("the card «Attention» has the failed runs of the last 24 hours, as the database holds them", async () => {
+  const inside = await saveFailed(23, { botName: "harbour23" });
+  await saveFailed(25, { botName: "harbour25" });
+  expect((await failedLines()).map((i) => [i.text, i.actionHref])).toEqual([["Chat turn (harbour23) failed", `/traces#${inside}`]]);
+});
+
+test("no two lines of failures say the same: one name on two types of watcher is one, and an empty name is none", async () => {
+  const watcher = (hoursAgo: number, type: string, attributes: Record<string, unknown> = {}) =>
+    saveFailed(hoursAgo, { name: `watcher:${type}`, kind: "span", parentId: crypto.randomUUID(), attributes });
+  const news = await watcher(1, "email", { watcherName: "Harbour news" });
+  await watcher(2, "x", { watcherName: "Harbour news" });
+  await watcher(3, "x", { watcherName: "Harbour news" });
+  const unnamed = await watcher(4, "x", { watcherName: "" });
+  await watcher(5, "x");
+
+  const lines = await failedLines();
+  const texts = lines.map((i) => i.text);
+  expect(texts.filter((t, n) => texts.indexOf(t) !== n)).toEqual([]);
+  expect(lines.map((i) => [i.text, i.times, i.actionHref])).toEqual([
+    ['Watcher "Harbour news" (harbour) failed', 3, `/traces#${news}`],
+    ['Watcher "x" (harbour) failed', 2, `/traces#${unnamed}`],
+  ]);
+});
+
 describe("the real sources", () => {
   test("a theme map is read, another kind and no file are none, and half a file is an error without its text", async () => {
     const file = path.join(wikis, "harbour", ".work-map.json");
