@@ -383,7 +383,7 @@ export function memsearchPanelScript(): string {
         var scopeBadge = r.scope === 'shared'
           ? '<span class="ms-badge ms-badge-scope-shared">shared</span>'
           : '<span class="ms-badge ms-badge-scope-personal">personal</span>';
-        var tags = (r.tags || []).map(function(t) { return '<span class="ms-badge ms-badge-tag">' + esc(t) + '</span>'; }).join('');
+        var tags = (r.tags || []).map(function(t) { return '<span class="ms-badge ms-badge-tag" title="' + esc(t) + '">' + esc(t) + '</span>'; }).join('');
 
         return '<div class="ms-result-card" onclick="this.classList.toggle(\\'expanded\\')">'
           + '<div class="ms-result-header">'
@@ -391,7 +391,7 @@ export function memsearchPanelScript(): string {
             + '<div class="ms-result-score-bar"><div class="ms-result-score-fill ' + cls + '" style="width:' + pct + '%"></div></div>'
             + '<div class="ms-result-meta">'
               + (r.botName ? '<span class="ms-badge ms-badge-bot">' + esc(r.botName) + '</span>' : '')
-              + '<span class="ms-badge ms-badge-user">' + esc(r.username || r.userId) + '</span>'
+              + '<span class="ms-badge ms-badge-user" title="' + esc(r.username || r.userId) + '">' + esc(r.username || r.userId) + '</span>'
               + scopeBadge
             + '</div>'
           + '</div>'

@@ -37,7 +37,8 @@ export function agentsLedgerStyles(): string {
     .lg-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
     .lg-table th, .lg-table td { text-align: left; vertical-align: top; padding: 8px 10px; white-space: nowrap; font-weight: 400; }
     .lg-table .num { text-align: right; }
-    .lg-table thead th { font-size: 11px; color: var(--text-dim); border-bottom: 1px solid var(--border-primary); }
+    .lg-table thead th { font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--border-primary); }
+    .lg-table thead .num { padding-left: 7px; } /* these heads stand to the right: the room is for their letters, not for a wider table */
     .lg-table thead button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
     .lg-table thead [aria-sort] { color: var(--text-primary); }
     .lg-row > * { border-top: 1px solid var(--border-subtle); }

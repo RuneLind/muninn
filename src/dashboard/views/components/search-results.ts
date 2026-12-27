@@ -189,7 +189,7 @@ export function searchResultsStyles(): string {
     }
     .chunk-label {
       color: var(--text-faint);
-      font-size: 11px;
+      font-size: 12px;
       margin-left: auto;
     }
     .chunk-content {
@@ -355,7 +355,7 @@ export function searchResultsScript(): string {
                 '<div class="result-score-bar"><div class="result-score-fill ' + barClass + '" style="width:' + barPct + '%"></div></div>'
               : '') +
             '<div class="result-meta">' +
-              '<span class="badge badge-collection">' + esc(r.collection) + '</span>' +
+              '<span class="badge badge-collection" title="' + esc(r.collection) + '">' + esc(r.collection) + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="result-title">' + esc(searchRowTitle(r)) + '</div>' +

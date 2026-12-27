@@ -1,5 +1,5 @@
 /** Connector admin panel — CRUD for AI connector configurations */
-import { MARK } from "../shared-styles.ts";
+import { MARK, SECTION_TITLE } from "../shared-styles.ts";
 
 export function connectorPanelStyles(): string {
   return `
@@ -139,7 +139,7 @@ export function connectorPanelStyles(): string {
       padding: 16px 20px;
       border-bottom: 1px solid var(--border-primary);
     }
-    .connector-modal-header h3 { font-size: 14px; color: var(--text-primary); }
+    .connector-modal-header h3 { ${SECTION_TITLE} }
     .connector-modal-close {
       background: none;
       border: none;

@@ -119,7 +119,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-bar-fill { height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.2s linear; }
     /* Past the estimate: tint the shimmer amber so "running over est." reads at a glance. */
     .run-bar-track.over .shimmer-bar { background: linear-gradient(90deg, transparent, var(--status-warning), transparent); }
-    .run-prog-label { font-size: 11px; color: var(--text-muted); }
+    .run-prog-label { font-size: 12px; color: var(--text-muted); }
     .run-eta { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
     .run-eta.over { color: var(--ink-warning); }
 

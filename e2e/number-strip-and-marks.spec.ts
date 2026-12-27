@@ -104,6 +104,45 @@ test("the box to press on /traces is told apart by a pointer and by the keyboard
   await expect(box).toHaveCSS("outline-offset", "-2px");
 });
 
+test("with forced colours and on paper the strip keeps its lines, and a box its tone", async ({ page }) => {
+  await page.goto("/agents");
+  await page.evaluate(() => {
+    const { tileHtml } = window as unknown as { tileHtml: (t: object) => string };
+    const box = document.createElement("div");
+    box.id = "probe";
+    box.className = "summary-tiles";
+    box.style.cssText = "position: fixed; inset: 0 auto auto 0; margin: 0; z-index: 9999";
+    // No text: what is seen in a box is then its tone.
+    box.innerHTML = ["error", "warning", "success", "info", ""].map((tone) => tileHtml({ label: "", value: "", tone })).join("");
+    document.body.append(box);
+  });
+  const boxes = page.locator("#probe .s-tile");
+  // Playwright's pictures are of the screen, also for print: on paper it is the browser that leaves a ground out, unless this says no.
+  const kept = await boxes.first().evaluate((e) => [e.parentElement!, e].map((x) => getComputedStyle(x).printColorAdjust).concat(getComputedStyle(e.firstElementChild!, "::before").printColorAdjust));
+  expect.soft(kept, "on paper: the lines, the line on top, the dot").toEqual(["exact", "exact", "exact"]);
+
+  await page.emulateMedia({ forcedColors: "active" });
+  // The letters and the ground of a box are the system's own, as everywhere on the page.
+  expect(await boxes.evaluateAll((all) => all.every((e) => getComputedStyle(e).backgroundColor === getComputedStyle(document.body).backgroundColor))).toBe(true);
+  const places = await boxes.evaluateAll((all) => all.map((e) => ({ left: Math.round(e.getBoundingClientRect().left), top: Math.round(e.getBoundingClientRect().top), low: Math.round(e.getBoundingClientRect().bottom) - 3 })));
+  const png = (await page.locator("#probe").screenshot()).toString("base64");
+  const seen = await page.evaluate(async ([png, places]) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const g = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const at = (x: number, y: number) => g.getImageData(x, y, 1, 1).data.join();
+    return places.map(({ left, top, low }, i) => {
+      const ground = at(left + 60, low);
+      let dot = 0;
+      for (let y = top + 6; y < low; y++) for (let x = left + 14; x < left + 26; x++) dot += Number(at(x, y) !== ground);
+      return { line: i === 0 || (at(left - 1, low) !== ground && at(left - 2, low) === ground), onTop: at(left + 60, top + 1) !== ground, dot: dot > 30 };
+    });
+  }, [png, places] as const);
+  expect(seen).toEqual([[true, true], [true, true], [true, false], [true, false], [false, false]].map(([onTop, dot]) => ({ line: true, onTop, dot })));
+});
+
 type Mark = { cls: string; size: 11 | 12; ink?: string; in?: string; weight?: string; least?: number };
 /** The marks of each page, by the classes its script writes. `in` is the class of the box around one. */
 const MARKS: Record<string, Mark[]> = {
@@ -295,17 +334,62 @@ test("a mark can be read, and is seen as one, in every theme and on paper", asyn
   expect(faults).toEqual([]);
 });
 
-test("a page's title has one size, and is whole on a small phone", async ({ page }) => {
+/** What is wrong with the labels, the heads of tables and the titles of cards that are to be seen now. */
+const letters = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("th, label, h3, h4, h5, [class$=label]")].filter((e) => e.offsetParent && e.textContent!.trim()).flatMap((e) => {
+  const s = getComputedStyle(e), size = Number.parseFloat(s.fontSize);
+  // The name of a tab and of the panel at the side are over the cards, not on one.
+  const right = e.matches("h3:not(.connectors-toolbar h3, .detail-header h3)") ? size === 14 && s.fontWeight === "600" : size >= 12;
+  return right && s.textTransform === "none" ? [] : [`${location.pathname} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.fontWeight}, ${s.textTransform}`];
+}));
+
+const RUN = "5f0a1c1e-0000-4000-8000-0000000000fe";
+/** What opens the parts of a page that are closed or empty at first. */
+const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
+  "/agents": async (page) => {
+    await page.locator("#agLedger > summary").click();
+    await expect(page.locator(".lg-table thead th").first()).toBeVisible();
+    // A card of its own: the page draws its list again whenever the server says so.
+    await page.evaluate(`document.body.insertAdjacentHTML("beforeend", runCardHtml({ requestId: "r1", kind: "gardener_drain", startedAt: Date.now(), progress: { done: 1, total: 3, currentItem: "ferns" } }))`);
+    await expect(page.locator(".run-prog-label")).toBeVisible();
+  },
+  "/traces": async (page) => {
+    // By its address once the list is there. Under its row the heads of the list lend it their size.
+    await expect(page.locator('#traceList tr[data-trace="another"]')).toBeVisible();
+    await page.evaluate(`location.hash = "${RUN}"`);
+    await page.locator("#waterfall [data-span-index]").last().click();
+    await expect(page.locator(".stt-cands th").first()).toBeVisible();
+    await page.evaluate("openPromptModal()"); // the opened step lies over the button for it
+    await expect(page.locator(".prompt-pass-label")).toHaveText("chat");
+    await expect(page.locator(".current-message-label")).toBeVisible();
+  },
+  "/search": async (page) => {
+    await page.evaluate(`renderResults([{ collection: "alpha", title: "ferns", matchedChunks: [{ content: "water them" }] }], "ferns", false)`);
+    await page.locator(".result-chunks-toggle").click();
+    await expect(page.locator(".chunk-label")).toBeVisible();
+  },
+  "/answer-checks": (page) => expect(page.locator(".ac-page h3").last()).toBeVisible(),
+};
+
+test("a page's title has one size and is whole on a small phone, and its labels, heads and cards' titles have theirs", async ({ page }) => {
+  await page.route("**/api/agents/ledger*", (r) => r.fulfill({ json: { days: 14, from: 0, countedAt: 14 * 86_400_000, failedRounds: 0, rows: [
+    { name: "watcher:news", watcherName: "ferns", bot: "e2e", runs: 1, quiet: 0, overlap: 0, unfinished: 0, failed: 0, slept: 0, failedStep: 0, medianMs: 1, maxMs: 1, tokens: 1, costUsd: 0, pricedRuns: 1, priceableRuns: 1, partlyPricedRuns: 0, output: [] },
+  ] } }));
+  const span = { traceId: RUN, kind: "root", status: "ok", startedAt: Date.now(), durationMs: 9, attributes: {} };
+  const searchTrace = { schemaVersion: 1, query: { raw: "ferns" }, collections: [{ name: "alpha", candidates: [{ docTitle: "ferns", stages: {} }] }] };
+  await page.route("**/api/traces?*", (r) => r.fulfill({ json: { traces: [{ ...span, traceId: "another", name: "chat" }] } }));
+  await page.route(`**/api/traces/${RUN}`, (r) => r.fulfill({ json: { spans: [{ ...span, id: "s1", parentId: null, name: "chat" }, { ...span, id: "s2", parentId: "s1", kind: "span", name: "search", attributes: { searchTrace } }] } }));
+  await page.route(`**/api/prompts/${RUN}*`, (r) => r.fulfill({ json: { systemPrompt: "Be kind.", userPrompt: "When do I water them?", pass: "" } }));
   const pages: [string, string][] = [
     ...["/agents", "/models", "/indexing", "/traces", "/logs", "/search"].map((url): [string, string] => [url, ".pghdr-title"]),
     ["/plans", ".pb h1"], ["/answer-checks", ".ac-page h2"], ["/serena", ".page-header h1"], ["/wiki/gardener", ".gard-head h1"],
     ["/summaries", ".sum-page-head h2"], ["/summaries/discover", ".dsc-head h2"], ["/summaries/prompts", ".pm-head h2"],
     ["/jira", ".ja h1"],
   ];
+  const faults: string[] = [];
   for (const [url, selector] of pages) {
     await page.goto(url, { waitUntil: "domcontentloaded" });
     const title = page.locator(selector).first();
-    for (const [width, size] of [[1440, "24px"], [320, "20px"]] as const) {
+    for (const [width, size] of [[320, "20px"], [1440, "24px"]] as const) {
       await page.setViewportSize({ width, height: 900 });
       const seen = await title.evaluate((e) => {
         const s = getComputedStyle(e), r = e.getBoundingClientRect();
@@ -313,5 +397,17 @@ test("a page's title has one size, and is whole on a small phone", async ({ page
       });
       expect(seen, `${url} at ${width} px`).toEqual({ size, weight: "650", whole: true });
     }
+    await OPENED[url]?.(page);
+    if (!/summaries|jira/.test(url)) faults.push(...await letters(page));
   }
+  await page.goto("/status");
+  for (const tab of await page.locator("[data-tab]:visible").all()) {
+    await tab.click();
+    faults.push(...await letters(page));
+  }
+  await page.locator('[data-tab="connectors"]').click();
+  await page.locator(".connector-add-btn").click();
+  await expect(page.locator(".connector-modal-header h3")).toBeVisible();
+  faults.push(...await letters(page));
+  expect(faults).toEqual([]);
 });

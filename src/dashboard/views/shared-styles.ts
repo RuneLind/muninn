@@ -492,6 +492,7 @@ ${SITE_NAV_STYLES}
     .summary-tiles {
       display: flex; flex-wrap: wrap; gap: 1px; width: fit-content; max-width: 100%; margin: 16px 0 20px;
       background: var(--border-primary); border: 1px solid var(--border-primary); border-radius: 12px; overflow: hidden;
+      print-color-adjust: exact; /* a browser prints without grounds, and the lines are one */
     }
     .summary-tiles:empty { border: 0; } /* until the page has its numbers */
     .s-tile {
@@ -519,6 +520,13 @@ ${SITE_NAV_STYLES}
     .s-tile-error .s-tile-label::before, .s-tile-warning .s-tile-label::before {
       content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%;
       background: var(--tone); vertical-align: 1px;
+    }
+    /* Forced colours (the contrast themes of Windows) take every ground and shadow away: draw the lines and the tone again. */
+    @media (forced-colors: active) {
+      .summary-tiles { forced-color-adjust: none; background: CanvasText; border-color: CanvasText; }
+      .s-tile { forced-color-adjust: auto; }
+      .s-tile-error, .s-tile-warning, .s-tile-success, .s-tile-info { border-top: 3px solid; padding-top: 9px; }
+      .s-tile-error .s-tile-label::before, .s-tile-warning .s-tile-label::before { border: 4px solid; box-sizing: border-box; }
     }
     /* Two columns. A number too long for half the strip takes a row of its own. */
     @media (max-width: 600px) {

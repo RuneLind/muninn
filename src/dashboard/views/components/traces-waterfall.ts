@@ -1,6 +1,8 @@
 /** Traces waterfall — span visualization with bar chart and detail panel.
  *  The script side lives in `traces-waterfall-browser.ts` (canonical TS)
  *  bundled via `tracesWaterfallClientScript()`. */
+import { SECTION_TITLE } from "../shared-styles.ts";
+
 export { tracesWaterfallClientScript } from "./traces-waterfall-client.ts";
 
 export function tracesWaterfallStyles(): string {
@@ -31,7 +33,7 @@ export function tracesWaterfallStyles(): string {
       align-items: center;
       margin-bottom: 16px;
     }
-    .waterfall-header h3 { font-size: 14px; color: var(--text-primary); }
+    .waterfall-header h3 { ${SECTION_TITLE} }
     .waterfall-close {
       background: none;
       border: none;

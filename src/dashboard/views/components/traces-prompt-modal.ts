@@ -1,4 +1,6 @@
 /** Traces prompt modal — full prompt snapshot viewer with system/user tabs and collapsible sections */
+import { SECTION_TITLE } from "../shared-styles.ts";
+
 export function tracesPromptModalStyles(): string {
   return `
     /* Prompt Modal */
@@ -29,12 +31,12 @@ export function tracesPromptModalStyles(): string {
       padding: 16px 20px;
       border-bottom: 1px solid var(--border-primary);
     }
-    .prompt-modal-header h3 { font-size: 14px; color: var(--text-primary); }
+    .prompt-modal-header h3 { ${SECTION_TITLE} }
     .prompt-modal-title { display: flex; align-items: baseline; gap: 8px; }
     /* Which PASS is on screen. A capture trace holds more than one prompt
        (a selection pass and a summary pass), so an unnamed modal is ambiguous. */
     .prompt-pass-label {
-      font-size: 11px;
+      font-size: 12px;
       color: var(--text-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
@@ -228,7 +230,7 @@ export function tracesPromptModalStyles(): string {
 
     /* Current message highlight */
     .current-message-wrapper { margin-top: 8px; }
-    .current-message-label { font-size: 11px; font-weight: 600; color: var(--ink-success); margin-bottom: 6px; }
+    .current-message-label { font-size: 12px; font-weight: 600; color: var(--ink-success); margin-bottom: 6px; }
     .current-message {
       border: 1px solid color-mix(in srgb, var(--status-success) 30%, transparent);
       background: color-mix(in srgb, var(--status-success) 5%, transparent);

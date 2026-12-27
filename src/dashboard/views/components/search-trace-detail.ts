@@ -283,6 +283,8 @@ export function searchTraceDetailStyles(): string {
       border-bottom: 1px solid var(--border-subtle);
     }
     .stt-cands th {
+      font-size: 12px;
+      padding-right: 2px; /* room for the letters, so that the table is no wider than its numbers need */
       color: var(--text-dim);
       font-weight: normal;
       cursor: pointer;

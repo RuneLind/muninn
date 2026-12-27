@@ -5,7 +5,7 @@ import { authMode } from "../../auth/policy.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { escJsonScript } from "../../utils/escape-html.ts";
 import { answerChecksLabel } from "./components/site-nav.ts";
-import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 
 export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 
@@ -125,7 +125,7 @@ export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile 
     ${SHARED_STYLES}
     .ac-page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
     .ac-page h2 { ${PAGE_TITLE} margin: 0 0 4px; }
-    .ac-page h3 { font-size: 14px; margin: 0 0 10px; color: var(--text-primary); }
+    .ac-page h3 { ${SECTION_TITLE} margin: 0 0 10px; }
     .ac-intro { font-size: 13px; line-height: 1.5; color: var(--text-muted); margin: 0 0 14px; max-width: 70ch; }
     .ac-period { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
     .ac-period button, .ac-red button {
