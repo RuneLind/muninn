@@ -17,7 +17,7 @@ export function progressStripScript(): string {
     });
   }
 
-  // The list gives the strip and the page's header their room, and a reader at the end stays there.
+  // The list gives the strip its room, and a reader at the end stays there.
   // One who has scrolled up keeps their line, as far as the list reaches.
   function moveStrip(change) {
     var atEnd = listAtEnd(), listHeight = chatMessages.clientHeight;
@@ -60,7 +60,7 @@ export function progressStripScript(): string {
     drawStrip();
   };
 
-  // The phase in the page's header can take a row more or less there.
+  // The page's header keeps its height whatever the phase; the reader's line is kept here should that change.
   window.showRunPhase = function(status) { moveStrip(function() { updateAgentStatus(status); }); };
 `;
 }

@@ -499,7 +499,7 @@ export async function renderWikiGardenerPage(opts?: {
   </style>
 </head>
 <body>
-  ${renderNav("wiki")}
+  ${renderNav("gardener")}
   <div class="gard-wrap">
     <div class="gard-head">
       <h1>🌱 Wiki Gardener</h1>

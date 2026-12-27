@@ -2,12 +2,10 @@ import { themeInitScript, themeToggleHtml, themeToggleScript } from "./component
 import { themeLabStubScript } from "./components/theme-lab.ts";
 import { paletteTokenStyles } from "./components/palettes.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
-import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "../route-groups.ts";
-import { LAST_WIKI_KEY } from "./components/wiki-home.ts";
+import { servesWikiReadSliceOnly } from "../route-groups.ts";
+import { SITE_NAV_STYLES, siteHeaderHtml, siteNavScript, type NavPage } from "./components/site-nav.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
 import type { AuthRole } from "../../auth/role.ts";
-import { escHtml } from "../../utils/escape-html.ts";
-import { homeShowsDay } from "../home-day.ts";
 
 /** Dark palette — the default, and the forced value under html[data-theme="dark"]. */
 const DARK_TOKENS = `
@@ -310,24 +308,24 @@ ${themeTokenStyles()}
        data-theme blocks above, so they win on source order. */
 ${paletteTokenStyles()}
 
-    /* Theme toggle button (right of the nav, on every page) */
-    .header-right { display: flex; align-items: center; gap: 12px; }
+${SITE_NAV_STYLES}
+    /* Theme toggle button (right in the header, on every page) */
     .theme-toggle {
-      width: 30px;
-      height: 30px;
+      width: 32px;
+      height: 32px;
       display: grid;
       place-items: center;
       cursor: pointer;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
+      background: none;
+      border: 0;
+      border-radius: 8px;
       color: var(--text-muted);
       font-size: 14px;
       line-height: 1;
       font-family: inherit;
-      transition: color 0.15s, border-color 0.15s, background 0.15s;
+      transition: color 0.15s, background 0.15s;
     }
-    .theme-toggle:hover { color: var(--text-primary); border-color: var(--border-secondary); }
+    .theme-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
     .theme-picker { position: relative; }
     .theme-menu {
       position: absolute; right: 0; top: calc(100% + 6px); z-index: 1200;
@@ -355,22 +353,6 @@ ${paletteTokenStyles()}
       color: var(--text-secondary);
       min-height: 100vh;
     }
-
-    /* Header */
-    header {
-      background: var(--bg-panel);
-      border-bottom: 1px solid var(--border-primary);
-      padding: 16px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    header h1 { font-size: 20px; font-weight: 600; color: var(--text-primary); }
-    header h1 span { color: var(--accent); }
-    .header-left { display: flex; align-items: center; gap: 16px; }
-    .nav-link { color: var(--text-muted); text-decoration: none; font-size: 13px; padding: 4px 10px; border-radius: 6px; transition: all 0.2s; }
-    .nav-link:hover { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-    .nav-link.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 
     .error-banner {
       display: none;
@@ -416,43 +398,6 @@ ${paletteTokenStyles()}
       background: linear-gradient(90deg, transparent, var(--accent), transparent);
       animation: shimmer 1.4s linear infinite;
     }
-
-    /* --- Nav cluster separators (thin vertical rule between the 3 nav groups) --- */
-    header nav { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
-    .nav-sep {
-      display: inline-block; width: 1px; height: 14px;
-      background: var(--border-secondary); margin: 0 6px; align-self: center;
-    }
-
-    /* --- Tools ▾ dropdown (native <details>, no per-page JS) -----------------
-       The trigger reuses .nav-link so it matches its sibling links; the panel
-       floats over the page body on --bg-panel + a border so it stays legible in
-       BOTH themes (never a hardcoded dark hex). */
-    .nav-dropdown { position: relative; display: inline-block; }
-    .nav-dropdown > summary {
-      list-style: none; cursor: pointer; user-select: none;
-      display: inline-flex; align-items: center; gap: 4px;
-    }
-    .nav-dropdown > summary::-webkit-details-marker { display: none; }
-    .nav-dropdown > summary::marker { content: ""; }
-    .nav-caret { font-size: 9px; color: var(--text-dim); transition: transform 0.15s ease; }
-    .nav-dropdown[open] .nav-caret { transform: rotate(180deg); }
-    .nav-dropdown[open] > summary { color: var(--accent-light); }
-    .nav-dropdown-panel {
-      position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
-      min-width: 168px; padding: 6px;
-      background: var(--bg-panel);
-      border: 1px solid var(--border-secondary);
-      border-radius: 8px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-      display: flex; flex-direction: column; gap: 2px;
-    }
-    .nav-dropdown-item {
-      color: var(--text-muted); text-decoration: none; font-size: 13px;
-      padding: 6px 10px; border-radius: 6px; white-space: nowrap; transition: all 0.15s;
-    }
-    .nav-dropdown-item:hover { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-    .nav-dropdown-item.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 
     /* --- Syntax highlighting -------------------------------------------------
        Deliberately UNSCOPED. The .tok-* classes are emitted by exactly one
@@ -643,35 +588,12 @@ export const HEADER_HIDDEN_KEY = "muninn-header-hidden";
  *  which would now hide the links nobody chose to hide. */
 export const HEADER_HIDDEN_USER_KEY = "muninn-header-hidden-user";
 /** The class on `<html>` that hides the header. It also sets `--header-h` to
- *  0, which the pages sized against the header (`calc(100vh - var(--header-h,
- *  …))`) read, so their content takes the freed height. */
+ *  0, which the pages sized against the header (`calc(100vh -
+ *  var(--header-h))`) read, so their content takes the freed height. */
 export const HEADER_HIDDEN_CLASS = "header-hidden";
 /** The short notice shown when ⇧M hides the header. */
 export const HEADER_HINT_CLASS = "header-hint";
 export const HEADER_HINT_TEXT = "Header hidden — press ⇧M to show it";
-
-type NavPage = "today" | "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks";
-
-/**
- * Which route GROUP each nav destination belongs to — the whole reason the nav
- * takes a profile. A link to a group the profile did not register is a 404 from
- * every page that renders this header, `/chat` and `/wiki` included — the two
- * pages a nais pod serves its users. Mapping EVERY link (not just today's dropped ones)
- * means a change to `NAIS_DROPPED_ROUTE_GROUPS` updates the nav by itself.
- *
- * `today`, `dashboard` and `chat` map to nothing: `/` and `/status` are inline in the
- * route factory and `/chat` is a separately-mounted sub-app, so none is droppable.
- */
-const NAV_PAGE_GROUP: Record<NavPage, RouteGroup | null> = {
-  today: null, dashboard: null, chat: null,
-  agents: "agents", traces: "traces", research: "research", search: "search",
-  summaries: "summaries", wiki: "wiki-read", graph: "graph", plans: "plans",
-  jira: "jira", logs: "logs", "mcp-debug": "tools", serena: "tools",
-  benchmark: "benchmark", models: "models", indexing: "indexing", "answer-checks": "data",
-};
-
-/** The menu's name for the page, and the page's own title. */
-export const answerChecksLabel = (profile: MuninnProfile): string => (profile === "nais" ? "Sjekk av svar" : "Answer checks");
 
 /** Shared header HTML with nav links */
 export function renderNav(
@@ -691,80 +613,11 @@ export function renderNav(
   // a view takes no `Config`, and the option exists so a test never has to set
   // a process-wide flag. Same one parse either way.
   const profile = options?.profile ?? resolveServingProfile();
-  const dropped = droppedRouteGroups(profile);
-  // The nav below is the operator's map, so role `user` gets none of it. Where
-  // the wiki read slice is in the user zone (the pod) that role has its own
-  // links, since `/` lands on the wiki and nothing there leads to the chat. Off
-  // the pod it reaches only /chat and gets no links.
-  const linksForRole = options?.role !== "user";
-  const userLinks = !linksForRole && servesWikiReadSliceOnly(profile);
-  const shown = (page: NavPage): boolean => {
-    if (!linksForRole) return false;
-    const group = NAV_PAGE_GROUP[page];
-    return group === null || !dropped.has(group);
-  };
-  /** A top-level link, or nothing at all when its group was not registered. */
-  const link = (page: NavPage, href: string, label: string): string =>
-    shown(page) ? `<a href="${href}" class="nav-link${activePage === page ? " active" : ""}">${label}</a>` : "";
-  // data-user-nav: the reader moves the mark between Wiki and Quiz (`leaveView`).
-  const userLink = (href: string, label: string, active = false): string =>
-    `<a href="${escHtml(href)}" class="nav-link${active ? " active" : ""}" data-user-nav="${label.toLowerCase()}">${label}</a>`;
-  const dropItem = (page: NavPage, href: string, label: string): string =>
-    shown(page) ? `<a href="${href}" class="nav-dropdown-item${activePage === page ? " active" : ""}">${label}</a>` : "";
-  // Pages collapsed under the "Tools ▾" dropdown. The trigger reads as active
-  // whenever the current page is one of these (and the matching entry inside is
-  // highlighted too).
-  // `/jira` goes HERE rather than beside Plans: the top-level row already
-  // carries ten links, and an eleventh would be the one that pushed it into a
-  // second line on a laptop. The page is the read-only ARCHIVE of Jira drafts —
-  // a place you look one up afterwards, reached from a chat card or a link in
-  // someone's notes, not a surface you watch. (The composer it replaced was in
-  // the dropdown for the same reason.)
-  const toolsPages = ["logs", "mcp-debug", "serena", "benchmark", "models", "indexing", "jira", "answer-checks"] as const;
-  const toolsActive = (toolsPages as readonly string[]).includes(activePage);
-  // The dropdown itself goes when it would be empty — a profile that dropped
-  // every tool would otherwise render a "Tools ▾" trigger opening onto nothing.
-  const toolsItems = [
-    dropItem("jira", "/jira", "Jira"),
-    dropItem("logs", "/logs", "Logs"),
-    dropItem("mcp-debug", "/mcp-debug", "MCP Debug"),
-    dropItem("serena", "/serena", "Serena"),
-    dropItem("benchmark", "/benchmark", "Benchmark"),
-    dropItem("models", "/models", "Models"),
-    dropItem("indexing", "/indexing", "Indexing"),
-    dropItem("answer-checks", "/answer-checks", answerChecksLabel(profile)),
-  ].filter((item) => item !== "");
-  // The "Wiki" link goes to the wiki ON SCREEN when this is the reader AND it
-  // serves one — `__WIKI_ROOT__` is a string, never "" (both injected by the
-  // page above the nav; under the WIKI_DIR override the root IS served and the
-  // NAME is "", which is what keeps the bare link there) — else the wiki last
-  // opened by URL. Not `__WIKI_NAME__` alone: that is the REQUESTED name on the
-  // "No wiki named X" page, whose root is null, and preferring it pointed the
-  // nav at the error page (measured in review). The store is written by the
-  // reader under `LAST_WIKI_KEY` (components/wiki-home.ts owns the rule
-  // and refuses to store a name the picker does not offer). Bare /wiki resolves
-  // to the DEFAULT wiki server-side, so without this every trip through the nav
-  // dropped the reader back to jarvis. Runs on DOMContentLoaded: this script
-  // sits ABOVE the nav markup, so at parse time the link is not in the document
-  // yet (measured: 0 rewrites). Emitted only when the link is — a profile that
-  // dropped the wiki-read group must render no `href="/wiki"` at all, script included.
-  const wikiNavRewrite = !shown("wiki") && !userLinks ? "" : `
-      document.addEventListener('DOMContentLoaded', function() {
-        try {
-          var served = typeof window.__WIKI_ROOT__ === 'string' && typeof window.__WIKI_NAME__ === 'string';
-          var wiki = served ? window.__WIKI_NAME__ : localStorage.getItem(${JSON.stringify(LAST_WIKI_KEY)});
-          if (wiki) {
-            document.querySelectorAll('a.nav-link[href="/wiki"]').forEach(function(a) {
-              a.setAttribute('href', '/wiki?wiki=' + encodeURIComponent(wiki));
-            });
-          }
-        } catch (e) { /* storage unavailable: keep the bare link */ }
-      });
-`;
+  const { role, quizHref } = options ?? {};
   // ⇧M hides or shows the whole header, remembered per browser (a plain `m` is
   // the wiki reader's «Mer»). Applied to `<html>` before the header is parsed,
   // so a hidden header never flashes. The key needs Shift and is refused while
-  // typing, with Ctrl, ⌘ or Alt, on repeat, while the Tools ▾
+  // typing, with Ctrl, ⌘ or Alt, on repeat, while the header's
   // menu is open and while a modal or menu is on screen — the reader's own
   // single-key rules (`navMenuOpen`, `modalOpen`). It starts shown for every
   // role: the pod's role `user` finds the chat and the quiz through it.
@@ -781,7 +634,7 @@ export function renderNav(
   </style>
   <script>
     (function() {
-      var KEY = ${JSON.stringify(userLinks ? HEADER_HIDDEN_USER_KEY : HEADER_HIDDEN_KEY)};
+      var KEY = ${JSON.stringify(role === "user" && servesWikiReadSliceOnly(profile) ? HEADER_HIDDEN_USER_KEY : HEADER_HIDDEN_KEY)};
       var stored = null;
       try { stored = localStorage.getItem(KEY); } catch (e) {}
       if (stored === '1') document.documentElement.classList.add(${JSON.stringify(HEADER_HIDDEN_CLASS)});
@@ -821,12 +674,6 @@ export function renderNav(
       });
     })();
   </script>`;
-  const toolsDropdown = toolsItems.length === 0 ? "" : `<details class="nav-dropdown">
-          <summary class="nav-link${toolsActive ? " active" : ""}">Tools <span class="nav-caret" aria-hidden="true">▾</span></summary>
-          <div class="nav-dropdown-panel">
-${toolsItems.map((item) => `            ${item}`).join("\n")}
-          </div>
-        </details>`;
   return `
   <script>${themeInitScript()}</script>
   <script>${themeLabStubScript()}</script>${navToggle}
@@ -859,51 +706,9 @@ ${toolsItems.map((item) => `            ${item}`).join("\n")}
         document.documentElement.requestFullscreen().catch(function() {});
       }
 
-${wikiNavRewrite}      // Close the Tools ▾ dropdown on outside-click / Escape (native <details>
-      // stays open otherwise). One global listener, no per-page wiring.
-      document.addEventListener('click', function(e) {
-        document.querySelectorAll('details.nav-dropdown[open]').forEach(function(d) {
-          if (!d.contains(e.target)) d.removeAttribute('open');
-        });
-      });
-      document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') {
-          document.querySelectorAll('details.nav-dropdown[open]').forEach(function(d) {
-            d.removeAttribute('open');
-          });
-        }
-      });
+${siteNavScript(role, profile)}
     }
   </script>
-  <header>
-    <div class="header-left">
-      <h1 title="Press ⇧M (Shift+M) to hide or show the header"><span>M</span>uninn</h1>
-      ${userLinks ? `<nav>
-        ${userLink("/wiki", "Wiki", activePage === "wiki")}
-        ${userLink("/chat", "Chat", activePage === "chat")}
-        ${options?.quizHref ? userLink(options.quizHref, "Quiz") : ""}
-      </nav>` : !linksForRole ? "" : `<nav>
-        ${homeShowsDay() ? `${link("today", "/", "Today")}
-        ${link("dashboard", "/status", "Status")}` : link("dashboard", "/", "Dashboard")}
-        ${link("agents", "/agents", "Agents")}
-        ${link("traces", "/traces", "Traces")}
-        <span class="nav-sep" aria-hidden="true"></span>
-        ${link("chat", "/chat", "Chat")}
-        ${link("research", "/research", "Research")}
-        ${link("search", "/search", "Search")}
-        ${link("summaries", "/summaries", "Summaries")}
-        ${link("wiki", "/wiki", "Wiki")}
-        ${link("graph", "/graph", "Graph")}
-        ${link("plans", "/plans", "Plans")}
-        <span class="nav-sep" aria-hidden="true"></span>
-        ${toolsDropdown}
-      </nav>`}
-${options?.headerLeftExtra ?? ""}
-    </div>
-    <div class="header-right">
-${options?.headerRight ?? ""}
-      ${themeToggleHtml()}
-    </div>
-  </header>
+  ${siteHeaderHtml({ active: activePage, profile, role, quizHref, extra: (options?.headerLeftExtra ?? "") + (options?.headerRight ?? ""), theme: themeToggleHtml() })}
   <script>${themeToggleScript()}</script>`;
 }

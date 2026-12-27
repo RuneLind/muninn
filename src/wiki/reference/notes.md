@@ -3033,7 +3033,7 @@ fires from inside the palette. Capture-phase listeners still run first: the
 graph card's Escape stands aside under `modalOpen`, and the ref-link peek's has
 nothing to close, since opening hides any peek (`hideRefPeek`). Closing REMOVES
 the node and returns focus to the opener. Opening is refused while another
-dialog or menu is open — the header's Tools menu included, which `modalOpen`
+dialog or menu is open — the header's menu included, which `modalOpen`
 does not see (`navMenuOpen`). A palette opened before the listing arrives says
 "Loading pages…" and ranks when it lands, or says "Couldn't load pages." when
 the boot request fails. Once it shows rows, a background adoption (focus
@@ -3958,9 +3958,9 @@ no `trackers` block has no toggle, `g` does nothing there, and the route answers
   card and moves focus into it; its node stays lit, and Escape or ✕ closes it
   and returns focus to the node (in focus mode, that Escape closes only the
   card). While another Escape owner is open (a modal, the series ★ menu, the
-  Explain pill, the header Tools menu) the card yields: that owner takes the
+  Explain pill, the header's menu) the card yields: that owner takes the
   Escape and the card stays open, and the pane keys act as they do with no
-  card, so the pill or Tools menu in focus mode also leaves focus mode.
+  card, so the pill or the header's menu in focus mode also leaves focus mode.
   Escape typed in the search box closes the card. The card offers **Focus here** on an issue or
   a page that is not the root (an issue re-roots at the issue; a page opens
   that page, still in graph mode) — never on the root, a session or a PR —
