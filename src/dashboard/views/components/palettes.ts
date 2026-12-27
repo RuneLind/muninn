@@ -32,9 +32,8 @@ export interface Palette {
  * chat, syntax and the bold/chip rule. Status colours (`--status-*`, `--ink-*`,
  * `--tone-*`, `--on-warning`, the date inks) carry meaning: a palette may retune a status
  * VALUE for its surfaces (paper-light darkens them) but never re-points one
- * meaning onto another token, and need not set them. The
- * `--island-*` badge fills and `--skeleton-shine` are optional: unset, a
- * palette shows the bases' dark islands, which read on any surface.
+ * meaning onto another token, and need not set them. `--skeleton-shine` is
+ * optional: unset, a palette shows the bases'.
  */
 export const PALETTE_REQUIRED_TOKENS: readonly string[] = [
   "--bg-page", "--bg-panel", "--bg-surface", "--bg-deep", "--bg-inset", "--bg-gradient-end", "--bg-card", "--bg-hover", "--graph-canvas",
@@ -109,10 +108,6 @@ export const PALETTES: readonly Palette[] = [
       "--tint-magenta": "#2a1a3a",
       "--tint-cyan": "#1a2e3a",
       "--tint-neutral": "#1c1714",
-      "--island-warning": "#2a2a1a",
-      "--island-magenta": "#2a1a3a",
-      "--island-success": "#1a3a2a",
-      "--island-neutral": "#1a1a1a",
       "--skeleton-shine": "#29231e",
       "--chat-user-bg": "#3a2f26",
       "--chat-user-text": "#ecdccb",
@@ -220,8 +215,6 @@ export const PALETTES: readonly Palette[] = [
       "--ink-tool": "#953800",
       "--ink-cyan": "#005e76",
       "--ink-magenta": "#7718c3",
-      // Darker than plain light's; the GitHub badge writes pale green on it.
-      "--island-success": "#0f1a0f",
 
       "--chat-user-bg": "#f3e3d2",
       "--chat-user-text": "#5c3a1e",

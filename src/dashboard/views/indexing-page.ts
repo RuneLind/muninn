@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import {
   pageHeaderHtml,
@@ -58,7 +58,7 @@ export async function renderIndexingPage(): Promise<string> {
       cursor: pointer; user-select: none;
     }
     .grp-header:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-    .grp-title { font-size: 11px; font-weight: 600; letter-spacing: 0.7px; text-transform: uppercase; color: var(--text-soft); }
+    .grp-title { ${SECTION_TITLE} }
     .grp-count { font-size: 11px; color: var(--text-faint); }
     .grp-sub { font-size: 11px; color: var(--text-dim); margin-left: 6px; }
     .grp-body[hidden] { display: none; }
@@ -70,7 +70,7 @@ export async function renderIndexingPage(): Promise<string> {
     }
     .idx-head {
       padding: 7px 16px; border-bottom: 1px solid var(--border-subtle);
-      font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-faint);
+      font-size: 12px; font-weight: 500; color: var(--text-muted);
     }
     .idx-row { padding: 9px 16px; border-bottom: 1px solid var(--border-subtle); cursor: pointer; }
     .idx-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -101,8 +101,8 @@ export async function renderIndexingPage(): Promise<string> {
       padding: 16px 20px 18px 48px; display: flex; gap: 44px; flex-wrap: wrap;
     }
     .detail .d-block { min-width: 0; }
-    .detail h4 { font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-dim); font-weight: 600; margin: 0 0 9px; }
-    .detail h4 .sub { color: var(--text-faint); font-weight: 500; text-transform: none; letter-spacing: 0; }
+    .detail h4 { font-size: 12px; color: var(--text-dim); font-weight: 600; margin: 0 0 9px; }
+    .detail h4 .sub { color: var(--text-faint); font-weight: 500; }
 
     /* Phase chips (page-local ph-*; shared header was renamed pghdr-* to avoid these). */
     .tl { display: flex; align-items: center; flex-wrap: wrap; }
@@ -115,7 +115,7 @@ export async function renderIndexingPage(): Promise<string> {
     .ph-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--status-success); }
     .ph-dot.bad { background: var(--status-error); }
     .ph-dur { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-muted); }
-    .ph-fatal { color: var(--text-faint); font-size: 9px; text-transform: uppercase; letter-spacing: 0.3px; }
+    .ph-fatal { color: var(--text-faint); font-size: 12px; }
     .ph-arrow { color: var(--text-disabled); padding: 0 7px; font-size: 13px; }
 
     /* Duration bar chart. Bars are HTML divs; VARIANT_COLORS (single palette source) drives both bar + legend fill
@@ -179,7 +179,7 @@ export async function renderIndexingPage(): Promise<string> {
     // ---- Row cells --------------------------------------------------------
 
     function collectionCell(row) {
-      var chip = (row.attention === 'stale') ? attentionChip('STALE') : '';
+      var chip = (row.attention === 'stale') ? attentionChip('Stale') : '';
       return '<div class="col-name">' + loadDot(row.loaded) +
         '<span class="name">' + esc(row.collection) + '</span>' + chip + '</div>';
     }

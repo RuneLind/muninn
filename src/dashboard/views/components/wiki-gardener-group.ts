@@ -97,8 +97,7 @@ export function kindMatches(kind: string, filter: string): boolean {
   return kind === filter;
 }
 
-/** A group card's kind tag: «stale check» for the Stale check (CSS upper-cases
- *  it to STALE CHECK, D28), «lint» otherwise. */
+/** A group card's kind tag (D28): «stale check» for the Stale check, «lint» otherwise. */
 export const groupKindTag = (kind: string) => (kind === "stale-check" ? "stale check" : "lint");
 
 /** The group number in a `stale-check:<changed>:<n>` key, or "". */

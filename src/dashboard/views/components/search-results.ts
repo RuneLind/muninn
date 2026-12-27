@@ -1,5 +1,6 @@
 /** Search page — result list with score bars, chunk expansion, and empty states */
 
+import { MARK } from "../shared-styles.ts";
 import { plainFactcheckText } from "../../../summaries/factcheck-callout.ts";
 import { searchRowFacts, searchRowTitle } from "./search-result-view.ts";
 
@@ -70,19 +71,14 @@ export function searchResultsStyles(): string {
 
     .result-meta {
       display: flex;
+      min-width: 0;
       gap: 8px;
       align-items: center;
       margin-left: auto;
     }
 
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
+    .badge { ${MARK} display: inline-block; font-size: 12px; }
+    .badge-collection { max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
 
     .result-title {
       font-size: 14px;
@@ -193,7 +189,7 @@ export function searchResultsStyles(): string {
     }
     .chunk-label {
       color: var(--text-faint);
-      font-size: 11px;
+      font-size: 12px;
       margin-left: auto;
     }
     .chunk-content {
@@ -359,7 +355,7 @@ export function searchResultsScript(): string {
                 '<div class="result-score-bar"><div class="result-score-fill ' + barClass + '" style="width:' + barPct + '%"></div></div>'
               : '') +
             '<div class="result-meta">' +
-              '<span class="badge badge-collection">' + esc(r.collection) + '</span>' +
+              '<span class="badge badge-collection" title="' + esc(r.collection) + '">' + esc(r.collection) + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="result-title">' + esc(searchRowTitle(r)) + '</div>' +

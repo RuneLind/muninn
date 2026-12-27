@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { docPanelHtml } from "./components/doc-panel.ts";
 import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import {
@@ -170,9 +170,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
       margin-bottom: 16px;
     }
     .sum-page-head h2 {
-      font-size: 18px;
-      font-weight: 600;
-      color: var(--text-primary);
+      ${PAGE_TITLE}
       margin: 0;
     }
     .sum-page-head .sum-presence-slot { display: inline-flex; }

@@ -1,23 +1,9 @@
 /** MemSearch panel — embedded in dashboard as a tab */
+import { MARK } from "../shared-styles.ts";
+import { summaryTilesHtml } from "./summary-tiles.ts";
 
 export function memsearchPanelStyles(): string {
   return `
-    /* MemSearch Panel — Stats Bar */
-    .ms-stats-bar {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .ms-stat-card {
-      background: linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-gradient-end) 100%);
-      border: 1px solid var(--border-primary);
-      border-radius: 10px;
-      padding: 16px;
-    }
-    .ms-stat-value { color: var(--text-primary); font-weight: 700; font-size: 24px; }
-    .ms-stat-label { color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
-
     /* Search Area */
     .ms-search-area { margin-bottom: 12px; }
     .ms-search-input-row {
@@ -169,22 +155,18 @@ export function memsearchPanelStyles(): string {
     .ms-score-low { background: var(--status-error); }
     .ms-result-meta {
       display: flex;
-      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      min-width: 0;
+      gap: 4px 8px;
       align-items: center;
       margin-left: auto;
     }
-    .ms-badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
+    .ms-badge { ${MARK} display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
     .ms-badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
     .ms-badge-user { background: color-mix(in srgb, var(--status-info) 15%, transparent); color: var(--ink-info); }
     .ms-badge-scope-personal { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); }
     .ms-badge-scope-shared { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
-    .ms-badge-tag { background: color-mix(in srgb, white 6%, transparent); color: var(--text-muted); }
     .ms-result-summary {
       color: var(--text-tertiary);
       font-size: 14px;
@@ -240,12 +222,12 @@ export function memsearchPanelStyles(): string {
 
 export function memsearchPanelHtml(): string {
   return `
-    <div class="ms-stats-bar" id="msStatsBar">
-      <div class="ms-stat-card"><div class="ms-stat-value" id="msStatTotal">-</div><div class="ms-stat-label">Total Memories</div></div>
-      <div class="ms-stat-card"><div class="ms-stat-value" id="msStatEmbedded">-</div><div class="ms-stat-label">With Embeddings</div></div>
-      <div class="ms-stat-card"><div class="ms-stat-value" id="msStatUsers">-</div><div class="ms-stat-label">Users</div></div>
-      <div class="ms-stat-card"><div class="ms-stat-value" id="msStatTags">-</div><div class="ms-stat-label">Unique Tags</div></div>
-    </div>
+    ${summaryTilesHtml("msStatsBar", [
+      { label: "Total memories", value: "-", id: "msStatTotal" },
+      { label: "With embeddings", value: "-", id: "msStatEmbedded" },
+      { label: "Users", value: "-", id: "msStatUsers" },
+      { label: "Unique tags", value: "-", id: "msStatTags" },
+    ])}
 
     <div class="ms-search-area">
       <div class="ms-search-input-row">
@@ -401,7 +383,7 @@ export function memsearchPanelScript(): string {
         var scopeBadge = r.scope === 'shared'
           ? '<span class="ms-badge ms-badge-scope-shared">shared</span>'
           : '<span class="ms-badge ms-badge-scope-personal">personal</span>';
-        var tags = (r.tags || []).map(function(t) { return '<span class="ms-badge ms-badge-tag">' + esc(t) + '</span>'; }).join('');
+        var tags = (r.tags || []).map(function(t) { return '<span class="ms-badge ms-badge-tag" title="' + esc(t) + '">' + esc(t) + '</span>'; }).join('');
 
         return '<div class="ms-result-card" onclick="this.classList.toggle(\\'expanded\\')">'
           + '<div class="ms-result-header">'
@@ -409,7 +391,7 @@ export function memsearchPanelScript(): string {
             + '<div class="ms-result-score-bar"><div class="ms-result-score-fill ' + cls + '" style="width:' + pct + '%"></div></div>'
             + '<div class="ms-result-meta">'
               + (r.botName ? '<span class="ms-badge ms-badge-bot">' + esc(r.botName) + '</span>' : '')
-              + '<span class="ms-badge ms-badge-user">' + esc(r.username || r.userId) + '</span>'
+              + '<span class="ms-badge ms-badge-user" title="' + esc(r.username || r.userId) + '">' + esc(r.username || r.userId) + '</span>'
               + scopeBadge
             + '</div>'
           + '</div>'

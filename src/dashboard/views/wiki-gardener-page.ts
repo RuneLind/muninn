@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { gardenerClientScript } from "./components/wiki-gardener-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
 import { agentPresenceStyles, agentPresenceHtml, agentPresenceScript } from "./components/agent-presence.ts";
@@ -69,7 +69,7 @@ export async function renderWikiGardenerPage(opts?: {
 
     .gard-wrap { max-width: 980px; margin: 0 auto; padding: 20px 24px 60px; }
     .gard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-    .gard-head h1 { font-size: 20px; color: var(--text-primary); }
+    .gard-head h1 { ${PAGE_TITLE} }
     .gard-head a { font-size: 12.5px; color: var(--ink-info); text-decoration: none; }
     .gard-head a:hover { text-decoration: underline; }
     .gard-sub { font-size: 12.5px; color: var(--text-muted); margin-bottom: 18px; }
@@ -320,7 +320,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-path { font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono, monospace); }
     .gard-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-muted); }
 
-    .gard-badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.4px; font-weight: 600; }
+    .gard-badge { ${MARK} font-size: 12px; }
     .badge-concept { background: var(--tint-purple); color: var(--accent-light); }
     .badge-entity { background: var(--tint-cyan); color: var(--ink-cyan); }
     .badge-source { background: var(--tint-warning); color: var(--ink-warning); }
@@ -328,20 +328,17 @@ export async function renderWikiGardenerPage(opts?: {
     /* Outlined, in the accent: the warning fill is the stale status chip's, and a kind tag is not a status. */
     .badge-stale-check { background: transparent; color: var(--accent-light); box-shadow: inset 0 0 0 1px var(--accent); }
     .gard-filter-sep { width: 1px; align-self: stretch; background: var(--border-secondary); margin: 2px 6px; }
-    .badge-group { background: var(--tint-neutral); color: var(--text-muted); }
     .badge-create { background: var(--tint-success); color: var(--ink-success); }
     .badge-update { background: var(--tint-info); color: var(--ink-info); }
-    .chip-draft { background: var(--tint-neutral); color: var(--text-muted); }
     .chip-approved { background: var(--tint-info); color: var(--ink-info); }
     .chip-applied { background: var(--tint-success); color: var(--ink-success); }
-    .chip-rejected { background: var(--tint-neutral); color: var(--text-dim); }
     .chip-stale { background: var(--tint-warning, var(--tint-neutral)); color: var(--ink-warning, var(--text-muted)); }
-    .chip-error { background: var(--tint-magenta); color: var(--ink-magenta); }
-    .chip-unresolved { background: color-mix(in srgb, var(--status-warning, #d0a000) 16%, transparent); color: var(--ink-warning, #d0a000); text-transform: none; letter-spacing: 0; cursor: help; }
-    .chip-delinked { background: var(--tint-neutral); color: var(--text-muted); text-transform: none; letter-spacing: 0; cursor: help; }
+    .chip-error { ${MARK_ERROR} }
+    .chip-unresolved { background: color-mix(in srgb, var(--status-warning, #d0a000) 16%, transparent); color: var(--ink-warning, #d0a000); cursor: help; }
+    .chip-delinked { cursor: help; }
 
     .gard-body { padding: 14px 18px; }
-    .gard-section-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-faint); margin: 4px 0 8px; }
+    .gard-section-label { ${SECTION_TITLE} margin: 4px 0 8px; }
     .gard-rationale { font-size: 12.5px; color: var(--text-secondary); font-style: italic; margin-bottom: 14px; }
     .gard-stale-note {
       font-size: 12.5px; color: var(--text-muted); background: var(--bg-surface);

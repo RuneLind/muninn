@@ -2,7 +2,8 @@ import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { buildHashMetaTag, getDashboardBuildHash } from "../dashboard-build-hash.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
-import { tracesStatsStyles, tracesStatsHtml, tracesStatsScript } from "./components/traces-stats.ts";
+import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
+import { tracesStatsHtml, tracesStatsScript } from "./components/traces-stats.ts";
 import { tracesFiltersStyles, tracesFiltersHtml, tracesPaginationHtml, tracesFiltersScript } from "./components/traces-filters.ts";
 import { tracesListStyles, tracesListHtml, tracesListScript } from "./components/traces-list.ts";
 import {
@@ -31,7 +32,7 @@ export async function renderTracesPage(): Promise<string> {
   <style>
     ${SHARED_STYLES}
     ${botSelectorStyles()}
-    ${tracesStatsStyles()}
+    ${pageHeaderStyles()}
     ${tracesFiltersStyles()}
     ${tracesListStyles()}
     ${tracesWaterfallStyles()}
@@ -43,7 +44,10 @@ export async function renderTracesPage(): Promise<string> {
 <body>
   ${renderNav("traces", { headerLeftExtra: botSelectorHtml() })}
 
-  ${tracesStatsHtml()}
+  <div class="page-top">
+    ${pageHeaderHtml({ title: "Traces", lead: "What muninn has run, newest first. Open one to see its steps." })}
+    ${tracesStatsHtml()}
+  </div>
   ${tracesFiltersHtml()}
 
   <div class="content">

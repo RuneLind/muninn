@@ -200,7 +200,7 @@ test("the same search in another encoding adds no history entry", async ({ page 
 });
 
 const COLLECTIONS = [{ name: "alpha", document_count: 3 }, { name: "beta", document_count: 4 }];
-const cards = (page: Page) => page.locator("#statsBar .stat-value").allInnerTexts();
+const cards = (page: Page) => page.locator("#statsBar .s-tile-value").allInnerTexts();
 
 test("a search in the address runs at once, and the collection list leaves the form alone", async ({ page }) => {
   const asked = await stubHuginn(page, { reranked: true });
@@ -472,12 +472,18 @@ test("one collection shows when it was updated in place of the count, and all co
   const first = page.locator("#statCollections");
   const label = page.locator("#statCollectionsLabel");
   await expect(first).toHaveText("2h ago");
-  await expect(first).toHaveClass(/text-value/);
+  await page.setViewportSize({ width: 320, height: 800 });
+  const fits = await first.evaluate((e) => {
+    const range = document.createRange(), strip = e.closest(".summary-tiles")!.getBoundingClientRect(), box = e.parentElement!.getBoundingClientRect();
+    range.selectNodeContents(e);
+    const lines = [...range.getClientRects()];
+    return { oneLine: lines.length === 1, inside: lines[0]!.left >= strip.left && lines[0]!.right <= strip.right, halfTheStrip: box.width < strip.width * 0.6 };
+  });
+  expect(fits).toEqual({ oneLine: true, inside: true, halfTheStrip: true });
   await expect(first).not.toHaveAttribute("title", "");
   await expect(label).toHaveText("Updated");
   await page.selectOption("#filterCollection", "");
   await expect(first).toHaveText("2");
-  await expect(first).not.toHaveClass(/text-value/);
   await expect(first).toHaveAttribute("title", "");
   await expect(label).toHaveText("Collections");
 });

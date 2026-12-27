@@ -1,4 +1,4 @@
-import { SHARED_STYLES } from "../shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES } from "../shared-styles.ts";
 import { escHtml } from "../components/escape.ts";
 
 export const BENCHMARK_STYLES = `
@@ -13,9 +13,8 @@ export const BENCHMARK_STYLES = `
   .page-header {
     margin-bottom: 24px;
   }
-  .page-header h1 {
-    font-size: 20px;
-    color: var(--text-primary);
+  .page-header h1, .detail-header h1 {
+    ${PAGE_TITLE}
     margin-bottom: 4px;
   }
   .page-header p {
@@ -648,8 +647,7 @@ export const BENCHMARK_STYLES = `
     margin-bottom: 16px;
   }
   .live-header h1 {
-    font-size: 20px;
-    color: var(--text-primary);
+    ${PAGE_TITLE}
     margin: 0 0 8px;
   }
   .live-header .subtitle {

@@ -88,15 +88,7 @@ const DARK_TOKENS = `
       --tint-cyan: #1a2e3a;
       --tint-neutral: #1a1a1a;
 
-      /* Badges that are a dark island in BOTH bases (pale text on a dark
-         fill): the deadline/quiet mini-badges, the Telegram/Slack platform
-         badges, the GitHub/X watcher badges, and the skeleton shimmer's
-         highlight. A palette may warm them; the bases keep these values. */
-      --island-warning: #3a2a1a;
-      --island-info: #1a2a3e;
-      --island-magenta: #2a1a3e;
-      --island-success: #1a2a1a;
-      --island-neutral: #1a1a2a;
+      /* The skeleton shimmer's highlight, dark in both bases. A palette may warm it. */
       --skeleton-shine: #22222e;
 
       /* Accent text variants */
@@ -226,11 +218,6 @@ const LIGHT_TOKENS = `
       --tint-magenta: #f3e8ff;
       --tint-cyan: #cffafe;
       --tint-neutral: #eceef3;
-      --island-warning: #3a2a1a;
-      --island-info: #1a2a3e;
-      --island-magenta: #2a1a3e;
-      --island-success: #1a2a1a;
-      --island-neutral: #1a1a2a;
       --skeleton-shine: #22222e;
 
       /* Accent text variants */
@@ -299,6 +286,29 @@ export function baseTokenNames(): string[] {
   return [...names];
 }
 
+/**
+ * The shape of a mark: a small coloured word that says what a row is, its state
+ * or where it is from. The own rule of each class starts with it and adds a
+ * size, a display and its colours; one with no colour of its own stays grey.
+ * That grey is see-through, so it shows on a panel and on an inset row alike.
+ * Not a rule in SHARED_STYLES: the wiki, the chat and the benchmark have classes
+ * with the same names.
+ */
+export const MARK = `padding: 1px 8px; border-radius: 4px; font-weight: 500; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted);`;
+
+/**
+ * What an error adds to it, and `fatal` in the log: the only solid marks. A browser prints without
+ * grounds, and in a light theme the word is as pale as paper. The other marks are printed best as
+ * the browser does it, which darkens pale words.
+ */
+export const MARK_ERROR = `background: var(--status-error); color: var(--bg-panel); print-color-adjust: exact;`;
+
+/** The title of a page; its size is smaller on a phone (`--page-title` below). */
+export const PAGE_TITLE = `font-size: var(--page-title); font-weight: 650; letter-spacing: -0.015em; line-height: 1.2; color: var(--text-primary); overflow-wrap: break-word;`;
+
+/** The title of a card or a section. */
+export const SECTION_TITLE = `font-size: 14px; font-weight: 600; color: var(--text-primary);`;
+
 /** Shared CSS for all dashboard pages — base reset, header, and nav */
 export const SHARED_STYLES = `
 ${themeTokenStyles()}
@@ -345,6 +355,9 @@ ${SITE_NAV_STYLES}
     .theme-menu-item[aria-checked="true"] { color: var(--accent-light); }
     .theme-menu-glyph { width: 16px; text-align: center; }
     .theme-menu-sep { height: 1px; margin: 3px 6px; background: var(--border-primary); }
+
+    :root { --page-title: 24px; }
+    @media (max-width: 600px) { :root { --page-title: 20px; } }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -479,35 +492,59 @@ ${SITE_NAV_STYLES}
        design prototypes hardcode the dark rgba values of these same tokens.
        ======================================================================== */
 
-    /* --- Summary tiles (stat row under a page header) ------------------------
-       tileHtml() (summary-tiles.ts client script) builds these. Attention rule:
-       a tile gets a colored border ONLY when its tone says it needs attention;
-       neutral (toneless) tiles stay quiet. The tone also colors the label. */
-    .summary-tiles { display: flex; gap: 10px; flex-wrap: wrap; margin: 16px 0 20px; }
-    .s-tile {
-      background: var(--bg-panel); border: 1px solid var(--border-primary);
-      border-radius: 10px; padding: 11px 16px; min-width: 130px;
+    /* --- The number strip (summary-tiles.ts) ---------------------------------
+       One box; the lines between the numbers are its ground, seen through the
+       gaps. It breaks into rows by itself. A tone means "needs attention". */
+    .summary-tiles {
+      display: flex; flex-wrap: wrap; gap: 1px; width: fit-content; max-width: 100%; margin: 16px 0 20px;
+      background: var(--border-primary); border: 1px solid var(--border-primary); border-radius: 12px; overflow: hidden;
+      print-color-adjust: exact; /* a browser prints without grounds, and the lines are one */
     }
-    .s-tile-label { font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-dim); margin-bottom: 4px; }
-    .s-tile-value { font-size: 16px; font-weight: 600; color: var(--text-primary); }
-    .s-tile-sub   { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
-    .s-tile-warning { border-color: color-mix(in srgb, var(--status-warning) 35%, transparent); }
+    .summary-tiles:empty { border: 0; } /* until the page has its numbers */
+    .s-tile {
+      flex: 1 0 auto; min-width: 132px; max-width: 100%; padding: 12px 20px 12px 16px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+      font: inherit; text-align: left; background: var(--bg-panel); border: 0;
+    }
+    button.s-tile { cursor: pointer; }
+    button.s-tile:hover { background: var(--bg-surface); }
+    button.s-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; } /* the strip cuts what is outside it */
+    .s-tile-label { font-size: 12px; color: var(--text-muted); }
+    .s-tile-value { font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--text-primary); }
+    .s-tile-sub { font-size: 12px; color: var(--text-dim); }
+    .s-tile-sub:empty { display: none; }
+    .s-tile-label, .s-tile-value, .s-tile-sub { max-width: 100%; overflow-wrap: break-word; }
+    .s-tile-error, .s-tile-warning, .s-tile-success, .s-tile-info { box-shadow: inset 0 2px 0 var(--tone); }
+    .s-tile-error   { --tone: var(--status-error); }
+    .s-tile-warning { --tone: var(--status-warning); }
+    .s-tile-success { --tone: var(--status-success); }
+    .s-tile-info    { --tone: var(--status-info); }
+    .s-tile-error .s-tile-label   { color: var(--ink-error); }
     .s-tile-warning .s-tile-label { color: var(--ink-warning); }
-    .s-tile-success { border-color: color-mix(in srgb, var(--status-success) 30%, transparent); }
     .s-tile-success .s-tile-label { color: var(--ink-success); }
-    .s-tile-error   { border-color: color-mix(in srgb, var(--status-error) 35%, transparent); }
-    .s-tile-error .s-tile-label { color: var(--ink-error); }
-    .s-tile-info    { border-color: color-mix(in srgb, var(--status-info) 30%, transparent); }
-    .s-tile-info .s-tile-label { color: var(--ink-info); }
+    .s-tile-info .s-tile-label    { color: var(--ink-info); }
+    .s-tile-error .s-tile-label::before, .s-tile-warning .s-tile-label::before {
+      content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%;
+      background: var(--tone); vertical-align: 1px;
+    }
+    /* Forced colours (the contrast themes of Windows) take every ground and shadow away: draw the lines and the tone again. */
+    @media (forced-colors: active) {
+      .summary-tiles { forced-color-adjust: none; background: CanvasText; border-color: CanvasText; }
+      .s-tile { forced-color-adjust: auto; }
+      .s-tile-error, .s-tile-warning, .s-tile-success, .s-tile-info { border-top: 3px solid; padding-top: 9px; }
+      .s-tile-error .s-tile-label::before, .s-tile-warning .s-tile-label::before { border: 4px solid; box-sizing: border-box; }
+    }
+    /* Two columns. A number too long for half the strip takes a row of its own. */
+    @media (max-width: 600px) {
+      .summary-tiles { width: auto; }
+      .s-tile { flex: 1 1 calc(50% - 1px); min-width: auto; }
+    }
 
-    /* --- Unified status chips (9px geometry) --------------------------------
-       Attention (STALE), origin/routing (full 11-value Origin union), job-kind
-       (fixed 68px) and run-status. status-chips.ts renders these. */
+    /* --- Marks (status-chips.ts) ---------------------------------------------
+       Attention, origin/routing (full 11-value Origin union) and job kind. */
     .dchip {
-      display: inline-flex; align-items: center; gap: 4px;
-      font-size: 9px; font-weight: 700; letter-spacing: 0.5px;
-      padding: 1px 7px; border-radius: 9px; line-height: 1.7;
-      text-transform: uppercase; white-space: nowrap; vertical-align: middle;
+      ${MARK} font-size: 11px;
+      display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;
     }
     /* Attention chip — shown ONLY when something is wrong. */
     .dchip-attn     { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
@@ -517,37 +554,27 @@ ${SITE_NAV_STYLES}
     .dchip-override,
     .dchip-owner    { background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); }
     .dchip-env      { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--ink-info); }
-    /* derived adopts the design's neutral gray (was cyan) — decision from the plan. */
-    .dchip-derived,
-    .dchip-default  { background: var(--tint-neutral); color: var(--text-muted); }
+    /* derived, default and none have no rule: the mark's own grey. */
     .dchip-fallback,
     .dchip-legacy   { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
     .dchip-fixed    { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
-    .dchip-none     { background: var(--tint-neutral); color: var(--text-disabled); }
 
-    /* Job-kind chips (Agents) — fixed 68px, centered. */
+    /* The kind of a job. One width, so that the names after them line up; a kind
+       nobody has named may be wider. */
     .kind-chip {
-      display: inline-flex; align-items: center; justify-content: center;
-      width: 68px; text-align: center; flex-shrink: 0;
-      font-size: 9px; font-weight: 700; letter-spacing: 0.5px;
-      padding: 1px 7px; border-radius: 9px; line-height: 1.7;
-      text-transform: uppercase; white-space: nowrap;
+      ${MARK} font-size: 12px;
+      display: inline-flex; align-items: center; justify-content: center; min-width: 84px; flex-shrink: 0;
     }
     .kind-watcher { background: color-mix(in srgb, var(--status-info) 14%, transparent); color: var(--ink-info); }
-    .kind-task    { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-light); }
+    .kind-task    { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
     .kind-capture { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
     .kind-digest  { background: color-mix(in srgb, var(--status-cyan) 13%, transparent); color: var(--ink-cyan); }
-    /* Remaining AgentKind chips (Agents page). GARDENER→success, EXTRACTOR→warning;
-       chat/research/profile share a quiet neutral (the 4 hue slots above are the
-       design-canonical kinds, error stays reserved for run-status failures). */
+    /* Chat, research, factcheck and profile have no rule: the mark's own grey. No
+       kind is red, which is for a run that failed. */
     .kind-gardener  { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     .kind-extractor { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
-    .kind-chat,
-    .kind-research,
-    .kind-factcheck,
-    .kind-profile   { background: var(--tint-neutral); color: var(--text-muted); }
 
-    /* Run status — 7px colored dot + lowercase text (NOT an uppercase pill).
+    /* Run status — 7px colored dot + lowercase text (not a mark).
        Failure/staleness also tints the text. */
     .run-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-soft); white-space: nowrap; }
     .run-status .run-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-disabled); }
