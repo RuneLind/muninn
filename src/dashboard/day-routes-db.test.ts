@@ -73,7 +73,8 @@ function app(profile: Profile = "default", role?: "user" | "admin", over: Partia
 }
 const isDay = (html: string) => html.includes('<main class="day">');
 const isOldPage = (html: string) => html.includes('data-section="schedules-watchers"');
-const menu = (html: string) => [...(/<nav>[^]*?<\/nav>/.exec(html)?.[0] ?? "").matchAll(/href="(\/(?:status)?)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+/** The page one is on stands in the row and under «More». */
+const menu = (html: string) => [...new Set([...(/<nav [^]*?<\/nav>/.exec(html)?.[0] ?? "").matchAll(/href="(\/(?:status)?)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`))];
 const seed = async (botName: string, day: string, over: Partial<InsertWikiProposalParams> = {}) => {
   const doc = { collection: "videos", docId: `${botName}/${over.targetPath ?? "a"}`, title: `Saved by ${botName}`, url: "https://example.com/a" };
   const row = await insertWikiProposal({ botName, topicKey: `source:${day}${over.targetPath ?? "a"}`, kind: "source", mode: "create", targetPath: "sources/a.md", draft: "", sourceDocs: [doc], status: "draft", ...over });
@@ -91,7 +92,7 @@ test("auth off, summaries served, and a bot with a wiki: `/` is the day and `/st
   expect([isDay(home), isOldPage(home), isDay(status), isOldPage(status)]).toEqual([true, false, false, true]);
   for (const html of [home, status, renderNav("traces")]) expect(menu(html)).toEqual(["/ Today", "/status Status"]);
   expect(home).toContain('href="/" class="nav-link active"');
-  expect(status).toContain('href="/status" class="nav-link active"');
+  expect(status).toContain('href="/status" class="nav-link nav-current active"');
 });
 
 describe("everywhere else `/` is the old page, `/status` too, and the menu as it was", () => {
@@ -180,21 +181,25 @@ test("the state of muninn, and for how long news is kept, come from the database
 describe("the page from the shelf", () => {
   const wikiPage = (bot: string, name: string, created: string, text: string) =>
     writeFileSync(path.join(wikis, bot, "sources", `${name}.md`), `---\ntitle: ${name}\ntype: source\ncreated: ${created}\nurl: https://example.com/${encodeURIComponent(name)}\n---\n\n${text}\n`);
+  /** This test's searches, told by their address: a search goes on behind its page, so one of an earlier test can still come. */
   let asked: string[] = [];
+  let round = 0;
   let gate: Promise<void> = Promise.resolve();
   let open = () => {};
   const search = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     fetch: async (req) => {
-      asked.push(new URL(req.url).search);
+      const url = new URL(req.url);
+      if (url.pathname.startsWith(`/${round}/`)) asked.push(url.search);
       await gate;
       return Response.json({ results: [{ id: "sources/lead.md", relevance: 0.7 }, { id: "sources/older.md", relevance: 0.6 }] });
     },
   });
   afterAll(() => search.stop(true));
-  const on = () => app("default", undefined, { knowledgeApiUrl: `http://127.0.0.1:${search.port}` });
+  const on = () => app("default", undefined, { knowledgeApiUrl: `http://127.0.0.1:${search.port}/${round}` });
   beforeEach(async () => {
     asked = [];
+    round++;
     gate = Promise.resolve();
     __resetWikiCacheForTest();
     for (const bot of ["harbour", "meadow"]) {
@@ -317,11 +322,46 @@ describe("the page from the shelf", () => {
     });
   });
   test("a wiki without a collection, and one that is closed, are not searched", async () => {
+    // Read by now, so a page that searched would wait for the answer.
+    for (const bot of ["harbour", "meadow"]) await daySources.index(path.join(wikis, bot));
     expect(await get("/?day=2026-06-09&bot=meadow", on())).toContain("muninn itself");
     __setReadonlyWikiRootsForTest([path.join(wikis, "harbour")]);
     expect(await get("/?day=2026-06-09", on())).toContain("muninn itself");
     expect(asked).toEqual([]);
   });
+});
+
+/** A run that failed `hoursAgo`, a chat turn unless `over` says another; answers with its trace. */
+async function saveFailed(hoursAgo: number, over: Partial<Parameters<typeof saveSpan>[0]> = {}): Promise<string> {
+  const [id, traceId, startedAt] = [crypto.randomUUID(), crypto.randomUUID(), new Date(Date.now() - hoursAgo * 3_600_000)];
+  await saveSpan({ id, traceId, name: "web_message", kind: "root", botName: "harbour", startedAt, ...over });
+  await getDb()`UPDATE traces SET status = 'error', created_at = ${startedAt} WHERE id = ${id}`;
+  return traceId;
+}
+const failedLines = async () => (await assembleAttention()).items.filter((i) => i.kind === "failed_run");
+
+test("the card «Attention» has the failed runs of the last 24 hours, as the database holds them", async () => {
+  const inside = await saveFailed(23, { botName: "harbour23" });
+  await saveFailed(25, { botName: "harbour25" });
+  expect((await failedLines()).map((i) => [i.text, i.actionHref])).toEqual([["Chat turn (harbour23) failed", `/traces#${inside}`]]);
+});
+
+test("no two lines of failures say the same: one name on two types of watcher is one, and an empty name is none", async () => {
+  const watcher = (hoursAgo: number, type: string, attributes: Record<string, unknown> = {}) =>
+    saveFailed(hoursAgo, { name: `watcher:${type}`, kind: "span", parentId: crypto.randomUUID(), attributes });
+  const news = await watcher(1, "email", { watcherName: "Harbour news" });
+  await watcher(2, "x", { watcherName: "Harbour news" });
+  await watcher(3, "x", { watcherName: "Harbour news" });
+  const unnamed = await watcher(4, "x", { watcherName: "" });
+  await watcher(5, "x");
+
+  const lines = await failedLines();
+  const texts = lines.map((i) => i.text);
+  expect(texts.filter((t, n) => texts.indexOf(t) !== n)).toEqual([]);
+  expect(lines.map((i) => [i.text, i.times, i.actionHref])).toEqual([
+    ['Watcher "Harbour news" (harbour) failed', 3, `/traces#${news}`],
+    ['Watcher "x" (harbour) failed', 2, `/traces#${unnamed}`],
+  ]);
 });
 
 describe("the real sources", () => {

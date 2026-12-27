@@ -23,7 +23,7 @@
  *
  * The client JS in `views/agents-page.ts` is a hand-mirror of `computeCardEta` +
  * `fmtDurationShort` + `estimateIdentity` (it lives inside a template literal and
- * cannot import) — keep the two in sync, exactly like the `kindLabel` mirror.
+ * cannot import) — keep the two in sync.
  */
 
 import type { AgentKind, AgentRun } from "../observability/agent-status.ts";

@@ -28,6 +28,7 @@
  * state-driven — a client-side array is re-rendered on every change. Uses the shared
  * esc() + openSummaryDoc() helpers (all summaries component scripts share one page scope). */
 
+import { MARK } from "../shared-styles.ts";
 import { isSafeLinkHref } from "../../../format/safe-link-href.ts";
 
 export function sumCandidatesStyles(): string {
@@ -154,13 +155,9 @@ export function sumCandidatesStyles(): string {
     /* Origin badge (anthropic / x) — one inbox, two verticals. */
     .candidate-source-badge {
       flex-shrink: 0;
-      padding: 1px 7px;
-      border-radius: 4px;
-      font-size: 10px;
-      letter-spacing: 0.03em;
+      ${MARK} font-size: 11px;
       border: 1px solid var(--border-secondary);
       color: var(--text-soft);
-      background: var(--bg-surface);
     }
     .candidate-source-badge[data-source="x"] {
       color: var(--text-primary);

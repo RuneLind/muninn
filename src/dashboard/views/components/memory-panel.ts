@@ -1,4 +1,6 @@
 /** Memory panel — combined memories + goals master-detail with tag navigation */
+import { SECTION_TITLE } from "../shared-styles.ts";
+
 export function memoryPanelStyles(): string {
   return `
     /* Memory panel filters */
@@ -75,10 +77,7 @@ export function memoryPanelStyles(): string {
       margin-bottom: 20px;
     }
     .mg-scope-bar-label {
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: var(--text-faint);
+      ${SECTION_TITLE}
       margin-bottom: 6px;
     }
     .mg-scope-bar {
@@ -110,10 +109,7 @@ export function memoryPanelStyles(): string {
 
     /* Tag cloud in overview */
     .mg-tag-cloud-label {
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: var(--text-faint);
+      ${SECTION_TITLE}
       margin-bottom: 8px;
     }
     .mg-tag-cloud {

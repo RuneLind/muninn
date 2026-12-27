@@ -288,7 +288,7 @@ export function connectionScript(): string {
           '<div class="md-row-info">' +
             '<div class="md-row-name">' + escapeHtml(u.username || u.userId) + '</div>' +
             '<div class="md-row-meta">' +
-              '<span class="user-platform-badge ' + escapeAttr(platformClass) + '">' + escapeHtml(platform) + '</span>' +
+              '<span class="user-platform-badge ' + escapeAttr(platformClass) + '">' + escapeHtml(platformName(platform)) + '</span>' +
               '<span>' + (u.messageCount || 0) + ' msgs</span>' +
               '<span>' + (u.lastActive ? timeAgo(u.lastActive) : '') + '</span>' +
             '</div>' +

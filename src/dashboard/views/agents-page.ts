@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import {
   tracesPromptModalStyles,
@@ -80,10 +80,9 @@ export async function renderAgentsPage(): Promise<string> {
     .empty-msg { color: var(--text-faint); padding: 18px; text-align: center; font-size: 13px; }
     .err-note { color: var(--ink-warning); font-size: 12px; margin: 8px 0; }
 
-    /* Section / column titles (uppercase eyebrow + count). */
+    /* Section / column titles, each with its count. */
     .zone-title {
-      font-size: 11px; font-weight: 600; letter-spacing: 0.7px; text-transform: uppercase;
-      color: var(--text-soft); margin-bottom: 10px; display: flex; align-items: center; gap: 8px;
+      ${SECTION_TITLE} margin-bottom: 10px; display: flex; align-items: center; gap: 8px;
     }
     .zone-title .zc { color: var(--text-faint); font-weight: 500; font-size: 11px; }
 
@@ -104,8 +103,6 @@ export async function renderAgentsPage(): Promise<string> {
     .run-card.done .pulse-dot::after { opacity: 0; }
 
     .run-top { display: flex; align-items: center; gap: 10px; }
-    /* Job-kind chips are fixed 68px in the lists; inside a card they auto-width. */
-    .run-card .kind-chip { width: auto; }
     .run-elapsed { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-left: auto; }
 
@@ -122,7 +119,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-bar-fill { height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.2s linear; }
     /* Past the estimate: tint the shimmer amber so "running over est." reads at a glance. */
     .run-bar-track.over .shimmer-bar { background: linear-gradient(90deg, transparent, var(--status-warning), transparent); }
-    .run-prog-label { font-size: 11px; color: var(--text-muted); }
+    .run-prog-label { font-size: 12px; color: var(--text-muted); }
     .run-eta { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
     .run-eta.over { color: var(--ink-warning); }
 
@@ -147,8 +144,9 @@ export async function renderAgentsPage(): Promise<string> {
     .un-card, .rf-card { background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 12px; padding: 6px 6px 8px; }
     .un-row { display: flex; align-items: center; padding: 7px 12px; border-radius: 8px; }
     .un-when { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-soft);
-      width: 88px; flex-shrink: 0; text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; }
+      width: 100px; flex-shrink: 0; white-space: nowrap; text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; }
     .un-when.soon { color: var(--ink-success); }
+    .un-when.words { white-space: normal; } /* «queued for next tick», not a time */
     .un-node { position: relative; width: 7px; height: 7px; border-radius: 50%;
       background: var(--border-secondary); flex-shrink: 0; margin-right: 16px; }
     .un-node.soon { background: var(--status-success); }
@@ -239,23 +237,6 @@ export async function renderAgentsPage(): Promise<string> {
       resolving: 'Resolving', drafting: 'Drafting',
       extracting_claims: 'Extracting claims', verifying_claims: 'Verifying claims'
     };
-    // Mirror of the server kindLabel() in dashboard/agents-overview.ts — a new
-    // AgentKind must be added to BOTH. Used for tile subs + running-card titles.
-    var kindLabels = {
-      chat: 'Chat', scheduled_task: 'Task', watcher: 'Watcher',
-      gardener_drain: 'Gardener', capture: 'Capture', research: 'Research',
-      digest: 'Wiki digest', factcheck: 'Fact check', extractor: 'Extractor', profile: 'Profile',
-      work_map: 'Work map', decision_triage: 'Decision triage'
-    };
-    // Raw AgentKind → SHORT chip label; kindChip() (status-chips.ts) uppercases it
-    // and maps to the shared .kind-* palette. Keep in sync with KIND_CHIP_CLASS.
-    var KIND_SHORT = {
-      chat: 'Chat', scheduled_task: 'Task', watcher: 'Watcher',
-      gardener_drain: 'Gardener', capture: 'Capture', research: 'Research',
-      digest: 'Digest', factcheck: 'Factcheck', extractor: 'Extractor', profile: 'Profile',
-      work_map: 'Workmap', decision_triage: 'Triage'
-    };
-    function kindChipFor(kind) { return kindChip(KIND_SHORT[kind] || kind || 'chat'); }
     function isFailed(r) { return /^(error|failed)$/i.test(r.status || ''); }
 
     var selectedBot = '';
@@ -427,7 +408,7 @@ export async function renderAgentsPage(): Promise<string> {
       var runSub = 'idle';
       if (runs.length) {
         var r0 = runs[0];
-        runSub = (kindLabels[r0.kind || 'chat'] || 'Run') + ' · ' + fmtMs(now - r0.startedAt) + ' elapsed';
+        runSub = jobName(r0.kind) + ' · ' + fmtMs(now - r0.startedAt) + ' elapsed';
       }
       var upSub = 'nothing scheduled';
       if (up.length) {
@@ -494,7 +475,7 @@ export async function renderAgentsPage(): Promise<string> {
 
     function runCardHtml(r) {
       var kind = r.kind || 'chat';
-      var name = r.name || kindLabels[kind] || 'Run';
+      var name = r.name || jobName(kind);
       var phase = phaseLabels[r.phase] || r.phase || '';
       // Gardener drain: the card title tracks the live stage ("Drain: Clustering"),
       // while the server-side run name stays the stable "Backlog drain" (Recent).
@@ -551,7 +532,7 @@ export async function renderAgentsPage(): Promise<string> {
       return '<div class="run-card' + (done ? ' done' : '') + '" data-req="' + escapeAttr(r.requestId) + '"' + pacedAttr + '>' +
         '<div class="run-top">' +
           '<span class="pulse-dot"></span>' +
-          kindChipFor(kind) +
+          kindChip(kind) +
           '<span class="run-elapsed" data-elapsed>' + fmtMs(eta.elapsedMs) + '</span>' +
         '</div>' +
         '<div class="run-title" title="' + escapeAttr(name) + '">' + esc(name) + '</div>' +
@@ -698,9 +679,9 @@ export async function renderAgentsPage(): Promise<string> {
           ? '<a class="run-link" href="' + escapeAttr(r.sourcePage) + '">' + esc(r.name) + '</a>'
           : esc(r.name);
         return '<div class="un-row hover-wash">' +
-          '<span class="un-when' + (soon ? ' soon' : '') + '">' + esc(when) + '</span>' +
+          '<span class="un-when' + (soon ? ' soon' : '') + (r.label ? ' words' : '') + '">' + esc(when) + '</span>' +
           '<span class="un-node' + (soon ? ' soon' : '') + '"><span class="un-line"></span></span>' +
-          kindChipFor(r.kind) +
+          kindChip(r.kind) +
           '<span class="un-name">' + nameHtml + '</span>' +
           '<span class="un-bot">' + (r.bot ? esc(r.bot) : '') + '</span>' +
         '</div>';
@@ -721,7 +702,7 @@ export async function renderAgentsPage(): Promise<string> {
       return '<div class="rf-row hover-wash' + (failed ? ' failed' : '') + '">' +
         '<span class="rf-when">' + esc(timeAgo(r.finishedAt)) + '</span>' +
         runStatusChip(dotStatus, '') +
-        kindChipFor(r.kind) +
+        kindChip(r.kind) +
         '<span class="rf-name">' + nameHtml + '</span>' +
         '<span class="rf-bot">' + (r.bot ? esc(r.bot) : '') + '</span>' +
         '<span class="rf-dur">' + esc(dur) + '</span>' +

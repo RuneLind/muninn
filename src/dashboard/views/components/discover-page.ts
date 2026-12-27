@@ -1,5 +1,6 @@
 /** The `/summaries/discover` page's CSS (server-rendered) and its client bundle. */
 
+import { PAGE_TITLE } from "../shared-styles.ts";
 import { makeBundledClientScript } from "./bundle-browser-iife.ts";
 
 export const discoverPageClientScript = makeBundledClientScript("discover-page-browser.ts", import.meta.dir);
@@ -8,7 +9,7 @@ export function discoverPageStyles(): string {
   return `
     .dsc-page { max-width: 1400px; margin: 0 auto; padding: 20px 24px 60px; }
     .dsc-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-    .dsc-head h2 { font-size: 18px; font-weight: 600; color: var(--text-primary); margin: 0; }
+    .dsc-head h2 { ${PAGE_TITLE} margin: 0; }
     .dsc-sub { color: var(--text-muted); font-size: 13px; }
     .dsc-spacer { flex: 1; }
     .dsc-back { color: var(--accent-light); font-size: 13px; }

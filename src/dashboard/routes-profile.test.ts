@@ -249,7 +249,7 @@ describe("the wiki read slice under nais", () => {
 
 describe("the header's links per role", () => {
   const QUIZ = "/wiki?wiki=w&quiz=1";
-  const hrefs = (html: string) => [...(html.match(/<nav>[\s\S]*?<\/nav>/)?.[0] ?? "").matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  const hrefs = (html: string) => [...(html.match(/<nav [\s\S]*?<\/nav>/)?.[0] ?? "").matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 
   test("role user on nais gets Wiki, Chat and, where a served wiki has one, Quiz", () => {
     expect(hrefs(renderNav("chat", { profile: "nais", role: "user", quizHref: QUIZ }))).toEqual(["/wiki", "/chat", "/wiki?wiki=w&amp;quiz=1"]);
@@ -258,8 +258,8 @@ describe("the header's links per role", () => {
 
   test("role user off nais reaches only /chat, so it gets no links", () => {
     const html = renderNav("chat", { profile: "default", role: "user", quizHref: QUIZ });
-    expect(html).not.toContain("<nav>");
-    expect(html).not.toContain("a.nav-link[href=");
+    expect(html).not.toContain("<nav");
+    expect(html).not.toContain('a[href="/wiki"]');
   });
 
   test("admin and auth off keep the operator's links and never get the Quiz link", () => {
@@ -283,11 +283,12 @@ describe("the header's links per role", () => {
     const document = {
       documentElement: { classList: { add: (name: string) => classes.add(name) } },
       addEventListener: (type: string, fn: () => void) => { if (type === "DOMContentLoaded") ready.push(fn); },
+      querySelector: () => null,
       querySelectorAll: (selector: string) =>
-        selector === 'a.nav-link[href="/wiki"]' && wikiHref ? [{ setAttribute: (_: string, value: string) => { wikiHref = value; } }] : [],
+        selector === 'body > header a[href="/wiki"]' && wikiHref ? [{ setAttribute: (_: string, value: string) => { wikiHref = value; } }] : [],
     };
     const storage = { getItem: (key: string) => stored[key] ?? null };
-    new Function("window", "document", "localStorage", "sessionStorage", scripts.join("\n"))({}, document, storage, { getItem: () => null });
+    new Function("window", "document", "localStorage", "sessionStorage", scripts.join("\n"))({ matchMedia: () => ({ addEventListener: () => {} }) }, document, storage, { getItem: () => null });
     for (const fn of ready) fn();
     return { hidden: classes.has(HEADER_HIDDEN_CLASS), wikiHref };
   };

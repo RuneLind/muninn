@@ -36,7 +36,7 @@ export async function renderSummariesDiscoverPage(data: DiscoverPageData): Promi
   </style>
 </head>
 <body>
-  ${renderNav("summaries")}
+  ${renderNav("discover")}
   <div class="dsc-page">
     <div class="dsc-head">
       <h2>Discover</h2>

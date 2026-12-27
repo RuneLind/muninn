@@ -435,18 +435,17 @@ describe("a --status-* token paints marks, never letters", () => {
   });
 });
 
-// Most badges sit on a --tint-*, or on an --island-*, which is dark in every theme.
-describe("letters on a tint or an island", () => {
+// Most badges sit on a --tint-*.
+describe("letters on a tint", () => {
   const pairs = new Set(SOURCES.flatMap(({ text }) =>
     [...text.matchAll(/\{[^{}]*\}/g)].flatMap(([rule]) => {
-      const ground = /background: var\((--(?:tint|island)-[a-z]+)\)/.exec(rule)?.[1];
+      const ground = /background: var\((--tint-[a-z]+)\)/.exec(rule)?.[1];
       const ink = /(?<![\w-])color: (?:var\((--(?:ink|tone)-[a-z]+)|(#[0-9a-f]+))/.exec(rule);
       return ground && ink ? [`${ink[1] ?? ink[2]} on ${ground}`] : [];
     })));
 
   test("are found in the rules", () => {
-    expect([...pairs].filter((p) => p.includes("--tint-")).length).toBeGreaterThan(5);
-    expect([...pairs].filter((p) => p.includes("--island-")).length).toBeGreaterThan(3);
+    expect(pairs.size).toBeGreaterThan(5);
   });
 
   for (const { id, tokens } of THEME_SETS) {

@@ -1,18 +1,12 @@
 /** Scheduled tasks panel — data setter only (rendering handled by automation-panel.ts) */
+import { MARK } from "../shared-styles.ts";
+
 export function tasksPanelStyles(): string {
   return `
-    .task-badge {
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-weight: 600;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
+    .task-badge { ${MARK} font-size: 11px; }
     .task-badge.reminder { background: var(--tint-info); color: var(--ink-info); }
     .task-badge.briefing { background: var(--tint-magenta); color: var(--ink-magenta); }
     .task-badge.custom { background: var(--tint-warning); color: var(--ink-warning); }
-    .task-badge.disabled { background: var(--tint-neutral); color: var(--text-faint); }
   `;
 }
 

@@ -276,7 +276,7 @@ async function openedPage(config: object, second?: object) {
   };
   const press = (n: number) => (document.querySelector(`[data-days="${n}"]`) as unknown as HTMLButtonElement).click();
   return {
-    first: await shown(() => new Function("document", "fetch", script)(document, (url: string) => get(url).finally(() => void landed++))),
+    first: await shown(() => new Function("window", "document", "fetch", script)({}, document, (url: string) => get(url).finally(() => void landed++))),
     days: (n: number) => shown(() => press(n)),
     /** Asks for a period whose read stays out until the returned function lets it land, or fail. */
     slow(n: number) {

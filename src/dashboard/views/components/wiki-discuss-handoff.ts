@@ -378,20 +378,27 @@ export function initDiscussHandoff(d: DiscussHandoffDeps): void {
 export function discussHandoffStyles(): string {
   return `
     .wiki-bc-handoff {
-      flex-shrink: 0; padding: 4px 11px; border-radius: 999px;
+      anchor-name: --ask-claude; flex-shrink: 0; padding: 4px 11px; border-radius: 999px;
       background: transparent; color: var(--text-secondary);
       border: 1px solid var(--border-primary);
       font-size: 12px; font-weight: 600; line-height: 1; cursor: pointer; font-family: inherit;
     }
     .wiki-bc-handoff:hover { background: var(--tint-neutral); color: var(--text-primary); }
     ${DISCUSS_TEXT_HIDDEN.split(", ").map((sel) => `.${READING_CLASS} ${sel}`).join(", ")} { display: none !important; }
+    /* Under its button, on whichever of the bar's lines that is. With the button not drawn, or in a browser with no
+       anchors, under the bar's second line. */
     .wiki-handoff-panel {
-      position: fixed; right: 24px; top: 112px; z-index: 40;
+      position: fixed; right: 24px; top: calc(var(--header-h) + 79px); z-index: 40;
       width: min(440px, calc(100vw - 32px)); box-sizing: border-box;
+      bottom: 8px; height: fit-content; max-height: stretch; overflow-y: auto; /* it scrolls where a low window ends */
       padding: 12px; border-radius: 10px;
       background: var(--bg-surface); color: var(--text-primary);
       border: 1px solid var(--border-secondary); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
       font-size: 13px;
+    }
+    /* The condition is needed: a browser with no anchors takes a rule with var() for valid, and then has no top at all. */
+    @supports (top: anchor(--a bottom)) {
+      .wiki-handoff-panel { top: calc(anchor(--ask-claude bottom, calc(var(--header-h) + 77px)) + 2px); }
     }
     .wiki-handoff-panel[hidden] { display: none; }
     .wiki-handoff-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }

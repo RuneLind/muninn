@@ -197,7 +197,7 @@ describe("the page", () => {
     await votedTurn("user-one");
     await getDb()`INSERT INTO traces (trace_id, parent_id, name, attributes) VALUES (${crypto.randomUUID()}, ${crypto.randomUUID()}, 't', ${getDb().json({ toolName: "t", output: "[]" })})`;
     const html = await read("/usage");
-    expect(html).toContain(`<a href="/usage" class="nav-dropdown-item active">Usage</a>`);
+    expect(html).toContain(`<a href="/usage" class="nav-item active" aria-current="page">Usage<`);
     const named = [...html.matchAll(/<table class="us-table" aria-labelledby="([^"]+)"/g)].map((m) => m[1]!);
     expect(named).toEqual(["users-h", "turns-h", "thumbs-down-h", "tools-h"]);
     for (const id of named) expect(html).toContain(`<h2 id="${id}">`);

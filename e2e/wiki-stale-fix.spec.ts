@@ -12,7 +12,7 @@
  *   3. **A lint seed run leaves that card untouched (D19)** and skips, as
  *      claimed, a lint finding on a page the card holds.
  *   4. **The Gardener names the kind (D28)**: the kind filter beside the status
- *      chips, the STALE CHECK tag, and «replaced by group 2» on group 1.
+ *      chips, the «stale check» tag, and «replaced by group 2» on group 1.
  *   5. **Accept writes both pages in one queue section with one `log.md` entry
  *      naming both**, leaves a dangling wikilink already on a page untouched,
  *      and the counts on the rail, the pill, the tab and the home drop to the

@@ -1,34 +1,13 @@
-/** Search page — stats bar showing collection/document/chunk/embedding counts */
-
-export function searchStatsStyles(): string {
-  return `
-    /* Stats Bar */
-    .stats-bar {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      padding: 16px 24px;
-    }
-    .stat-card {
-      background: linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-gradient-end) 100%);
-      border: 1px solid var(--border-primary);
-      border-radius: 10px;
-      padding: 16px;
-    }
-    .stat-value { color: var(--text-primary); font-weight: 700; font-size: 24px; transition: font-size 0.2s; }
-    .stat-value.text-value { font-size: 18px; }
-    .stat-label { color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
-  `;
-}
+/** The numbers of the collections on /search, or of the one that is chosen. */
+import { summaryTilesHtml } from "./summary-tiles.ts";
 
 export function searchStatsHtml(): string {
-  return `
-  <div class="stats-bar" id="statsBar">
-    <div class="stat-card"><div class="stat-value" id="statCollections">-</div><div class="stat-label" id="statCollectionsLabel">Collections</div></div>
-    <div class="stat-card"><div class="stat-value" id="statDocuments">-</div><div class="stat-label">Documents</div></div>
-    <div class="stat-card"><div class="stat-value" id="statChunks">-</div><div class="stat-label">Chunks</div></div>
-    <div class="stat-card"><div class="stat-value" id="statEmbeddings">-</div><div class="stat-label">Embeddings</div></div>
-  </div>`;
+  return summaryTilesHtml("statsBar", [
+    { label: "Collections", value: "-", id: "statCollections", labelId: "statCollectionsLabel" },
+    { label: "Documents", value: "-", id: "statDocuments" },
+    { label: "Chunks", value: "-", id: "statChunks" },
+    { label: "Embeddings", value: "-", id: "statEmbeddings" },
+  ]);
 }
 
 export function searchStatsScript(): string {
@@ -41,7 +20,6 @@ export function searchStatsScript(): string {
       document.getElementById('statCollectionsLabel').textContent = label;
       colValue.textContent = text(first);
       colValue.title = '';
-      colValue.classList.remove('text-value');
       document.getElementById('statDocuments').textContent = text(docs);
       document.getElementById('statChunks').textContent = text(chunks);
       document.getElementById('statEmbeddings').textContent = text(embeddings);
@@ -61,7 +39,6 @@ export function searchStatsScript(): string {
         document.getElementById('statCollectionsLabel').textContent = 'Updated';
         colValue.textContent = formatRelativeTime(d);
         colValue.title = d.toLocaleString();
-        colValue.classList.add('text-value');
       }
     }
 

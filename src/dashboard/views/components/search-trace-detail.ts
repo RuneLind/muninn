@@ -1,3 +1,4 @@
+import { MARK } from "../shared-styles.ts";
 import { STAGE_KEYS, STAGE_NAMES } from "../../../core/search-trace-spans.ts";
 
 /**
@@ -18,9 +19,7 @@ export function searchTraceDetailStyles(): string {
     /* Search trace detail panel */
     .stt-panel { display: flex; flex-direction: column; gap: 14px; }
     .stt-section h5 {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       color: var(--text-dim);
       margin: 0 0 6px;
     }
@@ -40,16 +39,13 @@ export function searchTraceDetailStyles(): string {
 
     /* Chips */
     .stt-chip {
+      ${MARK} font-size: 11px;
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
       background: color-mix(in srgb, var(--accent) 12%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       color: var(--accent-light);
-      white-space: nowrap;
     }
     .stt-chip .stt-chip-type { color: var(--text-dim); font-size: 10px; }
     /* Marker on entity chips that were also re-injected as expansion terms.
@@ -65,10 +61,8 @@ export function searchTraceDetailStyles(): string {
       background: color-mix(in srgb, var(--accent) 18%, transparent);
     }
     .stt-badge {
+      ${MARK} font-size: 11px;
       display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
       background: color-mix(in srgb, var(--status-cyan) 15%, transparent);
       color: var(--ink-cyan);
       border: 1px solid color-mix(in srgb, var(--status-cyan) 30%, transparent);
@@ -104,8 +98,7 @@ export function searchTraceDetailStyles(): string {
     }
     .stt-corrective .stt-corr-q { color: var(--text-soft); }
     .stt-corrective .stt-corr-tag {
-      font-size: 10px; color: var(--text-dim);
-      text-transform: uppercase; letter-spacing: 0.5px;
+      font-size: 12px; color: var(--text-dim);
     }
     .stt-corrective .stt-corr-hints {
       font-size: 12px; color: var(--text-soft);
@@ -290,6 +283,8 @@ export function searchTraceDetailStyles(): string {
       border-bottom: 1px solid var(--border-subtle);
     }
     .stt-cands th {
+      font-size: 12px;
+      padding-right: 2px; /* room for the letters, so that the table is no wider than its numbers need */
       color: var(--text-dim);
       font-weight: normal;
       cursor: pointer;
@@ -691,7 +686,7 @@ export function searchTraceDetailScript(): string {
 
       return '<div class="stt-section">' +
         '<h5>Collection — ' + esc(c.name || '?') + passLabel +
-        ' <span style="color:var(--text-faint);font-weight:normal;text-transform:none;letter-spacing:0">' +
+        ' <span style="color:var(--text-faint);font-weight:normal">' +
           (c.indexer ? 'indexer=' + esc(c.indexer) : '') +
           (c.fetchK != null ? ' · fetchK=' + c.fetchK : '') +
           ' · candidates=' + (c.candidates || []).length +
@@ -961,7 +956,7 @@ export function searchTraceDetailScript(): string {
       if (!strip.segs) return '';
       const totalLabel = timings.total != null ? timings.total : strip.total;
       return '<div class="stt-section">' +
-        '<h5>Timings <span style="color:var(--text-faint);font-weight:normal;text-transform:none;letter-spacing:0">total=' + totalLabel + 'ms</span></h5>' +
+        '<h5>Timings <span style="color:var(--text-faint);font-weight:normal">total=' + totalLabel + 'ms</span></h5>' +
         '<div class="stt-strip">' + strip.segs + '</div>' +
         (strip.legend ? '<div class="stt-strip-legend">' + strip.legend + '</div>' : '') +
       '</div>';

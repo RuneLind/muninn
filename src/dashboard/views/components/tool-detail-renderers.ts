@@ -14,31 +14,27 @@
  *   - Add a regex entry to the dispatcher in `tdrPickRenderer`
  *   - Use the helpers (`tdrPanel`, `tdrSection`, `tdrChip`, `tdrCode`, ...) for visual consistency
  */
+import { MARK } from "../shared-styles.ts";
 
 export function toolDetailRenderersStyles(): string {
   return `
     /* Tool detail panels — generic chrome shared by all renderers */
     .tdr-panel { display: flex; flex-direction: column; gap: 14px; }
     .tdr-section h5 {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       color: var(--text-dim);
       margin: 0 0 6px;
     }
     .tdr-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
     .tdr-chip {
+      ${MARK} font-size: 11px;
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
       background: color-mix(in srgb, var(--accent) 12%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       color: var(--accent-light);
-      white-space: nowrap;
     }
     .tdr-chip .tdr-chip-type { color: var(--text-dim); font-size: 10px; }
     .tdr-chip-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

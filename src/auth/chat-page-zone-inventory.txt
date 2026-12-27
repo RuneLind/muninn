@@ -82,12 +82,16 @@
 /plans | admin-zone |
 /research | admin-zone |
 /search | admin-zone |
+/search/slides | admin-zone |
 /serena | admin-zone |
 /status | admin-zone |    # in the menu only where `/` shows the day
 /summaries | admin-zone |
+/summaries/discover | admin-zone |
+/summaries/prompts | admin-zone |
 /traces | admin-zone |
 /usage | admin-zone |
 /wiki | admin-zone |    # on default; under nais it is a read-slice path (zones.ts WIKI_READ_SLICE_PATHS), user zone
+/wiki/gardener | admin-zone |
 
 ## path suffixes, from `'/a/' + id + '/b'` concatenation
 

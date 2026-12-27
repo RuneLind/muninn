@@ -51,11 +51,18 @@ test.each(["", "?q=", "?q=%20%20"])("an empty query (%p) asks huginn nothing", a
   expect(calls).toEqual([]);
 });
 
+/** The page under the site's header: that names the slides' page on its own account (`site-nav.test.ts`). */
+const body = (html: string) => {
+  const at = html.indexOf("</header>");
+  expect(at).toBeGreaterThan(0);
+  return html.slice(at);
+};
+
 test("the switch between documents and slides is there only where slides are kept", async () => {
   const framesRoot = testTempDirSync(join(tmpdir(), "search-pages-"));
   const app = new Hono();
   registerSearchRoutes(app, CONFIG, { framesRoot });
-  const page = async (path: string) => (await app.request(path)).text();
+  const page = async (path: string) => body(await (await app.request(path)).text());
   const documents = await page("/search");
   expect(documents).not.toContain("/search/slides");
   expect(documents).not.toContain("/api/slides/search");
@@ -78,7 +85,7 @@ test("a profile without the slides' own routes has no page for them and no switc
   mkdirSync(join(framesRoot, "youtube", "aaaaaaaaaaa"), { recursive: true });
   const app = new Hono();
   registerSearchRoutes(app, { ...CONFIG, profile: "nais" }, { framesRoot });
-  const html = await (await app.request("/search")).text();
+  const html = body(await (await app.request("/search")).text());
   expect(html).not.toContain("/search/slides");
   expect(html).not.toContain("/api/slides/search");
   expect((await app.request("/search/slides")).status).toBe(404);

@@ -82,7 +82,7 @@ export function docPanelMenuScript(): string {
       var pop = menu.pop();
       if (btn) btn.addEventListener('click', function(e) {
         // Kept from the Re-run button: document listeners in the bubble phase
-        // (the nav's Tools ▾ click-away, the other menu's click-away) never
+        // (the header menu's click-away, the other menu's click-away) never
         // see this click; the share dialog's capture-phase listener still
         // does. The other menu is closed by open(), not by its click-away.
         e.stopPropagation();

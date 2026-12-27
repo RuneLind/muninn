@@ -4,7 +4,7 @@
  * and the `/agents` run are unit-tested (`wiki-decision-triage-run.test.ts`,
  * `loop-deps.test.ts`, `loop.test.ts`); what only a real server and page hold:
  * a click runs a real model-off pass, the line updates from the run line it wrote
- * into the temp `DECISION_TRIAGE_DIR`, and `/agents` lists the pass as TRIAGE.
+ * into the temp `DECISION_TRIAGE_DIR`, and `/agents` lists the pass as Triage.
  * The disabled state with the pass off is in `wiki-decision-inbox.spec.ts`.
  *
  * Its own muninn, because the pass is on only with `SCHEDULER_ENABLED=true`. So
@@ -95,7 +95,7 @@ test.afterAll(async () => {
   for (const r of roots) await rm(r, { recursive: true, force: true });
 });
 
-test("Run now runs a model-off pass, the line updates from its run line, and /agents lists it as TRIAGE", async ({ page }) => {
+test("Run now runs a model-off pass, the line updates from its run line, and /agents lists it as Triage", async ({ page }) => {
   await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
   const tri = page.locator("#wikiWorkInbox .wiki-wi-tri");
   await expect(tri).toContainText("Triage has not run on this wiki");
@@ -116,6 +116,6 @@ test("Run now runs a model-off pass, the line updates from its run line, and /ag
   await page.goto(`${BASE}/agents`);
   const row = page.locator(".rf-row", { hasText: `Decision triage: ${WIKI}` });
   await expect(row).toHaveCount(1);
-  await expect(row.locator(".kind-chip")).toHaveText("TRIAGE");
+  await expect(row.locator(".kind-chip")).toHaveText("Triage");
   await expect(row).not.toHaveClass(/failed/);
 });

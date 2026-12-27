@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { escHtml } from "./components/escape.ts";
 import type { PromptMatrix, PromptMatrixCell } from "../../summaries/prompt-matrix.ts";
 
@@ -197,7 +197,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
 
     .page-content { max-width: 1100px; margin: 0 auto; padding: 24px; }
     .pm-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
-    .pm-head h2 { font-size: 18px; font-weight: 600; color: var(--text-primary); margin: 0; }
+    .pm-head h2 { ${PAGE_TITLE} margin: 0; }
     .pm-sub { color: var(--text-muted); font-size: 13px; margin: 0 0 16px; }
     .pm-sub a { color: var(--accent-light); }
 
@@ -270,7 +270,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
   </style>
 </head>
 <body>
-  ${renderNav("summaries")}
+  ${renderNav("prompts")}
   <div class="page-content">
     <div class="pm-head">
       <h2>Capture prompts</h2>

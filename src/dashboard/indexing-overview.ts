@@ -182,8 +182,8 @@ export interface IndexingClass {
 
 /** A summary stat tile shipped ready-to-render in the overview payload (the page
  *  maps `tileHtml` over these; the plan puts tile derivation in the pure assembly,
- *  not the client). `tone` drives the attention border + label color per the
- *  shared summary-tiles rule; absent ⇒ neutral. */
+ *  not the client). `tone` is the line on top and the ink of the label, for a
+ *  number that needs attention; absent ⇒ neither. */
 export interface IndexingTile {
   label: string;
   value: string;
