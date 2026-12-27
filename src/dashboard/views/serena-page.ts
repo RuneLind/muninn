@@ -107,7 +107,6 @@ export async function renderSerenaPage(): Promise<string> {
       gap: 4px;
     }
     .status-badge { ${MARK} display: inline-block; font-size: 12px; }
-    .status-badge.stopped { background: color-mix(in srgb, var(--text-disabled) 20%, transparent); color: var(--text-dim); }
     .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); }
     .status-badge.indexing { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
     .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }

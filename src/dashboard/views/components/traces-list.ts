@@ -38,7 +38,6 @@ export function tracesListStyles(): string {
     .backend-cell { font-size: 12px; color: var(--text-muted); }
     .backend-connector { color: var(--accent-light); font-weight: 500; }
     .backend-model { color: var(--text-dim); }
-    .badge-quiet { background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted); }
     /* Work-unit naming on scheduler ticks */
     .badge-unit { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-muted); margin-left: 4px; }
     .tick-hint { color: var(--text-muted); font-size: 11px; margin-left: 6px; }

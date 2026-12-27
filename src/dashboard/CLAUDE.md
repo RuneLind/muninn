@@ -31,7 +31,6 @@ t=$(mktemp); sed -n '<N>p' src/dashboard/reference/notes.md | fold -s -w 2000 > 
 - In new code, run `isValidUuid` before a caller's id reaches a uuid-column `WHERE`, which would otherwise 500.
 - A document deep link is `/search/document/<collection>/<encodeURIComponent(id)>`: the id segment is always encoded, because real ids carry `/`, spaces, `#` and non-ASCII, and naive interpolation truncates at `#`.
 - Text on an `--accent`/`--accent-hover` fill is `var(--on-accent)` or `var(--on-accent-primary)`, never a literal `#fff`: Reading draws dark ink there.
-- A badge that is a dark island in both bases takes an `--island-*` token, not a `--tint-*`: the tints are pale in light.
 - A page sized against the header writes `calc(100vh - var(--header-h))`: it is the header's real height at every width, and 0 when the header is hidden.
 - An SVG takes its theme colours from CSS classes, the house style (`fill: var(--x)` in a rule). No file here writes `var()` in a `fill=` or `stroke=` attribute.
 

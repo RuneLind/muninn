@@ -89,12 +89,11 @@ export function sumJobCardStyles(): string {
       align-items: center;
       gap: 6px;
     }
-    .status-pending { background: color-mix(in srgb, var(--text-dim) 20%, transparent); color: var(--text-dim); }
     .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); --spinner: var(--status-info); }
     .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
     .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); --spinner: var(--status-warning); }
     .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
-    .status-error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--ink-error); }
+    .status-error { background: var(--status-error); color: var(--bg-panel); }
     /* Not a job status the server ever sends — the card's own badge for a
        capture route answering "this video is already in the archive". It is
        terminal and it is not an error, so it takes the info tone rather than

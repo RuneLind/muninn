@@ -88,15 +88,7 @@ const DARK_TOKENS = `
       --tint-cyan: #1a2e3a;
       --tint-neutral: #1a1a1a;
 
-      /* Badges that are a dark island in BOTH bases (pale text on a dark
-         fill): the deadline/quiet mini-badges, the Telegram/Slack platform
-         badges, the GitHub/X watcher badges, and the skeleton shimmer's
-         highlight. A palette may warm them; the bases keep these values. */
-      --island-warning: #3a2a1a;
-      --island-info: #1a2a3e;
-      --island-magenta: #2a1a3e;
-      --island-success: #1a2a1a;
-      --island-neutral: #1a1a2a;
+      /* The skeleton shimmer's highlight, dark in both bases. A palette may warm it. */
       --skeleton-shine: #22222e;
 
       /* Accent text variants */
@@ -226,11 +218,6 @@ const LIGHT_TOKENS = `
       --tint-magenta: #f3e8ff;
       --tint-cyan: #cffafe;
       --tint-neutral: #eceef3;
-      --island-warning: #3a2a1a;
-      --island-info: #1a2a3e;
-      --island-magenta: #2a1a3e;
-      --island-success: #1a2a1a;
-      --island-neutral: #1a1a2a;
       --skeleton-shine: #22222e;
 
       /* Accent text variants */
@@ -303,10 +290,12 @@ export function baseTokenNames(): string[] {
  * The shape of a mark: a small coloured word that says what a row is, its state
  * or where it is from. The own rule of each class starts with it and adds a
  * size, a display and its colours; one with no colour of its own stays grey.
+ * That grey is see-through, so it shows on a panel and on an inset row alike.
+ * A browser prints without grounds, and a solid mark's word is as pale as paper.
  * Not a rule in SHARED_STYLES: the wiki, the chat and the benchmark have classes
  * with the same names. An error is the only solid mark.
  */
-export const MARK = `padding: 1px 8px; border-radius: 4px; font-weight: 500; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; background: var(--tint-neutral); color: var(--text-muted);`;
+export const MARK = `padding: 1px 8px; border-radius: 4px; font-weight: 500; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; print-color-adjust: exact; background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted);`;
 
 /** The title of a page; its size is smaller on a phone (`--page-title` below). */
 export const PAGE_TITLE = `font-size: var(--page-title); font-weight: 650; letter-spacing: -0.015em; line-height: 1.2; color: var(--text-primary); overflow-wrap: break-word;`;
@@ -551,13 +540,10 @@ ${SITE_NAV_STYLES}
     .dchip-override,
     .dchip-owner    { background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); }
     .dchip-env      { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--ink-info); }
-    /* derived adopts the design's neutral gray (was cyan) — decision from the plan. */
-    .dchip-derived,
-    .dchip-default  { background: var(--tint-neutral); color: var(--text-muted); }
+    /* derived, default and none have no rule: the mark's own grey. */
     .dchip-fallback,
     .dchip-legacy   { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
     .dchip-fixed    { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
-    .dchip-none     { background: var(--tint-neutral); color: var(--text-disabled); }
 
     /* The kind of a job. One width, so that the names after them line up; a kind
        nobody has named may be wider. */
@@ -566,18 +552,15 @@ ${SITE_NAV_STYLES}
       display: inline-flex; align-items: center; justify-content: center; min-width: 84px; flex-shrink: 0;
     }
     .kind-watcher { background: color-mix(in srgb, var(--status-info) 14%, transparent); color: var(--ink-info); }
-    .kind-task    { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-light); }
+    .kind-task    { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
     .kind-capture { background: color-mix(in srgb, var(--status-magenta) 16%, transparent); color: var(--ink-magenta); }
     .kind-digest  { background: color-mix(in srgb, var(--status-cyan) 13%, transparent); color: var(--ink-cyan); }
     /* Remaining AgentKind chips (Agents page). GARDENER→success, EXTRACTOR→warning;
-       chat/research/profile share a quiet neutral (the 4 hue slots above are the
-       design-canonical kinds, error stays reserved for run-status failures). */
+       chat, research, factcheck and profile have no rule: the mark's own grey (the
+       4 hue slots above are the design-canonical kinds, error stays reserved for
+       run-status failures). */
     .kind-gardener  { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     .kind-extractor { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
-    .kind-chat,
-    .kind-research,
-    .kind-factcheck,
-    .kind-profile   { background: var(--tint-neutral); color: var(--text-muted); }
 
     /* Run status — 7px colored dot + lowercase text (not a mark).
        Failure/staleness also tints the text. */

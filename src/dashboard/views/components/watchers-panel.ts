@@ -6,10 +6,9 @@ export function watchersPanelStyles(): string {
     .watcher-badge { ${MARK} font-size: 11px; }
     .watcher-badge.email { background: var(--tint-info); color: var(--ink-info); }
     .watcher-badge.calendar { background: var(--tint-magenta); color: var(--ink-magenta); }
-    .watcher-badge.github { background: var(--island-success); color: #4ade80; }
+    .watcher-badge.github { background: var(--tint-success); color: var(--ink-success); }
     .watcher-badge.news { background: var(--tint-warning); color: var(--ink-warning); }
-    .watcher-badge.x { background: var(--island-neutral); color: #8899cc; }
-    .watcher-badge.disabled { background: var(--tint-neutral); color: var(--text-faint); }
+    .watcher-badge.x { background: var(--tint-cyan); color: var(--ink-cyan); }
   `;
 }
 

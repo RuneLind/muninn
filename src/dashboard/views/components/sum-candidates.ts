@@ -158,7 +158,6 @@ export function sumCandidatesStyles(): string {
       ${MARK} font-size: 11px;
       border: 1px solid var(--border-secondary);
       color: var(--text-soft);
-      background: var(--bg-surface);
     }
     .candidate-source-badge[data-source="x"] {
       color: var(--text-primary);

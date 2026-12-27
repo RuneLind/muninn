@@ -10,13 +10,16 @@ function kindChip(kind?: string): string {
 }
 const word = (kind?: string) => />([^<]*)</.exec(kindChip(kind))![1];
 
-test("every kind of job has a name of its own and a colour", () => {
+/** These stay in the grey of the mark: no rule may give them a ground. */
+const GREY = ["chat", "research", "factcheck", "profile"];
+
+test("every kind of job has a name of its own and a colour, but for four that are grey on purpose", () => {
   const names = Object.values(JOB_KINDS).map((k) => k.name);
   expect(new Set(names).size).toBe(names.length);
   for (const [kind, { name, cls }] of Object.entries(JOB_KINDS)) {
     expect(kindChip(kind)).toBe(`<span class="kind-chip ${cls}">${name}</span>`);
     expect(name).toMatch(/^[A-Z][a-z]+( [a-z]+)?$/);
-    expect(SHARED_STYLES).toMatch(new RegExp(`\\.${cls}[,\\s][^}]*\\{ background: `));
+    expect(new RegExp(`\\.${cls}[,\\s][^}]*\\{ background: `).test(SHARED_STYLES), kind).toBe(!GREY.includes(kind));
   }
 });
 

@@ -91,11 +91,8 @@ export function detailPanelStyles(): string {
     }
     .detail-badge { ${MARK} display: inline-block; font-size: 11px; }
     .detail-badge.active { background: var(--tint-success); color: var(--ink-success); }
-    .detail-badge.completed { background: var(--tint-purple); color: var(--accent); }
-    .detail-badge.cancelled { background: var(--tint-neutral); color: var(--text-dim); }
+    .detail-badge.completed, .detail-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
     .detail-badge.enabled { background: var(--tint-success); color: var(--ink-success); }
-    .detail-badge.disabled { background: var(--tint-neutral); color: var(--text-dim); }
-    .detail-badge.personal { background: var(--tint-purple); color: var(--accent); }
     .detail-badge.shared { background: var(--tint-success); color: var(--ink-success); }
 
     .detail-tags {
@@ -245,9 +242,9 @@ export function detailPanelStyles(): string {
       align-items: center;
     }
     .detail-mini-item .mini-badge { ${MARK} font-size: 11px; }
-    .detail-mini-item .mini-badge.deadline { background: var(--island-warning); color: #f0c060; }
-    .detail-mini-item .mini-badge.msgs { background: var(--bg-surface); color: var(--accent-muted); }
-    .detail-mini-item .mini-badge.quiet { background: var(--island-info); color: #60b0f0; }
+    .detail-mini-item .mini-badge.deadline { background: var(--tint-warning); color: var(--ink-warning); }
+    .detail-mini-item .mini-badge.msgs { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
+    .detail-mini-item .mini-badge.quiet { background: var(--tint-info); color: var(--ink-info); }
     .detail-mini-memory {
       padding: 8px 10px;
       background: var(--bg-inset);
@@ -333,7 +330,6 @@ export function detailPanelStyles(): string {
     .overview-event-badge.in { background: var(--tint-info); color: var(--ink-info, #60a5fa); }
     .overview-event-badge.out { background: var(--tint-success); color: var(--ink-success); }
     .overview-event-badge.err { background: var(--status-error); color: var(--bg-panel); }
-    .overview-event-badge.sys { background: var(--tint-neutral); color: var(--text-dim); }
     .overview-event-text {
       flex: 1;
       min-width: 0;

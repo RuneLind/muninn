@@ -223,10 +223,10 @@ export function layoutStyles(): string {
       text-shadow: 0 1px 2px rgba(0,0,0,0.3);
     }
     .user-platform-badge { ${MARK} display: inline-block; font-size: 11px; }
-    .user-platform-badge.telegram { background: var(--island-info); color: #54a9eb; }
+    .user-platform-badge.telegram { background: var(--tint-info); color: var(--ink-info); }
     .user-platform-badge.slack_dm,
     .user-platform-badge.slack_channel,
-    .user-platform-badge.slack_assistant { background: var(--island-magenta); color: #e0a0ff; }
+    .user-platform-badge.slack_assistant { background: var(--tint-magenta); color: var(--ink-magenta); }
 
 
     /* Thread-specific row styles */

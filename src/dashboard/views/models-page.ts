@@ -70,7 +70,7 @@ export async function renderModelsPage(): Promise<string> {
     .bc-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .bc-name { font-size: 15px; font-weight: 600; color: var(--text-primary); }
     .bc-conn {
-      ${MARK} font-size: 11px; color: var(--text-soft); background: var(--bg-surface);
+      ${MARK} font-size: 11px; color: var(--text-soft);
       border: 1px solid var(--border-primary);
     }
     .ghost-btn {

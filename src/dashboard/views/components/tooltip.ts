@@ -31,9 +31,7 @@ export function tooltipStyles(): string {
     }
     .tip-badge { ${MARK} display: inline-block; font-size: 11px; vertical-align: middle; }
     .tip-badge.active { background: var(--tint-success); color: var(--ink-success); }
-    .tip-badge.completed { background: var(--tint-purple); color: var(--accent); }
-    .tip-badge.cancelled { background: var(--tint-neutral); color: var(--text-dim); }
-    .tip-badge.personal { background: var(--tint-purple); color: var(--accent); }
+    .tip-badge.completed, .tip-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
     .tip-badge.shared { background: var(--tint-success); color: var(--ink-success); }
     .tip-preview {
       color: var(--text-soft);

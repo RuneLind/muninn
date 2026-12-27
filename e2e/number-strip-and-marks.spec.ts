@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
-import { contrastOf, token } from "./contrast.ts";
+import { colorParser, paintedMeasure, token } from "./contrast.ts";
 
 /**
  * The number strip, the marks and the page titles, as a browser draws them. A
@@ -121,20 +121,36 @@ const MARKS: Record<string, Mark[]> = {
   "/status": [
     { cls: "ms-badge ms-badge-bot", size: 12, ink: "--ink-warning" }, { cls: "connector-type-badge", size: 12, ink: "--text-muted" },
     { cls: "kind-chip kind-watcher", size: 12, least: 84 },
-    { cls: "detail-badge active", size: 11, ink: "--ink-success" }, { cls: "mini-badge", size: 11, in: "detail-mini-item" },
+    ...["kind-chat", "kind-research", "kind-factcheck", "kind-profile"].map((kind): Mark => ({ cls: `kind-chip ${kind}`, size: 12, ink: "--text-muted", least: 84 })),
+    { cls: "detail-badge active", size: 11, ink: "--ink-success" }, { cls: "detail-badge cancelled", size: 11, ink: "--text-muted" }, { cls: "detail-badge disabled", size: 11, ink: "--text-muted" },
+    { cls: "detail-badge completed", size: 11, ink: "--accent-light" }, { cls: "detail-badge personal", size: 11, ink: "--accent-light" },
+    { cls: "mini-badge", size: 11, in: "detail-mini-item" }, { cls: "mini-badge msgs", size: 11, in: "detail-mini-item", ink: "--accent-light" },
+    { cls: "mini-badge deadline", size: 11, in: "detail-mini-item", ink: "--ink-warning" }, { cls: "mini-badge quiet", size: 11, in: "detail-mini-item", ink: "--ink-info" },
+    { cls: "overview-event-badge sys", size: 11, in: "overview-event", ink: "--text-muted", weight: "600", least: 40 },
     { cls: "overview-event-badge err", size: 11, in: "overview-event", ink: "--bg-panel", weight: "600", least: 40 },
     { cls: "event-badge", size: 11, in: "event type-error", ink: "--bg-panel", weight: "600", least: 40 },
     { cls: "event-badge", size: 11, in: "event type-system", ink: "--ink-warning", weight: "600", least: 40 },
-    { cls: "event-bot", size: 11 }, { cls: "user-platform-badge", size: 11 }, { cls: "slack-platform-badge", size: 11 },
+    { cls: "event-bot", size: 11 }, { cls: "user-platform-badge web", size: 11, ink: "--text-muted" }, { cls: "slack-platform-badge", size: 11 },
+    { cls: "user-platform-badge telegram", size: 11, ink: "--ink-info" }, { cls: "user-platform-badge slack_dm", size: 11, ink: "--ink-magenta" },
     { cls: "task-badge reminder", size: 11, ink: "--ink-info" }, { cls: "watcher-badge news", size: 11, ink: "--ink-warning" },
-    { cls: "watcher-badge", size: 11, ink: "--text-muted" }, { cls: "tip-badge shared", size: 11, ink: "--ink-success" },
+    { cls: "watcher-badge github", size: 11, ink: "--ink-success" }, { cls: "watcher-badge x", size: 11, ink: "--ink-cyan" },
+    { cls: "watcher-badge disabled", size: 11, ink: "--text-muted" }, { cls: "task-badge disabled", size: 11, ink: "--text-muted" },
+    { cls: "tip-badge shared", size: 11, ink: "--ink-success" }, { cls: "tip-badge cancelled", size: 11, ink: "--text-muted" },
+    { cls: "tip-badge completed", size: 11, ink: "--accent-light" }, { cls: "tip-badge personal", size: 11, ink: "--accent-light" },
   ],
   "/agents": [{ cls: "kind-chip kind-task", size: 12, least: 84 }, { cls: "kind-chip", size: 12, ink: "--text-muted", least: 84 }],
-  "/models": [{ cls: "dchip dchip-env", size: 11, ink: "--ink-info" }, { cls: "rt-chip rt-run", size: 11, ink: "--ink-success" }, { cls: "bc-conn", size: 11 }],
+  "/models": [
+    { cls: "dchip dchip-env", size: 11, ink: "--ink-info" }, { cls: "dchip dchip-legacy", size: 11, ink: "--ink-warning" },
+    ...["derived", "default", "none"].map((origin): Mark => ({ cls: `dchip dchip-${origin}`, size: 11, ink: "--text-muted" })),
+    { cls: "rt-chip rt-run", size: 11, ink: "--ink-success" }, { cls: "bc-conn", size: 11 },
+  ],
   "/indexing": [{ cls: "dchip dchip-attn", size: 11, ink: "--ink-warning" }],
-  "/serena": [{ cls: "status-badge running", size: 12, ink: "--ink-success" }, { cls: "status-badge error", size: 12, ink: "--bg-panel" }],
-  "/summaries": [{ cls: "status-badge status-pending", size: 12 }, { cls: "candidate-source-badge", size: 11 }],
-  "/wiki/gardener": [{ cls: "gard-badge badge-source", size: 12, ink: "--ink-warning" }, { cls: "gard-badge badge-group", size: 12, ink: "--text-muted" }],
+  "/serena": [{ cls: "status-badge stopped", size: 12, ink: "--text-muted" }, { cls: "status-badge running", size: 12, ink: "--ink-success" }, { cls: "status-badge error", size: 12, ink: "--bg-panel" }],
+  "/summaries": [{ cls: "status-badge status-pending", size: 12 }, { cls: "status-badge status-error", size: 12, ink: "--bg-panel" }, { cls: "candidate-source-badge", size: 11 }],
+  "/wiki/gardener": [
+    { cls: "gard-badge badge-source", size: 12, ink: "--ink-warning" }, { cls: "gard-badge chip-error", size: 12, ink: "--bg-panel" },
+    ...["badge-group", "chip-draft", "chip-rejected", "chip-delinked"].map((cls): Mark => ({ cls: `gard-badge ${cls}`, size: 12, ink: "--text-muted" })),
+  ],
 };
 
 /** Puts one mark in the page, in the box a script would write it in. */
@@ -187,22 +203,42 @@ test("every kind of job is as wide as the next, with wider letters too", async (
   expect(new Set(await widths())).toEqual(new Set([84]));
 });
 
-test("a solid mark can be read in every theme", async ({ page }) => {
+test("a mark can be read, and is seen as one, in every theme and on paper", async ({ page }) => {
   const themes = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
+  const faults: string[] = [];
   for (const [url, marks] of Object.entries(MARKS)) {
-    const solid = marks.filter((m) => m.ink === "--bg-panel");
-    if (!solid.length) continue;
     await page.goto(url);
-    for (const mark of solid) for (const theme of themes) {
+    const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
+    faults.push(...await page.evaluate(([url, marks, themes, parse, contrast]) => {
+      const faults: string[] = [], bright = ([r, g, b]: number[]) => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      const box = document.createElement("div"), root = document.documentElement;
+      document.body.append(box);
+      for (const [base, palette] of themes) for (const ground of ["--bg-panel", "--bg-inset"]) for (const m of marks) {
+        root.dataset.theme = base;
+        if (palette) root.dataset.palette = palette;
+        else delete root.dataset.palette;
+        box.innerHTML = `<div class="${m.in ?? ""}" style="background: var(${ground})"><span class="${m.cls}">ok</span></div>`;
+        const mark = box.querySelector("span")!, seen = getComputedStyle(mark), where = `${url} .${m.cls} on ${ground}, ${base} ${palette}`;
+        const under = parse(getComputedStyle(mark.parentElement!).backgroundColor), [r, g, b, a] = parse(seen.backgroundColor);
+        const own = [r, g, b].map((v, i) => v * a + under[i]! * (1 - a)), apart = Math.max(...own.map((v, i) => Math.abs(v - under[i]!)));
+        const ratio = contrast(mark, false, false);
+        if (ratio < 4.5) faults.push(`${where}: its word has ${ratio.toFixed(2)}`);
+        if (apart < 12) faults.push(`${where}: its ground is ${apart.toFixed(0)} from the one under it`);
+        if (base === "light" && m.ink !== "--bg-panel" && bright(own) < bright(parse(seen.color))) faults.push(`${where}: darker than its word`);
+      }
+      box.remove();
+      return faults;
+    }, [url, marks, themes, parse, contrast] as const));
+    // A browser prints without grounds, and the word of a solid mark is as pale as paper.
+    await page.emulateMedia({ media: "print" });
+    for (const mark of marks.filter((m) => m.ink === "--bg-panel")) {
       await put(page, mark);
-      await page.evaluate(([base, palette]) => {
-        document.documentElement.dataset.theme = base;
-        if (palette) document.documentElement.dataset.palette = palette;
-        else delete document.documentElement.dataset.palette;
-      }, theme);
-      expect(await contrastOf(page.locator("#probe span")), `${url} .${mark.cls} in ${theme.join(" ")}`).toBeGreaterThanOrEqual(4.5);
+      const kept = await page.locator("#probe span").evaluate((e) => getComputedStyle(e).printColorAdjust);
+      if (kept !== "exact") faults.push(`${url} .${mark.cls}: no ground on paper (${kept})`);
     }
+    await page.emulateMedia({ media: null });
   }
+  expect(faults).toEqual([]);
 });
 
 test("a page's title has one size, and is whole on a small phone", async ({ page }) => {

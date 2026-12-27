@@ -173,7 +173,7 @@ export function overviewSectionStyles(): string {
     .event-timing { font-size: 10.5px; color: var(--text-faint); font-family: ui-monospace, Menlo, monospace;
       margin-top: 2px; }
     .event-timing .t-val { color: var(--accent-muted); }
-    .event-bot { ${MARK} font-size: 11px; color: var(--text-faint);
+    .event-bot { ${MARK} font-size: 11px;
       background: color-mix(in srgb, var(--status-warning) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-warning) 15%, transparent);
       height: fit-content; }

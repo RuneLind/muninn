@@ -7,7 +7,6 @@ export function tasksPanelStyles(): string {
     .task-badge.reminder { background: var(--tint-info); color: var(--ink-info); }
     .task-badge.briefing { background: var(--tint-magenta); color: var(--ink-magenta); }
     .task-badge.custom { background: var(--tint-warning); color: var(--ink-warning); }
-    .task-badge.disabled { background: var(--tint-neutral); color: var(--text-faint); }
   `;
 }
 

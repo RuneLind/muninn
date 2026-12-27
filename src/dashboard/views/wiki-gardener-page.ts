@@ -328,17 +328,14 @@ export async function renderWikiGardenerPage(opts?: {
     /* Outlined, in the accent: the warning fill is the stale status chip's, and a kind tag is not a status. */
     .badge-stale-check { background: transparent; color: var(--accent-light); box-shadow: inset 0 0 0 1px var(--accent); }
     .gard-filter-sep { width: 1px; align-self: stretch; background: var(--border-secondary); margin: 2px 6px; }
-    .badge-group { background: var(--tint-neutral); color: var(--text-muted); }
     .badge-create { background: var(--tint-success); color: var(--ink-success); }
     .badge-update { background: var(--tint-info); color: var(--ink-info); }
-    .chip-draft { background: var(--tint-neutral); color: var(--text-muted); }
     .chip-approved { background: var(--tint-info); color: var(--ink-info); }
     .chip-applied { background: var(--tint-success); color: var(--ink-success); }
-    .chip-rejected { background: var(--tint-neutral); color: var(--text-dim); }
     .chip-stale { background: var(--tint-warning, var(--tint-neutral)); color: var(--ink-warning, var(--text-muted)); }
-    .chip-error { background: var(--tint-magenta); color: var(--ink-magenta); }
+    .chip-error { background: var(--status-error); color: var(--bg-panel); }
     .chip-unresolved { background: color-mix(in srgb, var(--status-warning, #d0a000) 16%, transparent); color: var(--ink-warning, #d0a000); cursor: help; }
-    .chip-delinked { background: var(--tint-neutral); color: var(--text-muted); cursor: help; }
+    .chip-delinked { cursor: help; }
 
     .gard-body { padding: 14px 18px; }
     .gard-section-label { ${SECTION_TITLE} margin: 4px 0 8px; }
