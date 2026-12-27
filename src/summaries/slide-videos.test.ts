@@ -225,6 +225,66 @@ test("searches so rare that each one asks huginn again: the wiki is asked at the
   expect(await search("a", 30)).toEqual(["a=List", "5/2"]);
 });
 
+test("a new video before each rare search: the wiki is not read for a title that huginn was not asked for", async () => {
+  const { huginn, search } = byHand();
+  expect(await search("a")).toEqual(["", "1/0"]);
+  await huginn("a=List");
+  expect(await search("ab", 30)).toEqual(["a=List", "2/0"]);
+  await huginn("a=List b=List");
+  expect(await search("abc", 30)).toEqual(["a=List b=List", "3/0"]);
+});
+
+test("a new video while huginn's list is still good waits for the next list, and then for the wiki", async () => {
+  const { huginn, wiki, search } = byHand();
+  await search("a");
+  await huginn("a=List");
+  expect(await search("ab", 1)).toEqual(["a=List", "1/0"]);
+  expect(await search("ab", 8)).toEqual(["a=List", "1/0"]);
+  expect(await search("ab", 1)).toEqual(["a=List", "2/0"]);
+  await huginn("a=List");
+  expect(await search("ab")).toEqual(["a=List", "2/1"]);
+  await wiki("b=Page");
+  expect(await search("ab")).toEqual(["a=List b=Page", "2/1"]);
+});
+
+test("a rare search for other videos in between: the wiki is still asked for a title that huginn did not have", async () => {
+  const { huginn, search } = byHand();
+  await search("b");
+  await huginn("a=List");
+  expect(await search("a", 30)).toEqual(["a=List", "2/0"]);
+  await huginn("a=List");
+  expect(await search("b", 30)).toEqual(["", "3/1"]);
+});
+
+test("a title that the wiki was asked for already is asked of huginn first when its list is old", async () => {
+  const { huginn, wiki, search } = byHand();
+  await search("ab");
+  await huginn("a=List");
+  expect(await search("ab")).toEqual(["a=List", "1/1"]);
+  await wiki("c=Page");
+  // It has it by now: the wiki need not be read again.
+  expect(await search("ab", 11)).toEqual(["a=List", "2/1"]);
+  await huginn("a=List b=List");
+  expect(await search("ab", 11)).toEqual(["a=List b=List", "3/1"]);
+});
+
+test("two searches at once for different videos: both have the title that only the wiki has", async () => {
+  const { huginn, wiki, search } = byHand();
+  expect(await Promise.all([search("a"), search("b")])).toEqual([["", "1/0"], ["", "1/0"]]);
+  await huginn("c=List");
+  expect(await Promise.all([search("a"), search("b")])).toEqual([["", "1/1"], ["", "1/1"]]);
+  await wiki("a=Page b=Page");
+  expect(await Promise.all([search("a"), search("b")])).toEqual([["a=Page", "1/1"], ["b=Page", "1/1"]]);
+});
+
+test("the search that waited for huginn asks the wiki at once, but not for a title that came meanwhile", async () => {
+  for (const [says, shown, wiki] of [["a=List b=List", "a=List b=List", 0], ["a=List", "a=List b=Page", 1]] as const) {
+    const list = async () => (await Bun.sleep(1), { byCollection: { youtube: listed(says) }, errors: [] }) as unknown as Listing;
+    const { videos, calls } = setup({ waitMs: 60_000, list, pages: async () => listed("b=Page") });
+    expect([await shownBy(videos, "ab"), calls]).toEqual([shown, { list: 1, wiki }]);
+  }
+});
+
 test("two searches at once and a late huginn: it is asked once, and the wiki by none of them", async () => {
   const { huginn, search } = byHand();
   expect(await Promise.all([search("ab"), search("ab")])).toEqual([["", "1/0"], ["", "1/0"]]);

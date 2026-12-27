@@ -59,12 +59,13 @@ export function slideVideosDeps(knowledgeApiUrl: string, bot: () => { name: stri
 
 /**
  * Returns a function that gives what is known of these videos. It never throws.
- * huginn is asked first, and the wiki only when huginn has finished and lacks one:
- * reading a wiki holds the whole process. The first search waits for both for
- * two seconds in all from `since`, when it began on the clock of `now`.
+ * huginn is asked first, and the wiki only for a title that huginn was asked for
+ * and does not have: reading a wiki holds the whole process. The first search
+ * waits for both for two seconds in all from `since`, when it began on the clock
+ * of `now`.
  */
 export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number) => Promise<SlideVideos> {
-  /** By collection. One that gives no video keeps what it gave before: huginn may not have read it yet. */
+  /** By collection. One that gives no video keeps what it gave before: huginn may just not have been able to read its list. */
   const lists = new Map<string, Found[]>();
   const huginn = kept(async () => {
     const { byCollection, errors } = await list();
@@ -95,20 +96,26 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
   }, now);
 
   let until: number | null = null;
-  /** The last search lacked a title while huginn was at work. */
-  let late = false;
+  /** The titles that huginn was asked for. A new one is not among them while the list from before it is still good. */
+  const asked = new Set<string>();
+  /** huginn was asked after the wiki was. */
+  let huginnLast = false;
   return async (keys, since = now()) => {
     const wanted = [...keys];
     if (wanted.length === 0) return new Map();
-    const lacks = () => wanted.some((key) => !huginn.videos().has(key));
-    // When huginn has finished since. Were it asked again first, rare searches would never get to the wiki.
-    if (late && !huginn.loading() && lacks()) wiki.ask();
+    const hasNot = () => !huginn.loading() && wanted.some((key) => asked.has(key) && !huginn.videos().has(key));
+    // Before huginn is asked again: otherwise it would be at work at each rare search, and the wiki never asked.
+    if (huginnLast && hasNot()) wiki.ask();
     huginn.ask();
+    if (huginn.loading()) {
+      huginnLast = true;
+      for (const key of wanted) asked.add(key);
+    }
     // From the first search. After that nobody waits, whatever became of it.
     until ??= since + waitMs;
     await inTime(huginn.loading(), until - now());
-    late = huginn.loading() !== null && lacks();
-    if (!late && lacks()) {
+    if (hasNot()) {
+      huginnLast = false;
       wiki.ask();
       await inTime(wiki.loading(), until - now());
     }
