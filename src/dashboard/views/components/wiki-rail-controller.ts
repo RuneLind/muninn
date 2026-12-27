@@ -19,10 +19,11 @@ import { escHtml as esc } from "./escape.ts";
 import { seriesEditable } from "./wiki-readonly-client.ts";
 import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
-import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
-import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords } from "./wiki-effort-rail.ts";
+import { workMapSettledSet, type IndexCoverage } from "./wiki-start-cards.ts";
+import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseEarlierChip, parseRailTab, type EarlierChip, type RailTab } from "./wiki-effort-rail.ts";
+import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railPreviewLineHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
-import { effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
+import { earlierInHtml, effortHeadingHtml, effortProse, previewHeadingHtml, railEffortById, railEffortOfPage, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
 import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 import { effortSeriesHtml, seriesCensusText, shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
@@ -39,6 +40,7 @@ import {
   isFoldOpen,
   normalizeFoldKey,
   isPinnedRelPath,
+  LATEST_ROWS_STEP,
   pairedByWhy,
   railMemberWhy,
   railSectionsVisible,
@@ -58,6 +60,8 @@ import { railTypeIconHtml } from "./wiki-type-icon.ts";
 import {
   readFolds,
   readPins,
+  readRailTab,
+  writeRailTab,
   toggleFolded,
   togglePinned,
   readThreadPin,
@@ -92,7 +96,7 @@ import {
 } from "./wiki-work-group-record.ts";
 import type { WorkGroupEvidenceToggles, WorkGroupStop } from "./wiki-work-group-prefs.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
-import { findPageByName, findPageByRelPath, isActivePage } from "./wiki-nav.ts";
+import { findPageByName, findPageByRelPath, isActivePage, normalizeRel } from "./wiki-nav.ts";
 import {
   connectionTypeOrder,
   displayTitleOf,
@@ -130,10 +134,11 @@ import {
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
-import { effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEffortsIndex } from "./wiki-work-map-cache.ts";
+import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
-import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
+import { hasStartSide } from "./wiki-start-side.ts";
+import { getCurrentName, getRevealOnRender, getWorkMapRunAt, getWorkMapSlim, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
 
 /** What the rail reads and calls on the shell, read live through a function so a
  *  value the shell reassigns is never a stale copy. A member marked `relayed:` is
@@ -618,6 +623,25 @@ const workSessionsOpen = new Set<string>();
 let workBounds: WorkBoundaries | null = null;
 /** The Work threads cards the last render drew: the card ⋯ reads them. */
 let workCardsDrawn: readonly RailWorkCard[] = [];
+/** The rail tab this reader chose on this wiki (plan `muninn-wiki-rail-tabs`,
+ *  PR 1), read at boot and written on a tab click; drawn only in effort mode. */
+let railTab: RailTab = "efforts";
+/** How many Latest rows draw; each «Show more» adds `LATEST_ROWS_STEP`. Per
+ *  page load, never stored. */
+let latestLimit = LATEST_ROWS_STEP;
+/** The same for the Earlier tab's «Not in an effort». */
+let noEffortLimit = LATEST_ROWS_STEP;
+/** The Earlier tab's chip (PR 3): All again whenever the tab is left or the list
+ *  is no longer placed, or the preview it shows is gone; never stored. */
+let earlierChip: EarlierChip = "all";
+/** The preview's headings this tab closed, by effort id. They start open, and
+ *  nothing of a preview is stored. */
+const previewFolded = new Set<string>();
+/** The tab row last painted, so a repaint that changes nothing keeps its
+ *  buttons (and the focus on one). */
+let tabRowPainted = "";
+/** Whether the last paint drew tabs, and the first tab's word for the D15 line. */
+let tabsThemes = false;
 
 /** Document focus: the only state in which a render may write the pin. */
 function tabHasFocus(): boolean {
@@ -875,6 +899,8 @@ let restoringRailFocus = false;
  *  threads) can land while a rail control holds focus. A handler that focuses
  *  something after its own render still wins. */
 export function renderList(cause: "storage" | "local" = "local"): void {
+  // The first page's panel opens pages before the list has come: no «0 / 0» for a list nobody has.
+  if (hasStartSide() && !deps.pagesRefresh.bootRendered) return;
   deps.resetStaleRailPainted();
   paintEffortsToggle();
   const mode = deps.sortMode();
@@ -910,6 +936,18 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   workBounds = bounds;
   // The input assembly is `railInputFor` (`wiki-rail-input.ts`), shared with the
   // work replay.
+  // Built only when it can be used: the mode on, and no query (a search
+  // flattens every group).
+  const efforts = setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null);
+  const earlier = efforts ? railEarlierNow(deps.allPages()) : null;
+  setRailEarlierEfforts(earlier?.earlier ?? null, earlier?.within ?? null);
+  // The chips go with the mark. `efforts` is null under a search: that keeps one.
+  if (efforts && !earlier?.placed) earlierChip = "all";
+  const preview = efforts && earlier?.placed ? railPreviewNow(deps.allPages()) : null;
+  if (efforts && !preview) {
+    previewFolded.clear();
+    if (earlierChip === "preview") earlierChip = "all";
+  }
   const railInput = railInputFor(
     {
       allPages: deps.allPages(),
@@ -917,12 +955,16 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       activityWeights: deps.activityWeights(),
       workedGate: deps.workedGate(),
       work: deps.workFacts(),
-      // Built only when it can be used: the mode on, and no query (a search
-      // flattens every group).
-      efforts: setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null),
-      // X1: a failed GET is not retried for this run time, so the rail draws
-      // Work threads instead of waiting for it.
+      efforts,
+      earlier,
+      earlierError: !!efforts && !!drawnWorkMap()?.body.earlierError,
+      preview,
+      previewError: !!efforts && !!drawnWorkMap()?.body.earlierPreviewError,
+      // X1: no repaint retries a failed GET, so with no body of this run to draw
+      // the rail draws Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
+      mapRunAtMs: getWorkMapRunAt(),
+      slim: getWorkMapSlim(),
     },
     {
       mode,
@@ -937,6 +979,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       openFolds,
       openRelPath: deps.currentRelPath() || undefined,
       threadPin: threadPin.held,
+      tab: railTab,
+      latestLimit: railTab === "earlier" ? noEffortLimit : latestLimit,
+      earlierChip,
+      previewFolded,
       workGroup: {
         stop: groupPrefs.stop,
         evidence: groupPrefs.evidence,
@@ -952,7 +998,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   workCardsDrawn = railInput.threads ?? [];
   const rail = buildRail(railInput);
   // The ACTIVITY heading's lens switch and «?» draw only while a fold does (D7).
-  const foldsDraw = setRailFoldsDrawn(rail.entries.some((x) => x.kind === "effort"));
+  // In a tab the head carries them whatever the tab draws (rail tabs PR 1).
+  const foldsDraw = setRailFoldsDrawn(!!rail.tabs || rail.entries.some((x) => x.kind === "effort"));
+  tabsThemes = !!rail.tabs?.themes;
+  // «Collapse all» shows while a fold the reader can close is open.
+  const collapsible = rail.entries.some((x) => x.kind === "effort" && !x.folded && !x.forcedOpen);
   // The open page's sessions used to be a section at the head of this rail. They
   // are now rows in the chain under the page title, which is where they have
   // room; `railListHtml` below still owns the empty state, because the rule that
@@ -961,10 +1011,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // Read ONCE per render, not per row: the answer is a fact about the instance
   // and the wiki, and it is the same for all 953 rows.
   const canEditSeries = seriesEditable();
-  // The Needs-you items ✓ on the card for the cached run: an effort fold's ✋
-  // leaves them out, as the effort page does.
-  const effortDone: ReadonlySet<string> = getWorkMapCache() ? workMapDoneSet(getWorkMapCache()!.body.map.runAtMs) : new Set();
-  rail.entries.forEach((entry: RailEntry) => {
+  // The Needs-you items ✓ on the card for the cached run, and those its GitHub
+  // check found done: an effort fold's ✋ leaves them out, as Overview does.
+  const effortDone: ReadonlySet<string> = getWorkMapCache() ? workMapSettledSet(getWorkMapCache()!.body.map) : new Set();
+  const paintEntry = (entry: RailEntry): void => {
     // A WORK-THREAD card's header and its `touched:` line (`wiki-thread-view.ts`).
     if (entry.kind === "thread") {
       html += threadCardHeaderHtml(entry.card, entry.folded, now, movesPersonal(), entry.pages);
@@ -997,6 +1047,44 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     }
     if (entry.kind === "thread-group-end") {
       html += threadGroupEndHtml(entry.foldKey, entry.hidden, entry.context, deps.pageUrlByRelPath, entry.name, workContextOpen.has(entry.foldKey));
+      return;
+    }
+    // The tabs' own entries (plan `muninn-wiki-rail-tabs`, PR 1): none is a
+    // page row, so `#wikiCount` counts none of them.
+    if (entry.kind === "tab-head") {
+      html += railTabHeadHtml(entry, entry.tab === "efforts" && collapsible, railLensControlsHtml(railLens(), railLanguage(), helpPopoverOpen()));
+      return;
+    }
+    if (entry.kind === "elsewhere") {
+      html += railElsewhereHtml(entry, tabsThemes);
+      return;
+    }
+    if (entry.kind === "earlier-chips") {
+      html += railEarlierChipsHtml(entry);
+      return;
+    }
+    if (entry.kind === "preview-line") {
+      html += railPreviewLineHtml(entry);
+      return;
+    }
+    if (entry.kind === "preview-effort") {
+      html += previewHeadingHtml(entry, {
+        href: effortHrefFor(deps.WIKI(), deps.filters, entry.effort.id),
+        forcedWhy: forcedOpenWhy("group"),
+        oneLine: effortProse(entry.effort.oneLine, deps.allPages()),
+      });
+      return;
+    }
+    if (entry.kind === "earlier-error") {
+      html += railEarlierErrorHtml(entry);
+      return;
+    }
+    if (entry.kind === "day") {
+      html += railDayLabelHtml(entry);
+      return;
+    }
+    if (entry.kind === "latest-more") {
+      html += railLatestMoreHtml(entry);
       return;
     }
     // The Pick up strip (plan `muninn-wiki-pick-up`): pointers, never rows.
@@ -1061,6 +1149,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     }
     if (entry.kind === "shelf-label") {
       html += shelfLabelHtml(entry);
+      return;
+    }
+    if (entry.kind === "earlier-in") {
+      html += earlierInHtml(entry, forcedOpenWhy("group"));
       return;
     }
     if (entry.kind === "group" && entry.inEffort) {
@@ -1156,6 +1248,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       html += effortHeadingHtml(entry, now, effortDone, {
         href: effortHrefFor(deps.WIKI(), deps.filters, entry.effort.id),
         forcedWhy: forcedOpenWhy("group"),
+        ...(getWorkMapSlim() ? { slim: true } : {}),
         ...(entry.calm ? { summary: firstSummarySentence(effortProse(entry.effort.takeaway || entry.effort.oneLine, deps.allPages())) } : {}),
       });
       return;
@@ -1360,9 +1453,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       movesFlagHtml(p) +
       (isNew ? `<span class="wiki-new-tag" title="New page">NEW</span>` : "") +
       // The page's role in its effort (D14), on a row inside an open effort fold.
-      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
+      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.preview ? "previewed effort" : entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
       // The Stale check's two numbers (PR 2b, D26), off the summary route.
       deps.railStaleBadge(p.relPath) +
+      // A Latest row's effort (rail tabs PR 1): a chip that opens it in the first tab.
+      (entry.effortChip ? railEffortChipHtml(entry.effortChip, entry.effortChipEarlier) : "") +
       chipSlot;
     const sub = subItems ? `<div class="wiki-list-sub">${subItems}</div>` : "";
     html +=
@@ -1438,6 +1533,15 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       `</div>` +
       sub +
       `</div>`;
+  };
+  rail.entries.forEach((entry: RailEntry) => {
+    const at = html.length;
+    paintEntry(entry);
+    // An open sub-effort's body (rail tabs PR 1): its root element gets
+    // `in-sub`, which indents it with the sub-effort's heading.
+    if ("inSub" in entry && entry.inSub) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-sub ');
+    // …and what «Earlier in this effort» draws one step further (PR 2).
+    if ("inEarlier" in entry && entry.inEarlier) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-earlier ');
   });
   // Scroll restore lives HERE, not at the refresh call site (the `renderBacklog`
   // precedent): every deferred-apply path ends in its caller's own renderList, so
@@ -1484,6 +1588,17 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // The denominator is the POOL, so a hidden retired page is in neither number;
   // the hover is the toggle's own text with the same facet-aware N, in the
   // wiki's own words.
+  // The tab row (rail tabs PR 1), above the list and outside it, so the
+  // scrollbar measures the tab's list alone. Repainted only when it changed.
+  const tabsEl = document.getElementById("wikiRailTabs");
+  if (tabsEl) {
+    const row = rail.tabs ? railTabRowHtml(rail.tabs) : "";
+    if (row !== tabRowPainted) {
+      tabsEl.innerHTML = row;
+      tabRowPainted = row;
+    }
+    tabsEl.hidden = !row;
+  }
   const countEl = document.getElementById("wikiCount")!;
   countEl.textContent = rail.shown + " / " + pool.length;
   if (heldBack) countEl.setAttribute("title", cullToggleText(heldBack));
@@ -1498,18 +1613,70 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   syncEffortPopover();
 }
 
+/** Show a rail tab (plan `muninn-wiki-rail-tabs`, PR 1): remembered per wiki,
+ *  the list from its top. The same tab again changes nothing. */
+function showRailTab(tab: RailTab): void {
+  if (tab === railTab) return;
+  railTab = tab;
+  earlierChip = "all";
+  writeRailTab(deps.WIKI(), tab);
+  renderList();
+  const listEl = document.getElementById("wikiList");
+  if (listEl) listEl.scrollTop = 0;
+}
+
+/** Put an Earlier chip on: the list from its top. */
+function showEarlierChip(chip: EarlierChip): void {
+  if (chip === earlierChip) return;
+  earlierChip = chip;
+  renderList();
+  const listEl = document.getElementById("wikiList");
+  if (listEl) listEl.scrollTop = 0;
+}
+
+/** A Latest row's effort chip: the tab that draws the effort, its fold opened
+ *  (the reader's own stored key, as a click on its heading writes it), its
+ *  heading at the top of the list and focused. `within`: the page is under
+ *  that effort's «Earlier in this effort», which opens too. */
+function jumpToEffort(id: string, tab: RailTab, within: boolean): void {
+  if (!id) return;
+  showRailTab(tab);
+  showEarlierChip("all");
+  const openFold = (group: HTMLElement | null): void => {
+    const fold = group?.querySelector<HTMLElement>("[data-fold-key]");
+    const key = fold?.getAttribute("data-fold-key");
+    if (!key || !group!.classList.contains("folded") || fold!.hasAttribute("disabled")) return;
+    openFolds = toggleFolded(deps.WIKI(), key);
+    renderList();
+  };
+  openFold(effortHeading(id));
+  if (within) openFold(document.querySelector<HTMLElement>(`#wikiList [data-earlier-in="${CSS.escape(id)}"]`));
+  focusEffortHeading(id);
+}
+
+const effortHeading = (id: string) => document.querySelector<HTMLElement>(`#wikiList .wiki-list-group.effort[data-effort="${CSS.escape(id)}"]`);
+
+/** An effort's heading at the top of the list, and focused. */
+function focusEffortHeading(id: string): void {
+  const listEl = document.getElementById("wikiList");
+  const h = effortHeading(id);
+  if (!listEl || !h) return;
+  listEl.scrollTop += h.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+  h.querySelector<HTMLElement>(".wiki-effort-fold")?.focus({ preventScroll: true });
+}
+
 /**
  * Scroll the rail so the open page's row is on screen. A page can hold two rows
  * (an Activity row and its listing row); when either is already wholly visible
  * nothing moves, so a row the reader just clicked stays under the pointer.
  * Scrolls `#wikiList` only — `scrollIntoView` would scroll the page as well.
- * Returns false when the rail has no row for the open page.
+ * Returns that row, or null when the rail has none for the open page.
  */
-function revealActiveRow(flash: boolean): boolean {
+function revealActiveRow(flash: boolean): HTMLElement | null {
   const listEl = document.getElementById("wikiList");
-  if (!listEl) return false;
+  if (!listEl) return null;
   const rows = Array.from(listEl.querySelectorAll<HTMLElement>(".wiki-list-item.active"));
-  if (!rows.length) return false;
+  if (!rows.length) return null;
   const box = listEl.getBoundingClientRect();
   let row = rows.find((r) => rowFullyVisible(box, r.getBoundingClientRect()));
   if (!row) {
@@ -1522,7 +1689,28 @@ function revealActiveRow(flash: boolean): boolean {
     void row.offsetWidth; // restart the animation on a repeat click
     row.classList.add("reveal-flash");
   }
-  return true;
+  return row;
+}
+
+/** Focus the open page's row, or its effort's heading when this tab draws no
+ *  row of it (a pin draws it in another). Rows take no focus of their own, and
+ *  a click on one must not start to: the attribute goes when focus does. A
+ *  window that loses focus sends a blur too, with the row still the active
+ *  element: the attribute stays then, or the row would lose its focus. */
+function focusOpenPage(row: HTMLElement | null): void {
+  if (row) {
+    row.tabIndex = -1;
+    const left = (): void => {
+      if (document.activeElement === row) return;
+      row.removeEventListener("blur", left);
+      row.removeAttribute("tabindex");
+    };
+    row.addEventListener("blur", left);
+    row.focus({ preventScroll: true });
+    return;
+  }
+  const id = railEffortOfPage(normalizeRel(deps.currentRelPath() ?? ""))?.id;
+  if (id) focusEffortHeading(id);
 }
 
 /**
@@ -1536,7 +1724,8 @@ function revealActiveRow(flash: boolean): boolean {
  * renders (`data-pickup` is a rail control `renderList` restores), then moves
  * to the drawing card's fold, the header control a later render restores
  * (`railControlSelector`); the scroll keeps that header and the row in view
- * when both fit. Page rows get no `tabindex`.
+ * when both fit. A page row has a `tabindex` only while it is the open page's
+ * and holds focus (`focusOpenPage`).
  */
 function jumpToPickUp(rel: string): void {
   const page = findPageByRelPath(deps.allPages(), rel);
@@ -1726,9 +1915,16 @@ export function railControlSelector(el: Element | null): string | null {
     // effort repaints the rail.
     "data-effort-link",
     "data-effort-info",
-    // The ACTIVITY heading's lens buttons (by lens) and its «?».
+    // The ACTIVITY heading's lens buttons (by lens) and its «?» (a tab's
+    // head carries them in effort mode), the D15 line, «Show more» and
+    // «Collapse all» (rail tabs PR 1).
     "data-rail-lens",
     "data-rail-help",
+    "data-rail-tab-go",
+    "data-latest-more",
+    "data-rail-collapse",
+    "data-rail-earlier-chip",
+    "data-preview-fold",
     // An areas wiki's window chips (by days), «Without me», Retry and cards
     // (by area id): each repaints the rail (plan muninn-fag-wiki-areas, P4).
     "data-area-window",
@@ -1806,6 +2002,7 @@ export function initRail(d: RailDeps): void {
   });
   pins = readPins(deps.WIKI());
   openFolds = readFolds(deps.WIKI());
+  railTab = readRailTab(deps.WIKI());
   threadPin = threadPinStep({ held: null, known: undefined }, { kind: "boot", stored: readThreadPin(deps.WIKI()) }).state;
   workGroupRec = workGroupRecordStep(
     { held: null, known: undefined, patch: null, failed: false },
@@ -1935,6 +2132,61 @@ export function registerRail(): void {
       focusWorkMenuItem(`[data-work-evidence="${CSS.escape(key)}"]`);
       return;
     }
+    // The tabs' controls in the list (plan `muninn-wiki-rail-tabs`, PR 1).
+    const goBtn = target.closest<HTMLElement>("[data-rail-tab-go]");
+    if (goBtn) {
+      e.preventDefault();
+      showRailTab(parseRailTab(goBtn.getAttribute("data-rail-tab-go")));
+      // The line can name the tab it is in: the chip hides the page's effort.
+      showEarlierChip("all");
+      const row = revealActiveRow(true);
+      // The line is gone. A click a key made (`detail` 0) takes focus along; a
+      // mouse click leaves it, as before.
+      if (e.detail === 0) focusOpenPage(row);
+      return;
+    }
+    const chipBtn = target.closest<HTMLElement>("[data-rail-earlier-chip]");
+    if (chipBtn) {
+      e.preventDefault();
+      showEarlierChip(parseEarlierChip(chipBtn.getAttribute("data-rail-earlier-chip")));
+      return;
+    }
+    const previewFold = target.closest<HTMLElement>("[data-preview-fold]");
+    if (previewFold) {
+      e.preventDefault();
+      const id = previewFold.getAttribute("data-preview-fold")!;
+      if (!previewFolded.delete(id)) previewFolded.add(id);
+      renderList();
+      return;
+    }
+    if (target.closest("[data-latest-more]")) {
+      e.preventDefault();
+      const hadFocus = document.activeElement === target.closest("[data-latest-more]");
+      const rows = () => document.querySelectorAll("#wikiList .wiki-list-item[data-section=\"latest\"]").length;
+      const before = rows();
+      if (railTab === "earlier") noEffortLimit += LATEST_ROWS_STEP;
+      else latestLimit += LATEST_ROWS_STEP;
+      renderList();
+      // Focus the first row the press drew.
+      if (hadFocus) document.querySelectorAll<HTMLElement>("#wikiList .wiki-list-item[data-section=\"latest\"]")[before]?.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
+      return;
+    }
+    if (target.closest("[data-rail-collapse]")) {
+      e.preventDefault();
+      for (const btn of Array.from(document.querySelectorAll<HTMLElement>("#wikiList .wiki-list-group.effort:not(.folded) .wiki-effort-fold:not([disabled])"))) {
+        const key = btn.getAttribute("data-fold-key");
+        if (key) openFolds = toggleFolded(deps.WIKI(), key);
+      }
+      renderList();
+      document.querySelector<HTMLElement>(`#wikiRailTabs [data-rail-tab="${railTab}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const effortJump = target.closest<HTMLElement>("[data-rail-effort-jump]");
+    if (effortJump) {
+      e.preventDefault();
+      jumpToEffort(effortJump.getAttribute("data-rail-effort-jump") ?? "", effortJump.dataset.jumpTab === "earlier" ? "earlier" : "efforts", effortJump.hasAttribute("data-jump-within"));
+      return;
+    }
     // A Pick up row (plan `muninn-wiki-pick-up`): reveal its page in the card
     // that draws it, or open the page when no drawn card does (D12).
     const pickBtn = target.closest<HTMLElement>("[data-pickup]");
@@ -2048,6 +2300,25 @@ export function registerRail(): void {
     // pre-existing and unrelated to pins. Bounded, and only on a render that
     // already repaints the list.
     paintPinState();
+  });
+  // The tab row (rail tabs PR 1): a click shows that tab; ← → move between
+  // the tabs, as a tablist's keys do, and show the one they land on.
+  const tabsEl = document.getElementById("wikiRailTabs");
+  tabsEl?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest?.("[data-rail-tab]");
+    if (!btn) return;
+    e.preventDefault();
+    showRailTab(parseRailTab(btn.getAttribute("data-rail-tab")));
+  });
+  tabsEl?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const btns = Array.from(tabsEl.querySelectorAll<HTMLElement>("[data-rail-tab]"));
+    const at = btns.findIndex((b) => b === document.activeElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const next = btns[(at + (e.key === "ArrowRight" ? 1 : btns.length - 1)) % btns.length]!;
+    showRailTab(parseRailTab(next.getAttribute("data-rail-tab")));
+    tabsEl.querySelector<HTMLElement>(`[data-rail-tab="${railTab}"]`)?.focus();
   });
   (document.getElementById("wikiSearch") as HTMLInputElement).addEventListener("input", (e) => {
     deps.filters.q = (e.target as HTMLInputElement).value;

@@ -56,6 +56,40 @@ describe("closeCardEdit", () => {
     expect(check10(r.content)).toEqual([]);
   });
 
+  describe("an own mix, then the reader's words", () => {
+    const text = page(q("O1"), "<DecisionLog>\n\n- **O1** — Which one?\n\n</DecisionLog>\n");
+    const written = (body: string) => {
+      const r = ok(closeCardEdit(text, "O1", answer({ choice: null, body }), TODAY));
+      expect(stateOf(r.content, "O1")).toEqual({ kind: "decided", decision: "D1" });
+      expect(check10(r.content)).toEqual([]);
+      return /- \*\*D1\*\* — (.*) Rune Lind, 06\.11\.2026\./.exec(r.content)![1]!;
+    };
+    test.each([
+      ["English", "My own mix: Spade · Hose – long\nwe are two", "My own mix: Spade · Hose – long. we are two."],
+      ["Norwegian", "Mitt eget utvalg: Spade · Slange\nvi er to", "Mitt eget utvalg: Spade · Slange. vi er to."],
+      ["no rows", "My own mix: nothing\nwe wait", "My own mix: nothing. we wait."],
+      ["an empty line between, and CRLF", "My own mix: Spade\r\n\r\nwe are two", "My own mix: Spade. we are two."],
+      ["several lines in a row", "My own mix: Spade\nMitt eget utvalg: Slange\nwe are two", "My own mix: Spade. Mitt eget utvalg: Slange. we are two."],
+      ["two lines and no words", "My own mix: Spade\nMy own mix: Hose", "My own mix: Spade. My own mix: Hose."],
+      ["a name that ends in a stop", "My own mix: Spade · Hose etc.\nwe are two", "My own mix: Spade · Hose etc. we are two."],
+      ["a name that ends in a question mark", "My own mix: Spade · Hose?\nwe are two", "My own mix: Spade · Hose? we are two."],
+      ["a name in backticks", "My own mix: Spade · `hose`\nwe are two", "My own mix: Spade · `hose`. we are two."],
+      ["grammar in the words", "My own mix: Spade\nCloses O1", `My own mix: Spade. C${J}loses O1.`],
+    ])("the line ends in a full stop: %s", (_, body, want) => {
+      expect(written(body)).toBe(want);
+    });
+    test.each([
+      ["nothing follows", "My own mix: Spade · Hose", "My own mix: Spade · Hose."],
+      ["only blank lines follow", "My own mix: Spade\n \n", "My own mix: Spade."],
+      ["no own mix", "Take the spade\nwe are two", "Take the spade we are two."],
+      ["the line under other words", "Take this\nMy own mix: Spade\nwe are two", "Take this My own mix: Spade we are two."],
+      ["the lead words with no rows after them", "My own mix:\nthe spade", "My own mix: the spade."],
+      ["the lead words with no colon", "My own mix is best\nwe are two", "My own mix is best we are two."],
+    ])("written as before: %s", (_, body, want) => {
+      expect(written(body)).toBe(want);
+    });
+  });
+
   // Arch review 2026-11-16 F50: the reader prints an entity as typed, and the
   // answer is the owner's prose, never decision-log grammar.
   test("an answer's «Closes O2», & and < show as written and add no chain edge", () => {

@@ -24,6 +24,18 @@
  *   stale edit into a silent overwrite instead of a 409;
  * - a card is repainted the moment its POST settles, whatever the reload does.
  *
+ * A card whose table is drawn as boxes (`question-table-view.ts`) shows what is
+ * chosen from the same record: `answerPicture` is the one place that says
+ * which box is marked and whether a click counts, and `syncPicture` paints it
+ * after every change to the form or the answers, in place, so focus stays.
+ * In a package the boxes have rows to tick as well, and a mix that is no answer
+ * is the first line of the text (`question-package.ts`). The form never holds
+ * both a letter and such a line, however either got there: the box could then
+ * say one thing and the form another. A double click on a row's words selects
+ * a word and changes nothing. A key typed in front of the line or in it would
+ * make it ordinary text, so when the text field gets focus by keyboard or by
+ * script, `placeCaret` moves a caret nobody put there to the text after it.
+ *
  * An admin (the page's `canExport`) gets a Redact control on each answer, with
  * an inline two-step confirm held on the card record (PR 5).
  */
@@ -34,6 +46,16 @@ import {
   type QuestionLabels,
   type QuestionLanguage,
 } from "../../../format/question-labels.ts";
+import {
+  mixRows,
+  NO_ANSWER,
+  openDraft,
+  savedText,
+  toggleRow,
+  withoutMix,
+  type AnswerDraft,
+  type QuestionPackage,
+} from "../../../format/question-package.ts";
 import { codePointLength, parseChoices, QUESTION_ANSWER_MAX } from "../../../format/question.ts";
 import {
   alreadyAnsweredOf,
@@ -56,6 +78,8 @@ import {
   type CardServerState,
 } from "./wiki-answer-card-model.ts";
 import { escHtml as esc } from "./escape.ts";
+import { WIKI_PANEL_OUT_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
+import { focusTick, markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
 
 /** What `/api/wiki/page` says about answers on this wiki (absent ⇒ none). */
 export interface PageAnswersInfo {
@@ -93,10 +117,18 @@ interface CardUi {
   lang: QuestionLanguage;
   L: QuestionLabels;
   choices: string[];
+  /** The rows and prices behind «Choose a package», when the card draws one. */
+  pkg: QuestionPackage | null;
   editing: EditBase | null;
   choice: string | null;
   body: string;
   sending: boolean;
+  /** The viewer's live answer a refused save named, not on screen yet at that
+   *  version. The load that lists it makes the draft its edit
+   *  ({@link adoptDraft}), however many loads fail before it. While `waiting`
+   *  the form stays as off as while the save was out; a failed load gives it
+   *  back ({@link giveFormsBack}). `editing` is null meanwhile. */
+  adopting: (EditBase & { waiting: boolean }) | null;
   message: { text: string; kind: "error" | "warn"; retry?: boolean } | null;
   /** A 409 asked for the newer version: move `editing` onto it on the next load. */
   rebaseOnLoad: boolean;
@@ -109,12 +141,18 @@ interface CardUi {
   carriedFrom: string | null;
   /** Answer ids whose log fold the reader has open. */
   openLogs: Set<string>;
+  /** In the chat's source panel: the card and its answers are shown, and nothing can be answered. */
+  readOnly: boolean;
   /** The viewer may redact (an admin: the page's `canExport`). */
   canRedact: boolean;
   /** The answer whose Redact confirm is open, and whether its request is out. */
   redact: { answerId: string; working: boolean } | null;
   /** What the last paint rendered from, so an unchanged card is left alone. */
   paintedKey: string | null;
+  /** The text field got focus by keyboard or script: {@link placeCaret} is owed. */
+  arrived: boolean;
+  /** Where the person's own caret is in the text field while focus is elsewhere. */
+  ownCaret: { start: number; end: number } | null;
 }
 
 interface CardsCtx {
@@ -198,22 +236,31 @@ export function enhanceAnswerCards(
       lang,
       L: questionLabels(lang),
       choices: parseChoices(section.getAttribute("data-question-choices") ?? undefined),
+      pkg: readPackage(pictureOf(section)),
       editing: null,
       choice: null,
       body: "",
       sending: false,
+      adopting: null,
       message: null,
       rebaseOnLoad: false,
       carried: false,
       carriedFrom: null,
       openLogs: new Set(),
-      canRedact: info.canExport === true,
+      readOnly: wikiPanelFlag(),
+      canRedact: info.canExport === true && !wikiPanelFlag(),
       redact: null,
       paintedKey: null,
+      arrived: false,
+      ownCaret: null,
     };
     ctx.cards.push(ui);
     handles.set(section, handle);
     wireCard(ctx, ui);
+    if (ui.readOnly && ui.server === "open") {
+      const href = `/wiki?wiki=${encodeURIComponent(ctx.wiki)}&relPath=${encodeURIComponent(ctx.relPath)}${section.id ? `#${encodeURIComponent(section.id)}` : ""}`;
+      section.insertAdjacentHTML("beforeend", `<p class="q-elsewhere"><a href="${esc(href)}" target="_blank" ${WIKI_PANEL_OUT_ATTR}>${esc(ui.L.composer.elsewhere)}</a></p>`);
+    }
   }
   void handle.refresh();
   return handle;
@@ -240,19 +287,25 @@ async function loadAnswers(ctx: CardsCtx): Promise<LoadResult> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = (await res.json()) as typeof data;
   } catch {
-    return seq === ctx.loadSeq ? "failed" : "stale";
+    if (seq !== ctx.loadSeq) return "stale";
+    giveFormsBack(ctx);
+    return "failed";
   }
   // A newer request was issued while this one was out: its answer is the
   // newer list, so this one paints nothing.
   if (seq !== ctx.loadSeq) return "stale";
   // A wiki the route says takes no answers: leave the cards as they are.
-  if (data.answerable === false) return "off";
+  if (data.answerable === false) {
+    giveFormsBack(ctx);
+    return "off";
+  }
   ctx.answers = Array.isArray(data.answers) ? data.answers : [];
   rememberCarryTokens(ctx.carryTokens, ctx.answers);
   ctx.loaded = true;
   for (const ui of ctx.cards) {
     if (ui.message?.retry) ui.message = null;
     if (ui.rebaseOnLoad) rebaseEdit(ctx, ui);
+    if (ui.adopting) adoptDraft(ctx, ui, ui.adopting);
     paint(ctx, ui);
   }
   notify(ctx);
@@ -266,6 +319,38 @@ function rebaseEdit(ctx: CardsCtx, ui: CardUi): void {
   const latest = base ? ctx.answers.find((a) => a.answerId === base.answerId) : undefined;
   if (base && latest && latest.version > base.version) ui.editing = { answerId: base.answerId, version: latest.version };
   ui.message = { text: ui.L.composer.conflict, kind: "warn" };
+}
+
+/** The draft becomes an edit of the viewer's live answer, text and choice kept,
+ *  based on the version now on screen; a new answer's when that one is gone. */
+function adoptDraft(ctx: CardsCtx, ui: CardUi, named: EditBase): void {
+  ui.adopting = null;
+  const listed = ctx.answers.find((a) => a.answerId === named.answerId);
+  if (!listed || listed.redacted) return carryDraft(ui, named.answerId);
+  ui.editing = { answerId: listed.answerId, version: listed.version };
+  ui.carried = false;
+  ui.carriedFrom = null;
+  ui.message = { text: ui.L.composer.alreadyAnswered, kind: "warn" };
+}
+
+/** The answer the draft was an edit of is gone: it moves to the new-answer composer. */
+function carryDraft(ui: CardUi, from: string): void {
+  ui.editing = null;
+  ui.rebaseOnLoad = false;
+  ui.carried = true;
+  ui.carriedFrom = from;
+  ui.message = { text: ui.L.composer.editGone, kind: "warn" };
+}
+
+/** The load a refused save waited for brought no list: the form can be changed
+ *  again, with a Retry, and its draft is still owed to the answer named. */
+function giveFormsBack(ctx: CardsCtx): void {
+  for (const ui of ctx.cards) {
+    if (!ui.adopting?.waiting) continue;
+    ui.adopting.waiting = false;
+    ui.message = { text: `${ui.L.composer.alreadyAnswered} ${ui.L.composer.loadFailed}`, kind: "warn", retry: true };
+    paint(ctx, ui, true);
+  }
 }
 
 /** The first load failed: the cards stay read-only, and one quiet line says why. */
@@ -284,7 +369,7 @@ const answersFor = (ctx: CardsCtx, ui: CardUi) =>
 
 /** Where focus is in a card, as a key a repaint can find again. */
 function focusKeyOf(section: HTMLElement, el: Element): string | null {
-  if (el instanceof HTMLTextAreaElement && el.classList.contains("q-text")) return "text";
+  if (isText(el)) return "text";
   if (el instanceof HTMLInputElement && el.type === "radio") return `radio:${el.value}`;
   if (el instanceof HTMLButtonElement) {
     if (el.classList.contains("q-edit")) return `edit:${el.getAttribute("data-answer-id") ?? ""}`;
@@ -322,8 +407,9 @@ function captureFocus(section: HTMLElement): FocusMark | null {
   return { key, start: text ? text.selectionStart : null, end: text ? text.selectionEnd : null };
 }
 
-function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
+function restoreFocus(ui: CardUi, mark: FocusMark | null): void {
   if (!mark) return;
+  const { section } = ui;
   if (mark.key !== "section") {
     const target = Array.from(
       section.querySelectorAll<HTMLElement>("textarea.q-text, input[type=radio], button, details.q-log > summary"),
@@ -332,6 +418,7 @@ function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
       target.focus({ preventScroll: true });
       if (target instanceof HTMLTextAreaElement && mark.start !== null) {
         target.setSelectionRange(mark.start, mark.end ?? mark.start);
+        ui.ownCaret = { start: mark.start, end: mark.end ?? mark.start };
       }
       return;
     }
@@ -340,6 +427,121 @@ function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
   // card holds it.
   section.focus({ preventScroll: true });
 }
+
+/** The form cannot be changed: a save is out, or waits for the list after it. */
+const formBusy = (ui: CardUi) => ui.sending || ui.adopting?.waiting === true;
+
+/** The form holds a draft whatever the list says: it stays, and no Edit is
+ *  offered, since one would put a saved text over it. */
+const holdsDraft = (ui: CardUi) => ui.editing !== null || ui.carried || ui.adopting !== null;
+
+/** The card shows its form: a draft it holds, or a viewer with no answer yet,
+ *  on an open card. */
+const formShown = (ui: CardUi, answers: readonly AnswerWire[]) =>
+  ui.server === "open" && !ui.readOnly && (holdsDraft(ui) || !answers.some((a) => a.mine));
+
+/** The picture of a card's answer table, or null. */
+const pictureOf = (section: HTMLElement) => section.querySelector<HTMLElement>(":scope > .q-body section.qt");
+
+/** Which answer the picture reads, whether it is a saved one, and whether a
+ *  click in the picture changes the form: the form while it is shown, else the
+ *  viewer's newest saved answer, and nothing before the answers have loaded. */
+function answerPicture(ctx: CardsCtx, ui: CardUi): AnswerDraft & { saved: boolean; live: boolean } {
+  if (!ctx.loaded) return { ...NO_ANSWER, saved: false, live: false };
+  const answers = answersFor(ctx, ui);
+  if (formShown(ui, answers)) return { choice: ui.choice, body: ui.body, saved: false, live: !formBusy(ui) };
+  const mine = answers.filter((a) => a.mine && !a.redacted).sort((a, b) => b.createdAt - a.createdAt)[0];
+  return { choice: mine?.choice ?? null, body: mine?.body ?? "", saved: true, live: false };
+}
+
+/** Draw {@link answerPicture} on the card's boxes, in place. */
+function syncPicture(ctx: CardsCtx, ui: CardUi): void {
+  const picture = pictureOf(ui.section);
+  if (!picture) return;
+  const { saved, live, ...answer } = answerPicture(ctx, ui);
+  const choice = ui.pkg ? paintPackage(picture, ui.pkg, answer, live, ui.lang) : answer.choice;
+  picture.classList.toggle("qt-live", live);
+  markAnswer(picture, choice, live, saved ? ui.L.compare.yourAnswer : ui.L.compare.yourChoice);
+  const hint = picture.querySelector<HTMLElement>(".qt-hint");
+  if (!hint) return;
+  hint.hidden = !live;
+  // A row adds its name to the text: a text that got too long is said here too.
+  if (ui.pkg) hint.textContent = overCapText(ui.body, ui.L) || ui.L.package.hint;
+}
+
+/** How much of a text is the own-mix lines it starts with, line breaks included. */
+const mixLength = (pkg: QuestionPackage, body: string) => body.length - withoutMix(pkg, body).length;
+
+const isText = (el: unknown): el is HTMLTextAreaElement => el instanceof HTMLTextAreaElement && el.classList.contains("q-text");
+
+/** Put an answer in the form: the radios and the text. Only the own-mix lines at
+ *  its start ever change, so a caret in the text after them stays by the same
+ *  letter, and one in those lines moves to the text after them. Measured on the
+ *  field's own value: it turns `\r\n` into `\n`. */
+function setForm(ctx: CardsCtx, ui: CardUi, { choice, body }: AnswerDraft): void {
+  ui.choice = choice;
+  checkRadios(ui);
+  const text = ui.section.querySelector<HTMLTextAreaElement>("form.q-composer textarea.q-text");
+  if (text && ui.pkg) {
+    const { selectionStart, selectionEnd, scrollTop } = text;
+    const was = mixLength(ui.pkg, text.value);
+    text.value = body;
+    const now = mixLength(ui.pkg, text.value);
+    if (was > 0 || now > 0) {
+      const moved = (at: number) => now + Math.max(0, at - was);
+      text.setSelectionRange(moved(selectionStart), moved(selectionEnd));
+      text.scrollTop = scrollTop;
+      ui.ownCaret = null;
+    }
+  }
+  ui.body = body;
+  syncComposer(ctx, ui);
+}
+
+/** The text field got focus by keyboard or script: a caret in or before the
+ *  own-mix lines goes to the text after them, on a line of its own, unless it is
+ *  where the person left it. A click in the field places the caret itself. */
+function placeCaret(ctx: CardsCtx, ui: CardUi): void {
+  if (!ui.arrived) return;
+  ui.arrived = false;
+  const text = document.activeElement;
+  if (!ui.pkg || !isText(text) || !ui.section.contains(text)) return;
+  const { selectionStart: start, selectionEnd: end, selectionDirection } = text;
+  const form = openDraft(ui.pkg, { choice: ui.choice, body: text.value });
+  if (start >= mixLength(ui.pkg, form.body)) return;
+  const own = ui.ownCaret?.start === start && ui.ownCaret.end === end;
+  setForm(ctx, ui, form);
+  if (own) text.setSelectionRange(start, end, selectionDirection);
+}
+
+const checkRadios = (ui: CardUi) =>
+  ui.section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = r.value === ui.choice));
+
+/** The typed text without an own mix: what is left when an answer is picked, or
+ *  the choice cleared. */
+const ownText = (ui: CardUi) => (ui.pkg ? withoutMix(ui.pkg, ui.body) : ui.body);
+
+const hasMix = (ui: CardUi) => ui.pkg !== null && mixRows(ui.pkg, ui.body) !== null;
+
+/** A press that moved further than this, in CSS px, was a drag and not a click. */
+const DRAG_PX = 4;
+
+/** What a click means: the answer's box or the row under it, unless the click was
+ *  on a link or another control in it (an explained term is one: a tap shows its
+ *  definition), or `dragged` a text selection there. A selection alone says
+ *  nothing: an older one is still there when Chromium fires `click`. */
+function clickedPart(target: HTMLElement, dragged: boolean): HTMLElement | null {
+  const box = target.closest<HTMLElement>(".qt-answer, [data-qp-row]");
+  if (!box) return null;
+  const control = target.closest("a, button, summary, input, [data-fact], .gl-mark");
+  if (control && box.contains(control) && !control.matches(".qt-pick, .qp-tick")) return null;
+  const sel = dragged && !control ? box.ownerDocument.getSelection() : null;
+  if (sel && !sel.isCollapsed && sel.getRangeAt(0).intersectsNode(box)) return null;
+  return box;
+}
+
+/** A press on a row's words, and not on its tick button. */
+const onRowWords = (target: Element) => target.closest("[data-qp-row]") !== null && target.closest(".qp-tick") === null;
 
 /** Repaint a card from its state. Unless `force`, a card whose answers and
  *  draft state are what it last painted from is left alone. */
@@ -359,22 +561,21 @@ function paint(ctx: CardsCtx, ui: CardUi, force = false): void {
   // never mid-save — the list is what says the answer is gone.
   const editingNow = ui.editing;
   if (editingNow && ctx.loaded && !ui.sending && !answers.some((a) => a.answerId === editingNow.answerId)) {
-    ui.editing = null;
-    ui.rebaseOnLoad = false;
-    ui.carried = true;
-    ui.carriedFrom = editingNow.answerId;
-    ui.message = { text: ui.L.composer.editGone, kind: "warn" };
+    carryDraft(ui, editingNow.answerId);
   }
   const key = JSON.stringify([answers, ui.editing, ui.sending, ui.message, ui.server, ui.redact]);
-  if (!force && key === ui.paintedKey) return;
+  if (!force && key === ui.paintedKey) return syncPicture(ctx, ui);
+  placeCaret(ctx, ui);
   const mark = captureFocus(ui.section);
   renderCard(ui, answers);
   ui.paintedKey = key;
-  restoreFocus(ui.section, mark);
+  syncPicture(ctx, ui);
+  restoreFocus(ui, mark);
 }
 
 function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   const { section, L } = ui;
+  if (ui.pkg) ({ choice: ui.choice, body: ui.body } = openDraft(ui.pkg, ui));
   const state = cardDisplayState(ui.server, answers);
   section.setAttribute("data-answer-state", state);
   section.classList.toggle("q-answered", state === "answered");
@@ -404,7 +605,7 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   const items = answers
     .map(
       (a) =>
-        answerItemHtml(a, L, ui.lang, open && a.mine && !a.redacted && ui.editing === null && !ui.carried && !redactingNow(ui, a.answerId), ui.openLogs.has(a.answerId), {
+        answerItemHtml(a, L, ui.lang, open && !ui.readOnly && a.mine && !a.redacted && !holdsDraft(ui) && !redactingNow(ui, a.answerId), ui.openLogs.has(a.answerId), {
           // Not beside its own open editor: one control per answer at a time.
           can: ui.canRedact && ui.editing?.answerId !== a.answerId,
           confirming: ui.redact?.answerId === a.answerId,
@@ -418,7 +619,7 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   let html = items ? `<div class="q-answers">${items}</div>` : "";
   // The viewer composes a new answer until they have one; after that they edit
   // it. A carried draft keeps its composer whatever else the viewer has.
-  if (open && ui.editing === null && (ui.carried || !answers.some((a) => a.mine))) html += composerHtml(composerView(ui), L);
+  if (ui.editing === null && formShown(ui, answers)) html += composerHtml(composerView(ui), L);
   if (ui.message) {
     const retry = ui.message.retry ? ` <button type="button" class="q-retry">${esc(L.composer.retry)}</button>` : "";
     html += `<p class="q-msg q-msg-${ui.message.kind}" role="${ui.message.kind === "error" ? "alert" : "status"}">${esc(ui.message.text)}${retry}</p>`;
@@ -427,6 +628,8 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   // `.value`, not the escaped text node: a textarea's markup drops a leading newline.
   const text = section.querySelector<HTMLTextAreaElement>("textarea.q-text");
   if (text) text.value = ui.body;
+  // A caret in the field before this one says nothing about this one.
+  ui.ownCaret = null;
 }
 
 /** A redact of this answer is out: it offers no Edit until the redact settles. */
@@ -438,13 +641,15 @@ const composerView = (ui: CardUi) => ({
   editing: ui.editing?.answerId ?? null,
   choice: ui.choice,
   body: ui.body,
-  sending: ui.sending,
+  mix: hasMix(ui),
+  sending: formBusy(ui),
   carried: ui.carried,
 });
 
-/** Refresh the counter, the over-cap line, Clear choice and Save in place,
- *  so typing keeps focus. */
-function syncComposer(ui: CardUi): void {
+/** Refresh the counter, the over-cap line, Clear choice, Save and the picture
+ *  in place, so typing keeps focus. */
+function syncComposer(ctx: CardsCtx, ui: CardUi): void {
+  syncPicture(ctx, ui);
   const form = ui.section.querySelector<HTMLFormElement>("form.q-composer");
   if (!form) return;
   const len = codePointLength(ui.body);
@@ -460,9 +665,9 @@ function syncComposer(ui: CardUi): void {
     over.hidden = text === "";
   }
   const clear = form.querySelector<HTMLButtonElement>("button.q-clear-choice");
-  if (clear) clear.hidden = ui.choice === null;
+  if (clear) clear.hidden = ui.choice === null && !hasMix(ui);
   const save = form.querySelector<HTMLButtonElement>("button.q-save");
-  if (save) save.disabled = ui.sending || !composerCanSave(ui.choice, ui.body);
+  if (save) save.disabled = formBusy(ui) || !composerCanSave(ui.choice, ui.body);
 }
 
 /** Focus the `cls` button of one answer, else the card. */
@@ -544,17 +749,21 @@ function focusIsHereOrNowhere(ui: CardUi): boolean {
 function wireCard(ctx: CardsCtx, ui: CardUi): void {
   const { section } = ui;
   section.addEventListener("input", (e) => {
-    const t = e.target as HTMLElement;
-    if (t instanceof HTMLTextAreaElement && t.classList.contains("q-text")) {
+    const t = e.target;
+    if (isText(t)) {
       ui.body = t.value;
-      syncComposer(ui);
+      // A mix typed by hand counts as one made by clicks: it picks no letter.
+      if (ui.choice !== null && hasMix(ui)) {
+        ui.choice = null;
+        checkRadios(ui);
+      }
+      syncComposer(ctx, ui);
     }
   });
   section.addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement && t.type === "radio" && t.closest("form.q-composer")) {
-      ui.choice = t.value;
-      syncComposer(ui);
+      setForm(ctx, ui, { choice: t.value, body: ownText(ui) });
     }
   });
   // `toggle` does not bubble: listen in the capture phase.
@@ -569,10 +778,88 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     },
     true,
   );
+  // The form before and after the last click on a row's words, until the next
+  // press. When that is the second of a double click, which selects a word, it
+  // puts the form back; the later clicks of the row do nothing. At the press and
+  // not at its click: a press that drags the selection on may get no click.
+  // The browser counts presses by place and time alone, so two rows can share a
+  // series: a press is a later one only when the press before was on its row.
+  let rowClick: { was: AnswerDraft; is: AnswerDraft } | null = null;
+  let pressedRow: Element | null = null;
+  let sameRow = false;
+  const undoRowClick = (e: MouseEvent) => {
+    const last = rowClick;
+    rowClick = null;
+    const target = e.target as Element;
+    const row = target.closest("[data-qp-row]");
+    sameRow = e.detail > 1 && row === pressedRow;
+    pressedRow = row;
+    if (!last || !sameRow || !onRowWords(target) || !answerPicture(ctx, ui).live) return;
+    if (ui.choice === last.is.choice && ui.body === last.is.body) setForm(ctx, ui, last.was);
+  };
+  // Where the mouse went down for the next click; none behind a scripted click.
+  let press: MouseEvent | null = null;
+  // A press ends anywhere on the page, or as a drag or a menu, which send no
+  // mouseup. Only one that ends in the card gets its click here, right after:
+  // that one is forgotten later, the rest at once (Chromium holds timers back
+  // after a mouseup).
+  const PRESS_ENDS = ["mouseup", "dragend", "contextmenu"];
+  const pressEnded = (e: Event) => {
+    const ended = press;
+    const forget = () => { if (press === ended) press = null; };
+    if (e.type === "mouseup" && section.contains(e.target as Node)) setTimeout(forget);
+    else forget();
+    for (const type of PRESS_ENDS) document.removeEventListener(type, pressEnded, true);
+  };
+  section.addEventListener("mousedown", (e) => {
+    press = e;
+    placeCaret(ctx, ui);
+    undoRowClick(e);
+    for (const type of PRESS_ENDS) document.addEventListener(type, pressEnded, true);
+  });
+  // A finger that is down: a long press places the caret and sends no mousedown.
+  let touched: EventTarget | null = null;
+  section.addEventListener("pointerdown", (e) => { touched = e.pointerType === "mouse" ? null : e.target; });
+  for (const type of ["pointerup", "pointercancel"]) section.addEventListener(type, () => { touched = null; });
+  section.addEventListener("focusin", (e) => {
+    if (!ui.pkg || !isText(e.target) || press?.target === e.target || touched === e.target) return;
+    ui.arrived = true;
+    // Not at once: on Tab, WebKit puts the caret at 0 after this event. A key or
+    // a press that comes before the timer places it first (`keydown`, `mousedown`).
+    setTimeout(() => placeCaret(ctx, ui));
+  });
+  section.addEventListener("focusout", (e) => {
+    if (isText(e.target)) ui.ownCaret = { start: e.target.selectionStart, end: e.target.selectionEnd };
+  });
   section.addEventListener("click", (e) => {
+    const dragged = press !== null && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > DRAG_PX;
+    press = null;
+    const part = clickedPart(e.target as HTMLElement, dragged);
+    if (part) {
+      if (!answerPicture(ctx, ui).live) return;
+      const row = part.getAttribute("data-qp-row");
+      if (row === null) setForm(ctx, ui, { choice: part.getAttribute("data-qt-choice"), body: ownText(ui) });
+      else if (ui.pkg) {
+        const words = onRowWords(e.target as Element);
+        if (words && e.detail > 1 && sameRow) return;
+        const was = { choice: ui.choice, body: ui.body };
+        const is = toggleRow(ui.pkg, ui, Number(row), ui.lang);
+        setForm(ctx, ui, is);
+        if (words) rowClick = { was, is };
+      }
+      return;
+    }
     const t = (e.target as HTMLElement).closest<HTMLElement>("button");
     if (!t || !section.contains(t)) return;
-    if (t.classList.contains("q-edit") && !ui.sending) {
+    const need = t.getAttribute("data-qp-need");
+    if (need !== null) {
+      if (!ui.pkg || !answerPicture(ctx, ui).live) return;
+      setForm(ctx, ui, toggleRow(ui.pkg, ui, Number(need), ui.lang));
+      // The line and its button are gone: focus goes to the row it ticked.
+      focusTick(section, need);
+      return;
+    }
+    if (t.classList.contains("q-edit") && !formBusy(ui)) {
       const a = ctx.answers.find((x) => x.answerId === t.getAttribute("data-answer-id"));
       if (!a || a.redacted || redactingNow(ui, a.answerId)) return;
       // The base is the version on screen NOW: a newer one saved elsewhere
@@ -585,16 +872,14 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       if (!ui.redact?.working) ui.redact = null;
       paint(ctx, ui, true);
       section.querySelector<HTMLTextAreaElement>("textarea.q-text")?.focus();
-    } else if (t.classList.contains("q-cancel") && !ui.sending) {
+    } else if (t.classList.contains("q-cancel") && !formBusy(ui)) {
       const id = ui.editing?.answerId ?? null;
       resetDraft(ui);
       ui.message = null;
       paint(ctx, ui, true);
       focusEdit(ui, id);
-    } else if (t.classList.contains("q-clear-choice") && !ui.sending) {
-      ui.choice = null;
-      section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = false));
-      syncComposer(ui);
+    } else if (t.classList.contains("q-clear-choice") && !formBusy(ui)) {
+      setForm(ctx, ui, { choice: null, body: ownText(ui) });
       section.querySelector<HTMLInputElement>("form.q-composer input[type=radio]")?.focus();
     } else if (t.classList.contains("q-redact") && ui.canRedact && !ui.redact?.working) {
       const id = t.getAttribute("data-answer-id") ?? "";
@@ -622,6 +907,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   // Escape inside the Redact confirm is its Cancel. Stopped here, so the
   // reader's own Escape (leaving focus mode) does not run as well.
   section.addEventListener("keydown", (e) => {
+    placeCaret(ctx, ui);
     if (e.key !== "Escape" || !ui.redact || ui.redact.working) return;
     if (!(e.target instanceof Element) || !e.target.closest(".q-redact-confirm")) return;
     e.preventDefault();
@@ -641,6 +927,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
 
 function resetDraft(ui: CardUi): void {
   ui.editing = null;
+  ui.adopting = null;
   ui.carried = false;
   ui.carriedFrom = null;
   ui.choice = null;
@@ -651,7 +938,7 @@ function resetDraft(ui: CardUi): void {
 async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
   // One request in flight per card: a double submit on a NEW answer would
   // otherwise store two answers.
-  if (ui.sending || !composerCanSave(ui.choice, ui.body)) return;
+  if (formBusy(ui) || !composerCanSave(ui.choice, ui.body)) return;
   const base = ui.editing;
   ui.sending = true;
   ui.message = null;
@@ -661,7 +948,7 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
     relPath: ctx.relPath,
     questionId: ui.questionId,
     choice: ui.choice,
-    body: ui.body,
+    body: ui.pkg ? savedText(ui.pkg, ui.body) : ui.body,
   };
   if (ui.questionHash) payload.questionHash = ui.questionHash;
   if (base) Object.assign(payload, { answerId: base.answerId, baseVersion: base.version });
@@ -679,7 +966,7 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
   } catch {
     status = 0;
   }
-  // Whatever happens next, the card stops saying "Saving …" now.
+  // Every branch below repaints the card.
   ui.sending = false;
   const { L } = ui;
   if (status >= 200 && status < 300) {
@@ -689,6 +976,8 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
       notify(ctx);
     }
     resetDraft(ui);
+    // A load that landed while the save was out may have left a line about the draft.
+    ui.message = null;
     const moveFocus = focusIsHereOrNowhere(ui);
     paint(ctx, ui, true);
     if (moveFocus) focusEdit(ui, saved?.answerId ?? base?.answerId ?? null);
@@ -700,28 +989,16 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
   } else if (!base && alreadyAnsweredOf(status, data)) {
     // The viewer already has a live answer to this question (another tab, or a
     // carried draft beside one): the draft becomes an edit of it, text and
-    // choice kept, based on the version the server named — so saving again is
-    // a deliberate replace, and a newer version since is a version_conflict.
+    // choice kept, based on the version on screen, so saving again is a
+    // deliberate replace, and a newer version since is a version_conflict.
+    // While the list lacks that answer, or holds an older version of it, the
+    // form stays off: a save must not replace a text nobody has seen.
     const existing = alreadyAnsweredOf(status, data)!;
-    const wasCarried = ui.carried;
-    const wasCarriedFrom = ui.carriedFrom;
-    const known = () => ctx.answers.some((a) => a.answerId === existing.answerId);
-    ui.editing = { answerId: existing.answerId, version: existing.version };
-    ui.carried = false;
-    ui.carriedFrom = null;
-    ui.rebaseOnLoad = false;
-    ui.message = { text: L.composer.alreadyAnswered, kind: "warn" };
-    // Painted only once the list holds the answer: an editor on an answer the
-    // list lacks reads as gone (paint's editGone rule).
-    if (known()) paint(ctx, ui, true);
-    const r = await loadAnswers(ctx);
-    if ((r === "failed" || r === "off") && !known()) {
-      ui.editing = null;
-      ui.carried = wasCarried;
-      ui.carriedFrom = wasCarriedFrom;
-      ui.message = { text: `${L.composer.alreadyAnswered} ${L.composer.loadFailed}`, kind: "warn", retry: true };
-      paint(ctx, ui, true);
-    }
+    ui.editing = null;
+    ui.adopting = { ...existing, waiting: true };
+    if (ctx.answers.some((a) => a.answerId === existing.answerId && a.version >= existing.version)) adoptDraft(ctx, ui, existing);
+    paint(ctx, ui, true);
+    await loadAnswers(ctx);
   } else if (isVersionConflict(status, data)) {
     // Keep the reader's text; show the newer answer above it on the next load
     // and base the editor on it, so saving again is a deliberate choice.

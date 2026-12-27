@@ -64,6 +64,7 @@ import { authMode } from "../../auth/policy.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import { authorGroupsOf, codePointLength, QUESTION_ANSWER_MAX, viewerGroupKeys, type AnswerGroups } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, QUIZ_CONFIRMING_GROUP, questionsForViewer, quizVerdictKey } from "../../wiki/quiz/evaluate.ts";
 import { buildQuizExport, formatQuizExport, type QuizStoredObjection } from "../../wiki/quiz/export.ts";
@@ -244,7 +245,7 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
             if (o) q.others = o;
           }
         } catch (e) {
-          log.warn("quiz others read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+          log.warn("quiz others read failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
         }
       }
       return c.json({
@@ -256,7 +257,7 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
         ...(groups.length ? { skipped: bank.problems.length } : {}),
       });
     } catch (e) {
-      log.error("quiz read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz read failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return c.json({ state: "error", wiki: entry.name, error: "the quiz could not be read" }, 500);
     }
   });
@@ -286,7 +287,7 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
       const overview = buildQuizOverview({ bank: bank.questions, states, rows, groups: groupMap, storedObjections, viewerKey: author ? authorKeyOf(author) : null });
       return c.json({ state: "ok", wiki: entry.name, groups, ...overview });
     } catch (e) {
-      log.error("quiz overview failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz overview failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return c.json({ state: "error", wiki: entry.name, error: "the overview could not be read" }, 500);
     }
   });
@@ -439,7 +440,7 @@ export function registerWikiQuizVerdictRoutes(
       const saved = res.saved;
       return c.json({ id: saved.id, revision: saved.revision, verdict: saved.verdict, option: saved.pickedOption, comment: saved.comment, savedAt: saved.updatedAt });
     } catch (e) {
-      log.error("quiz verdict write failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz verdict write failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return err(c, 500, "store_failed", "verdict not saved");
     }
   });
@@ -481,7 +482,7 @@ export function registerWikiQuizVerdictRoutes(
       });
       return c.json({ block: formatQuizExport(exp), rows: exp.confirmRows, count: exp.confirmRows.length });
     } catch (e) {
-      log.error("quiz export failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz export failed for {wiki}: {error}", { wiki: entry.name, error: loggedError(e) });
       return err(c, 500, "store_failed", "export unavailable");
     }
   });
@@ -513,7 +514,7 @@ export function registerWikiQuizVerdictRoutes(
     try {
       return c.json({ marked: await activeStore(store).markExported(entry.name, rows) });
     } catch (e) {
-      log.error("quiz export confirm failed: {error}", { error: e instanceof Error ? e.message : String(e) });
+      log.error("quiz export confirm failed: {error}", { error: loggedError(e) });
       return err(c, 500, "store_failed", "export not confirmed");
     }
   });

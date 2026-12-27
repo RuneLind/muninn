@@ -9,7 +9,7 @@ import { escHtml as esc } from "./escape.ts";
 import { proseText, type CardPage } from "./wiki-work-card.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { effortNeedsOpen, type RailEffort, type RailTreeDraw } from "./wiki-effort-rail.ts";
-import { effortPopoverOpenId } from "./wiki-effort-popover.ts";
+import { effortPopoverOpenId, effortStateHtml } from "./wiki-effort-popover.ts";
 import { groupRollup } from "./wiki-groups.ts";
 import { formatRailAge } from "./wiki-activity-rank.ts";
 import type { RailEntry } from "./wiki-recents.ts";
@@ -18,10 +18,19 @@ import type { WikiListing } from "./wiki-filter.ts";
 /** The effort index the last paint folded Activity by. */
 let railEfforts: Map<string, RailEffort> | null = null;
 
+/** What that paint drew of the earlier list beside it (rail tabs PR 2). */
+let railEarlierEfforts: readonly (ReadonlyMap<string, RailEffort> | null)[] = [];
+
 /** Record the index a paint folds by (null: no folds). Returns it. */
 export function setRailEfforts(index: Map<string, RailEffort> | null): Map<string, RailEffort> | null {
   railEfforts = index;
   return index;
+}
+
+/** `earlier`: the efforts that left the map. `within`: the living efforts with
+ *  earlier pages, one of which can be drawn with no page in the main index. */
+export function setRailEarlierEfforts(earlier: ReadonlyMap<string, RailEffort> | null, within: ReadonlyMap<string, RailEffort> | null): void {
+  railEarlierEfforts = [earlier, within];
 }
 
 /** Whether the last paint drew an effort fold: the ACTIVITY heading's lens
@@ -43,9 +52,16 @@ export function railEffortsThemes(): boolean {
   return false;
 }
 
+/** The effort that holds this page as the last paint drew it: an entry before
+ *  the map's index, whose folder pages an entry can hold. */
+export function railEffortOfPage(key: string): RailEffort | null {
+  for (const index of [...railEarlierEfforts, railEfforts]) if (index?.has(key)) return index.get(key)!;
+  return null;
+}
+
 /** The effort with this id as the last paint drew it, or null. */
 export function railEffortById(id: string): RailEffort | null {
-  for (const e of railEfforts?.values() ?? []) if (e.id === id) return e;
+  for (const index of [railEfforts, ...railEarlierEfforts]) for (const e of index?.values() ?? []) if (e.id === id) return e;
   return null;
 }
 
@@ -69,15 +85,21 @@ export function effortHeadingHtml(
   entry: Extract<RailEntry, { kind: "effort" }>,
   now: number,
   done: ReadonlySet<string>,
-  ctx: { href: string; forcedWhy: string; summary?: string },
+  ctx: { href: string; forcedWhy: string; summary?: string; slim?: boolean },
 ): string {
   const { effort } = entry;
   // A pinned page is still the effort's: the roll-up counts its ghost too.
   const members = [...entry.members, ...(entry.ghosts ?? [])];
   const roll = groupRollup("series", members);
   const moves = effortNeedsOpen(effort, done);
-  const age = formatRailAge(now - entry.ageMs, now);
-  const n = members.length;
+  // An earlier effort says its day in its state, so the age cell stays empty.
+  // On a slim map (the pod) a page's time is its upload time, not when the
+  // work was done: no age at all.
+  const age = effort.earlier || ctx.slim ? "" : formatRailAge(now - entry.ageMs, now);
+  // Drawn only for the pages under «Earlier in this effort»: those are what the
+  // count and the age are about.
+  const past = entry.earlierOnly;
+  const n = past ?? members.length;
   // A themes map names its words as the card does: a theme, Worth a look.
   const theme = effort.kind === "themes";
   const what = theme ? "theme" : "effort";
@@ -85,20 +107,21 @@ export function effortHeadingHtml(
     entry.forcedOpen ? ctx.forcedWhy : "Open or close",
     effort.name,
     ...(moves > 0 ? [`✋ ${moves} in ${theme ? "Worth a look" : "Needs you"}`] : []),
-    ...(age ? [`${entry.members.length ? "newest page" : "newest pinned page"} drawn here ${age === "now" ? "just now" : age + " ago"}`] : []),
+    ...(age && past ? [`newest earlier page ${age === "now" ? "just now" : /^\d{4}-/.test(age) ? `on ${age}` : `${age} ago`}`] : []),
+    ...(age && !past ? [`${entry.members.length ? "newest page" : "newest pinned page"} drawn here ${age === "now" ? "just now" : age + " ago"}`] : []),
   ];
   const toggleTitle = `${why[0]}: ${why.slice(1).join(" · ")}`;
   const sep = '<span class="wiki-rollup-sep"> ·</span>';
   // Line two: in Overview (`summary` given, D3) the state and the summary's
   // first sentence on one clamped line; in All the page count and roll-up.
   if (ctx.summary !== undefined) {
-    const stateWord = `<span class="wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`;
+    const stateWord = effortStateHtml(effort);
     const line = ctx.summary ? `${stateWord}<span class="wiki-rollup-sep"> · </span>${esc(ctx.summary)}` : stateWord;
     return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta wiki-effort-calm" title="${esc(ctx.summary)}">${line}</small>`, moves, age, what);
   }
   const parts = [
-    `<span class="wiki-rollup-part wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`,
-    `<span class="wiki-rollup-part">${n} page${n === 1 ? "" : "s"}</span>`,
+    effortStateHtml(effort, "wiki-rollup-part "),
+    `<span class="wiki-rollup-part">${n} ${past ? "earlier " : ""}page${n === 1 ? "" : "s"}</span>`,
     ...roll.parts.map(
       (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}</span>`,
     ),
@@ -123,7 +146,7 @@ function headingHtml(
   const { href } = ctx;
   const infoOpen = effortPopoverOpenId() === effort.id;
   return (
-    `<div class="wiki-list-group effort${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-effort="${esc(effort.id)}">` +
+    `<div class="wiki-list-group effort${entry.folded ? " folded" : ""}${entry.sub ? " sub" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-effort="${esc(effort.id)}">` +
     `<div class="wiki-effort-line">` +
     `<button type="button" class="wiki-effort-toggle wiki-effort-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
     ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(toggleTitle)}">` +
@@ -136,6 +159,44 @@ function headingHtml(
     `</span></div>` +
     metaHtml +
     `<a class="wiki-effort-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the ${what} page: ${effort.name}`)}" title="${esc(`Open the ${what} page: ${effort.name}`)}">Open →</a>` +
+    `</div>`
+  );
+}
+
+/** «Earlier in this effort» at a living effort's foot (rail tabs PR 2, D21):
+ *  a fold of its own with its page count, in the markup of the series fold
+ *  beside it (`effortSeriesHtml`) but no series. */
+export function earlierInHtml(entry: Extract<RailEntry, { kind: "earlier-in" }>, forcedWhy: string): string {
+  const n = entry.members.length + (entry.ghosts?.length ?? 0);
+  const pages = `${n} page${n === 1 ? "" : "s"}`;
+  const title = `${entry.forcedOpen ? `Open: ${forcedWhy}` : `${entry.folded ? "Show" : "Hide"} the earlier pages of ${entry.effort.name}`} · ${pages}`;
+  return (
+    `<div class="wiki-list-group earlier-in${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-earlier-in="${esc(entry.effort.id)}">` +
+    `<button type="button" class="wiki-group-fold wiki-earlier-in-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
+    ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(title)}">` +
+    `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span>` +
+    `<span class="wiki-group-label"><span class="wiki-group-name">Earlier in this effort</span></span>` +
+    `<span class="wiki-shelf-count">${pages}</span>` +
+    `</button></div>`
+  );
+}
+
+/** One effort of the preview of the run over the rest (rail tabs PR 4): a new
+ *  one says so and has no page to open yet; an existing one says what it gets
+ *  and links to its page. `oneLine` is plain text. */
+export function previewHeadingHtml(entry: Extract<RailEntry, { kind: "preview-effort" }>, ctx: { href: string; forcedWhy: string; oneLine: string }): string {
+  const { effort, isNew } = entry;
+  const pages = `${entry.pages} page${entry.pages === 1 ? "" : "s"}`;
+  return (
+    `<div class="wiki-list-group effort preview${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-preview-effort="${esc(effort.id)}">` +
+    `<div class="wiki-effort-line">` +
+    `<button type="button" class="wiki-effort-toggle${entry.folded ? " folded" : ""}" data-preview-fold="${esc(effort.id)}"` +
+    ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(`${entry.forcedOpen ? ctx.forcedWhy : "Open or close"}: ${effort.name}`)}">` +
+    `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span><span class="wiki-effort-name">${esc(effort.name)}</span></button>` +
+    (isNew ? `<span class="wiki-effort-right"><span class="wiki-preview-new">new</span></span>` : "") +
+    `</div>` +
+    `<small class="wiki-group-rollup wiki-effort-meta">${isNew ? pages : `gets ${pages}`}${ctx.oneLine ? `<span class="wiki-rollup-sep"> · </span>${esc(ctx.oneLine)}` : ""}</small>` +
+    (isNew ? "" : `<a class="wiki-effort-open" href="${esc(ctx.href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the effort page: ${effort.name}`)}">Open →</a>`) +
     `</div>`
   );
 }

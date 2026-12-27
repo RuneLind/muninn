@@ -58,10 +58,13 @@ export interface ToolCall {
    * instant, not to a real result, and `output` is necessarily undefined.
    */
   unterminated?: boolean;
+  /** No loaded server has a tool of this name, so it can be any text the model wrote. Only `openai-compat` says so. */
+  unknown?: true;
   /**
    * Tool result captured from the connector. JSON-stringified, capped at 16 KB.
    * If the original exceeded the cap, the value is `{"_truncated":true,"_originalBytes":N,"head":"..."}`.
-   * Undefined when `TRACING_CAPTURE_TOOL_OUTPUTS=false` or the connector could not surface a result.
+   * Set whatever `TRACING_CAPTURE_TOOL_OUTPUTS` says: that setting only decides what the trace stores
+   * (`attachToolSpans`). Undefined when the connector could not surface a result.
    */
   output?: string;
   /**
@@ -197,8 +200,14 @@ export interface WatcherAlert {
   urgency: "low" | "medium" | "high";
   sender?: string;
   subject?: string;
+  /** A post of its own also says which one it is: a held alert's line in the digest is built from these. */
+  headline?: string;
+  url?: string;
+  score?: number;
   /** Extra IDs to track in lastNotifiedIds for dedup (e.g. individual tweet IDs in a digest) */
   trackingIds?: string[];
+  /** Whether the mail search returned the id the model gave; false: `id` is made from the mail instead. Absent when nobody can tell. */
+  idConfirmed?: boolean;
   /** If true, the runner persists trackingIds but skips sending/saving. Used by quiet-mode digests that evaluated tweets but chose not to surface them. */
   silent?: boolean;
 }

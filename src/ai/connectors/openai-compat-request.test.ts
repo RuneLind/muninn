@@ -3,10 +3,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executePrompt, toolLimitNotice } from "./openai-compat.ts";
-import { disconnectAll } from "../mcp-tool-caller.ts";
+import { retryClock } from "./openai-compat-retry.ts";
+import { answerStep, finishChunk, startFakeUpstream, type UpstreamStep } from "../../test/fake-openai-upstream.ts";
+import { disconnectAll, disconnectServer } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { loggedOn } from "../../test/logged.ts";
 
 /**
  * The WIRING, driven end to end: a real `executePrompt` against a real HTTP
@@ -48,6 +51,8 @@ let sentSystem: (string | null)[] = [];
 let sentToolResult: (string | null)[] = [];
 /** The `function` of the `ping` call the "call-ping" mode streams. */
 let pingFunction: { name: string; arguments?: string } = { name: "ping", arguments: "{}" };
+/** Runs when the model has the tools, before the "call-ping" mode streams its call. */
+let beforeCall: (() => Promise<void>) | undefined;
 /** The arguments of each request's last assistant tool call, in order (`null` when there is none). */
 let sentCallArgs: (string | null)[] = [];
 /** The `extra_content` the "call-ping" mode puts on its tool call; none when undefined. */
@@ -94,6 +99,7 @@ beforeAll(() => {
         case "forbidden":
           return new Response("PERMISSION_DENIED", { status: 403 });
         case "call-ping":
+          await beforeCall?.();
           // Ask for `ping` on the user's message, answer once the result is back.
           return body.messages?.at(-1)?.role === "user"
             ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: pingFunction, ...(pingExtra === undefined ? {} : { extra_content: pingExtra }) }] }, finish_reason: "tool_calls" }] })
@@ -126,6 +132,7 @@ afterEach(() => {
   sentEnd = []; seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = []; sentCallExtra = [];
   pingFunction = { name: "ping", arguments: "{}" };
   pingExtra = undefined;
+  beforeCall = undefined;
 });
 
 function alive(pid: number): boolean {
@@ -140,14 +147,16 @@ function alive(pid: number): boolean {
 /** A distinct bot NAME per case: `loadToolsForBot` caches on it. */
 let botCounter = 0;
 
-/** Run `body` without the 2 s pauses between the connector's empty-response retries. */
+/** Run `body` without the pauses between the connector's requests; they go into `waits`. */
+let waits: number[] = [];
 async function withoutRetryPause<T>(body: () => Promise<T>): Promise<T> {
-  const real = globalThis.setTimeout;
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 2000 ? 0 : ms)) as typeof setTimeout;
+  const real = { ...retryClock };
+  waits = [];
+  Object.assign(retryClock, { random: () => 1, sleep: async (ms: number) => void waits.push(ms) });
   try {
     return await body();
   } finally {
-    globalThis.setTimeout = real;
+    Object.assign(retryClock, real);
   }
 }
 function bot(overrides: Partial<BotConfig> = {}): BotConfig {
@@ -227,7 +236,7 @@ describe("executePrompt over a real socket — Vertex credential path", () => {
    * gcloud nor a metadata server. Each answer carries a new token, which is also
    * what makes "the retry used a fresh credential" checkable.
    */
-  function withVertexHost<T>(body: () => Promise<T>): Promise<T> {
+  function withVertexHost<T>(body: () => Promise<T>, to: () => string = () => base): Promise<T> {
     const realFetch = globalThis.fetch;
     const vertexBase =
       "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi";
@@ -237,7 +246,7 @@ describe("executePrompt over a real socket — Vertex credential path", () => {
         return Promise.resolve(Response.json({ access_token: `metadata-token-${++minted}`, expires_in: 3600 }));
       }
       if (url.startsWith("https://europe-north1-aiplatform.googleapis.com")) {
-        return realFetch(url.replace(vertexBase, base), init);
+        return realFetch(url.replace(vertexBase, to()), init);
       }
       return realFetch(input as RequestInfo, init);
     }) as typeof fetch;
@@ -268,6 +277,28 @@ describe("executePrompt over a real socket — Vertex credential path", () => {
     mode = "unauthorized-always";
     await expect(withVertexHost(() => run(vertexBot()))).rejects.toThrow(/401/);
     expect(seen).toHaveLength(2);
+  });
+
+  const expired: UpstreamStep = { status: 401 };
+  const down: UpstreamStep = { status: 503 };
+  const empty: UpstreamStep = { chunks: [finishChunk("stop")] };
+  test.each<[string, UpstreamStep[], string, number, number[]]>([
+    ["401, 503, 401: refreshed once", [expired, down, expired], "401", 3, [2_000]],
+    ["401, then 503 for ever", [expired, down], "503", 4, [2_000, 4_000]],
+    ["401, then empty answers", [expired, empty], "", 4, [2_000, 4_000]],
+    ["401 and 503 in turn", [expired, down, expired, down, expired, down], "401", 3, [2_000]],
+    ["empty, 401, empty, an answer", [empty, expired, empty, answerStep("Oslo")], "Oslo", 4, [1_000, 4_000]],
+    ["503 three times, then 401: the limit is reached", [down, down, down, expired], "401", 4, [1_000, 2_000, 4_000]],
+  ])("in one round, %s", async (_, steps, end, requests, waited) => {
+    const upstream = startFakeUpstream();
+    try {
+      upstream.script(...steps);
+      const outcome = await withoutRetryPause(() => withVertexHost(() => run(vertexBot()), () => upstream.baseUrl))
+        .then((r) => r.result.result, (e: Error) => e.message);
+      expect([end ? outcome.includes(end) : outcome === "", upstream.requests.length, waits]).toEqual([true, requests, waited]);
+    } finally {
+      upstream.stop();
+    }
   });
 
   test("a 403 is not retried", async () => {
@@ -426,10 +457,81 @@ describe("executePrompt — a tool call that streams no arguments", () => {
         expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
         expect(sentCallArgs.slice(n)).toEqual([null, "{}"]);
       }
+      // Arguments that are not JSON: the parser's error quotes them.
+      pingFunction = { name: "ping", arguments: '{"sak": Nordmann}' };
+      expect(await loggedOn("default", () => run(b))).toContain("Nordmann");
+      const log = await loggedOn("nais", () => run(b));
+      expect(log).toContain("Tool call ping failed: SyntaxError src/ai/connectors/openai-compat.ts:");
+      expect(log).not.toContain("Nordmann");
+      // A name no tool has: the model wrote it, as it did the arguments.
+      pingFunction = { name: "Kari_Nordmann", arguments: "{}" };
+      const there = await loggedOn("default", () => run(b));
+      expect(there).toContain("Model called unknown tool Kari_Nordmann ");
+      expect(there).toContain("Tool Kari_Nordmann completed in ");
+      let calls: unknown;
+      const shared = await loggedOn("nais", async () => void (calls = (await run(b)).result.toolCalls));
+      expect(shared).toContain("Model called unknown tool (13 characters) ");
+      expect(shared).toContain("Tool (13 characters) completed in ");
+      expect(shared).not.toContain("Nordmann");
+      expect(calls).toEqual([expect.objectContaining({ name: "Kari_Nordmann", unknown: true })]);
+      pingFunction = { name: "ping", arguments: "{}" };
+      expect(await loggedOn("nais", async () => void (calls = (await run(b)).result.toolCalls))).toContain("Tool ping completed in ");
+      expect(calls).toEqual([expect.not.objectContaining({ unknown: true })]);
     } finally {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
     }
   }, 20_000);
+});
+
+describe("executePrompt — on nais, a tool call that fails because of its server", () => {
+  /** A bot with a server whose `ping` runs `then`. */
+  const setup = (then: string) => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-lost-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => { ${then} });`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } } }));
+    mode = "call-ping";
+    pingFunction = { name: "ping", arguments: '{"sak":"Nordmann"}' };
+    return bot({ dir });
+  };
+  const line = async (b: BotConfig) => {
+    const prevDb = process.env.DATABASE_URL;
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    try {
+      const log = await loggedOn("nais", () => executePrompt("Hva med Nordmann?", config, b, "du er en assistent"));
+      expect(log).not.toContain("Nordmann");
+      return log.match(/Tool call ping failed: (.*?) \{/)?.[1];
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+    }
+  };
+
+  test("one that gives no answer in time", async () => {
+    const real = globalThis.setTimeout;
+    // The MCP SDK gives a call 60 s; from the model's call on, that is no time.
+    beforeCall = async () => void (globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 60_000 ? 50 : ms)) as never);
+    try {
+      expect(await line(setup("await new Promise(() => {});"))).toBe("McpError -32001 timed_out");
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  }, 15_000);
+
+  test("one whose server dies during the call", async () => {
+    expect(await line(setup("process.exit(1);"))).toBe("McpError -32000");
+  }, 15_000);
+
+  test("one whose server is no longer connected", async () => {
+    const b = setup("return { content: [] };");
+    beforeCall = () => disconnectServer(b.name, "t");
+    expect(await line(b)).toMatch(/^Error not_connected src\/ai\/mcp-tool-caller\.ts:\d+$/);
+  }, 15_000);
 });
 
 describe("executePrompt — Gemini's thought signature on a tool call", () => {
@@ -524,11 +626,19 @@ describe("executePrompt — a model that never stops calling tools", () => {
     }
   }, 20_000);
 
-  test("a bot without tools that still sends calls is told nothing about tool calls left", async () => {
-    const { result } = await runWithLimit(7, bot({ dir, toolsDisabled: true }));
-    expect(result.result).toBe("(Exceeded maximum tool call turns)");
-    expect(sentEnd).toHaveLength(7);
-    expect(sentEnd.some((e) => e.content.includes("[Tool status]"))).toBe(false);
+  test("a run without tools has one round, whatever the limit of tool rounds is, and runs no call", async () => {
+    const { result } = await withoutRetryPause(() => runWithLimit(7, bot({ dir, toolsDisabled: true })));
+    expect(result).toMatchObject({ result: "", numTurns: 1 });
+    expect(result.toolCalls).toBeUndefined();
+    expect(sentTools).toEqual([false, false, false, false]);
+    expect(new Set(sentEnd.map((e) => e.content))).toEqual(new Set(["hei"]));
+  }, 20_000);
+
+  test("a chat turn whose tools did not load still gets its answer after a call", async () => {
+    mode = "call-ping";
+    const { result } = await run(bot());
+    expect(result.result).toBe("done");
+    expect(sentTools).toEqual([false, false]);
   }, 20_000);
 
   test("an empty last response is reported as the limit, not as an empty answer", async () => {

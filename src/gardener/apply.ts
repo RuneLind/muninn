@@ -34,8 +34,8 @@ import { buildIndexEntry, buildSeeAlsoEdit, insertIndexLine, selectWirablePages 
 import { parseFrontmatter, wikiPageStem } from "../wiki/store.ts";
 import { findStemTwin, stemCollisionMessage } from "./source-drafter.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
-import { runWikiWriteExclusive } from "../wiki/queue.ts";
-import type { CommitWikiResult } from "../wiki/commit.ts";
+import { runWikiWriteExclusive, runWikiWriteLocked } from "../wiki/queue.ts";
+import { committedPage, type CommitWikiResult } from "../wiki/commit.ts";
 import {
   isReadonlyWikiRoot,
   isWikiReadonly,
@@ -69,7 +69,7 @@ export type ApplyOutcome =
    * the two pages, then approve) belongs to the reviewer.
    *
    * **This variant is why the guard's original "no new `ApplyOutcome`" constraint
-   * no longer binds.** That constraint was written for the ROUTE's pre-CAS guard,
+   * no longer binds.** That constraint was written for the pre-CAS guard,
    * where the row is still a `draft` and refusing costs nothing; its stated
    * rationale was that a refusal reaching the apply stage arrives with the row
    * already `approved`, and any new variant would strand it in `approved` with no
@@ -79,8 +79,11 @@ export type ApplyOutcome =
    * objection. Mapping it to `error` instead — what this did in its first cut —
    * lands the row terminal on a policy answer: no verb, no remedy, a draft burned
    * because two people clicked Approve at the same moment.
+   *
+   * `git: true`: no twin. The wiki's git waits for a person ({@link
+   * ApplyDeps.gitBlock}), and the row takes the same way back to `draft`.
    */
-  | { outcome: "collision"; reason: string }
+  | { outcome: "collision"; reason: string; git?: true }
   | { outcome: "error"; reason: string };
 
 export interface ApplyDeps {
@@ -105,13 +108,16 @@ export interface ApplyDeps {
    * bot-wiki applies are byte-identical. Empty array ⇒ no reindex.
    */
   reindexCollections?: string[];
+  /** Refuse a page that is not on disk. Set by auto-add when it finishes a
+   *  half-done row, never for a person's Approve. */
+  onlyIfPageExists?: boolean;
   /**
    * Commit the just-written wiki files into their git repo (the page + log.md +
    * wired index/backlinks). Optional — absent in tests that don't exercise the
    * commit seam. Wired to `commitWikiChange` at the route; never throws. A
    * `void` result (a test fake) means "not reported" and reaches no caller.
    */
-  commit?: (paths: string[], message: string) => Promise<CommitWikiResult | void>;
+  commit?: (paths: string[], message: string, deletions?: string[]) => Promise<CommitWikiResult | void>;
   /**
    * Per-wiki cataloging policy — which page kinds get an index.md catalog line
    * (`buildIndexEntry`). Absent ⇒ the default `["concept"]` (today's behavior).
@@ -141,6 +147,22 @@ export interface ApplyDeps {
    * and never committed. Absent ⇒ no check (tests without git).
    */
   hasUncommittedChanges?: (relPath: string) => Promise<boolean | null>;
+  /** Why the wiki's git repository takes no commit now (`wikiGitBlock`), or null.
+   *  Asked inside the write section, before anything is written. */
+  gitBlock?: () => Promise<string | null>;
+  /** Has git ever held this text of the page (`pageTextInGit`)? Tells a group row
+   *  whose page was written from one no Accept touched. Absent ⇒ no. */
+  inGit?: (relPath: string, text: string) => Promise<boolean>;
+  /** Where the apply records what muninn wrote, for pages added with no click. */
+  pageHashes?: PageHashes;
+}
+
+/** Both are called BEFORE the write they describe (`src/db/wiki-proposals.ts`). */
+export interface PageHashes {
+  /** The row's own page. False or a throw means the page must not be written. */
+  own: (hash: string) => Promise<boolean>;
+  /** Another page the wire stage links from. */
+  linked: (relPath: string, before: string, after: string) => Promise<boolean>;
 }
 
 /**
@@ -184,6 +206,7 @@ export function commitMessageFor(proposal: WikiProposal): string {
   if (proposal.kind === "lint") return `[lint] fix: ${proposal.targetPath}`;
   if (proposal.kind === "stale-check") return `[stale-check] fix: ${proposal.targetPath}`;
   const writer = proposal.kind === "source" ? "source-drafter" : "gardener";
+  if (proposal.autoMeta) return `[${writer}] add without review: ${proposal.targetPath}`;
   const verb = proposal.kind === "source" ? "draft" : "apply";
   return `[${writer}] ${verb}: ${proposal.targetPath}`;
 }
@@ -396,10 +419,14 @@ export async function applyWikiProposal(
 
   // A holder, not a `let` — TS narrows a closure-assigned local to `null`.
   const tail: { commit?: () => Promise<CommitWikiResult | undefined> } = {};
-  const outcome = await runWikiWriteExclusive(deps.wikiDir, () =>
-    applyInner(proposal, deps, (commit) => {
-      tail.commit = commit;
-    }),
+  const outcome = await runWikiWriteLocked(
+    deps.wikiDir,
+    "gardener-apply",
+    async () =>
+      (await gitRefusal(deps)) ??
+      (await applyInner(proposal, deps, (commit) => {
+        tail.commit = commit;
+      })),
   );
   if (tail.commit) {
     const committed = await tail.commit();
@@ -468,6 +495,10 @@ export class GroupLogWriteError extends Error {
     this.name = "GroupLogWriteError";
   }
 }
+
+/** The wiki's git waits for a person, so the group's written pages are neither
+ *  logged nor settled. The message is {@link ApplyDeps.gitBlock}'s reason. */
+export class GroupGitWaitsError extends Error {}
 
 async function assertLeaseHeld(leaseHeld: (() => Promise<boolean>) | undefined, groupKey: string): Promise<void> {
   if (leaseHeld && !(await leaseHeld())) throw new GroupLeaseLostError(groupKey);
@@ -670,6 +701,14 @@ export async function applyWikiProposalGroup(
  * fenced CAS found the lease gone) leaves its row out of the answer; the
  * logged pages are committed all the same, and the caller, finding a row
  * neither settled nor rejected, answers the loss. Returns the rows it settled.
+ *
+ * Throws {@link GroupGitWaitsError}, with nothing written or settled, when git
+ * waits for a person and an Accept may have written a page of the group: what is
+ * on disk then may not last, and a written page may be missing from it (a paused
+ * rebase, a conflict in the page). That is a page that carries its draft, an
+ * `approved` row, or a `draft` row whose text git holds, since a refused or failed
+ * Accept puts a written row back to `draft`. A group with none of these answers
+ * `[]`, and git is not asked what it waits for.
  */
 export async function settleWrittenGroupRows(
   rows: readonly WikiProposal[],
@@ -689,6 +728,9 @@ export async function settleWrittenGroupRows(
         const current = await deps.readFile(path.join(deps.wikiDir, row.targetPath));
         if (current !== null && current === row.draft) carried.push(row);
       }
+      const maybeWritten = carried.length > 0 || rows.some((r) => r.status === "approved") || (await anyDraftInGit(rows, deps));
+      const git = maybeWritten ? await gitRefusal(deps) : null;
+      if (git) throw new GroupGitWaitsError(git.reason);
       const recovered = carried.filter((r) => recoverable.has(r.targetPath));
       if (recovered.length > 0) {
         await logGroupPages(recovered, deps, opts.leaseHeld, groupKey);
@@ -701,6 +743,11 @@ export async function settleWrittenGroupRows(
   } finally {
     await commitGroupTail(tail.paths, deps, groupKey, rows[0]?.kind, opts.onCommit);
   }
+}
+
+async function anyDraftInGit(rows: readonly WikiProposal[], deps: ApplyDeps): Promise<boolean> {
+  for (const row of rows) if (await deps.inGit?.(row.targetPath, row.draft)) return true;
+  return false;
 }
 
 /** The rows whose page on disk already IS their draft and carries uncommitted
@@ -781,6 +828,8 @@ async function preflightGroupRows(
   rows: readonly WikiProposal[],
   deps: ApplyDeps,
 ): Promise<GroupRowOutcome | null> {
+  const git = await gitRefusal(deps);
+  if (git) return rows[0] ? { id: rows[0].id, targetPath: rows[0].targetPath, outcome: git } : null;
   const index = await deps.getWikiIndex();
   for (const row of rows) {
     const pre = await checkBeforeWrite(row, deps, index, { log: false });
@@ -806,6 +855,11 @@ function readonlyRefusalFor(deps: ApplyDeps, forPath: string): ApplyOutcome | nu
   return null;
 }
 
+async function gitRefusal(deps: ApplyDeps): Promise<Extract<ApplyOutcome, { outcome: "collision" }> | null> {
+  const reason = (await deps.gitBlock?.()) ?? null;
+  return reason === null ? null : { outcome: "collision", reason, git: true };
+}
+
 /** Hand the commit closure to `applyWikiProposal`, which runs it after the
  *  per-wiki write section releases.
  *
@@ -829,7 +883,7 @@ interface ApplyInnerOptions {
 /** What the pre-write checks decided for one row (`checkBeforeWrite`). */
 type PreWrite =
   | { step: "refuse"; outcome: ApplyOutcome }
-  | { step: "noop"; absTarget: string }
+  | { step: "noop"; absTarget: string; finalContent: string }
   | { step: "write"; absTarget: string; finalContent: string };
 
 /** What `containForWrite` makes of a draft: the bytes the apply writes, and
@@ -1004,6 +1058,20 @@ async function checkBeforeWrite(
   const { finalContent } = contained;
   const current = await deps.readFile(absTarget);
 
+  // 2a for a page added with no click: any content muninn recorded is its own,
+  // so a «See also» line added since, or a link that no longer resolves, does not
+  // make a half-done page look like someone else's.
+  if (current !== null && proposal.autoMeta?.hashes.includes(sha256(current))) {
+    return { step: "noop", absTarget, finalContent: current };
+  }
+  // Auto-add finishing a half-done row: the page was recorded as written and is
+  // not there. It never was, or someone moved or deleted it. Which one cannot be
+  // known, so only a person's click writes it.
+  if (current === null && deps.onlyIfPageExists) {
+    const reason = `Muninn stopped while it added the page, and ${proposal.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
+    return { step: "refuse", outcome: { outcome: "error", reason } };
+  }
+
   // 2a and 2b — see `judgeAgainstDisk`.
   const judged = judgeAgainstDisk(proposal, finalContent, current);
   if (judged.step === "refuse") return judged;
@@ -1013,7 +1081,7 @@ async function checkBeforeWrite(
         path: proposal.targetPath,
       });
     }
-    return { step: "noop", absTarget };
+    return { step: "noop", absTarget, finalContent };
   }
 
   // 2b'. A Stale check row: every drafted edit is placed again on the live
@@ -1037,12 +1105,12 @@ async function checkBeforeWrite(
     }
   }
 
-  // 2c. Stem collision, re-checked INSIDE the write queue. The approve route
+  // 2c. Stem collision, re-checked INSIDE the write queue. `runApproval`
   //     refuses this before its draft→approved CAS, but that guard sits OUTSIDE
   //     this queue and each gate card only disables its OWN buttons — so two
   //     colliding proposals approved together both pass it, and the second write
   //     lands the twin the first one's refusal was for. Measured. This is also
-  //     what covers the one case the route guard deliberately skips: an `approved`
+  //     what covers the one case that guard deliberately skips: an `approved`
   //     crash-recovery re-run whose twin appeared inside the crash window.
   //
   //     `index` is the same object steps 1a/1c/1d use and is fetched in-queue.
@@ -1051,15 +1119,15 @@ async function checkBeforeWrite(
   //     and step 2a's re-run branch) before releasing the queue, so the second of
   //     two concurrent approves reads a cache the first one refreshed after writing.
   //     NB `caches.set` is last-writer-wins with no scannedAt monotonicity, so a
-  //     `refresh: true` build that STARTED before that refresh (the route's own
+  //     `refresh: true` build that STARTED before that refresh (`runApproval`'s
   //     pre-CAS guard runs one per approve, outside the queue) and finishes after
   //     it can clobber the fresh entry with a pre-write snapshot — a latent,
   //     unreproduced inversion needing I/O contention; accepted as residual.
   //     A null index (outage) degrades to no check, like every other index-dependent
   //     step here. Residual, accepted: if a twin lands OFF-PATH (a pull, a hand edit)
   //     inside the TTL window and this apply is an `approved` re-run — the one case
-  //     the route's own `refresh: true` guard skips — this check reads a warm cache
-  //     and misses it. The route guard covers every `draft` approve.
+  //     the pre-CAS `refresh: true` guard skips — this check reads a warm cache
+  //     and misses it. That guard covers every `draft` approve.
   //
   //     The outcome is the `collision` variant, NOT `error`: nothing was written and
   //     the remedy is the reviewer's, so the route CASes the row back to `draft` and
@@ -1098,7 +1166,15 @@ async function applyInner(
 
   const pre = await checkBeforeWrite(proposal, deps, index, { log: true });
   if (pre.step === "refuse") return pre.outcome;
-  const { absTarget } = pre;
+  const { absTarget, finalContent } = pre;
+
+  // A page added with no click gets its hash first, on a re-run too: undo
+  // deletes only content it finds there, so a page with no hash could never be
+  // taken out again.
+  if (proposal.autoMeta) {
+    const refused = await recordOwnPage(deps, sha256(finalContent));
+    if (refused) return { outcome: "error", reason: refused };
+  }
 
   // 2a. The target already IS the draft — see `checkBeforeWrite`.
   if (pre.step === "noop") {
@@ -1112,13 +1188,18 @@ async function applyInner(
       log.warn("Wiki-gardener apply: cache refresh failed: {error}", { error: errMsg(err) });
     }
     reindexUnion(deps, proposal.targetPath, modified);
+    // Nobody is there to see what a stopped run left out, so this one also logs
+    // the page and commits what the first one edited.
+    if (proposal.autoMeta) {
+      await logOnce(proposal, deps);
+      for (const rel of await linkedByStoppedRun(proposal, deps)) modified.add(rel);
+    }
     // Commit is the last step, and runs OUTSIDE the write section (see
     // `applyWikiProposal`) — a re-run that changed nothing on disk stages an
     // empty diff and the helper skips the commit quietly.
     deferCommit(() => commitApply(proposal, deps, modified), commitPaths(proposal, modified));
     return { outcome: "applied", writtenPath: proposal.targetPath, noop: true };
   }
-  const { finalContent } = pre;
 
   // 3. Write the draft.
   try {
@@ -1136,8 +1217,7 @@ async function applyInner(
   //    single-row route keeps this degrade: its re-run is a no-op (2a) that
   //    logs nothing, so a row left live here would never be logged either.
   if (!opts.skipLog) try {
-    const entry = `## [${todayOslo(deps.now())}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${proposal.sourceDocs.length} sources`;
-    await appendWikiLogEntry(path.join(deps.wikiDir, WIKI_LOG_FILE), entry, deps);
+    await appendWikiLogEntry(path.join(deps.wikiDir, WIKI_LOG_FILE), logEntryFor(proposal, deps.now()), deps);
   } catch (err) {
     log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", {
       path: proposal.targetPath,
@@ -1169,6 +1249,66 @@ async function applyInner(
   deferCommit(() => commitApply(proposal, deps, modified), commitPaths(proposal, modified));
 
   return { outcome: "applied", writtenPath: proposal.targetPath };
+}
+
+function logEntryFor(proposal: WikiProposal, now: number): string {
+  // Auto-add names its source, so that `logOnce` can tell this entry from that of
+  // an earlier page with the same title.
+  const doc = proposal.sourceDocs[0];
+  const how = proposal.autoMeta && doc ? `added without review from ${doc.collection}/${doc.docId}` : `${proposal.sourceDocs.length} sources`;
+  return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${how}`;
+}
+
+/** Does the page hold uncommitted changes other than whole «See also» lines as
+ *  `wire.ts` adds them? Yes too when git cannot say. */
+async function hasOthersChanges(relPath: string, content: string, deps: ApplyDeps): Promise<boolean> {
+  if (!deps.hasUncommittedChanges || (await deps.hasUncommittedChanges(relPath)) === false) return false;
+  let ours = await committedPage(deps.wikiDir, relPath);
+  if (ours === null) return true;
+  for (const [, title] of content.matchAll(/^- \[\[([^[\]|\n]+)\]\]\r?$/gm)) ours = buildSeeAlsoEdit(ours, title!) ?? ours;
+  return ours !== content;
+}
+
+/** The pages a stopped run may have linked and not committed: the link is on disk
+ *  (`wire.ts`'s own test) and not in the last commit. A link someone else wrote
+ *  since counts too. They are committed whole, so a related page with other
+ *  changes is left to the person who made them. */
+async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
+  const index = await deps.getWikiIndex();
+  const link = `[[${draftTitle(proposal).trim()}]]`;
+  const related = selectWirablePages(proposal.relatedPages, index, proposal.targetPath).map(({ page }) => page.relPath);
+  const out: string[] = [];
+  for (const rel of ["index.md", ...related]) {
+    const content = await deps.readFile(path.join(deps.wikiDir, rel));
+    if (!content?.includes(link) || (await committedPage(deps.wikiDir, rel))?.includes(link)) continue;
+    if (rel !== "index.md" && (await hasOthersChanges(rel, content, deps))) {
+      log.info("Wiki-gardener wire: {relPath} has other uncommitted changes, so its link {link} is not committed", { relPath: rel, link });
+    } else out.push(rel);
+  }
+  return out;
+}
+
+/** The log entry of a page a stopped run wrote, unless it is there. The date is
+ *  left out of the comparison: that run may have been yesterday's. */
+async function logOnce(proposal: WikiProposal, deps: ApplyDeps): Promise<void> {
+  const logPath = path.join(deps.wikiDir, WIKI_LOG_FILE);
+  const entry = logEntryFor(proposal, deps.now());
+  const undated = entry.slice(entry.indexOf("]"));
+  try {
+    if (!`${await deps.readFile(logPath)}\n`.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
+  } catch (err) {
+    log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", { path: proposal.targetPath, error: errMsg(err) });
+  }
+}
+
+/** Why the page must not be written, or null once its hash is saved. */
+async function recordOwnPage(deps: ApplyDeps, hash: string): Promise<string | null> {
+  try {
+    if (await deps.pageHashes?.own(hash)) return null;
+    return "the page's hash could not be recorded: the row is no longer claimed, or is not a new page";
+  } catch (err) {
+    return `the page's hash could not be recorded: ${errMsg(err)}`;
+  }
 }
 
 /**
@@ -1263,6 +1403,25 @@ async function runWireStage(
       if (content === null) continue;
       const edited = buildSeeAlsoEdit(content, title);
       if (edited === null) continue; // already linked / nothing to do
+      // A click is the person's own; with no click, nobody asked for their edit to be committed.
+      const others = !!proposal.autoMeta && (await hasOthersChanges(relPath, content, deps));
+      // Git took a moment: a save meanwhile is kept. Before `linked`, which
+      // records the hash of a text that must then be written.
+      if ((await deps.readFile(abs)) !== content) {
+        log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which was saved meanwhile", { title, relPath });
+        continue;
+      }
+      let own = false;
+      try {
+        own = (await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited))) ?? false;
+      } catch (err) {
+        // The link still goes in; undo then reads the page as edited and refuses.
+        log.warn("Wiki-gardener wire: page hash not updated for {relPath}: {error}", { relPath, error: errMsg(err) });
+      }
+      if (others && !own) {
+        log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which has uncommitted changes", { title, relPath });
+        continue;
+      }
       await deps.writeFile(abs, edited);
       modified.add(relPath);
       log.info("Wiki-gardener wire: added See-also [[{title}]] to {relPath}", { title, relPath });

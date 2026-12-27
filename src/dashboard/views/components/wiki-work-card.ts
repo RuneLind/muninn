@@ -19,8 +19,11 @@ import {
   type JoinedTheme,
   type JoinedThemeMap,
   type JoinedWorkMap,
+  type JoinableEarlierList,
 } from "../../../wiki/work-map/join.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
+import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
+import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
@@ -45,6 +48,16 @@ export interface WorkMapGetBody {
   /** Either kind: a themes map carries `kind: "themes"`. */
   map: AnyWorkMap | null;
   mapError?: string;
+  /** A work map's earlier list, its file's time, and why it could not be read.
+   *  From `GET /api/wiki/efforts` an entry carries its `lastWork` day. */
+  earlier?: JoinableEarlierList;
+  earlierAt?: number;
+  earlierError?: string;
+  /** What a preview of the run over the rest would add to that list, its file's
+   *  time, and why it could not be read. Only the rail's Earlier tab draws it. */
+  earlierPreview?: { efforts: PreviewEffort[] };
+  previewAt?: number;
+  earlierPreviewError?: string;
   organizable: boolean;
   organizableReason?: string;
   lastAttempt?: WorkMapAttempt;
@@ -422,6 +435,12 @@ export function needMarksReader(raw: readonly { kind: string; title: string }[],
   const entries = checks?.answerRunAt === runAtMs ? (checks.body?.needs ?? []) : [];
   const unconfirmed = !!checks?.failed || (!!checks?.body?.refreshing && !checks.retrying);
   return (i) => needGhMarks(entries.filter((c) => needKey(c) === needKey(raw[i]!)), unconfirmed, day);
+}
+
+/** The keys of the Needs you items {@link needMarksReader} strikes: Overview counts none of them. */
+export function struckNeedKeys(raw: readonly { kind: string; title: string }[], checks: ChecksView, runAtMs: number): Set<string> {
+  const marks = needMarksReader(raw, checks, runAtMs);
+  return new Set(raw.flatMap((n, i) => (marks(i).struck ? [needKey(n)] : [])));
 }
 
 /** A Needs-you why, clamped to two lines. Its expand control renders hidden

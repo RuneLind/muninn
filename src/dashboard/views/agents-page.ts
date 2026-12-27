@@ -13,6 +13,7 @@ import {
 } from "./components/page-header.ts";
 import { summaryTilesHtml, summaryTilesScript } from "./components/summary-tiles.ts";
 import { statusChipsScript } from "./components/status-chips.ts";
+import { agentsLedgerHtml, agentsLedgerScript, agentsLedgerStyles } from "./components/agents-ledger-section.ts";
 
 /**
  * `/agents` — unified live-agent dashboard (dashboard redesign PR 4). Rebuilt on
@@ -32,8 +33,9 @@ import { statusChipsScript } from "./components/status-chips.ts";
  *   - Recently finished: the Recent union — a feed card, 8 rows +
  *     "N more · show all" in-place expander, status-driven dots (failed rows loud
  *     red), a Cost column.
+ *   - Ledger: closed at first, with its own read (`agents-ledger-section.ts`).
  *
- * The bot pills live in the header (right side); they filter all three planes
+ * The bot pills live in the header (right side); they filter every plane
  * client-side (same `muninn-selected-bot` localStorage key as the other pages).
  */
 /** How often the client re-fetches `/api/agents/overview` while the tab is
@@ -43,14 +45,14 @@ import { statusChipsScript } from "./components/status-chips.ts";
 export const OVERVIEW_POLL_MS = 30_000;
 
 export async function renderAgentsPage(): Promise<string> {
-  const helpers = await helpersClientScript();
+  const [helpers, ledger] = await Promise.all([helpersClientScript(), agentsLedgerScript()]);
 
   // The former `.intro` paragraph, verbatim, now behind the "?" toggle. The
   // Spend approximation is spelled out here — the tile itself is a hint.
   const helpHtml = `Every AI job muninn is running or has scheduled — chat turns, scheduled tasks, watchers, and
       background pipelines — in one live view. The <strong>Running</strong> zone updates over SSE;
       <strong>Up next</strong> and <strong>Recently finished</strong> refresh from
-      <code>/api/agents/overview</code>. Filter by bot with the pills in the header.
+      <code>/api/agents/overview</code>. The <strong>Ledger</strong> at the bottom counts 7 or 14 days of runs when you open it. Filter by bot with the pills in the header.
       <br><br>
       <strong>Spend · last hr</strong> is a client-side approximation over the finished rows that carry a
       cost: <code>recent</code> is capped at 40 rows (not a strict time window) and <code>costUsd</code> is
@@ -69,13 +71,14 @@ export async function renderAgentsPage(): Promise<string> {
     ${botSelectorStyles()}
     ${tracesPromptModalStyles()}
     ${pageHeaderStyles()}
+    ${agentsLedgerStyles()}
 
     .page { padding: 22px 28px 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
     .empty-msg { color: var(--text-faint); padding: 18px; text-align: center; font-size: 13px; }
-    .err-note { color: var(--status-warning); font-size: 12px; margin: 8px 0; }
+    .err-note { color: var(--ink-warning); font-size: 12px; margin: 8px 0; }
 
     /* Section / column titles (uppercase eyebrow + count). */
     .zone-title {
@@ -121,7 +124,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-bar-track.over .shimmer-bar { background: linear-gradient(90deg, transparent, var(--status-warning), transparent); }
     .run-prog-label { font-size: 11px; color: var(--text-muted); }
     .run-eta { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-    .run-eta.over { color: var(--status-warning); }
+    .run-eta.over { color: var(--ink-warning); }
 
     .run-tools { display: flex; flex-direction: column; gap: 2px; max-height: 84px; overflow-y: auto; scrollbar-width: thin; }
     .run-tool { font-size: 11px; color: var(--text-soft); display: flex; gap: 6px; align-items: baseline; }
@@ -145,7 +148,7 @@ export async function renderAgentsPage(): Promise<string> {
     .un-row { display: flex; align-items: center; padding: 7px 12px; border-radius: 8px; }
     .un-when { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-soft);
       width: 88px; flex-shrink: 0; text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; }
-    .un-when.soon { color: var(--status-success); }
+    .un-when.soon { color: var(--ink-success); }
     .un-node { position: relative; width: 7px; height: 7px; border-radius: 50%;
       background: var(--border-secondary); flex-shrink: 0; margin-right: 16px; }
     .un-node.soon { background: var(--status-success); }
@@ -168,7 +171,7 @@ export async function renderAgentsPage(): Promise<string> {
     .rf-cost { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-muted); width: 52px; text-align: right; flex-shrink: 0; }
     .rf-trace { width: 40px; text-align: right; flex-shrink: 0; }
     /* Failed rows stay loud: red time + name (the status dot is already red). */
-    .rf-row.failed .rf-when, .rf-row.failed .rf-name { color: var(--status-error); }
+    .rf-row.failed .rf-when, .rf-row.failed .rf-name { color: var(--ink-error); }
     .rf-more { padding: 9px 12px 5px; font-size: 11px; color: var(--text-faint); }
     .rf-showall { color: var(--accent); cursor: pointer; font-size: 11px; }
     .rf-showall:hover { text-decoration: underline; }
@@ -203,6 +206,7 @@ export async function renderAgentsPage(): Promise<string> {
 
     <div class="zone-title">Recently finished <span class="zc" id="recentCount">0</span></div>
     <div class="rf-card" id="recentCard"><div class="empty-msg">Loading…</div></div>
+    ${agentsLedgerHtml()}
   </div>
 
   ${tracesPromptModalHtml()}
@@ -226,7 +230,7 @@ export async function renderAgentsPage(): Promise<string> {
     var phaseLabels = {
       idle: 'Idle', receiving: 'Receiving', transcribing: 'Transcribing',
       building_prompt: 'Building prompt', calling_claude: 'Calling model',
-      saving_response: 'Saving', sending_telegram: 'Sending', sending_slack: 'Sending',
+      saving_response: 'Saving', sending_telegram: 'Sending', sending_slack: 'Sending', sending_web: 'Sending',
       synthesizing_voice: 'Voice', running_task: 'Running task',
       checking_goals: 'Checking goals', running_watcher: 'Running watcher',
       // Research phases + gardener drain stages (mirror the server AgentPhase union).
@@ -368,6 +372,7 @@ export async function renderAgentsPage(): Promise<string> {
       updateMeta();
       renderRunning(lastRuns);
       loadOverview();
+      renderAgentsLedger();
     });
 
     // The stream and the overview are different routes with different failure
@@ -859,6 +864,7 @@ export async function renderAgentsPage(): Promise<string> {
     loadOverview();
     startPoll();
   </script>
+  <script>${ledger}</script>
 </body>
 </html>`;
 }

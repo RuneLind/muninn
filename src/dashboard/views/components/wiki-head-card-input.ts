@@ -21,7 +21,8 @@ import { normalizeRel } from "./wiki-nav.ts";
 import { viewIsLive, viewToken } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import { seriesEditBtnHtml } from "./wiki-series-menu.ts";
-import { workMapDoneSet } from "./wiki-start-cards.ts";
+import { getWorkMapSlim } from "./wiki-shell-state.ts";
+import { workMapSettledSet } from "./wiki-start-cards.ts";
 
 /** The last provenance answer for the open page, or null (none, a failed load). */
 let held: { relPath: string; view: number; p: ProvenancePayload | null } | null = null;
@@ -53,11 +54,12 @@ export function headCardInput({ editable, ...s }: HeadCardShell): HeadCardInput 
   const lang = railLanguage();
   return {
     ...s,
-    doneFor: workMapDoneSet,
+    doneFor: () => (s.map ? workMapSettledSet(s.map) : new Set()),
     editHtml: editable ? seriesEditBtnHtml(s.page.relPath, lang) : "",
     lang,
     cost: heldHeadCost(s.page.relPath),
     fold: storedHeadFold(),
+    slim: getWorkMapSlim(),
     // The lens on screen, for a repaint. A new page's head is built while the
     // page before is on screen: `wireAbout` and `applyHeaderLens` set its line
     // right in the same task (D3).

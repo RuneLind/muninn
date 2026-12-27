@@ -234,6 +234,7 @@ async function runOne(args: {
       botConfig: bot,
       config,
       say: async (m) => void said.push(m),
+      onError: (err) => void said.push(err instanceof Error ? err.message : String(err)),
       setStatus: async () => {},
       threadId: thread.id,
       onUsageProgress: (u) => {

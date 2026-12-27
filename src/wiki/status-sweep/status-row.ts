@@ -5,6 +5,7 @@
  * Pure; the route reads the files and calls {@link statusRow}.
  */
 
+import type { StatusSweepState } from "./state.ts";
 import { DONE_STATUSES, OWN_SOURCES, planVerdicts, prCountsFor, shortPrId, type CurrentHalf, type Verdict, type VerdictContext } from "./verdicts.ts";
 
 export interface StatusPr {
@@ -43,6 +44,10 @@ export interface StatusRow {
   swept: boolean;
   verdicts: Verdict[];
   unknown: Verdict[];
+  /** PRs (`owner/repo#n`) whose lookup failed in the sweep: the row is not checked against them. */
+  notChecked: string[];
+  /** PRs the sweep read whose release lookup failed: whether they are in prod is not known. */
+  releaseUnknown: string[];
   pageChanged: boolean;
   noteChanged: boolean;
   prs: StatusPr[];
@@ -52,6 +57,14 @@ export interface StatusRow {
   jiraComment: string | null;
 }
 
+export interface StatusRunFailure {
+  /** Its start as `sweptAt` is written (UTC, "YYYY-MM-DD HH:MM"), so the two compare. */
+  startedAt: string;
+  error: string;
+  /** The machine slept through it. */
+  slept: boolean;
+}
+
 export interface StatusListBody {
   wiki: string;
   jiraOn: boolean;
@@ -59,6 +72,8 @@ export interface StatusListBody {
   lineBehindOn: boolean;
   /** `meta.checkedAt` of the stored sweep ("YYYY-MM-DD HH:MM"), or null when there is none. */
   sweptAt: string | null;
+  /** The newest finished run, when it failed: the rows are then from an older one. */
+  lastFailure?: StatusRunFailure;
   rows: StatusRow[];
 }
 
@@ -130,6 +145,14 @@ export function jiraCommentText(title: string, prs: readonly StatusPr[], jira: r
     blocks.push(`${k.key}: merget siden saken sist ble endret (${norDay(k.changedDay)}):\n${lines.join("\n")}`);
   }
   return blocks.length ? `${title}\n\n${blocks.join("\n\n")}` : null;
+}
+
+/** The newest finished run's failure, or undefined when it did not fail. An `aborted` attempt, which a run in
+ *  flight is too, says nothing about the rows and is skipped; the Sync tab reports it. */
+export function lastFailureOf(state: StatusSweepState | null): StatusRunFailure | undefined {
+  const a = state?.attempts.find((x) => x.outcome !== "aborted");
+  if (a?.outcome !== "failed") return undefined;
+  return { startedAt: new Date(a.startedAt).toISOString().slice(0, 16).replace("T", " "), error: a.error ?? "no message", slept: a.slept === true };
 }
 
 /** One row from the page's index entry, its current half and its swept row (null: not swept). */

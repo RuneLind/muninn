@@ -163,5 +163,5 @@ export function seriesUncommittedReason(
 ): string | null {
   if (blocker) return blocker;
   if (commit?.committed || commit?.reason === "nothing-to-commit") return null;
-  return commit?.reason ?? "commit failed";
+  return commit?.detail ?? commit?.reason ?? "commit failed";
 }

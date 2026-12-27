@@ -339,7 +339,7 @@ async function applySeriesWrites(writes: SeriesWrite[]): Promise<void> {
       return;
     }
     if (run.failure) {
-      if (run.failure.status === 409) {
+      if (run.failure.status === 409 && !run.failure.locked) {
         // The base this menu has held since it opened describes a file
         // somebody else has moved on from. Every base it holds is suspect
         // now, so the menu stops writing and says which page it was.
@@ -352,6 +352,9 @@ async function applySeriesWrites(writes: SeriesWrite[]): Promise<void> {
         state.bases.clear();
         setSeriesMenuNote(state, copy.note, true);
       } else {
+        // The bases still hold, but for the pages this sequence wrote before it stopped.
+        for (const [rel, hash] of run.hashes) state.bases.set(rel, hash);
+        state.open = deps.openPageAtLoad();
         setSeriesMenuNote(state, run.failure.error, true);
       }
       await refreshAfterSeriesWrite();

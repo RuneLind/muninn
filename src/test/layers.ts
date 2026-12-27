@@ -60,6 +60,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/wiki/status-sweep/", "features"], // spawns the sweep script and reads the work map's due rule
 
   ["src/ai/", "features"],
+  ["src/answer-sources/", "features"],
   ["src/anthropic/", "features"],
   ["src/article/", "features"],
   ["src/benchmarks/", "features"],
@@ -81,6 +82,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/summaries/", "features"],
   ["src/sync/", "features"],
   ["src/tiktok/", "features"],
+  ["src/today/", "features"],
   ["src/video/", "features"],
   ["src/vimeo/", "features"],
   ["src/voice/", "features"],

@@ -17,6 +17,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { readdir, stat } from "node:fs/promises";
 import { getLog } from "../logging.ts";
+import { changed } from "../utils/log-on-change.ts";
 import { resolveServingProfile, resolveWikiAnswerConfig } from "../config.ts";
 import type { AnswerGroups } from "../format/question.ts";
 import { wikiToolsRegistered } from "../dashboard/route-groups.ts";
@@ -44,6 +45,7 @@ import {
   markdownCodeRegions,
   parseBlocks,
 } from "../format/markdown-ast.ts";
+import { linksAndImages, replaceLinksOutsideCode, replaceWholeLinks, replaceWikilinkInners } from "../format/linear-scan.ts";
 import { diagramSiblingRelPath, pageFileRefKinds } from "../format/query-block.ts";
 import { parseEmbedAttrs, resolveEmbedRelPath } from "../format/embed.ts";
 import { buildWikiGitDates, type MetadataFilterOutcome, type TouchRecord } from "./git-dates.ts";
@@ -75,6 +77,7 @@ import { computeWorkFocus, type IndexWork, type PageWork, type WorkPageInput } f
 import { buildWorkEvidence } from "./work-evidence.ts";
 import { parseWorkMapReaderConfig, type WorkMapKind } from "./work-map/kind.ts";
 import { parseWhatsNewReaderConfig, type WhatsNewMode } from "./whats-new-config.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("wiki", "store");
 
@@ -635,8 +638,8 @@ interface PlanFieldDropTally {
   /** Number of PAGES with at least one drop (≠ `planStatus + …`, which counts
    *  fields — one page can contribute three). Drives the "+N more" tail. */
   pages: number;
-  /** First `PLAN_DROP_SAMPLE_CAP` offending relPaths, in read-completion order. */
-  samples: string[];
+  /** Every offending relPath, in read-completion order until the warn sorts them and names the first `PLAN_DROP_SAMPLE_CAP`. */
+  paths: string[];
 }
 
 /**
@@ -673,7 +676,7 @@ function parsePlanFields(
     if (counted) return;
     counted = true;
     drops.pages++;
-    if (drops.samples.length < PLAN_DROP_SAMPLE_CAP) drops.samples.push(relPath);
+    drops.paths.push(relPath);
   };
   const plan_status = readPlanStatus(fm);
   if (fm.plan_status !== undefined && plan_status === undefined) drop("planStatus");
@@ -1542,13 +1545,11 @@ export function splitInlineArray(body: string): string[] {
  *  reads too without importing this module. */
 export { extractWikilinks } from "./wikilinks.ts";
 
-const MD_LINK_RE = /(!?)\[(?:[^\]]*)\]\(([^)]+)\)/g;
-
-/** Where each {@link MD_LINK_RE} match sits on `content`, images included:
- *  the grammar {@link extractMarkdownLinks} reads, for callers that need a
- *  link's position (the Stale check's windows and edit checks). */
+/** Where each link sits on `content`, images included: the grammar
+ *  {@link extractMarkdownLinks} reads, for callers that need a link's position
+ *  (the Stale check's windows and edit checks). */
 export function markdownLinkSpans(content: string): { start: number; end: number; image: boolean }[] {
-  return [...content.matchAll(MD_LINK_RE)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, image: m[1] === "!" }));
+  return linksAndImages(content).map(({ start, end }) => ({ start, end, image: content[start] === "!" }));
 }
 
 /**
@@ -1568,9 +1569,9 @@ export function markdownLinkSpans(content: string): { start: number; end: number
  */
 export function extractMarkdownLinks(content: string): string[] {
   const targets = new Set<string>();
-  for (const m of content.matchAll(MD_LINK_RE)) {
-    if (m[1]) continue; // leading '!' → image, not a link
-    let target = (m[2] ?? "").trim();
+  for (const link of linksAndImages(content)) {
+    if (content[link.start] === "!") continue; // leading '!' → image, not a link
+    let target = link.target.trim();
     if (!target) continue;
     // Drop a link title: [text](url "title") → url
     const sp = target.search(/\s/);
@@ -1873,6 +1874,15 @@ export function resolveMarkdownTargets(fromRelPath: string, targets: string[]): 
   return out;
 }
 
+/** The {@link normalizeRelPath} keys a path-form wikilink is looked up under, in
+ *  order: from the wiki root, with `.md` before `.mdx` when it names no ending.
+ *  None for a link without a `/`, which is a name. */
+export function wikilinkPathKeys(target: string): string[] {
+  const t = target.trim().toLowerCase();
+  if (!t.includes("/")) return [];
+  return (isMarkdownWikiPath(t) ? [t] : [`${t}.md`, `${t}.mdx`]).map(normalizeRelPath);
+}
+
 /**
  * The body content after the frontmatter fence — `splitFrontmatter`'s other half,
  * so it SHARES `parseFrontmatter`'s fence detection rather than mirroring it: a
@@ -1890,26 +1900,11 @@ export function stripFrontmatter(content: string): string {
  * index from a long page that also links a lot.
  */
 export function proseWordCount(content: string): number {
-  const body = stripFrontmatter(content).replace(/!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)/g, " ");
+  const body = replaceWholeLinks(stripFrontmatter(content), " ");
   let n = 0;
   for (const w of body.split(/\s+/)) if (w) n++;
   return n;
 }
-
-/**
- * Code region (fenced ``` block or an inline `…` span — group 1, left verbatim)
- * OR a wikilink (`[[target]]` / `[[target|label]]` — groups 2/3) OR a markdown
- * link/image (`[text](target)` / `![alt](target)` — groups 4/5). Alternation
- * order matters: the code branch is tried FIRST so a link inside a fence is
- * swallowed by the fence match and never rewritten. Shape mirrors
- * `CONTAIN_BODY_RE` in `src/gardener/draft.ts`.
- *
- * The wikilink groups exclude `\n` for {@link WIKILINK_RE}'s reason: a dangling
- * `[[` on one line otherwise pairs with a LATER line's `]]` and this flattener
- * eats every byte between them — headings, bullets, the next entry's own link.
- */
-const FLATTEN_WIKI_LINKS_RE =
-  /(```[\s\S]*?```|`[^`\n]*`)|\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]|!?\[([^\]]*)\]\(([^)]*)\)/g;
 
 /** A link target that survives outside the wiki — everything else is a path only
  *  the reader can resolve. Deliberately a SCHEME test, not an extension test:
@@ -1933,19 +1928,12 @@ const EXTERNAL_LINK_SCHEME_RE = /^\s*(?:https?|mailto):/i;
  * survives.
  */
 export function flattenWikiLinks(body: string): string {
-  return body.replace(
-    FLATTEN_WIKI_LINKS_RE,
-    (match, code, wikiTarget, wikiLabel, linkText, linkTarget) => {
-      if (code !== undefined) return match; // code region — verbatim
-      if (wikiTarget !== undefined) {
-        const label = typeof wikiLabel === "string" && wikiLabel.trim() ? wikiLabel : wikiTarget;
-        return (label as string).trim();
-      }
-      // Markdown link/image: external targets keep the whole construct (including
-      // any link title), everything else collapses to its label.
-      if (EXTERNAL_LINK_SCHEME_RE.test(linkTarget as string)) return match;
-      return (linkText as string).trim();
-    },
+  return replaceLinksOutsideCode(
+    body,
+    (target, label) => (label?.trim() ? label : target).trim(),
+    // Markdown link/image: external targets keep the whole construct (including
+    // any link title), everything else collapses to its label.
+    (whole, label, target) => (EXTERNAL_LINK_SCHEME_RE.test(target) ? whole : label.trim()),
   );
 }
 
@@ -1962,16 +1950,22 @@ export function flattenWikiLinks(body: string): string {
  * and a test driving it from there cannot fail when the exclusion is removed.
  */
 export function flattenLinks(s: string): string {
-  return s
-    // `\n`-free for {@link WIKILINK_RE}'s reason. Its caller feeds it one line at
-    // a time today, so this is the invariant made explicit rather than a fix.
-    .replace(/\[\[([^\]\n]+?)\]\]/g, (_m, inner: string) => inner.split("|").pop()!.trim())
-    // Images `![alt](url)` → alt (drop the leading `!`); links `[text](url)` → text.
-    .replace(/!?\[([^\]]*)\]\(([^)]+)\)/g, (_m, text: string) => text.trim())
+  // `\n`-free for {@link WIKILINK_RE}'s reason. Its caller feeds it one line at
+  // a time today, so this is the invariant made explicit rather than a fix.
+  const named = replaceWikilinkInners(s, (_m, inner) => inner.split("|").pop()!.trim());
+  // Images `![alt](url)` → alt (drop the leading `!`); links `[text](url)` → text.
+  let flat = "";
+  let at = 0;
+  for (const link of linksAndImages(named)) {
+    flat += named.slice(at, link.start) + link.label.trim();
+    at = link.end;
+  }
+  return (flat + named.slice(at))
     // Strip bold/code markers, then leading/trailing (wrapping) `*`/`_` emphasis.
     .replace(/\*\*|__|`/g, "")
     .replace(/(^|\s)[*_]+/g, "$1")
-    .replace(/[*_]+(\s|$)/g, "$1");
+    // Only from a run's first sign, or a long run inside a word is read again from each of its signs.
+    .replace(/(?<![*_])[*_]+(\s|$)/g, "$1");
 }
 
 /** Whitelisted component tags (open/close/self-closing) on ONE line, derived from
@@ -2232,7 +2226,7 @@ export async function readWikiReaderConfig(root: string): Promise<WikiReaderConf
     log.warn("{file} at {root} is not valid JSON — ignoring: {error}", {
       file: WIKI_READER_CONFIG_FILE,
       root,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return null;
   }
@@ -2442,7 +2436,7 @@ async function readWikiTrails(root: string): Promise<WikiTrail[]> {
     log.warn("{file} at {root} is not valid JSON — ignoring: {error}", {
       file: WIKI_TRAILS_FILE,
       root,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return [];
   }
@@ -3785,7 +3779,7 @@ export async function buildWikiIndex(
     statusDate: 0,
     followups: 0,
     pages: 0,
-    samples: [],
+    paths: [],
   };
   const byKey = new Map<string, WikiPageMeta>();
   const rawOutgoing = new Map<string, string[]>();
@@ -4093,10 +4087,13 @@ export async function buildWikiIndex(
   // The offending pages stay browsable with the field simply absent. Counts alone
   // gave an operator nothing to act on ("dropped 3" every 5 min across 385 pages),
   // so the warn names a capped sample of the pages and collapses the rest into
-  // "+N more" — same shape as the gardener's `evictedTopics` tail.
+  // "+N more" — same shape as the gardener's `evictedTopics` tail. A rebuild that
+  // finds the same drops says nothing.
   const planDropTotal = planDrops.planStatus + planDrops.statusDate + planDrops.followups;
-  if (planDropTotal > 0) {
-    const hidden = planDrops.pages - planDrops.samples.length;
+  planDrops.paths.sort(); // the same drops give the same text, whatever order the files were read in
+  if (changed(`plan-drops:${root}`, JSON.stringify(planDrops)) && planDropTotal > 0) {
+    const samples = planDrops.paths.slice(0, PLAN_DROP_SAMPLE_CAP);
+    const hidden = planDrops.pages - samples.length;
     log.warn(
       "wiki {root}: dropped {count} invalid plan-status frontmatter value(s) across " +
         "{pages} page(s) — {planStatus} plan_status, {statusDate} status_date, " +
@@ -4108,7 +4105,7 @@ export async function buildWikiIndex(
         statusDate: planDrops.statusDate,
         followups: planDrops.followups,
         pages: planDrops.pages,
-        samples: planDrops.samples.join(", ") + (hidden > 0 ? ` (+${hidden} more)` : ""),
+        samples: samples.join(", ") + (hidden > 0 ? ` (+${hidden} more)` : ""),
       },
     );
   }
@@ -4183,9 +4180,6 @@ export async function buildWikiIndex(
     // genuine collision and keeps the drop, `index.shadowed` entry included.
     if (extRank(p.relPath) === 2 && mdStemsByFolder.has(folderStemKey(p.relPath, p.name))) continue;
     if (extRank(p.relPath) > best) {
-      log.warn("wiki page {relPath} shadowed by a higher-precedence same-stem page — dropped", {
-        relPath: p.relPath,
-      });
       shadowed.push({
         relPath: p.relPath,
         shadowedBy: winnerByStem.get(key)!.relPath,
@@ -4199,6 +4193,11 @@ export async function buildWikiIndex(
   // guarantee wanted here is "the same order every build" and that must not depend
   // on the loop direction of the code above it.
   shadowed.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  if (changed(`shadowed:${root}`, shadowed.map((s) => s.relPath).join("\n"))) {
+    for (const { relPath } of shadowed) {
+      log.warn("wiki {root}: page {relPath} shadowed by a higher-precedence same-stem page — dropped", { root, relPath });
+    }
+  }
 
   // Stamp the WORKED date — a post-pass like the git dates, for the same reason:
   // the memo is in hand, the pages are built, and nothing here waits on anything.
@@ -4410,20 +4409,10 @@ export async function buildWikiIndex(
     const direct = byKey.get(t);
     if (direct) return direct;
     // Path-form wikilinks ([[concepts/trygdeavgift]], melosys-kode-wiki style)
-    // resolve root-relative — stems only match byKey above. An explicit `.md`/
-    // `.mdx` extension is used as-is; a bare path implies `.md` first, then a
-    // native `.mdx` page (so [[blogs/src/foo]] finds foo.mdx).
-    if (t.includes("/")) {
-      // NB `t` is already lowercased above, so calling the shared predicate here is
-      // a NAMING change, not a behaviour change (it was `t.endsWith(".md") ||
-      // t.endsWith(".mdx")` inline). Worth stating: neither this call nor the
-      // linter's reaches the predicate's case fold — the discovery glob below is
-      // case-sensitive, so no page in the index carries an uppercase extension.
-      if (isMarkdownWikiPath(t)) return byRelPath.get(normalizeRelPath(t));
-      return (
-        byRelPath.get(normalizeRelPath(`${t}.md`)) ??
-        byRelPath.get(normalizeRelPath(`${t}.mdx`))
-      );
+    // resolve root-relative — stems only match byKey above.
+    for (const key of wikilinkPathKeys(t)) {
+      const page = byRelPath.get(key);
+      if (page) return page;
     }
     return undefined;
   };
@@ -4652,6 +4641,12 @@ export async function getWikiIndex(opts?: { root?: string; refresh?: boolean }):
   return queued;
 }
 
+/** The index as it was last built, however old, or null; it never builds one. Every
+ *  write by muninn refreshes it, so an old one lacks only what came from outside. */
+export function lastWikiIndex(root: string): WikiIndex | null {
+  return caches.get(resolveWikiRoot(root)) ?? null;
+}
+
 /** One build, cached; drops the root's flight when nothing is queued behind it. */
 function runBuild(root: string): Promise<WikiIndex | null> {
   const p: Promise<WikiIndex | null> = buildAndCache(root).finally(() => {
@@ -4669,7 +4664,7 @@ async function buildAndCache(root: string): Promise<WikiIndex | null> {
     if (!warnedRoots.has(root)) {
       log.warn("Wiki directory not readable at {path} — /wiki disabled: {error}", {
         path: root,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
       warnedRoots.add(root);
     }

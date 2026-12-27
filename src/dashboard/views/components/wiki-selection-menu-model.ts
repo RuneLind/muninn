@@ -12,7 +12,7 @@
  * when the route would search it and would give it a kind.
  */
 
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import { classifyKey, parseKeyKinds, type KeyKind } from "../../../wiki/key-kinds.ts";
 import { parseMentionKey } from "../../../wiki/mention-key.ts";
 import type { MentionsBody } from "../../../wiki/mentions.ts";
@@ -468,7 +468,7 @@ export function cardContinueHtml(key: string, h: { state: string; note: string; 
   return (
     `<div class="wiki-sel-cont"><button type="button" class="wiki-sel-card-btn" data-discuss-continue="${esc(key)}"${h?.state === "busy" ? " disabled" : ""} title="A prompt that takes this discussion on to Claude Code">⌘ Continue in Claude Code</button>` +
     `<span class="wiki-discuss-cont-status" role="status">${h ? esc(h.note) : ""}</span></div>` +
-    (h?.state === "failed" && h.prompt ? `<textarea class="wiki-discuss-cont-out" readonly aria-label="The prompt">${esc(h.prompt)}</textarea>` : "")
+    (h?.state === "failed" && h.prompt ? `<textarea class="wiki-discuss-cont-out" readonly aria-label="The prompt">${escTextarea(h.prompt)}</textarea>` : "")
   );
 }
 

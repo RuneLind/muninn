@@ -13,12 +13,16 @@ import { getLog } from "../logging.ts";
 
 import { buildProgressCallback } from "./progress-callbacks.ts";
 import { runExtractionPipelines } from "./metadata-extractor.ts";
-import { handleChannelPosts, formatAndSend } from "./response-handler.ts";
+import { handleChannelPosts, formatAndSend, formatNotice } from "./response-handler.ts";
 import { assemblePrompt } from "./prompt-assembly.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
+import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./source-check.ts";
+import { ShownText } from "./shown-text.ts";
+import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
 export { extractChannelPosts } from "./response-handler.ts";
@@ -46,10 +50,20 @@ export interface ProcessMessageParams {
   platform: Platform;
   botConfig: BotConfig;
   config: Config;
-  /** Send formatted response to the user */
-  say: (message: string) => Promise<void>;
+  /** Send formatted response to the user. `failure` marks the sentence of a
+   *  failed turn, which a caller that builds model context must leave out;
+   *  `messageId` is the stored row's id, absent when nothing was stored. */
+  say: (message: string, opts?: { failure?: boolean; messageId?: string }) => Promise<void>;
+  /** Send a line about a schedule the turn stored, formatted for the platform.
+   *  It comes once the turn is over and is no answer. Absent: no line is sent. */
+  sendNotice?: (message: string) => Promise<void>;
+  /** The raw error of a failed turn, for a caller that reports to an operator
+   *  (the benchmarks). Never show it to a user. */
+  onError?: (error: unknown) => void;
   /** Show typing/thinking status (Slack setStatus, etc.) */
   setStatus?: (status: string) => Promise<void>;
+  /** A Telegram group: others than the user read the chat, which `platform` does not say. */
+  groupChat?: boolean;
   /** Post a message to a named channel (Slack cross-channel posting) */
   postToChannel?: (channel: string, message: string) => Promise<void>;
   /** Channel name/context for the current conversation */
@@ -77,9 +91,12 @@ export interface ProcessMessageParams {
    *  guarantee the triggering message is already persisted (under any role) so
    *  that prompt-builder's history dedup still finds it. */
   skipUserSave?: boolean;
-  /** When true, skip async memory/goal/schedule extraction pipelines. Used by
-   *  the web chat "Skip extractions" testing toggle to avoid polluting personal
-   *  memory/goals/schedules during dev iteration. */
+  /** The id to store the user message under: the one /chat already shows it with. */
+  userMessageId?: string;
+  /** Called once the user message has its row. */
+  onUserMessageStored?: () => void;
+  /** When true, skip async memory/goal/schedule extraction. Set by the web chat's
+   *  "Skip extractions" toggle, for signed-in pod users, and by the hivemind router. */
   skipExtractions?: boolean;
   /**
    * A system-prompt block that applies to THIS TURN ONLY, appended after the
@@ -91,6 +108,10 @@ export interface ProcessMessageParams {
    * bot's identity, memories and history are exactly what the turn is for.
    */
   turnInstruction?: string;
+  /** Check the answer against the wiki once it is sent, and tell the caller. Every
+   *  turn in a web conversation hands it over (`ChatState.sourceCheckHook`); one
+   *  whose question is not a person's own message is told `none`. */
+  sourceCheck?: SourceCheckHook;
 }
 
 export interface ProcessMessageResult {
@@ -125,7 +146,7 @@ export interface ProcessMessageResult {
 export async function processMessage(params: ProcessMessageParams): Promise<ProcessMessageResult | undefined> {
   const {
     text, userId, username, userIdentity, platform, botConfig, config,
-    say, setStatus, postToChannel, channelContext, recentChannelMessages, threadId,
+    say, sendNotice, setStatus, postToChannel, channelContext, recentChannelMessages, threadId,
     onTextDelta, onIntent, onToolStatus, onToolEnd, onUsageProgress,
   } = params;
 
@@ -152,7 +173,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     // established user (defends the hivemind-peer-name clobber). Telegram/Slack
     // leave it off so the authoritative platform display name keeps syncing.
     ensureUser({ id: userId, username: username || userId, displayName, platform, lockUsername: platform === "web" }).catch((err) => {
-      log.warn("Failed to ensure user: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to ensure user: {error}", { ...props, error: loggedError(err) });
     });
   }
 
@@ -163,11 +184,10 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   agentStatus.set("receiving", username, undefined, { userId });
   // `userId` is what scopes both the waterfall and the phase indicator to this
   // turn's owner — a run without it is visible only on the operator surfaces.
-  const requestId = agentStatus.startRequest(botConfig.name, "receiving", username, { userId });
+  const requestId = agentStatus.startRequest(botConfig.name, "receiving", username, { userId, turnId: params.userMessageId });
   // THIS PIPELINE's one log line carrying message CONTENT — an 80-char preview
   // plus the username. (The Slack handlers, `voice-handler.ts` and
-  // `response-handler.ts` log previews of their own; they are not reached from
-  // here and are a follow-up.) On a personal instance that is the operator
+  // `response-handler.ts` log previews of their own, through `loggedText`.) On a personal instance that is the operator
   // reading their own chat; on the nais profile the pod's stdout is a shared log
   // aggregator and the previews are colleagues' messages, so the line drops to
   // `debug` (off by default) there.
@@ -182,22 +202,37 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   const previewLevel = config.profile === "nais" ? "debug" : "info";
   log[previewLevel]("Message from {username}: \"{preview}\"", { ...props, preview });
 
+  // Read by the catch below: whether the model call threw, and whether the
+  // answer was stored before something after it did.
+  let inModelCall = false;
+  let answerStored = false;
+  // Resolved when the turn has ended, so a line never comes before the answer.
+  const turnOver = Promise.withResolvers<void>();
+  const notify: Notify | undefined = sendNotice && ((notice) => {
+    turnOver.promise.then(() => sendNotice(formatNotice(notice, platform))).catch((err) => {
+      log.warn("Failed to send a notice: {error}", { ...props, error: loggedError(err) });
+    });
+  });
+  const shownText = new ShownText();
+
   // The request is now tracked in agent-status. Everything from here — DB save,
   // prompt assembly, connector call — runs inside the try so any failure routes
   // through handleProcessError, which clears the request. Without this, a throw
   // before the connector call would orphan the request's entry in the
   // agent-status Map (it is only removed on completeRequest/clearRequest).
   try {
+    let questionId: string | null = null;
     // Save user message to DB (skipped for autorespond — caller has already saved as role='peer')
     if (!params.skipUserSave) {
       t.start("db_save_user");
-      await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId });
+      questionId = await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId, id: params.userMessageId });
+      params.onUserMessageStored?.();
       t.end("db_save_user");
     }
 
     agentStatus.set("building_prompt", username, undefined, { userId });
     agentStatus.updatePhase(requestId, "building_prompt");
-    const { fullSystemPrompt, userPrompt, meta: promptMeta } = await assemblePrompt({
+    const { fullSystemPrompt, userPrompt, recentMessages, meta: promptMeta } = await assemblePrompt({
       text, userId, username, userIdentity, threadId, botConfig,
       slackEnabled: !!postToChannel, channelContext, recentChannelMessages,
       ...(params.turnInstruction ? { turnInstruction: params.turnInstruction } : {}),
@@ -218,17 +253,19 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     const effectiveTimeout = botConfig.timeoutMs ?? config.claudeTimeoutMs;
     log.info("Calling {connector} (model: {model}, timeout: {timeout}ms)...", { ...props, connector: connectorLabel, model: effectiveModel, timeout: effectiveTimeout });
     t.start("claude", { connector: connectorType, requestedModel: effectiveModel });
-    const progressCallback = buildProgressCallback(
+    const progressCallback = shownText.follow(buildProgressCallback(
       { onTextDelta, onIntent, onToolStatus, onToolEnd, onUsageProgress, setStatus },
       requestId,
-    );
+    ));
     // The connector call runs BOUND to this turn. Everything downstream of it —
     // the shared tool-result tail, the claude-cli stream parser — inherits the
     // async context, which is how a knowledge search gets filed against the
     // thread that actually made it instead of whichever turn happens to be on
     // top of the per-bot stack. See `hivemind/active-turn.ts`.
+    inModelCall = true;
     const result = await runInActiveTurn(botConfig.name, threadId, () =>
       resolveConnector(botConfig)(userPrompt, config, botConfig, fullSystemPrompt, progressCallback));
+    inModelCall = false;
     const toolCount = result.toolCalls?.length ?? 0;
     t.end("claude", {
       model: result.model,
@@ -243,7 +280,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     await attachToolSpans(t, result.toolCalls, !!config.tracingCaptureToolOutputs);
 
-    const toolInfo = toolCount > 0 ? `, ${toolCount} tools: ${result.toolCalls!.map(tc => tc.displayName).join(", ")}` : "";
+    const toolInfo = toolCount > 0 ? `, ${toolCount} tools: ${result.toolCalls!.map(tc => tc.unknown ? loggedText(tc.displayName) : tc.displayName).join(", ")}` : "";
     log.info("Claude responded in {ms}ms ({numTurns} turns{toolInfo})", { ...props, ms: Math.round(t.summary().claude ?? 0), numTurns: result.numTurns, toolInfo });
 
     // Save assistant response to DB
@@ -268,12 +305,14 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       threadId,
       traceId: t.traceId,
     });
+    answerStored = true;
     t.end("db_save_response");
 
-    // Skip extractions for research/analysis flows (Jira task analysis etc.) —
-    // those are machine-generated prompts, not personal conversations.
-    const isResearch = text.includes("<!-- research:");
-    if (!isResearch && !params.skipExtractions) {
+    // Skip extractions for research/analysis flows (Jira task analysis etc.) and the
+    // /chat buttons' instructions: machine-generated prompts, not the user's words.
+    // A button puts its marker first; further in, `prompt:` is text the user pasted.
+    const isMachinePrompt = text.includes("<!-- research:") || /^\s*<!-- prompt:/.test(text);
+    if (!isMachinePrompt && !params.skipExtractions) {
       runExtractionPipelines(
         {
           userId, botName: botConfig.name,
@@ -281,6 +320,8 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
           sourceMessageId: messageId, platform,
           connector: botConfig.connector,
           haikuBackend: botConfig.haikuBackend,
+          sharedChat: isSharedChat(platform, params.groupChat),
+          notify,
         },
         config,
         t.context,
@@ -299,14 +340,16 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     }
 
     // Format and send based on platform
-    const sendPhase = isTelegram ? "sending_telegram" : "sending_slack";
+    const sendPhase = isTelegram ? "sending_telegram" : platform === "web" ? "sending_web" : "sending_slack";
     agentStatus.set(sendPhase, username, undefined, { userId });
     agentStatus.updatePhase(requestId, sendPhase);
     t.start("send");
 
     await formatAndSend({
       responseText,
+      messageId,
       platform,
+      sourceSlots: !!params.sourceCheck?.bot.answerSources,
       say,
       tracer: t,
       tokenStats: {
@@ -321,6 +364,29 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     });
 
     t.end("send");
+
+    // Outside the extraction condition above: `skipExtractions` is always on for
+    // an Entra user, whose answers are the ones to check.
+    const askedByPerson = !params.skipUserSave && !params.turnInstruction && !isMachinePrompt;
+    const checkHook = platform === "web" ? params.sourceCheck : undefined;
+    if (checkHook && !askedByPerson) {
+      tellSourceCheck(checkHook, { messageId, state: "none" });
+    } else if (checkHook) {
+      const asked = recentMessages.findIndex((m) => m.id === questionId);
+      // Without a thread the history spans all of them, so none is «the one before».
+      const earlier = threadId && asked > 0 ? recentMessages.slice(0, asked).findLast((m) => m.role === "user") : undefined;
+      startSourceCheck({
+        hook: checkHook,
+        config,
+        trace: t.context,
+        userId,
+        messageId,
+        question: { id: questionId, text },
+        earlier: earlier ? { id: earlier.id, text: earlier.text } : null,
+        answer: responseText,
+        toolCalls: result.toolCalls ?? [],
+      });
+    }
 
     // Push activity with timing metadata
     activityLog.push("message_out", responseText, {
@@ -378,6 +444,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       })),
     };
   } catch (error) {
+    params.onError?.(error);
     await handleProcessError({
       error,
       tracer: t,
@@ -389,9 +456,15 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       botName: botConfig.name,
       logProps: props,
       requestId,
+      threadId,
+      profile: config.profile,
+      fromModel: inModelCall,
+      answerStored,
+      shownText: shownText.text(),
     });
     return undefined;
   } finally {
     if (threadId) popActiveTurn(botConfig.name, threadId);
+    turnOver.resolve();
   }
 }

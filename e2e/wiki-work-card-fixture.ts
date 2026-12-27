@@ -414,10 +414,14 @@ export let lateN = 0;
  *  passes, the tab regains focus — an unchanged listing is never adopted. */
 export async function forceAdopt(page: Page, wiki: string): Promise<void> {
   const title = `Late page ${++lateN}`;
+  // The adopt is seen as the count's denominator, the listing, growing by the
+  // new page: in effort mode the rail's first tab (Efforts) draws no row for a
+  // page in no effort (plan muninn-wiki-rail-tabs, PR 1), so its title is no signal.
+  const total = Number((await page.locator("#wikiCount").textContent())?.split("/")[1]?.trim());
   await writeFile(path.join(roots[wiki]!, `late-${lateN}.md`), md(title), "utf8");
   await page.clock.fastForward(WIKI_REFETCH_MIN_INTERVAL_MS + 1_000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.locator("#wikiList")).toContainText(title);
+  await expect(page.locator("#wikiCount")).toHaveText(new RegExp(`/ ${total + 1}$`));
   await page.waitForTimeout(300);
 }
 

@@ -259,9 +259,12 @@ test.describe("acceptance 19 — a REFUSED HANDSHAKE, which carries no code at a
   // banner. The page now probes /chat/me before it believes such a close.
 
   test("entra: a socket that never opened reloads once the session is really gone", async ({ page }) => {
+    // Counted rather than marked: the page reloads by itself here, so on a slow
+    // runner the reload lands before `markPage` can plant its marker.
+    let navigations = 0;
+    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations++; });
     await open(page, { provider: "entra", refuseUpgrade: true, expireAfterFirstMe: ENTRA_401 });
-    await markPage(page);
-    expect(await reloaded(page)).toBe(true);
+    await expect.poll(() => navigations, { timeout: 10_000 }).toBeGreaterThan(1);
   });
 
   test("local: it banners, and STOPS retrying", async ({ page }) => {

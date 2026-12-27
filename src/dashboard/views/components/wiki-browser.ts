@@ -97,7 +97,7 @@ import {
 import { enhanceMermaid } from "./wiki-mermaid.ts";
 import { initRailResize } from "./wiki-rail-resize.ts";
 import { initPaneResize } from "./wiki-pane-resize.ts";
-import { closeRailPanel, initPaneToggles, revealRightPane } from "./wiki-pane-toggle.ts";
+import { closeRailPanel, endViewFocusMode, initPaneToggles, revealRightPane } from "./wiki-pane-toggle.ts";
 import {
   parseRelatedOrder,
 } from "./wiki-recents.ts";
@@ -140,7 +140,8 @@ import {
   toggleLens,
 } from "./wiki-lens.ts";
 import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
-import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
+import { placePageSlides } from "./wiki-page-slides.ts";
+import { documentCameBack, keepingText, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -157,7 +158,7 @@ import {
   applyHeaderLens,
   setAboutForLens,
   BAR_TOOLS_ID,
-  barMoreHtml, barMarksHtml, releaseBar, watchTitleLeaf,
+  barMoreHtml, barMarksHtml, placeBarRow1, releaseBar, watchTitleLeaf,
   FLAG_HOME_CLASS,
   statusLineHtml,
   wireAbout,
@@ -296,6 +297,8 @@ import {
   showRetired,
   type RailDeps,
 } from "./wiki-rail-controller.ts";
+import { keepingFocus } from "./wiki-focus-key.ts";
+import { holdDrawn } from "./wiki-redraw.ts";
 import { metaChipsHtml, setFolderTypeMap } from "./wiki-meta-chips.ts";
 import { adoptPageMarkIssues, mountPageMarks } from "./wiki-page-marks.ts";
 import {
@@ -326,12 +329,15 @@ import {
   renderEffort,
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
-import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMap, headCardMap, retryFailedMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, pageAreasLineFor, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
-import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
+import { handleQuizClick, handleQuizInput, initQuiz, keepQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
+import { holdStartBox } from "./wiki-start-box.ts";
+import { hasStartSide, holdStartSide, keepingSidePlace, refreshStartSide, START_SIDE_ID, type StartSideDeps } from "./wiki-start-side.ts";
+import { WIKI_LOADING_TEXT } from "./wiki-start-side-model.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -379,6 +385,7 @@ import {
   loadSimilar,
   openArticleShare,
   renderConnections,
+  repaintFromFirstListing,
   repaintRelatedBlock,
   retryProvStrip,
   setRelatedOrder,
@@ -408,7 +415,8 @@ import { initDiscussTab } from "./wiki-discuss-tab.ts";
 import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
-import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
+import { beginPageEntry, enterView, setViewTeardown, shownView, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
+import { WIKI_LOAD_ERROR_ATTR, WIKI_PAGE_HASH_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -594,9 +602,9 @@ let graphCardId: string | null = null;
 /** The article's scroll position when graph mode came on, restored when it goes. */
 let readingScrollTop = 0;
 
-/** Does this wiki name a tracker? Graph mode exists only there. */
+/** Does this wiki name a tracker? Graph mode exists only there, and never in the chat's source panel. */
 function hasTracker(): boolean {
-  return Object.keys(trackerLabels).length > 0;
+  return !wikiPanelFlag() && Object.keys(trackerLabels).length > 0;
 }
 function displayState(): DisplayState {
   return graphMode && hasTracker() ? { graph: true, issue: graphIssue } : { graph: false, issue: "" };
@@ -610,8 +618,12 @@ function syncDisplayFromUrl(): void {
 let allPages: WikiListing[] = [];
 /** Has any listing arrived? Before it, the find palette says "Loading". */
 let pagesLoaded = false;
-/** Did the boot request for the listing fail? The palette then says so. */
-let pagesLoadFailed = false;
+/** Why the boot request for the listing failed, as the first page says it (HTML); null while it has not. */
+let pagesError: string | null = null;
+/** What the address asks for is drawn before the listing: the first page's panel, and a page beside a chat answer. */
+const drawsBeforePages = (): boolean => hasStartSide() || wikiPanelFlag();
+/** The listing has not come, where that is so. False on any other wiki, also while its listing is late. */
+const waitsForPages = (): boolean => drawsBeforePages() && !pagesLoaded;
 /** The server's index-scan instant from `/api/wiki/pages`, kept solely to anchor the
  *  recency reads' `now` (see `recencyNow`). Null until the listing lands / on a
  *  degraded response. */
@@ -766,6 +778,7 @@ function writeProjectParam(): void {
  */
 function adoptProjectFilter(boot: boolean): void {
   const raw = new URLSearchParams(location.search).get(PROJECT_PARAM);
+  if (waitsForPages()) return void (filters.project = raw ?? ""); // judged when the listing comes
   filters.project = projectFilterAfterListing(boot, raw, filters.project, projects);
   writeProjectParam();
 }
@@ -786,6 +799,7 @@ function writeJiraParam(): void {
  *  wiki does not know is cleared AND dropped from the URL. */
 function adoptJiraFilter(boot: boolean): void {
   const raw = new URLSearchParams(location.search).get(JIRA_PARAM);
+  if (waitsForPages()) return void (filters.jira = raw ?? "");
   filters.jira = jiraFilterAfterListing(boot, raw, filters.jira, jiraKeys);
   writeJiraParam();
 }
@@ -794,9 +808,11 @@ function adoptJiraFilter(boot: boolean): void {
  *  render, so after a chip click a middle-click or copy-link would hand over
  *  the filter the reader had before it. Every crumb: the hidden breadcrumb
  *  keeps its old one while the effort page shows its own, and the effort
- *  page's Efforts links go to the same overview. */
+ *  page's Efforts links go to the same overview. The first page's panel has
+ *  links of the same kind: the chip rows, Back and Forward reach it here. */
 function refreshCrumbHref(): void {
   document.querySelectorAll(".wiki-bc-wiki, #wikiEffortPage [data-effort-home]").forEach((crumb) => crumb.setAttribute("href", currentStartUrl()));
+  refreshStartSide();
 }
 /**
  * Return to the overview from wherever the reader is — the breadcrumb's wiki
@@ -902,7 +918,23 @@ let waitsCounted = false;
 // Shows "wiki / folder / page · updated" for the open page and hosts the
 // Explain affordance (a button shown only while a selection exists — see the
 // Select-to-Explain section). Hidden on the start view and on Ask answers.
-function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage; idLabels?: IdLabels }): void {
+type BarReader = { language?: QuestionLanguage; idLabels?: IdLabels };
+/** Set while a page drawn with no listing stands: its bar and its head, drawn again whole from
+ *  the listing that has come ({@link drawnAgain}). What the reader and the page's own parts did there stays. */
+let redrawBar: (() => void) | null = null;
+let redrawHead: (() => void) | null = null;
+function drawnAgain(root: Element | null, again: (fresh: DocumentFragment) => ParentNode, html: () => string): (() => void) | null {
+  if (!root || !waitsForPages()) return null;
+  const put = holdDrawn(root);
+  return () => {
+    const fresh = document.createElement("template");
+    fresh.innerHTML = html();
+    put(again(fresh.content));
+  };
+}
+const articleHead = () => document.querySelector("#articleWrap > .wiki-article-head");
+
+function renderBreadcrumb(m: WikiListing, reader?: BarReader): void {
   // A page render starts over: the previous page's provenance load is not wanted.
   abortProvLoad();
   // Off until this page's payload says its wiki offers it (Discuss P1).
@@ -935,6 +967,13 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // lands, and the PREVIOUS page's are wrong the moment this render runs.
   clearOutgoingTitles();
   if (!el) return;
+  el.innerHTML = breadcrumbHtml(m, reader);
+  redrawBar = drawnAgain(el, (fresh) => fresh, () => breadcrumbHtml(m, reader));
+  wireBarMore(el);
+  el.style.display = "flex";
+}
+
+function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
   const crumbs: string[] = [];
   // The wiki crumb is the way BACK to the overview (Hubs / Timeline / Atlas):
   // before it was an anchor the only routes there were browser Back and the
@@ -973,7 +1012,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // «Mer»'s row.
   const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
   const now = new Date(recencyNow());
-  el.innerHTML =
+  return (
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
     "</div>" +
@@ -1005,9 +1044,8 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     // ⇪ Felles — publish to the melosys-felles bucket, on an allowlisted wiki only.
     (fellesPublishBin ? fellesBtnHtml(m.relPath, fellesSync?.markFor(m.relPath) ?? null) : "") +
     "</div>" +
-    barMarksHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels);
-  wireBarMore(el);
-  el.style.display = "flex";
+    barMarksHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels)
+  );
 }
 function hideBreadcrumb(): void {
   abortProvLoad(); // no page open: its provenance load is not wanted either
@@ -1175,12 +1213,36 @@ function switchStartTab(name: string | null): void {
   renderStart();
 }
 
+function startSideDeps(): StartSideDeps {
+  return { withWiki, hrefOf: pageUrlByRelPath, pages: () => (pagesLoaded ? allPages : pagesError !== null ? "failed" : "loading") };
+}
+
+/** Does the address open the wiki's first page? Read at boot, before the page list. */
+function opensFirstPage(): boolean {
+  const p = new URLSearchParams(location.search);
+  return !p.get("relPath") && !p.get("page") && !p.get("issue") && !quizFromUrl(p) && effortFromUrl(p) === null && areaFromUrl(p) === null;
+}
+
+/** The first page while there is no page list: on its way, or why it failed. */
+function paintStartWithoutPages(): void {
+  const putSideBack = holdStartSide(startSideDeps());
+  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${pagesError ?? WIKI_LOADING_TEXT}</div>`;
+  putSideBack();
+}
+
 function renderStart(): void {
   // Returning to the browse view is the moment a page set stashed during reading
   // becomes safe to apply — before anything below reads `allPages`.
   applyPendingPages();
   // No article and no graph (its URL carries no `display=`; Back restores it).
   enterView("start");
+  if (hasStartSide()) endViewFocusMode();
+  if (waitsForPages()) paintStartWithoutPages();
+  else drawStart();
+}
+
+/** The first page and the list beside it. Not a new view: also under a page on its way. */
+function drawStart(): void {
   let html =
     '<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1>' +
     '<div class="wiki-meta-row"><span class="wiki-dates">Browse by search and filters on the left, or start from a hub below. Click any wikilink to follow connections.</span></div></div>' +
@@ -1203,12 +1265,17 @@ function renderStart(): void {
     (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale">Stale</button>` : "") +
     "</div>" +
     `<div id="startBody">${startBodyHtml()}</div></div>`;
+  const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
+  const putSideBack = holdStartSide(startSideDeps());
   document.getElementById("articleWrap")!.innerHTML = html;
+  putBoxBack();
   setAtlasFull(startTab === "atlas");
   // The Atlas tab lazy-loads its projection into the placeholder just inserted.
   if (startTab === "atlas") initAtlas(atlasDeps());
-  document.getElementById("connBody")!.innerHTML =
-    '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
+  if (!putSideBack()) {
+    document.getElementById("connBody")!.innerHTML =
+      '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
+  }
   // Re-attach the "what's new" and index-coverage cards: cached render reused on
   // a tab switch, otherwise a single lazy fetch each, so neither ever blocks the
   // page list from rendering. Both routes are outside the read slice.
@@ -1384,6 +1451,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   document.getElementById("articleWrap")!.innerHTML =
     articleHeadHtml(m, undefined, railLanguage()) +
     `<iframe class="wiki-explainer-frame" src="${esc(src)}" sandbox="${EXPLAINER_SANDBOX}" title="${esc(m.title)}"></iframe>`;
+  redrawHead = drawnAgain(articleHead(), (fresh) => fresh.firstElementChild!, () => articleHeadHtml(m, undefined, railLanguage()));
   // No lens on an explainer: «Om siden» stays open and the tools inline.
   wireAbout(document.getElementById("articleWrap")!);
   mountPageMarks(document.getElementById("wikiBreadcrumb"), document.getElementById("articleWrap")!); // its ? link (an explainer has no status)
@@ -1525,10 +1593,19 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry(target);
+  let status = 0;
   fetch(url)
-    .then((r) => r.json())
+    .then((r) => {
+      status = r.status;
+      return r.json();
+    })
     .then((data: WikiPageDetail) => {
       if (entry.superseded()) return;
+      // Asked for before the page list, so only the answer tells that this page is an explainer.
+      if (drawsBeforePages() && data.meta?.type === "explainer") {
+        loadExplainer(data.meta, push);
+        return;
+      }
       const view = data.error ? entry.fail() : entry.enter(data.meta.relPath || null);
       // Restore the 3-pane layout on every outcome — an error rendered into
       // #articleWrap has replaced the atlas, so the panes must come back too.
@@ -1539,10 +1616,11 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // A `?lens=` is for the first page this view renders; a failed one
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
+        // A 404 is also the answer for a wiki that is not there or is closed to this reader: no page is gone then.
+        const gone = status === 404 && /^no wiki page for /.test(data.error);
         document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state">${esc(data.error)}</div>`;
-        // The bar's lens switch is the previous page's; it goes with that article.
-        removeLensSwitch(document.getElementById("wikiBreadcrumb"));
+          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${esc(data.error)}</div>`;
+        dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
         staleForFailedPage();
@@ -1580,11 +1658,14 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       const isBlog = data.meta.type === "blog";
       const articleClass = isBlog ? "wiki-article wiki-article-blog" : "wiki-article";
       const accentBlock = isBlog ? blogAccentStyleBlock(data.meta) : "";
+      const headHtml = () => articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins, data.areas);
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
-        articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins, data.areas) +
-        `<div class="${articleClass}">${data.html}</div>`;
+        headHtml() +
+        `<div class="${articleClass}"${currentPageHash ? ` ${WIKI_PAGE_HASH_ATTR}="${esc(currentPageHash)}"` : ""}>${data.html}</div>`;
+      redrawHead = drawnAgain(articleHead(), (fresh) => fresh.firstElementChild!, headHtml);
       document.getElementById("articleWrap")!.scrollTop = 0;
+      placePageSlides(document.getElementById("articleWrap")!, data.slides, data.meta.title);
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.
       if (data.provenancePending && currentRelPath) void loadProvStrip(currentRelPath);
@@ -1729,13 +1810,21 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       removeGraph();
       consumeUrlLens();
       document.getElementById("articleWrap")!.innerHTML =
-        `<div class="wiki-empty-state">Failed to load page: ${esc(err.message)}</div>`;
-      removeLensSwitch(document.getElementById("wikiBreadcrumb"));
+        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">Failed to load page: ${esc(err.message)}</div>`;
+      dropLensSwitch();
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
       connectionsForFailedPage();
       renderList();
     });
+}
+
+/** A failed page load leaves the previous page's bar, but its lens switch goes
+ *  with that article. Row 1 is measured again: the dates can have its room. */
+function dropLensSwitch(): void {
+  const bar = document.getElementById("wikiBreadcrumb");
+  removeLensSwitch(bar);
+  if (bar) placeBarRow1(bar);
 }
 
 /** A failed page load empties the right panel: what it held was the view left
@@ -2168,12 +2257,16 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   // After the weights (it reads `workedGate`) and after `scannedAtMs` (so
   // `recencyNow()` is anchored).
   workedGate = workedGateFor(data.pages, activityWeights, recencyNow(), data.workedCoverage?.asOfMs);
-  if (currentArticle) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
+  // A head that is drawn again whole below gets its dates there, in their place.
+  if (currentArticle && !redrawHead) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
   // Shape-checked thread by thread in `openThreadCards` (`usableThreads`).
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
   // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`),
   // and an areas wiki has no work surface whatever kind its stored map is.
-  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true));
+  const timeOf = (v: unknown) => (typeof v === "number" ? v : null);
+  // `slim`: the read slice's `.efforts.json` marker (rail tabs slice 5); the
+  // map then comes from `GET /api/wiki/efforts` (`getWorkMap`).
+  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), timeOf(data.workMap?.earlierAt), timeOf(data.workMap?.previewAt), data.workMap?.slim === true);
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.
@@ -2247,6 +2340,7 @@ function adoptPagesAndRender(applied: PendingPages): void {
   if (getCurrentName() === null && wikiToolsFlag()) refreshWorkCardFromListing();
   refreshEffortFromListing();
   repaintArea();
+  refreshStartSide();
 }
 
 /** Everything an adopt does EXCEPT painting the row list and the start body — the
@@ -2260,13 +2354,35 @@ function adoptPagesDataAndFacets(applied: PendingPages): void {
   loadStaleSummary();
 }
 
+/** The first listing came under what the reader has opened, or asked for, from the first
+ *  page's panel. What reads the listing is drawn as a page on time draws it; the
+ *  article's own text, frames and answers are not drawn again. */
+function drawUnderFirstList(): void {
+  if (shownView() === "start") return keepingSidePlace(drawStart); // the same, from the first page
+  redrawBar?.();
+  // No head: a page that failed to load, under the bar of the page before it.
+  if (currentArticle && articleHead()) {
+    redrawHead?.();
+    placeRetiredBanner(currentArticle);
+    repaintHeadCard();
+    applyDisplay();
+    repaintFromFirstListing();
+  }
+  const bar = document.getElementById("wikiBreadcrumb");
+  if (bar) placeBarRow1(bar); // it measured what it holds before the listing
+  renderList();
+}
+
 /** The boot-success render: facets, the coverage footer, and the one-time
  *  navigation from `location.search`. Runs on the FIRST successful adopt, which
  *  is normally the boot response — but if boot failed (error pane painted, no
  *  facets, no list) the next successful refetch must run this path too, or the
  *  list heals beside a permanent error message. */
 function bootRender(applied: PendingPages): void {
-  setPagesData(applied.data, true);
+  // With the first page's panel the reader may already be in the page: what is redrawn under them keeps the focus.
+  const late = drawsBeforePages();
+  const keeping = late ? keepingFocus : (paint: () => void) => paint();
+  keeping(() => setPagesData(applied.data, true));
   markApplied(pagesRefresh, applied);
   renderPageFacets(true);
   loadCoverageFooter();
@@ -2275,6 +2391,12 @@ function bootRender(applied: PendingPages): void {
   // somewhere (a wikilink click out of an Ask answer, an answer in the pane) —
   // re-reading `location.search` there would fight what is on screen, so just
   // paint the rows the failed boot never painted.
+  // A page that failed to load is also where the reader is.
+  if (late && (currentViewState() !== "start" || shownView() === "page")) {
+    keepingFocus(drawUnderFirstList);
+    redrawBar = redrawHead = null;
+    return;
+  }
   if (currentViewState() !== "start") {
     renderList();
     return;
@@ -2294,7 +2416,11 @@ function bootRender(applied: PendingPages): void {
     const area = page || effort !== null ? null : areaFromUrl(params);
     if (page) loadPage(page, false);
     // `?quiz=1`: the fag quiz (plan muninn-fag-quiz, P1).
-    else if (quizFromUrl(params)) renderQuiz();
+    // One opened before this first listing stays as the reader has it.
+    else if (quizFromUrl(params)) {
+      if (late && keepQuiz()) renderList();
+      else renderQuiz();
+    }
     // `?effort=<id>`: the effort page (work map P3), with no page behind it.
     else if (effort !== null) {
       renderEffort(effort);
@@ -2308,7 +2434,7 @@ function bootRender(applied: PendingPages): void {
     else if (graphMode && graphIssue && hasTracker()) {
       renderIssueGraph();
       renderList();
-    } else renderStart(); // renders the list itself
+    } else keepingSidePlace(renderStart); // renders the list itself
   }
 }
 
@@ -2341,9 +2467,13 @@ function applyPendingPages(): boolean {
  *  rendered successfully — a slow boot response must not bury a healed page. */
 function paintBootError(html: string): void {
   if (pagesRefresh.bootRendered) return;
-  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
   // An open palette is still saying "Loading pages…".
-  pagesLoadFailed = true;
+  pagesError = html;
+  // The first page's panel stands before the list: a page or the quiz opened from it stays.
+  if (!drawsBeforePages() || ((shownView() ?? "start") === "start" && currentViewState() === "start")) {
+    if (document.getElementById(START_SIDE_ID)) paintStartWithoutPages();
+    else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${html}</div>`;
+  }
   refreshFind();
 }
 
@@ -2388,21 +2518,33 @@ function handlePagesResponse(
     return "error";
   }
   const fingerprint = pagesFingerprint(text);
-  const outcome = receivePages(pagesRefresh, {
+  const receive = () => receivePages(pagesRefresh, {
     data,
     // `force` reports the START view whatever is on screen, which is the ONE
     // thing it overrides: every other guard — the sequence, the empty set, the
     // unchanged fingerprint — still runs. It is for a refetch the reader's own
     // write asked for (the series editor), where deferring the listing would
     // leave the fold and the header showing the state before the click.
-    view: force ? "start" : currentViewState(),
+    // So does the first listing under a page opened from the first page's panel:
+    // the rail has nothing to keep, and `bootRender` draws again only what reads the listing.
+    view: force || (drawsBeforePages() && !pagesRefresh.bootRendered) ? "start" : currentViewState(),
     seq,
     fingerprint,
     // The mirror line paints from every fresh response, not only an adopted one:
     // a deferred or unchanged listing still carries the current mirror health.
     onMirror: paintMirrorFromListing,
   });
-  if (outcome === "apply") applyPagesResponse({ data, fingerprint });
+  let outcome!: ReceiveOutcome;
+  const take = () => {
+    outcome = receive();
+    if (outcome === "apply") applyPagesResponse({ data, fingerprint });
+  };
+  // The reader's own tab at the top of its page keeps the title in view; the panel is opened at a sentence.
+  const wrap = document.getElementById("articleWrap");
+  if (wrap && (wikiPanelFlag() || wrap.scrollTop > 0)) keepingText(wrap, take);
+  else take();
+  // Also for an unchanged listing, which repaints nothing.
+  if (outcome !== "stale") retryFailedMap(withWiki, renderList);
   // Returned for the ONE caller that must know: a write's own refetch, where
   // `defer`/`empty`/`stale`/`unchanged` all mean the screen still shows the
   // listing from before the write.
@@ -2699,6 +2841,11 @@ export function boot(): { dispose(): void } {
     waitsCounted: () => waitsCounted,
     hrefFor: pageUrlByRelPath,
     effortHref: effortHrefFor,
+    onStruckMoved: () => {
+      renderList();
+      refreshEffortFromListing();
+      repaintHeadCard();
+    },
   });
   initWikiVisuals();
   initRailResize();
@@ -2906,6 +3053,9 @@ export function boot(): { dispose(): void } {
     // `[data-relpath]` row, both belong to the list's own listener, and a click on
     // either means "show me what is folded here", never "open this page".
     if (target.closest && target.closest("[data-fold-key]")) return;
+    // And a Latest row's effort chip (rail tabs PR 1): it opens the effort in
+    // the Efforts tab, never the row's page.
+    if (target.closest && target.closest("[data-rail-effort-jump]")) return;
     // Same rule again for the series editor: its `⋯` opener sits inside a
     // `[data-relpath]` row (the rail's and the Related-work panel's), and its
     // popover is appended to `document.body`, so without this skip a click on
@@ -3106,12 +3256,14 @@ export function boot(): { dispose(): void } {
     // repainted only when it actually moved.
     const projectBefore = filters.project;
     adoptProjectFilter(true);
-    if (filters.project !== projectBefore) repaintForProject(false);
+    if (filters.project !== projectBefore && !waitsForPages()) repaintForProject(false);
     // Same for the jira facet — same reason, same `false` (Back/Forward is not a
     // filter click, so a collapsed Filters stack stays collapsed).
     const jiraBefore = filters.jira;
     adoptJiraFilter(true);
-    if (filters.jira !== jiraBefore) repaintForJira(false);
+    if (filters.jira !== jiraBefore && !waitsForPages()) repaintForJira(false);
+    // With no list to repaint, the first page's panel still has links, and stands until the page asked for comes.
+    if (waitsForPages()) refreshStartSide();
     // Graph mode is URL state: Back and Forward restore it with the page.
     syncDisplayFromUrl();
     // A relPath URL round-trips collision-proof (and is what every in-reader
@@ -3247,7 +3399,7 @@ export function boot(): { dispose(): void } {
   // listener is document-level, bubble phase. See `wiki-find-palette.ts`.
   initFindPalette({
     getPages: () => allPages,
-    listingState: () => (pagesLoaded ? "ready" : pagesLoadFailed ? "failed" : "loading"),
+    listingState: () => (pagesLoaded ? "ready" : pagesError !== null ? "failed" : "loading"),
     getNear: () => (currentNear && currentNear.relPath === currentRelPath ? currentNear.near : {}),
     getScannedAt: () => scannedAtMs,
     openPage: (relPath) => loadPageByRelPath(relPath),
@@ -3286,8 +3438,9 @@ export function boot(): { dispose(): void } {
     live: inlineCardLive,
   });
   // A selection's bar and right-click menu (Discuss v2 PR 5): its own
-  // listeners, registered here where the Explain pill's were.
-  initSelectionMenu({
+  // listeners, registered here where the Explain pill's were. Not in the chat's
+  // source panel, which hides it: Enter and the arrows would still be its keys.
+  if (!wikiPanelFlag()) initSelectionMenu({
     wiki: () => FIND_SELF_WIKI || WIKI,
     relPath: () => currentRelPath,
     currentName: () => getCurrentName(),
@@ -3355,7 +3508,16 @@ export function boot(): { dispose(): void } {
   // `bootRender`'s early return with the reader possibly elsewhere — a sync
   // inside that function was skipped on exactly that path.
   syncStartTabFromUrl();
-  if (!rememberOrRedirectWiki()) requestPages({ refresh: false, boot: true });
+  if (!rememberOrRedirectWiki()) {
+    requestPages({ refresh: false, boot: true });
+    if (hasStartSide()) {
+      adoptProjectFilter(true);
+      adoptJiraFilter(true);
+      if (opensFirstPage()) renderStart();
+    }
+    const beside = wikiPanelFlag() && new URLSearchParams(location.search).get("relPath");
+    if (beside) loadPageByRelPath(beside, false);
+  }
 
   return {
     dispose() {

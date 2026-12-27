@@ -1,13 +1,18 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { resolve, dirname } from "node:path";
 import { mkdir } from "node:fs/promises";
 import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
+import { failureSentence } from "../ai/failure-text.ts";
+import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
+import { startThreadName } from "./views/components/start-question.ts";
+import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
+import { getUsersSummary } from "../db/stats.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
 import { upsertFeedback, deleteFeedback } from "../db/message-feedback.ts";
@@ -19,9 +24,11 @@ import { getToolUsageStats } from "../db/traces.ts";
 import { linkSpecToDevRun, setResearchStageByThread, getDevRunByThreadId, listHandoffs, listDevRunEvents } from "../db/dev-runs.ts";
 import { getMcpStatus, invalidateMcpStatus, getCachedMcpStatus, onMcpStatusChange } from "../ai/mcp-status.ts";
 import { retryFailedServersNow } from "../ai/connectors/openai-compat-tools.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { shownChecks } from "../answer-sources/shown.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import { consumePendingMessage } from "./pending-messages.ts";
 import { isValidUuid } from "../dashboard/routes/route-utils.ts";
+import { requireJsonRequest } from "../dashboard/routes/json-request.ts";
 import { resolveJiraBotLive } from "../jira/bot.ts";
 import { getLog } from "../logging.ts";
 import { VALID_USER_ID as VALID_USER_ID_PATTERN } from "../db/user-identities.ts";
@@ -40,6 +47,7 @@ import { getWikiIndex } from "../wiki/store.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("chat");
 
@@ -110,7 +118,7 @@ async function wikiThreadRead(
       if (!unknownWiki) title = (await getWikiIndex({ root: entry?.root }))?.resolveRelPath(thread.relPath)?.title ?? null;
     } catch (err) {
       // The header falls back to the path; the messages still read.
-      log.warn("wiki thread title lookup failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("wiki thread title lookup failed: {error}", { error: loggedError(err) });
     }
   }
   const turnRunning = await engine.turnRunning(thread.id);
@@ -167,11 +175,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       // this payload never could have served it.
       prompts: stripSharePrompts(b.prompts),
       welcome: b.welcome ?? null,
+      ...(b.answerSources ? { answerSources: true } : {}),
+      startExamples: b.startPage?.examples ?? [],
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
     }));
     let connectors: Awaited<ReturnType<typeof listConnectors>> = [];
     try { connectors = await listConnectors(); } catch (err) {
-      log.warn("Failed to load connectors: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load connectors: {error}", { error: loggedError(err) });
     }
     // Which of these bots the Jira composer drafts on — the ONE thing the page
     // needs in order to decide whether a bot message gets a «Lag Jira-sak»
@@ -197,9 +207,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
    * `bot_default_user` working unchanged. `mode: "session"` means the server
    * decides, and the client must then NOT call `loadUsersForBot` at all: that
    * function issues `GET /api/users?bot=` AND
-   * `GET /chat/bot-preferences/:botName/default-user` in one `allSettled` —
-   * both admin-zone under §4 — and it is also what assigns `selectedUserId`
-   * and `selectedUsername`, which every downstream fetch depends on. Skipping
+   * `GET /chat/bot-preferences/:botName/default-user` side by side — both
+   * admin-zone under §4 — and it is also what assigns `selectedUserId` and
+   * `selectedUsername`, which every downstream fetch depends on. Skipping
    * only the first fetch would leave the authenticated client calling an admin
    * route with no id of its own.
    */
@@ -301,7 +311,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const prefs = await getChatPreferences(userId, botName);
       return c.json({ connectorId: prefs.preferredConnectorId });
     } catch (err) {
-      log.error("Failed to fetch chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to fetch chat preferences: {error}", { error: loggedError(err) });
       return c.json({ connectorId: null });
     }
   });
@@ -321,7 +331,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setPreferredConnector(userId, botName, connectorId);
       return c.json({ ok: true });
     } catch (err) {
-      log.error("Failed to save chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to save chat preferences: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to save preferences" }, 500);
     }
   });
@@ -334,8 +344,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const userId = await getBotDefaultUser(botName);
       return c.json({ userId });
     } catch (err) {
-      log.error("Failed to fetch bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ userId: null });
+      log.error("Failed to fetch bot default user: {error}", { error: loggedError(err) });
+      return c.json({ userId: null, error: "Failed to fetch default user" }, 500);
     }
   });
 
@@ -351,7 +361,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setBotDefaultUser(botName, body.userId);
       return c.json({ ok: true });
     } catch (err) {
-      log.error("Failed to save bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to save bot default user: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to save default user" }, 500);
     }
   });
@@ -397,6 +407,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.type === "slack_channel" && !body.channelName) {
       return c.json({ error: "channelName is required for slack_channel type" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { channelName: body.channelName, username: body.username });
+    if (refused) return refused;
 
     // The claimed pair. In an authenticating mode BOTH come from the session:
     // `username` is a second client-supplied identity, and while it never
@@ -442,7 +454,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       username: conv.username,
       channelName: conv.channelName,
       messageCount: conv.messages.length,
-      status: conv.status,
+      threadStatus: conv.threadStatus,
     }));
     return c.json({ conversations });
   });
@@ -487,6 +499,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { name: body.name, description: body.description });
+    if (refused) return refused;
     try {
       const thread = await createThread(own.userId, body.botName, body.name, body.description, body.connectorId);
       return c.json({ thread }, 201);
@@ -516,7 +530,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         await ensureDefaultThread(userId, botName);
       } catch (err) {
         // Two first visits at once can meet on the one-active-thread index; the other's thread is listed below.
-        log.warn("Default thread for {botName} not created: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
+        log.warn("Default thread for {botName} not created: {error}", { botName, error: loggedError(err) });
       }
       threads = await listed();
     }
@@ -564,13 +578,15 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (typeof body.paused !== "boolean") {
       return c.json({ error: "paused (boolean) is required" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { reason: body.reason });
+    if (refused) return refused;
     try {
       const updated = await setThreadAutoRespondPaused(id, body.paused, body.paused ? body.reason ?? "manual" : null);
       if (!updated) return c.json({ error: "Thread not found" }, 404);
       const thread = await getThreadById(id);
       return c.json({ ok: true, thread });
     } catch (err) {
-      log.error("Failed to toggle auto-respond: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to toggle auto-respond: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update thread" }, 500);
     }
   });
@@ -592,11 +608,11 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         return c.json({ error: "Thread not found or is the main thread" }, 404);
       }
       log.info("Deleted thread {threadId} ({threadName}) for user {userId}", {
-        threadId: deleted.id, threadName: deleted.name, userId: deleted.userId,
+        threadId: deleted.id, threadName: loggedText(deleted.name), userId: deleted.userId,
       });
       return c.json({ ok: true, thread: deleted });
     } catch (err) {
-      log.error("Failed to delete thread: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to delete thread: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to delete thread" }, 500);
     }
   });
@@ -618,19 +634,25 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       conversation.userId,
       conversation.botName,
       platform,
-      200,
+      THREAD_READ_LIMIT,
       threadId || undefined,
       true,
     );
+    const checksAnswers = !raw && isWeb && botConfigs.some((b) => b.name === conversation.botName && b.answerSources);
+    const checks = checksAnswers
+      ? await shownChecks(conversation.userId, msgs.filter((m) => m.webAnswer), (messageId) => chatState.sourceCheckSince(messageId))
+      : null;
     const messages = msgs.map((m) => ({
       id: m.id,
       sender: roleToSender(m.role),
-      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatWebHtml(m.content) : m.content),
+      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: checksAnswers && m.webAnswer }) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
       traceId: m.traceId,
       fromPeerId: m.fromPeerId,
       model: m.model,
+      ...(m.failure ? { failure: true } : {}),
+      ...(checks?.has(m.id) ? { sourceCheck: checks.get(m.id) } : {}),
     }));
     const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
     if (!wiki) return c.json({ messages });
@@ -711,6 +733,109 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     return c.json({ text: pending.text, jiraContent: pending.jiraContent, title: pending.title });
   });
 
+  /**
+   * Starts a turn and returns: the answer comes via WebSocket, and so does the word that it failed.
+   * `stored` says whether the question got its row, as soon as that is known; it never rejects.
+   */
+  async function startTurn(
+    c: Context,
+    bot: BotConfig,
+    conversationId: string,
+    body: { text: string; threadId?: string; skipExtractions?: boolean },
+    connectorOverride?: "copilot-sdk" | "claude-cli",
+  ): Promise<{ stored: Promise<boolean> }> {
+    // Look up thread's connector override (if any)
+    let threadConnector: Awaited<ReturnType<typeof getConnector>> = null;
+    if (body.threadId) {
+      try {
+        const thread = await getThreadById(body.threadId);
+        if (thread?.connectorId) {
+          threadConnector = await getConnector(thread.connectorId);
+        }
+      } catch (err) {
+        log.warn("Failed to resolve thread connector: {error}", { error: loggedError(err) });
+      }
+    }
+
+    // Server-side FORCE, not a default: `skipExtractions` is a checkbox in the
+    // inspector panel, so a rule that only read the body could be cleared by
+    // the client. §8's ROS decision is that memory/goal/schedule extraction is
+    // off for `platform = 'entra'` accounts — a turn a colleague types must not
+    // write distilled facts about them as a side effect of ordinary use. Inert
+    // for a `local` identity and with auth off.
+    const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
+    const stored = Promise.withResolvers<boolean>();
+    processChatMessage(conversationId, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions, {
+      onQuestionStored: () => stored.resolve(true),
+    }).catch((err) => {
+      log.error("Error processing message: {error}", { error: loggedError(err) });
+      // Add error message to conversation
+      chatState.addMessage(conversationId, {
+        id: crypto.randomUUID(),
+        timestamp: Date.now(),
+        sender: "bot",
+        text: failureSentence("other", config.profile),
+        failure: true,
+        unstored: true,
+        threadId: body.threadId ?? null,
+      });
+    }).finally(() => stored.resolve(false)); // The turn is over: too late for a row.
+    return { stored: stored.promise };
+  }
+
+  /** Whom the chat page opens as where nobody logs in: `loadUsersForBot` (views/page.ts), with this browser's choice. */
+  async function chatPageUser(botName: string, choice: string | undefined): Promise<{ id: string; name: string } | null> {
+    const users = await getUsersSummary(botName);
+    const listed = (id: string | null | undefined) => users.find((u) => u.userId === id);
+    const user = listed(choice) ?? listed(await getBotDefaultUser(botName)) ?? users[0];
+    return user ? { id: user.userId, name: user.username || user.userId } : null;
+  }
+
+  // A question from a wiki's first page, in a new conversation. It is the
+  // session's own person's; an id in the body is read only where nobody logs in.
+  // Every refusal comes before the first write, and 202 only when the question is stored.
+  app.post("/questions", async (c) => {
+    const notJson = requireJsonRequest(c);
+    if (notJson) return notJson;
+    const body = await c.req.json<{ bot?: unknown; text?: unknown; userId?: string }>().catch(() => null);
+    const text = body?.text;
+    if (!body || typeof text !== "string" || !text.trim()) return c.json({ error: "text is required" }, 400);
+    const bot = botConfigs.find((b) => b.name === body.bot);
+    if (!bot) return c.json({ error: "Bot not found", code: "no_bot" }, 404);
+    const refused = await refuseTypedText(c, config, { text });
+    if (refused) return refused;
+    const session = sessionIdentity(c);
+    const own = requireOwnUser(c, session ? undefined : body.userId);
+    if (!own.ok) return own.response;
+
+    let threadId: string | undefined;
+    try {
+      const user = session ? { id: session.userId, name: session.displayName || session.userId } : await chatPageUser(bot.name, own.userId);
+      if (!user) return c.json({ error: "The bot has no user", code: "no_user" }, 409);
+      // The model picked in the chat's sidebar, or the thread's next question would go to another than this one.
+      const picked = await getChatPreferences(user.id, bot.name).catch((err) => {
+        log.warn("The picked model could not be read, so the bot's own answers: {error}", { botName: bot.name, error: loggedError(err) });
+        return null;
+      });
+      threadId = (await createThread(user.id, bot.name, startThreadName(), undefined, picked?.preferredConnectorId ?? undefined)).id;
+      const { id } = await chatState.findOrCreateBotConversation({ botName: bot.name, userId: user.id, username: user.name });
+      const { stored } = await startTurn(c, bot, id, { text, threadId });
+      if (!(await stored)) throw new Error("the turn ended before the question was stored");
+      // The page names the person in its link only where nobody logs in.
+      return c.json({ threadId, ...(session ? {} : { userId: user.id }) }, 202);
+    } catch (err) {
+      log.error("A question from a wiki's first page was not sent: {error}", { botName: bot.name, error: loggedError(err) });
+      if (threadId) {
+        // When the delete fails, the thread is still there and can be used. A delete that works marks it as deleted itself.
+        chatState.dropThread(threadId);
+        await deleteThreadById(threadId).catch((e) => {
+          log.warn("Its empty conversation could not be deleted: {error}", { botName: bot.name, threadId, error: loggedError(e) });
+        });
+      }
+      return c.json({ error: "The question was not sent.", code: "not_sent" }, 503);
+    }
+  });
+
   // Send a message in a conversation (triggers Claude processing)
   app.post("/conversations/:id/messages", async (c) => {
     const id = c.req.param("id");
@@ -723,10 +848,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Conversation not found" }, 404);
     }
 
-    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>();
-    if (!body.text) {
+    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>().catch(() => null);
+    if (!body?.text) {
       return c.json({ error: "text is required" }, 400);
     }
+    // Before every branch below: a wiki thread, a peer thread, a research stage, the turn.
+    const refused = await refuseTypedText(c, config, { text: body.text });
+    if (refused) return refused;
 
     // ⚠️ This route addresses TWO resources, and guarding only `:id` was the
     // review round's highest finding. `body.threadId` reaches, below and
@@ -772,19 +900,6 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       ? body.connector as "copilot-sdk" | "claude-cli"
       : undefined;
 
-    // Look up thread's connector override (if any)
-    let threadConnector: Awaited<ReturnType<typeof getConnector>> = null;
-    if (body.threadId) {
-      try {
-        const thread = await getThreadById(body.threadId);
-        if (thread?.connectorId) {
-          threadConnector = await getConnector(thread.connectorId);
-        }
-      } catch (err) {
-        log.warn("Failed to resolve thread connector: {error}", { error: err instanceof Error ? err.message : String(err) });
-      }
-    }
-
     // Phase 5: advance the dev_run's research_stage from the analysis-phase
     // prompt markers so the chat can drive affordance visibility off run state
     // (not a positional reply counter). Awaited (it's a single fast UPDATE) so the
@@ -798,33 +913,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
           await setResearchStageByThread(body.threadId, stage);
         } catch (err) {
           log.warn("Failed to set research_stage: {error}", {
-            error: err instanceof Error ? err.message : String(err),
+            error: loggedError(err),
           });
         }
       }
     }
 
-    // Process asynchronously — response comes via WebSocket
-    // Server-side FORCE, not a default: `skipExtractions` is a checkbox in the
-    // inspector panel, so a rule that only read the body could be cleared by
-    // the client. §8's ROS decision is that memory/goal/schedule extraction is
-    // off for `platform = 'entra'` accounts — a turn a colleague types must not
-    // write distilled facts about them as a side effect of ordinary use. Inert
-    // for a `local` identity and with auth off.
-    const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
-    processChatMessage(id, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions).catch((err) => {
-      log.error("Error processing message: {error}", { error: err instanceof Error ? err.message : String(err) });
-      // Add error message to conversation
-      chatState.addMessage(id, {
-        id: crypto.randomUUID(),
-        timestamp: Date.now(),
-        sender: "bot",
-        text: `Error: ${err instanceof Error ? err.message : String(err)}`,
-        threadId: body.threadId ?? null,
-      });
-      chatState.setStatus(id, "");
-    });
-
+    await startTurn(c, bot, id, body, connectorOverride);
     return c.json({ status: "processing" }, 202);
   });
 
@@ -841,7 +936,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       if (!meta) return c.json({ inputTokens: 0, outputTokens: 0, contextWindow: bot?.contextWindow ?? null });
       return c.json({ ...meta, contextWindow: bot?.contextWindow ?? null });
     } catch (err) {
-      log.warn("Failed to load context usage: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load context usage: {error}", { error: loggedError(err) });
       return c.json({ inputTokens: 0, outputTokens: 0, contextWindow: null });
     }
   });
@@ -857,7 +952,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const tools = await getToolUsageStats(userId, botName, threadId);
       return c.json({ tools });
     } catch (err) {
-      log.warn("Failed to load tool usage: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load tool usage: {error}", { error: loggedError(err) });
       return c.json({ tools: [] });
     }
   });
@@ -875,14 +970,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const cached = getCachedMcpStatus(botName);
       if (cached) {
         getMcpStatus(bot).catch((err) => {
-          log.warn("Background MCP re-probe failed for {bot}: {error}", { bot: botName, error: err instanceof Error ? err.message : String(err) });
+          log.warn("Background MCP re-probe failed for {bot}: {error}", { bot: botName, error: loggedError(err) });
         });
         return c.json({ servers: cached, cached: true });
       }
       const servers = await getMcpStatus(bot);
       return c.json({ servers, cached: false });
     } catch (err) {
-      log.warn("Failed to load MCP status for {bot}: {error}", { bot: botName, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to load MCP status for {bot}: {error}", { bot: botName, error: loggedError(err) });
       return c.json({ servers: [], cached: false });
     }
   });
@@ -900,7 +995,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const servers = await getMcpStatus(bot, { force: true });
       return c.json({ servers });
     } catch (err) {
-      log.warn("Failed to refresh MCP status for {bot}: {error}", { bot: botName, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to refresh MCP status for {bot}: {error}", { bot: botName, error: loggedError(err) });
       return c.json({ servers: [] }, 500);
     }
   });
@@ -925,6 +1020,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
   // or an entra colleague's report routes 400 for reasons neither file states.
   // (Kept as a local alias so the call sites below are unchanged.)
   const VALID_USER_ID = VALID_USER_ID_PATTERN;
+  /** The key as a log line may hold it: a `research-` one is the start of the conversation's id, any
+   *  other is read from a typed title. */
+  const loggedKey = (key: string) => (key.startsWith("research-") ? key : loggedText(key));
   // dev_run statuses a spec save may set: draft on Save Spec, approved at the fagperson gate.
   const VALID_SPEC_STATUS = new Set(["spec_draft", "spec_approved"]);
 
@@ -954,7 +1052,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const reportPath = resolve(bot.dir, "reports", userId, `${issueKey}.md`);
     await mkdir(dirname(reportPath), { recursive: true });
     await Bun.write(reportPath, enrichedContent);
-    log.info("Saved research report {path}", { botName, userId, path: reportPath });
+    log.info("Saved research report {path}", { botName, userId, path: resolve(dirname(reportPath), `${loggedKey(issueKey)}.md`) });
     return c.json({ ok: true, path: `reports/${userId}/${issueKey}.md` }, 201);
   });
 
@@ -1028,7 +1126,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const specPath = resolve(bot.dir, "specs", userId, `${issueKey}.md`);
     await mkdir(dirname(specPath), { recursive: true });
     await Bun.write(specPath, enrichedContent);
-    log.info("Saved domain spec {path}", { botName, userId, path: specPath });
+    log.info("Saved domain spec {path}", { botName, userId, path: resolve(dirname(specPath), `${loggedKey(issueKey)}.md`) });
 
     // Best-effort: link the spec to its dev_run (born at research-thread
     // creation, keyed by the same bot/user/issueKey). A DB hiccup or a missing
@@ -1036,12 +1134,12 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.status) {
       try {
         const linked = await linkSpecToDevRun({ botName, userId, issueKey, specPath: relPath, status: body.status });
-        if (!linked) log.warn("Saved spec but no dev_run to link {issueKey}", { botName, userId, issueKey });
+        if (!linked) log.warn("Saved spec but no dev_run to link {issueKey}", { botName, userId, issueKey: loggedKey(issueKey) });
       } catch (err) {
         log.warn("Failed to link spec to dev_run: {error}", {
           botName,
           userId,
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
       }
     }
@@ -1103,7 +1201,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // run + handoffs payload (e.g. on a DB that runs this code without migration 043).
     const events = await listDevRunEvents(run.id).catch((err) => {
       log.warn("Failed to load dev_run_events for {run}: {error}", {
-        run: run.id, error: err instanceof Error ? err.message : String(err),
+        run: run.id, error: loggedError(err),
       });
       return [];
     });
@@ -1141,7 +1239,7 @@ async function enrichWithAnalysisTraceId(
       botName,
       userId,
       kind,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
   return content;

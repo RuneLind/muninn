@@ -32,7 +32,8 @@ async function deepLinkBlockSource(): Promise<string> {
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("chat page markers moved — update this extraction");
   }
-  return src.slice(start, end);
+  // The page is a template literal, so its source holds each backslash twice.
+  return src.slice(start, end).replaceAll("\\\\", "\\");
 }
 
 interface FetchCall { url: string; method: string; body: unknown }
@@ -46,6 +47,9 @@ interface Harness {
    *  through `sendMessage`'s stamp exactly as the seeded turn did. */
   send: (text: string) => Promise<void>;
 }
+
+/** What the send path reads and sets on the message box beside its value. */
+const boxAttributes = { getAttribute: () => null, setAttribute: () => {}, removeAttribute: () => {}, focus: () => {}, setSelectionRange: () => {} };
 
 /** Build a running copy of the page's connector + deep-link code over stubs. */
 async function harness(opts: {
@@ -67,13 +71,14 @@ async function harness(opts: {
     innerHTML: "",
     value: "",
     style: {},
+    dataset: {},
     appendChild: () => {},
   });
   const ctx = {
     document: { getElementById: () => el(), createElement: () => el() },
     window: { location: { search: opts.search } },
     localStorage: { getItem: () => null, setItem: () => {} },
-    chatInput: { value: "", style: {} as Record<string, string> },
+    chatInput: { value: "", style: {} as Record<string, string>, ...boxAttributes },
     chatMessages: { querySelector: () => null, appendChild: (n: { textContent?: string }) => notices.push(n.textContent ?? "") },
     threads: opts.threads.map((t) => ({ ...t })),
     connectors: [] as unknown[],
@@ -111,7 +116,7 @@ async function harness(opts: {
     "function renderThreadList(){} function updateInspector(){}" +
     "function escapeHtml(s){return s;} function getBotInfo(){return null;}" +
     "function getSkipExtractions(){return false;}" +
-    "function scrollToBottom(){}" +
+    "function scrollToBottom(){} function keepPlace(change){ change(); }" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = t || null; }" +
     threadKindScript() +
     connectorSelectorScript() +
@@ -294,8 +299,8 @@ async function pageHarness(opts: {
       addEventListener: () => {}, innerHTML: "", value: "", textContent: "", style: {} as Record<string, string>,
       hidden: false, disabled: false, placeholder: "Type a message...", dataset: {},
       classList: { add: () => {}, remove: () => {}, toggle: () => {} },
-      appendChild: () => {}, focus: () => {}, setAttribute: () => {}, dispatchEvent: () => {},
-      querySelector: (s: string) => (s === ".chat-title" ? title : null), querySelectorAll: () => [],
+      appendChild: () => {}, ...boxAttributes, dispatchEvent: () => {},
+      querySelector: (s: string) => (s === ".chat-title" ? title : null), querySelectorAll: () => [], contains: () => false,
     };
   };
   const byIdEl = (id: string) => {
@@ -337,7 +342,7 @@ async function pageHarness(opts: {
     "var sessionUser = null; var activeThreadId = null; var activeConvId = null;" +
     "function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
-    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){}" +
+    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){} function keepPlace(change){ change(); }" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = null; await loadThreads(t); }" +
     // The real bar (renderWikiBar, WIKI_CLOSED_TEXT, wikiThreadClosedHere); its own tests are wiki-thread-messages.test.ts's.
     wikiThreadBarScript() +
@@ -444,7 +449,7 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     const refused = await pageHarness({ list: [MAIN, { id: "T1", name: "research", kind: "chat" }], byId: null, pending: "Look into this", sendStatus: 500, sendError: { error: "no", reason: "x" } });
     refused.input.value = "half a thought";
     await refused.made.handleDeepLink();
-    expect(refused.input.value).toBe("Look into this\n\nhalf a thought");
+    expect(refused.input.value).toBe("Look into this\nhalf a thought");
     expect(refused.notices).toEqual(["no"]);
     const gone = await pageHarness({ list: [MAIN], byId: null, pending: "Look into this" });
     await gone.made.handleDeepLink();

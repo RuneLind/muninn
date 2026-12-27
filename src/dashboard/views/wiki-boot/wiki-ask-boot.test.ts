@@ -82,6 +82,8 @@ const failingPages = new Set<string>();
 const erroringPages = new Set<string>();
 /** Set once a fact-check write has answered: a page read after it carries «Written.». */
 let writeLanded = false;
+/** When set, both fact-check write routes answer with it, and write nothing. */
+let writeAnswer: { status: number; body: Record<string, unknown> } | null = null;
 /** When set, `POST /api/wiki/remember` answers 500 with this error. */
 let rememberError: string | null = null;
 async function stubFetch(input: unknown, init?: { method?: string; body?: unknown }): Promise<unknown> {
@@ -96,6 +98,9 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: unknow
   const R = g.Response as typeof Response;
   if (url.pathname === "/api/wiki/remember" && rememberError !== null) {
     return new R(JSON.stringify({ error: rememberError }), { status: 500, headers: { "content-type": "application/json" } });
+  }
+  if (writeAnswer && /factcheck\/(append|integrate\/apply)$/.test(url.pathname)) {
+    return new R(JSON.stringify(writeAnswer.body), { status: writeAnswer.status, headers: { "content-type": "application/json" } });
   }
   let body: unknown = {};
   if (url.pathname === "/api/wiki/pages") body = LISTING;
@@ -687,6 +692,47 @@ describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell"
     releaseApply();
     await applying;
     await kReloadedAfterWrite();
+  });
+
+  describe("while the wiki's git waits for a person", () => {
+    const LOCKED = { status: 409, body: { locked: true, error: "The wiki's git repository waits for a person: unmerged paths (log.md)" } };
+    const openIntegrate = async () => {
+      const ctl = await import("../components/wiki-ask-controller.ts");
+      await factCheckK();
+      await until(() => !!doc().getElementById("wikiFactcheckIntegrateBtn") && !(doc().getElementById("wikiFactcheckIntegrateBtn") as HTMLButtonElement).disabled, "the integrate button to enable");
+      await ctl.submitFactcheckIntegrate();
+      return ctl;
+    };
+
+    test("a refused append and a refused Integrate each show the server's reason, and can be sent again", async () => {
+      writeAnswer = LOCKED;
+      try {
+        const ctl = await openIntegrate();
+        await ctl.acceptFactcheckIntegrate();
+        expect(doc().getElementById("wikiFcIntPanel")!.textContent).toContain(LOCKED.body.error);
+        expect((doc().getElementById("wikiFcIntAccept") as HTMLButtonElement).disabled).toBe(false);
+        ctl.cancelFactcheckIntegrate();
+        const btn = doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement;
+        btn.click();
+        await until(() => !btn.disabled, "the append's answer");
+        expect(doc().getElementById("wikiFactcheckAppendMsg")!.textContent).toBe(LOCKED.body.error);
+      } finally {
+        writeAnswer = null;
+      }
+    });
+
+    test("an Integrate that was written but not committed says what git waits for, not the code", async () => {
+      writeAnswer = { status: 200, body: { applied: 1, committed: false, commitReason: "git-operation", reason: "git-operation", commitDetail: "unmerged paths (log.md)", uncommitted: true } };
+      try {
+        const ctl = await openIntegrate();
+        await ctl.acceptFactcheckIntegrate();
+        expect(doc().getElementById("wikiAskStatus")!.textContent).toBe(
+          "✓ Integrated 1 edit. The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.",
+        );
+      } finally {
+        writeAnswer = null;
+      }
+    });
   });
 
   test("a fact-check append that lands after the reader clicked another page does not reload the checked page over it", async () => {

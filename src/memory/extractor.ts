@@ -7,6 +7,8 @@ import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { fillTemplate } from "../utils/fill-template.ts";
+import { neutralizePromptFence } from "../utils/prompt-fence.ts";
+import { loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("memory");
 
@@ -51,8 +53,8 @@ Assistant replied: """
 
 export function extractMemoryAsync(input: ExtractionInput, _config: Config, traceContext?: TraceContext): void {
   const prompt = fillTemplate(EXTRACTION_PROMPT, {
-    USER_MESSAGE: input.userMessage,
-    ASSISTANT_RESPONSE: input.assistantResponse,
+    USER_MESSAGE: neutralizePromptFence(input.userMessage),
+    ASSISTANT_RESPONSE: neutralizePromptFence(input.assistantResponse),
   });
 
   runHaikuExtraction<ExtractionResult>({
@@ -78,7 +80,7 @@ export function extractMemoryAsync(input: ExtractionInput, _config: Config, trac
 
       const embedding = await generateEmbedding(result.summary);
       if (!embedding) {
-        log.warn("Embedding generation returned null for memory — saving without embedding (will not appear in semantic search)", { botName: input.botName });
+        log.warn("Embedding generation returned null for memory — saving without embedding (will not appear in semantic search)", { botName: input.botName, summary: loggedText(result.summary) });
       }
 
       await saveMemory({

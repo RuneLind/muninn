@@ -1,6 +1,6 @@
 import { isVertexEndpoint, assertVertexEndpointAllowed, vertexTokens } from "../vertex-access.ts";
 import type { GcpTokenProvider } from "../../gcp/access-token.ts";
-import { OpenAiCompatHttpError } from "./openai-compat-stream.ts";
+import { ModelTimeoutError, OpenAiCompatHttpError } from "./openai-compat-errors.ts";
 import { getLog } from "../../logging.ts";
 
 const log = getLog("ai", "openai-compat");
@@ -101,6 +101,23 @@ export function createAuthorizer(
   return vertexAuthorizer(provider);
 }
 
+/**
+ * The same authorizer, whose `headers()` fails when `stop`, the round's time
+ * limit, fires. Only the wait ends: the token fetch is shared with other turns,
+ * runs on, and its token is kept.
+ */
+export function withTimeLimit(authorizer: RequestAuthorizer, stop: AbortSignal, timeoutMs: number): RequestAuthorizer {
+  return {
+    headers: () =>
+      new Promise((resolve, reject) => {
+        const onStop = () => reject(new ModelTimeoutError(timeoutMs));
+        if (stop.aborted) return onStop();
+        stop.addEventListener("abort", onStop, { once: true });
+        authorizer.headers().then(resolve, reject).finally(() => stop.removeEventListener("abort", onStop));
+      }),
+    refreshAfterFailure: (err) => authorizer.refreshAfterFailure(err),
+  };
+}
 
 /**
  * One request, plus ONE retry if the failure was a stale credential.

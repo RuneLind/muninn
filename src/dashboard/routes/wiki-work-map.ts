@@ -7,8 +7,13 @@
  *  - `GET /api/wiki/work-map?wiki=` reads `.work-map.json` (a work or themes
  *    map; an `areas` map answers `map: null`, as no work map) and adds
  *    `organizable` (this instance runs the loop for this wiki) and, on that
- *    instance, the last attempt and its error from the state file. A local
- *    read: no model call, no spawn.
+ *    instance, the last attempt and its error from the state file. A work map
+ *    also carries the earlier list (`earlier`, from `.work-map-earlier.json` or
+ *    its copy; left out when it has neither an entry nor the mark) and that file's time (`earlierAt`), or `earlierError` when neither
+ *    can be used; the map is served either way. Beside a list with the mark, a
+ *    preview of the run over the rest is sent as `earlierPreview` (what it would
+ *    add to this list and map, `previewAdditions`) or `earlierPreviewError`, with
+ *    the file's time (`previewAt`). A local read: no model call, no spawn.
  *  - `POST /api/wiki/work-map/refresh?wiki=[&force=1]` starts a run, or joins
  *    the one in flight, and answers 202 at once — a run can outlast Bun's 255 s
  *    `idleTimeout`, so the card polls the GET. It refuses with 403, before any
@@ -27,6 +32,10 @@
  *    `.wiki-reader.json` (P4b; config, not stored in the map, which holds no
  *    href). Nothing else: no `organizable`, no run state. A local read. On
  *    the read slice it drops `withoutMe` (P6a).
+ *  - `GET /api/wiki/efforts?wiki=` serves the pod's slim effort file
+ *    (`.efforts.json`, plan `muninn-wiki-rail-tabs` slice 5) in the shape of
+ *    the work-map GET, so the rail, the head card and the effort page read it
+ *    as they read a map ({@link registerWikiEffortsRoute}). In `wiki-read`.
  */
 
 import type { Context, Hono } from "hono";
@@ -38,8 +47,12 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { checkWorkMapPrs, disabledChecksBody } from "../../wiki/work-map/gh-check.ts";
 import { workMapRunDepsFor } from "../../wiki/work-map/loop.ts";
-import { startWorkMapRun, WIKI_READER_FILE, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
+import { startWorkMapRun, storedReader, WIKI_READER_FILE, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import { jiraBrowseUrlFromReaderText } from "../../wiki/work-map/areas-config.ts";
+import { readEarlierList, type EarlierList } from "../../wiki/work-map/earlier.ts";
+import { previewAdditions, readPreview } from "../../wiki/work-map/earlier-preview.ts";
+import { earlierTimeOf, effortsTimeOf, previewTimeOf } from "../../wiki/work-map/listing.ts";
+import { EFFORTS_FILE, effortsGetBody, parseEffortsFile } from "../../wiki/work-map/efforts-file.ts";
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
 import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
@@ -59,6 +72,13 @@ function resolve(c: Context, deps: WorkMapRunDeps) {
   return entry;
 }
 
+/** The list without the edges of an effort that has no entry: the run keeps
+ *  them, and nothing draws them. */
+function drawnEarlier(list: EarlierList): EarlierList {
+  const ids = new Set(list.entries.map((e) => e.id));
+  return { ...list, edges: list.edges.filter((e) => ids.has(e.id)) };
+}
+
 export function registerWikiWorkMapRoutes(
   app: Hono,
   config: Config,
@@ -69,6 +89,12 @@ export function registerWikiWorkMapRoutes(
     if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
     const entry = resolve(c, deps);
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    // Before the map: the run writes the list first, so a list read here is at
+    // most older than the map, and the next listing's time then fetches again.
+    const earlierAt = await earlierTimeOf(entry.root);
+    const previewAt = await previewTimeOf(entry.root);
+    const earlier = await readEarlierList(entry.root, storedReader(deps));
+    const preview = earlier.ok && earlier.list.placed ? await readPreview(entry.root, storedReader(deps)) : null;
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
     const stored = text === null ? null : readMapFile(text);
     // An areas map is no work map here: the card, rail and effort page read this GET.
@@ -78,6 +104,15 @@ export function registerWikiWorkMapRoutes(
       wiki: entry.name,
       map,
       ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read as a work map` } : {}),
+      ...(stored?.kind === "work"
+        ? {
+            ...(earlierAt !== null ? { earlierAt } : {}),
+            ...(!earlier.ok ? { earlierError: earlier.reason } : earlier.list.entries.length || earlier.list.placed ? { earlier: drawnEarlier(earlier.list) } : {}),
+            ...(previewAt !== null ? { previewAt } : {}),
+            ...(earlier.ok && preview?.kind === "ok" ? { earlierPreview: { efforts: previewAdditions(earlier.list, stored.map, preview.preview).efforts } } : {}),
+            ...(preview?.kind === "broken" ? { earlierPreviewError: preview.reason } : {}),
+          }
+        : {}),
       organizable: org.ok,
     };
     if (!org.ok) body.organizableReason = org.reason;
@@ -196,5 +231,43 @@ export function registerWikiAreasRoute(
       jiraBrowseUrl: jiraBrowseUrlFromReaderText(await deps.readText(path.join(entry.root, WIKI_READER_FILE))),
       ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read` } : {}),
     });
+  });
+}
+
+/**
+ * `GET /api/wiki/efforts?wiki=` — in the `wiki-read` group and in
+ * `WIKI_READ_SLICE_PATHS`, beside the areas GET. It parses `.efforts.json` with
+ * the schema muninn writes it by and answers in the work-map GET's shape
+ * (`effortsGetBody`): a map with every prose field empty and no needs-you item,
+ * the earlier list with its mark and each entry's `lastWork`, the file's time
+ * as `earlierAt`, and `organizable: false`. No file is `map: null`; a file that
+ * does not parse is `map: null` with `mapError`, as an unreadable map is; a
+ * root whose `.work-map.json` is an areas map answers `map: null`, since the
+ * areas marker wins there. On the read slice only a read-only root resolves.
+ * A local read: no model call, no spawn.
+ */
+export function registerWikiEffortsRoute(
+  app: Hono,
+  config: Config,
+  readSliceOnly: boolean,
+  depsFor: () => WorkMapRunDeps = () => workMapRunDepsFor(config),
+): void {
+  app.get("/api/wiki/efforts", async (c) => {
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const isReadonlyRoot = deps.isReadonlyRoot ?? isReadonlyWikiRoot;
+    const registry = readSliceOnly ? deps.registry().filter((e) => isReadonlyRoot(e.root)) : [...deps.registry()];
+    const { entry } = resolveWikiRequest(registry, c.req.query("wiki"), c.req.query("bot"), undefined);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    const mapText = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
+    if (mapText !== null && readMapFile(mapText)?.kind === "areas") return c.json({ wiki: entry.name, map: null, organizable: false });
+    // The time before the file: a file read here is at most newer than its time,
+    // and the next listing's time then fetches again.
+    const at = await effortsTimeOf(entry.root);
+    const text = await deps.readText(path.join(entry.root, EFFORTS_FILE));
+    if (text === null) return c.json({ wiki: entry.name, map: null, organizable: false });
+    const file = parseEffortsFile(text);
+    if (!file) return c.json({ wiki: entry.name, map: null, mapError: `${EFFORTS_FILE} could not be read`, organizable: false });
+    return c.json(effortsGetBody(entry.name, file, at));
   });
 }

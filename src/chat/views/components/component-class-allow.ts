@@ -100,6 +100,10 @@ export const COMPONENT_CLASS_ALLOW = new Set([
   "stp-unavailable",
   // `<SystemMap>`: no class. Chat prints the edge table as a plain table; only
   // the wiki reader's page render draws the map (`systemMapView`).
+  // `<Story>`: no class. Chat prints its two tables; only the wiki reader's
+  // page render draws it (`storyView`).
+  // `<TryRule>`: no class. Chat prints its two tables; only the wiki reader's
+  // page render draws it (`tryRuleView`).
   // `<Check>`: no class. Chat renders nothing for it; only the wiki reader
   // emits its empty `step-check` slot.
   "delta-table", "dt-better-lower", "dt-better-higher", "dt-body", "dt-wrap", "dt-table", "dt-run",
@@ -118,6 +122,8 @@ export const COMPONENT_CLASS_ALLOW = new Set([
   "page-chain", "pc-title", "pc-list", "pc-item",
   // `<Question>`: chat gets the plain bordered question (no wiki, no state).
   "question", "question-plain", "q-head", "q-label", "q-id", "q-body",
+  // The empty places the chat fills with source marks (`formatAnswerHtml`).
+  "src-slot",
   // Syntax highlighting. Imported from the module that EMITS them rather than
   // retyped: a `tok-*` class added there and forgotten here renders colorless
   // in chat while looking perfect in /wiki — a bug visible on one surface only.

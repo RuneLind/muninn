@@ -30,7 +30,7 @@ import { mkdir, rm } from "node:fs/promises";
 import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { StreamProgressCallback } from "../ai/stream-parser.ts";
-import type { RunMeta, SimilarArticle } from "../summaries/job-store.ts";
+import type { RunMeta, SimilarArticle, SummaryNotSaved } from "../summaries/job-store.ts";
 import type { AgentRunIdentity } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
 import { ingestSummary, runCaptureOneShot } from "../summaries/summarizer-shared.ts";
@@ -79,7 +79,7 @@ export interface ShortVideoStore {
   appendText(jobId: string, text: string): void;
   setCategory(jobId: string, category: string): void;
   setSimilar(jobId: string, similar: SimilarArticle[]): void;
-  completeJob(jobId: string, summary: string, category: string): void;
+  completeJob(jobId: string, summary: string, category: string, notSaved?: SummaryNotSaved | null): void;
   failJob(jobId: string, error: string): void;
 }
 
@@ -350,7 +350,7 @@ export async function summarizeShortVideo(
     }
 
     let ingestedDocId: string | undefined;
-    await ingestSummary({
+    const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: spec.ingestPath,
       body: {
@@ -375,7 +375,7 @@ export async function summarizeShortVideo(
     });
 
     // 7. Complete.
-    completeJob(jobId, summary, category);
+    completeJob(jobId, summary, category, notSaved);
 
     // 8. Fire-and-forget: draft a per-article source page from this summary.
     //    Prefer huginn's stored doc id; fall back to the videoId when the ingest

@@ -4,8 +4,8 @@
  * without a legend; a dot only said that two pages differ. One fixed 14px column
  * on every row, so a row's title starts at the same x whatever else it carries.
  *
- * `stroke="currentColor"`, coloured by `.ti-<type>` with the dot's own tokens
- * (`wiki-page.ts`). The `<title>` is the accessible name and the hover word.
+ * `stroke="currentColor"`, coloured by `.ti-<type>` (`wiki-page.ts`).
+ * The `<title>` is the accessible name and the hover word.
  */
 
 const PATHS = new Map<string, string>(Object.entries({

@@ -269,7 +269,7 @@ describe("GET /api/self-check", () => {
     expect(item("mcp-server", "borte/oppe").status).toBe("ok");
   });
 
-  test("the answer holds no credential, project id, address or provider text; the log has the full error", async () => {
+  test("the answer holds no credential, project id, address or provider text; the log has each status, and on nais no text of a model service", async () => {
     instance({ borte: { model: "missing-chat", mcp: { stengt: { type: "http", url: `${base}/mcp-denied` }, nede: { type: "http", url: refusedUrl } } }, nektet: { model: "denied-chat" } }, "missing-helper");
     const { text, result } = await check();
     expect(result.ok).toBe(false);
@@ -278,8 +278,10 @@ describe("GET /api/self-check", () => {
     expect(own.map((r) => r.level)).toEqual(["error"]);
     expect(logText(own[0]!)).toContain("chat-model borte (missing-chat):");
     const errors = own[0]!.properties.errors as Record<string, string>;
-    expect(errors["chat-model borte"]).toContain(PROVIDER_TEXT);
-    expect(errors["helper-model vertex"]).toContain(PROVIDER_TEXT);
+    // The connector and the helper router withhold a provider's text on `nais` (`loggedErrorBody`, `withoutProviderText`).
+    expect(errors["chat-model borte"]).toContain("API error 404");
+    expect(errors["helper-model vertex"]).toMatch(/vertex call failed: .*\b404\b/);
+    expect(JSON.stringify([errors["chat-model borte"], errors["helper-model vertex"]])).not.toContain("leverandøren");
   });
 
   test("ten requests at once make one model call, and a finished result is reused for a while", async () => {

@@ -4,11 +4,23 @@ Three drafting pipelines (and two mechanical fix kinds, lint and Stale check) fe
 
 The gate's write verbs — `proposals/:id/{approve,reject}`, `proposals/group/:groupKey/{approve,reject}`, `lint-proposals`, the four backlog prune verbs, the five backlog run verbs (`backlog-{run,reset,cancel,recover,dismiss}`) and `source-draft-{run,backlog,doc}` — answer **415** to anything that is not `application/json` (`dashboard/routes/json-request.ts`), so a bodyless client sends `{}`. A `text/plain` or bodyless POST is a CORS *simple* request; the gate is defence in depth beside the origin guard (`src/auth/origin.ts`), which refuses a cross-site page in every mode. `dashboard/routes/write-route-json-gate.test.ts` walks every write route `createDashboardRoutes` registers and requires that 415 unless the route is on its reasoned allowlist, so a new write route starts red there.
 
+**One approve path.** `runApproval` (`approve.ts`) holds a single row's checks (read-only wiki, stem collision, fact-check lock), the draft→approved claim and the apply. It sets no final status: `claimed: false` changed nothing, `claimed: true` leaves the row `approved` for the caller to settle by the list on `ApprovalAttempt`. New code that applies a row calls this, never `applyWikiProposal`. The caller refuses a grouped row and a read-only instance first.
+
+**Page hashes, for undo** (`auto_meta`, migration 101; plan `muninn-gardener-auto-apply`). A row added with no click carries the hash of its page as created and after each `## See also` line an apply added; undo will delete only such a version. An approved update, a lint fix or a Stale check fix adds none. Each hash is saved BEFORE its write, and with no saved hash the row's own page is not written; an `update` row never gets one, since its page existed before muninn. A `## See also` edit by the wire stage adds a hash only while the page still matches one, so a hand-edited page stays protected.
+
+**Auto-add** (`autoAddCaptured`, `auto-add.ts`; off unless the bot's `gardener.autoApply.collections` lists the collection). Only the capture trigger calls it: a backlog, run-now or Redraft draft waits for a review. A draft it does not add is, or goes back to, a `draft` with the reason in `auto_meta.held`, never `stale` or `error`. The claim sets `addedAt` in the same statement, so an `approved` row without it is a person's click and is never picked up. A claim over 10 minutes old was left by a restart; the next capture finishes it before its own page, by the table in `auto-add.test.ts`. A page recorded as written that is not there now is never written again without a click: it may have been moved or deleted. A new reason for undo to refuse a page belongs in `holdReason` too. An unusual draft waits (`auto-add-rules.ts`: another frontmatter field, another component than `Callout` and `Verdict`, a `created` date that is not the drafting day, a web address in the title (`HOST_AND_PATH`: a lower-case host, no `.md` or `.sh`), an alias over 120 characters), and so does one whose name some page already links to. A related page with uncommitted changes gets no link, unless all of them are «See also» lines muninn adds; a click on Approve links and commits it as before.
+
+**While git waits for a person** (a merge, rebase, cherry-pick or conflict anywhere in the repo; `wikiGitBlock`, `src/wiki/commit.ts`) an apply is refused before it writes: Approve answers 409 and the draft stays, auto-add holds it for a click, undo answers `busy` at once, and a group Dismiss or the self-heal that may meet a written page settles nothing (D10, S7). A half-done row keeps its claim, and a later capture finishes it.
+
+**Undo** (`undoAutoAdd`, `undo.ts`; `POST …/proposals/:id/undo`) takes such a page out within 7 days: links first (`removeLinksTo`, `unlink.ts`), then the page, the log entry, and the row `applied → rejected`, in one write section. Its state is saved in `auto_meta.undo` before the first write, so a second run finishes a stopped one; `removing` in it means the page itself was next, and only a run that has read the page clears it. It refuses, before any write, over someone's uncommitted edit on a linking page (`busy`) and when a link cannot be told apart or taken out (`by-hand`). A new shape of line in `wire.ts` needs its row in `unlink.test.ts`, «which lines go whole». A row with `undo.finishedAt` is never deleted with its summary: it is what makes a new capture of the document wait for review.
+
+**The shelf** (`shelf.ts`, `GET /api/wiki/gardener/added`; client `wiki-gardener-shelf*.ts`) lists those pages on the gate; `shelfState` has the states. Undo first asks `GET …/proposals/:id/undo` (`previewUndo`), which shares `lookAt` with undo: a new refusal goes there, never in one of the two alone. Undo adds what depends on the moment of the write: uncommitted edits, and a page that changes under it.
+
 **Batch review (2026-11-11).** The gate files every ungrouped draft into one of three sections (`sectionOf`, `wiki-gardener-batch.ts`): "AI and tech" (outside `life/`), "Life" (`life/`, no film/TV tag) and "Entertainment — films and TV" (`category` on the listing, `proposalCategory` in `category.ts`: a `life/` target AND a film/TV tag in frontmatter `tags:`, inline, comma or block list; `documentary` and a plain `streaming` are not on the list). A wiki with no `life/` row in any status (`hasLifeDomain`) has one section, "Drafts", and no section chips. The chip row (All sections · AI · Life · Entertainment) shows one section alone; each chip counts the drafts the status and kind filters let through. Each button names its section and what it takes ("Approve 20 of 22 AI drafts"; Entertainment adds Reject all); a batch acts on one section only (client `runBatch`). A batch has no route of its own: it posts the per-card `approve`/`reject` route one card at a time, so every guard above still runs, and each approve still commits and reindexes on its own. The rules, each from a review finding:
 
 - **Planned at the click, narrowed never widened.** The batch takes the cards on screen; a fresh listing read first only drops ids (settled elsewhere, now `drifted` or locked, gone), never adds one the reviewer did not see, and never replaces local rows (`narrowBatch`).
 - **Approve all leaves for a human:** a fact-check-locked card, a drifted one, both cards of a same-`target_path` pair, and a create draft whose page an applied row wrote at or after the draft's `createdAt` ("page written since drafting"). An older applied row does not block: the page was deleted or moved since. A row applied in this tab carries `resolvedAt: null` (later than any draft), never the browser clock.
-- **It stops on a 5xx, an `error` outcome, a read-only 403, a network failure or `uncommitted: true`** (`batchStopReason`), since an `error` answer has already turned its row terminal and most of those are faults every later card shares; a 409 or `stale` is the card's own and the batch moves on. Stop ends it after the card in flight.
+- **It stops on a 5xx, an `error` outcome, a read-only 403, a network failure or `uncommitted: true`** (`batchStopReason`), since an `error` answer has already turned its row terminal and most of those are faults every later card shares; a 409 or `stale` is the card's own and the batch moves on, but a 409 with `git: true` stops it. Stop ends it after the card in flight.
 - **One painter per card.** Every card's lock and note come from `paintCardState` in `render()`, read off `actsInFlight`, `redraftsInFlight`, `batchQueued` and `cardNotes`; `act()`, `redraft()` and `runBatch()` change that state and re-render. A batch re-renders after each card, so a painter that wrote to the element captured at click time left a failed click stuck on "Applying…".
 - **The result belongs to its view:** a filter change drops a finished batch's result, and a running one's when it ends.
 
@@ -33,6 +45,8 @@ Its model call is **fenced** (`runFencedOneShot`, see Source drafter below) — 
 ## Source drafter (per-article, auto-triggered after every capture)
 
 `source-drafter.ts` takes the drafted page from the one-shot's **return text**, so its model call is fenced against the file-writing tools (`FENCED_EXCLUDED_TOOLS` in `src/core/fenced-one-shot.ts`, re-exported as `DRAFTER_EXCLUDED_TOOLS`; the synthesis drafter above and the fact-check integrate proposer share the same seam) — without that fence the model can satisfy the prompt by writing the `.mdx` to disk and replying "File created successfully…", which parses to no frontmatter title and silently drops the draft (3 lost in one week, 2026-07-28). Since #580 the fenced run has NO tools at all — the clone sets `toolsDisabled` (no built-ins, no MCP servers, no custom agents, mapped per connector in `src/core/fenced-one-shot.ts`) and keeps the deny-list as the belt. The deny-list alone had drifted: Claude Code 2.1.281 shipped `Workflow`, `Monitor`, `SendMessage` and `EnterWorktree` past it, and the bot's MCP servers (gmail, calendar) were never fenced. An EMPTY `allowedTools` still means the full surface; `toolsDisabled` is the only way to say "none".
+
+**Prompt markers.** The create, revise and weekly draft prompts and the fact-check rider fence their data with `promptMarkers(nonce)` (`src/utils/prompt-fence.ts`), one random token per call, so the text stays byte-exact and cannot spell the closing line. A new block uses it too.
 
 **Wiring (2026-09-24).** A source proposal's `related_pages` is its own first resolved body wikilink, concept/entity preferred (`sourceRelatedPages`, cap `SOURCE_BACKLINK_CAP` = 1), in both create and update mode, so the wire stage gives the page one inbound `## See also` link. Two kinds of link are refused, not demoted: one whose `|label` shares no meaningful token with the host's title, name, alias or link text (`[[RAG|quantum mechanics]]`; `labelNamesHost` accepts `[[Andrej Karpathy|Karpathy]]` and `[[Subagents|sub-agent]]`), and a host in the other domain (ai vs `life/`), which would erode the wiki/wiki-life split. Before this every source row persisted `[]` and every approved page was born an orphan: the linter reported 242 jarvis orphans, 240 of them source pages. Run over those 240, the helper de-orphans 237; the 3 left have no same-domain, honestly labeled body link. Cap 1 de-orphans as many pages as 3 at a third of the edits; the extra two land on hubs such as `entities/Claude Code.md`.
 
@@ -68,7 +82,7 @@ A summary fact-check is saved in `summary_factchecks`, keyed `(collection, doc_i
 
 Update mode (the backfill reviser) does no lookup, adds no rider and appends nothing.
 
-**The gate** (`proposalFactcheckFlag`, on the `/api/wiki/proposals` payload as `factcheck`) looks only at live create-mode `source` rows from a doc whose check found at least one ❌ or ⚠️ (`listSummaryFactcheckMarks` counts in JS, so one malformed `claims` value costs its own row only). A ✅/❓-only check flags nothing. **A draft whose recorded `factcheckSha256` is absent or differs from the saved answer's** is flagged "Drafted without the current fact-check" — a timestamp cannot catch a check saved during the drafter's model call, and a re-check that saved the same answer does not re-lock. The lock is `redraftRefusal`'s own predicate, so a card Redraft would refuse is never locked. A locked card disables Approve and offers **Redraft**; Reject still works. A live create-mode row from such a doc whose draft carries neither the block nor a `Fact check` heading gets a note, and that note never blocks Approve. **The approve route enforces the lock too** (architecture review 2026-10, finding 31): it re-derives `proposalFactcheckFlag` from a fresh single-doc read before the draft→approved CAS and answers 409 `{factcheck: true}`, so a stale tab cannot approve past it. **A failed marks read is visible, not silent:** the listing still answers 200 but adds `factcheckUnavailable: true` and `factcheckUnknown: true` on each card the lock applies to, which the gate renders as a locked Approve with a note; approve answers 503 on the same failure. A missing `summary_factchecks` table (migration 079 not run) still means no checks, never unknown. Both fields are absent on a healthy read.
+**The gate** (`proposalFactcheckFlag`, on the `/api/wiki/proposals` payload as `factcheck`) looks only at live create-mode `source` rows from a doc whose check found at least one ❌ or ⚠️ (`listSummaryFactcheckMarks` counts in JS, so one malformed `claims` value costs its own row only). A ✅/❓-only check flags nothing. **A draft whose recorded `factcheckSha256` is absent or differs from the saved answer's** is flagged "Drafted without the current fact-check" — a timestamp cannot catch a check saved during the drafter's model call, and a re-check that saved the same answer does not re-lock. The lock is `redraftRefusal`'s own predicate, so a card Redraft would refuse is never locked. A locked card disables Approve and offers **Redraft**; Reject still works. A live create-mode row from such a doc whose draft carries neither the block nor a `Fact check` heading gets a note, and that note never blocks Approve. **`runApproval` enforces the lock too** (architecture review 2026-10, finding 31): it re-derives `proposalFactcheckFlag` from a fresh single-doc read before the draft→approved CAS and refuses (the route's 409 `{factcheck: true}`), so a stale tab cannot approve past it. **A failed marks read is visible, not silent:** the listing still answers 200 but adds `factcheckUnavailable: true` and `factcheckUnknown: true` on each card the lock applies to, which the gate renders as a locked Approve with a note; approve answers 503 on the same failure. A missing `summary_factchecks` table (migration 079 not run) still means no checks, never unknown. Both fields are absent on a healthy read.
 
 **Redraft** (`POST /api/wiki/proposals/:id/redraft`, `application/json`, both read-only refusals and the gardener-disabled 400, under the per-bot `runExclusive`) re-reads the doc through `fetchSummaryDoc` and runs `draftSourcePage` with the old draft's title as the title override and the doc's own title (from its id) as the source title. A doc with no public URL drafts URL-less, as its capture did. Its two live checks skip ONLY the replaced row (`getLiveTopicKeys`/`getLiveSourceDocUrls` take an `excludeId`); the check for the URL already in the wiki, and the checks against every other live proposal, still apply. The persist is ONE transaction (`replaceDraftProposal`), because the partial unique index refuses a second live row: CAS the old row `draft → stale`, insert the new row, upsert the attempt row to point at it (`trigger_source = redraft`). The old row's `resolved_at` is the new row's `created_at` (one `now()`), which is how the listing marks it `replacedBy` (`redraftReplacements`) and the card says "Replaced by a redraft" instead of "Target changed". Its outcomes, exhaustive:
 
@@ -451,12 +465,15 @@ check», A* and D* by id) and `src/db/wiki-proposals.test.ts` (S*).
 | D7 | Dismiss · after the entry, before the settle CAS | unchanged | 1/1; next verb settles, logs nothing | 409 `conflict` |
 | D8 | Dismiss · between the settle and the reject | `applied` + live | 1/1 | 409 `conflict`, `alreadyWritten` |
 | D9 | Dismiss (Stale check) · at the verdict write | `applied`/`rejected` | as D1–D3, no verdict | 409 `conflict`, `verdictsWritten: false` |
+| D10 | Dismiss · git waits for a person · a page carries its draft, a row is `approved`, or git holds a `draft` row's text | unchanged | 0/0, next verb 1/1 if uncommitted | 409 `conflict`, `git: true` |
+| D11 | Dismiss · git waits for a person · none of these | `rejected` | 0/0 | 200 `rejected` |
 | S1 | self-heal · never | `applied` (written) + `stale` | 1/1 for uncommitted pages | `held: false` |
 | S2 | self-heal · never · unreadable / append throws | unchanged | 0/0 | throws `GroupLogWriteError`; next pass retries |
 | S3 | self-heal · claim refused | unchanged | 0/0 | `held: true` |
 | S4 | self-heal · before the entry | unchanged | 0/0 | `held: true` |
 | S5 | self-heal · after the entry, before the settle CAS | unchanged | 1/1; next pass settles, logs nothing | `held: true` |
 | S6 | self-heal · before the `stale` CAS | settled rows `applied`, rest live | as S1 | `held: true` (rows moved < live rows) |
+| S7 | self-heal · git waits for a person · as D10 | unchanged | 0/0 | throws `GroupGitWaitsError`; next pass retries |
 
 A competitor that takes the group after expiry is its own row from its own
 start: it sees the pages on disk and logs them through its `recovered` path.
@@ -466,8 +483,8 @@ again by the next verb), so a loss there surfaces at the marks (A10) or the
 settle (D7/S5). It is REPORTED: every answer Accept, Dismiss and the
 single-row approve send after a commit was attempted carries Done's shape
 (`commitFailureFields`, `src/wiki/commit.ts`: `commitReason`, and
-`uncommitted: true` for `error`/`not-default-branch`), the card warns that the
-page needs a commit by hand, and a batch stops on it. The rows stay `applied`.
+`uncommitted: true` for `error`/`not-default-branch`/`git-operation`), the card says
+what to do (`uncommittedNote`), and a batch stops on it. The rows stay `applied`.
 The self-heal has no answer and logs it at `error`. Known limitation, kept on
 purpose: a clean no-op re-approve on a non-default branch still warns. A
 dirtiness check for it (#897, fix round 1) read a git-ignored page as committed
@@ -509,7 +526,7 @@ drafted first as `sources/<Stem>.mdx`, an approved ENTITY proposal then landed
 path-EXACT (`current !== null` ⇒ `stale: "target path already exists"`). So the guard
 lives in TWO places, and both are load-bearing.
 
-**On the APPROVE ROUTE, pre-CAS** — where a human can act on the refusal. Four
+**In `runApproval`, pre-CAS** — where a human can act on the refusal. Four
 clauses:
 
 - **`status === "draft"` ONLY.** The gate renders Approve/Reject on that status and
@@ -534,21 +551,21 @@ clauses:
   edit) while the cache is warm. An approve is human-paced; every comparable write
   seam already refreshes (`page-write.ts`, `sync/run.ts`). A null index degrades to
   a skipped check with a warn — and so does a THROWING `buildWikiIndex`, which
-  otherwise escaped past the route's own try/catch as a Hono 500 on a row that
+  otherwise escaped as a Hono 500 on a row that
   stayed a draft with no explanation. An unresolvable wiki root logs the skip too.
 
 Refusal shape: `409 {error, collision: true}` — the `{error, readonly}` convention,
-since the gate renders `data.error` verbatim. `collision` is the whole machine
-marker; the blocking page's path and title also rode as fields and nothing read
+since the gate renders `data.error` verbatim. `collision` is the marker,
+`git: true` beside it ends a batch; the blocking page's path and title also rode as fields and nothing read
 them, the same reason this file dropped `outcome: "forbidden"`.
 
 **Inside `applyWikiProposal`'s write queue, before the create-mode write** — because
-the route guard sits OUTSIDE that queue and each gate card only disables its OWN
+the pre-CAS guard sits OUTSIDE that queue and each gate card only disables its OWN
 buttons, so two colliding proposals approved together both pass it and the second
 write lands the twin. It reuses the same predicate over the in-queue index and
-returns the `collision` `ApplyOutcome` carrying the route's own refusal sentence
+returns the `collision` `ApplyOutcome` carrying that guard's own refusal sentence
 (`stemCollisionMessage`, one spelling for both paths). This is also what covers the
-one case the route guard deliberately skips: an `approved` crash-recovery re-run
+one case the pre-CAS guard deliberately skips: an `approved` crash-recovery re-run
 whose twin appeared inside the crash window.
 
 Two rules on that half, both corrected after review:
@@ -573,10 +590,10 @@ Two rules on that half, both corrected after review:
   on every approve — the one thing that queue's docblock says not to grow. Residual,
   accepted and stated in the code: a twin landing OFF-PATH (a pull, a hand edit)
   inside the TTL window is missed by this check on an `approved` re-run, the one path
-  the route's own refreshing guard does not cover.
+  the refreshing pre-CAS guard does not cover.
 
 **`findStemTwin` (`source-drafter.ts`) is the ONE stem-twin resolver** — the drafter's
-`findCollidingPage`, its title-override pre-flight, the approve route and the apply
+`findCollidingPage`, its title-override pre-flight, `runApproval` and the apply
 re-check all call it. A twin BLOCKS on exactly two conditions:
 
 1. **It would SHADOW, or be shadowed by, the new page** — same stem, DIFFERENT
@@ -615,6 +632,8 @@ pre-existing pairs a human kept.
 
 1. The section must span read→CAS→write→log.md — a queue entered after the CAS can't close the race.
 2. The **commit tail must run outside it** — `commitWikiChange` dispatches its push without awaiting it, and the push is bounded only by `GIT_NETWORK_TIMEOUT_MS` (60s, added with the repo-sync loop), so one unreachable origin would park every other writer on that wiki for up to a minute.
+
+A single-row apply and undo also hold the wiki's lock file (`runWikiWriteLocked`), against a second muninn process; a group apply holds the queue only.
 
 Cataloging policy (`catalogKinds`) and commit/push behavior: see `src/wiki/CLAUDE.md` (`wikiAutoCommit`); code in `src/wiki/commit.ts` + `catalogPage`/`buildIndexEntry` in `wire.ts`.
 

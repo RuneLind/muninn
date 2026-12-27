@@ -116,6 +116,7 @@ const {
   isTruncatedMarkup,
   jaccard,
 } = await import("./anthropic.ts");
+const { buildAlertDigest } = await import("./alert-digest.ts");
 
 const C1 = "https://github.com/anthropics/claude-code/commit/01f1617";
 const C2 = "https://github.com/anthropics/claude-code/commit/f0919a1";
@@ -426,6 +427,41 @@ describe("checkAnthropic", () => {
     expect(alerts.length).toBe(2); // the healthy feed still yields its entries
   });
 
+  // --- The line a held release gets in an alert digest ---
+
+  /** A GitHub release feed, one entry. */
+  const releaseFeed = (repo: string, title: string) => `<feed><title>Release notes from ${repo}</title><entry>
+    <updated>2026-06-01T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/harbour-example/${repo}/releases/tag/v2.1.9"/>
+    <title>${title}</title></entry></feed>`;
+  /** The checker's alerts for these releases (repo → title), and the lines they get. */
+  async function releaseLines(releases: Record<string, string>, over: Record<string, unknown> = {}) {
+    stub((url) => releaseFeed(url.split("/").pop()!, releases[url.split("/").pop()!]!));
+    const feeds = Object.keys(releases).map((repo) => `https://feed.test/${repo}`);
+    const alerts = await checkAnthropic(baseWatcher({ lastNotifiedIds: ["already-seen"], config: { feeds, lookbackDays: 100000, ...over } }));
+    const rows = alerts.map((a, i) => ({
+      id: i + 1, claimedAt: 1, watcherType: "anthropic", watcherName: "Anthropic Updates", sender: a.sender ?? null, subject: a.subject ?? null,
+      headline: a.headline ?? null, url: a.url ?? null, score: a.score ?? null, urgency: "low", body: a.summary, queuedAt: i,
+    }));
+    const { markdown } = buildAlertDigest({ rows, listedUrls: new Set(), slotAt: 0, timeZone: "UTC" });
+    return { alerts, lines: [...markdown!.matchAll(/^• \[(.*?)\]/gm)].map((m) => m[1]!) };
+  }
+
+  for (const [name, over] of [["ungated", {}], ["gated", { gate: true }]] as const) {
+    test(`two releases with the same version name their sources, ${name}; id and message are unchanged`, async () => {
+      gateResult = JSON.stringify([{ n: 1, score: 0.7, why: "" }, { n: 2, score: 0.7, why: "" }]);
+      const { alerts, lines } = await releaseLines({ "harbour-sdk": "v2.1.9", "crane-tools": "v2.1.9" }, over);
+      const url = "https://github.com/harbour-example/harbour-sdk/releases/tag/v2.1.9";
+      expect(alerts[0]).toMatchObject({ id: url, subject: "v2.1.9", summary: `**Release notes from harbour-sdk** — v2.1.9\n${url}` });
+      expect(lines).toEqual(["harbour-sdk v2.1.9", "crane-tools v2.1.9"]);
+    });
+  }
+
+  test("a release title that names its source keeps it once; part of a word is no name", async () => {
+    const { lines } = await releaseLines({ "harbour-sdk": "Harbour SDK v2.1.9", sdk: "harbour-sdks v2.1.9" });
+    expect(lines).toEqual(["Harbour SDK v2.1.9", "sdk harbour-sdks v2.1.9"]);
+  });
+
   // --- Phase 3: Haiku gate (Tier-1 candidates) ---
 
   test("gate surfaces high-scored entries with their why, silences the rest", async () => {
@@ -443,6 +479,7 @@ describe("checkAnthropic", () => {
     expect(visible[0]!.id).toBe(C1);
     expect(visible[0]!.summary).toContain("ships a real Claude Code feature");
     expect(visible[0]!.urgency).toBe("high"); // 0.9 >= 0.85
+    expect(visible[0]).toMatchObject({ headline: visible[0]!.subject!, url: expect.stringMatching(/^https:/), score: 0.9 });
     expect(silent.length).toBe(1);
     expect(silent[0]!.trackingIds).toContain(C2);
   });

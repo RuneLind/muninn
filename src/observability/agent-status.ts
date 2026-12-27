@@ -9,6 +9,7 @@ export type AgentPhase =
   | "saving_response"
   | "sending_telegram"
   | "sending_slack"
+  | "sending_web"
   | "synthesizing_voice"
   | "running_task"
   | "checking_goals"
@@ -114,6 +115,9 @@ export interface AgentRun {
    * `getProgress(viewer)` / `subscribeProgress(fn, viewer)`.
    */
   userId?: string;
+  /** The message id of the question a web chat turn answers: the turn's id on /chat,
+   *  so its page can tell which answer ends this run. Absent on every other run. */
+  turnId?: string;
   phase: AgentPhase;
   connectorLabel?: string;
   model?: string;
@@ -171,14 +175,16 @@ let nextRequestId = 1;
  *
  * The read side (`getProgress()` / `subscribeProgress()`) still surfaces a
  * single `RequestProgress | null` — the "primary" (most-recently-started) live
- * request — because the dashboard/chat waterfall is a single-pane view. This
+ * request — because the dashboard/chat waterfall is a single-pane view. For one
+ * viewer's own runs, one still going comes before one that has finished. This
  * keeps the SSE contract and UI untouched while the data layer stays correct
  * under concurrency.
  *
  * **The filter is a parameter of the SUBSCRIBER, never a global.** Both read
  * sides take an optional viewer id: `getProgress(viewer)`/`subscribeProgress(fn,
  * viewer)` and `get(viewer)`/`subscribe(fn, viewer)` return only runs owned by
- * that user, while omitting it keeps the unfiltered operator view the dashboard
+ * that user, and a run's owner alone (with the operator) is told when it changes,
+ * while omitting it keeps the unfiltered operator view the dashboard
  * and `/agents` are built on. Filtering globally instead would leave every shape
  * test green while emptying the operator's page — the registry read side
  * (`getAll`/`snapshotAll`/`subscribeAll`) is deliberately not filterable at all.
@@ -251,7 +257,8 @@ class AgentStatusTracker {
 
   /**
    * The phase to show a viewer. With no viewer this is the process-wide slot
-   * (operator view); with one it is that user's own phase, or idle.
+   * (operator view); with one it is that user's own phase, else that of their
+   * run that still goes on, else idle.
    */
   get(viewer?: string): AgentStatus {
     return this.statusFor(viewer);
@@ -265,7 +272,11 @@ class AgentStatusTracker {
 
   private statusFor(viewer?: string): AgentStatus {
     if (viewer === undefined) return this.current;
-    return this.userStatus.get(viewer) ?? { phase: "idle" };
+    const status = this.userStatus.get(viewer);
+    if (status) return status;
+    const run = this.primaryRequest(viewer);
+    if (!run || run.completed) return { phase: "idle" };
+    return { phase: run.phase, username: run.username, startedAt: run.startedAt, userId: viewer };
   }
 
   // --- Request Progress ---
@@ -274,10 +285,10 @@ class AgentStatusTracker {
     botName: string,
     phase: AgentPhase,
     username?: string,
-    opts?: { kind?: AgentKind; name?: string; userId?: string },
+    opts?: { kind?: AgentKind; name?: string; userId?: string; turnId?: string },
   ): string {
     const requestId = `req_${nextRequestId++}`;
-    this.requests.set(requestId, {
+    const req: AgentRun = {
       requestId,
       botName,
       username,
@@ -287,8 +298,10 @@ class AgentStatusTracker {
       kind: opts?.kind ?? "chat",
       ...(opts?.name ? { name: opts.name } : {}),
       ...(opts?.userId ? { userId: opts.userId } : {}),
-    });
-    this.notifyProgress();
+      ...(opts?.turnId ? { turnId: opts.turnId } : {}),
+    };
+    this.requests.set(requestId, req);
+    this.notifyProgress(req);
     return requestId;
   }
 
@@ -297,7 +310,7 @@ class AgentStatusTracker {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.progress = progress;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   /** Set the estimated total duration (ms) for a run (ETA estimator). */
@@ -305,7 +318,7 @@ class AgentStatusTracker {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.expectedDurationMs = expectedDurationMs;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   /** Set the deep-link source page for a run. */
@@ -313,7 +326,7 @@ class AgentStatusTracker {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.sourcePage = sourcePage;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   /** Mark that a soft-cancel has been requested for a run. */
@@ -321,28 +334,28 @@ class AgentStatusTracker {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.cancelRequested = cancelRequested;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   updatePhase(requestId: string, phase: AgentPhase) {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.phase = phase;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   setConnectorLabel(requestId: string, label: string) {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.connectorLabel = label;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   setModel(requestId: string, model: string) {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.model = model;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   setLiveTraceId(requestId: string, traceId: string) {
@@ -357,7 +370,7 @@ class AgentStatusTracker {
     const req = this.requests.get(requestId);
     if (!req) return;
     req.botName = botName;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   /** Live token counts (from `usage_progress` stream events) so a Running card
@@ -368,7 +381,7 @@ class AgentStatusTracker {
     if (!req) return;
     req.inputTokens = usage.inputTokens;
     req.outputTokens = usage.outputTokens;
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   toolStart(requestId: string, name: string, displayName: string, input?: string) {
@@ -380,7 +393,7 @@ class AgentStatusTracker {
       startedAt: Date.now(),
       input,
     });
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   toolEnd(requestId: string, name: string, displayName: string) {
@@ -395,7 +408,7 @@ class AgentStatusTracker {
         break;
       }
     }
-    this.notifyProgress();
+    this.notifyProgress(req);
   }
 
   completeRequest(requestId: string, meta: {
@@ -425,7 +438,7 @@ class AgentStatusTracker {
     this.completedRing.push({ ...req });
     if (this.completedRing.length > COMPLETED_RING_MAX) this.completedRing.shift();
 
-    this.notifyProgress();
+    this.notifyProgress(req);
 
     // Auto-clear this request after completion (user can dismiss earlier via ×
     // button). Extractors are frequent + short (memory/goals/schedule fire on
@@ -437,7 +450,7 @@ class AgentStatusTracker {
     this.completionTimers.set(requestId, setTimeout(() => {
       this.requests.delete(requestId);
       this.completionTimers.delete(requestId);
-      this.notifyProgress();
+      this.notifyProgress(req);
     }, clearMs));
   }
 
@@ -447,6 +460,7 @@ class AgentStatusTracker {
     if (requestId === undefined) {
       for (const timer of this.completionTimers.values()) clearTimeout(timer);
       this.completionTimers.clear();
+      const gone = [...this.requests.values()];
       this.requests.clear();
       // Full reset also drops the completed-runs ring + throttle state so tests
       // (and the reset path) start clean. No production caller passes no id.
@@ -457,7 +471,7 @@ class AgentStatusTracker {
         this.allNotifyTimer = undefined;
       }
       this.lastAllNotifyAt = 0;
-      this.notifyProgress();
+      this.notifyProgress(...gone);
       return;
     }
     const timer = this.completionTimers.get(requestId);
@@ -465,8 +479,9 @@ class AgentStatusTracker {
       clearTimeout(timer);
       this.completionTimers.delete(requestId);
     }
+    const req = this.requests.get(requestId);
     this.requests.delete(requestId);
-    this.notifyProgress();
+    this.notifyProgress(...(req ? [req] : []));
   }
 
   /** The waterfall a viewer should see. Omit `viewer` for the unfiltered
@@ -552,13 +567,16 @@ class AgentStatusTracker {
 
   /** The request the single-pane waterfall should display: the most recently
    *  started request still being tracked (Map preserves insertion order, so the
-   *  last entry is the newest). Null when nothing is in flight.
+   *  last entry is the newest). Null when nothing is in flight. For a viewer, one
+   *  of their runs that still goes on comes before one that has finished; with no
+   *  viewer there is no such rule, and a finished turn keeps its place.
    *
    *  Only the kinds that populated the waterfall before the AgentRun registry
    *  existed are eligible — background kinds (extractor/research/gardener_drain/
    *  capture/profile) live only in getAll()/subscribeAll(). Without this filter
-   *  the post-turn extractors would hijack the primary slot on every chat turn,
-   *  masking the completed chat card and cancelling its auto-dismiss. */
+   *  the post-turn extractors would take the finished chat run's place on the
+   *  main dashboard, where it stays with its tokens and its trace. On /chat the
+   *  viewer filter alone keeps them out: an extractor's run has no owner. */
   private primaryRequest(viewer?: string): RequestProgress | null {
     let primary: RequestProgress | null = null;
     for (const req of this.requests.values()) {
@@ -568,14 +586,18 @@ class AgentStatusTracker {
       // those have no owner, and showing someone else's background job as
       // "your request" was the same defect in a quieter form.
       if (viewer !== undefined && req.userId !== viewer) continue;
+      if (viewer !== undefined && req.completed && primary && !primary.completed) continue;
       primary = req;
     }
     return primary;
   }
 
-  private notifyProgress() {
+  /** Tells of a change to `changed`, also when it has just been taken away. A
+   *  viewer hears only of a run of their own: an empty frame would still say that
+   *  somebody else has a turn, and when. */
+  private notifyProgress(...changed: AgentRun[]) {
     for (const { fn, viewer } of this.progressSubscribers) {
-      fn(this.primaryRequest(viewer));
+      if (viewer === undefined || changed.some((req) => req.userId === viewer)) fn(this.primaryRequest(viewer));
     }
     // Registry read side rides the same mutation points (throttled internally).
     this.notifyAll();
@@ -610,7 +632,7 @@ export function setConnectorInfo(requestId: string, botConfig: { connector?: str
  * was removed rather than left inert.
  */
 export function createProgressCallback(requestId: string, phase: AgentPhase): StreamProgressCallback {
-  return (event) => {
+  const report: StreamProgressCallback = (event) => {
     if (event.type === "tool_start") {
       // setForRequest, not set: the phase indicator is per-user now and the run
       // is the only thing here that knows whose turn this is (`username` is a
@@ -630,4 +652,5 @@ export function createProgressCallback(requestId: string, phase: AgentPhase): St
       });
     }
   };
+  return Object.assign(report, { textUnseen: true });
 }

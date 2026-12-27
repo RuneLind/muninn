@@ -518,6 +518,13 @@ describe("deleteSummaryDoc — a 200 carrying `warning`", () => {
 
   const WARNING = "Deleted from huginn, but muninn could not finish its own bookkeeping (failed: source proposals delete).";
 
+  test("the notice does not call a half-added page an applied one", async () => {
+    const { run, notice } = loadDelete();
+    const kept = [{ targetPath: "sources/A.mdx", status: "applied" }, { targetPath: "sources/B.mdx", status: "approved" }];
+    await withResponse({ proposals: { deleted: [], kept } }, run);
+    expect(notice.textContent).toContain("(kept the applied page sources/A.mdx, the half-added page sources/B.mdx)");
+  });
+
   test("a 404 whose warning says the drafts were kept stays in the error tone, as text, with no gate link", async () => {
     // huginn did not confirm the document is gone: its drafts are still valid,
     // so a link to the gate would point the reader at rejecting them.

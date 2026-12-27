@@ -138,8 +138,9 @@ export interface WikiAnswerConfig {
    *  Null ⇒ a write under auth off is refused. */
   owner: string | null;
   /** `WIKI_ANSWER_SCANNER`, trimmed: the module that scans an answer body
-   *  before it is stored (`src/wiki/answer-scanner.ts`). Null/absent ⇒ unset:
-   *  `nais` then refuses every answer with a body, `default` stores unscanned. */
+   *  before it is stored (`src/wiki/answer-scanner.ts`), and text typed in chat
+   *  (`src/chat/input-scan.ts`). Null/absent ⇒ unset: `nais` then refuses every
+   *  answer with a body, `default` stores unscanned; chat is never scanned. */
   scanner?: string | null;
   /** `WIKI_ANSWER_GROUPS`: named groups a `<Question>` can be asked of. Absent
    *  or empty ⇒ no groups, and a target named `fag` is a person. */
@@ -644,7 +645,9 @@ export function wikiReadonlyFromEnv(): boolean {
 
 /**
  * `WIKI_READONLY_ROOTS` — the raw, comma-separated list of wiki ROOTS this
- * instance may only read (the per-wiki sibling of the instance flag above).
+ * instance may only read (the per-wiki sibling of the instance flag above). No
+ * model call on them either, except the source check of a chat answer
+ * (`src/answer-sources/`) on a root also in `WIKI_MODEL_ROOTS`.
  *
  * A getter for the same reason `wikiReadonlyFromEnv` is one: the enforcement
  * seams sit below the config layer and must not need `DATABASE_URL`. Kept as the
@@ -661,9 +664,10 @@ export function wikiReadonlyRootsFromEnv(): string | undefined {
 /**
  * `WIKI_MODEL_ROOTS` — the raw, comma-separated list of read-only roots whose
  * pages a bot's own tools (an external MCP server, not muninn) may send to a
- * model. It loosens nothing in muninn: a listed root stays read-only and muninn's
- * own model features stay refused on it; only what users are told changes. An
- * entry not also in `WIKI_READONLY_ROOTS` is refused (`src/wiki/readonly.ts`).
+ * model. It opens one thing in muninn: the source check of a chat answer
+ * (`src/answer-sources/`) sends such pages to the bot's own model. Otherwise a
+ * listed root stays read-only, muninn's other model features stay refused on it,
+ * and only what users are told changes. An entry not also in `WIKI_READONLY_ROOTS` is refused (`src/wiki/readonly.ts`).
  */
 export function wikiModelRootsFromEnv(): string | undefined {
   return process.env.WIKI_MODEL_ROOTS?.trim() || undefined;

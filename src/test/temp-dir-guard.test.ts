@@ -119,6 +119,6 @@ describe("temp dir guard", () => {
     const preload = ts.createSourceFile("preload.ts", readFileSync(join(ROOT, "src/test/preload.ts"), "utf8"), ts.ScriptTarget.Latest);
     const top = preload.statements.map((s) => s.getText(preload));
     expect(top).toContain(`import { removeTestTempDirs } from "./temp-dir.ts";`);
-    expect(top).toContain("afterAll(removeTestTempDirs);");
+    expect(top).toContain("afterAll(removeTestTempDirs, 60_000);");
   });
 });

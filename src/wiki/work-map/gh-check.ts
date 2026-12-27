@@ -498,8 +498,13 @@ interface WikiCache {
   asked: { at: number; n: number }[];
   /** Per lowercased repo, why its last query could not be read. */
   failures: Map<string, { repo: string; reason: Exclude<NotCheckedReason, "disabled">; at: number }>;
-  /** Per lowercased repo, when its last query went unanswered. Only {@link askPrsInBackground} reads it. */
+  /** Per lowercased repo, when its last query went unanswered; an answer drops it. Only {@link askPrsInBackground} reads it. */
   unanswered: Map<string, number>;
+  /** Per lowercased repo, what its newest query failed on, an unanswered one included: what the
+   *  Sync tab's row says ({@link cardCheckCacheView}). An answer for the same repo drops it. */
+  trouble: Map<string, { repo: string; what: string; at: number }>;
+  /** The repos the card's newest request asks for, lowercased. */
+  wanted: Set<string>;
   flight: Flight | null;
 }
 
@@ -515,7 +520,7 @@ function cacheFor(wiki: string, of: Map<string, WikiCache> = caches): WikiCache 
   const key = wiki.toLowerCase();
   let c = of.get(key);
   if (!c) {
-    c = { states: new Map(), asked: [], failures: new Map(), unanswered: new Map(), flight: null };
+    c = { states: new Map(), asked: [], failures: new Map(), unanswered: new Map(), trouble: new Map(), wanted: new Set(), flight: null };
     of.set(key, c);
   }
   return c;
@@ -540,18 +545,22 @@ export function __pagePrsSettledForTest(wiki: string): Promise<void> {
 
 /**
  * The card's own cache for `wiki`, with no ask and no spawn: the newest time
- * GitHub answered one of its PRs in this process, and the reason the newest
- * failed query for a repo could not be read, or null. The Sync tab's GitHub row
- * (status-loop plan, PR 2) reads it.
+ * GitHub answered one of its PRs in this process, and what the newest query for
+ * a repo failed on, or null. A failure counts for an hour, like a state, and
+ * only while the map still asks for its repo: another repo's answer does not
+ * hide it, and a repo that left the map does not keep it. The Sync tab's GitHub
+ * row (status-loop plan, PR 2) reads it.
  */
-export function cardCheckCacheView(wiki: string): { lastAnswerAt: number | null; failure: string | null } {
+export function cardCheckCacheView(wiki: string, at: number = Date.now()): { lastAnswerAt: number | null; failure: string | null } {
   const c = caches.get(wiki.toLowerCase());
   if (!c) return { lastAnswerAt: null, failure: null };
   let last: number | null = null;
   for (const s of c.states.values()) if (last === null || s.at > last) last = s.at;
-  let fail: { repo: string; reason: string; at: number } | null = null;
-  for (const f of c.failures.values()) if (!fail || f.at > fail.at) fail = f;
-  return { lastAnswerAt: last, failure: fail && (last === null || fail.at >= last) ? `${fail.repo}: ${fail.reason}` : null };
+  const failed = [...c.trouble].filter(([repo, t]) => c.wanted.has(repo) && at - t.at < GH_STATE_TTL_MS).map(([, t]) => t);
+  if (!failed.length) return { lastAnswerAt: last, failure: null };
+  const newest = failed.reduce((a, b) => (b.at > a.at ? b : a));
+  const more = failed.length - 1;
+  return { lastAnswerAt: last, failure: `${newest.repo}: ${newest.what}${more ? `, and ${more} more repo${more === 1 ? "" : "s"}` : ""}` };
 }
 
 /**
@@ -609,6 +618,14 @@ interface QueryAnswer {
   /** The query as a whole went unanswered. */
   unanswered: boolean;
 }
+
+/** A failed query in the Sync row's words. */
+const TROUBLE_WORDS: Record<Exclude<NotCheckedReason, "disabled">, string> = {
+  "no-gh": "gh is not installed",
+  auth: "gh is logged out",
+  sso: "the login is not authorized for the organization (SSO)",
+  "no-access": "this login cannot read the repo",
+};
 
 /** Why GitHub refused, from what it said. Stderr and a message can quote the repo,
  *  so a repo called `SAML-tools` must not read as a SAML block: its name is cut out. */
@@ -674,6 +691,8 @@ function jobsFor(refs: readonly PrRef[]): { repo: string; refs: PrRef[] }[] {
 function startFlight(c: WikiCache, ask: readonly PrRef[], deps: Pick<GhCheckDeps, "runGh">, now: () => number, onEnd?: () => void): Flight {
   const jobs = jobsFor(ask);
   for (const j of jobs) c.failures.delete(j.repo.toLowerCase());
+  /** Repos one of this flight's queries failed for: another query's answer does not clear them. */
+  const failedNow = new Set<string>();
   const runJob = async (job: { repo: string; refs: PrRef[] }): Promise<void> => {
     const numbers = job.refs.map((r) => r.n);
     let result: GhResult;
@@ -683,9 +702,15 @@ function startFlight(c: WikiCache, ask: readonly PrRef[], deps: Pick<GhCheckDeps
       result = { exitCode: -1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
     }
     const answer = readGhAnswer(result, numbers, job.repo);
-    if (answer.failure) c.failures.set(job.repo.toLowerCase(), { repo: job.repo, reason: answer.failure, at: now() });
+    const key = job.repo.toLowerCase();
+    if (answer.failure) c.failures.set(key, { repo: job.repo, reason: answer.failure, at: now() });
+    if (answer.failure || answer.unanswered) {
+      failedNow.add(key);
+      c.trouble.set(key, { repo: job.repo, what: answer.failure ? TROUBLE_WORDS[answer.failure] : result.timedOut ? "gh timed out" : "gh gave no answer it could read", at: now() });
+    } else if (!failedNow.has(key)) c.trouble.delete(key);
+    if (!answer.unanswered && !failedNow.has(key)) c.unanswered.delete(key);
     if (answer.unanswered) {
-      c.unanswered.set(job.repo.toLowerCase(), now());
+      c.unanswered.set(key, now());
       log.warn("GitHub check: the query for {repo} was not answered (exit {code}): {stderr}", { repo: job.repo, code: result.exitCode, stderr: result.stderr.trim().slice(0, 200) });
       return;
     }
@@ -818,6 +843,7 @@ export async function checkWorkMapPrs(
   if (!index) return emptyBody(now());
   const scanned = await scan(index, input.map, deps);
   const c = cacheFor(input.wiki);
+  c.wanted = new Set([...scanned.refs.values()].map((r) => r.repo.toLowerCase()));
   const refreshing = await refreshDue(c, scanned.refs, deps, now);
   if (!refreshing) askPagePrs(cacheFor(input.wiki, pagePrCaches), scanned, deps, now);
   return buildBody(scanned, c, refreshing, now());

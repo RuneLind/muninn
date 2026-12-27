@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { renderResearchPage } from "../views/research-page.ts";
 import { discoverAllBots, resolveResearchBot, DEFAULT_VARIANT_ID, DEFAULT_VARIANT_LABEL } from "../../bots/config.ts";
 import { streamResearchSSE } from "./research-sse.ts";
@@ -14,6 +15,8 @@ import { loadMcpConfig } from "../../ai/mcp-tool-caller.ts";
 import { chatState } from "../../chat/state.ts";
 import { loadChatConfig } from "../../chat/chat-config.ts";
 import { setPendingMessage } from "../../chat/pending-messages.ts";
+import { refuseTypedText, scanTypedText, type InputRefusal } from "../../chat/input-scan.ts";
+import type { ResearchTurn } from "../../research/answer.ts";
 import { createThread, findThreadByName, WikiThreadRefused, type Thread } from "../../db/threads.ts";
 import { birthDevRun } from "../../db/dev-runs.ts";
 import { isValidUuid } from "../routes/route-utils.ts";
@@ -63,7 +66,7 @@ export async function researchFactcheck(
   } catch (err) {
     log.warn("Research ask: fact-check lookup failed for {doc}: {error}", {
       doc: `${ref.collection}/${ref.docId}`,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return { rider: "", note: "" };
   }
@@ -97,8 +100,6 @@ export function registerResearchRoutes(
     const botName = c.req.query("bot")?.trim();
     if (!question) return c.json({ error: "Missing query parameter: q" }, 400);
 
-    const history = parseResearchHistory(c.req.query("history"));
-
     // Corpus profile scopes retrieval to a domain (ai | life). Stateless like
     // history: the page sends profile= on every ask (including follow-ups), so
     // reading it here keeps the whole conversation in-domain. Unknown/missing
@@ -114,6 +115,21 @@ export function registerResearchRoutes(
     const botConfig = requested ?? resolveResearchBot(allBots);
     if (!botConfig) return c.json({ error: "No bots configured" }, 500);
 
+    // Over SSE: the page's EventSource cannot read a 4xx body. Before the log line.
+    // What the user typed, earlier questions included; not the answers replayed beside them.
+    const refuse = (r: InputRefusal) =>
+      deps.stream(c, { question: "", config, botConfig, history: [], collections: [], preflightError: r.body.error, preflightCode: r.body.code });
+    const refusal = await scanTypedText(config, { question });
+    if (refusal) return refuse(refusal);
+    // An earlier question that is stopped is left out with its answer: the page
+    // replays it on every ask, and the user has no way to edit it.
+    const history: ResearchTurn[] = [];
+    for (const turn of parseResearchHistory(c.req.query("history"))) {
+      const earlier = await scanTypedText(config, { question: turn.question });
+      if (!earlier) history.push(turn);
+      else if (earlier.status !== 422) return refuse(earlier);
+    }
+
     // A follow-up from a summary's doc panel names that summary; its saved
     // fact check rides into the synthesis prompt. Like `profile`, the page
     // sends it on every ask. The route is admin-zone (`src/auth/origin.ts`), so
@@ -125,7 +141,7 @@ export function registerResearchRoutes(
       profile: profile.label,
       turn: history.length + 1,
       factcheck: factcheckRider !== "",
-      q: question.slice(0, 120),
+      q: loggedText(question, 120),
     });
 
     return deps.stream(c, {
@@ -244,6 +260,8 @@ export function registerResearchRoutes(
     if (!body.text) {
       return c.json({ error: "Missing required field: text" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { title: body.title, text: body.text, description: body.description });
+    if (refused) return refused;
 
     const rawTitle = body.title || body.text.slice(0, 80) + (body.text.length > 80 ? "..." : "");
     // Thread names max 50 chars — truncate with ellipsis
@@ -366,7 +384,7 @@ export function registerResearchRoutes(
     } catch (err) {
       log.warn("Failed to birth dev_run for research thread {threadId}: {error}", {
         threadId: thread.id,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     }
 
@@ -387,7 +405,7 @@ export function registerResearchRoutes(
     const prompt = jiraAnalysisTurnText(jiraPrompt, body.text);
 
     log.info("Research chat created: {title} | bot={bot} | thread={threadId}", {
-      title: threadTitle,
+      title: loggedText(threadTitle),
       bot: botConfig.name,
       threadId: thread.id,
     });
@@ -408,9 +426,9 @@ export function registerResearchRoutes(
           description: body.text,
         }),
       }).then(() => {
-        log.info("Jira indexed: {issueKey}", { issueKey: issueKeyMatch[1] });
+        log.info("Jira indexed: {issueKey}", { issueKey: loggedText(issueKeyMatch[1]!) });
       }).catch((err) => {
-        log.warn("Jira ingest failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+        log.warn("Jira ingest failed: {error}", { error: loggedError(err) });
       });
     }
 

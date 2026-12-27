@@ -80,6 +80,7 @@ Each file exports functions for one table. Functions accept typed parameters and
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
 - Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state, which also refuses a message that arrives later for that thread (`ChatState.addMessage`, the one way into it after boot). Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
+- A failed chat turn is a row with `source 'failure:<kind>'` holding the sentence the user was shown (`saveMessage({ failure })`). Lists for people show it; `getRecentMessages` and `countMessagesByRoleInWindow` leave it out unless asked (`includeFailures`). A new reader that feeds a model must leave it out too
 - `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. A turn path locks the thread `FOR KEY SHARE` first (`lockThreads` in `wiki-discuss-turns.ts`)
 
 ### Lock order
@@ -89,12 +90,12 @@ A transaction that locks rows in more than one of these tables, or several rows 
 1. `threads`. The sweep never locks one: a second update of a turn in one transaction re-checks the turn's `thread_id` and would, so it clears both message links in one update.
 2. `wiki_discuss_turns`, by `id`.
 3. `messages`, by `created_at, id`.
-4. What names a message: `memories`, `goals`, `message_feedback`. Only under its message's lock, so their own order does not matter.
+4. What names a message: `memories`, `goals`, `message_feedback`, `answer_source_checks`. Only under its message's lock, so their own order does not matter.
 5. `activity_log`, by `created_at, id`.
 
 ## Chat-text retention (chat-text-retention.ts)
 
-With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this. A thread keeps its row and opens empty.
+With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. Sent and failed `held_alerts` rows go by `queued_at`, after this window or 90 days, whichever is shorter. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this, apart from the 90 days of `held_alerts`. A thread keeps its row and opens empty.
 
 `src/scheduler/chat-text-guard.test.ts` plants a marker through the real writers and searches every column of every table after a sweep. Its `KEPT` list names each column that may still hold chat text; a new writer of chat text goes into its `plant()`.
 
@@ -109,6 +110,8 @@ What a deleted message does to the rows that name it. A new reference to `messag
 | `wiki_discuss_turns.user_message_id`, `.assistant_message_id` | SET NULL; the turn keeps its own `question` and `answer` text |
 | `held_alerts.message_id` | SET NULL; the row keeps its own text |
 | `message_feedback.message_id` | CASCADE |
+| `answer_source_checks.message_id` | CASCADE; the row holds the claims of that answer word for word |
+| `answer_source_checks.question_id`, `.earlier_id` | SET NULL; `had_earlier` still says there was one |
 | `jira_drafts.message_id` (no FK) | may name a deleted message until the draft's own delete |
 
 Not deleted by the window, and able to carry chat text. The last column: can an ordinary `entra` user (role `user`, where extraction is forced off) produce it?
@@ -120,7 +123,7 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | `scheduled_tasks` | `title`, `prompt`, until the task is removed | no |
 | `interest_profiles.profile` | distilled from goals and memories; overwritten, never deleted | no |
 | `wiki_discuss_turns` | `question`, `answer`, and `selection` (the page text asked about) | no |
-| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from; never deleted | no |
+| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from. Sent and failed rows go 90 days after they were queued, or after the window when that is shorter; an open row stays until it is sent or fails | no |
 | `threads` | `name`, `description`, as long as the thread | yes |
 | `dev_run_events.text`, `dev_run_handoffs.last_message` | a peer agent's notes | no |
 | `research_citations.question`, no thread | asked on `/research` or a wiki's Ask; never deleted | no |
@@ -188,8 +191,9 @@ Test files are co-located: `messages.test.ts`, `memories.test.ts`, `threads.test
 | `goals` | user_id, bot_name, title, status, deadline | Active goal tracking |
 | `scheduled_tasks` | user_id, bot_name, schedule_hour/minute/days/interval_ms | Cron or interval scheduling |
 | `watchers` | user_id, bot_name, interval_ms, last_notified_ids | Background monitors with dedup |
-| `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Nothing writes it yet |
-| `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing |
+| `answer_source_checks` | message_id, question_id, earlier_id, state, reason, claims (JSONB), model, ms | The check of a chat answer against the wiki (migration 102), one row per answer, never written again. Written by `src/core/source-check.ts`; a mark names its claim by its place in the answer, so a reader compares the stored claim texts with the answer's of today (`shownCheck`). No code reads `claims_version`; it says which rules cut the claims |
+| `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Written by `runWatchers`, sent by `src/watchers/digest-sender.ts` |
+| `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing. `sleptMs` in `attributes`: the machine slept that long while the span was open, which `duration_ms` leaves out. `sleptBeforeMs`: it slept before the span opened, since the bot's tick before (on a `scheduler_tick`; its first tick counts from its own start) or since its run began (on a step the tracer opened). Rows from before 2026-12-23 have neither |
 | `connectors` | id, name, connector_type, model, base_url, effort | Named AI connector configurations, unique on (type, model, base_url, effort) with NULLs as `''`. The boot seed (`ensureCopilotConnector`) and `scripts/seed-connectors.ts` insert only `WHERE NOT EXISTS` a row with the same type, model and base_url at ANY effort, so a user's effort on a seeded row does not grow a NULL-effort twin; a user can still create effort variants. `effort` (migration 084) overrides the bot's on a thread pinned to the connector; `thinking_max_tokens` is ignored on adaptive-thinking models |
 
 More on these and the tables not listed above:

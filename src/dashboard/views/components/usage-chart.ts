@@ -66,7 +66,7 @@ export function usageChartScript(): string {
               order: 0,
             },
             {
-              label: 'Watcher Tokens',
+              label: 'Watcher Tokens (part of Haiku)',
               data: tokensByDay.map(d => d.watcherTokens),
               type: 'line',
               borderColor: 'rgba(248, 113, 113, 0.8)',

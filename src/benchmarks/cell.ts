@@ -445,6 +445,7 @@ async function runOneCell(args: RunOneCellArgs): Promise<SingleRunResult> {
     collected.push(msg);
   };
   const noop = async (): Promise<void> => {};
+  let turnError: unknown;
 
   let result: ProcessMessageResult | undefined;
   try {
@@ -461,6 +462,7 @@ async function runOneCell(args: RunOneCellArgs): Promise<SingleRunResult> {
       onTextDelta: () => {},
       onIntent: () => {},
       onToolStatus: () => {},
+      onError: (err) => { turnError = err; },
       tracer,
     });
     tracer.finish("ok", {
@@ -497,21 +499,20 @@ async function runOneCell(args: RunOneCellArgs): Promise<SingleRunResult> {
   }
 
   if (!result) {
-    // processMessage swallows its own exceptions and surfaces them via say();
-    // the collected buffer is the only channel that carries the real error.
-    const collectedErr = collected.join("\n\n").trim();
-    const detail = collectedErr
-      ? collectedErr.slice(0, 1500)
-      : "(no say() output captured)";
+    // processMessage swallows its own exceptions: say() carries the sentence a
+    // user reads, onError the real error.
+    const detail = turnError === undefined
+      ? "(no error captured)"
+      : (turnError instanceof Error ? turnError.message : String(turnError)).slice(0, 1500);
     if (benchmarkRunId) {
       await completeBenchmarkRun(benchmarkRunId, {
         finishedAt: new Date(),
         status: "error",
-        error: `processMessage returned undefined. Collected: ${detail}`,
+        error: `processMessage returned undefined. Error: ${detail}`,
       }).catch(() => {});
     }
     throw new Error(
-      `processMessage returned undefined (caught internally). Collected say() output:\n${detail}`,
+      `processMessage returned undefined (caught internally). Error:\n${detail}`,
     );
   }
 

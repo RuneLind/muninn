@@ -15,7 +15,7 @@ import { streamingUiScript } from "./streaming-ui.ts";
  */
 
 interface BubbleSpec {
-  /** `data-client-id` — the server's throwaway id on a live turn, the ROW id on replay. */
+  /** `data-client-id` — the row's id, or a random one when nothing was stored. */
   clientId?: string;
   /** `data-message-id`, as `attachFeedbackControls` stamps it. */
   messageId?: string;
@@ -117,7 +117,7 @@ describe("botMessageForMeta", () => {
   test("falls back to the DB id — a REPLAYED bubble carries it in data-client-id", () => {
     // The second-tab / reconnect case: this tab rendered the thread from
     // history, so every bubble carries its ROW id (page.ts appendMessage), and
-    // the meta's clientMessageId names a throwaway id this tab never rendered.
+    // the meta's clientMessageId can name a bubble this tab never rendered.
     // Going positional there landed the meta — and any draft binding hanging
     // off it — on whichever reply happened to be last.
     const h = harness([{ clientId: "m-1" }, { clientId: "m-2" }]);
@@ -152,6 +152,16 @@ describe("attachFeedbackControls", () => {
     expect(h.requests).toHaveLength(1);
     expect(h.requests[0]!.url).toBe("/chat/feedback");
     expect(JSON.parse(h.requests[0]!.init!.body!)).toEqual({ messageId: "m-1", value: 1 });
+  });
+
+  test("a failed turn's bubble gets no row and no message id, so no Jira control and no draft card", () => {
+    const h = harness([{ clientId: "c-1" }]);
+    const bubble = h.bubbles[0]!;
+    bubble.dataset.failure = "1";
+    h.attachFeedbackControls(bubble, "m-1");
+    expect(bubble.children).toHaveLength(0);
+    expect(bubble.dataset.messageId).toBeUndefined();
+    expect(h.jiraControls).toHaveLength(0);
   });
 
   test("never re-points a bubble already bound to a DIFFERENT message", () => {

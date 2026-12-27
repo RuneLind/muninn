@@ -18,6 +18,7 @@ import { DISCUSS_TEXT_HIDDEN, DISCUSS_TEXT_SKIP, discussReading } from "./wiki-d
 import { INTEGRATE_PREVIEW_CONTEXT } from "../../../wiki/core/wiki-integrate.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { discussToolLine } from "../../../wiki/discuss-tool-line.ts";
+import { wikiDiscussRefusedMessage } from "./wiki-readonly-client.ts";
 
 /** How a turn stands in the tab. `sending` until the route's `turn` event;
  *  `refused` when the route answered a JSON refusal (no row was stored);
@@ -403,6 +404,12 @@ const STORED_END_WORDS: Record<string, string> = {
   running: "This turn is still running on the server. Reload the page once it has ended to see its answer.",
 };
 
+/** A stored timeout's words: the sentence its row holds, which says it all. An
+ *  older row holds the error's raw text instead. */
+export function storedTimeoutWords(error: string | null): string {
+  return error && !/^the model call ran past \d+ ms$/.test(error) ? error : STORED_END_WORDS.timeout!;
+}
+
 /** A stored turn as the tab shows it: its key is `s:<turn id>`, so a turn this
  *  tab streamed and the same turn read back are one turn. A turn still running
  *  reads as `dropped` (this tab has no stream for it, and sending is left to
@@ -428,7 +435,8 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   } else {
     view.state = t.endState === "running" ? "dropped" : END_STATES.has(t.endState) ? (t.endState as DiscussTurnState) : "error";
     view.message = STORED_END_WORDS[t.endState] ?? STORED_END_WORDS.error!;
-    if (t.error && t.endState !== "running") view.message += ` ${t.error}`;
+    if (t.endState === "timeout") view.message = storedTimeoutWords(t.error);
+    else if (t.error && t.endState !== "running") view.message += ` ${t.error}`;
   }
   return view;
 }
@@ -813,7 +821,8 @@ export function streamClosed(t: DiscussTurnView): void {
 export function discussRefusalMessage(status: number, body: { error?: unknown; reason?: unknown; readonly?: unknown } | null): string {
   const error = typeof body?.error === "string" ? body.error : "";
   const reason = typeof body?.reason === "string" ? body.reason : "";
-  if (body?.readonly === true) return `This wiki is read-only: nothing on it is sent to a model. ${error}`.trim();
+  // The server's own sentence: it comes when the page took the wiki for writable, so the page's flags are old.
+  if (body?.readonly === true) return error ? `The turn could not start: ${error}.` : wikiDiscussRefusedMessage();
   switch (reason) {
     case "no-agent":
       return "This wiki has no wiki agent any more (its .wiki-agent.md is gone since the page loaded). Reload the page.";

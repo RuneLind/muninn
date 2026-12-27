@@ -814,6 +814,7 @@ CREATE TABLE wiki_proposals (
   group_key     TEXT,                    -- lint fixes: the id the rows of ONE finding share (NULL = single-row proposal) (migration 077)
   lint_meta     JSONB,                   -- lint fixes: {seededBy, findingRelPath} — the seeder and the page the finding was filed against (migration 078)
   stale_meta    JSONB,                   -- Stale check fixes: {changed, edits, supersedes} (migration 086)
+  auto_meta     JSONB,                   -- added with no click: {addedAt, hashes, undo}; a draft that could not be: {held} (migration 101)
   status        TEXT NOT NULL DEFAULT 'draft',  -- draft|approved|applied|rejected|stale|error
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   resolved_at   TIMESTAMPTZ
@@ -1157,7 +1158,7 @@ CREATE TABLE held_alerts (
   failed_at       TIMESTAMPTZ,
   notice_attempts INTEGER NOT NULL DEFAULT 0,
   notice_done_at  TIMESTAMPTZ,
-  -- 'line' of its own, part of '+N more', or 'repeat': the same link is another row of this digest, or was a line earlier that day.
+  -- 'line': the message told it. 'more': only counted in '+N more'. 'repeat': the same link, or story, is another row or an earlier line.
   placement       TEXT CHECK (placement IN ('line', 'more', 'repeat')),
   message_id      UUID REFERENCES messages(id) ON DELETE SET NULL,
   CONSTRAINT held_alerts_watcher_alert_key UNIQUE (watcher_id, alert_id),
@@ -1168,6 +1169,31 @@ CREATE INDEX idx_held_alerts_open ON held_alerts (bot_name, user_id, queued_at) 
 CREATE INDEX idx_held_alerts_listed ON held_alerts (bot_name, user_id, sent_at) WHERE placement = 'line' AND url IS NOT NULL;
 -- Deleting a message looks up the rows that name it: without this, 5,000 deletes took 1.7 s instead of 67 ms.
 CREATE INDEX idx_held_alerts_message ON held_alerts (message_id) WHERE message_id IS NOT NULL;
+
+-- ============================================================================
+-- The check of a chat answer against the wiki, one row per answer (migration 102).
+-- ============================================================================
+CREATE TABLE answer_source_checks (
+  message_id     UUID PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  question_id    UUID REFERENCES messages(id) ON DELETE SET NULL,
+  earlier_id     UUID REFERENCES messages(id) ON DELETE SET NULL,
+  -- Tells a deleted earlier question from an answer that had none.
+  had_earlier    BOOLEAN NOT NULL DEFAULT false,
+  state          TEXT NOT NULL CHECK (state IN ('done', 'failed', 'left_out')),
+  reason         TEXT,
+  claims         JSONB,
+  model          TEXT NOT NULL,
+  ms             INTEGER NOT NULL,
+  claims_version INTEGER NOT NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT answer_source_checks_claims_check CHECK ((state = 'done') = (claims IS NOT NULL)),
+  CONSTRAINT answer_source_checks_reason_check CHECK ((state = 'done') = (reason IS NULL))
+);
+
+CREATE INDEX idx_answer_source_checks_created ON answer_source_checks (created_at DESC);
+-- Deleting a message looks up the rows that name it.
+CREATE INDEX idx_answer_source_checks_question ON answer_source_checks (question_id) WHERE question_id IS NOT NULL;
+CREATE INDEX idx_answer_source_checks_earlier ON answer_source_checks (earlier_id) WHERE earlier_id IS NOT NULL;
 
 -- ============================================================================
 -- Schema migrations: tracks which migrations have been applied

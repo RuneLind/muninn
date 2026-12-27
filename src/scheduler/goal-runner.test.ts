@@ -34,6 +34,7 @@ mock.module("../ai/haiku-direct.ts", () => ({
 }));
 let marked = 0;
 mock.module("../db/goals.ts", () => ({
+  getGoalById: async () => null,
   updateGoalReminderSentAt: async () => { marked++; },
   updateGoalCheckedAt: async () => { marked++; },
 }));

@@ -10,6 +10,7 @@
 import type { Block, CodeBlock } from "./markdown-ast.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";
 import { resolveEmbedRelPath } from "./embed.ts";
+import type { QuestionLanguage } from "./question-labels.ts";
 
 /** What the loader read for one `csv=`/`sql=` value. "Not found" and "outside
  *  the wiki root" are one reason, `unavailable`, so a page cannot tell them
@@ -317,6 +318,11 @@ export function queryResultLine(q: QueryAttrs): string {
 }
 
 export const CASEBOARD_NO_SRC = "CaseBoard without src";
+/** The same for a `view="limit"` board, in the reader and in lint check 13. */
+export const CASE_LIMIT_NO_SRC: Record<QuestionLanguage, string> = {
+  en: "src= is missing: the file with the cases",
+  no: "src= mangler: filen med sakene",
+};
 export const DIAGRAM_NO_SRC = "Diagram without src";
 export const STEPS_NO_SRC = "Steps without src";
 

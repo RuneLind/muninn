@@ -119,7 +119,7 @@ A wiki is only useful while it is right. Muninn checks pages, and it never write
 - **Lint** reports broken links, orphan pages, missing summary boxes, questions with no log entry, plans shipped without saying where their result went, and more. It only reads; the findings show on `/wiki/gardener`.
 - **Stale check.** When a plan's status changes, lines on other pages that still state the old status become wrong. Muninn finds them without a model, confirms each with one small model call, and lists them on the STALE tab with a drafted fix.
 - **Fact check** pulls the checkable claims out of a selection or a page, checks each against the web, and can write the results into the page or propose the edits as a diff.
-- **The gardener** drafts new and updated pages from captured summaries (YouTube, articles, X) and drafts synthesis pages across a wiki's own pages. Every draft waits as a review card at `/wiki/gardener`; nothing reaches the wiki unreviewed.
+- **The gardener** drafts new and updated pages from captured summaries (YouTube, articles, X) and drafts synthesis pages across a wiki's own pages. Every draft waits as a review card at `/wiki/gardener`, unless you turn on `gardener.autoApply` for a bot, which adds its new source pages without a review.
 - **One write path.** Every write joins a per-wiki queue. A page write checks that the page still has the bytes the edit was made on, writes, appends to `log.md`, and commits only the files it touched. A repo-sync loop commits and pushes wiki repos so a second machine sees them. `MUNINN_WIKI_READONLY` makes a whole instance read-only, and `WIKI_READONLY_ROOTS` one wiki.
 
 ## Quick start

@@ -73,11 +73,9 @@ describe("component fuzz — never throws, never injects", () => {
   });
 
   test("5k unclosed-open bomb parses linearly (no O(n²) EOF re-scan)", () => {
-    // Regression guard: before the futility memo, each bare `<Callout>` open
-    // re-scanned the whole tail looking for a close that never comes — O(n²),
-    // ~3.3s at 10k, and re-run on every streaming delta. The memo makes it
-    // linear. Assert generously (< 2s) to avoid CI flake; locally this is tens
-    // of ms.
+    // Regression guard: a scan of the whole tail from each bare `<Callout>` open, for a
+    // close that never comes, is O(n²) (~3.3s at 10k), and re-run on every streaming
+    // delta. Assert generously (< 2s) to avoid CI flake; locally this is tens of ms.
     const md = Array.from({ length: 5_000 }, () => "<Callout>").join("\n");
     const start = Date.now();
     const blocks = parseBlocks(md);

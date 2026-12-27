@@ -14,7 +14,7 @@ import { getLog } from "../logging.ts";
 const log = getLog("bot", "slack");
 
 export function createSlackMessageHandler(config: Config, botConfig: BotConfig) {
-  return async ({ text: rawText, userId, username, userIdentity, say, setStatus, postToChannel, channelContext, recentChannelMessages, platform, threadId }: HandleSlackMessageParams) => {
+  return async ({ text: rawText, userId, username, userIdentity, say, sendNotice = say, setStatus, postToChannel, channelContext, recentChannelMessages, platform, threadId }: HandleSlackMessageParams) => {
     if (!rawText) return;
 
     // Convert Slack channel/user references to readable names
@@ -54,6 +54,7 @@ export function createSlackMessageHandler(config: Config, botConfig: BotConfig) 
       botConfig,
       config,
       say,
+      sendNotice,
       setStatus,
       postToChannel,
       channelContext,

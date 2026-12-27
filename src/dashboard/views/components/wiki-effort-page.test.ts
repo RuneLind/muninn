@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { WORK_MAP_VERSION, type WorkMap } from "../../../wiki/work-map/schema.ts";
+import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import { joinWorkMap, type JoinedEffortPage } from "../../../wiki/work-map/join.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import {
@@ -374,4 +375,62 @@ describe("the name proposal line (effort-names P1)", () => {
     const m = map({ efforts: [effort("a", ["plans/a.mdx"], { proposedName: "New", proposedWhy: "⟦Plans/B.mdx⟧ and ⟦plans/gone.mdx⟧" })] });
     expect(joinWorkMap(m, PAGES, NOW).efforts[0]!.proposedWhy).toBe("⟦plans/b.mdx⟧ and gone");
   });
+});
+
+describe("earlier work on the effort page (rail tabs PR 2)", () => {
+  const list: EarlierList = {
+    version: 1,
+    entries: [
+      { id: "old-work", name: "Old <work>", state: "shipped", oneLine: "Ended with ⟦plans/b.mdx⟧.", pages: ["plans/b.mdx", "plans/c.mdx"].map((id) => ({ id, role: "report", source: "map" })) },
+      { id: "e1", name: "x", state: "active", oneLine: "", pages: [{ id: "plans/d.mdx", role: "followup", source: "map" }] },
+    ],
+    edges: [{ id: "old-work", from: [["plans/c.mdx", "plans/b.mdx"]] }],
+  };
+  const m = map({ efforts: [effort("e1", ["plans/a.mdx"])], retired: [{ id: "old-work", name: "Retired name", lastActive: 1 }] });
+  const pages = PAGES.map((p) => (p.relPath === "plans/c.mdx" ? { ...p, effort: "old-work", workedMs: NOW - 30 * DAY } : p.relPath === "plans/b.mdx" ? { ...p, gitTouchedMs: NOW } : p));
+  const listing = [...pages, { relPath: "plans/new.mdx", title: "New one", effort: "old-work" }, { relPath: "plans/d2.mdx", title: "D2" }];
+
+  test("lookupEffort: a living effort first, then an earlier one, before `retired`, by its slug too", () => {
+    const j = joinWorkMap(m, listing, NOW, list);
+    expect(lookupEffort(j, "e1")).toMatchObject({ kind: "found" });
+    expect(lookupEffort(j, "old-work")).toMatchObject({ kind: "earlier", earlier: { name: "Old <work>" } });
+    expect(lookupEffort(j, "Old Work")).toMatchObject({ kind: "earlier" });
+    expect(lookupEffort(joinWorkMap(m, listing, NOW), "old-work")).toMatchObject({ kind: "retired" });
+    expect(lookupEffort({ ...j, retired: [] }, "older")).toMatchObject({ kind: "dropped" });
+  });
+
+  test("an earlier effort's page: its name, «earlier» and the day, its line, its pages as a tree, and a declaring page no entry holds", () => {
+    const { article, connections } = view(m, "old-work", { pages: listing, earlier: list });
+    expect(article).toContain("<h1>Old &lt;work&gt;</h1>");
+    expect(article).toContain('wm-state-earlier">earlier</span>');
+    expect(article).toContain(`last worked on ${osloDay(NOW - 30 * DAY)}`);
+    expect(article).toMatch(/Ended with <a [^>]*data-relpath="plans\/b.mdx"/);
+    expect([...article.matchAll(/data-depth="(\d)".*?data-relpath="([^"]+)"/g)].map((x) => [x[2], x[1]])).toEqual([["plans/b.mdx", "0"], ["plans/c.mdx", "1"], ["plans/new.mdx", "0"]]);
+    expect(article).toMatch(/Pages that declare it <span class="wiki-ef-count">1</);
+    expect(article.toLowerCase()).not.toContain("retired");
+    expect(article).not.toContain("no longer in the map");
+    // A series was never in a map, so neither text says its pages were.
+    expect(article).toContain("This effort is not in the work map now.");
+    expect(view(m, "e1", { pages: listing, earlier: list }).article).toContain("Older pages of this effort; the last organize run did not place them.");
+    expect(connections).toContain("earlier effort");
+  });
+
+  test("a living effort lists its earlier pages in a section under the map's; with no list there is none", () => {
+    const { article } = view(m, "e1", { pages: listing, earlier: list });
+    expect(article.indexOf("Earlier in this effort")).toBeGreaterThan(article.indexOf('data-relpath="plans/a.mdx"'));
+    expect(article).toMatch(/Earlier in this effort <span class="wiki-ef-count">1<.*data-relpath="plans\/d.mdx"/);
+    expect(article).toMatch(/wiki-ef-meta">1 page</);
+    expect(view(m, "e1", { pages: listing }).article).not.toContain("Earlier in this effort");
+  });
+});
+
+test("a Needs you item the GitHub check found done leaves the list with its own note, not «marked done»", () => {
+  const need = (title: string) => ({ title, kind: "decision", why: "", action: "", pages: ["plans/a.mdx"], effort: "e" });
+  const m = map({ needsYou: [need("One"), need("Two"), need("Three")] as WorkMap["needsYou"], efforts: [effort("e", ["plans/a.mdx"])] });
+  const view = (done: string[], struck: string[]) => effortView({ map: m, pages: PAGES, id: "e", wiki: "w", startHref: "/", hrefFor: String, effortHref: String, done: new Set(done), struck: new Set(struck), now: NOW }).article;
+  const html = view(["decision|One"], ["decision|One", "decision|Two"]);
+  expect(html.match(/class="wiki-ef-need"/g)).toHaveLength(1);
+  expect(html).toContain("1 item marked done on the Your work card.");
+  expect(html).toContain("1 item done: GitHub merged the PRs it asks for.");
+  expect(view([], [])).not.toContain("GitHub merged");
 });

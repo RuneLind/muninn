@@ -166,7 +166,7 @@ function resolveHitMeta(index: WikiIndex, hit: SimilarSearchHit): WikiPageMeta |
 export function resolveSimilarHits(
   hits: SimilarSearchHit[],
   index: WikiIndex,
-  current: WikiPageMeta,
+  current: WikiPageMeta | null,
   limit = 5,
 ): SimilarPage[] {
   const out: SimilarPage[] = [];
@@ -175,7 +175,7 @@ export function resolveSimilarHits(
   for (const hit of sorted) {
     const meta = resolveHitMeta(index, hit);
     if (!meta) continue; // unresolved external — drop
-    if (meta.relPath === current.relPath) continue; // self
+    if (meta.relPath === current?.relPath) continue; // self
     if (meta.culled) continue; // retired — a reader is not sent to it
     if (seen.has(meta.relPath)) continue;
     seen.add(meta.relPath);

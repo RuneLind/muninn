@@ -65,7 +65,7 @@ test("home and /agents tabs in one browser share one /api/events stream; the nex
   // A home tab joins: it shows Connected and gets the opening burst replayed.
   const home = await context.newPage();
   await recordHandlers(home);
-  await home.goto("/");
+  await home.goto("/status");
   await expect(home.locator("#statusText")).toHaveText("Connected");
   await expect.poll(async () => {
     const s = await seen(home);

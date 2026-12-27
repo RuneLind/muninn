@@ -1,4 +1,4 @@
-import type { StreamProgressEvent } from "../ai/stream-parser.ts";
+import type { StreamProgressCallback, StreamProgressEvent } from "../ai/stream-parser.ts";
 import { createProgressCallback } from "../observability/agent-status.ts";
 import { getToolStatus } from "../ai/tool-status.ts";
 import { formatToolDisplayName } from "../ai/stream-parser.ts";
@@ -44,7 +44,7 @@ export interface StreamCallbacks {
 export function buildProgressCallback(
   callbacks: StreamCallbacks,
   requestId: string,
-): (event: StreamProgressEvent) => void {
+): StreamProgressCallback {
   const baseProgress = createProgressCallback(requestId, "calling_claude");
   const { onTextDelta, onIntent, onToolStatus, onToolEnd, onUsageProgress, setStatus } = callbacks;
   const hasStreamCallbacks =
@@ -61,7 +61,7 @@ export function buildProgressCallback(
   // the first text_delta.
   let pendingPostToolText = false;
 
-  return (event: StreamProgressEvent) => {
+  const report = (event: StreamProgressEvent): void => {
     if (event.type === "text_delta") {
       if (pendingPostToolText && setStatus) {
         setStatus(STATUS_WRITING_RESPONSE).catch(() => {});
@@ -74,6 +74,9 @@ export function buildProgressCallback(
       // An explicit intent overrides whatever was there — don't double-stomp
       // it with "Writing response..." on the next text chunk.
       pendingPostToolText = false;
+    } else if (event.type === "waiting") {
+      if (setStatus) setStatus(event.text).catch(() => {});
+      pendingPostToolText = true;
     } else if (event.type === "usage_progress") {
       onUsageProgress?.({
         inputTokens: event.inputTokens,
@@ -116,4 +119,5 @@ export function buildProgressCallback(
       baseProgress(event);
     }
   };
+  return Object.assign(report, { textUnseen: !onTextDelta });
 }

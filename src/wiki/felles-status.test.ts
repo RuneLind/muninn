@@ -71,4 +71,27 @@ describe("parseFellesStatus", () => {
   ])("refuses %s", (_label, out) => {
     expect(parseFellesStatus(out).ok).toBe(false);
   });
+
+  // Rail tabs slice 5: the publisher reports `.efforts.json` under a key of its
+  // own, `innsatsfil`, not as a row in `sider`. The key is always there: null
+  // when the bucket has no effort file, else `{ tilstand, ventendeNavn, grunn }`
+  // (`InnsatsfilStatus` in navikt/melosys-muninn's publiser-felles-wiki.ts). The
+  // status reads the pages as before, whatever the key holds.
+  test.each([
+    ["null (the bucket has no effort file)", null],
+    ...(["uendret", "endret", "avvist", "mangler-lokalt", "ikke-lest"] as const).map((tilstand) => [
+      `tilstand ${tilstand}`,
+      {
+        tilstand,
+        ventendeNavn: tilstand === "endret" ? 2 : 0,
+        grunn: tilstand === "avvist" || tilstand === "ikke-lest" ? "kopien i bøtta kan ikke leses som versjon 1" : null,
+      },
+    ]),
+  ] as [string, unknown][])("a status with the effort file's key as %s reads its pages unchanged", (_label, innsatsfil) => {
+    const plain = parseFellesStatus(status());
+    const withKey = parseFellesStatus(status({ innsatsfil }));
+    expect(withKey.ok).toBe(true);
+    expect(withKey).toEqual(plain);
+    expect(withKey.ok && withKey.status.pages.map((p) => p.relPath)).toEqual(["plans/a.mdx"]);
+  });
 });

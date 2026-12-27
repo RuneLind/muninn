@@ -5,7 +5,9 @@
  * Activity rows by it; this module owns no layout.
  */
 
-import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinablePage } from "../../../wiki/work-map/join.ts";
+import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinableEarlierList, type JoinablePage, type JoinedEarlierEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
+import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
+import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
 import { declaredEffortOf } from "../../../wiki/work-map/ids.ts";
 import type { WorkSurfaceKind } from "../../../wiki/work-map/kind.ts";
 import type { EffortState } from "../../../wiki/work-map/schema.ts";
@@ -61,6 +63,16 @@ export function effortFoldKey(id: string): string {
   return EFFORT_FOLD_PREFIX + id;
 }
 
+/** The fold keys of earlier work, apart from a living effort's (they have a
+ *  budget of their own, `EARLIER_FOLDS_MAX`): an earlier effort in the Earlier
+ *  tab, and a living effort's «Earlier in this effort». Both start closed;
+ *  `-all` is the open fold's «+N more». */
+export const EARLIER_FOLD_PREFIX = "earlier:";
+export const EARLIER_IN_FOLD_PREFIX = "earlier-in:";
+export const earlierFoldKeys = (id: string) => ({ fold: EARLIER_FOLD_PREFIX + id, all: `earlier-all:${id}` });
+export const earlierInFoldKeys = (id: string) => ({ fold: EARLIER_IN_FOLD_PREFIX + id, all: `earlier-in-all:${id}` });
+export const EARLIER_KEY_PREFIXES = [EARLIER_FOLD_PREFIX, EARLIER_IN_FOLD_PREFIX, "earlier-all:", "earlier-in-all:"] as const;
+
 /** What an effort fold row says about its effort. */
 export interface RailEffort {
   id: string;
@@ -68,6 +80,9 @@ export interface RailEffort {
   state: EffortState | ThemeState;
   /** The map's kind; absent reads as `work`. Picks the default-open states. */
   kind?: WorkSurfaceKind;
+  /** The parent effort's id (a work map's sub-effort); absent on a top-level
+   *  effort and on every theme. The Efforts tab indents it under its parent. */
+  parent?: string;
   /** The map's one-line summary, raw: `⟦relPath⟧` markers and all. The
    *  painter renders it as plain text through the card's `proseText`. */
   oneLine: string;
@@ -89,6 +104,9 @@ export interface RailEffort {
   /** Page key → its index in the map's page list: a source's derived pages
    *  are drawn in this order (D4). Absent: the order they were handed in. */
   mapOrder?: ReadonlyMap<string, number>;
+  /** Set on an effort that left the map: it draws in the Earlier tab, with
+   *  «earlier» and this day in place of its stored state word. */
+  earlier?: { lastWorkMs: number };
 }
 
 /** Where one row of an open fold hangs on the derived-from tree (D4). */
@@ -210,7 +228,8 @@ export function railLineageOrder<T>(
   return out;
 }
 
-/** ✋ on a fold: the effort's Needs-you items not marked done on the card. */
+/** ✋ on a fold: the effort's Needs-you items not in `done`, which in the reader is
+ *  `workMapSettledSet`: marked done on the card, or struck by its GitHub check. */
 export function effortNeedsOpen(effort: Pick<RailEffort, "needs">, done: ReadonlySet<string>): number {
   return openNeeds(effort.needs.map((key) => ({ key })), done).length;
 }
@@ -273,9 +292,11 @@ export function railEffortIndex(
       "takeaway" in e
         ? { takeaway: e.takeaway ?? "", disagreement: e.disagreement ?? "" }
         : { next: (e as { next?: string }).next ?? "", why: (e as { why?: string }).why ?? "" };
+    const parent = themes ? undefined : (e as { parent?: string }).parent;
     const effort: RailEffort = {
       id: e.id, name: e.name, state: e.state, oneLine: e.oneLine, needs, roles, ...prose, derivedFrom, mapOrder,
       ...(themes ? { kind: "themes" as const } : {}),
+      ...(parent && parent !== e.id ? { parent } : {}),
     };
     e.pages.forEach((p, i) => {
       const key = normalizeRel(p.page.relPath);
@@ -298,20 +319,142 @@ export function railEffortIndex(
   // owner's effort, or a slug the map does not know, takes the folder's
   // effort.
   if (!opts.folders || themes) return out;
-  const listed = new Map(out);
-  const known = new Set([...(map.efforts ?? []).map((e) => e.id), ...(map.retired ?? []).map((r) => r.id)]);
+  joinFolders(map, pages, out, (effort, key, owner) => {
+    out.set(key, effort);
+    lineage.get(effort)!.set(key, owner);
+  });
+  return out;
+}
+
+/** The `folders` rule: hands `join` each page outside `listed` that sits in a
+ *  folder named after a page inside it, with that page's effort and key.
+ *  `others`: efforts the map does not know whose declared pages stay out too. */
+function joinFolders(
+  map: AnyWorkMap,
+  pages: readonly WikiListing[],
+  held: ReadonlyMap<string, RailEffort>,
+  join: (effort: RailEffort, key: string, owner: string) => void,
+  others: readonly string[] = [],
+): void {
+  const listed = new Map(held);
+  const known = new Set([...(map.efforts ?? []).map((e) => e.id), ...(map.retired ?? []).map((r) => r.id), ...others]);
   for (const p of pages) {
     const key = normalizeRel(p.relPath);
-    if (out.has(key)) continue;
+    if (listed.has(key)) continue;
     const owner = folderOwner(key, listed);
     if (!owner) continue;
     const effort = listed.get(owner)!;
     const declared = declaredEffortOf(p as JoinablePage);
     if (declared !== undefined && declared !== effort.id && known.has(declared)) continue;
-    out.set(key, effort);
-    lineage.get(effort)!.set(key, owner);
+    join(effort, key, owner);
   }
+}
+
+/** What the tabs draw when the wiki has an earlier list (plan
+ *  `muninn-wiki-rail-tabs`, PR 2). A page is in at most one of the three. */
+export interface RailEarlier {
+  /** Page key → its living effort: `railEffortIndex` with `folders`, minus
+   *  the folder pages an entry holds, since an entry claims before a folder. */
+  efforts: Map<string, RailEffort>;
+  /** Page key → the earlier effort that holds it. */
+  earlier: Map<string, RailEffort>;
+  /** Page key → the living effort whose «Earlier in this effort» holds it,
+   *  with the sub-fold's own roles and tree. */
+  within: Map<string, RailEffort>;
+  /** The list has the series script's mark: every series is in an effort, so
+   *  the tabs draw no shelf (PR 3, D26). */
+  placed?: true;
+  /** With the mark: the same three without the pages the placing rule put in an
+   *  entry. Only the series' newest-plan dots read it, so placing a series
+   *  moves none. A `map` page a person's `effort:` key moved reads as in no
+   *  entry, since the list does not say where it was: its series can get a dot
+   *  it did not have. */
+  beforePlacing?: RailEarlier;
+}
+
+/** A placed list without the placing rule's pages (`isPlacedPage`, which a
+ *  browser bundle cannot import: its file reads the disk) and without the mark. */
+function beforePlacing({ placed: _, ...list }: JoinableEarlierList): JoinableEarlierList {
+  return { ...list, entries: list.entries.map((e) => ({ ...e, pages: e.pages.filter((p) => p.source !== "series" && p.source !== "declared") })) };
+}
+
+/** {@link RailEarlier} of a work map and its earlier list. A page is claimed by
+ *  the first of: a living effort, an entry, the folder of a page one of those
+ *  two holds. */
+export function railEarlierOf(map: AnyWorkMap, pages: readonly WikiListing[], now: number, list: JoinableEarlierList): RailEarlier {
+  const out: RailEarlier = {
+    efforts: railEffortIndex(map, pages, now),
+    earlier: new Map(),
+    within: new Map(),
+    ...(list.placed ? { placed: true as const, beforePlacing: railEarlierOf(map, pages, now, beforePlacing(list)) } : {}),
+  };
+  const joined = joinWorkMap(map, pages, now, list) as JoinedWorkMap<WikiListing>;
+  const fold = (into: Map<string, RailEffort>, base: Omit<RailEffort, "roles" | "derivedFrom" | "mapOrder">, held: readonly JoinedEffortPage<WikiListing>[]) => {
+    const roles = new Map<string, string>();
+    const derivedFrom = new Map<string, string>();
+    const mapOrder = new Map<string, number>();
+    const effort: RailEffort = { ...base, roles, derivedFrom, mapOrder };
+    held.forEach((p, i) => {
+      const key = normalizeRel(p.page.relPath);
+      into.set(key, effort);
+      roles.set(key, p.role);
+      mapOrder.set(key, i);
+      if (p.derivedFrom !== undefined) derivedFrom.set(key, normalizeRel(p.derivedFrom));
+    });
+  };
+  for (const e of joined.efforts) {
+    if (!e.earlierPages?.length) continue;
+    const { id, name, state, oneLine, next, why, parent } = e;
+    const needs = effortNeedItems(map.needsYou, id).map((n) => n.key);
+    fold(out.within, { id, name, state, oneLine, needs, next, why, ...(parent && parent !== id ? { parent } : {}) }, e.earlierPages);
+  }
+  for (const e of joined.earlier ?? []) {
+    const { id, name, state, oneLine, parent, lastWorkMs } = e satisfies JoinedEarlierEffort<WikiListing>;
+    fold(out.earlier, { id, name, state, oneLine, needs: [], ...(parent && parent !== id ? { parent } : {}), earlier: { lastWorkMs } }, e.pages);
+  }
+  const maps = [out.efforts, out.within, out.earlier];
+  joinFolders(
+    map,
+    pages,
+    new Map(maps.flatMap((m) => [...m])),
+    (effort, key, owner) => {
+      maps.find((m) => m.get(owner) === effort)!.set(key, effort);
+      (effort.derivedFrom as Map<string, string>).set(key, owner);
+    },
+    list.entries.map((e) => e.id),
+  );
   return out;
+}
+
+/** A preview of the run over the rest as the Earlier tab draws it (plan
+ *  `muninn-wiki-rail-tabs`, PR 4): nothing in it is written yet, so no other
+ *  surface reads it. */
+export interface RailPreview {
+  /** The new efforts, then the efforts that get pages, each with only those
+   *  pages: they are its `roles`. */
+  efforts: readonly { effort: RailEffort; isNew: boolean }[];
+  /** What the preview holds, for the line above the list. */
+  totals: { created: number; gets: number; pages: number };
+}
+
+export function railPreviewOf(sent: readonly PreviewEffort[], pages: readonly WikiListing[]): RailPreview {
+  const listed = new Set(pages.filter((p) => !p.culled).map((p) => normalizeRel(p.relPath)));
+  const created = sent.filter((e) => e.isNew).length;
+  return {
+    efforts: sent.map(({ id, name, oneLine, isNew, pages: gets, from }) => {
+      const here = gets.map((p) => ({ key: normalizeRel(p.id), role: p.role })).filter((p) => listed.has(p.key));
+      return {
+        isNew,
+        effort: {
+          id, name, oneLine, state: "quiet" as const, needs: [],
+          roles: new Map(here.map((p) => [p.key, p.role])),
+          mapOrder: new Map(here.map((p, i) => [p.key, i])),
+          derivedFrom: new Map(from.map(([page, source]) => [normalizeRel(page), normalizeRel(source)])),
+        },
+      };
+    }),
+    totals: { created, gets: sent.length - created, pages: sent.reduce((n, e) => n + e.pages.length, 0) },
+  };
 }
 
 const OWNER_EXTS = [".mdx", ".md", ".html"];
@@ -324,4 +467,92 @@ function folderOwner(key: string, listed: ReadonlyMap<string, RailEffort>): stri
     if (hit) return hit;
   }
   return undefined;
+}
+
+// ── The rail's tabs (plan `muninn-wiki-rail-tabs`, PR 1, D2, D13) ─────────
+
+/** The three tabs effort mode draws, in their order on screen. */
+export const RAIL_TABS = ["efforts", "latest", "earlier"] as const;
+export type RailTab = (typeof RAIL_TABS)[number];
+
+/** A stored tab name, or `efforts` (the tab that opens first) for anything else. */
+export function parseRailTab(raw: unknown): RailTab {
+  return (RAIL_TABS as readonly unknown[]).includes(raw) ? (raw as RailTab) : "efforts";
+}
+
+/** The Earlier tab's chips on a placed list (PR 3, D30), in their order on
+ *  screen; one is on at a time. */
+export const EARLIER_CHIPS = ["all", "open", "finished", "none"] as const;
+/** `preview` (PR 4) is drawn after them, and only while there is a preview. */
+export type EarlierChip = (typeof EARLIER_CHIPS)[number] | "preview";
+
+export function parseEarlierChip(raw: unknown): EarlierChip {
+  return raw === "preview" || (EARLIER_CHIPS as readonly unknown[]).includes(raw) ? (raw as EarlierChip) : "all";
+}
+
+/** A tab's label: the first tab says Themes on a themes map. */
+export function railTabLabel(tab: RailTab, themes: boolean): string {
+  return tab === "efforts" ? (themes ? "Themes" : "Efforts") : tab === "latest" ? "Latest" : "Earlier";
+}
+
+/**
+ * The efforts the Efforts tab lists, in its order (PR 1): every effort of
+ * the index with a page in `pages` (the listing under the facets) that is not
+ * culled, by last work, newest first; a sub-effort right under its parent.
+ * A parent's place is the newest work in it or any effort below it, so a fresh
+ * sub-effort does not sit under a stale parent far down the list. A sub-effort
+ * whose parent lists no page here is a top-level effort. `ageOf` is a page's
+ * age (smaller is newer); a tie keeps map order. `within` (the pages under
+ * «Earlier in this effort») adds an effort only when `index` has no page of it
+ * here: its earlier pages would otherwise be on no heading.
+ */
+export function orderRailEfforts(
+  index: ReadonlyMap<string, RailEffort>,
+  pages: readonly WikiListing[],
+  ageOf: (p: WikiListing) => number,
+  within?: ReadonlyMap<string, RailEffort>,
+): RailEffort[] {
+  const age = new Map<string, number>();
+  const byId = new Map<string, RailEffort>();
+  const mapOrder = new Map<string, number>();
+  for (const from of [index, within]) {
+    const before = new Set(byId.keys());
+    for (const e of from?.values() ?? []) if (!mapOrder.has(e.id)) mapOrder.set(e.id, mapOrder.size);
+    for (const p of pages) {
+      const e = from?.get(normalizeRel(p.relPath));
+      if (!e || p.culled || before.has(e.id)) continue;
+      byId.set(e.id, e);
+      age.set(e.id, Math.min(age.get(e.id) ?? Infinity, ageOf(p)));
+    }
+  }
+  const kids = new Map<string, RailEffort[]>();
+  const roots: RailEffort[] = [];
+  for (const e of byId.values()) {
+    if (e.parent && e.parent !== e.id && byId.has(e.parent)) kids.set(e.parent, [...(kids.get(e.parent) ?? []), e]);
+    else roots.push(e);
+  }
+  const newest = new Map<string, number>();
+  const seen = new Set<string>();
+  const subtree = (e: RailEffort): number => {
+    if (newest.has(e.id)) return newest.get(e.id)!;
+    if (seen.has(e.id)) return Infinity;
+    seen.add(e.id);
+    const v = Math.min(age.get(e.id) ?? Infinity, ...(kids.get(e.id) ?? []).map(subtree));
+    newest.set(e.id, v);
+    return v;
+  };
+  const order = (list: RailEffort[]) =>
+    [...list].sort((a, b) => subtree(a) - subtree(b) || mapOrder.get(a.id)! - mapOrder.get(b.id)!);
+  const out: RailEffort[] = [];
+  const placed = new Set<string>();
+  const walk = (e: RailEffort): void => {
+    if (placed.has(e.id)) return;
+    placed.add(e.id);
+    out.push(e);
+    for (const k of order(kids.get(e.id) ?? [])) walk(k);
+  };
+  for (const r of order(roots)) walk(r);
+  // A parent cycle reaches no root: each such effort follows, in map order.
+  for (const e of order([...byId.values()])) walk(e);
+  return out;
 }

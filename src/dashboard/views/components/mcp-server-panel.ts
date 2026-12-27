@@ -91,7 +91,7 @@ export function mcpServerPanelStyles(): string {
     .btn-connect:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
     .btn-disconnect {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
     }
     .btn-disconnect:hover { background: color-mix(in srgb, var(--status-error) 30%, transparent); }
 
@@ -129,7 +129,7 @@ export function mcpServerPanelHtml(): string {
         <span id="serverCount" style="color: var(--text-disabled)"></span>
       </div>
       <div id="serverList"></div>
-      <div id="serverError" style="color:var(--status-error);font-size:12px;padding:4px 0;display:none"></div>
+      <div id="serverError" style="color:var(--ink-error);font-size:12px;padding:4px 0;display:none"></div>
 
       <div class="tool-list" id="toolSection" style="display:none">
         <div class="section-title">

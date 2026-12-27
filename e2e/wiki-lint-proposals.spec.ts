@@ -36,7 +36,7 @@ import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { createHash } from "node:crypto";
-import { UNCOMMITTED_NOTE } from "../src/dashboard/views/components/wiki-gardener-batch.ts";
+import { uncommittedNote } from "../src/wiki/core/write-answer.ts";
 
 const PORT = e2ePort("wiki-lint-proposals");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -451,7 +451,7 @@ test.describe("wiki lint fixes", () => {
     const card = page.locator(`.gard-card[data-group="${key}"]`);
     await card.locator('[data-group-action="approve"]').click();
     await expect(card.locator(".gard-badge.chip-applied")).toHaveCount(1);
-    await expect(card.locator(".gard-outcome")).toHaveText(UNCOMMITTED_NOTE);
+    await expect(card.locator(".gard-outcome")).toHaveText(uncommittedNote({ uncommitted: true })!);
     await expect(card.locator(".gard-outcome")).toHaveClass(/\berr\b/);
     await expect(card.locator(".gard-outcome")).not.toHaveClass(/\bok\b/);
     expect(await read(PROV_HEAD)).toContain("Probe line.");

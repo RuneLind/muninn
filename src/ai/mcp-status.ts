@@ -8,6 +8,7 @@ import type { BotConfig, ConnectorType } from "../bots/config.ts";
 import { resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
 import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "mcp-status");
 
@@ -120,7 +121,7 @@ function readMcpServers(botDir: string): Record<string, RawMcpEntry> {
     const raw = JSON.parse(readFileSync(path, "utf-8"));
     return (raw.mcpServers ?? {}) as Record<string, RawMcpEntry>;
   } catch (e) {
-    log.warn("Failed to parse {path}: {error}", { path, error: String(e) });
+    log.warn("Failed to parse {path}: {error}", { path, error: loggedError(e, String(e)) });
     return {};
   }
 }
@@ -234,7 +235,7 @@ async function probeOne(
       collectionsError = e instanceof Error ? e.message : String(e);
       log.warn("list_collections failed for {server}: {error}", {
         server: name,
-        error: collectionsError,
+        error: loggedError(e),
       });
     }
 
@@ -543,7 +544,7 @@ export async function preflightMcpForRequest(
   } catch (e) {
     log.warn("MCP preflight failed for bot {botName}: {error}", {
       botName: bot.name,
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
     });
     return [];
   }

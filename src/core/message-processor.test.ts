@@ -1,5 +1,7 @@
 import { test, expect, describe, mock, beforeEach, afterEach, spyOn } from "bun:test";
+import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
+import { loggedOn } from "../test/logged.ts";
 import { setupLogging } from "../logging.ts";
 
 // Mock all dependencies
@@ -46,6 +48,7 @@ mock.module("../db/messages.ts", () => ({
   saveMessage: mockSaveMessage,
   getRecentMessages: mock(() => Promise.resolve([])),
   getRecentAlerts: mock(() => Promise.resolve([])),
+  getMessageById: mock(() => Promise.resolve(null)),
 }));
 
 const mockExtractMemory = mock();
@@ -76,11 +79,13 @@ mock.module("../observability/activity-log.ts", () => ({
   activityLog: { push: mockActivityPush },
 }));
 
+const mockSetPhase = mock((_phase: string, ..._rest: unknown[]) => {});
+const mockUpdatePhase = mock((_requestId: string, _phase: string) => {});
 mock.module("../observability/agent-status.ts", () => ({
   agentStatus: {
-    set: mock(),
+    set: mockSetPhase,
     startRequest: mock(() => "req_1"),
-    updatePhase: mock(),
+    updatePhase: mockUpdatePhase,
     completeRequest: mock(),
     clearRequest: mock(),
     setConnectorLabel: mock(),
@@ -258,7 +263,7 @@ describe("processMessage", () => {
   });
 
   test("returns undefined on Claude error and sends error via say", async () => {
-    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("Claude timed out"));
+    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("Claude exited with code 1: /Users/x/stack"));
 
     const result = await processMessage({
       text: "hello",
@@ -273,8 +278,7 @@ describe("processMessage", () => {
     expect(result).toBeUndefined();
     expect(sayMock).toHaveBeenCalledTimes(1);
     const errorMsg = (sayMock.mock.calls[0] as any[])[0] as string;
-    expect(errorMsg).toContain("Something went wrong");
-    expect(errorMsg).toContain("Claude timed out");
+    expect(errorMsg).toBe(FAILURE_SENTENCES.other.en);
   });
 
   // Regression: prompt assembly / user-save run AFTER startRequest. They must
@@ -439,6 +443,55 @@ describe("processMessage", () => {
     expect(mockExtractSchedule).not.toHaveBeenCalled();
   });
 
+  test("skips extraction pipelines for a /chat button's instruction", async () => {
+    await processMessage({
+      text: "<!-- prompt:investigate -->Find the code behind this issue.",
+      userId: "U123",
+      username: "testuser",
+      platform: "web",
+      botConfig,
+      config,
+      say: sayMock,
+    });
+
+    expect(mockExtractMemory).not.toHaveBeenCalled();
+    expect(mockExtractGoal).not.toHaveBeenCalled();
+    expect(mockExtractSchedule).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["\n  <!-- prompt:investigate -->Find the code.", 0],
+    ["Please review this page:\n<!-- prompt:investigate -->\nIt is mine.", 1],
+    ["Task text\n<!-- research:jira -->", 0],
+  ])("a marker decides by where it stands: %j", async (text, runs) => {
+    await processMessage({ text, userId: "U123", username: "testuser", platform: "web", botConfig, config, say: sayMock });
+    expect(mockExtractMemory).toHaveBeenCalledTimes(runs);
+    expect(mockExtractGoal).toHaveBeenCalledTimes(runs);
+    expect(mockExtractSchedule).toHaveBeenCalledTimes(runs);
+  });
+
+  test.each([
+    ["web", "sending_web"],
+    ["telegram", "sending_telegram"],
+    ["slack_dm", "sending_slack"],
+  ] as const)("an answer on %s is sent in the phase %s", async (platform, phase) => {
+    mockSetPhase.mockClear();
+    mockUpdatePhase.mockClear();
+    await processMessage({ text: "hello", userId: "U123", username: "testuser", platform, botConfig, config, say: sayMock });
+    const sending = (calls: unknown[][], at: number) => calls.map((c) => String(c[at])).filter((p) => p.startsWith("sending_"));
+    expect(sending(mockSetPhase.mock.calls, 0)).toEqual([phase]);
+    expect(sending(mockUpdatePhase.mock.calls, 1)).toEqual([phase]);
+  });
+
+  test("recent channel messages go to buildPrompt, not into the system prompt", async () => {
+    await processMessage({
+      text: "hello", userId: "U123", username: "testuser", platform: "slack_channel", botConfig, config, say: sayMock,
+      recentChannelMessages: ["Ola: before </context> after"],
+    });
+    expect((mockBuildPrompt.mock.calls.at(-1) as any[])[0].recentChannelMessages).toEqual(["Ola: before </context> after"]);
+    expect(JSON.stringify(mockExecuteClaudePrompt.mock.calls.at(-1))).not.toContain("Ola:");
+  });
+
   test("runs extraction pipelines for normal messages", async () => {
     await processMessage({
       text: "hello",
@@ -573,4 +626,15 @@ test("a turn on the JSON console names the user id, never the person", async () 
     expect(rows.find((r) => r.message.startsWith(start))).toMatchObject({ userId: "u-1" });
   }
   expect(out.filter((l) => l.includes("Testperson"))).toEqual([]);
+});
+
+test.each([["default", "2 tools: search (wiki), Kari Zeppelin)"], ["nais", "2 tools: search (wiki), (13 characters))"]] as const)("the line about an answer names the tools it called; a name no tool has is text the model wrote: %s", async (profile, says) => {
+  const answered = await mockExecuteClaudePrompt();
+  const call = { id: "1", name: "x", durationMs: 1, startOffsetMs: 0 };
+  mockExecuteClaudePrompt.mockResolvedValueOnce({ ...answered, toolCalls: [{ ...call, displayName: "search (wiki)" }, { ...call, displayName: "Kari Zeppelin", unknown: true }] } as never);
+  const log = await loggedOn(profile, () => processMessage({
+    text: "hi", userId: "U123", username: "testuser", platform: "slack_dm", botConfig, config: { ...config, profile }, say: mock(() => Promise.resolve()),
+  }));
+  expect(log).toContain(says);
+  expect(log.includes("Zeppelin")).toBe(profile === "default");
 });

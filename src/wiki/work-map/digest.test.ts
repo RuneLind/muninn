@@ -220,7 +220,7 @@ describe("declared efforts in the digest (P6)", () => {
     // An unknown slug is not marked: the run ignores it.
     expect(line("plans/dark-mode.mdx")).not.toContain("effort=");
     expect(line("plans/dark-mode.mdx")).toContain(`supersededBy=${d.ids.get("plans/rail-groups.mdx")}`);
-    expect(d.text).toContain("## Retired efforts");
+    expect(d.text).toContain("## Efforts from before");
     expect(d.text).toContain("palette: Palette work — last active 2026-09-01");
   });
 
@@ -234,6 +234,6 @@ describe("declared efforts in the digest (P6)", () => {
   });
 
   test("no retired section without a retired list", () => {
-    expect(buildWorkMapDigest(fixture()).text).not.toContain("## Retired efforts");
+    expect(buildWorkMapDigest(fixture()).text).not.toContain("## Efforts from before");
   });
 });

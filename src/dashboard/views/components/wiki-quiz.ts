@@ -23,7 +23,7 @@
  * The question text is plain text, escaped: a bank holds no markup.
  */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
 import type { QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
 import { quizOverviewHtml, quizOverviewStyles, type QuizOverviewUi } from "./wiki-quiz-overview.ts";
@@ -905,7 +905,7 @@ function sourcesHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
     .join("");
   const href = ui.pageHref(q.restsOn.page);
   const page = q.restsOn.page.replace(/^.*\//, "").replace(/\.md$/, "");
-  const rests = `<li><span class="kind">${esc(w.restsOn)}</span>${href ? `<a href="${esc(href)}" data-relpath="${esc(q.restsOn.page)}">${esc(page)}</a>` : esc(page)}<blockquote>«${esc(quoteDisplayText(q.restsOn.quote))}»</blockquote></li>`;
+  const rests = `<li><span class="kind">${esc(w.restsOn)}</span>${href ? `<a href="${esc(href)}" data-relpath="${esc(q.restsOn.page)}">${esc(page)}</a>` : `<span data-unlisted="${esc(q.restsOn.page)}">${esc(page)}</span>`}<blockquote>«${esc(quoteDisplayText(q.restsOn.quote))}»</blockquote></li>`;
   const dev = q.codeNote ? `<details class="wiki-quiz-dev"><summary>${esc(w.forDevs)}</summary><p>${esc(q.codeNote)}</p></details>` : "";
   return `<div class="wiki-quiz-src"><h3>${esc(w.sources)}</h3><ul>${items}${rests}</ul>${dev}</div>`;
 }
@@ -942,7 +942,7 @@ function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
 
 function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
-  const comment = esc(ui.comments[key] ?? "");
+  const comment = ui.comments[key];
   const label = `aria-label="${esc(w.commentLabel(ui.at + 1))}"`;
   if (q.fagDecides) {
     // D17: «usikker» with no pick; a pick shown takes its place.
@@ -950,7 +950,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
     return (
       `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
       `<div class="row"><button type="button" data-quiz-verdict="usikker" aria-pressed="${unsure}">${esc(w.verdictLabels.usikker)}</button></div>` +
-      `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
+      `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${escTextarea(comment)}</textarea>` +
       saveLineHtml(q, ui, w) +
       `</div>`
     );
@@ -962,7 +962,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   ).join("");
   return (
     `<div class="wiki-quiz-fb"><h3>${esc(w.verdictHead)}</h3><div class="row">${buttons}</div>` +
-    `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
+    `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${escTextarea(comment)}</textarea>` +
     saveLineHtml(q, ui, w) +
     `</div>`
   );
@@ -1087,7 +1087,7 @@ function summaryHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords
           .map((pg) => {
             const href = ui.pageHref(pg);
             const name = pg.replace(/^.*\//, "").replace(/\.md$/, "");
-            return `<li>${href ? `<a href="${esc(href)}" data-relpath="${esc(pg)}">${esc(name)}</a>` : esc(name)}</li>`;
+            return `<li>${href ? `<a href="${esc(href)}" data-relpath="${esc(pg)}">${esc(name)}</a>` : `<span data-unlisted="${esc(pg)}">${esc(name)}</span>`}</li>`;
           })
           .join("")}</ul>`
       : `<p>${esc(w.allRight)}</p>`;

@@ -75,9 +75,13 @@ export const PINNED: readonly PinnedLink[] = [
   { args: ["src/dashboard/routes/wiki-discuss-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/wiki-discuss-apply-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/research-chat-wiki-thread-db.test.ts"], reason: DB_CHAIN },
+  { args: ["src/dashboard/day-routes-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/chat/wiki-thread-read-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/self-check.test.ts"], reason: "stubs `fetch`, caches a fake Google token and rewrites `process.env.OPENAI_API_KEY`; reads the test database" },
   { args: ["src/chat/default-thread-db.test.ts"], reason: DB_CHAIN },
+  { args: ["src/watchers/digest-sender.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
+  { args: ["src/watchers/digest-sender-stories.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
+  { args: ["src/watchers/best-save.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
   { args: ["src/bot/handler.test.ts"], reason: HANDLERS_CHAIN },
   { args: ["src/bot/middleware.test.ts"], reason: HANDLERS_CHAIN },
   {

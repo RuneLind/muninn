@@ -11,10 +11,15 @@ import {
 import { __resetWorkMapRunsForTest, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import type { WorkMapAttempt, WorkMapState } from "../../wiki/work-map/state.ts";
 import { fileStateStore } from "../../wiki/work-map/state.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { readFileState } from "../../wiki/work-map/earlier.ts";
+import { applyPreviewFile } from "../../wiki/work-map/write.ts";
+import type { PreviewEffort } from "../../wiki/work-map/earlier-preview.ts";
+import { FILES, fresh, garden, gets, type Garden } from "../../test/rest-garden.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import path from "node:path";
-import { registerWikiAreasRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
+import { registerWikiAreasRoute, registerWikiEffortsRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -209,6 +214,88 @@ describe("GET /api/wiki/work-map", () => {
     expect(body).toEqual({ wiki: "mimir", map, organizable: true, lastAttempt: { at: NOW, outcome: "refused", error: "cold" }, lastSuccessAt: NOW - 5 });
   });
 
+  test("a preview beside a placed list: what it would add, worked out on the list and map as they are, with its time; what apply then writes is what was sent", async () => {
+    const serve = async (g: Garden) => {
+      const s = setup({ readText: async (p) => (existsSync(p) ? readFileSync(p, "utf8") : null), readStored: readFileState, registry: () => [{ name: "mimir", root: g.root, source: "extra" } as never] });
+      return (await (await s.app.request("/api/wiki/work-map?wiki=mimir")).json()) as Record<string, unknown> & { earlierPreview?: { efforts: PreviewEffort[] } };
+    };
+    const ENTRIES = [fresh("moss", ["plans/a.md", "plans/b.md"], { from: [["plans/b.md", "plans/a.md"]] }), gets("shed", ["archive/c.md", "plans/pond.md"])];
+    const g = await garden();
+    const plain = await serve(g);
+    await g.preview(...ENTRIES);
+    utimesSync(path.join(g.root, FILES.preview), 1_000, 1_000);
+    const { previewAt, earlierPreview, ...rest } = await serve(g);
+    // The list and the rest of the answer are what they were without it.
+    expect(rest).toEqual(plain);
+    expect(previewAt).toBe(1_000_000);
+    expect(earlierPreview!.efforts).toEqual([
+      { id: "moss", name: "moss name", oneLine: "moss line.", isNew: true, pages: [{ id: "plans/a.md", role: "plan" }, { id: "plans/b.md", role: "plan" }], from: [["plans/b.md", "plans/a.md"]] },
+      // pond.md is in an entry: skipped.
+      { id: "shed", name: "The shed", oneLine: "shed stands here.", isNew: false, pages: [{ id: "archive/c.md", role: "plan" }], from: [] },
+    ]);
+    expect((await applyPreviewFile(g.write)).additions!.efforts).toEqual(earlierPreview!.efforts);
+    expect(Object.keys(await serve(g)).filter((k) => /preview/i.test(k))).toEqual([]);
+
+    // Broken by an edit: said, with its time, and the list still served.
+    g.put(FILES.preview, "{");
+    const broken = await serve(g);
+    expect(Object.keys(broken).filter((k) => /preview/i.test(k)).sort()).toEqual(["earlierPreviewError", "previewAt"]);
+    expect(broken.earlierPreviewError).toContain("is not JSON");
+    expect(broken.earlier).toBeDefined();
+
+    // One that cannot be read at all: what is wrong, with no path of this machine.
+    rmSync(path.join(g.root, FILES.preview));
+    mkdirSync(path.join(g.root, FILES.preview));
+    const unread = await serve(g);
+    expect(String(unread.earlierPreviewError)).not.toContain(path.dirname(g.root));
+    expect(unread.earlierPreviewError).toBe(".work-map-preview.json could not be read (EISDIR)");
+
+    // No mark, or no list to add to: no preview.
+    const unreadable = await garden();
+    for (const f of [FILES.list, FILES.copy]) unreadable.put(f, "{");
+    for (const h of [await garden({ placed: false }), unreadable]) {
+      await h.preview(...ENTRIES);
+      expect(Object.keys(await serve(h)).filter((k) => /preview/i.test(k))).toEqual(["previewAt"]);
+    }
+  });
+
+  test("a work map carries the earlier list and its time; a list that cannot be read is earlierError beside the map", async () => {
+    const root = testTempDirSync(path.join(tmpdir(), "work-map-route-"));
+    const map = { version: 1, wiki: "mimir", runAtMs: NOW, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 28, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "s", needsYou: [], themes: [], efforts: [], loose: [] };
+    const put = (name: string, text: string) => writeFileSync(path.join(root, name), text);
+    const get = async () => {
+      const s = setup({ readText: async (p) => (existsSync(p) ? readFileSync(p, "utf8") : null), readStored: readFileState, registry: () => [{ name: "mimir", root, source: "extra" } as never] });
+      return (await (await s.app.request("/api/wiki/work-map?wiki=mimir")).json()) as Record<string, unknown>;
+    };
+    const keys = async () => Object.keys(await get()).filter((k) => k.startsWith("earlier"));
+    put(".work-map.json", JSON.stringify(map));
+    expect(await keys()).toEqual([]);
+
+    const entries = [{ id: "pond", name: "Pond", state: "quiet", oneLine: "", pages: [{ id: "a.md", role: "plan", source: "map" }] }];
+    const list = { version: 1, entries, edges: [{ id: "living", from: [["b.md", "c.md"]] }, { id: "pond", from: [["a.md", "b.md"]] }] };
+    put(".work-map-earlier.json", JSON.stringify(list));
+    utimesSync(path.join(root, ".work-map-earlier.json"), 1_000, 1_000);
+    // Only an entry's own edges travel; the run's memory for living efforts stays home.
+    expect(await get()).toMatchObject({ map, earlierAt: 1_000_000, earlier: { version: 1, entries, edges: [list.edges[1]] } });
+
+    // A list with no entry is no list to the reader.
+    put(".work-map-earlier.json", JSON.stringify({ ...list, entries: [] }));
+    expect(await keys()).toEqual(["earlierAt"]);
+    // The mark alone is sent: the rail's shelf goes by it (rail tabs PR 3).
+    put(".work-map-earlier.json", JSON.stringify({ ...list, entries: [], placed: "2026-10-01" }));
+    expect((await get()).earlier).toMatchObject({ placed: "2026-10-01", entries: [] });
+
+    put(".work-map-earlier.json", "{");
+    expect(await get()).toMatchObject({ map, earlierError: expect.stringContaining(".work-map-earlier.json does not parse") });
+    put(".work-map-earlier.copy.json", JSON.stringify(list));
+    expect(await keys()).toEqual(["earlierAt", "earlier"]);
+
+    // A themes map answers none of it.
+    put(".work-map.json", JSON.stringify({ version: 1, kind: "themes", wiki: "mimir", runAtMs: NOW, model: "m", coverage: { activeSources: 0, hubs: 0, driftHubs: 0, placed: 0, digestChars: 0, windowDays: 28, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] }));
+    expect((await get()).map).not.toBeNull();
+    expect(await keys()).toEqual([]);
+  });
+
   test("serves a themes map whole, never mapError; a themes map with a work shape is mapError", async () => {
     const map = {
       version: 1,
@@ -260,5 +347,67 @@ describe("GET /api/wiki/areas", () => {
     // A readable map of another kind is no areas map, and no error either.
     const work = { version: 1, wiki: "mimir", runAtMs: NOW, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] };
     expect(await body(JSON.stringify(work))).toEqual({ map: null, withoutMe: null, jiraBrowseUrl: null });
+  });
+});
+
+describe("GET /api/wiki/efforts (rail tabs slice 5)", () => {
+  const FILE = {
+    version: 1, runAtMs: NOW, placed: "2026-01-02",
+    efforts: [{ id: "alpha", name: "Alpha", state: "active", pages: [{ id: "plans/a.mdx", role: "plan" }, { id: "plans/b.mdx", role: "report", derivedFrom: "plans/a.mdx" }] }],
+    earlier: {
+      entries: [{ id: "gamma", name: "Gamma", state: "shipped", parent: "alpha", lastWork: "2025-11-20", pages: [{ id: "archive/g.mdx", role: "plan", source: "map" }] }],
+      edges: [],
+    },
+  };
+  const AREAS = {
+    version: 1, kind: "areas", runAtMs: 1, windows: { logDays: 45, jiraDays: 60 }, workWiki: { name: "w", runAtMs: 1 },
+    snapshotAt: "2026-01-01T06:00:00Z", areas: [], wholeWiki: [], unplaced: [], pageJira: {}, warnings: [],
+  };
+  const app = (files: Record<string, string>, readSliceOnly = false, isReadonlyRoot = () => true) => {
+    const a = new Hono();
+    registerWikiEffortsRoute(a, {} as Config, readSliceOnly, () => ({ ...setupDeps(files), isReadonlyRoot }));
+    return a;
+  };
+  const setupDeps = (files: Record<string, string>): WorkMapRunDeps => ({
+    config: { workMapWikis: [], workMapModel: "m", schedulerEnabled: false, profile: "nais" },
+    now: () => NOW,
+    registry: () => [{ name: "notes", root: "/w/notes", source: "extra" } as never],
+    inputs: { urlConfigured: false, ledger: async () => ({ ok: false, reason: "x" }), sessions: async () => ({ memo: null, timedOut: false }), rebuildIndex: async () => null },
+    readText: async (p) => files[p] ?? null,
+    model: async () => ({ text: "{}" }),
+    state: { read: async () => null, record: async () => ({ wiki: "notes", attempts: [] }) },
+  });
+  const get = async (a: Hono, q = "wiki=notes") => {
+    const res = await a.request(`/api/wiki/efforts?${q}`);
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+
+  test("answers in the work-map GET's shape: no prose, no activity, lastWork on the entry, organizable false", async () => {
+    const { status, body } = await get(app({ "/w/notes/.efforts.json": JSON.stringify(FILE), "/w/notes/.work-map.json": "{ a work map the slice never reads" }));
+    expect(status).toBe(200);
+    expect(body.organizable).toBe(false);
+    const map = body.map as { runAtMs: number; efforts: Record<string, unknown>[]; needsYou: unknown[]; themes: unknown[]; summary: string };
+    expect(map.runAtMs).toBe(NOW);
+    expect(map.needsYou).toEqual([]);
+    expect(map.themes).toEqual([]);
+    expect(map.summary).toBe("");
+    expect(map.efforts).toEqual([
+      { id: "alpha", name: "Alpha", state: "active", pages: FILE.efforts[0]!.pages, aliases: [], oneLine: "", why: "", confidence: 0, next: "", related: [], daily: [] },
+    ]);
+    expect(body.earlier).toEqual({ version: 1, placed: "2026-01-02", entries: [{ ...FILE.earlier.entries[0], oneLine: "" }], edges: [] });
+  });
+
+  test("no file is map: null; one that does not parse is mapError; an areas map answers map: null", async () => {
+    expect((await get(app({}))).body).toEqual({ wiki: "notes", map: null, organizable: false });
+    expect((await get(app({ "/w/notes/.efforts.json": JSON.stringify({ ...FILE, version: 2 }) }))).body).toEqual({ wiki: "notes", map: null, mapError: ".efforts.json could not be read", organizable: false });
+    expect((await get(app({ "/w/notes/.efforts.json": JSON.stringify(FILE), "/w/notes/.work-map.json": JSON.stringify(AREAS) }))).body).toEqual({ wiki: "notes", map: null, organizable: false });
+  });
+
+  test("400 without a wiki, 404 for an unknown one, and on the read slice for a root that is not read-only", async () => {
+    const files = { "/w/notes/.efforts.json": JSON.stringify(FILE) };
+    expect((await get(app(files), "")).status).toBe(400);
+    expect((await get(app(files), "wiki=nope")).status).toBe(404);
+    expect((await get(app(files, true, () => false))).status).toBe(404);
+    expect((await get(app(files, true, () => true))).status).toBe(200);
   });
 });

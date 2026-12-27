@@ -3,10 +3,12 @@ import { answerGroupsBootLines, ConfigError, loadConfig, machineBootWarning, par
 import { discoverActiveBots, discoverAllBots } from "./bots/config.ts";
 import { initDb, closeDb } from "./db/client.ts";
 import { createBot } from "./bot/index.ts";
-import { createSlackApp } from "./slack/index.ts";
+import { startSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
 import { startBootSelfCheck, stopSelfCheck } from "./dashboard/self-check.ts";
+import { constantJsonErrors } from "./dashboard/routes/json-request.ts";
+import { logUncaughtRouteErrors } from "./dashboard/uncaught-route-error.ts";
 import {
   NAIS_DROPPED_ROUTE_GROUPS,
   droppedRouteGroups,
@@ -14,17 +16,21 @@ import {
   wikiToolsRegistered,
 } from "./dashboard/route-groups.ts";
 import { activityLog } from "./observability/activity-log.ts";
+import { loggedThrow, markServing } from "./observability/logged-error.ts";
 import { warmupEmbeddings } from "./ai/embeddings.ts";
-import { startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
+import { SHUTDOWN_TICK_WAIT_MS, startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
 import { startSnapshotSweeper } from "./ai/snapshots.ts";
 import { waitForPendingExtractions } from "./ai/extraction-tracker.ts";
+import { sourceCheckQueue } from "./core/source-check.ts";
 import { logResolvedHaikuBackends } from "./ai/haiku-direct.ts";
 import { disconnectAll as disconnectAllMcp } from "./ai/mcp-tool-caller.ts";
 import { serenaManager } from "./serena/manager.ts";
 import { hivemindManager } from "./hivemind/manager.ts";
 import { researchMcpServer } from "./research/mcp-server.ts";
+import { inputScanBootLine } from "./chat/input-scan.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
+import { warnUnservedStartPages } from "./dashboard/routes/wiki-start-search.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
 import { chatTextRetentionWarnings, retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
 import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confirm.ts";
@@ -46,6 +52,7 @@ import { createWsUpgradeAuthorizer } from "./auth/ws-upgrade.ts";
 import { Hono } from "hono";
 import type { Bot } from "grammy";
 import { killLiveProcessGroups } from "./utils/run-proc.ts";
+import { startSlideTextReader } from "./summaries/slide-text.ts";
 import { startBootRecord } from "./wiki/step-checks/boot-record.ts";
 
 // The commit this process starts from (the Your work card's boot line). The
@@ -116,9 +123,7 @@ setAuthPolicy(auth, config.dashboardPort);
 // error level with a stable category so it is searchable, and keep running —
 // a single background failure must never take down the bot.
 process.on("unhandledRejection", (reason) => {
-  log.error("Unhandled promise rejection: {reason}", {
-    reason: reason instanceof Error ? (reason.stack ?? reason.message) : String(reason),
-  });
+  log.error("Unhandled promise rejection: {reason}", { reason: loggedThrow(reason) });
 });
 // Its sibling for synchronous throws (a timer, an event or abort listener): the
 // same keep-running policy once boot is complete (the end of the scheduler-start timer),
@@ -273,24 +278,37 @@ try {
 // best-effort). HERE and not at module load or route registration, so it runs
 // once per PROCESS BOOT rather than once per test file or per registered app.
 // A unit test never loads this module at all; an e2e-spawned server does run
-// it, under the developer's real $HOME — which is safe because the move is
+// it, under the developer's real $HOME. The move is safe there because it is
 // idempotent and a no-op once done, not because it is unreachable from a test.
 // A no-op unless the old root exists and its new place does not, and skipped
 // before any $HOME probe on `nais`, where no capture vertical is registered.
+// Then clear what stopped deletes left there, before the server takes a new one.
+// A second muninn that starts on the same machine can clear a folder the first
+// is just emptying: at worst one false warning, or one delete that reports an
+// error though the folder is gone.
 try {
-  const { migrateLegacyVimeoFramesRoot } = await import("./summaries/frames.ts");
+  const { migrateLegacyVimeoFramesRoot, removeLeftFrameFolders } = await import("./summaries/frames.ts");
   const { resolveServingProfile } = await import("./config.ts");
-  await migrateLegacyVimeoFramesRoot(config.profile ?? resolveServingProfile());
+  const profile = config.profile ?? resolveServingProfile();
+  await migrateLegacyVimeoFramesRoot(profile);
+  await removeLeftFrameFolders(profile);
 } catch (err) {
-  log.warn("Failed to migrate the Vimeo frames root: {error}", {
+  log.warn("Failed to migrate or clean the frames root: {error}", {
     error: err instanceof Error ? err.message : String(err),
   });
 }
 
+// The text on slides a capture keeps (`src/summaries/slide-text.ts`): only a Mac
+// has the reader, and only a profile with the capture routes keeps slides.
+const stopSlideTextReader =
+  process.platform === "darwin" && !droppedRouteGroups(config.profile ?? resolveServingProfile()).has("summaries")
+    ? startSlideTextReader()
+    : null;
+
 // Hydrate chat conversations from DB (best-effort — don't block startup)
 try {
   const { chatState } = await import("./chat/state.ts");
-  const hydratedCount = await chatState.hydrateFromDb();
+  const hydratedCount = await chatState.hydrateFromDb(new Set(allBotConfigs.filter((b) => b.answerSources).map((b) => b.name)));
   if (hydratedCount > 0) {
     log.info("Hydrated {count} conversations from DB", { count: hydratedCount });
   }
@@ -321,6 +339,9 @@ const answerGroupLines = answerGroupsBootLines(config.wikiAnswers);
 for (const line of answerGroupLines.warnings) log.warn("{line}", { line });
 if (answerGroupLines.info) log.info("{line}", { line: answerGroupLines.info });
 
+const inputScan = inputScanBootLine(config);
+log[inputScan.level]("{line}", { line: inputScan.line });
+
 // `WIKI_DEFAULT_LENS`: entries the parse dropped, by position.
 for (const line of config.wikiDefaultLens.warnings) log.warn("{line}", { line });
 // `WIKI_QUIZ_BANKS`: entries the parse dropped, by position.
@@ -337,6 +358,13 @@ if (config.wikiQuizBanks.byWiki.size) {
   } catch (err) {
     log.warn("WIKI_QUIZ_BANKS placement not checked: {error}", { error: err instanceof Error ? err.message : String(err) });
   }
+}
+
+// A bot's `startPage` for a wiki that is not served: its box would show nowhere.
+try {
+  warnUnservedStartPages(servesWikiReadSliceOnly(config.profile ?? resolveServingProfile()));
+} catch (err) {
+  log.warn("startPage wikis not checked: {error}", { error: err instanceof Error ? err.message : String(err) });
 }
 
 // `MUNINN_MACHINE` set to something that is not a machine name: the parse logs nothing.
@@ -410,6 +438,9 @@ try {
 // Build the combined Hono app
 const dashboard = createDashboardRoutes(config);
 const app = new Hono();
+// Before everything: no handler may print or log a parse error that quotes the body.
+app.use("*", constantJsonErrors);
+logUncaughtRouteErrors(app);
 // Registered BEFORE any route: Hono matches handlers in registration order, so
 // a `use` added after `route` would never run for those routes. With auth off
 // only the origin guard runs, in its `off` shape (`src/auth/origin.ts`).
@@ -497,6 +528,7 @@ const server = Bun.serve<import("./chat/index.ts").ChatWsData>({
   },
   websocket: chat.chatWebSocket,
 });
+markServing();
 
 log.info("Dashboard: http://localhost:{port}", { port: server.port });
 activityLog.push("system", `Dashboard running on http://localhost:${server.port}`);
@@ -621,15 +653,15 @@ for (const botConfig of botConfigs) {
   if (botConfig.slackBotToken && botConfig.slackAppToken) {
     activityLog.push("system", `Starting ${botConfig.name} Slack app...`);
 
-    createSlackApp(config, botConfig)
+    startSlackApp(config, botConfig, (reason) => {
+      log.error("Slack app is not connected, still trying: {error}", { botName: botConfig.name, error: reason });
+      activityLog.push("error", `${botConfig.name} Slack app is not connected, still trying: ${reason}`);
+    })
       .then((app) => {
         registerSlackApp(botConfig.name, app);
         activityLog.push("system", `${botConfig.name} Slack app connected`);
       })
-      .catch((err) => {
-        log.error("Failed to start Slack app: {error}", { botName: botConfig.name, error: err.message });
-        activityLog.push("error", `${botConfig.name} Slack app failed: ${err.message}`);
-      });
+      .catch((err) => log.error("The Slack start ended without an app: {error}", { botName: botConfig.name, error: err.message }));
   }
 }
 
@@ -659,21 +691,25 @@ setTimeout(() => {
 // Graceful shutdown
 async function shutdown() {
   log.info("Shutting down...");
+  // Before the kill below, so that the next video in line starts no new reader.
+  stopSlideTextReader?.();
   // Media children run in their own process groups, out of reach of the
-  // terminal's Ctrl-C: kill them first, before the waits below.
+  // terminal's Ctrl-C: kill them before the waits below.
   killLiveProcessGroups();
   const selfCheckStopped = stopSelfCheck();
   stopScheduler();
   stopStaleHandoffSweep();
   cancelBootSelfCheck();
   stopDiscussTurnSweep();
+  // Not awaited: a check may need two minutes, and an answer without one reads «not checked».
+  sourceCheckQueue.stop();
   const answerRetentionStopped = stopAnswerRetentionSweep();
   const retentionCleanupStopped = stopRetentionCleanup();
   const staleConfirmStopped = stopStaleConfirmLoop();
   const workMapStopped = stopWorkMapLoop();
   const statusSweepStopped = stopStatusSweepLoop();
   await wikiBucketMirrors?.stop();
-  await waitForPendingTicks(10_000);
+  await waitForPendingTicks(SHUTDOWN_TICK_WAIT_MS);
   // Let in-flight memory/goal/schedule extractions finish their DB writes
   // before the pool closes below — otherwise their writes race closeDb().
   await waitForPendingExtractions(10_000);

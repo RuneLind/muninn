@@ -707,7 +707,9 @@ export function researchCardScript(): string {
     var data = await res.json();
     var msgs = data.messages || [];
 
-    // The domain spec is the bot message right after the specDomain prompt.
+    // The domain spec is the first answer after the specDomain prompt. A failed
+    // try ends the wait, so the spec before it stays. A question typed meanwhile
+    // does not: the spec may still be on its way.
     var domainSpec = '';
     var awaitingReply = false;
     for (var i = 0; i < msgs.length; i++) {
@@ -715,7 +717,7 @@ export function researchCardScript(): string {
       if (m.sender === 'user' && m.text.indexOf('<!-- prompt:specDomain -->') === 0) {
         awaitingReply = true;
       } else if (awaitingReply && m.sender === 'bot') {
-        domainSpec = m.text;
+        if (!m.failure) domainSpec = m.text;
         awaitingReply = false;
       }
     }
@@ -797,7 +799,7 @@ export function researchCardScript(): string {
         foundResearch = true;
         var parsed = parseResearchContent(m.text);
         jiraContent = parsed.content;
-      } else if (foundResearch && m.sender === 'bot') {
+      } else if (foundResearch && m.sender === 'bot' && !m.failure) {
         botReplyCount++;
         if (botReplyCount === 1) analysisResponse = m.text;
         else if (botReplyCount === 2) investigationResponse = m.text;
@@ -906,7 +908,6 @@ export function researchCardScript(): string {
 
   function previewResearchReport() {
     if (!selectedBot || !selectedUserId || !researchIssueKey) return;
-    var overlay = document.getElementById('docOverlay');
     var titleEl = document.getElementById('docPanelTitle');
     var linksEl = document.getElementById('docPanelLinks');
     var bodyEl = document.getElementById('docPanelBody');
@@ -914,8 +915,7 @@ export function researchCardScript(): string {
     titleEl.textContent = researchIssueKey + ' Workplan';
     linksEl.innerHTML = '';
     bodyEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)">Loading report...</div>';
-    overlay.classList.add('visible');
-    document.body.style.overflow = 'hidden';
+    showDocPanel();
 
     authedFetch('/chat/reports/' + encodeURIComponent(selectedBot) + '/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(researchIssueKey))
       .then(function(res) {
@@ -926,7 +926,7 @@ export function researchCardScript(): string {
         bodyEl.innerHTML = renderMarkdown(data.content);
       })
       .catch(function(err) {
-        bodyEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load report: ' + esc(err.message) + '</div>';
+        bodyEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load report: ' + esc(err.message) + '</div>';
       });
   }
   `;

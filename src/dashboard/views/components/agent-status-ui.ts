@@ -45,7 +45,8 @@ export function agentStatusHtml(): string {
       </div>`;
 }
 
-export function agentStatusScript(): string {
+/** `lang` is the page's: the web chat's own phase is in Norwegian on the shared instance. */
+export function agentStatusScript(lang: "en" | "no"): string {
   return `
     const phaseLabels = {
       idle: 'Idle',
@@ -56,6 +57,7 @@ export function agentStatusScript(): string {
       saving_response: 'Saving response',
       sending_telegram: 'Sending to Telegram',
       sending_slack: 'Sending to Slack',
+      sending_web: '${lang === "no" ? "Sender svaret" : "Sending the answer"}',
       synthesizing_voice: 'Synthesizing voice',
       running_task: 'Running scheduled task',
       checking_goals: 'Checking goals',

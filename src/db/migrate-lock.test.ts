@@ -53,8 +53,10 @@ describe("db/migrate.ts advisory lock", () => {
     // Asserted by TAKING it, not by counting `pg_locks`: that view is
     // cluster-wide, so an unrelated muninn on the same dev Postgres makes the
     // count flaky — and taking the lock is the only property that matters.
-    const [got] = await holder`SELECT pg_try_advisory_lock(${LOCK_KEY}) AS ok`;
-    expect(got?.ok).toBe(true);
+    // Waited for, up to 4 s: Postgres drops the lock when the runner's session has
+    // ended on the server, which can be a moment after the runner has returned.
+    await holder`SET lock_timeout = '4s'`;
+    await holder`SELECT pg_advisory_lock(${LOCK_KEY})`;
     await holder`SELECT pg_advisory_unlock(${LOCK_KEY})`;
   });
 });

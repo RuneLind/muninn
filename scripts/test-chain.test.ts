@@ -90,9 +90,13 @@ describe("the live chain", () => {
       "src/dashboard/routes/wiki-discuss-db.test.ts",
       "src/dashboard/routes/wiki-discuss-apply-db.test.ts",
       "src/dashboard/routes/research-chat-wiki-thread-db.test.ts",
+      "src/dashboard/day-routes-db.test.ts",
       "src/chat/wiki-thread-read-db.test.ts",
       "src/dashboard/self-check.test.ts",
       "src/chat/default-thread-db.test.ts",
+      "src/watchers/digest-sender.test.ts",
+      "src/watchers/digest-sender-stories.test.ts",
+      "src/watchers/best-save.test.ts",
       "src/bot/handler.test.ts",
       "src/bot/middleware.test.ts",
       "watchers",
@@ -127,14 +131,22 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-actions.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-race.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-effort-late-paint.test.ts",
       "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-gardener-browser.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-inbox-note-boot.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-key-trace-poll.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-lost-reply-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-page-marks.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-question-picture.test.ts",
       "src/dashboard/views/wiki-boot/wiki-quiz-controller.test.ts",
       "src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts",
       "src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-sources-boot-line-read.test.ts",
       "src/dashboard/views/wiki-boot/wiki-sources-refresh-boot.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-start-box.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-start-side.test.ts",
     ];
     const t = readTree();
     expect(t.ownProcessFiles).toBeDefined();
@@ -142,7 +154,9 @@ describe("the live chain", () => {
     const { links } = generate(t, readTable());
     for (const boot of boots) {
       const running = links.filter((l) => expandLink(l.args, t.allTestFiles).includes(boot));
-      expect(running.map((l) => `${l.kind}:${l.args.join(",")}`)).toEqual([`own:${boot}`]);
+      // A boot that also calls mock.module is alone as a mock link.
+      const kind = t.mockFiles.includes(boot) ? "mock" : "own";
+      expect(running.map((l) => `${l.kind}:${l.args.join(",")}`)).toEqual([`${kind}:${boot}`]);
     }
   });
 

@@ -7,6 +7,7 @@ import { savePromptSnapshot } from "../db/prompt-snapshots.ts";
 import { getLog } from "../logging.ts";
 import { slackPostCapability } from "./response-handler.ts";
 import type { LogProps } from "./message-processor.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("core", "prompt-assembly");
 
@@ -30,6 +31,7 @@ export interface AssemblePromptParams {
 export interface AssembledPrompt {
   fullSystemPrompt: string;
   userPrompt: string;
+  recentMessages: PromptBuildResult["recentMessages"];
   meta: PromptBuildResult["meta"];
 }
 
@@ -46,7 +48,7 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
   } = params;
 
   tracer.start("prompt_build");
-  const { systemPrompt, userPrompt, meta } = await buildPrompt({
+  const { systemPrompt, userPrompt, recentMessages, meta } = await buildPrompt({
     userId,
     currentMessage: text,
     persona: botConfig.persona,
@@ -56,6 +58,7 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
     threadId,
     researchKnowledgeAvailable: !!botConfig.hasResearchKnowledge,
     componentAnswersEnabled: !!botConfig.componentAnswers,
+    ...(recentChannelMessages?.length ? { recentChannelMessages } : {}),
     ...(turnInstruction ? { turnInstruction } : {}),
   });
   tracer.end("prompt_build", meta);
@@ -64,12 +67,9 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
   if (slackEnabled) {
     fullSystemPrompt += slackPostCapability(channelContext);
   }
-  if (recentChannelMessages && recentChannelMessages.length > 0) {
-    fullSystemPrompt += `\n\n## Channel Context\nRecent messages in the channel/thread (for context):\n${recentChannelMessages.join("\n")}`;
-  }
 
   savePromptSnapshot({ traceId: tracer.traceId, systemPrompt: fullSystemPrompt, userPrompt }).catch((e) =>
-    log.debug("Failed to save prompt snapshot: {error}", { traceId: tracer.traceId, error: String(e) }),
+    log.debug("Failed to save prompt snapshot: {error}", { traceId: tracer.traceId, error: loggedError(e, String(e)) }),
   );
   log.info("Prompt built in {ms}ms ({msgCount} msgs, {memCount} memories)", {
     ...logProps,
@@ -78,5 +78,5 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
     memCount: meta.memoriesCount,
   });
 
-  return { fullSystemPrompt, userPrompt, meta };
+  return { fullSystemPrompt, userPrompt, recentMessages, meta };
 }

@@ -18,6 +18,7 @@ import { crossWikiTargets, type CrossWikiRegistryEntry } from "../cross-wiki-tar
 import { sameWikiRoot } from "../readonly.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import { areasConfigFromReaderText, type AreasConfig } from "./areas-config.ts";
+import { workMapKindFromReaderText } from "./kind.ts";
 import { buildAreasMap, type AreasInputs } from "./areas-build.ts";
 import type { AreasMap } from "./areas-schema.ts";
 import { readMapFile } from "./map-file.ts";
@@ -123,6 +124,21 @@ export async function loadAreasInputs(opts: {
       targets,
     },
   };
+}
+
+/** Is `fagRoot` an areas wiki whose stored map was built from an older map than its work wiki has now?
+ *  False for any other kind, and when either map cannot be read: the due rule decides those. */
+export async function areasMapBehind(fagRoot: string, registry: readonly WikiRegistryEntry[], readText: AreasLoadDeps["readText"]): Promise<boolean> {
+  const configText = await readText(path.join(fagRoot, ".wiki-reader.json"));
+  const kind = workMapKindFromReaderText(configText);
+  if (!kind.ok || kind.kind !== "areas") return false;
+  const parsed = areasConfigFromReaderText(configText);
+  const work = parsed.ok ? registry.find((e) => e.name.toLowerCase() === parsed.config.workWiki.toLowerCase()) : undefined;
+  if (!work) return false;
+  const stored = async (root: string) => readMapFile((await readText(path.join(root, WORK_MAP_FILE))) ?? "");
+  const own = await stored(fagRoot);
+  const theirs = own?.kind === "areas" ? await stored(work.root) : null;
+  return own?.kind === "areas" && theirs?.kind === "work" && theirs.map.runAtMs > own.map.workWiki.runAtMs;
 }
 
 export async function buildAreasKindMap(

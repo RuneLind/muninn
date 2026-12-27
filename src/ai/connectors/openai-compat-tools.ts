@@ -11,6 +11,7 @@ import {
   type ToolInfo,
 } from "../mcp-tool-caller.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -188,7 +189,7 @@ export async function loadToolsForCheck(botConfig: BotConfig, timeoutMs: number)
     try {
       entry.state.set(name, { kind: "loaded", tools: await listServerTools(servers[name]!, dir, timeoutMs), loadedAt: now() });
     } catch (e) {
-      log.warn("MCP server {server} gave no tools for the self-check: {error}", { botName, server: name, error: String(e) });
+      log.warn("MCP server {server} gave no tools for the self-check: {error}", { botName, server: name, error: loggedError(e, String(e)) });
     }
   }));
   return offeredTools(entry, () => true);
@@ -249,7 +250,7 @@ async function refresh(botConfig: BotConfig, previous: BotEntry | undefined): Pr
       log.warn("Failed to disconnect removed MCP server {server}: {error}", {
         botName: botConfig.name,
         server: name,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
     });
   }
@@ -280,7 +281,7 @@ async function connectServer(
     log.warn("Failed to connect to MCP server {server}: {error} (next attempt in {retryMs}ms)", {
       botName: botConfig.name,
       server: serverName,
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
       retryMs: retryMs(),
     });
     return null;

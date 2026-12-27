@@ -393,8 +393,7 @@ const UNSWEPT = new Set([
 
 /** The chips this sweep alone measures since the board dropped them: where each
  *  paints and the ink its rule gives it. `held` has no plan_status and shipped is
- *  read off drift's Related row, because a blocked or shipped plan pill on a page
- *  row is under 4.5:1 in the light themes, which is not this chip's measure. */
+ *  read off drift's Related row, so a page row's own plan pill is not measured here. */
 const STATE_CHIPS = [
   { cls: "wm-state-active", effort: "drift", pane: "#wikiEffortPage", ink: "--accent-light" },
   { cls: "wm-state-blocked", effort: "held", pane: "#wikiEffortPage", ink: "--tone-warn" },

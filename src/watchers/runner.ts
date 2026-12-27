@@ -1,9 +1,9 @@
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
-import { getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess } from "../db/watchers.ts";
+import { getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess, recordNotifiedIds } from "../db/watchers.ts";
 import { isQuietHours } from "./quiet-hours.ts";
-import { computeWatcherTimeoutMs } from "./timeout.ts";
+import { computeWatcherTimeoutMs, TICK_TIMEOUT_MS } from "./timeout.ts";
 import { checkEmail, type WatcherCheckResult } from "./email.ts";
 import { checkNews } from "./news.ts";
 import { checkX } from "./x.ts";
@@ -16,6 +16,9 @@ import { checkYouTubeDiscovery } from "./youtube-discovery.ts";
 import { shouldSkipWikiDraftingRun } from "./wiki-drafting.ts";
 import { markRunHealth, handleWatcherFailure } from "./run-health.ts";
 import { HEALTH_ALERT_SOURCE } from "./source-health.ts";
+import { alertRoute, digestSlots, itemMode } from "./alert-route.ts";
+import { X_ITEM_ID_PREFIX } from "./digest-items.ts";
+import { holdAlerts } from "../db/held-alerts.ts";
 // Moved to a leaf module so `run-health.ts` can format an escalation without
 // importing this file (and with it every checker). Re-exported: `runner.ts` has
 // been its import site since it was written.
@@ -179,14 +182,21 @@ export { computeWatcherTimeoutMs };
 // 20-min gardener, a wedged MCP subprocess) keeps running past that. Because
 // `force_next_run`/`last_run_at` only change at run END, the next tick re-selects
 // the same watcher and would dispatch a CONCURRENT duplicate. This module-level
-// guard, keyed on the RAW `runChecker(...)` promise (released in that promise's
-// own `.finally`, NOT the timeout-raced one — that would release while the
-// orphan still runs), skips the duplicate dispatch until the real work settles.
+// guard skips the duplicate dispatch until both the RAW `runChecker(...)` promise
+// has settled (NOT the timeout-raced one — that would release while the orphan
+// still runs) and the run has made its last write: a run still sending has not
+// recorded its alerts, so a second one would send them again.
 
 interface InFlightEntry {
   startedAt: number;
   token: number;
+  /** Set when the checker settles while its run goes on to send and record. */
+  settledAt?: number;
 }
+/** How long the part of a run after its checker may hold the slot: longer than the 500 s
+ *  after which grammY gives up an unanswered call. A run that posts to Slack can outlive it:
+ *  that client retries for 15 to 30 minutes per channel. */
+const RUN_TAIL_MAX_MS = TICK_TIMEOUT_MS;
 const checkerInFlight = new Map<string, InFlightEntry>();
 let checkerTokenSeq = 0;
 
@@ -198,13 +208,14 @@ export function __resetCheckerGuardForTest(): void {
 
 /**
  * Try to claim the in-flight slot for a watcher's checker. Returns a `token`
- * (pass to {@link releaseChecker} from the raw checker's `.finally`) plus a
+ * (pass to {@link releaseChecker} when checker and run are both done) plus a
  * `forced` flag, or `null` when a live dispatch already holds the slot (caller
- * must skip). A slot older than 2× the watcher timeout is force-reclaimed with
- * `forced: true` — an escape hatch for a never-settling checker (wedged MCP
- * subprocess) that would otherwise park that watcher until restart. The reclaim
- * mints a fresh token, so the stale checker's late `.finally` (old token) becomes
- * a no-op and can't free the new dispatch's slot.
+ * must skip). A slot older than 2× the watcher timeout, or one whose checker
+ * settled {@link RUN_TAIL_MAX_MS} ago, is force-reclaimed with `forced: true` — an
+ * escape hatch for a checker (wedged MCP subprocess), send or write that never
+ * settles and would otherwise park that watcher until restart. The reclaim mints a
+ * fresh token, so the stale run's late release (old token) becomes a no-op and
+ * can't free the new dispatch's slot.
  */
 export function claimChecker(
   watcherId: string,
@@ -212,12 +223,20 @@ export function claimChecker(
   now: number = Date.now(),
 ): { token: number; forced: boolean } | null {
   const existing = checkerInFlight.get(watcherId);
-  if (existing && now - existing.startedAt < 2 * timeoutMs) {
-    return null;
-  }
+  const held = existing && (existing.settledAt === undefined
+    ? now - existing.startedAt < 2 * timeoutMs
+    : now - existing.settledAt < RUN_TAIL_MAX_MS);
+  if (held) return null;
   const token = ++checkerTokenSeq;
   checkerInFlight.set(watcherId, { startedAt: now, token });
   return { token, forced: !!existing };
+}
+
+/** The checker is done and its run goes on: the slot's age counts from here, under
+ *  {@link RUN_TAIL_MAX_MS}. Like {@link releaseChecker}, a no-op for a stale token. */
+export function markCheckerSettled(watcherId: string, token: number, now: number = Date.now()): void {
+  const cur = checkerInFlight.get(watcherId);
+  if (cur && cur.token === token) cur.settledAt = now;
 }
 
 /** Release the in-flight slot, but only if `token` still owns it (a stale
@@ -302,6 +321,11 @@ export function contentHash(alert: WatcherAlert): string | null {
  * hash adds nothing but the false drop. The type list is deliberately NOT extended with
  * `x`: `x-digest-${Date.now()}` is per-run unique, so content-hash is the only thing
  * catching a re-summarised identical digest there.
+ *
+ * An X post handed over as its own alert (`x-item:<post id>`) skips the hash too: its id is a
+ * complete key, also when another post names the same people.
+ *
+ * A mail's hash is always recorded and not always compared, see {@link hashMayDrop}.
  */
 export function dedupContentHash(
   watcherType: WatcherType,
@@ -313,8 +337,18 @@ export function dedupContentHash(
     watcherType === "wiki-linter" ||
     watcherType === "wiki-committer" ||
     watcherType === "consolidation-gardener";
-  if (skipForType || alert.source === HEALTH_ALERT_SOURCE) return null;
+  const isXItem = watcherType === "x" && alert.id.startsWith(X_ITEM_ID_PREFIX);
+  if (skipForType || isXItem || alert.source === HEALTH_ALERT_SOURCE) return null;
   return contentHash(alert);
+}
+
+/**
+ * Whether the content hash alone may drop this alert. For a mail it catches one thing, the same mail
+ * offered again under a garbled id: two mails from one sender often share a hash. So only a mail
+ * whose id the search did not return, never one where that is unknown, and never an urgent one.
+ */
+function hashMayDrop(watcherType: WatcherType, alert: WatcherAlert): boolean {
+  return watcherType !== "email" || (alert.idConfirmed === false && alert.urgency !== "high");
 }
 
 /**
@@ -334,8 +368,8 @@ export function filterUnseenAlerts(
       return false;
     }
     const hash = dedupContentHash(watcherType, a);
-    if (hash && known.has(hash)) {
-      log.debug("Dedup: skipped by content hash {hash} — \"{summary}\"", { botName: tag, hash, summary: a.summary.slice(0, 60) });
+    if (hash && known.has(hash) && hashMayDrop(watcherType, a)) {
+      log.info("Dedup: skipped {type} alert by content hash {hash}", { botName: tag, type: watcherType, hash });
       return false;
     }
     log.debug("Dedup: NEW alert id=\"{id}\" hash={hash} — \"{summary}\"", { botName: tag, id: a.id, hash, summary: a.summary.slice(0, 60) });
@@ -359,6 +393,30 @@ export function notifiedEntriesFor(watcherType: WatcherType, alerts: WatcherAler
     const extras = a.trackingIds ?? [];
     return hash ? [a.id, hash, ...extras] : [a.id, ...extras];
   });
+}
+
+/** {@link notifiedEntriesFor} without the content hashes. */
+function notifiedIdsOnly(alerts: WatcherAlert[]): string[] {
+  return alerts.flatMap((a) => [a.id, ...(a.trackingIds ?? [])]);
+}
+
+/** By watcher: the ids of alerts that are out and may not be on its row, because a write of them
+ *  failed or has no answer yet. The watcher's next run counts them as known. A restart loses them. */
+const unwrittenIds = new Map<string, string[]>();
+
+function withUnwrittenIds(watcher: Watcher): Watcher {
+  const missing = (unwrittenIds.get(watcher.id) ?? []).filter((id) => !watcher.lastNotifiedIds.includes(id));
+  return missing.length === 0 ? watcher : { ...watcher, lastNotifiedIds: [...watcher.lastNotifiedIds, ...missing] };
+}
+
+/** Every write of a watcher's ids: `write` gets the newest {@link MAX_NOTIFIED_IDS}, which stay known if it fails. */
+async function writeIds(watcherId: string, ids: string[], write: (ids: string[]) => Promise<void>): Promise<void> {
+  const newest = ids.slice(-MAX_NOTIFIED_IDS);
+  // The ids another run of this watcher could not write: one can start while an older run hangs.
+  const others = () => (unwrittenIds.get(watcherId) ?? []).filter((id) => !ids.includes(id));
+  unwrittenIds.set(watcherId, [...newest, ...others()]);
+  await write(newest);
+  unwrittenIds.set(watcherId, others());
 }
 
 /** Extract proper nouns: ALL-CAPS words, mid-sentence capitalized words, long numbers */
@@ -526,7 +584,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
   // catch keep one slow or failing watcher from blocking the rest. allSettled
   // because each iteration is self-contained error-wise — one rejection must
   // never skip the others.
-  await Promise.allSettled(dueWatchers.map(async (watcher) => {
+  await Promise.allSettled(dueWatchers.map(async (dueWatcher) => {
+    const watcher = withUnwrittenIds(dueWatcher);
     const forced = watcher.forceNextRun;
     let wt: Tracer | undefined;
     if (traceContext) {
@@ -535,6 +594,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         userId: watcher.userId,
         traceId: traceContext.traceId,
         parentId: traceContext.parentId,
+        attributes: { watcherName: watcher.name },
       });
     }
 
@@ -549,13 +609,23 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
     // the try so the catch can stamp what a failed run already spent — a checker can
     // fail long after its model call succeeded and was billed.
     const usage = newWatcherUsage();
+    // The ids to have on the row, also when this run fails: the known ones and what the run is done with.
+    // Its held alerts are safe in the queue, and an X or Anthropic digest id is made from the clock,
+    // so the next run would queue them again.
+    let doneIds = watcher.lastNotifiedIds;
+    // The searches' mail count: still true when the send after them fails.
+    let mailsFound: number | null = null;
+    /** Set when the alerts are out but not saved. The run then fails, at its end. */
+    let unsaved: Error | undefined;
+    let runEnded = false;
+    let releaseSlot: (() => void) | undefined;
     try {
       // Check quiet hours — skip notifications but still mark as run (forced runs bypass)
       if (!forced) {
         const quiet = await isQuietHours(watcher.userId);
         if (quiet) {
           if (!isQuietHoursRunExempt(watcher.type)) {
-            await updateWatcherLastRun(watcher.id, watcher.lastNotifiedIds);
+            await writeIds(watcher.id, doneIds, (ids) => updateWatcherLastRun(watcher.id, ids));
             wt?.finish("ok", { type: watcher.type, quietHoursSkipped: true });
             return;
           }
@@ -572,8 +642,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // the skipped forced dispatch never runs, and the in-flight run's
       // completion clears the flag. Before this guard the same scenario
       // produced a redundant CONCURRENT duplicate instead; the silent drop is
-      // the lesser evil, and it's only reachable for checkers that outlive the
-      // 10-min scheduler tick.
+      // the lesser evil, and it's only reachable for a checker or a send that
+      // outlives the 10-min scheduler tick.
       const timeoutMs = computeWatcherTimeoutMs(watcher);
       const claim = claimChecker(watcher.id, timeoutMs);
       if (!claim) {
@@ -585,7 +655,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         return;
       }
       if (claim.forced) {
-        log.error("Watcher \"{name}\" checker never settled within 2× its timeout — force-reclaiming the in-flight guard (wedged subprocess/MCP?) and re-dispatching", {
+        log.error("Watcher \"{name}\": an earlier run never ended (its checker within 2× its timeout, or its sends and writes within 10 minutes) — force-reclaiming the in-flight guard (wedged subprocess/MCP?) and re-dispatching", {
           botName: tag,
           name: watcher.name,
           watcherId: watcher.id,
@@ -617,22 +687,32 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         onModelError: () => { usage.errors++; },
       };
 
-      // Key the guard on the RAW checker promise, created BEFORE the timeout wrap
-      // and released in its OWN .finally — keying the timeout-raced promise would
-      // free the slot while an orphaned checker keeps running.
+      // Key the guard on the RAW checker promise, created BEFORE the timeout wrap —
+      // keying the timeout-raced promise would free the slot while an orphaned
+      // checker keeps running. The slot is free when the run has ended too.
       const raw = runChecker(watcher, botConfig, telemetry);
-      void raw.finally(() => releaseChecker(watcher.id, claim.token));
+      let checkerSettled = false;
+      releaseSlot = () => {
+        if (checkerSettled && runEnded) releaseChecker(watcher.id, claim.token);
+      };
+      void raw.catch(() => {}).finally(() => { // the race below reports a rejection
+        checkerSettled = true;
+        markCheckerSettled(watcher.id, claim.token);
+        releaseSlot!();
+      });
 
       // `coveredFrom` is the checker's own claim that it demonstrably covered
       // its query window; it is consumed AFTER delivery below. Destructured from
       // the return value rather than handed in as a mutable out-param, so that
       // dropping it anywhere in the chain is a compile error rather than a
       // silently inert feature.
-      const { alerts, coveredFrom } = await withWatcherTimeout(
+      const checked = await withWatcherTimeout(
         raw,
         watcher.name,
         timeoutMs,
       );
+      const { alerts, coveredFrom } = checked;
+      mailsFound = checked.mailsFound;
 
       // Filter out already-notified: by message ID and by content hash
       const known = new Set(watcher.lastNotifiedIds);
@@ -644,9 +724,72 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         log.info("Watcher \"{name}\" tracked {count} silent alert(s) without notification", { botName: tag, name: watcher.name, count: silentAlerts.length });
       }
 
-      if (visibleAlerts.length > 0) {
+      // Held alerts are stored first: a send that throws below must not cost them their place.
+      const digestOn = digestSlots(botConfig) !== null;
+      const route = (a: WatcherAlert) => alertRoute(watcher, a, { forced, digestOn });
+      let held = visibleAlerts.filter((a) => route(a) === "held");
+      if (held.length > 0) {
+        try {
+          const stored = await holdAlerts(watcher, held);
+          log.info("Watcher \"{name}\" held {count} alert(s) for the next digest ({known} already in the queue)", {
+            botName: tag, name: watcher.name, count: held.length, known: stored.filter((r) => !r.held).length,
+          });
+        } catch (holdErr) {
+          log.error("Watcher \"{name}\" could not hold {count} alert(s), sending them now: {error}", {
+            botName: tag, name: watcher.name, count: held.length, error: holdErr instanceof Error ? holdErr.message : String(holdErr),
+          });
+          held = [];
+        }
+      }
+      const atOnce = visibleAlerts.filter((a) => !held.includes(a));
+
+      // Slack gets every alert at once, also those whose Telegram side is held
+      // (slackBot overrides which bot's Slack connection to use).
+      const slackConfig = watcher.config as { slackChannels?: string[]; slackBot?: string };
+      // Never throws: Telegram or the queue has these alerts already.
+      const mirrorToSlack = async (mirrored: WatcherAlert[]) => {
+        if (!slackConfig.slackChannels?.length) return;
+        try {
+          await sendToSlackChannels(slackConfig.slackBot || tag, formatAlerts(watcher, mirrored), slackConfig.slackChannels);
+        } catch (slackErr) {
+          log.error("Watcher \"{name}\" could not post {count} alert(s) to Slack: {error}", {
+            botName: tag, name: watcher.name, count: mirrored.length, error: slackErr instanceof Error ? slackErr.message : String(slackErr),
+          });
+        }
+      };
+      /** Not at the run's end: what comes before that can take minutes or fail. */
+      const recordDone = async (entries: string[]) => {
+        doneIds = [...watcher.lastNotifiedIds, ...entries];
+        try {
+          await writeIds(watcher.id, doneIds, (ids) => recordNotifiedIds(watcher.id, ids));
+        } catch (recordErr) {
+          log.error("Watcher \"{name}\" could not record its alerts yet: {error}", {
+            botName: tag, name: watcher.name, error: recordErr instanceof Error ? recordErr.message : String(recordErr),
+          });
+        }
+      };
+
+      let heldOnSlack: Promise<void> | undefined;
+      if (held.length > 0) {
+        // No content hash: the model rewords a mail between runs, so an unsent one can get a held one's.
+        const unsent = new Set(notifiedIdsOnly(atOnce));
+        // Now: the send below can take minutes, and the run after one cut there would queue or
+        // send the same alerts again.
+        await recordDone(notifiedIdsOnly([...held, ...silentAlerts]).filter((e) => !unsent.has(e)));
+        // Now, for the same reason. Not awaited before the send: a Slack that does not answer
+        // must not hold back an urgent mail.
+        if (!quietHours) heldOnSlack = mirrorToSlack(held);
+        activityLog.push(
+          "system",
+          `Watcher "${watcher.name}" held ${held.length} alert(s)`,
+          { userId: watcher.userId, botName: tag, metadata: { totalMs: 0, watcherName: watcher.name, watcherId: watcher.id } as any },
+        );
+      }
+
+      const newEntries = notifiedEntriesFor(watcher.type, newAlerts);
+      if (atOnce.length > 0) {
         // Format as markdown (stored in DB), convert to platform format for send
-        const markdown = formatAlerts(watcher, visibleAlerts);
+        const markdown = formatAlerts(watcher, atOnce);
 
         // Stays undefined when nothing was sent, so the row carries no Telegram id.
         let telegramMessageId: number | undefined;
@@ -657,52 +800,55 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
           log.info("Watcher \"{name}\" ran during quiet hours — user-facing alert send suppressed, sweep logged", { botName: tag, name: watcher.name });
         } else {
           agentStatus.set("sending_telegram", watcher.name);
-          telegramMessageId = await sendAlertToTelegram(api, watcher.userId, markdown, { botName: tag, name: watcher.name });
-
-          // Send to Slack channels if configured (slackBot overrides which bot's Slack connection to use)
-          const slackConfig = watcher.config as { slackChannels?: string[]; slackBot?: string };
-          if (slackConfig.slackChannels?.length) {
-            await sendToSlackChannels(slackConfig.slackBot || tag, markdown, slackConfig.slackChannels);
-          }
+          telegramMessageId = await sendAlertToTelegram(api, watcher.userId, markdown, { botName: tag, name: watcher.name }, {
+            silent: atOnce.every((a) => route(a) === "now-silent"),
+          });
+          await recordDone(newEntries); // first: a failure from here on must not send them again
+          await heldOnSlack; // so that the two messages keep their order
+          await mirrorToSlack(atOnce);
         }
 
         // Persist markdown in messages so Claude can reference it in conversation.
         // Save to the user's active thread so the alert is visible in context.
-        const threadId = await getActiveThreadId(watcher.userId, tag);
-        await saveMessage({
-          userId: watcher.userId,
-          botName: tag,
-          role: "assistant",
-          content: markdown,
-          source: `watcher:${watcher.type}`,
-          platform: "telegram",
-          threadId,
-          telegramChatId: watcher.userId,
-          telegramMessageId,
-        });
+        try {
+          const threadId = await getActiveThreadId(watcher.userId, tag);
+          await saveMessage({
+            userId: watcher.userId,
+            botName: tag,
+            role: "assistant",
+            content: markdown,
+            source: `watcher:${watcher.type}`,
+            platform: "telegram",
+            threadId,
+            telegramChatId: watcher.userId,
+            telegramMessageId,
+          });
+        } catch (saveErr) {
+          if (quietHours) throw saveErr; // nothing was sent: the row is all the user gets
+          unsaved = new Error(`The alerts were sent, but not saved: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`);
+        }
 
         activityLog.push(
           "system",
-          `Watcher "${watcher.name}" sent ${visibleAlerts.length} alert(s)`,
+          `Watcher "${watcher.name}" sent ${atOnce.length} alert(s)`,
           { userId: watcher.userId, botName: tag, metadata: { totalMs: 0, watcherName: watcher.name, watcherId: watcher.id } as any },
         );
-        log.info("Watcher \"{name}\" sent {count} alert(s) to user {userId}", { botName: tag, name: watcher.name, count: visibleAlerts.length, userId: watcher.userId });
+        log.info("Watcher \"{name}\" sent {count} alert(s) to user {userId}", { botName: tag, name: watcher.name, count: atOnce.length, userId: watcher.userId });
       }
 
-      // Update last_run_at and keep a rolling window of IDs + content hashes
-      const newEntries = notifiedEntriesFor(watcher.type, newAlerts);
-      const updatedIds = [
-        ...watcher.lastNotifiedIds,
-        ...newEntries,
-      ].slice(-MAX_NOTIFIED_IDS);
+      await heldOnSlack;
 
+      // Update last_run_at and keep a rolling window of IDs + content hashes.
       // AFTER delivery, deliberately — see `finishWatcherRun`. An earlier cut
       // wrote the watermark inside the checker, before the send: a Telegram 502
       // then left it advanced over alerts that were neither delivered nor
       // recorded in `lastNotifiedIds`, and the next tick's narrower window
       // stepped straight past them. Unread mail is re-offered by nothing else,
       // so that loss is permanent.
-      await finishWatcherRun(watcher.id, updatedIds, coverageToRecord(coveredFrom, quietHours));
+      doneIds = [...watcher.lastNotifiedIds, ...newEntries];
+      await writeIds(watcher.id, doneIds, (ids) =>
+        finishWatcherRun(watcher.id, ids, coverageToRecord(coveredFrom, quietHours)));
+      if (unsaved) throw unsaved; // only now: the alerts are out, and the next run must not send them again
       // Token totals from the checker's spawnHaiku call(s) — stamped onto the
       // span (read back into Recent via getRecentAgentTraces off the childless
       // watcher span's OWN attributes) and onto the Running/completed card.
@@ -741,7 +887,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // trace link opens the whole tick — coarser than chat's per-request link,
       // but the only handle in scope here.
       agentStatus.completeRequest(requestId, { traceId: wt?.traceId, ...usageMeta });
-      wt?.finish("ok", { type: watcher.type, alertsFound: alerts.length, alertsSent: visibleAlerts.length, alertsSilent: silentAlerts.length, ...usageMeta, ...callMeta, ...(forced && { manualTrigger: true }) });
+      wt?.finish("ok", { type: watcher.type, alertsFound: alerts.length, alertsSent: atOnce.length, ...(digestOn && { alertsHeld: held.length }), alertsSilent: silentAlerts.length, ...(mailsFound !== null && { mailsFound }), ...usageMeta, ...callMeta, ...(forced && { manualTrigger: true }) });
     } catch (err) {
       if (requestId) agentStatus.clearRequest(requestId);
       // Stamp whatever the run DID spend before it failed. A checker can fail long
@@ -774,8 +920,9 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
             ...(usage.errors > 0 ? { modelErrors: usage.errors } : {}),
           }
         : {};
-      const errText = err instanceof Error ? err.message : String(err);
-      wt?.error(err instanceof Error ? err : String(err), failedUsage);
+      const ownText = err instanceof Error ? err.message : String(err);
+      const errText = unsaved && err !== unsaved ? `${unsaved.message}\n${ownText}` : ownText;
+      wt?.error(errText, { ...failedUsage, ...(mailsFound !== null && { mailsFound }) });
       log.error("Watcher \"{name}\" ({watcherId}) failed: {error}", { botName: tag, name: watcher.name, watcherId: watcher.id, error: errText });
 
       // Record the failure, put a row where a human can see it, and escalate if the
@@ -788,10 +935,13 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
 
       // Still advance lastRunAt on failure to prevent retry storms
       try {
-        await updateWatcherLastRun(watcher.id, [...watcher.lastNotifiedIds, ...deliveredIds].slice(-MAX_NOTIFIED_IDS));
+        await writeIds(watcher.id, [...doneIds, ...deliveredIds], (ids) => updateWatcherLastRun(watcher.id, ids));
       } catch (updateErr) {
         log.error("Failed to update watcher last_run_at after error: {error}", { botName: tag, watcherId: watcher.id, error: updateErr instanceof Error ? updateErr.message : String(updateErr) });
       }
+    } finally {
+      runEnded = true;
+      releaseSlot?.();
     }
   }));
   // The per-watcher phase dial (`set("running_watcher")`/`set("sending_telegram")`)
@@ -887,9 +1037,9 @@ export async function runChecker(
       name: watcher.name,
       reason: WIKI_READONLY_REASON,
     });
-    return { alerts: [], coveredFrom: null };
+    return { alerts: [], coveredFrom: null, mailsFound: null };
   }
-  // Email is the ONLY type that reports coverage, so it is dispatched here rather
+  // Email is the ONLY type that reports coverage and a mail count, so it is dispatched here rather
   // than in `dispatchChecker` (whose contract is "alerts only"). Extracting that
   // switch is what deleted this branch once: the refactor dropped `case "email"`,
   // every tick returned `[]` through the `default:` warn, and NOTHING caught it —
@@ -901,7 +1051,7 @@ export async function runChecker(
   if (watcher.type === "email") {
     return await checkers.checkEmail(watcher, botConfig.dir, botName, telemetry);
   }
-  return { alerts: await dispatchChecker(watcher, botConfig, botName, telemetry, checkers), coveredFrom: null };
+  return { alerts: await dispatchChecker(watcher, botConfig, botName, telemetry, checkers), coveredFrom: null, mailsFound: null };
 }
 
 /** The per-type dispatch for every checker that reports alerts only. `email` is
@@ -917,9 +1067,9 @@ async function dispatchChecker(
     case "news":
       return await checkers.checkNews(watcher);
     case "x":
-      return await checkers.checkX(watcher, botName, telemetry);
+      return await checkers.checkX(watcher, botName, telemetry, itemMode(watcher, botConfig));
     case "anthropic":
-      return await checkers.checkAnthropic(watcher, telemetry);
+      return await checkers.checkAnthropic(watcher, telemetry, itemMode(watcher, botConfig));
     case "wiki-gardener":
       // The gardener needs the full BotConfig (wikiDir, connector, gardener block)
       // for executeOneShot — passed through instead of re-running bot discovery.

@@ -34,6 +34,9 @@ export interface BoardCase {
   /** The optional one-line summary the reader shows (D42); empty when absent. */
   kort: string;
   refs: string[];
+  /** Every other field the file writes as a real, finite number (`days: 23`);
+   *  text that looks like one (`"23"`) is not here. */
+  numbers: ReadonlyMap<string, number>;
 }
 
 export type CaseCounts = Record<CaseStatus | "unknown", number>;
@@ -102,7 +105,10 @@ function field(name: string, v: unknown, notes: Notes): string {
 }
 
 /** A field as one inline run. */
-const oneLine = (s: string) => s.replace(/\s*[\r\n]\s*/g, " ");
+export const oneLine = (s: string) => s.replace(/\s*[\r\n]\s*/g, " ");
+
+/** The board's own fields: each is read as text, so none can hold a case's number. */
+export const TEXT_FIELDS: ReadonlySet<string> = new Set(["id", "status", "owner", "note", "kort", "refs"]);
 
 /** One list entry as a case; `"skip"` when it is not a mapping with an `id`
  *  key, `"empty"` when that id is empty. */
@@ -127,6 +133,7 @@ function toCase(entry: unknown, notes: Notes): Omit<BoardCase, "anchor"> | "skip
     note: oneLine(field("note", entry.note, notes)),
     kort: oneLine(field("kort", entry.kort, notes)),
     refs: refsRaw.map((r) => oneLine(field("refs", r, notes))).filter(Boolean),
+    numbers: new Map(Object.entries(entry).filter((e): e is [string, number] => !TEXT_FIELDS.has(e[0]) && Number.isFinite(e[1]))),
   };
 }
 
@@ -232,6 +239,9 @@ export function caseCountParts(counts: CaseCounts): [number, CaseStatus | "unkno
   return ([...CASE_STATUSES, "unknown"] as const).filter((s) => counts[s] > 0).map((s) => [counts[s], s]);
 }
 
+/** The strip of a board whose file reads and holds no case. */
+export const CASEBOARD_NONE = "0 cases";
+
 /** The board's warning lines, in a fixed order, as plain text. */
 export function caseBoardWarnings(b: Extract<CaseBoardData, { ok: true }>): string[] {
   const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
@@ -290,16 +300,36 @@ export function caseKort(c: Pick<BoardCase, "kort" | "note">): string {
 
 export type CaseLabels = Partial<Record<CaseStatus, string>>;
 
-/** Which board a dots view draws: the wiki's language, the board's `src` as
+/** Which board a dots or limit view draws: the wiki's language, the board's `src` as
  *  written, and how many boards on the page have drawn that src (1 for the first). */
 export interface CaseDotsBoard {
   language: QuestionLanguage;
   file: string;
   nth: number;
+  /** A text of the page as it is printed: a wikilink as its words, other signs as written. */
+  printed: (raw: string) => string;
+  /** The same text in words alone, for a name, a title or a spoken text: no signs of links, bold or code, and an entity as its character. */
+  words: (raw: string) => string;
 }
 
 /** The reader's dots view (`case-dots-view.ts`), passed to `formatWebHtml`. */
 export type CaseDotsViewRenderer = (cases: readonly BoardCase[], labels: CaseLabels, board: CaseDotsBoard) => string;
+
+/** The attributes `view="limit"` reads, as written. */
+export interface CaseLimitAttrs {
+  number?: string;
+  limit?: string;
+  unit?: string;
+}
+
+/** The reader's limit view (`case-limit-view.ts`), passed to `formatWebHtml`:
+ *  the picture, or (`drawn: false`) the line that says why there is none. */
+export type CaseLimitViewRenderer = (
+  board: Extract<CaseBoardData, { ok: true }>,
+  labels: CaseLabels,
+  attrs: CaseLimitAttrs,
+  at: CaseDotsBoard,
+) => { html: string; drawn: boolean };
 
 /** `labels="hold:holdt ute,wait:venter"` read into status → label. A key that
  *  is not a case status, or an entry with no `:` or an empty side, is kept in
@@ -332,6 +362,16 @@ export function parseCaseLabels(raw: string | undefined): {
   }
   return { labels, bad, duplicates: [...repeated].map((key) => ({ key, label: labels[key]! })) };
 }
+
+/** What can pull a number to its other side: the blocks Unicode gives to writing from right to left (letters, digits,
+ *  signs, and what is not assigned yet), and the four invisible marks outside them that turn the text that way. */
+const RIGHT_TO_LEFT = /[\u200f\u202b\u202e\u2067\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/** An author's text beside other text, as `<bdi>` would set it apart, in an attribute too: one with any
+ *  {@link RIGHT_TO_LEFT} character would else pull the number after it to its other side. U+2069 also ends an override
+ *  the text leaves open. Any other text comes back as it is. `shown` is what the page prints for `text`, where that is
+ *  HTML or a link still to be drawn. */
+export const setApart = (text: string, shown = text): string => (RIGHT_TO_LEFT.test(shown) ? `\u2068${text}\u2069` : text);
 
 /** A status as the board shows it: its label, else the status itself. */
 export function caseStatusLabel(status: CaseStatus | "unknown", labels: CaseLabels): string {

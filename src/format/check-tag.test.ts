@@ -135,9 +135,13 @@ describe("no backtracking blow-up", () => {
       for (const [k, line] of big(ch).entries()) {
         for (const [surface, fmt] of surfaces) {
           fmt(line.slice(0, 200)); // warm the JIT on the shape
-          const t0 = performance.now();
-          fmt(line);
-          const ms = performance.now() - t0;
+          let ms = Infinity;
+          // The best of three: a busy machine can hold one of them up, and a blow-up is slow in all.
+          for (let i = 0; i < 3 && ms >= 50; i++) {
+            const t0 = performance.now();
+            fmt(line);
+            ms = performance.now() - t0;
+          }
           expect({ ch, k, surface, slow: ms >= 50 ? ms : false }).toEqual({ ch, k, surface, slow: false });
         }
       }

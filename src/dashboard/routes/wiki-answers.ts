@@ -82,6 +82,7 @@ import {
 } from "../../db/wiki-answers.ts";
 import { scanAnswerText, scannerRequired } from "../../wiki/answer-scanner.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("dashboard", "wiki-answers");
 
@@ -537,7 +538,7 @@ export function registerWikiAnswerRoutes(
       log.error("answers read failed for {wiki}/{relPath}: {error}", {
         wiki,
         relPath,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
       return c.json({ error: "answers unavailable", code: "store_failed" }, 500);
     }
@@ -697,7 +698,7 @@ export function registerWikiAnswerRoutes(
       log.error("answer read before write failed for {wiki}/{relPath}: {error}", {
         wiki,
         relPath,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
       return c.json({ error: "answer not saved", code: "store_failed" }, 500);
     }
@@ -761,7 +762,7 @@ export function registerWikiAnswerRoutes(
       log.error("answer write failed for {wiki}/{relPath}: {error}", {
         wiki,
         relPath,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
       return c.json({ error: "answer not saved", code: "store_failed" }, 500);
     }
@@ -800,7 +801,7 @@ export function registerWikiAnswerRoutes(
     } catch (e) {
       log.error("answer redact failed for {answerId}: {error}", {
         answerId,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
       return c.json({ error: "answer not redacted", code: "store_failed" }, 500);
     }
@@ -869,7 +870,7 @@ export function registerWikiAnswerRoutes(
         orphanExport: orphanExportOf(name, orphans, Date.now()),
       });
     } catch (e) {
-      log.error("answer export failed for {wiki}: {error}", { wiki, error: e instanceof Error ? e.message : String(e) });
+      log.error("answer export failed for {wiki}: {error}", { wiki, error: loggedError(e) });
       return c.json({ error: "export unavailable", code: "store_failed" }, 500);
     }
   });
@@ -910,7 +911,7 @@ export function registerWikiAnswerRoutes(
     try {
       return c.json({ marked: await exportStore.markExported(page.entry.name, page.meta.relPath, rows) });
     } catch (e) {
-      log.error("answer export confirm failed: {error}", { error: e instanceof Error ? e.message : String(e) });
+      log.error("answer export confirm failed: {error}", { error: loggedError(e) });
       return c.json({ error: "export not confirmed", code: "store_failed" }, 500);
     }
   });
@@ -937,7 +938,7 @@ export function registerWikiAnswerRoutes(
       }
       return c.json({ marked: await exportStore.markOrphansExported(entry.name, verified) });
     } catch (e) {
-      log.error("orphan export confirm failed: {error}", { error: e instanceof Error ? e.message : String(e) });
+      log.error("orphan export confirm failed: {error}", { error: loggedError(e) });
       return c.json({ error: "export not confirmed", code: "store_failed" }, 500);
     }
   }

@@ -3,12 +3,14 @@ import { cleanupOldTraces } from "../db/traces.ts";
 import { cleanupOldSnapshots } from "../db/prompt-snapshots.ts";
 import { cleanupThreadCitations } from "../db/research-citations.ts";
 import { clearOldSearchQuestions, harvestSearchSignals } from "../db/search-signals.ts";
+import { cleanupOldHeldAlerts, HELD_ALERT_RETENTION_DAYS } from "../db/held-alerts.ts";
 import { cleanupOldStaleVerdicts, STALE_VERDICT_RETENTION_DAYS } from "../db/wiki-stale-verdicts.ts";
 import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { forgetTextBefore } from "../db/chat-text-holders.ts";
 import { BatchedDeleteError } from "../db/batched-delete.ts";
 import { getLog } from "../logging.ts";
 import { createLoop, settleWithin, type LoopHandle } from "../utils/loop.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "retention");
 
@@ -42,6 +44,7 @@ export interface RetentionCleanupDeps {
   cleanupOldSnapshots: typeof cleanupOldSnapshots;
   cleanupThreadCitations: typeof cleanupThreadCitations;
   cleanupOldStaleVerdicts: typeof cleanupOldStaleVerdicts;
+  cleanupOldHeldAlerts: typeof cleanupOldHeldAlerts;
   cleanupOldMessages: typeof cleanupOldMessages;
   cleanupOldMessageActivity: typeof cleanupOldMessageActivity;
   cleanupOldJiraDrafts: typeof cleanupOldJiraDrafts;
@@ -54,15 +57,18 @@ const realDeps: RetentionCleanupDeps = {
   cleanupOldSnapshots,
   cleanupThreadCitations,
   cleanupOldStaleVerdicts,
+  cleanupOldHeldAlerts,
   cleanupOldMessages,
   cleanupOldMessageActivity,
   cleanupOldJiraDrafts,
   clearOldSearchQuestions,
 };
 
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+/** A held row is a copy of text in `messages`, so it never outlives a shorter chat window. */
+export const heldAlertDays = (config: Pick<RetentionCleanupConfig, "chatTextRetention">) => Math.min(HELD_ALERT_RETENTION_DAYS, config.chatTextRetention.days ?? HELD_ALERT_RETENTION_DAYS);
+
 /** Rows the committed batches of a failed batched delete removed. */
-const deletedBefore = (err: unknown) => (err instanceof BatchedDeleteError ? err.deleted : 0);
+const deletedBefore = (err: unknown): number => (err instanceof BatchedDeleteError ? err.deleted : 0);
 
 /** One cleanup pass. Never rejects: each failure is logged. `shouldStop` (shutdown)
  *  skips the steps not yet started and ends a delete between its batches. */
@@ -78,14 +84,14 @@ export async function runRetentionCleanup(
     const harvested = await deps.harvestSearchSignals(BOUND);
     if (harvested > 0) log.info("Harvested {count} search signals", { count: harvested });
   } catch (err) {
-    log.error("Search-signal harvest failed: {error}", { error: errText(err) });
+    log.error("Search-signal harvest failed: {error}", { error: loggedError(err) });
   }
   if (shouldStop()) return;
   try {
     const deleted = await deps.cleanupOldTraces(config.tracingRetentionDays, deleteOpts);
     if (deleted > 0) log.info("Cleaned up {count} old traces", { count: deleted });
   } catch (err) {
-    log.error("Trace cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
+    log.error("Trace cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: loggedError(err) });
   }
   if (shouldStop()) return;
   try {
@@ -95,7 +101,7 @@ export async function runRetentionCleanup(
     }, deleteOpts);
     if (deletedSnapshots > 0) log.info("Cleaned up {count} old prompt snapshots", { count: deletedSnapshots });
   } catch (err) {
-    log.error("Prompt snapshot cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
+    log.error("Prompt snapshot cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: loggedError(err) });
   }
   if (shouldStop()) return;
   try {
@@ -103,7 +109,7 @@ export async function runRetentionCleanup(
     const deletedCitations = await deps.cleanupThreadCitations(config.tracingRetentionDays, deleteOpts);
     if (deletedCitations > 0) log.info("Cleaned up {count} old thread citations", { count: deletedCitations });
   } catch (err) {
-    log.error("Thread citation cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
+    log.error("Thread citation cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: loggedError(err) });
   }
   if (shouldStop()) return;
   try {
@@ -111,7 +117,14 @@ export async function runRetentionCleanup(
     const deletedVerdicts = await deps.cleanupOldStaleVerdicts(STALE_VERDICT_RETENTION_DAYS, deleteOpts);
     if (deletedVerdicts > 0) log.info("Cleaned up {count} old stale verdicts", { count: deletedVerdicts });
   } catch (err) {
-    log.error("Stale verdict cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
+    log.error("Stale verdict cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: loggedError(err) });
+  }
+  if (shouldStop()) return;
+  try {
+    const deletedAlerts = await deps.cleanupOldHeldAlerts(heldAlertDays(config), deleteOpts);
+    if (deletedAlerts > 0) log.info("Cleaned up {count} old held alerts", { count: deletedAlerts });
+  } catch (err) {
+    log.error("Held alert cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: loggedError(err) });
   }
   // Chat text goes only on an instance that set a window.
   const chatDays = config.chatTextRetention.days;
@@ -128,7 +141,7 @@ export async function runRetentionCleanup(
       const deleted = await cleanup(chatDays, deleteOpts);
       if (deleted > 0) log.info("Cleaned up {count} old {what}", { count: deleted, what });
     } catch (err) {
-      log.error("Cleanup of old {what} failed after {count} rows: {error}", { what, count: deletedBefore(err), error: errText(err) });
+      log.error("Cleanup of old {what} failed after {count} rows: {error}", { what, count: deletedBefore(err), error: loggedError(err) });
     }
   }
 }
@@ -137,7 +150,7 @@ export function retentionCleanupBootLine(config: RetentionCleanupConfig): string
   return (
     `Retention cleanup on (hourly): traces and thread citations ${config.tracingRetentionDays} day(s), ` +
     `chat prompt snapshots ${config.promptSnapshotsRetentionDays}, capture snapshots ${config.promptSnapshotsCaptureRetentionDays}, ` +
-    `stale verdicts ${STALE_VERDICT_RETENTION_DAYS}, ` +
+    `stale verdicts ${STALE_VERDICT_RETENTION_DAYS}, held alerts ${heldAlertDays(config)}, ` +
     `chat text ${config.chatTextRetention.days ?? "off (kept forever)"}`
   );
 }

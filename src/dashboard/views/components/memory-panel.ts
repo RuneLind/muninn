@@ -134,7 +134,7 @@ export function memoryPanelStyles(): string {
     }
     .mg-goal-dot.active { background: var(--status-success); }
     .mg-goal-dot.completed { background: var(--accent); }
-    .mg-goal-dot.cancelled { background: var(--text-dim); }
+    .mg-goal-dot.cancelled { background: var(--text-disabled); }
   `;
 }
 

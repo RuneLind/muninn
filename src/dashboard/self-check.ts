@@ -10,7 +10,9 @@
  * - Items run at once, each under its own deadline, so the answer takes at most
  *   the longest one.
  * - An error's text can carry a project id or a provider body: the answer gets
- *   a sentence from {@link failureSentence}, the log gets the error.
+ *   a sentence from {@link failureSentence}, the log gets the error. On `nais`
+ *   a model call's error has already lost the provider's text
+ *   (`withoutProviderText`, `loggedErrorBody`) and keeps its status and codes.
  */
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";

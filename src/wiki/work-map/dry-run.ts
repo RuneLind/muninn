@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { MuninnProfile, WorkMapEffort } from "../../config.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
+import { readFileState } from "./earlier.ts";
 import { realWarmInputDeps, type WarmInputDeps } from "./inputs.ts";
 import { workMapKindFromReaderText } from "./kind.ts";
 import { readMapFile } from "./map-file.ts";
@@ -207,7 +208,14 @@ export function dryRunDeps(opts: DryRunOptions): WorkMapRunDeps {
       if (opts.readerConfig && path.resolve(abs) === configPath) return readOrNull(opts.readerConfig);
       return readOrNull(abs);
     },
-    exists: (abs) => Bun.file(opts.readerConfig && path.resolve(abs) === configPath ? opts.readerConfig : abs).exists(),
+    // With no --previous the map at the root is hidden: it reads as missing in
+    // every way, or the run would refuse it as a map it cannot read. The
+    // wiki's own earlier list is read and, like the map, never written.
+    readStored: async (abs) => {
+      if (path.resolve(abs) !== mapPath) return readFileState(abs);
+      return opts.previous ? { kind: "text", text: await readPrevious(opts.previous) } : { kind: "missing" };
+    },
+    exists: async (abs) => (path.resolve(abs) === mapPath ? !!opts.previous : Bun.file(opts.readerConfig && path.resolve(abs) === configPath ? opts.readerConfig : abs).exists()),
     model: async (req) => {
       if (opts.answer) {
         if (opts.answer.prompt !== req.prompt) throw new Error("the digest differs from the saved prompt (the wiki or --previous changed); a replay would misread its short ids");

@@ -155,7 +155,7 @@ let spanLabels: string[] = [];
  * the id is what makes a second finish of the same root distinguishable from one
  * finish each of two roots.
  */
-let finishCalls: Array<{ traceId: string; status: string; attrs?: Record<string, unknown> }> = [];
+let finishCalls: Array<{ traceId: string; status: string; ms: number; attrs?: Record<string, unknown> }> = [];
 const { Tracer } = await import("../tracing/tracer.ts");
 const realTracerStart = Tracer.prototype.start;
 Tracer.prototype.start = function patchedStart(
@@ -173,13 +173,14 @@ Tracer.prototype.finish = function patchedFinish(
   status: "ok" | "error" = "ok",
   attributes?: Record<string, unknown>,
 ) {
-  finishCalls.push({ traceId: this.traceId, status, attrs: attributes });
+  finishCalls.push({ traceId: this.traceId, status, ms: this.totalMs(), attrs: attributes });
   return realTracerFinish.call(this, status, attributes);
 };
 
 const { summarizeVideo } = await import("./summarizer.ts");
 const { buildYouTubeSystemPrompt, buildYouTubeUserPrompt } = await import("./prompt.ts");
 const { createJob, getJob } = await import("./state.ts");
+const { agentStatus } = await import("../observability/agent-status.ts");
 const { YOUTUBE_FRAME_FORMAT_SELECTOR } = await import("./frames.ts");
 const {
   SCAN_SIGNATURE_BYTES,
@@ -208,6 +209,9 @@ let ingestBodies: Array<Record<string, unknown>> = [];
 /** The transcript the stub answers with, and the status it answers under. */
 let transcriptBody: { transcript?: string } = {};
 let transcriptStatus = 200;
+/** The body under a status that is not 200. */
+let transcriptErrorBody = "nope";
+let transcriptDelayMs = 0;
 /**
  * Whether this huginn is a post-#129 one.
  *
@@ -225,7 +229,8 @@ const huginn = Bun.serve({
     const u = new URL(req.url);
     if (u.pathname.startsWith("/api/youtube/transcript/")) {
       transcriptRequests.push(u.pathname + u.search);
-      if (transcriptStatus !== 200) return new Response("nope", { status: transcriptStatus });
+      if (transcriptDelayMs) await Bun.sleep(transcriptDelayMs);
+      if (transcriptStatus !== 200) return new Response(transcriptErrorBody, { status: transcriptStatus });
       const windowed = huginnEchoesTimestamps && u.searchParams.get("timestamps") === "1";
       return Response.json(windowed ? { ...transcriptBody, timestamps: true } : transcriptBody);
     }
@@ -470,6 +475,8 @@ beforeEach(() => {
   probeAnswer = { id: VIDEO_ID, title: "A talk", duration: 1200, uploader: "conf" };
   connectorSupportsExtraDirs = true;
   transcriptStatus = 200;
+  transcriptErrorBody = "nope";
+  transcriptDelayMs = 0;
   transcriptBody = { transcript: "### [00:00:00]\nhello there\n\n### [00:02:00]\nmore words" };
   claudeResult = "CATEGORY: ai/rag\n\nSUMMARY:\n### Heading\n- point";
   lastPrompt = undefined;
@@ -591,6 +598,59 @@ describe("the video fields: author, upload_date, duration_sec", () => {
     expect(body.author).toBe("An Uploader");
     expect(body).not.toHaveProperty("duration_sec");
     expect(body).not.toHaveProperty("upload_date");
+  });
+});
+
+describe("a capture that gets no transcript", () => {
+  const NO_CAPTIONS = `No transcript available for video ${VIDEO_ID}`;
+  test.each([
+    ["huginn's reason", 422, JSON.stringify({ detail: NO_CAPTIONS }), `Transcript API returned 422: ${NO_CAPTIONS}`],
+    ["a very long reason, cut", 422, JSON.stringify({ detail: "x".repeat(900) }), `Transcript API returned 422: ${"x".repeat(299)}…`],
+    ["a validation list, which is not a sentence", 422, JSON.stringify({ detail: [{ msg: "bad" }] }), "Transcript API returned 422"],
+    ["a blank reason", 422, JSON.stringify({ detail: " \n" }), "Transcript API returned 422"],
+    ["a body that is not JSON", 502, "<html>Bad gateway</html>", "Transcript API returned 502"],
+    ["a JSON null", 500, "null", "Transcript API returned 500"],
+    ["an empty transcript", 200, "", "Empty transcript returned"],
+  ])("%s: the card says it, and one failed trace keeps it", async (_, status, body, message) => {
+    transcriptStatus = status;
+    transcriptErrorBody = body;
+    if (status === 200) transcriptBody = { transcript: " " };
+    const jobId = await run();
+    expect(getJob(jobId)).toMatchObject({ status: "error", error: message });
+    expect(finishCalls).toEqual([
+      expect.objectContaining({
+        status: "error",
+        attrs: { source: "youtube", title: "A talk", url: WATCH_URL, error: message, agentKind: "capture", agentName: "YouTube: A talk" },
+      }),
+    ]);
+    expect(lastPrompt).toBeUndefined();
+  });
+
+  test("the trace covers the wait for huginn, not only the moment it failed", async () => {
+    transcriptStatus = 422;
+    transcriptDelayMs = 200;
+    await run();
+    expect(finishCalls.map((f) => f.ms >= 190 && f.ms < 4000)).toEqual([true]);
+  });
+
+  // One run, not two, on /agents: the kept trace is matched to the live run by this id.
+  test.each([[true], [false]])("tracing %p: the run carries the trace's id only when there is a trace", async (tracingEnabled) => {
+    transcriptStatus = 422;
+    const title = `Traced ${tracingEnabled}`;
+    const jobId = createJob(VIDEO_ID, title, WATCH_URL);
+    await summarizeVideo(jobId, VIDEO_ID, title, { ...config, tracingEnabled } as Config, bot, { preset: STANDARD_PRESET, deps: deps() });
+    const ended = agentStatus.getRecentCompleted().find((r) => r.name === `YouTube: ${title}`);
+    expect(ended).toMatchObject({ botName: "jarvis" });
+    expect(ended!.traceId).toBe(tracingEnabled ? finishCalls[0]!.traceId : undefined);
+  });
+
+  test("huginn not answering at all leaves a failed trace too", async () => {
+    const jobId = createJob(VIDEO_ID, "A talk", WATCH_URL);
+    const gone = { ...config, knowledgeApiUrl: "http://127.0.0.1:1" } as Config;
+    await summarizeVideo(jobId, VIDEO_ID, "A talk", gone, bot, { preset: STANDARD_PRESET, deps: deps() });
+    const error = getJob(jobId)?.error;
+    expect(error).toStartWith("Failed to fetch transcript: ");
+    expect(finishCalls.map((f) => [f.status, f.attrs?.error])).toEqual([["error", error]]);
   });
 });
 

@@ -13,7 +13,7 @@ describe("gen-diagram-styles", () => {
   const body = (sel: string) => extractRules(TEMPLATE).rules.find((r) => r.selector === sel)!.body;
 
   test("a coloured label is inked toward the text colour, so it reads on its own fill", () => {
-    expect(body(".t-backend")).toBe("fill: color-mix(in srgb, var(--status-success) 55%, var(--text-primary))");
+    expect(body(".t-backend")).toBe("fill: color-mix(in srgb, var(--ink-success) 55%, var(--text-primary))");
     expect(body(".t-dim")).toBe("fill: color-mix(in srgb, var(--text-muted) 55%, var(--text-primary))");
   });
 

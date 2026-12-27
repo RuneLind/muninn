@@ -75,7 +75,7 @@ core/progress-callbacks.ts: buildProgressCallback()
 
 ## 3. Waterfall Panel
 
-The waterfall is a horizontal bar chart showing tool call timing relative to the request start. It's rendered in a fixed panel above the chat messages.
+The waterfall is a horizontal bar chart showing tool call timing relative to the request start. On /chat it stands between the messages and the message field (`src/chat/views/components/progress-strip.ts`), and on the main dashboard under the header.
 
 ### How it renders
 
@@ -119,8 +119,10 @@ Active tools pulse (CSS animation), completed tools are solid. The panel updates
 ### Auto-clear behavior
 
 - On completion: `agentStatus.completeRequest()` schedules `clearRequest()` after 30s
-- SSE auto-dismiss: `CHAT_SSE_SCRIPT` adds an 8s timer after receiving completed progress
-- Manual dismiss: user clicks the × button, or `dismissRequestProgress()` is called when text streaming starts
+- On /chat a completed frame hides the strip at once, and so does the answer to the run's question (`stripTurn`, by the run's `turnId`), whichever comes first; no late frame of that run shows it again, unless a status or a snapshot says that its question runs after all. An answer to another question leaves it, but the strip shows only the user's newest run (`primaryRequest`), so a newer run that has finished takes the place of an older one until the 30s clear
+- On /chat it is away while the page holds text of the run's turn (`turnText`, which the next tool's `stream_clear` empties), whichever thread it is in, and the × button hides it for the whole run (`requestId` and `startedAt`)
+- A run with no `turnId` (Telegram, Slack, a message from another agent) ends with its own completed frame; no answer on the page ends it
+- On the main dashboard it stays until × or the 30s clear
 
 ## 4. showWaterfall Suppression
 
@@ -140,7 +142,7 @@ requestProgressScript() defines updateRequestProgress():
 
 selectBot() in CHAT_SCRIPT:
     window._suppressWaterfall = bot.showWaterfall === false;
-    if (window._suppressWaterfall) dismissRequestProgress();
+    drawStrip();                         ← progress-strip.ts: closed for such a bot, and back with one that shows it
 
 Initial state:
     window._suppressWaterfall = true;  ← suppress until bot is selected
@@ -287,7 +289,7 @@ The inspector panel's tool usage and context stats are scoped per thread:
 | `msg-tool-status` | Tool status line inside tool-activity-body | Appended per tool call |
 | `msg-intermediate` | Streaming bubble only | Removed when response completes or status clears |
 | `msg-streaming` | Streaming text bubble | Promoted to permanent on `stream_clear`, removed on `message` |
-| `request-progress` | Waterfall panel | Fixed position, toggled via `visible`/`completed` classes |
+| `request-progress` | Waterfall panel | On /chat in the flow under the messages, at most 35% of their room; toggled via `visible` (the dashboard also `completed`) |
 
 ## 7. Debugging Checklist
 

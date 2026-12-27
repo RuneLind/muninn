@@ -18,6 +18,17 @@ export interface SimilarArticle {
   id?: string;
 }
 
+/**
+ * On a `complete` job whose summary huginn did not confirm storing. The text is
+ * still shown, so the job is no error; `message` is what the reader is told, one
+ * wording for every surface that shows the job.
+ */
+export interface SummaryNotSaved {
+  /** The document may be on disk anyway (a timeout, a 5xx, an unreadable answer). */
+  mayHaveWritten: boolean;
+  message: string;
+}
+
 // The `complete` event carries an optional `summary`. Every vertical sets
 // `completeReplacesText` below (`grep -rn "completeReplacesText: true" src/`)
 // since the closing-takeaway check can rewrite what streamed; the branch that
@@ -27,7 +38,7 @@ export type JobEvent<S extends string> =
   | { type: "text_delta"; text: string }
   | { type: "category"; category: string }
   | { type: "similar"; articles: SimilarArticle[] }
-  | { type: "complete"; summary?: string }
+  | { type: "complete"; summary?: string; notSaved?: SummaryNotSaved }
   | { type: "error"; message: string };
 
 /** Fields every capture-vertical job shares. `F` adds the vertical-specific
@@ -44,6 +55,7 @@ export interface BaseJob<S extends string> {
   summary?: string;
   error?: string;
   similar?: SimilarArticle[];
+  notSaved?: SummaryNotSaved;
 }
 
 export type Job<S extends string, F> = BaseJob<S> & F;
@@ -154,7 +166,8 @@ export interface JobStore<S extends string, F> {
   appendText(jobId: string, text: string): void;
   setCategory(jobId: string, category: string): void;
   setSimilar(jobId: string, articles: SimilarArticle[]): void;
-  completeJob(jobId: string, summary: string, category: string): void;
+  /** `notSaved` is `ingestSummary`'s answer: absent or null when the summary is stored. */
+  completeJob(jobId: string, summary: string, category: string, notSaved?: SummaryNotSaved | null): void;
   failJob(jobId: string, error: string): void;
   subscribe(jobId: string, fn: JobSubscriber<S>): () => void;
 }
@@ -374,18 +387,25 @@ export function createJobStore<S extends string, F>(
     publish(jobId, { type: "similar", articles });
   }
 
-  function completeJob(jobId: string, summary: string, category: string): void {
+  function completeJob(
+    jobId: string,
+    summary: string,
+    category: string,
+    notSaved?: SummaryNotSaved | null,
+  ): void {
     const job = jobs.get(jobId);
     if (!job) return;
     job.status = "complete" as S;
     job.summary = summary;
     job.category = category;
+    if (notSaved) job.notSaved = notSaved;
+    const saveState = notSaved ? { notSaved } : {};
     if (opts.completeReplacesText) {
       // See `completeReplacesText` doc above.
       job.text = summary;
-      publish(jobId, { type: "complete", summary });
+      publish(jobId, { type: "complete", summary, ...saveState });
     } else {
-      publish(jobId, { type: "complete" });
+      publish(jobId, { type: "complete", ...saveState });
     }
     completeRun(jobId, { status: "ok" });
     log.info(`${opts.label} job {jobId} completed, category: {category}`, { jobId, category });

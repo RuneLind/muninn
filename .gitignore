@@ -70,6 +70,9 @@ chat.config.json
 docs/*.md
 docs/*.html
 docs/*.excalidraw
+# Prototypes stay local: they can hold real data. `git worktree remove` deletes ignored files without asking.
+/docs/proto/*
+!/docs/proto/plan-board.html
 /PLAN.md
 /We*.md
 /parallel-*.md

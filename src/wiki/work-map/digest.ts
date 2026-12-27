@@ -24,6 +24,9 @@ export const WORK_MAP_TOUCH_WINDOW_DAYS = 28;
 /** log.md entries reach back this far. */
 export const WORK_MAP_LOG_WINDOW_DAYS = 15;
 const LOG_ENTRIES_MAX = 120;
+/** Where a page's `status_note` and `description` are cut. */
+export const NOTE_CHARS = 180;
+export const DESCRIPTION_CHARS = 200;
 const THREAD_SESSIONS_MAX = 6;
 
 /** The page fields the digest reads — a `WikiPageMeta` satisfies it. */
@@ -64,7 +67,10 @@ export interface DigestInput {
   logText: string | null;
   /** Resolve a `[[wikilink]]` target to a relPath (`WikiIndex.resolve`). */
   resolveLink: (target: string) => string | undefined;
-  previous: WorkMap | null;
+  /** The previous map's efforts and the ids from before it: its `retired` list
+   *  with the earlier ids added (`withEarlierIds`). No `runAtMs` when there
+   *  is no previous map, and then `efforts` is empty. */
+  previous: (Pick<WorkMap, "efforts" | "retired"> & { runAtMs?: number }) | null;
   /** Effort id → its live authored name (effort-names P2, `effortLabelsOf`):
    *  the previous-effort line shows it marked `(authored)`, with any declined
    *  proposal. */
@@ -91,7 +97,8 @@ function lastWork(p: DigestPage): number {
   return Math.max(p.workedMs ?? 0, p.gitTouchedMs ?? 0);
 }
 
-const clip = (s: string | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** One line of prose, cut. */
+export const clip = (s: string | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
 /** Session titles: drop pasted blocks and absolute home paths. */
 export function cleanSessionTitle(s: string | undefined): string {
@@ -161,10 +168,14 @@ export function activePages(input: Pick<DigestInput, "pages" | "threads" | "nowM
   return [...keep].sort((a, b) => lastWork(b) - lastWork(a) || a.relPath.localeCompare(b.relPath));
 }
 
+/** What an effort is. The one run over the rest says it in the same words. */
+export const EFFORT_RULE =
+  `An EFFORT is one piece of work the owner would name in conversation ("the activity feed", "dark mode", "årsavregning 2025"). Group by what the work is ABOUT and how pages derive from each other (plan → report → follow-up plan, shared series, links, log entries naming them together), not merely by sharing a session — sessions often touch unrelated pages.`;
+
 export const WORK_MAP_SYSTEM_PROMPT = `You organize a personal engineering wiki's recent activity for its single owner, a developer who runs many parallel AI-agent work sessions and returns to them later. The wiki holds plans (with plan_status: proposed/in-progress/shipped/…), archived reports, explainers, prototypes and reference pages. Your job: turn the activity data into a map the owner trusts.
 
 Rules:
-- An EFFORT is one piece of work the owner would name in conversation ("the activity feed", "dark mode", "årsavregning 2025"). Group by what the work is ABOUT and how pages derive from each other (plan → report → follow-up plan, shared series, links, log entries naming them together), not merely by sharing a session — sessions often touch unrelated pages.
+- ${EFFORT_RULE}
 - Every active page goes to exactly one effort or to "loose". Prefer 6–16 efforts. Small one-page efforts are fine when the page is truly separate. Use parent for sub-efforts.
 - needsYou is ONLY for things that genuinely wait on the owner: an open decision/owner question, a plan marked waits-on-owner, follow-ups open after shipping, in-progress work gone quiet 5+ days, a page that probably drifted because a linked page changed after it. Cite the evidence. No filler; fewer is better; at most 6.
 - needsYou[].due and needsYou[].waits are facts, not judgement: due is the day a deadline the evidence states falls on (YYYY-MM-DD; a relative one like "by Friday" counted from Now), waits is who or what waits on the owner's move as the evidence names it (a person, a team, a review, a release). Omit either when the evidence does not state it; never infer a deadline from urgency.
@@ -173,7 +184,7 @@ Rules:
 - An effort marked (authored) in the previous map has a name the owner chose: keep it in name. Never propose a name the line shows as declined: «…».
 - A page marked effort=<id> (declared, fixed) has declared its effort in its own frontmatter: put it in that effort, and keep that effort's id. Pages that declare nothing are yours to group; a declared page's effort may hold them too.
 - series= and supersededBy= are hints, not rules: a series can be a topic bucket that spans several efforts.
-- Retired efforts are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
+- Efforts from before that are not in the previous map are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
 - Write names and prose in the language the wiki's titles use (Norwegian for a Norwegian wiki). Be concrete; never invent dates, statuses or numbers.
 
 Page ids: pages are given short ids (p1, p2, …). In the id fields — efforts[].pages[].id, efforts[].pages[].derivedFrom, needsYou[].pages and loose — write the bare id exactly as given ("p12"). In prose fields (summary, oneLine, why, next, title, action, waits, related[].why, proposedWhy) cite a page ONLY as ⟨p12⟩, with those angle brackets; never write a bare page id in prose.
@@ -255,8 +266,8 @@ export function buildWorkMapDigest(input: DigestInput): WorkMapDigest {
       p.supersededBy && idOf(p.supersededBy) && `supersededBy=${idOf(p.supersededBy)}`,
       knownDeclared(p) && `effort=${knownDeclared(p)} (declared, fixed)`,
       p.status_date && `statusDate=${p.status_date}`,
-      p.status_note && `note: ${clip(p.status_note, 180)}`,
-      p.description && `desc: ${clip(p.description, 200)}`,
+      p.status_note && `note: ${clip(p.status_note, NOTE_CHARS)}`,
+      p.description && `desc: ${clip(p.description, DESCRIPTION_CHARS)}`,
       `path=${p.relPath}`,
     ];
     return bits.filter(Boolean).join(" | ");
@@ -326,11 +337,11 @@ export function buildWorkMapDigest(input: DigestInput): WorkMapDigest {
   ];
   if (prevLines.length) {
     sections.push(
-      `\n## The previous map (${new Date(input.previous!.runAtMs).toISOString().slice(0, 10)}) — keep an id while its pages overlap\n${prevLines.join("\n")}`,
+      `\n## The previous map (${new Date(input.previous!.runAtMs ?? 0).toISOString().slice(0, 10)}) — keep an id while its pages overlap\n${prevLines.join("\n")}`,
     );
   }
   if (retiredLines.length) {
-    sections.push(`\n## Retired efforts — declared by some page, with no active pages; reuse an id when its work returns\n${retiredLines.join("\n")}`);
+    sections.push(`\n## Efforts from before that are not in the previous map; reuse an id when tonight's work continues one\n${retiredLines.join("\n")}`);
   }
   return { text: sections.join("\n"), ids, rel, active: active.map((p) => p.relPath), threads: input.threads.length, logEntries: log.length, logEntriesInWindow: inWindow.length };
 }

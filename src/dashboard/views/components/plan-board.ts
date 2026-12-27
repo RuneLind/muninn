@@ -185,6 +185,12 @@ function el(tag: string, cls?: string | null, text?: string | null): HTMLElement
   return node;
 }
 
+/** The priority's fill, and the letters that read on it (plans-page.ts). */
+function paintPriority(node: HTMLElement, p: PlanPriority): void {
+  node.style.setProperty("--pb-pri-color", `var(--pb-${p})`);
+  node.style.setProperty("--pb-pri-ink", `var(--pb-on-${p})`);
+}
+
 // ---------------------------------------------------------------- overlay io
 
 function loadOverlay(): BoardOverlay {
@@ -1144,6 +1150,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
       const box = el("div", "pb-col");
       box.dataset.col = col.key;
       box.style.setProperty("--pb-tone", `var(${col.tone})`);
+      box.style.setProperty("--pb-tone-ink", `var(${col.tone}-ink)`);
 
       const head = el("div", "pb-head");
       head.title = col.hint;
@@ -1211,7 +1218,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
       card.effectivePriority ?? "—",
     );
     if (card.effectivePriority) {
-      pill.style.setProperty("--pb-pri-color", `var(--pb-${card.effectivePriority})`);
+      paintPriority(pill, card.effectivePriority);
     }
     if (card.priorityIsDraft) pill.title = "Draft — not saved to mimir yet";
     r1.append(pill);
@@ -1769,7 +1776,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
       const b = el("button", null, p) as HTMLButtonElement;
       b.type = "button";
       b.dataset.key = `pri-${p}`;
-      b.style.setProperty("--pb-pri-color", `var(--pb-${p})`);
+      paintPriority(b, p);
       b.setAttribute("aria-pressed", String(card.effectivePriority === p));
       b.disabled = state.disabled;
       const title =

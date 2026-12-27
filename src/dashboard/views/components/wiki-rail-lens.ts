@@ -58,9 +58,11 @@ export function railLens(): StoredLens {
   return lens ?? "all";
 }
 
-/** The wiki's language, from the listing; English until one arrives. */
+/** The wiki's language: from the server where the page has something to say before
+ *  the listing (`__WIKI_LANGUAGE__`), else from the listing; English until one arrives. */
 export function railLanguage(): QuestionLanguage {
-  return listing?.language ?? "en";
+  const served = (globalThis as { __WIKI_LANGUAGE__?: QuestionLanguage | null }).__WIKI_LANGUAGE__;
+  return served ?? listing?.language ?? "en";
 }
 
 /** For tests: forget the state. */

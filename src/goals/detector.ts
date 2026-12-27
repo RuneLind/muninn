@@ -6,6 +6,8 @@ import type { TraceContext } from "../tracing/index.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
+import { neutralizePromptFence } from "../utils/prompt-fence.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("goals");
 
@@ -33,7 +35,7 @@ interface DetectionResult {
 export function extractGoalAsync(input: DetectionInput, _config: Config, traceContext?: TraceContext): void {
   // Goal detection needs active goals for completion matching — fetch before spawning Haiku.
   doGoalExtraction(input, traceContext).catch((err) => {
-    log.error("Goal detection failed: {error}", { botName: input.botName, error: err instanceof Error ? err.message : String(err) });
+    log.error("Goal detection failed: {error}", { botName: input.botName, error: loggedError(err) });
   });
 }
 
@@ -51,7 +53,7 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
     // Non-critical — detector still runs, just without completion matching.
     log.debug("Failed to load active goals for completion matching: {error}", {
       botName: input.botName,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 
@@ -98,7 +100,7 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
           platform: input.platform,
         });
 
-        log.info("Goal detected: \"{title}\" (id: {goalId})", { botName: input.botName, title: result.title, goalId });
+        log.info("Goal detected: \"{title}\" (id: {goalId})", { botName: input.botName, title: loggedText(result.title), goalId });
         tracer?.finish("ok", { action: "new", title: result.title });
         return;
       }
@@ -149,9 +151,10 @@ async function handleCompletion(
 
   if (match) {
     await updateGoalStatus(match.id, "completed");
-    log.info("Goal completed: \"{title}\" (id: {goalId})", { botName, title: match.title, goalId: match.id });
+    log.info("Goal completed: \"{title}\" (id: {goalId})", { botName, title: loggedText(match.title), goalId: match.id });
   } else {
-    log.info("Goal completion detected for \"{title}\" (id: {goalId}) but no matching active goal found", { botName, title: completed.title ?? "", goalId: completed.id ?? "" });
+    // The model gave this id and no goal has it, so it can be any text.
+    log.info("Goal completion detected for \"{title}\" (id: {goalId}) but no matching active goal found", { botName, title: loggedText(completed.title ?? ""), goalId: loggedText(completed.id ?? "") });
   }
 }
 
@@ -183,7 +186,7 @@ Worth detecting as NEW: explicit goals ("I need to finish X by Y"), commitments 
 NOT worth detecting: questions, requests for help, vague wishes, things the assistant is doing.
 
 Worth detecting as COMPLETED: user says a goal is done, finished, completed, shipped, or accomplished.
-${activeGoals ? `\nCurrently active goals:\n${activeGoals}\n` : "\nNo active goals.\n"}
+${activeGoals ? `\nCurrently active goals:\n${neutralizePromptFence(activeGoals)}\n` : "\nNo active goals.\n"}
 Respond with ONLY valid JSON (no markdown fences):
 {"action": "none"}
 or
@@ -194,10 +197,10 @@ or
 If there's a deadline, use ISO 8601${today ? `, resolving relative dates ("by Friday", "next week") against today's date, ${today} (Europe/Oslo)` : ""}. If no clear deadline, omit it.
 
 User said: """
-${userMessage}
+${neutralizePromptFence(userMessage)}
 """
 
 Assistant replied: """
-${assistantResponse}
+${neutralizePromptFence(assistantResponse)}
 """`;
 }

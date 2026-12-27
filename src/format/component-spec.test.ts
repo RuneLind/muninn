@@ -30,7 +30,7 @@ const FROZEN_NAMES = [
   "FileTree", "Checklist", "AnnotatedCode", "CodeTabs", "Tab", "Fact", "FactCheck", "Embed",
   "Fold", "Historic", "NextMoves", "Lane", "Query", "CaseBoard", "DeltaTable", "Tldr",
   "Timeline", "DecisionLog", "RunChecklist", "Question", "More", "StatusRows", "Chart",
-  "RuleTree", "PageChain", "Glossary", "Diagram", "Steps", "SystemMap", "Check",
+  "RuleTree", "PageChain", "Glossary", "Diagram", "Steps", "SystemMap", "Story", "TryRule", "Check",
 ];
 const FROZEN_SELF_CLOSING = ["FileRef", "Verdict", "Pill", "Fact", "Embed", "Query", "CaseBoard", "DeltaTable", "Diagram", "Steps", "Check"];
 const FROZEN_ATTRS: Record<string, string[]> = {
@@ -55,7 +55,7 @@ const FROZEN_ATTRS: Record<string, string[]> = {
   NextMoves: [],
   Lane: ["kind", "who", "role", "since"],
   Query: ["id", "question", "answer", "csv", "sql", "run", "uses"],
-  CaseBoard: ["src", "labels", "view"],
+  CaseBoard: ["src", "labels", "view", "number", "limit", "unit"],
   DeltaTable: ["src", "better", "decimal"],
   Tldr: ["label"],
   Timeline: [],
@@ -71,6 +71,8 @@ const FROZEN_ATTRS: Record<string, string[]> = {
   Diagram: ["src"],
   Steps: ["src"],
   SystemMap: ["caption", "external", "groups"],
+  Story: ["title"],
+  TryRule: ["title"],
   Check: ["env", "migration", "checkout", "pushed", "restart", "on"],
 };
 const FROZEN_INLINE = ["Verdict", "Pill", "Fact", "Check"];

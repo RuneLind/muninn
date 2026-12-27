@@ -56,12 +56,14 @@ export function registerWikiStatusSweepRoutes(app: Hono, config: Config, depsFor
     // Who runs now: the spacing rule's answer to a forced Run now, which only decides.
     const d = await decideStatusSweepRequest({ kind: "run-now", wiki: entry.name, force: true }, deps);
     const running = d.verdict === "join" ? statusSweepInFlight() : d.verdict === "busy" ? d.running : null;
+    const { state, fault } = await deps.store.readWithFault(entry.name);
     const mine = !!running && running.wiki.toLowerCase() === entry.name.toLowerCase();
     return c.json({
       wiki: entry.name,
       configured,
       ...(gate.ok ? {} : { off: gate.reason }),
-      state: await deps.store.read(entry.name),
+      state,
+      ...(fault ? { stateFault: fault } : {}),
       result: await deps.store.readResult(entry.name),
       ...(running && mine ? { running } : {}),
       ...(running && !mine ? { busyWith: running.wiki } : {}),

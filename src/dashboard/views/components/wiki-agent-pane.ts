@@ -360,7 +360,7 @@ export function agentPaneCss(): string {
     .${AGENT_PANE_CLASS} .wiki-agent-meta { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-soft); }
     .${AGENT_PANE_CLASS} .wiki-agent-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .${AGENT_PANE_CLASS} .wiki-agent-status { font-size: 12px; color: var(--text-soft); margin: 4px 0; }
-    .${AGENT_PANE_CLASS} .wiki-agent-error { color: var(--status-error, var(--text-primary)); }
+    .${AGENT_PANE_CLASS} .wiki-agent-error { color: var(--ink-error, var(--text-primary)); }
     .${AGENT_PANE_CLASS} .wiki-agent-cuts { font-size: 12px; color: var(--text-secondary); margin: 4px 0 8px; }
     .${AGENT_PANE_CLASS} .wiki-agent-cuts ul { margin: 4px 0 0; padding-left: 18px; }
     .${AGENT_PANE_CLASS} .wiki-agent-text {

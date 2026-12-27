@@ -28,6 +28,8 @@ export interface ChatTurnOptions {
    * been talking to, with the whole conversation as its context.
    */
   turnInstruction?: string;
+  /** Called once the question has its row. Not called: the turn ended before that. */
+  onQuestionStored?: () => void;
 }
 
 /**
@@ -85,6 +87,7 @@ export async function processChatMessage(
   // (avoids double-counting — the current message is already passed as `text`)
   const recentChannelMessages = isSlack && conversation.messages.length > 0
     ? conversation.messages
+        .filter((m) => !m.failure)
         .slice(-15)
         .map((m) => `${m.sender === "user" ? conversation.username : botConfig.name}: ${m.text}`)
     : undefined;
@@ -98,8 +101,17 @@ export async function processChatMessage(
     threadId: threadId ?? null,
   };
   chatState.addMessage(conversationId, userMessage);
+  const turnId = userMessage.id;
+  let questionStored = false;
 
-  // The throwaway client id of the LAST bubble this turn rendered. It is what
+  // A killed connector can still write a line once its turn is over. Shown, it
+  // would put the turn back in the thread's status with nothing left to end it.
+  let over = false;
+  const untilOver = <A extends unknown[]>(callback: (...args: A) => void) => async (...args: A): Promise<void> => {
+    if (!over) callback(...args);
+  };
+
+  // The id of the LAST bubble this turn rendered. It is what
   // `response_meta` echoes so the client can resolve the node it actually
   // created — see `ChatState.appendBotMessage`. The last one, because a
   // multi-chunk reply renders several bubbles and the meta describes the turn
@@ -109,18 +121,21 @@ export async function processChatMessage(
 
   // Status is cleared after processMessage completes (not in say) to avoid
   // flickering during multi-chunk Telegram responses.
-  const say = async (message: string): Promise<void> => {
-    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId);
+  const say = untilOver((message: string, opts?: { failure?: boolean; messageId?: string }) => {
+    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, { ...opts, turnId });
+  });
+
+  // Not through `untilOver`: a notice comes once the turn is over.
+  const sendNotice = async (text: string): Promise<void> => {
+    chatState.publishNotice(conversationId, text, threadId, lastClientMessageId ?? turnId);
   };
 
-  // Create setStatus callback — updates conversation status
-  const setStatus = async (status: string): Promise<void> => {
-    chatState.setStatus(conversationId, status);
-  };
+  // Create setStatus callback — updates the turn's status
+  const setStatus = untilOver((status: string) => chatState.setStatus(conversationId, status, threadId, turnId));
 
   // Create postToChannel callback for Slack conversation types
   const postToChannel = isSlack
-    ? async (channel: string, message: string): Promise<void> => {
+    ? untilOver((channel: string, message: string) => {
         // Find or create the target channel conversation
         const channelConv = chatState.findOrCreateChannel(
           conversation.botName,
@@ -135,7 +150,7 @@ export async function processChatMessage(
           text: message,
         };
         chatState.addMessage(channelConv.id, botMessage);
-      }
+      })
     : undefined;
 
   // Determine channel context for Slack channels
@@ -143,39 +158,47 @@ export async function processChatMessage(
 
   // Create onTextDelta callback for streaming text to web clients
   // null = clear streaming bubble (e.g. tool calls started)
-  const onTextDelta = (delta: string | null): void => {
+  const onTextDelta = untilOver((delta: string | null) => {
     if (delta === null) {
-      chatState.publishStreamClear(conversationId, threadId ?? null);
+      chatState.publishStreamClear(conversationId, threadId ?? null, turnId);
     } else {
-      chatState.publishTextDelta(conversationId, delta, threadId ?? null);
+      chatState.publishTextDelta(conversationId, delta, threadId ?? null, turnId);
     }
-  };
+  });
 
-  const onIntent = (intentText: string): void => {
-    chatState.publishIntent(conversationId, intentText, threadId ?? null);
-  };
+  const onIntent = untilOver((intentText: string) => {
+    chatState.publishIntent(conversationId, intentText, threadId ?? null, turnId);
+  });
 
-  const onToolStatus = (info: { text: string; name: string; displayName: string }): void => {
-    chatState.publishToolStatus(conversationId, info.text, threadId ?? null, info.name, info.displayName);
-  };
+  const onToolStatus = untilOver((info: { text: string; name: string; displayName: string }) => {
+    chatState.publishToolStatus(conversationId, info.text, threadId ?? null, info.name, info.displayName, turnId);
+  });
 
-  const onToolEnd = (info: { name: string; displayName: string; tokensEstimate?: number }): void => {
-    chatState.publishToolEnd(conversationId, info, threadId ?? null);
-  };
+  const onToolEnd = untilOver((info: { name: string; displayName: string; tokensEstimate?: number }) => {
+    chatState.publishToolEnd(conversationId, info, threadId ?? null, turnId);
+  });
 
-  const onUsageProgress = (usage: { inputTokens: number; outputTokens: number; model?: string }): void => {
-    chatState.publishUsageProgress(conversationId, usage, threadId ?? null);
-  };
+  const onUsageProgress = untilOver((usage: { inputTokens: number; outputTokens: number; model?: string }) => {
+    chatState.publishUsageProgress(conversationId, usage, threadId ?? null, turnId);
+  });
 
   try {
+    // At once: the page keeps a running turn's question before its row is stored.
+    await setStatus("Thinking...");
     const result = await processMessage({
       text,
+      userMessageId: turnId,
+      onUserMessageStored: () => {
+        questionStored = true;
+        opts?.onQuestionStored?.();
+      },
       userId: conversation.userId,
       username: conversation.username,
       platform,
       botConfig: effectiveBotConfig,
       config,
       say,
+      sendNotice,
       setStatus,
       postToChannel,
       channelContext,
@@ -187,6 +210,8 @@ export async function processChatMessage(
       onToolEnd,
       onUsageProgress,
       skipExtractions,
+      // Not through `untilOver`: a check ends after its turn.
+      sourceCheck: chatState.sourceCheckHook(botConfig, conversationId, threadId),
       ...(opts?.turnInstruction ? { turnInstruction: opts.turnInstruction } : {}),
     });
 
@@ -194,6 +219,7 @@ export async function processChatMessage(
     if (result) {
       chatState.publishResponseMeta(conversationId, {
         threadId: threadId ?? null,
+        turnId,
         messageId: result.messageId,
         clientMessageId: lastClientMessageId,
         inputTokens: result.inputTokens,
@@ -207,10 +233,13 @@ export async function processChatMessage(
         model: result.model,
         numTurns: result.numTurns,
         toolCalls: result.toolCalls,
+        ...(config.tracingEnabled ? { traceId: result.traceId } : {}),
       });
     }
     return result;
   } finally {
-    chatState.setStatus(conversationId, "");
+    over = true;
+    if (!questionStored) userMessage.unstored = true;
+    chatState.setStatus(conversationId, "", threadId, turnId, !questionStored);
   }
 }
