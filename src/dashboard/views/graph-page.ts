@@ -18,6 +18,7 @@ export async function renderGraphPage(): Promise<string> {
 
     .graph-container {
       position: relative;
+      overflow: hidden; /* the closed panel waits outside its right edge */
       width: 100%;
       height: calc(100vh - var(--header-h));
     }
@@ -58,6 +59,8 @@ export async function renderGraphPage(): Promise<string> {
       border-radius: 12px;
       padding: 16px;
       width: 260px;
+      max-height: calc(100% - 32px);
+      overflow-y: auto;
       z-index: 5;
       font-size: 13px;
     }
@@ -134,15 +137,17 @@ export async function renderGraphPage(): Promise<string> {
       top: 0;
       right: -380px;
       width: 360px;
+      max-width: 100%;
       height: 100%;
       background: var(--bg-panel);
       border-left: 1px solid var(--border-primary);
       padding: 20px;
       z-index: 20;
-      transition: right 0.25s ease;
+      transition: right 0.25s ease, visibility 0.25s;
       overflow-y: auto;
+      visibility: hidden; /* or the focus finds its button and pulls it in */
     }
-    .detail-panel.open { right: 0; }
+    .detail-panel.open { right: 0; visibility: visible; }
     .detail-panel h3 {
       font-size: 15px;
       font-weight: 600;
@@ -344,6 +349,10 @@ export async function renderGraphPage(): Promise<string> {
     }
     new MutationObserver(() => { if (graph) graph.backgroundColor(graphCanvasColor()); })
       .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] });
+    // As large as its place, also when the phone is turned.
+    const graphBox = document.getElementById('graph-canvas');
+    function fitGraph() { if (graph) graph.width(graphBox.clientWidth).height(graphBox.clientHeight); }
+    new ResizeObserver(fitGraph).observe(graphBox);
     let activeCategories = new Set();
     let highlightNodes = new Set();
     let highlightLinks = new Set();
@@ -744,8 +753,7 @@ export async function renderGraphPage(): Promise<string> {
       communityMap = new Map(communityData.map(c => [c.id, c]));
       buildChips(graphData.nodes);
 
-      const container = document.getElementById('graph-canvas');
-      graph = ForceGraph()(container)
+      graph = ForceGraph()(graphBox)
         .graphData({
           nodes: graphData.nodes.map(n => ({ ...n })),
           links: graphData.edges
@@ -854,7 +862,7 @@ export async function renderGraphPage(): Promise<string> {
         .nodeRelSize(3)
         .onNodeHover(node => {
           if (lockedNode) {
-            container.style.cursor = node ? 'pointer' : 'default';
+            graphBox.style.cursor = node ? 'pointer' : 'default';
             return;
           }
           clearTimeout(hoverClearTimer);
@@ -866,7 +874,7 @@ export async function renderGraphPage(): Promise<string> {
               highlightLinks.clear();
             }, 40);
           }
-          container.style.cursor = node ? 'pointer' : 'default';
+          graphBox.style.cursor = node ? 'pointer' : 'default';
         })
         .onNodeClick(node => {
           if (lockedNode === node) {
@@ -889,6 +897,7 @@ export async function renderGraphPage(): Promise<string> {
 
       updateStats(graphData.nodes.length, graphData.edges);
 
+      fitGraph();
       setTimeout(() => graph.zoomToFit(400, 60), 500);
     }
 

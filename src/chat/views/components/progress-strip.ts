@@ -21,10 +21,7 @@ export function progressStripScript(): string {
   // One who has scrolled up keeps their line, as far as the list reaches.
   function moveStrip(change) {
     var atEnd = listAtEnd(), listHeight = chatMessages.clientHeight;
-    var stripAt = strip.scrollTop;
-    var newest = strip.scrollHeight - stripAt - strip.clientHeight < 8;
     change();
-    strip.scrollTop = newest ? strip.scrollHeight : stripAt;
     if (atEnd && chatMessages.clientHeight !== listHeight) scrollToBottom();
   }
 

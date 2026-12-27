@@ -4,7 +4,7 @@ export function searchFormStyles(): string {
   return `
     /* Search Area */
     .search-area {
-      padding: 8px 24px 16px;
+      padding: 8px var(--phone-side, 24px) 16px;
     }
     .search-input-row {
       display: flex;
@@ -13,6 +13,7 @@ export function searchFormStyles(): string {
     }
     .search-input {
       flex: 1;
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);
@@ -41,7 +42,7 @@ export function searchFormStyles(): string {
 
     /* Filters */
     .filters {
-      padding: 8px 24px 0;
+      padding: 8px var(--phone-side, 24px) 0;
       display: flex;
       gap: 12px;
       align-items: center;
@@ -51,12 +52,14 @@ export function searchFormStyles(): string {
       display: flex;
       align-items: center;
       gap: 6px;
+      max-width: 100%;
     }
     .filter-label {
       color: var(--text-dim);
       font-size: 12px;
     }
     .filters select {
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);
@@ -71,6 +74,8 @@ export function searchFormStyles(): string {
       color: var(--text-faint);
       font-size: 12px;
     }
+    /* A line of its own: beside the fields a slow search's longer number would push the results down. */
+    @media (max-width: 500px) { .search-timing { flex: 0 0 100%; text-align: right; } }
   `;
 }
 

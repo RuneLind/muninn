@@ -13,6 +13,7 @@ export function memsearchPanelStyles(): string {
     }
     .ms-search-input {
       flex: 1;
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);
@@ -48,6 +49,7 @@ export function memsearchPanelStyles(): string {
       margin-bottom: 12px;
     }
     .ms-filter-group {
+      max-width: 100%;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -57,6 +59,7 @@ export function memsearchPanelStyles(): string {
       font-size: 12px;
     }
     .ms-filters select {
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);

@@ -29,6 +29,8 @@ export function toolDetailRenderersStyles(): string {
 
     .tdr-chip {
       ${MARK} font-size: 11px;
+      white-space: normal; /* it holds what a tool was asked, also a whole address */
+      overflow-wrap: anywhere;
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -36,7 +38,7 @@ export function toolDetailRenderersStyles(): string {
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       color: var(--accent-light);
     }
-    .tdr-chip .tdr-chip-type { color: var(--text-dim); font-size: 10px; }
+    .tdr-chip .tdr-chip-type { flex: none; color: var(--text-dim); font-size: 10px; }
     .tdr-chip-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .tdr-chip-warn {
       background: color-mix(in srgb, var(--status-warning) 15%, transparent);

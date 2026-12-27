@@ -133,6 +133,7 @@ export function sumReaderStyles(): string {
     .sum-table-scroll { overflow-x: auto; margin: 0 0 16px; }
     .doc-panel-body .sum-table-scroll table { margin: 0; }
     #sumArticleMain :not(pre) > code { overflow-wrap: anywhere; }
+    @media (max-width: 700px) { #sumArticleMain td > code { overflow-wrap: normal; } } /* a wide table scrolls there */
     .sum-nav-k { font-size: 11px; color: var(--text-soft); }
     .sum-nav-t { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

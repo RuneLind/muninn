@@ -24,7 +24,7 @@ export function renderRetrievalListPage(runs: RetrievalRunRow[]): string {
           <p style="margin-top: 12px;">Run the eval from the CLI:</p>
           <p style="margin-top: 8px;"><code>bun scripts/retrieval-eval.ts</code></p>
         </div>`
-      : `<table class="runs-table">
+      : `<div class="runs-scroll"><table class="runs-table">
           <thead>
             <tr>
               <th>Started</th>
@@ -62,7 +62,7 @@ export function renderRetrievalListPage(runs: RetrievalRunRow[]): string {
               })
               .join("")}
           </tbody>
-        </table>`;
+        </table></div>`;
 
   return `<!DOCTYPE html>
 <html lang="en">

@@ -71,3 +71,4 @@ t=$(mktemp); sed -n '<N>p' src/dashboard/reference/notes.md | fold -s -w 2000 > 
 - The page for a day (`day-bot.ts`, `views/day-page.ts`, `src/today/day.ts`) [trap]
 - The header and its menu (`site-nav.ts`) [trap]
 - The number strip, the marks and the page title (`summary-tiles.ts`, `status-chips.ts`, `shared-styles.ts`)
+- A page on a phone (`shared-styles.ts`, `traces-list.ts`, `logs-page.ts`, `agents-page.ts`) [trap]

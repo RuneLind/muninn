@@ -9,12 +9,13 @@ export function requestProgressStyles(): string {
       overflow: hidden;
       transition: max-height 0.35s ease, padding 0.35s ease, opacity 0.3s ease;
       opacity: 0;
-      padding: 0 24px;
+      padding: 0 var(--phone-side, 24px);
     }
     .request-progress.visible {
       max-height: 400px;
+      overflow-y: auto;
       opacity: 1;
-      padding: 12px 24px;
+      padding: 0 var(--phone-side, 24px) 12px;
     }
     .request-progress.completed {
       border-left: 3px solid var(--status-success);
@@ -23,7 +24,12 @@ export function requestProgressStyles(): string {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 8px;
+      padding: 12px 0 8px;
+      /* Stays when the steps scroll, over the line that marks now. */
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg-panel);
     }
     .rp-header-left {
       display: flex;
@@ -73,22 +79,32 @@ export function requestProgressStyles(): string {
     }
     .rp-wf-row {
       display: grid;
-      grid-template-columns: 140px 1fr;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
       align-items: center;
       gap: 8px;
-      height: 22px;
+      min-height: 22px;
       margin-bottom: 2px;
     }
+    /* A step's name and what it was asked, on two lines where one is too short, left of its bar: a step that runs has a bar to the right edge. */
+    .rp-wf-what {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 8px;
+      padding: 3px 0;
+    }
     .rp-wf-label {
+      flex: none;
+      max-width: 100%;
       font-size: 11px;
       color: var(--text-soft);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-align: right;
     }
     .rp-wf-track {
       position: relative;
+      margin-right: 60px; /* the time after a bar that ends here */
       height: 14px;
       background: rgba(255,255,255,0.02);
       border-radius: 3px;
@@ -125,17 +141,13 @@ export function requestProgressStyles(): string {
       font-size: 10px;
       color: var(--text-dim);
       font-variant-numeric: tabular-nums;
-      width: 50px;
-      text-align: right;
-      flex-shrink: 0;
     }
     .rp-wf-input {
-      font-size: 10px;
-      color: var(--text-faint);
+      font-size: 11px;
+      color: var(--text-dim);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 600px;
     }
 
     /* Now marker */
@@ -174,6 +186,11 @@ export function requestProgressStyles(): string {
     }
     .rp-trace-link:hover {
       text-decoration: underline;
+    }
+    @media (max-width: 700px) {
+      .rp-header { align-items: flex-start; }
+      .rp-header-left, .rp-summary { flex-wrap: wrap; row-gap: 2px; }
+      .rp-wf-row { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 4px; }
     }
   `;
 }
@@ -216,8 +233,11 @@ export function requestProgressScript(): string {
       panel.classList.add('visible');
       panel.classList.toggle('completed', !!progress.completed);
 
-      // Full structural render on SSE events (new tools, phase changes, completion)
+      // Full structural render on SSE events (new tools, phase changes, completion).
+      // One who looks at the newest step goes on seeing it.
+      const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 8;
       renderRpPanel(progress);
+      if (atEnd) panel.scrollTop = panel.scrollHeight;
 
       if (!progress.completed) {
         startRpAnim();
@@ -272,13 +292,15 @@ export function requestProgressScript(): string {
           const metaStyle = 'left:calc(' + rightEdgePct.toFixed(1) + '% + 4px)';
           waterfallHtml +=
             '<div class="rp-wf-row" data-rp-tool="' + i + '">' +
-              '<span class="rp-wf-label" title="' + escapeHtml(t.displayName) + '">' + escapeHtml(t.displayName) + '</span>' +
+              '<div class="rp-wf-what">' +
+                '<span class="rp-wf-label" title="' + escapeHtml(t.displayName) + '">' + escapeHtml(t.displayName) + '</span>' +
+                (inputText ? '<span class="rp-wf-input" title="' + escapeHtml(inputText) + '">' + escapeHtml(inputText) + '</span>' : '') +
+              '</div>' +
               '<div class="rp-wf-track">' +
                 '<div class="' + barClass + '" data-rp-bar style="left:' + leftPct.toFixed(1) + '%;width:' + widthPct.toFixed(1) + '%"></div>' +
                 (!progress.completed ? '<div class="rp-wf-now" data-rp-now style="left:' + (((now - reqStart) / totalDuration) * 100).toFixed(1) + '%"></div>' : '') +
                 '<div class="rp-wf-meta" data-rp-meta style="' + metaStyle + '">' +
                   '<span class="rp-wf-dur" data-rp-dur>' + dur + '</span>' +
-                  (inputText ? '<span class="rp-wf-input" title="' + escapeHtml(inputText) + '">' + escapeHtml(inputText) + '</span>' : '') +
                 '</div>' +
               '</div>' +
             '</div>';

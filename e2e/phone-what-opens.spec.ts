@@ -1,0 +1,314 @@
+/**
+ * What opens on a page, on a phone, on one lying down and on a wide screen: a
+ * run with its steps, the panel of a request that runs, Graph and its panel, a
+ * tool on MCP Debug, and text muninn did not write. The pages themselves are in
+ * `pages-fit-a-phone.spec.ts`.
+ *
+ * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { ADDRESS, LONG_TOOL, NOW, cut, id, missing, openRun, over, serve, shelf, size, step, wheel, words } from "./phone-fixture.ts";
+
+test.beforeEach(async ({ page }) => { await serve(page); });
+
+/** Whether an element is inside the screen, whole. */
+const inSight = (page: Page, selector: string) => page.locator(selector).first().evaluate((e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5; });
+
+for (const width of [320, 390, 701, 844, 1000, 1440]) {
+  test(`an opened run at ${width} px: what a tool was asked is seen, and lies over nothing`, async ({ page }) => {
+    await size(page, width);
+    await openRun(page, 1);
+    expect(await over(page)).toBe(0);
+    expect(await cut(page, ".waterfall-duration"), "each step's time").toEqual([]);
+    const seen = await page.locator("#waterfall").evaluate((el) => {
+      const text = (e: Element) => { const range = document.createRange(); range.selectNodeContents(e); const r = range.getBoundingClientRect(), box = e.getBoundingClientRect(); return new DOMRect(r.x, r.y, Math.min(r.right, box.right) - r.x, r.height); };
+      const others = [...el.querySelectorAll(".waterfall-label, .waterfall-bar, .waterfall-duration")].map((e) => [e.className, e.matches(".waterfall-bar") ? e.getBoundingClientRect() : text(e)] as const);
+      return [...el.querySelectorAll<HTMLElement>(".waterfall-input")].map((e) => {
+        const r = text(e), over = others.filter(([, o]) => Math.min(r.right, o.right) - Math.max(r.left, o.left) > 1 && Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top) > 1);
+        return { asked: e.title.slice(0, 20), enough: r.width >= Math.min(80, e.scrollWidth - 1), over: over.map(([name]) => name) };
+      });
+    });
+    expect(seen).toHaveLength(5);
+    expect(seen).toEqual(seen.map(({ asked }) => ({ asked, enough: true, over: [] })));
+    const [box, list] = await page.evaluate(() => [".waterfall-container", ".trace-table"].map((s) => document.querySelector(s)!.getBoundingClientRect().width));
+    expect(box, "as wide as the list").toBe(list);
+    if (width <= 700) {
+      expect(await page.locator(".waterfall-row").evaluateAll((els) => els.every((e) => e.querySelector(".waterfall-label")!.getBoundingClientRect().bottom <= e.querySelector(".waterfall-bar")!.getBoundingClientRect().top)), "a name over its bar").toBe(true);
+      expect(await cut(page, '.waterfall-label[title*="tide"], .waterfall-label[title*="whole"]')).toEqual([]);
+    }
+  });
+
+  test(`an opened run at ${width} px: a press on step 2 of 20 brings its details into sight and marks it, closing brings it back`, async ({ page }) => {
+    await size(page, width, width === 844 ? 390 : 844);
+    await openRun(page, 2);
+    const second = step(page, "tool_2"), marked = page.locator(".waterfall-row.open");
+    await expect(page.locator(".waterfall-row")).toHaveCount(22);
+    // Beside the letters of its name: neither the bar nor its time.
+    await second.first().locator(".waterfall-label").click({ position: { x: 24, y: 6 } });
+    await expect(page.locator("#spanDetailsTitle")).toContainText("tool_2 ");
+    expect(await inSight(page, "#spanDetailsTitle"), "the details' title").toBe(true);
+    await expect(marked).toHaveCount(1);
+    await expect(marked).toHaveAttribute("data-span-index", "3");
+    expect(await marked.evaluate((e) => getComputedStyle(e).backgroundColor), "the mark is seen").not.toBe("rgba(0, 0, 0, 0)");
+    await page.locator(".span-details-close").click();
+    await expect(page.locator("#spanDetails")).toBeHidden();
+    await expect(marked).toHaveCount(0);
+    expect(await inSight(page, '[data-span-index="3"]'), "the step again").toBe(true);
+  });
+}
+
+test("an opened step with an address of 120 letters pushes no page, and says it whole", async ({ page }) => {
+  await size(page, 390);
+  await openRun(page, 1);
+  await step(page, "read_source").locator(".waterfall-bar-container").click({ position: { x: 5, y: 5 } });
+  await expect(page.locator("#spanDetailsJson")).toContainText(ADDRESS);
+  for (const width of [320, 390, 700, 701, 900, 901, 1100]) {
+    await size(page, width);
+    expect(await over(page), `${width} px`).toBe(0);
+  }
+  await size(page, 390);
+  expect(await cut(page, "#spanDetailsJson .tdr-chip")).toEqual([]);
+});
+
+test("the arrow of a step only folds, and a press that ends a marking opens nothing", async ({ page }) => {
+  await size(page, 1000);
+  await openRun(page, 1);
+  await page.locator(".waterfall-toggle[data-toggle-id]").click();
+  await expect(step(page, "index.fetch")).toBeVisible();
+  await expect(page.locator("#spanDetails")).toBeHidden();
+  const label = (await step(page, "early_tool").locator(".waterfall-label").boundingBox())!, y = label.y + label.height / 2;
+  await page.mouse.move(label.x + 32, y);
+  await page.mouse.down();
+  await page.mouse.move(label.x + 90, y, { steps: 5 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString().length)).toBeGreaterThan(3);
+  await expect(page.locator("#spanDetails")).toBeHidden();
+  await page.mouse.click(label.x + 40, y);
+  await expect(page.locator("#spanDetailsTitle")).toContainText("early_tool");
+  // The mark stays when a step is folded, and is gone in the next run.
+  await page.locator(".waterfall-toggle[data-toggle-id]").click();
+  await expect(step(page, "early_tool")).toHaveClass(/open/);
+  await page.locator(`tr[data-trace="${id(2)}"]`).click();
+  await expect(page.locator(".waterfall-row")).toHaveCount(22);
+  await expect(page.locator(".waterfall-row.open")).toHaveCount(0);
+});
+
+test("the candidates of an opened search keep their heads on a phone and sort at a press", async ({ page }) => {
+  await size(page, 390);
+  await openRun(page, 1);
+  await step(page, "search").first().click();
+  const heads = page.locator(".stt-cands th"), first = page.locator(".stt-cands tbody .stt-title").first();
+  await expect(heads.nth(1)).toBeVisible();
+  await expect(first).toHaveText("Tern");
+  await heads.nth(1).click();
+  await expect(first).toHaveText("Auk");
+  await size(page, 1101);
+  const wide = await heads.nth(2).evaluate((e) => getComputedStyle(e).padding);
+  for (const width of [320, 390, 700, 701, 900, 901, 1100]) {
+    await size(page, width);
+    expect(await over(page), `${width} px`).toBe(0);
+    await expect(heads.nth(2)).toHaveCSS("padding", wide);
+    expect(await page.locator(".stt-cands").evaluate((e: HTMLTableElement) => new Set([...e.rows].map((r) => r.cells[7]!.getBoundingClientRect().left)).size), `${width} px: one column`).toBe(1);
+  }
+});
+
+const did = (i: number, displayName: string, end: number | null = 1_500) => ({ name: "x", displayName, input: JSON.stringify({ query: `every boat that came late to the harbour in winter ${i}` }), startedAt: NOW - 60_000 + i * 3_000, ...(end && { endedAt: NOW - 60_000 + i * 3_000 + end, durationMs: end }) });
+const run = (steps: number) => ({
+  requestId: "r1", botName: "harbourmaster", username: "harbour", userId: "viewer-1", kind: "chat", phase: "calling_claude", connectorLabel: "Claude SDK", model: "claude-opus-5-6", startedAt: NOW - 60_000,
+  tools: Array.from({ length: steps }, (_, i) => did(i, i === 1 ? LONG_TOOL : "search_knowledge (knowledge)", i === steps - 1 ? null : 1_500)),
+});
+/** Opens the page with a run going on. The chat hears of it by its stream. */
+async function runs(page: Page, where: string, steps: number): Promise<void> {
+  if (where === "/chat") {
+    await page.route("**/chat/bots", (r) => r.fulfill({ json: { bots: [{ name: "harbourmaster", showWaterfall: true }], connectors: [] } }));
+    await page.route("**/api/users*", (r) => r.fulfill({ json: { users: [{ userId: "viewer-1", username: "harbour", platform: "web" }] } }));
+    await page.route("**/chat/bot-preferences/**", (r) => r.fulfill({ json: { userId: null } }));
+    await page.route("**/chat/events*", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: request_progress\ndata: ${JSON.stringify(run(steps))}\n\n` }));
+  }
+  await page.goto(where);
+  if (where === "/status") await draw(page, steps);
+  await expect(page.locator(".rp-wf-row").last()).toBeVisible();
+}
+/** Hands Status a run by its own function. The page itself hears no more: the server's «nothing runs» would close the panel. */
+async function draw(page: Page, steps: number): Promise<void> {
+  await page.evaluate((run) => {
+    const w = window as unknown as { updateRequestProgress: (r: object) => void; drawRun?: (r: object) => void };
+    w.drawRun ??= w.updateRequestProgress;
+    w.updateRequestProgress = () => {};
+    w.drawRun(run);
+  }, run(steps));
+  await expect(page.locator(".rp-wf-row")).toHaveCount(steps);
+  // The panel opens over a third of a second.
+  await expect.poll(() => page.locator("#requestProgress").evaluate((e) => e.getAnimations().length)).toBe(0);
+}
+
+for (const where of ["/status", "/chat"]) for (const [width, height] of [[390, 844], [844, 390], [1000, 900], [1280, 900]] as const) {
+  test(`a request that runs, on ${where} at ${width} × ${height}: what each step was asked, and nothing over the seconds`, async ({ page }) => {
+    await size(page, width, height);
+    await runs(page, where, 9);
+    await expect(page.locator(".rp-wf-row")).toHaveCount(9);
+    const steps = await page.locator(".rp-wf-row").evaluateAll((els) => els.map((e) => {
+      const at = (s: string) => e.querySelector(s)!.getBoundingClientRect(), asked = at(".rp-wf-input"), bar = at(".rp-wf-track"), name = at(".rp-wf-label");
+      return {
+        name: e.querySelector(".rp-wf-label")!.textContent!, asked: asked.width, title: e.querySelector<HTMLElement>(".rp-wf-input")!.title,
+        clear: (asked.right <= bar.left || asked.bottom <= bar.top) && (asked.left >= name.right || asked.top >= name.bottom - 1) && at(".rp-wf-dur").right <= document.getElementById("requestProgress")!.getBoundingClientRect().right,
+      };
+    }));
+    for (const [i, s] of steps.entries()) {
+      expect(s.asked, s.name).toBeGreaterThan(s.name === LONG_TOOL ? 60 : 100);
+      expect(s).toMatchObject({ clear: true, title: `every boat that came late to the harbour in winter ${i}` });
+    }
+    if (width === 390) expect(await page.locator(".rp-wf-row").first().evaluate((e) => [e.getBoundingClientRect().left, e.querySelector(".rp-wf-track")!.getBoundingClientRect().left]), "the page's margin, and a bar under its step").toEqual([16, 16]);
+    // One who has just come sees the newest step, whole, under the head.
+    const place = () => page.locator("#requestProgress").evaluate((e) => {
+      const box = e.getBoundingClientRect(), head = e.querySelector(".rp-header")!.getBoundingClientRect(), last = [...e.querySelectorAll(".rp-wf-row")].at(-1)!.getBoundingClientRect();
+      const over: string[] = [];
+      for (let x = head.left + 1; x < head.right; x += 3) {
+        const top = document.elementFromPoint(x, head.top + head.height / 2)!;
+        if (!e.querySelector(".rp-header")!.contains(top)) over.push(top.className);
+      }
+      return { last: last.top >= head.bottom - 1 && last.bottom <= box.bottom + 1, head: Math.abs(head.top - box.top) < 2, over: [...new Set(over)] };
+    });
+    expect(await place()).toEqual({ last: true, head: true, over: [] });
+    for (const at of [0, 7, 14, 21, 28, 60]) {
+      await page.locator("#requestProgress").evaluate((e, at) => { e.scrollTop = at; }, at);
+      expect(await place(), `scrolled by ${at}`).toMatchObject({ head: true, over: [] });
+    }
+  });
+}
+
+test("a request with 15 steps on Status: its panel scrolls, and one who is at the end stays there", async ({ page }) => {
+  await size(page, 390);
+  await runs(page, "/status", 15);
+  const left = () => page.locator("#requestProgress").evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+  expect(await left(), "the newest step first").toBe(0);
+  expect(await page.locator("#requestProgress").evaluate((e) => { const at = e.scrollTop; e.scrollTop = 0; return at; })).toBeGreaterThan(50);
+  await wheel(page, "#requestProgress", 2500);
+  await expect.poll(left, { message: "by the wheel" }).toBe(0);
+  await draw(page, 17);
+  expect(await left(), "at the end").toBe(0);
+  await page.locator("#requestProgress").evaluate((e) => { e.scrollTop = 10; });
+  await draw(page, 19);
+  expect(await page.locator("#requestProgress").evaluate((e) => e.scrollTop), "one who reads further up").toBe(10);
+});
+
+for (const where of ["/status", "/chat"]) {
+  test(`the head of a request on ${where} says on a phone all it says on a wide screen`, async ({ page }) => {
+    await size(page, 1280);
+    await runs(page, where, 2);
+    const wide = await words(page, ".rp-header");
+    expect(wide[0]!.length).toBeGreaterThan(6);
+    await size(page, 390);
+    expect(missing(wide[0]!, (await words(page, ".rp-header"))[0]!)).toEqual([]);
+    await size(page, 320);
+    expect(await over(page)).toBe(0);
+    if (where === "/status") expect(await cut(page, ".rp-header-left > *, .rp-summary > *")).toEqual([]);
+  });
+}
+
+test("Graph is as large as its place, also when the phone is turned, and its last filter can be reached", async ({ page }) => {
+  await size(page, 390);
+  await page.goto("/graph");
+  await expect(page.locator(".cat-chip")).toHaveCount(11);
+  const place = () => page.evaluate(() => { const r = (s: string) => { const { width, height } = document.querySelector(s)!.getBoundingClientRect(); return `${width} × ${height}`; }; return [r("#graph-canvas canvas"), r(".graph-container")]; });
+  for (const [width, height] of [[390, 844], [844, 390], [390, 844]] as const) {
+    await size(page, width, height);
+    await expect.poll(async () => { const [drawing, box] = await place(); return drawing === box && drawing!.startsWith(`${width} `) ? "" : `${drawing} in ${box}`; }, { message: `${width} × ${height}` }).toBe("");
+  }
+  await size(page, 844, 390);
+  await wheel(page, ".graph-controls", 2500);
+  await expect.poll(() => page.locator(".cat-chip").last().evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 6, r.top + r.height / 2)) && r.bottom <= innerHeight; })).toBe(true);
+});
+
+test("Graph's closed panel takes no focus, and the open one is no wider than the screen", async ({ page }) => {
+  await size(page, 320);
+  await page.goto("/graph");
+  await expect(page.locator(".cat-chip").first()).toBeAttached();
+  expect(await page.evaluate(() => {
+    document.getElementById("detail-close")!.focus();
+    return [document.activeElement!.id, document.querySelector(".graph-container")!.scrollLeft];
+  })).toEqual(["", 0]);
+  await page.locator("#detail-panel").evaluate((e) => e.classList.add("open"));
+  await expect.poll(() => page.locator("#detail-panel").evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left >= 0, r.right]; })).toEqual([true, 320]);
+  await page.locator("#detail-close").focus();
+  await expect(page.locator("#detail-close")).toBeFocused();
+});
+
+test("MCP Debug: the chosen tool under the list on a phone, beside it on one lying down, where four tools and more are seen", async ({ page }) => {
+  await size(page, 390);
+  await page.goto("/mcp-debug");
+  await page.locator("#botSelect option", { hasText: "Harbour" }).waitFor({ state: "attached" });
+  await page.locator("#botSelect").selectOption("harbour");
+  await page.locator(".btn-connect").click();
+  await page.locator(".tool-item").first().click();
+  const place = () => page.evaluate(() => {
+    const [list, chosen] = [".left-panel", ".right-panel"].map((s) => document.querySelector(s)!.getBoundingClientRect());
+    const tools = [...document.querySelectorAll(".tool-item")].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= list!.top && r.bottom <= Math.min(list!.bottom, innerHeight); }).length;
+    return { under: chosen!.top >= list!.bottom, width: chosen!.width, list: list!.height, tools };
+  });
+  const upright = await place();
+  expect(upright).toMatchObject({ under: true, width: 390 });
+  expect(upright.list).toBeLessThanOrEqual(844 * 0.45 + 1);
+  await wheel(page, ".left-panel", 5000);
+  await expect.poll(() => page.locator(".tool-item").last().evaluate((e) => e.getBoundingClientRect().bottom <= document.querySelector(".left-panel")!.getBoundingClientRect().bottom)).toBe(true);
+  await size(page, 667, 375);
+  expect((await place()).list, "a small phone lying down").toBe(240);
+  for (const [width, height] of [[844, 390], [701, 844]] as const) {
+    await size(page, width, height);
+    await page.locator(".left-panel").evaluate((e) => { e.scrollTop = 0; });
+    const beside = await place();
+    expect(beside, `${width} px`).toMatchObject({ under: false, width: width - 320 });
+    expect(beside.tools, `${width} px`).toBeGreaterThanOrEqual(4);
+  }
+});
+
+/** Where text muninn did not write is drawn, and how it comes there. */
+const TEXTS: [string, string, (page: Page) => Promise<unknown>][] = [
+  ["a found document", ".doc-content", (page) => page.goto("/search/document/harbour/Boats.md")],
+  ["a summary opened from the shelf", "#docPanelBody", async (page) => { await page.goto("/summaries"); await shelf(page); await page.locator(".recent-item").first().click(); }],
+  ["a summary as it is written", ".summary-area", (page) => copy(page, "/summaries", ".summary-area")],
+  ["an answer of Research", ".answer-body", (page) => copy(page, "/research", ".answer-body")],
+  ["the chat", ".msg-body", (page) => copy(page, "/chat", ".msg-body.web-content")],
+];
+/** The drawn document, in a page's own box for such text. */
+async function copy(page: Page, url: string, selector: string): Promise<void> {
+  await page.goto("/search/document/harbour/Boats.md");
+  await page.locator(".doc-content table").waitFor();
+  const html = await page.locator(".doc-content").innerHTML();
+  await page.goto(url);
+  await page.evaluate(([html, selector]) => {
+    let e = document.querySelector<HTMLElement>(selector!);
+    if (!e) {
+      // In the chat a list of its own: the page draws the real one again when its answers come.
+      const list = document.getElementById("chatMessages")?.cloneNode() as HTMLElement | undefined;
+      if (list) document.getElementById("chatMessages")!.before(list);
+      (list ?? document.querySelector(".page-content")!).insertAdjacentHTML("beforeend", `<div class="msg msg-bot"><div class="${selector!.slice(1).replaceAll(".", " ")}"></div></div>`);
+      e = document.querySelector<HTMLElement>(selector!)!;
+    }
+    e.classList.remove("empty");
+    e.innerHTML = html!;
+    for (let x: HTMLElement | null = e; x; x = x.parentElement) if (getComputedStyle(x).display === "none") x.style.display = "block";
+  }, [html, selector]);
+}
+for (const [name, selector, show] of TEXTS) {
+  test(`an address of 100 letters and a table of five columns fit a phone in ${name}`, async ({ page }) => {
+    await size(page, 390);
+    await show(page);
+    await page.locator(`${selector} table`).waitFor();
+    for (const width of [320, 390]) {
+      await size(page, width);
+      const faults = await page.locator(selector).last().evaluate((box) => {
+        const right = box.getBoundingClientRect().right, table = box.querySelector("table")!, seen = (e: Element) => e.getBoundingClientRect();
+        return [
+          document.documentElement.scrollWidth > document.documentElement.clientWidth && "the page is too wide",
+          box.scrollWidth > box.clientWidth && "its box is too wide",
+          ...[...box.querySelectorAll("p, p > *, h2, table")].filter((e) => seen(e).right > right + 1).map((e) => `${e.tagName} sticks out`),
+          table.scrollWidth > table.clientWidth && getComputedStyle(table).overflowX !== "auto" && "the table's end cannot be reached",
+          table.querySelector("td code")!.getClientRects().length > 1 && "a word in the table is broken",
+          [...table.querySelectorAll("td")].some((e) => seen(e).height > 260) && "a column is squeezed",
+        ].filter(Boolean);
+      });
+      expect(faults, `${width} px`).toEqual([]);
+    }
+  });
+}

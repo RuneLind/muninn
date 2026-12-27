@@ -370,6 +370,15 @@ export function sumCandidatesStyles(): string {
     }
     .candidate-done-shelf:hover { text-decoration: underline; }
     .candidate-done-shelf.static { color: var(--text-dim); cursor: default; }
+    @media (max-width: 700px) {
+      /* The text whole, the buttons under it. */
+      .candidate-item { flex-wrap: wrap; }
+      .candidate-body { flex-basis: calc(100% - 70px); }
+      .candidate-meta { flex-wrap: wrap; row-gap: 2px; }
+      .candidate-actions { margin-left: 66px; }
+      .candidate-body, .candidate-source-badge, .candidate-title, .candidate-done-title { white-space: normal; overflow-wrap: anywhere; }
+      .candidate-source-badge { flex-shrink: 1; }
+    }
   `;
 }
 

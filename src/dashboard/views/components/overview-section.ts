@@ -35,6 +35,7 @@ export function overviewSectionStyles(): string {
       padding: 12px 16px; border-bottom: 1px solid var(--border-primary);
       display: flex; align-items: center; gap: 10px;
     }
+    @media (max-width: 500px) { .home-card-head { flex-wrap: wrap; row-gap: 6px; } }
     .home-card-title {
       ${SECTION_TITLE} white-space: nowrap;
     }
@@ -178,6 +179,13 @@ export function overviewSectionStyles(): string {
       border: 1px solid color-mix(in srgb, var(--status-warning) 15%, transparent);
       height: fit-content; }
     .event-meta { color: var(--text-faint); font-size: 11px; white-space: nowrap; }
+    @media (max-width: 700px) {
+      /* An event's text is a line of its own, under when, what and whose. */
+      .event { flex-wrap: wrap; row-gap: 3px; }
+      .event-main { order: 1; flex: 0 0 100%; }
+      .event-meta { margin-left: auto; }
+      .now-run-name, .un-name2 { white-space: normal; overflow-wrap: anywhere; }
+    }
   `;
 }
 

@@ -143,13 +143,13 @@ test("with forced colours and on paper the strip keeps its lines, and a box its 
   expect(seen).toEqual([[true, true], [true, true], [true, false], [true, false], [false, false]].map(([onTop, dot]) => ({ line: true, onTop, dot })));
 });
 
-type Mark = { cls: string; size: 11 | 12; ink?: string; in?: string; weight?: string; least?: number };
-/** The marks of each page, by the classes its script writes. `in` is the class of the box around one. */
+type Mark = { cls: string; size: 11 | 12; ink?: string; in?: string; weight?: string; least?: number; wrap?: "normal" };
+/** The marks of each page, by the classes its script writes. `in` is the class of the box around one, `wrap` says that one may break: it can hold a whole address. */
 const MARKS: Record<string, Mark[]> = {
   "/traces": [
     { cls: "badge badge-ok", size: 12, ink: "--ink-success" }, { cls: "badge badge-error", size: 12, ink: "--bg-panel" },
     { cls: "badge badge-quiet", size: 12, ink: "--text-muted" }, { cls: "badge badge-unit", size: 12, ink: "--text-muted" },
-    { cls: "stt-chip", size: 11 }, { cls: "stt-badge", size: 11 }, { cls: "tdr-chip", size: 11 },
+    { cls: "stt-chip", size: 11 }, { cls: "stt-badge", size: 11 }, { cls: "tdr-chip", size: 11, wrap: "normal" },
   ],
   "/logs": [
     { cls: "badge badge-info", size: 12, ink: "--ink-success" }, { cls: "badge badge-warning", size: 12, ink: "--ink-warning" },
@@ -217,7 +217,7 @@ for (const [url, marks] of Object.entries(MARKS)) {
         };
       });
       const { color, width, ...shape } = seen;
-      expect(shape, name).toEqual({ padding: "1px 8px", corners: "4px", weight: mark.weight ?? "500", size: `${mark.size}px`, lines: 1.5, spread: "normal", capitals: "none", wrap: "nowrap" });
+      expect(shape, name).toEqual({ padding: "1px 8px", corners: "4px", weight: mark.weight ?? "500", size: `${mark.size}px`, lines: 1.5, spread: "normal", capitals: "none", wrap: mark.wrap ?? "nowrap" });
       if (mark.ink) expect(color, `${name}: its colour`).toBe(await token(page, mark.ink));
       if (mark.least) expect(width, `${name}: its width`).toBe(mark.least);
     }

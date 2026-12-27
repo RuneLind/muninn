@@ -230,21 +230,17 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .sim-chat .request-progress.visible {
       display: block;
-      max-height: 35%;
+      max-height: max(35%, 84px); /* a phone lying down: the head and one whole step */
       overflow: hidden auto;
       padding: 0 16px 8px;
     }
     .sim-chat .rp-header {
-      position: sticky;
-      top: 0;
-      z-index: 1;
-      margin: 0;
       padding: 8px 0;
+      align-items: center;
       gap: 8px;
-      background: var(--bg-panel);
     }
     /* One line at every width: the phase and the seconds change without a frame to measure on. */
-    .sim-chat .rp-header-left { min-width: 0; }
+    .sim-chat .rp-header-left { flex-wrap: nowrap; min-width: 0; }
     .sim-chat .rp-header span { white-space: nowrap; }
     .sim-chat :is(.rp-phase, .rp-user) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .chat-header {
@@ -891,6 +887,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       width: 100%;
       white-space: normal;
     }
+    @media (max-width: 700px) { .web-content table { display: block; overflow-x: auto; } } /* a wide one scrolls by itself */
     .web-content th, .web-content td {
       border: 1px solid var(--border-secondary);
       padding: 5px 8px;

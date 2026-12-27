@@ -16,7 +16,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     ${SHARED_STYLES}
 
     .doc-header {
-      padding: 16px 24px;
+      padding: 16px var(--phone-side, 24px);
       border-bottom: 1px solid var(--border-primary);
       display: flex;
       align-items: center;
@@ -43,7 +43,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     .doc-content {
       max-width: 800px;
       margin: 0 auto;
-      padding: 24px;
+      padding: 24px var(--phone-side, 24px);
       color: var(--text-secondary);
       line-height: 1.7;
       font-size: 15px;

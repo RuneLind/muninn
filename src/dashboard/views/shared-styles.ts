@@ -303,6 +303,10 @@ export const PAGE_TITLE = `font-size: var(--page-title); font-weight: 650; lette
 /** The title of a card or a section. */
 export const SECTION_TITLE = `font-size: 14px; font-weight: 600; color: var(--text-primary);`;
 
+/** A row of a list where a screen is narrow: two lines. What has `order: 1` goes on the second. */
+export const twoLineRow = (row: string) => `${row} { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; padding: 10px 8px; }
+      ${row}::after { content: ""; flex-basis: 100%; }`;
+
 /** Shared CSS for all dashboard pages — base reset, header, and nav */
 export const SHARED_STYLES = `
 ${themeTokenStyles()}
@@ -352,6 +356,12 @@ ${SITE_NAV_STYLES}
 
     :root { --page-title: 24px; }
     @media (max-width: 600px) { :root { --page-title: 20px; } }
+    @media (max-width: 700px) {
+      /* A phone's side margin, the header's own. A page reads it with its own as the fallback. */
+      :root { --phone-side: 16px; }
+      /* An iPhone enlarges the page at a tap on a field with smaller letters, so this goes before a page's own size. */
+      input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select { font-size: 16px !important; }
+    }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -363,7 +373,7 @@ ${SITE_NAV_STYLES}
 
     .error-banner {
       display: none;
-      margin: 0 24px 12px;
+      margin: 0 var(--phone-side, 24px) 12px;
       padding: 12px 16px;
       background: color-mix(in srgb, var(--status-error) 10%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-error) 30%, transparent);

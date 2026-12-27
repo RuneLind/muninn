@@ -72,3 +72,28 @@ test("a hostile step name is escaped in the title", async () => {
   const html = await render([{ ...base, failure: { kind: "failed", own: false, steps: ['"><img src=x>'] } }]);
   expect(html).not.toContain("<img");
 });
+
+/** Each cell of a run's row: its class and the text in it. */
+const cells = (html: string) => [...html.matchAll(/<td(?: class="([^"]*)")?>(.*?)<\/td>/gs)].map((m) => [m[1] ?? "", m[2]!.replace(/<[^>]+>/g, "")]);
+
+test("a run with every value marks no cell as empty; one with none marks each it lacks", async () => {
+  const [full, bare] = (await render([
+    { ...base, username: "ann", attributes: { connector: "claude-sdk", model: "m-1", toolCount: 2, inputTokens: 1200, outputTokens: 30 } },
+    { traceId: "t2", name: "chat", startedAt: Date.now(), durationMs: null, status: "ok", attributes: {} },
+  ])).split("</tr>").map(cells);
+  expect(full!.slice(1)).toEqual([["", "chat"], ["", "jarvis"], ["", "ann"], ["", "Claude SDK (m-1)"], ["", "1.2s"], ["", "ok"], ["", "2 tools"], ["tokens", "1.2k in / 30 out"]]);
+  expect(bare!.slice(1)).toEqual([["", "chat"], ["none", "-"], ["none", "-"], ["none", "-"], ["none", "-"], ["", "ok"], ["none", "-"], ["tokens none", ""]]);
+});
+
+test("one tool is «1 tool», and a run without a model says why in a cell that is not empty", async () => {
+  const [one, quiet] = (await render([{ ...base, attributes: { toolCount: 1 } }, { ...base, attributes: { quietSkips: 1 } }])).split("</tr>").map(cells);
+  expect(one![7]).toEqual(["", "1 tool"]);
+  expect(quiet![4]).toEqual(["", "quiet hours"]);
+});
+
+test("every value of a run is escaped", async () => {
+  const b = "<b>";
+  const html = await render([{ ...base, traceId: b, name: b, botName: b, username: b, status: b, failure: { own: true, kind: "slept", steps: [b] }, attributes: { model: b, connector: b, toolCount: 1 } },
+    { ...base, name: "scheduler_tick", attributes: { workUnits: [b, "a", "c", "d"] } }]);
+  expect(html).not.toContain(b);
+});

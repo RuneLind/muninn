@@ -195,7 +195,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
   <style>
     ${SHARED_STYLES}
 
-    .page-content { max-width: 1100px; margin: 0 auto; padding: 24px; }
+    .page-content { max-width: 1100px; margin: 0 auto; padding: 24px var(--phone-side, 24px); }
     .pm-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
     .pm-head h2 { ${PAGE_TITLE} margin: 0; }
     .pm-sub { color: var(--text-muted); font-size: 13px; margin: 0 0 16px; }
