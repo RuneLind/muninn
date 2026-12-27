@@ -248,7 +248,7 @@ byId("more").addEventListener("click", async () => {
 
 // A card that gets the focus is scrolled clear of the field, whose height goes with the width, the chips and the text size.
 new ResizeObserver(([find]) => {
-  byId("cards").style.setProperty("--find-height", `${(find!.target as HTMLElement).offsetHeight}px`);
+  document.documentElement.style.setProperty("--find-height", `${(find!.target as HTMLElement).offsetHeight}px`);
 }).observe(document.querySelector(".find")!);
 
 field.value = search.q;

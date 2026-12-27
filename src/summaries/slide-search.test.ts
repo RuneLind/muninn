@@ -351,6 +351,21 @@ describe("when two words are the same", () => {
     ["C++20", "C++20"],
     ["C++20", "C++ 20"],
     ["c++", "C++20"],
+    ["c#12", "C#12"],
+    ["c#12", "C# 12"],
+    ["c# 12", "C#12"],
+    ["c#", "C#12"],
+    ["c#", "C# 12"],
+    ["12", "C#12"],
+    ["c#7.3", "C# 7.3"],
+    ["c# 7.3", "C#7.3"],
+    ["f#", "F#7"],
+    ["p#np", "P#NP"],
+    ["np", "P#NP"],
+    ["issue 12", "Issue #12"],
+    ["issue#12", "Issue#12"],
+    ["a#1", "A#1"],
+    ["no.#3", "No.#3"],
     ["GPT4", "GPT 4o"],
     ["notepad++", "Notepad++"],
     ["c", "plan C"],
@@ -378,6 +393,12 @@ describe("when two words are the same", () => {
     ["c++", "C+"],
     ["c#", "C"],
     ["c", "C++"],
+    ["c", "C#12"],
+    ["c 12", "C#12"],
+    ["c#12", "C 12"],
+    ["c#1", "C#12"],
+    ["p#", "P#NP"],
+    ["a 1", "A#1"],
   ])("signs: «%s» does not find «%s»", (q, text) => expect(finds(q, text)).toBe(false));
 
   test("what is typed with a sign comes first where it stands with one, then with a space", () => {
@@ -494,6 +515,34 @@ describe("the order", () => {
     const often = ["a", "b", "c", "d"].map((id) => video(id, "crane"));
     const videos = [...often, video("big-common", [line("crane", 60), line("winch", 30)]), video("big-rare", [line("crane", 30), line("winch", 60)])];
     expect(ids(search(videos, "crane winch"))).toEqual(["big-rare", "big-common"]);
+  });
+
+  /** `row` stands on many slides and `harbour` on few; the first slide of `v` has `harbour` large, the second the row. */
+  const rareAndCommon = (row: string, often = 100) => [
+    video("v", [line("harbour", 80), line(row, 20, 300)], [line("harbour", 20), line(row, 80, 300)]),
+    ...Array.from({ length: often }, (_, i) => video(`row${i}`, row)),
+    ...Array.from({ length: 10 }, (_, i) => video(`harbour${i}`, "harbour")),
+  ];
+
+  test.each([
+    ["on/off harbour", "on off"],
+    ["harbour on/off", "on off"],
+    ["on-off harbour", "on off"],
+    ["kitestring harbour", "kite strings"],
+    ["kite-str harbour", "kite-strings"],
+    ["20/month harbour", "$20/month"],
+  ])("a row that fits only in part is as common as the slides it stands on: «%s»", (q, row) => {
+    expect(search(rareAndCommon(row), q).hits[0]).toMatchObject({ video: { id: "v" }, second: 10 });
+  });
+
+  test("a row twice on one slide does not make it more common", () => {
+    expect(search(rareAndCommon("on off, on off, on off, on off, on off, on off", 1), "on/off harbour").hits[0]).toMatchObject({ video: { id: "v" }, second: 20 });
+  });
+
+  test("a rare row that is whole comes before larger ones that only begin so", () => {
+    const often = Array.from({ length: 50 }, (_, i) => video(`begins${i}`, "self-steering"));
+    const videos = [video("begins", [line("self-steering", 80)]), ...often, video("whole", [line("self-steer", 20)])];
+    expect(ids(search(videos, "self-steer"))[0]).toBe("whole");
   });
 
   test("a misread word comes after the word itself, although it is rare, and only a little", () => {

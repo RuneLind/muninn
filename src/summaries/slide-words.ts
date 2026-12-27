@@ -60,7 +60,7 @@ const AMOUNT =
   `(?:\\s?(trillion|billion|million|thousand|tn|bn|mn|[kmbt])${END}|\\s?(%|per\\s?cent${END})|(\\p{L}{1,3})${END})?` +
   "(?:\\s?(\\p{Sc})(?!\\s?\\d|\\p{L}))?";
 /** An amount, a letter with its sign (`C++`, `C#`), or a word. In `P#NP` the sign is no part of the letter. */
-const TOKEN = new RegExp(`${AMOUNT}|\\p{L}(?:\\+\\+|#(?![\\p{L}\\p{N}]))|\\p{L}(?:[\\p{L}\\p{N}]|(?<=\\d)\\.(?=\\d))*`, "gu");
+const TOKEN = new RegExp(`${AMOUNT}|\\p{L}(?:\\+\\+|#(?!\\p{L}))|\\p{L}(?:[\\p{L}\\p{N}]|(?<=\\d)\\.(?=\\d))*`, "gu");
 const HYPHEN = /^[-‐–−]$/;
 const RANGE = /^\s?[-‐–—−]\s?$/;
 const CAPITAL_UNIT = /\d\s?[MT](?!\p{L})/u;

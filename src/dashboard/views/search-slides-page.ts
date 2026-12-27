@@ -44,6 +44,8 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
 }
 
 const pageStyles = `
+    /* A card with the focus is scrolled clear of the field. Only then: with this room always there, the page jumps when somebody types in the field. */
+    html:has(.card:focus) { scroll-padding-top: calc(var(--find-height) + 12px); }
     .slides { max-width: 1320px; margin: 0 auto; padding: 16px 24px 96px; }
     .slides h2 { font-size: 24px; font-weight: 650; letter-spacing: -.015em; color: var(--text-primary); margin-top: 18px; }
     .lead { font-size: 14px; line-height: 1.5; color: var(--text-muted); margin-top: 4px; }
@@ -63,7 +65,7 @@ const pageStyles = `
     .count { font-size: 14px; color: var(--text-muted); margin: 14px 0 12px; }
     .count b { color: var(--text-primary); }
     .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 26px 20px; }
-    .card { scroll-margin-top: calc(var(--find-height, 0px) + 12px); display: grid; gap: 6px; align-content: start; min-width: 0; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
+    .card { display: grid; gap: 6px; align-content: start; min-width: 0; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
     .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
     .card b { font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--text-primary); }
     .card span { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
@@ -76,6 +78,8 @@ const pageStyles = `
     .shot img { display: block; width: 100%; height: 100%; }
     /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
     .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
+    /* In a low window the browser would keep these in place when more cards come, and go to the end of the page with them. */
+    .more, .elsewhere { overflow-anchor: none; }
     .more { display: block; margin: 28px auto 0; border-radius: 8px; }
     .more[hidden] { display: none; }
     .elsewhere { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--border-secondary); font-size: 14px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }

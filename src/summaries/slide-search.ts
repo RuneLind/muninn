@@ -468,7 +468,8 @@ function find(index: SlideIndex, question: Question): Found {
       const weight = weightOf(fit, Math.max(counts[n]!, spread[readAs[n]!]!));
       each(n, (place) => worth(place, weight));
     }
-    for (const { from, fit } of runs) worth(from, weightOf(fit, 1));
+    const inRows = new Set(runs.map(({ from }) => slideAt[from]!)).size;
+    for (const { from, fit } of runs) worth(from, weightOf(fit, inRows));
     for (let i = 0; i < slides.length; i++) if (holds[i] === k + 1) sum[i]! += best[i]!;
   }
   for (let i = 0; i < slides.length; i++) if (asked.length > 0 && holds[i] === asked.length) scores.set(i, sum[i]!);

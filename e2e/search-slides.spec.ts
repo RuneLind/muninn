@@ -166,6 +166,9 @@ async function watchAnswers(page: Page): Promise<(part: string) => Promise<unkno
   return (part) => page.waitForFunction((part) => (window as unknown as { __read: string[] }).__read.some((url) => url.includes(part)), part);
 }
 
+/** Until the page has been drawn with what has changed: by then it has scrolled and knows how high the field is. */
+const drawn = (page: Page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
 /** The colours of the picture at these points from its top left. */
 async function coloursOf(page: Page, selector: string, points: [number, number][]): Promise<string[]> {
   const png = (await page.locator(selector).first().screenshot()).toString("base64");
@@ -554,6 +557,7 @@ for (const [width, look] of [[1280, ""], [375, ""], [760, "larger text"]] as con
     await expect(cards(page)).toHaveCount(48);
     // The field grows after the page has been drawn.
     if (look) await page.addStyleTag({ content: "#q { font-size: 30px } #chips button { font-size: 30px }" });
+    await drawn(page);
     await cards(page).nth(23).focus();
     const under: string[] = [];
     for (let i = 22; i >= 0; i--) {
@@ -566,6 +570,62 @@ for (const [width, look] of [[1280, ""], [375, ""], [760, "larger text"]] as con
     expect(under).toEqual([]);
   });
 }
+
+test("in a low window a card that does not fit is not hidden more by the field than below the window", async ({ page }) => {
+  await page.setViewportSize({ width: 812, height: 375 });
+  await page.goto(`${BASE}/search/slides`);
+  await expect(cards(page)).toHaveCount(48);
+  await cards(page).nth(12).focus();
+  for (let i = 11; i >= 6; i--) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(cards(page).nth(i)).toBeFocused();
+    const [under, below] = await page.evaluate(() => {
+      const { top, bottom } = document.activeElement!.getBoundingClientRect();
+      return [document.querySelector(".find")!.getBoundingClientRect().bottom - top, bottom - innerHeight];
+    });
+    expect(below!, `card ${i}`).toBeGreaterThan(0);
+    expect(under!, `card ${i}`).toBeLessThanOrEqual(below!);
+  }
+});
+
+for (const width of [1280, 375]) {
+  test(`at ${width} px the page stays where it is when the field or a chip is used far down`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`${BASE}/search/slides`);
+    await expect(cards(page)).toHaveCount(48);
+    await cards(page).nth(8).focus();
+    await page.evaluate(() => scrollTo(0, 400));
+    const stays = async (after: string) => {
+      await drawn(page);
+      expect(await page.evaluate(() => scrollY), after).toBe(400);
+    };
+    await page.keyboard.press("/");
+    await expect(field(page)).toBeFocused();
+    await stays("/");
+    await field(page).pressSequentially(" ");
+    await stays("a letter");
+    await page.keyboard.press("Tab");
+    await expect(chip(page, "All")).toBeFocused();
+    await stays("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(chips(page).nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(cards(page)).not.toHaveCount(48);
+    await expect(chips(page).nth(1)).toBeFocused();
+    await stays("a chip");
+  });
+}
+
+test("in a low window «Show more» leaves the page where it is", async ({ page }) => {
+  await page.setViewportSize({ width: 812, height: 375 });
+  await page.goto(`${BASE}/search/slides?q=quay`);
+  await expect(cards(page)).toHaveCount(48);
+  const end = await page.evaluate(() => (scrollTo(0, document.body.scrollHeight), scrollY));
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(cards(page).nth(48)).toBeFocused();
+  await drawn(page);
+  expect(await page.evaluate(() => scrollY)).toBe(end);
+});
 
 test("nothing found, and the way to the same search in documents and back", async ({ page }) => {
   await page.goto(`${BASE}/search/slides`);
