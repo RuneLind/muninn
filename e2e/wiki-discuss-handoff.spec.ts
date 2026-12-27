@@ -272,7 +272,8 @@ test.describe("Wiki reader: Ask Claude Code", () => {
   });
 
   test("the panel stands right under its button, with the header shown and hidden", async ({ page }) => {
-    for (const width of [1000, 1440]) {
+    // At 700 and 1140 px the bar's tools take a third line, and the button is on it.
+    for (const width of [700, 1140, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await openPage(page, WIKI);
       const btn = page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`), panel = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`);
@@ -283,9 +284,21 @@ test.describe("Wiki reader: Ask Claude Code", () => {
       for (const height of [49, 0]) {
         const [header, b, p] = [await page.locator("body > header").boundingBox(), (await btn.boundingBox())!, (await panel.boundingBox())!];
         const gap = p.y - (b.y + b.height);
-        expect([width, header?.height ?? 0, gap >= 0 && gap <= 4 ? "right under" : `${gap} px`]).toEqual([width, height, "right under"]);
+        expect([width, header?.height ?? 0, gap >= 0 && gap <= 4 ? "right under" : `${gap} px`, width - (p.x + p.width)]).toEqual([width, height, "right under", 24]);
         await page.keyboard.press("Shift+M");
       }
     }
+  });
+
+  test("opened over a selection while its button is not drawn, the panel stands under the bar's second line", async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&lens=overview`);
+    await expect(page.locator(".wiki-article")).toContainText("The night route is unchanged.");
+    await select(page, "The pier opens at six.", 1);
+    await page.locator(`#${SEL_HANDOFF_BTN_ID}`).click();
+    const panel = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`);
+    await expect(panel).toBeVisible();
+    await expect(page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`)).toBeHidden();
+    expect((await panel.boundingBox())!.y).toBe(49 + 79);
   });
 });
