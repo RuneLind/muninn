@@ -27,9 +27,10 @@ const keyOf = ({ source, id }: IndexedVideo) => `${source}/${id}`;
 
 /**
  * Returns the index and the titles for the other route that reads them: there is
- * one of each. The titles of all videos are asked for with the wanted one, as a
- * search does: the wiki is read only for what huginn was asked for, and huginn is
- * asked at most every ten minutes.
+ * one of each. huginn counts as asked for the index's videos too, and nothing
+ * waits for those: the wiki is read only for what huginn was asked for, and huginn
+ * is asked at most every ten minutes, or every minute after an answer that lacks
+ * something.
  */
 export function registerSlideSearchRoutes(app: Hono, config: Config, opts: SlideSearchRouteOptions = {}) {
   const slideIndex = createSlideIndex(opts.framesRoot ?? framesRootDir());
@@ -77,5 +78,5 @@ export function registerSlideSearchRoutes(app: Hono, config: Config, opts: Slide
       hits: cards,
     } satisfies SlideSearchAnswer);
   });
-  return { slideIndex, slideVideos: async (keys: Iterable<string>, since: number) => slideVideos([...keys, ...(await slideIndex()).videos.map(keyOf)], since) };
+  return { slideIndex, slideVideos: (keys: Iterable<string>) => slideVideos(keys, undefined, slideIndex().then(({ videos }) => videos.map(keyOf))) };
 }
