@@ -270,7 +270,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
   </style>
 </head>
 <body>
-  ${renderNav("summaries")}
+  ${renderNav("prompts")}
   <div class="page-content">
     <div class="pm-head">
       <h2>Capture prompts</h2>

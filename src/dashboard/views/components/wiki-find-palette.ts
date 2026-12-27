@@ -7,7 +7,7 @@
  * **The dialog root owns every key pressed inside it.** Its keydown handles the
  * palette's own keys and then stops propagation on EVERY keydown it receives,
  * so none of the reader's document-level shortcuts (`]`, `f`, `g`, `t`, the
- * pane ladder's Escape, the Tools menu's Escape) sees a key typed in the
+ * pane ladder's Escape, the header menu's Escape) sees a key typed in the
  * palette. Native typing and activation are untouched. Capture-phase listeners
  * still run first: the graph card's Escape stands aside under `modalOpen`
  * (the palette is `aria-modal`), and the ref-link peek's is never armed,
@@ -586,7 +586,7 @@ function onRootAuxclick(e: MouseEvent): void {
  * The opening listener, on the document in the bubble phase. `/` opens from
  * the page but types into a text field; ⌘K (Ctrl-K off a Mac) opens from
  * anywhere, a text field included. Both are refused while another dialog or
- * menu is open — the header's Tools menu included, which `modalOpen` cannot
+ * menu is open — the header's menu included, which `modalOpen` cannot
  * see. Keys pressed inside the palette never reach here: its root stops them.
  */
 function onDocumentKeydown(e: KeyboardEvent): void {

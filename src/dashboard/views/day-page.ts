@@ -390,8 +390,6 @@ const STYLES = `
       .day-beside { border-top: 0; margin-top: 0; padding-top: 0; }
     }
     @media (max-width: 720px) {
-      header, .header-left { flex-wrap: wrap; gap: 8px; }
-      header { padding: 10px 16px; }
       .day { display: flex; flex-direction: column; padding: 16px 16px 72px; }
       /* What waits stands right after the lead, not below the news. */
       .day-main, .day-beside { display: contents; }

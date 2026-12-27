@@ -481,7 +481,7 @@ function buildWikiPageCss(): string {
       grid-template-columns: var(--wiki-rail-w, ${RAIL_WIDTH_DEFAULT}px) minmax(0, 1fr) var(--wiki-pane-w, ${PANE_WIDTH_DEFAULT}px);
       gap: 16px;
       padding: 16px 24px;
-      height: calc(100vh - var(--header-h, 63px));
+      height: calc(100vh - var(--header-h));
     }
     /* Atlas needs the full viewport for a useful overview: while the Atlas tab
        is active on the start view the layout collapses to the article column
@@ -2833,7 +2833,7 @@ function buildWikiPageCss(): string {
     /* Standalone HTML explainer rendered in an iframe filling the article pane. */
     .wiki-explainer-frame {
       width: 100%;
-      height: calc(100vh - var(--header-h, 63px) - 137px);
+      height: calc(100vh - var(--header-h) - 137px);
       min-height: 480px;
       border: 1px solid var(--border-primary);
       border-radius: 8px;

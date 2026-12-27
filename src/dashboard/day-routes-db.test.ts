@@ -73,7 +73,8 @@ function app(profile: Profile = "default", role?: "user" | "admin", over: Partia
 }
 const isDay = (html: string) => html.includes('<main class="day">');
 const isOldPage = (html: string) => html.includes('data-section="schedules-watchers"');
-const menu = (html: string) => [...(/<nav>[^]*?<\/nav>/.exec(html)?.[0] ?? "").matchAll(/href="(\/(?:status)?)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+/** The page one is on stands in the row and under «More». */
+const menu = (html: string) => [...new Set([...(/<nav [^]*?<\/nav>/.exec(html)?.[0] ?? "").matchAll(/href="(\/(?:status)?)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`))];
 const seed = async (botName: string, day: string, over: Partial<InsertWikiProposalParams> = {}) => {
   const doc = { collection: "videos", docId: `${botName}/${over.targetPath ?? "a"}`, title: `Saved by ${botName}`, url: "https://example.com/a" };
   const row = await insertWikiProposal({ botName, topicKey: `source:${day}${over.targetPath ?? "a"}`, kind: "source", mode: "create", targetPath: "sources/a.md", draft: "", sourceDocs: [doc], status: "draft", ...over });
@@ -91,7 +92,7 @@ test("auth off, summaries served, and a bot with a wiki: `/` is the day and `/st
   expect([isDay(home), isOldPage(home), isDay(status), isOldPage(status)]).toEqual([true, false, false, true]);
   for (const html of [home, status, renderNav("traces")]) expect(menu(html)).toEqual(["/ Today", "/status Status"]);
   expect(home).toContain('href="/" class="nav-link active"');
-  expect(status).toContain('href="/status" class="nav-link active"');
+  expect(status).toContain('href="/status" class="nav-link nav-current active"');
 });
 
 describe("everywhere else `/` is the old page, `/status` too, and the menu as it was", () => {

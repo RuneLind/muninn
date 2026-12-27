@@ -2078,7 +2078,7 @@ const GRAPH_NODE_SEL = `#${GRAPH_SECTION_ID} [${GRAPH_NODE_ATTR}]`;
  * would never see Escape while the card is open. It stands aside for: an open
  * dialog or menu anywhere (Share, Discuss, the series ★ menu, a native dialog —
  * page-wide, so it also covers a target inside one); the selection menu's
- * bar or right-click menu; the header's Tools menu.
+ * bar or right-click menu; the header's menu.
  */
 function escapeOwnedElsewhere(): boolean {
   return modalOpen(document) || selectionMenuOpen() || navMenuOpen(document);
@@ -2671,8 +2671,11 @@ function staleDeps(): StaleDeps {
 function markUserNav(quiz: boolean): void {
   const link = (name: string) => document.querySelector(`header a[data-user-nav="${name}"]`);
   if (!link("quiz")) return;
-  link("quiz")!.classList.toggle("active", quiz);
-  link("wiki")?.classList.toggle("active", !quiz);
+  for (const [name, on] of [["quiz", quiz], ["wiki", !quiz]] as const) {
+    link(name)?.classList.toggle("active", on);
+    if (on) link(name)?.setAttribute("aria-current", "page");
+    else link(name)?.removeAttribute("aria-current");
+  }
 }
 
 /** What leaving the shown view means, run once by every `enterView` (F22). A

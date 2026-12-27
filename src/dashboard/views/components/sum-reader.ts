@@ -357,7 +357,6 @@ ${[...READER_IMPORTS, ...READER_FUNCTIONS].map((fn) => `    var ${fn.name} = ${f
       var body = lede ? lede.rest : parts.body;
       var tk = readerTakeaways(body);
       var hero = (thumb || pills.length)
-        // A <div>, not a <header>: the shared page styles paint every header.
         ? '<div class="sum-hero" id="sumHero">' + readerThumbHtml(thumb, 'sum-hero-thumb') + readerPillsHtml(pills) + '</div>'
         : '';
       var tldr = lede

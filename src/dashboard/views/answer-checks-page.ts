@@ -4,7 +4,8 @@ import { auditingEnabled } from "../../auth/audit.ts";
 import { authMode } from "../../auth/policy.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { escJsonScript } from "../../utils/escape-html.ts";
-import { SHARED_STYLES, answerChecksLabel, renderNav } from "./shared-styles.ts";
+import { answerChecksLabel } from "./components/site-nav.ts";
+import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 
 export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 

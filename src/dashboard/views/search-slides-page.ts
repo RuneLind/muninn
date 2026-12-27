@@ -36,7 +36,7 @@ export async function renderSearchSlidesPage({ slides }: { slides: boolean }): P
   </style>
 </head>
 <body>
-  ${renderNav("search")}
+  ${renderNav("slides")}
   <main class="slides">
     ${body}
   </main>
