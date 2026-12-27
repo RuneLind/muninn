@@ -87,7 +87,7 @@ test("the number of failed runs opens a list of exactly those runs", async ({ pa
   // A type picked before must not hide a counted run.
   await page.selectOption("#filterName", "watcher:news");
   await expect(rows).toHaveCount(1);
-  await expect(failedButton(page)).toHaveAccessibleName("4 2 because the machine slept Failed runs (24h)");
+  await expect(failedButton(page)).toHaveAccessibleName("Failed runs (24h) 4 2 because the machine slept");
   await failedButton(page).click();
   await expect(rows).toHaveCount(4);
   await expect(page.locator("#filterName")).toHaveValue("");
