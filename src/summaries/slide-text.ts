@@ -166,6 +166,11 @@ export async function loadSlideText(
   return new Map(entries.map(([sec, { lines }]) => [sec, lines]));
 }
 
+/** The same, but it throws when `text.json` or a slide cannot be looked at: what stands there is then not known. */
+export async function loadSlideTextOrThrow(source: FrameSource, id: string, root: string): Promise<Map<number, SlideLine[]>> {
+  return new Map((await loadEntries(source, id, root)).map(([sec, { lines }]) => [sec, lines]));
+}
+
 export interface SlidePicture {
   sec: number;
   path: string;

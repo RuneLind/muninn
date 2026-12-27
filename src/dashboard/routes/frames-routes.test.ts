@@ -166,5 +166,7 @@ describe("registration", () => {
     const paths = new Set(app.routes.map((r) => `${r.method} ${r.path}`));
     expect(paths.has("GET /api/frames/:source/:id/:file")).toBe(true);
     expect(paths.has("GET /api/vimeo/frames/:videoId/:file")).toBe(true);
+    // The search over the slides stands and falls with them.
+    expect(paths.has("GET /api/slides/search")).toBe(true);
   });
 });

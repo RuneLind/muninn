@@ -2,7 +2,8 @@
 import type { SlideLine } from "../summaries/slide-text.ts";
 
 /** What a slide shows. `screen` is a recorded screen full of small text. */
-export type SlideKind = "numbers" | "text" | "little" | "code" | "screen";
+export const SLIDE_KINDS = ["numbers", "text", "little", "code", "screen"] as const;
+export type SlideKind = (typeof SLIDE_KINDS)[number];
 
 const KIND_POINTS: Record<SlideKind, number> = { numbers: 3, text: 2, little: 0, code: 0, screen: -2 };
 

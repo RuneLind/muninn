@@ -4,7 +4,8 @@
  * `src/summaries/frames.ts`: the one-time `migrateLegacyVimeoFramesRoot` at
  * startup, and a capture's `keepReferencedFrames` from then on. The slides'
  * text (`text.json`, `src/summaries/slide-text.ts`) lies in the same folders and
- * is not served.
+ * is not served here; the slide search (`slide-search-routes.ts`) answers with
+ * the line that matched.
  *
  * `GET /api/frames/:source/:id/:file` is the shape every vertical uses.
  * `GET /api/vimeo/frames/:videoId/:file` is an ALIAS over the same root, kept

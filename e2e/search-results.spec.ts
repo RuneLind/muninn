@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 
 /**
@@ -277,9 +279,20 @@ test("Forward returns to the search Back left, and a # link after Back does not 
   expect(asked).toHaveLength(5);
 });
 
-test("when the health check fails the page says so, and neither the button nor Enter searches", async ({ page }) => {
+/** Serves `/search` as a machine with slides has it, or one without: the shared server is started on both kinds. */
+async function serveSearchPage(page: Page, slides: boolean): Promise<void> {
+  const script = `import { renderSearchPage } from "./src/dashboard/views/search-page.ts"; process.stdout.write(await renderSearchPage({ slides: ${slides} }));`;
+  const cwd = path.resolve(new URL(".", import.meta.url).pathname, "..");
+  const body = execFileSync("bun", ["--no-env-file", "-e", script], { cwd, encoding: "utf8" });
+  await page.route((url) => url.pathname === "/search", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
+}
+
+const huginnDown = (page: Page) => page.route("**/api/search/health", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
+
+test("without slides, when the health check fails the page says so, and neither the button nor Enter searches", async ({ page }) => {
   const asked = await stubHuginn(page, { reranked: true });
-  await page.route("**/api/search/health", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
+  await serveSearchPage(page, false);
+  await huginnDown(page);
   await page.goto("/search");
   await expect(page.locator("#errorBanner")).toBeVisible();
   await expect(page.locator("#searchBtn")).toBeDisabled();
@@ -287,6 +300,168 @@ test("when the health check fails the page says so, and neither the button nor E
   await page.waitForTimeout(200);
   expect(asked).toHaveLength(0);
   await expect(page).toHaveURL(/\/search$/);
+});
+
+test("with slides, a search is an ordinary one also when the health check fails", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await serveSearchPage(page, true);
+  await huginnDown(page);
+  await page.route("**/api/slides/search?*", (r) => r.fulfill({ json: { slides: 2, videos: 1 } }));
+  await page.route("**/api/search/search?*", (r) => r.fulfill({ status: 503, json: { error: "Knowledge API unreachable" } }));
+  const button = page.locator("#searchBtn");
+  const results = page.locator("#results");
+  await page.goto("/search");
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await expect(button).toBeEnabled();
+  const steps = await page.evaluate(() => history.length);
+  await button.click();
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+
+  await page.fill("#searchInput", "tide");
+  await button.click();
+  await expect(page).toHaveURL(/\/search\?q=tide$/);
+  await expect(results).toHaveText("Search failed: Knowledge API unreachable");
+  await expect(page.locator("#slidesLine a")).toHaveText("2 slides in 1 video say this too");
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await expect(button).toBeEnabled();
+  await search(page, "quay");
+  await expect(page).toHaveURL(/\/search\?q=quay$/);
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("tide");
+  await expect(results).toHaveText("Search failed: Knowledge API unreachable");
+});
+
+/**
+ * A machine with slides, or one without, and a huginn that can be away: `up` says what the health check, the list of
+ * collections and a search get from now on. `asked` counts them. The answers of one in `held` wait for `release`.
+ */
+async function comingAndGoing(page: Page, { slides = true, up = false }: { slides?: boolean; up?: boolean } = {}) {
+  await stubHuginn(page, { reranked: true });
+  await serveSearchPage(page, slides);
+  await page.route("**/api/slides/search?*", (r) => r.fulfill({ json: { slides: 0, videos: 0 } }));
+  const huginn = { health: up, collections: up, search: up };
+  const asked = { health: 0, collections: 0, search: 0 };
+  const held = new Map<string, () => void>();
+  const holding = new Set<string>();
+  for (const what of ["health", "collections", "search"] as const) {
+    await page.route((url) => url.pathname === `/api/search/${what}`, async (r) => {
+      asked[what]++;
+      const answers = huginn[what];
+      if (holding.delete(what)) await new Promise<void>((done) => held.set(what, done));
+      return answers ? r.fallback() : r.fulfill({ status: 503, json: { error: "Knowledge API unreachable" } });
+    });
+  }
+  return {
+    asked,
+    say: (now: Partial<typeof huginn>) => Object.assign(huginn, now),
+    /** The next one asked for gets what holds when it is asked, but only at `release`. */
+    hold: (what: keyof typeof huginn) => holding.add(what),
+    release: async (what: keyof typeof huginn) => {
+      await expect.poll(() => held.has(what)).toBe(true);
+      const answered = page.waitForResponse((res) => new URL(res.url()).pathname === `/api/search/${what}`);
+      held.get(what)!();
+      await (await answered).finished();
+      // The page has read it once a later answer has come and gone.
+      await page.evaluate(() => fetch("/favicon.svg").then((res) => res.text()));
+    },
+  };
+}
+const redLine = (page: Page) => page.locator("#errorBanner");
+const offered = (page: Page) => page.locator("#filterCollection option").evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value));
+const back = { health: true, collections: true, search: true };
+const away = { health: false, collections: false, search: false };
+
+test("with slides, the first search that huginn answers takes the red line away and brings the collections", async ({ page }) => {
+  const { asked, say } = await comingAndGoing(page);
+  await page.goto("/search?collection=beta");
+  await expect(redLine(page)).toBeVisible();
+  await search(page, "tide");
+  await expect(page.locator("#results")).toHaveText("Search failed: Knowledge API unreachable");
+  await expect(redLine(page)).toBeVisible();
+  expect([await offered(page), await cards(page)]).toEqual([["", "beta"], ["-", "-", "-", "-"]]);
+  expect(asked.collections).toBe(1);
+
+  say(back);
+  await search(page, "quay");
+  await expect(page.locator(".result-card")).toHaveCount(1);
+  await expect(redLine(page)).toBeHidden();
+  await expect.poll(() => cards(page)).toEqual(["1", "1", "0", "0"]);
+  expect(await offered(page)).toEqual(["", "alpha", "beta"]);
+  await expect(page.locator("#filterCollection")).toHaveValue("beta");
+  await page.selectOption("#filterCollection", "alpha");
+
+  // Away once more: the result says it, and what is there stays.
+  say(away);
+  await search(page, "neap");
+  await expect(page.locator("#results")).toHaveText("Search failed: Knowledge API unreachable");
+  await expect(redLine(page)).toBeHidden();
+  expect(await offered(page)).toEqual(["", "alpha", "beta"]);
+  expect(asked).toEqual({ health: 1, collections: 2, search: 3 });
+});
+
+test("with slides, Back to a search that huginn answers now takes the red line away too", async ({ page }) => {
+  const { say } = await comingAndGoing(page);
+  await page.goto("/search?q=tide");
+  await search(page, "quay");
+  await expect(page).toHaveURL(/q=quay$/);
+  await expect(page.locator("#results")).toContainText("Search failed");
+  await expect(redLine(page)).toBeVisible();
+  say(back);
+  await page.goBack();
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await expect(redLine(page)).toBeHidden();
+  await expect.poll(() => offered(page)).toEqual(["", "alpha", "beta"]);
+});
+
+test("with slides, a health check that fails after a search was answered does not bring the red line back", async ({ page }) => {
+  const { say, hold, release } = await comingAndGoing(page);
+  hold("health");
+  await page.goto("/search?q=tide");
+  await expect(page.locator("#results")).toContainText("Search failed");
+  say(back);
+  await search(page, "quay");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await release("health");
+  await expect(redLine(page)).toBeHidden();
+  await expect(page.locator("#searchBtn")).toBeEnabled();
+});
+
+for (const comes of [true, false]) {
+  test(`with slides, the first list of collections ${comes ? "comes" : "fails"} after the second: each is offered once, and the chosen one stays`, async ({ page }) => {
+    const { asked, say, hold, release } = await comingAndGoing(page);
+    say({ collections: comes });
+    hold("collections");
+    await page.goto("/search?collection=beta");
+    await expect(redLine(page)).toBeVisible();
+    await expect.poll(() => asked.collections).toBe(1);
+    say(back);
+    await search(page, "tide");
+    await expect.poll(() => cards(page)).toEqual(["1", "1", "0", "0"]);
+    await page.selectOption("#filterCollection", "alpha");
+    await release("collections");
+    expect(await offered(page)).toEqual(["", "alpha", "beta"]);
+    await expect(page.locator("#filterCollection")).toHaveValue("alpha");
+    await search(page, "quay");
+    await expect(page.locator(".result-card")).toHaveCount(1);
+    expect(asked).toEqual({ health: 1, collections: 2, search: 2 });
+  });
+}
+
+test("without slides, an answered search changes nothing about the red line, the button and the collections", async ({ page }) => {
+  const { asked, say, hold, release } = await comingAndGoing(page, { slides: false });
+  say({ search: true });
+  hold("health");
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await release("health");
+  await expect(redLine(page)).toBeVisible();
+  await expect(page.locator("#searchBtn")).toBeDisabled();
+  await page.evaluate(() => { history.pushState(null, "", "?q=quay"); dispatchEvent(new PopStateEvent("popstate")); });
+  await expect.poll(() => asked.search).toBe(2);
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await expect(redLine(page)).toBeVisible();
+  await expect(page.locator("#searchBtn")).toBeDisabled();
+  expect(asked).toEqual({ health: 1, collections: 1, search: 2 });
 });
 
 test("one collection shows when it was updated in place of the count, and all collections the count again", async ({ page }) => {

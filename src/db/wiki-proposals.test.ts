@@ -61,6 +61,7 @@ import {
   listLiveStaleCheckRows,
   listStaleCheckRowsByChanged,
   supersedeStaleCheckGroup,
+  listSourcePageDocs,
   type InsertWikiProposalParams,
   type WikiProposalStatus,
 } from "./wiki-proposals.ts";
@@ -1347,6 +1348,21 @@ describe("page hashes of a row added with no click", () => {
     expect(await hashesOf(id)).toEqual(["h1", "h2"]);
     expect((await getWikiProposalById(unmarked))!.autoMeta).toBeNull();
   });
+});
+
+test("listSourcePageDocs: the first document of the bot's own source rows, in every status, newest first", async () => {
+  const doc = (title: string) => ({ collection: "youtube-summaries", docId: `ships/${title}.md`, title, url: `https://${title}` });
+  const add = async (topicKey: string, more: Partial<InsertWikiProposalParams>, age: number, status = "applied") => {
+    const row = await insertWikiProposal(makeProposal({ topicKey, kind: "source", sourceDocs: [doc(topicKey), doc("second")], ...more }));
+    await getDb()`UPDATE wiki_proposals SET status = ${status}, created_at = now() - make_interval(days => ${age}) WHERE id = ${row!.id}`;
+  };
+  await add("older", {}, 2);
+  await add("newer", {}, 1, "rejected");
+  await add("concept", { kind: "concept" }, 1);
+  await add("other-bot", { botName: "other" }, 1);
+  await add("other-wiki", { wikiName: "notes" }, 1);
+  await add("no-document", { sourceDocs: [] }, 1);
+  expect((await listSourcePageDocs("jarvis")).map((d) => d.title)).toEqual(["newer", "older"]);
 });
 
 describe("listSourcePagesAdded", () => {

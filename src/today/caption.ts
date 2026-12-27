@@ -1,12 +1,12 @@
-/** The words sent with a save's best slide, as markdown; the page for a day takes its texts and its links from here too. Pure. */
+/** The words sent with a save's best slide, as markdown; the page for a day takes its texts from here too. Pure. */
 import { formatTelegramHtml, stripHtml } from "../bot/telegram-format.ts";
 import { plainText } from "../format/claims.ts";
 import { parseBlocks, type Block } from "../format/markdown-ast.ts";
 import { sentenceBreaks } from "../format/report-top.ts";
-import { formatHms, VIMEO_FRAME_SOURCE } from "../summaries/frames.ts";
+import { formatHms } from "../summaries/frames.ts";
 import { lineText } from "../watchers/alert-digest.ts";
 import { truncateUnits } from "../wiki/ask-chat.ts";
-import { savedVideo, videoKey, type Save, type SavedVideo } from "./saves.ts";
+import { savedVideo, videoKey, watchUrl, type Save } from "./saves.ts";
 
 const MAX_TITLE = 200;
 const MAX_OPENING = 300;
@@ -22,10 +22,6 @@ export function saveCaption({ title, body, video }: Pick<Save, "title" | "body" 
   if (stripHtml(formatTelegramHtml(markdown(texts))) === asWritten) return markdown(texts);
   // A mark that was harmless alone can pair with the title's own, or with one left by a cut.
   return markdown(texts.map((t) => t.replace(/[*~`<>]+|(?<!\w)_+|_+(?!\w)/g, " ").replace(/ +/g, " ").trim()));
-}
-
-export function watchUrl({ source, url }: SavedVideo, second: number): string {
-  return source === VIMEO_FRAME_SOURCE ? `${url}#t=${second}s` : `${url}&t=${second}s`;
 }
 
 /** The video a caption links to, as {@link videoKey}, read back from a stored message. */

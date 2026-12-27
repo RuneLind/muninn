@@ -27,8 +27,8 @@ import { findStories, hasStory, type Embed } from "../watchers/digest-stories.ts
 import { readAlerts } from "../watchers/format-alerts.ts";
 import { addDays } from "../wiki/work-map/theme-digest.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
-import { atWord, firstSentences, opening, watchUrl } from "./caption.ts";
-import { pickBestSave, readPage, savedVideo, titleAndBody, type Save } from "./saves.ts";
+import { atWord, firstSentences, opening } from "./caption.ts";
+import { pickBestSave, readPage, savedVideo, titleAndBody, watchUrl, type Save } from "./saves.ts";
 
 const log = getLog("today", "day");
 
