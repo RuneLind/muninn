@@ -20,7 +20,7 @@ export interface FollowedTheme {
   week: number;
   /** Pages in a normal week, from the 21 days before those; 0 when they have none. */
   normal: number;
-  /** No page in the 21 days before. Said of the map's newest week only: before an older one the map lacks days. */
+  /** No page before the week is known, neither among those the map holds nor in the weeks it has counted. Said of its newest week only. */
   isNew: boolean;
 }
 
@@ -53,15 +53,16 @@ export function followedThemes(map: ThemeMap, pages: Pages, day: string): Follow
   const held = (Date.parse(week) - Date.parse(first)) / DAY_MS;
   if (!madeWithin(MAX_MAP_AGE_DAYS, map, day) || held < MIN_HELD_DAYS) return null;
   const themes = map.efforts
-    .map(({ id, name, pages: own }) => {
+    .map(({ id, name, pages: own, weekly }) => {
       const days = own.map((p) => pages.resolveRelPath(p.id)).map((p) => (p && createdDayOf(p)) ?? "");
       const count = (from: string, to: string) => days.filter((d) => d >= from && d <= to).length;
-      return { id, name: plainText(name), week: count(week, upTo), before: count(first, addDays(week, -1)) };
+      const older = weekly.some((w) => w.count > 0 && addDays(w.start, 6) < week);
+      return { id, name: plainText(name), week: count(week, upTo), before: count(first, addDays(week, -1)), older };
     })
     .filter((t) => t.week + t.before > 0)
     .toSorted((a, b) => b.week - a.week || b.before - a.before)
     .slice(0, MAX_THEMES)
-    .map(({ before, ...theme }) => ({ ...theme, normal: (before / held) * 7, isNew: before === 0 && upTo === lastWhole }));
+    .map(({ before, older, ...theme }) => ({ ...theme, normal: (before / held) * 7, isNew: before === 0 && !older && upTo === lastWhole }));
   return themes.length === 0 ? null : { upTo, themes };
 }
 

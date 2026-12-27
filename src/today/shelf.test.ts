@@ -119,6 +119,19 @@ describe("what is kept", () => {
       expect(w.asked).toHaveLength(2);
     }
   });
+  test("a page loaded long after the first asking gives the timer no negative time", async () => {
+    const w = world({ Lead: lead, Tides: {} });
+    const timers = spyOn(globalThis, "setTimeout");
+    try {
+      for (const wait of [0, 400, 5_000]) {
+        jest.advanceTimersByTime(wait);
+        expect(await now(w.name())).toEqual({ value: "Tides" });
+      }
+      expect(timers.mock.calls.map(([, ms]) => ms)).toEqual([1_000, 600, 0]);
+    } finally {
+      timers.mockRestore();
+    }
+  });
   test("for the day, its lead and its stories: another of them is asked anew", async () => {
     const w = world({ Lead: lead, Better: lead, Tides: {} }, ["Tides"]);
     for (const over of [{}, { lead: "sources/Better.md" }, { day: "2026-06-09" }, { wikiDir: "/other" }, { lead: null, headlines: ["one"] }, { lead: null, headlines: ["two"] }]) {

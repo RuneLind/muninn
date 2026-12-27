@@ -85,6 +85,20 @@ describe("what the owner follows", () => {
     expect(isNew("2026-06-27")).toEqual([[2, 0, true]]);
     expect(isNew("2026-06-26")).toEqual([[2, 0, false]]);
   });
+  // The map of 28 June holds the pages from 1 June, 27 days before it; `weekly` knows of older ones. The counted week begins on the 21st.
+  test.each<[string, [start: string, count: number, partial?: boolean][], boolean]>([
+    ["a page on the 28th day before the map's", [["2026-05-25", 1]], false],
+    ["a page nine weeks back", [["2026-04-20", 1], ["2026-04-27", 0], ["2026-05-25", 0]], false],
+    ["a page in a week that was not counted whole", [["2026-05-25", 1, true]], false],
+    ["no page in any week", [["2026-04-20", 0], ["2026-05-25", 0]], true],
+    ["a week of which nothing is known", [["2026-05-25", 0, true]], true],
+    ["no weeks at all", [], true],
+    ["a week that begins before the counted one and ends in it: its page is the counted one", [["2026-06-15", 1], ["2026-06-22", 0]], true],
+  ])("a theme with one page, in the counted week, and before it %s", (_, weeks, isNew) => {
+    const { map, pages } = world({ Tides: ["2026-06-21"] });
+    map.efforts[0]!.weekly = weeks.map(([start, count, partial]) => ({ week: start, start, count, partial }));
+    expect(followedThemes(map, pages, TODAY)!.themes).toEqual([row(1, 0, isNew)]);
+  });
   test("the most new pages first, then the most before; at most six, and none without either", () => {
     const themes = {
       Quays: ["2026-06-02"], Tides: ["2026-06-27", "2026-06-02"], Lamps: ["2026-06-27", "2026-06-02", "2026-06-03"], Cranes: times("2026-06-26", 3),

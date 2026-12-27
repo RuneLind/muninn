@@ -304,6 +304,31 @@ test("cards stand three in a row only where each is at least 244 px wide", async
   }
 });
 
+test("a number of sources and its word stand on one line, wherever the title before them ends", async ({ page }) => {
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, dayName(0));
+    const seen = await page.getByRole("link", { name: NEEDS[0]!.title }).evaluate((title) => {
+      const item = title.parentElement!;
+      const count = item.lastChild!;
+      const range = document.createRange();
+      const [parted, starts]: [string[], Set<number>] = [[], new Set()];
+      for (let n = 1; n <= 80; n++) {
+        title.textContent = "to ".repeat(n).trim();
+        range.setStart(count, count.textContent!.search(/\d/));
+        range.setEnd(count, count.textContent!.length);
+        const lines = new Set([...range.getClientRects()].map((r) => r.top));
+        if (lines.size > 1 || item.scrollWidth > item.clientWidth) parted.push(`${n} words, ${lines.size} lines`);
+        starts.add(Math.round(range.getBoundingClientRect().left - item.getBoundingClientRect().left));
+      }
+      return { count: count.textContent, parted, starts: starts.size };
+    });
+    expect(seen).toMatchObject({ count: " · 2\u00a0sources", parted: [] });
+    // It stood at many places of the line, so also at its end.
+    expect(seen.starts).toBeGreaterThan(5);
+  }
+});
+
 test("a point where the wiki needs the owner leads to its theme, whose page shows it on the first screen; without a theme to a page", async ({ page }) => {
   for (const [width, height] of [[1440, 900], [375, 812]] as const) {
     await page.setViewportSize({ width, height });

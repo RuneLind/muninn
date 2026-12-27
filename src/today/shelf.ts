@@ -157,7 +157,7 @@ export function createShelf({ search, lastIndex, index, page: textOf }: ShelfSou
       kept.set(key, (entry = { at: Date.now(), pick }));
     }
     // No page waits for the wiki to be read. A search's time runs from when it was asked for: a second page does not wait anew.
-    const left = known ? entry.at + (lead === null ? HEADLINE_WAIT_MS : LEAD_WAIT_MS) - Date.now() : 0;
+    const left = known ? Math.max(0, entry.at + (lead === null ? HEADLINE_WAIT_MS : LEAD_WAIT_MS) - Date.now()) : 0;
     const pick = await inTime(entry.pick, left).catch(() => null);
     if (!pick) return null;
     // Read again for every page: it can have been taken away since, and then the next load looks for another.

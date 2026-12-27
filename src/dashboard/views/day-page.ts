@@ -99,6 +99,8 @@ const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eig
 const word = (n: number) => WORDS[n] ?? String(n);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** For one behind a name: no line ends between the number and its word. */
+const unbroken = (n: number, one: string) => plural(n, one).replace(" ", "\u00a0");
 
 /** "Thursday 25 December", with the year when it is another one than the owner's today. */
 function nameOf(day: string, now: string, weekday: "long" | undefined): string {
@@ -198,7 +200,7 @@ function followsHtml({ follows, now }: Day, { wiki }: DayPlace): string {
 function needsHtml({ needs }: Day, { wiki }: DayPlace): string {
   return needs.length === 0 ? "" : `<section>
       <h2>Where the wiki needs you</h2>
-      <ul>${needs.map(({ title, to, sources }) => `<li>${link("theme" in to ? effortUrl(wiki, to.theme) : crossWikiHref(wiki, to.relPath), title)}${sources === 0 ? "" : ` · ${plural(sources, "source")}`}</li>`).join("")}</ul>
+      <ul>${needs.map(({ title, to, sources }) => `<li>${link("theme" in to ? effortUrl(wiki, to.theme) : crossWikiHref(wiki, to.relPath), title)}${sources === 0 ? "" : ` · ${unbroken(sources, "source")}`}</li>`).join("")}</ul>
     </section>`;
 }
 
@@ -319,7 +321,7 @@ function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
 
 function draftsHtml(drafts: NonNullable<Day["drafts"]>, owner: string): string {
   const all = drafts.reduce((n, d) => n + d.drafts, 0);
-  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${apart(d.name)}»${d.drafts > 1 ? ` (${d.drafts} drafts)` : ""}`).join(", ");
+  const names = drafts.slice(0, MAX_DRAFTS).map((d) => `«${apart(d.name)}»${d.drafts > 1 ? ` (${unbroken(d.drafts, "draft")})` : ""}`).join(", ");
   const more = drafts.length > MAX_DRAFTS ? ` and ${plural(drafts.length - MAX_DRAFTS, "other page")}` : "";
   return `<b>${plural(all, "wiki draft")} to say yes or no to.</b> ${names}${more}.<br><a href="${escAttr(`/wiki/gardener?bot=${encodeURIComponent(owner)}`)}">Open the drafts</a>`;
 }

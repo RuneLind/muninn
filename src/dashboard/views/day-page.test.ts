@@ -186,7 +186,7 @@ describe("what waits", () => {
     const h = html({ drafts: [{ name: rtl, drafts: 2 }], ...alerts({ urgent: [{ sender: rtl, text: "Storm" }], mails: [{ sender: "Ann", text: rtl }, { sender: "", text: rtl }], others: [{ from: rtl, text: "Two pages" }] }) });
     expect(h).toContain(`<b class="day-urgent">Urgent.</b> <b><bdi>${rtl}</bdi>.</b> <bdi>Storm</bdi></li>`);
     expect(h).toContain(`<li><b><bdi>Ann</bdi>.</b> <bdi>${rtl}</bdi></li><li><bdi>${rtl}</bdi></li><li><b><bdi>${rtl}</bdi>.</b> <bdi>Two pages</bdi></li>`);
-    expect(h).toContain(`«<bdi>${rtl}</bdi>» (2 drafts).`);
+    expect(h).toContain(`«<bdi>${rtl}</bdi>» (2\u00a0drafts).`);
   });
   test("what could not be read is said, and the rest stands", () => {
     expect(waits({ drafts: null, ...alerts({ failedRuns: 1 }) })).toEqual(["The drafts that wait could not be read.", "1 mail about failed test runs."]);
@@ -300,7 +300,7 @@ describe("beside the day", () => {
   test("where the wiki needs the owner: a link to the theme, or else to a page, and how many sources", () => {
     const needs = [{ title: "Tides differ", to: { theme: "a b" }, sources: 4 }, { title: "No page for lamps", to: { relPath: "sources/Lamps.md" }, sources: 1 }, { title: "Old", to: { relPath: "a.md" }, sources: 0 }];
     const h = html({ needs, ...follows({ ...theme, id: "a b" }) });
-    expect(/needs you<\/h2>\s*<ul>([^]*?)<\/ul>/.exec(h)![1]).toBe('<li><a href="/wiki?wiki=harbour&amp;effort=a%20b">Tides differ</a> · 4 sources</li><li><a href="/wiki?wiki=harbour&amp;relPath=sources%2FLamps.md">No page for lamps</a> · 1 source</li><li><a href="/wiki?wiki=harbour&amp;relPath=a.md">Old</a></li>');
+    expect(/needs you<\/h2>\s*<ul>([^]*?)<\/ul>/.exec(h)![1]).toBe('<li><a href="/wiki?wiki=harbour&amp;effort=a%20b">Tides differ</a> · 4\u00a0sources</li><li><a href="/wiki?wiki=harbour&amp;relPath=sources%2FLamps.md">No page for lamps</a> · 1\u00a0source</li><li><a href="/wiki?wiki=harbour&amp;relPath=a.md">Old</a></li>');
     // The same address as in «What you follow».
     expect(hrefs(h).filter((x) => x.includes("effort="))).toEqual(Array(2).fill("/wiki?wiki=harbour&amp;effort=a%20b"));
     expect(html({})).not.toContain("needs you");
