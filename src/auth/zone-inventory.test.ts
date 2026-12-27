@@ -8,11 +8,18 @@ import {
   type ZoneDisposition,
 } from "./zone-inventory.ts";
 import { decideZone, inPathList, OPEN_ZONE_PATHS, USER_ZONE_PATHS } from "./zones.ts";
+import { setHomeShowsDay } from "../dashboard/home-day.ts";
 
 const FIXTURE = "src/auth/chat-page-zone-inventory.txt";
 
 const rows = parseZoneInventory(await readFile(FIXTURE, "utf8"));
-const urls = await chatPageUrls();
+// The menu links to /status only where `/` shows the day. Making the dashboard's routes decides that for the
+// whole process, and another test file may have done so. So the list takes the page both ways.
+const urls = new Set<string>();
+for (const day of [true, false]) {
+  setHomeShowsDay(() => day);
+  for (const url of await chatPageUrls()) urls.add(url);
+}
 
 describe("extractSameOriginUrls", () => {
   test("a regex flag right after a quote is NOT a URL", () => {

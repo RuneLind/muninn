@@ -1,5 +1,5 @@
 /**
- * The numbers and the Activity list of the dashboard's first page (`/`).
+ * The numbers and the Activity list of the status page (`/status`).
  *
  * The page is inline scripts over two sources that say the same thing twice:
  * its own reads (`/api/stats`, `/api/activity`) and the live stream's opening
@@ -106,13 +106,16 @@ test.beforeAll(async () => {
   await sql`INSERT INTO haiku_usage (source, bot_name, input_tokens, output_tokens, created_at) VALUES
     ('memory', ${MILL}, 100000, 100000, now()),
     ('watcher-email', ${MILL}, 900000, 100000, now())`;
-  const event = (bot: string, type: string, text: string, secondsAgo: number) => sql!`
-    INSERT INTO activity_log (type, bot_name, text, created_at) VALUES (${type}, ${bot}, ${text}, now() - make_interval(secs => ${secondsAgo}))`;
-  await event(HARBOUR, "message_in", "Harbour one", 50);
-  await event(MEADOW, "system", "Meadow one", 40);
-  await event(HARBOUR, "message_out", "Harbour two", 30);
-  await event(MEADOW, "message_in", "Meadow two", 20);
-  await event(HARBOUR, "system", "Harbour three", 10);
+  // The page shows the 50 newest events of all bots: were these older, the rows that the spec before this
+  // one has just written would push them out. The time is this machine's, as for the server's own events.
+  const written = Date.now();
+  const event = (bot: string, type: string, text: string, msAgo: number) => sql!`
+    INSERT INTO activity_log (type, bot_name, text, created_at) VALUES (${type}, ${bot}, ${text}, ${new Date(written - msAgo)})`;
+  await event(HARBOUR, "message_in", "Harbour one", 5);
+  await event(MEADOW, "system", "Meadow one", 4);
+  await event(HARBOUR, "message_out", "Harbour two", 3);
+  await event(MEADOW, "message_in", "Meadow two", 2);
+  await event(HARBOUR, "system", "Harbour three", 1);
   await start();
 });
 
@@ -140,7 +143,7 @@ const list = (page: Page) => page.locator("#feed .event-text").allTextContents()
 async function open(page: Page, bot = ""): Promise<void> {
   await page.route("**/api/bots", (route) => route.fulfill({ json: { bots: BOTS } }));
   await page.addInitScript((b) => localStorage.setItem("muninn-selected-bot", b), bot);
-  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/status`);
 }
 
 /** Waits until the page has put its own answers on the page: it asks for `/api/attention` right after. */
@@ -203,6 +206,9 @@ async function statsReads(page: Page): Promise<Route[]> {
   await page.route("**/api/stats*", (route) => void reads.push(route));
   return reads;
 }
+
+/** Holds the live stream: its first event makes the page read once more, 3 seconds later. Call before `open`. */
+const withoutLive = (page: Page) => page.route("**/api/events", () => {});
 
 const FAILED = { status: 500, json: { error: "Failed to fetch stats" } };
 /** A good answer whose every number is `n`. */
@@ -376,6 +382,7 @@ test("a turn while the list is being filled again stays on top of the older even
 });
 
 test("a bot that is no longer chosen puts nothing on the page", async ({ page }) => {
+  await withoutLive(page);
   await drawn(page, () => open(page, QUIET));
   const late = await hold(page, `**/api/stats?bot=${HARBOUR}`, true);
   const next = await hold(page, `**/api/stats?bot=${MEADOW}`);
@@ -446,6 +453,7 @@ test("a chat turn's live updates are gathered into one read, and an older answer
 });
 
 test("a failed read of the numbers changes nothing, and an older good answer after it is still drawn", async ({ page }) => {
+  await withoutLive(page);
   const reads = await statsReads(page);
   await open(page, HARBOUR);
   await expect.poll(() => reads.length).toBe(1);
@@ -462,6 +470,7 @@ test("a failed read of the numbers changes nothing, and an older good answer aft
 });
 
 test("a bot whose numbers cannot be read shows «–» and no chart, not the earlier bot's, and the other panels are filled", async ({ page }) => {
+  await withoutLive(page);
   const { there } = await charts(page);
   const thrown: string[] = [];
   page.on("pageerror", (err) => thrown.push(err.message));
@@ -595,6 +604,7 @@ test("the tiles take three rows on a phone", async ({ page }) => {
 });
 
 test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {
+  await withoutLive(page);
   const reads = await statsReads(page);
   await open(page, HARBOUR);
   await pill(page, MEADOW).click();
@@ -742,7 +752,7 @@ test("one bot chosen twice: the first load's answers fill the panels when the se
   await pill(page, HARBOUR).click();
   await drawn(page, users.release);
   await expect(page.locator("#usersCount")).toHaveText("1");
-  expect(await list(page)).toEqual(harbour);
+  await expect.poll(() => list(page)).toEqual(harbour);
 });
 
 test("a restart of muninn while the page is open adds no event again", async ({ page }) => {

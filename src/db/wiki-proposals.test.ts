@@ -14,6 +14,7 @@ import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import {
   insertWikiProposal,
+  listSourcePagesAdded,
   getWikiProposalById,
   listWikiProposalsByStatus,
   listAllWikiProposals,
@@ -1345,5 +1346,48 @@ describe("page hashes of a row added with no click", () => {
     await addAutoPageHash("jarvis", PAGE, "h1", "h2");
     expect(await hashesOf(id)).toEqual(["h1", "h2"]);
     expect((await getWikiProposalById(unmarked))!.autoMeta).toBeNull();
+  });
+});
+
+describe("listSourcePagesAdded", () => {
+  const day = (d: number) => Date.UTC(2026, 5, 1) + d * 86_400_000;
+  const bot = makeProposal().botName;
+  const seed = async (name: string, status: WikiProposalStatus, saved: number, added: number | null, over: Partial<InsertWikiProposalParams> = {}) => {
+    const row = (await insertWikiProposal(makeProposal({
+      topicKey: `day-${name}`, targetPath: `sources/${name}.md`, kind: "source", mode: "create", status,
+      sourceDocs: [{ collection: "videos", docId: name, title: name, url: "https://example.com" }], ...over,
+    })))!;
+    await getDb()`UPDATE wiki_proposals SET created_at = ${new Date(day(saved))}, resolved_at = ${added === null ? null : new Date(day(added))} WHERE id = ${row.id}`;
+  };
+  const names = async (by?: "added" | "saved", from = 9) => (await listSourcePagesAdded(bot, day(from), day(from + 1), by)).map((r) => [r.targetPath.slice(8, -3), r.status, Math.round((r.addedAt - day(0)) / 8_640_000) / 10]);
+
+  test("by when a page was added, or by when it was saved, then also what has no page", async () => {
+    await seed("both", "applied", 9.5, 9.6);
+    await seed("saved-before", "applied", 5, 9.2);
+    await seed("added-after", "applied", 9.1, 12);
+    await seed("waits", "draft", 9, null);
+    await seed("refused", "rejected", 9.3, 9.4);
+    await seed("next-day", "draft", 10, null);
+    await seed("a-topic", "applied", 9.5, 9.5, { kind: "concept", targetPath: "concepts/a-topic.md" });
+    await seed("in-another-wiki", "applied", 9.5, 9.5, { wikiName: "meadow" });
+    expect(await names()).toEqual([["both", "applied", 9.6], ["saved-before", "applied", 9.2]]);
+    expect(await names("saved")).toEqual([["both", "applied", 9.5], ["refused", "rejected", 9.3], ["added-after", "applied", 9.1], ["waits", "draft", 9]]);
+  });
+
+  test("a document drafted again is one save, on its first day, with the page it has now", async () => {
+    const doc = (docId: string, collection = "videos") => ({ sourceDocs: [{ collection, docId, title: "", url: "https://example.com" }] });
+    await seed("crane-stale", "stale", 9.1, 9.9, doc("crane"));
+    await seed("crane-page", "applied", 12.1, 12.2, doc("crane"));
+    await seed("tide-page", "applied", 9.2, 9.3, doc("tide"));
+    await seed("tide-refused", "rejected", 12.3, 12.4, doc("tide"));
+    await seed("lamp-first", "rejected", 9.3, 9.4, doc("lamp"));
+    await seed("lamp-second", "draft", 12.5, null, doc("lamp"));
+    await seed("other-crane", "applied", 12.6, 12.7, doc("crane", "articles"));
+    await seed("no-document", "draft", 9.4, null, { sourceDocs: [] });
+    await seed("nor-this", "draft", 9.5, null, { sourceDocs: [] });
+    expect(await names("saved")).toEqual([
+      ["nor-this", "draft", 9.5], ["no-document", "draft", 9.4], ["lamp-second", "draft", 9.3], ["tide-page", "applied", 9.2], ["crane-page", "applied", 9.1],
+    ]);
+    expect(await names("saved", 12)).toEqual([["other-crane", "applied", 12.6]]);
   });
 });

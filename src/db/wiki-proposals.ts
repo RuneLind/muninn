@@ -1142,21 +1142,28 @@ export async function listOtherRowsForAutoAdd(botName: string, excludeId: string
 export interface AddedSourcePage {
   targetPath: string;
   doc: WikiProposalSourceDoc | null;
+  /** With `by: "saved"`, when it was first saved. */
   addedAt: number;
+  status: WikiProposalStatus;
 }
 
 /** The source pages added to the bot's own wiki from `from` up to `to`, newest first. A page that was
- *  undone is not `applied` any more. */
-export async function listSourcePagesAdded(botName: string, from: number, to: number): Promise<AddedSourcePage[]> {
+ *  undone is not `applied` any more. With `by: "saved"` it is the documents first saved in that time
+ *  instead, each once with the page it has now, also one that has none: its draft waits or was refused. */
+export async function listSourcePagesAdded(botName: string, from: number, to: number, by: "added" | "saved" = "added"): Promise<AddedSourcePage[]> {
   const sql = getDb();
+  const pages = sql`bot_name = ${botName} AND wiki_name IS NULL AND kind = 'source' AND mode = 'create'`;
+  // A draft that was refused or went stale is often written again on a later day, in a row of its own.
+  const document = sql`source_docs->0->>'collection', COALESCE(source_docs->0->>'docId', target_path)`;
+  const found = by === "saved"
+    ? sql`SELECT DISTINCT ON (${document}) target_path, source_docs, status, MIN(created_at) OVER (PARTITION BY ${document}) AS at
+          FROM wiki_proposals WHERE ${pages} ORDER BY ${document}, status = 'applied' DESC, created_at DESC`
+    : sql`SELECT target_path, source_docs, status, resolved_at AS at FROM wiki_proposals WHERE ${pages} AND status = 'applied'`;
   const rows = await sql`
-    SELECT target_path, source_docs->0 AS doc, resolved_at FROM wiki_proposals
-    WHERE bot_name = ${botName} AND wiki_name IS NULL
-      AND kind = 'source' AND mode = 'create' AND status = 'applied'
-      AND resolved_at >= ${new Date(from)} AND resolved_at < ${new Date(to)}
-    ORDER BY resolved_at DESC
+    SELECT target_path, source_docs->0 AS doc, status, at FROM (${found}) found
+    WHERE at >= ${new Date(from)} AND at < ${new Date(to)} ORDER BY at DESC
   `;
-  return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.resolved_at).getTime() }));
+  return rows.map((r) => ({ targetPath: r.target_path, doc: r.doc ?? null, addedAt: new Date(r.at).getTime(), status: r.status }));
 }
 
 /** CAS `draft → approved` with no click: the claim and the mark are one

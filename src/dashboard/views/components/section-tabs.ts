@@ -52,6 +52,9 @@ const DASHBOARD_TABS: SectionTabsConfig = {
   padded: true,
 };
 
+/** The names that can stand after `#` in the main dashboard's address. */
+export const DASHBOARD_SECTIONS: readonly string[] = DASHBOARD_TABS.tabs.map((t) => t.id);
+
 export function sectionTabsStyles(config: SectionTabsConfig = DASHBOARD_TABS): string {
   const sel = config.contentSelector ?? ".section-content";
   const padX = config.padded === false ? "0" : "24px";

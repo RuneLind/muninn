@@ -1,4 +1,4 @@
-/** The words sent with a save's best slide, as markdown. Pure. */
+/** The words sent with a save's best slide, as markdown; the page for a day takes its texts and its links from here too. Pure. */
 import { formatTelegramHtml, stripHtml } from "../bot/telegram-format.ts";
 import { plainText } from "../format/claims.ts";
 import { parseBlocks, type Block } from "../format/markdown-ast.ts";
@@ -24,7 +24,7 @@ export function saveCaption({ title, body, video }: Pick<Save, "title" | "body" 
   return markdown(texts.map((t) => t.replace(/[*~`<>]+|(?<!\w)_+|_+(?!\w)/g, " ").replace(/ +/g, " ").trim()));
 }
 
-function watchUrl({ source, url }: SavedVideo, second: number): string {
+export function watchUrl({ source, url }: SavedVideo, second: number): string {
   return source === VIMEO_FRAME_SOURCE ? `${url}#t=${second}s` : `${url}&t=${second}s`;
 }
 
@@ -35,7 +35,7 @@ export function captionVideoKey(markdown: string): string | null {
 }
 
 /** The page's first paragraph with words in it, also one inside a component. */
-function opening(blocks: readonly Block[]): string {
+export function opening(blocks: readonly Block[]): string {
   for (const block of blocks) {
     const texts = block.type === "text" ? block.lines.join("\n").split(/\n\s*\n/).map((p) => plainText(p)) : block.type === "component" ? [opening(block.children)] : [];
     const found = texts.find((t) => /\p{L}/u.test(t));
@@ -48,14 +48,14 @@ function opening(blocks: readonly Block[]): string {
 const INITIAL = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*$/u;
 
 /** As many whole sentences as there is room for; a first one that is longer is cut. */
-function firstSentences(text: string): string {
-  if (text.length <= MAX_OPENING) return text;
+export function firstSentences(text: string, max = MAX_OPENING): string {
+  if (text.length <= max) return text;
   const isEnd = (at: number) => !INITIAL.test(text.slice(0, at)) && !(/\bNo\.$/.test(text.slice(0, at)) && /^\s*\d/.test(text.slice(at)));
-  const end = sentenceBreaks(text).findLast((at) => at <= MAX_OPENING && isEnd(at));
-  return end === undefined ? atWord(text, MAX_OPENING) : text.slice(0, end);
+  const end = sentenceBreaks(text).findLast((at) => at <= max && isEnd(at));
+  return end === undefined ? atWord(text, max) : text.slice(0, end);
 }
 
-function atWord(text: string, max: number): string {
+export function atWord(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = truncateUnits(text, max - 1);
   return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : undefined).replace(/[\s,;:–—-]+$/, "")}…`;

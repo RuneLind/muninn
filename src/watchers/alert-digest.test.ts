@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { formatTelegramHtml, formatTelegramHtmlChunks, stripHtml, visibleLength } from "../bot/telegram-format.ts";
 import { formatWebHtml } from "../web/web-format.ts";
-import { buildAlertDigest, type DigestAlert, type DigestInput } from "./alert-digest.ts";
+import { buildAlertDigest, countPosts, type DigestAlert, type DigestInput } from "./alert-digest.ts";
 
 const SLOT = Date.UTC(2026, 0, 15, 12, 0); // 13:00 in Oslo
 let nextId = 1;
@@ -340,6 +340,13 @@ describe("buildAlertDigest: stories", () => {
     const { html, placements } = digest([a, b, c, d], { stories: [{ posts: [a, b, c], told: false }, { posts: [d], told: false }] });
     expect(html).toEndWith('<b>X</b>\n• <a href="https://example.com/p/2">Post 2</a> (3 posts)\n• <a href="https://example.com/p/4">Post 4</a>');
     expect(placements).toEqual(["repeat", "line", "repeat", "line"]);
+  });
+
+  test("a post that two watchers found is one post, however its link is written", () => {
+    const [a, again, b] = [post(1, { score: 0.9 }), post(1, { headline: "In other words", url: "http://www.example.com/p/1/?utm_source=x" }), post(2)];
+    expect(digest([a, again], { stories: [{ posts: [a, again], told: false }] }).html).toEndWith('<b>X</b>\n• <a href="https://example.com/p/1">Post 1</a>');
+    expect(digest([a, again, b], { stories: [{ posts: [a, again, b], told: false }] }).html).toEndWith('Post 1</a> (2 posts)');
+    expect(countPosts([post(3, { url: null }), post(4, { url: null })])).toBe(2);
   });
 
   test("a story told before is left out and counted once, on the last line", () => {
