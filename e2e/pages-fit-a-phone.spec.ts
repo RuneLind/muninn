@@ -286,8 +286,13 @@ for (const where of ["/status", "/chat"]) {
     await page.route("**/chat/bot-preferences/**", (r) => r.fulfill({ json: { userId: null } }));
     await page.route("**/chat/events*", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: request_progress\ndata: ${JSON.stringify(RUN)}\n\n` }));
     await page.goto(where);
-    // The dashboard's stream is shared between tabs, so the frame is handed to the page's own function there.
-    if (where === "/status") await page.evaluate((run) => (window as unknown as { updateRequestProgress: (r: object) => void }).updateRequestProgress(run), RUN);
+    // The dashboard's stream is shared between tabs, so the frame is handed to the page's own function there,
+    // which then hears no more: the server's own «nothing runs» would close the panel.
+    if (where === "/status") await page.evaluate((run) => {
+      const w = window as unknown as { updateRequestProgress: (r: object) => void };
+      w.updateRequestProgress(run);
+      w.updateRequestProgress = () => {};
+    }, RUN);
     const steps = page.locator(".rp-wf-row");
     await expect(steps).toHaveCount(2);
     for (const width of [390, 1440]) {
