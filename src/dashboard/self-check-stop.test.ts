@@ -269,20 +269,27 @@ describe("after a stop", () => {
 });
 
 describe("after an item's deadline", () => {
-  test("openai-compat: no model request is sent once the item is answered", async () => {
-    limits({ modelMs: 200, mcpMs: 300 });
-    instance({ alfa: { model: "ok-chat", mcp: SLOW_START } });
-    expect(item(await run(), "chat-model")).toMatchObject({ status: "failed", detail: expect.stringMatching(/^No answer/) });
-    await Bun.sleep(250);
-    expect(calls).toEqual(["google/helper"]);
-  });
+  test("openai-compat: the login and the request together have the model's own time, and end with it", async () => {
+    limits({ modelMs: 300, mcpMs: 3_000 });
+    instance({ alfa: { model: "hang-chat" } });
+    const hangs = item(await run(), "chat-model");
+    expect(hangs).toMatchObject({ status: "failed", detail: "No answer before the time limit." });
+    expect(hangs.durationMs).toBeLessThan(1_000);
+    await until(() => dropped.includes("hang-chat"), 500);
 
-  test("openai-compat: the tool server it was still waiting for ends too", async () => {
-    limits({ modelMs: 300, mcpMs: 5_000 });
-    instance({ alfa: { model: "ok-chat", mcp: SLOW_START } });
-    void run();
-    await until(() => children().length === 2);
-    await until(() => children().length === 1, 1_500); // the mcp-server item has more time
+    process.env.HAIKU_BACKEND = "anthropic";
+    helperMs = 3_000; // the chat model's too, on Vertex
+    instance({ alfa: { model: "google/chat", config: { baseUrl: "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi" } } });
+    for (const tokenMs of [800, 2_500]) {
+      vertexTokens.invalidate((await vertexTokens.acquire()).generation);
+      limits({ modelMs: 1_000, mcpMs: 3_000 });
+      token = Bun.sleep(tokenMs);
+      const waits = item(await run(), "chat-model");
+      await token;
+      token = undefined;
+      expect(waits).toMatchObject({ status: "failed", detail: "No answer before the time limit." });
+      expect(waits.durationMs).toBeLessThan(1_500);
+    }
   });
 
   test("claude-cli: the whole process group ends, SIGTERM ignored or not, and until then only this item is held back", async () => {
@@ -345,7 +352,7 @@ test("a stuck item holds back itself and nothing else", async () => {
     broken = true;
     for (let i = 0; i < 3; i++) {
       const later = await run();
-      expect([item(later, "chat-model").detail, item(later, "migrations")]).toMatchObject(["The service answered HTTP 500.", { status: "failed", detail: HELD }]);
+      expect([item(later, "chat-model").detail, item(later, "migrations")]).toMatchObject(["The service answered HTTP 500. This was one try; a chat turn tries again after this failure.", { status: "failed", detail: HELD }]);
     }
     expect(await waiting()).toBe(1);
   } finally {

@@ -4,7 +4,7 @@
  * under `MUNINN_BOTS_DIR`; the helper model's Vertex host and the metadata
  * server's token are answered by a `fetch` stub.
  */
-import { ModelCallError } from "../ai/connectors/openai-compat-errors.ts";
+import { ModelCallError, OpenAiCompatHttpError } from "../ai/connectors/openai-compat-errors.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { Hono } from "hono";
 import { executePrompt } from "../ai/connectors/openai-compat.ts";
 import { __testing as toolCache, loadToolsForBot } from "../ai/connectors/openai-compat-tools.ts";
+import { asksAgain, retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { disconnectAll, isConnected } from "../ai/mcp-tool-caller.ts";
 import { vertexTokens } from "../ai/vertex-access.ts";
 import type { AuthRole } from "../auth/role.ts";
@@ -20,6 +21,7 @@ import { resolveAuthConfig } from "../auth/mode.ts";
 import { createZoneMiddleware } from "../auth/zone-middleware.ts";
 import { discoverAllBots } from "../bots/config.ts";
 import type { Config, MuninnProfile } from "../config.ts";
+import { startFakeUpstream, textChunk, type UpstreamStep } from "../test/fake-openai-upstream.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { registerBucketMirrorStatus, type BucketMirrorStatus } from "../wiki/bucket-mirror-status.ts";
@@ -61,8 +63,17 @@ const STREAMS: Record<string, unknown[]> = {
   listed: [{ choices: [call("t0", "[1]")] }],
   unknown: [{ choices: [call("t9", "{}")] }],
 };
+/** How a service ends an answer it had begun. */
+const BREAKS: Record<string, unknown> = {
+  error: { error: { message: PROVIDER_TEXT } }, length: { choices: [{ delta: {}, finish_reason: "length" }] }, filter: { choices: [{ delta: {}, finish_reason: "content_filter" }] },
+};
+for (const [name, end] of Object.entries(BREAKS)) {
+  STREAMS[`text_${name}`] = [{ choices: [{ delta: { content: "Svaret er" } }] }, end];
+  STREAMS[`call_${name}`] = [{ choices: [call("t0", "{}")] }, end];
+}
 
-/** Answers by model id: `ok-*`, `missing-*` (404), `denied-*` (401), `hang-*`, {@link STREAMS}, and three that refuse a part of the request. */
+/** Answers by model id: `ok-*`, `missing-*` (404), `denied-*` (401), `hang-*`, {@link STREAMS}, `status-<n>-<Retry-After>`,
+ *  and three that refuse a part of the request. */
 async function modelAnswer(req: Request, streaming: boolean): Promise<Response> {
   const body = (await req.json()) as ModelRequest;
   const { model } = body;
@@ -73,10 +84,15 @@ async function modelAnswer(req: Request, streaming: boolean): Promise<Response> 
   if (kind === "denied") return Response.json({ error: { message: `bad key ${TOKEN}` } }, { status: 401 });
   if (kind === "busy") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 429 });
   if (kind === "hang") return hang();
+  if (kind === "slow") await Bun.sleep(700);
+  if (kind === "status") {
+    const [, status, after] = model.split("-");
+    return Response.json({}, { status: Number(status), headers: after ? { "Retry-After": after } : {} });
+  }
   const refuses = { limited: (body.max_tokens ?? 0) > 4096, toolless: body.tools !== undefined, systemless: body.messages.some((m) => m.role === "system") };
   if (refuses[kind as keyof typeof refuses]) return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 400 });
   const stream = STREAMS[kind!];
-  if (stream) return new Response([...stream.map((c) => JSON.stringify(c)), "[DONE]"].map((d) => `data: ${d}\n\n`).join(""));
+  if (stream && body.messages.at(-1)!.role !== "tool") return new Response([...stream.map((c) => JSON.stringify(c)), "[DONE]"].map((d) => `data: ${d}\n\n`).join(""));
   if (!streaming) return Response.json({ model, choices: [{ message: { content: "OK" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
   return new Response(`data: ${JSON.stringify({ model, choices: [{ delta: { content: "OK" } }] })}\n\ndata: [DONE]\n\n`);
 }
@@ -531,7 +547,7 @@ describe("the chat-model item", () => {
 
   test("a 429 names the limit, and a full resource name is cut to its last part", async () => {
     expect(await ask(`projects/${PROJECT}/locations/x/publishers/google/models/busy-chat`)).toMatchObject({
-      status: "failed", model: "busy-chat", detail: "The service is refusing calls over a rate or quota limit (HTTP 429).",
+      status: "failed", model: "busy-chat", detail: "The service is refusing calls over a rate or quota limit (HTTP 429). This was one try; a chat turn tries again after this failure.",
     });
     expect(JSON.stringify(ownLogs().map(logText))).not.toContain(PROJECT);
   });
@@ -563,6 +579,81 @@ describe("the chat-model item", () => {
       if (model === "errors-chat") expect(JSON.stringify(ownLogs()[0]!.properties.errors)).toContain(PROVIDER_TEXT);
     });
   }
+
+  /** What a chat turn on the same bot gives, and how many requests it sent. */
+  const turn = async () => {
+    const [bot] = discoverAllBots();
+    requests.length = 0;
+    const answer = await executePrompt("hei", CONFIG, bot!, bot!.persona, () => {}).then((r) => r.result, (err: Error) => err.name);
+    return { answer, requests: requests.length };
+  };
+
+  for (const [name, what] of [["error", "The service then sent an error"], ["length", "It stopped at its token limit"], ["filter", "The service's content filter then stopped it"]] as const) {
+    test(`an answer that began and was ended by ${name}: ok with a note, as a turn uses it`, async () => {
+      const text = await ask(`text_${name}-chat`);
+      expect(await turn()).toEqual({ answer: "Svaret er", requests: 1 });
+      const called = await ask(`call_${name}-chat`);
+      expect(await turn()).toEqual({ answer: "OK", requests: 2 });
+      expect([text, called].map((i) => [i.status, i.detail])).toEqual([
+        ["ok", `The model answered. ${what}; a chat turn shows the text so far as the whole answer.`],
+        ["ok", `The model answered with a tool call; no tool was run. ${what}; a chat turn runs the tool and goes on.`],
+      ]);
+      expect(JSON.stringify([text, called])).not.toContain("leverandøren");
+    });
+  }
+
+  test("a limit of no requests fails without one, as a turn sends none", async () => {
+    for (const limit of ["0", "-1"]) {
+      process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = limit;
+      const item = await ask("ok-chat");
+      expect(requests).toEqual([]);
+      expect(await turn()).toEqual({ answer: "(Exceeded maximum tool call turns)", requests: 0 });
+      expect(item).toMatchObject({ status: "failed", detail: "The limit on a turn's model requests is 0 or below, so a chat turn never asks the model." });
+    }
+  });
+
+  test("a failure says that a turn tries again for exactly the ones where it does", async () => {
+    const sleep = retryClock.sleep;
+    retryClock.sleep = async () => {};
+    const upstream = startFakeUpstream();
+    const lost: Record<string, UpstreamStep> = { dropped: { drop: true }, broken: { chunks: [], end: "cut" }, cut: { chunks: [textChunk("Svaret er")], end: "cut" } };
+    try {
+      const said: Record<string, unknown> = {};
+      const sent: Record<string, unknown> = {};
+      for (const model of ["status-429", "status-429-14", "status-429-15", "status-500", "status-503", "status-400", "status-401", "status-404", "refused", ...Object.keys(lost)]) {
+        if (lost[model]) upstream.script(lost[model]);
+        const item = await ask(model, lost[model] ? { config: { baseUrl: upstream.baseUrl } } : model === "refused" ? { config: { baseUrl: refusedUrl } } : {});
+        expect([model, item.status, requests.length + (lost[model] ? upstream.requests.length : 0)]).toEqual([model, "failed", model === "refused" ? 0 : 1]);
+        said[model] = item.detail.endsWith(" This was one try; a chat turn tries again after this failure.");
+        logs = [];
+        await turn();
+        sent[model] = logs.some((r) => logText(r).startsWith("Model request failed"));
+      }
+      expect(said).toEqual(sent);
+      expect(Object.keys(sent).filter((m) => sent[m])).toEqual(["status-429", "status-429-14", "status-500", "status-503", "refused", "dropped", "broken"]);
+      // Here the turn's own random part decides, so the item promises nothing.
+      expect(asksAgain(new OpenAiCompatHttpError(429, "", 14_400))).toBe(false);
+      toolCache.reset(); // the turns above hold an empty list
+      expect((await ask("status-503", { mcp: { nede: { type: "http", url: refusedUrl } } })).detail)
+        .toBe("The service answered HTTP 503. This was one try; a chat turn tries again after this failure. Tools were not sent: nede could not be reached.");
+    } finally {
+      upstream.stop();
+      retryClock.sleep = sleep;
+    }
+  });
+
+  test("a slow tool server takes nothing from the model's time, and a model that hangs gets no more than its own", async () => {
+    const mcp = { henger: { type: "http", url: `${base}/mcp-hang` } };
+    const timed = async (model: string, servers?: typeof mcp) => {
+      __resetSelfCheckForTest({ modelMs: 1_000, mcpMs: 800 });
+      instance({ alfa: { model, mcp: servers } });
+      return (await check()).item("chat-model");
+    };
+    expect(await timed("slow-chat", mcp)).toMatchObject({ status: "ok", detail: "The model answered. Tools were not sent: henger could not be reached." });
+    const hangs = await timed("hang-chat");
+    expect(hangs).toMatchObject({ status: "failed", detail: expect.stringMatching(/^No answer/) });
+    expect(hangs.durationMs).toBeLessThan(1_500);
+  });
 
   test("a tool call is no answer where the turn's only request forbids one", async () => {
     process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = "1";

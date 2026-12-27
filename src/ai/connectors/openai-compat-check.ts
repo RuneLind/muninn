@@ -10,8 +10,9 @@ export class NoAnswerError extends Error {}
 
 /**
  * The first request of a chat turn, sent once: no retry, no second request, no
- * tool run. Resolves to what the answer was; rejects with the request's own
- * error, or with a {@link NoAnswerError}.
+ * tool run. `timeoutMs` covers the login and the request. Resolves to a sentence
+ * on what the answer was; rejects with the request's own error, or with a
+ * {@link NoAnswerError}.
  */
 export async function askOnce(
   prompt: string,
@@ -20,9 +21,11 @@ export async function askOnce(
   systemPrompt: string,
   tools: LoadedTools,
   timeoutMs: number,
-  stop: AbortSignal,
-): Promise<"text" | "tool-call"> {
+  signal: AbortSignal,
+): Promise<string> {
   const settings = requestSettings(config, botConfig);
+  if (settings.maxToolTurns < 1) throw new NoAnswerError("The limit on a turn's model requests is 0 or below, so a chat turn never asks the model.");
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   const { openaiTools, toolServerMap, failedServers } = tools;
   const mustAnswer = settings.maxToolTurns === 1 && openaiTools.length > 0;
   const body = requestBody(settings, buildInitialMessages(prompt, systemPrompt, failedServers), openaiTools, mustAnswer);
@@ -34,7 +37,17 @@ export async function askOnce(
     const { stopReason, streamError, toolCalls, resultText } = result;
     throw new NoAnswerError(problem, { cause: JSON.stringify({ stopReason, streamError, toolCalls, text: resultText.slice(0, 200) }) });
   }
-  return result.toolCalls.length > 0 ? "tool-call" : "text";
+  const broke = brokeOff(result);
+  return result.toolCalls.length > 0
+    ? `The model answered with a tool call; no tool was run.${broke && ` ${broke}; a chat turn runs the tool and goes on.`}`
+    : `The model answered.${broke && ` ${broke}; a chat turn shows the text so far as the whole answer.`}`;
+}
+
+/** What ended an answer that had begun. A turn reads none of the three. */
+function brokeOff({ stopReason, streamError }: StreamResult): string {
+  if (streamError) return "The service then sent an error";
+  if (stopReason === "length") return "It stopped at its token limit";
+  return stopReason === "content_filter" ? "The service's content filter then stopped it" : "";
 }
 
 function callProblem({ toolCalls }: StreamResult, offered: Map<string, string>, mustAnswer: boolean): string | null {

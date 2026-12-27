@@ -46,6 +46,14 @@ function retryable(err: unknown, textSeen: boolean): boolean {
   return err instanceof ModelConnectionError;
 }
 
+/** `dice`: 0 to 1, how much of the shortened half is waited. */
+const waitAfter = (failure: unknown, backoffMs: number, dice: number): number =>
+  (failure instanceof OpenAiCompatHttpError ? failure.retryAfterMs : 0) + Math.round(backoffMs * (0.5 + dice / 2));
+
+/** Whether a turn that shows its text asks again when its first request ends in `err`. For the self-check. */
+export const asksAgain = (err: unknown): boolean =>
+  retryable(err, true) && waitAfter(err, BACKOFF_MS[0]!, 1) <= TURN_WAIT_MAX_MS;
+
 /**
  * Sends the requests of one turn, and is the only place that asks again. Its tool
  * calls run only after a stream has ended, so none can run twice.
@@ -101,8 +109,7 @@ export class TurnRetry {
   async #wait(requests: number, failure: unknown, signal: AbortSignal): Promise<boolean> {
     const backoffMs = BACKOFF_MS[requests - 1];
     if (backoffMs === undefined || signal.aborted) return false;
-    const askedMs = failure instanceof OpenAiCompatHttpError ? failure.retryAfterMs : 0;
-    const waitMs = askedMs + Math.round(backoffMs * (0.5 + retryClock.random() / 2));
+    const waitMs = waitAfter(failure, backoffMs, retryClock.random());
     if (this.#waitedMs + waitMs > TURN_WAIT_MAX_MS) return false;
     this.#waitedMs += waitMs;
     log.warn("Model request failed ({request} of at most {max}), the next in {waitMs}ms: {error}", {

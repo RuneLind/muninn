@@ -20,6 +20,7 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { askOnce, NoAnswerError } from "../ai/connectors/openai-compat-check.ts";
+import { asksAgain } from "../ai/connectors/openai-compat-retry.ts";
 import { loadToolsForCheck } from "../ai/connectors/openai-compat-tools.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
 import { callHaikuWithFallback, HaikuCliUnavailableError, resolveBackend, type HaikuBackend } from "../ai/haiku-direct.ts";
@@ -192,23 +193,29 @@ const shownModel = (model: string) => (model.includes("projects/") ? model.split
 
 /**
  * On `openai-compat`, the first request of a chat turn with the bot's persona,
- * tools and token limit, sent once. The other connectors run their own loop, so
- * they get one tool-less turn, and the item says so.
+ * tools and token limit, sent once. The tools load in time of their own, so a slow
+ * tool server is not taken for a slow model. The other connectors run their own
+ * loop, so they get one tool-less turn, and the item says so.
  */
 function chatModelCheck(config: Config, bot: BotConfig): Check {
+  const ownRequest = bot.connector === "openai-compat";
+  const { mcpMs, modelMs } = limits;
   const check: Check = {
-    kind: "chat-model", name: bot.name, timeoutMs: limits.modelMs, about: { model: shownModel(bot.model ?? config.claudeModel) },
+    kind: "chat-model", name: bot.name, timeoutMs: ownRequest ? mcpMs + modelMs : modelMs, about: { model: shownModel(bot.model ?? config.claudeModel) },
     run: async (timeoutMs, signal) => {
-      if (bot.connector !== "openai-compat") {
+      if (!ownRequest) {
         check.note = "Not tested with this connector: the bot's tools and system prompt.";
         const result = await executeOneShot(PROMPT, config, bot, { toolSurface: "none", timeoutMs: callMs(timeoutMs), signal });
         return result.result.trim() ? ok("The model answered.") : failed("The model answered with no text.");
       }
-      const tools = await loadToolsForCheck(bot, limits.mcpMs, signal);
+      const tools = await loadToolsForCheck(bot, mcpMs, signal);
       if (!tools) check.note = "Tools were not sent: the bot's .mcp.json cannot be read.";
       else if (tools.failedServers.length > 0) check.note = `Tools were not sent: ${tools.failedServers.join(", ")} could not be reached.`;
-      const answer = await askOnce(PROMPT, config, bot, bot.persona, tools ?? { openaiTools: [], toolServerMap: new Map(), failedServers: [] }, timeoutMs, signal);
-      return ok(answer === "text" ? "The model answered." : "The model answered with a tool call; no tool was run.");
+      const offered = tools ?? { openaiTools: [], toolServerMap: new Map(), failedServers: [] };
+      return ok(await askOnce(PROMPT, config, bot, bot.persona, offered, modelMs, signal).catch((err) => {
+        if (asksAgain(err)) check.note = ["This was one try; a chat turn tries again after this failure.", check.note].filter(Boolean).join(" ");
+        throw err;
+      }));
     },
   };
   return check;
