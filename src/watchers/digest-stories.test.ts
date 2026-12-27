@@ -79,7 +79,7 @@ describe("a new version is a new story, however alike the words are", () => {
     // Also after a word in small letters when the number can be nothing else.
     ["quay/skills v1.2 is out", "quay/skills v1.3 is out", true],
     ["Harbour version 2.1.357 mends the ropes", "Harbour version 2.1.358 mends the ropes", true],
-    ["Harbour\u20116.4 is out", "Harbour\u20116.5 is out", true],
+    ["Harbour\u20106.4 is out", "Harbour\u20116.5 is out", true],
     ["Harbour\u00a06.4 is out", "Harbour\u00a06.5 is out", true],
     // A list belongs to the name before it, but «and 12 cranes» is no version.
     ["Harbour 6.4 is out", "Harbour 6.4 and 6.5 are out", true],
@@ -95,6 +95,9 @@ describe("a new version is a new story, however alike the words are", () => {
     // Other numbers change from post to post about one story.
     ["Cranes build cranes in 3-6 months", "Cranes build cranes in 10 years", false],
     ["Cranes build cranes in 1.5 hours", "Cranes build cranes in 2.5 hours", false],
+    // A dash that joins two clauses names nothing either.
+    ["Cranes are here\u20145 ways to lift", "Cranes are here\u20147 ways to lift", false],
+    ["Cranes are here\u20135 ways to lift", "Cranes are here\u20137 ways to lift", false],
   ]) test(`«${line}», then «${headline}»: ${isNew ? "new" : "told before"}`, async () => {
     expect(await after(line, headline)).toBe(isNew);
   });

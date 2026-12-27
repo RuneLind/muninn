@@ -22,7 +22,7 @@ import { getLog } from "../logging.ts";
 import { loggedFacts } from "../observability/logged-error.ts";
 import { frameUrlPath } from "../summaries/frames.ts";
 import { loadSlideText, type SlideLine } from "../summaries/slide-text.ts";
-import { byScore, countPosts, failedTestRun, linkKey, MAIL_FROM, type DigestAlert } from "../watchers/alert-digest.ts";
+import { bestPost, byScore, countPosts, failedTestRun, linkKey, MAIL_FROM, type DigestAlert } from "../watchers/alert-digest.ts";
 import { knownTimeZone, localDay, startOfDay } from "../watchers/digest-slots.ts";
 import { findStories, hasStory, type Embed } from "../watchers/digest-stories.ts";
 import { readAlerts } from "../watchers/format-alerts.ts";
@@ -284,7 +284,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   if (held) {
     const { stories, notCompared } = await findStories(rows, held.filter((r) => r.queuedAt < from && r.placement === "line" && hasStory(r)), sources.embed);
     if (notCompared) log.warn("The day's headlines were not compared: {kind}", { botName: bot.name, kind: loggedFacts(notCompared.error) });
-    const shown = stories.toSorted((a, b) => countPosts(b.posts) - countPosts(a.posts) || byScore(a.posts[0]!, b.posts[0]!));
+    const shown = stories.toSorted((a, b) => countPosts(b.posts) - countPosts(a.posts) || byScore(bestPost(a), bestPost(b)));
     news = {
       fresh: shown.filter((s) => !s.told).map((s) => storyOf(s.posts)),
       told: shown.filter((s) => s.told).map((s) => storyOf(s.posts)),
@@ -395,7 +395,7 @@ function leadAndRest(saves: readonly ReadSave[]): { lead: DaySave | null; also: 
   };
 }
 
-/** `posts` with the best score first. */
+/** The first of `posts` speaks for the story. */
 function storyOf(posts: readonly DigestAlert[]): DayStory {
   // `x.com/i/status/…` is a post's address without its account.
   const accounts = posts.map(({ url }) => /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/(?!i\/)(\w+)\/status\//i.exec(url ?? "")?.[1]).filter((name) => name !== undefined);

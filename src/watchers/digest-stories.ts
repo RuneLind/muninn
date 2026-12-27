@@ -15,14 +15,14 @@ const NEAR_STORY = 0.68;
 const SAME_LINK = 2;
 /** A name and the versions right after it: «Opus 5.6», «GPT-6.3», «Qwen3.5», «Code v2.1.81», «Opus 5.5 and 5.6».
  *  The lookbehind only saves time: without it a long word is tried from each of its letters. */
-const NAMED_VERSIONS = /(?<!\p{L})(\p{L}+)([\s\p{Pd}]?)(v?\d+(?:\.\d+)*(?:(?:\/|, | and | or | & )v?\d+(?:\.\d+)+)*)/giu;
+const NAMED_VERSIONS = /(?<!\p{L})(\p{L}+)([-\s\u2010\u2011]?)(v?\d+(?:\.\d+)*(?:(?:\/|, | and | or | & )v?\d+(?:\.\d+)+)*)/giu;
 /** For all the vectors of one digest: half of what a shutdown waits (`SHUTDOWN_TICK_WAIT_MS`), so the digest under way is still sent and its rows closed. */
 export const COMPARE_LIMIT_MS = 5_000;
 
 /** A text's vector of length 1, or null when the model has none. */
 export type Embed = (text: string) => Promise<number[] | null>;
 
-/** A post that was a line in an earlier digest. */
+/** A line of an earlier digest. Without a headline only its link is compared. */
 export interface EarlierLine {
   headline: string | null;
   url: string | null;
@@ -32,7 +32,7 @@ export interface EarlierLine {
 export const hasStory = (r: DigestAlert): r is DigestAlert & { headline: string } => r.watcherType === "x" && !!r.headline?.trim();
 
 /** The versions in the headlines, by name. A name before a space has a capital («in 3 months» names
- *  nothing), or its number can only be a version: «skills v1.3», «version 2.1.358». */
+ *  nothing), or its number is written like a version: «skills v1.3», «version 2.1.358». */
 function versionsOf(lines: readonly EarlierLine[]): Map<string, Set<string>> {
   const versions = new Map<string, Set<string>>();
   for (const [, name, gap, numbers] of lines.flatMap(({ headline }) => [...(headline ?? "").matchAll(NAMED_VERSIONS)])) {

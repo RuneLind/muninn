@@ -160,7 +160,7 @@ async function sendDigest(api: DigestApi, botConfig: BotConfig, userId: string, 
   const key = `${botName} send ${userId}`;
   try {
     const listedUrls = await listAlertUrlsListedSince(botName, userId, startOfLocalDay(timeZone, now));
-    const stories = botConfig.alertDigest?.oncePerStory ? await storiesIn(claimed, botName, userId, now, embed) : undefined;
+    const stories = botConfig.alertDigest?.oncePerStory ? await storiesIn(claimed, botName, userId, now, listedUrls, embed) : undefined;
     digest = buildAlertDigest({ rows: claimed, stories, listedUrls, slotAt: slotAt ?? now, timeZone });
     if (digest.markdown !== null) {
       telegramMessageId = await sendTelegramMarkdown(api, userId, digest.markdown, { botName, name: "alert digest" }, { silent });
@@ -202,11 +202,12 @@ async function sendDigest(api: DigestApi, botConfig: BotConfig, userId: string, 
 }
 
 /** The stories among the claimed X posts. An error here costs the comparison, never the digest. */
-async function storiesIn(claimed: readonly ClaimedAlert[], botName: string, userId: string, now: number, embed?: Embed): Promise<DigestStory[]> {
+async function storiesIn(claimed: readonly ClaimedAlert[], botName: string, userId: string, now: number, listedToday: ReadonlySet<string>, embed?: Embed): Promise<DigestStory[]> {
   if (!claimed.some(hasStory)) return [];
-  let earlier: EarlierLine[] = [];
+  // A link tells its story whichever watcher's line it was, so today's come along without their words.
+  const earlier: EarlierLine[] = [...listedToday].map((url) => ({ headline: null, url }));
   try {
-    earlier = await listPostsListedSince(botName, userId, now - STORY_TOLD_MS);
+    earlier.push(...(await listPostsListedSince(botName, userId, now - STORY_TOLD_MS)));
   } catch (err) {
     log.warn("Alert digest: the earlier stories of {userId} could not be read: {error}", { botName, userId, error: loggedError(err) });
   }

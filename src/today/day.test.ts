@@ -308,6 +308,13 @@ describe("the news", () => {
     ]);
     expect([fresh.map((s) => [s.headline, s.posts]), told]).toEqual([[["Cranes: Crane 6.5 is up", 2]], []]);
   });
+  test("such a story stands where its best post would", async () => {
+    const { fresh } = await news([
+      post("Cranes: Crane 6.4 is up", { queuedAt: yesterday, placement: "line" }), post("Cranes: Crane 6.5 is up", { score: 0.2 }), post("Cranes: they lift", { score: 0.9 }),
+      post("Tides: high", { score: 0.5 }), post("Tides: low", { score: 0.4 }),
+    ]);
+    expect(fresh.map((s) => s.headline)).toEqual(["Cranes: Crane 6.5 is up", "Tides: high"]);
+  });
   test("the seven days before begin at midnight, also when the clock was changed since", async () => {
     const told = async (wanted: string, line: number, now: number) => {
       const queued = [post("Cranes: first", { queuedAt: line, placement: "line" }), post("Cranes: again", { queuedAt: now })];

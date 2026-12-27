@@ -79,11 +79,18 @@ describe("a story is told once", () => {
     expect(await placements()).toEqual(["line", "line", "repeat"]);
   });
 
-  test("a new version is the line of its story, also when another post of the story was a line the same day", async () => {
+  test("a new version is the line of its story, in the best post's place, also when another post of the story was a line the same day", async () => {
     await slot("08:00", [post("a", "Crane 6.4 is up")]);
-    await slot("13:00", [post("a2", "Cranes stand", { url: "https://example.com/a", score: 0.9 }), post("b", "Crane 6.5 is up", { score: 0.2 })]);
-    expect(sent.at(-1)!.text).toMatch(/example\.com\/b">Crane 6\.5 is up<\/a> \(2 posts\)$/);
-    expect(await placements()).toEqual(["line", "repeat", "line"]);
+    await slot("13:00", [post("a2", "Cranes stand", { url: "https://example.com/a", score: 0.9 }), post("b", "Crane 6.5 is up", { score: 0.2 }), post("c", "Tide is high", { score: 0.5 })]);
+    expect(sent.at(-1)!.text).toMatch(/example\.com\/b">Crane 6\.5 is up<\/a> \(2 posts\)\n.*Tide is high<\/a>$/);
+    expect(await placements()).toEqual(["line", "repeat", "line", "line"]);
+  });
+
+  test("a link that was any watcher's line earlier that day tells its whole story", async () => {
+    await slot("08:00", [post("a", "Crane is up")], { type: "anthropic" });
+    await slot("13:00", [post("b", "Crane now standing", { score: 0.9 }), post("c", "Crane stands", { url: "https://example.com/a" }), post("d", "Tide is high")]);
+    expect(await placements()).toEqual(["line", "repeat", "repeat", "line"]);
+    expect(sent[1]!.text).toEndWith("Left out: 1 story you have had before");
   });
 
   test("without the switch it is a line again", async () => {
