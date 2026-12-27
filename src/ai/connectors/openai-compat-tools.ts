@@ -8,6 +8,7 @@ import {
   type ToolInfo,
 } from "../mcp-tool-caller.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -214,7 +215,7 @@ async function refresh(botConfig: BotConfig, previous: BotEntry | undefined): Pr
       log.warn("Failed to disconnect removed MCP server {server}: {error}", {
         botName: botConfig.name,
         server: name,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
     });
   }
@@ -245,7 +246,7 @@ async function connectServer(
     log.warn("Failed to connect to MCP server {server}: {error} (next attempt in {retryMs}ms)", {
       botName: botConfig.name,
       server: serverName,
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
       retryMs: retryMs(),
     });
     return null;

@@ -47,8 +47,9 @@ import {
   onDefaultBranch,
   listWikiSubtreeDirty,
   commitWikiChange,
+  treeOperationBlock,
 } from "../wiki/commit.ts";
-import { syncSubsumesSweeper, treeOperationBlock } from "../sync/run.ts";
+import { syncSubsumesSweeper } from "../sync/run.ts";
 import { todayOslo } from "../utils/date-hash.ts";
 import { getAllWatchers } from "../db/watchers.ts";
 import { openSourceHealth } from "./source-health.ts";

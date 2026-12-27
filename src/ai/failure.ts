@@ -7,10 +7,10 @@ import {
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
-  loggedErrorBody,
+  WithheldCallError,
   parsedErrorBody,
-  shortCode,
 } from "./connectors/openai-compat-errors.ts";
+import { inOwnWords, loggedError, shortCode } from "../observability/logged-error.ts";
 import { resolveServingProfile } from "../config.ts";
 import type { Failure, FailureKind, ResetTime } from "./failure-text.ts";
 
@@ -124,14 +124,12 @@ export function describeFailure(error: unknown): Failure {
 
 export const classifyFailure = (error: unknown): FailureKind => describeFailure(error).kind;
 
-/** On the shared instance: the error as its status and codes, since the text a
- *  CLI, an SDK or a provider reports can quote the prompt. Its kind is read
- *  first. A timeout and a missing credential are muninn's own words. */
+/** On the shared instance: the error as `loggedError` says it, for the trace too, since the
+ *  text a CLI, an SDK or a provider reports can quote the prompt. Its kind is read first. */
 export function withoutProviderText(error: unknown, connector: string): unknown {
-  if (resolveServingProfile() !== "nais" || error instanceof ModelTimeoutError || error instanceof GcpCredentialError) return error;
+  if (resolveServingProfile() !== "nais" || inOwnWords(error)) return error;
   const said = (error as { status?: unknown } | null | undefined)?.status;
   const status = typeof said === "number" ? said : undefined;
   const reason = error instanceof ModelCallError ? shortCode(error.reason) : "";
-  const codes = [shortCode(status), error instanceof OpenAiCompatHttpError ? loggedErrorBody(error.bodyHead) : reason].filter(Boolean).join(" ");
-  return new ModelCallError(`${connector} call failed: ${codes || "no status"}`, status, reason || undefined, describeFailure(error));
+  return new WithheldCallError(`${connector} call failed: ${loggedError(error)}`, status, reason || undefined, describeFailure(error));
 }

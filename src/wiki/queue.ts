@@ -35,6 +35,10 @@
  */
 
 import { realpathSync } from "node:fs";
+import { getLog } from "../logging.ts";
+import { takeWikiWriteLock, WIKI_LOCK_STALE_MS } from "./lockfile.ts";
+
+const log = getLog("wiki", "queue");
 
 export interface KeyedQueue {
   /** Run `work` after every previously-enqueued call for `key` has settled. */
@@ -117,6 +121,27 @@ export function wikiWriteQueueKey(wikiRoot: string): string {
 /** Serialize a wiki-write critical section on its wiki ROOT (realpath-keyed). */
 export function runWikiWriteExclusive<T>(wikiRoot: string, work: () => Promise<T>): Promise<T> {
   return wikiWriteQueue.run(wikiWriteQueueKey(wikiRoot), work);
+}
+
+/** Longer than an abandoned lock lives, so only a busy one outlasts it. */
+const LOCKED_SECTION_WAIT_MS = WIKI_LOCK_STALE_MS + 5_000;
+
+/**
+ * {@link runWikiWriteExclusive} that also holds the wiki's lock file, so two
+ * processes on one wiki do not lose each other's lines in `log.md` and
+ * `index.md`. A lock still held after the wait is passed by with a warning: the
+ * callers have no answer for it, and they ran without the lock before.
+ */
+export function runWikiWriteLocked<T>(wikiRoot: string, op: string, work: () => Promise<T>): Promise<T> {
+  return runWikiWriteExclusive(wikiRoot, async () => {
+    const lock = await takeWikiWriteLock(wikiRoot, { op, waitMs: LOCKED_SECTION_WAIT_MS });
+    if (!lock.ok) log.warn("Writing without the wiki write lock: {reason}", { reason: lock.reason });
+    try {
+      return await work();
+    } finally {
+      if (lock.ok) lock.lock?.release();
+    }
+  });
 }
 
 /** Test-only: clear the wiki-write queue between cases. */

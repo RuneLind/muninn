@@ -79,11 +79,15 @@ export type RouteGroup = (typeof ROUTE_GROUPS)[number];
  * POST, export and confirm (`registerWikiQuizVerdictRoutes`) register with
  * this group for the same reason: they write a table, not a wiki. Its verdict
  * POST is in the user zone under `nais`; the export and confirm stay admin.
+ * The search of a wiki's first page (`registerWikiStartSearchRoute`) is here too:
+ * a read that writes nothing, but sent as a POST, and `wiki-read` is GET-only.
  *
  * Everything else STAYS, deliberately: `data`, `traces`, `memsearch`, `sse`,
  * `models`, `agents`, `indexing` and `jira` are DB- or huginn-bound and are the
  * operator surface the zone model already closes to a role `user`; `search`,
- * `research` and `graph` are huginn HTTP clients; `tools` discovers Serena
+ * `research` and `graph` are huginn HTTP clients (`search` serves its slides
+ * page only where `summaries`, with the slides' own routes, is registered);
+ * `tools` discovers Serena
  * instances from the bots' `.mcp.json` project paths and reports an EMPTY list
  * when there are none — which is what a pod has.
  */
@@ -119,7 +123,7 @@ export function wikiToolsRegistered(profile: MuninnProfile): boolean {
 
 /**
  * Is the wiki READ slice the whole wiki surface this profile serves — `wiki`
- * dropped, `wiki-read` kept? Only then are the slice's fourteen GET paths in the
+ * dropped, `wiki-read` kept? Only then are the slice's fifteen GET paths in the
  * auth user zone (`src/auth/zones.ts`, `WIKI_READ_SLICE_PATHS`), and only then
  * do the read routes serve read-only roots alone. On `default` the reader is
  * the operator's full surface and role `user` gets 403 on all of it.

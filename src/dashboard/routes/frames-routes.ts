@@ -1,8 +1,11 @@
 /**
  * The frames a capture summary quotes inline, served READ-ONLY off
- * `~/.muninn/frames/<source>/<id>/<sec>.jpg`. The root has two writers, both in
+ * `~/.muninn/frames/<source>/<id>/<sec>.jpg`. Its slides have two writers, both in
  * `src/summaries/frames.ts`: the one-time `migrateLegacyVimeoFramesRoot` at
- * startup, and a capture's `keepReferencedFrames` from then on.
+ * startup, and a capture's `keepReferencedFrames` from then on. The slides'
+ * text (`text.json`, `src/summaries/slide-text.ts`) lies in the same folders and
+ * is not served here; the slide search (`slide-search-routes.ts`) answers with
+ * the line that matched.
  *
  * `GET /api/frames/:source/:id/:file` is the shape every vertical uses.
  * `GET /api/vimeo/frames/:videoId/:file` is an ALIAS over the same root, kept
@@ -69,7 +72,7 @@ export function registerFramesRoutes(app: Hono, _config: Config, opts: FramesRou
     // segment for a reader to notice it by.
     //
     // RESIDUAL, stated: a HARDLINK planted under the root is invisible to
-    // `realpath` too and still serves. The root has exactly TWO writers and
+    // `realpath` too and still serves. Its slides have exactly TWO writers and
     // neither makes one — the one-time `migrateLegacyVimeoFramesRoot`, which
     // renames a pre-existing tree in once (and refuses a symlinked legacy
     // root), and `keepReferencedFrames` from then on, which writes plain files

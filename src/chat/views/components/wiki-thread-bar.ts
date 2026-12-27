@@ -29,9 +29,9 @@ export const CHAT_WIKI_CLOSED_TEXT = "Closed with Start over: the page's next qu
 /** The note on a closed thread whose wiki is read-only here: its page starts
  *  no new discussion, so D14's note would be false. */
 export const CHAT_WIKI_CLOSED_READONLY_TEXT = "Closed. This wiki is read-only here: nothing on it is sent to a model.";
-/** The read-only note on a wiki also in `WIKI_MODEL_ROOTS`, where the bot's own
- *  search tool may send its pages to a model. */
-export const CHAT_WIKI_CLOSED_MODEL_TEXT = "Closed. This wiki is read-only here; only the bot's search tool may send its pages to the model.";
+/** The read-only note on a wiki also in `WIKI_MODEL_ROOTS`, where the bot may
+ *  send its pages to a model. */
+export const CHAT_WIKI_CLOSED_MODEL_TEXT = "Closed. This wiki is read-only here; only the bot may send its pages to the model, to search them and to check its own answers.";
 /** The note before any read has said which (the switch's first draw, a failed read). */
 export const CHAT_WIKI_CLOSED_NEUTRAL_TEXT = "Closed: this discussion is read-only.";
 
@@ -297,12 +297,15 @@ export function wikiThreadBarScript(): string {
   // «⌘ Continue in Claude Code» under the newest answer (D4), naming its turn.
   function placeWikiContinue() {
     var old = chatMessages.querySelector('.chat-wiki-continue');
+    // Under the same answer it stays, with a prompt it may be showing.
+    if (old && wikiContinueAnswer && old.dataset.answer === wikiContinueAnswer.messageId && wikiReadOnly[activeThreadId] !== true) return;
     if (old) old.remove();
     if (!wikiContinueAnswer || !isWikiThread(activeThreadId) || wikiReadOnly[activeThreadId] === true) return;
     var last = chatMessages.querySelector('.msg-bot[data-client-id="' + escapeAttr(wikiContinueAnswer.messageId) + '"]');
     if (!last) return;
     var box = document.createElement('div');
     box.className = 'chat-wiki-continue';
+    box.dataset.answer = wikiContinueAnswer.messageId;
     box.innerHTML = '<button type="button" class="chat-wiki-btn" data-chat-continue>\\u2318 Continue in Claude Code</button>'
       + '<span class="chat-wiki-cont-status" data-chat-continue-status></span>';
     var turnId = wikiContinueAnswer.turnId;

@@ -423,3 +423,14 @@ describe("earlier work on the effort page (rail tabs PR 2)", () => {
     expect(view(m, "e1", { pages: listing }).article).not.toContain("Earlier in this effort");
   });
 });
+
+test("a Needs you item the GitHub check found done leaves the list with its own note, not «marked done»", () => {
+  const need = (title: string) => ({ title, kind: "decision", why: "", action: "", pages: ["plans/a.mdx"], effort: "e" });
+  const m = map({ needsYou: [need("One"), need("Two"), need("Three")] as WorkMap["needsYou"], efforts: [effort("e", ["plans/a.mdx"])] });
+  const view = (done: string[], struck: string[]) => effortView({ map: m, pages: PAGES, id: "e", wiki: "w", startHref: "/", hrefFor: String, effortHref: String, done: new Set(done), struck: new Set(struck), now: NOW }).article;
+  const html = view(["decision|One"], ["decision|One", "decision|Two"]);
+  expect(html.match(/class="wiki-ef-need"/g)).toHaveLength(1);
+  expect(html).toContain("1 item marked done on the Your work card.");
+  expect(html).toContain("1 item done: GitHub merged the PRs it asks for.");
+  expect(view([], [])).not.toContain("GitHub merged");
+});

@@ -18,6 +18,7 @@ import { autoPromoteCandidate } from "../anthropic/summarizer.ts";
 import { loadInterestProfile } from "../profile/generator.ts";
 import { withInterestProfile } from "../profile/inject.ts";
 import { getLog } from "../logging.ts";
+import { answerText } from "../utils/answer-text.ts";
 
 const log = getLog("watchers", "anthropic");
 
@@ -1519,11 +1520,11 @@ async function runDigest(
     return [silentAlert(ids)];
   }
 
-  // An empty/blank model result (exit 0 but no content) would otherwise send a
+  // A blank model result (exit 0 but no visible text) would otherwise send a
   // header-only Telegram message AND advance the Tier-2 snapshots past these additions
   // (losing them forever). Treat it as a failure so the caller skips persist and retries
   // — mirrors runGate, which throws when extractJson finds no array.
-  if (!result.trim()) throw new Error("digest model returned empty output");
+  if (!answerText(result)) throw new Error("digest model returned empty output");
 
   return [{
     id: `anthropic:digest:${Date.now()}`,

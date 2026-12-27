@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, te
 import type { App } from "@slack/bolt";
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
+import type { HaikuTelemetry, HaikuUsage } from "../scheduler/executor.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
 import { makeWatcher } from "../test/fixtures.ts";
 import { setupTestDb } from "../test/setup-db.ts";
@@ -15,6 +16,9 @@ import { setupTestDb } from "../test/setup-db.ts";
 /** What the checker finds: the same on every run, as unread mail is. */
 let found: WatcherAlert[];
 let coveredFrom: Date | null;
+let mailsFound: number | null;
+/** What the mail check's model call reports having used. */
+let spent: HaikuUsage | null;
 let checkerError: Error | null;
 let checks = 0;
 /** Set: the next check waits for it. */
@@ -38,7 +42,11 @@ mock.module("./x.ts", () => ({
   checkX: async (w: Watcher) => (await check()).filter((a) => !a.trackingIds?.some((id) => w.lastNotifiedIds.includes(id))),
 }));
 const email = await import("./email.ts");
-mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom }) }));
+mock.module("./email.ts", () => ({ ...email, checkEmail: async (_w: Watcher, _dir: string, _bot: string, telemetry?: HaikuTelemetry) => {
+  const alerts = await check();
+  if (spent) telemetry?.onUsage?.(spent);
+  return { alerts, coveredFrom, mailsFound };
+} }));
 
 const timeout = await import("./timeout.ts");
 const realNet = timeout.computeWatcherTimeoutMs;
@@ -51,6 +59,7 @@ const { runWatchers, notifiedEntriesFor, __resetCheckerGuardForTest } = await im
 const { sendDueDigests } = await import("./digest-sender.ts");
 const { HEALTH_ALERT_SOURCE } = await import("./source-health.ts");
 const { getDb } = await import("../db/client.ts");
+const messagesDb = await import("../db/messages.ts");
 const watchersDb = await import("../db/watchers.ts");
 const { saveWatcher, getWatcherById } = watchersDb;
 const { upsertUserSettings } = await import("../db/user-settings.ts");
@@ -92,9 +101,9 @@ activityLog.subscribe((e) => activity.push(e.text));
 
 beforeEach(() => {
   [found, calls, slack, activity] = [[], [], [], []];
-  [coveredFrom, checkerError, telegramDown] = [null, null, false];
+  [coveredFrom, mailsFound, checkerError, telegramDown] = [null, null, null, false];
   [telegramHangs, hanging, slackGate] = [false, null, null];
-  [checks, checkerGate, netMs] = [0, null, null];
+  [checks, checkerGate, netMs, spent] = [0, null, null, null];
   __resetCheckerGuardForTest();
 });
 afterEach(() => {
@@ -285,13 +294,13 @@ describe("switch on", () => {
     expect((await getWatcherById(id))!.lastNotifiedIds).toEqual([...old.slice(1), "a1"]);
   });
 
-  test("recording the held ids fails: the run goes on and records them at its end", async () => {
+  test("recording the ids fails, before the send and after it: the run goes on and records them at its end", async () => {
     const record = spyOn(watchersDb, "recordNotifiedIds").mockRejectedValue(new Error("invented"));
     found = [mail("a1"), mail("u1", "high")];
     const after = await run(await watcher("email"), ON);
     const tries = record.mock.calls.length;
     record.mockRestore();
-    expect([tries, calls.length, await queue()]).toEqual([1, 1, ["a1"]]);
+    expect([tries, calls.length, await queue()]).toEqual([2, 1, ["a1"]]);
     expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
   });
 
@@ -472,6 +481,63 @@ describe("Slack", () => {
   });
 });
 
+/** The database refuses the first `times` updates of a watcher's row, until the returned function runs. */
+async function refuseRowUpdates(times: number): Promise<() => Promise<unknown>> {
+  await getDb().unsafe(`
+    CREATE SEQUENCE refused_updates;
+    CREATE FUNCTION refuse_row_update() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF nextval('refused_updates') <= ${times} THEN RAISE EXCEPTION 'invented outage'; END IF; RETURN NEW; END $$;
+    CREATE TRIGGER refuse_row_update BEFORE UPDATE ON watchers FOR EACH ROW EXECUTE FUNCTION refuse_row_update()`);
+  return () => getDb().unsafe("DROP FUNCTION refuse_row_update CASCADE; DROP SEQUENCE refused_updates");
+}
+
+describe("a run whose last write fails", () => {
+  test("with only silent alerts: their ids are recorded all the same", async () => {
+    found = [{ ...mail("s1"), silent: true, trackingIds: ["t1"] }];
+    const id = await watcher("email");
+    const restore = await refuseRowUpdates(1);
+    const after = await run(id, OFF).finally(restore);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+  });
+
+  test("ids that could not be written stay known when an older run's write succeeds", async () => {
+    found = [mail("u1", "high")];
+    const id = await watcher("email");
+    const { ended } = await runUntilSendHangs(id);
+    __resetCheckerGuardForTest(); // the older run no longer blocks
+    found = [mail("u2", "high")];
+    const restore = await refuseRowUpdates(100);
+    await run(id, ON).finally(restore);
+    hanging!();
+    await ended;
+    await run(id, ON);
+    expect(calls.map((c) => String(c[1]).match(/Berth \w+/)![0])).toEqual(["Berth u1", "Berth u2"]);
+  });
+});
+
+describe("the ids on the row", () => {
+  test("stay when the check fails, and when quiet hours skip the run", async () => {
+    const id = await watcher("email");
+    await watchersDb.recordNotifiedIds(id, ["old"]);
+    checkerError = new Error("invented failure");
+    expect((await run(id, ON)).lastNotifiedIds).toEqual(["old"]);
+    const hour = new Date().getUTCHours();
+    await upsertUserSettings(USER, { quietStart: hour, quietEnd: (hour + 2) % 24, timezone: "UTC" });
+    expect((await run(id, ON)).lastNotifiedIds).toEqual(["old"]);
+    expect(checks).toBe(1);
+  });
+
+  test("a full row takes the failure alert's id, so the next failure does not send it again", async () => {
+    const id = await watcher("news", { intervalMs: WEEK });
+    const old = Array.from({ length: 600 }, (_, i) => `old${i}`);
+    await watchersDb.recordNotifiedIds(id, old);
+    checkerError = new Error("invented failure");
+    expect((await run(id, ON)).lastNotifiedIds).toEqual([...old.slice(1), expect.stringMatching(/^watcher-health:/)]);
+    await run(id, ON);
+    expect([checks, calls.length]).toEqual([2, 1]);
+  });
+});
+
 describe("the wiki committer in quiet hours", () => {
   const quiet = async () => {
     const hour = new Date().getUTCHours();
@@ -483,8 +549,100 @@ describe("the wiki committer in quiet hours", () => {
     await run(await quiet(), ON);
     expect([await queue(), (await saved()).length, calls, slack]).toEqual([["sweep"], 0, [], []]);
   });
+  test("switch off, and the row cannot be saved: the alert is not recorded, so a later run writes it", async () => {
+    const id = await quiet();
+    const save = spyOn(messagesDb, "saveMessage").mockRejectedValueOnce(new Error("invented"));
+    expect((await run(id, OFF)).lastNotifiedIds).not.toContain("sweep");
+    save.mockRestore();
+    await run(id, OFF);
+    expect((await saved()).map((r) => r.source)).toEqual(["watcher:wiki-committer"]);
+  });
+  test("switch off, and the run's last write fails once: one row after two runs", async () => {
+    const id = await quiet();
+    const restore = await refuseRowUpdates(1);
+    await run(id, OFF).finally(restore);
+    await run(id, OFF);
+    expect((await saved()).length).toBe(1);
+  });
   test("switch off: a row and no message, as today", async () => {
     await run(await quiet(), OFF);
     expect([await queue(), (await saved()).length, calls, slack]).toEqual([[], 1, [], []]);
+  });
+});
+
+describe("a watcher's span", () => {
+  const TRACE = { traceId: "11111111-1111-4111-8111-111111111111", parentId: "22222222-2222-4222-8222-222222222222" };
+  /** One traced run of a watcher, and its finished span. */
+  async function traced(id: string, over: Partial<Watcher> = {}): Promise<{ status: string; attributes: Record<string, unknown> }> {
+    const spans = () => getDb()`SELECT status, attributes FROM traces WHERE name LIKE 'watcher:%' AND duration_ms IS NOT NULL ORDER BY created_at DESC`;
+    const before = (await spans()).length;
+    await runWatchers(api, OFF, TRACE, [{ ...(await getWatcherById(id))!, ...over }]);
+    for (let i = 0; i < 100 && (await spans()).length === before; i++) await Bun.sleep(20);
+    const [span] = await spans();
+    return { status: span!.status, attributes: span!.attributes };
+  }
+
+  test("names the watcher when it ran, failed, was quiet and was skipped", async () => {
+    const id = await watcher("news", { name: "Harbour news" });
+    const named = (more: Record<string, unknown>) => expect.objectContaining({ watcherName: "Harbour news", ...more });
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ alertsFound: 0 }) });
+
+    checkerError = new Error("invented outage");
+    expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour news", error: "invented outage" } });
+    checkerError = null;
+
+    let open!: () => void;
+    checkerGate = new Promise<void>((r) => (open = r));
+    const first = runWatchers(api, OFF, undefined, [(await getWatcherById(id))!]);
+    while (checkerGate) await Bun.sleep(1);
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ skippedInFlight: true }) });
+    open();
+    await first;
+
+    await upsertUserSettings(USER, { quietStart: new Date().getUTCHours(), quietEnd: (new Date().getUTCHours() + 2) % 24, timezone: "UTC" });
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ quietHoursSkipped: true }) });
+  });
+
+  test("a mail check says how many mails its search returned, also when it was none", async () => {
+    const id = await watcher("email");
+    for (const n of [7, 0]) {
+      mailsFound = n;
+      expect((await traced(id)).attributes.mailsFound).toBe(n);
+    }
+    mailsFound = null;
+    expect("mailsFound" in (await traced(id)).attributes).toBe(false);
+  });
+
+  test("a mail check whose alert did not get out keeps its count and what it used", async () => {
+    const id = await watcher("email");
+    [found, telegramDown] = [[mail("m1", "high")], true];
+    for (const n of [3, 0]) {
+      mailsFound = n;
+      expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour", mailsFound: n, error: "invented outage" } });
+    }
+    spent = { model: "m", inputTokens: 5, outputTokens: 2 };
+    expect((await traced(id)).attributes).toMatchObject({ mailsFound: 0, model: "m", inputTokens: 5, outputTokens: 2, modelCalls: 1 });
+  });
+
+  test("is an error when the alerts were sent but not saved, and the send still shows in the activity", async () => {
+    found = [mail("m1", "high")];
+    const id = await watcher("email");
+    const save = spyOn(messagesDb, "saveMessage").mockRejectedValueOnce(new Error("invented"));
+    const span = await traced(id);
+    save.mockRestore();
+    expect(span).toEqual({ status: "error", attributes: { watcherName: "Harbour", error: "The alerts were sent, but not saved: invented" } });
+    expect(activity).toEqual(['Watcher "Harbour" sent 1 alert(s)', 'Watcher "Harbour" failed: The alerts were sent, but not saved: invented']);
+  });
+
+  test("and the failure alert name both errors when the run's last write fails too", async () => {
+    found = [mail("m1", "high")];
+    const id = await watcher("news", { intervalMs: WEEK }); // weekly: escalates on the first failure
+    const save = spyOn(messagesDb, "saveMessage").mockRejectedValueOnce(new Error("invented"));
+    const restore = await refuseRowUpdates(100);
+    const span = await traced(id).finally(restore);
+    save.mockRestore();
+    const both = "The alerts were sent, but not saved: invented\ninvented outage";
+    expect(span.attributes.error).toBe(both);
+    expect(calls.map((c) => c[1])).toEqual([expect.stringContaining("Berth m1"), expect.stringContaining(both)]);
   });
 });

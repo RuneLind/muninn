@@ -233,14 +233,14 @@ const JIRA_ARCHIVE_STYLES = `
       font-size: 10px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700;
       border-radius: 3px; padding: 1px 6px; border: 1px solid currentColor; color: var(--ja-muted);
     }
-    .ja-chip-ready { color: var(--status-success); }
-    .ja-chip-generating { color: var(--status-warning); }
-    .ja-chip-failed { color: var(--status-error); }
-    .ja-chip-saved { color: var(--status-success); }
+    .ja-chip-ready { color: var(--ink-success); border-color: var(--status-success); }
+    .ja-chip-generating { color: var(--ink-warning); border-color: var(--status-warning); }
+    .ja-chip-failed { color: var(--ink-error); border-color: var(--status-error); }
+    .ja-chip-saved { color: var(--ink-success); border-color: var(--status-success); }
     .ja-chip-unsaved { color: var(--ja-faint); }
     .ja-cov { font-size: 10.5px; border-radius: 3px; padding: 1px 6px; border: 1px dashed currentColor; }
-    .ja-cov-warn { color: var(--status-warning); }
-    .ja-cov-bad { color: var(--status-error); }
+    .ja-cov-warn { color: var(--ink-warning); border-color: var(--status-warning); }
+    .ja-cov-bad { color: var(--ink-error); border-color: var(--status-error); }
 
     .ja-banner {
       padding: 9px 12px; border-radius: 6px; font-size: 12.5px; line-height: 1.5; margin-bottom: 10px;
@@ -281,9 +281,9 @@ const JIRA_ARCHIVE_STYLES = `
       border: 1px solid currentColor; text-decoration: none; display: inline-flex; gap: 5px; align-items: baseline;
     }
     .ja-key em { font-family: inherit; font-style: normal; font-size: 10px; opacity: .85; }
-    .ja-key-ok { color: var(--status-success); }
-    .ja-key-notes { color: var(--status-warning); }
-    .ja-key-unknown { color: var(--status-error); }
+    .ja-key-ok { color: var(--ink-success); border-color: var(--status-success); }
+    .ja-key-notes { color: var(--ink-warning); border-color: var(--status-warning); }
+    .ja-key-unknown { color: var(--ink-error); border-color: var(--status-error); }
 
     .ja-notes { margin-top: 14px; font-size: 12.5px; color: var(--ja-muted); }
     .ja-notes summary { cursor: pointer; color: var(--ja-faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; }

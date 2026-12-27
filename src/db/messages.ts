@@ -14,6 +14,9 @@ import type { ConversationMessage, Platform } from "../types.ts";
  */
 export const PROACTIVE_SOURCE_PREFIXES = ["watcher:", "task:", "goal:"] as const;
 
+/** The `source` of the photo sent before a digest (`src/watchers/best-save.ts`). */
+export const BEST_SAVE_SOURCE = "watcher:best-save";
+
 /**
  * The `source` of a wiki page's Discuss thread rows (Discuss v2): a real
  * conversation row on its `kind = 'wiki'` thread, not a proactive one, so
@@ -29,6 +32,27 @@ export const WIKI_THREAD_SOURCE = "wiki";
  * leaves it out.
  */
 export const FAILURE_SOURCE_PREFIX = "failure:";
+
+/** What a watcher sent on its own, as `formatAlerts` wrote it. */
+export interface SentAlerts {
+  watcherType: string;
+  content: string;
+  createdAt: number; // epoch ms
+}
+
+/** The messages in which watchers sent this owner alerts at once, from `from` up to `to`, oldest first. Not the
+ *  digests, whose alerts are in `held_alerts`, nor what is about muninn itself or a photo of a save. */
+export async function listAlertsSentAtOnce(botName: string, userId: string, from: number, to: number): Promise<SentAlerts[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT source, content, created_at FROM messages
+    WHERE bot_name = ${botName} AND user_id = ${userId} AND role = 'assistant'
+      AND source LIKE 'watcher:%' AND source NOT IN ('watcher:digest', 'watcher:health', ${BEST_SAVE_SOURCE})
+      AND created_at >= ${new Date(from)} AND created_at < ${new Date(to)}
+    ORDER BY created_at, id
+  `;
+  return rows.map((r) => ({ watcherType: r.source.slice("watcher:".length), content: r.content, createdAt: new Date(r.created_at).getTime() }));
+}
 
 type SqlClient = ReturnType<typeof getDb>;
 
@@ -52,6 +76,8 @@ function onlyProactiveFragment(sql: SqlClient) {
 }
 
 export interface SaveMessageParams {
+  /** The row's id, when the caller has shown the message under it already. */
+  id?: string;
   userId: string;
   botName: string;
   username?: string;
@@ -90,8 +116,8 @@ export async function saveMessage(msg: SaveMessageParams): Promise<string> {
   const chatId = msg.telegramChatId ? Number(msg.telegramChatId) : NaN;
   const sent = Number.isSafeInteger(chatId) && Number.isSafeInteger(msg.telegramMessageId);
   const [row] = await sql`
-    INSERT INTO messages (user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id, telegram_chat_id, telegram_message_id)
-    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.failure ? FAILURE_SOURCE_PREFIX + msg.failure : msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null}, ${sent ? chatId : null}, ${sent ? msg.telegramMessageId! : null})
+    INSERT INTO messages (id, user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id, telegram_chat_id, telegram_message_id)
+    VALUES (${msg.id ?? crypto.randomUUID()}, ${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.failure ? FAILURE_SOURCE_PREFIX + msg.failure : msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null}, ${sent ? chatId : null}, ${sent ? msg.telegramMessageId! : null})
     RETURNING id
   `;
   return row!.id;
@@ -249,6 +275,8 @@ export interface SimConversationRow {
 }
 
 export interface LastResponseMeta {
+  /** The answer the numbers are of. */
+  messageId: string;
   inputTokens: number;
   outputTokens: number;
   contextTokens?: number;
@@ -257,14 +285,19 @@ export interface LastResponseMeta {
   costUsd: number;
   model: string;
   durationMs: number;
+  traceId?: string;
 }
 
-/** Get token/cost data from the most recent assistant message for a user+bot (optionally scoped to a thread) */
+/**
+ * Get token/cost data from the most recent assistant message for a user+bot (optionally scoped to a thread).
+ * Its trace is named only while it has spans: the message outlives them, and keeps the id with tracing off too.
+ */
 export async function getLastResponseMeta(userId: string, botName: string, threadId?: string): Promise<LastResponseMeta | null> {
   const sql = getDb();
   const threadFilter = threadId ? sql`AND thread_id = ${threadId}` : sql``;
   const [row] = await sql`
-    SELECT input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms
+    SELECT id, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, duration_ms,
+      (SELECT t.trace_id FROM traces t WHERE t.trace_id = messages.trace_id LIMIT 1) AS trace_id
     FROM messages
     WHERE user_id = ${userId} AND bot_name = ${botName} AND role = 'assistant'
       AND input_tokens IS NOT NULL
@@ -274,6 +307,7 @@ export async function getLastResponseMeta(userId: string, botName: string, threa
   `;
   if (!row) return null;
   return {
+    messageId: row.id,
     inputTokens: Number(row.input_tokens ?? 0),
     outputTokens: Number(row.output_tokens ?? 0),
     contextTokens: row.context_tokens ? Number(row.context_tokens) : undefined,
@@ -282,6 +316,7 @@ export async function getLastResponseMeta(userId: string, botName: string, threa
     costUsd: Number(row.cost_usd ?? 0),
     model: row.model ?? "",
     durationMs: Number(row.duration_ms ?? 0),
+    traceId: row.trace_id ?? undefined,
   };
 }
 
@@ -333,7 +368,7 @@ export async function getSimMessages(
   limit = 50,
   threadId?: string,
   allPlatforms?: boolean,
-): Promise<{ id: string; role: string; content: string; createdAt: number; threadId: string | null; traceId: string | null; fromPeerId: string | null; model: string | null; failure: boolean }[]> {
+): Promise<{ id: string; role: string; content: string; createdAt: number; threadId: string | null; traceId: string | null; fromPeerId: string | null; model: string | null; failure: boolean; webAnswer: boolean }[]> {
   const sql = getDb();
 
   const platformFilter = allPlatforms ? sql`` : sql`AND platform = ${platform}`;
@@ -347,7 +382,7 @@ export async function getSimMessages(
     : sql``;
 
   const rows = await sql`
-    SELECT id, role, content, created_at, thread_id, trace_id, from_peer_id, model, source
+    SELECT id, role, content, created_at, thread_id, trace_id, from_peer_id, model, source, platform
     FROM messages
     WHERE user_id = ${userId}
       AND bot_name = ${botName}
@@ -371,6 +406,8 @@ export async function getSimMessages(
         fromPeerId: (r.from_peer_id as string) ?? null,
         model: (r.model as string) ?? null,
         failure,
+        // A chat turn's own answer: not a failure, an alert, or a wiki page's Discuss turn.
+        webAnswer: r.role === "assistant" && r.source === null && r.platform === "web",
       };
     })
     .reverse();
@@ -414,6 +451,8 @@ export async function countMessagesByRoleInWindow(
   return Number(row?.count ?? 0);
 }
 
+/** What the owner was sent unasked in the last `hours`, oldest first: the newest `limit` rows, and
+ *  beside them every photo of a best save, so that photos take no place from the others. */
 export async function getRecentAlerts(
   userId: string,
   botName: string,
@@ -425,22 +464,47 @@ export async function getRecentAlerts(
   // NOT every `source IS NOT NULL` row (message_feedback-style tags must not
   // leak into the alerts block).
   const proactive = onlyProactiveFragment(sql);
-  const rows = await sql`
+  const recent = sql`
     SELECT id, source, content, created_at
     FROM messages
     WHERE user_id = ${userId}
       AND bot_name = ${botName}
       ${proactive}
       AND created_at > now() - make_interval(hours => ${hours})
-    ORDER BY created_at DESC
-    LIMIT ${limit}
   `;
-  return rows
-    .map((r) => ({
-      id: r.id,
-      source: r.source,
-      content: r.content,
-      timestamp: new Date(r.created_at).getTime(),
-    }))
-    .reverse(); // chronological order
+  const rows = await sql`
+    (${recent} AND source <> ${BEST_SAVE_SOURCE} ORDER BY created_at DESC LIMIT ${limit})
+    UNION ALL
+    (${recent} AND source = ${BEST_SAVE_SOURCE})
+    ORDER BY created_at
+  `;
+  return rows.map((r) => ({
+    id: r.id,
+    source: r.source,
+    content: r.content,
+    timestamp: new Date(r.created_at).getTime(),
+  }));
+}
+
+/** When the owner was last sent a message of this source, or null. */
+export async function lastMessageAt(userId: string, botName: string, source: string): Promise<number | null> {
+  const sql = getDb();
+  const [row] = await sql`
+    SELECT created_at FROM messages
+    WHERE user_id = ${userId} AND bot_name = ${botName} AND source = ${source}
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  return row ? new Date(row.created_at).getTime() : null;
+}
+
+/** The owner's messages of this source since `since`, newest first. */
+export async function listMessagesSince(userId: string, botName: string, source: string, since: number): Promise<{ content: string; timestamp: number }[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT content, created_at FROM messages
+    WHERE user_id = ${userId} AND bot_name = ${botName} AND source = ${source} AND created_at >= ${new Date(since)}
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => ({ content: r.content, timestamp: new Date(r.created_at).getTime() }));
 }

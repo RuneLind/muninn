@@ -97,9 +97,9 @@ const LAB_CSS = `
 .theme-lab-row select { background: var(--bg-inset); color: var(--text-primary); border: 1px solid var(--border-primary); border-radius: 4px; font: inherit; }
 .theme-lab-meters { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .theme-lab-meters b { font-weight: 600; text-align: right; }
-.theme-lab-meters .ok { color: var(--status-success); }
-.theme-lab-meters .meh { color: var(--status-warning); }
-.theme-lab-meters .bad { color: var(--status-error); }
+.theme-lab-meters .ok { color: var(--ink-success); }
+.theme-lab-meters .meh { color: var(--ink-warning); }
+.theme-lab-meters .bad { color: var(--ink-error); }
 .theme-lab-actions { display: flex; gap: 6px; margin-top: 10px; }
 .theme-lab-actions button { flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-primary); font: inherit; cursor: pointer; }
 .theme-lab-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

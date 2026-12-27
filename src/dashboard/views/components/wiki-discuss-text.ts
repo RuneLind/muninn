@@ -154,7 +154,7 @@ function orderOf(el: Element): number | null {
 /** An element's children in authored order: the ones carrying an authored
  *  place (`data-dl-order`, `data-nm-order`) are put back in that order in the
  *  slots they occupy; every other child keeps its place. */
-function childrenInOrder(el: Element): Node[] {
+export function childrenInOrder(el: Element): Node[] {
   const kids = Array.from(el.childNodes);
   const slots: number[] = [];
   const placed: Element[] = [];
@@ -173,7 +173,7 @@ function childrenInOrder(el: Element): Node[] {
 /** D23: the «Oppfølging» block drawn above its place and the comment where
  *  the source holds it, when the article has exactly one of each outside its
  *  peek cards (a peek's copy is never moved back). */
-function movedBlock(article: Element): { block: Element; home: Comment } | null {
+export function movedBlock(article: Element): { block: Element; home: Comment } | null {
   const blocks = Array.from(article.querySelectorAll(`[${NM_MOVED_ATTR}]`)).filter((b) => !b.closest(`.${PEEK_CLASS}`));
   if (blocks.length !== 1) return null;
   const homes: Comment[] = [];

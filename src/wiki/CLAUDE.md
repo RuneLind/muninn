@@ -4,8 +4,8 @@ Detail lives in `src/wiki/reference/notes.md`, which Claude Code does not auto-l
 
 How to reach it (measured 2026-11-03):
 
-- **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. With the Grep tool: `output_mode: content`, `-o`, the same pattern and that path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". Do not use `grep -o` here: in a Claude Code shell it returns nothing for this pattern and exits 1, which reads as no note. Keep the window at 120 chars or less.
-- **Before editing a file:** search its basename and the exported functions you are changing. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading: parens and brackets are regex metacharacters, and 63 of the 73 headings match nothing verbatim.
+- **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. Grep tool: `output_mode: content`, `-o`, same pattern and path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". No `grep -o` here: in a Claude Code shell it finds nothing and exits 1, which reads as no note. Keep the window at 120 or less.
+- **Before editing a file:** search its basename and the exported functions you are changing. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading: parens and brackets are regex metacharacters.
 - **No hit:** zero hits on a basename means no note under that name, not no rule: the main write seam `page-write.ts` has none, while `writeWikiPage` hits 14 lines. Search the exported function names, then the index, then the neighbouring module's `notes.md`, or its `CLAUDE.md` where it has none; `rg -l <term> src -g '{CLAUDE,notes}.md'` finds which.
 - **Read a hit:** `Read` about 30 lines from the hit, not the whole section. If `Read` cuts a long line, fold it to a scratch file; `Read` that path or windowed `rg` it: a later Bash call has lost `$t`. Write the full path: a bare `notes.md` from the repo root prints an empty file's path and exits 0.
 
@@ -21,16 +21,16 @@ Writing to a wiki:
 
 - Anything writing to a wiki joins the per-wiki write queue (`runWikiWriteExclusive`, `queue.ts`, realpath-keyed on the root), with the queued section spanning read→CAS→write→`log.md`. `log.md` is wiki-global, so every read-modify-writer of it serializes on this one chain. The bucket mirror stays out: it is its root's only writer.
 - The commit tail runs OUTSIDE the queue: push is bounded only by `GIT_NETWORK_TIMEOUT_MS` (60 s), and an unreachable origin would otherwise park every writer for that minute.
-- Two locks: the in-process queue, then the file lock (`.wiki-write.lock`) inside it, released before the section returns; outside the queue it is a deadlock shape. `applyWikiProposal` and `writePlanQueue` hold only the queue, on purpose.
+- Two locks: the in-process queue, then the file lock (`.wiki-write.lock`) inside it, released before the section returns; outside the queue it is a deadlock shape. A group apply and `writePlanQueue` hold only the queue.
 - Joining both queues, the commit queue (`runExclusiveQueued`) comes first and the per-wiki write queue second. Network I/O stays out of the write queue and the joined section: a hung push can hold the next commit, never park a page write.
 - A file `writeWikiPage` cannot carry (its path confinement admits `.md`/`.mdx` only) repeats the guard and the per-wiki queue rather than routing around them: `plans/queue.yaml` the sha256 CAS too, `.work-map.json` the file lock.
 - Every programmatic writer passes `refresh: true` to `getWikiIndex` after it lands.
 - A burst of metadata writes uses no-log mode (`logKind: null`): one log line each would bury `log.md`, and each reindex would re-embed a page whose prose never moved.
-- Name a new `PageWriteOutcome` variant in every route that maps it: most are `if` chains whose fall-through is success: an unnamed variant reports a write that never happened.
-- At a 409 the body's `locked` flag decides, never the status: `locked` is a retry, a stale page is a reload.
+- Name a new `PageWriteOutcome` variant in every route that maps it: most fall through to success.
+- At a 409 the body's `locked` flag decides, never the status: `locked` shows the server's sentence, a stale page is a reload.
 - muninn never writes the four provenance keys (`sessions:`, `sessions_backfilled:`, `jira:`, `prs:`). Their one line-upsert lives in claude-usage, and the Stamp route shells out to its CLI rather than growing a second writer: two writers of one frontmatter line lose each other's appends.
 - A new non-provenance frontmatter writer uses `setFrontmatterScalar` (`src/plans/frontmatter.ts`); the plan writers beside it keep their anchors.
-- A per-write commit stages exactly the touched files; its failures warn, never block the write. Sync stages what its quiet period and denylist pass (`decideStaging`), `wiki-committer` the whole dirty set; both report by card or alert. All three commit on the default branch only and never run clean, checkout, restore or reset.
+- A per-write commit stages exactly the touched files; its failures warn, never block the write. While git waits for a person (`wikiGitBlock`) a page write that commits is refused. Sync stages what its quiet period and denylist pass (`decideStaging`), `wiki-committer` the whole dirty set; both report by card or alert. All three commit on the default branch only and never run clean, checkout, restore or reset.
 - Every wiki `git status` prefixes `STATUS_READONLY_ARGS` (`--no-optional-locks`) and lists with `--porcelain -z -uall`: a plain status takes `.git/index.lock` from an unlocked read path, and the sync loop's `git add` then exits 128.
 - Only a stale-fix commit may carry a `[stale-check] ` subject (`STALE_CHECK_COMMIT_PREFIX`): the commit becomes invisible to `gitTouchedMs` and the changed-page rule, so a hand edit under it is hidden.
 - A spawned Bun child passes `--no-env-file` and an allowlisted env: without the flag Bun reloads muninn's `.env` from its working directory, and every secret the allowlist left out comes back.
@@ -38,21 +38,21 @@ Writing to a wiki:
 - A lint check writes nothing: `lintWiki(index, deps)` only reads and a `fix` is a payload. Rows and Accept: `src/gardener/CLAUDE.md`.
 - The queue's full rationale is in `src/gardener/CLAUDE.md`, and the sync loop's locking and deferral contract in `src/sync/CLAUDE.md`.
 
-Read-only, two independent switches, neither implying the other:
+Read-only, two switches, neither implying the other:
 
-- `MUNINN_WIKI_READONLY` is the instance (`isWikiReadonly()`), and forbids page content writes and Felles publishing. `WIKI_READONLY_ROOTS` is one root (`isReadonlyWikiRoot(root)`), and forbids those plus any model call, web reach or chat seed on that wiki: find and provenance still answer. `SCHEDULER_ENABLED=false` is no substitute: every route stays registered.
+- `MUNINN_WIKI_READONLY` is the instance (`isWikiReadonly()`), and forbids page content writes and Felles publishing. `WIKI_READONLY_ROOTS` is one root (`isReadonlyWikiRoot(root)`), and forbids those plus any model call, web reach or chat seed on it; find and provenance still answer. Exception: `src/answer-sources/`, on a root also in `WIKI_MODEL_ROOTS`. `SCHEDULER_ENABLED=false` is no substitute: routes stay registered.
 - A content-write seam takes injectable `isReadonly ?? isWikiReadonly` and `isReadonlyRoot ?? isReadonlyWikiRoot` and returns `forbidden` before it opens anything, so a later call site is guarded.
 - A new refusal is 403 with `{error, readonly: true}`, never the generic `error`: a refusal is not a failure.
 - A new mutation route refuses before any DB, model or CAS work (`readonlyRefusal`, instance only, plus a root check above any status CAS: a later 403 strands the row) and `log.info`s it. Existing routes vary: copy `proposals/:id/approve`, not a seam-only one.
 - A `?wiki=`-steerable route that spends a model call on page content or ships it off-machine carries the per-wiki prologue (`egressRefusal`) right after the entry resolves, BEFORE bot resolution, the index read, the DB thread, the `/agents` run registration and the one-shot. It keys on the ROOT: `WIKI_DIR` is guarded, an unknown name is not.
-- Non-HTTP surfaces carry the same check, since a scheduled run spends exactly what a route would. A wiki-drafting watcher type joins `WIKI_DRAFTING_WATCHER_TYPES`, which both guards read.
+- Non-HTTP surfaces carry the same check (and exception). A wiki-drafting watcher type joins `WIKI_DRAFTING_WATCHER_TYPES`, which both guards read.
 - Neither switch gates git: `commitWikiChange` and the `wiki-committer` stay open, or the repo-sync loop stops on the read-only instance.
 - Enforcement never reads `WikiRegistryEntry.readonly`: that flag is for the `/models` card, and a stale memo must not be able to open the guard.
 - A write guard lives in the environment, never in `.wiki-reader.json`: that file degrades to `null`, which for a guard means writable.
-- Compare roots through `sameWikiRoot`, never a re-spelling. Matching is root-exact, never a prefix: a wiki at a subdirectory of a listed root is NOT covered, so list each root you mean.
+- Compare roots through `sameWikiRoot`, never a re-spelling. Root-exact, never a prefix: a subdirectory of a listed root is NOT covered; list each root.
 - A root muninn should only READ must ALSO be listed in `WIKI_READONLY_ROOTS`: registration alone makes it writable and model-reachable over HTTP.
 - A refusal's copy never names a filesystem path: it lands verbatim in a 403 body on a reader-facing API.
-- In the client, a write control joins `WIKI_READONLY_BLOCKED_SELECTOR` (not a panel's `cancel`: that strands it) and an egress control `WIKI_READONLY_EGRESS_SELECTOR`, by the attributes its delegated handler keys on. Egress ids in the shared list would dim Share and Fact check on a read-only instance, which serves both. An egress control activated from `mousedown` or the keyboard also joins `WIKI_READONLY_MOUSEDOWN_SELECTOR` or `WIKI_READONLY_KEYDOWN_SELECTOR` (read-only wiki only: a write control activates on click): a mousedown delegate fires BEFORE `click` and spends the call.
+- In the client, a write control joins `WIKI_READONLY_BLOCKED_SELECTOR` (not a panel's `cancel`: that strands it) and an egress control `WIKI_READONLY_EGRESS_SELECTOR`, by the attributes its delegated handler keys on. Egress ids in the shared list would dim Share and Fact check on a read-only instance, which serves both. An egress control activated from `mousedown` or the keyboard also joins `WIKI_READONLY_MOUSEDOWN_SELECTOR` or `WIKI_READONLY_KEYDOWN_SELECTOR`: both fire BEFORE `click` and spend the call.
 - State the refusal with the body class, not a per-render `disabled` sweep: the gardener strip and the answer pane replace their innerHTML on every poll or SSE event, so state written into a button is gone by the next paint.
 
 Pages and routes:
@@ -66,12 +66,12 @@ Pages and routes:
 - Every consumer that ranks or targets pages reads `culled`. The series census deliberately includes culled pages: a culled member can be the series head and name the fold.
 - Fold keys are one flat namespace: a bare relPath is that page's attachment group, a card is `thread:<key>`, and each spelling means one thing.
 - `link` and `mention` are demoted: a new count reads `relationsCount`, `DEMOTED_RELATIONS` or `facetJiraKeys`, never `meta.issues` directly, which still holds demoted keys.
-- An unknown cost never renders as `$0`: an unpriced key shows as unknown, since `$0.00` says it was free.
+- An unknown cost shows as unknown, never as `$0`, which says it was free.
 - Never have the browser fetch huginn or claude-usage (tailnet viewers, mixed content under `tailscale serve`): the server computes the field and ships it. The one exception is a link for the viewer to follow (`CLAUDE_USAGE_PUBLIC_URL`).
 - A `fetch`-read route answers every request-shape check as JSON with its status BEFORE `streamSSE`: after its 200, the only report is an `app_error` nothing can tell from a model failure; a lookup may use `preflightError`. An `EventSource` route reports preflight checks in the stream (`preflightError`): a non-200 tells it nothing.
 - On the pod's read slice, a background fetch from the index build gates on `wikiToolsRegistered`: the service it would dial is on another machine's loopback. An owner-derived listing field is never served there (`includeWaits`: a count would tell a reader which group the owner is in), and a personal one is hidden (`movesYou`: every colleague would read it as waiting on them).
 - A field left on `toListing`'s rest spread goes to every caller unless stripped and opted in. A new reader control that calls a tool-half route joins `WIKI_READ_SLICE_HIDDEN_SELECTOR`: on the pod that route has no handler.
-- Run the suite from the repo root on a host whose `.env` carries `MUNINN_WIKI_READONLY`: the bunfig preload that clears it resolves against the CWD and is ignored silently when it cannot. From a subdirectory, pass `bun test --preload ../test/preload.ts`.
+- Run the suite from the repo root: from a subdirectory the preload that clears `MUNINN_WIKI_READONLY` is skipped without a word (notes, «Client half»).
 
 ## Traps
 
@@ -129,6 +129,9 @@ Pages and routes:
 - Lint check 25 — declared efforts (`effort-unknown`, in `lint.ts`) [trap]
 - Lint check 26 — genre and its picture (`lint-genre.ts`)
 - Lint check 27 — log kinds (`log-kind`, `lint-log-kind.ts`)
+- Lint check 33 — `<Story>` (`lint-story.ts`)
+- Lint check 34 — `<TryRule>` (`lint-try-rule.ts`)
+- Lint check 35 — a card's visit (`question-visit`, `lint-visit.ts`)
 - `plan-not-folded`
 - `lint-cross-ref.ts`
 - Decision chain route and dry run

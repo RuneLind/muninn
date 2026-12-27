@@ -14,12 +14,13 @@
  * the sweep covers a bot's `wikiDir` only.
  */
 
-import { callWorkMapModel, usageOf, type Built, type BuiltMap } from "./run-shared.ts";
+import { callWorkMapModel, usageOf, WORK_MAP_TIMEOUT_MS, type Built, type BuiltMap } from "./run-shared.ts";
 import { resolveFencedAgentCwd } from "../../ai/agent-cwd.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config, MuninnProfile, WorkMapEffort } from "../../config.ts";
 import { runFencedOneShot } from "../../core/fenced-one-shot.ts";
 import { getLog } from "../../logging.ts";
+import type { Clocks } from "../../utils/slept.ts";
 import { pageAddedMs } from "../core/wiki-filter.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
@@ -40,12 +41,12 @@ import type { WorkMapStateStore } from "./state.ts";
 import { WORK_MAP_FILE, writeEffortsFile, writeWorkMapFile, type WorkMapWriteOptions, type WorkMapWriteOutcome } from "./write.ts";
 import path from "node:path";
 
+export { WORK_MAP_TIMEOUT_MS } from "./run-shared.ts";
+
 const log = getLog("wiki", "work-map");
 /** The wiki's reader config, where the work map's kind is declared. */
 export const WIKI_READER_FILE = ".wiki-reader.json";
 
-/** The model call's own budget. The prototype measured 93 s on mimir's digest. */
-export const WORK_MAP_TIMEOUT_MS = 300_000;
 /** A run whose active pages fall below this share of the previous run's gets a
  *  coverage warning (not a refusal: commits leaving the window halve it alone). */
 export const WORK_MAP_DROP_WARN_RATIO = 0.5;
@@ -152,6 +153,8 @@ export interface WorkMapRunConfig {
 export interface WorkMapRunDeps {
   config: WorkMapRunConfig;
   now: () => number;
+  /** Tells a slept model call from a hung one; default the real clocks. */
+  clocks?: Clocks;
   registry: () => readonly WikiRegistryEntry[];
   isReadonly?: () => boolean;
   isReadonlyRoot?: (root: string) => boolean;
@@ -271,9 +274,9 @@ export function __resetWorkMapRunsForTest(): void {
 }
 
 async function organizeWorkMap(wiki: string, deps: WorkMapRunDeps, runStart: number, signal?: AbortSignal): Promise<WorkMapRunResult> {
-  const record = async (outcome: "ok" | "refused" | "failed", error?: string) => {
+  const record = async (outcome: "ok" | "refused" | "failed", error?: string, slept?: boolean) => {
     try {
-      await deps.state.record(wiki, { at: runStart, outcome, ...(error ? { error } : {}) });
+      await deps.state.record(wiki, { at: runStart, outcome, ...(error ? { error } : {}), ...(slept ? { slept } : {}) });
     } catch (err) {
       log.warn("Work map: state file write failed for {wiki}: {error}", { wiki, error: err instanceof Error ? err.message : String(err) });
     }
@@ -283,9 +286,9 @@ async function organizeWorkMap(wiki: string, deps: WorkMapRunDeps, runStart: num
     await record("refused", reason);
     return { outcome: "refused", reason };
   };
-  const fail = async (reason: string): Promise<WorkMapRunResult> => {
+  const fail = async (reason: string, slept?: boolean): Promise<WorkMapRunResult> => {
     log.warn("Work map run failed for {wiki}: {reason}", { wiki, reason });
-    await record("failed", reason);
+    await record("failed", reason, slept);
     return { outcome: "failed", reason };
   };
 
@@ -303,8 +306,9 @@ async function organizeWorkMap(wiki: string, deps: WorkMapRunDeps, runStart: num
 
 export interface RunOutcomes {
   refuse: (reason: string) => Promise<WorkMapRunResult>;
-  fail: (reason: string) => Promise<WorkMapRunResult>;
-  record: (outcome: "ok" | "refused" | "failed", error?: string) => Promise<void>;
+  /** `slept`: a timeout the machine slept through, which does not count towards the day's two tries. */
+  fail: (reason: string, slept?: boolean) => Promise<WorkMapRunResult>;
+  record: (outcome: "ok" | "refused" | "failed", error?: string, slept?: boolean) => Promise<void>;
 }
 
 async function organizeSteps(

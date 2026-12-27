@@ -19,19 +19,20 @@ Claude output (markdown)
     │
     └──► Platform send:
          ├── Telegram: formatTelegramHtml(markdown)  → <b>, <i>, <code>
-         ├── Web:      formatWebHtml(markdown)       → <h3>, <ul>, <strong>, <table>
+         ├── Web:      formatAnswerHtml(markdown)    → <h3>, <ul>, <strong>, <table>
          └── Slack:    formatSlackMrkdwn(markdown)    → *bold*, ~strike~, <url|text>
 ```
 
 ### Why this matters
 
-If you store Telegram HTML (`<b>text</b>`) in the DB, the web chat applies `formatWebHtml()` to it — which double-encodes or misinterprets the HTML tags. The same content must render correctly on all three platforms, so the DB must hold the platform-neutral format (markdown).
+If you store Telegram HTML (`<b>text</b>`) in the DB, the web chat applies `formatAnswerHtml()` to it — which double-encodes or misinterprets the HTML tags. The same content must render correctly on all three platforms, so the DB must hold the platform-neutral format (markdown).
 
 ### Key files
 
 | File | Function | Purpose |
 |---|---|---|
 | `src/core/message-processor.ts` | `processMessage()` | Reference implementation: saves `result.result` (raw markdown), formats per platform at send |
+| `src/web/answer-html.ts` | `formatAnswerHtml()` | A bot's answer as the web chat shows it: the model's formula code as plain text (`src/web/plain-sums.ts`), then `formatWebHtml()` |
 | `src/web/web-format.ts` | `formatWebHtml()` | Markdown → rich HTML (headings, tables, lists) |
 | `src/bot/telegram-format.ts` | `formatTelegramHtml()` | Markdown → Telegram HTML subset (`<b>`, `<i>`, `<code>`, `<pre>`, `<a>`) |
 | `src/slack/slack-format.ts` | `formatSlackMrkdwn()` | Markdown → Slack mrkdwn (`*bold*`, `~strike~`, `<url\|text>`) |
@@ -121,20 +122,20 @@ if (convs[i].userId === selectedUserId && convs[i].botName === selectedBot && co
 if (convs[i].userId === selectedUserId && convs[i].botName === selectedBot) {
 ```
 
-Why: `hydrateFromDb()` creates conversations for each `(userId, botName, platform)` tuple. If a `telegram_dm` conversation is iterated first, the web chat uses it — making `isWeb` false, skipping `formatWebHtml()`, and rendering raw markdown with the Telegram-only tag whitelist.
+Why: `hydrateFromDb()` creates conversations for each `(userId, botName, platform)` tuple. If a `telegram_dm` conversation is iterated first, the web chat uses it — making `isWeb` false, skipping `formatAnswerHtml()`, and rendering raw markdown with the Telegram-only tag whitelist.
 
 ### Message rendering chain
 
 When loading persisted messages from the DB:
 
-1. **Server** (`src/chat/routes.ts`): `formatWebHtml(m.content)` is applied to assistant messages when `isWeb === true`
+1. **Server** (`src/chat/routes.ts`): `formatAnswerHtml(m.content)` is applied to assistant messages when `isWeb === true`
 2. **Client** (`src/chat/views/page.ts`): `sanitizeHtml(msg.text, isWeb)` strips disallowed tags
 
 `sanitizeHtml` allows a wider tag set when `isWeb` is true (headings, lists, blockquotes, tables). If `isWeb` is false (wrong conversation type), headings, lists, and tables are stripped — the page looks broken.
 
 ### Streaming messages
 
-For real-time streaming, the browser runs `formatWebHtml()` directly on accumulated deltas. It is the same function as `src/web/web-format.ts`: `src/chat/views/components/web-format-browser.ts` imports it and `web-format-client.ts` bundles that, so there is nothing to keep in sync (rules in `src/web/CLAUDE.md`; detail in `src/web/reference/notes.md`).
+For real-time streaming, the browser runs `formatAnswerHtml(text, { writing: true })` directly on accumulated deltas. It is the server's function (`src/web/answer-html.ts`): `src/chat/views/components/web-format-browser.ts` imports it and `web-format-client.ts` bundles that, so there is nothing to keep in sync (rules in `src/web/CLAUDE.md`; detail in `src/web/reference/notes.md`).
 
 ## 4. Research Thread Creation (Jira Chrome Extension)
 
@@ -184,5 +185,5 @@ When adding a new outbound message source:
 When modifying web chat rendering:
 
 - [ ] Ensure `resolveConversation` matches `type === 'web'`
-- [ ] Server applies `formatWebHtml()` when `isWeb === true`
+- [ ] Server applies `formatAnswerHtml()` to the bot's answers when `isWeb === true`
 - [ ] Client `sanitizeHtml` receives correct `isWeb` flag

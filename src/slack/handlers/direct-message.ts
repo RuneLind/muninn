@@ -5,6 +5,7 @@ import type { SlackMessageHandler } from "./types.ts";
 import { resolveSlackUser, makePostToChannel } from "../cache.ts";
 import { getActiveThreadId } from "../../db/threads.ts";
 import { getLog } from "../../logging.ts";
+import { loggedText } from "../../observability/logged-error.ts";
 
 const log = getLog("slack", "direct-message");
 
@@ -21,7 +22,7 @@ export async function handleDirectMessage(
 ): Promise<void> {
   const bn = botConfig.name;
   const userInfo = await resolveSlackUser(app, userId);
-  log.info("DM from {username} ({userId}): \"{preview}\"", { botName: bn, username: userInfo.name, userId, preview: text.slice(0, 80) + (text.length > 80 ? "..." : "") });
+  log.info("DM from {username} ({userId}): \"{preview}\"", { botName: bn, username: userInfo.name, userId, preview: loggedText(text, 80, "...") });
 
   const dmThreadId = await getActiveThreadId(userId, botConfig.name);
 
@@ -49,6 +50,7 @@ export async function handleDirectMessage(
         await say(msg);
       }
     },
+    sendNotice: say,
     setStatus: async (status: string) => {
       if (thinkingTs && status) {
         await client.chat.update({ channel, ts: thinkingTs, text: `_${status}_` }).catch(() => {});

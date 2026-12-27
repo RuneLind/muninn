@@ -2,7 +2,9 @@ import type { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import { resolveSlackUser } from "./cache.ts";
 import { endsWithFailureSentence } from "../ai/failure-text.ts";
+import { isScheduleNotice } from "../scheduler/schedule-notice.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("slack", "message-fetcher");
 
@@ -19,7 +21,7 @@ export async function fetchChannelMessages(app: App, client: WebClient, channel:
     }
     return lines;
   } catch (err) {
-    log.warn("Failed to fetch channel messages for {channel}: {error}", { botName, channel, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to fetch channel messages for {channel}: {error}", { botName, channel, error: loggedError(err) });
     return [];
   }
 }
@@ -38,7 +40,8 @@ export async function fetchThreadMessages(app: App, client: WebClient, channel: 
       if (!msg.text) continue;
       if (msg.bot_id && msg.user !== ownBotUserId) continue; // skip other bots, keep ours
       const isOwnBot = msg.user === ownBotUserId;
-      if (isOwnBot && endsWithFailureSentence(msg.text)) continue; // a failed turn is not thread context
+      // Neither a failed turn nor a line about a stored schedule is thread context.
+      if (isOwnBot && (endsWithFailureSentence(msg.text) || isScheduleNotice(msg.text))) continue;
       const label = isOwnBot
         ? "assistant"
         : (msg.user ? (await resolveSlackUser(app, msg.user))?.name ?? "unknown" : "unknown");
@@ -46,7 +49,7 @@ export async function fetchThreadMessages(app: App, client: WebClient, channel: 
     }
     return lines;
   } catch (err) {
-    log.warn("Failed to fetch thread messages for {channel}:{threadTs}: {error}", { botName, channel, threadTs, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to fetch thread messages for {channel}:{threadTs}: {error}", { botName, channel, threadTs, error: loggedError(err) });
     return [];
   }
 }

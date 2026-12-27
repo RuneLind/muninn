@@ -45,15 +45,23 @@ function countingFetch(counter: { bytes: number }): typeof fetch {
     const res = await inner(input as string, init);
     if (!res.body) return res;
     const reader = res.body.getReader();
-    const counted = new ReadableStream({
+    // Handed on in 64 KB pieces, one per read: a single Bun read can hold megabytes
+    // (measured up to 6 MB of 8), so raw reads would count the transport, not the helper.
+    let rest = new Uint8Array(0);
+    const counted = new ReadableStream<Uint8Array>({
       async pull(c) {
-        const { done, value } = await reader.read();
-        if (done || !value) return c.close();
-        counter.bytes += value.byteLength;
-        c.enqueue(value);
+        while (rest.byteLength === 0) {
+          const { done, value } = await reader.read();
+          if (done) return c.close();
+          rest = new Uint8Array(value);
+        }
+        const piece = rest.subarray(0, 64 * 1024);
+        rest = rest.subarray(piece.byteLength);
+        counter.bytes += piece.byteLength;
+        c.enqueue(piece);
       },
       cancel: (reason) => reader.cancel(reason),
-    });
+    }, { highWaterMark: 0 });
     return new Response(counted, { status: res.status, headers: res.headers });
   }) as unknown as typeof fetch;
 }
@@ -515,8 +523,8 @@ describe("safeFetchText — content-type and size refusals", () => {
     expect(res!.startsWith("yyyy")).toBe(true);
     expect(warnings.filter((w) => w.level === "warning")).toHaveLength(0);
     expect(refusals().join()).toContain("Truncated");
-    // The whole point: of the 8 MB offered, the helper pulls the cap plus at most the
-    // transport's read-ahead — `await res.text()` would have taken all 8 MB. (RSS is too
+    // The whole point: of the 8 MB offered, the helper pulls the cap plus one
+    // piece — `await res.text()` would have taken all 8 MB. (RSS is too
     // noisy to assert in-process; the 50 MB RSS check is the empirical script.)
     expect(counter.bytes).toBeLessThan(2 * 512 * 1024);
   });

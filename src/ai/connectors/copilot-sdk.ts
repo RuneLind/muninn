@@ -18,6 +18,7 @@ import { parseMcpConfig } from "./copilot-mcp.ts";
 import { resolveCopilotModelId } from "./copilot-model-id.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
+import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { getLog } from "../../logging.ts";
 import { resolve } from "node:path";
 import { discoverSerenaConfigs } from "../../serena/config.ts";
@@ -53,7 +54,7 @@ async function resolveModelForRequest(cl: CopilotClient, configured: string, bot
     log.warn("Could not list Copilot models — using configured id {model} as-is: {error}", {
       botName,
       model: configured,
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
     });
     return configured;
   }
@@ -285,7 +286,7 @@ export async function executePrompt(
         log.error("Subagent failed: {agent} — {error}", {
           botName: botConfig.name,
           agent: event.data.agentDisplayName,
-          error: event.data.error,
+          error: loggedText(event.data.error),
         });
         pendingTools.delete(event.data.toolCallId);
         break;
@@ -340,7 +341,7 @@ export async function executePrompt(
       // A failed delete leaves the session (and its handler closures) in the
       // singleton client's registry — disconnect releases them, best-effort.
       session.disconnect().catch(() => {});
-      log.warn("Failed to delete Copilot SDK session: {error}", { error: String(e) });
+      log.warn("Failed to delete Copilot SDK session: {error}", { error: loggedError(e, String(e)) });
     });
   }
 }

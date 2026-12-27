@@ -37,7 +37,7 @@ import type { Watcher, WatcherAlert } from "../types.ts";
 import { getWatcherSnapshot, setWatcherSnapshot } from "../db/watchers.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
-import { formatTelegramHtml, stripHtml } from "../bot/telegram-format.ts";
+import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { formatAlerts } from "./format-alerts.ts";
 import {
@@ -384,18 +384,7 @@ export async function deliverFailureAlerts(
   }
 
   const markdown = formatAlerts(watcher, fresh);
-  const html = formatTelegramHtml(markdown);
-  let telegramMessageId: number;
-  try {
-    ({ message_id: telegramMessageId } = await api.sendMessage(watcher.userId, html, { parse_mode: "HTML" }));
-  } catch (sendErr) {
-    if (sendErr instanceof Error && sendErr.message.includes("can't parse entities")) {
-      log.warn("Telegram rejected HTML, falling back to plain text", { botName: tag, name: watcher.name });
-      ({ message_id: telegramMessageId } = await api.sendMessage(watcher.userId, stripHtml(html)));
-    } else {
-      throw sendErr;
-    }
-  }
+  const telegramMessageId = await sendTelegramMarkdown(api, watcher.userId, markdown, { botName: tag, name: watcher.name });
 
   // Persisted like any other proactive message so the bot can answer "why didn't
   // you tell me about X?" with the failure in its own context. Source is

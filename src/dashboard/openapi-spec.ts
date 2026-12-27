@@ -179,7 +179,7 @@ export const spec = {
           username: { type: "string" as const },
           channelName: { type: ["string", "null"] as const },
           messageCount: { type: "integer" as const },
-          status: { type: "string" as const },
+          threadStatus: { type: "object" as const, additionalProperties: { type: "object" as const, additionalProperties: { type: "string" as const } }, description: "Statuses of the running turns, by thread id and turn id; an idle thread has no entry" },
         },
       },
     },
@@ -493,6 +493,7 @@ export const spec = {
           { name: "offset", in: "query", schema: { type: "integer", default: 0 }, description: "Pagination offset", required: false },
           botQuery,
           { name: "name", in: "query", schema: { type: "string" }, description: "Filter by trace name. Also matches a scheduler tick's work-unit child names (task:*, watcher:*, goal_reminders, goal_checkins, alert_digests) — the names such ticks are renamed after in the list — so 'watcher:email' returns the ticks that ran the email watcher, while 'scheduler_tick' still returns every tick.", required: false },
+          { name: "failed", in: "query", schema: { type: "string", enum: ["1"] }, description: "1: only the runs `/api/trace-stats` counts in `errorCount`, which failed or had a failed step in the last 24 hours.", required: false },
         ],
         responses: {
           "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { traces: { type: "array", items: { type: "object" } } } } } } },
@@ -544,7 +545,7 @@ export const spec = {
       get: {
         tags: ["Traces"],
         summary: "Trace statistics",
-        description: "Aggregate trace stats (counts, durations, error rates).",
+        description: "Trace stats for the last 24 hours. `errorCount` is the runs that failed or had a failed step; `sleptCount` is how many of those failed only because the machine slept.",
         operationId: "getTraceStats",
         parameters: [botQuery],
         responses: {
@@ -682,7 +683,7 @@ export const spec = {
       get: {
         tags: ["Knowledge Search"],
         summary: "Search knowledge base",
-        description: "Full-text + semantic search across knowledge collections.",
+        description: "Full-text + semantic search across knowledge collections. Without a collection filter the results are not reranked.",
         operationId: "searchKnowledge",
         parameters: [
           { name: "q", in: "query", schema: { type: "string" }, description: "Search query", required: true },
@@ -726,6 +727,38 @@ export const spec = {
           "200": { description: "Document content" },
           "502": errorResponse,
           "503": errorResponse,
+        },
+      },
+    },
+
+    "/api/slides/search": {
+      get: {
+        tags: ["Knowledge Search"],
+        summary: "Search the text on slides",
+        description: "Finds the slides kept from saved videos by the words and figures written on them. One card for each video, the best first; without words the newest first. No model and no search at huginn.",
+        operationId: "searchSlides",
+        parameters: [
+          { name: "q", in: "query", schema: { type: "string" }, description: "The words; the first 200 characters and twelve different words count", required: false },
+          { name: "kind", in: "query", schema: { type: "string", enum: ["numbers", "text", "code", "screen", "little"] }, description: "Kind of slide", required: false },
+          { name: "cat", in: "query", schema: { type: "string" }, description: "Category: the first folder of the saved document", required: false },
+          { name: "n", in: "query", schema: { type: "integer", default: 48, maximum: 200 }, description: "Max cards; 0 gives the counts alone", required: false },
+        ],
+        responses: {
+          "200": { description: "Counts, and a card for each video" },
+        },
+      },
+    },
+
+    "/api/slides/video/{source}/{id}": {
+      get: {
+        tags: ["Knowledge Search"],
+        summary: "One video's slides",
+        description: "The slides kept from a video in order, each with its headline, what was said around it, the heading in the summary that shows it and the video at that second. What does not come in two seconds is left out.",
+        operationId: "getSlideVideo",
+        parameters: [pathId("source", "`youtube` or `vimeo`"), pathId("id", "The video's id at its source")],
+        responses: {
+          "200": { description: "The video's facts and its slides" },
+          "404": { description: "No slides are kept of it" },
         },
       },
     },

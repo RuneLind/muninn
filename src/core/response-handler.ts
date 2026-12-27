@@ -1,10 +1,13 @@
 import type { Platform } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
 import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
-import { formatSlackMrkdwn } from "../slack/slack-format.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { escapeSlackText, formatSlackMrkdwn, slackCodeSpan } from "../slack/slack-format.ts";
+import { formatAnswerHtml, type AnswerHtmlOptions } from "../web/answer-html.ts";
+import { escapeHtml } from "../format/markdown-core.ts";
+import type { ChatNotice } from "../utils/chat-notice.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { getLog } from "../logging.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("core", "response-handler");
 
@@ -96,8 +99,10 @@ export async function handleChannelPosts(
   }
   const failedPosts: string[] = [];
   for (const post of posts) {
+    // The model wrote it, and only `postToChannel` finds out if there is such a channel.
+    const channel = loggedText(post.channel);
     try {
-      log.info("Posting to channel {channel}: \"{preview}\"", { ...props, channel: post.channel, preview: post.message.slice(0, 80) });
+      log.info("Posting to channel {channel}: \"{preview}\"", { ...props, channel, preview: loggedText(post.message, 80) });
       await ctx.postToChannel(post.channel, formatSlackMrkdwn(post.message));
       activityLog.push("slack_channel_post", post.message, {
         userId: ctx.userId, username: ctx.username, botName: ctx.botName,
@@ -105,7 +110,7 @@ export async function handleChannelPosts(
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      log.error("Failed to post to {channel}: {error}", { ...props, channel: post.channel, error: errMsg });
+      log.error("Failed to post to {channel}: {error}", { ...props, channel, error: loggedError(err) });
       failedPosts.push(`${post.channel}: ${errMsg}`);
     }
   }
@@ -120,8 +125,12 @@ export async function handleChannelPosts(
 
 export interface SendResponseParams {
   responseText: string;
+  /** The stored row's id, passed on to `say`. */
+  messageId?: string;
   platform: Platform;
-  say: (message: string) => Promise<void>;
+  /** The answer is one that gets checked: leave room for its marks. */
+  sourceSlots?: boolean;
+  say: (message: string, opts?: { messageId?: string }) => Promise<void>;
   tracer: Tracer;
   /** Token stats for the Telegram footer */
   tokenStats?: {
@@ -136,10 +145,24 @@ export interface SendResponseParams {
 }
 
 /** A text as the messages one platform takes: no footer, none when empty. */
-export function formatForPlatform(text: string, platform: Platform): string[] {
+export function formatForPlatform(text: string, platform: Platform, opts?: AnswerHtmlOptions): string[] {
   if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
-  const formatted = platform === "web" ? formatWebHtml(text) : formatSlackMrkdwn(text);
+  const formatted = platform === "web" ? formatAnswerHtml(text, opts) : formatSlackMrkdwn(text);
   return formatted.trim() ? [formatted] : [];
+}
+
+/**
+ * A notice as one platform message. Its literals sit in code spans, where no platform
+ * formats, links or mentions anything, and never pass through the markdown formatters.
+ */
+export function formatNotice(notice: ChatNotice, platform: Platform): string {
+  const slack = platform.startsWith("slack");
+  return notice
+    .map((part) => {
+      if (typeof part === "string") return slack ? escapeSlackText(part) : escapeHtml(part);
+      return slack ? slackCodeSpan(part.literal) : `<code>${escapeHtml(part.literal)}</code>`;
+    })
+    .join("");
 }
 
 /**
@@ -169,6 +192,6 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
     if (chunks.length === 0) chunks = [""];
     for (const [i, chunk] of chunks.entries()) await say(i === chunks.length - 1 ? chunk + footer : chunk);
   } else {
-    for (const part of formatForPlatform(responseText, platform)) await say(part);
+    for (const part of formatForPlatform(responseText, platform, { sourceSlots: params.sourceSlots })) await say(part, { messageId: params.messageId });
   }
 }

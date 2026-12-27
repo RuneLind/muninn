@@ -1,6 +1,7 @@
 /** The ways a model call fails, as types: the retry, the authorizer and the
  *  user's sentence decide on the class and the status before any text. */
 import { resolveServingProfile } from "../../config.ts";
+import { LOG_CODES, OWN_WORDS, shortCode } from "../../observability/logged-error.ts";
 import type { Failure } from "../failure-text.ts";
 
 /**
@@ -21,9 +22,14 @@ export class OpenAiCompatHttpError extends Error {
     readonly retryAfterMs = 0,
     /** Read from the body itself, of which `bodyHead` is only a part. */
     readonly failure?: Failure,
+    /** Read from the body itself too. */
+    readonly codes = errorCodes(bodyHead),
   ) {
     super(`OpenAI-compat API error ${status}: ${bodyHead}`);
     this.name = "OpenAiCompatHttpError";
+  }
+  get [LOG_CODES](): unknown[] {
+    return this.codes.split(" ");
   }
 }
 
@@ -41,6 +47,17 @@ export class ModelCallError extends Error {
     super(message);
     this.name = "ModelCallError";
   }
+  get [LOG_CODES](): unknown[] {
+    return [this.reason];
+  }
+}
+
+/** A call that failed on the shared instance, as muninn's own words: what is known of the
+ *  error without its text (`withoutProviderText`). */
+export class WithheldCallError extends ModelCallError {
+  get [OWN_WORDS](): true {
+    return true;
+  }
 }
 
 /** No answer arrived: the connection was refused, reset or closed. */
@@ -55,6 +72,9 @@ export class ModelTimeoutError extends Error {
   constructor(timeoutMs: number, who = "OpenAI-compat request") {
     super(`${who} timed out after ${timeoutMs}ms`);
     this.name = "ModelTimeoutError";
+  }
+  get [OWN_WORDS](): true {
+    return true;
   }
 }
 
@@ -73,11 +93,6 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
   return Math.max(0, (Number.isNaN(seconds) ? Date.parse(value!) - now : seconds * 1000) || 0);
 }
 
-/** A provider's code as one short word, or nothing. */
-export function shortCode(value: unknown): string {
-  return /^[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
-}
-
 /** The `error` of a JSON error body, or undefined when it is not JSON. */
 export function parsedErrorBody(body: string): any {
   try {
@@ -89,10 +104,14 @@ export function parsedErrorBody(body: string): any {
   }
 }
 
+/** The code, status and type of a JSON error body. */
+export function errorCodes(body: string): string {
+  const error = parsedErrorBody(body);
+  return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
+}
+
 /** What may be logged of an error body. Its text can quote the prompt, so the
  *  shared instance logs its code, status and type only. */
 export function loggedErrorBody(body: string): string {
-  if (resolveServingProfile() !== "nais") return body.slice(0, 500);
-  const error = parsedErrorBody(body);
-  return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
+  return resolveServingProfile() === "nais" ? errorCodes(body) : body.slice(0, 500);
 }

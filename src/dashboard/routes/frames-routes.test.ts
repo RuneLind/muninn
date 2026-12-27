@@ -72,6 +72,7 @@ describe("GET /api/frames/:source/:id/:file", () => {
     mkdirSync(join(root, "youtube", "1223358361"), { recursive: true });
     writeFileSync(join(root, "youtube", "1223358361", "47.jpg"), "X");
     writeFileSync(join(root, "vimeo", VIDEO, "frame.jpg"), "X");
+    writeFileSync(join(root, "vimeo", VIDEO, "text.json"), "X");
     const app = appWith(root);
 
     for (const path of [
@@ -79,6 +80,8 @@ describe("GET /api/frames/:source/:id/:file", () => {
       "/api/frames/vimeo/abc/1390.jpg", // vimeo ids are digits
       "/api/frames/youtube/1223358361/47.jpg", // youtube ids are 11 chars
       `/api/frames/vimeo/${VIDEO}/frame.jpg`, // the file name IS the second
+      `/api/frames/vimeo/${VIDEO}/text.json`, // the slides' text stays on this machine
+      `/api/vimeo/frames/${VIDEO}/text.json`,
       `/api/frames/vimeo/${VIDEO}/1391.jpg`, // not kept
       `/api/frames/vimeo/${VIDEO}/1390.png`,
       `/api/frames/vimeo/${VIDEO}/..%2F1390.jpg`,
@@ -163,5 +166,7 @@ describe("registration", () => {
     const paths = new Set(app.routes.map((r) => `${r.method} ${r.path}`));
     expect(paths.has("GET /api/frames/:source/:id/:file")).toBe(true);
     expect(paths.has("GET /api/vimeo/frames/:videoId/:file")).toBe(true);
+    // The search over the slides stands and falls with them.
+    expect(paths.has("GET /api/slides/search")).toBe(true);
   });
 });

@@ -11,7 +11,8 @@
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
-//            returnToBox, clearInputRefusal
+//            returnToBox, clearInputRefusal, sourcePanel.shutDrawers,
+//            sourcePanel.focusThreads
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -52,8 +53,9 @@ export function threadKindScript(): string {
   // there, so its answers say the earlier discussion cannot apply it; an open
   // thread's answer stored with an older marker (one that named the retired
   // Discuss tab) shows the current one. Every known marker matches
-  // (STORED_EDIT_MARKERS). With html set, the text is formatWebHtml output
-  // (a web conversation's assistant row); else markdown.
+  // (STORED_EDIT_MARKERS). With html set, the text is formatAnswerHtml output
+  // (a web conversation's assistant row), where a marker's own HTML is
+  // formatWebHtml's; else markdown.
   var WIKI_STORED_EDIT_MARKERS = ${JSON.stringify(STORED_EDIT_MARKERS)};
   var WIKI_EARLIER_EDIT_NOTE = ${JSON.stringify(EARLIER_EDIT_NOTE)};
   function wikiAnswerForThread(threadId, text, html) {
@@ -81,11 +83,17 @@ export function threadManagerScript(): string {
   var threadModalDesc = document.getElementById('threadModalDesc');
   var threadModalConnector = document.getElementById('threadModalConnector');
   var threadConnectorHint = document.getElementById('threadConnectorHint');
+  var newThreadBtn = document.getElementById('newThreadBtn');
 
   // ── Thread modal functions ──────────────────────────────────────────────
 
+  // Which opening of the window this is, and the one whose «Create» is on its way.
+  var threadModalNo = 0;
+  var threadModalSent = 0;
+
   function openThreadModal() {
     if (!selectedBot || !selectedUserId || !activeConvId) return;
+    threadModalNo++;
     threadModalName.value = '';
     threadModalDesc.value = '';
     // Populate connector dropdown
@@ -109,6 +117,22 @@ export function threadManagerScript(): string {
     threadModal.classList.remove('visible');
   }
 
+  // The focus goes back to what opened the window, unless something else has it.
+  function leaveThreadModal() {
+    if (!threadModal.classList.contains('visible')) return;
+    var held = document.activeElement === document.body || threadModal.contains(document.activeElement);
+    closeThreadModal();
+    if (held) sourcePanel.focusThreads();
+  }
+
+  // Made: the reader writes next. The field gets the focus when the thread is open, for until then Enter
+  // would send to the one before; not on a phone, whose keyboard would come up with it.
+  function writeInMade(threadId) {
+    if (activeThreadId !== threadId || document.activeElement !== document.body || threadModal.classList.contains('visible')) return;
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return;
+    chatInput.focus({ preventScroll: true });
+  }
+
   threadModalConnector.addEventListener('change', function() {
     var id = threadModalConnector.value;
     if (!id) { threadConnectorHint.textContent = ''; return; }
@@ -121,13 +145,22 @@ export function threadManagerScript(): string {
   });
 
   function submitThreadModal() {
+    var mine = threadModalNo;
+    if (threadModalSent === mine) return;
     var name = threadModalName.value.trim();
     if (!name) { alert('Thread name is required'); return; }
     var desc = threadModalDesc.value.trim() || undefined;
     var connId = threadModalConnector.value || undefined;
     var userId = selectedUserId;
     var botName = selectedBot;
+    // The window it was sent from is still open. One that was given up says nothing more.
+    var open = function() { return mine === threadModalNo && threadModal.classList.contains('visible'); };
+    var refused = function(why) {
+      if (threadModalSent === mine) threadModalSent = 0;
+      if (open()) alert(why);
+    };
 
+    threadModalSent = mine;
     authedFetch('/chat/threads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -140,24 +173,32 @@ export function threadManagerScript(): string {
       }),
     }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.error) {
-        alert(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
+        refused(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
         return;
       }
-      closeThreadModal();
+      // Given up: the page stays as it is, and the next read of the list brings the thread.
+      if (!open()) return;
+      leaveThreadModal();
       // Created for another bot or user than the page now shows: listed there.
-      if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
-      threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
-      renderThreadList();
-      loadThreads(data.thread.id);
-    }).catch(function() { alert('Failed to create thread'); });
+      var here = data.thread && selectedUserId === userId && selectedBot === botName;
+      if (here) {
+        threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
+        renderThreadList();
+        // Made is chosen: the list it was made from closes, as when a thread in it is picked.
+        sourcePanel.shutDrawers();
+      }
+      // The next Space would open the window again, and write a name into it.
+      if (document.activeElement === newThreadBtn) newThreadBtn.blur();
+      if (here) loadThreads(data.thread.id).then(function() { writeInMade(data.thread.id); });
+    }).catch(function() { refused('Failed to create thread'); });
   }
 
-  document.getElementById('newThreadBtn').onclick = openThreadModal;
-  document.getElementById('threadModalClose').onclick = closeThreadModal;
-  document.getElementById('threadModalCancel').onclick = closeThreadModal;
+  newThreadBtn.onclick = openThreadModal;
+  document.getElementById('threadModalClose').onclick = leaveThreadModal;
+  document.getElementById('threadModalCancel').onclick = leaveThreadModal;
   document.getElementById('threadModalSave').onclick = submitThreadModal;
-  threadModal.onclick = function(e) { if (e.target === threadModal) closeThreadModal(); };
-  threadModalName.addEventListener('keydown', function(e) { if (e.key === 'Enter') submitThreadModal(); });
+  threadModal.onclick = function(e) { if (e.target === threadModal) leaveThreadModal(); };
+  threadModalName.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.repeat) submitThreadModal(); });
 
   // ── Peer thread label helper ────────────────────────────────────────────
 
@@ -207,6 +248,7 @@ export function threadManagerScript(): string {
   async function loadThreads(linkedThreadId) {
     if (!selectedUserId || !selectedBot) {
       threadListGen = -1;
+      threadListLink = linkedThreadId;
       threadList.innerHTML = '<div class="empty-state">Select a bot</div>';
       return;
     }
@@ -258,6 +300,7 @@ export function threadManagerScript(): string {
     setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
   }
 
+  // Also for a bot clicked again whose users could not be read: neither opened the link.
   async function retryThreadList() {
     var link = threadListLink;
     await selectBot(selectedBot, link);
@@ -303,7 +346,25 @@ export function threadManagerScript(): string {
     } catch { return null; }
   }
 
+  // The list is drawn anew at every change of it: what had the focus gets it back, also in another place.
   function renderThreadList() {
+    var had = document.activeElement;
+    var inList = threadList.contains(had);
+    var rowsNow = function() { return Array.from(threadList.querySelectorAll('.thread-item')); };
+    var row = inList && had.closest('.thread-item');
+    var place = row ? rowsNow().indexOf(row) : 0;
+    drawThreadList();
+    if (!inList) return;
+    var rows = rowsNow();
+    var same = row && rows.find(function(n) { return n.dataset.id === row.dataset.id; });
+    // A row that is gone: the one that stands there now.
+    var at = same || rows[Math.min(place, rows.length - 1)];
+    if (!at) return sourcePanel.focusThreads();
+    var part = (same && had.matches('.thread-item-delete') && at.querySelector('.thread-item-delete')) || at.querySelector('.thread-item-name');
+    part.focus({ preventScroll: !!same });
+  }
+
+  function drawThreadList() {
     if (threads.length === 0) {
       if (threadListGen === threadPickGen) {
         threadList.innerHTML = '<div class="empty-state">Loading\u2026</div>';
@@ -337,7 +398,7 @@ export function threadManagerScript(): string {
       if (t.messageCount > 0) chips += '<span class="thread-chip count">' + t.messageCount + ' msgs</span>';
 
       var deleteBtn = t.name !== 'main'
-        ? '<button class="thread-item-delete" data-delete-id="' + escapeAttr(t.id || '') + '" title="Delete thread" tabindex="-1">&times;</button>'
+        ? '<button type="button" class="thread-item-delete" data-delete-id="' + escapeAttr(t.id || '') + '" title="Delete thread" aria-label="' + escapeAttr('Delete thread ' + displayName) + '">&times;</button>'
         : '';
 
       var classes = 'thread-item'
@@ -349,7 +410,7 @@ export function threadManagerScript(): string {
       return '<div class="' + classes + '" data-id="' + escapeAttr(t.id || '') + '">'
         + '<div class="thread-item-top">'
           + '<span class="' + dotClass + '"></span>'
-          + '<span class="thread-item-name">' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</span>'
+          + '<button type="button" class="thread-item-name" title="' + escapeAttr(displayName) + '"' + (isActive ? ' aria-current="true"' : '') + '>' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</button>'
           + (t.updatedAt ? '<span class="thread-item-time">' + escapeHtml(timeAgo(t.updatedAt)) + '</span>' : '')
           + deleteBtn
         + '</div>'
@@ -457,16 +518,17 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(unsentMessage);
+    var unsent = unsentMessages;
+    unsentMessages = [];
+    unsent.forEach(returnUnsent);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of
   // its own thread: now if that thread is shown, else when it is next opened.
-  var unsentMessage = null;
+  var unsentMessages = [];
   function returnUnsent(send) {
-    if (activeThreadId !== send.threadId) { unsentMessage = send; return; }
-    unsentMessage = null;
-    returnToBox(send);
+    if (activeThreadId !== send.threadId) unsentMessages.push(send);
+    else returnToBox(send);
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────
@@ -482,14 +544,12 @@ export function threadManagerScript(): string {
     var paused = thread.autoRespondPaused === true;
     autoRespondPill.hidden = false;
     autoRespondPill.classList.toggle('paused', paused);
-    if (paused) {
-      var reason = thread.pauseReason ? ' \\u00b7 ' + thread.pauseReason : '';
-      autoRespondPill.textContent = 'Auto-respond: PAUSED' + reason;
-      autoRespondPill.title = 'Click to resume autorespond for this peer thread';
-    } else {
-      autoRespondPill.textContent = 'Auto-respond: ON';
-      autoRespondPill.title = 'Click to pause autorespond for this peer thread';
-    }
+    var reason = paused && thread.pauseReason || '';
+    var state = paused ? 'PAUSED' + (reason && ' \\u00b7 ' + reason) : 'ON';
+    autoRespondPill.innerHTML = '<span><span class="pill-what">Auto-respond: </span>' + escapeHtml(state) + '</span>';
+    // A narrow screen cuts what is seen (source-panel-styles.ts), never this.
+    autoRespondPill.setAttribute('aria-label', 'Auto-respond: ' + state);
+    autoRespondPill.title = (reason && 'Paused: ' + reason + '. ') + 'Click to ' + (paused ? 'resume' : 'pause') + ' autorespond for this peer thread';
   }
 
   autoRespondPill.onclick = function() {

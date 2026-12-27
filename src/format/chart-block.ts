@@ -292,7 +292,7 @@ function withTail<T extends { currency: string | null; measure: string }>(s: str
 
 /** Currency signs as ISO codes. */
 const SIGN_CODES: Readonly<Record<string, string>> = { $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY" };
-const CURRENCY_CODES = new Set(["USD", "EUR", "GBP", "JPY", "NOK", "SEK", "DKK", "CHF"]);
+export const CURRENCY_CODES: ReadonlySet<string> = new Set(["USD", "EUR", "GBP", "JPY", "NOK", "SEK", "DKK", "CHF"]);
 /** `kr` in any case: a krone, NOK unless its column names SEK or DKK (`resolveKrone`). */
 const KRONE = "kr";
 const KRONE_CODES: ReadonlySet<string> = new Set(["NOK", "SEK", "DKK"]);
@@ -304,6 +304,15 @@ function currencyOf(token: string): string | null {
   if (/^kr$/i.test(token)) return KRONE;
   if (/^sek$/i.test(token) && token !== "SEK") return null;
   return CURRENCY_CODES.has(token.toUpperCase()) ? token.toUpperCase() : null;
+}
+
+/** A sign or a short word right before or right after a number. */
+const BY_NUMBER_RE = /(\p{Sc}+|(?<![\p{L}\p{N}])\p{L}{2,3})\.?\s*(?=\d)|(?<=\d)\s*(\p{Sc}+|\p{L}{2,3}(?![\p{L}\p{N}]))/gu;
+
+/** True when a cell has a currency next to a number anywhere in it, also where
+ *  no chart can read the cell (`$30-80`, `kr 200`, `about $5`). */
+export function holdsCurrency(cell: string): boolean {
+  return [...cell.matchAll(BY_NUMBER_RE)].some((m) => currencyOf(m[1] ?? m[2]!) !== null);
 }
 
 /** What a cell counts in, from its leading sign and trailing unit: a currency
@@ -339,6 +348,11 @@ function markTotals<R extends { total: boolean }>(rows: R[]): R[] {
   while (k > 0 && rows[k - 1]!.total) k--;
   rows.forEach((r, i) => (r.total = k > 0 && i >= k));
   return rows;
+}
+
+/** Per row, if the chart reads it as a total, from the table's raw first cells. */
+export function totalRows(rawFirst: readonly string[]): boolean[] {
+  return markTotals(rawFirst.map((raw) => ({ total: isBoldLabel(raw) }))).map((r) => r.total);
 }
 
 /** An empty cell, a NULL spelling or a lone dash: no value. */

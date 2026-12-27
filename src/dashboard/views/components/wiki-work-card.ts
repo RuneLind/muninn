@@ -437,6 +437,12 @@ export function needMarksReader(raw: readonly { kind: string; title: string }[],
   return (i) => needGhMarks(entries.filter((c) => needKey(c) === needKey(raw[i]!)), unconfirmed, day);
 }
 
+/** The keys of the Needs you items {@link needMarksReader} strikes: Overview counts none of them. */
+export function struckNeedKeys(raw: readonly { kind: string; title: string }[], checks: ChecksView, runAtMs: number): Set<string> {
+  const marks = needMarksReader(raw, checks, runAtMs);
+  return new Set(raw.flatMap((n, i) => (marks(i).struck ? [needKey(n)] : [])));
+}
+
 /** A Needs-you why, clamped to two lines. Its expand control renders hidden
  *  unless open; the client shows it once it finds the text clamped. */
 function whyHtml(i: number, key: string, open: boolean, why: string, prose: (s: string) => string, byKey: ReadonlyMap<string, CardPage>): string {

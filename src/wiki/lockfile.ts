@@ -18,6 +18,9 @@
  * | stale takeover | 10 s | {@link WIKI_LOCK_STALE_MS} (10 s, the same) |
  * | on timeout | skip the stamp, record it | `locked` outcome, nothing written |
  *
+ * The gardener's single apply and undo (`runWikiWriteLocked`, queue.ts) wait 15 s
+ * and then write anyway: they have no `locked` answer.
+ *
  * muninn waits eight times longer because it is the LONG holder: its section
  * spans read → CAS → transform → write → log.md, while the stamp is a
  * read-modify-write of four frontmatter lines. The hook is synchronous on a tool
@@ -135,7 +138,9 @@ export interface WikiLockOwner {
   pid: number;
   host: string;
   /** What this holder is doing, as the holder spells it: `page-write:<log kind>`
-   *  (`page-write.ts`) or `sync-local-section` (`sync/run.ts`). Written for an
+   *  (`page-write.ts`), `sync-local-section` (`sync/run.ts`), `work-map`,
+   *  `gardener-apply`, `gardener-undo` or `stale-handoff-ff`
+   *  (`scripts/wiki-stale-handoff.ts`). Written for an
    *  operator reading the file, so it names the SECTION being held, not the one
    *  git command inside it that the lock exists for. */
   op: string;

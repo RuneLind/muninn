@@ -22,7 +22,7 @@
  * browser too.
  */
 
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import {
   JIRA_ALL_EXCLUDED_MESSAGE,
   JIRA_LOW_CONFIDENCE_MESSAGE,
@@ -525,7 +525,7 @@ export function jiraDraftViewHtml(
         <button type="button" id="${JA_COPY_ID}" class="ja-secondary">${JA_COPY_LABEL}</button>
       </div>
       <div class="ja-preview markdown-body" id="${JA_PREVIEW_ID}">${bodyHtml}</div>
-      <textarea class="ja-raw" id="${JA_RAW_ID}" readonly spellcheck="false" hidden>${esc(draft.markdown)}</textarea>`
+      <textarea class="ja-raw" id="${JA_RAW_ID}" readonly spellcheck="false" hidden>${escTextarea(draft.markdown)}</textarea>`
     : `<p class="ja-empty">${
         draft.status === "generating"
           ? "Utkastet skrives fortsatt — det vises i samtalen mens det blir til."

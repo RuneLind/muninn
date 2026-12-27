@@ -9,10 +9,10 @@ export function watchersPanelStyles(): string {
       text-transform: uppercase;
       white-space: nowrap;
     }
-    .watcher-badge.email { background: var(--tint-info); color: var(--status-info); }
-    .watcher-badge.calendar { background: var(--tint-magenta); color: var(--status-magenta); }
-    .watcher-badge.github { background: var(--island-success); color: var(--status-success); }
-    .watcher-badge.news { background: var(--tint-warning); color: var(--status-warning); }
+    .watcher-badge.email { background: var(--tint-info); color: var(--ink-info); }
+    .watcher-badge.calendar { background: var(--tint-magenta); color: var(--ink-magenta); }
+    .watcher-badge.github { background: var(--island-success); color: #4ade80; }
+    .watcher-badge.news { background: var(--tint-warning); color: var(--ink-warning); }
     .watcher-badge.x { background: var(--island-neutral); color: #8899cc; }
     .watcher-badge.disabled { background: var(--tint-neutral); color: var(--text-faint); }
   `;

@@ -15,7 +15,7 @@ import { streamingUiScript } from "./streaming-ui.ts";
  */
 
 interface BubbleSpec {
-  /** `data-client-id` — the server's throwaway id on a live turn, the ROW id on replay. */
+  /** `data-client-id` — the row's id, or a random one when nothing was stored. */
   clientId?: string;
   /** `data-message-id`, as `attachFeedbackControls` stamps it. */
   messageId?: string;
@@ -117,7 +117,7 @@ describe("botMessageForMeta", () => {
   test("falls back to the DB id — a REPLAYED bubble carries it in data-client-id", () => {
     // The second-tab / reconnect case: this tab rendered the thread from
     // history, so every bubble carries its ROW id (page.ts appendMessage), and
-    // the meta's clientMessageId names a throwaway id this tab never rendered.
+    // the meta's clientMessageId can name a bubble this tab never rendered.
     // Going positional there landed the meta — and any draft binding hanging
     // off it — on whichever reply happened to be last.
     const h = harness([{ clientId: "m-1" }, { clientId: "m-2" }]);

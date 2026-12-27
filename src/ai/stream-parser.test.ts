@@ -1,6 +1,6 @@
 import { test, expect, describe, mock } from "bun:test";
 import { classifyFailure } from "./failure.ts";
-import { StreamParser, formatToolDisplayName, isReportIntentTool, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
+import { StreamParser, formatToolDisplayName, isReportIntentTool, isToolNamed, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
 import { truncateOutput, TOOL_OUTPUT_MAX_BYTES } from "./truncate-output.ts";
 
 /** Helper to build a stream-json NDJSON string from events */
@@ -673,6 +673,16 @@ describe("StreamParser report_intent → intent event", () => {
     expect(events.filter((e) => e.type === "intent")).toHaveLength(0);
     // tool_start still emitted
     expect(events.filter((e) => e.type === "tool_start")).toHaveLength(1);
+  });
+});
+
+describe("isToolNamed", () => {
+  test.each([
+    ["library_read", true], ["mcp__library__library_read", true], ["mcp__my__shelf__library_read", true], ["my-shelf-library_read", true],
+    ["mcp__library__library_read_all", false], ["library-library_read_all", false], ["library_read_all", false], ["mcp__library__old-library_read", false],
+    ["old_library_read", false], ["Library_Read", false],
+  ])("is `%s` the tool `library_read` on some server: %p", (called, is) => {
+    expect(isToolNamed(called, "library_read")).toBe(is);
   });
 });
 

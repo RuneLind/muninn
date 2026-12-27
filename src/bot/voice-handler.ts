@@ -13,8 +13,12 @@ import { Tracer } from "../tracing/index.ts";
 import { getActiveThreadId } from "../db/threads.ts";
 import { setTelegramMessageId } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "voice");
+
+/** The most a line about a schedule waits for the voice reply: the synthesis has no limit of its own. */
+const VOICE_WAIT_MS = 120_000;
 
 export function createVoiceHandler(config: Config, botConfig: BotConfig) {
   return async (ctx: Context): Promise<void> => {
@@ -48,7 +52,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       // Logged here because the throw no longer reaches bot.catch. The message
       // only, never fileUrl: it carries the bot token.
       downloadError = error instanceof Error ? error.message : String(error);
-      log.error("Voice download failed: {error}", { ...props, error: downloadError });
+      log.error("Voice download failed: {error}", { ...props, error: loggedError(error, downloadError) });
       activityLog.push("error", `[Voice] Download failed: ${downloadError}`, { userId, username, botName: botConfig.name });
     }
     if (!oggBuffer) {
@@ -72,13 +76,13 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       const msg = error instanceof Error ? error.message : String(error);
       t.error(msg);
       activityLog.push("error", `[Voice] Transcription failed: ${msg}`, { userId, username, botName: botConfig.name });
-      log.error("Voice transcription failed: {error}", { ...props, error: msg });
+      log.error("Voice transcription failed: {error}", { ...props, error: loggedError(error) });
       await ctx.reply(config.profile === "nais" ? "Talemeldingen kunne ikke gjøres om til tekst. Prøv igjen, eller skriv meldingen." : "The voice message could not be turned into text. Try again, or type the message.");
       return;
     }
     t.end("stt");
     log.info("Voice from {username}: \"{preview}\" (STT: {sttMs}ms)", {
-      ...props, preview: text.slice(0, 80) + (text.length > 80 ? "..." : ""), sttMs: Math.round(t.summary().stt ?? 0),
+      ...props, preview: loggedText(text, 80, "..."), sttMs: Math.round(t.summary().stt ?? 0),
     });
 
     // Resolve thread
@@ -90,6 +94,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
     }, 4_000);
     await ctx.replyWithChatAction("typing").catch(() => {});
 
+    const voiceOver = Promise.withResolvers<void>();
     try {
       // Delegate to shared pipeline — say callback handles Telegram HTML with
       // fallback. Track the last successfully-sent reply's message_id so a
@@ -115,6 +120,12 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
         botConfig,
         config,
         say,
+        // Not through `say`: a line about a schedule is not the answer a reaction is for.
+        sendNotice: async (html) => {
+          await Promise.race([voiceOver.promise, Bun.sleep(VOICE_WAIT_MS)]);
+          await ctx.reply(html, { parse_mode: "HTML" });
+        },
+        groupChat: ctx.chat?.type !== "private",
         threadId,
         tracer: t,
       });
@@ -126,7 +137,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       if (result.messageId && lastReplyMessageId !== undefined && ctx.chat) {
         await setTelegramMessageId(result.messageId, ctx.chat.id, lastReplyMessageId).catch((err) => {
           log.warn("Failed to stamp Telegram message id: {error}", {
-            ...props, error: err instanceof Error ? err.message : String(err),
+            ...props, error: loggedError(err),
           });
         });
       }
@@ -147,7 +158,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       } catch (ttsError) {
         if (open) t.end(open, undefined, "error");
         const msg = ttsError instanceof Error ? ttsError.message : String(ttsError);
-        log.error("TTS failed: {error}", { ...props, error: msg });
+        log.error("TTS failed: {error}", { ...props, error: loggedError(ttsError) });
         activityLog.push("error", `[Voice] TTS failed: ${msg}`, { userId, username, botName: botConfig.name });
       }
 
@@ -156,6 +167,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       t.error(error instanceof Error ? error : String(error));
       // processMessage already handled sending error to user
     } finally {
+      voiceOver.resolve();
       clearInterval(typingInterval);
     }
   };

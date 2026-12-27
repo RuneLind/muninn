@@ -46,6 +46,7 @@ import { defaultBranch, realGit, type GitRun } from "../wiki/decision-triage/git
 import { isWikiWriteArtifact } from "../wiki/lockfile.ts";
 import { runProc } from "../utils/run-proc.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "snapshots");
 
@@ -468,7 +469,7 @@ export function startSnapshotSweeper(): () => void {
     try {
       sweepSnapshots();
     } catch (err) {
-      log.warn("Snapshot sweep failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.warn("Snapshot sweep failed: {error}", { error: loggedError(err) });
     }
   };
   run();

@@ -229,7 +229,7 @@ describe("linkCrossWikiPaths in the reader's render", () => {
 
   test("a line tail keeps its line-ref chip inside the link", () => {
     const html = render("`huginn-nav/wiki/concepts/CDM.md:69`");
-    expect(html).toContain(`${LINK}<code class="code-ref">huginn-nav/wiki/concepts/CDM.md:69</code></a>`);
+    expect(html).toContain(`${LINK}<code class="code-ref code-ref-long">huginn-nav/wiki/concepts/CDM.md:69</code></a>`);
   });
 
   test("a dead path, a directory and a plain file name stay code", () => {

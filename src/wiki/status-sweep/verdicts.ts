@@ -68,12 +68,25 @@
  * Rule Q, «Quiet»: 1. Current status not in-flight → no. 2. Another verdict yes
  * or hidden → no. 3. No `status_date` → unknown. 4. `status_date` 30 days old or
  * less (or in the future) → no. 5. Another verdict unknown → unknown, naming
- * it. 6. Else yes. Off and no do not hold it back.
+ * it. 6. A failed lookup (rule U) → unknown. 7. Else yes. Off and no do not hold it back.
+ *
+ * Rule U, a failed lookup (`lookup-failures.ts`; a PR GitHub does not know is an answer, not a
+ * failure). It turns only a «no» into unknown, naming the PR, where that PR could have made it a
+ * yes. The PR's own lookup failed: «Facts moved», unless `status_date` is the sweep's day or later
+ * (no merge the sweep could have seen is after it); «Jira is behind» with an own key not done; «A
+ * line is behind» where it is on. The PR was read but its release lookup failed: «A line is behind»
+ * where it is on and the row holds the PR; the first two read no release state. A PR whose row
+ * tells whether it is in prod is no failed release lookup ({@link releaseUnknownPrs}). Either: «Prod
+ * claim to check» where it is on and the swept note can name the PR ({@link noteNamesPr}). Whatever is on,
+ * Quiet is never yes on such a row, nor does it read «nothing behind».
  *
  * Rule D, the current `status_date` (`statusDayOfPage`, `status-day.ts`: which
  * line it reads, then the value).
  */
 
+import { prMentions } from "../live-facts.ts";
+import { qualifyRepo, type PrGrammar } from "../pr-grammar.ts";
+import { notCheckedPrs, releaseUnknownPrs } from "./lookup-failures.ts";
 import { CLOSABLE_PLAN_STATUSES } from "./open-statuses.ts";
 
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
@@ -115,6 +128,10 @@ export interface VerdictContext {
   lineBehindOn: boolean;
   /** Today, YYYY-MM-DD (Europe/Oslo). */
   today: string;
+  /** The sweep's `meta.checkedAt` (UTC, as merge days are); absent: the day it ran is not known. */
+  sweptAt?: string | null;
+  /** The wiki's `prGrammar`: how the status note's short PR forms resolve. */
+  prGrammar?: PrGrammar | null;
 }
 
 export interface RowVerdicts {
@@ -122,6 +139,10 @@ export interface RowVerdicts {
   verdicts: Verdict[];
   /** Verdicts a missing or unknown swept field kept from deciding. */
   unknown: Verdict[];
+  /** PRs (`owner/repo#n`) whose lookup failed in the sweep: the row is not checked against them. */
+  notChecked: string[];
+  /** PRs the sweep read whose release lookup failed: whether they are in prod is not known. */
+  releaseUnknown: string[];
   /** The content hash differs from the swept one: page-text verdicts are hidden. */
   pageChanged: boolean;
   /** The status note differs from the swept one, on a wiki with the prod claim on: that verdict is hidden. */
@@ -367,8 +388,8 @@ export function daysBetween(from: string, to: string): number | null {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86_400_000) : null;
 }
 
-/** Rule Q. `others`: every other verdict's answer. */
-function quiet(cur: CurrentHalf, ctx: VerdictContext, others: ReadonlyMap<VerdictId, Decision>): Decision {
+/** Rule Q. `others`: every other verdict's answer; `gap`: rule U's failed lookups in words, or null. */
+function quiet(cur: CurrentHalf, ctx: VerdictContext, others: ReadonlyMap<VerdictId, Decision>, gap: string | null): Decision {
   if (cur.planStatus !== "in-flight") return { kind: "no" };
   const all = [...others.values()];
   if (all.some((d) => d.kind === "yes" || d.kind === "hidden")) return { kind: "no" };
@@ -377,12 +398,63 @@ function quiet(cur: CurrentHalf, ctx: VerdictContext, others: ReadonlyMap<Verdic
   if (age === null || age <= QUIET_AFTER_DAYS) return { kind: "no" };
   const waiting = [...others].filter(([, d]) => d.kind === "unknown").map(([id]) => VERDICT_LABELS[id]);
   if (waiting.length) return { kind: "unknown", reason: `status_date ${cur.statusDate} is ${age} days old, but ${waiting.join(", ")} could not be told` };
+  if (gap) return { kind: "unknown", reason: `status_date ${cur.statusDate} is ${age} days old, but ${gap}` };
   return { kind: "yes", reason: `in-flight, status_date ${cur.statusDate} is ${age} days old, and nothing else moved` };
+}
+
+/** The failed lookups in words, or null when there is none. */
+export function failedWords(notChecked: readonly string[], releaseUnknown: readonly string[]): string | null {
+  const shown = (ids: readonly string[]) => ids.slice(0, 3).map(shortPrId).join(", ") + (ids.length > 3 ? ` and ${ids.length - 3} more` : "");
+  const one = notChecked.length === 1;
+  const parts = [
+    notChecked.length && `the ${one ? "lookup" : "lookups"} of ${shown(notChecked)} failed, so ${one ? "its" : "their"} state is not known`,
+    releaseUnknown.length && `the release lookup of ${shown(releaseUnknown)} failed, so whether ${releaseUnknown.length === 1 ? "it is" : "they are"} in prod is not known`,
+  ].filter(Boolean);
+  return parts.length ? parts.join("; ") : null;
+}
+
+/**
+ * Can the status note name PR `id` (`owner/repo#n`)? Every number `n` in it can, unless it is written
+ * with another repo as the sweep's reader (`prRefs`) reads one: a pull URL, `owner/repo#n`, or before
+ * `#n` an alias or a lowercase hyphenated name. Any other word (`PR-en`, `TEST-9`, `nr.`) names no
+ * repo. Short forms are read here, not by `prMentions`: that one skips a one-digit `lib #7`.
+ */
+function noteNamesPr(note: string, id: string, grammar: PrGrammar | null): boolean {
+  const [repo, n] = id.toLowerCase().split("#") as [string, string];
+  const read = prMentions(note, null, null);
+  if (read.some((m) => m.id.toLowerCase() === id.toLowerCase())) return true;
+  for (const m of note.matchAll(/(?:(?<![\w/.-])([a-z]\w*(?:-\w+)*)\s?(?:PR\s)?)?(?:#|\/pull\/)(\d+)/g)) {
+    const end = m.index + m[0].length;
+    if (m[2] !== n || read.some((r) => r.start < end && r.end >= end)) continue;
+    const word = m[1] ?? "";
+    const named = grammar && Object.hasOwn(grammar.aliases, word) ? grammar.aliases[word]! : word.includes("-") ? word : null;
+    if (!named || qualifyRepo(grammar?.owner ?? repo.split("/")[0]!, named)!.toLowerCase() === repo) return true;
+  }
+  return false;
+}
+
+/** Rule U, for a verdict that decided «no» (so it is on): the unknown a failed lookup makes of it, or null. */
+function uncheckedNo(id: VerdictId, { swept, cur, ctx }: DecideInput, notChecked: readonly string[], releaseUnknown: readonly string[]): Decision | null {
+  if (id === "prod-claim") {
+    const note = str(swept.status_note) ?? "";
+    const claimed = [...notChecked, ...releaseUnknown].filter((p) => noteNamesPr(note, p, ctx.prGrammar ?? null));
+    if (!claimed.length) return null;
+    return { kind: "unknown", reason: `the status note names ${claimed.map(shortPrId).join(", ")}, whose lookup failed` };
+  }
+  let reason: string | null = null;
+  if (id === "line-behind") {
+    const held = new Set((Array.isArray(swept.prs) ? swept.prs : []).filter(isObj).map((p) => `${p.repo}#${p.number}`));
+    reason = failedWords(notChecked, releaseUnknown.filter((p) => held.has(p)));
+  } else if (id === "facts-moved") {
+    const sweptDay = day(ctx.sweptAt ?? null);
+    if (!cur.statusDate || !sweptDay || cur.statusDate < sweptDay) reason = failedWords(notChecked, []);
+  } else if (id === "jira-behind" && ownRows(jiraRows(swept) ?? []).some((r) => !DONE_STATUSES.has(r.status ?? ""))) reason = failedWords(notChecked, []);
+  return reason ? { kind: "unknown", reason } : null;
 }
 
 /** One row's verdicts. `swept` is the stored sweep result's row for the page, or null when the page was not swept. */
 export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictContext): RowVerdicts {
-  if (!isObj(swept)) return { swept: false, verdicts: [], unknown: [], pageChanged: false, noteChanged: false };
+  if (!isObj(swept)) return { swept: false, verdicts: [], unknown: [], notChecked: [], releaseUnknown: [], pageChanged: false, noteChanged: false };
   const verdicts: Verdict[] = [];
   const unknown: Verdict[] = [];
   const take = (id: VerdictId, d: Decision) => {
@@ -390,14 +462,23 @@ export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictConte
     else if (d.kind === "unknown") unknown.push({ id, label: VERDICT_LABELS[id], reason: d.reason });
   };
   const others = new Map<VerdictId, Decision>();
-  for (const id of VERDICT_IDS) if (id !== "quiet") others.set(id, VERDICT_TABLE[id]({ swept, cur, ctx }));
+  const notChecked = notCheckedPrs(swept);
+  const releaseUnknown = releaseUnknownPrs(swept);
+  for (const id of VERDICT_IDS) {
+    if (id === "quiet") continue;
+    const input = { swept, cur, ctx };
+    const d = VERDICT_TABLE[id](input);
+    others.set(id, (d.kind === "no" ? uncheckedNo(id, input, notChecked, releaseUnknown) : null) ?? d);
+  }
   for (const [id, d] of others) take(id, d);
-  take("quiet", quiet(cur, ctx, others));
+  take("quiet", quiet(cur, ctx, others, failedWords(notChecked, releaseUnknown)));
   const before = str(swept.status_note);
   return {
     swept: true,
     verdicts,
     unknown,
+    notChecked,
+    releaseUnknown,
     pageChanged: pageChanged(swept, cur) === true,
     // Only the prod claim reads the note, so a changed note is news only where that verdict is on.
     noteChanged: ctx.prodClaimOn && before !== null && (cur.statusNote ?? "") !== before,

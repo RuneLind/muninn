@@ -25,6 +25,7 @@ import {
   streamClosed,
   type DiscussionView,
 } from "./wiki-discuss-state.ts";
+import { WIKI_MODEL_ROOT_REASON, wikiNoEgressReason } from "../../../wiki/readonly.ts";
 import * as discussState from "./wiki-discuss-state.ts";
 import { discussCardStyles } from "./wiki-discuss-tab-view.ts";
 import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
@@ -632,4 +633,12 @@ test("startsWithPrompt: a box keeps the Edit mark of the prompt that put it only
   expect(startsWithPrompt("Can this plan close?", q)).toBe(false);
   // A prompt's trailing space may be edited away.
   expect(startsWithPrompt("Do this:", "Do this: ")).toBe(true);
+});
+
+test("a turn refused on a read-only wiki says what the server says of that wiki, and never that nothing goes to a model where the bot may send its pages", () => {
+  const said = (error?: string) => discussRefusalMessage(403, { readonly: true, ...(error ? { error } : {}) });
+  // The page's own flag can be older than the refusal, so it is not asked.
+  expect(said(WIKI_MODEL_ROOT_REASON)).toBe(`The turn could not start: ${WIKI_MODEL_ROOT_REASON}.`);
+  expect(said(wikiNoEgressReason("harbour", null))).toBe(`The turn could not start: ${wikiNoEgressReason("harbour", null)}.`);
+  expect(said()).toBe("Your question was not sent: Discuss is off on this read-only wiki. No page of it goes to a model.");
 });

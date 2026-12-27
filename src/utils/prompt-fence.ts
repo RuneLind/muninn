@@ -1,5 +1,5 @@
 /**
- * The two prompt-fence primitives every one-shot surface needs, in one place.
+ * The prompt-fence primitives every one-shot surface needs, in one place.
  *
  * Both shipped as byte copies: `stripWrappingFence` in `src/share/prompt.ts` and
  * `src/jira/prompt.ts`, and `neutralizePromptFence` in `factcheck-retry-sse.ts`
@@ -38,8 +38,28 @@ export function neutralizePromptFence(text: string): string {
 export function neutralizePromptTags(text: string, tags: readonly string[]): string {
   if (!tags.length) return text;
   const names = tags.map((t) => t.replace(/[^A-Za-z0-9_-]/g, "")).join("|");
-  const re = new RegExp(`<\\s*(\\/?)\\s*(${names})(?![A-Za-z0-9_-])(?:([^<>\\n]*)>)?`, "gi");
-  return text.replace(re, (_m, slash: string, name: string, attrs: string | undefined) => `[${slash}${name}${attrs ?? ""}]`);
+  // The slash's spaces belong to the slash: two adjacent `\s*` take quadratic time on a run of spaces.
+  const re = new RegExp(`<\\s*(?:(\\/)\\s*)?(${names})(?![A-Za-z0-9_-])(?:([^<>\\n]*)>)?`, "gi");
+  return text.replace(re, (_m, slash: string | undefined, name: string, attrs: string | undefined) => `[${slash ?? ""}${name}${attrs ?? ""}]`);
+}
+
+/**
+ * The same for the blocks a chat or briefing turn fences its data in, closing tags only:
+ * an opener cannot end a block, and `a < context` or `<Context>` is text a user writes.
+ */
+export function neutralizeChatBlockTags(text: string): string {
+  return text.replace(/<\s*\/\s*(context|conversation_history)(?![\w-]|[.:]\w)(?:([^<>\n]*)>)?/gi,
+    (_m, name: string, attrs: string | undefined) => `[/${name}${attrs ?? ""}]`);
+}
+
+/** BEGIN/END lines carrying a per-call random token, so no text between them can spell the closing one. */
+export function promptMarkers(nonce: string): { open: (label: string) => string; close: (label: string) => string } {
+  return { open: (label) => `--- BEGIN ${label} ${nonce} ---`, close: (label) => `--- END ${label} ${nonce} ---` };
+}
+
+/** A title, author or name as one line, so it cannot start a line of its own in a prompt. */
+export function toPromptLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /**

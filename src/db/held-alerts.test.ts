@@ -13,9 +13,11 @@ import {
   holdAlerts,
   linkHeldAlertsToMessage,
   listHeldAlertIds,
+  listAlertsQueued,
   listAlertUrlsListedSince,
   listOwnersWithDueAlerts,
   listOwnersWithFailedAlerts,
+  listPostsListedSince,
   markHeldAlertsFailed,
   markHeldAlertsSent,
   releaseHeldAlerts,
@@ -463,6 +465,32 @@ test("listAlertUrlsListedSince: only links shown as a line, for this bot and own
   }
   await getDb()`UPDATE held_alerts SET sent_at = now() - interval '1 day' WHERE alert_id = 'yesterday'`;
   expect([...(await listAlertUrlsListedSince(BOT, "u1", Date.now() - 60 * MIN))]).toEqual([url("line")]);
+});
+
+test("listPostsListedSince: only X posts shown as a line, for this bot and owner, since the time", async () => {
+  const post = (id: string) => alert(id, { headline: `Post ${id}`, url: `https://example.com/${id}` });
+  await holdAlerts({ ...(await source()), type: "x" }, ["line", "more", "repeat", "old"].map(post));
+  await holdAlerts(await source({ name: "Mail" }), [post("mail")]);
+  await holdAlerts({ ...(await source({ userId: "u2" })), type: "x" }, [post("u2")]);
+  for (const c of [await claim(), await claim("u2")]) {
+    await markHeldAlertsSent(c.map((r) => ({ ...r, placement: r.alertId === "more" || r.alertId === "repeat" ? r.alertId : "line" })));
+  }
+  await getDb()`UPDATE held_alerts SET sent_at = now() - interval '8 days' WHERE alert_id = 'old'`;
+  expect(await listPostsListedSince(BOT, "u1", Date.now() - 7 * 24 * 60 * MIN)).toEqual([{ headline: "Post line", url: "https://example.com/line" }]);
+});
+
+test("listAlertsQueued: every row of the bot from the start up to the end, whatever became of it", async () => {
+  await holdAlerts(await source(), ["early", "first", "last", "late"].map((id) => alert(id)));
+  await holdAlerts(await source({ userId: "u2" }), [alert("theirs")]);
+  await holdAlerts(await source({ botName: "otherbot" }), [alert("elsewhere")]);
+  const at = (h: number) => Date.UTC(2026, 5, 9, h);
+  const sql = getDb();
+  await sql`UPDATE held_alerts SET queued_at = ${new Date(at(12))}`;
+  for (const [id, time] of [["early", at(0) - 1], ["first", at(0)], ["last", at(24) - 1], ["late", at(24)]] as const) await sql`UPDATE held_alerts SET queued_at = ${new Date(time)} WHERE alert_id = ${id}`;
+  await sql`UPDATE held_alerts SET sent_at = now(), placement = 'line' WHERE alert_id = 'first'`;
+  const got = async (user: string) => (await listAlertsQueued(BOT, user, at(0), at(24))).map((r) => [r.alertId, r.placement]);
+  expect(await got("u1")).toEqual([["first", "line"], ["last", null]]);
+  expect(await got("u2")).toEqual([["theirs", null]]);
 });
 
 describe("the failure notice's rows", () => {

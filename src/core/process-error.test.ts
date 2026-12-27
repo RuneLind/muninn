@@ -9,6 +9,7 @@ import { AnswerInterruptedError, OpenAiCompatHttpError } from "../ai/connectors/
 import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { agentStatus } from "../observability/agent-status.ts";
+import { loggedOn } from "../test/logged.ts";
 
 interface TracerOpts {
   totalMs?: number;
@@ -17,7 +18,8 @@ interface TracerOpts {
 
 function recordingTracer(opts: TracerOpts = {}) {
   const errored: unknown[] = [];
-  const tracer: Pick<Tracer, "error" | "totalMs" | "summary"> = {
+  const tracer: Pick<Tracer, "error" | "totalMs" | "summary" | "traceId"> = {
+    traceId: "7b1e-trace",
     error(err) { errored.push(err); },
     totalMs() { return opts.totalMs ?? 0; },
     summary() { return opts.summary ?? {}; },
@@ -126,7 +128,28 @@ describe("handleProcessError", () => {
       await reset();
     }
     expect(lines.join("\n")).toContain('API error 429: {"error":{"code":429}}');
-    expect(lines.join("\n")).toContain("kind: busy");
+    expect(lines.join("\n")).toContain("kind: busy, trace: 7b1e-trace)");
+  });
+
+  describe("on nais, where others read the log", () => {
+    const QUOTE = 'Cannot handle: "Hva med saken til Ola Nordmann?"';
+    test("the line says the class, the status, the kind, the phase and the time, and nothing of the error's text", async () => {
+      const error = new OpenAiCompatHttpError(429, JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: QUOTE } }));
+      const { tracer } = recordingTracer({ totalMs: 340, summary: { prompt_build: 12 } });
+      const log = await loggedOn("nais", () => handleProcessError(callParams({ error, tracer, profile: "nais" })));
+      expect(log).toContain("Request failed after 340ms (last completed phase: prompt_build, kind: busy, trace: 7b1e-trace)\n  Error: OpenAiCompatHttpError 429 RESOURCE_EXHAUSTED src/core/process-error.test.ts:");
+      expect(log).not.toMatch(/Nordmann|Cannot handle/);
+    });
+
+    test("a failure outside the model call, one while storing it and one while sending it are written the same way", async () => {
+      saveSpy.mockImplementation(async () => { throw Object.assign(new Error(QUOTE), { name: "PostgresError", code: "22021" }); });
+      const say = async () => { throw new Error(QUOTE); };
+      const log = await loggedOn("nais", () => handleProcessError(callParams({ error: new TypeError(QUOTE), fromModel: false, say, profile: "nais" })));
+      expect(log).toContain("Error: TypeError src/core/process-error.test.ts:");
+      expect(log).toContain("Failed to store the failure message: PostgresError 22021");
+      expect(log).toContain("Failed to send the failure message: Error");
+      expect(log).not.toMatch(/Nordmann|Cannot handle/);
+    });
   });
 
   describe("user-facing error message", () => {

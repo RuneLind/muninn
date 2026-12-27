@@ -101,6 +101,13 @@ afterEach(() => {
   _resetSnapshotForTests();
 });
 
+test("only the email watcher is said to run on Gmail tools", async () => {
+  const watchers = [watcher("Mail", "email"), watcher("Feed", "x"), watcher("Docs", "anthropic")];
+  const { pipeline } = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")], watchers }));
+  const backend = (name: string) => pipeline.find((r) => r.matchName === name)!.backend;
+  expect([backend("Mail"), backend("Feed"), backend("Docs")]).toEqual(["Claude CLI (Gmail MCP)", "Claude CLI", "Claude CLI"]);
+});
+
 test("degraded sources are collected, never thrown", async () => {
   const o = await assembleModelsOverview(
     "jarvis",

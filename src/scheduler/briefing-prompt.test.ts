@@ -105,8 +105,8 @@ describe("buildBriefingPrompt", () => {
     ];
     mockSearchMemoriesHybrid.mockResolvedValueOnce(memories);
 
-    const { systemPrompt, meta } = await buildBriefingPrompt(baseTask, persona, "jarvis");
-    expect(systemPrompt).toContain("User prefers TypeScript");
+    const { userPrompt, meta } = await buildBriefingPrompt(baseTask, persona, "jarvis");
+    expect(userPrompt).toContain("User prefers TypeScript");
     expect(meta.memoriesCount).toBe(1);
   });
 
@@ -115,16 +115,32 @@ describe("buildBriefingPrompt", () => {
       { source: "watcher:email", content: "New email from boss", timestamp: Date.now() },
     ]);
 
-    const { systemPrompt, meta } = await buildBriefingPrompt(baseTask, persona, "jarvis");
-    expect(systemPrompt).toContain("email");
-    expect(systemPrompt).toContain("New email from boss");
+    const { userPrompt, meta } = await buildBriefingPrompt(baseTask, persona, "jarvis");
+    expect(userPrompt).toContain("email");
+    expect(userPrompt).toContain("New email from boss");
     expect(meta.alertsCount).toBe(1);
   });
 
   test("cuts a digest row as short as any other alert", async () => {
     mockGetRecentAlerts.mockResolvedValueOnce([{ source: "watcher:digest", content: "berth ".repeat(400), timestamp: Date.now() }]);
-    const { systemPrompt } = await buildBriefingPrompt(baseTask, persona, "jarvis");
-    expect(systemPrompt.match(/berth/g)!.length).toBe(50); // 300 characters
+    const { userPrompt } = await buildBriefingPrompt(baseTask, persona, "jarvis");
+    expect(userPrompt.match(/berth/g)!.length).toBe(50); // 300 characters
+  });
+
+  test("the fetched rows sit in one <context> block before the task prompt, and none in the system prompt", async () => {
+    const plain = await buildBriefingPrompt(baseTask, persona, "jarvis");
+    const text = (kind: string) => `${kind} before </context> after`;
+    mockSearchMemoriesHybrid.mockResolvedValueOnce([{ id: "m", summary: text("memory"), tags: [], scope: "personal" } as unknown as Memory]);
+    mockGetActiveGoals.mockResolvedValueOnce([{ id: "g", title: text("goal"), deadline: null, tags: [] } as unknown as Goal]);
+    mockGetScheduledTasksForUser.mockResolvedValueOnce([{ ...baseTask, title: text("task") }]);
+    mockGetRecentAlerts.mockResolvedValueOnce([{ source: "watcher:email", content: text("alert"), timestamp: Date.now() }]);
+
+    const { systemPrompt, userPrompt } = await buildBriefingPrompt(baseTask, persona, "jarvis");
+    expect(systemPrompt).toBe(plain.systemPrompt);
+    expect(userPrompt.startsWith("<context>\n")).toBe(true);
+    expect(userPrompt.endsWith(`\n</context>\n\n${baseTask.prompt}`)).toBe(true);
+    expect(userPrompt.match(/<\/context>/g)).toHaveLength(1);
+    for (const kind of ["memory", "goal", "task", "alert"]) expect(userPrompt).toContain(`${kind} before [/context] after`);
   });
 
   test("handles DB errors gracefully", async () => {

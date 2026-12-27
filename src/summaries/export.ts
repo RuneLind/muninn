@@ -14,7 +14,7 @@
  *     turns every served address into `frames/<sec>.jpg`, RELATIVE, so the page
  *     opens from `file://` with the JPEGs in a sibling folder and no server.
  *  3. **The HTML** — {@link renderExportPage}. Markdown goes through marked, the
- *     SAME renderer the `/summaries` article view loads from the CDN and with
+ *     SAME package the `/summaries` article view loads in the browser and with
  *     the same rule (raw HTML in the source is escaped, never emitted), so the
  *     export reads exactly like the article did. The dashboard's own markdown
  *     pipeline is deliberately NOT used here: it has no image rule at all —

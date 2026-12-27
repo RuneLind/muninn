@@ -5,7 +5,8 @@
  * once in a happy-dom window over the server-rendered /wiki page, opened on a
  * page with neighbours, Related work rows, an issue row and a series, so every
  * port member these tests lean on is read through the real `articleDeps()` and
- * `seriesDeps()`.
+ * `seriesDeps()`. Last, on a listing that carries a work map: the shell's
+ * `onStruckMoved`, which redraws the counts beside the Your work card.
  *
  * Isolation (load-bearing, pinned by `src/test/mock-isolation.test.ts`): this
  * file installs happy-dom's globals over Bun's own for the life of the process,
@@ -16,6 +17,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { localDay } from "../../../wiki/core/wiki-filter.ts";
+import { WORK_MAP_VERSION } from "../../../wiki/work-map/schema.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 
@@ -81,6 +83,11 @@ const hashes: Record<string, string> = { "a.md": "h-a", "b.md": "h-b", "c.md": "
 /** Set while a case expects no series write at all: a write sent anyway is
  *  answered 409 and changes nothing, so that case's failure stays its own. */
 let refuseSeriesWrites = false;
+/** Pages whose series write answers `locked` until taken out; `writes` still land for the others. */
+const lockedPages = new Set<string>();
+const LOCKED = "The wiki's git repository waits for a person: unmerged paths (log.md)";
+/** What `POST /api/wiki/stale/apply` answers. */
+let staleApplyAnswer: Record<string, unknown> = {};
 /** A page whose first `/api/wiki/page` answer waits until the test releases
  *  it; later reads of it (a series base read) answer at once. */
 let heldPage: { rel: string; gate: Promise<void>; release: () => void; taken?: boolean } | null = null;
@@ -102,7 +109,27 @@ const listing = () => ({
   // A Norwegian wiki whose ledger covers pages: an explainer's head dates (F6).
   language: "no",
   workedCoverage: { matched: 1, asOfMs: NOW },
+  ...(mapRun ? { workMap: { runAt: mapRun } } : {}),
 });
+/** The run of the work map the listing carries; 0: none. */
+let mapRun = 0;
+const STEPS = [{ title: "Merge tools #4" }, { title: "Paint the shed" }].map((n) => ({ ...n, kind: "decision", why: "", action: "", pages: ["c.md"], effort: "tools" }));
+const workMap = () => ({
+  version: WORK_MAP_VERSION,
+  wiki: "w",
+  runAtMs: mapRun,
+  model: "m",
+  coverage: { sessionsSinceMs: mapRun - 8 * DAY, sessionsAsOfMs: mapRun, touchWindowDays: 28, activePages: 1, threads: 1, logEntries: 1, logEntriesInWindow: 1, digestChars: 1, warnings: [] },
+  summary: "s",
+  needsYou: STEPS,
+  themes: [],
+  efforts: [{ id: "tools", name: "Tools", aliases: [], oneLine: "", state: "active", pages: [{ id: "c.md", role: "plan" }], why: "", confidence: 1, next: "", related: [], daily: [] }],
+  loose: [],
+});
+/** GitHub says the first step's PR is merged. */
+const CHECKS = { at: 1, checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {}, needs: [{ kind: "decision", title: "Merge tools #4", pr: 4, state: "MERGED", mergedAt: "2026-12-01T10:00:00Z", asksForIt: true, repo: "o/r" }], uncheckedRows: [], unlinkedRows: [] };
+/** The GitHub check's answer, held until a test gives it. */
+let giveChecks: (() => void) | null = null;
 const ISSUE = { tracker: "jira", key: "DEMO-1", url: "", field: "jira", relations: ["mention"], pageCount: 1, planPages: [] };
 
 const fetched: { method: string; url: string; body?: string }[] = [];
@@ -114,6 +141,11 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: string
   const url = new URL(raw, "http://localhost:3011");
   let body: unknown = {};
   if (url.pathname === "/api/wiki/pages") body = listing();
+  else if (url.pathname === "/api/wiki/work-map") body = { map: workMap(), organizable: true };
+  else if (url.pathname === "/api/wiki/work-map/checks") {
+    await new Promise<void>((r) => (giveChecks = r));
+    body = CHECKS;
+  }
   else if (url.pathname === "/api/wiki/page/provenance") {
     await provGate;
     const issue = { ...ISSUE, relations: ["declared"] };
@@ -143,6 +175,11 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: string
   } else if (url.pathname === "/api/wiki/series" && method === "POST" && refuseSeriesWrites) {
     const R = g.Response as typeof Response;
     return new R(JSON.stringify({ error: "refused by the test" }), { status: 409, headers: { "content-type": "application/json" } });
+  } else if (url.pathname === "/api/wiki/stale/apply") {
+    body = staleApplyAnswer;
+  } else if (url.pathname === "/api/wiki/series" && method === "POST" && lockedPages.has((JSON.parse(init!.body!) as { relPath: string }).relPath)) {
+    const R = g.Response as typeof Response;
+    return new R(JSON.stringify({ error: LOCKED, locked: true }), { status: 409, headers: { "content-type": "application/json" } });
   } else if (url.pathname === "/api/wiki/series" && method === "POST") {
     const write = JSON.parse(init!.body!) as { relPath: string; series: string | null; seriesLabel?: string | null };
     const p = pages[write.relPath]! as { series?: string; seriesLabel?: string };
@@ -242,6 +279,34 @@ describe("the series editor (wiki-series-controller.ts)", () => {
     await until(() => seriesPosts().length === before + 1 && seriesMenu() === null, "the rename to write and close the menu");
     // `initSeries` built the poster for this wiki; the fresh base equals the load-time hash.
     expect(JSON.parse(seriesPosts()[before]!.body!)).toEqual({ wiki: "w", relPath: "a.md", series: "trip", seriesLabel: "Trip", baseHash: "h-a" });
+  });
+
+  test("a `locked` answer shows the server's reason, and the same menu can write once it is over, also after a first write landed", async () => {
+    // The head moves from a.md to b.md: two writes, the second one refused.
+    const before = seriesPosts().length;
+    const hash = hashes["a.md"]!;
+    lockedPages.add("a.md");
+    editBtn()!.click();
+    const move = () => seriesMenu()!.querySelector<HTMLElement>('[data-series-cmd="head"][data-series-arg="b.md"]')!;
+    move().click();
+    await until(() => seriesPosts().length === before + 1 && !/Saving/.test(menuNote()), "the first refusal");
+    expect(menuNote()).toBe(LOCKED);
+    lockedPages.delete("a.md");
+    lockedPages.add("b.md");
+    move().click();
+    await until(() => seriesPosts().length > before + 1 && !/Saving/.test(menuNote()), "the second refusal");
+    expect([menuNote(), hashes["a.md"]]).toEqual([LOCKED, hash + "+"]);
+    lockedPages.clear();
+    move().click();
+    await until(() => seriesMenu() === null || /changed/.test(menuNote()), "the move to land");
+    expect(seriesMenu() === null).toBe(true);
+    const sent = seriesPosts().slice(before).map((p) => JSON.parse(p.body!) as { relPath: string; baseHash: string });
+    expect(sent.map((p) => [p.relPath, p.baseHash])).toEqual([["a.md", hash], ["a.md", hash], ["b.md", "h-b"], ["a.md", hash + "+"], ["b.md", "h-b"]]);
+    // As the cases below expect them.
+    hashes["a.md"] = hash;
+    hashes["b.md"] = "h-b";
+    doc().querySelector<HTMLElement>('#wikiList [data-relpath="a.md"]')!.click();
+    await until(() => (fetched.at(-1)?.url ?? "").length > 0 && !!editBtn() && connBody().textContent !== "Loading…", "a.md again");
   });
 
   test("a second write from the same page goes through: its own first write's answer became the load-time hash", async () => {
@@ -370,4 +435,56 @@ describe("a failed page load retires the previous page's provenance load", () =>
     expect(connBody().querySelector(".wiki-mini-graph") === null).toBe(true);
     expect(connBody().textContent).toBe("Connections unavailable.");
   });
+});
+
+test("a Stale fix that was written but not committed says what git waits for, not «by hand»", async () => {
+  const { loadStale, postStaleFix } = await import("../components/wiki-stale-controller.ts");
+  staleApplyAnswer = { ok: true, page: "a.md", line: 1, fixed: 1, committed: false, commitReason: "git-operation", commitDetail: "unmerged paths (log.md)", uncommitted: true };
+  loadStale("a.md");
+  const btn = doc().createElement("button");
+  for (const [k, v] of Object.entries({ "data-stale-page": "a.md", "data-kind": "passage", "data-linking": "b.md", "data-old": "x" })) btn.setAttribute(k, v);
+  await postStaleFix(btn, "apply");
+  expect(doc().querySelector("#staleBody [data-stale-notice]")!.textContent).toBe(
+    "Applied to a.md. The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.",
+  );
+});
+
+describe("the GitHub check answers after the reader left the start view", () => {
+  const moves = () => doc().querySelector('#wikiList [data-effort="tools"] .wiki-effort-moves')?.textContent;
+  const items = (sel: string) => doc().querySelectorAll(`#articleWrap ${sel}`).length;
+  let ahead = 0;
+  /** The start view on a map of a run no answer was given for, with the check still out. */
+  async function startWithMap(run: number): Promise<void> {
+    doc().querySelector<HTMLElement>(".wiki-bc-wiki")!.click();
+    await until(() => !!doc().getElementById("wikiWorkCard"), "the start view");
+    mapRun = run;
+    giveChecks = null;
+    const real = Date.now;
+    // Past the listing's refetch throttle, also after the case before.
+    const at = real() + (ahead += 3_600_000);
+    Date.now = () => at;
+    try {
+      const E = g.Event as typeof Event;
+      window.dispatchEvent(new E("focus"));
+    } finally {
+      Date.now = real;
+    }
+    await until(() => !!giveChecks && moves() === "✋ 2", "the map, and the check asked for");
+  }
+
+  for (const [i, [what, go, counted]] of (
+    [
+      ["an open page's head card", () => doc().querySelector<HTMLElement>('#wikiList [data-relpath="c.md"]')!.click(), ".wiki-effort-card [data-need]"],
+      ["an open effort page", () => doc().querySelector<HTMLElement>('#wikiWorkCard [data-effort-link="tools"]')!.click(), ".wiki-ef-need"],
+    ] as const
+  ).entries())
+    test(`the rail and ${what} drop the step it found done`, async () => {
+      await startWithMap(NOW - 10_000 + i);
+      go();
+      await until(() => items(counted) === 2, `${what} with both steps`);
+      expect(moves()).toBe("✋ 2");
+      giveChecks!();
+      await until(() => items(counted) === 1, `${what} without the step`);
+      expect(moves()).toBe("✋ 1");
+    });
 });

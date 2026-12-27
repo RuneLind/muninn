@@ -32,6 +32,15 @@ function makeMsg(overrides: Partial<InboundPeerMessage> = {}): InboundPeerMessag
   };
 }
 
+/** What a turn that is cut off says: the text it kept, then the sentence of its failure. */
+async function sayCutOff(say: Parameters<typeof ProcessMessageFn>[0]["say"], text: string): Promise<void> {
+  await say(text, { messageId: "row-1" });
+  await say("The answer was cut off.", { messageId: "row-2", failure: true });
+}
+/** Its live bubbles: the stored row's id, or /chat draws it twice, and the failure mark, or /chat takes it for an answer. */
+const said = (chat: ChatState) => chat.getConversations().flatMap((c) => c.messages).filter((m) => m.sender === "bot").map((m) => [m.id, m.failure]);
+const CUT_OFF = [["row-1", undefined], ["row-2", true]];
+
 describe("peerNameFor", () => {
   test("uses cwd basename when available", () => {
     expect(peerNameFor({ fromCwd: "/Users/x/source/huginn", fromSummary: "Huginn", fromId: "id" })).toBe("huginn");
@@ -466,8 +475,11 @@ describe("HivemindRouter autorespond (Phase 3)", () => {
     const chat = new ChatState();
     const sent = { calls: [] as { to: string; text: string }[], result: true };
     let processCalls = 0;
+    let skipExtractions: boolean | undefined;
     const stubProcess: StubProcessMessage = async (params) => {
       processCalls++;
+      skipExtractions = params.skipExtractions;
+      await sayCutOff(params.say, "ack: index rebuild started");
       // Simulate processMessage saving the assistant turn so the loop guard
       // sees it on subsequent runs.
       await saveMessage({
@@ -488,9 +500,11 @@ describe("HivemindRouter autorespond (Phase 3)", () => {
     await router.pendingAutorespond;
 
     expect(processCalls).toBe(1);
+    expect(skipExtractions).toBe(true); // a peer's words are not the owner's
     expect(sent.calls).toHaveLength(1);
     expect(sent.calls[0]!.to).toBe("auto-peer-1");
     expect(sent.calls[0]!.text).toBe("ack: index rebuild started");
+    expect(said(chat)).toEqual(CUT_OFF);
   });
 
   test("wraps the peer message in trust framing for the bot turn", async () => {
@@ -768,9 +782,10 @@ describe("HivemindRouter auto-advance (Phase 6a — auto-fire orchestrate)", () 
   /** A processMessage stub that records its calls (the real bot would call
    *  delegate_task here; we just assert the turn was fired with the right prompt). */
   function makeStubProcess() {
-    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean }> = [];
+    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; skipExtractions?: boolean }> = [];
     const fn: typeof ProcessMessageFn = async (params) => {
-      calls.push({ text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave });
+      calls.push({ text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave, skipExtractions: params.skipExtractions });
+      await sayCutOff(params.say, "delegated");
       return {
         responseText: "delegated orchestrate to the e2e agent",
         traceId: "t", durationMs: 1, inputTokens: 1, outputTokens: 1,
@@ -817,6 +832,8 @@ describe("HivemindRouter auto-advance (Phase 6a — auto-fire orchestrate)", () 
     expect(stub.calls[0]!.text).toContain("delegate_task");
     expect(stub.calls[0]!.text.toLowerCase()).toContain("orchestrate");
     expect(stub.calls[0]!.skipUserSave).toBe(true);
+    expect(stub.calls[0]!.skipExtractions).toBe(true);
+    expect(said(chat)).toEqual(CUT_OFF);
     // The CAS claim moved the run past the gate.
     expect((await getDevRunById(run.id))!.status).toBe("verifying");
   });
@@ -934,12 +951,13 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
   /** A processMessage stub that records its calls (the real bot would call
    *  delegate_task(role:"build") here). */
   function makeStubProcess() {
-    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; traceId?: string }> = [];
+    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; skipExtractions?: boolean; traceId?: string }> = [];
     const fn: typeof ProcessMessageFn = async (params) => {
       calls.push({
-        text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave,
+        text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave, skipExtractions: params.skipExtractions,
         traceId: params.tracer?.traceId,
       });
+      await sayCutOff(params.say, "re-engaged");
       return {
         responseText: "re-engaged the build agent",
         traceId: "t", durationMs: 1, inputTokens: 1, outputTokens: 1,
@@ -989,6 +1007,9 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
     expect(stub.calls[0]!.text).toContain(CI_URL); // failure context fed in
     expect(stub.calls[0]!.text).toContain("buildpeer"); // re-engage the same peer
     expect(stub.calls[0]!.skipUserSave).toBe(true);
+    expect(stub.calls[0]!.skipExtractions).toBe(true);
+
+    expect(said(chat)).toEqual(CUT_OFF);
 
     const after = (await getDevRunById(run.id))!;
     expect(after.status).toBe("building"); // re-opened off red

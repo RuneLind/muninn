@@ -136,7 +136,7 @@ describe("MUNINN_PROFILE=nais route surface", () => {
 
   test("the surfaces the profile KEEPS are still registered", () => {
     const paths = registeredPaths(build("nais"));
-    for (const path of ["/api/stats", "/traces", "/api/events", "/models", "/agents", "/jira", "/graph", "/research"]) {
+    for (const path of ["/api/stats", "/traces", "/api/events", "/models", "/agents", "/jira", "/graph", "/research", "/answer-checks", "/api/answer-checks", "/api/answer-checks/:messageId"]) {
       expect(`${path} → ${paths.has(path)}`).toBe(`${path} → true`);
     }
   });
@@ -219,13 +219,14 @@ describe("the wiki read slice under nais", () => {
     }
   });
 
-  test("the fag quiz's verdict POST, export and confirm are registered with the answers, on nais and default (P2)", async () => {
+  test("the fag quiz's verdict POST, export and confirm, and the first page's search, are registered with the answers, on nais and default (P2)", async () => {
     for (const profile of ["nais", "default"] as const) {
       const app = build(profile);
       for (const [method, path] of [
         ["POST", "/api/wiki/quiz/verdict"],
         ["GET", "/api/wiki/quiz/export"],
         ["POST", "/api/wiki/quiz/export/confirm"],
+        ["POST", "/api/wiki/start-search"],
       ] as const) {
         expect(`${profile} ${method} ${path} → ${app.routes.some((x) => x.method === method && x.path === path)}`).toBe(`${profile} ${method} ${path} → true`);
       }

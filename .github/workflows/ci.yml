@@ -159,6 +159,9 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
+      # The image's Microsoft package source answers 403 at times, which fails any
+      # `apt-get update`. No job installs from it.
+      - run: grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -v
       # The runner image has no ffmpeg, and the real-ffmpeg tests skip without it:
       # `extractKeyframes` (src/video/media.test.ts), the TikTok frame pass in
       # src/ai/caller-fence.test.ts and the dense scan (scan-run.test.ts).
@@ -273,6 +276,9 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
+      # The image's Microsoft package source answers 403 at times, which fails any
+      # `apt-get update`. No job installs from it.
+      - run: grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -v
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: bun run db:setup:test
       - run: bun scripts/test-chain.ts refresh
@@ -450,6 +456,9 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # The image's Microsoft package source answers 403 at times, which fails any
+      # `apt-get update`. No job installs from it.
+      - run: grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -v
       - run: bunx playwright install-deps chromium
       - run: bunx playwright install chromium
       # The schema has to exist before the first server boots — the dashboard and

@@ -414,11 +414,14 @@ export class HivemindRouter {
         platform: "web",
         botConfig: botCfg,
         config: deps.config,
-        say: async (message: string) => {
-          this.chatState.appendBotMessage(args.conversationId, message, args.thread.id);
+        say: async (message, opts) => {
+          this.chatState.appendBotMessage(args.conversationId, message, args.thread.id, opts);
         },
         threadId: args.thread.id,
         skipUserSave: true,
+        // The peer wrote this text, so it is no source of the owner's memories, goals or schedules.
+        skipExtractions: true,
+        sourceCheck: this.chatState.sourceCheckHook(botCfg, args.conversationId, args.thread.id),
         tracer,
       });
 
@@ -536,13 +539,15 @@ export class HivemindRouter {
         platform: "web",
         botConfig: botCfg,
         config: deps.config,
-        say: async (message: string) => {
-          this.chatState.appendBotMessage(conv.id, message, threadId);
+        say: async (message, opts) => {
+          this.chatState.appendBotMessage(conv.id, message, threadId, opts);
         },
         threadId,
         // The orchestrate prompt is an internal instruction, not a user message —
-        // don't persist it; `text` still reaches the model (assemblePrompt uses it).
+        // don't persist or extract from it; `text` still reaches the model (assemblePrompt uses it).
         skipUserSave: true,
+        skipExtractions: true,
+        sourceCheck: this.chatState.sourceCheckHook(botCfg, conv.id, threadId),
         tracer,
       });
       tracer.finish("ok", { inputTokens: turn?.inputTokens, outputTokens: turn?.outputTokens });
@@ -739,13 +744,15 @@ export class HivemindRouter {
         platform: "web",
         botConfig: botCfg,
         config: deps.config,
-        say: async (message: string) => {
-          this.chatState.appendBotMessage(conv.id, message, threadId);
+        say: async (message, opts) => {
+          this.chatState.appendBotMessage(conv.id, message, threadId, opts);
         },
         threadId,
-        // Internal instruction, not a user message — don't persist it; `text` still
-        // reaches the model (assemblePrompt uses it).
+        // Internal instruction, not a user message — don't persist or extract from it;
+        // `text` still reaches the model (assemblePrompt uses it).
         skipUserSave: true,
+        skipExtractions: true,
+        sourceCheck: this.chatState.sourceCheckHook(botCfg, conv.id, threadId),
         tracer,
       });
       tracer.finish("ok", { inputTokens: turn?.inputTokens, outputTokens: turn?.outputTokens });

@@ -6,6 +6,7 @@
  * three context lines, and the article text as the user prompt.
  */
 
+import { toPromptLine } from "../utils/prompt-fence.ts";
 import { VALID_CATEGORIES } from "../utils/summary-parser.ts";
 import { joinPromptPieces, summarySystemPromptPieces, type PromptPiece } from "../summaries/prompt-pieces.ts";
 import { TEXT_LINKS_STEP } from "../summaries/text-links.ts";
@@ -37,7 +38,7 @@ export function xArticleSystemPromptPieces(input: XArticleSystemPromptInput): Pr
     {
       id: "context",
       label: "Article context",
-      text: `\n\nArticle title: ${input.title}\nArticle author: @${input.author}\nArticle URL: ${input.url}`,
+      text: `\n\nArticle title: ${toPromptLine(input.title)}\nArticle author: @${toPromptLine(input.author)}\nArticle URL: ${input.url}`,
     },
   ];
 }

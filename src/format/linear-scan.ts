@@ -56,8 +56,10 @@ export function nextMatch(text: string, re: RegExp): (from: number) => { index: 
   };
 }
 
-/** One match: `[start, end)` and its capture groups. */
+/** One match: `[start, end)` and its capture groups. `start` is the opener's index,
+ *  unless the match takes in what stands before it (the `!` of an image). */
 export interface ScanMatch {
+  readonly start?: number;
   readonly end: number;
   readonly groups: readonly string[];
 }
@@ -65,30 +67,36 @@ export interface ScanMatch {
 /**
  * `text.replace(re, fn)` for a matcher: at every index `i` where `text[i]` is
  * `opener` (scanning left to right, resuming at a match's end, or at `i + 1`
- * after a miss), `match(i)` answers the match starting there or `null`.
+ * after a miss), `match(i, from)` answers the match starting there or `null`;
+ * `from` is where the last match ended. A function as `opener` gives the next one.
  */
 export function replaceScan(
   text: string,
-  opener: string,
-  match: (i: number) => ScanMatch | null,
+  opener: string | ((from: number) => number),
+  match: (i: number, from: number) => ScanMatch | null,
   replace: (whole: string, ...groups: string[]) => string,
 ): string {
   let out = "";
   let cursor = 0;
-  let i = text.indexOf(opener);
+  const next = typeof opener === "string" ? (from: number) => text.indexOf(opener, from) : opener;
+  let i = next(0);
   while (i !== -1) {
-    const m = match(i);
+    const m = match(i, cursor);
     if (m) {
-      out += text.slice(cursor, i) + replace(text.slice(i, m.end), ...m.groups);
+      const start = m.start ?? i;
+      out += text.slice(cursor, start) + replace(text.slice(start, m.end), ...m.groups);
       cursor = m.end;
-      i = text.indexOf(opener, m.end);
+      i = next(m.end);
     } else {
-      i = text.indexOf(opener, i + 1);
+      i = next(i + 1);
     }
   }
   return cursor === 0 ? text : out + text.slice(cursor);
 }
 
+const NEWLINE = 0x0a;
+const BACKTICK = 0x60;
+const BRACKET_OPEN = 0x5b; // [
 const BRACKET_CLOSE = 0x5d; // ]
 const PAREN_CLOSE = 0x29; // )
 const GT = 0x3e; // >
@@ -111,6 +119,120 @@ export function replaceMarkdownLinks(text: string, replace: (whole: string, labe
       return { end: k + 1, groups: [text.slice(i + 1, j), text.slice(j + 2, k)] };
     },
     replace as (whole: string, ...groups: string[]) => string,
+  );
+}
+
+/** Where a match of `!?\[…` begins whose `[` is at `i`: at the `!`, unless the last match took it. */
+const imageStart = (text: string, i: number, from: number) => (i > from && text[i - 1] === "!" ? i - 1 : i);
+
+/** The match of `/\[([^\]]*)\]\(([^)]*)\)/` at the `[` at `i`, or null; `oneLine` adds `\n` to both classes. */
+function linkAt(text: string, oneLine: boolean): (i: number) => { end: number; label: string; target: string } | null {
+  const nextBracket = nextIndexer(text, (c) => c === BRACKET_CLOSE || (oneLine && c === NEWLINE));
+  const nextParen = nextIndexer(text, (c) => c === PAREN_CLOSE || (oneLine && c === NEWLINE));
+  return (i) => {
+    const j = nextBracket(i + 1);
+    if (j < 0 || !text.startsWith("](", j)) return null;
+    const k = nextParen(j + 2);
+    if (k < 0 || text.charCodeAt(k) !== PAREN_CLOSE) return null;
+    return { end: k + 1, label: text.slice(i + 1, j), target: text.slice(j + 2, k) };
+  };
+}
+
+export interface LinkSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+  readonly target: string;
+}
+
+/** Every match of `/!?\[([^\]]*)\]\(([^)]+)\)/g`: links and images, the label maybe
+ *  empty. One that begins at a `!` is an image. */
+export function linksAndImages(text: string): LinkSpan[] {
+  const out: LinkSpan[] = [];
+  if (!text.includes("](")) return out;
+  const link = linkAt(text, false);
+  let from = 0;
+  for (let i = text.indexOf("["); i !== -1; ) {
+    const m = link(i);
+    if (m?.target) {
+      out.push({ ...m, start: imageStart(text, i, from) });
+      from = m.end;
+      i = text.indexOf("[", from);
+    } else {
+      i = text.indexOf("[", i + 1);
+    }
+  }
+  return out;
+}
+
+/** `/!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)/g`: every wikilink, link and image that ends on its line. */
+export function replaceWholeLinks(text: string, replacement: string): string {
+  const nextEnd = nextIndexer(text, (c) => c === BRACKET_CLOSE || c === NEWLINE);
+  const link = linkAt(text, true);
+  return replaceScan(
+    text,
+    "[",
+    (i, from) => {
+      const j = text[i + 1] === "[" ? nextEnd(i + 2) : -1;
+      const end = j >= 0 && text.startsWith("]]", j) ? j + 2 : link(i)?.end;
+      return end === undefined ? null : { start: imageStart(text, i, from), end, groups: [] };
+    },
+    () => replacement,
+  );
+}
+
+/** `/\[\[([^\]\n]+)\]\]/g`: a wikilink with its `|label` still in it. */
+export function replaceWikilinkInners(text: string, replace: (whole: string, inner: string) => string): string {
+  const nextEnd = nextIndexer(text, (c) => c === BRACKET_CLOSE || c === NEWLINE);
+  return replaceScan(
+    text,
+    "[",
+    (i) => {
+      if (text[i + 1] !== "[") return null;
+      const j = nextEnd(i + 2);
+      return j > i + 2 && text.startsWith("]]", j) ? { end: j + 2, groups: [text.slice(i + 2, j)] } : null;
+    },
+    replace as (whole: string, ...groups: string[]) => string,
+  );
+}
+
+/**
+ * `/(```[\s\S]*?```|`[^`\n]*`)|\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]|!?\[([^\]]*)\]\(([^)]*)\)/g`
+ * with the code branch left as it is: a wikilink goes to `wikilink`, a link or an image to `link`.
+ * A wikilink ends on its line: a dangling `[[` would else take all text up to a later line's `]]`.
+ */
+export function replaceLinksOutsideCode(
+  text: string,
+  wikilink: (target: string, label: string | undefined) => string,
+  link: (whole: string, label: string, target: string) => string,
+): string {
+  const nextOpener = nextIndexer(text, (c) => c === BRACKET_OPEN || c === BACKTICK);
+  const nextFence = nextNeedle(text, "```");
+  const nextTick = nextIndexer(text, (c) => c === BACKTICK || c === NEWLINE);
+  const nextBracket = nextIndexer(text, (c) => c === BRACKET_OPEN || c === BRACKET_CLOSE || c === NEWLINE);
+  const linkMatch = linkAt(text, false);
+  const as = (end: number, out: string, start?: number): ScanMatch => ({ start, end, groups: [out] });
+  return replaceScan(
+    text,
+    nextOpener,
+    (i, from) => {
+      if (text[i] === "`") {
+        const fence = text.startsWith("```", i) ? nextFence(i + 3) : -1;
+        const end = fence >= 0 ? fence + 3 : nextTick(i + 1) + 1;
+        return end > 0 && text[end - 1] === "`" ? as(end, text.slice(i, end)) : null;
+      }
+      const j = text[i + 1] === "[" ? nextBracket(i + 2) : -1;
+      if (j >= 0 && text.startsWith("]]", j)) {
+        const inner = text.slice(i + 2, j);
+        const pipe = inner.indexOf("|");
+        if (inner && pipe !== 0) return as(j + 2, pipe < 0 ? wikilink(inner, undefined) : wikilink(inner.slice(0, pipe), inner.slice(pipe + 1)));
+      }
+      const m = linkMatch(i);
+      if (!m) return null;
+      const start = imageStart(text, i, from);
+      return as(m.end, link(text.slice(start, m.end), m.label, m.target), start);
+    },
+    (_whole, out) => out!,
   );
 }
 

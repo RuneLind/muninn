@@ -9,8 +9,9 @@ import type postgres from "postgres";
 import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 import { getDb } from "./client.ts";
 
-/** How a sent row was shown: its own line, part of "+N more", or a repeat: the same link is
- *  another row of the digest, or was a line earlier that day. */
+/** How a sent row was shown. `line`: the message told it, on a line of its own or, for a failed test
+ *  run, on the one they share. `more`: only counted in "+N more". `repeat`: another row of the digest
+ *  or an earlier line has the same link, or tells the same story when `oncePerStory` is on. */
 export type AlertPlacement = "line" | "more" | "repeat";
 
 /** A row and the claim its caller took on it. */
@@ -109,8 +110,8 @@ const MAX_ALERT_ID = 500;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-/** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD. */
-const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
+/** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD; in JSON it refuses both. */
+export const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
 
 /** An http(s) address as the parser writes it, or null. Stored that way, so the digest, its
  *  repeats and the links listed that day all mean the address that was checked. */
@@ -235,6 +236,36 @@ export async function listAlertUrlsListedSince(botName: string, userId: string, 
       AND sent_at >= ${new Date(since)}
   `;
   return new Set(rows.map((r) => r.url as string));
+}
+
+/** The X posts shown as a line in a digest sent at or after `since`. The link is asked for because
+ *  the index holds only rows with one; every X post has one. */
+export async function listPostsListedSince(botName: string, userId: string, since: number): Promise<{ headline: string | null; url: string }[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT headline, url FROM held_alerts
+    WHERE bot_name = ${botName} AND user_id = ${userId} AND placement = 'line' AND url IS NOT NULL
+      AND sent_at >= ${new Date(since)} AND watcher_type = 'x'
+    ORDER BY sent_at, id
+  `;
+  return rows.map((r) => ({ headline: r.headline as string | null, url: r.url as string }));
+}
+
+/** A row whatever became of it. `placement` is null until it is sent. */
+export interface QueuedAlert extends ClaimedAlert {
+  placement: AlertPlacement | null;
+}
+
+/** All that was queued from `from` up to `to`, oldest first. */
+export async function listAlertsQueued(botName: string, userId: string, from: number, to: number): Promise<QueuedAlert[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT * FROM held_alerts
+    WHERE bot_name = ${botName} AND user_id = ${userId}
+      AND queued_at >= ${new Date(from)} AND queued_at < ${new Date(to)}
+    ORDER BY queued_at, id
+  `;
+  return rows.map((r) => ({ ...rowToClaimed(r), placement: r.placement }));
 }
 
 /** A failed row as its notice describes it. Rows of one failed digest share `failedAt`. */

@@ -329,7 +329,7 @@ test("Apply on a linking page writes it, and the tab, the pill and the rail drop
   expect(posts).toBe(1);
   await p.unroute("**/api/wiki/stale/apply");
   await expect(notice(p)).toHaveText("Applied to notes/d.md.");
-  await expectNoticeTone(p, "--status-success");
+  await expectNoticeTone(p, "--ink-success");
   await expect(head(p)).toHaveText("⚠ 1 stale status line · 3 linking pages out of date");
   await expect(pill(p)).toHaveText("⚠ 1 stale status line · 3 linking pages out of date");
   await expect(railBadge(p)).toHaveText("⚠ 4");
@@ -375,7 +375,7 @@ test("Send on two linking pages leaves ONE live Stale check card holding both, a
   await settle(p);
   p.off("request", countGets);
   expect(reportGets).toBe(0);
-  await expectNoticeTone(p, "--status-error");
+  await expectNoticeTone(p, "--ink-error");
   await reopenHub(p);
   await expect(notice(p)).toHaveText("The fix was not sent to the Gardener: E2E: refused once");
   // The server drops no edit on this first Send, so the answer is given one,
@@ -390,8 +390,8 @@ test("Send on two linking pages leaves ONE live Stale check card holding both, a
     { times: 1 },
   );
   const told = {
-    "notes/a.md": ["Sent to the Gardener as group 1: 1 fix on 1 page. Dropped 1 earlier fix that no longer fits: «E2E old text» on notes/z.md (E2E: no longer on the page).", "--status-warning"],
-    "notes/b.md": ["Sent to the Gardener as group 2 (replaces group 1): 2 fixes on 2 pages.", "--status-success"],
+    "notes/a.md": ["Sent to the Gardener as group 1: 1 fix on 1 page. Dropped 1 earlier fix that no longer fits: «E2E old text» on notes/z.md (E2E: no longer on the page).", "--ink-warning"],
+    "notes/b.md": ["Sent to the Gardener as group 2 (replaces group 1): 2 fixes on 2 pages.", "--ink-success"],
   } as const;
   for (const rel of ["notes/a.md", "notes/b.md"] as const) {
     const sent = p.waitForResponse((r) => r.url().endsWith("/api/wiki/stale/send"));

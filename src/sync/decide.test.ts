@@ -11,7 +11,6 @@ import {
   FUTURE_MTIME_SKEW_MS,
   isDeniedSyncPath,
   isTransientGitLockFailure,
-  isUnmergedStatus,
   SYNC_DEFERRAL_WARN_AFTER,
   SYNC_QUIET_MS,
   SYNC_REASON_MAX,
@@ -23,6 +22,7 @@ import {
   type DirtyItem,
   type SyncLedgerEntry,
 } from "./decide.ts";
+import { isUnmergedStatus } from "../wiki/commit.ts";
 
 const NOW = 1_800_000_000_000;
 const old = (): number => NOW - SYNC_QUIET_MS - 60_000;

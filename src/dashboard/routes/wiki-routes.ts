@@ -187,7 +187,7 @@ import {
 import { WIKI_SHARE_COPY } from "../views/components/wiki-share-dialog.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "../views/components/wiki-activity-rank.ts";
 import { DEFAULT_CULL_LABELS } from "../views/components/wiki-cull-view.ts";
-import { commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
 import { sha256, todayOslo } from "../../gardener/util.ts";
 import { connectorCapabilities } from "../../ai/one-shot.ts";
 import { capabilitiesForConnectorType } from "../../ai/connector-capabilities.ts";
@@ -279,7 +279,9 @@ import { streamResearchSSE } from "./research-sse.ts";
 import { parseResearchHistory } from "../../research/history-param.ts";
 import { countDraftWikiProposals } from "../../db/wiki-proposals.ts";
 import { fetchKnowledgeApi, KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
+import { framesRootDir } from "../../summaries/frames.ts";
 import { listCollections } from "../../summaries/list-collections.ts";
+import { pageSlides } from "../../summaries/slide-video.ts";
 import {
   buildReindexResponse,
   buildReindexStatusResponse,
@@ -302,9 +304,13 @@ import { saveMemory, searchMemoriesHybrid } from "../../db/memories.ts";
 import { getBotDefaultUser, getChatPreferences } from "../../db/chat-preferences.ts";
 import { activityLog } from "../../observability/activity-log.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { requireOwnUser, sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
 import { quizBankDirFor, quizNavHref, registerWikiQuizRoutes } from "./wiki-quiz.ts";
+import { startPageFor } from "../../bots/start-page-lookup.ts";
+import { startBoxFor, warmStartSearch, warnUnservedStartPages } from "./wiki-start-search.ts";
+import { earlyLanguageFor, registerWikiOpenNotesRoute, startSideFor } from "./wiki-start-side.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 
 const log = getLog("dashboard", "wiki");
@@ -1412,8 +1418,9 @@ export function registerWikiRoutes(
   app: Hono,
   config: Config,
   provenanceCtxOverride?: ProvenanceContext,
+  framesRoot?: string,
 ): void {
-  registerWikiReadRoutes(app, config, provenanceCtxOverride);
+  registerWikiReadRoutes(app, config, provenanceCtxOverride, framesRoot);
   registerWikiToolRoutes(app, config, provenanceCtxOverride);
 }
 
@@ -1444,6 +1451,7 @@ export function registerWikiReadRoutes(
    *  throwing ledger so a page-route assertion never depends on whether a real
    *  claude-usage happens to be listening on this machine. */
   provenanceCtxOverride?: ProvenanceContext,
+  framesRoot = framesRootDir(),
 ): void {
   // Built per registration, not per request: `defaultSessionLedgerDeps` closes
   // over the resolved claude-usage base URL. It is stateless, so the tool half
@@ -1508,7 +1516,7 @@ export function registerWikiReadRoutes(
       } catch (err) {
         log.warn("Wiki: draft-proposal count failed for {wiki}: {error}", {
           wiki: selected,
-          error: err instanceof Error ? err.message : String(err),
+          error: loggedError(err),
         });
       }
     }
@@ -1550,11 +1558,19 @@ export function registerWikiReadRoutes(
       wikiDates = await computeWikiFreshness(registry);
     } catch (err) {
       log.warn("Wiki: freshness computation failed: {error}", {
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     }
+    // The memo behind this re-reads the bots only when their files change, on a read-only wiki too.
+    warnUnservedStartPages(readSliceOnly);
+    const startBox = startBoxFor(entry, sessionRole(c));
+    const start = startPageFor(entry?.name);
+    if (entry && start && Object.keys(c.req.query()).every((k) => k === "wiki" || k === "bot")) void warmStartSearch(entry, start);
     return c.html(
       await renderWikiPage({
+        startBox,
+        startSide: startSideFor(c, entry, config),
+        language: await earlyLanguageFor(entry),
         wikis,
         wikiDates,
         selected,
@@ -1569,6 +1585,7 @@ export function registerWikiReadRoutes(
         modelWiki,
         wikiRoot: servedRoot,
         tools,
+        panel: c.req.query("panel") === "1",
         findSelf,
         findRows,
         role: sessionRole(c),
@@ -1875,9 +1892,9 @@ export function registerWikiReadRoutes(
     }
     html ??= await render(undefined);
     if (chipError !== undefined)
-      log.warn("live chips failed on {relPath}; page rendered without chips: {error}", { relPath: meta.relPath, error: chipError instanceof Error ? chipError.message : String(chipError) });
+      log.warn("live chips failed on {relPath}; page rendered without chips: {error}", { relPath: meta.relPath, error: loggedError(chipError) });
     if (marksError !== undefined)
-      log.warn("key marks failed on {relPath}; page rendered without them: {error}", { relPath: meta.relPath, error: marksError instanceof Error ? marksError.message : String(marksError) });
+      log.warn("key marks failed on {relPath}; page rendered without them: {error}", { relPath: meta.relPath, error: loggedError(marksError) });
     // Lines the `keys` scan skipped go unmarked (fix round 2, finding 5; sweep B): the
     // middle past the page budget, in the file's lines, is a warning; over-long lines alone are info.
     if (scanSkips && marksError === undefined) {
@@ -1924,6 +1941,9 @@ export function registerWikiReadRoutes(
     // over the bound or unreadable: those it refuses with 422/503).
     const agentRulesOk = tools && (c.get("role") ?? "admin") === "admin" && (await readWikiAgentRules(path.resolve(resolveWikiRoot(entry?.root)))).state === "ok";
 
+    // Only for those who may fetch the pictures: their routes are dropped with the tools and in the admin zone.
+    const slides = tools && (c.get("role") ?? "admin") === "admin" ? await pageSlides(meta.url, markdown, framesRoot) : null;
+
     return c.json({
       // The two callers that opt fields in — see `toListing`. Deliberately NOT
       // `listings()` below, whose arrays are the link-heavy pages' bulk.
@@ -1946,6 +1966,8 @@ export function registerWikiReadRoutes(
       ...(twins.length ? { twins } : {}),
       // Absent on a page with no effort and no open issue.
       ...(areasLine ? { areas: areasLine } : {}),
+      // The row of a video's slides. Known here, so the reader makes room for it before it shows the text.
+      ...(slides ? { slides } : {}),
       ...(liveFacts ? { facts: liveFacts } : {}),
       // The lens switch's inputs: language, id nouns, the page's default lens
       // (`WIKI_DEFAULT_LENS`, else the file's) and the Agent flag (D2, D24).
@@ -2212,6 +2234,7 @@ export function registerWikiReadRoutes(
   // The fag quiz's bank, filtered for the viewer (plan muninn-fag-quiz, P1):
   // a GET in the read slice, so the pod serves it at role `user`.
   registerWikiQuizRoutes(app, config);
+  registerWikiOpenNotesRoute(app, config);
 }
 
 /** Everything on the wiki surface that is not the read slice: Ask, Explain,
@@ -3121,7 +3144,7 @@ export function registerWikiToolRoutes(
     } catch (err) {
       log.warn("Stale apply: the fixed verdict was not written for {page}: {error}", { page: target.relPath, error: err instanceof Error ? err.message : String(err) });
     }
-    return c.json({ ok: true, page: target.relPath, line, fixed: fixedRows, committed: result.commit?.committed ?? false });
+    return c.json({ ok: true, page: target.relPath, line, fixed: fixedRows, committed: result.commit?.committed ?? false, ...commitFailureFields(result.commit) });
   });
 
   // Send to Gardener (D20): a Stale check proposal group for the open page,
@@ -5770,7 +5793,7 @@ export function registerWikiToolRoutes(
         dropped: droppedOf(applyResult),
         page: meta.relPath,
         committed: result.commit?.committed ?? false,
-        ...(result.commit?.reason ? { reason: result.commit.reason } : {}),
+        ...commitFailureFields(result.commit),
       });
     } catch (err) {
       log.error("Wiki fact-check integrate apply: unexpected failure: {error}", {

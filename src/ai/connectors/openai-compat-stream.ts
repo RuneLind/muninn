@@ -4,12 +4,14 @@ import { getLog } from "../../logging.ts";
 import { httpFailure } from "../failure.ts";
 import {
   AnswerInterruptedError,
+  errorCodes,
   loggedErrorBody,
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
   parseRetryAfter,
 } from "./openai-compat-errors.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -27,6 +29,8 @@ export { OpenAiCompatHttpError };
 export interface StreamResult {
   resultText: string;
   toolCalls: ParsedToolCall[];
+  /** The reply held a tool call, also one without a name, which `toolCalls` leaves out. */
+  calledTool: boolean;
   inputTokens: number;
   outputTokens: number;
   reportedModel: string;
@@ -94,6 +98,7 @@ export async function doStreamRequest(
       loggedErrorBody(errorBody),
       parseRetryAfter(response.headers.get("retry-after")),
       httpFailure(response.status, errorBody),
+      errorCodes(errorBody),
     );
   }
 
@@ -114,6 +119,7 @@ export async function doStreamRequest(
 
   // Track tool calls from the model
   const pendingToolCalls = new Map<number, ParsedToolCall>();
+  let calledTool = false;
 
   // An end mark (a `finish_reason`, or `[DONE]`) means whole, also when the connection breaks after it.
   // No mark and a clean end means whole, except a tool call cut halfway.
@@ -205,6 +211,7 @@ export async function doStreamRequest(
         // Tool calls from the model
         if (delta?.tool_calls) {
           for (const tc of delta.tool_calls) {
+            calledTool = true;
             const idx = tc.index ?? 0;
             // null is treated as absent, so it is never echoed back as a field.
             const extraContent: unknown = tc.extra_content ?? undefined;
@@ -237,7 +244,7 @@ export async function doStreamRequest(
     if (!ended && (lost || [...pendingToolCalls.values()].some((tc) => isCutOff(tc.arguments)))) {
       throw lost ?? new Error("the stream ended inside a tool call");
     }
-    if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: String(lost) });
+    if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: loggedError(lost, String(lost)) });
   } catch (error) {
     const broken = brokenBy(error);
     if (!hasText) throw broken;
@@ -270,7 +277,7 @@ export async function doStreamRequest(
     },
   );
 
-  return { resultText, toolCalls, inputTokens, outputTokens, reportedModel, apiMs };
+  return { resultText, toolCalls, calledTool, inputTokens, outputTokens, reportedModel, apiMs };
 }
 
 /** An object with no closing brace anywhere. Other bad JSON may be whole, so the

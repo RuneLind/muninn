@@ -13,53 +13,103 @@ import path from "node:path";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { isWikiWriteArtifact } from "../lockfile.ts";
 import { EARLIER_COPY_FILE, EARLIER_FILE, readFileState, serializeEarlierList, type EarlierList } from "./earlier.ts";
-import { buildEffortsFile, EFFORTS_FILE, effortsGetBody, parseEffortsFile, serializeEffortsFile } from "./efforts-file.ts";
+import { buildEffortsFile, EFFORTS_FILE, effortsFileSchema, effortsGetBody, parseEffortsFile, serializeEffortsFile } from "./efforts-file.ts";
 import { osloDay } from "./ids.ts";
 import { joinWorkMap } from "./join.ts";
 import { WORK_MAP_VERSION, type WorkMap } from "./schema.ts";
 import { WORK_MAP_FILE, writeEffortsFile } from "./write.ts";
 
 const CASES = JSON.parse(await Bun.file(path.join(import.meta.dir, "efforts-file.cases.json")).text()) as {
+  $comment: string[];
   version: number;
-  parse: { name: string; file?: unknown; text?: string; parses: boolean }[];
-  built: { name: string; group: string; kind?: "fjern"; input: Record<string, unknown>; output: unknown }[];
+  parse: { name: string; file?: unknown; text?: string; parses: boolean; refusedAt?: string }[];
+  built: { name: string; group: string; kind?: "fjern"; input: Record<string, unknown>; output?: unknown; copyKept?: boolean }[];
   check: { name: string; group: string; input: { file: unknown }; refusedBy: string | null }[];
 };
 
 const parses = (v: unknown) => parseEffortsFile(typeof v === "string" ? v : JSON.stringify(v)) !== null;
 
+/** Where the schema refuses a text, in the file's `refusedAt` form: the key
+ *  path joined with dots, ending in the key for an unknown key, `""` for the
+ *  root, `(json)` for no JSON. Empty when the text parses. */
+function refusedAt(text: string): string[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return ["(json)"];
+  }
+  const r = effortsFileSchema.safeParse(value);
+  if (r.success) return [];
+  return r.error.issues.flatMap((i) => (i.code === "unrecognized_keys" ? i.keys.map((k) => [...i.path, k].join(".")) : [i.path.join(".")]));
+}
+
+const count = <T>(xs: T[], f: (x: T) => unknown) => xs.filter(f).length;
+
 describe("efforts-file.cases.json", () => {
-  test("holds the three kinds of case, a --fjern case, and step 3's cases in a group of their own", () => {
+  // Exact counts, sets and key order, on purpose: a new copy from the publisher
+  // fails here until someone has read the new cases. Then re-count and update
+  // these numbers, the title, and the 87 and the 2 further down.
+  test("holds 29 parse, 36 built and 11 check cases, in the groups, kinds and rules it names", () => {
+    expect(Object.keys(CASES)).toEqual(["$comment", "version", "parse", "built", "check"]);
     expect(CASES.version).toBe(1);
-    expect(CASES.parse.length).toBeGreaterThan(10);
-    expect(CASES.built.some((c) => c.kind === "fjern")).toBe(true);
-    expect(CASES.built.some((c) => c.group === "o2-step-3")).toBe(true);
-    expect(new Set([...CASES.built, ...CASES.check].map((c) => c.group))).toEqual(new Set(["core", "o2-step-3"]));
-    expect(new Set(CASES.check.map((c) => c.refusedBy))).toEqual(new Set([null, "page-in-set", "reference-in-file", "group-has-page", "edge-in-group", "known-to-bucket"]));
+
+    expect(CASES.parse.length).toBe(29);
+    expect(count(CASES.parse, (c) => c.parses)).toBe(4);
+    expect(count(CASES.parse, (c) => c.text !== undefined)).toBe(2);
+    // refusedAt is on every refused case and on no other.
+    expect(CASES.parse.filter((c) => (typeof c.refusedAt === "string") === c.parses).map((c) => c.name)).toEqual([]);
+
+    expect(CASES.built.length).toBe(36);
+    expect(count(CASES.built, (c) => c.group === "core")).toBe(27);
+    expect(count(CASES.built, (c) => c.group === "o2-step-3")).toBe(9);
+    expect(new Set(CASES.built.map((c) => c.kind))).toEqual(new Set([undefined, "fjern"]));
+    expect(count(CASES.built, (c) => c.kind === "fjern")).toBe(6);
+    // copyKept: one --fjern case whose bucket copy does not parse; it has no output.
+    const kept = CASES.built.filter((c) => "copyKept" in c);
+    expect(kept.map((c) => [c.kind, c.copyKept, "output" in c, typeof c.input.bucketCopyText])).toEqual([["fjern", true, false, "string"]]);
+    expect(count(CASES.built, (c) => !("output" in c))).toBe(1);
     // A page whose own object name has a scanner finding is a built-file case.
     expect(CASES.built.some((c) => Array.isArray(c.input.scannerFindings) && (c.input.scannerFindings as unknown[]).length > 0)).toBe(true);
+
+    expect(CASES.check.length).toBe(11);
+    expect(count(CASES.check, (c) => c.group === "core")).toBe(9);
+    expect(count(CASES.check, (c) => c.group === "o2-step-3")).toBe(2);
+    expect(new Set([...CASES.built, ...CASES.check].map((c) => c.group))).toEqual(new Set(["core", "o2-step-3"]));
+    expect(new Set(CASES.check.map((c) => c.refusedBy))).toEqual(new Set([null, "page-in-set", "reference-in-file", "group-has-page", "edge-in-group", "known-to-bucket"]));
   });
 
   for (const c of CASES.parse) {
-    test(`parse: ${c.name} → ${c.parses ? "parses" : "refused"}`, () => {
-      expect(parses(c.text ?? c.file)).toBe(c.parses);
+    test(`parse: ${c.name} → ${c.parses ? "parses" : `refused at ${JSON.stringify(c.refusedAt)}`}`, () => {
+      const text = c.text ?? JSON.stringify(c.file);
+      expect(parses(text)).toBe(c.parses);
+      // The set of paths: two issues at one path are still one refusal there.
+      expect([...new Set(refusedAt(text))]).toEqual(c.parses ? [] : [c.refusedAt!]);
     });
   }
 
   test("every built file, every local file and copy of a built case, and every check file parses", () => {
     const refused: string[] = [];
+    let checked = 0;
     for (const c of CASES.built) {
       for (const [what, v] of [["output", c.output], ["local", c.input.local], ["bucketCopy", c.input.bucketCopy]] as const) {
-        if (v !== null && v !== undefined && !parses(v)) refused.push(`${c.name}: ${what}`);
+        if (v === null || v === undefined) continue;
+        checked++;
+        if (!parses(v)) refused.push(`${c.name}: ${what}`);
       }
     }
-    for (const c of CASES.check) if (!parses(c.input.file)) refused.push(`${c.name}: file`);
+    for (const c of CASES.check) {
+      checked++;
+      if (!parses(c.input.file)) refused.push(`${c.name}: file`);
+    }
     expect(refused).toEqual([]);
+    // 76 files of the built cases and 11 check files: every case is in the loops.
+    expect(checked).toBe(87);
   });
 
   test("a bucket copy given as text is one that does not parse", () => {
     const texts = CASES.built.flatMap((c) => (typeof c.input.bucketCopyText === "string" ? [c.input.bucketCopyText] : []));
-    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.length).toBe(2);
     for (const t of texts) expect(parses(t)).toBe(false);
   });
 });

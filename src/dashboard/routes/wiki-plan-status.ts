@@ -2,8 +2,8 @@
  * The Your work card's Status tab (mimir plan `muninn-wiki-status-loop`, PR 3),
  * in the `wiki` tool group, so `MUNINN_PROFILE=nais` drops both routes.
  *
- *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, lineBehindOn, sweptAt, rows }`
- *    (`StatusListBody`): one row per open plan by the index (`proposed`, `ready`,
+ *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, lineBehindOn, sweptAt, lastFailure?, rows }`
+ *    (`StatusListBody`; `lastFailure`: the newest finished sweep, when it failed): one row per open plan by the index (`proposed`, `ready`,
  *    `in-flight`, `blocked`; `.md`/`.mdx`), each with its swept facts, its
  *    current half read from the page file now, its verdicts (`verdicts.ts`), the
  *    whole-file hash a write from the row sends, and the Copy Jira comment. File
@@ -40,15 +40,17 @@ import { setFrontmatterScalar, setPlanStatus } from "../../plans/frontmatter.ts"
 import type { SyncRepo } from "../../sync/config.ts";
 import { getSyncRepos } from "../../sync/config.ts";
 import { todayOslo, sha256 } from "../../utils/date-hash.ts";
-import { commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
+import { GIT_WAITS, uncommittedNote } from "../../wiki/core/write-answer.ts";
+import { commitFailureFields, commitWikiChange, wikiGitBlock, type CommitWikiResult } from "../../wiki/commit.ts";
 import { PAGE_GONE_REASON, defaultPageWriteIo, pageWriteConfined, writeWikiPage, type PageWriteCommitOptions } from "../../wiki/page-write.ts";
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import { seriesCommitterWarning, seriesSelfCommitBlocker, seriesUncommittedReason } from "../../wiki/series-committer.ts";
 import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
-import { currentHalfOf, isStatusListPlan, wikiHasJira } from "../../wiki/status-sweep/status-facts.ts";
-import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
+import { currentHalfOf, isStatusListPlan, wikiHasJira, withFailedLookups } from "../../wiki/status-sweep/status-facts.ts";
+import type { StatusSweepState } from "../../wiki/status-sweep/state.ts";
+import { lastFailureOf, sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
 import { getWikiIndex, parseFrontmatter, readPlanStatus, type WikiIndex } from "../../wiki/store.ts";
 import { statusDayOfPage } from "../../wiki/status-sweep/status-day.ts";
 import { sweptWikiDirs } from "../../watchers/wiki-committer.ts";
@@ -63,12 +65,14 @@ export const PLAN_STATUS_WRITE_PATH = "/api/wiki/plan-status";
 export const PLAN_STATUS_ACTIONS = ["still-right", "set-status"] as const;
 export type PlanStatusAction = (typeof PLAN_STATUS_ACTIONS)[number];
 
-/** Who commits a write, as the series editor decides it. Tests stub all three: none may touch a real repo. */
+/** Who commits a write, as the series editor decides it. Tests stub all four: none may touch a real repo. */
 export interface PlanStatusCommitter {
   /** `seriesCommitterWarning`: null when a sync loop or sweeper commits this wiki. */
   warning: (entry: WikiRegistryEntry) => Promise<string | null>;
   /** `seriesSelfCommitBlocker`: null when the route may commit the page itself. */
   blocker: (root: string) => Promise<string | null>;
+  /** `wikiGitBlock`: what the wiki's git waits for a person to do, or null. */
+  gitBlock: (root: string) => Promise<string | null>;
   commit: (root: string, paths: string[], message: string) => Promise<CommitWikiResult>;
 }
 
@@ -78,6 +82,8 @@ export interface PlanStatusDeps {
   index: (root: string) => Promise<WikiIndex | null>;
   /** The stored sweep result for a wiki (`~/.muninn/status-sweep/<wiki>.json`), or null. */
   sweepResult: (wiki: string) => Promise<unknown>;
+  /** The sweep's attempts for a wiki, newest first, or null. */
+  sweepState: (wiki: string) => Promise<StatusSweepState | null>;
   /** `STATUS_PROD_CLAIM_WIKIS`. */
   prodClaimWikis: () => readonly string[];
   /** `STATUS_LINE_BEHIND_WIKIS`. */
@@ -106,6 +112,7 @@ export function realPlanStatusDeps(config: Config): PlanStatusDeps {
     registry: getWikiRegistry,
     index: (root) => getWikiIndex({ root }),
     sweepResult: (wiki) => statusSweepDepsFor(config).store.readResult(wiki),
+    sweepState: (wiki) => statusSweepDepsFor(config).store.read(wiki),
     prodClaimWikis: () => config.statusProdClaimWikis,
     lineBehindWikis: () => config.statusLineBehindWikis,
     readFile: io.readFile,
@@ -116,6 +123,7 @@ export function realPlanStatusDeps(config: Config): PlanStatusDeps {
         return seriesCommitterWarning({ name: entry.name, root: entry.root, source: entry.source }, repos, await sweptDirsOrNone());
       },
       blocker: seriesSelfCommitBlocker,
+      gitBlock: wikiGitBlock,
       commit: (root, paths, message) => commitWikiChange(root, paths, message, { push: false }),
     },
   };
@@ -143,19 +151,20 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   const index = await deps.index(entry.root);
   if (!index) return null;
   const result = await deps.sweepResult(entry.name);
+  const lastFailure = lastFailureOf(await deps.sweepState(entry.name));
   const jiraOn = wikiHasJira(index);
   const named = (list: readonly string[]) => list.some((w) => w.toLowerCase() === entry.name.toLowerCase());
   const prodClaimOn = named(deps.prodClaimWikis());
   const lineBehindOn = named(deps.lineBehindWikis());
-  const ctx = { jiraOn, prodClaimOn, lineBehindOn, today: todayOslo(deps.now()) };
+  const ctx = { jiraOn, prodClaimOn, lineBehindOn, today: todayOslo(deps.now()), sweptAt: sweptAtOf(result), prGrammar: index.readerConfig?.prGrammar ?? null };
   const pages = index.pages.filter((p) => isStatusListPlan(p.plan_status, p.relPath));
   const rows = await Promise.all(
     pages.map(async (p) => {
       const text = await deps.readFile(path.join(entry.root, p.relPath));
-      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), sweptRowFor(result, p.relPath), ctx);
+      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), withFailedLookups(result, sweptRowFor(result, p.relPath), text, ctx.prGrammar), ctx);
     }),
   );
-  return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), rows: sortStatusRows(rows) };
+  return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), ...(lastFailure ? { lastFailure } : {}), rows: sortStatusRows(rows) };
 }
 
 export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor: () => PlanStatusDeps = () => realPlanStatusDeps(config)): void {
@@ -265,7 +274,12 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         return c.json({ error: result.reason }, 500);
       }
       const changed = result.outcome === "written" && written !== null;
-      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, result.outcome === "written" ? result.commit : undefined) : null;
+      const commit = result.outcome === "written" ? result.commit : undefined;
+      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, commit) : null;
+      // No commit was asked for on a wiki with a blocker, so nobody has looked at its git yet.
+      const block = uncommitted && blocker ? await deps.committer.gitBlock(entry.root) : null;
+      const notNow: CommitWikiResult | undefined = block ? { committed: false, reason: "git-operation", detail: block.slice(GIT_WAITS.length + 2) } : commit;
+      const note = notNow?.reason === "git-operation" || notNow?.reason === "not-default-branch" ? uncommittedNote(commitFailureFields(notNow)) : null;
       if (uncommitted) log.warn("Plan status: {warning} ({reason})", { warning: noCommitter, reason: uncommitted, path: meta.relPath });
       const afterText = changed ? written! : ((await deps.readFile(path.join(entry.root, meta.relPath))) ?? "");
       const after = parseFrontmatter(afterText);
@@ -276,7 +290,7 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         planStatus: readPlanStatus(after) ?? null,
         statusDate: statusDayOfPage(afterText),
         ...(changed && result.outcome === "written" && result.commit?.committed === true ? { committed: true } : {}),
-        ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
+        ...(note ? { warning: note } : uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
       });
     } catch (err) {
       log.error("Plan status: unexpected failure: {error}", { error: err instanceof Error ? err.message : String(err) });

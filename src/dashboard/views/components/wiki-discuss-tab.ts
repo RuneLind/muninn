@@ -50,7 +50,7 @@
 
 import { copyText } from "./copy-path.ts";
 import { makeSseFrameParser } from "./client-runtime.ts";
-import { wikiDiscussRefused } from "./wiki-readonly-client.ts";
+import { wikiDiscussRefused, wikiDiscussRefusedMessage } from "./wiki-readonly-client.ts";
 import { readActiveWikiName, readFindSelfWiki } from "./wiki-param.ts";
 import {
   applyDiscussFrame,
@@ -91,6 +91,7 @@ import {
   type HeldPassage,
   heldForBody,
 } from "./wiki-discuss-state.ts";
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
 import { SEL_CARD_CLASS, hasBox } from "./wiki-selection-menu-model.ts";
 import { reloadIfLive, viewToken } from "./wiki-pane-view.ts";
 import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
@@ -286,7 +287,7 @@ export interface AskPlace {
  *  still running), else null. */
 export function askInDiscuss(question: string, passage: DiscussPassage | null, place: AskPlace = { range: null, held: null }): string | null {
   if (!enabled) return "This wiki has no wiki agent here.";
-  if (discussSendBlocked()) return "This wiki is read-only: nothing on it is sent to a model.";
+  if (discussSendBlocked()) return wikiDiscussRefusedMessage();
   if (!passage && !discussPageOn()) return NO_PAGE_CARD;
   // A turn or an Apply running: refused before any card opens or is replaced.
   const d = ensureHere();
@@ -326,7 +327,7 @@ export interface InlineTurnOpts {
  */
 export function startInlineTurn(question: string, passage: DiscussPassage | null, mode: "explore" | "edit", card: InlineTurnOpts = {}): { key: string } | { refused: string; busy?: true; busyWhy?: string } {
   if (!enabled) return { refused: "This wiki has no wiki agent here." };
-  if (discussSendBlocked()) return { refused: "This wiki is read-only: nothing on it is sent to a model." };
+  if (discussSendBlocked()) return { refused: wikiDiscussRefusedMessage() };
   const d = ensureHere();
   const held = d ? heldOff(d) : null;
   if (held) return held;
@@ -678,11 +679,11 @@ async function applyEdit(key: string): Promise<void> {
   paint();
   const r = await postApply({ turnId: t.turnId, baseHash: preview.baseHash, previewHash: preview.previewHash });
   if (r.ok && r.body?.ok === true) {
-    const uncommitted = r.body.uncommitted === true;
+    const uncommitted = uncommittedNote(r.body);
     t.edit = {
       state: "applied",
       preview,
-      message: r.body.committed === true ? "Applied to the page, with a log.md entry and a commit." : uncommitted ? "Applied to the page, but the commit failed: the page now has changes no commit holds." : "Applied to the page, with a log.md entry; it was not committed here.",
+      message: r.body.committed === true ? "Applied to the page, with a log.md entry and a commit." : uncommitted ? `Applied to the page. ${uncommitted}` : "Applied to the page, with a log.md entry; it was not committed here.",
     };
     // The page on screen is the one written: render it again.
     finishApply(d, t, true, view);

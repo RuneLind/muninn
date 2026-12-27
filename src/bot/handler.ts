@@ -8,6 +8,7 @@ import { stripHtml } from "./telegram-format.ts";
 import { getActiveThreadId } from "../db/threads.ts";
 import { setTelegramMessageId } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "handler");
 
@@ -48,6 +49,9 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
       }
     };
 
+    // Not through `say`: a line about a schedule is not the answer a reaction is for.
+    const sendNotice = async (html: string) => { await ctx.reply(html, { parse_mode: "HTML" }); };
+
     // Tool status: send one message, edit it to append each new line, delete when done.
     // Serialized via promise chain to prevent race conditions (two rapid tool_start events
     // could both see statusMsgId as undefined and send two messages).
@@ -82,6 +86,8 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
         botConfig,
         config,
         say,
+        sendNotice,
+        groupChat: ctx.chat?.type !== "private",
         threadId,
         onToolStatus,
       });
@@ -91,14 +97,14 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
         await setTelegramMessageId(result.messageId, chatId, lastReplyMessageId).catch((err) => {
           log.warn("Failed to stamp Telegram message id: {error}", {
             botName: botConfig.name,
-            error: err instanceof Error ? err.message : String(err),
+            error: loggedError(err),
           });
         });
       }
     } catch (error) {
       // processMessage handles its own errors and calls say() with the error message,
       // but if say() itself fails (e.g. Telegram API down), we need a last-resort fallback
-      log.error("Message handling failed: {error}", { botName: botConfig.name, error: error instanceof Error ? error.message : String(error) });
+      log.error("Message handling failed: {error}", { botName: botConfig.name, error: loggedError(error) });
       await ctx.reply(failureSentence("other", config.profile)).catch(() => {});
     } finally {
       clearInterval(typingInterval);

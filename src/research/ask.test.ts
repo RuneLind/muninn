@@ -224,7 +224,8 @@ test("only a failed model call is told as the model service's failure", async ()
   const NETWORK = "fetch failed"; // `down` when it comes from the model call
   const message = (events: AnswerEvent[]) => events.flatMap((e) => (e.type === "error" ? [e.message] : []));
   claudeThrows = NETWORK;
-  expect(message(await collect("q"))).toEqual(["The model service is not responding right now. Try again in a little while."]);
+  // Not `noAnswer`: half an answer may stand on the page, and it stays there.
+  expect((await collect("q")).at(-1)).toEqual({ type: "error", message: "The model service is not responding right now. Try again in a little while." });
   claudeThrows = null;
   researchThrows = NETWORK;
   expect(message(await collect("q"))).toEqual(["Something went wrong. Try again."]);

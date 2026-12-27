@@ -669,7 +669,7 @@ export async function summarizeVimeo(
     updateStatus(jobId, "ingesting");
 
     let ingestedDocId: string | undefined;
-    await ingestSummary({
+    const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: "/api/vimeo/ingest",
       body: {
@@ -730,7 +730,7 @@ export async function summarizeVimeo(
       }
     }
 
-    completeJob(jobId, summary, category);
+    completeJob(jobId, summary, category, notSaved);
 
     // 4. Fire-and-forget source-page draft, keyed on huginn's stored doc id so a
     //    later run-now click cannot mint a duplicate proposal (same rule as the

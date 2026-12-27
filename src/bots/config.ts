@@ -1,14 +1,18 @@
 import { readdirSync, existsSync, readFileSync, statSync, type Dirent } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { getLog } from "../logging.ts";
+import { changed } from "../utils/log-on-change.ts";
 import { parseHivemindConfig, type HivemindBotConfig } from "../hivemind/config.ts";
 import type { McpStatusConfig } from "../ai/mcp-status.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import type { ToolSurface } from "../ai/tool-surface.ts";
 import type { GardenerConfig } from "../gardener/types.ts";
 import { getRoleOverride } from "../db/role-overrides.ts";
+import { SUMMARY_SOURCES } from "../summaries/sources.ts";
+import { shownLine } from "../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
 import { DEFAULT_VARIANT_ID } from "./prompt-defaults.ts";
+import { parseStartPage, type StartPageConfig } from "./start-page.ts";
 
 const log = getLog("bots");
 
@@ -151,7 +155,7 @@ export interface BotConfig {
   restrictedTools?: RestrictedTools;
   /** Channel listening config — passive relevance-based responses in active channels */
   channelListening?: ChannelListeningConfig;
-  /** Show the request progress waterfall overlay in the web chat (default true) */
+  /** Show the strip with a running answer's steps under the web chat's messages (default true) */
   showWaterfall?: boolean;
   /** Opt in to teaching the bot the presentational block-component vocabulary
    *  (Callout/Verdict/Pill/Figure/FileRef/ComparisonTable) in its chat system
@@ -224,6 +228,18 @@ export interface BotConfig {
   wikiAutoCommit?: WikiAutoCommitConfig;
   /** Hold watcher alerts and send them as one digest per slot; absent sends each at once. */
   alertDigest?: AlertDigestConfig;
+  /** Check the claims of a web answer against the wiki after it is shown; absent checks nothing. */
+  answerSources?: AnswerSourcesConfig;
+  /** The box on a wiki's first page that searches it or asks this bot. */
+  startPage?: StartPageConfig;
+}
+
+/** config.json `answerSources`. See `src/answer-sources/`. */
+export interface AnswerSourcesConfig {
+  /** The tools that read the wiki, each by its own name, without its server's. */
+  tools: string[];
+  /** Checks with this model instead of the bot's own. */
+  model?: string;
 }
 
 /** Per-bot auto-commit config for programmatic wiki writes (gardener apply,
@@ -239,6 +255,10 @@ export interface WikiAutoCommitConfig {
 /** `slots` are "HH:MM" in each owner's time zone, sorted and distinct, never empty after discovery. */
 export interface AlertDigestConfig {
   slots: string[];
+  /** Tell a story about X once, also when another post is about it; absent, only a repeated link is dropped. */
+  oncePerStory?: boolean;
+  /** Just before each digest, send the best saved video whose wiki page was added since the digest before, as a silent photo. */
+  bestSave?: boolean;
 }
 
 export interface PromptVariant {
@@ -468,19 +488,18 @@ export function discoverAllBots(): BotConfig[] {
  * silently depends on bot-folder directory order.
  */
 export function resolveSummarizerBot(bots: BotConfig[]): BotConfig | undefined {
-  if (bots.length === 0) return undefined;
+  const { bot, missing } = findSummarizerBot(bots);
+  if (missing && bot) log.warn("SUMMARIZER_BOT=\"{wanted}\" not found among discovered bots — using {fallback}", { wanted: missing, fallback: bot.name });
+  return bot;
+}
+
+/** {@link resolveSummarizerBot} without its warning, for the menu, which asks on every page. */
+export function findSummarizerBot(bots: BotConfig[]): { bot?: BotConfig; missing?: string } {
   // A DB override (edited from /models) beats the env var. The snapshot is
   // primed at startup and refreshed on every write, so this stays sync + hot.
   const wanted = (getRoleOverride("SUMMARIZER_BOT") ?? process.env.SUMMARIZER_BOT)?.trim().toLowerCase();
-  if (wanted) {
-    const match = bots.find((b) => b.name.toLowerCase() === wanted);
-    if (match) return match;
-    log.warn("SUMMARIZER_BOT=\"{wanted}\" not found among discovered bots — using {fallback}", {
-      wanted,
-      fallback: bots[0]!.name,
-    });
-  }
-  return bots[0];
+  const match = wanted ? bots.find((b) => b.name.toLowerCase() === wanted) : undefined;
+  return { bot: match ?? bots[0], missing: wanted && !match ? wanted : undefined };
 }
 
 /**
@@ -708,6 +727,31 @@ function validateGardenerConfig(settings: Record<string, unknown>, botName: stri
   validateScalarField(g, "minClusterSize", "number", botName);
   validateScalarField(g, "lookbackDays", "number", botName);
   validateScalarField(g, "maxProposalsPerRun", "number", botName);
+  validateAutoApplyConfig(g, botName);
+}
+
+/** Unknown collections are dropped, and with none left the key goes: a typo must
+ *  leave pages in the review queue, never add some nobody listed. */
+function validateAutoApplyConfig(gardener: Record<string, unknown>, botName: string): void {
+  const value = gardener.autoApply;
+  if (value === undefined) return;
+  const raw = (value as { collections?: unknown } | null)?.collections;
+  const listed: unknown[] = Array.isArray(raw) ? raw : [];
+  const known = new Set(SUMMARY_SOURCES.map((s) => s.collection));
+  const collections = listed.filter((c): c is string => typeof c === "string" && known.has(c));
+  if (collections.length < listed.length) {
+    log.warn('Bot "{name}" config.json field "gardener.autoApply.collections" has unknown collection(s) {bad}, dropping them (valid: {valid})', {
+      name: botName,
+      bad: listed.filter((c) => !collections.includes(c as string)).map((c) => JSON.stringify(c)).join(", "),
+      valid: [...known].join(", "),
+    });
+  }
+  if (collections.length === 0) {
+    log.warn('Bot "{name}" config.json field "gardener.autoApply" lists no collection, so every draft waits for a review', { name: botName });
+    delete gardener.autoApply;
+    return;
+  }
+  gardener.autoApply = { collections };
 }
 
 /** The page kinds a wiki may list in `wikiAutoCommit.catalogKinds`. `entity` is
@@ -772,7 +816,58 @@ function validateAlertDigestConfig(settings: Record<string, unknown>, botName: s
     delete settings.alertDigest;
     return;
   }
-  settings.alertDigest = { slots: [...new Set(slots)].sort() };
+  const isOn = (key: "oncePerStory" | "bestSave"): boolean => {
+    const on = (value as Record<string, unknown>)[key];
+    if (on !== undefined && typeof on !== "boolean") {
+      log.warn('Bot "{name}" config.json field "alertDigest.{key}" must be true or false, not {bad}: it is off', { name: botName, key, bad: JSON.stringify(on) });
+    }
+    return on === true;
+  };
+  settings.alertDigest = {
+    slots: [...new Set(slots)].sort(),
+    ...(isOn("oncePerStory") && { oncePerStory: true }),
+    ...(isOn("bestSave") && { bestSave: true }),
+  };
+}
+
+/** Validate the `answerSources` block. Refused whole on any fault: half a setting
+ *  would check with the wrong model, or call the wiki «another source». */
+function validateAnswerSourcesConfig(settings: Record<string, unknown>, botName: string): void {
+  const value = settings.answerSources;
+  if (value === undefined) return;
+  const refuse = (why: string) => {
+    log.warn('Bot "{name}" config.json field "answerSources" is refused and no answer is checked: {why}', { name: botName, why });
+    delete settings.answerSources;
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return refuse('it must be an object, like { "tools": ["search_wiki"] }');
+  }
+  const { tools, model, ...rest } = value as Record<string, unknown>;
+  const filled = (s: unknown): s is string => typeof s === "string" && s.trim() !== "";
+  if (!Array.isArray(tools) || tools.length === 0 || !tools.every(filled)) {
+    return refuse('"answerSources.tools" must name at least one tool that reads the wiki');
+  }
+  // Two names written as one. MCP only recommends its signs, so any other can be in a real name.
+  const several = tools.filter((t) => /[,\s]/.test(t.trim()));
+  if (several.length > 0) {
+    return refuse(`"answerSources.tools" has a comma or a space inside ${several.map((t) => JSON.stringify(t)).join(", ")}: give each tool a name of its own in the list, like ["search_wiki", "read_page"]`);
+  }
+  if (model !== undefined && !filled(model)) return refuse('"answerSources.model" must be the name of a model');
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) return refuse(`"answerSources" has unknown field(s) ${unknown.join(", ")}`);
+  if (settings.connector !== "openai-compat") {
+    return refuse('the bot\'s "connector" must be "openai-compat": only its calls are known to hold nothing but the check\'s own prompts');
+  }
+  settings.answerSources = { tools: [...new Set(tools.map((t) => t.trim()))], ...(filled(model) ? { model: model.trim() } : {}) };
+}
+
+/** Validate the `startPage` block: a wrong field drops the whole block, so the wiki looks as without one. */
+function validateStartPageConfig(settings: Record<string, unknown>, botName: string): void {
+  if (settings.startPage === undefined) return;
+  const { startPage, problems, unknown } = parseStartPage(settings.startPage, shownLine);
+  if (unknown.length > 0) log.warn('Bot "{name}" config.json "startPage" has unknown keys: {keys} (possible typo?)', { name: botName, keys: unknown.join(", ") });
+  if (problems.length > 0) log.warn('Bot "{name}" config.json: {problems}. The block is not used', { name: botName, problems: problems.join("; ") });
+  settings.startPage = startPage;
 }
 
 /**
@@ -976,7 +1071,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       try {
         botSettings = JSON.parse(readFileSync(configJsonPath, "utf-8"));
         // Warn about unknown keys to catch typos
-        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest"]);
+        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest", "answerSources", "startPage"]);
         const unknownKeys = Object.keys(botSettings).filter((k) => !knownKeys.has(k));
         if (unknownKeys.length > 0) {
           const hint = unknownKeys.includes("prompts")
@@ -1000,6 +1095,8 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
         validateGardenerConfig(botSettings, name);
         validateWikiAutoCommitConfig(botSettings, name);
         validateAlertDigestConfig(botSettings, name);
+        validateAnswerSourcesConfig(botSettings, name);
+        validateStartPageConfig(botSettings, name);
       } catch (e) {
         log.warn("Failed to parse {path}: {error}", { path: configJsonPath, error: String(e) });
       }
@@ -1076,6 +1173,8 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       gardener: botSettings.gardener as GardenerConfig | undefined,
       wikiAutoCommit: botSettings.wikiAutoCommit as WikiAutoCommitConfig | undefined,
       alertDigest: botSettings.alertDigest as AlertDigestConfig | undefined,
+      answerSources: botSettings.answerSources as AnswerSourcesConfig | undefined,
+      startPage: botSettings.startPage as StartPageConfig | undefined,
     });
 
     const configParts: string[] = [];
@@ -1088,16 +1187,18 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
     if (botSettings.baseUrl) configParts.push(`baseUrl: ${botSettings.baseUrl}`);
     const channelListening = botSettings.channelListening as ChannelListeningConfig | undefined;
 
-    log.info(
-      "Discovered bot \"{name}\" (platforms: {platforms}, " +
-        `telegram users: ${telegramAllowedUserIds.length}, slack users: ${slackAllowedUserIds.length}, ` +
-        `MCP: ${hasMcp ? "yes" : "no"}, ` +
-        `settings: ${hasSettings ? "yes" : "no"}, ` +
-        `config.json: ${hasConfigJson ? `yes (${configParts.join(", ") || "empty"})` : "no"}, ` +
-        `channelListening: ${channelListening?.enabled ? "yes" : "no"}, ` +
-        `dir: ${dir})`,
-      { botName: name, name, platforms: platforms.join("+") },
-    );
+    const found = `telegram users: ${telegramAllowedUserIds.length}, slack users: ${slackAllowedUserIds.length}, ` +
+      `MCP: ${hasMcp ? "yes" : "no"}, ` +
+      `settings: ${hasSettings ? "yes" : "no"}, ` +
+      `config.json: ${hasConfigJson ? `yes (${configParts.join(", ") || "empty"})` : "no"}, ` +
+      `channelListening: ${channelListening?.enabled ? "yes" : "no"}, ` +
+      `dir: ${dir}`;
+    // Bots are read again on many requests: one line per bot, and another when what it says changes.
+    if (changed(`bot:${dir}`, `${platforms.join("+")} ${found}`)) {
+      log.info(`Discovered bot "{name}" (platforms: {platforms}, ${found})`, {
+        botName: name, name, platforms: platforms.join("+"),
+      });
+    }
   }
 
   return bots;

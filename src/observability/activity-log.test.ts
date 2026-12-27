@@ -10,12 +10,14 @@
  * `watchers/runner.test.ts` documents, in the logging direction.
  */
 
-import { describe, test, expect, mock, beforeEach } from "bun:test";
+import { describe, test, expect, mock, beforeEach, setSystemTime } from "bun:test";
 import type { ActivityEvent } from "../types.ts";
+
+const saveActivity = mock((_: Partial<ActivityEvent>) => Promise.resolve());
 
 // Mock the DB module before importing activity-log
 mock.module("../db/activity.ts", () => ({
-  saveActivity: mock(() => Promise.resolve()),
+  saveActivity,
   getRecentActivity: mock(() => Promise.resolve([])),
 }));
 
@@ -79,6 +81,26 @@ describe("ActivityLog", () => {
       const e1 = activityLog.push("message_in", "First");
       const e2 = activityLog.push("message_in", "Second");
       expect(e1.id).not.toBe(e2.id);
+    });
+
+    test("saves the event as it is, its id and time included", async () => {
+      await activityLog.loadFromDb(); // turns on the write
+      const event = activityLog.push("message_out", "Saved", { userId: "u1", username: "alice", botName: "bot1", durationMs: 5, costUsd: 0.1, metadata: { totalMs: 5 } });
+      expect(saveActivity.mock.lastCall![0]).toEqual(event);
+    });
+
+    test("events of one moment get rising times, and a clock set back by more than a second is followed", () => {
+      try {
+        const now = Date.now() + 60_000;
+        setSystemTime(now);
+        expect([1, 2, 3].map((n) => activityLog.push("system", `Burst ${n}`).timestamp)).toEqual([now, now + 1, now + 2]);
+        setSystemTime(now - 600);
+        expect(activityLog.push("system", "Set back a little").timestamp).toBe(now + 3);
+        setSystemTime(now - 1_100);
+        expect(activityLog.push("system", "Set back by more than a second").timestamp).toBe(now - 1_100);
+      } finally {
+        setSystemTime();
+      }
     });
   });
 

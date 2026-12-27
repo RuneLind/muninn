@@ -23,7 +23,7 @@
  */
 
 import { getLog } from "../logging.ts";
-import { parseSummaryResponse } from "../utils/summary-parser.ts";
+import { parseCaptureSummary } from "../utils/summary-parser.ts";
 
 /**
  * Cheap heuristic: did a frames-on summary actually mention any visual content?
@@ -66,7 +66,7 @@ export function finishShortVideoSummary(
   spec: ShortVideoFinishSpec,
   input: FinishShortVideoSummaryInput,
 ): FinishedShortVideoSummary {
-  const { category, summary } = parseSummaryResponse(input.raw);
+  const { category, summary } = parseCaptureSummary(input.raw);
   input.onCategory?.(category);
 
   if (spec.visualWarning && input.frameCount > 0 && !mentionsVisualContent(summary)) {

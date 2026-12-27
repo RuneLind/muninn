@@ -163,6 +163,12 @@ describe("runGardener", () => {
     await runGardener(deps);
     expect(captured).toContain("POSSIBLY-RELATED EXISTING PAGES");
     expect(captured).toContain("### Sibling Page");
+    // One token per call, shared by every marker of that prompt.
+    const tokens = (p: string) => [...new Set([...p.matchAll(/^--- (?:BEGIN|END) .* (\S*) ---$/gm)].map((m) => m[1]))];
+    const first = tokens(captured);
+    await runGardener(makeDeps({ callDraft: async (prompt) => ((captured = prompt), validDraft()) }).deps);
+    expect(first).toEqual([expect.stringMatching(/^[0-9a-f]{8}$/)]);
+    expect(tokens(captured)).not.toEqual(first);
   });
 
   test("absent searchRelated seam → no POSSIBLY-RELATED block (silent no-op)", async () => {

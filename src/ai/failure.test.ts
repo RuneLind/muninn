@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import { classifyFailure, describeFailure, httpFailure, withoutProviderText } from "./failure.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { endsWithFailureSentence, failureSentence, FAILURE_SENTENCES, type FailureKind } from "./failure-text.ts";
 import { AnswerInterruptedError, ModelCallError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
+import { join } from "node:path";
 import { GcpCredentialError } from "../gcp/access-token.ts";
 
+/** The place of an error made in this file. */
+const HERE = / src\/ai\/failure\.test\.ts:\d+/g;
 const http = (status: number, body = "") => new OpenAiCompatHttpError(status, body);
 
 describe("classifyFailure", () => {
@@ -246,16 +250,19 @@ describe("withoutProviderText", () => {
   const body = JSON.stringify({ error: { code: 404, message: "No model for Ola Nordmann", status: "NOT_FOUND" } });
 
   test.each<[string, unknown, string, number | undefined, string | undefined, FailureKind]>([
-    ["an SDK's error", new ModelCallError("Ola Nordmann", 529, "overloaded"), "x call failed: 529 overloaded", 529, "overloaded", "busy"],
-    ["a reason of several words", new ModelCallError("Ola Nordmann", 400, "Ola Nordmann"), "x call failed: 400", 400, undefined, "other"],
-    ["a provider's HTTP error", http(404, body), "x call failed: 404 404 NOT_FOUND", 404, undefined, "other"],
-    ["its body cut halfway", http(503, body.slice(0, 60)), "x call failed: 503", 503, undefined, "down"],
-    ["an error with a status beside its text", Object.assign(new Error("Ola Nordmann"), { status: 429 }), "x call failed: 429", 429, undefined, "other"],
-    ["a status that is text, a reason on an unknown error", Object.assign(new Error("e"), { status: "Ola", reason: "Ola" }), "x call failed: no status", undefined, undefined, "other"],
-    ["no error at all", undefined, "x call failed: no status", undefined, undefined, "other"],
-  ])("on nais, %s: its status, its codes and its kind", (_, error, message, status, reason, kind) => {
+    ["an SDK's error", new ModelCallError("Ola Nordmann", 529, "overloaded"), "ModelCallError 529 overloaded", 529, "overloaded", "busy"],
+    ["a reason of several words", new ModelCallError("Ola Nordmann", 400, "Ola Nordmann"), "ModelCallError 400", 400, undefined, "other"],
+    ["a provider's HTTP error", http(404, body), "OpenAiCompatHttpError 404 NOT_FOUND", 404, undefined, "other"],
+    ["its body cut halfway", http(503, body.slice(0, 60)), "OpenAiCompatHttpError 503", 503, undefined, "down"],
+    ["an error with a status beside its text", Object.assign(new Error("Ola Nordmann"), { status: 429 }), "Error 429", 429, undefined, "other"],
+    ["a status that is text, a reason on an unknown error", Object.assign(new Error("e"), { status: "Ola", reason: "Ola" }), "Error", undefined, undefined, "other"],
+    ["no error at all", undefined, "a thrown undefined", undefined, undefined, "other"],
+  ])("on nais, %s: its class, status, codes, place and kind", (_, error, facts, status, reason, kind) => {
     const safe = withoutProviderText(error, "x") as ModelCallError;
-    expect([safe.message, safe.status, safe.reason, safe.cause, classifyFailure(safe)]).toEqual([message, status, reason, undefined, kind]);
+    // The log line has the same words as the trace, which holds the message.
+    expect(loggedError(safe)).toBe(safe.message);
+    expect([safe.message.replace(HERE, ""), safe.status, safe.reason, safe.cause, classifyFailure(safe)]).toEqual([`x call failed: ${facts}`, status, reason, undefined, kind]);
+    if (error) expect(safe.message).toMatch(HERE);
   });
 
   test("muninn's own words stay, and elsewhere every error does", () => {
@@ -280,5 +287,87 @@ describe("failureSentence", () => {
       expect(endsWithFailureSentence(failureSentence({ kind: "limit", resets: { hour: 15, minute: 0, utc: false } }, profile))).toBe(true);
     }
     expect(endsWithFailureSentence(`${FAILURE_SENTENCES.down.en} That is what it said.`)).toBe(false);
+  });
+});
+
+describe("what a log line says of an error", () => {
+  const before = process.env.MUNINN_PROFILE;
+  afterEach(() => {
+    if (before === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = before;
+  });
+  const quoted = "bad input: 01017012345 Ola Nordmann";
+  class LookupError extends Error {}
+  const loop = new Error(quoted);
+  loop.cause = loop;
+
+  test.each<[string, unknown, string]>([
+    ["a class that sets no name", new LookupError(quoted), "LookupError"],
+    ["status, code and reason", new ModelCallError(quoted, 400, "invalid_request"), "ModelCallError 400 invalid_request"],
+    ["a code that is a sentence or an identity number", Object.assign(new Error(quoted), { status: quoted, code: "01017012345" }), "Error"],
+    ["the codes read before the body was cut", new OpenAiCompatHttpError(400, "", undefined, undefined, "400 INVALID_ARGUMENT"), "OpenAiCompatHttpError 400 INVALID_ARGUMENT"],
+    ["its causes", new Error(quoted, { cause: Object.assign(new TypeError(quoted), { code: "ECONNRESET" }) }), "Error, caused by TypeError ECONNRESET"],
+    ["causes that go in a ring", loop, "Error, caused by Error, caused by Error, caused by Error"],
+    ["muninn's own words on a timeout", new ModelTimeoutError(1000), new ModelTimeoutError(1000).message],
+    ["muninn's own words on the login", new GcpCredentialError("no credential"), "no credential"],
+    ["something that is no error", quoted, "a thrown string"],
+  ])("on nais: %s", (_, error, line) => {
+    process.env.MUNINN_PROFILE = "nais";
+    expect(loggedError(error).replace(HERE, "")).toBe(line);
+  });
+
+  test.each<[string, string, boolean]>([
+    ["an identity number after a word", "sak-01017012345", false],
+    ["six digits in a row", "010170", false],
+    ["five digits in a row", "42P01-12345", true],
+    ["65 characters", "e".repeat(65), false],
+    ["64 characters", "e".repeat(64), true],
+  ])("on nais, a code with %s", (_, code, written) => {
+    process.env.MUNINN_PROFILE = "nais";
+    expect(loggedError(Object.assign(new Error(quoted), { code })).replace(HERE, "")).toBe(written ? `Error ${code}` : "Error");
+  });
+
+  describe("on nais, the place it was thrown", () => {
+    beforeEach(() => void (process.env.MUNINN_PROFILE = "nais"));
+    const root = join(import.meta.dir, "../..");
+    /** Lines that look like the stack's own, for files that exist. */
+    const FALSE_FRAMES = `Ola Nordmann\n    at ask (${root}/src/config.ts:4321:1)\n    at ${root}/src/index.ts:4322:1\nslutt`;
+    const thrown = (run: () => unknown): Error => { try { run(); } catch (e) { return e as Error; } throw new Error("nothing was thrown"); };
+
+    test("is the line in muninn's source, also when it was thrown below that", () => {
+      const at = Number(new Error().stack!.match(/failure\.test\.ts:(\d+)/)![1]);
+      expect(loggedError(thrown(() => (undefined as any).nordmann))).toBe(`TypeError src/ai/failure.test.ts:${at + 1}`);
+      expect(loggedError(thrown(() => { JSON.parse("{Nordmann"); }))).toBe(`SyntaxError src/ai/failure.test.ts:${at + 2}`);
+    });
+
+    test.each<[string, () => Error]>([
+      ["as it was thrown", () => new Error(FALSE_FRAMES)],
+      ["with a stack that was read before", () => { const e = new Error(FALSE_FRAMES); void e.stack; return e; }],
+      ["with a name of its own", () => Object.assign(new Error(FALSE_FRAMES), { name: "LookupError" })],
+      ["on its own line, cut off later", () => { const e = new Error(`kort ${root}/src/config.ts:4321:1`); void e.stack; e.message = "kort"; return e; }],
+    ])("a message with false frames gives nothing of itself: %s", (_, make) => {
+      expect(loggedError(make())).toMatch(/^\w+ src\/ai\/failure\.test\.ts:\d+$/);
+    });
+
+    test.each<[string, () => Error]>([
+      ["its message was changed after the stack was made", () => { const e = new Error(FALSE_FRAMES); void e.stack; e.message = "kort"; return e; }],
+      ["its name has the false frames", () => { const e = new Error("kort"); e.name = FALSE_FRAMES; return e; }],
+      ["it has no stack", () => Object.assign(new Error("kort"), { stack: undefined })],
+      ["its message is not a text", () => Object.assign(new Error("12"), { message: 12 })],
+      ["a line only looks like muninn's without its folder", () => Object.assign(new Error("kort"), {
+        stack: `Error: kort\n    at ${"x".repeat(root.length - 7)}src/config.ts:6:1`,
+      })],
+      ["no frame is a file of muninn's", () => Object.assign(new Error("kort"), {
+        stack: ["Error: kort", `${root}/src/ai/no-such-file.ts:1:1`, "/elsewhere/src/config.ts:2:1", `${root}/node_modules/zod/src/index.ts:3:1`, `${root}/src/../src/config.ts:4:1`, `${root}/src/config.ts:01017012345:1`, `${root}/src/config.ts:5:1 Nordmann`].join("\n    at "),
+      })],
+    ])("none is given when %s", (_, make) => {
+      expect(loggedError(make())).toBe("Error");
+    });
+  });
+
+  test("elsewhere it is the message, or the text the caller gives, and a text is cut where it was", () => {
+    process.env.MUNINN_PROFILE = "default";
+    expect([loggedError(new Error("m")), loggedError("s"), loggedError(new Error("m"), "Error: m")]).toEqual(["m", "s", "Error: m"]);
+    expect([loggedText("abc", 2), loggedText("abc")]).toEqual(["ab", "abc"]);
   });
 });

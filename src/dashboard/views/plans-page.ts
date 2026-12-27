@@ -211,10 +211,22 @@ const PLAN_BOARD_STYLES = `
       --pb-blocked: var(--status-error);
       --pb-followups: var(--status-magenta);
       --pb-shipped: var(--status-success);
+      /* The same six, for the column's name. */
+      --pb-proposed-ink: var(--ink-info);
+      --pb-ready-ink: var(--ink-cyan);
+      --pb-inflight-ink: var(--ink-warning);
+      --pb-blocked-ink: var(--ink-error);
+      --pb-followups-ink: var(--ink-magenta);
+      --pb-shipped-ink: var(--ink-success);
       --pb-p0: var(--status-error);
       --pb-p1: var(--status-warning);
       --pb-p2: var(--status-info);
-      --pb-p3: var(--text-dim);
+      --pb-p3: var(--text-disabled);
+      /* Letters on those four fills. */
+      --pb-on-p0: var(--bg-panel);
+      --pb-on-p1: var(--on-warning);
+      --pb-on-p2: var(--bg-panel);
+      --pb-on-p3: var(--text-primary);
       --pb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       --pb-r: 8px;
 
@@ -297,7 +309,7 @@ const PLAN_BOARD_STYLES = `
     /* ---- draft note ----------------------------------------------------- */
     .pb-draft { display: none; align-items: center; gap: 10px; margin-top: 10px; font-size: 12.5px; color: var(--pb-muted); }
     .pb-draft.pb-visible { display: flex; flex-wrap: wrap; }
-    .pb-draft-pill { font-size: 10px; font-family: var(--pb-mono); color: var(--status-warning); border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+    .pb-draft-pill { font-size: 10px; font-family: var(--pb-mono); color: var(--ink-warning); border: 1px solid var(--status-warning); border-radius: 3px; padding: 0 4px; text-transform: uppercase; letter-spacing: .06em; }
     .pb-discard { border: 1px solid var(--pb-line); background: var(--pb-surface-2); border-radius: 5px; padding: 3px 10px; font-size: 12px; color: var(--pb-muted); }
     .pb-discard:hover { border-color: var(--pb-accent); color: var(--pb-accent-ink); }
 
@@ -318,7 +330,7 @@ const PLAN_BOARD_STYLES = `
       flex-wrap: wrap; row-gap: 4px;
     }
     .pb-swatch { width: 8px; height: 8px; border-radius: 2px; background: var(--pb-tone); flex: none; }
-    .pb-name { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--pb-tone); }
+    .pb-name { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--pb-tone-ink); }
     /* The count's is the ONE auto margin in this header — everything else sits
        with the column's own labels, in DOM order. Two autos split the free
        space between them, and the difference came out of the neighbours: on a
@@ -346,29 +358,25 @@ const PLAN_BOARD_STYLES = `
     .pb-card:hover { transform: translateY(-1px); border-color: var(--pb-accent); }
     .pb-card.pb-sel { border-color: var(--pb-accent); }
     .pb-title { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--pb-ink); padding-right: 20px; }
-    /* Card body text is held at --pb-muted, never --pb-faint: measured on the
-       card's own background, faint is 2.5:1 in dark and 2.7:1 in light — below
-       the 4.5:1 floor for text this size. The de-emphasis these carried in
-       colour is carried in italics instead. */
+    /* Card body text is held at --pb-muted, never --pb-faint. De-emphasis is
+       carried in italics instead. */
     .pb-slug { font-family: var(--pb-mono); font-size: 10.5px; color: var(--pb-muted); overflow-wrap: anywhere; }
     .pb-r1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-right: 18px; }
     .pb-r2 { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 11.5px; color: var(--pb-muted); }
     .pb-pri {
       font-family: var(--pb-mono); font-size: 10px; font-weight: 700; border-radius: 3px;
-      padding: 1px 5px; color: #fff; background: var(--pb-pri-color); flex: none;
+      padding: 1px 5px; color: var(--pb-pri-ink); background: var(--pb-pri-color); flex: none;
     }
     .pb-pri-unset { background: transparent; color: var(--pb-faint); border: 1px dashed var(--pb-line); }
     .pb-pri-draft { outline: 1px dashed var(--status-warning); outline-offset: 1px; }
     .pb-fam { font-size: 10.5px; color: var(--pb-muted); background: var(--pb-surface-3); border-radius: 3px; padding: 1px 6px; }
     .pb-fam-soft { color: var(--pb-muted); font-style: italic; }
-    .pb-flag { font-size: 11px; color: var(--pb-followups); font-weight: 600; }
+    .pb-flag { font-size: 11px; color: var(--pb-followups-ink); font-weight: 600; }
     /* Waiting on you: the ✋ badge and the you-lane step list on a card. */
     .pb-hand { font-size: 10.5px; font-weight: 700; color: var(--pb-accent-ink); background: var(--pb-accent-wash); border-radius: 3px; padding: 1px 5px; flex: none; }
     .pb-steps { margin: 5px 0 0; padding-left: 18px; font-size: 11.5px; color: var(--pb-ink-2); text-align: left; }
     .pb-steps li { margin: 1px 0; }
     .pb-steps .pb-steps-more { list-style: none; margin-left: -18px; color: var(--pb-muted); }
-    /* The toggle's count inherits the button's own ink: the shared .pb-c
-       (--pb-faint) measured 2.83:1 light / 3.05:1 dark on it. */
     .pb-chip.pb-waiting-toggle .pb-c { color: inherit; }
     .pb-scope-note { font-size: 11px; color: var(--pb-ink-2); }
     .pb-est { font-family: var(--pb-mono); font-size: 11.5px; color: var(--pb-ink-2); }
@@ -427,10 +435,10 @@ const PLAN_BOARD_STYLES = `
       font-family: var(--pb-mono); font-size: 11.5px; text-decoration: none; color: var(--text-secondary);
       border: 1px solid var(--border-primary); border-radius: 3px; padding: 1px 6px; background: var(--bg-surface);
     }
-    .pb-prlist .pb-unrev { border-color: var(--status-error); color: var(--status-error); }
+    .pb-prlist .pb-unrev { border-color: var(--status-error); color: var(--ink-error); }
     .pb-priset { display: flex; gap: 5px; flex-wrap: wrap; }
     .pb-priset button { border: 1px solid var(--border-primary); background: var(--bg-panel); border-radius: 6px; padding: 3px 11px; font-family: var(--pb-mono); font-size: 12px; color: var(--text-muted); }
-    .pb-priset button[aria-pressed="true"] { background: var(--pb-pri-color); border-color: var(--pb-pri-color); color: #fff; font-weight: 700; }
+    .pb-priset button[aria-pressed="true"] { background: var(--pb-pri-color); border-color: var(--pb-pri-color); color: var(--pb-pri-ink); font-weight: 700; }
     .pb-priset button:disabled { opacity: .55; cursor: default; }
     a.pb-filelink { font-family: var(--pb-mono); font-size: 12px; color: var(--accent-light); text-decoration: none; overflow-wrap: anywhere; }
     .pb-filerow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { classifyFailure } from "../failure.ts";
 import { ShownText } from "../../core/shown-text.ts";
+import { loggedOn } from "../../test/logged.ts";
 
 const sessions: Array<Record<string, unknown>> = [];
 const deleted: string[] = [];
@@ -51,6 +52,7 @@ mock.module("@github/copilot-sdk", () => ({
               { type: "tool.execution_start", agentId: "sub", data: { toolName: "view", toolCallId: "u", arguments: {} } },
               { type: "assistant.message_delta", agentId: "sub", data: { deltaContent: "Subagent notes" } },
               { type: "assistant.message_delta", data: { deltaContent: "ond" } },
+              { type: "subagent.failed", data: { toolCallId: "u", agentDisplayName: "Helper", error: sessionError.message } },
               { type: "session.error", data: sessionError },
             ];
             for (const e of events) for (const h of handlers) h(e);
@@ -145,6 +147,15 @@ test.each([
   expect(shown.text()).toBe("First.\n\nSecond");
   expect((error as Error).message).toBe("Execution failed");
   expect(classifyFailure(error)).toBe(kind);
+});
+
+test("a failed subagent's error is logged, on nais without its text", async () => {
+  sessionError = { message: "Cannot handle Ola Nordmann", errorType: "query" };
+  const ask = () => executePrompt("p", driveConfig, copilotBot()).catch(() => {});
+  expect(await loggedOn("default", ask)).toContain("Subagent failed: Helper — Cannot handle Ola Nordmann");
+  const log = await loggedOn("nais", ask);
+  expect(log).toContain("Subagent failed: Helper — (26 characters)");
+  expect(log).not.toContain("Nordmann");
 });
 
 describe("copilot-sdk { mcpTools }: an allow list of tool names", () => {

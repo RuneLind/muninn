@@ -120,6 +120,8 @@ export const E2E_PORTS = {
   // per-bot `captureSummary.<id>.md` is read at bot DISCOVERY.
   "summaries-prompts": 3054,
   "agents-recent-durable": 3107,
+  "traces-failed": 3455,
+  "agents-ledger": 3456,
   // Not bound by anything — the opposite, the `plans-write/dead-ledger` idiom.
   // The spec points KNOWLEDGE_API_URL here so a page that reached for huginn
   // would fail loudly instead of quietly answering off the developer's own
@@ -235,6 +237,7 @@ export const E2E_PORTS = {
   "wiki-rule-tree": 3160,
   // Glossary marks, CaseBoard dots and timeline lanes: ONE muninn over a synthetic plan wiki.
   "wiki-polish": 3161,
+  "wiki-case-limit": 3482,
   // <Diagram> views: ONE muninn over a synthetic wiki with two archify-shaped files.
   "wiki-diagram": 3162,
   // <Steps> controls: ONE muninn over a synthetic wiki with two archify-shaped lifecycles.
@@ -361,6 +364,11 @@ export const E2E_PORTS = {
   "wiki-answers/no-owner": 3132,
   // The answer card's composer, edit and log (answer cards PR 3).
   "wiki-answer-card": 3133,
+  "wiki-question-table": 3458,
+  "wiki-question-package": 3459,
+  "wiki-package-visit": 3481,
+  "wiki-story": 3460,
+  "wiki-try-rule": 3480,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,
   "wiki-answer-export/user": 3135,
@@ -496,6 +504,39 @@ export const E2E_PORTS = {
   "gardener-batch": 3243,
   // Not bound: approve's reindex points here so it fails fast on a refused connect.
   "gardener-batch/dead-huginn": 8800,
+  "chat-catch-up": 3462,
+  // The search box of a wiki's first page, on the pod's profile, and its stand-in model.
+  "wiki-ask-box": 3476,
+  "wiki-ask-box/fake": 3477,
+  // The side panel of a wiki's first page: for the group `fag`, and for three others in turn.
+  "wiki-start-side": 3478,
+  "wiki-start-side/others": 3479,
+  // The same with nobody logging in.
+  "wiki-ask-box/off": 3488,
+  "chat-answer-text": 3471,
+  "chat-answer-sources": 3472,
+  // The model service of that spec.
+  "chat-answer-sources/fake": 3473,
+  "chat-source-panel": 3474,
+  // The same chat on the shared instance, for a teammate.
+  "chat-source-panel/nais": 3487,
+  // The model service of that spec.
+  "chat-source-panel/fake": 3475,
+  "chat-steps-and-header": 3490,
+  // The same chat on the shared instance, for an admin and for a teammate.
+  "chat-steps-and-header/nais": 3491,
+  // The model service of that spec.
+  "chat-steps-and-header/fake": 3492,
+  "search-slides": 3497,
+  "search-slides/huginn": 3494,
+  "slide-viewer": 3495,
+  "slide-viewer/huginn": 3496,
+  "gardener-shelf": 3454,
+  "gardener-shelf/fake": 8801,
+  // The numbers and the Activity list of the status page.
+  "home-counts": 3489,
+  // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
+  "day-page": 3493,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

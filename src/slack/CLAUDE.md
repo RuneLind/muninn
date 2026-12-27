@@ -17,6 +17,10 @@
 | `registry.ts` | Global bot-name → Bolt `App` registry, used by the watcher runner for proactive posting |
 | `thread-tracker.ts` | In-memory tracker of threads the bot has replied in (24h TTL) for re-tag-free follow-ups |
 
+## Starting
+
+`startSlackApp` (`index.ts`) asks Slack `auth.test` and `apps.connections.open` itself, with a time limit, and builds the Bolt app only when both say yes. Every other answer is told once and asked again, with up to 5 minutes between. Never put a time limit around `app.start()` and try again: Bolt goes on by itself after most failures, so the app given up on can connect beside the new one and answer every message twice. A start that is still open after 60 s is only reported.
+
 ## Four Handler Paths
 
 Every Slack message enters through one of four paths in `handlers/`, registered by `index.ts`. All four call the same `handleMessage()` from `handler.ts`, but with different parameters:
@@ -54,7 +58,7 @@ Every Slack message enters through one of four paths in `handlers/`, registered 
 When the bot is @mentioned, it fetches recent messages for context before responding:
 - If in a thread (`event.thread_ts` exists): uses `conversations.replies` to get thread messages
 - If top-level: uses `conversations.history` to get recent channel messages (last 15)
-- Context is passed as `recentChannelMessages` to `handleMessage()` and appended to the system prompt
+- Context is passed as `recentChannelMessages` to `handleMessage()` and goes last in the user turn's `<context>` block
 
 **The bot does NOT passively listen to channels.** It only responds when explicitly @mentioned or in tracked threads.
 

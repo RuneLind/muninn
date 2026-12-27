@@ -49,7 +49,9 @@ export type PaneKeyEvent = ReaderKeyEvent;
  * Is a single-key shortcut refused for this keydown? A modifier (⌘F is the
  * browser's find, ⌘G its find-next), key repeat, a modal dialog, and a typing
  * target — an input, a textarea, a select, contenteditable — where the key is
- * a character. The one ladder the pane keys and graph mode's `g` share.
+ * a character. The one ladder the reader's single keys, the /summaries rail and
+ * the arrow keys of the page for a day share. The last two inject it with
+ * `.toString()`, so it reads only its argument.
  */
 export function readerKeyRefused(e: ReaderKeyEvent): boolean {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.targetInDialog) return true;
@@ -58,7 +60,8 @@ export function readerKeyRefused(e: ReaderKeyEvent): boolean {
 }
 
 /** What counts as an open modal or menu, anywhere on the page. Exported for
- *  the /summaries page, which injects `modalOpen` with `.toString()`. */
+ *  the scripts that inject `modalOpen` with `.toString()`: the header's, the
+ *  /summaries page's and the page for a day's. */
 export const MODAL_SELECTOR = '[aria-modal="true"], dialog[open], [role="dialog"], [role="menu"]';
 
 /**
@@ -82,12 +85,12 @@ export function navMenuOpen(root: Pick<ParentNode, "querySelector">): boolean {
 
 /**
  * The {@link ReaderKeyEvent} of a real keydown, shared by the graph-card keys,
- * the find palette's `/` and the /summaries rail. `targetInDialog` is a dialog
+ * the find palette's `/`, the /summaries rail and the page for a day. `targetInDialog` is a dialog
  * around the target, or {@link modalOpen} anywhere on the page. The pane
  * toggles (`wiki-pane-toggle.ts`) still build their own literal, whose dialog
- * test is the target's ancestors only. The /summaries rail injects this with
- * `.toString()`, so it reads only the event, `document` and `modalOpen`, which
- * that script declares beside it.
+ * test is the target's ancestors only. The /summaries rail and the page for a
+ * day inject this with `.toString()`, so it reads only the event, `document` and
+ * `modalOpen`, which those scripts declare beside it.
  */
 export function readerKeyEventOf(e: KeyboardEvent): ReaderKeyEvent & { shiftKey: boolean } {
   const t = e.target as HTMLElement | null;

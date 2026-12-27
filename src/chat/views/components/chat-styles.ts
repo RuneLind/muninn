@@ -122,7 +122,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      border: 1.5px solid var(--text-faint);
+      border: 1.5px solid var(--text-disabled);
       box-sizing: border-box;
       flex-shrink: 0;
     }
@@ -130,6 +130,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .thread-item-dot.peer { border-color: var(--accent-light); }
     .thread-item-dot.paused { border-color: #f0883e; background: #f0883e; }
     .thread-item-name {
+      padding: 0;
+      border: 0;
+      background: none;
+      text-align: left;
+      line-height: inherit;
+      cursor: pointer;
       font-family: var(--mono);
       font-size: 12px;
       color: var(--text-secondary);
@@ -192,8 +198,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       pointer-events: none;
       transition: opacity 0.15s, background 0.15s, color 0.15s;
     }
-    .thread-item:hover .thread-item-time { opacity: 0; }
-    .thread-item:hover .thread-item-delete { opacity: 1; pointer-events: auto; }
+    .thread-item:is(:hover, :has(:focus-visible)) .thread-item-time { opacity: 0; }
+    .thread-item:is(:hover, :has(:focus-visible)) .thread-item-delete { opacity: 1; pointer-events: auto; }
+    /* The name's own ring would be cut with its text. */
+    .thread-item-name:focus-visible { outline: none; }
+    .thread-item:has(.thread-item-name:focus-visible) { outline: 2px solid var(--accent-light); outline-offset: -2px; }
+    .thread-item-delete:focus-visible { outline: 2px solid var(--accent-light); }
     .thread-item-delete:hover { background: color-mix(in srgb, #e53935 16%, transparent); color: #ff6b66; }
 
     /* Chat */
@@ -211,32 +221,32 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       overflow: hidden;
     }
 
-    /* Curtain request progress — overlays chat messages, slides down from header */
+    /* The running answer's steps, between the messages and the field (progress-strip.ts).
+       There or not, with no transition: the list is scrolled by its height, which is final at once. */
     .sim-chat .request-progress {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 10;
-      border-radius: 0;
+      display: none;
       border: none;
-      border-bottom: 1px solid var(--border-primary);
-      backdrop-filter: blur(12px);
-      background: color-mix(in srgb, var(--bg-panel) 82%, transparent);
-      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
-      padding: 0 16px;
-      transition: max-height 0.35s ease, opacity 0.3s ease, padding 0.35s ease;
+      border-top: 1px solid var(--border-primary);
     }
     .sim-chat .request-progress.visible {
-      padding: 10px 16px;
+      display: block;
+      max-height: 35%;
+      overflow: hidden auto;
+      padding: 0 16px 8px;
     }
-    .sim-chat .request-progress.completed {
-      border-left: 3px solid var(--status-success);
+    .sim-chat .rp-header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      margin: 0;
+      padding: 8px 0;
+      gap: 8px;
+      background: var(--bg-panel);
     }
-    .sim-chat .request-progress.auto-dismiss {
-      opacity: 0;
-      pointer-events: none;
-    }
+    /* One line at every width: the phase and the seconds change without a frame to measure on. */
+    .sim-chat .rp-header-left { min-width: 0; }
+    .sim-chat .rp-header span { white-space: nowrap; }
+    .sim-chat :is(.rp-phase, .rp-user) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .chat-header {
       padding: 10px 16px;
       border-bottom: 1px solid var(--border-primary);
@@ -323,13 +333,13 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       background: var(--bg-elevated);
       border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--bg-page));
       font-size: 11.5px;
-      color: var(--text-faint);
+      color: var(--text-soft);
     }
     .msg-head-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .msg-head-name { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .msg-head-model { font-family: var(--mono); color: var(--text-soft); }
     .msg-head-sep { opacity: .4; }
-    .msg-head-time { font-family: var(--mono); color: var(--text-faint); margin-left: auto; }
+    .msg-head-time { font-family: var(--mono); color: var(--text-soft); margin-left: auto; }
     .msg-body { white-space: pre-wrap; }
     .msg-feedback {
       display: flex;
@@ -413,8 +423,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .je-note { font-size: 11px; color: var(--text-muted); line-height: 1.45; }
     .je-msgwrap { min-height: 0; }
     .je-msg { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
-    .je-msg-err { color: var(--status-error); }
-    a.je-msg-ok, .je-msg-ok { color: var(--status-success); }
+    .je-msg-err { color: var(--ink-error); }
+    a.je-msg-ok, .je-msg-ok { color: var(--ink-success); }
 
     /* ── The Jira draft card ───────────────────────────────────────────────── */
     /* Appended UNDER the bot bubble whose turn produced it — the message itself
@@ -433,7 +443,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: normal;
     }
     .jira-card-failed { border-left-color: var(--status-error); }
-    .jira-card-pending { border-left-color: var(--text-muted); }
+    .jira-card-pending { border-left-color: var(--text-faint); }
     .jira-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     .jira-card-title { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .jira-card-kind {
@@ -462,7 +472,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border-bottom: 1px solid var(--border-primary);
       padding: 8px 0;
     }
-    .jira-card-error { font-size: 12.5px; line-height: 1.5; color: var(--status-error); }
+    .jira-card-error { font-size: 12.5px; line-height: 1.5; color: var(--ink-error); }
     .jira-card-hint { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
     .jira-card-badges { display: flex; flex-wrap: wrap; gap: 6px; }
     .jira-card-badge {
@@ -471,17 +481,17 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .jira-card-badge-ok {
       border-color: color-mix(in srgb, var(--status-success) 45%, transparent);
-      color: var(--status-success);
+      color: var(--ink-success);
     }
     /* --status-warning, from shared-styles.ts. There is no --status-warn: with
        that name the fallback did all the work and the badge ignored the theme. */
     .jira-card-badge-warn {
       border-color: color-mix(in srgb, var(--status-warning) 45%, transparent);
-      color: var(--status-warning);
+      color: var(--ink-warning);
     }
     .jira-card-badge-err {
       border-color: color-mix(in srgb, var(--status-error) 45%, transparent);
-      color: var(--status-error);
+      color: var(--ink-error);
     }
     .jira-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .jira-card-btn {
@@ -489,10 +499,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       padding: 3px 10px; cursor: pointer; background: var(--bg-panel); color: var(--text-secondary);
     }
     .jira-card-btn:hover { border-color: var(--accent); color: var(--accent-light, var(--accent)); }
-    .jira-card-saved { font-size: 12px; color: var(--status-success); font-weight: 600; }
+    .jira-card-saved { font-size: 12px; color: var(--ink-success); font-weight: 600; }
     .jira-card-msg { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; }
-    .jira-card-msg-err { color: var(--status-error); }
-    .jira-card-msg-ok { color: var(--status-success); }
+    .jira-card-msg-err { color: var(--ink-error); }
+    .jira-card-msg-ok { color: var(--ink-success); }
 
     /* The one thread-level notice for drafts no bubble can carry. */
     .jira-card-notice {
@@ -563,7 +573,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       color: var(--text-primary);
       margin: 12px 0 6px 0;
     }
-    .research-card-body h2:first-child, .research-card-body h3:first-child { margin-top: 0; }
     .research-card-body ol, .research-card-body ul {
       margin: 6px 0;
       padding-left: 24px;
@@ -654,18 +663,18 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     /* status palette — reused by both the run-status badge and per-handoff badge */
     .dev-run-status-neutral, .dev-run-hstatus-neutral, .dev-run-spec-draft { color: var(--text-dim, var(--text-muted)); }
     .dev-run-status-info, .dev-run-hstatus-info, .dev-run-spec-approved { color: var(--accent-light, var(--accent)); }
-    .dev-run-status-warn { color: var(--status-warn, #f59e0b); }
-    .dev-run-status-green, .dev-run-hstatus-green, .dev-run-spec-verified { color: var(--status-success, #4ade80); }
-    .dev-run-status-red, .dev-run-hstatus-red { color: var(--status-error, #ef4444); }
+    .dev-run-status-warn { color: var(--ink-warning); }
+    .dev-run-status-green, .dev-run-hstatus-green, .dev-run-spec-verified { color: var(--ink-success, #4ade80); }
+    .dev-run-status-red, .dev-run-hstatus-red { color: var(--ink-error, #ef4444); }
     .dev-run-stale {
-      color: var(--status-warn, #f59e0b);
-      border-color: color-mix(in srgb, var(--status-warn, #f59e0b) 50%, transparent);
+      color: var(--ink-warning);
+      border-color: color-mix(in srgb, var(--status-warning) 50%, transparent);
     }
     .dev-run-exhausted {
       margin-top: 6px;
       font-size: 12px;
       font-weight: 600;
-      color: var(--status-error, #ef4444);
+      color: var(--ink-error, #ef4444);
     }
     .dev-run-resend {
       padding: 2px 10px;
@@ -753,8 +762,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .chat-link-notice { padding: 8px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); color: var(--text-primary); font-size: 13px; }
     /* A wiki thread's page bar, Explain chip and Continue (wiki-thread-bar.ts). */
-    /* Stacked above .chat-body (its request curtain is z-index 10) so the
-       Earlier discussions popover lies over the messages. */
+    /* Stacked above .chat-body so the Earlier discussions popover lies over the messages. */
     .chat-wiki-bar { position: relative; z-index: 11; padding: 6px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); font-size: 12px; }
     .chat-wiki-bar[hidden] { display: none; }
     .chat-wiki-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -763,8 +771,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-wiki-back { color: var(--accent-light, var(--accent, #58a6ff)); text-decoration: none; }
     .chat-wiki-back:hover { text-decoration: underline; }
     .chat-wiki-btn { font-size: 11px; padding: 3px 8px; border: 1px solid var(--border-primary); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary, var(--text-primary)); cursor: pointer; }
-    .chat-wiki-btn:hover:not([disabled]) { color: var(--text-primary); border-color: var(--accent, #58a6ff); }
-    .chat-wiki-btn[disabled] { opacity: 0.5; cursor: progress; }
+    .chat-wiki-btn:hover:not([disabled]):not([aria-disabled]) { color: var(--text-primary); border-color: var(--accent, #58a6ff); }
+    .chat-wiki-btn[disabled], .chat-wiki-btn[aria-disabled] { opacity: 0.5; cursor: progress; }
     /* The opened list is a popover anchored under its summary: the bar keeps its height. */
     .chat-wiki-earlier { position: relative; }
     .chat-wiki-earlier summary { cursor: pointer; color: var(--text-muted); }
@@ -773,7 +781,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-wiki-earlier-item.current { color: var(--text-muted); cursor: default; }
     .chat-wiki-earlier-more { font-size: 11px; color: var(--text-muted); }
     .chat-wiki-closed { margin-top: 4px; color: var(--text-muted); }
-    .chat-wiki-error { margin-top: 4px; color: var(--status-error, #e5534b); }
+    .chat-wiki-error { margin-top: 4px; color: var(--ink-error, #e5534b); }
     .chat-wiki-error[hidden] { display: none; }
     .chat-explain-chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border-primary); background: var(--bg-surface); color: var(--text-primary); text-decoration: none; vertical-align: bottom; }
     .chat-explain-chip:hover { border-color: var(--accent, #58a6ff); }
@@ -784,9 +792,17 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       padding: 8px 12px;
       border-radius: 8px;
       font-size: 13px;
-      color: var(--status-error, #e5534b);
+      color: var(--ink-error, #e5534b);
       border: 1px solid color-mix(in srgb, var(--status-error, #e5534b) 45%, transparent);
       background: color-mix(in srgb, var(--status-error, #e5534b) 10%, transparent);
+    }
+    .chat-notice {
+      margin: 8px 24px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      border-left: 2px solid var(--border-primary);
+      overflow-wrap: anywhere;
     }
     .thread-item-tag {
       display: inline-block;
@@ -807,10 +823,18 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .msg-bot.slack { font-family: 'Slack-Lato', -apple-system, sans-serif; }
     /* Shared web rich-content styles (used by both .msg-bot.web and .msg-streaming.web)
        Since .msg-body uses white-space:pre-wrap, \\n\\n around block elements already adds a
-       blank line. Use minimal/negative margins on blocks to avoid double-spacing. */
+       blank line. Use minimal/negative margins on blocks to avoid double-spacing.
+       A heading has no line break beside it (tightHeadings), so its margins are all its
+       space; 14px is .msg-head's own, which an answer's first heading collapses into. */
     .web-content h2, .web-content h3, .web-content h4, .web-content h5, .web-content h6 {
-      margin: -0.2em 0 0; font-weight: 600; line-height: 1.3; color: var(--text-primary);
+      margin: 14px 0 2px; font-weight: 600; line-height: 1.3; color: var(--text-primary);
     }
+    /* Under no .msg-head with a margin of its own, this empty line's margins add up to
+       nothing and take in the 14px of a heading that comes first. Not :first-child: text
+       in front of a heading is no element, so a heading after it would match. */
+    .web-content:not(.msg-bot > .msg-body)::before { content: ""; display: block; margin: -14px 0 14px; }
+    /* The same inside a callout and the other boxes: componentBlockCss reads it. */
+    .web-content { --box-heading-space: 14px; --box-body-display: flow-root; }
     .web-content h2 { font-size: 1.25em; }
     .web-content h3 { font-size: 1.15em; }
     .web-content h4 { font-size: 1.05em; }
@@ -879,6 +903,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .web-content p { margin: 0; }
     /* A list item's further paragraph: a small gap marks the paragraph break. */
     .web-content li > p { margin: 0.35em 0 0; }
+    .web-content li > blockquote { margin: 0.35em 0; }
     /* The relative colour holds var(), so a browser without it would compute
        inherit, not drop it; the guard keeps --text-primary there. */
     .web-content strong { font-weight: var(--strong-weight); color: var(--text-primary); }
@@ -917,6 +942,11 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-privacy-note + .chat-input { border-top: none; padding-top: 0; }
     /* Text as in .msg-body: formatWebHtml separates paragraphs by newlines alone. */
     .chat-welcome { padding: 24px; font-size: 14px; line-height: 1.6; max-width: 720px; white-space: pre-wrap; word-wrap: break-word; color: var(--chat-assistant-text); }
+    .chat-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 13px; color: var(--text-muted); }
+    .chat-examples:not(:first-child) { margin-top: 16px; }
+    .chat-examples button { font: inherit; text-align: left; padding: 5px 12px; border-radius: 14px; border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-secondary); cursor: pointer; }
+    .chat-examples button:hover { border-color: var(--accent); color: var(--text-primary); }
+    .chat-examples button:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .chat-input textarea {
       flex: 1;
       background: var(--bg-surface);
@@ -1058,7 +1088,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-info-label { color: var(--text-faint); }
     .ins-info-value { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
     .ins-info-value-mono { font-family: var(--mono); font-size: 12px; }
-    .ins-info-value-cache { color: var(--status-success); }
+    .ins-info-value-cache { color: var(--ink-success); }
     .ins-info-value-cost { color: var(--accent-light); }
     .ins-info-detail {
       color: var(--text-faint);
@@ -1166,10 +1196,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     /* Tints via color-mix over the status color (like .ins-tag) so they adapt to
        both themes — fixed --tint-* vars are dark-only and break on light theme. */
     .agt-b-neutral { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text-muted); }
-    .agt-b-info { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--status-info); }
-    .agt-b-warn { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--status-warning); }
-    .agt-b-green { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--status-success); }
-    .agt-b-red { background: color-mix(in srgb, var(--status-error) 16%, transparent); color: var(--status-error); }
+    .agt-b-info { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--ink-info); }
+    .agt-b-warn { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
+    .agt-b-green { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
+    .agt-b-red { background: color-mix(in srgb, var(--status-error) 16%, transparent); color: var(--ink-error); }
     .agt-row {
       background: var(--bg-surface);
       border: 1px solid var(--border-primary);
@@ -1188,7 +1218,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: nowrap;
       flex: 1;
     }
-    .agt-latest { font-size: 11.5px; color: var(--status-cyan); margin-top: 6px; line-height: 1.4; }
+    .agt-latest { font-size: 11.5px; color: var(--ink-cyan); margin-top: 6px; line-height: 1.4; }
     .agt-latest.muted { color: var(--text-dim); font-style: italic; }
     .agt-pip {
       width: 6px;
@@ -1238,10 +1268,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border-radius: 4px;
       margin-right: 5px;
     }
-    .tl-kind.tl-discovery { color: var(--status-cyan); background: color-mix(in srgb, var(--status-cyan) 16%, transparent); }
+    .tl-kind.tl-discovery { color: var(--ink-cyan); background: color-mix(in srgb, var(--status-cyan) 16%, transparent); }
     .tl-kind.tl-decision { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 16%, transparent); }
-    .tl-kind.tl-blocker { color: var(--status-warning); background: color-mix(in srgb, var(--status-warning) 16%, transparent); }
-    .tl-kind.tl-milestone { color: var(--status-success); background: color-mix(in srgb, var(--status-success) 16%, transparent); }
+    .tl-kind.tl-blocker { color: var(--ink-warning); background: color-mix(in srgb, var(--status-warning) 16%, transparent); }
+    .tl-kind.tl-milestone { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 16%, transparent); }
     .tl-meta { font-family: var(--mono); font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
     .tl-empty { color: var(--text-faint); font-size: 12px; font-style: italic; padding: 6px 0; }
 
@@ -1262,6 +1292,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       white-space: nowrap;
     }
     .ins-tool-time { color: var(--text-faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .ins-trace-link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent-light); }
     .ins-tool-subhead {
       font-size: 10.5px;
       text-transform: uppercase;
@@ -1357,7 +1388,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-mcp-collerr {
       padding: 4px 6px;
       font-size: 11px;
-      color: var(--status-warning);
+      color: var(--ink-warning);
       background: color-mix(in srgb, var(--status-warning) 9%, transparent);
       border-radius: 4px;
       margin-bottom: 6px;
@@ -1368,7 +1399,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       padding: 7px 9px;
       font-size: 11.5px;
       line-height: 1.4;
-      color: var(--status-error);
+      color: var(--ink-error);
       background: color-mix(in srgb, var(--status-error) 9%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-error) 22%, transparent);
       border-radius: 6px;

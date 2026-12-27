@@ -17,7 +17,7 @@ import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor, workMapTimesHeld } from "./wiki-work-map-cache.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
-import { workMapDoneSet } from "./wiki-start-cards.ts";
+import { workMapDoneSet, workMapStruckSet } from "./wiki-start-cards.ts";
 import { statusPillHtml } from "./wiki-status-pills.ts";
 import { closeRailPanel } from "./wiki-pane-toggle.ts";
 import { renderList } from "./wiki-rail-controller.ts";
@@ -177,6 +177,7 @@ function paintEffort(id: string, background: boolean): void {
       effortHref: effortHrefFor,
       pill: statusPillHtml,
       done: workMapDoneSet(map.runAtMs),
+      struck: workMapStruckSet(map),
       now: Date.now(),
       slim,
     });

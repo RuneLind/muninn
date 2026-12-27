@@ -25,5 +25,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // Prototype scripts stay local (.gitignore), so their errors would only ever show on one machine.
+  "exclude": ["node_modules", "docs/proto"]
 }

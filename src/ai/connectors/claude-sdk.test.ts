@@ -318,6 +318,8 @@ describe("claude-sdk executePrompt", () => {
     expect(deltas).toEqual(["Hel", "lo!"]);
     const opts = queryCalls[0]!.options as Record<string, unknown>;
     expect(opts.includePartialMessages).toBe(true);
+    // No title means a second model request that carries the prompt.
+    expect(opts.title).toStartWith("muninn ");
   });
 
   test("ignores non-text_delta stream_event variants", async () => {

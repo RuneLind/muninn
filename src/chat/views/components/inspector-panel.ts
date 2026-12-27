@@ -4,6 +4,8 @@
 // string returned by inspectorPanelScript() and call the pure helpers by bare
 // name off globalThis.
 
+import { fmtTokens } from "../../../utils/fmt-tokens.ts";
+
 // ── Types ──────────────────────────────────────────────────────────────
 
 export interface ToolCallInput {
@@ -46,6 +48,7 @@ export interface ResponseMetaInput {
   model?: string;
   numTurns?: number;
   toolCalls?: { displayName: string; durationMs?: number }[];
+  traceId?: string;
 }
 
 export interface LastResponseRow {
@@ -82,12 +85,8 @@ export function fmtToolTime(ms: number): string {
   return ms + "ms";
 }
 
-/** Format a number with k/M suffixes. */
-export function fmtNum(n: number): string {
-  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
-  if (n >= 1000) return (n / 1000).toFixed(1) + "k";
-  return String(n);
-}
+/** The shared rule for large numbers, under the name the inline scripts call. */
+export const fmtNum = fmtTokens;
 
 /** Compute context usage label, percentage, and bar color from token metadata. */
 export function computeContextUsage(
@@ -285,6 +284,11 @@ export function inspectorPanelScript(): string {
       html += renderToolList(aggregateToolCalls(meta.toolCalls));
     }
 
+    // The page says where a trace opens only to those who may open one (page.ts).
+    if (meta.traceId && inspectorContent.dataset.traces) {
+      html += '<a class="ins-trace-link" target="_blank" rel="noopener" href="' + escapeAttr(inspectorContent.dataset.traces + '#' + encodeURIComponent(meta.traceId)) + '">View trace</a>';
+    }
+
     html += '</div>';
     container.innerHTML = html;
   }
@@ -365,13 +369,26 @@ export function inspectorPanelScript(): string {
       .catch(function() { aggregateToolUsage = null; });
   }
 
+  var contextUsageAsked = 0;  // the newest request; a turn's end raises it too (showResponseMeta)
+
   function loadContextUsage() {
     if (!selectedUserId || !selectedBot) return;
     var url = '/chat/context-usage/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot);
-    if (activeThreadId) url += '?thread=' + encodeURIComponent(activeThreadId);
+    var threadId = activeThreadId;
+    if (threadId) url += '?thread=' + encodeURIComponent(threadId);
+    var asked = ++contextUsageAsked;
     authedFetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
+        // Only the newest request draws, none sent before a turn's end, and none for a thread left with no other asked for since.
+        if (asked !== contextUsageAsked || threadId !== activeThreadId) return;
+        // Of the same answer the live event told more than its row holds. Another answer is newer, also when its end was heard first.
+        var kept = lastResponseMeta[activeConvId];
+        if (kept && (!data.messageId || data.messageId === kept.messageId)) return;
+        delete lastResponseMeta[activeConvId];
+        // A running turn's tools and tokens stay (renderLiveSnapshot).
+        var card = document.getElementById('insLastResponse');
+        var live = card && card.dataset.live;
         if (data && data.inputTokens) {
           var syntheticMeta = {
             inputTokens: data.inputTokens,
@@ -383,17 +400,13 @@ export function inspectorPanelScript(): string {
             durationMs: data.durationMs,
             costUsd: data.costUsd,
             model: data.model,
+            traceId: data.traceId,
           };
           updateInspectorContextUsage(syntheticMeta);
-          // Only populate the last-response card from API if the live event
-          // hasn't already filled it for this conversation (avoid stomping on
-          // fresher data with toolCalls / numTurns we don't persist).
-          if (!activeConvId || !lastResponseMeta[activeConvId]) {
-            renderLastResponseCard(syntheticMeta);
-          }
+          if (!live) renderLastResponseCard(syntheticMeta);
         } else {
           updateInspectorContextUsage(null);
-          renderLastResponseCard(null);
+          if (!live) renderLastResponseCard(null);
         }
       })
       .catch(function() {});
@@ -706,47 +719,62 @@ export function inspectorPanelScript(): string {
     renderInspectorTabs();
   }
 
+  // The tabs as they were drawn last: the same ones are kept, for one may have the focus.
+  var inspectorTabsDrawn = '';
+
   function renderInspectorTabs() {
     var tabsEl = document.getElementById('inspectorTabs');
     var detailsEl = document.getElementById('inspectorDetailsTab');
     var agentsEl = document.getElementById('inspectorAgents');
+    var sourcesEl = document.getElementById('inspectorSources');
     if (!tabsEl || !detailsEl || !agentsEl) return;
+    sourcePanel.renew();
+    if (sourcePanel.alone) return;  // role user: nothing but the sources
 
     var handoffs = (devRun && devRun.handoffs) || [];
     var hasAgents = handoffs.length > 0;
+    var hasSources = sourcePanel.has();
 
-    // No multi-agent run on this thread → no tab strip at all (the .ins-tabs:empty
-    // rule hides it), so plain chats look exactly as before. Reset the auto-focus
-    // latch so a LATER run on the same thread can auto-focus again.
-    if (!hasAgents) {
-      inspectorTab = 'details';
-      inspectorAgentsAutoFocused = false;
-      tabsEl.innerHTML = '';
+    // Reset the auto-focus latch so a LATER run on the same thread can auto-focus again.
+    if (!hasAgents) inspectorAgentsAutoFocused = false;
+    if ((inspectorTab === 'agents' && !hasAgents) || (inspectorTab === 'sources' && !hasSources)) inspectorTab = 'details';
+    // Neither a multi-agent run nor checked answers on this thread → no tab strip at
+    // all (the .ins-tabs:empty rule hides it), so plain chats look exactly as before.
+    if (!hasAgents && !hasSources) {
+      if (sourcesEl) sourcesEl.style.display = 'none';
+      tabsEl.innerHTML = inspectorTabsDrawn = '';
       detailsEl.style.display = '';
       agentsEl.style.display = 'none';
       return;
     }
 
     // Agents tab auto-focuses the FIRST time it appears, unless the user picked one.
-    if (!inspectorUserPickedTab && !inspectorAgentsAutoFocused) {
+    if (hasAgents && !inspectorUserPickedTab && !inspectorAgentsAutoFocused) {
       inspectorTab = 'agents';
       inspectorAgentsAutoFocused = true;
     }
     if (inspectorTab === 'agents') inspectorAgentsHasNew = false;
 
     var newDot = (inspectorAgentsHasNew && inspectorTab !== 'agents') ? '<span class="ins-tab-new"></span>' : '';
-    tabsEl.innerHTML =
+    var html =
       '<button type="button" class="ins-tab' + (inspectorTab === 'details' ? ' active' : '') + '" data-ins-tab="details">Details</button>'
-      + '<button type="button" class="ins-tab' + (inspectorTab === 'agents' ? ' active' : '') + '" data-ins-tab="agents">'
-      + 'Agents <span class="ins-tab-count">' + handoffs.length + '</span>' + newDot + '</button>';
-    var btns = tabsEl.querySelectorAll('[data-ins-tab]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].addEventListener('click', function() { switchInspectorTab(this.getAttribute('data-ins-tab')); });
+      + (hasAgents ? '<button type="button" class="ins-tab' + (inspectorTab === 'agents' ? ' active' : '') + '" data-ins-tab="agents">'
+      + 'Agents <span class="ins-tab-count">' + handoffs.length + '</span>' + newDot + '</button>' : '')
+      + (hasSources ? '<button type="button" class="ins-tab' + (inspectorTab === 'sources' ? ' active' : '') + '" data-ins-tab="sources">' + escapeHtml(sourcePanel.tabName) + '</button>' : '');
+    if (html !== inspectorTabsDrawn) {
+      var held = tabsEl.contains(document.activeElement) && document.activeElement.getAttribute('data-ins-tab');
+      tabsEl.innerHTML = inspectorTabsDrawn = html;
+      var btns = tabsEl.querySelectorAll('[data-ins-tab]');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].addEventListener('click', function() { switchInspectorTab(this.getAttribute('data-ins-tab')); });
+      }
+      if (held) (tabsEl.querySelector('[data-ins-tab="' + held + '"]') || tabsEl.querySelector('.active')).focus({ preventScroll: true });
     }
 
     var showAgents = inspectorTab === 'agents';
-    detailsEl.style.display = showAgents ? 'none' : '';
+    detailsEl.style.display = inspectorTab === 'details' ? '' : 'none';
     agentsEl.style.display = showAgents ? '' : 'none';
+    if (sourcesEl) sourcesEl.style.display = inspectorTab === 'sources' ? '' : 'none';
     if (showAgents) renderAgentsTab();
   }
 
@@ -813,15 +841,18 @@ export function inspectorPanelScript(): string {
     el.innerHTML = html;
   }
 
+  // The open thread's status changed: its row alone, not the whole panel.
+  function showInspectorStatus(status) {
+    var row = document.getElementById('inspectorStatus');
+    if (row) row.textContent = status || 'idle';
+  }
+
   function updateInspector() {
     if (!selectedUserId || !selectedBot) return;
 
     var initial = (selectedUsername || selectedUserId || '?')[0].toUpperCase();
     var statusText = '';
-    if (activeConvId) {
-      var conv = conversations[activeConvId];
-      if (conv) statusText = conv.status || 'idle';
-    }
+    if (activeConvId) statusText = threadStatusOf(activeConvId, activeThreadId);
 
     var aName = selectedUsername || selectedUserId || '?';
     var html =
@@ -851,14 +882,16 @@ export function inspectorPanelScript(): string {
     if (effBaseUrl) html += '<div class="ins-info-row"><span class="ins-info-label">Endpoint</span><span class="ins-info-value" style="font-size:10px">' + escapeHtml(effBaseUrl) + '</span></div>';
 
     html += '<div class="ins-info-row"><span class="ins-info-label">Thread</span><span class="ins-info-value">' + escapeHtml(activeThreadId ? (function() { var m = null; for (var i = 0; i < threads.length; i++) { if (threads[i].id === activeThreadId) { m = threads[i].name; break; } } return m || 'main'; })() : 'none') + '</span></div>'
-      + '<div class="ins-info-row"><span class="ins-info-label">Status</span><span class="ins-info-value">' + escapeHtml(statusText || 'idle') + '</span></div>'
+      + '<div class="ins-info-row"><span class="ins-info-label">Status</span><span class="ins-info-value" id="inspectorStatus">' + escapeHtml(statusText || 'idle') + '</span></div>'
       + '</div>'
       + '<div id="insContextUsage"></div>'
       + '<hr class="ins-divider">'
       + '<div id="insLastResponse"></div>';
     inspectorContent.innerHTML = html;
 
-    // Restore response meta if we have stored data for this conversation
+    // Restore response meta if we have stored data for this conversation, and it is of this thread
+    var last = lastResponseMeta[activeConvId];
+    if (last && (last.threadId || null) !== activeThreadId) delete lastResponseMeta[activeConvId];
     if (activeConvId && lastResponseMeta[activeConvId]) {
       updateInspectorContextUsage(lastResponseMeta[activeConvId]);
       updateInspectorToolUsage();

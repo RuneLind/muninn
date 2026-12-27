@@ -52,6 +52,8 @@ export interface EffortViewInput<P extends EffortPageListing> {
   pill?(page: P): string;
   /** Needs-you keys marked done on the card for this run. */
   done?: ReadonlySet<string>;
+  /** …and those the card's GitHub check found done (`workMapStruckSet`). */
+  struck?: ReadonlySet<string>;
   now: number;
   /** The map is the pod's slim effort file (rail tabs slice 5): no theme, no
    *  confidence, no activity, no related efforts and no organize run to name,
@@ -386,7 +388,7 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     `<div class="wiki-meta-row wiki-ef-metarow">${meta.join("")}</div>` +
     "</div>" +
     inShort +
-    needsHtml(joined, input.map, e.id, input.done ?? new Set(), prose) +
+    needsHtml(joined, input.map, e.id, input.done ?? new Set(), input.struck ?? new Set(), prose) +
     subEffortsHtml(e, efforts, input.effortHref) +
     pagesHtml(e, input, gone) +
     (e.earlierPages?.length
@@ -460,13 +462,15 @@ export function confidenceLabel(c: number): string {
   return c <= 1 ? `${Math.round(c * 100)}%` : String(c);
 }
 
-function needsHtml<P>(map: JoinedWorkMap<P>, raw: WorkMap, id: string, done: ReadonlySet<string>, prose: (s: string) => string): string {
+function needsHtml<P>(map: JoinedWorkMap<P>, raw: WorkMap, id: string, done: ReadonlySet<string>, struck: ReadonlySet<string>, prose: (s: string) => string): string {
   // Keys from the raw map: `joinWorkMap` rewrites titles. Same selection and
-  // done filter as the rail's ✋ (`effortNeedsOpen`).
+  // filter as the rail's ✋ (`effortNeedsOpen`).
   const items = effortNeedItems(raw.needsYou, id).map(({ i, key }) => ({ n: map.needsYou[i]!, key }));
   if (!items.length) return "";
-  const open = openNeeds(items, done);
-  const doneCount = items.length - open.length;
+  const notDone = openNeeds(items, done);
+  const open = openNeeds(notDone, struck);
+  const doneCount = items.length - notDone.length;
+  const struckCount = notDone.length - open.length;
   return (
     '<section class="wiki-ef-section"><h2 class="wiki-ef-h">Needs you</h2>' +
     (open.length
@@ -484,6 +488,7 @@ function needsHtml<P>(map: JoinedWorkMap<P>, raw: WorkMap, id: string, done: Rea
         "</ul>"
       : "") +
     (doneCount ? `<div class="wiki-ef-note">${esc(plural(doneCount, "item"))} marked done on the Your work card.</div>` : "") +
+    (struckCount ? `<div class="wiki-ef-note">${esc(plural(struckCount, "item"))} done: GitHub merged the PRs ${struckCount === 1 ? "it asks" : "they ask"} for.</div>` : "") +
     "</section>"
   );
 }

@@ -12,6 +12,7 @@ import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { persistThreadCitations } from "./thread-citations.ts";
 import { authMode } from "../auth/policy.ts";
 import { liveWikis, registerWikiTools, type BotWiki } from "./wiki-tools.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("research", "mcp-server");
 
@@ -266,7 +267,7 @@ function createMcpServerForBot(entry: BotEntry): McpServer {
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        log.error("research_knowledge failed botName={botName} error={error}", { botName: entry.botName, error: message });
+        log.error("research_knowledge failed botName={botName} error={error}", { botName: entry.botName, error: loggedError(err) });
         return {
           content: [{ type: "text" as const, text: `research_knowledge failed: ${message}` }],
           isError: true,

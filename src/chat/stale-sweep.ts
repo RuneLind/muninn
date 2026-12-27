@@ -2,6 +2,7 @@ import { chatState } from "./state.ts";
 import { listStaleHandoffs } from "../db/dev-runs.ts";
 import { broadcastDevRun } from "./dev-run-broadcast.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("chat", "stale-sweep");
 
@@ -51,7 +52,7 @@ export function startStaleHandoffSweep(intervalMs: number = STALE_SWEEP_INTERVAL
   timer = setInterval(() => {
     sweepStaleHandoffs().catch((err) => {
       log.warn("Stale-handoff sweep failed: {error}", {
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     });
   }, intervalMs);

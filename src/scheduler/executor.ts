@@ -8,6 +8,7 @@ import { buildInlineMcpConfig, gmailServerKeys, loadRawMcpServers, mergedBotSett
 import { attachToolSpans } from "../core/tool-spans.ts";
 import type { ClaudeResult, ToolCall } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "executor");
 
@@ -593,7 +594,7 @@ export async function readAndParseHaikuStream(
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("Claude error:")) throw e;
       parseError = e instanceof Error ? e : new Error(String(e));
-      log.warn("Haiku stream parser failed, will use legacy fallback: {error}", { botName: botName ?? "haiku", error: String(e) });
+      log.warn("Haiku stream parser failed, will use legacy fallback: {error}", { botName: botName ?? "haiku", error: loggedError(e, String(e)) });
     }
   };
 
@@ -646,9 +647,9 @@ export function trackUsage(
       INSERT INTO haiku_usage (source, model, input_tokens, output_tokens, bot_name, trace_id)
       VALUES (${source}, ${model}, ${inputTokens}, ${outputTokens}, ${botName ?? null}, ${traceId ?? null})
     `.catch((err) => {
-      log.error("Failed to track Haiku usage: {error}", { botName: botName ?? "haiku", error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to track Haiku usage: {error}", { botName: botName ?? "haiku", error: loggedError(err) });
     });
   } catch (err) {
-    log.error("Failed to track Haiku usage: {error}", { botName: botName ?? "haiku", error: err instanceof Error ? err.message : String(err) });
+    log.error("Failed to track Haiku usage: {error}", { botName: botName ?? "haiku", error: loggedError(err) });
   }
 }

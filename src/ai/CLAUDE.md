@@ -55,7 +55,7 @@ The retry sequence itself is `requestWithRefresh` in that file, not a closure in
 
 Supporting files: `copilot-mcp.ts` (MCP config → Copilot shape), `claude-sdk-mcp.ts` (MCP config → Agent SDK shape — strips per-server `cwd` since the SDK has no field for it), `openai-compat-tools.ts` (MCP tool execution), `openai-compat-stream.ts` (streaming response handling), `openai-compat-errors.ts` (the typed failures), `tool-span.ts` (`recordToolSpan` — the shared tool-completion tail).
 
-**What a failed call tells the user:** one sentence per kind (`failure-text.ts`; bokmål on `nais`), picked by `describeFailure` (`failure.ts`). Never put an error's text in a message, a stored row or a stream; it goes to the log and the trace, on `nais` as status and short codes (`loggedErrorBody`). A new way to fail gets a type in `openai-compat-errors.ts` and a line in `describeFailure`.
+**What a failed call tells the user:** one sentence per kind (`failure-text.ts`; bokmål on `nais`), from `describeFailure` (`failure.ts`). Never put an error's text in a message, row or stream; it goes to the trace, and to the log: on `nais` codes and place (`loggedError`) or a length (`loggedText`). A new way to fail gets a type in `openai-compat-errors.ts` and a line in `describeFailure`.
 
 ### Shared tool-completion tail (`connectors/tool-span.ts`)
 
@@ -76,9 +76,9 @@ Parses Claude CLI NDJSON output line-by-line for real-time progress:
 Assembles prompts from multiple sources in parallel:
 
 1. **System prompt**: persona (CLAUDE.md) + user identity + tool restrictions + standing rules — stable across turns, so it caches
-2. **User prompt**: conversation history (in `<conversation_history>` tags) + this turn's memories, goals, scheduled tasks and recent alerts (in `<context>` tags) + current message
+2. **User prompt**: history (`<conversation_history>`) + this turn's memories, goals, tasks, alerts and Slack channel messages (`<context>`; the briefing's too) + current message. Both closing tags are neutralised inside the text
 
-Parallel fetches: recent messages, embedding generation, active goals, scheduled tasks, recent alerts, then hybrid memory search.
+Parallel fetches: messages, embedding, goals, tasks, alerts; then hybrid memory search.
 
 ## Tool Status (tool-status.ts)
 

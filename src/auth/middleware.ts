@@ -19,6 +19,7 @@ import { setCookie } from "hono/cookie";
 import { getConnInfo } from "hono/bun";
 import type { Context, MiddlewareHandler, Next } from "hono";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 import { AUTH_EXCLUDED_PATHS, type AuthConfig } from "./mode.ts";
 import { identityOf, localIdentity, type Identity, type Introspector } from "./introspect.ts";
 import { resolveRole, type AuthRole } from "./role.ts";
@@ -148,7 +149,7 @@ function peerAddress(c: Context): string | undefined {
         "Could not resolve the peer address ({error}) — the loopback bypass is INERT, so a wrong " +
         "MUNINN_LOCAL_TOKEN now locks this instance out. app.fetch must be called as " +
         "app.fetch(req, server) for hono/bun's getConnInfo to work.",
-        { error: err instanceof Error ? err.message : String(err) },
+        { error: loggedError(err) },
       );
     }
     return undefined;

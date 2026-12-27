@@ -25,6 +25,7 @@
 / | user-zone |    # role-aware in the handler: an admin gets the dashboard, a user is 302'd to /chat (/wiki under nais)
 /chat | user-zone |
 /favicon.svg | open |
+/marked.min.js | open |    # the markdown renderer, ?v=<installed version>
 /theme-lab.js | open |    # the theme lab, loaded by every page's stub only when opened
 
 ## the chat sub-app — one prefix, one carve-out
@@ -70,6 +71,7 @@
 ## the operator nav, rendered on every page
 
 /agents | admin-zone |
+/answer-checks | admin-zone |
 /benchmark | admin-zone |
 /graph | admin-zone |
 /indexing | admin-zone |
@@ -81,6 +83,7 @@
 /research | admin-zone |
 /search | admin-zone |
 /serena | admin-zone |
+/status | admin-zone |    # in the menu only where `/` shows the day
 /summaries | admin-zone |
 /traces | admin-zone |
 /wiki | admin-zone |    # on default; under nais it is a read-slice path (zones.ts WIKI_READ_SLICE_PATHS), user zone

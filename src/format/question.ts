@@ -73,6 +73,10 @@ export interface ParsedQuestion {
   to: QuestionTarget[] | null;
   /** The block body as normalized text ({@link questionBodyText}). */
   body: string;
+  /** The same text for drawing, never for comparing: a table also has the line
+   *  under its headings and an empty line on each side, so it renders as a
+   *  table. Equal to {@link body} on a card with no table. */
+  drawBody: string;
   /** PR 2's `question_hash` input: the body plus the parsed choices, so a
    *  change to either is a different question. */
   hashInput: string;
@@ -178,6 +182,9 @@ export function resolveQuestionTargets(
 // `src/utils/config-parsers.ts`.
 
 const NO_GROUPS: AnswerGroups = new Map();
+
+/** The answer group of the people who settle what the subject's rules are. */
+export const FAG_GROUP = "fag";
 
 /** The groups holding this NAV ident, sorted. Never the ident itself. */
 export function authorGroupsOf(navIdent: string | null, groups: AnswerGroups): string[] {
@@ -286,7 +293,8 @@ function listSegments(list: ListBlock, depth: number, out: string[]): void {
   });
 }
 
-function bodySegments(blocks: Block[], out: string[]): void {
+/** `draw`: tables as markdown a renderer reads back ({@link ParsedQuestion.drawBody}). */
+function bodySegments(blocks: Block[], out: string[], draw = false): void {
   for (const b of blocks) {
     switch (b.type) {
       case "code_block":
@@ -309,10 +317,13 @@ function bodySegments(blocks: Block[], out: string[]): void {
         listSegments(b, 0, out);
         break;
       case "table":
-        out.push(...[b.headers, ...b.rows].map((r) => `| ${r.map(inlineRun).join(" | ")} |`));
+        {
+          const [head, ...rows] = [b.headers, ...b.rows].map((r) => `| ${r.map(inlineRun).join(" | ")} |`);
+          out.push(...(draw ? ["", head!, `|${"---|".repeat(b.headers.length)}`, ...rows, ""] : [head!, ...rows]));
+        }
         break;
       case "component":
-        bodySegments(b.children, out);
+        bodySegments(b.children, out, draw);
         break;
     }
   }
@@ -331,6 +342,34 @@ export function questionBodyText(children: Block[]): string {
   return segments.join("\n");
 }
 
+/** {@link ParsedQuestion.drawBody}: the hashed text plus what a table needs to
+ *  render. {@link questionBodyText} itself must not change by a character: it
+ *  is what a saved answer's `question_hash` compares. */
+function questionDrawText(children: Block[]): string {
+  const segments: string[] = [];
+  bodySegments(children, segments, true);
+  return segments.join("\n");
+}
+
+/** The blocks {@link ParsedQuestion.drawBody} is the text of: each component's
+ *  contents in its place, and one line for a paragraph or an item. A table or
+ *  code is the parser's own block, so nothing is read back from text. */
+export function laidOpenBlocks(children: readonly Block[]): Block[] {
+  const nested = (list: ListBlock): Pick<ListBlock, "items" | "nested"> => ({
+    items: list.items.map(inlineRun),
+    ...(list.nested ? { nested: list.nested.map((under) => under?.map((c) => (c.type === "code_block" ? c : c.type === "paragraph" ? { ...c, text: inlineRun(c.text) } : { ...c, ...nested(c) }))) } : {}),
+  });
+  return children.flatMap((b): Block[] => {
+    if (b.type === "component") return laidOpenBlocks(b.children);
+    if (b.type === "text" || b.type === "blockquote") {
+      const lines = paragraphs(b.lines);
+      return lines.length > 0 ? [{ ...b, lines }] : [];
+    }
+    if (b.type === "heading") return [{ ...b, content: inlineRun(b.content) }];
+    return [b.type === "ul" || b.type === "ol" ? { ...b, ...nested(b) } : b];
+  });
+}
+
 function attrId(attrs: Record<string, string>): string | null {
   const id = (attrs.id ?? "").trim();
   return id === "" ? null : id;
@@ -344,7 +383,7 @@ export function parseQuestions(blocks: Block[]): ParsedQuestion[] {
     if (b.name !== "Question") return;
     const attrs = parseQuestionAttrs(b.attrs);
     const body = questionBodyText(b.children);
-    found.push({ ...attrs, body, hashInput: `${body}\n\nchoices: ${attrs.choices.join("|")}`, duplicate: false });
+    found.push({ ...attrs, body, drawBody: questionDrawText(b.children), hashInput: `${body}\n\nchoices: ${attrs.choices.join("|")}`, duplicate: false });
   });
   const seen = new Map<string, number>();
   for (const q of found) if (q.id !== null) seen.set(q.id, (seen.get(q.id) ?? 0) + 1);

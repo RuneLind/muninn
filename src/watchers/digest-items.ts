@@ -3,6 +3,7 @@
  * number up in the list the prompt showed. Shared by the X and Anthropic digest rows.
  */
 import { getLog } from "../logging.ts";
+import { answerText, fencedAfterWord } from "../utils/answer-text.ts";
 
 const log = getLog("watchers", "digest-items");
 
@@ -35,9 +36,11 @@ export interface PickedItem<T> {
  * Throws when it picks nothing that exists: a blank answer, or no number that fits.
  */
 export function pickItems<T extends { id: string }>(answer: string, listed: readonly T[], watcherName: string): PickedItem<T>[] | null {
-  const text = unfence(trimInvisible(answer));
-  if (!text) throw new Error("the model returned a blank answer");
-  const list = readList(text);
+  const text = answerText(answer);
+  // A list may start on the fence's opening line, and one under a sentence there is no list: read apart from `text`.
+  const list = readList(fencedAfterWord(answer) ?? text);
+  // The prompt asks for JSON, so `json` alone is the language of an empty fence written on one line.
+  if (list === null && /^(?:json)?$/i.test(text)) throw new Error("the model returned a blank answer");
   if (list === null) {
     log.warn("Watcher \"{name}\": the answer is not a list of items ({length} chars), keeping it as one block", { name: watcherName, length: answer.length });
     return null;
@@ -65,26 +68,6 @@ export function pickItems<T extends { id: string }>(answer: string, listed: read
 }
 
 type Item = Record<string, unknown>;
-
-const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
-
-/** Like `trim`, also for control and zero-width characters. A regex for the end would be quadratic. */
-function trimInvisible(text: string): string {
-  const chars = [...text];
-  const visible = (c: string) => !INVISIBLE.test(c);
-  return chars.slice(chars.findIndex(visible), chars.findLastIndex(visible) + 1).join("");
-}
-
-/** Without the one code fence around all of `text`, and its language. An empty fence need not be closed. */
-function unfence(text: string): string {
-  const open = /^(`{3,}|~{3,})[^\S\n]*\w*/.exec(text);
-  if (!open) return text;
-  const marks = open[1]!;
-  const rest = text.slice(open[0].length);
-  const closed = rest.endsWith(marks);
-  const inside = trimInvisible(closed ? rest.slice(0, -marks.length) : rest);
-  return closed || !inside ? inside : text;
-}
 
 /** NaN for anything but a whole number, also one written as a string. */
 const itemNumber = (n: unknown) => (typeof n === "number" ? n : typeof n === "string" && /^\s*\d+\s*$/.test(n) ? Number(n) : NaN);

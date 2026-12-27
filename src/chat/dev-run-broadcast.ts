@@ -8,6 +8,7 @@ import {
   type DevRunEvent,
 } from "../db/dev-runs.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("chat", "dev-run-broadcast");
 
@@ -50,7 +51,7 @@ export async function broadcastDevRun(
     return true;
   } catch (err) {
     log.warn("Failed to broadcast dev_run: {error}", {
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return false;
   }
@@ -80,7 +81,7 @@ export async function broadcastDevRunEvent(
     return true;
   } catch (err) {
     log.warn("Failed to broadcast dev_run_event: {error}", {
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return false;
   }

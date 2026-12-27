@@ -9,7 +9,8 @@
  *   `work` map. It opens with the ARBEIDET line (D2 in mimir
  *   `plans/muninn-wiki-effort-line-and-page-chain`), a button that sums up the
  *   work and folds the rest of the card, per lens; then the effort's one line,
- *   what it needs from you (less the items marked done), its next step, its pages as a tree by `derivedFrom` with this page
+ *   what it needs from you (less the items marked done or struck by the
+ *   GitHub check), its next step, its pages as a tree by `derivedFrom` with this page
  *   marked, its activity, the series bar and «continue at» when the page is in
  *   a series, and a foot with «edit series» and the map's run time.
  * - **Series card** (`.wiki-series-head`): a series page in no `work` effort,
@@ -66,8 +67,8 @@ export interface HeadCardInput {
   now: number;
   /** The cached work map for the listing's run, or null (none yet, a failed GET, no map). */
   map: AnyWorkMap | null;
-  /** The Needs-you items marked done for a map run (`workMapDoneSet`), asked
-   *  with the map's own `runAtMs`, the key the start card writes under. */
+  /** The Needs-you keys the card leaves out: marked done, or struck by the
+   *  GitHub check (`workMapSettledSet`). Called with the map's own `runAtMs`. */
   doneFor: (runAtMs: number) => ReadonlySet<string>;
   /** A page's reader URL. */
   hrefFor: (rel: string) => string;
@@ -529,7 +530,7 @@ export function headCardCss(): string {
     .wiki-hc-spark { display: inline-flex; align-items: flex-end; gap: 1px; height: 14px; }
     /* Heights by shade; a session day carries an underline in the accent. */
     .wiki-hc-spark i { display: block; width: 3px; border-radius: 1px; background: var(--accent-light); }
-    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-muted); }
+    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-faint); }
     .wiki-hc-spark i.lvl-1 { height: 4px; } .wiki-hc-spark i.lvl-2 { height: 7px; }
     .wiki-hc-spark i.lvl-3 { height: 10px; } .wiki-hc-spark i.lvl-4 { height: 14px; }
     .wiki-hc-spark i.sess { box-shadow: 0 2px 0 var(--accent); }
@@ -563,8 +564,8 @@ export function headCardCss(): string {
     .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
     .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
     /* A state with no colour of its own (proposed, ready, superseded, abandoned, none) is
-       --text-muted, which holds 4.5:1 as text and so 3:1 as a graphic. */
-    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-muted); }
+       --text-faint. */
+    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-faint); }
     .wiki-hc-cell.plan-in-flight { background: var(--accent); }
     .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
     .wiki-hc-cell.plan-shipped { background: var(--status-success); }

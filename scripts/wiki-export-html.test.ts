@@ -5,18 +5,28 @@
  * `wiki-export-html.browser.test.ts` (run by hand).
  */
 import { describe, expect, test } from "bun:test";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Window } from "happy-dom";
+import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
+import { answerItemHtml, type AnswerWire } from "../src/dashboard/views/components/wiki-answer-card-model.ts";
 import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.ts";
 import { headDatesHtml } from "../src/dashboard/views/components/wiki-head-dates.ts";
+import { initAreas } from "../src/dashboard/views/components/wiki-areas-controller.ts";
 import { twinsHtml } from "../src/dashboard/views/components/wiki-quiet-header.ts";
-import type { WikiListing } from "../src/wiki/core/wiki-filter.ts";
+import type { WikiFilters, WikiListing } from "../src/wiki/core/wiki-filter.ts";
 import { linkCrossWikiPaths } from "../src/wiki/cross-wiki.ts";
 import { paintPageChains } from "../src/dashboard/views/components/wiki-page-chain.ts";
 import { lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
 import { componentBlockCss, decisionViewsCss, pageChainCss } from "../src/format/component-styles.ts";
+import { questionLabels } from "../src/format/question-labels.ts";
+import { tryRuleCss } from "../src/format/try-rule-view.ts";
+import { testTempDir } from "../src/test/temp-dir.ts";
 import { formatWebHtml } from "../src/web/web-format.ts";
-import { renderWikiHtml } from "../src/wiki/render.ts";
+import { questionRenderOptionsFor, renderWikiHtml } from "../src/wiki/render.ts";
 import type { WikiPageMeta } from "../src/wiki/store.ts";
+import { AREAS_MAP_VERSION, type AreasMap } from "../src/wiki/work-map/areas-schema.ts";
+import { areasPageLine } from "../src/wiki/work-map/page-line.ts";
 import * as lib from "./wiki-export-html-lib.ts";
 import { buildStandaloneHtml, cleanExport, linkFate, selfCheck, sheetSources, type SheetLike } from "./wiki-export-html-lib.ts";
 
@@ -113,11 +123,93 @@ describe("cleanExport: reader chrome", () => {
     }
   });
 
+  test("drops the row of a video's slides, which is not in the page's file", () => {
+    const row = '<section class="page-slides" data-reader-only><button type="button"><img src="/api/frames/youtube/aaaaaaaaaaa/5.jpg" alt=""></button></section>';
+    const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>lead</p>${row}<h2>First</h2></div>` });
+    expect(articleHtml).not.toContain("frames");
+    expect(articleHtml).not.toContain("page-slides");
+    expect(articleHtml).toContain("First");
+  });
+
   test("drops an Explained mark, which says the page was discussed and opens a reader card", () => {
     const mark = '<button type="button" class="wiki-explained-mark" data-reader-only data-explained-mark="g1" data-turns="2" aria-label="Explained: 2 turns. Open its card" title="Explained: 2 turns. Open its card"></button>';
     const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>passage${mark} after</p></div>` });
     expect(articleHtml).not.toContain("explained");
     expect(articleHtml).toContain("passage after");
+  });
+});
+
+/** The head of a page on an areas wiki: a made-up map file through the reader's `areasPageLine` and `articleHeadHtml`. */
+async function areasHead(): Promise<string> {
+  const PAGE = "concepts/Invoice.md";
+  const map: AreasMap = {
+    version: AREAS_MAP_VERSION,
+    kind: "areas",
+    runAtMs: 2_000,
+    windows: { logDays: 45, jiraDays: 60 },
+    workWiki: { name: "work-wiki", runAtMs: 1_000 },
+    snapshotAt: null,
+    areas: [
+      {
+        id: "billing", name: "Billing", pages: [PAGE],
+        efforts: [{ id: "invoices", name: "Invoice rework", oneLine: "", state: "active", pages: [{ relPath: PAGE, via: ["sister"] }] }],
+        epics: [], issues: [], people: [], log: [],
+      },
+    ],
+    wholeWiki: [],
+    pageJira: { [PAGE]: [{ key: "DEMO-1", summary: "Made-up task", status: "Open", assignee: "Bo Byte" }] },
+    warnings: [],
+  };
+  const root = await testTempDir("muninn-export-areas-");
+  try {
+    await writeFile(join(root, ".work-map.json"), JSON.stringify(map));
+    const areas = await areasPageLine(root, PAGE);
+    initAreas({
+      WIKI: () => "demo", allPages: () => [], filters: {} as WikiFilters, withWiki: (u) => u, pageUrlByRelPath: (rel) => `/wiki?relPath=${rel}`,
+      currentStartUrl: () => "/wiki", applyPendingPages: () => {}, renderList: () => {}, registeredWikis: () => ["demo", "work-wiki"], goToStart: () => {},
+    });
+    const listing = { name: "Invoice", title: "T", type: "plan", plan_status: "in-flight", tags: [], aliases: [], relPath: PAGE, linkCount: 0, backlinkCount: 0 } as unknown as WikiListing;
+    return articleHeadHtml(listing, false, "no", undefined, areas ?? undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+/** An open card with one answer, saved twice, as the reader's `renderCard` puts it there. */
+function answeredCard(): string {
+  const version = { authorName: "Bo Byte", choice: null, createdAt: 0, exported: false, redacted: false };
+  const answer: AnswerWire = {
+    ...version, version: 2, body: "The current text.", answerId: "a1", questionId: "O3", versionCount: 2, firstCreatedAt: 0, mine: true,
+    earlier: [{ ...version, version: 1, body: "The first draft." }],
+  };
+  const card = formatWebHtml('<Question id="O3">\n\nWhich one?\n\n</Question>', { reader: true, question: { questionsTo: [], language: "en", answerable: true } });
+  const item = answerItemHtml(answer, questionLabels("en"), "en", true);
+  return card.replace(/<\/section>/, `<div class="q-answers">${item}</div></section>`);
+}
+
+describe("cleanExport: reader-only lists", () => {
+  test("drops the areas line and its work list; the status line and «Om siden» stay", async () => {
+    const reader = await areasHead();
+    for (const part of ["data-page-areas", "data-page-work-list", "Invoice rework", "Made-up task", "Bo Byte"]) expect(reader).toContain(part);
+    const { headHtml } = cleanExport({ ...captured(), headHtml: reader });
+    const out = docOf(headHtml);
+    expect(out.querySelectorAll(".wiki-sl-areas, [data-page-areas]")).toHaveLength(0);
+    expect(out.querySelectorAll(".wiki-sl-work-list, [data-page-work-list]")).toHaveLength(0);
+    for (const text of ["Invoice rework", "DEMO-1", "Made-up task", "Bo Byte"]) expect(headHtml).not.toContain(text);
+    expect(out.querySelector(".wiki-status-line [data-plan-status]")).not.toBeNull();
+    expect(out.querySelector(".wiki-status-line > .wiki-about-btn")).not.toBeNull();
+    expect(out.querySelector("#wikiAboutPage")).not.toBeNull();
+  });
+
+  test("drops an answer's earlier versions; the current answer stays", () => {
+    const reader = answeredCard();
+    expect(reader).toContain("The first draft.");
+    const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${reader}</div>` });
+    expect(articleHtml).not.toContain("q-log");
+    expect(articleHtml).not.toContain("The first draft.");
+    const answer = docOf(articleHtml).querySelector("section.question .q-answer");
+    expect(answer?.querySelector(".q-author")?.textContent).toBe("Bo Byte");
+    expect(answer?.querySelector(".q-answer-body")?.textContent).toBe("The current text.");
   });
 });
 
@@ -356,6 +448,14 @@ describe("selfCheck", () => {
     expect(check(docOf('<a href="https://reader.team.example/wiki?wiki=mimir&amp;relPath=x.md">b</a>'), origin)).toEqual([]);
   });
 
+  test("reports each reader-only list the cleanup missed, and passes a cleaned one", async () => {
+    const reader = `${await areasHead()}<div class="wiki-article">${answeredCard()}</div>`;
+    const listed = (html: string) => check(docOf(html)).filter((p) => p.includes("(reader-only: "));
+    expect(listed(reader)).toEqual(["<span> (reader-only: [data-page-areas])", "<div> (reader-only: [data-page-work-list])", "<div> (reader-only: .q-log-item)"]);
+    const cleaned = cleanExport({ ...captured(), headHtml: await areasHead(), articleHtml: `<div class="wiki-article">${answeredCard()}</div>` });
+    expect(check(docOf(cleaned.headHtml + cleaned.articleHtml))).toEqual([]);
+  });
+
   // Elements and attributes that load, navigate or run something, none of which the
   // reader's article emits; each vector on its own, so one that slips is named.
   const vectors = [
@@ -577,5 +677,193 @@ describe("export: «Hva som er bestemt» from Overview to All", () => {
     const variants = lib.stateVariants(capture().articleHtml);
     expect(variants.some((v) => /class="wiki-article[^"]*\blens-all\b/.test(v))).toBe(true);
     expect(variants.some((v) => /class="wiki-article[^"]*\blens-overview\b/.test(v))).toBe(true);
+  });
+});
+
+describe("a question card's answers side by side", () => {
+  const md =
+    '<Question id="O1" choices="A|B">\n\n**Paint the shed?**\n\n| What | A | B |\n|---|---|---|\n| Door | red | blue |\n\n- **A — Keep it:** x\n- **B — Change it:** y\n\n</Question>\n';
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
+  const out = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}</div>`, darkSvgs: [] }).articleHtml;
+
+  test("the picture is there, its clicks are off, and the table button works", () => {
+    const doc = docOf(out);
+    expect(doc.querySelectorAll(".qt-answer .qt-row")).toHaveLength(2);
+    for (const b of doc.querySelectorAll<HTMLButtonElement>(".qt-pick")) expect(b.disabled).toBe(true);
+    const modes = [...doc.querySelectorAll<HTMLButtonElement>(".qt button[data-vc-mode]")];
+    expect(modes.map((b) => b.disabled)).toEqual([false, false]);
+    // The line that asks for a click would be untrue in the file.
+    expect(doc.querySelector(".qt-hint")).toBeNull();
+    // The rules of the table state are kept for the toggle.
+    expect(lib.stateVariants(out).some((v) => v.includes("vc-mode-table"))).toBe(true);
+  });
+});
+
+describe("choose a package", () => {
+  const md =
+    '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | A | B |\n|---|---|---|---|\n| Spade | $20–30 | ✓ | ✓ |\n| Rake | $5 | | ✓ |\n| **Total** | $25–35 | | |\n\n**Recommendation: A.** why\n\n</Question>\n';
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
+  const picture = (articleHtml: string) => docOf(cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${articleHtml}</div>`, darkSvgs: [] }).articleHtml);
+  const state = (d: ReturnType<typeof docOf>) => [
+    [...d.querySelectorAll(".qp-tick")].map((b) => b.getAttribute("aria-pressed")),
+    d.querySelectorAll(".qt-chosen, .qt-pick[aria-pressed=true]").length,
+    d.querySelector(".qp-said")!.textContent,
+    d.querySelector(".qp-amount")!.textContent,
+  ];
+  const WANT = [["true", "false"], 0, "The recommended rows are ticked", "$20–30"];
+
+  test("the recommended rows are ticked and every click is off", () => {
+    const d = picture(html);
+    expect(state(d)).toEqual(WANT);
+    for (const b of d.querySelectorAll<HTMLButtonElement>(".qp-tick, .qt-pick")) expect(b.disabled).toBe(true);
+    expect([...d.querySelectorAll<HTMLButtonElement>(".qp button[data-vc-mode]")].map((b) => b.disabled)).toEqual([false, false]);
+  });
+  test("the exporter's own answer is not in the file's picture", () => {
+    const live = docOf(html);
+    const section = live.querySelector("section.qp") as unknown as Element;
+    paintPackage(section, readPackage(section)!, { choice: "B", body: "" }, true, "en");
+    section.querySelector('[data-qt-choice="B"]')!.classList.add("qt-chosen");
+    section.querySelector('[data-qt-choice="B"] .qt-pick')!.setAttribute("aria-pressed", "true");
+    const taken = live.querySelector("section.question")!.outerHTML;
+    expect(state(docOf(taken))).toEqual([["true", "true"], 2, "Your answer: B", "$25–35"]);
+    expect(state(picture(taken))).toEqual(WANT);
+  });
+});
+
+describe("a story in the file", () => {
+  const cell = (rows: string[]) => ["| a | b | c |", "|---|---|---|", ...rows].join("\n");
+  const md = `<Story title="Tea">\n\n${cell(["| Boil | You | It boils. |", "| Steep | The pot | It steeps. |", "| Pour | You | You pour. |"])}\n\n${cell(["| Tea | Boil → Steep → Pour | You wait. |", "| Water | Boil → Pour | No wait. |"])}\n\n</Story>\n`;
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", views: true });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}${html}</div>`, darkSvgs: [] });
+
+  test("its own script shows the case that is clicked, in that story only", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("st-js")).toBe(true);
+    const buttons = [...d.querySelectorAll("section.st [data-st-pick]")] as unknown as HTMLButtonElement[];
+    expect(buttons.map((b) => b.disabled)).toEqual([false, false, false, false]);
+    buttons[1]!.click();
+    expect([...d.querySelectorAll("section.st")].map((s) => s.getAttribute("data-st-case"))).toEqual(["1", "0"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "true", "false"]);
+  });
+
+  test("the rules for every case and for a page with its script survive the CSS pruning", () => {
+    const variants = lib.stateVariants(cleaned.articleHtml);
+    expect(variants.some((v) => v.includes('data-st-case="1"'))).toBe(true);
+    // A rule per case, as a later change could write them.
+    const css = prunedCss('.st[data-st-case="0"] .a{} .st[data-st-case="0"] .st-line{color:red} .st[data-st-case="1"] .st-line{color:blue} .st[data-st-case="2"] .st-line{color:pink}', cleaned);
+    expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
+  });
+});
+
+describe("a rule to try in the file", () => {
+  const md = `<TryRule title="Post">\n\n| N | R |\n|---|---|\n| Weight | 0–20 kg |\n| Price | $3 |\n| Most | $40 |\n| **Postage** | the lower of Price × Weight and Most |\n\n| E | Weight | Price | Postage |\n|---|---|---|---|\n| Small | 5 kg | | $15 |\n| Last year | 5 kg | $4 | $20 |\n| Heavy | 18 kg | | $40 |\n\n</TryRule>\n`;
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", views: true });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}${html}</div>`, darkSvgs: [] });
+
+  test("its own script answers the slider, the examples and the way back, in that rule only", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("try-js")).toBe(true);
+    const [first, second] = [...d.querySelectorAll("section.try")];
+    const says = (s: typeof first) => [...s!.querySelectorAll(".try-big b")].map((b) => b.textContent!.replaceAll("\u00a0", " "));
+    const controls = [...first!.querySelectorAll(".try-plot :is(button, input)")] as unknown as HTMLButtonElement[];
+    expect(controls.map((b) => b.disabled)).toEqual([false, false, false, false, false]);
+    controls.find((b) => b.textContent === "Last year")!.click();
+    expect([says(first), says(second)]).toEqual([["5 kg", "$20"], ["5 kg", "$15"]]);
+    const slider = first!.querySelector("input.try-slider")! as unknown as HTMLInputElement;
+    slider.value = "9";
+    slider.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+    expect(says(first)).toEqual(["9 kg", "$36"]);
+    controls.find((b) => b.hasAttribute("data-try-own"))!.click();
+    expect(says(first)).toEqual(["9 kg", "$27"]);
+  });
+
+  test("the rule that shows the tables when no script runs survives the CSS pruning", () => {
+    // The capture is of a page whose script has run, so the rule matches nothing there.
+    const tree = lib.parseCss(tryRuleCss(".wiki-article"));
+    const page = docOf(cleaned.articleHtml);
+    page.documentElement.classList.add("try-js");
+    const css = lib.assembleCss(tree, new Set(lib.selectorCandidates(tree).filter((sel) => page.querySelectorAll(sel).length > 0)));
+    expect(css).toContain(":root:not(.try-js) .wiki-article .try > .vc-table");
+  });
+
+  test("the rules for every set's picture and the line for changed numbers survive the CSS pruning", () => {
+    const css = prunedCss('.try-draw:not([hidden])[data-try-set="1"] .try-hair{color:red} .try-note:not([hidden]){color:blue} .try-draw[data-try-set="2"]{color:pink}', cleaned);
+    expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
+  });
+});
+
+describe("a visit under a package in the file", () => {
+  const md =
+    '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | Needs | A | B |\n|---|---|---|---|---|\n| Spade | $20 | | ✓ | ✓ |\n| Rake | $5 | Spade | | ✓ |\n| **Total** | $25 | | | |\n\n| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | Spade |\n| Rakes | A friend | By hand | Neat | Rake |\n\n- **A — One:** x\n- **B — Two:** y\n\n**Recommendation: A.** why\n\n</Question>\n';
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
+
+  test("the recommended rows' steps, whatever the exporter had ticked, and its own script lights a step's row", () => {
+    const live = docOf(html);
+    const section = live.querySelector("section.qp") as unknown as Element;
+    paintPackage(section, readPackage(section)!, { choice: null, body: "My own mix: Rake" }, true, "en");
+    expect(live.querySelectorAll("[data-qp-need]").length).toBe(1);
+    const taken = live.querySelector("section.question")!.outerHTML;
+    const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${taken}</div>`, darkSvgs: [] });
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect([...d.querySelectorAll(".qv-step.qv-on .qv-name")].map((e) => e.textContent)).toEqual(["Digs"]);
+    expect(d.querySelectorAll("[data-qp-need]").length).toBe(0);
+    d.querySelector('[data-qv-step="1"]')!.dispatchEvent(new w.Event("pointerover", { bubbles: true }));
+    expect([...d.querySelectorAll(".qp-row.qv-lit .qp-name")].map((e) => e.textContent)).toEqual(["Rake"]);
+    expect(prunedCss(".qv-step.qv-lit{color:red} .qp-row.qv-lit{color:blue}", cleaned)).toMatch(/red[^]*blue/);
+  });
+});
+
+describe("a case board's limit view in the file", () => {
+  const yaml = Array.from({ length: 14 }, (_, i) => `- {id: LIB-${i + 1}, status: ${i % 2 ? "ok" : "wrong"}, days: ${i + 1}}`).join("\n");
+  const md = '<CaseBoard src="loans.yaml" view="limit" number="days" limit="12" unit="days" />\n';
+  const board = renderWikiHtml(md, () => undefined, { wiki: "f", views: true, files: new Map([["loans.yaml", { ok: true, text: yaml }]]) });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${board}</div>`, darkSvgs: [] });
+
+  test("the file's own script moves the line, lists the cases over it and opens one", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("cbl-js")).toBe(true);
+    expect([...d.querySelectorAll(".cbl :is(button, input)")].filter((b) => b.hasAttribute("disabled"))).toEqual([]);
+    const side = (s: string) => d.querySelector(`[data-cbl-side=${s}] strong`)!.textContent;
+    const listed = () => [...d.querySelectorAll(".cbl-list > li:not([hidden]) .cbl-ref")].map((a) => a.textContent);
+    expect([side("under"), side("over"), listed()]).toEqual(["12 days or less: 12 cases", "Over 12 days: 2 cases", ["LIB-14", "LIB-13"]]);
+    const range = d.querySelector("input.cbl-range") as unknown as HTMLInputElement;
+    range.value = "2";
+    range.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+    expect([side("under"), side("over"), listed().length, listed().at(-1)]).toEqual(["2 days or less: 2 cases", "Over 2 days: 12 cases", 10, "LIB-5"]);
+    expect(range.getAttribute("aria-valuetext")).toBe("2 days. Over: 12 cases, 6 wrong, 6 ok");
+    const press = (key: string) => (range.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event), side("under"));
+    expect(["ArrowRight", "End", "Home", "ArrowRight", "ArrowRight"].map(press).at(-1)).toBe("2 days or less: 2 cases");
+    expect(press("End")).toBe("14 days or less: 14 cases");
+    expect(["Home", "ArrowUp", "PageUp", "ArrowDown", "PageUp"].map(press).at(-1)).toBe("2 days or less: 2 cases");
+    const more = d.querySelector(".cbl-more") as unknown as HTMLButtonElement;
+    expect([more.hidden, more.textContent]).toEqual([false, "Show all 12"]);
+    more.click();
+    expect([listed().length, more.textContent]).toEqual([12, "Show the first 10"]);
+    (d.querySelector(".cbl-mark") as unknown as HTMLButtonElement).click();
+    expect(d.querySelector(".cbl .cb-dots-say")!.innerHTML).toBe("LIB-1 — wrong, 1 days");
+  });
+
+  test("the rule for a pressed mark survives the CSS pruning", () => {
+    expect(prunedCss('.cb-dot[aria-pressed="true"] { color: red } .cb-dot[aria-pressed="mixed"] { color: blue }', cleaned)).toMatch(/red(?!.*blue)/s);
   });
 });

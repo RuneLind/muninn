@@ -1,6 +1,8 @@
 import { test, expect, describe } from "bun:test";
 import { groupAcceptCount, isLiveGroupStatus, groupStatusSummary, groupChipTone, groupDriftNote, groupKindTag, groupNumber, groupStopNote, kindMatches } from "./wiki-gardener-group.ts";
-import { UNCOMMITTED_NOTE } from "./wiki-gardener-batch.ts";
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
+
+const UNCOMMITTED_NOTE = uncommittedNote({ uncommitted: true })!;
 import { renderWikiGardenerPage } from "../wiki-gardener-page.ts";
 import { themeTokenStyles } from "../shared-styles.ts";
 

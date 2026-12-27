@@ -228,7 +228,8 @@ export function railLineageOrder<T>(
   return out;
 }
 
-/** ✋ on a fold: the effort's Needs-you items not marked done on the card. */
+/** ✋ on a fold: the effort's Needs-you items not in `done`, which in the reader is
+ *  `workMapSettledSet`: marked done on the card, or struck by its GitHub check. */
 export function effortNeedsOpen(effort: Pick<RailEffort, "needs">, done: ReadonlySet<string>): number {
   return openNeeds(effort.needs.map((key) => ({ key })), done).length;
 }

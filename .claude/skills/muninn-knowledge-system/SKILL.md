@@ -63,6 +63,8 @@ Scheduler (60s tick, independent)
 
 ## Three Extraction Pipelines
 
+None of the three runs on a turn another agent sent or on a `/chat` button's instruction (`skipExtractions`, and the marker check in `src/core/message-processor.ts`).
+
 ### 1. Memory Extraction (`src/memory/extractor.ts`)
 
 **Trigger:** Every user+assistant exchange, fire-and-forget.
@@ -97,7 +99,8 @@ Scheduler (60s tick, independent)
 1. Build prompt asking for recurring tasks (NOT one-time reminders)
 2. `runHaikuExtraction({ source: "schedule", entrypoint: "jarvis-schedule-detector", … })`
 3. Haiku returns `{has_schedule, title, task_type, hour, minute, days, interval_ms, prompt, timezone}`
-4. If detected: `saveScheduledTask()` (computes `next_run_at` timezone-aware)
+4. If detected: `saveScheduledTask()` (computes `next_run_at` timezone-aware), or an update of the stored task with the same title and type
+5. A write that changed something sends the user one line, built from the stored row (`src/scheduler/schedule-notice.ts`), once the turn is over
 
 **Task types:** `"reminder"` | `"briefing"` | `"custom"`
 
@@ -116,7 +119,7 @@ Assembles full context for the main Claude call.
 
 **System prompt** (stable across turns, so it caches; joined with `\n\n`): the bot's persona (CLAUDE.md), user identity, tool restrictions, then standing rules (research nudge, component rules, turn instruction).
 
-**User prompt:** `<conversation_history>`, then a `<context>` block with this turn's memories (`"- {summary} [{tags}]"`, personal and shared), active goals, scheduled tasks and recent alerts, then the message.
+**User prompt:** `<conversation_history>`, then a `<context>` block with this turn's memories (`"- {summary} [{tags}]"`, personal and shared), active goals, scheduled tasks, recent alerts and Slack channel messages, then the message.
 
 **Returns:** `PromptBuildResult` with prompts + timing metadata (dbHistoryMs, embeddingMs, memorySearchMs, counts).
 
@@ -161,7 +164,7 @@ Runs on configurable interval (default 60s). Guard `tickRunning` prevents overla
 
 1. **Scheduled tasks** (`task-executor.ts`): `getTasksDueNow()` → update `next_run_at` FIRST (prevent re-fire) → `callHaikuMessageWithFallback()` → Telegram
 2. **Goal deadline reminders** (`goal-runner.ts`): Deadline within 24h, not reminded in 12h → `callHaikuMessageWithFallback()` → Telegram
-3. **Goal check-ins** (`goal-runner.ts`): Not checked in 3+ days → `callHaikuMessageWithFallback()` → Telegram (max 1 per tick)
+3. **Goal check-ins** (`goal-runner.ts`): Not checked in 3+ days → `callHaikuMessageWithFallback()` → Telegram (max 1 per tick). A failed one waits 5, 15, 45, then 60 minutes, and the next stale goal goes on the next tick
 
 ## Key Files
 

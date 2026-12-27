@@ -908,7 +908,6 @@ export function researchCardScript(): string {
 
   function previewResearchReport() {
     if (!selectedBot || !selectedUserId || !researchIssueKey) return;
-    var overlay = document.getElementById('docOverlay');
     var titleEl = document.getElementById('docPanelTitle');
     var linksEl = document.getElementById('docPanelLinks');
     var bodyEl = document.getElementById('docPanelBody');
@@ -916,8 +915,7 @@ export function researchCardScript(): string {
     titleEl.textContent = researchIssueKey + ' Workplan';
     linksEl.innerHTML = '';
     bodyEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)">Loading report...</div>';
-    overlay.classList.add('visible');
-    document.body.style.overflow = 'hidden';
+    showDocPanel();
 
     authedFetch('/chat/reports/' + encodeURIComponent(selectedBot) + '/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(researchIssueKey))
       .then(function(res) {
@@ -928,7 +926,7 @@ export function researchCardScript(): string {
         bodyEl.innerHTML = renderMarkdown(data.content);
       })
       .catch(function(err) {
-        bodyEl.innerHTML = '<div style="color:var(--status-error);padding:40px;text-align:center">Failed to load report: ' + esc(err.message) + '</div>';
+        bodyEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load report: ' + esc(err.message) + '</div>';
       });
   }
   `;

@@ -1,6 +1,7 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
-import { markdownContentStyles, docPanelScript, MARKED_CDN_SCRIPT } from "./components/doc-panel.ts";
+import { markdownContentStyles, docPanelScript } from "./components/doc-panel.ts";
+import { MARKED_SCRIPT } from "./components/marked-script.ts";
 
 export async function renderSearchDocumentPage(collection: string, docId: string): Promise<string> {
   const helpers = await helpersClientScript();
@@ -42,7 +43,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
       font-size: 11px;
       font-weight: 500;
     }
-    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--status-cyan); }
+    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
 
     .doc-content {
       max-width: 800px;
@@ -77,7 +78,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     .error-msg {
       text-align: center;
       padding: 60px;
-      color: var(--status-error);
+      color: var(--ink-error);
       font-size: 14px;
     }
   </style>
@@ -97,7 +98,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     <div class="loading"><span class="spinner"></span>Loading document...</div>
   </div>
 
-  ${MARKED_CDN_SCRIPT}
+  ${MARKED_SCRIPT}
   <script>
     ${helpers}
     ${docPanelScript()}

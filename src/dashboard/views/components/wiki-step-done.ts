@@ -40,6 +40,7 @@
 
 import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
 import { countedLanes } from "./wiki-report-blocks.ts";
 
 export const STEP_DONE_ATTR = "data-step-done";
@@ -86,8 +87,6 @@ interface Preview {
 }
 
 const REMOVED_NOTICE = "The step is removed from the page.";
-const UNCOMMITTED_NOTICE =
-  "The step is removed, but the commit failed: the page has uncommitted edits, so Done is not offered on it again until they are committed.";
 
 /** Pages whose last Done wrote but did not commit: Done is not offered there again. */
 const uncommitted = new Set<string>();
@@ -365,8 +364,9 @@ async function write(
     // another page meanwhile stays there. A preview closed meanwhile (Cancel,
     // Escape, another Done) does not stop it: the page changed all the same.
     const reloads = ctx.current() && article.isConnected;
-    if (r.data.uncommitted === true) uncommitted.add(pageKey(ctx));
-    notices.set(pageKey(ctx), { text: r.data.uncommitted === true ? UNCOMMITTED_NOTICE : target.removedNotice, focus: reloads });
+    const note = uncommittedNote(r.data);
+    if (note) uncommitted.add(pageKey(ctx));
+    notices.set(pageKey(ctx), { text: note ? `${target.removedNotice} ${note} Done is not offered on this page until the change is committed.` : target.removedNotice, focus: reloads });
     if (reloads) ctx.reload();
     return;
   }
@@ -722,13 +722,13 @@ export function stepDoneStyles(): string {
     }
     .wiki-step-done-acts .wiki-step-done-go { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
     .wiki-step-done-acts button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
-    .wiki-step-done-err { color: var(--status-error); font-weight: 500; }
+    .wiki-step-done-err { color: var(--ink-error); font-weight: 500; }
     .wiki-step-done-err[hidden], .wiki-step-done-acts button[hidden] { display: none; }
     .${STEP_DONE_NOTE_CLASS} {
       margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px;
       border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-primary);
     }
-    .${STEP_DONE_NOTE_CLASS}[role="alert"] { color: var(--status-error); font-weight: 500; }
+    .${STEP_DONE_NOTE_CLASS}[role="alert"] { color: var(--ink-error); font-weight: 500; }
     /* The slot is a fixed box from first paint: it wraps with the row when
        Done goes in and never again, so a chip landing, or none, moves nothing
        (e2e/wiki-step-checks.spec.ts, thirty rows at five widths). The chip is

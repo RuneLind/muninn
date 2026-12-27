@@ -4,6 +4,7 @@ import { requestWithRefresh, type RequestAuthorizer } from "./openai-compat-auth
 import { AnswerInterruptedError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./openai-compat-errors.ts";
 import type { StreamResult } from "./openai-compat-stream.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -109,7 +110,7 @@ export class TurnRetry {
       request: requests,
       max: MAX_REQUESTS_PER_ROUND,
       waitMs,
-      error: failure ? (failure as Error).message : "empty answer",
+      error: failure ? loggedError(failure, (failure as Error).message) : "empty answer",
     });
     if (waitMs > SAY_WAIT_MS) this.onProgress?.({ type: "waiting", text: waitingText() });
     return retryClock.sleep(waitMs, signal).then(() => true, () => false);

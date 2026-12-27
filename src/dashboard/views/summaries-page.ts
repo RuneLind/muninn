@@ -1,5 +1,6 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
-import { docPanelHtml, MARKED_CDN_SCRIPT } from "./components/doc-panel.ts";
+import { docPanelHtml } from "./components/doc-panel.ts";
+import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import {
   tracesPromptModalStyles,
   tracesPromptModalHtml,
@@ -290,7 +291,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
   ${docPanelHtml({ askFollowUp: true, share: true, remove: deleteTarget !== null, exportPage: true, rerun: true, moreMenu: true, factcheck: true, findLinks: true, discover: true })}
   ${tracesPromptModalHtml()}
 
-  ${MARKED_CDN_SCRIPT}
+  ${MARKED_SCRIPT}
   <!-- Publishes openShareDialog/closeShareDialog on globalThis. Loaded BEFORE
        the component scripts so their wiring can see it. -->
   <script>${shareDialog}</script>
@@ -419,6 +420,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
         if (job.category) showCategory(job.category);
         if (job.similar) renderSimilar(job.similar);
         if (job.error) showError(job.error);
+        showNotSaved(job.notSaved);
         updateStatusBadge(job.status);
 
         // Connect SSE for live updates (unless terminal)

@@ -35,6 +35,7 @@
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AMBIENT_INSTANCE_ENV, AMBIENT_INSTANCE_ENV_PREFIXES } from "../src/test/ambient-env.ts";
+import { pathWithoutClaude } from "../src/test/no-claude.ts";
 import { blankBotTokens, envNamesMatchingPrefixes } from "./blank-bot-tokens.ts";
 
 /**
@@ -78,6 +79,7 @@ export function e2eEnv(): Record<string, string> {
   return {
     ...blankBotTokens(),
     ...blankInstanceProfile(),
+    PATH: pathWithoutClaude(),
     RESEARCH_MCP_PORT: "0",
     WORK_MAP_GH_CHECK: "off",
     DECISION_TRIAGE_DIR: path.join(tmpdir(), "muninn-e2e-no-triage-log"),

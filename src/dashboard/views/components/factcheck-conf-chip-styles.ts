@@ -15,7 +15,7 @@ export const FACTCHECK_CONF_CHIP_CSS = `\
       font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
       font-variant-numeric: tabular-nums; border: 1px solid transparent;
     }
-    .wiki-fc-conf-chip.hi { color: var(--status-success); border-color: color-mix(in srgb, var(--status-success) 45%, transparent); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
-    .wiki-fc-conf-chip.mid { color: var(--status-warning); border-color: color-mix(in srgb, var(--status-warning) 45%, transparent); background: color-mix(in srgb, var(--status-warning) 14%, transparent); }
-    .wiki-fc-conf-chip.lo { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 45%, transparent); background: color-mix(in srgb, var(--status-error) 14%, transparent); }
+    .wiki-fc-conf-chip.hi { color: var(--ink-success); border-color: color-mix(in srgb, var(--status-success) 45%, transparent); background: color-mix(in srgb, var(--status-success) 14%, transparent); }
+    .wiki-fc-conf-chip.mid { color: var(--ink-warning); border-color: color-mix(in srgb, var(--status-warning) 45%, transparent); background: color-mix(in srgb, var(--status-warning) 14%, transparent); }
+    .wiki-fc-conf-chip.lo { color: var(--ink-error); border-color: color-mix(in srgb, var(--status-error) 45%, transparent); background: color-mix(in srgb, var(--status-error) 14%, transparent); }
 `;
