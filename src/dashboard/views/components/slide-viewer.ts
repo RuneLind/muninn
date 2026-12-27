@@ -195,7 +195,7 @@ function fill(rest: "waiting" | "here" | "missing"): void {
   dialog.dataset.rest = rest;
   dialog.classList.toggle("sv-one", video.one === true);
   ends.hidden = thumbs.hidden = rest === "missing" && video.one === true;
-  title.textContent = titleOf(opened!);
+  title.textContent = title.title = titleOf(opened!);
   line.textContent = { waiting: "", here: factsOf(video), missing: "The rest about this video did not load. Close and open to try again." }[rest];
   const last = video.slides.at(-1)!.second;
   // Without a known length the last slide stands near the end.
@@ -242,6 +242,7 @@ function goTo(i: number): void {
     ...(section ? [el("b", "", "In the summary, under"), el("p", "", section)] : []),
     ...(said ? [el("b", "", "Said around then"), el("p", "sv-said", said)] : []),
   );
+  go.parentElement!.scrollTop = 0;
   for (const row of [track, thumbs]) {
     for (const [k, mark] of [...row.children].entries()) mark.setAttribute("aria-current", String(k === now));
   }

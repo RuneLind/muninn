@@ -550,6 +550,10 @@ test.describe("the viewer", () => {
     await card(page, HARBOUR.title).click();
     await expect(facts(page)).toContainText("did not load");
     await expect(viewer(page).locator(".sv-stage img")).toHaveJSProperty("naturalWidth", 1280);
+    // In a low window the facts have one line; this sentence is not cut there.
+    await page.setViewportSize({ width: 320, height: 480 });
+    expect(await facts(page).evaluate((p) => p.scrollWidth - p.clientWidth)).toBeLessThanOrEqual(0);
+    expect((await look(page)).whole).toBe(true);
   });
 
   test("markup in a title or a heading is shown as text", async ({ page }) => {
@@ -973,6 +977,8 @@ test.describe("until the answer is there", () => {
       await page.locator(".card").click();
       await expect(facts(page)).toContainText("12 slides");
       await expect(viewer(page), `${opened} | ${answered}`).toHaveAccessibleName(shown);
+      // A long one is cut on screen, and can be read whole there too.
+      await expect(viewer(page).getByRole("heading", { level: 2 })).toHaveAttribute("title", shown);
     }
   });
 });
@@ -1119,8 +1125,8 @@ test.describe("where there is little room", () => {
           expect(head!.height).toBeLessThan(height / 3);
           expect(shot!.height).toBeGreaterThan(Math.min(height * 0.6, ((width - 34) * 9) / 16));
           if (width <= 820) expect(shot!.left).toBeCloseTo(width - shot!.right, 0);
-          // Below it the time, or the length, begins: there is more to scroll to.
-          const [next, edge] = width <= 820 ? ([".sv-time span", height - 10] as const) : ([".sv-track i", height - 16] as const);
+          // Below it the time, or 10 px of the length's marks, is seen: there is more to scroll to.
+          const [next, edge] = width <= 820 ? ([".sv-time span", height - 10] as const) : ([".sv-track i", height - 26] as const);
           if (height <= 500) expect((await viewer(page).locator(next).first().boundingBox())!.y).toBeLessThan(edge);
           expect(img!.left - shot!.left).toBeCloseTo(shot!.right - img!.right, 0);
           // Of the mark's box, 2 px on each side are its room round the word.
@@ -1136,6 +1142,64 @@ test.describe("where there is little room", () => {
       }
     });
   }
+
+  test("a window that gets higher does not get a much smaller picture", async ({ page }) => {
+    await openHarbour(page);
+    for (const width of [1280, 1024]) {
+      let last = 0;
+      for (const height of [320, 340, 375, 400, 430, 460, 499, 500, 501, 520, 560, 600, 640, 680, 700, 720, 800, 1000]) {
+        await page.setViewportSize({ width, height });
+        const picture = (await viewer(page).locator(".sv-stage").boundingBox())!;
+        expect((await look(page)).whole, `${width}×${height}`).toBe(true);
+        expect(picture.width, `${width}×${height}`).toBeGreaterThan((last * 5) / 6);
+        last = picture.width;
+      }
+      // Where all fits, only the viewer's own width is the limit.
+      expect(last).toBeGreaterThan(width === 1280 ? 870 : 620);
+    }
+  });
+
+  test("texts longer than the picture is high scroll beside it, and what is below it is still seen", async ({ page }) => {
+    const slides = HARBOUR.slides.map(([second]) => ({ second, url: watch(HARBOUR.id), name: "A name for this slide that is quite a bit longer than most and takes three lines", section: "What the pilots said about the second crane and the long quay", said: LONG }));
+    await page.setViewportSize({ width: 844, height: 340 });
+    const release = await hold(page, HARBOUR.id, { slides });
+    await page.goto(`${BASE}/search/slides?q=harbour`);
+    await card(page, HARBOUR.title).click();
+    const parts = ["dialog", ".sv-stage", ".sv-time span", ".sv-btn", ".sv-ends", ".sv-thumbs"];
+    const before = await places(page, parts);
+    await release();
+    await expect(said(page)).toBeAttached();
+    expect(await places(page, parts)).toEqual(before);
+    const measure = () =>
+      viewer(page).evaluate((d) => {
+        const at = (part: string) => d.querySelector(part)!.getBoundingClientRect();
+        const [side, go] = [at(".sv-side"), at(".sv-btn")];
+        return { side: Math.round(side.height), picture: Math.round(at(".sv-stage").height), mark: d.getBoundingClientRect().bottom - at(".sv-track i").top, buttonsSeen: go.top > side.top && go.bottom <= side.bottom, lastLine: Math.round(go.top - at(".sv-said").bottom) };
+      });
+    for (const [width, height] of [[844, 340], [844, 390], [1280, 400], [844, 700], [1280, 720]] as const) {
+      await page.setViewportSize({ width, height });
+      const size = `${width}×${height}`;
+      const { side, picture, mark, buttonsSeen, lastLine } = await measure();
+      expect(mark, size).toBeGreaterThanOrEqual(10);
+      expect(buttonsSeen, size).toBe(true);
+      // As high as the picture, with room for the texts where there is some, and 4 px for the ring of a button.
+      expect(side, size).toBe(Math.max(picture, height > 500 ? 290 : 0) + 4);
+      expect(lastLine, size).toBeLessThan(0);
+      // Between the buttons nothing of the text under them is seen.
+      await close(page).focus();
+      const { x, y, width: wide } = (await play(page).boundingBox())!;
+      const between = await painted(page, Math.ceil(x + wide) + 1, Math.ceil(y) + 1, 5, 36);
+      expect(Math.max(...between.map((c) => contrast(c, between[0]!))), size).toBeLessThan(1.02);
+      // The keys that scroll reach the end from the button, where no line is under it.
+      await play(page).focus();
+      await page.keyboard.press("End");
+      await expect.poll(async () => (await measure()).lastLine, size).toBeGreaterThan(0);
+      expect((await measure()).buttonsSeen, size).toBe(true);
+      // The next slide's texts are seen from their start.
+      await page.keyboard.press("ArrowRight");
+      expect(await viewer(page).evaluate((d) => d.querySelector(".sv-time")!.getBoundingClientRect().top - d.querySelector(".sv-side")!.getBoundingClientRect().top), size).toBe(0);
+    }
+  });
 });
 
 const wikiPage = (relPath: string) => `${BASE}/wiki?wiki=slidebot&relPath=${encodeURIComponent(relPath)}`;

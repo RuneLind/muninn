@@ -8,8 +8,8 @@ export function slideViewerStyles(): string {
     /* A ring, for a filled box would cover the word on a small picture. It lies on the picture, so its colours do not follow the theme: the light line shows on a dark slide, the dark ones on a light slide. */
     .shot mark { position: absolute; background: none; border-radius: 2px; margin: -2px; padding: 2px; box-sizing: content-box; box-shadow: 0 0 0 1px #1a1000, 0 0 0 3px #ffb000, 0 0 0 4px #1a1000; pointer-events: none; }
 
-    /* As wide as lets the picture, the length and the small pictures stand in the window together. */
-    .slide-viewer { --sv-pad: 20px; width: min(1240px, 100vw - 32px, max(560px, (100dvh - 300px) * 16 / 9 + 360px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
+    /* As wide as lets the picture, the length and the small pictures stand in the window together. In a lower window the picture keeps 400px of its height as long as it fits. */
+    .slide-viewer { --sv-pad: 20px; --sv-high: max(100dvh - 300px, min(100dvh - 190px, 400px)); width: min(1240px, 100vw - 32px, var(--sv-high) * 16 / 9 + 360px); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--border-secondary); border-radius: 12px; background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.5; overflow: auto; overscroll-behavior: contain; }
     .slide-viewer::backdrop { background: rgba(10, 8, 6, .62); }
     .slide-viewer h2, .slide-viewer h3, .slide-viewer p { margin: 0; }
     .slide-viewer [hidden] { display: none; }
@@ -23,12 +23,10 @@ export function slideViewerStyles(): string {
     .sv-close:hover { background: var(--bg-hover); }
     .sv-main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 0 var(--sv-pad); }
     .sv-stage { touch-action: pan-y pinch-zoom; }
-    /* As tall as the picture: what was said takes the room that is left, and scrolls. Beside a small picture there is still room for the texts that come later. */
-    .sv-side { display: flex; flex-direction: column; min-height: 290px; overflow-wrap: anywhere; }
+    .sv-side { display: flex; flex-direction: column; overflow-wrap: anywhere; }
     .sv-side b { font-size: 12px; font-weight: 600; color: var(--text-muted); }
     .sv-side > p { margin-bottom: 14px; }
-    .sv-side .sv-said { flex: 1 1 0; min-height: 5em; margin-bottom: 8px; padding-bottom: 1.2em; overflow-y: auto; mask-image: linear-gradient(#000 calc(100% - 1.8em), transparent); }
-    .sv-side .sv-go { display: flex; flex-wrap: wrap; gap: 8px; margin: auto 0 0; }
+    .sv-side .sv-go { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
     .sv-time span { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .sv-time h3 { margin-bottom: 14px; font-size: 16px; font-weight: 650; line-height: 1.35; color: var(--text-primary); }
     .slide-viewer[data-rest="missing"] h3:empty { display: none; }
@@ -45,6 +43,11 @@ export function slideViewerStyles(): string {
     .sv-thumbs { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 124px; justify-content: start; gap: 8px; padding: 4px var(--sv-pad) 16px; overflow-x: auto; overscroll-behavior-x: contain; }
     .sv-thumbs button { display: grid; gap: 3px; padding: 3px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 12px; text-align: left; color: var(--text-muted); font-variant-numeric: tabular-nums; cursor: pointer; }
     .sv-thumbs button[aria-current="true"] { background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 0 0 2px var(--accent); }
+    @media (min-width: 821px) {
+      /* As tall as the picture, whatever the texts are: they scroll, and the buttons stay in view. They stand in the same box, so that the keys that scroll work from them. The 4px are for their focus ring. */
+      .sv-side { contain: size; min-height: 294px; margin: 0 -4px -4px; padding: 0 4px; overflow-y: auto; }
+      .sv-side .sv-go { position: sticky; bottom: 0; margin: auto 0 0; padding: 1.2em 0 4px; background: linear-gradient(transparent, var(--bg-panel) 1.2em); }
+    }
     @media (max-width: 820px) {
       .slide-viewer { --sv-pad: 16px; width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
       .sv-head h2 { font-size: 16px; }
@@ -52,13 +55,10 @@ export function slideViewerStyles(): string {
       /* Never higher than the window less the head, whose title has four lines at most. */
       .sv-stage { justify-self: center; width: min(100%, var(--sv-stage, (100dvh - 160px) * 16 / 9)); }
       /* The texts push down what is below them, so the buttons stand above, and the small pictures come with the texts. */
-      .sv-side { min-height: 0; }
       .sv-side > :not(.sv-time, .sv-go) { order: 1; }
-      .sv-side .sv-go { margin: 0 0 14px; }
       .slide-viewer[data-rest="waiting"] .sv-thumbs { visibility: hidden; }
       /* Two lines: a name that comes moves nothing. */
       .sv-time h3 { min-height: 2.7em; }
-      .sv-side .sv-said { flex: none; margin-bottom: 14px; padding-bottom: 0; overflow: visible; mask-image: none; }
       .sv-btn { min-height: 44px; }
     }
     @media (max-width: 500px) {
@@ -66,14 +66,14 @@ export function slideViewerStyles(): string {
     }
     /* A phone turned sideways, or a low window: the head is as low as the cross, and the picture gets the height, less a little that shows what comes below it. */
     @media (max-height: 500px) {
-      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; }
+      .slide-viewer { --sv-stage: (100dvh - 88px) * 16 / 9; --sv-high: (100dvh - 130px); }
       .sv-head { padding-block: 4px; }
       .sv-head h2 { display: block; font-size: 16px; }
       .sv-head h2, .sv-head p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
       .sv-head p { min-height: 0; }
-    }
-    @media (max-height: 500px) and (min-width: 821px) {
-      .slide-viewer { width: min(100vw - 32px, (100dvh - 110px) * 16 / 9 + 362px); }
+      /* What to do now stands at its end. */
+      .slide-viewer[data-rest="missing"] .sv-head p { white-space: normal; }
+      .sv-side { min-height: 0; }
     }
 `;
 }
