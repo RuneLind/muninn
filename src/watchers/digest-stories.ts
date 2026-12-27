@@ -43,8 +43,8 @@ function versionsOf(lines: readonly EarlierLine[]): Map<string, Set<string>> {
   return versions;
 }
 
-/** Whether `post` names a version of something that `lines` name only in others. The vectors hardly
- *  see it: two headlines that differ in nothing but the number score 0.96 to 0.99. */
+/** Whether `post` names a version of something that `lines` name only in others. The vectors hardly see
+ *  it: 585 real headlines score 0.955 to 0.997 against themselves with only the version number changed. */
 function namesNewVersion(post: EarlierLine, lines: readonly EarlierLine[]): boolean {
   const had = versionsOf(lines);
   return [...versionsOf([post])].some(([name, versions]) => had.has(name) && !versions.isSubsetOf(had.get(name)!));

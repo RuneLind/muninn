@@ -204,7 +204,7 @@ async function sendDigest(api: DigestApi, botConfig: BotConfig, userId: string, 
 /** The stories among the claimed X posts. An error here costs the comparison, never the digest. */
 async function storiesIn(claimed: readonly ClaimedAlert[], botName: string, userId: string, now: number, listedToday: ReadonlySet<string>, embed?: Embed): Promise<DigestStory[]> {
   if (!claimed.some(hasStory)) return [];
-  // Today's links count whichever watcher's line they were; the words of those lines are not compared.
+  // Today's links count whichever watcher's line they were; words only for the X lines, read below.
   const earlier: EarlierLine[] = [...listedToday].map((url) => ({ headline: null, url }));
   try {
     earlier.push(...(await listPostsListedSince(botName, userId, now - STORY_TOLD_MS)));
