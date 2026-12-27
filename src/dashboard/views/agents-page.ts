@@ -146,6 +146,7 @@ export async function renderAgentsPage(): Promise<string> {
     .un-when { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-soft);
       width: 100px; flex-shrink: 0; white-space: nowrap; text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; }
     .un-when.soon { color: var(--ink-success); }
+    .un-when.words { white-space: normal; } /* «queued for next tick», not a time */
     .un-node { position: relative; width: 7px; height: 7px; border-radius: 50%;
       background: var(--border-secondary); flex-shrink: 0; margin-right: 16px; }
     .un-node.soon { background: var(--status-success); }
@@ -235,14 +236,6 @@ export async function renderAgentsPage(): Promise<string> {
       assembling: 'Assembling', harvesting: 'Harvesting', clustering: 'Clustering',
       resolving: 'Resolving', drafting: 'Drafting',
       extracting_claims: 'Extracting claims', verifying_claims: 'Verifying claims'
-    };
-    // Mirror of the server kindLabel() in dashboard/agents-overview.ts — a new
-    // AgentKind must be added to BOTH. Used for tile subs + running-card titles.
-    var kindLabels = {
-      chat: 'Chat', scheduled_task: 'Task', watcher: 'Watcher',
-      gardener_drain: 'Gardener', capture: 'Capture', research: 'Research',
-      digest: 'Wiki digest', factcheck: 'Fact check', extractor: 'Extractor', profile: 'Profile',
-      work_map: 'Work map', decision_triage: 'Decision triage'
     };
     function isFailed(r) { return /^(error|failed)$/i.test(r.status || ''); }
 
@@ -415,7 +408,7 @@ export async function renderAgentsPage(): Promise<string> {
       var runSub = 'idle';
       if (runs.length) {
         var r0 = runs[0];
-        runSub = (kindLabels[r0.kind || 'chat'] || 'Run') + ' · ' + fmtMs(now - r0.startedAt) + ' elapsed';
+        runSub = jobName(r0.kind) + ' · ' + fmtMs(now - r0.startedAt) + ' elapsed';
       }
       var upSub = 'nothing scheduled';
       if (up.length) {
@@ -482,7 +475,7 @@ export async function renderAgentsPage(): Promise<string> {
 
     function runCardHtml(r) {
       var kind = r.kind || 'chat';
-      var name = r.name || kindLabels[kind] || 'Run';
+      var name = r.name || jobName(kind);
       var phase = phaseLabels[r.phase] || r.phase || '';
       // Gardener drain: the card title tracks the live stage ("Drain: Clustering"),
       // while the server-side run name stays the stable "Backlog drain" (Recent).
@@ -686,7 +679,7 @@ export async function renderAgentsPage(): Promise<string> {
           ? '<a class="run-link" href="' + escapeAttr(r.sourcePage) + '">' + esc(r.name) + '</a>'
           : esc(r.name);
         return '<div class="un-row hover-wash">' +
-          '<span class="un-when' + (soon ? ' soon' : '') + '">' + esc(when) + '</span>' +
+          '<span class="un-when' + (soon ? ' soon' : '') + (r.label ? ' words' : '') + '">' + esc(when) + '</span>' +
           '<span class="un-node' + (soon ? ' soon' : '') + '"><span class="un-line"></span></span>' +
           kindChip(r.kind) +
           '<span class="un-name">' + nameHtml + '</span>' +

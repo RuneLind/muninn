@@ -157,10 +157,9 @@ export function slackPanelScript(): string {
       showTab('slack');
       document.getElementById('slackMsgCount').textContent = data.totalMessages;
 
-      const platformLabel = { slack_dm: 'DM', slack_channel: 'Channel', slack_assistant: 'Assistant' };
       const breakdownHtml = data.platformBreakdown.map(b =>
         '<div class="slack-breakdown-row">' +
-          '<span class="slack-platform-badge ' + escapeAttr(b.platform) + '">' + escapeHtml(platformLabel[b.platform] || b.platform) + '</span>' +
+          '<span class="slack-platform-badge ' + escapeAttr(b.platform) + '">' + escapeHtml(platformName(b.platform)) + '</span>' +
           '<span style="color:var(--text-soft)">' + escapeHtml(String(b.messages)) + ' msgs</span>' +
           '<span style="color:var(--text-dim)">' + escapeHtml(String(b.users)) + ' users</span>' +
         '</div>'
@@ -168,7 +167,7 @@ export function slackPanelScript(): string {
 
       const usersHtml = data.users.map(u => {
         const memCount = u.personalMemories + u.sharedMemories;
-        const badge = u.primaryPlatform ? '<span class="slack-platform-badge ' + escapeAttr(u.primaryPlatform) + '">' + escapeHtml(platformLabel[u.primaryPlatform] || u.primaryPlatform) + '</span>' : '';
+        const badge = u.primaryPlatform ? '<span class="slack-platform-badge ' + escapeAttr(u.primaryPlatform) + '">' + escapeHtml(platformName(u.primaryPlatform)) + '</span>' : '';
         const tipData = JSON.stringify({ type: 'user', platform: u.primaryPlatform || 'slack', messageCount: u.messageCount, lastActive: timeAgo(u.lastSeen) });
         return '<div class="slack-user-item" data-user-id="' + escapeAttr(u.userId) + '" data-username="' + escapeAttr(u.username) + '" data-tip=\\'' + escapeAttr(tipData) + '\\'>' +
           '<span class="slack-user-name">' + escapeHtml(u.username) + '</span>' +

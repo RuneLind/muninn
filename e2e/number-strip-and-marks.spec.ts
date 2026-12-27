@@ -203,6 +203,60 @@ test("every kind of job is as wide as the next, with wider letters too", async (
   expect(new Set(await widths())).toEqual(new Set([84]));
 });
 
+test("a user's marks and the tooltip say where they write from in words", async ({ page }) => {
+  const at = Date.now();
+  await page.route(/\/api\/users(\?|$)/, (r) => r.fulfill({ json: { users: [
+    { userId: "u1", username: "ada", platform: "slack_assistant", messageCount: 2, lastActive: at }, { userId: "u2", username: "bo", platform: "web", messageCount: 1, lastActive: at },
+  ] } }));
+  await page.route("**/api/slack-analytics*", (r) => r.fulfill({ json: {
+    totalMessages: 5, uniqueUsers: 1, totalPersonalMemories: 0, totalSharedMemories: 0,
+    platformBreakdown: ["slack_assistant", "slack_dm", "slack_channel", "slack_channel_listen"].map((platform) => ({ platform, messages: 1, users: 1 })),
+    users: [{ userId: "u1", username: "ada", messageCount: 5, personalMemories: 0, sharedMemories: 0, primaryPlatform: "slack_assistant", lastSeen: at }],
+  } }));
+  await page.goto("/status#users");
+  await expect(page.locator("#usersMasterList .user-platform-badge")).toHaveText(["Slack assistant", "Web"]);
+  await expect(page.locator("#usersDetailContent .detail-user-name .user-platform-badge")).toHaveText("Slack assistant");
+  await page.locator('[data-tab="slack"]').click();
+  await expect(page.locator(".slack-breakdown .slack-platform-badge")).toHaveText(["Slack assistant", "Slack DM", "Slack channel", "Slack channel listen"]);
+  await expect(page.locator(".slack-user-item .slack-platform-badge")).toHaveText("Slack assistant");
+  await page.locator(".slack-user-item").hover();
+  await expect(page.locator("#tooltip")).toContainText("Platform: Slack assistant");
+});
+
+test("a job that runs with no name of its own is called by its kind", async ({ page }) => {
+  // What the stream sends goes into the page's own list, and is drawn and read in one go.
+  const draw = { "/status": "nowRuns = runs; renderNow(); renderOverviewTiles();", "/agents": "renderRunning(runs); renderTiles();" };
+  for (const [url, script] of Object.entries(draw)) {
+    await page.goto(url);
+    for (const [kind, name] of [["factcheck", "Fact check"], ["work_map", "Work map"], ["decision_triage", "Decision triage"], ["digest", "Wiki digest"], ["watcher", "Watcher"]]) {
+      const seen = await page.evaluate(`{ const runs = [{ requestId: "r1", kind: "${kind}", phase: "running_task", startedAt: Date.now() }]; ${script}
+        [document.querySelector(".now-run-name, .run-title").textContent, [...document.querySelectorAll(".s-tile")].find((t) => /^Running/.test(t.textContent)).querySelector(".s-tile-sub").textContent.split(" \u00b7 ")[0]] }`);
+      expect(seen, `${url}, ${kind}: on its card and in the strip`).toEqual([name, name]);
+    }
+  }
+});
+
+test("what comes next: a sentence breaks before the dot, a time stays on one line", async ({ page }) => {
+  await page.route("**/api/agents/overview", (r) => r.fulfill({ json: { running: [], recent: [], errors: [], upNext: [
+    { kind: "watcher", name: "news", bot: "e2e", nextRunAt: Date.now(), label: "queued for next tick" },
+    { kind: "scheduled_task", name: "water the ferns", bot: "e2e", nextRunAt: Date.now() + (13 * 60 + 47) * 60_000 },
+  ] } }));
+  await page.goto("/agents");
+  const when = page.locator("#upNextCard .un-when");
+  await expect(when).toHaveText(["queued for next tick", /^in 13h 4\dm$/]);
+  for (const [width, letters] of [[390, "0"], [1100, "0"], [1100, "1.5px"]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addStyleTag({ content: `.un-when { letter-spacing: ${letters}; }` });
+    const seen = await when.evaluateAll((all) => all.map((e) => {
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      const rows = [...range.getClientRects()];
+      return { before: Math.max(...rows.map((r) => r.right)) < e.nextElementSibling!.getBoundingClientRect().left, oneLine: rows.length === 1 };
+    }));
+    expect(seen, `${width} px, letters ${letters} apart`).toEqual([{ before: true, oneLine: false }, { before: true, oneLine: true }]);
+  }
+});
+
 test("a mark can be read, and is seen as one, in every theme and on paper", async ({ page }) => {
   const themes = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
   const faults: string[] = [];

@@ -461,7 +461,7 @@ export function detailPanelScript(): string {
             '<div class="detail-user-avatar" style="width:48px;height:48px;font-size:18px;' + avatarStyle(u.username || u.userId || '?') + '">' + escapeHtml(initial) + '</div>' +
             '<div style="flex:1">' +
               '<div class="detail-user-name">' + escapeHtml(u.username || u.userId) +
-                ' <span class="user-platform-badge ' + escapeAttr(platformClass) + '">' + escapeHtml(platform) + '</span>' +
+                ' <span class="user-platform-badge ' + escapeAttr(platformClass) + '">' + escapeHtml(platformName(platform)) + '</span>' +
               '</div>' +
               '<div class="detail-user-platform" style="font-family:monospace;font-size:11px;margin-top:2px;color:var(--text-dim)">' + escapeHtml(u.userId || '') + '</div>' +
             '</div>' +

@@ -136,7 +136,7 @@ export function tooltipScript(): string {
             (data.lastMessage ? '<br><div class="tip-preview" style="margin-top:4px">' + escapeHtml(data.lastMessage) + '</div>' : '');
 
         case 'user':
-          return '<span class="tip-label">Platform:</span> <span class="tip-value">' + escapeHtml(data.platform || '') + '</span>' +
+          return '<span class="tip-label">Platform:</span> <span class="tip-value">' + escapeHtml(data.platform ? platformName(data.platform) : '') + '</span>' +
             '<br><span class="tip-label">Messages:</span> <span class="tip-value">' + (data.messageCount || 0) + '</span>' +
             (data.lastActive ? '<br><span class="tip-label">Last active:</span> <span class="tip-value">' + escapeHtml(data.lastActive) + '</span>' : '');
 

@@ -274,7 +274,7 @@ export function overviewSectionScript(): string {
       var runSub = 'idle';
       if (runs.length) {
         var r0 = runs[0];
-        runSub = (KIND_LABEL_OV[r0.kind || 'chat'] || 'Run') + (r0.botName ? ' \\u00b7 ' + r0.botName : '');
+        runSub = jobName(r0.kind) + (r0.botName ? ' \\u00b7 ' + r0.botName : '');
       }
       var tiles = [
         { label: 'Messages today', value: st ? st.messagesToday : NONE, sub: 'in and out' + (st ? ' \\u00b7 ' + fmtTokens(st.totalMessages) + ' total' : '') },
@@ -295,10 +295,6 @@ export function overviewSectionScript(): string {
     }
 
     // ---- Now card ----------------------------------------------------------
-    var KIND_LABEL_OV = {
-      chat: 'Chat', scheduled_task: 'Task', watcher: 'Watcher', gardener_drain: 'Gardener',
-      capture: 'Capture', research: 'Research', digest: 'Wiki digest', extractor: 'Extractor', profile: 'Profile'
-    };
     function matchesBotOv(bot) { return !selectedBot || bot === selectedBot; }
 
     function fmtUntilOv(ts) {
@@ -316,7 +312,7 @@ export function overviewSectionScript(): string {
 
     function nowRunHtml(r) {
       var kind = r.kind || 'chat';
-      var name = r.name || KIND_LABEL_OV[kind] || 'Run';
+      var name = r.name || jobName(kind);
       var phase = r.phase || '';
       var subParts = [];
       if (r.botName) subParts.push(esc(r.botName));
