@@ -404,10 +404,12 @@ test.describe("acceptance 19 + 20 — the HTTP half, through a real call site", 
   test("a 401 whose loginUrl is the sidecar's reloads the page", async ({ page }) => {
     // Not a synthetic call: `loadThreads()` fetches /chat/threads/... through
     // authedFetch like every other call site on the page. This is the assertion
-    // that a missed call site cannot pass.
+    // that a missed call site cannot pass. Counted rather than marked, as above:
+    // the page asks during init, so the reload can land before a marker does.
+    let navigations = 0;
+    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations++; });
     await open(page, { provider: "entra", refuse: ENTRA_401 });
-    await markPage(page);
-    expect(await reloaded(page)).toBe(true);
+    await expect.poll(() => navigations).toBeGreaterThan(1);
   });
 
   test("an older request's 2xx leaves the banner up, and a newer one takes it down", async ({ page }) => {

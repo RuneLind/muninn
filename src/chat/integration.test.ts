@@ -5,7 +5,11 @@
  * Run separately from unit tests:
  *
  *   bun run dev &
- *   bun test src/chat/integration.test.ts
+ *   bun run test:integration
+ *
+ * They send messages to the muninn on 3010 (or CHAT_BASE_URL), so they are skipped
+ * unless asked for that way: `bun test src/chat` and a bare `bun test` find this
+ * file too.
  *
  * Requires:
  * - The app running
@@ -16,13 +20,14 @@ import { test, expect, describe, beforeAll } from "bun:test";
 import { ChatTestClient } from "./test-client.ts";
 
 const BASE_URL = process.env.CHAT_BASE_URL ?? "http://localhost:3010";
+const ASKED = process.env.npm_lifecycle_event === "test:integration" || !!process.env.CHAT_BASE_URL;
 const TIMEOUT_MS = 120_000; // Claude responses can take a while
 
 const client = new ChatTestClient(BASE_URL);
 
 let botName: string;
 
-describe("Chat Integration", () => {
+describe.skipIf(!ASKED)("Chat Integration", () => {
   beforeAll(async () => {
     // Discover available bots
     const bots = await client.listBots();
