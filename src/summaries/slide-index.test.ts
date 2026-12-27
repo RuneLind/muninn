@@ -38,9 +38,10 @@ function setup() {
 
 const texts = ({ slides }: SlideIndex) => slides.map(({ video, slide }) => `${video.id[0]}${slide.second} ${slide.lines[0]![0]}`);
 
+/** The warnings of this folder only: another test file's timer can fire meanwhile. */
 async function warnings(run: () => Promise<unknown>): Promise<LogRecord[]> {
   const records: LogRecord[] = [];
-  await configure({ reset: true, sinks: { all: (r) => records.push(r) }, loggers: [{ category: ["muninn"], sinks: ["all"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [] }] });
+  await configure({ reset: true, sinks: { all: (r) => records.push(r) }, loggers: [{ category: ["muninn", "summaries"], sinks: ["all"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [] }] });
   await run();
   return records;
 }
