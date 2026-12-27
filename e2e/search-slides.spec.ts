@@ -323,17 +323,18 @@ test("after a search that failed, a space is enough to try once more", async ({ 
 const threeBytes = (letters: number) => "\u8239".repeat(letters);
 const ONLY_THE_BEGINNING = "Only the beginning of the question was used.";
 
-test("a long question in three-byte letters is cut where it is typed, and the page says that only its beginning was used", async ({ page }) => {
+test("a long question in three-byte letters stays in the field as it was typed, is cut in the address, and the page says that only its beginning was used", async ({ page }) => {
   await page.goto(`${BASE}/search/slides`);
   await expect(cards(page).first()).toBeVisible();
   await field(page).focus();
   await page.keyboard.insertText(threeBytes(2_000));
   await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
   await expect(count(page)).toContainText("No slide says that");
-  await expect(field(page)).toHaveValue(threeBytes(600));
-  expect(new URL(page.url()).searchParams.get("q")).toBe(threeBytes(600));
+  await expect(field(page)).toHaveValue(threeBytes(2_000));
+  expect(asks(page.url())).toBe(threeBytes(600));
   await page.reload();
   await expect(count(page)).toContainText(ONLY_THE_BEGINNING);
+  await expect(field(page)).toHaveValue(threeBytes(600));
   await field(page).fill("crane");
   await expect(count(page)).toContainText("4 slides in 3 videos");
   await expect(count(page)).not.toContainText(ONLY_THE_BEGINNING);
@@ -350,6 +351,82 @@ test("a long question in the address is cut there as well, so that field, addres
     expect(new URL(page.url()).searchParams.get("q")).toBe(kept);
     expect(new URL((await asked).url()).searchParams.get("q")).toBe(kept);
   }
+});
+
+/** The question in an address. */
+const asks = (address: string | null) => new URL(address ?? "", BASE).searchParams.get("q");
+
+/**
+ * As typed, as every address, request and link has it, and what the slides
+ * answer. `address` and `inField` where they are not simply the typed text: the
+ * browser itself makes a space of a line break.
+ */
+const ODD: { name: string; typed: string; address?: string; inField?: string; kept: string; found: string }[] = [
+  { name: "700 spaces between two words", typed: `crane${" ".repeat(700)}harbour`, kept: "crane harbour", found: "1 slide in 1 video" },
+  { name: "line breaks, a tab and a no-break space", typed: " one\r\n\r\nmore\tcrane\u00a0 ", inField: " one  more\tcrane\u00a0 ", kept: "one more crane", found: "1 slide in 1 video" },
+  { name: "599 letters and an emoji", typed: `crane ${"y".repeat(593)}\u{1f6a2}`, kept: `crane ${"y".repeat(593)}`, found: "4 slides in 3 videos" },
+  { name: "half an emoji", typed: "crane \ufffd\ufffd\ufffd more", address: "crane+%ED%A0%BD+more", kept: "crane \ufffd\ufffd\ufffd more", found: "1 slide in 1 video" },
+];
+for (const { name, typed, address = encodeURIComponent(typed), inField = typed, kept, found } of ODD) {
+  test(`${name}: field, address, request and links have the same question on both pages`, async ({ page }) => {
+    const asked: (string | null)[] = [];
+    page.on("request", (request) => request.url().includes("/api/slides/search") && asked.push(asks(request.url())));
+    const elsewhere = page.locator("#elsewhere a");
+    const slidesSay = async (inField: string) => {
+      await expect(count(page)).toContainText(found);
+      await expect(field(page)).toHaveValue(inField);
+      expect(asks(page.url())).toBe(kept);
+      expect(asked.at(-1)).toBe(kept);
+      expect(asks(await elsewhere.getAttribute("href"))).toBe(kept);
+      expect(await elsewhere.textContent()).toBe(`Search summaries and transcripts for «${kept}»`);
+      expect(asks(await page.locator("#otherSearch").getAttribute("href"))).toBe(kept);
+    };
+    await page.goto(`${BASE}/search/slides?q=${address}`);
+    await slidesSay(kept);
+
+    await page.goto(`${BASE}/search/slides`);
+    await expect(count(page)).toContainText("Newest first");
+    await field(page).focus();
+    await page.keyboard.insertText(typed);
+    // Nothing is written back.
+    await slidesSay(inField);
+    await page.goBack();
+    await expect(field(page)).toHaveValue("");
+    await page.goForward();
+    await slidesSay(kept);
+
+    const toSlides = page.locator("#otherSearch");
+    const line = page.locator("#slidesLine a");
+    await page.goto(`${BASE}/search?q=${address}`);
+    await expect(line).toContainText(found);
+    expect([asked.at(-1), asks(await line.getAttribute("href")), asks(await toSlides.getAttribute("href"))]).toEqual([kept, kept, kept]);
+    await page.goto(`${BASE}/search`);
+    await page.locator("#searchInput").focus();
+    await page.keyboard.insertText(typed);
+    expect(asks(await toSlides.getAttribute("href"))).toBe(kept);
+    await page.locator("#searchInput").press("Enter");
+    await expect(line).toContainText(found);
+    expect([asked.at(-1), asks(await line.getAttribute("href")), asks(await toSlides.getAttribute("href"))]).toEqual([kept, kept, kept]);
+    await line.click();
+    await slidesSay(kept);
+  });
+}
+
+test("a second space between two words asks for nothing, and stays where it was typed", async ({ page }) => {
+  await page.goto(`${BASE}/search/slides?q=harbour+crane`);
+  await expect(count(page)).toContainText("1 slide in 1 video");
+  const asked: string[] = [];
+  page.on("request", (request) => request.url().includes("/api/slides/search") && asked.push(request.url()));
+  await field(page).press("Home");
+  for (let i = 0; i < "harbour".length; i++) await field(page).press("ArrowRight");
+  await field(page).pressSequentially("  ");
+  // Longer than a letter waits.
+  await page.waitForTimeout(300);
+  expect(asked).toEqual([]);
+  await expect(field(page)).toHaveValue("harbour   crane");
+  await field(page).pressSequentially("x");
+  await expect.poll(() => asked.map(asks)).toEqual(["harbour x crane"]);
+  await expect(field(page)).toHaveValue("harbour  x crane");
 });
 
 test("a long question on /search reaches the slides by the switch and by the line", async ({ page }) => {

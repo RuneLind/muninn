@@ -3,6 +3,16 @@
  * to find a word in all that have been seen. Pure but for that list.
  */
 
+/**
+ * A question in one line: one space between its words, and at most `most`
+ * characters, but never half of one. What the search pages show, send and link
+ * goes through this. It uses nothing from outside, because the script of
+ * `/search` has it as text.
+ */
+export function oneLine(question: string, most = Infinity): string {
+  return question.replace(/\s+/g, " ").trim().slice(0, most).replace(/[\ud800-\udbff]$/, "").trimEnd();
+}
+
 // ── Letters ──────────────────────────────────────────────────────────────────
 
 const LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d", ß: "ss", æ: "ae", œ: "oe", ς: "σ" };

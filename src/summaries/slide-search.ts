@@ -19,6 +19,7 @@ import {
   lookalikes,
   looseOf,
   numberOf,
+  oneLine,
   tokensOf,
   withNumber,
   wordAt,
@@ -224,8 +225,9 @@ function questionOf(asked: string): Question {
   const terms: Term[] = [];
   const order: number[] = [];
   const pieces: { word: string; typed: number }[][] = [];
-  const text = cutQuestion(asked);
-  let cut = text !== asked.trim();
+  const whole = oneLine(asked);
+  const text = cutQuestion(whole);
+  let cut = text !== whole;
   const tokens = tokensOf(text, true);
   for (const [i, { word, gap, from }] of tokens.entries()) {
     // The second readings stand after the words. The question is taken as it was typed.
@@ -256,12 +258,11 @@ function questionOf(asked: string): Question {
   return { terms, order, cut };
 }
 
-/** Cut between two words. */
-function cutQuestion(asked: string): string {
-  const text = asked.trim();
+/** Cut between two words, or in the first when it alone is too long. */
+function cutQuestion(text: string): string {
   if (text.length <= MAX_QUESTION) return text;
-  const cut = text.slice(0, MAX_QUESTION + 1);
-  return cut.slice(0, cut.search(/\s\S*$/) > 0 ? cut.search(/\s\S*$/) : MAX_QUESTION);
+  const space = text.lastIndexOf(" ", MAX_QUESTION);
+  return text.slice(0, space > 0 ? space : MAX_QUESTION);
 }
 
 // ── Which words answer ───────────────────────────────────────────────────────

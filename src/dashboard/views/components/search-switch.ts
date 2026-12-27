@@ -1,8 +1,10 @@
 /** What the two search pages share: the switch between them, and on `/search` the line that says what stands on slides. */
+import { oneLine } from "../../../summaries/slide-words.ts";
 
 /**
- * The most letters that go to the slides page and stand in its field. The search
- * uses fewer, but an address with 2,000 letters of three bytes is one the server refuses.
+ * The most characters of a question that go to the slides, by {@link oneLine}. An
+ * address with 2,000 letters of three bytes is one the server refuses. The
+ * search uses fewer than this, so it says so of every question that is cut here.
  */
 export const LONGEST_QUESTION = 600;
 
@@ -40,10 +42,9 @@ export const slidesLineHtml = `<div class="slides-line" id="slidesLine"><a hidde
 export function slidesLineScript(): string {
   return `
     let slidesAsked = 0; // an answer to an older question changes nothing
-
-    function slidesAddress(query) {
-      return '/search/slides' + (query ? '?' + new URLSearchParams({ q: query.slice(0, ${LONGEST_QUESTION}) }) : '');
-    }
+    ${oneLine.toString()}
+    const slidesQuestion = (query) => '?' + new URLSearchParams({ q: oneLine(query, ${LONGEST_QUESTION}) });
+    const slidesAddress = (query) => '/search/slides' + (query.trim() ? slidesQuestion(query) : '');
 
     async function slidesSearch(query) {
       const mine = ++slidesAsked;
@@ -52,7 +53,7 @@ export function slidesLineScript(): string {
       document.getElementById('otherSearch').href = slidesAddress(query);
       if (!query) return;
       try {
-        const res = await fetch('/api/slides/search?' + new URLSearchParams({ q: query.slice(0, ${LONGEST_QUESTION}), n: '0' }));
+        const res = await fetch('/api/slides/search' + slidesQuestion(query) + '&n=0');
         const found = res.ok ? await res.json() : null;
         if (mine !== slidesAsked || !found || !found.slides) return;
         link.href = slidesAddress(query);
@@ -63,7 +64,7 @@ export function slidesLineScript(): string {
     }
 
     document.getElementById('searchInput').addEventListener('input', (e) => {
-      document.getElementById('otherSearch').href = slidesAddress(e.target.value.trim());
+      document.getElementById('otherSearch').href = slidesAddress(e.target.value);
     });
   `;
 }

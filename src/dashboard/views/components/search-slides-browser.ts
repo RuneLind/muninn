@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 /** Browser entrypoint of `/search/slides`. What comes from the server goes in as text, never as HTML. */
+import { oneLine } from "../../../summaries/slide-words.ts";
 import { SLIDE_KINDS, type SlideKind } from "../../../today/best-slide.ts";
 import { LONGEST_QUESTION } from "./search-switch.ts";
 import type { SlideCard, SlideSearchAnswer } from "./slide-search-answer.ts";
@@ -31,11 +32,12 @@ const clock = (s: number) => (s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` 
 const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const categoryName = (category: string) => (category === "ai" ? "AI" : category.charAt(0).toUpperCase() + category.slice(1));
 
-/** The question is kept without the spaces at its ends, and no longer than the field takes. */
+/** What is searched for, sent and linked. The field keeps what was typed until the page is loaded again. */
+const questionOf = (typed: string) => oneLine(typed, LONGEST_QUESTION);
 const fromAddress = () => {
   const params = new URLSearchParams(location.search);
   const kind: string = KINDS.find((known) => known === params.get("kind")) ?? "";
-  return { q: (params.get("q") ?? "").trim().slice(0, LONGEST_QUESTION).trim(), kind, cat: params.get("cat") ?? "" };
+  return { q: questionOf(params.get("q") ?? ""), kind, cat: params.get("cat") ?? "" };
 };
 let search = fromAddress();
 let shown = PAGE;
@@ -207,7 +209,7 @@ field.addEventListener("input", () => {
   typed = true;
   clearTimeout(typing);
   typing = setTimeout(() => {
-    const q = field.value.trim();
+    const q = questionOf(field.value);
     if (q === search.q && !failed) return;
     search = { ...search, q };
     shown = PAGE;

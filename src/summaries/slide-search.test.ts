@@ -455,13 +455,19 @@ describe("all words", () => {
     expect(finds("alpha alpha bravo carol delta early foxes green hotel india juice kites nowhere", words)).toBe(false);
   });
 
-  test("a question is cut at 200 characters, between two words, without the spaces around it", () => {
+  test("a question is cut at 200 characters, between two words, and only one space between two words counts", () => {
     const long = "crane ".repeat(32);
     expect(finds(`${long}harbours`, "crane and harbours")).toBe(true);
     expect(long.length + "harbourside".length).toBeGreaterThan(200);
     expect(finds(`${long}harbourside`, "crane")).toBe(true);
-    expect(finds(`${"crane ".repeat(32)}  nowhere`.slice(0, 201), "crane")).toBe(true);
-    expect(finds(`${"crane ".repeat(32)} nowhere`, "crane")).toBe(false);
+    expect(finds(`${"crane    ".repeat(32)}nowhere`, "crane")).toBe(false);
+    expect(finds(`crane${" ".repeat(250)}winch`, "crane")).toBe(false);
+    expect(finds(`crane${"\n".repeat(250)}winch`, "crane and winch")).toBe(true);
+    const word = "c".repeat(150);
+    expect(finds(`${word} ${"w".repeat(50)}`, word)).toBe(true);
+    expect(finds(`${word} ${"w".repeat(49)} ship`, word)).toBe(false);
+    expect(finds(`${word} ${"w".repeat(49)} ship`, `${word} ${"w".repeat(49)}`)).toBe(true);
+    expect(finds(`${word}${word} ship`, "c".repeat(200))).toBe(true);
     expect(finds(`${" ".repeat(250)}crane`, "crane")).toBe(true);
     expect(finds(`${" ".repeat(250)}winch`, "crane")).toBe(false);
   });
@@ -469,7 +475,7 @@ describe("all words", () => {
   test("the answer says when only the beginning of the question was used", () => {
     const cut = (q: string) => search([video("v", "crane")], q).cut;
     const twelve = "alpha bravo carol delta early foxes green hotel india juice kites lemon";
-    for (const q of ["", "crane", `${twelve} alpha`, "x".repeat(200), `${" ".repeat(250)}crane`]) expect(cut(q), q).toBe(false);
+    for (const q of ["", "crane", `${twelve} alpha`, "x".repeat(200), `${" ".repeat(250)}crane`, `crane${" ".repeat(250)}ship`]) expect(cut(q), q).toBe(false);
     for (const q of [`${twelve} mango`, "x".repeat(201), "\u8239".repeat(600), "?".repeat(201)]) expect(cut(q), q).toBe(true);
   });
 });
