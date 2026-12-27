@@ -134,9 +134,10 @@ describe("getFailedRuns", () => {
     const newestChat = chatRoot("web_message");
     const email = watcherChild("email");
     const other = chatRoot("web_message");
-    await save(chatRoot("telegram_message"), "error", 30);
+    await save(chatRoot("telegram_message"), "timeout", 30);
     await save(newestChat, "ERROR", 20);
-    await save(chatRoot("telegram_voice"), "error", 40);
+    await save(chatRoot("telegram_voice"), "cancelled", 40);
+    await save(chatRoot("web_message"), "error", 23.5 * 60);
     await save(email, "error", 10);
     await save(other, "error", 15, meadow);
     // None of these counts.
@@ -147,16 +148,17 @@ describe("getFailedRuns", () => {
     await save(watcherChild("email", { quietHoursSkipped: true }));
     await save(watcherChild("email", { skippedInFlight: true }));
     await save(chatRoot("scheduler_tick"));
+    await save(chatRoot("web_message", { parentId: crypto.randomUUID(), kind: "span" }));
 
     const rows = async (hours?: number) => (await getFailedRuns(hours)).filter((r) => r.botName === harbour || r.botName === meadow);
     const short = (r: Awaited<ReturnType<typeof rows>>[number]) => [r.kind, r.botName, r.times, r.traceId];
     expect((await rows()).map(short)).toEqual([
       ["watcher:email", harbour, 1, email.traceId],
       ["chat", meadow, 1, other.traceId],
-      ["chat", harbour, 3, newestChat.traceId],
+      ["chat", harbour, 4, newestChat.traceId],
     ]);
     expect(Math.round((Date.now() - (await rows())[2]!.lastAt) / 60_000)).toBe(20);
-    expect((await rows(48)).map((r) => r.times)).toEqual([1, 1, 4]);
+    expect((await rows(48)).map((r) => r.times)).toEqual([1, 1, 5]);
   });
 
   test("watchers of one type are counted each under its own name, and those without one together", async () => {
@@ -165,7 +167,10 @@ describe("getFailedRuns", () => {
     await save(watcherChild("x", { watcherName: "Harbour news" }), 1);
     await save(watcherChild("x", { watcherName: "Harbour news" }), 5);
     await save(watcherChild("x", { watcherName: "Meadow news" }), 2);
-    await save(watcherChild("x"), 3);
+    // Two watchers of one tick share its trace.
+    const { traceId } = watcherChild("x");
+    await save({ ...watcherChild("x"), traceId }, 3);
+    await save({ ...watcherChild("x"), traceId }, 3);
     // A chat turn is one kind whatever its attributes hold.
     await save(chatRoot("web_message", { attributes: { watcherName: "Harbour news" } }), 4);
     await save(chatRoot("web_message"), 6);
@@ -174,7 +179,7 @@ describe("getFailedRuns", () => {
     expect(rows.map((r) => [r.kind, r.watcherName, r.times])).toEqual([
       ["watcher:x", "Harbour news", 2],
       ["watcher:x", "Meadow news", 1],
-      ["watcher:x", null, 1],
+      ["watcher:x", null, 2],
       ["chat", null, 2],
     ]);
   });

@@ -324,6 +324,19 @@ describe("the page from the shelf", () => {
   });
 });
 
+test("the card «Attention» has the failed runs of the last 24 hours, as the database holds them", async () => {
+  const failed = async (hoursAgo: number) => {
+    const [id, traceId, startedAt] = [crypto.randomUUID(), crypto.randomUUID(), new Date(Date.now() - hoursAgo * 3_600_000)];
+    await saveSpan({ id, traceId, name: "web_message", kind: "root", botName: `harbour${hoursAgo}`, startedAt });
+    await getDb()`UPDATE traces SET status = 'error', created_at = ${startedAt} WHERE id = ${id}`;
+    return traceId;
+  };
+  const inside = await failed(23);
+  await failed(25);
+  const { items } = await assembleAttention();
+  expect(items.filter((i) => i.kind === "failed_run").map((i) => [i.text, i.actionHref])).toEqual([["Chat turn (harbour23) failed", `/traces#${inside}`]]);
+});
+
 describe("the real sources", () => {
   test("a theme map is read, another kind and no file are none, and half a file is an error without its text", async () => {
     const file = path.join(wikis, "harbour", ".work-map.json");

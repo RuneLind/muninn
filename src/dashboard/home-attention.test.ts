@@ -120,6 +120,7 @@ test("equal failures are one item with how many times, linked to the newest trac
       getFailedRuns: async () => [
         failed({ times: 6, traceId: "newest-chat" }),
         failed({ kind: "watcher:email", traceId: "only-email", lastAt: NOW - 2 * HOUR }),
+        failed({ botName: null, times: 2, traceId: "no-bot", lastAt: NOW - 3 * HOUR }),
       ],
     }),
     NOW,
@@ -128,6 +129,7 @@ test("equal failures are one item with how many times, linked to the newest trac
   expect(items).toStrictEqual([
     { ...line, text: "Chat turn (harbour) failed", times: 6, actionHref: "/traces#newest-chat" },
     { ...line, text: "Watcher email (harbour) failed", actionHref: "/traces#only-email" },
+    { ...line, text: "Chat turn failed", times: 2, actionHref: "/traces#no-bot" },
   ]);
 });
 
