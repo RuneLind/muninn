@@ -284,9 +284,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   if (held) {
     const { stories, notCompared } = await findStories(rows, held.filter((r) => r.queuedAt < from && r.placement === "line" && hasStory(r)), sources.embed);
     if (notCompared) log.warn("The day's headlines were not compared: {kind}", { botName: bot.name, kind: loggedFacts(notCompared.error) });
-    const shown = stories
-      .map(({ posts, told }) => ({ told, posts: posts.toSorted(byScore) }))
-      .toSorted((a, b) => countPosts(b.posts) - countPosts(a.posts) || byScore(a.posts[0]!, b.posts[0]!));
+    const shown = stories.toSorted((a, b) => countPosts(b.posts) - countPosts(a.posts) || byScore(a.posts[0]!, b.posts[0]!));
     news = {
       fresh: shown.filter((s) => !s.told).map((s) => storyOf(s.posts)),
       told: shown.filter((s) => s.told).map((s) => storyOf(s.posts)),

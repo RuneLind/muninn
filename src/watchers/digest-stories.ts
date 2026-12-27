@@ -4,7 +4,7 @@
  * their headlines are alike, by the vectors of a small local model, and name the same versions.
  */
 import { generateEmbedding } from "../ai/embeddings.ts";
-import { linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
+import { byScore, linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
 
 /** Two headlines this alike tell one story. */
 const SAME_STORY = 0.72;
@@ -13,7 +13,7 @@ const NEAR_STORY = 0.68;
 /** Above any likeness of two vectors, so posts with one link are always joined first. */
 const SAME_LINK = 2;
 /** A name and the versions right after it: «Opus 5.6», «GPT-6.3», «Qwen3.5», «Code v2.1.81», «Opus 5.5 and 5.6». */
-const NAMED_VERSIONS = /(?<!\p{L})(\p{L}+)([ -]?)(v?\d+(?:\.\d+)*(?:(?:\/|, | and | or )v?\d+(?:\.\d+)+)*)/giu;
+const NAMED_VERSIONS = /(?<!\p{L})(\p{L}+)([\s\p{Pd}]?)(v?\d+(?:\.\d+)*(?:(?:\/|, | and | or | & )v?\d+(?:\.\d+)+)*)/giu;
 /** For all the vectors of one digest: half of what a shutdown waits (`SHUTDOWN_TICK_WAIT_MS`), so the digest under way is still sent and its rows closed. */
 export const COMPARE_LIMIT_MS = 5_000;
 
@@ -29,22 +29,23 @@ export interface EarlierLine {
 /** Only an X row with a headline has a story to compare. */
 export const hasStory = (r: DigestAlert): r is DigestAlert & { headline: string } => r.watcherType === "x" && !!r.headline?.trim();
 
-/** The versions in a headline, by name. A name before a space has a capital: «in 3 months» names nothing. */
-function versionsOf(headline: string | null): Map<string, Set<string>> {
+/** The versions in the headlines, by name. A name before a space has a capital («in 3 months» names
+ *  nothing), or its number can only be a version: «skills v1.3», «version 2.1.358». */
+function versionsOf(lines: readonly EarlierLine[]): Map<string, Set<string>> {
   const versions = new Map<string, Set<string>>();
-  for (const [, name, gap, numbers] of (headline ?? "").matchAll(NAMED_VERSIONS)) {
-    if (gap === " " && !/\p{Lu}/u.test(name!)) continue;
+  for (const [, name, gap, numbers] of lines.flatMap(({ headline }) => [...(headline ?? "").matchAll(NAMED_VERSIONS)])) {
+    if (/\s/.test(gap!) && !/\p{Lu}/u.test(name!) && !/^v|\.\d+\./i.test(numbers!)) continue;
     const key = name!.toLowerCase();
     versions.set(key, new Set([...(versions.get(key) ?? []), ...numbers!.match(/\d+(?:\.\d+)*/g)!]));
   }
   return versions;
 }
 
-/** Whether `post` names a version of something that `line` names only in others. The vectors hardly
+/** Whether `post` names a version of something that `lines` name only in others. The vectors hardly
  *  see it: two headlines that differ in nothing but the number score 0.99. */
-function namesNewVersion(post: EarlierLine, line: EarlierLine): boolean {
-  const had = versionsOf(line.headline);
-  return [...versionsOf(post.headline)].some(([name, versions]) => had.has(name) && !versions.isSubsetOf(had.get(name)!));
+function namesNewVersion(post: EarlierLine, lines: readonly EarlierLine[]): boolean {
+  const had = versionsOf(lines);
+  return [...versionsOf([post])].some(([name, versions]) => had.has(name) && !versions.isSubsetOf(had.get(name)!));
 }
 
 export interface FoundStories {
@@ -65,7 +66,7 @@ export async function findStories(rows: readonly DigestAlert[], earlier: readonl
     notCompared = { error };
   }
   const sameLink = (a: EarlierLine, b: EarlierLine) => !!a.url && !!b.url && linkKey(a.url) === linkKey(b.url);
-  const isNewer = (post: EarlierLine, line: EarlierLine) => !sameLink(post, line) && namesNewVersion(post, line);
+  const apart = (a: EarlierLine, b: EarlierLine) => !sameLink(a, b) && (namesNewVersion(a, [b]) || namesNewVersion(b, [a]));
   const alike = (a: EarlierLine, b: EarlierLine): number => {
     if (sameLink(a, b)) return SAME_LINK;
     const [v, w] = [vectors.get(a.headline ?? ""), vectors.get(b.headline ?? "")];
@@ -79,14 +80,15 @@ export async function findStories(rows: readonly DigestAlert[], earlier: readonl
   const storyOf = new Map(posts.map((p) => [p, [p]]));
   for (const { a, b } of pairs) {
     const [A, B] = [storyOf.get(a)!, storyOf.get(b)!];
-    if (A === B || !A.every((x) => B.every((y) => alike(x, y) >= NEAR_STORY && !isNewer(x, y) && !isNewer(y, x)))) continue;
+    if (A === B || !A.every((x) => B.every((y) => alike(x, y) >= NEAR_STORY && !apart(x, y)))) continue;
     A.push(...B);
     for (const y of B) storyOf.set(y, A);
   }
-  const stories = [...new Set(storyOf.values())].map((story) => ({
-    posts: story,
-    told: earlier.some((line) => story.some((p) => alike(p, line) >= SAME_STORY) && !story.some((p) => isNewer(p, line))),
-  }));
+  const stories = [...new Set(storyOf.values())].map((story) => {
+    const lines = earlier.filter((line) => story.some((p) => alike(p, line) >= SAME_STORY));
+    const news = new Set(story.filter((p) => lines.length === 0 || (!lines.some((line) => sameLink(p, line)) && namesNewVersion(p, lines))));
+    return { posts: story.toSorted((a, b) => Number(news.has(b)) - Number(news.has(a)) || byScore(a, b)), told: news.size === 0 };
+  });
   return { stories, notCompared };
 }
 

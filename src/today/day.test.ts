@@ -302,6 +302,12 @@ describe("the news", () => {
     // A line of a message sent on the day itself is no earlier one.
     expect(await told(before({ queuedAt: NOW - 120_000 }))).toEqual([]);
   });
+  test("a story that is new for its version has the headline that names it", async () => {
+    const { fresh, told } = await news([
+      post("Cranes: Crane 6.4 is up", { queuedAt: yesterday, placement: "line" }), post("Cranes: they lift", { score: 0.9 }), post("Cranes: Crane 6.5 is up", { score: 0.2 }),
+    ]);
+    expect([fresh.map((s) => [s.headline, s.posts]), told]).toEqual([[["Cranes: Crane 6.5 is up", 2]], []]);
+  });
   test("the seven days before begin at midnight, also when the clock was changed since", async () => {
     const told = async (wanted: string, line: number, now: number) => {
       const queued = [post("Cranes: first", { queuedAt: line, placement: "line" }), post("Cranes: again", { queuedAt: now })];

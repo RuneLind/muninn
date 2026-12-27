@@ -335,9 +335,9 @@ describe("buildAlertDigest: failed test runs", () => {
 describe("buildAlertDigest: stories", () => {
   const tail = "Left out: 1 story you have had before";
 
-  test("several posts are one line: the best one's, with their number; the others are repeats", () => {
+  test("several posts are one line: the first one's, with their number; the others are repeats", () => {
     const [a, b, c, d] = [post(1, { score: 0.2 }), post(2, { score: 0.9 }), post(3, { score: 0.5 }), post(4, { score: 0.7 })];
-    const { html, placements } = digest([a, b, c, d], { stories: [{ posts: [a, b, c], told: false }, { posts: [d], told: false }] });
+    const { html, placements } = digest([a, b, c, d], { stories: [{ posts: [b, a, c], told: false }, { posts: [d], told: false }] });
     expect(html).toEndWith('<b>X</b>\n• <a href="https://example.com/p/2">Post 2</a> (3 posts)\n• <a href="https://example.com/p/4">Post 4</a>');
     expect(placements).toEqual(["repeat", "line", "repeat", "line"]);
   });

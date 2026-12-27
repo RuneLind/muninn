@@ -79,6 +79,13 @@ describe("a story is told once", () => {
     expect(await placements()).toEqual(["line", "line", "repeat"]);
   });
 
+  test("a new version is the line of its story, also when another post of the story was a line the same day", async () => {
+    await slot("08:00", [post("a", "Crane 6.4 is up")]);
+    await slot("13:00", [post("a2", "Cranes stand", { url: "https://example.com/a", score: 0.9 }), post("b", "Crane 6.5 is up", { score: 0.2 })]);
+    expect(sent.at(-1)!.text).toMatch(/example\.com\/b">Crane 6\.5 is up<\/a> \(2 posts\)$/);
+    expect(await placements()).toEqual(["line", "repeat", "line"]);
+  });
+
   test("without the switch it is a line again", async () => {
     await slot("08:00", [post("a", "Crane is up")], { b: bot() });
     await slot("13:00", [post("b", "Crane now standing")], { b: bot() });
