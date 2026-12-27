@@ -473,7 +473,13 @@ test("one collection shows when it was updated in place of the count, and all co
   const label = page.locator("#statCollectionsLabel");
   await expect(first).toHaveText("2h ago");
   await page.setViewportSize({ width: 320, height: 800 });
-  expect(await first.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  const fits = await first.evaluate((e) => {
+    const range = document.createRange(), strip = e.closest(".summary-tiles")!.getBoundingClientRect(), box = e.parentElement!.getBoundingClientRect();
+    range.selectNodeContents(e);
+    const lines = [...range.getClientRects()];
+    return { oneLine: lines.length === 1, inside: lines[0]!.left >= strip.left && lines[0]!.right <= strip.right, halfTheStrip: box.width < strip.width * 0.6 };
+  });
+  expect(fits).toEqual({ oneLine: true, inside: true, halfTheStrip: true });
   await expect(first).not.toHaveAttribute("title", "");
   await expect(label).toHaveText("Updated");
   await page.selectOption("#filterCollection", "");

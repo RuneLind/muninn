@@ -1,7 +1,7 @@
 /**
  * Overview (Home) section — the dashboard's landing view, rebuilt for the
  * dashboard-ux-w2 redesign:
- *   - a summary-tiles stat row (attention-border rule) replacing the emoji strip
+ *   - the number strip (summary-tiles.ts)
  *   - a two-column body: LEFT = Now (live runs + up-next) · Attention · Usage;
  *     RIGHT = a single Activity column (the former bottom drawer, folded in here
  *     with inline All/Chat/System/Errors filter chips)

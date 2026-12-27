@@ -1,7 +1,8 @@
 /**
  * Labels, table heads and marks are written as words. `text-transform: uppercase`
- * is left on the pages below, each with how often. The list only gets shorter: a
- * file with fewer needs its number lowered here, one with more is refused.
+ * and small capitals are left on the pages below, each with how often. The list
+ * only gets shorter: a file with fewer needs its number lowered here, one with
+ * more is refused.
  */
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -43,7 +44,7 @@ test("no more capitals than there were", async () => {
   const found: Record<string, number> = {};
   for await (const file of new Bun.Glob("**/*.ts").scan(VIEWS)) {
     if (file.endsWith(".test.ts")) continue;
-    const n = (await Bun.file(join(VIEWS, file)).text()).match(/text-transform:\s*uppercase/g)?.length;
+    const n = (await Bun.file(join(VIEWS, file)).text()).match(/text-transform\s*:\s*uppercase|font-variant(-caps)?\s*:[^;]*small-caps/g)?.length;
     if (n) found[file] = n;
   }
   expect(found).toEqual(LEFT);
