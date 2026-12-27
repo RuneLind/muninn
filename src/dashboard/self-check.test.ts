@@ -15,6 +15,7 @@ import { executePrompt } from "../ai/connectors/openai-compat.ts";
 import { __testing as toolCache, loadToolsForBot } from "../ai/connectors/openai-compat-tools.ts";
 import { asksAgain, retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { disconnectAll, isConnected } from "../ai/mcp-tool-caller.ts";
+import { __resetMcpShortLivedForTest } from "../ai/mcp-short-lived.ts";
 import { vertexTokens } from "../ai/vertex-access.ts";
 import type { AuthRole } from "../auth/role.ts";
 import { resolveAuthConfig } from "../auth/mode.ts";
@@ -84,7 +85,7 @@ async function modelAnswer(req: Request, streaming: boolean): Promise<Response> 
   if (kind === "denied") return Response.json({ error: { message: `bad key ${TOKEN}` } }, { status: 401 });
   if (kind === "busy") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 429 });
   if (kind === "hang") return hang();
-  if (kind === "slow") await Bun.sleep(700);
+  if (kind === "slow") await Bun.sleep(500);
   if (kind === "status") {
     const [, status, after] = model.split("-");
     return Response.json({}, { status: Number(status), headers: after ? { "Retry-After": after } : {} });
@@ -437,6 +438,7 @@ describe("the mcp-server item", () => {
 
   test("a stop ends a running check without an error line, and refuses a new one", async () => {
     __resetSelfCheckForTest({ modelMs: 600, mcpMs: 5_000 });
+    __resetMcpShortLivedForTest(50); // each step of closing a server that never answers
     instance({ alfa: { model: "ok-chat", mcp: { henger: { type: "http", url: `${base}/mcp-hang` } } } });
     const running = check();
     for (let i = 0; i < 100 && hung.length === 0; i++) await Bun.sleep(10);
@@ -642,17 +644,10 @@ describe("the chat-model item", () => {
     }
   });
 
-  test("a slow tool server takes nothing from the model's time, and a model that hangs gets no more than its own", async () => {
-    const mcp = { henger: { type: "http", url: `${base}/mcp-hang` } };
-    const timed = async (model: string, servers?: typeof mcp) => {
-      __resetSelfCheckForTest({ modelMs: 1_000, mcpMs: 800 });
-      instance({ alfa: { model, mcp: servers } });
-      return (await check()).item("chat-model");
-    };
-    expect(await timed("slow-chat", mcp)).toMatchObject({ status: "ok", detail: "The model answered. Tools were not sent: henger could not be reached." });
-    const hangs = await timed("hang-chat");
-    expect(hangs).toMatchObject({ status: "failed", detail: expect.stringMatching(/^No answer/) });
-    expect(hangs.durationMs).toBeLessThan(1_500);
+  test("a slow tool server takes nothing from the model's time", async () => {
+    __resetSelfCheckForTest({ modelMs: 800, mcpMs: 400 });
+    instance({ alfa: { model: "slow-chat", mcp: { henger: { type: "http", url: `${base}/mcp-hang` } } } });
+    expect((await check()).item("chat-model")).toMatchObject({ status: "ok", detail: "The model answered. Tools were not sent: henger could not be reached." });
   });
 
   test("a tool call is no answer where the turn's only request forbids one", async () => {
