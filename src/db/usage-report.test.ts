@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setupTestDb } from "../test/setup-db.ts";
+import { testTempDirSync } from "../test/temp-dir.ts";
 import { getDb } from "./client.ts";
 import { upsertFeedback, deleteFeedback } from "./message-feedback.ts";
 import { cleanupOldMessages } from "./chat-text-retention.ts";
@@ -13,7 +17,7 @@ import { formatResearchResultText } from "../ai/research-knowledge.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { HivemindMcpServer } from "../hivemind/mcp-server.ts";
-import { wikiGrepTool, wikiHistoryTool } from "../research/wiki-tools.ts";
+import { wikiGrepTool, wikiHistoryTool, wikiReadTool } from "../research/wiki-tools.ts";
 import { truncateOutput } from "../ai/truncate-output.ts";
 import type { ToolCall } from "../types.ts";
 
@@ -351,29 +355,30 @@ describe("tool outcomes", () => {
     } as never);
     const ran = { subQuestion: "q", durationMs: 1, resultCount: 0 };
     const threw = { ...ran, error: "timeout" };
-    const results: Record<string, [unknown, Partial<ToolCall>?, boolean?][]> = {
+    const [search, asked] = ["knowledge-search_knowledge", "research_knowledge"];
+    const results: Record<string, [raw: unknown, extra?: Partial<ToolCall>, capture?: boolean, tool?: string][]> = {
       failed: [
         [{ error: "Not connected to x" }], [{ error: { message: "tool execution failed" } }], [{ error: "" }],
-        [text("research_knowledge failed: timeout")], [text(research([threw, threw]))],
+        [text("research_knowledge failed: timeout")], [text(research([threw, threw])), {}, true, asked],
         [undefined, { output: undefined, unterminated: true }], ["<tool_use_error>File does not exist</tool_use_error>"],
       ],
       empty: [
         [text("")], [text(" []\n")], [{ content: [] }], [text('{"messages":[]}')], [text('{ "messages": [ ] }')],
-        [text("No results found for 'x' (low confidence).")], [text(research([ran, ran]))], [text(research([ran, threw]))],
-        [text("Ingen treff for «x» i fagwikien.")],
+        [text("No results found for 'x' (low confidence)."), {}, true, search], [text(research([ran, ran])), {}, true, asked], [text(research([ran, threw])), {}, true, asked],
+        [{ content: [], isError: false }], [undefined], [null], [{}], [text("null")], [text('""')], [text('{"next":"","items":[]}')], [text('{"results":[],"total":0}')], [text('{"items":[],"errors":0}')], [text('{"data":{"rows":[],"next":null},"more":false}')],
+        [text('{"query":"kai 4","results":[]}'), { input: '{"query":"kai 4"}' }],
       ],
       fine: [
-        [text("The word error is in this answer, and no results found for it.")], [text(`{"items":[],"errors":0}`)], [text("x".repeat(40_000))],
+        [text("The word error is in this answer, and no results found for it.")], [text("x".repeat(40_000))], [text('{"title":"Kai 4","tags":[]}')], [text('{"ok":true,"warnings":[]}')],
+        [text('{"rows":[0]}')], [text('{"imported":5,"failures":[]}')], [text('{"count":0}')], [text('{"a":[],"b":"\\u0000"}')], [text('{"a":[]')], [text('{"query":"kai 4","results":[]}')],
         [text('{"error":null}')], [text('{"error": null, "rows": 3}')], [text('{"error":false,"rows":3}')], [text('{"messages":["one"]}')],
-        [text("Ingen treff for hele teksten «lang periode». Sider med flest av ordene «lang»:\n- En side")],
       ],
       unknown: [[text("a result"), {}, false]],
     };
-    for (const [name, list] of Object.entries(results)) for (const r of list) await span(name, { ...(await call(...r)), offered: true });
+    for (const [name, list] of Object.entries(results)) for (const r of list) await span(r[3] ?? "t", { ...(await call(r[0], r[1], r[2])), toolName: r[3] ?? "t", offered: true }, name);
     const r = await getToolOutcomes(Date.now());
-    expect(Object.fromEntries(r.tools.map((t) => [t.tool, [t.calls, t.failed, t.empty, t.unknown]]))).toEqual({
-      failed: [7, 7, 0, 0], empty: [9, 0, 9, 0], fine: [8, 0, 0, 0], unknown: [1, 0, 0, 1],
-    });
+    const sums = Object.keys(results).map((name) => [name, (["calls", "failed", "empty", "unknown"] as const).map((k) => r.tools.reduce((n, t) => n + (t.botName === name ? t[k] : 0), 0))]);
+    expect(Object.fromEntries(sums)).toEqual({ failed: [7, 7, 0, 0], empty: [19, 0, 19, 0], fine: [14, 0, 0, 0], unknown: [1, 0, 0, 1] });
   });
 
   test("muninn's own tools' words for nothing are empty, as those tools write them", async () => {
@@ -383,6 +388,14 @@ describe("tool outcomes", () => {
     const wikis = [{ name: "harbour", root: "/nowhere" }] as never;
     await span("wiki_grep", { output: outputOf(await wikiGrepTool(wikis, { pattern: "x" }, { git } as never)) });
     await span("wiki_history", { output: outputOf(await wikiHistoryTool(wikis, { term: "x" }, { git } as never)) });
+    const root = testTempDirSync(join(tmpdir(), "usage-wiki-"));
+    writeFileSync(join(root, "empty.md"), "");
+    writeFileSync(join(root, "short.md"), "one line\n");
+    const tracked = { git: async () => ({ ok: true, exitCode: 0, stdout: "empty.md\0short.md\0", stderr: "" }) } as never;
+    const read = async (args: { path: string; offset?: number }) => outputOf(await wikiReadTool([{ name: "harbour", root }], args, tracked));
+    await span("wiki_read", { output: await read({ path: "empty.md" }) });
+    await span("wiki_read", { output: await read({ path: "short.md", offset: 9 }) });
+    await span("wiki_read", { output: await read({ path: "short.md" }) });
     const server = new HivemindMcpServer(0);
     server.registerBotClient("bot1", "ns", { botName: "bot1", namespace: "ns", listPeers: async () => [], sendMessage: () => true } as never);
     server.start();
@@ -396,7 +409,7 @@ describe("tool outcomes", () => {
       await server.stop();
     }
     const r = await getToolOutcomes(Date.now());
-    expect(Object.fromEntries(r.tools.map((t) => [t.tool, [t.failed, t.empty]]))).toEqual({ wiki_grep: [0, 1], wiki_history: [0, 1], list_peers: [0, 1] });
+    expect(Object.fromEntries(r.tools.map((t) => [t.tool, [t.calls, t.failed, t.empty]]))).toEqual({ wiki_grep: [1, 0, 1], wiki_history: [1, 0, 1], wiki_read: [3, 0, 2], list_peers: [1, 0, 1] });
   });
 
   test("a row is a bot and a tool; the name is shown only for a tool that was offered or has answered", async () => {

@@ -77,6 +77,7 @@ beforeAll(() => {
     `const s = new McpServer({ name: "stub", version: "1" });`,
     `s.tool("good", async () => ({ content: [{ type: "text", text: "fine" }] }));`,
     `s.tool("bad", async () => ({ isError: true, content: [{ type: "text", text: "the backend is down" }] }));`,
+    `s.tool("nothing", async () => ({ content: [] }));`,
     `await s.connect(new StdioServerTransport());`,
   ].join("\n"));
   writeFileSync(join(toolDir, ".mcp.json"), JSON.stringify({ mcpServers: { stub: { command: process.execPath, args: [join(toolDir, "server.ts")] } } }));
@@ -95,7 +96,8 @@ function claudeEvents(calls: [name: string, content: unknown, isError?: true][])
     { type: "result", subtype: "success", is_error: false, result: "done" },
   ];
 }
-const CLAUDE_CALLS: Parameters<typeof claudeEvents>[0] = [
+type ClaudeCalls = Parameters<typeof claudeEvents>[0];
+const CLAUDE_CALLS: ClaudeCalls = [
   ["mcp__stub__good", [{ type: "text", text: "fine" }]],
   ["mcp__stub__bad", "the backend is down\n\nThis tool's input schema was not in your prompt when you called it.", true],
   ["mcp__stub__bad", [{ type: "text", text: LONG }], true],
@@ -123,26 +125,25 @@ const COPILOT_EVENTS = [
   { type: "subagent.failed", data: { toolCallId: "s1", agentName: "verify", agentDisplayName: "Verify", error: "down" } },
 ];
 
-async function openaiCalls(name: string): Promise<ToolCall[]> {
-  const names = ["good", "bad", INVENTED];
+async function openaiCalls(name: string, names = ["good", "bad", INVENTED]): Promise<ToolCall[]> {
   upstream.script(
     { chunks: [{ choices: [{ delta: { tool_calls: names.map((n, index) => ({ index, id: `o${index}`, type: "function", function: { name: n, arguments: "{}" } })) } }] }, finishChunk("tool_calls")] },
     answerStep("done"),
   );
   return (await openaiCompat.executePrompt("p", config, bot(name, { dir: toolDir, baseUrl: upstream.baseUrl }), "s")).toolCalls!;
 }
-function cliCalls(): ToolCall[] {
+function cliCalls(calls = CLAUDE_CALLS): ToolCall[] {
   const parser = new StreamParser(0);
-  for (const e of claudeEvents(CLAUDE_CALLS)) parser.parseLine(JSON.stringify(e), 1);
+  for (const e of claudeEvents(calls)) parser.parseLine(JSON.stringify(e), 1);
   return parser.getResult().toolCalls!;
 }
-async function sdkCalls(): Promise<ToolCall[]> {
+async function sdkCalls(calls = CLAUDE_CALLS): Promise<ToolCall[]> {
   process.env.ANTHROPIC_API_KEY ??= "sk-ant-fake";
-  sdkEvents = claudeEvents(CLAUDE_CALLS);
+  sdkEvents = claudeEvents(calls);
   return (await claudeSdk.executePrompt("p", config, bot("b"))).toolCalls!;
 }
-async function copilotCalls(): Promise<ToolCall[]> {
-  copilotEvents = COPILOT_EVENTS;
+async function copilotCalls(events: unknown[] = COPILOT_EVENTS): Promise<ToolCall[]> {
+  copilotEvents = events;
   return (await copilotSdk.executePrompt("p", config, bot("b"))).toolCalls!;
 }
 
@@ -165,9 +166,9 @@ const outcomes = async () => Object.fromEntries((await getToolOutcomes(Date.now(
 describe("how a tool call ended, from each connector's own payload", () => {
   const claude = { "good (stub)": [1, 0], "bad (stub)": [2, 2], Read: [1, 1], null: [1, 1] };
   const cases: [string, () => ToolCall[] | Promise<ToolCall[]>, Record<string, number[]>][] = [
-    ["claude-cli", cliCalls, claude],
-    ["claude-sdk", sdkCalls, claude],
-    ["copilot-sdk", copilotCalls, { "stub-good": [1, 0], "stub-bad": [2, 2], view: [1, 1], Verify: [1, 1], null: [1, 1] }],
+    ["claude-cli", () => cliCalls(), claude],
+    ["claude-sdk", () => sdkCalls(), claude],
+    ["copilot-sdk", () => copilotCalls(), { "stub-good": [1, 0], "stub-bad": [2, 2], view: [1, 1], Verify: [1, 1], null: [1, 1] }],
     ["openai-compat", () => openaiCalls("seams"), { good: [1, 0], bad: [1, 1], null: [1, 1] }],
   ];
   for (const [name, calls, expected] of cases) {
@@ -186,6 +187,112 @@ describe("how a tool call ended, from each connector's own payload", () => {
     await store("bot1", pairToolEvents(events, 0, 2), true);
     // The second `bad`, `Read` and the invented one never ended; `Read` was never confirmed.
     expect(await outcomes()).toEqual({ "good (stub)": [1, 0], "bad (stub)": [2, 2], null: [2, 2] });
+  });
+});
+
+/** What a tool of huginn, yggdrasil, muninn or the fag wiki answers when it has nothing: tool, words, where they are written. */
+const NOTHING: [tool: string, said: string, source: string][] = [
+  ["search_knowledge", "No results found for 'kai 4' (low confidence).\n\n*No confident match — try: broader query: \"kai\"*", "huginn knowledge_api_mcp_adapter.py:165"],
+  ["list_collections", "No collections loaded.", "huginn knowledge_api_mcp_adapter.py:231"],
+  ["list_tags", "No tag data available.", "huginn knowledge_api_mcp_adapter.py:311"],
+  ["list_tags", "**harbour**: no tags\n**piers**: no tags", "huginn mcp_adapter/formatting.py:187"],
+  ["get_graph_node", "Node 'issue:X-1' not found in graph.", "huginn knowledge_api_mcp_adapter.py:97"],
+  ["get_graph_subtree", "Node 'epic:X-1' not found in graph.", "huginn knowledge_api_mcp_adapter.py:97"],
+  ["search_harbour", '{\n  "results": [],\n  "bestScore": 0.0,\n  "reranked": true,\n  "noConfidentResults": true\n}', "huginn main/core/search_response_formatter.py:367"],
+  ["symbol_context", "No symbol found matching: a.B.c", "yggdrasil src/mcp/server.ts:250"],
+  ["impact", "No symbol found matching: a.B.c", "yggdrasil src/mcp/server.ts:229"],
+  ["search_pattern", "No matches found for pattern: x.*y", "yggdrasil src/mcp/server.ts:670"],
+  ["search_pattern", "No indexed repositories found", "yggdrasil src/mcp/server.ts:560"],
+  ["list_files", 'No files found in repo "harbour" with the given filters', "yggdrasil src/mcp/server.ts:706"],
+  ["search", "[]", "yggdrasil src/mcp/server.ts:352"],
+  ["wiki_grep", 'No tracked file in "harbour" has a line matching "x".', "muninn src/research/wiki-tools.ts:80"],
+  ["wiki_history", 'No commit in "harbour" added or removed "x".', "muninn src/research/wiki-tools.ts:127"],
+  ["wiki_read", 'plans/kai.md (wiki "harbour") is empty: it has no lines.', "muninn src/research/wiki-tools.ts:107"],
+  ["wiki_read", "plans/kai.md has 3 line(s); offset 9 is past its end.", "muninn src/research/wiki-tools.ts:108"],
+  ["research_knowledge", "# Research summary\n\n1. kai 4\n\nNo results across 1 sub-question.", "muninn src/ai/research-knowledge.ts:335"],
+  ["list_peers", "No peers found (scope: namespace, joined namespaces=ns).", "muninn src/hivemind/mcp-server.ts:307"],
+  ["ask_peer", "[timed out] No reply within 5 s.", "muninn src/hivemind/mcp-server.ts:359"],
+  ["search_tools", "No tools available. No Serena code analysis servers are currently running.", "muninn src/serena/tool-proxy.ts:296"],
+  ["any_tool", '{"results":[],"total":0}', "any tool that answers in JSON"],
+  ["fagwiki_sok", "Ingen treff for «kai 4» i fagwikien.", "the fag wiki tool's search"],
+];
+/** huginn's failures, which it returns as ordinary text (knowledge_api_mcp_adapter.py:94-101, :123, :155-159). */
+const HUGINN_DOWN = [
+  "Knowledge API server is not running at http://localhost:8321. Start it with: uv run knowledge_api_server.py --collections <name>",
+  'API returned 500: {"detail":"x"}', "API returned 502: " + "<p>bad gateway</p>\n".repeat(1000), "Error calling Knowledge API: timed out",
+  "Knowledge graph not loaded on the server.", "Collection 'x' is not available. Available: harbour",
+];
+const UNAVAILABLE = "**Knowledge search is UNAVAILABLE — this is NOT an empty corpus.**\n\nAll 1 sub-search failed — see above.";
+const HUGINN_TOOLS = ["search_knowledge", "get_document", "get_notion_page", "list_collections", "list_tags", "get_graph_node", "get_graph_subtree"];
+
+describe("what a result says", () => {
+  const block = (text: string) => [{ type: "text", text }];
+  const sums = async () => (await getToolOutcomes(Date.now(), 7, 1000)).tools.reduce(([c, f, e, u], t) => [c! + t.calls, f! + t.failed, e! + t.empty, u! + t.unknown], [0, 0, 0, 0]);
+  /** One answer of one tool, by the name and in the shape each connector has it. */
+  const connectors: [string, (list: [tool: string, said: string][]) => ToolCall[] | Promise<ToolCall[]>][] = [
+    ["claude-cli", (l) => cliCalls(l.map(([t, said]) => [`mcp__some_server__${t}`, block(said)]))],
+    ["claude-sdk", (l) => sdkCalls(l.map(([t, said]) => [`mcp__some_server__${t}`, block(said)]))],
+    ["copilot-sdk", (l) => copilotCalls(l.flatMap(([t, said], i) => [start(`c${i}`, `some-server-${t}`, { mcpServerName: "some-server" }), done(`c${i}`, true, said)]))],
+  ];
+  /** The answers that are not read as `expected`: calls, failed, empty, unknown. Each has a bot of its own. */
+  const misread = async (calls: (typeof connectors)[number][1], list: [tool: string, said: string][], expected: number[]) => {
+    const made: ToolCall[][] = [];
+    for (const answer of list) made.push(await calls([answer]));
+    for (let i = 0; i < made.length; i += 20) await Promise.all(made.slice(i, i + 20).map((c, j) => store(String(i + j), c, true)));
+    const read = new Map((await getToolOutcomes(Date.now(), 7, 1000)).tools.map((t) => [t.botName, String([t.calls, t.failed, t.empty, t.unknown])]));
+    return list.filter((_, i) => read.get(String(i)) !== String(expected)).map(([tool, said]) => `${tool}: ${said.slice(0, 90)}`);
+  };
+
+  for (const [name, calls] of connectors) {
+    test(`${name}: every tool's own words for nothing are an empty result`, async () => {
+      expect(await misread(calls, NOTHING.map(([t, said]) => [t, said]), [1, 0, 1, 0])).toEqual([]);
+    });
+    test(`${name}: huginn's failures and a search that reached nothing are failed calls`, async () => {
+      const list = HUGINN_TOOLS.flatMap((t) => HUGINN_DOWN.map((said): [string, string] => [t, said]));
+      expect(await misread(calls, [...list, ["research_knowledge", `# Research summary\n\n1. kai 4\n\n${UNAVAILABLE}`]], [1, 1, 0, 0])).toEqual([]);
+    });
+    test(`${name}: a document that quotes one of those sentences is an answer`, async () => {
+      const quoted = [...NOTHING.map(([, said]) => said), ...HUGINN_DOWN, UNAVAILABLE, "(mcp__other__tool completed with no output)"].filter((said) => !/^(\[\]|\{)/.test(said));
+      const list = quoted.flatMap((said): [string, string][] => [
+        ["read_page", said], ["read_page", `${said}\nThat is what the log said.`], // line 1, as a tool without a heading gives it
+        ["get_document", `# Harbour notes\n\n${said}`], ["get_document", `# Harbour notes\n${said}\nThat is what the log said.`],
+        ["search_knowledge", `## Harbour notes (80.0% relevant)\n\n${said}`], ["search_harbour", `## Harbour notes\n${said}`],
+        ["wiki_read", `notes.md (wiki "harbour"), lines 1–2 of 2:\n1  x\n2  ${said}`], ["list_files", `{"files":["a"]}\n${said}`],
+        ["research_knowledge", `# Research summary\n\n1. kai 4\n\n## Results (1 unique documents)\n\n### [harbour] Notes\nrelevance: 0.800\n\n${said}\n`],
+      ]);
+      const named = NOTHING.map(([t, said]): [string, string] => ["read_page", `${t}\n${said}`]); // the tool's name on the line before
+      const json: [string, string][] = [["search_harbour", '{\n  "results": [],\n  "graph_answer": "Kai 4 is a pier"\n}'], ["read_page", '{\n  "results": [],\n  "title": "Kai 4"\n}']];
+      expect(await misread(calls, [...list, ...named, ...json], [1, 0, 0, 0])).toEqual([]);
+    });
+  }
+
+  test("the search that names pages though the whole text has no hit is an answer", async () => {
+    await store("bot1", cliCalls([["mcp__wiki__fagwiki_sok", block("Ingen treff for hele teksten «lang kai». Sider med flest av ordene «lang»:\n\nEn side")]]), true);
+    expect(await sums()).toEqual([1, 0, 0, 0]);
+  });
+
+  // The real CLI and Agent SDK write «(<tool> completed with no output)» for a result without text (2.1.358).
+  const none = (t: string, content?: unknown): ClaudeCalls[number] => [t, content];
+  const claudeNone: ClaudeCalls = [none("mcp__stub__good"), none("mcp__stub__good", null), none("mcp__stub__good", []), none("mcp__stub__good", block("")), none("mcp__stub__good", "(mcp__stub__good completed with no output)")];
+  const cases: [string, () => ToolCall[] | Promise<ToolCall[]>, number][] = [
+    ["claude-cli", () => cliCalls(claudeNone), 5],
+    ["claude-sdk", () => sdkCalls(claudeNone), 5],
+    ["copilot-sdk", () => copilotCalls([start("c0", "stub-good", { mcpServerName: "stub" }), { type: "tool.execution_complete", data: { toolCallId: "c0", success: true } }, start("c1", "stub-good", { mcpServerName: "stub" }), done("c1", true, "")]), 2],
+    ["openai-compat", () => openaiCalls("seams", ["nothing"]), 1],
+  ];
+  for (const [name, calls, n] of cases) {
+    test(`${name}: a call that returned nothing is empty; with results not stored nobody knows`, async () => {
+      await store("bot1", await calls(), true);
+      expect(await sums()).toEqual([n, 0, n, 0]);
+      await getDb()`DELETE FROM traces`;
+      await store("bot1", await calls(), false);
+      expect(await sums()).toEqual([n, 0, 0, n]);
+    });
+  }
+
+  test("a subagent's result is not in its span, so nobody knows", async () => {
+    await store("bot1", await copilotCalls([{ type: "subagent.started", data: { toolCallId: "s1", agentName: "verify", agentDisplayName: "Verify", agentDescription: "d" } }, { type: "subagent.completed", data: { toolCallId: "s1", agentName: "verify", agentDisplayName: "Verify" } }]), true);
+    expect(await sums()).toEqual([1, 0, 0, 1]);
   });
 });
 

@@ -286,10 +286,54 @@ export interface ToolOutcomesReport {
   tools: ToolOutcome[];
 }
 
-/** The first words of an answer that says there is nothing: huginn's search, the
- *  fag wiki search (whose "Ingen treff for hele teksten" goes on to list pages),
- *  wiki_grep, wiki_history and list_peers. */
-const NOTHING_FOUND = `(^|\\n)\\s*(No results found for |Ingen treff for (?!hele teksten))|^\\s*(No tracked file in "|No commit in "|No peers found \\()`;
+/** The start of an answer that says there is nothing, by the tool that gives it, so a document
+ *  that quotes the sentence is no empty result. Where each is written: `usage-seams-db.test.ts`. */
+const NOTHING_FOUND: [tool: string, start: string][] = [
+  // huginn; `search_<collection>` is its one tool per collection
+  ["search_knowledge", "No results found for '"],
+  ["list_collections", "No collections loaded\\."],
+  ["list_tags", "(No tag data available\\.|(\\*\\*[^\\n]+\\*\\*: no tags\\s*)+$)"],
+  ["get_graph_node|get_graph_subtree", "Node '[^\\n]*' not found in graph\\."],
+  ["search_\\w+", `\\{\\s*"results": \\[\\](?!.*"graph_answer")`],
+  // yggdrasil
+  ["symbol_context|impact", "No symbol found matching: "],
+  ["search_pattern", "(No matches found for pattern: |No indexed repositories found)"],
+  ["list_files", `No files found in repo "`],
+  // muninn
+  ["wiki_grep", `No tracked file in "`],
+  ["wiki_history", `No commit in "`],
+  ["wiki_read", "[^\\n]*( is empty: it has no lines|; offset \\d+ is past its end)\\."],
+  ["list_peers", "No peers found \\("],
+  ["ask_peer", "\\[timed out\\] "],
+  ["search_tools", "No tools available\\."],
+  // the fag wiki's search; its "Ingen treff for hele teksten" goes on to list pages
+  ["fagwiki_sok", "Ingen treff for «"],
+];
+/** huginn's failures, which come as ordinary text. */
+const SAID_FAILED: typeof NOTHING_FOUND = [[
+  "search_knowledge|get_document|get_notion_page|list_collections|list_tags|get_graph_node|get_graph_subtree",
+  "(Knowledge API server is not running at |API returned \\d{3}: |Error calling Knowledge API: |Knowledge graph not loaded on the server\\.|Collection '[^\\n]*' is not available\\. Available: )",
+]];
+/** How `research_knowledge` ends when it has nothing, and when every search failed. With hits its text ends in a newline. */
+const RESEARCH_NOTHING: typeof NOTHING_FOUND = [["research_knowledge", ".*\\n(No results across \\d+ [^\\n]*|\\*\\*No results, [^\\n]*\\n\\n[^\\n]*)$"]];
+const RESEARCH_FAILED: typeof NOTHING_FOUND = [["research_knowledge", ".*\\n\\*\\*Knowledge search is UNAVAILABLE[^\\n]*\\n\\n[^\\n]*$"]];
+/** Matches a tool's name, with the server's before it as each connector writes it (`isToolNamed`), a newline and its text. */
+const says = (list: typeof NOTHING_FOUND) => `^(\\S*(__|-))?(${list.map(([tool, start]) => `(${tool})\\n\\s*${start}`).join("|")})`;
+
+/** What the Agent SDK's text blocks and `truncateOutput` put before a text, which is JSON-escaped then. */
+const ENVELOPE = `^(\\[\\{"type":"text","text":"|\\{"_truncated":true,"_originalBytes":\\d+,"head":"(\\[\\{\\\\"type\\\\":\\\\"text\\\\",\\\\"text\\\\":\\\\")?)`;
+/** How much of a result is read; a longer one is cut, and is then no JSON. */
+const SAID_MAX = 4000;
+/** The part `text` of the stored result `a.output` as the tool wrote it. */
+const asSaid = (sql: Sql, text: ReturnType<Sql>) => sql`CASE WHEN a.output ~ ${ENVELOPE}
+  THEN replace(replace(replace(regexp_replace(regexp_replace(${text}, ${ENVELOPE}, ''), '"\\}\\]?$', ''), '\\n', chr(10)), '\\"', '"'), '\\\\', '\\') ELSE ${text} END`;
+/** Whether the JSON object `said` has an empty list and nothing else: only empty values, zeros, false, and what the call itself sent. */
+const onlyEmptyLists = (sql: Sql) => sql`CASE WHEN said ~ '^\\s*\\{' AND pg_input_is_valid(said, 'jsonb') THEN
+  jsonb_path_exists(said::jsonb, 'strict $.** ? (@.type() == "array")') AND NOT EXISTS (
+    SELECT 1 FROM jsonb_path_query(said::jsonb, 'strict $.**') v
+    WHERE CASE jsonb_typeof(v) WHEN 'array' THEN jsonb_array_length(v) > 0 WHEN 'number' THEN v <> '0' WHEN 'boolean' THEN v <> 'false'
+               WHEN 'string' THEN v <> '""' AND strpos(coalesce(input, ''), v::text) = 0 ELSE false END)
+  ELSE false END`;
 
 /** The text of a failed call in a row without the connector's word, also inside `truncateOutput`'s
  *  envelope. Every connector's words for an unknown tool are among them. */
@@ -298,24 +342,27 @@ const FAILED_TEXT = `^\\s*(\\{"_truncated":true,"_originalBytes":\\d+,"head":")?
 /** Tool calls per bot and tool from the stored trace spans, most failed or empty
  *  first. The connector's word on the span (`isError`, `attachToolSpans`) goes first,
  *  the result's text only where there is none (a row from before it was stored). The
- *  exception is muninn's own sentence for a search whose every part failed, which is no
- *  error to the connector. One `jsonb_to_record` per span: an operator per field
- *  unpacks the stored output each time (5.4 s against 0.5 s on 12,000 calls). */
+ *  exception is the failures huginn and `research_knowledge` return as ordinary text. One
+ *  `jsonb_to_record` per span: an operator per field unpacks the stored output each time
+ *  (5.4 s against 0.5 s on 12,000 calls). */
 export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Promise<ToolOutcomesReport> {
   const since = new Date(nowMs - days * 86_400_000);
   return withStatementTimeout(BOUND, async (sql) => {
     const rows = await sql`
       WITH calls AS MATERIALIZED (
-        SELECT bot_name, name, created_at, a.unterminated, a."isError" AS is_error, a.offered,
-               length(a.output) AS size, left(a.output, 500) AS head, right(a.output, 500) AS tail
-        FROM traces, LATERAL jsonb_to_record(attributes) AS a("toolName" text, unterminated boolean, "isError" boolean, offered boolean, output text)
+        SELECT bot_name, name, created_at, a."toolName" AS tool, a.input, a.unterminated, a."isError" AS is_error, a.offered,
+               length(a.output) AS size, left(a.output, 500) AS head,
+               ${asSaid(sql, sql`left(a.output, ${SAID_MAX})`)} AS said, ${asSaid(sql, sql`right(a.output, 500)`)} AS tail
+        FROM traces, LATERAL jsonb_to_record(attributes) AS a("toolName" text, input text, unterminated boolean, "isError" boolean, offered boolean, output text)
         WHERE created_at >= ${since} AND parent_id IS NOT NULL AND a."toolName" IS NOT NULL
       ), judged AS MATERIALIZED (
         SELECT bot_name, name, offered, is_error, CASE
-          WHEN unterminated OR is_error OR tail LIKE '%**Knowledge search is UNAVAILABLE%' OR (is_error IS NULL AND head ~ ${FAILED_TEXT}) THEN 'failed'
+          WHEN unterminated OR is_error OR (is_error IS NULL AND head ~ ${FAILED_TEXT})
+            OR tool || chr(10) || said ~ ${says(SAID_FAILED)} OR tool || chr(10) || tail ~ ${says(RESEARCH_FAILED)} THEN 'failed'
           WHEN size IS NULL THEN 'unknown'
-          WHEN size < 60 AND regexp_replace(head, '\\s', '', 'g') ~ '^(|\\[\\]|\\{\\}|null|""|\\{"\\w+":\\[\\]\\})$'
-            OR head ~ ${NOTHING_FOUND} OR tail ~ '\\n(No results across \\d|\\*\\*No results, )' THEN 'empty'
+          WHEN said ~ '^\\s*(\\[\\s*\\]|\\{\\s*\\}|null|"")?\\s*$' OR said = '(' || tool || ' completed with no output)'
+            OR tool || chr(10) || said ~ ${says(NOTHING_FOUND)} OR tool || chr(10) || tail ~ ${says(RESEARCH_NOTHING)}
+            OR ${onlyEmptyLists(sql)} THEN 'empty'
           ELSE 'answered' END AS outcome
         FROM calls
       ), known AS (

@@ -84,7 +84,8 @@ export interface RecordedToolSpan {
 export function recordToolSpan(args: RecordToolSpanArgs): RecordedToolSpan {
   const displayName = formatToolDisplayName(args.name);
   const processed = processMcpToolResult(args.rawResult);
-  const truncated = truncateOutput(processed.cleanedText);
+  // "" and not undefined: the tool answered, with nothing. `/usage` tells it from a result that is not stored.
+  const truncated = args.rawResult == null ? "" : truncateOutput(processed.cleanedText);
 
   // Fire-and-forget, and deliberately BEFORE truncation: a large result set is
   // cut mid-block by `truncateOutput`, and the tail of it is exactly the hits a

@@ -352,6 +352,7 @@ describe("what a number may claim", () => {
     const tool = (tool: string | null, botName: string | null, calls: number, failed: number, empty: number, unknown: number, unjudged: number) => ({ tool, botName, calls, failed, empty, unknown, unjudged });
     const html = render({ tools: { from: "2026-12-21", total: 6, tools: [tool("a", "bot1", 3, 0, 2, 1, 1), tool("b", null, 2, 0, 0, 2, 2), tool("c", "bot1", 3, 1, 0, 2, 0), tool("d", "bot1", 1, 1, 0, 0, 0), tool("e", "bot1", 2, 0, 0, 2, 0), tool(null, "bot1", 1, 0, 0, 0, 0)] } });
     expect(cells(html, "tools")).toEqual(["a|bot1|3|0|2|1|", "b|none|2|no data|no data|2|", "c|bot1|3|1|no data|2|", "d|bot1|1|1|0|0|", "e|bot1|2|0|no data|2|", "a name that may be no tool|bot1|1|0|0|0|"]);
+    expect(html).toContain("A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows.");
     expect(html).toContain("The oldest call here is from 21 Dec.");
   });
 

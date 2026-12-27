@@ -309,7 +309,7 @@ export class StreamParser {
         // `research/thread-citations.ts`.
         captureKnowledgeToolCitations(this.botName, pending.name, citationText, this.turn);
       } else {
-        pending.output = truncateOutput(raw);
+        pending.output = raw === undefined ? "" : truncateOutput(raw); // as `recordToolSpan`
       }
       this.pendingTools.splice(idx, 1);
       this.pushResolved(pending, timestamp);

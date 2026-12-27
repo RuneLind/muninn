@@ -106,7 +106,7 @@ function toolsSection(r: UsageReport): string {
   const t = r.tools;
   const reach = t?.from ? ` The oldest call here is from ${escHtml(shortDay(noon(t.from)))}.` : "";
   const more = t && t.total > t.tools.length ? ` The ${num(t.tools.length)} rows with most failed or empty calls are shown, of ${num(t.total)}.` : "";
-  const note = `The last ${count(Math.min(7, r.traceDays), "day")}, in chat and in background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing here. A tool that reports an error only in the words of its answer counts as answered. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name.${reach}${more}`;
+  const note = `The last ${count(Math.min(7, r.traceDays), "day")}, in chat and in background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing here. A tool that says only in words that it failed or found nothing counts as answered, unless they are the words of a tool this page knows. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name.${reach}${more}`;
   const n = (value: number, cls = "") => `<span class="us-num${value > 0 ? cls : ""}">${num(value)}</span>`;
   const body = !t ? UNREAD
     : t.tools.length === 0 ? `<p class="us-empty">No tool calls are stored for this period.</p>`

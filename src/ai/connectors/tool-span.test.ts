@@ -71,8 +71,8 @@ test("rounds fractional timings and clamps via Math.round", () => {
   });
   expect(toolCall.durationMs).toBe(Math.round(150.2 - 100.6));
   expect(toolCall.startOffsetMs).toBe(Math.round(100.6 - 50.1));
-  // A null/undefined tool result yields no output and no outputSize.
-  expect(toolCall.output).toBeUndefined();
+  // A tool that returned nothing: an empty output, not a missing one.
+  expect(toolCall.output).toBe("");
 });
 
 test("pointer-mode trace fields are forwarded onto the span", async () => {
