@@ -97,7 +97,7 @@ export function overviewSectionStyles(): string {
     .attn-dot.warning { background: var(--status-warning); }
     .attn-dot.info    { background: var(--accent); }
     .attn-dot.error   { background: var(--status-error); }
-    .attn-text { color: var(--text-tertiary); flex: 1; min-width: 0; }
+    .attn-text { color: var(--text-tertiary); flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .attn-times { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .attn-action { font-size: 11.5px; color: var(--accent-light); text-decoration: none; flex-shrink: 0; }
     .attn-action:hover { text-decoration: underline; color: var(--accent); }

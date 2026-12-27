@@ -121,14 +121,16 @@ describe("getRecentAgentTraces", () => {
 });
 
 describe("getFailedRuns", () => {
-  test("counts a bot's failed runs of each kind, the last to fail first", async () => {
+  async function saveRun(span: Parameters<typeof saveSpan>[0], status: string, startedAt: Date, botName: string) {
+    await saveSpan({ ...span, botName, startedAt });
+    await getDb()`UPDATE traces SET status = ${status}, created_at = ${startedAt} WHERE id = ${span.id}`;
+  }
+
+  test("counts a bot's failed runs of each kind, the one started last first", async () => {
     const harbour = `failed-${crypto.randomUUID()}`;
     const meadow = `failed-${crypto.randomUUID()}`;
-    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
-    async function save(span: Parameters<typeof saveSpan>[0], status = "error", minutes = 1, botName = harbour) {
-      await saveSpan({ ...span, botName, startedAt: at(minutes) });
-      await getDb()`UPDATE traces SET status = ${status}, created_at = ${at(minutes)} WHERE id = ${span.id}`;
-    }
+    const save = (span: Parameters<typeof saveSpan>[0], status = "error", minutes = 1, botName = harbour) =>
+      saveRun(span, status, new Date(Date.now() - minutes * 60_000), botName);
     const newestChat = chatRoot("web_message");
     const email = watcherChild("email");
     const other = chatRoot("web_message");
@@ -155,6 +157,45 @@ describe("getFailedRuns", () => {
     ]);
     expect(Math.round((Date.now() - (await rows())[2]!.lastAt) / 60_000)).toBe(20);
     expect((await rows(48)).map((r) => r.times)).toEqual([1, 1, 4]);
+  });
+
+  test("watchers of one type are counted each under its own name, and those without one together", async () => {
+    const bot = `failed-${crypto.randomUUID()}`;
+    const save = (span: Parameters<typeof saveSpan>[0], minutes: number) => saveRun(span, "error", new Date(Date.now() - minutes * 60_000), bot);
+    await save(watcherChild("x", { watcherName: "Harbour news" }), 1);
+    await save(watcherChild("x", { watcherName: "Harbour news" }), 5);
+    await save(watcherChild("x", { watcherName: "Meadow news" }), 2);
+    await save(watcherChild("x"), 3);
+    // A chat turn is one kind whatever its attributes hold.
+    await save(chatRoot("web_message", { attributes: { watcherName: "Harbour news" } }), 4);
+    await save(chatRoot("web_message"), 6);
+
+    const rows = (await getFailedRuns()).filter((r) => r.botName === bot);
+    expect(rows.map((r) => [r.kind, r.watcherName, r.times])).toEqual([
+      ["watcher:x", "Harbour news", 2],
+      ["watcher:x", "Meadow news", 1],
+      ["watcher:x", null, 1],
+      ["chat", null, 2],
+    ]);
+  });
+
+  test("runs started in the same millisecond come by kind, then watcher, then bot", async () => {
+    const run = crypto.randomUUID();
+    const now = new Date();
+    const expected: [kind: string, watcherName: string | null, botName: string][] = [];
+    for (const [kind, name] of [["chat", null], ["watcher:a", null], ["watcher:b", null], ["watcher:c", "Harbour"], ["watcher:c", "Meadow"], ["watcher:c", null]] as const) {
+      for (const bot of ["harbour", "meadow"]) expected.push([kind, name, `${bot}-${run}`]);
+    }
+    for (const [kind, name, bot] of expected) {
+      const span = kind === "chat" ? chatRoot("web_message") : watcherChild(kind.slice("watcher:".length), name ? { watcherName: name } : {});
+      await saveRun(span, "error", now, bot);
+    }
+    // One that started later but stands last by its kind: rows already in order would come out as they are.
+    const later = `harbour-${run}`;
+    await saveRun(watcherChild("z"), "error", new Date(now.getTime() + 1), later);
+
+    const rows = (await getFailedRuns()).filter((r) => r.botName?.endsWith(run));
+    expect(rows.map((r) => [r.kind, r.watcherName, r.botName])).toEqual([["watcher:z", null, later], ...expected]);
   });
 });
 

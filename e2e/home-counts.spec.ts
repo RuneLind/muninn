@@ -634,6 +634,18 @@ test("an equal warning stands once with how many times, whole on a phone and no 
       seen: [box.left + 1, box.right - 1].map((x) => document.elementFromPoint(x, y) === el),
     };
   })).toEqual({ lines: 1, inside: true, seen: [true, true] });
+
+  // A name with no break in it wraps inside its own box, short of the link.
+  items = [failure(`Watcher "${"m".repeat(40)}" (e2ehomeharbour) failed`)];
+  await page.reload();
+  await expect(lines.locator(".attn-text")).toHaveText([items[0]!.text]);
+  expect(await lines.evaluate((row) => {
+    const text = row.querySelector<HTMLElement>(".attn-text")!;
+    return {
+      wider: text.scrollWidth > text.clientWidth,
+      clear: text.getBoundingClientRect().right <= row.querySelector(".attn-action")!.getBoundingClientRect().left,
+    };
+  })).toEqual({ wider: false, clear: true });
 });
 
 test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {

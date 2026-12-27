@@ -32,7 +32,7 @@ function watcher(over: Partial<Watcher> = {}): Watcher {
 }
 
 function failed(over: Partial<FailedRunsRow> = {}): FailedRunsRow {
-  return { kind: "chat", botName: "harbour", times: 1, traceId: "t1", lastAt: NOW - HOUR, ...over };
+  return { kind: "chat", watcherName: null, botName: "harbour", times: 1, traceId: "t1", lastAt: NOW - HOUR, ...over };
 }
 
 function deps(over: Partial<AttentionDeps> = {}): AttentionDeps {
@@ -131,7 +131,17 @@ test("equal failures are one item with how many times, linked to the newest trac
   ]);
 });
 
-test("at most five failures are listed, the last to fail first", async () => {
+test("a failed watcher is named as the late one is, and by its type when its run carries no name", async () => {
+  const { items } = await assembleAttention(
+    deps({
+      getFailedRuns: async () => [failed({ kind: "watcher:x", watcherName: "Harbour news" }), failed({ kind: "watcher:x" })],
+    }),
+    NOW,
+  );
+  expect(items.map((i) => i.text)).toEqual(['Watcher "Harbour news" (harbour) failed', "Watcher x (harbour) failed"]);
+});
+
+test("at most five failures are listed, in the order they came", async () => {
   const rows = [1, 2, 3, 4, 5, 6].map((n) => failed({ kind: `watcher:w${n}`, traceId: `t${n}` }));
   const { items } = await assembleAttention(deps({ getFailedRuns: async () => rows }), NOW);
   expect(items.map((i) => i.actionHref)).toEqual(["/traces#t1", "/traces#t2", "/traces#t3", "/traces#t4", "/traces#t5"]);

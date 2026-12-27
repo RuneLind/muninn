@@ -10,9 +10,10 @@
  *   1. Stale watchers      — an enabled watcher that should have run but hasn't.
  *   2. Gardener drafts     — pending `wiki_proposals` awaiting the review gate.
  *   3. Failed recent runs  — trace-sourced chat/watcher spans with a non-ok
- *                            status in the last 24h, one item per kind and bot
- *                            with how many times (the only Recent source that
- *                            carries a real status — ring/extractor rows don't).
+ *                            status in the last 24h, one item per kind,
+ *                            watcher and bot with how many times (the only
+ *                            Recent source that carries a real status —
+ *                            ring/extractor rows don't).
  */
 
 import type { Watcher } from "../types.ts";
@@ -54,7 +55,7 @@ export interface AttentionDeps {
    *  (consolidation-gardener `synthesis` proposals — keyed by wiki_name, invisible
    *  to the bot-keyed `getDraftCounts`). Surfaced with a `?wiki=` review link. */
   getWikiDraftCounts: () => Promise<{ wiki: string; count: number }[]>;
-  /** Failed runs of the last 24 hours by kind and bot, the last to fail first. */
+  /** Failed runs of the last 24 hours by kind, watcher and bot, the one started last first. */
   getFailedRuns: () => Promise<FailedRunsRow[]>;
 }
 
@@ -127,8 +128,9 @@ function coarseAge(ms: number): string {
   return `${Math.round(hrs / 24)}d`;
 }
 
-/** Humanize a failed run's kind into a run label (mirror of `traceToRecent`). */
-function failedRunLabel(kind: string): string {
+/** Humanize a failed run into a run label. */
+function failedRunLabel({ kind, watcherName }: FailedRunsRow): string {
+  if (watcherName) return `Watcher "${watcherName}"`;
   if (kind.startsWith("watcher:")) return `Watcher ${kind.slice("watcher:".length)}`;
   return "Chat turn";
 }
@@ -215,7 +217,7 @@ export async function assembleAttention(
     items.push({
       kind: "failed_run",
       tone: "error",
-      text: `${failedRunLabel(f.kind)}${f.botName ? ` (${f.botName})` : ""} failed`,
+      text: `${failedRunLabel(f)}${f.botName ? ` (${f.botName})` : ""} failed`,
       ...(f.times > 1 ? { times: f.times } : {}),
       actionLabel: "Trace →",
       actionHref: `/traces#${f.traceId}`,
