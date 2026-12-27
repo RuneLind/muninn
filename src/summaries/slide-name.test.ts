@@ -4,7 +4,7 @@ import { buildSlideIndex, indexSlide } from "./slide-search.ts";
 import type { SlideLine } from "./slide-text.ts";
 
 const WORDS = wordsOf(
-  "Loading the harbour crane at night. How a crane works, how high it lifts and which ropes it needs. Winch and wind tables. Captain's log. Open file view search. GPUs in ports. Seven plans for busy quays, per crane. Is that com md x",
+  "Loading the harbour crane at night. How a crane works, how high it lifts and which ropes it needs. Winch and wind tables. Captain's log. Open file view search. GPUs in ports. Seven plans for busy quays, per crane. Is that com md x. What I load as I work. Hva skjer i havnen i dag",
 );
 const known = (word: string) => WORDS.has(word);
 /** Text, top and height; the rest is as wide as it needs to be. */
@@ -12,6 +12,8 @@ const line = (text: string, top: number, height: number, left = 100): SlideLine 
 const body = [500, 550, 600, 650, 700].map((top) => line("ropes and winches", top, 20));
 /** The name of a slide with this as its large text at the top, above small text. */
 const headline = (text: string) => slideName([line(text, 100, 50), ...body], known);
+/** A slide of so many lines in one size. With five or fewer the upper one is its headline. */
+const inOneSize = (lines: number) => [line("Loading the crane", 100, 34), ...Array.from({ length: lines - 1 }, (_, i) => line("ropes and winches", 500 + i * 60, 34))];
 
 describe("a line that reads as a headline", () => {
   test.each([
@@ -40,6 +42,8 @@ describe("a line that reads as a headline", () => {
     "Crane 2.125 works at night",
     "Open file at night",
     "Loading crane x at night",
+    "What I load as I work",
+    "Hva skjer i havnen i dag",
   ])("%s", (text) => expect(headline(text)).toBe(text));
 
   test("a heading's sign from a file is not part of the name", () => expect(headline("## Loading the crane")).toBe("Loading the crane"));
@@ -76,6 +80,7 @@ describe("a line that does not", () => {
     ["a window's menu", "File View Search crane"],
     ["a word nobody says", "Loading the harbuor crane"],
     ["loose letters", "Loading crane x x"],
+    ["a letter nobody says", "Loading crane q at night"],
     ["only short words but one", "Is it a crane"],
   ])("%s", (_, text) => expect(headline(text)).toBe(""));
 
@@ -97,8 +102,7 @@ describe("which line", () => {
     expect(slideName([line("Loading the crane", 100, 25), ...body], known)).toBe("");
     expect(slideName([line("Loading the crane", 100, 26), ...body], known)).toBe("Loading the crane");
     expect(slideName([line("Loading the crane", 100, 33)], known)).toBe("");
-    const all = (lines: number) => slideName([line("Loading the crane", 100, 34), ...Array.from({ length: lines - 1 }, (_, i) => line("ropes and winches", 500 + i * 60, 34))], known);
-    expect([1, 5, 6].map(all)).toEqual(["Loading the crane", "Loading the crane", ""]);
+    expect([1, 5, 6].map((lines) => slideName(inOneSize(lines), known))).toEqual(["Loading the crane", "Loading the crane", ""]);
   });
 
   test("small text is none, however small the rest is", () => {
@@ -115,10 +119,12 @@ describe("which line", () => {
     expect(slideName([line("Winch and wind", 250, 50), line("Loading the crane", 100, 45), ...body], known)).toBe("Loading the crane");
   });
 
-  test("an upright label is none, however high it stands", () => {
+  test("an upright label is none, however high it stands, and counts neither for the size of the rest nor for the number of lines", () => {
     const upright: SlideLine = ["Winch and wind", 20, 100, 12, 400];
     expect(slideName([upright, line("Loading the crane", 60, 50), ...body], known)).toBe("Loading the crane");
     expect(slideName([upright, ...body], known)).toBe("");
+    expect(slideName([...Array<SlideLine>(6).fill(upright), line("Loading the crane", 60, 50), ...body], known)).toBe("Loading the crane");
+    expect(slideName([upright, ...inOneSize(5)], known)).toBe("Loading the crane");
   });
 
   test("it goes on over the lines right below, three at most", () => {
@@ -200,8 +206,9 @@ describe("a site's own label", () => {
     expect([...labels]).toEqual([]);
   });
 
-  test("is a whole line, large and in the upper half", () => {
-    for (const other of [line(`${LABEL} works`, 60, 50), line(LABEL, 60, 23), line(LABEL, 460, 50)]) expect(named([label, ...body], [other])).toBe(LABEL);
+  test("is a whole line, large, level and in the upper half", () => {
+    const upright: SlideLine = [LABEL, 20, 100, 12, 400];
+    for (const other of [line(`${LABEL} works`, 60, 50), line(LABEL, 60, 23), upright, line(LABEL, 460, 50)]) expect(named([label, ...body], [other])).toBe(LABEL);
   });
 
   test("is no part of the headline above it, and does not leave that unfinished", () => {
@@ -211,11 +218,12 @@ describe("a site's own label", () => {
     expect(under(220, 100, line("Loading the", 100, 50), line("crane works", 160, 50))).toBe("Loading the crane works");
   });
 
-  test("still counts for how large the other text is", () => {
+  test("still counts for how large the other text is, and for the number of lines", () => {
     const labels = [60, 110, 160, 210].map((top) => line(LABEL, top, 40));
     const text = [line("Loading the crane", 300, 30), ...body.slice(0, 2)];
     expect(named(text)).toBe("Loading the crane");
     expect(named([...labels, ...text])).toBe("");
+    expect([named(inOneSize(5)), named([line(LABEL, 40, 34), ...inOneSize(5)])]).toEqual(["Loading the crane", ""]);
   });
 });
 

@@ -184,6 +184,14 @@ describe("one video", () => {
     expect((await titled.load())!.slides[0]!.name).toBe("Zorble lifts");
   });
 
+  test("a large line that stands on slides of four videos is a site's own label, and no name", async () => {
+    const named = async (videos: number) => {
+      const index = buildSlideIndex([ID, "b", "c", "d"].slice(0, videos).map((id) => ({ source: "youtube", id, slides: [indexSlide(65, [["Zorble lifts", 100, 100, 400, 60]])] })));
+      return (await setup({ slideIndex: async () => index }).load())!.slides[0]!.name;
+    };
+    expect([await named(3), await named(4)]).toEqual(["Zorble lifts", ""]);
+  });
+
   test("the author is the list's, else the document's, without spaces around it", async () => {
     const document = async () => ({ text: TEXT, metadata: { author: " A. Author " } });
     expect((await setup({ document }).load())!.author).toBe("A. Author");

@@ -15,7 +15,7 @@ const LEADS_ON = new Set(
 const MENU = new Set(
   "file edit view history bookmarks window help tools insert format profiles tab tabs go run terminal selection settings home search share chat post posts new open close save menu options preferences navigate code build debug".split(" "),
 );
-/** What stands on slides of so many videos is common: a word is then a real one, and a whole large line is a site's own label. */
+/** What stands on slides of so many videos is common: a word is then a real one, and a whole large line counts as a site's own label. A few of those are a chart's title that several videos show. */
 const COMMON_FROM = 4;
 const MAX_NAME = 100;
 const MAX_LINES = 3;
@@ -36,6 +36,8 @@ const count = (text: string, sign: RegExp) => text.match(sign)?.length ?? 0;
 /** The words of a saved document, each as {@link slideName} looks it up. */
 export const wordsOf = (text: string): ReadonlySet<string> => new Set(wordsIn(text).flat());
 
+/** An upright label on a chart is high only because it stands. */
+const level = (lines: readonly SlideLine[]) => lines.filter((line) => !isTurned(line));
 /** Where a headline can begin: in large text, in the upper half. */
 const isHigh = ([, , top, , height]: SlideLine) => top < 460 && height >= 24;
 const labelOf = ([text]: SlideLine) => fold(text).text;
@@ -59,7 +61,7 @@ export function commonOn(index: SlideIndex): Common {
   }
   const on = new Map<string, Set<IndexedVideo>>();
   for (const { video, slide } of slides) {
-    for (const line of slide.lines.filter(isHigh)) {
+    for (const line of level(slide.lines).filter(isHigh)) {
       const label = labelOf(line);
       on.set(label, (on.get(label) ?? new Set()).add(video));
     }
@@ -79,7 +81,7 @@ function readsAsHeadline(text: string, known: (word: string) => boolean): boolea
   const ofMenus = words.filter((word) => MENU.has(word)).length;
   if (LEADS_ON.has(words.at(-1)!) || ofMenus >= 3) return false;
   if (forms.some((form) => !form.some(known))) return false;
-  if (words.filter((word) => word.length === 1 && word !== "a").length > 1) return false;
+  if (words.filter((word) => word.length === 1 && word !== "a" && word !== "i").length > 1) return false;
   return words.filter((word) => word.length >= 3).length >= 2;
 }
 
@@ -114,8 +116,7 @@ function goesOn(lines: readonly SlideLine[], last: SlideLine): boolean {
 
 /** The slide's headline, or "" when it has none that reads as one. */
 export function slideName(all: readonly SlideLine[], known: (word: string) => boolean, labels: ReadonlySet<string> = new Set()): string {
-  // An upright label on a chart is high only because it stands.
-  const lines = all.filter((line) => !isTurned(line));
+  const lines = level(all);
   // A site's own label is none either. It still counts for how large the other text is.
   const own = lines.filter((line) => !labels.has(labelOf(line)));
   const heights = lines.map((line) => line[4]).sort((a, b) => a - b);

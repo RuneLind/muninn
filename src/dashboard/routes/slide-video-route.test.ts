@@ -118,7 +118,7 @@ test("a document that does not come is not waited for any longer than the answer
   }
 });
 
-const before = { WIKI_DIR: process.env.WIKI_DIR, MUNINN_BOTS_DIR: process.env.MUNINN_BOTS_DIR };
+const before = { WIKI_DIR: process.env.WIKI_DIR, MUNINN_BOTS_DIR: process.env.MUNINN_BOTS_DIR, SUMMARIZER_BOT: process.env.SUMMARIZER_BOT };
 afterEach(() => {
   for (const [name, value] of Object.entries(before)) {
     if (value === undefined) delete process.env[name];
@@ -131,12 +131,15 @@ afterEach(() => {
 
 test("the wiki page is the one about this video, in the summarizer bot's wiki", async () => {
   const root = testTempDirSync(join(tmpdir(), "slide-video-page-"));
-  const bot = join(root, "bots", "slidebot");
-  mkdirSync(bot, { recursive: true });
-  writeFileSync(join(bot, "CLAUDE.md"), "# Slide bot\n");
-  writeFileSync(join(bot, "config.json"), JSON.stringify({ wikiDir: join(root, "wiki") }));
-  mkdirSync(join(root, "wiki"));
-  for (const [file, url] of [["a", "https://vimeo.com/78"], ["b", "https://vimeo.com/77/abcdef1234"], ["c", "https://example.com/77"]]) writeFileSync(join(root, "wiki", `${file}.md`), `---\ntitle: Page ${file}\nurl: ${url}\n---\n\nBody.\n`);
+  const bots = ["craneman", "slidebot"];
+  for (const name of bots) {
+    const [bot, wiki] = [join(root, "bots", name), join(root, `${name}-wiki`)];
+    for (const dir of [bot, wiki]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(bot, "CLAUDE.md"), `# ${name}\n`);
+    writeFileSync(join(bot, "config.json"), JSON.stringify({ wikiDir: wiki }));
+    // The right page stands between two others with the same number in their address.
+    for (const [file, url] of [["a", "https://example.com/77"], ["b", "https://vimeo.com/77/abcdef1234"], ["c", "https://example.com/77"], ["d", "https://vimeo.com/78"]]) writeFileSync(join(wiki, `${file}.md`), `---\ntitle: Page ${file}\nurl: ${url}\n---\n\nBody.\n`);
+  }
   process.env.MUNINN_BOTS_DIR = join(root, "bots");
   delete process.env.WIKI_DIR;
   __resetWikiRegistryForTest();
@@ -146,7 +149,10 @@ test("the wiki page is the one about this video, in the summarizer bot's wiki", 
   writeFileSync(join(framesRoot, "vimeo", "79", "5.jpg"), "picture");
   registerSlideVideoRoute(app, { knowledgeApiUrl: huginn.url.origin } as Config, shared, { framesRoot });
   const pageOf = async (id: string) => ((await (await app.request(`/api/slides/video/vimeo/${id}`)).json()) as { page: string | null }).page;
-  expect(await pageOf("77")).toBe("/wiki?wiki=slidebot&relPath=b.md");
+  for (const name of bots) {
+    process.env.SUMMARIZER_BOT = name;
+    expect(await pageOf("77")).toBe(`/wiki?wiki=${name}&relPath=b.md`);
+  }
   expect(await pageOf("79")).toBeNull();
 });
 
