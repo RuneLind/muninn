@@ -335,11 +335,11 @@ describe("buildAlertDigest: failed test runs", () => {
 describe("buildAlertDigest: stories", () => {
   const tail = "Left out: 1 story you have had before";
 
-  test("several posts are one line: the best one's, with their number; the others are repeats", () => {
+  test("several posts are one line: the first one's, in the best one's place, with their number; the others are repeats", () => {
     const [a, b, c, d] = [post(1, { score: 0.2 }), post(2, { score: 0.9 }), post(3, { score: 0.5 }), post(4, { score: 0.7 })];
-    const { html, placements } = digest([a, b, c, d], { stories: [{ posts: [a, b, c], told: false }, { posts: [d], told: false }] });
-    expect(html).toEndWith('<b>X</b>\n• <a href="https://example.com/p/2">Post 2</a> (3 posts)\n• <a href="https://example.com/p/4">Post 4</a>');
-    expect(placements).toEqual(["repeat", "line", "repeat", "line"]);
+    const { html, placements } = digest([d, a, b, c], { stories: [{ posts: [a, b, c], told: false }, { posts: [d], told: false }] });
+    expect(html).toEndWith('<b>X</b>\n• <a href="https://example.com/p/1">Post 1</a> (3 posts)\n• <a href="https://example.com/p/4">Post 4</a>');
+    expect(placements).toEqual(["line", "line", "repeat", "repeat"]);
   });
 
   test("a post that two watchers found is one post, however its link is written", () => {
@@ -356,13 +356,6 @@ describe("buildAlertDigest: stories", () => {
     expect(html).toEndWith("• Tide\n\nLeft out: 2 stories you have had before");
     expect(placements).toEqual(["repeat", "repeat", "line", "repeat", "line"]);
     expect(digest([a, c], { stories: [{ posts: [a], told: true }, stories[1]!] }).html).toEndWith(`\n\n${tail}`);
-  });
-
-  test("a link listed earlier today, in any group, is a story told before", () => {
-    const [a, b] = [post(1), post(2)];
-    const { html, placements } = digest([a, b], { listedUrls: new Set([a.url!]), stories: [{ posts: [a], told: false }, { posts: [b], told: false }] });
-    expect(placements).toEqual(["repeat", "line"]);
-    expect(html).toEndWith(tail);
   });
 
   for (const told of [false, true]) {

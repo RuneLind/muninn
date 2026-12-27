@@ -1,10 +1,11 @@
 /**
  * Which X posts of a digest tell one story, and which stories the owner has had. No database:
- * the caller reads the earlier lines. Two posts are one story when they have the same link or
- * their headlines are alike, by the vectors of a small local model.
+ * the caller reads the earlier lines. Two posts are one story when they have the same link, or
+ * when their headlines are alike, by the vectors of a small local model, and neither names a
+ * version of something that the other names only in others.
  */
 import { generateEmbedding } from "../ai/embeddings.ts";
-import { linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
+import { byScore, linkKey, type DigestAlert, type DigestStory } from "./alert-digest.ts";
 
 /** Two headlines this alike tell one story. */
 const SAME_STORY = 0.72;
@@ -12,13 +13,16 @@ const SAME_STORY = 0.72;
 const NEAR_STORY = 0.68;
 /** Above any likeness of two vectors, so posts with one link are always joined first. */
 const SAME_LINK = 2;
+/** A name and the versions right after it: «Opus 5.6», «GPT-6.3», «Qwen3.5», «Code v2.1.81», «Opus 5.5 and 5.6».
+ *  The lookbehind only saves time: without it a long word is tried from each of its letters. */
+const NAMED_VERSIONS = /(?<!\p{L})(\p{L}+)([-\s\u2010\u2011]?)(v?\d+(?:\.\d+)*(?:(?:\/|, | and | or | & )v?\d+(?:\.\d+)+)*)/giu;
 /** For all the vectors of one digest: half of what a shutdown waits (`SHUTDOWN_TICK_WAIT_MS`), so the digest under way is still sent and its rows closed. */
 export const COMPARE_LIMIT_MS = 5_000;
 
 /** A text's vector of length 1, or null when the model has none. */
 export type Embed = (text: string) => Promise<number[] | null>;
 
-/** A post that was a line in an earlier digest. */
+/** A line of an earlier digest. Without a headline only its link is compared. */
 export interface EarlierLine {
   headline: string | null;
   url: string | null;
@@ -26,6 +30,25 @@ export interface EarlierLine {
 
 /** Only an X row with a headline has a story to compare. */
 export const hasStory = (r: DigestAlert): r is DigestAlert & { headline: string } => r.watcherType === "x" && !!r.headline?.trim();
+
+/** The versions in the headlines, by name. A name before a space has a capital («in 3 months» names
+ *  nothing), or its number is written like a version: «skills v1.3», «version 2.1.358». */
+function versionsOf(lines: readonly EarlierLine[]): Map<string, Set<string>> {
+  const versions = new Map<string, Set<string>>();
+  for (const [, name, gap, numbers] of lines.flatMap(({ headline }) => [...(headline ?? "").matchAll(NAMED_VERSIONS)])) {
+    if (/\s/.test(gap!) && !/\p{Lu}/u.test(name!) && !/^v|\.\d+\./i.test(numbers!)) continue;
+    const key = name!.toLowerCase();
+    versions.set(key, new Set([...(versions.get(key) ?? []), ...numbers!.match(/\d+(?:\.\d+)*/g)!]));
+  }
+  return versions;
+}
+
+/** Whether `post` names a version of something that `lines` name only in others. The vectors hardly see
+ *  it: 585 real headlines score 0.955 to 0.997 against themselves with only the version number changed. */
+function namesNewVersion(post: EarlierLine, lines: readonly EarlierLine[]): boolean {
+  const had = versionsOf(lines);
+  return [...versionsOf([post])].some(([name, versions]) => had.has(name) && !versions.isSubsetOf(had.get(name)!));
+}
 
 export interface FoundStories {
   stories: DigestStory[];
@@ -44,8 +67,10 @@ export async function findStories(rows: readonly DigestAlert[], earlier: readonl
   } catch (error) {
     notCompared = { error };
   }
+  const sameLink = (a: EarlierLine, b: EarlierLine) => !!a.url && !!b.url && linkKey(a.url) === linkKey(b.url);
+  const apart = (a: EarlierLine, b: EarlierLine) => !sameLink(a, b) && (namesNewVersion(a, [b]) || namesNewVersion(b, [a]));
   const alike = (a: EarlierLine, b: EarlierLine): number => {
-    if (a.url && b.url && linkKey(a.url) === linkKey(b.url)) return SAME_LINK;
+    if (sameLink(a, b)) return SAME_LINK;
     const [v, w] = [vectors.get(a.headline ?? ""), vectors.get(b.headline ?? "")];
     return v && w ? v.reduce((sum, x, i) => sum + x * w[i]!, 0) : 0;
   };
@@ -57,14 +82,15 @@ export async function findStories(rows: readonly DigestAlert[], earlier: readonl
   const storyOf = new Map(posts.map((p) => [p, [p]]));
   for (const { a, b } of pairs) {
     const [A, B] = [storyOf.get(a)!, storyOf.get(b)!];
-    if (A === B || !A.every((x) => B.every((y) => alike(x, y) >= NEAR_STORY))) continue;
+    if (A === B || !A.every((x) => B.every((y) => alike(x, y) >= NEAR_STORY && !apart(x, y)))) continue;
     A.push(...B);
     for (const y of B) storyOf.set(y, A);
   }
-  const stories = [...new Set(storyOf.values())].map((story) => ({
-    posts: story,
-    told: story.some((p) => earlier.some((line) => alike(p, line) >= SAME_STORY)),
-  }));
+  const stories = [...new Set(storyOf.values())].map((story) => {
+    const lines = earlier.filter((line) => story.some((p) => alike(p, line) >= SAME_STORY));
+    const news = new Set(story.filter((p) => lines.length === 0 || (!lines.some((line) => sameLink(p, line)) && namesNewVersion(p, lines))));
+    return { posts: story.toSorted((a, b) => Number(news.has(b)) - Number(news.has(a)) || byScore(a, b)), told: news.size === 0 };
+  });
   return { stories, notCompared };
 }
 

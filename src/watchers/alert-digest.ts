@@ -27,8 +27,9 @@ export type DigestAlert = AlertClaim &
     "watcherType" | "watcherName" | "sender" | "subject" | "headline" | "url" | "score" | "urgency" | "body" | "queuedAt"
   >;
 
-/** X posts that tell one story, in any order. */
+/** X posts that tell one story. */
 export interface DigestStory {
+  /** The one that speaks for it first. */
   posts: readonly DigestAlert[];
   /** A line of an earlier digest told it. */
   told: boolean;
@@ -36,7 +37,8 @@ export interface DigestStory {
 
 export interface DigestInput {
   rows: readonly DigestAlert[];
-  /** What {@link rows} holds of X posts with a headline, by story. Absent: each post stands alone. */
+  /** What {@link rows} holds of X posts with a headline, by story. Absent: each post stands alone.
+   *  Their `told` has to count {@link listedUrls} already. */
   stories?: readonly DigestStory[];
   /** Links that were a line in an earlier digest today. */
   listedUrls: ReadonlySet<string>;
@@ -74,15 +76,16 @@ export const digestHeading = (watcherType: string) => (GROUPS.find((g) => g.type
 export function buildAlertDigest({ rows, stories = [], listedUrls, slotAt, timeZone }: DigestInput): AlertDigest {
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const seen = new Set([...listedUrls].map(linkKey));
-  const [left, fresh] = [[] as DigestStory[], [] as DigestStory[]];
-  for (const s of stories) (s.told || s.posts.some((p) => p.url && seen.has(linkKey(p.url))) ? left : fresh).push(s);
-  /** A new story's best post speaks for it; the others are repeats of it. */
-  const postsOf = new Map(fresh.map((s) => [[...s.posts].sort(byScore)[0]!, countPosts(s.posts)]));
+  const [left, fresh] = [stories.filter((s) => s.told), stories.filter((s) => !s.told)];
+  /** The post that speaks for a new story; the others are repeats of it. */
+  const postsOf = new Map(fresh.map((s) => [s.posts[0]!, countPosts(s.posts)]));
+  /** It stands where the story's best post would. */
+  const bestOf = new Map(fresh.map((s) => [s.posts[0]!, bestPost(s)]));
   const inStory = new Set(stories.flatMap((s) => s.posts));
   /** The first copy of a link in group and line order, a group's stories first; every later one is a repeat. */
   const isNew = ({ url }: DigestAlert) => !url || (!seen.has(linkKey(url)) && !!seen.add(linkKey(url)));
   const groups = GROUPS.map((g) => {
-    const sorted = sortGroup(g, rows);
+    const sorted = sortGroup(g, rows, bestOf);
     const told = new Set(sorted.filter((r) => postsOf.has(r) && isNew(r)));
     // The owner has now had each story, so a link of any of its posts tells nothing new.
     for (const r of sorted) if (r.url && inStory.has(r)) seen.add(linkKey(r.url));
@@ -130,17 +133,19 @@ const scoreOf = (r: DigestAlert) => r.score ?? -Number.MAX_VALUE;
 /** The best score first. */
 export const byScore = (a: DigestAlert, b: DigestAlert) => scoreOf(b) - scoreOf(a);
 
+export const bestPost = (s: DigestStory) => s.posts.toSorted(byScore)[0]!;
+
 /** How many posts a story has: two watchers often find the same one, so rows with one link are one post. */
 export const countPosts = (posts: readonly DigestAlert[]) => new Set(posts.map((p) => (p.url ? linkKey(p.url) : p))).size;
 
 /** What a link points at: two links with one key are one. */
 export const linkKey = (url: string) => normalizeDestinationUrl(url) ?? url;
 
-function sortGroup(g: (typeof GROUPS)[number], rows: readonly DigestAlert[]): DigestAlert[] {
+function sortGroup(g: (typeof GROUPS)[number], rows: readonly DigestAlert[], bestOf: ReadonlyMap<DigestAlert, DigestAlert>): DigestAlert[] {
   const named = (type: string) => GROUPS.some((o) => o.type === type);
   return rows
     .filter((r) => (g.type === null ? !named(r.watcherType) : r.watcherType === g.type))
-    .sort(g.scored ? byScore : (a, b) => a.queuedAt - b.queuedAt);
+    .sort(g.scored ? (a, b) => byScore(bestOf.get(a) ?? a, bestOf.get(b) ?? b) : (a, b) => a.queuedAt - b.queuedAt);
 }
 
 /** What the text of a mail alert begins with, before the sender's name. */

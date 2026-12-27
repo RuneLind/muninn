@@ -28,6 +28,7 @@
   },
   "alertDigest": {
     "slots": ["08:00", "13:00", "20:00"],
-    "bestSave": true
+    "bestSave": true,
+    "oncePerStory": true
   }
 }

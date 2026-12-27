@@ -72,6 +72,27 @@ describe("a story is told once", () => {
     expect(logged).toEqual([]);
   });
 
+  test("a new version is a line again", async () => {
+    await slot("08:00", [post("a", "Crane 6.4 is up")]);
+    await slot("13:00", [post("b", "Crane 6.5 is up"), post("c", "Crane 6.4 is standing")]);
+    expect(sent[1]!.text).toMatch(/Crane 6\.5 is up[\s\S]*Left out: 1 story you have had before$/);
+    expect(await placements()).toEqual(["line", "line", "repeat"]);
+  });
+
+  test("a new version is the line of its story, in the best post's place, also when another post of the story was a line the same day", async () => {
+    await slot("08:00", [post("a", "Crane 6.4 is up")]);
+    await slot("13:00", [post("a2", "Cranes stand", { url: "https://example.com/a", score: 0.9 }), post("b", "Crane 6.5 is up", { score: 0.2 }), post("c", "Tide is high", { score: 0.5 })]);
+    expect(sent.at(-1)!.text).toMatch(/example\.com\/b">Crane 6\.5 is up<\/a> \(2 posts\)\n.*Tide is high<\/a>$/);
+    expect(await placements()).toEqual(["line", "repeat", "line", "line"]);
+  });
+
+  test("a link that was any watcher's line earlier that day has been told, and the other post about it too", async () => {
+    await slot("08:00", [post("a", "Crane is up")], { type: "anthropic" });
+    await slot("13:00", [post("b", "Crane now standing", { score: 0.9 }), post("c", "Crane stands", { url: "https://example.com/a" }), post("d", "Tide is high")]);
+    expect(await placements()).toEqual(["line", "repeat", "repeat", "line"]);
+    expect(sent[1]!.text).toEndWith("Left out: 1 story you have had before");
+  });
+
   test("without the switch it is a line again", async () => {
     await slot("08:00", [post("a", "Crane is up")], { b: bot() });
     await slot("13:00", [post("b", "Crane now standing")], { b: bot() });
@@ -136,10 +157,12 @@ describe("a story is told once", () => {
     expect(logged).toEqual([expect.stringContaining("no answer from the model in 5 s")]);
   });
 
-  test("earlier lines that cannot be read cost their stories, never the message", async () => {
+  test("earlier lines that cannot be read cost their stories, never the message, and today's links still count", async () => {
     await slot("08:00", [post("a", "Crane is up")]);
     const read = spyOn(heldAlerts, "listPostsListedSince").mockRejectedValue(new Error("invented"));
-    const result = await slot("13:00", [post("b", "Crane now standing")]).finally(() => read.mockRestore());
+    const result = await slot("13:00", [post("b", "Crane now standing"), post("c", "Tide is high", { url: "https://example.com/a" })]).finally(() => read.mockRestore());
     expect([result.failed, sent.length, logged]).toEqual([0, 2, [expect.stringContaining("could not be read")]]);
+    expect(await placements()).toEqual(["line", "line", "repeat"]);
+    expect(sent[1]!.text).toEndWith("Left out: 1 story you have had before");
   });
 });
