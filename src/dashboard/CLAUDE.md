@@ -68,6 +68,7 @@ t=$(mktemp); sed -n '<N>p' src/dashboard/reference/notes.md | fold -s -w 2000 > 
 - Quiet header (`wiki-quiet-header.ts`, `src/format/quiet-header.ts`)
 - The search box on a wiki's first page (`wiki-start-box.ts`, `src/wiki/start-search.ts`) [trap]
 - The side panel on a wiki's first page (`wiki-start-side.ts`, `src/wiki/open-notes.ts`) [trap]
+- The frame's language (`wiki-frame-words.ts`, `wiki-reader-language.ts`) [trap]
 - The page for a day (`day-bot.ts`, `views/day-page.ts`, `src/today/day.ts`) [trap]
 - The header and its menu (`site-nav.ts`) [trap]
 - The number strip, the marks and the page title (`summary-tiles.ts`, `status-chips.ts`, `shared-styles.ts`)

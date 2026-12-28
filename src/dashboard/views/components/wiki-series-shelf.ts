@@ -8,6 +8,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { EFFORT_CHEVRON_SVG } from "./wiki-effort-heading.ts";
 import { firstSummarySentence } from "./wiki-rail-lens-view.ts";
 import { formatRailAge } from "./wiki-activity-rank.ts";
@@ -25,7 +26,6 @@ const STATE_TONE: Record<SeriesStateKind, string> = {
   done: "shipped",
 };
 
-const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /**
  * A series' census line: «N of M shown» when a facet hides part of it, or,
@@ -36,20 +36,21 @@ const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? o
 export function seriesCensusText(census: GroupEntry["census"]): string {
   if (!census) return "";
   const elsewhere = census.elsewhere ?? [];
-  if (!elsewhere.length) return `${census.shown} of ${census.total} shown`;
-  const parts = elsewhere.map((e, i) => (i === 0 ? `${plural(e.n, "page")} in ${e.name}` : `${e.n} in ${e.name}`));
+  if (!elsewhere.length) return frameWords().censusShown(census.shown, census.total);
+  const parts = elsewhere.map((e, i) => frameWords().censusIn(e.n, e.name, i === 0));
   const rest = census.total - census.shown - elsewhere.reduce((sum, e) => sum + e.n, 0);
-  if (rest > 0) parts.push(`${rest} not shown`);
+  if (rest > 0) parts.push(frameWords().censusRest(rest));
   return parts.join(", ");
 }
 
 /** The shelf row (D2): `N series · M open ends · newest Xd`. */
 export function shelfRowHtml(entry: Extract<RailEntry, { kind: "shelf" }>, now: number, forcedWhy: string): string {
+  const w = frameWords();
   const age = entry.dateMs > 0 ? formatRailAge(entry.dateMs, now) : "";
   const text =
-    `<b>${esc(plural(entry.series, "series", "series"))}</b> · ${esc(plural(entry.openEnds, "open end"))}` +
-    (age ? ` · newest ${esc(age)}` : "");
-  const title = entry.forcedOpen ? `Open: ${forcedWhy}` : `${entry.folded ? "Show" : "Hide"} the earlier work`;
+    `<b>${esc(w.nSeries(entry.series))}</b> · ${esc(w.nOpenEnds(entry.openEnds))}` +
+    (age ? ` · ${esc(w.shelfNewest(w.age(age)))}` : "");
+  const title = entry.forcedOpen ? w.forced(forcedWhy) : w.shelfFold(!!entry.folded);
   return (
     `<div class="wiki-list-shelf" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}">` +
     `<button type="button" class="wiki-shelf-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
@@ -62,7 +63,7 @@ export function shelfRowHtml(entry: Extract<RailEntry, { kind: "shelf" }>, now: 
 export function shelfLabelHtml(entry: Extract<RailEntry, { kind: "shelf-label" }>): string {
   if (entry.level === "month") {
     const [y, m] = entry.label.split("-").map(Number);
-    const text = entry.label === "none" ? "No date" : y && m ? new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : entry.label;
+    const text = entry.label === "none" ? frameWords().noDate : y && m ? new Date(Date.UTC(y, m - 1, 15)).toLocaleString(frameWords().locale, { month: "short", year: "numeric", timeZone: "UTC" }) : entry.label;
     return `<div class="wiki-shelf-month" data-section="${esc(entry.section)}">${esc(text)}</div>`;
   }
   return (
@@ -80,21 +81,22 @@ export function shelfLabelHtml(entry: Extract<RailEntry, { kind: "shelf-label" }
  * `personal` is whether the rail shows ✋.
  */
 export function shelfSeriesHtml(entry: GroupEntry, now: number, forcedWhy: string, personal: boolean): string {
+  const w = frameWords();
   const g = entry.group;
   const state = g.state;
   const kind: SeriesStateKind = state?.kind ?? "done";
-  const word = state ? seriesStateWord(state) : "done";
+  const word = w.state(state ? seriesStateWord(state) : "done");
   const date = entry.shelf?.dateMs ?? 0;
   const age = date > 0 ? formatRailAge(date, now) : "";
   const moves = personal ? (state?.moves ?? 0) : 0;
   const census = seriesCensusText(entry.census);
   const shown = entry.members.length + (entry.ghosts?.length ?? 0) + entry.superseded.length;
   const why = [
-    entry.forcedOpen ? `Open: ${forcedWhy}` : entry.folded ? "Show" : "Hide",
+    entry.forcedOpen ? w.forced(forcedWhy) : entry.folded ? w.show : w.hide,
     g.label,
     word,
-    ...(moves > 0 ? [`✋ ${moves} waiting on you`] : []),
-    ...(age ? [`newest page ${age === "now" ? "just now" : /^\d+[hd]$/.test(age) ? age + " ago" : "on " + age}`] : []),
+    ...(moves > 0 ? [w.waitingOnYou(moves)] : []),
+    ...(age ? [w.newestPage(w.ago(age))] : []),
     ...(census ? [census] : []),
   ];
   const title = `${why[0]}: ${why.slice(1).join(" · ")}`;
@@ -118,21 +120,21 @@ export function shelfSeriesHtml(entry: GroupEntry, now: number, forcedWhy: strin
       `<span class="wiki-group-label"><span class="wiki-effort-name wiki-group-name">${esc(g.label)}</span></span></button>` +
       `<span class="wiki-effort-right">` +
       (moves > 0 ? `<span class="wiki-effort-moves">✋ ${moves}</span>` : "") +
-      (age ? `<span class="wiki-effort-age">${esc(age)}</span>` : "") +
+      (age ? `<span class="wiki-effort-age">${esc(w.age(age))}</span>` : "") +
       `</span></div>` +
       `<small class="wiki-group-rollup wiki-effort-meta wiki-effort-calm"${sentence ? ` title="${esc(sentence)}"` : ""}>${line}</small>` +
       (census ? `<small class="${subClass} wiki-effort-meta">${esc(census)}</small>` : "") +
       `</div>`
     );
   }
-  const count = kind === "parked" ? "parked?" : String(shown);
+  const count = kind === "parked" ? w.state("parked?") : String(shown);
   return (
     open +
     `<button type="button" class="wiki-group-fold wiki-shelf-line${entry.folded ? " folded" : ""}"${toggleAttrs}>` +
     `<span class="wiki-shelf-dot st-${STATE_TONE[kind]}" aria-hidden="true"></span>` +
     `<span class="wiki-group-label"><span class="wiki-group-name">${esc(g.label)}</span>${censusHtml}</span>` +
     `<span class="wiki-shelf-count${kind === "parked" ? " parked" : ""}">${esc(count)}</span>` +
-    (age ? `<span class="wiki-effort-age">${esc(age)}</span>` : "") +
+    (age ? `<span class="wiki-effort-age">${esc(w.age(age))}</span>` : "") +
     `</button></div>`
   );
 }
@@ -144,20 +146,21 @@ export function shelfSeriesHtml(entry: GroupEntry, now: number, forcedWhy: strin
  * It keeps `.wiki-list-group.series` and `.wiki-group-fold`.
  */
 export function effortSeriesHtml(entry: GroupEntry, forcedWhy: string): string {
+  const w = frameWords();
   const g = entry.group;
   const n = entry.members.length + (entry.ghosts?.length ?? 0) + entry.superseded.length;
   const census = seriesCensusText(entry.census);
   const title =
-    (entry.forcedOpen ? `Open: ${forcedWhy}` : `${entry.folded ? "Show" : "Hide"} the earlier pages of ${g.label}`) +
-    ` · ${plural(n, "page")}` +
+    (entry.forcedOpen ? w.forced(forcedWhy) : w.earlierPagesOf(!!entry.folded, g.label)) +
+    ` · ${w.nPages(n)}` +
     (census ? ` · ${census}` : "");
   return (
     `<div class="wiki-list-group series in-effort${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-series-state="${esc(g.state?.kind ?? "done")}">` +
     `<button type="button" class="wiki-group-fold wiki-effort-series${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
     ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(title)}">` +
     `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span>` +
-    `<span class="wiki-group-label"><span class="wiki-group-name">Earlier in the <b>${esc(g.label)}</b> series</span></span>` +
-    `<span class="wiki-shelf-count">${esc(plural(n, "page"))}</span>` +
+    `<span class="wiki-group-label"><span class="wiki-group-name">${w.earlierInSeries[0]}<b>${esc(g.label)}</b>${w.earlierInSeries[1]}</span></span>` +
+    `<span class="wiki-shelf-count">${esc(w.nPages(n))}</span>` +
     `</button></div>`
   );
 }

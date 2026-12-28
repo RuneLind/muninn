@@ -20,9 +20,6 @@ export interface WikiStartSide {
 /** The panel shows when its notes and numbers have come, or after this time without them. */
 export const SIDE_WAIT_MS = 400;
 
-/** What stands on the page until the page list comes. */
-export const WIKI_LOADING_TEXT = "Loading wiki…";
-
 export const NEWS_DAYS = 5;
 export const NEWS_NAMES = 3;
 export const NOTE_PAGES = 5;

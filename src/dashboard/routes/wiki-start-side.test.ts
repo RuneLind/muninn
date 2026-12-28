@@ -114,13 +114,10 @@ describe("the wikis", () => {
     expect(await side(appAs("F000001"), "harbour")).toEqual({ openNote: "Not settled", quiz: false });
   });
 
-  test("the page is told the wiki's language where it has the panel, and not where it has a quiz alone", async () => {
+  test("the page is told each wiki's own language, with the panel or without", async () => {
     for (const wiki of ["library", "harbour"]) await writeFile(path.join(base, wiki, ".wiki-reader.json"), '{"language":"no"}');
     const app = appAs("X000003");
-    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(['"no"', "null"]);
-    // The panel without a quiz, and the quiz alone.
-    await setBot({ ...START, wiki: "harbour" });
-    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(["null", '"no"']);
+    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(['"no"', '"no"']);
     await rm(path.join(base, "harbour/.wiki-reader.json"));
     expect(await told(app, "harbour")).toBe('"en"');
   });

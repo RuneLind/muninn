@@ -13,6 +13,7 @@
 
 import { escHtml as esc } from "./escape.ts";
 import { stateHtml } from "./wiki-effort-page.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { AreasArea, AreasEffort, AreasEpic, AreasIssue, AreasLogEntry, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 import { calDayIn, daysBackIn, localCalDay, type CalDay } from "../../../wiki/work-map/ids.ts";
@@ -222,7 +223,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     notRegistered: (w) => `${w} er ikke i denne leserens wiki-liste`,
     statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} ${o === 1 ? "åpen" : "åpne"}`,
     controls: (m) => (m ? "Tidsvindu og filter" : "Tidsvindu"),
-    showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
+    showAreas: { label: "vis områder", title: "Vis områdekartets områder over Aktivitet" },
     allAreas: "Alle områder",
     areasCount: (n) => (n === 1 ? "1 område" : `${n} områder`),
     cols: { area: "Område", pages: "Sider", changes: "Endret", efforts: "Innsatser", epics: "Epics", issues: "Jira-saker", people: "Personer" },
@@ -642,7 +643,7 @@ function paneHeadHtml(ctx: AreasCtx, startHref: string, title: string, lead: str
   const w = areaWords(ctx.lang);
   return (
     '<div class="wiki-article-head">' +
-    '<nav class="wiki-ef-crumbs" aria-label="Breadcrumb">' +
+    `<nav class="wiki-ef-crumbs" aria-label="${frameWords(ctx.lang).breadcrumb}">` +
     `<a class="wiki-bc-wiki" href="${esc(startHref)}"><span aria-hidden="true">⌂</span> ${esc(ctx.wiki || "Wiki")}</a>` +
     `<span class="wiki-ef-sep" aria-hidden="true">›</span><span class="wiki-ef-crumb-theme">${esc(w.areas)}</span>` +
     "</nav>" +

@@ -445,7 +445,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await copy.click();
     await expect(copy).toHaveText("✕");
     await expect(copy).toBeVisible();
-    await expect(copy).toHaveAttribute("aria-label", /^Copy failed — /);
+    await expect(copy).toHaveAttribute("aria-label", /^Kunne ikke kopiere — /);
     await page.waitForTimeout(COPIED_MS + 300);
     await expect(more(page)).toHaveAttribute("aria-expanded", "true");
   });
@@ -590,7 +590,7 @@ test.describe("Wiki reader: the quiet header", () => {
     const dates = page.locator(".wiki-article-head .wiki-meta-row > .wiki-dates");
     await expect(dates).toHaveAttribute("title", `oppdatert ${day} · jobbet med ${day}`);
     await expect(dates).toHaveAttribute("hidden", "");
-    await expect(dates.locator("[data-head-dropped]")).toHaveText(` · upd ${day}`);
+    await expect(dates.locator("[data-head-dropped]")).toHaveText(` · oppdatert ${day}`);
     // The stale pill's quiet home: the span's neighbour after it.
     await expect(page.locator(".wiki-meta-row > .wiki-flag-home .wiki-stale-pill")).toBeVisible();
     const row = await page.locator(".wiki-article-head .wiki-meta-row").evaluate((r) => {

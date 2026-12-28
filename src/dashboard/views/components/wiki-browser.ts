@@ -337,7 +337,7 @@ import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.t
 import { headCardInput } from "./wiki-head-card-input.ts";
 import { holdStartBox } from "./wiki-start-box.ts";
 import { hasStartSide, holdStartSide, keepingSidePlace, refreshStartSide, START_SIDE_ID, type StartSideDeps } from "./wiki-start-side.ts";
-import { WIKI_LOADING_TEXT } from "./wiki-start-side-model.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -475,7 +475,7 @@ let typeOrder: string[] = [...TYPE_ORDER];
 let typeLabels: Record<string, string> = { ...TYPE_LABEL };
 /** Label for a type — the wiki's configured label, else the raw slug. */
 function typeLabel(t: string): string {
-  return typeLabels[t] || t;
+  return frameWords().typeLabel(t, typeLabels[t] || t);
 }
 
 /** The wiki's effective folder labels (its `.wiki-reader.json` `folderLabels`
@@ -980,7 +980,7 @@ function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
   // coverage footer. The href is the real overview URL so middle-click/copy
   // work; the click delegate intercepts a plain click into `goToStart`.
   crumbs.push(
-    '<a class="wiki-bc-wiki" href="' + esc(currentStartUrl()) + '" title="Back to the overview">' +
+    '<a class="wiki-bc-wiki" href="' + esc(currentStartUrl()) + '" title="' + frameWords().backToOverview + '">' +
       '<span aria-hidden="true">⌂</span> ' +
       esc(WIKI || "Wiki") +
       "</a>",
@@ -1010,7 +1010,7 @@ function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
   // date on a narrow bar), 💬 Discuss, the lens switch (`enhanceLens` puts it
   // before «Mer») and «Mer»; row 2 the tools «Mer» reveals in Overview; then
   // «Mer»'s row.
-  const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
+  const lang = reader?.language ?? railLanguage();
   const now = new Date(recencyNow());
   return (
     '<div class="wiki-bc-trail">' +
@@ -1033,7 +1033,7 @@ function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
     // ⌖ Show in list — the rail's row for this page, beside Copy path for the
     // same reason: a utility about where the page is, not about its content.
     `<button class="wiki-bc-copy wiki-bc-locate" id="wikiLocateBtn" type="button" ` +
-    `title="Show in list" aria-label="Show this page in the list">⌖</button>` +
+    `title="${frameWords().showInList}" aria-label="${frameWords().showThisInList}">⌖</button>` +
     // A selection's actions (Explain, Fact check, …) are the selection menu's
     // bar and right-click menu (`wiki-selection-menu.ts`, Discuss v2 PR 5).
     // Whole-article fact check (markdown pages + explainers), one of the tools.
@@ -1072,7 +1072,7 @@ function hubGridHtml(heading: string, pages: WikiListing[]): string {
     html +=
       `<div class="wiki-hub-card${p.culled ? " culled" : ""}" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}">` +
       `<div class="wiki-hub-title">${esc(displayTitleOf(p))}${p.culled ? " " + cullMarkHtml() : ""}</div>` +
-      `<div class="wiki-hub-sub">${p.backlinkCount} pages link here</div>` +
+      `<div class="wiki-hub-sub">${frameWords().hubLinks(p.backlinkCount)}</div>` +
       `</div>`;
   });
   return html + "</div>";
@@ -1090,7 +1090,7 @@ function hubsHtml(): string {
     hubTypeList(pages, typeOrder, defaultType).forEach((t) => {
       const top = topPages(pages, (p) => p.type === t, 12);
       if (!top.length) return;
-      html += hubGridHtml(`Top ${esc(typeLabel(t).toLowerCase())} by connections`, top);
+      html += hubGridHtml(esc(frameWords().hubHead(typeLabel(t))), top);
     });
     if (html) return html;
     // No typed section had pages — fall through to the cross-type hub.
@@ -1102,9 +1102,9 @@ function hubsHtml(): string {
     if (!showRetired() && allPages.some((p) => p.culled && p.backlinkCount > 0)) {
       return `<div class="wiki-conn-empty">${retiredRevealHtml(allPages.filter((p) => p.culled).length)}</div>`;
     }
-    return '<div class="wiki-conn-empty">No linked pages yet — this wiki has no resolvable internal links.</div>';
+    return `<div class="wiki-conn-empty">${frameWords().hubNone}</div>`;
   }
-  return hubGridHtml("Top pages by connections", top);
+  return hubGridHtml(frameWords().hubHeadAll, top);
 }
 
 function timelineHtml(): string {
@@ -1112,7 +1112,7 @@ function timelineHtml(): string {
   const groups = timelineGroups(filterPages(railPool(allPages, showRetired(), filters.q), filters), recencyNow());
   const dates = Object.keys(groups).sort().reverse();
   if (!dates.length) {
-    return '<div class="wiki-conn-empty">No dated pages match the current filters.</div>';
+    return `<div class="wiki-conn-empty">${frameWords().timelineNone}</div>`;
   }
   let html = "";
   dates.forEach((d) => {
@@ -1128,9 +1128,9 @@ function timelineHtml(): string {
     });
     html +=
       `<div class="wiki-day">${esc(d)} <span>· ` +
-      (news ? news + " new" : "") +
+      (news ? frameWords().nNew(news) : "") +
       (news && upds ? " · " : "") +
-      (upds ? upds + " updated" : "") +
+      (upds ? frameWords().nUpdated(upds) : "") +
       `</span></div>`;
     items.forEach((it) => {
       html +=
@@ -1226,7 +1226,7 @@ function opensFirstPage(): boolean {
 /** The first page while there is no page list: on its way, or why it failed. */
 function paintStartWithoutPages(): void {
   const putSideBack = holdStartSide(startSideDeps());
-  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${pagesError ?? WIKI_LOADING_TEXT}</div>`;
+  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${pagesError ?? frameWords().loadingWiki}</div>`;
   putSideBack();
 }
 
@@ -1244,8 +1244,8 @@ function renderStart(): void {
 /** The first page and the list beside it. Not a new view: also under a page on its way. */
 function drawStart(): void {
   let html =
-    '<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1>' +
-    '<div class="wiki-meta-row"><span class="wiki-dates">Browse by search and filters on the left, or start from a hub below. Click any wikilink to follow connections.</span></div></div>' +
+    `<div class="wiki-start"><div class="wiki-article-head"><h1>${frameWords().startTitle}</h1>` +
+    `<div class="wiki-meta-row"><span class="wiki-dates">${frameWords().startIntro}</span></div></div>` +
     // An areas wiki's «All areas» table (plan muninn-fag-wiki-areas, P4b): `?wiki=` with no `?area=`.
     areasOverviewSlotHtml() +
     '<div id="wikiWorkCard" class="wiki-whatsnew wiki-workcard" style="display:none"></div>' +
@@ -1259,8 +1259,8 @@ function drawStart(): void {
   html +=
     "</div>" +
     '<div class="wiki-tabs">' +
-    `<button class="wiki-tab${startTab === "hubs" ? " active" : ""}" data-tab="hubs">Hubs</button>` +
-    `<button class="wiki-tab${startTab === "timeline" ? " active" : ""}" data-tab="timeline">Timeline</button>` +
+    `<button class="wiki-tab${startTab === "hubs" ? " active" : ""}" data-tab="hubs">${frameWords().hubs}</button>` +
+    `<button class="wiki-tab${startTab === "timeline" ? " active" : ""}" data-tab="timeline">${frameWords().timeline}</button>` +
     (wikiToolsFlag() ? `<button class="wiki-tab${startTab === "atlas" ? " active" : ""}" data-tab="atlas">Atlas</button>` : "") +
     (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale">Stale</button>` : "") +
     "</div>" +
@@ -1274,7 +1274,7 @@ function drawStart(): void {
   if (startTab === "atlas") initAtlas(atlasDeps());
   if (!putSideBack()) {
     document.getElementById("connBody")!.innerHTML =
-      '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
+      `<div class="wiki-conn-empty">${frameWords().selectPage}</div>`;
   }
   // Re-attach the "what's new" and index-coverage cards: cached render reused on
   // a tab switch, otherwise a single lazy fetch each, so neither ever blocks the
@@ -1307,7 +1307,7 @@ function projectHubChipHtml(m: WikiListing): string {
   if (!n) return "";
   return (
     `<button type="button" class="wiki-project-hub" data-project-hub="${esc(project)}"` +
-    ` title="Show only this project's pages">${n} page${n === 1 ? "" : "s"} about ${esc(project)}</button>`
+    ` title="${frameWords().projectPagesTitle}">${esc(frameWords().projectPages(n, project))}</button>`
   );
 }
 
@@ -1457,7 +1457,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   mountPageMarks(document.getElementById("wikiBreadcrumb"), document.getElementById("articleWrap")!); // its ? link (an explainer has no status)
   document.getElementById("articleWrap")!.scrollTop = 0;
   applyDisplay();
-  document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Loading…</div>';
+  document.getElementById("connBody")!.innerHTML = `<div class="wiki-conn-empty">${frameWords().loading}</div>`;
   fetch(withWiki("/api/wiki/page?relPath=" + encodeURIComponent(m.relPath)))
     .then((r) => r.json())
     .then((data: WikiPageDetail) => {
@@ -1619,7 +1619,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // A 404 is also the answer for a wiki that is not there or is closed to this reader: no page is gone then.
         const gone = status === 404 && /^no wiki page for /.test(data.error);
         document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${esc(data.error)}</div>`;
+          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${esc(gone ? frameWords().pageGone(data.error) : data.error)}</div>`;
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
@@ -1810,7 +1810,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       removeGraph();
       consumeUrlLens();
       document.getElementById("articleWrap")!.innerHTML =
-        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">Failed to load page: ${esc(err.message)}</div>`;
+        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${esc(frameWords().pageFailed(err.message))}</div>`;
       dropLensSwitch();
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
@@ -1834,7 +1834,7 @@ function dropLensSwitch(): void {
  *  retired here, or its late answer writes Issues and the mini-graph back in. */
 function connectionsForFailedPage(): void {
   abortProvLoad();
-  document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Connections unavailable.</div>';
+  document.getElementById("connBody")!.innerHTML = `<div class="wiki-conn-empty">${frameWords().noConnections}</div>`;
 }
 
 // ── Graph mode ────────────────────────────────────────────────────────
@@ -1936,14 +1936,14 @@ function loadGraph(): void {
     .then(({ ok, body }) => {
       if (graphAbort === abort) graphAbort = null;
       if (!ok || body.error) {
-        paint(graphErrorHtml(body.error || "Graph unavailable."));
+        paint(graphErrorHtml(frameWords().graphFailed(body.error ?? "")));
         return;
       }
       show(body);
     })
     .catch(() => {
       if (abort.signal.aborted) return; // superseded or torn down: nothing to say
-      paint(graphErrorHtml("Graph unavailable."));
+      paint(graphErrorHtml(frameWords().graphFailed("")));
     });
 }
 
@@ -2064,10 +2064,10 @@ function renderIssueGraph(): void {
   enterView("graph");
   wrap.innerHTML =
     `<div class="wiki-article-head"><h1>${esc(root.key)}</h1><div class="wiki-meta-row">` +
-    `<span class="wiki-dates">${esc(trackerLabels[root.tracker] || root.tracker)} issue</span>${graphToggleHtml(true)}</div></div>`;
+    `<span class="wiki-dates">${esc(frameWords().graphIssue(trackerLabels[root.tracker] || root.tracker))}</span>${graphToggleHtml(true)}</div></div>`;
   wrap.scrollTop = 0;
   const conn = document.getElementById("connBody");
-  if (conn) conn.innerHTML = '<div class="wiki-conn-empty">No page open.</div>';
+  if (conn) conn.innerHTML = `<div class="wiki-conn-empty">${frameWords().noPageOpen}</div>`;
   applyDisplay();
 }
 
@@ -2485,8 +2485,8 @@ function paintWikiSetError(error: string): void {
   paintBootError(
     WIKI
       ? configured
-        ? `Wiki directory not found for <code>${esc(WIKI)}</code>. Check its configured path exists on disk.`
-        : `No wiki named <code>${esc(WIKI)}</code>. Add it as a bot <code>wikiDir</code> or a <code>WIKI_EXTRA</code> entry.`
+        ? frameWords().wikiMissing(esc(WIKI))
+        : frameWords().wikiUnknown(esc(WIKI))
       : "Wiki directory not found. Set <code>WIKI_DIR</code> in .env to the wiki path.",
   );
 }
@@ -2504,7 +2504,7 @@ function handlePagesResponse(
   try {
     data = JSON.parse(text) as WikiPagesResponse;
   } catch {
-    if (isBoot) paintBootError("Failed to load wiki: malformed response");
+    if (isBoot) paintBootError(frameWords().wikiFailed("malformed response"));
     return "error";
   }
   // Shape guard, not just `data.error`: without it a payload carrying no `pages`
@@ -2579,7 +2579,7 @@ function requestPagesAwaited(opts: {
     .then((r) => r.text())
     .then((text) => handlePagesResponse(text, seq, !!opts.boot, !!opts.force))
     .catch((err: Error): ReceiveOutcome | "error" => {
-      if (opts.boot) paintBootError(`Failed to load wiki: ${esc(err.message)}`);
+      if (opts.boot) paintBootError(frameWords().wikiFailed(esc(err.message)));
       // Otherwise silent — a failed refresh keeps the last good listing.
       return "error";
     });

@@ -16,6 +16,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import type { RailEffort } from "./wiki-effort-rail.ts";
 
@@ -72,14 +73,14 @@ function content(id: string): { html: string; label: string } | null {
 }
 
 /** The effort popover's dialog label, a spoken name the slim guard reads. */
-export const effortPopoverLabel = (effort: Pick<RailEffort, "name">): string => `Summary: ${effort.name}`;
+export const effortPopoverLabel = (effort: Pick<RailEffort, "name">): string => frameWords().summary(effort.name);
 
 /** An effort's state word as the rail shows it, on its heading and here: an
  *  effort that left the map reads «earlier» and the day of its last work. */
 export function effortStateHtml(effort: Pick<RailEffort, "state" | "earlier">, cls = ""): string {
   const [tone, text] = effort.earlier
-    ? ["earlier", `earlier${effort.earlier.lastWorkMs > 0 ? ` · ${osloDay(effort.earlier.lastWorkMs)}` : ""}`]
-    : [effort.state, effort.state];
+    ? ["earlier", `${frameWords().state("earlier")}${effort.earlier.lastWorkMs > 0 ? ` · ${osloDay(effort.earlier.lastWorkMs)}` : ""}`]
+    : [effort.state, frameWords().state(effort.state)];
   return `<span class="${cls}wiki-effort-state st-${esc(tone)}">${esc(text)}</span>`;
 }
 
@@ -95,8 +96,8 @@ export function effortPopoverHtml(effort: RailEffort, href: string, prose: (raw:
     ` ${effortStateHtml(effort)}</div>` +
     (theme
       ? para("wiki-effort-pop-line", "", effort.takeaway || effort.oneLine) + para("wiki-effort-pop-more", "Disagreement", effort.disagreement)
-      : para("wiki-effort-pop-line", "", effort.oneLine) + para("wiki-effort-pop-more", "Next", effort.next) + para("wiki-effort-pop-more", "Why together", effort.why)) +
-    `<a class="wiki-effort-pop-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}">Open ${theme ? "theme" : "effort"} →</a>`
+      : para("wiki-effort-pop-line", "", effort.oneLine) + para("wiki-effort-pop-more", frameWords().next, effort.next) + para("wiki-effort-pop-more", frameWords().whyTogether, effort.why)) +
+    `<a class="wiki-effort-pop-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}">${frameWords().openPop(theme)}</a>`
   );
 }
 

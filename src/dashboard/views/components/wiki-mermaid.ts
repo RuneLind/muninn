@@ -58,6 +58,8 @@ import {
   type TokenColors,
 } from "./mermaid-theme.ts";
 import { syncScrollStop } from "./scroll-stop.ts";
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import { railLanguage } from "./wiki-reader-language.ts";
 
 /**
  * Pinned mermaid 11.x UMD build. A classic (non-module) script that ends with
@@ -544,18 +546,23 @@ let dlgClose: HTMLButtonElement | null = null;
 let dlgWrap: HTMLElement | null = null;
 let dlgOpener: HTMLButtonElement | null = null;
 let dlgSeq = 0;
+/** Here and not in `wiki-frame-words.ts`, which would come with this file into every page that draws a diagram. */
+const DIALOG_WORDS: Record<QuestionLanguage, { dialog: string; close: string; open: string; openTitle: string }> = {
+  en: { dialog: "Diagram, full window", close: "Close full-window diagram", open: "Open diagram full-window", openTitle: "Open full-window" },
+  no: { dialog: "Diagram i hele vinduet", close: "Lukk diagrammet", open: "Åpne diagrammet i hele vinduet", openTitle: "Åpne i hele vinduet" },
+};
 
 function ensureDialog(): HTMLDialogElement {
   if (dlg) return dlg;
   dlg = document.createElement("dialog");
   dlg.className = "diagram-dialog";
-  dlg.setAttribute("aria-label", "Diagram, full window");
+  dlg.setAttribute("aria-label", DIALOG_WORDS[railLanguage()].dialog);
   const inner = document.createElement("div");
   inner.className = "diagram-dialog-inner";
   dlgClose = document.createElement("button");
   dlgClose.type = "button";
   dlgClose.className = "diagram-dialog-close";
-  dlgClose.setAttribute("aria-label", "Close full-window diagram");
+  dlgClose.setAttribute("aria-label", DIALOG_WORDS[railLanguage()].close);
   dlgClose.textContent = "✕";
   dlgClose.addEventListener("click", () => dlg?.close());
   dlgBody = document.createElement("div");
@@ -677,8 +684,8 @@ function addExpandButton(wrap: HTMLElement): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "diagram-expand";
-  b.setAttribute("aria-label", "Open diagram full-window");
-  b.title = "Open full-window";
+  b.setAttribute("aria-label", DIALOG_WORDS[railLanguage()].open);
+  b.title = DIALOG_WORDS[railLanguage()].openTitle;
   b.textContent = "⤢";
   b.addEventListener("click", () => openDialog(wrap, b));
   wrap.appendChild(b);

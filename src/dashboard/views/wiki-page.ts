@@ -84,7 +84,8 @@ import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
 import { wikiStaleMarkStyles } from "./components/wiki-stale-marks.ts";
 import { quizStyles } from "./components/wiki-quiz.ts";
 import { startBoxStyles, type WikiStartBox } from "./components/wiki-start-box-model.ts";
-import { SIDE_PANE_HIDDEN_MAX, startSideStyles, WIKI_LOADING_TEXT, type WikiStartSide } from "./components/wiki-start-side-model.ts";
+import { SIDE_PANE_HIDDEN_MAX, startSideStyles, type WikiStartSide } from "./components/wiki-start-side-model.ts";
+import { frameWords } from "./components/wiki-frame-words.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./components/factcheck-conf-chip-styles.ts";
 import type { AuthRole } from "../../auth/role.ts";
@@ -187,7 +188,7 @@ export async function renderWikiPage(opts?: {
   startBox?: WikiStartBox | null;
   /** The side panel of that first page; null on a wiki without the box. */
   startSide?: WikiStartSide | null;
-  /** The wiki's language, for what the page draws before the page list tells it; null on a wiki without the panel. */
+  /** The wiki's language, for the frame's words and its `lang`; null where no wiki is served. */
   language?: QuestionLanguage | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
@@ -244,6 +245,10 @@ export async function renderWikiPage(opts?: {
           .join("") +
         `</select>`
       : "";
+  const w = frameWords(opts?.language ?? "en");
+  // The common header is English on every page; everything else, what a script adds to `body` too, is in the language of the wiki.
+  const norwegian = opts?.language === "no";
+  const nav = renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref });
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -255,8 +260,8 @@ export async function renderWikiPage(opts?: {
   <style>${wikiPanelStyles()}</style>
   <script>${wikiPanelScript()}</script>` : ""}
 </head>
-<body${bodyClass ? ` class="${bodyClass}"` : ""}>
-  ${renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref })}
+<body${bodyClass ? ` class="${bodyClass}"` : ""}${norwegian ? ' lang="nb"' : ""}>
+  ${norwegian ? nav.replace("<header", '<header lang="en"') : nav}
   <div class="wiki-layout">
     <div class="wiki-pane" id="wikiRailPane">
       <div class="wiki-browse-head">
@@ -266,18 +271,18 @@ export async function renderWikiPage(opts?: {
             : ""
         }
         ${tools ? `<div class="wiki-sort-row">${agentPresenceHtml("wikiPresence")}</div>` : ""}
-        <input type="text" id="wikiSearch" class="wiki-search" placeholder="Search titles, aliases, tags, paths…">
+        <input type="text" id="wikiSearch" class="wiki-search" placeholder="${w.search}">
         <!-- Domain facet — un-hidden client-side only on a wiki whose pages span
              more than one domain (i.e. one with a life/ subtree). -->
         <div class="wiki-chip-row wiki-segmented" id="domainChips" style="display:none">
-          <button class="wiki-chip active" data-domain="">All</button>
-          <button class="wiki-chip" data-domain="ai">AI</button>
-          <button class="wiki-chip" data-domain="life">Life</button>
+          <button class="wiki-chip active" data-domain="">${w.domainAll}</button>
+          <button class="wiki-chip" data-domain="ai">${w.domainAi}</button>
+          <button class="wiki-chip" data-domain="life">${w.domainLife}</button>
         </div>
         <div class="wiki-sort-row wiki-sort-row-main">
           <select id="wikiSort" class="wiki-sort">
-            <option value="updated" selected>Recently updated</option>
-            <option value="created">Recently added</option>
+            <option value="updated" selected>${w.sortUpdated}</option>
+            <option value="created">${w.sortCreated}</option>
             <!-- The worked-on axis: the day an agent session last wrote the page,
                  out of claude-usage's ledger. HIDDEN until the listing says this
                  wiki has any covered page (workedCoverage.matched > 0) — on a
@@ -288,14 +293,14 @@ export async function renderWikiPage(opts?: {
                  that can never be chosen is furniture (the rail's own F2 rule).
                  Once shown it becomes the DEFAULT unless the reader picked a
                  sort (resolveSortMode in wiki-filter.ts). -->
-            <option value="worked" hidden>Worked on</option>
-            <option value="backlinks">Most linked</option>
-            <option value="title">Title A–Z</option>
+            <option value="worked" hidden>${w.sortWorked}</option>
+            <option value="backlinks">${w.sortLinks}</option>
+            <option value="title">${w.sortTitle}</option>
           </select>
           <!-- Filters: the toolbar's button for the <details> below. The details
                keeps its own (hidden) summary so its open state, toggle event and
                auto-open stay what they were; this button only flips it. -->
-          <button type="button" class="wiki-tool-btn" id="wikiFiltersBtn" aria-controls="wikiFilters" aria-expanded="false" title="Filters">${SVG_FILTER}<span class="wiki-tool-label">Filters</span><span class="wiki-filter-count" id="wikiFilterCount" style="display:none"></span></button>
+          <button type="button" class="wiki-tool-btn" id="wikiFiltersBtn" aria-controls="wikiFilters" aria-expanded="false" title="${w.filters}">${SVG_FILTER}<span class="wiki-tool-label">${w.filters}</span><span class="wiki-filter-count" id="wikiFilterCount" style="display:none"></span></button>
           <span class="wiki-count" id="wikiCount"></span>
           <!-- View options: the two per-wiki toggles the reader sets once and
                rarely touches, out of the toolbar. Both are unchecked here and
@@ -305,16 +310,16 @@ export async function renderWikiPage(opts?: {
                is a non-modal role="dialog"; it closes when focus or a pointer
                leaves it, on Escape, and on a reader shortcut key pressed
                outside it, which then runs (wiki-rail-controller.ts, setOptionsOpen). -->
-          <button type="button" class="wiki-tool-btn wiki-tool-icon" id="wikiOptionsBtn" aria-controls="wikiOptions" aria-expanded="false" aria-label="View options" title="View options">${SVG_OPTIONS}<span class="wiki-options-dot" id="wikiOptionsDot" hidden></span></button>
-          <div class="wiki-options-pane" id="wikiOptions" role="dialog" aria-label="View options" hidden>
-            <label class="wiki-group-toggle" title="Fold stem families into one row — and the archive by month">
-              <input type="checkbox" id="wikiGroupFamilies">group families
+          <button type="button" class="wiki-tool-btn wiki-tool-icon" id="wikiOptionsBtn" aria-controls="wikiOptions" aria-expanded="false" aria-label="${w.options}" title="${w.options}">${SVG_OPTIONS}<span class="wiki-options-dot" id="wikiOptionsDot" hidden></span></button>
+          <div class="wiki-options-pane" id="wikiOptions" role="dialog" aria-label="${w.options}" hidden>
+            <label class="wiki-group-toggle" title="${w.familiesTitle}">
+              <input type="checkbox" id="wikiGroupFamilies">${w.families}
             </label>
             <!-- group by effort (work map P4): ON by default on a wiki with a
                  work map, so it is the one toggle painted checked; shown only
                  where the listing says a map exists. -->
-            <label class="wiki-efforts-toggle" id="wikiEffortsToggle" title="Fold Activity under the work map's efforts" hidden>
-              <input type="checkbox" id="wikiGroupEfforts">group by effort
+            <label class="wiki-efforts-toggle" id="wikiEffortsToggle" title="${w.byEffortTitle}" hidden>
+              <input type="checkbox" id="wikiGroupEfforts">${w.byEffort}
             </label>
             <!-- Retired (culled) pages, per wiki. Hidden on a wiki with none and
                  while the facets select none (unless checked); the label and its
@@ -333,7 +338,7 @@ export async function renderWikiPage(opts?: {
              listing's \`mirror\` field (wiki-mirror-status.ts). -->
         ${mirrorStatusSlotHtml()}
         <details class="wiki-filters" id="wikiFilters">
-          <summary class="wiki-filters-summary">Filters</summary>
+          <summary class="wiki-filters-summary">${w.filters}</summary>
           <div class="wiki-filters-body">
             <div class="wiki-sort-row" id="wikiFolderRow" style="display:none">
               <select id="wikiFolder" class="wiki-sort wiki-folder"></select>
@@ -359,40 +364,40 @@ export async function renderWikiPage(opts?: {
       <div class="wiki-rail-tabs" id="wikiRailTabs" hidden></div>
       <div class="wiki-list" id="wikiList"></div>
       <div class="wiki-coverage-foot" id="wikiCoverageFoot" style="display:none"></div>
-      <div class="wiki-rail-resizer" id="wikiRailResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the page list" title="Drag or use ← → to resize · double-click or Home to reset"></div>
+      <div class="wiki-rail-resizer" id="wikiRailResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${w.resizeList}" title="${w.resizeHow}"></div>
     </div>
 
     <div class="wiki-pane">
-      <div class="wiki-focus-bar"><button class="wiki-focus-exit" id="wikiFocusExit" type="button" data-pane-toggle="focus" title="Leave focus (Esc)">${SVG_FOCUS_EXIT} Exit focus <kbd>Esc</kbd></button></div>
+      <div class="wiki-focus-bar"><button class="wiki-focus-exit" id="wikiFocusExit" type="button" data-pane-toggle="focus" title="${w.leaveFocus}">${SVG_FOCUS_EXIT} ${w.exitFocus} <kbd>Esc</kbd></button></div>
       <div class="wiki-breadcrumb" id="wikiBreadcrumb" style="display:none"></div>
       <div class="wiki-sec" id="${SECTION_BAR_ID}" hidden></div>
       <div class="wiki-article-wrap" id="articleWrap">
-        <div class="wiki-empty-state">${WIKI_LOADING_TEXT}</div>
+        <div class="wiki-empty-state">${w.loadingWiki}</div>
       </div>
     </div>
 
     <div class="wiki-pane wiki-conn-pane">
-      <div class="wiki-pane-resizer" id="wikiPaneResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the side pane" title="Drag or use ← → to resize · double-click or Home to reset"></div>
+      <div class="wiki-pane-resizer" id="wikiPaneResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${w.resizePane}" title="${w.resizeHow}"></div>
       <!-- Collapsed form: shown only under .right-collapsed (wiki-pane-toggle.ts). -->
       <div class="wiki-conn-strip" id="wikiConnStrip">
-        <button class="wiki-pane-btn" type="button" data-pane-toggle="right" title="Show connections (])">${SVG_EXPAND}</button>
-        <button class="wiki-pane-btn" type="button" data-pane-open="conn" title="Connections">${SVG_CONN}</button>
+        <button class="wiki-pane-btn" type="button" data-pane-toggle="right" title="${w.showConnections}">${SVG_EXPAND}</button>
+        <button class="wiki-pane-btn" type="button" data-pane-open="conn" title="${w.connections}">${SVG_CONN}</button>
         <button class="wiki-pane-btn" type="button" data-pane-open="ask" title="Ask">${SVG_ASK}</button>
         <button class="wiki-pane-btn" type="button" data-pane-open="explained" hidden title="Explained">${SVG_EXPLAINED}</button>
-        <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="Focus (F)">${SVG_FOCUS}</button>
+        <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="${w.focus}">${SVG_FOCUS}</button>
       </div>
       <div class="wiki-conn-tabs">
-        <button class="wiki-conn-tab active" data-conntab="conn" title="Connections">${SVG_CONN}<span class="wiki-sr-only">Connections</span></button>
+        <button class="wiki-conn-tab active" data-conntab="conn" title="${w.connections}">${SVG_CONN}<span class="wiki-sr-only">${w.connections}</span></button>
         <button class="wiki-conn-tab" data-conntab="stale" title="${STALE_TAB_TITLE}">${SVG_STALE}<span class="wiki-sr-only">Stale</span><span class="wiki-stale-count" id="wikiStaleCount"></span></button>
         <button class="wiki-conn-tab" data-conntab="ask" title="Ask this wiki">${SVG_ASK}<span class="wiki-sr-only">Ask</span></button>
         <button class="wiki-conn-tab" data-conntab="explained" hidden title="Explained: the passages explained on this page, newest first">${SVG_EXPLAINED}<span class="wiki-sr-only">Explained</span></button>
         <div class="wiki-conn-tools">
-          <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="Focus (F)">${SVG_FOCUS}</button>
-          <button class="wiki-pane-btn" type="button" data-pane-toggle="right" aria-pressed="false" title="Hide connections (])">${SVG_COLLAPSE}</button>
+          <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="${w.focus}">${SVG_FOCUS}</button>
+          <button class="wiki-pane-btn" type="button" data-pane-toggle="right" aria-pressed="false" title="${w.hideConnections}">${SVG_COLLAPSE}</button>
         </div>
       </div>
       <div class="wiki-conn-body" id="connBody">
-        ${opts?.startSide ? "" : '<div class="wiki-conn-empty">Select a page to see its connections.</div>'}
+        ${opts?.startSide ? "" : `<div class="wiki-conn-empty">${w.selectPage}</div>`}
       </div>
       <div class="wiki-conn-body wiki-stale-body" id="staleBody" style="display:none">
         <div class="wiki-conn-empty">Select a page to see what may be stale.</div>
@@ -417,7 +422,7 @@ export async function renderWikiPage(opts?: {
          (issue #623): the one way to the page list there. LAST child, placed
          in the grid's first row by CSS: the pane rules count children from
          the start (:first-child, :nth-child(2)). -->
-    <div class="wiki-rail-bar"><button class="wiki-focus-exit" id="wikiRailToggle" type="button" data-pane-toggle="rail" aria-controls="wikiRailPane" aria-expanded="false" title="Show or hide the page list">${SVG_PAGES} Pages</button></div>
+    <div class="wiki-rail-bar"><button class="wiki-focus-exit" id="wikiRailToggle" type="button" data-pane-toggle="rail" aria-controls="wikiRailPane" aria-expanded="false" title="${w.pagesButtonTitle}">${SVG_PAGES} ${w.pagesButton}</button></div>
   </div>
 
   <script>

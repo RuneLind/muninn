@@ -7,6 +7,7 @@
  * `stroke="currentColor"`, coloured by `.ti-<type>` (`wiki-page.ts`).
  * The `<title>` is the accessible name and the hover word.
  */
+import { frameWords } from "./wiki-frame-words.ts";
 
 const PATHS = new Map<string, string>(Object.entries({
   plan: '<rect x="2.5" y="1.5" width="9" height="11" rx="1.5"/><path d="M5 5h4M5 7.5h4M5 10h2.5"/>',
@@ -34,7 +35,7 @@ export function railTypeIconHtml(type: string | undefined): string {
   const key = t.toLowerCase();
   // The class part as ONE token: `design doc` must not emit a stray `doc` class.
   const slug = key.replace(/[^a-z0-9-]/g, "-");
-  const word = escAttr(t || "page");
+  const word = escAttr(frameWords().type(t || "page"));
   return (
     `<svg class="wiki-type-icon ti-${slug || "page"}" viewBox="0 0 14 14" width="14" height="14" fill="none"` +
     ` stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"` +

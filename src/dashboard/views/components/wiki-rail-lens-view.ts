@@ -30,16 +30,16 @@ const WORDS = {
     group: "Visning i sidelisten",
     // The heading reads "Activity" in every language (`buildRail`), so the
     // help names it as it is on screen.
-    help: "Hva Activity viser",
-    helpTitle: "Om Activity",
-    what: "Activity: sidene som er endret sist i denne wikien.",
+    help: "Hva Aktivitet viser",
+    helpTitle: "Om Aktivitet",
+    what: "Aktivitet: sidene som er endret sist i denne wikien.",
     effort: (run: string) => `En overskrift er en innsats: en gruppe sider som arbeidskart-agenten laget${run ? ` (kart fra ${run})` : ""}.`,
     theme: (run: string) => `En overskrift er et tema som temakartet fant${run ? ` (kart fra ${run})` : ""}.`,
     derived: "En side under en annen side er avledet fra den.",
     moves: "✋ N: punkter som venter på deg.",
     movesTheme: "✋ N: punkter verdt en titt.",
-    states: "Det fargede ordet er innsatsens tilstand: active, cooling, quiet, proposed, blocked eller shipped.",
-    statesTheme: "Det fargede ordet er temaets tilstand: new, rising, steady eller fading.",
+    states: "Det fargede ordet er innsatsens tilstand: aktiv, hviler, stille, foreslått, blokkert eller levert.",
+    statesTheme: "Det fargede ordet er temaets tilstand: ny, økende, jevn eller avtagende.",
     lens: "Oversikt er den roligere sidelisten: tre sider per innsats og få merker. Alt viser alle sider og alle merker.",
   },
 } as const;

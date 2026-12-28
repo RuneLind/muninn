@@ -537,6 +537,8 @@ export const E2E_PORTS = {
   "home-counts": 3489,
   // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
   "day-page": 3493,
+  // The words around a Norwegian and an English wiki, for a teammate.
+  "wiki-norwegian-frame": 3470,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

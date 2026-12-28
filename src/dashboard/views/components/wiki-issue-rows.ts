@@ -10,6 +10,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { relationWord } from "./wiki-issue-pills.ts";
 import {
   LINK_ALL_RELATIONS,
@@ -87,21 +88,21 @@ export function draftPlanOffered(row: IssueRow): boolean {
 /** The ledger's figure as one phrase, or `""` when there is nothing to say. */
 export function ledgerLabel(l: IssueLedgerView | undefined): string {
   if (!l) return "";
+  const w = frameWords();
   if (l.state === "priced") {
-    const n = l.truncated ? `${l.sessions}+` : String(l.sessions);
-    const noun = l.sessions === 1 && !l.truncated ? "session mentions" : "sessions mention";
+    const mentions = w.costSessions(l.sessions, !!l.truncated);
     // No session has no cost to name; no costed session is no cost, never "$0.00".
-    if (l.sessions === 0) return `${n} ${noun} it`;
-    return `${n} ${noun} it · ` + (l.costedSessions > 0 ? `$${l.totalCost.toFixed(2)}` : "no costed session");
+    if (l.sessions === 0) return mentions;
+    return `${mentions} · ` + (l.costedSessions > 0 ? `$${l.totalCost.toFixed(2)}` : w.costNone);
   }
-  if (l.state === "not-tracked") return "not tracked";
+  if (l.state === "not-tracked") return w.costNotTracked;
   switch (l.reason) {
     case "cap":
-      return "cost not read";
+      return w.costCap;
     case "deadline":
-      return "cost not read (timed out)";
+      return w.costDeadline;
     case "unreachable":
-      return "cost unavailable";
+      return w.costUnreachable;
     default:
       return "";
   }
@@ -109,9 +110,9 @@ export function ledgerLabel(l: IssueLedgerView | undefined): string {
 
 function ledgerTitle(l: IssueLedgerView | undefined): string {
   if (!l) return "";
-  if (l.state === "not-tracked") return "the session ledger records mentions only for some projects, not this one";
-  if (l.state === "unpriced" && l.reason === "cap") return "only the page's first keys are priced";
-  if (l.state === "priced") return "every session that mentions the key, at its full cost — a session mentioning several keys counts under each";
+  if (l.state === "not-tracked") return frameWords().costNotTrackedTitle;
+  if (l.state === "unpriced" && l.reason === "cap") return frameWords().costCapTitle;
+  if (l.state === "priced") return frameWords().costTitle;
   return "";
 }
 
@@ -137,22 +138,22 @@ export function statusHtml(row: Pick<IssueRow, "category" | "known" | "status" |
   if (!row.category) return "";
   const when = row.updated ? row.updated.slice(0, 10) : "";
   const title = when
-    ? `${label} last updated ${when}, as of huginn's last capture`
-    : `as of huginn's last capture`;
+    ? frameWords().issueUpdated(label, when)
+    : frameWords().issueCaptured;
   if (row.known === false) {
-    return `<span class="wiki-issue-status cat-unknown" title="${esc(`huginn holds no ${label} issue with this key`)}">not in huginn</span>`;
+    return `<span class="wiki-issue-status cat-unknown" title="${esc(frameWords().issueUnknownTitle(label))}">${frameWords().issueUnknown}</span>`;
   }
-  const text = row.status || "no status";
+  const text = row.status || frameWords().issueNoStatus;
   return `<span class="wiki-issue-status cat-${esc(row.category)}" data-status-cat="${esc(row.category)}" title="${esc(title)}">${esc(text)}</span>`;
 }
 
 function coverHtml(row: IssueRow, relPath: string, hrefFor: (relPath: string) => string): string {
-  if (!row.planPages.length) return `<span class="wiki-issue-cover none">no plan</span>`;
+  if (!row.planPages.length) return `<span class="wiki-issue-cover none">${frameWords().issueNoPlan}</span>`;
   const [first, ...rest] = row.planPages;
   const more = rest.length ? ` <span class="wiki-issue-more" title="${esc(rest.map((p) => p.title).join("\n"))}">+${rest.length}</span>` : "";
-  if (first!.relPath === relPath) return `<span class="wiki-issue-cover covered">this page is the plan</span>${more}`;
+  if (first!.relPath === relPath) return `<span class="wiki-issue-cover covered">${frameWords().issueThisPlan}</span>${more}`;
   return (
-    `<span class="wiki-issue-cover covered">plan: <a class="wiki-issue-plan" href="${esc(hrefFor(first!.relPath))}" data-relpath="${esc(first!.relPath)}">` +
+    `<span class="wiki-issue-cover covered">${frameWords().issuePlan} <a class="wiki-issue-plan" href="${esc(hrefFor(first!.relPath))}" data-relpath="${esc(first!.relPath)}">` +
     `${esc(first!.title)}</a></span>${more}`
   );
 }
@@ -179,13 +180,13 @@ function rowHtml(row: IssueRow, opts: IssueSectionOptions): string {
   const rel = row.relations[0]!;
   const rels = row.relations.map(relationWord).join(", ");
   const key = row.url
-    ? `<a class="wiki-issue-key" href="${esc(row.url)}" target="_blank" rel="noopener" title="${esc(`Open ${row.key} in ${label}`)}">${esc(row.key)}</a>`
+    ? `<a class="wiki-issue-key" href="${esc(row.url)}" target="_blank" rel="noopener" title="${esc(frameWords().issueOpen(row.key, label))}">${esc(row.key)}</a>`
     : `<span class="wiki-issue-key">${esc(row.key)}</span>`;
   const ledger = ledgerLabel(row.ledger);
   const meta = [
     coverHtml(row, opts.relPath, opts.hrefFor),
     ledger ? `<span class="wiki-issue-ledger" title="${esc(ledgerTitle(row.ledger))}">${esc(ledger)}</span>` : "",
-    row.pageCount > 1 ? `<span class="wiki-issue-pages">${row.pageCount} pages</span>` : "",
+    row.pageCount > 1 ? `<span class="wiki-issue-pages">${frameWords().nPages(row.pageCount)}</span>` : "",
   ].filter(Boolean);
   const actions: string[] = [];
   if (opts.discuss !== false && draftPlanOffered(row)) {
@@ -198,11 +199,11 @@ function rowHtml(row: IssueRow, opts: IssueSectionOptions): string {
   return (
     `<div class="wiki-issue-row${isStamped(row) ? " stamped" : " inferred"}" data-issue-row="${esc(row.key)}">` +
     `<div class="wiki-issue-head">${key}` +
-    `<span class="wiki-issue-rel" data-issue-rel="${esc(rel)}" title="${esc(isStamped(row) ? `stamped${row.relations.length > 1 ? ` (also ${row.relations.slice(1).map(relationWord).join(", ")})` : ""}` : `inferred: ${rels}`)}">${esc(relationWord(rel))}</span>` +
+    `<span class="wiki-issue-rel" data-issue-rel="${esc(rel)}" title="${esc(isStamped(row) ? `${relationWord("stamped")}${row.relations.length > 1 ? ` (${frameWords().also} ${row.relations.slice(1).map(relationWord).join(", ")})` : ""}` : `${frameWords().inferred}: ${rels}`)}">${esc(relationWord(rel))}</span>` +
     statusHtml(row, label) +
     `</div>` +
     (row.title ? `<div class="wiki-issue-title">${esc(row.title)}</div>` : "") +
-    (row.epic ? `<div class="wiki-issue-epic" title="${esc(row.epic.summary ?? "")}">epic ${esc(row.epic.key)}${row.epic.summary ? ` — ${esc(row.epic.summary)}` : ""}</div>` : "") +
+    (row.epic ? `<div class="wiki-issue-epic" title="${esc(row.epic.summary ?? "")}">${frameWords().issueEpic} ${esc(row.epic.key)}${row.epic.summary ? ` — ${esc(row.epic.summary)}` : ""}</div>` : "") +
     `<div class="wiki-issue-meta">${meta.join('<span class="wiki-issue-sep"> · </span>')}</div>` +
     (actions.length || state ? `<div class="wiki-issue-actions">${actions.join("")}${stateHtml(state, row.field)}</div>` : "") +
     `</div>`
@@ -231,7 +232,7 @@ export function issueSectionHtml(rows: readonly IssueRow[] | undefined, opts: Is
   const counting = rows.filter((r) => relationsCount(r.relations));
   const linkOnly = rows.filter((r) => !relationsCount(r.relations) && r.relations.includes("link"));
   const mentions = rows.filter((r) => !relationsCount(r.relations) && !r.relations.includes("link"));
-  const label = opts.labelOf(rows[0]!.tracker) || "Issues";
+  const label = opts.labelOf(rows[0]!.tracker) || frameWords().issues;
   const all = linkAllKeys(counting, opts);
   const busy = isLocked(opts);
   // `tabindex="-1"`: while every Link is disabled, focus waits on the section
@@ -244,14 +245,14 @@ export function issueSectionHtml(rows: readonly IssueRow[] | undefined, opts: Is
         ` title="${esc(`Write ${all.join(", ")} to this page`)}">Link all (${all.length})</button>`
       : "") +
     `</div>`;
-  if (!counting.length) html += `<div class="wiki-conn-empty">None counted</div>`;
+  if (!counting.length) html += `<div class="wiki-conn-empty">${frameWords().issueNone}</div>`;
   for (const row of counting) html += rowHtml(row, opts);
   if (linkOnly.length) {
-    html += `<div class="wiki-issue-also"><span class="wiki-issue-line-label">also linked:</span> ${linkOnly.map((r) => alsoHtml(r, opts)).join(" ")}</div>`;
+    html += `<div class="wiki-issue-also"><span class="wiki-issue-line-label">${frameWords().issueAlso}</span> ${linkOnly.map((r) => alsoHtml(r, opts)).join(" ")}</div>`;
   }
   if (mentions.length) {
     html +=
-      `<div class="wiki-issue-mentions"><span class="wiki-issue-line-label">mentioned:</span> ` +
+      `<div class="wiki-issue-mentions"><span class="wiki-issue-line-label">${frameWords().issueMentioned}</span> ` +
       mentions.map((r) => `<span class="wiki-issue-mention" data-issue-row="${esc(r.key)}">${esc(r.key)}</span>`).join(", ") +
       `</div>`;
   }

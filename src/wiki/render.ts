@@ -126,6 +126,10 @@ export function wikiPageAnchor(meta: WikiPageMeta, text: string, wiki?: string, 
   return `<a href="/wiki?${wikiQuery}relPath=${encodeURIComponent(meta.relPath)}${hash}" class="wiki-link" data-wiki-page="${escapeHtml(meta.name)}" data-relpath="${escapeHtml(meta.relPath)}"${anchorAttr}>${escapeHtml(text)}</a>`;
 }
 
+/** The hover of a link to a page the wiki does not have, in the wiki's language. */
+const NO_PAGE_NAMED: Record<QuestionLanguage, string> = { en: "No page named", no: "Wikien har ingen side som heter" };
+const noPageNamed = (name: string, lang: QuestionLanguage = "en"): string => `${NO_PAGE_NAMED[lang]} ${escapeHtml(name)}`;
+
 /** A wikilink target split at its first `#`: the page part resolves, the rest
  *  is an anchor on that page, passed on as written. The reader resolves it
  *  against the ids the page has (`hashTarget`, `wiki-hash-target.ts`: as
@@ -281,7 +285,7 @@ export function renderWikiHtml(
     const text = span.label.trim();
     literal.push(source);
     linkTexts.push(text);
-    rendered.push(meta ? wikiPageAnchor(meta, text, opts?.wiki, anchor) : `<span class="wiki-link-missing" title="No page named ${escapeHtml(rel)}">${escapeHtml(text)}</span>`);
+    rendered.push(meta ? wikiPageAnchor(meta, text, opts?.wiki, anchor) : `<span class="wiki-link-missing" title="${noPageNamed(rel, opts?.language)}">${escapeHtml(text)}</span>`);
     marked = `${marked.slice(0, span.start)}\x00WIKIPAGELINK${rendered.length - 1}\x00${marked.slice(span.end)}`;
   }
   const withTokens = marked.replace(WIKILINK_WITH_LABEL_RE, (whole: string, target: string, label?: string) => {
@@ -299,7 +303,7 @@ export function renderWikiHtml(
         // link on mimir opened jarvis) and the page (the stem re-resolved to
         // whichever registered first).
         wikiPageAnchor(meta, text, opts?.wiki, anchor)
-      : `<span class="wiki-link-missing" title="No page named ${escapeHtml(page.trim())}">${escapeHtml(text)}</span>`;
+      : `<span class="wiki-link-missing" title="${noPageNamed(page.trim(), opts?.language)}">${escapeHtml(text)}</span>`;
     const idx = rendered.length;
     rendered.push(html);
     return `\x00WIKIPAGELINK${idx}\x00`;

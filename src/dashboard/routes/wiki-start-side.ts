@@ -45,10 +45,10 @@ export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, c
   };
 }
 
-/** The wiki's language, for the panel and what it opens before the page list tells it. Null for a wiki no bot names. */
-export async function earlyLanguageFor(entry: WikiRegistryEntry | undefined): Promise<QuestionLanguage | null> {
-  if (!entry || !startPageFor(entry.name)) return null;
-  return (await readWikiReaderConfig(entry.root))?.language ?? DEFAULT_QUESTION_LANGUAGE;
+/** The language of the wiki at `root`, for the frame the server draws around it. Null where no wiki is served. */
+export async function wikiLanguageOf(root: string | null): Promise<QuestionLanguage | null> {
+  if (root === null) return null;
+  return (await readWikiReaderConfig(root))?.language ?? DEFAULT_QUESTION_LANGUAGE;
 }
 
 export function registerWikiOpenNotesRoute(app: Hono, config: Config): void {
