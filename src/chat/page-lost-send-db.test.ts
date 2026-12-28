@@ -120,6 +120,7 @@ describe("the server has it, and only its answer was lost", () => {
     await until("the answer is held", () => page.heldAnswers.length === 1);
     page.pickThread(other.id);
     page.heldAnswers[0]!();
+    await until("the other thread is drawn", () => page.bubbles().length === 0);
     await sleep(60);
     expect(state(page)).toEqual({ box: "", notice: "", said: [] });
     expect(page.reads().filter((c) => c.url.endsWith(other.id))).toHaveLength(1);
