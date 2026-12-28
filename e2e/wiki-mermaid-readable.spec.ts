@@ -36,8 +36,8 @@
  *     draws its diagram once (counted on `mermaid.render`, the `EventSource`
  *     faked so the test sends each event), and an open ⤢ survives the repaint.
  *
- * Boots its own muninn with a temp `WIKI_EXTRA` wiki. The mermaid bundle loads
- * from the CDN, as it does for every reader. No model calls, no writes.
+ * Boots its own muninn with a temp `WIKI_EXTRA` wiki. The real script draws,
+ * from either of two hosts (`cdn-outage.ts`). No model calls, no writes.
  */
 
 import { test, expect, type Page } from "@playwright/test";
@@ -45,6 +45,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { drawFromEitherHost } from "./cdn-outage.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { formatWebHtml } from "../src/web/web-format.ts";
@@ -258,6 +259,7 @@ const poolPage = (own: string, other: string) =>
 let server: ChildProcess | undefined;
 let root = "";
 
+test.beforeEach(({ context }) => drawFromEitherHost(context));
 test.beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-mermaid-readable-"));
   await writeFile(path.join(root, "diagram-page.md"), DIAGRAM_PAGE, "utf8");
