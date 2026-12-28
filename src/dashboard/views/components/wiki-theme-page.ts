@@ -141,7 +141,7 @@ export function themeView<P extends ThemePageListing>(input: ThemeViewInput<P>):
     : "";
 
   const article =
-    `<div class="wiki-effort wiki-theme" id="wikiEffortPage" data-effort="${esc(e.id)}" data-kind="themes">` +
+    `<div class="wiki-effort wiki-theme" id="wikiEffortPage" lang="en" data-effort="${esc(e.id)}" data-kind="themes">` +
     '<div class="wiki-article-head">' +
     crumbsHtml(input, [], home) +
     `<h1>${esc(e.name)}</h1>` +
@@ -269,7 +269,7 @@ function connectionsHtml<P>(
 
 function droppedThemeView<P extends ThemePageListing>(input: ThemeViewInput<P>, matches: JoinedTheme<P>[]): EffortView {
   const article =
-    `<div class="wiki-effort wiki-effort-gone wiki-theme" id="wikiEffortPage" data-effort="${esc(input.id)}" data-kind="themes">` +
+    `<div class="wiki-effort wiki-effort-gone wiki-theme" id="wikiEffortPage" lang="en" data-effort="${esc(input.id)}" data-kind="themes">` +
     '<div class="wiki-article-head">' +
     crumbsHtml(input, [`<span class="wiki-ef-crumb-theme">${esc(input.id)}</span>`], THEMES_CRUMB) +
     `<h1>${esc(input.id)}</h1>` +
@@ -308,9 +308,9 @@ function retiredThemeView<P extends ThemePageListing>(input: ThemeViewInput<P>, 
       "</ol></section>"
     : '<section class="wiki-ef-section wiki-ef-sources"><h2 class="wiki-ef-h">Its last sources</h2><div class="wiki-ef-note">No source in the wiki belongs to it any more.</div></section>';
   const article =
-    `<div class="wiki-effort wiki-effort-retired wiki-theme" id="wikiEffortPage" data-effort="${esc(r.id)}" data-kind="themes">` +
+    `<div class="wiki-effort wiki-effort-retired wiki-theme" id="wikiEffortPage" lang="en" data-effort="${esc(r.id)}" data-kind="themes">` +
     '<div class="wiki-article-head">' +
-    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme">Retired</span>'], THEMES_CRUMB) +
+    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme" lang="en">Retired</span>'], THEMES_CRUMB) +
     `<h1>${esc(r.name)}</h1>` +
     `<div class="wiki-meta-row wiki-ef-metarow">${stateHtml("retired")}` +
     `<span class="wiki-ef-meta" data-effort-last-active>${esc(last ? `last active ${last}` : "no recorded activity")}</span></div>` +

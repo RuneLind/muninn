@@ -12,6 +12,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import type { ListingIssueRef } from "./wiki-filter.ts";
 import type { IssueRelation } from "../../../wiki/trackers/types.ts";
 
@@ -28,7 +29,7 @@ const RELATION_WORDS: Readonly<Record<IssueRelation, string>> = {
 };
 
 export function relationWord(rel: IssueRelation): string {
-  return RELATION_WORDS[rel] ?? rel;
+  return frameWords().relation(RELATION_WORDS[rel] ?? rel);
 }
 
 /**
@@ -43,9 +44,9 @@ export function issueRefInferred(ref: ListingIssueRef): boolean {
  *  title)`: every relation the key has, not only the strongest. */
 function keyLine(ref: ListingIssueRef, label: string): string {
   const name = label ? `${label} ${ref.key}` : ref.key;
-  if (issueRefInferred(ref)) return `${name} — inferred (${ref.relations.map(relationWord).join(", ")})`;
+  if (issueRefInferred(ref)) return `${name} — ${frameWords().inferred} (${ref.relations.map(relationWord).join(", ")})`;
   const also = ref.relations.slice(1).map(relationWord);
-  return also.length ? `${name} — stamped (also ${also.join(", ")})` : `${name} — stamped`;
+  return also.length ? `${name} — ${relationWord("stamped")} (${frameWords().also} ${also.join(", ")})` : `${name} — ${relationWord("stamped")}`;
 }
 
 /** A ticket in the type icon's stroke style. CSS fills it (`.tk`) for a

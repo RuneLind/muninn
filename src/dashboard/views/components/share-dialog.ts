@@ -315,6 +315,7 @@ function render(): void {
     document.body.appendChild(scrim);
     p = document.createElement("div");
     p.id = SHARE_DIALOG_ID;
+    p.lang = "en";
     p.className = "wiki-share";
     p.setAttribute("role", "dialog");
     p.setAttribute("aria-modal", "true");

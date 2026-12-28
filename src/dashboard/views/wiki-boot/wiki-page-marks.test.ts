@@ -12,6 +12,7 @@ import { GlobalWindow } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { questionRenderOptionsFor } from "../../../wiki/render.ts";
 import { adoptPageMarkIssues, readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
+import { enhanceCodeBlocks } from "../components/code-block-chrome.ts";
 import { applyLaneRoles, enhanceReportBlocks, readCounts, waitingForYou } from "../components/wiki-report-blocks.ts";
 import { MORE_KEY, applyHeaderLens, barMarksHtml, barMoreHtml, legendHtml, statusLineHtml, watchTitleLeaf, wireBarMore } from "../components/wiki-quiet-header.ts";
 import { escHtml } from "../components/escape.ts";
@@ -331,4 +332,28 @@ describe("«On this page»: the ✓ and the Jira chip (D12)", () => {
     expect(jiraChip(back.bar)).toBeNull();
     expect(chips(back.bar)).toEqual(["1 decision"]);
   });
+});
+
+// Here because it needs the DOM and no process of its own.
+test("the button on a code block is in the language of the nearest `lang` above it; a block not on the page has the page's", () => {
+  const name = (page: { html: string; body: string }, wrap: string | null) => {
+    document.documentElement.lang = page.html;
+    document.body.toggleAttribute("lang", !!page.body);
+    if (page.body) document.body.lang = page.body;
+    const at = document.createElement("div");
+    if (wrap) at.lang = wrap;
+    at.innerHTML = "<section><pre><code>zq</code></pre></section>";
+    if (wrap !== null) document.body.replaceChildren(at);
+    enhanceCodeBlocks(at);
+    return at.querySelector(".fence-copy")!.getAttribute("aria-label");
+  };
+  const wiki = { html: "en", body: "nb" };
+  const chat = { html: "nb", body: "" };
+  try {
+    expect([name(wiki, ""), name(wiki, "en"), name(chat, ""), name({ html: "en", body: "" }, "")]).toEqual(["Kopier koden", "Copy code block", "Kopier koden", "Copy code block"]);
+    expect([name(wiki, null), name(chat, null)]).toEqual(["Kopier koden", "Kopier koden"]);
+  } finally {
+    document.documentElement.removeAttribute("lang");
+    document.body.removeAttribute("lang");
+  }
 });

@@ -27,6 +27,7 @@
  */
 
 import { HASH_FLASH_CLASS, hashTarget, headingSlug, RANGE_FLASH_HIGHLIGHT, revealHashTarget } from "./wiki-hash-target.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { adoptMermaidCopies } from "./wiki-mermaid.ts";
 import { RUN_GAP_SRC, XREF_CLASS } from "../../../wiki/core/cross-ref.ts";
 import { fetchAndResolveXrefs, wrapXrefRuns, XREF_PEEK_ID, xrefFetchVia, xrefPeekParts } from "./wiki-cross-refs.ts";
@@ -666,7 +667,7 @@ function showPeek(a: HTMLAnchorElement): void {
     const go = document.createElement("button");
     go.type = "button";
     go.className = `${PEEK_CLASS}-go`;
-    go.textContent = "Go to ↓";
+    go.textContent = frameWords().goTo;
     go.addEventListener("click", onGo);
     head.append(go);
   }
@@ -710,8 +711,8 @@ function setBackPill(): void {
     backPill = document.createElement("button");
     backPill.type = "button";
     backPill.className = BACK_CLASS;
-    backPill.textContent = "↩ Back";
-    backPill.title = "Back to where you were";
+    backPill.textContent = frameWords().goBack;
+    backPill.title = frameWords().goBackTitle;
     backPill.addEventListener("click", () => history.back());
     article.append(backPill);
   }

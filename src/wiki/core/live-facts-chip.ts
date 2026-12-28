@@ -9,7 +9,7 @@
  *   without a merge); when merged in a repo that deploys, `i prod <tag>`,
  *   `i prod` (no first release known), `ikke i prod` or `?` (`inProd` null);
  *   then the entry's age. `prChipParts` keeps that text (the fixture pins it);
- *   the reader's chip (`chipView`) shows `i prod` alone and puts the release
+ *   the reader's chip (`chipView`) says `flettet inn`, shows `i prod` alone and puts the release
  *   tag in its `title`, beside `sjekket <date>` (D11 in mimir
  *   `plans/muninn-wiki-effort-line-and-page-chain`).
  * - a key: its Jira status with Jira's own `updated` date, when the deferred
@@ -172,7 +172,9 @@ export function chipView(
     // «i prod <tag>» reads as «i prod» with the tag on hover (D11).
     const tag = prod !== null && pr.inProd === true && pr.firstProd ? `${words(lang).inProd} ${pr.firstProd.tag}` : "";
     const shown = tag ? words(lang).inProd : prod;
-    return { text: [state, shown, age?.text].filter(Boolean).join(" · "), title: [tag, age?.title].filter(Boolean).join(" · "), dim: age?.dim ?? false };
+    // The reader says «flettet inn»; `merget` is the fixture's word (`prChipParts`).
+    const said = lang === "no" && pr.state === "MERGED" ? "flettet inn" : state;
+    return { text: [said, shown, age?.text].filter(Boolean).join(" · "), title: [tag, age?.title].filter(Boolean).join(" · "), dim: age?.dim ?? false };
   }
   const key = facts.keys[id];
   if (!key) return null;

@@ -124,7 +124,7 @@ export const HEAD_WORDS: Record<
     moreTitle: "Flere verktøy, og hva som er på siden",
     moreTitleLegend: "Hva som er på siden",
     about: "Om siden",
-    aboutTitle: "Vis eller skjul fakta om siden: type, merkelapper, tellinger og Jira",
+    aboutTitle: "Vis eller skjul fakta om siden: type, stikkord, tellinger og Jira",
     legend: "Merkene",
     waiting: "venter på deg",
     states: "Status",
@@ -384,7 +384,8 @@ export const COST_WORDS: Record<
     more: (n: number, tail: string) => string;
     /** The ghost tail's money: `$X`, or `$X over M of N`. */
     ghostMoney: (usd: string, m: number, n: number) => string;
-    unconfigured: (sessions: string) => string;
+    /** `owner`: false for a reader without the tools, whom the machine's setup does not concern. */
+    unconfigured: (sessions: string, owner: boolean) => string;
     damaged: (refs: string) => string;
     unreachable: (sessions: string) => string;
     partial: (n: number, usd: string, m: number) => string;
@@ -404,7 +405,7 @@ export const COST_WORDS: Record<
     ghost: (s, tail) => `ledgeren knytter ${s} til siden${tail}`,
     more: (n, tail) => `ledgeren knytter ytterligere ${n} ${n === 1 ? "økt" : "økter"} til siden${tail}`,
     ghostMoney: (usd, m, n) => (m < n ? `${usd} for ${m} av ${n}` : usd),
-    unconfigured: (s) => `${s} skrev siden — ingen claude-usage på denne maskinen`,
+    unconfigured: (s, owner) => `${s} skrev siden${owner ? " — ingen claude-usage på denne maskinen" : ""}`,
     damaged: (r) => `${r} — ingen kunne slås opp`,
     unreachable: (s) => `${s} skrev siden — claude-usage svarer ikke, kostnaden er ukjent`,
     partial: (n, usd, m) => `${n === 1 ? "økten" : `de ${n} øktene`} som skrev siden kostet minst ${usd} — ledgeren svarte for ${m} av ${n}`,
@@ -445,7 +446,7 @@ export const PROV_LINE_WORDS: Record<
     pending: string; unavailable: string; retry: string; session: string; ghost: string; aMerge: string;
     merge: (pr: string) => string;
     more: (n: number) => string;
-    bare: Record<"invalid" | "missing" | "unresolved" | "unconfigured", string> | null;
+    bare: Record<"invalid" | "missing" | "unresolved" | "unconfigured" | "notAsked", string> | null;
   }
 > = {
   no: {
@@ -458,6 +459,7 @@ export const PROV_LINE_WORDS: Record<
       missing: "ikke i ledgeren — ryddet bort, eller fra en annen maskin",
       unresolved: "ikke slått opp — claude-usage svarte ikke",
       unconfigured: "ikke slått opp — ingen claude-usage på denne maskinen",
+      notAsked: "ikke slått opp",
     },
   },
   en: {

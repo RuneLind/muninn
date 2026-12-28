@@ -1016,6 +1016,7 @@ function renderChatOptions(): void {
     document.body.appendChild(scrim);
     panel = document.createElement("div");
     panel.id = "wikiChatOpt";
+    panel.lang = "en";
     panel.className = "wiki-chatopt";
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");

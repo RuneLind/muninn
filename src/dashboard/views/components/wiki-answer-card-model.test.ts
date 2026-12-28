@@ -8,7 +8,6 @@ import {
   formatAnswerTime,
   isVersionConflict,
   mergeSavedAnswer,
-  saveErrorText,
   savedAnswerOf,
   statePillText,
   unexportedCount,
@@ -149,3 +148,20 @@ describe("arch-10 D fix round 1", () => {
   });
 });
 
+
+test("a save that fails for a reason the card has no sentence for", () => {
+  const said = (status: number, payload: unknown, L = no, thrown = "") => cardModel.saveErrorOf(status, payload, L, thrown);
+  const again = "Svaret ble ikke lagret. Teksten din er beholdt. Prøv å lagre igjen om litt, eller si fra til den som drifter wikien.";
+  const out = "Svaret ble ikke lagret fordi du er logget ut. Kopier teksten din før du laster siden på nytt for å logge inn.";
+  expect(said(500, { error: "answer not saved", code: "store_failed" })).toEqual({ text: again, why: "HTTP 500: answer not saved" });
+  expect(said(502, null)).toEqual({ text: again, why: "HTTP 502" });
+  expect(said(0, null, no, "Failed to fetch")).toEqual({ text: again, why: "Failed to fetch" });
+  expect(said(401, { error: "unauthorized" })).toEqual({ text: out, why: "HTTP 401: unauthorized" });
+  expect(said(401, null)).toEqual({ text: out, why: "HTTP 401" });
+  // A reason the card has a sentence for needs no hover.
+  expect(said(429, { error: "zq", code: "rate_limited" })).toEqual({ text: no.composer.rateLimited });
+  // English names the reason in its text, as before.
+  expect([said(500, { error: "zq" }, en), said(401, null, en), said(0, null, en, "Failed to fetch")]).toEqual([
+    { text: "The answer was not saved: zq" }, { text: "The answer was not saved: HTTP 401" }, { text: "The answer was not saved" },
+  ]);
+});

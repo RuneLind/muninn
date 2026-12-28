@@ -12,7 +12,7 @@ import { escHtml as esc } from "./escape.ts";
 import { articleUrl, localDay, urlWithDisplay } from "./wiki-filter.ts";
 import { withWikiParam } from "./wiki-param.ts";
 import { calendarDay } from "./wiki-activity-rank.ts";
-import { statusHtml } from "./wiki-issue-rows.ts";
+import { ISSUE_STATUS_EN, statusHtml } from "./wiki-issue-status.ts";
 import { cullLabels } from "./wiki-cull-view.ts";
 import { GRAPH_NODES_MAX, type GraphIssueNode, type GraphPageNode, type GraphPayload } from "../../../wiki/graph-types.ts";
 
@@ -145,7 +145,7 @@ export function boardGraphUrl(wiki: string, tracker: string, key: string): strin
 const day = (ms: number | undefined): string => boardDay(ms) || "—";
 
 /** Connections' pill; a dash when the lookup did not answer. */
-const statusCell = (n: GraphIssueNode): string => statusHtml(n, n.label) || `<span class="board-dim">—</span>`;
+const statusCell = (n: GraphIssueNode): string => statusHtml(n, n.label, ISSUE_STATUS_EN) || `<span class="board-dim">—</span>`;
 
 function planCell(n: GraphIssueNode, wiki: string): string {
   if (!n.planPages.length) return `<span class="board-dim">—</span>`;

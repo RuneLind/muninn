@@ -304,6 +304,10 @@ const rewordPage = (text: string) =>
 const CHANGED_MSG =
   "The answer was not saved: the question was changed since this page loaded. Reload the page, read the new wording and answer again.";
 
+// A page of its own for the saves that fail, in both languages: nothing on it is ever answered.
+const UNSAVED_REL = "plans/unsaved.mdx";
+const UNSAVED_PAGE = ["---", "title: Unsaved page", "type: plan", "---", "", ...q("U1", "Zq?")].join("\n");
+
 // WIKI_ANSWER_GROUPS: synthetic groups and idents (Z99xxxx). The answers are
 // seeded by SQL with an author ident — auth off has only the owner, no ident.
 const GROUPS_REL = "plans/groups.mdx";
@@ -356,6 +360,7 @@ test.beforeAll(async ({}, info) => {
   await writeFile(path.join(base, "a", TERMINAL_REL), terminalPage(), "utf8");
   await writeFile(path.join(base, "ro", REL), PAGE, "utf8");
   await writeFile(path.join(base, "no", REL), PAGE_NO, "utf8");
+  for (const dir of ["a", "no"]) await writeFile(path.join(base, dir, UNSAVED_REL), UNSAVED_PAGE, "utf8");
   await writeFile(path.join(base, "no", ".wiki-reader.json"), JSON.stringify({ language: "no" }), "utf8");
 
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -884,4 +889,33 @@ test.describe("Wiki reader: answer groups (WIKI_ANSWER_GROUPS)", () => {
     expect(await page.content()).not.toMatch(/Z9900\d\d/);
     expectClean(seen);
   });
+});
+
+test.describe("Wiki reader: a save that fails, in the card's language", () => {
+  const AGAIN = "Svaret ble ikke lagret. Teksten din er beholdt. Prøv å lagre igjen om litt, eller si fra til den som drifter wikien.";
+  const LOGGED_OUT = "Svaret ble ikke lagret fordi du er logget ut. Kopier teksten din før du laster siden på nytt for å logge inn.";
+  const FAILS: [name: string, answer: "abort" | [number, string], no: string, why: string, en: string][] = [
+    ["a reason", [500, '{"error":"answer \\"not\\" <b>saved</b>","code":"store_failed"}'], AGAIN, 'HTTP 500: answer "not" <b>saved</b>', 'The answer was not saved: answer "not" <b>saved</b>'],
+    ["no JSON", [502, "<h1>zq</h1>"], AGAIN, "HTTP 502", "The answer was not saved: HTTP 502"],
+    ["no answer", "abort", AGAIN, "Failed to fetch", "The answer was not saved"],
+    ["logged out", [401, '{"error":"unauthorized"}'], LOGGED_OUT, "HTTP 401: unauthorized", "The answer was not saved: unauthorized"],
+    ["logged out, no JSON", [401, "<h1>zq</h1>"], LOGGED_OUT, "HTTP 401", "The answer was not saved: HTTP 401"],
+  ];
+  for (const [name, answer, no, why, en] of FAILS) {
+    test(`the reader is told in plain words and keeps the draft: ${name}`, async ({ page }) => {
+      await page.route("**/api/wiki/answers", (r) =>
+        r.request().method() !== "POST" ? r.fallback() : answer === "abort" ? r.abort() : r.fulfill({ status: answer[0], body: answer[1] }),
+      );
+      for (const [wiki, text, hover] of [[WIKI_NO, no, why], [WIKI, en, null]] as const) {
+        await openPage(page, wiki, UNSAVED_REL);
+        const c = card(page, "U1");
+        await c.locator("textarea.q-text").fill("My draft.");
+        await c.locator("button.q-save").click();
+        await expect(c.locator(".q-msg-error")).toHaveText(text);
+        expect(await c.locator(".q-msg-error").getAttribute("title")).toBe(hover);
+        await expect(c.locator("textarea.q-text")).toHaveValue("My draft.");
+        await expect(c.locator("button.q-save")).toBeEnabled();
+      }
+    });
+  }
 });

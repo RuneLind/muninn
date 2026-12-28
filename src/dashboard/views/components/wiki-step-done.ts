@@ -38,6 +38,7 @@
  * `wikiToolsFlag` only: they read, so a read-only wiki gets them too.
  */
 
+import { ownLang } from "./wiki-reader-language.ts";
 import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
 import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
@@ -203,7 +204,7 @@ export function previewHtml(p: Preview): string {
       : "";
   return (
     `<div class="wiki-step-done-head">Done removes these lines from the page. There is no undo.</div>` +
-    `<pre class="wiki-step-done-lines">${lines}</pre>${renum}${goes}` +
+    `<pre class="wiki-step-done-lines"${ownLang()}>${lines}</pre>${renum}${goes}` +
     `<div class="wiki-step-done-sub">${esc(p.logNote)}</div>` +
     `<pre class="wiki-step-done-log">${esc(p.logEntry)}</pre>` +
     `<div class="wiki-step-done-acts"><button type="button" class="wiki-step-done-go" ${STEP_DONE_CONFIRM_ATTR}>Remove the step</button>` +
@@ -243,6 +244,7 @@ function showNotice(article: HTMLElement, text: string, role: "status" | "alert"
   article.querySelectorAll(`.${STEP_DONE_NOTE_CLASS}`).forEach((n) => n.remove());
   const note = article.ownerDocument.createElement("div");
   note.className = STEP_DONE_NOTE_CLASS;
+  note.lang = "en";
   note.setAttribute("role", role);
   note.setAttribute("data-reader-only", "");
   note.tabIndex = -1;
@@ -286,6 +288,7 @@ function openPreview(root: HTMLElement, li: HTMLElement, btn: HTMLButtonElement,
   const name = rowName(li);
   const panel = document.createElement("div");
   panel.className = STEP_DONE_PANEL_CLASS;
+  panel.lang = "en";
   panel.setAttribute("role", "region");
   panel.setAttribute("aria-label", "Mark the step done");
   panel.setAttribute("data-reader-only", "");
@@ -446,8 +449,8 @@ export function previewAllHtml(p: PreviewAll): string {
       : "";
   return (
     `<div class="wiki-step-done-head">Remove ${n === 1 ? "this checked step" : `these ${n} checked steps`} from the page. There is no undo.</div>` +
-    `<ol class="wiki-step-done-steps">${steps}</ol>` +
-    `<pre class="wiki-step-done-lines">${lines}</pre>${renum}${goes}` +
+    `<ol class="wiki-step-done-steps"${ownLang()}>${steps}</ol>` +
+    `<pre class="wiki-step-done-lines"${ownLang()}>${lines}</pre>${renum}${goes}` +
     `<div class="wiki-step-done-sub">${esc(p.logNote)}</div>` +
     `<pre class="wiki-step-done-log">${esc(p.logEntry)}</pre>` +
     `<div class="wiki-step-done-acts"><button type="button" class="wiki-step-done-go" ${STEP_DONE_ALL_CONFIRM_ATTR}>Remove ${n === 1 ? "the step" : `all ${n}`}</button>` +
@@ -479,6 +482,7 @@ function addRemoveAll(lane: HTMLElement, keys: string[], article: HTMLElement, c
   const n = keys.length;
   const row = doc.createElement("div");
   row.className = "wiki-step-done-allrow";
+  row.lang = "en";
   row.setAttribute("data-reader-only", "");
   const btn = doc.createElement("button");
   btn.type = "button";
@@ -510,6 +514,7 @@ function addRemoveAll(lane: HTMLElement, keys: string[], article: HTMLElement, c
     if (had) return;
     const panel = doc.createElement("div");
     panel.className = STEP_DONE_PANEL_CLASS;
+    panel.lang = "en";
     panel.setAttribute("role", "region");
     panel.setAttribute("aria-label", "Remove the checked steps");
     panel.setAttribute("data-reader-only", "");
@@ -651,6 +656,7 @@ export function enhanceStepDone(root: HTMLElement, ctx: StepDonePageContext): vo
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "wiki-step-done-btn";
+      btn.lang = "en";
       btn.setAttribute(STEP_DONE_ATTR, step.key);
       btn.setAttribute("data-reader-only", "");
       btn.title = "Mark this step done: preview what goes from the page";

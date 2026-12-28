@@ -13,6 +13,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import {
   displayTitleOf,
   pageDateSignal,
@@ -82,12 +83,12 @@ export interface RelatedViewOptions {
  * older server that sends none.
  */
 function reasonHtml(reason: string, sessions: string[] | undefined): string {
-  if (!reason.startsWith(REASON_SESSION_PREFIX)) return `<em>${esc(reason)}</em>`;
+  if (!reason.startsWith(REASON_SESSION_PREFIX)) return `<em>${esc(frameWords().reason(reason))}</em>`;
   const raw = sessions
     ? sessions.slice(0, RELATED_SHARED_PRS_SHOWN)
     : reason.slice(REASON_SESSION_PREFIX.length).split(", ");
   const refs = raw.map((ref) => `<span class="wiki-why-sess" title="${esc(ref)}">${esc(ref)}</span>`);
-  return `<em>${esc(REASON_SESSION_PREFIX)}${refs.join(", ")}</em>`;
+  return `<em>${esc(frameWords().reason(REASON_SESSION_PREFIX))}${refs.join(", ")}</em>`;
 }
 
 /** A width on the fixed `STRENGTH_MAX` scale, so bars compare across pages. */
@@ -105,24 +106,25 @@ function pct(v: number): string {
 export function strengthBarHtml(p: RelatedListing): string {
   if (!p.signals || typeof p.strength !== "number") return "";
   const parts = strengthParts(p.signals.link, p.signals.prs.length, p.signals.sessions.length);
+  const w = frameWords();
   const segs: string[] = [];
   const label: string[] = [];
   if (parts.link > 0) {
     segs.push(`<i class="wiki-rel-seg seg-link" style="width:${pct(parts.link)}"></i>`);
-    label.push(`link ${p.signals.link === "both" ? "both ways" : "one way"} ${parts.link.toFixed(1)}`);
+    label.push(`${w.linkStrength(p.signals.link === "both")} ${w.decimal(parts.link)}`);
   }
   if (parts.prs > 0) {
     segs.push(`<i class="wiki-rel-seg seg-pr" style="width:${pct(parts.prs)}"></i>`);
-    label.push(`${p.signals.prs.length} shared PRs ${parts.prs.toFixed(1)}`);
+    label.push(`${w.prStrength(p.signals.prs.length)} ${w.decimal(parts.prs)}`);
   }
   if (parts.sessions > 0) {
     segs.push(`<i class="wiki-rel-seg seg-sess" style="width:${pct(parts.sessions)}"></i>`);
-    label.push(`${p.signals.sessions.length} shared session${p.signals.sessions.length === 1 ? "" : "s"} ${parts.sessions.toFixed(1)}`);
+    label.push(`${w.sessionStrength(p.signals.sessions.length)} ${w.decimal(parts.sessions)}`);
   }
-  const title = `${label.join(" + ")} = ${p.strength.toFixed(1)} of ${STRENGTH_MAX.toFixed(1)}`;
+  const title = `${label.join(" + ")} = ${w.decimal(p.strength)} ${w.of} ${w.decimal(STRENGTH_MAX)}`;
   return (
     `<span class="wiki-rel-bar" title="${esc(title)}">${segs.join("")}</span>` +
-    `<span class="wiki-rel-score" title="${esc(title)}">${esc(p.strength.toFixed(1))}</span>`
+    `<span class="wiki-rel-score" title="${esc(title)}">${esc(w.decimal(p.strength))}</span>`
   );
 }
 
@@ -138,14 +140,14 @@ export function relatedAgeHtml(p: WikiListing, now: number, workedAxis: boolean,
   if (!signal) return "";
   const source = workedAxis ? workedAxisSource(p, now, signal, ledgerAsOfMs) : null;
   const chip = workedChip(source, signal.label, signal.kind === "added" ? "added" : "updated");
-  return `<span class="wiki-rel-age${chip.cls}" title="${esc(chip.title)}">${esc(formatRailAge(signal.ms, now, signal.label))}</span>`;
+  return `<span class="wiki-rel-age${chip.cls}" title="${esc(chip.title)}">${esc(frameWords().age(formatRailAge(signal.ms, now, signal.label)))}</span>`;
 }
 
 /** The series pill, or `""` for a page in no series. */
 function seriesPillHtml(p: WikiListing, labelOf?: (p: WikiListing) => string): string {
   if (!p.series) return "";
   const label = labelOf?.(p) || p.seriesLabel || p.series;
-  return `<span class="wiki-rel-series" title="In the ${esc(label)} series">${esc(label)}</span>`;
+  return `<span class="wiki-rel-series" title="${esc(frameWords().inSeries(label))}">${esc(label)}</span>`;
 }
 
 /** The rows in the chosen order. `strongest` is the server's order, unchanged;
@@ -167,8 +169,9 @@ function metaHtml(p: RelatedListing, opts: RelatedViewOptions, now: number): str
 }
 
 function whyHtml(p: RelatedListing): string {
-  const why = p.why.split(" · ").map((r) => reasonHtml(r, p.signals?.sessions)).join(" · ");
-  return `<div class="wiki-conn-why" title="${esc(p.why)}">${why}</div>`;
+  const reasons = p.why.split(" · ");
+  const why = reasons.map((r) => reasonHtml(r, p.signals?.sessions)).join(" · ");
+  return `<div class="wiki-conn-why" title="${esc(reasons.map(frameWords().reason).join(" · "))}">${why}</div>`;
 }
 
 /**
@@ -208,19 +211,19 @@ export function relatedSectionHtml(
   const order = opts.order ?? "strongest";
   const toggle =
     items.length > 1
-      ? `<span class="wiki-rel-order" role="group" aria-label="Order related work">` +
+      ? `<span class="wiki-rel-order" role="group" aria-label="${frameWords().relatedOrder}">` +
         (["strongest", "newest"] as const)
           .map(
             (o) =>
               `<button type="button" ${RELATED_ORDER_ATTR}="${o}" aria-pressed="${o === order}">` +
-              `${o === "strongest" ? "Strongest" : "Newest"}</button>`,
+              `${o === "strongest" ? frameWords().strongest : frameWords().newest}</button>`,
           )
           .join("") +
         `</span>`
       : "";
   let html =
     `<div class="wiki-conn-section wiki-related">` +
-    `<div class="wiki-conn-title wiki-rel-head"><span class="wiki-rel-count">Related work (${items.length})</span>${toggle}</div>`;
+    `<div class="wiki-conn-title wiki-rel-head"><span class="wiki-rel-count">${frameWords().related(items.length)}</span>${toggle}</div>`;
   // A body id per row, by its place in the SERVER's order — stable across the
   // order toggle, unique within the block.
   const bodyIds = new Map(items.map((p, i) => [p, `wiki-rel-hop-${i}`]));
@@ -232,8 +235,8 @@ export function relatedSectionHtml(
       `<div class="wiki-conn-item wiki-conn-related" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}">` +
       (opts.hops
         ? `<button type="button" class="wiki-rel-hop" ${RELATED_HOP_ATTR}="${esc(p.relPath)}" aria-expanded="${open}" ` +
-          `aria-controls="${bodyId}" aria-label="Show what ${esc(displayTitleOf(p))} is related to" ` +
-          `title="Its related work">${open ? "▾" : "▸"}</button>`
+          `aria-controls="${bodyId}" aria-label="${esc(frameWords().hop(displayTitleOf(p)))}" ` +
+          `title="${frameWords().hopTitle}">${open ? "▾" : "▸"}</button>`
         : "") +
       `<div class="wiki-type-dot type-${esc(p.type)}"></div>` +
       `<div class="wiki-conn-text"><span>${esc(displayTitleOf(p))}</span>` +
@@ -271,12 +274,12 @@ export function relatedHopHtml(
   body: RelatedHopResponse | null,
   opts: RelatedViewOptions = {},
 ): string {
-  if (!body) return `<div class="wiki-rel-hop-note">Loading…</div>`;
-  if (body.error) return `<div class="wiki-rel-hop-note">Related work unavailable.</div>`;
+  if (!body) return `<div class="wiki-rel-hop-note">${frameWords().loading}</div>`;
+  if (body.error) return `<div class="wiki-rel-hop-note">${frameWords().hopFailed}</div>`;
   const now = opts.now ?? Date.now();
-  if (!body.related.length) return `<div class="wiki-rel-hop-note">Nothing else is related to ${esc(via)}.</div>`;
-  const more = body.total > body.related.length ? ` · ${body.related.length} of ${body.total}` : "";
-  let html = `<div class="wiki-rel-hop-head">Related to ${esc(via)}${esc(more)}</div>`;
+  if (!body.related.length) return `<div class="wiki-rel-hop-note">${esc(frameWords().hopNone(via))}</div>`;
+  const more = body.total > body.related.length ? ` · ${frameWords().nOf(body.related.length, body.total)}` : "";
+  let html = `<div class="wiki-rel-hop-head">${esc(frameWords().hopHead(via))}${esc(more)}</div>`;
   for (const p of orderRelated(body.related, opts.order ?? "strongest", now)) {
     html +=
       `<div class="wiki-conn-item wiki-rel-hop-row" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}">` +

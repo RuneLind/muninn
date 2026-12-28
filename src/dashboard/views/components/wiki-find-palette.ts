@@ -189,7 +189,7 @@ function render(keep = false): void {
       ? findFailedHtml()
       : findLoadingHtml();
   list.innerHTML =
-    localHtml + `<div id="${FIND_EVERY_ID}">${findEverywhereHtml(view, everyShown, localCount(), active)}</div>`;
+    localHtml + `<div id="${FIND_EVERY_ID}" lang="en">${findEverywhereHtml(view, everyShown, localCount(), active)}</div>`;
   addLocalReasons(view);
   if (kept) restoreRows(kept, hadRowFocus);
   else syncActive();

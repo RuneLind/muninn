@@ -1,6 +1,6 @@
 /** Who sees the notes that wait for `fag`, on the page and on the route: four people, on an invented wiki. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
@@ -12,7 +12,7 @@ import { __forgetOpenNotesForTest } from "../../wiki/open-notes.ts";
 import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
 import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetStartSearchForTest } from "../../wiki/start-search-service.ts";
-import { __resetWikiCacheForTest } from "../../wiki/store.ts";
+import { __resetWikiCacheForTest, getWikiIndex, lastWikiIndex } from "../../wiki/store.ts";
 import { createDashboardRoutes } from "../routes.ts";
 
 const KEYS = ["WIKI_EXTRA", "WIKI_DIR", "WIKI_READONLY_ROOTS", "MUNINN_BOTS_DIR"] as const;
@@ -114,14 +114,98 @@ describe("the wikis", () => {
     expect(await side(appAs("F000001"), "harbour")).toEqual({ openNote: "Not settled", quiz: false });
   });
 
-  test("the page is told the wiki's language where it has the panel, and not where it has a quiz alone", async () => {
-    for (const wiki of ["library", "harbour"]) await writeFile(path.join(base, wiki, ".wiki-reader.json"), '{"language":"no"}');
+  /** The language the page is served with, and the one its article's answer has. */
+  const both = async (app: Hono, wiki: string, page: string) => {
+    const res = await app.request(`/api/wiki/page?wiki=${wiki}&relPath=${encodeURIComponent(page)}`);
+    return [await told(app, wiki), JSON.stringify(((await res.json()) as { reader?: { language?: string } }).reader?.language)];
+  };
+
+  test("the page is told each wiki's own language, with the panel or without, and the article's answer has the same", async () => {
+    for (const wiki of ["library", "harbour"]) {
+      await writeFile(path.join(base, wiki, ".wiki-reader.json"), '{"language":"no"}');
+      await getWikiIndex({ root: path.join(base, wiki), refresh: true });
+    }
     const app = appAs("X000003");
-    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(['"no"', "null"]);
-    // The panel without a quiz, and the quiz alone.
-    await setBot({ ...START, wiki: "harbour" });
-    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(["null", '"no"']);
-    await rm(path.join(base, "harbour/.wiki-reader.json"));
+    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(['"no"', '"no"']);
+    const root = path.join(base, "library");
+    expect(await both(app, "library", "notes/Shelf.md")).toEqual(['"no"', '"no"']);
+    await writeFile(path.join(root, ".wiki-reader.json"), '{"language":"en"}');
+    const [frame, article] = await both(app, "library", "notes/Shelf.md");
+    expect(frame).toBe(article);
+    await getWikiIndex({ root, refresh: true });
+    expect(await both(app, "library", "notes/Shelf.md")).toEqual(['"en"', '"en"']);
+  });
+
+  test("a wiki whose folder is gone keeps the language it had; one never read is in English", async () => {
+    await writeFile(path.join(base, "harbour/.wiki-reader.json"), '{"language":"no"}');
+    const app = appAs("X000003");
+    __resetWikiCacheForTest();
+    expect(await told(app, "harbour")).toBe('"no"');
+    await rename(path.join(base, "harbour"), path.join(base, "away"));
+    expect(await getWikiIndex({ root: path.join(base, "harbour"), refresh: true })).toBeNull();
+    expect(await (await app.request("/api/wiki/pages?wiki=harbour")).json()).toMatchObject({ error: "wiki directory not found" });
+    expect(await told(app, "harbour")).toBe('"no"');
+    __resetWikiCacheForTest();
+    expect(await told(app, "harbour")).toBe('"en"');
+  });
+
+  const FIVE_MINUTES = 5 * 60 * 1000;
+  /** `harbour`, in Norwegian. It has a log: without one, serving the page builds the index for the picker's date. */
+  const norwegianHarbour = async () => {
+    const root = path.join(base, "harbour");
+    await writeFile(path.join(root, ".wiki-reader.json"), '{"language":"no"}');
+    await writeFile(path.join(root, "log.md"), "# Log\n\n## [2026-01-02] note | Zq\n");
+    return root;
+  };
+  test.each([
+    ["read by the index and never served", "no", null],
+    ["changed, and read anew by the index alone", "en", async (_app: Hono, root: string) => {
+      await writeFile(path.join(root, ".wiki-reader.json"), '{"language":"en"}');
+      await getWikiIndex({ root, refresh: true });
+    }],
+    ["taken away, and read anew by the index alone", "en", async (_app: Hono, root: string) => {
+      await rm(path.join(root, ".wiki-reader.json"));
+      await getWikiIndex({ root, refresh: true });
+    }],
+    ["taken away, and read by a served page alone", "en", async (app: Hono, root: string) => {
+      await rm(path.join(root, ".wiki-reader.json"));
+      lastWikiIndex(root)!.scannedAt -= FIVE_MINUTES;
+      expect(await told(app, "harbour")).toBe('"en"');
+    }],
+  ] as const)("a wiki whose folder is gone has the language last read: %s", async (_how, language, change) => {
+    const root = await norwegianHarbour();
+    const app = appAs("X000003");
+    __resetWikiCacheForTest();
+    await getWikiIndex({ root });
+    if (change) {
+      expect(await told(app, "harbour")).toBe('"no"');
+      await change(app, root);
+    }
+    await rm(root, { recursive: true });
+    expect(await getWikiIndex({ root, refresh: true })).toBeNull();
+    expect(await told(app, "harbour")).toBe(`"${language}"`);
+  });
+
+  test("an index over five minutes old does not say the language: the frame has its article's", async () => {
+    const root = await norwegianHarbour();
+    await getWikiIndex({ root, refresh: true });
+    await writeFile(path.join(root, ".wiki-reader.json"), '{"language":"en"}');
+    const app = appAs("X000003");
+    expect(await told(app, "harbour")).toBe('"no"');
+    lastWikiIndex(root)!.scannedAt -= FIVE_MINUTES;
+    expect(await told(app, "harbour")).toBe('"en"');
+  });
+
+  test("a wiki that takes its setting away is in English", async () => {
+    const file = path.join(base, "harbour/.wiki-reader.json");
+    await writeFile(file, '{"language":"no"}');
+    __resetWikiCacheForTest();
+    const app = appAs("X000003");
+    expect(await told(app, "harbour")).toBe('"no"');
+    await rm(file);
+    await getWikiIndex({ root: path.join(base, "harbour"), refresh: true });
+    expect(await told(app, "harbour")).toBe('"en"');
+    __resetWikiCacheForTest();
     expect(await told(app, "harbour")).toBe('"en"');
   });
 

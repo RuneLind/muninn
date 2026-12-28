@@ -101,6 +101,17 @@ export interface WikiPagesResponse {
   error?: string;
 }
 
+/** What is known of the wiki's pages, for a list with nothing to show. Only `empty` says that the wiki has none. */
+export type ListState = "some" | "empty" | "loading" | "failed" | "starting";
+
+/** The state of a listing that has come. A copy that is not up to date may lack its
+ *  pages, so none here is a first copy on its way or a copy that did not get them. */
+export function listStateOf(pages: number, mirror: ListingMirrorStatus | undefined): ListState {
+  if (pages) return "some";
+  if (!mirror || mirror.health === "ok") return "empty";
+  return mirror.health === "starting" ? "starting" : "failed";
+}
+
 /** Floor between two `/api/wiki/pages` fetches. A tab that is alt-tabbed in and
  *  out repeatedly must not hammer the route (a focus refetch asks the server to
  *  re-scan the wiki index behind it), and the listing simply does not change fast

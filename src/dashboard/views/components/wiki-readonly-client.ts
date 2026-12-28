@@ -483,6 +483,7 @@ function showReadonlyNote(message: string = WIKI_READONLY_CLIENT_MESSAGE): void 
   if (!el) {
     el = document.createElement("div");
     el.id = "wikiReadonlyNote";
+    el.lang = "en";
     el.className = "wiki-readonly-note";
     document.body.appendChild(el);
   }

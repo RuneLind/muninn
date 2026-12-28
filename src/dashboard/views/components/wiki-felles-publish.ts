@@ -330,7 +330,7 @@ const MARK_TITLE = { stale: FELLES_STALE_TITLE, refused: FELLES_REFUSED_TITLE } 
  *  so a click can never act on a page a navigation has since replaced. */
 export function fellesBtnHtml(relPath: string, mark: FellesMark = null): string {
   return (
-    `<button class="wiki-bc-share${mark ? " " + MARK_CLASS[mark] : ""}" id="${FELLES_BTN_ID}" type="button" ` +
+    `<button lang="en" class="wiki-bc-share${mark ? " " + MARK_CLASS[mark] : ""}" id="${FELLES_BTN_ID}" type="button" ` +
     `data-felles-relpath="${esc(relPath)}" title="${mark ? MARK_TITLE[mark] : FELLES_BTN_TITLE}">⇪ Felles</button>`
   );
 }
@@ -481,6 +481,7 @@ export function openFellesPublishDialog(opts: OpenFellesOptions): void {
   document.getElementById(DIALOG_ID)?.remove();
   const dialog = document.createElement("dialog");
   dialog.id = DIALOG_ID;
+  dialog.lang = "en";
   dialog.className = "wiki-felles";
   dialog.innerHTML = fellesDialogHtml(opts.relPath);
   document.body.appendChild(dialog);
@@ -968,6 +969,7 @@ export function initFellesSync(opts: FellesSyncOptions): FellesSync {
     document.getElementById(SYNC_DIALOG_ID)?.remove();
     const dialog = document.createElement("dialog");
     dialog.id = SYNC_DIALOG_ID;
+    dialog.lang = "en";
     dialog.className = "wiki-felles wiki-felles-sync-dialog";
     dialog.innerHTML = fellesSyncDialogHtml(initial, opts.hrefFor, removeCommandFor);
     document.body.appendChild(dialog);

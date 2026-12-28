@@ -18,7 +18,7 @@ describe("the head's date span", () => {
   test("«upd» kept: no worked day, or a worked day on another day", () => {
     for (const worked of [undefined, "2026-11-10"]) {
       const html = headDatesHtml(page, worked, "no");
-      expect(text(html)).toBe("2026-09-29 · upd 2026-11-16");
+      expect(text(html)).toBe("2026-09-29 · oppdatert 2026-11-16");
       expect(title(html)).toBeUndefined();
     }
   });
@@ -28,7 +28,7 @@ describe("the head's date span", () => {
     expect(text(no)).toBe("2026-09-29");
     // The created date still shows, so the span does; the dropped «upd» is kept hidden (F3).
     expect(no).not.toMatch(/^<span[^>]*\shidden/);
-    expect(allText(no)).toBe("2026-09-29 · upd 2026-11-16");
+    expect(allText(no)).toBe("2026-09-29 · oppdatert 2026-11-16");
     expect(title(no)).toBe("oppdatert 2026-11-16 · jobbet med 2026-11-16");
     expect(title(headDatesHtml(page, "2026-11-16", "en"))).toBe("updated 2026-11-16 · worked 2026-11-16");
     // A timestamped `updated` compares by its day.
@@ -71,7 +71,7 @@ function fakeHead(html: string) {
 describe("the worked gate landing after the head", () => {
   test("the span drops «upd» when the worked day arrives, in the language it was built in", () => {
     const { span, root } = fakeHead(headDatesHtml(page, undefined, "no"));
-    expect(text(span.outerHTML)).toBe("2026-09-29 · upd 2026-11-16");
+    expect(text(span.outerHTML)).toBe("2026-09-29 · oppdatert 2026-11-16");
     repaintHeadDates(root, page, "2026-11-16");
     expect(text(span.outerHTML)).toBe("2026-09-29");
     expect(title(span.outerHTML)).toBe("oppdatert 2026-11-16 · jobbet med 2026-11-16");

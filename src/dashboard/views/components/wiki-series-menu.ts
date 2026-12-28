@@ -263,7 +263,7 @@ export function seriesMenuBtnHtml(relPath: string, inSeries: boolean, page = fal
   // Make own thread); a plain row's ⋯ stays out of the order, as the ★ does.
   const label = page ? "Page menu" : inSeries ? "Edit this page's series" : "Add this page to a series";
   return (
-    `<button type="button" class="wiki-series-menu-btn" ${SERIES_MENU_ATTR}="${esc(relPath)}"` +
+    `<button type="button" lang="en" class="wiki-series-menu-btn" ${SERIES_MENU_ATTR}="${esc(relPath)}"` +
     `${page ? "" : ` tabindex="-1"`} title="${esc(label)}" aria-label="${esc(label)}" aria-haspopup="menu">⋯</button>`
   );
 }

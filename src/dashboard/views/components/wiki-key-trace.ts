@@ -420,6 +420,7 @@ function peekEl(): HTMLElement {
   if (el) return el;
   el = document.createElement("div");
   el.id = KEY_PEEK_ID;
+  el.lang = "en";
   el.setAttribute("role", "tooltip");
   el.style.display = "none";
   document.body.appendChild(el);

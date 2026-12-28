@@ -8,7 +8,7 @@
  *  - `✋ Du · 3` / `⏳ Venter på fag · 2` / `✉ Utkast, ikke sendt · 2 · 1 d` —
  *    the same kind of pill per `<NextMoves>` lane kind (the first `you` one in
  *    the status line, where there is one), labelled with the lane's own `who`
- *    (the English `✋ N for you` default only when it has none), summing the
+ *    (the default `✋ N for you` only when it has none), summing the
  *    counted lanes' `data-count` (the renderer's count, the index's too; a lane
  *    in a settled section counts nowhere), plus the lane ages from `data-since`.
  *  - `11 decisions` / `5 open` / `17 queries` / `11 cases` — counted pills
@@ -45,9 +45,14 @@ export const CODE_REFS_OFF_CLASS = "code-refs-off";
 export const HISTORIC_PILL_CLASS = "wiki-historic-pill";
 export const LINE_REFS_TOGGLE_CLASS = "wiki-lineref-toggle";
 
-export function historicPillLabel(n: number): string {
-  return `↻ ${n} historic`;
+export function historicPillLabel(n: number, lang: QuestionLanguage): string {
+  return lang === "no" ? `↻ ${n} ${n === 1 ? "historisk del" : "historiske deler"}` : `↻ ${n} historic`;
 }
+const HISTORIC_PILL_TITLE: Record<QuestionLanguage, string> = { en: "Jump to the first historic section", no: "Gå til den første historiske delen" };
+const LINE_REFS_WORDS: Record<QuestionLanguage, { label: string; title: string }> = {
+  en: { label: "line refs", title: "Show or hide the parenthesised code line references" },
+  no: { label: "linjehenvisninger", title: "Vis eller skjul henvisningene til kodelinjer i parentes" },
+};
 
 /** Whether chips are shown. Any storage failure (private window, blocked site
  *  data) reads as the default, on. */
@@ -73,10 +78,9 @@ export const MOVES_PILL_CLASS = "wiki-moves-pill";
 export const MOVES_AGE_CLASS = "nm-age";
 type PillKind = "you" | "waiting" | "draft";
 
-const MOVES_PILL_TITLE: Record<PillKind, string> = {
-  you: "Jump to the next steps",
-  waiting: "Jump to what this page is waiting on",
-  draft: "Jump to the drafts not sent yet",
+const MOVES_PILL_TITLE: Record<QuestionLanguage, Record<PillKind, string>> = {
+  en: { you: "Jump to the next steps", waiting: "Jump to what this page is waiting on", draft: "Jump to the drafts not sent yet" },
+  no: { you: "Gå til de neste stegene", waiting: "Gå til det siden venter på", draft: "Gå til utkastene som ikke er sendt" },
 };
 
 /**
@@ -92,13 +96,14 @@ export { daysSince };
 
 /** A kind's header pill. With an authored `who` the label is the author's own
  *  words (`✋ Du · 3`), so the pill reads from the page's perspective rather
- *  than claiming the step is the VIEWER's; without one, the English default. */
-export function movesPillLabel(kind: PillKind, n: number, ageDays: number | null, who?: string | null): string {
+ *  than claiming the step is the VIEWER's; without one, the default in the wiki's language. */
+export function movesPillLabel(kind: PillKind, n: number, ageDays: number | null, who: string | null, lang: QuestionLanguage): string {
   const age = kind === "draft" && ageDays !== null ? ` · ${ageDays} d` : "";
   if (who) return `${MOVES_PILL_GLYPH[kind]} ${who} · ${n}${age}`;
-  if (kind === "you") return `✋ ${n} for you`;
-  if (kind === "waiting") return `⏳ waiting · ${n}`;
-  return `✉ ${n} not sent${age}`;
+  const no = lang === "no";
+  if (kind === "you") return `✋ ${n} ${no ? "til deg" : "for you"}`;
+  if (kind === "waiting") return `⏳ ${no ? "venter" : "waiting"} · ${n}`;
+  return `✉ ${n} ${no ? "ikke sendt" : "not sent"}${age}`;
 }
 
 const MOVES_PILL_GLYPH: Record<PillKind, string> = { you: "✋", waiting: "⏳", draft: "✉" };
@@ -378,11 +383,9 @@ export function countPillLabel(kind: CountKind, n: number, lang: QuestionLanguag
   return `${n} ${word}`;
 }
 
-const COUNT_TITLE: Record<CountKind, string> = {
-  decisions: "Jump to the newest decision",
-  open: "Jump to the first open question",
-  queries: "Jump to the first query",
-  cases: "Jump to the cases",
+const COUNT_TITLE: Record<QuestionLanguage, Record<CountKind, string>> = {
+  en: { decisions: "Jump to the newest decision", open: "Jump to the first open question", queries: "Jump to the first query", cases: "Jump to the cases" },
+  no: { decisions: "Gå til den nyeste beslutningen", open: "Gå til det første åpne spørsmålet", queries: "Gå til den første spørringen", cases: "Gå til sakene" },
 };
 
 export const FOLD_COUNT_CLASS = "fold-count";
@@ -530,7 +533,7 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
 
   const historic = article.querySelectorAll<HTMLElement>("section.historic");
   if (historic.length > 0) {
-    jumpPill(HISTORIC_PILL_CLASS, historicPillLabel(historic.length), "Jump to the first historic section", historic[0]!);
+    jumpPill(HISTORIC_PILL_CLASS, historicPillLabel(historic.length, lang), HISTORIC_PILL_TITLE[lang], historic[0]!);
   }
 
   // The viewer's lanes first (D15), before the pills pick each kind's first
@@ -546,8 +549,8 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
       if (m.count === 0 || !m.first) continue;
       jumpPill(
         `${MOVES_PILL_CLASS} ${MOVES_PILL_CLASS}-${kind}`,
-        movesPillLabel(kind, m.count, m.oldestAgeDays, m.who),
-        MOVES_PILL_TITLE[kind],
+        movesPillLabel(kind, m.count, m.oldestAgeDays, m.who, lang),
+        MOVES_PILL_TITLE[lang][kind],
         m.first,
       );
     }
@@ -584,7 +587,7 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
     jumpPill(
       `${COUNT_PILL_CLASS} ${COUNT_PILL_CLASS}-${kind}`,
       countPillLabel(kind, c.count, lang, opts.idLabels),
-      COUNT_TITLE[kind],
+      COUNT_TITLE[lang][kind],
       kind === "decisions" ? () => decisionPillTarget(first) : first,
     );
   }
@@ -619,8 +622,8 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = LINE_REFS_TOGGLE_CLASS;
-    toggle.textContent = "line refs";
-    toggle.title = "Show or hide the parenthesised code line references";
+    toggle.textContent = LINE_REFS_WORDS[lang].label;
+    toggle.title = LINE_REFS_WORDS[lang].title;
     const apply = () => {
       article.classList.toggle(CODE_REFS_OFF_CLASS, !on);
       toggle.classList.toggle("on", on);

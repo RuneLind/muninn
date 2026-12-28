@@ -5,6 +5,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { articleUrl, displayTitleOf, type WikiListing } from "./wiki-filter.ts";
 import { freeText, hasFindFilters, highlightFind, type FindResult, type FindRow } from "./wiki-find.ts";
 import type {
@@ -22,8 +23,6 @@ export const FIND_CHIPS_ID = "wikiFindChips";
 export const FIND_EVERY_ID = "wikiFindEvery";
 /** How many series chips the palette shows above the rows. */
 export const FIND_CHIPS_MAX = 6;
-
-export const FIND_PLACEHOLDER = 'Find pages — words, in:"series", type:plan, age:<14, #tag';
 
 /** Is this a Mac? Decides whether ⌘K or Ctrl-K opens the palette: on a Mac
  *  Ctrl-K is the text fields' native delete-to-end-of-line and stays theirs. */
@@ -44,13 +43,13 @@ export function isFindToggleKey(
 /** The dialog shell; the list and chips are filled per render. */
 export function findPaletteHtml(): string {
   return (
-    `<div class="wiki-find" id="${FIND_ID}" role="dialog" aria-modal="true" aria-label="Find pages" tabindex="-1">` +
+    `<div class="wiki-find" id="${FIND_ID}" role="dialog" aria-modal="true" aria-label="${frameWords().find}" tabindex="-1">` +
     `<input class="wiki-find-input" id="${FIND_INPUT_ID}" type="text" role="combobox" aria-expanded="true" ` +
     `aria-controls="${FIND_LIST_ID}" aria-autocomplete="list" autocomplete="off" spellcheck="false" ` +
-    `placeholder="${esc(FIND_PLACEHOLDER)}">` +
+    `placeholder="${esc(frameWords().findPlaceholder)}">` +
     `<div class="wiki-find-chips" id="${FIND_CHIPS_ID}"></div>` +
-    `<div class="wiki-find-list" id="${FIND_LIST_ID}" role="listbox" aria-label="Results"></div>` +
-    `<div class="wiki-find-foot">↑↓ move · ↵ open · ⇧↵ new tab · esc close</div>` +
+    `<div class="wiki-find-list" id="${FIND_LIST_ID}" role="listbox" aria-label="${frameWords().findResults}"></div>` +
+    `<div class="wiki-find-foot">${frameWords().findKeys}</div>` +
     `</div>`
   );
 }
@@ -63,7 +62,7 @@ export function findChipsHtml(result: FindResult): string {
     .map(
       (c) =>
         `<button type="button" class="wiki-find-chip" data-find-chip="${esc(c.token)}" ` +
-        `title="Only this series (${esc(c.token)})">${esc(c.label)} <span class="wiki-find-chip-n">${c.count}</span></button>`,
+        `title="${esc(frameWords().findChip(c.token))}">${esc(c.label)} <span class="wiki-find-chip-n">${c.count}</span></button>`,
     )
     .join("");
 }
@@ -72,12 +71,12 @@ export const findRowId = (i: number): string => `wikiFindRow-${i}`;
 
 /** The list before the reader's listing has arrived. */
 export function findLoadingHtml(): string {
-  return `<div class="wiki-find-empty">Loading pages…</div>`;
+  return `<div class="wiki-find-empty">${frameWords().findLoading}</div>`;
 }
 
 /** The list when the boot request for the listing failed. */
 export function findFailedHtml(): string {
-  return `<div class="wiki-find-empty">Couldn't load pages.</div>`;
+  return `<div class="wiki-find-empty">${frameWords().findFailed}</div>`;
 }
 
 /**
@@ -92,8 +91,8 @@ export function findListHtml(
   hrefFor: (relPath: string) => string,
   titleOf: (relPath: string) => string | undefined,
 ): string {
-  if (!query.trim()) return `<div class="wiki-find-empty">Type to find pages in this wiki.</div>`;
-  if (!result.rows.length) return `<div class="wiki-find-empty">No pages match.</div>`;
+  if (!query.trim()) return `<div class="wiki-find-empty">${frameWords().findEmpty}</div>`;
+  if (!result.rows.length) return `<div class="wiki-find-empty">${frameWords().noMatch("some")}</div>`;
   let html = "";
   let i = 0;
   for (const g of result.groups) {
@@ -115,7 +114,7 @@ export function findListHtml(
  *  hit every word, and another word can drop it. */
 export function findMoreText(result: FindResult): string {
   const hidden = result.total - result.rows.length;
-  return hidden > 0 ? `${hidden} more — narrow the query` : "";
+  return hidden > 0 ? frameWords().findMore(hidden) : "";
 }
 
 function findRowHtml(
@@ -130,18 +129,18 @@ function findRowHtml(
   const terms = r.terms;
   const notes: string[] = [];
   if (p.pairedBy === "superseded" && p.parent) {
-    notes.push(`superseded by ${esc(titleOf(p.parent) ?? p.parent)}`);
+    notes.push(esc(frameWords().findSuperseded(titleOf(p.parent) ?? p.parent)));
   }
-  if (p.culled) notes.push("retired");
+  if (p.culled) notes.push(frameWords().findRetired);
   return (
     `<a class="wiki-find-row${active ? " active" : ""}" id="${findRowId(i)}" role="option" ` +
     `aria-selected="${active}" data-find-row="${i}" data-relpath="${esc(p.relPath)}" href="${esc(href)}">` +
     `<span class="wiki-find-title">${highlightFind(displayTitleOf(p), terms)}</span>` +
     `<span class="wiki-find-meta">` +
     (r.partial
-      ? `<span class="wiki-find-partial" title="Matches ${esc(r.terms.join(", "))} — ${r.matched} of ${words} words">partial ${r.matched}/${words}</span>`
+      ? `<span class="wiki-find-partial" title="${esc(frameWords().findPartialTitle(r.terms.join(", "), r.matched, words))}">${frameWords().findPartial(r.matched, words)}</span>`
       : "") +
-    `<span class="wiki-find-type">${esc(p.type)}</span>` +
+    `<span class="wiki-find-type">${esc(frameWords().type(p.type))}</span>` +
     `<span class="wiki-find-path">${highlightFind(p.relPath, terms)}</span>` +
     (notes.length ? `<span class="wiki-find-note">${notes.join(" · ")}</span>` : "") +
     `</span></a>`
@@ -249,7 +248,7 @@ export function findReasonChipsHtml(r: FindEverywhereResult): string {
     const tip = s.title ? `Session: ${s.title}` : `Session ${s.id}`;
     chips.push(`<span class="wiki-find-reason session" title="${esc(tip)}">session ${esc(s.id.slice(0, 8))} #${s.rank}</span>`);
   }
-  return chips.length ? `<span class="wiki-find-reasons">${chips.join("")}</span>` : "";
+  return chips.length ? `<span lang="en" class="wiki-find-reasons">${chips.join("")}</span>` : "";
 }
 
 /**
@@ -305,7 +304,7 @@ export function findEverywhereHtml(
       `href="${esc(everywhereHref(r.wiki, r.relPath))}">` +
       `<span class="wiki-find-title">${esc(r.title)}</span>` +
       `<span class="wiki-find-meta"><span class="wiki-find-wiki">${esc(r.wiki)}</span>` +
-      `<span class="wiki-find-type">${esc(r.type)}</span>` +
+      `<span class="wiki-find-type">${esc(r.type)}</span>` + // English, as the section: also for this wiki's own pages in it
       `<span class="wiki-find-path">${esc(r.relPath)}</span>${findReasonChipsHtml(r)}</span>` +
       (snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "") +
       `</a>`;

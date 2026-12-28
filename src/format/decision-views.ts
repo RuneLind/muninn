@@ -68,7 +68,7 @@ const STATE_WORDS: Record<QuestionLanguage, Record<PrState, string>> = {
     unknown: "unknown",
   },
   no: {
-    merged: "merget",
+    merged: "flettet inn",
     dropped: "forkastet",
     closed: "lukket",
     open: "åpen",

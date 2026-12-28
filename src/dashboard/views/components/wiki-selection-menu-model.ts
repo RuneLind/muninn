@@ -430,7 +430,7 @@ export function inlineCardHtml(kind: CardKind, sub: string, body: string, turnKe
   const page = kind === "page";
   const thread = turnKey !== null;
   return (
-    `<div class="${SEL_CARD_CLASS}" data-sel-card="${kind}" data-reader-only role="region" aria-label="${esc(CARD_TITLES[kind].replace(/^\S+\s/, ""))}"${thread ? ` data-sel-turn="${key}" data-sel-turns="${key}"` : ""}${page ? ` ${PAGE_CARD_ATTR}` : ""}>` +
+    `<div class="${SEL_CARD_CLASS}" lang="en" data-sel-card="${kind}" data-reader-only role="region" aria-label="${esc(CARD_TITLES[kind].replace(/^\S+\s/, ""))}"${thread ? ` data-sel-turn="${key}" data-sel-turns="${key}"` : ""}${page ? ` ${PAGE_CARD_ATTR}` : ""}>` +
     `<div class="wiki-sel-card-head"><span class="wiki-sel-card-title">${esc(CARD_TITLES[kind])}${sub ? ` <span class="wiki-sel-card-sub">· ${esc(sub)}</span>` : ""}</span>` +
     `<span class="wiki-sel-card-tools">` +
     (thread

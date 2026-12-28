@@ -94,7 +94,7 @@ const first = (port: number) => `http://127.0.0.1:${port}/wiki?wiki=${WIKI}`;
 const panel = (page: Page) => page.locator("#connBody > #wikiStartSide");
 const focusMode = (page: Page) => page.locator(".wiki-layout.focus-mode");
 /** What the pane says on a wiki with no panel. */
-const OLD_LINE = "Select a page to see its connections.";
+const OLD_LINE = /Select a page to see its connections|Velg en side for å se koblingene/;
 const heads = (page: Page) => page.locator("#wikiStartSide h2").allTextContents();
 /** The person opens the first page: its requests, and what the route says when it is asked directly. */
 const visit = async (page: Page, port: number) => {
@@ -324,7 +324,7 @@ test.describe("somebody in the group fag", () => {
       await expect(page.locator("body")).not.toContainText(OLD_LINE);
       if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `list-fails-${width}.png`) });
       await page.locator("body").press("/");
-      await expect(page.locator(".wiki-find-empty").first()).toHaveText("Couldn't load pages.");
+      await expect(page.locator(".wiki-find-empty").first()).toHaveText("Kunne ikke hente sidene.");
       await page.keyboard.press("Escape");
       // The window crosses the width where the pane is hidden: the panel goes along.
       await page.setViewportSize({ width: width === 390 ? 1280 : 1000, height: 900 });
@@ -338,7 +338,7 @@ test.describe("somebody in the group fag", () => {
     await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }));
     for (const more of ["&relPath=concepts%2FSurdeig.md", "&page=Surdeig", "&quiz=1", "&effort=ovn", "&area=broed", "&display=graph&issue=jira%3ABAK-1"]) {
       await page.goto(first(PORT) + more);
-      await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("No wiki named");
+      await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Kunne ikke hente wikien");
       await expect(page.locator("#wikiStartSide")).toHaveCount(0);
     }
     expect(asked).toEqual([]);
@@ -691,7 +691,7 @@ test.describe("somebody in the group fag", () => {
     send();
     await expect(page.locator(".wiki-project-hub")).toHaveCount(1);
     const before = await metaRow(page);
-    expect(before.slice(1).map((part) => part.replace(/^([\w-]+).*?: /, "$1: "))).toEqual([`wiki-dates: 2025-03-01 · upd ${day(2)}`, "wiki-project-hub: 3 pages about plan", "wiki-graph-toggle: ◇ Graph"]);
+    expect(before.slice(1).map((part) => part.replace(/^([\w-]+).*?: /, "$1: "))).toEqual([`wiki-dates: 2025-03-01 · oppdatert ${day(2)}`, "wiki-project-hub: 3 sider om plan", "wiki-graph-toggle: ◇ Graf"]);
     // It waits until the reader goes on; the page they leave stands while the next one is on its way.
     delete over.workedCoverage;
     const second = page.waitForResponse((r) => r.url().includes("/api/wiki/pages?"));
@@ -700,7 +700,7 @@ test.describe("somebody in the group fag", () => {
     await page.route("**/api/wiki/page?*relPath=bok%2FDel%201.md*", () => new Promise<void>(() => {}));
     await page.locator("#wikiList [data-relpath='bok/Del 1.md']").first().click();
     await expect(page.locator(".wiki-dates [data-head-dropped]")).toHaveCount(1);
-    expect(await metaRow(page)).toEqual(before.map((part) => part.replace(` · upd ${day(2)}`, "")));
+    expect(await metaRow(page)).toEqual(before.map((part) => part.replace(` · oppdatert ${day(2)}`, "")));
   });
 
   test("the table: a page that is gone, opened from a page, leaves that page's bar as the list has it", async ({ browser }) => {
@@ -709,7 +709,7 @@ test.describe("somebody in the group fag", () => {
       await page.locator("#articleWrap .wiki-article a[data-relpath]").first().evaluate((a) => (a.setAttribute("data-relpath", "bok/Borte.md"), (a as HTMLElement).click()));
       await expect(page.locator("#articleWrap .wiki-empty-state")).toBeVisible();
     };
-    expect(await sameAsOnTime(browser, ["late"], { click: "bok/Del 1.md", act })).toContain("Connections unavailable");
+    expect(await sameAsOnTime(browser, ["late"], { click: "bok/Del 1.md", act })).toContain("Koblingene kan ikke vises");
   });
 
   for (const [what, cut] of [["is gone", false], ["cannot be fetched", true]] as const) {
@@ -866,10 +866,10 @@ test.describe("somebody in the group fag", () => {
     await page.route("**/api/wiki/page?*", (route) => (++n === 2 ? route.abort() : route.fallback()));
     await clickRel(page, "concepts/Bakekurs.html");
     const pane = page.locator("#connBody");
-    await expect(pane).toHaveText("Connections unavailable.");
+    await expect(pane).toHaveText("Koblingene kan ikke vises.");
     send();
     await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
-    await expect(pane).toHaveText("Connections unavailable.");
+    await expect(pane).toHaveText("Koblingene kan ikke vises.");
   });
 
   test("the table: while a page from the panel is still on its way, the first page stands in full once the list has come", async ({ page }) => {
@@ -967,7 +967,7 @@ test.describe("somebody in the group fag", () => {
     failList();
     await answered;
     await page.waitForTimeout(200);
-    await expect(page.locator("#articleWrap .wiki-empty-state")).toHaveText("Loading wiki…");
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toHaveText("Henter wikien …");
     sendPage();
     await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
   });
@@ -1029,7 +1029,7 @@ test.describe("somebody in the group fag", () => {
         await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
         await expect(page.locator("#wikiStartSide")).toBeVisible();
         const before = await firstPageNow(page);
-        expect(before[0]).toContain("Loading wiki…");
+        expect(before[0]).toContain("Henter wikien …");
         await open(page);
         await page.goBack();
         await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
@@ -1049,7 +1049,7 @@ test.describe("somebody in the group fag", () => {
         await expect(page.locator("#wikiStartSide")).toContainText("kunne ikke hentes nå");
         await expect(page.locator("#wikiStartSide")).toBeVisible();
         const before = await firstPageNow(page);
-        expect(before[0]).toContain("No wiki named");
+        expect(before[0]).toContain("Kunne ikke hente wikien");
         await open(page);
         await page.goBack();
         await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
@@ -1073,7 +1073,7 @@ test.describe("somebody in the group fag", () => {
     await answered;
     await page.waitForTimeout(200);
     await page.goBack();
-    await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("No wiki named");
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Kunne ikke hente wikien");
     await expect(page.locator("#articleWrap .wiki-start")).toHaveCount(0);
   });
 

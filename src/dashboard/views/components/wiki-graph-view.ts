@@ -9,6 +9,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { readerKeyRefused, type ReaderKeyEvent } from "./wiki-panes.ts";
 import { cullLabels } from "./wiki-cull-view.ts";
 import {
@@ -38,14 +39,6 @@ export const GRAPH_FOCUS_ATTR = "data-graph-focus";
 export const GRAPH_OPEN_ATTR = "data-graph-open";
 export const GRAPH_CARD_CLOSE_ATTR = "data-graph-card-close";
 
-const LANE_TITLES: Record<GraphLane, string> = { issue: "Issues", page: "Pages", session: "Sessions", pr: "PRs" };
-
-const LEVEL_TITLES: Record<GraphLevel, string> = {
-  1: "Issues and pages",
-  2: "+ sessions",
-  3: "+ PRs",
-};
-
 // ── The `g` key ──────────────────────────────────────────────────────────────
 
 export interface GraphKeyEvent extends ReaderKeyEvent {
@@ -71,27 +64,29 @@ export function graphKeyToggles(e: GraphKeyEvent): boolean {
 export function graphToggleHtml(on: boolean): string {
   return (
     `<button type="button" id="${GRAPH_TOGGLE_ID}" class="wiki-graph-toggle${on ? " on" : ""}" ` +
-    `aria-pressed="${on ? "true" : "false"}" title="Graph mode (g)">◇ Graph</button>`
+    `aria-pressed="${on ? "true" : "false"}" title="${frameWords().graphTitle}">◇ ${frameWords().graph}</button>`
   );
 }
 
 export function graphLoadingHtml(): string {
-  return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph" aria-busy="true"><div class="wiki-graph-note">Loading graph…</div></section>`;
+  return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph" aria-busy="true"><div class="wiki-graph-note">${frameWords().graphLoading}</div></section>`;
 }
 
-export function graphErrorHtml(text: string): string {
-  return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph"><div class="wiki-graph-note" role="status">${esc(text)}</div></section>`;
+export function graphErrorHtml(said: string, why: string): string {
+  const w = frameWords();
+  return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph"><div class="wiki-graph-note" role="status">${w.withWhy(esc(w.graphFailed(said, why)), why)}</div></section>`;
 }
 
 /** What the banner says when the answer is a prefix, or `""`. */
 export function graphTruncatedText(p: Pick<GraphPayload, "truncated" | "truncatedBy">): string {
   if (!p.truncated) return "";
   const by = p.truncatedBy ?? [];
+  const first = frameWords().graphFirst;
   const parts: string[] = [];
-  if (by.includes("sessions")) parts.push(`the first ${GRAPH_SESSIONS_MAX} sessions`);
-  if (by.includes("nodes")) parts.push(`the first ${GRAPH_NODES_MAX} nodes`);
-  if (by.includes("edges")) parts.push(`the first ${GRAPH_EDGES_MAX} edges`);
-  return `Graph cut short: it shows ${parts.join(" and ") || "a part of the walk"}. Lower the depth or the lanes to see all of it.`;
+  if (by.includes("sessions")) parts.push(first.sessions.replace("$", String(GRAPH_SESSIONS_MAX)));
+  if (by.includes("nodes")) parts.push(first.nodes.replace("$", String(GRAPH_NODES_MAX)));
+  if (by.includes("edges")) parts.push(first.edges.replace("$", String(GRAPH_EDGES_MAX)));
+  return frameWords().graphCut(parts);
 }
 
 /** The note under the bar when the ledger could not fill the session lane or
@@ -99,11 +94,11 @@ export function graphTruncatedText(p: Pick<GraphPayload, "truncated" | "truncate
 export function graphLedgerText(p: GraphPayload): string {
   if (!p.lanes.includes("session")) return "";
   if (!p.nodes.some((n) => n.lane === "session")) return "";
-  if (!p.ledger.configured) return "No session ledger on this host: sessions show their ids, and PRs come only from the pages.";
-  if (p.ledger.timedOut) return "The session ledger timed out: some sessions show their ids only.";
-  if (p.ledger.asked && !p.ledger.reachable) return "The session ledger did not answer: some sessions show their ids only.";
+  if (!p.ledger.configured) return frameWords().graphNoLedger;
+  if (p.ledger.timedOut) return frameWords().graphLedgerSlow;
+  if (p.ledger.asked && !p.ledger.reachable) return frameWords().graphLedgerDown;
   if (p.ledger.mergesPartial || p.ledger.mergesTruncated) {
-    return "The merge ledger answered only in part: some session–PR edges may be missing.";
+    return frameWords().graphLedgerPart;
   }
   return "";
 }
@@ -115,18 +110,18 @@ function money(n: number | null): string {
 /** A node's visible label and its one-line hint. */
 function graphNodeLabel(n: GraphNode): { label: string; hint: string } {
   if (n.lane === "issue") {
-    const pages = `${n.pageCount} page${n.pageCount === 1 ? "" : "s"}`;
-    return { label: n.key, hint: n.planPages.length ? `${pages} · plan` : pages };
+    const pages = frameWords().nPages(n.pageCount);
+    return { label: n.key, hint: n.planPages.length ? `${pages} · ${frameWords().type("plan")}` : pages };
   }
   if (n.lane === "page") {
-    const hint = n.plan ? "plan" : n.type;
+    const hint = frameWords().type(n.plan ? "plan" : n.type);
     return { label: n.title, hint: n.culled ? `${hint} · ${cullLabels().marker}` : hint };
   }
   if (n.lane === "session") {
     return { label: n.title || n.sessionId.slice(0, 8), hint: [n.provider ?? "", money(n.cost)].filter(Boolean).join(" · ") };
   }
   const short = n.ref.includes("/") ? n.ref.slice(n.ref.indexOf("/") + 1) : n.ref;
-  return { label: short, hint: n.mergeUnconfirmed ? "merge unconfirmed" : (n.subject ?? "") };
+  return { label: short, hint: n.mergeUnconfirmed ? frameWords().graphUnconfirmed : (n.subject ?? "") };
 }
 
 export interface GraphRenderOptions {
@@ -141,11 +136,12 @@ export interface GraphRenderOptions {
 export function graphHtml(p: GraphPayload, opts: GraphRenderOptions): string {
   const byLane = new Map<GraphLane, GraphNode[]>(p.lanes.map((l) => [l, []]));
   for (const n of p.nodes) byLane.get(n.lane)?.push(n);
+  const w = frameWords();
   const levelOpts = ([1, 2, 3] as GraphLevel[])
-    .map((l) => `<option value="${l}"${l === opts.level ? " selected" : ""}>${esc(LEVEL_TITLES[l])}</option>`)
+    .map((l) => `<option value="${l}"${l === opts.level ? " selected" : ""}>${esc(w.graphLevel[l])}</option>`)
     .join("");
   const depthOpts = Array.from({ length: GRAPH_DEPTH_MAX }, (_, i) => i + 1)
-    .map((d) => `<option value="${d}"${d === opts.depth ? " selected" : ""}>${d} hop${d === 1 ? "" : "s"}</option>`)
+    .map((d) => `<option value="${d}"${d === opts.depth ? " selected" : ""}>${w.graphHops(d)}</option>`)
     .join("");
   const truncated = graphTruncatedText(p);
   const ledger = graphLedgerText(p);
@@ -173,10 +169,10 @@ export function graphHtml(p: GraphPayload, opts: GraphRenderOptions): string {
               );
             })
             .join("")
-        : `<div class="wiki-graph-empty">none</div>`;
+        : `<div class="wiki-graph-empty">${w.graphNone}</div>`;
       return (
         `<div class="wiki-graph-lane" data-lane="${lane}">` +
-        `<div class="wiki-graph-lane-head">${LANE_TITLES[lane]} <span class="wiki-graph-count" data-lane-count="${lane}">${nodes.length}</span></div>` +
+        `<div class="wiki-graph-lane-head">${w.graphLane[lane]} <span class="wiki-graph-count" data-lane-count="${lane}">${nodes.length}</span></div>` +
         body +
         `</div>`
       );
@@ -184,15 +180,15 @@ export function graphHtml(p: GraphPayload, opts: GraphRenderOptions): string {
     .join("");
   return (
     `<section id="${GRAPH_SECTION_ID}" class="wiki-graph" data-graph-scope="${esc(p.scope)}" data-graph-root="${esc(p.root)}" style="--graph-lanes:${p.lanes.length}">` +
-    `<div class="wiki-graph-bar"><span class="wiki-graph-title">Rooted at <b>${esc(opts.rootLabel)}</b></span>` +
-    `<label class="wiki-graph-ctl">Lanes <select id="${GRAPH_LEVEL_ID}">${levelOpts}</select></label>` +
-    `<label class="wiki-graph-ctl">Depth <select id="${GRAPH_DEPTH_ID}">${depthOpts}</select></label></div>` +
+    `<div class="wiki-graph-bar"><span class="wiki-graph-title">${w.graphRoot} <b>${esc(opts.rootLabel)}</b></span>` +
+    `<label class="wiki-graph-ctl">${w.graphLanes} <select id="${GRAPH_LEVEL_ID}">${levelOpts}</select></label>` +
+    `<label class="wiki-graph-ctl">${w.graphDepth} <select id="${GRAPH_DEPTH_ID}">${depthOpts}</select></label></div>` +
     (truncated ? `<div class="wiki-graph-banner" data-graph-truncated role="status">${esc(truncated)}</div>` : "") +
     (ledger ? `<div class="wiki-graph-note" data-graph-ledger>${esc(ledger)}</div>` : "") +
     `<div class="wiki-graph-body"><div class="wiki-graph-canvas">` +
     `<svg class="wiki-graph-edges" aria-hidden="true"></svg>` +
     `<div class="wiki-graph-lanes">${lanes}</div></div>` +
-    `<aside id="${GRAPH_CARD_ID}" class="wiki-graph-card" tabindex="-1" aria-label="Node details" hidden></aside></div>` +
+    `<aside id="${GRAPH_CARD_ID}" class="wiki-graph-card" tabindex="-1" aria-label="${w.graphNode}" hidden></aside></div>` +
     `</section>`
   );
 }
@@ -200,46 +196,47 @@ export function graphHtml(p: GraphPayload, opts: GraphRenderOptions): string {
 /** The side card for one node: its facts, Focus here (issues and pages that
  *  are not already the root), Open (a page) and the outward link. */
 export function graphCardHtml(n: GraphNode, opts: { isRoot: boolean }): string {
+  const w = frameWords();
   const { label } = graphNodeLabel(n);
   const facts: string[] = [];
   const actions: string[] = [];
-  const focus = `<button type="button" class="wiki-graph-card-btn" ${GRAPH_FOCUS_ATTR}="${esc(n.id)}">Focus here</button>`;
+  const focus = `<button type="button" class="wiki-graph-card-btn" ${GRAPH_FOCUS_ATTR}="${esc(n.id)}">${w.graphFocus}</button>`;
   if (n.lane === "issue") {
-    facts.push(`${n.pageCount} page${n.pageCount === 1 ? "" : "s"} count it`);
-    facts.push(n.planPages.length ? `plan: ${n.planPages.map((p) => p.title).join(", ")}` : "no plan");
+    facts.push(w.graphCounted(n.pageCount));
+    facts.push(n.planPages.length ? `${w.issuePlan} ${n.planPages.map((p) => p.title).join(", ")}` : w.issueNoPlan);
     if (!opts.isRoot) actions.push(focus);
     if (n.url) {
       actions.push(
-        `<a class="wiki-graph-card-btn" data-graph-tracker href="${esc(n.url)}" target="_blank" rel="noopener">Open in ${esc(n.label)} ↗</a>`,
+        `<a class="wiki-graph-card-btn" data-graph-tracker href="${esc(n.url)}" target="_blank" rel="noopener">${esc(w.graphOpenIn(n.label))}</a>`,
       );
     }
   } else if (n.lane === "page") {
     facts.push(n.relPath);
-    if (n.plan) facts.push("plan");
+    if (n.plan) facts.push(w.type("plan"));
     if (n.culled) facts.push(cullLabels().marker);
     if (!opts.isRoot) actions.push(focus);
-    actions.push(`<button type="button" class="wiki-graph-card-btn" ${GRAPH_OPEN_ATTR}="${esc(n.relPath)}">Open</button>`);
+    actions.push(`<button type="button" class="wiki-graph-card-btn" ${GRAPH_OPEN_ATTR}="${esc(n.relPath)}">${w.graphOpen}</button>`);
   } else if (n.lane === "session") {
     facts.push(n.ref);
-    if (typeof n.cost === "number") facts.push(`cost ${money(n.cost)}`);
-    if (typeof n.first === "string" && n.first) facts.push(`from ${n.first.slice(0, 10)}`);
-    if (n.missing) facts.push("not in the ledger");
-    else if (n.unresolved) facts.push("not looked up");
+    if (typeof n.cost === "number") facts.push(w.graphCost(money(n.cost)));
+    if (typeof n.first === "string" && n.first) facts.push(w.graphFrom(n.first.slice(0, 10)));
+    if (n.missing) facts.push(w.graphNotInLedger);
+    else if (n.unresolved) facts.push(w.graphNotLooked);
     if (n.url && !n.missing && !n.unresolved) {
-      actions.push(`<a class="wiki-graph-card-btn" href="${esc(n.url)}" target="_blank" rel="noopener">Open session ↗</a>`);
+      actions.push(`<a class="wiki-graph-card-btn" href="${esc(n.url)}" target="_blank" rel="noopener">${w.graphOpenSession}</a>`);
     }
   } else {
     facts.push(n.ref);
     if (n.subject) facts.push(n.subject);
     // Provenance's qualifier: the merge command never confirmed it, which is
     // not "did not merge" — so no "merged <date>" beside it.
-    if (n.mergeUnconfirmed) facts.push("merge unconfirmed");
-    else if (n.mergedAt) facts.push(`merged ${n.mergedAt.slice(0, 10)}`);
-    if (n.url) actions.push(`<a class="wiki-graph-card-btn" href="${esc(n.url)}" target="_blank" rel="noopener">Open PR ↗</a>`);
+    if (n.mergeUnconfirmed) facts.push(w.graphUnconfirmed);
+    else if (n.mergedAt) facts.push(w.graphMerged(n.mergedAt.slice(0, 10)));
+    if (n.url) actions.push(`<a class="wiki-graph-card-btn" href="${esc(n.url)}" target="_blank" rel="noopener">${w.graphOpenPr}</a>`);
   }
   return (
-    `<div class="wiki-graph-card-head"><span class="wiki-graph-card-lane">${esc(LANE_TITLES[n.lane].replace(/s$/, ""))}</span>` +
-    `<button type="button" class="wiki-graph-card-close" ${GRAPH_CARD_CLOSE_ATTR} aria-label="Close">✕</button></div>` +
+    `<div class="wiki-graph-card-head"><span class="wiki-graph-card-lane">${esc(w.graphLaneOne[n.lane])}</span>` +
+    `<button type="button" class="wiki-graph-card-close" ${GRAPH_CARD_CLOSE_ATTR} aria-label="${w.close}">✕</button></div>` +
     `<div class="wiki-graph-card-title">${esc(label)}</div>` +
     `<ul class="wiki-graph-card-facts">${facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` +
     (actions.length ? `<div class="wiki-graph-card-actions">${actions.join("")}</div>` : "")

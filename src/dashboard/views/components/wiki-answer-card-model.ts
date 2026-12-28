@@ -341,9 +341,18 @@ export function scannerReasonsOf(status: number, payload: unknown): string[] | n
   return p.reasons.filter((r): r is string => typeof r === "string");
 }
 
-/** The line a failed save shows: the scanner's reasons on a refusal, a fixed
- *  line when no scanner could run, else the server's own sentence. */
-export function saveErrorText(status: number, payload: unknown, L: QuestionLabels): string {
+/** What a failed save shows: the card's own sentence for a code it knows, else
+ *  `composer.failed`. `thrown` is why no answer came (status 0). */
+export function saveErrorOf(status: number, payload: unknown, L: QuestionLabels, thrown = ""): { text: string; why?: string } {
+  const known = knownSaveError(status, payload, L);
+  if (known !== null) return { text: known };
+  const error = payload && typeof payload === "object" ? (payload as { error?: unknown }).error : undefined;
+  return L.composer.failed(status, typeof error === "string" ? error : thrown);
+}
+
+/** The scanner's reasons on a refusal, a fixed line when no scanner could run
+ *  or for a refusal the card knows, else null. */
+function knownSaveError(status: number, payload: unknown, L: QuestionLabels): string | null {
   const reasons = scannerReasonsOf(status, payload);
   if (reasons) {
     if (reasons.length === 0) return L.composer.scannerRefusedNone;
@@ -360,13 +369,7 @@ export function saveErrorText(status: number, payload: unknown, L: QuestionLabel
   // F51's role-user limits (wiki-answers.ts): the draft stays (save()'s last branch).
   if (status === 422 && code === "version_cap") return L.composer.versionCap;
   if (status === 429 && code === "rate_limited") return L.composer.rateLimited;
-  const error =
-    payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
-      ? (payload as { error: string }).error
-      : status > 0
-        ? `HTTP ${status}`
-        : "";
-  return error ? `${L.composer.failed}: ${error}` : L.composer.failed;
+  return null;
 }
 
 /** The line a failed redact shows, in the card's language by status — never

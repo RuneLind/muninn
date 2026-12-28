@@ -13,6 +13,7 @@ import type { WorkSurfaceKind } from "../../../wiki/work-map/kind.ts";
 import type { EffortState } from "../../../wiki/work-map/schema.ts";
 import type { ThemeState } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRel } from "./wiki-nav.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { effortNeedItems, openNeeds, WORK_MAP_LANES } from "./wiki-work-card.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 
@@ -256,9 +257,8 @@ export function effortFoldOf(p: WikiListing, efforts: ReadonlyMap<string, RailEf
 /** View options' `group by effort` checkbox, in the map's own words: a themes
  *  map folds by theme. The work strings are the page shell's markup. */
 export function effortsToggleWords(themes: boolean): { label: string; title: string } {
-  return themes
-    ? { label: "group by theme", title: "Fold Activity under the theme map's themes" }
-    : { label: "group by effort", title: "Fold Activity under the work map's efforts" };
+  const w = frameWords();
+  return themes ? { label: w.byTheme, title: w.byThemeTitle } : { label: w.byEffort, title: w.byEffortTitle };
 }
 
 /** Is the reader's mode on? Off on a wiki with no map, whatever is stored. */
@@ -492,7 +492,8 @@ export function parseEarlierChip(raw: unknown): EarlierChip {
 
 /** A tab's label: the first tab says Themes on a themes map. */
 export function railTabLabel(tab: RailTab, themes: boolean): string {
-  return tab === "efforts" ? (themes ? "Themes" : "Efforts") : tab === "latest" ? "Latest" : "Earlier";
+  const w = frameWords();
+  return tab === "efforts" ? (themes ? w.tabThemes : w.tabEfforts) : tab === "latest" ? w.tabLatest : w.tabEarlier;
 }
 
 /**

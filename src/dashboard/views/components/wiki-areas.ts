@@ -13,6 +13,7 @@
 
 import { escHtml as esc } from "./escape.ts";
 import { stateHtml } from "./wiki-effort-page.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { AreasArea, AreasEffort, AreasEpic, AreasIssue, AreasLogEntry, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 import { calDayIn, daysBackIn, localCalDay, type CalDay } from "../../../wiki/work-map/ids.ts";
@@ -77,7 +78,6 @@ interface Words {
   notAreas: string;
   back: string;
   stale: string;
-  loadError(detail: string): string;
   retry: string;
   issuesInWindow(n: number, days: number): string;
   wikiCol: string;
@@ -144,7 +144,6 @@ const WORDS: Record<QuestionLanguage, Words> = {
     notAreas: "This wiki has no areas.",
     back: "Back to the wiki",
     stale: "Could not refresh the areas; showing the last map.",
-    loadError: (d) => `Couldn’t load the areas${d ? `: ${d}` : "."}`,
     retry: "Retry",
     issuesInWindow: (n, d) => `${n === 1 ? "1 Jira issue" : `${n} Jira issues`} in ${d} d`,
     wikiCol: "Changes in this wiki",
@@ -199,14 +198,13 @@ const WORDS: Record<QuestionLanguage, Words> = {
     asOf: (d) => `per ${d}`,
     jiraAsOf: (d) => `Jira per ${d}`,
     jiraNone: "ingen daterte Jira-saker",
-    loading: "Laster områdene…",
+    loading: "Henter områdene …",
     noMap: "Ingen områdekart ennå. Nattkjøringen skriver det.",
     mapError: "Kunne ikke lese områdekartet.",
     otherKind: (k) => `Det lagrede kartet til wikien er ${k === "work" ? "et arbeidskart" : k === "themes" ? "et temakart" : `av typen «${k}»`}, ikke et områdekart: det er ikke bygget noe områdekart ennå.`,
     notAreas: "Denne wikien har ingen områder.",
     back: "Tilbake til wikien",
     stale: "Kunne ikke oppdatere områdene; viser forrige kart.",
-    loadError: (d) => `Kunne ikke laste områdene${d ? `: ${d}` : "."}`,
     retry: "Prøv igjen",
     issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} i ${d} d`,
     wikiCol: "Endringer i wikien",
@@ -222,7 +220,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     notRegistered: (w) => `${w} er ikke i denne leserens wiki-liste`,
     statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} ${o === 1 ? "åpen" : "åpne"}`,
     controls: (m) => (m ? "Tidsvindu og filter" : "Tidsvindu"),
-    showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
+    showAreas: { label: "vis områder", title: "Vis områdekartets områder over Aktivitet" },
     allAreas: "Alle områder",
     areasCount: (n) => (n === 1 ? "1 område" : `${n} områder`),
     cols: { area: "Område", pages: "Sider", changes: "Endret", efforts: "Innsatser", epics: "Epics", issues: "Jira-saker", people: "Personer" },
@@ -522,7 +520,13 @@ export type AreasRailState =
   | { kind: "not-areas" }
   | { kind: "map"; body: AreasGetBody & { map: AreasMap }; stale?: boolean };
 
-function statusText(state: Exclude<AreasRailState, { kind: "map" }>, w: Words): string {
+function statusHtml(state: Exclude<AreasRailState, { kind: "map" }>, lang: QuestionLanguage): string {
+  const frame = frameWords(lang);
+  if (state.kind === "error") return frame.withWhy(esc(frame.areasFailed(state.detail, state.detail)), state.detail);
+  return esc(statusText(state, areaWords(lang)));
+}
+
+function statusText(state: Exclude<AreasRailState, { kind: "map" | "error" }>, w: Words): string {
   switch (state.kind) {
     case "loading":
       return w.loading;
@@ -534,8 +538,6 @@ function statusText(state: Exclude<AreasRailState, { kind: "map" }>, w: Words): 
       return w.otherKind(state.stored);
     case "not-areas":
       return w.notAreas;
-    case "error":
-      return w.loadError(state.detail);
   }
 }
 
@@ -553,10 +555,10 @@ function railHeaderHtml(ctx: AreasCtx, me: string | null, controls: boolean): st
 export function areasRailHtml(state: AreasRailState, ctx: AreasCtx, openArea: string | null): string {
   const w = areaWords(ctx.lang);
   if (state.kind !== "map") {
-    const text = statusText(state, w);
+    const said = statusHtml(state, ctx.lang);
     return (
       railHeaderHtml(ctx, null, false) +
-      `<div class="wiki-areas-note${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" data-areas-state="${state.kind}" role="status">${esc(text)}` +
+      `<div class="wiki-areas-note${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" data-areas-state="${state.kind}" role="status">${said}` +
       (state.kind === "error" ? ` <button type="button" class="wiki-area-chip" data-areas-retry>${esc(w.retry)}</button>` : "") +
       `</div>`
     );
@@ -642,7 +644,7 @@ function paneHeadHtml(ctx: AreasCtx, startHref: string, title: string, lead: str
   const w = areaWords(ctx.lang);
   return (
     '<div class="wiki-article-head">' +
-    '<nav class="wiki-ef-crumbs" aria-label="Breadcrumb">' +
+    `<nav class="wiki-ef-crumbs" aria-label="${frameWords(ctx.lang).breadcrumb}">` +
     `<a class="wiki-bc-wiki" href="${esc(startHref)}"><span aria-hidden="true">⌂</span> ${esc(ctx.wiki || "Wiki")}</a>` +
     `<span class="wiki-ef-sep" aria-hidden="true">›</span><span class="wiki-ef-crumb-theme">${esc(w.areas)}</span>` +
     "</nav>" +
@@ -656,11 +658,11 @@ function paneHeadHtml(ctx: AreasCtx, startHref: string, title: string, lead: str
 /** The pane when there is no map, or the GET has not answered. */
 export function areaStatusPaneHtml(state: Exclude<AreasRailState, { kind: "map" }>, ctx: AreasCtx, id: string, startHref: string): string {
   const w = areaWords(ctx.lang);
-  const text = statusText(state, w);
+  const said = statusHtml(state, ctx.lang);
   return (
     `<div class="wiki-area-page" id="wikiAreaPage" data-area="${esc(id)}" data-area-status="${state.kind}">` +
     paneHeadHtml(ctx, startHref, id, "", "") +
-    `<p class="wiki-ef-status${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" role="status">${esc(text)}</p>` +
+    `<p class="wiki-ef-status${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" role="status">${said}</p>` +
     (state.kind === "error" ? `<button type="button" class="wiki-ef-retry" data-areas-retry>${esc(w.retry)}</button>` : "") +
     (state.kind === "not-areas" ? `<p><a class="wiki-bc-wiki" href="${esc(startHref)}" data-area-back>${esc(w.back)}</a></p>` : "") +
     "</div>"
@@ -870,7 +872,7 @@ export function areasOverviewHtml(state: AreasRailState, ctx: AreasCtx): string 
   if (state.kind !== "map") {
     return (
       head("") +
-      `<p class="wiki-areas-note${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" data-areas-state="${state.kind}" role="status">${esc(statusText(state, w))}</p>`
+      `<p class="wiki-areas-note${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" data-areas-state="${state.kind}" role="status">${statusHtml(state, ctx.lang)}</p>`
     );
   }
   const { map, withoutMe: me } = state.body;
