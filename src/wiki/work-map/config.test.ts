@@ -6,7 +6,7 @@ import { AMBIENT_INSTANCE_ENV } from "../../test/ambient-env.ts";
 
 test("WORK_MAP_* defaults: off, 05:00, Opus 5.5, no effort", () => {
   expect(workMapEnv({})).toEqual({ workMapWikis: [], workMapHour: 5, workMapModel: WORK_MAP_DEFAULT_MODEL, workMapEffort: undefined });
-  expect(WORK_MAP_DEFAULT_MODEL).toBe("claude-opus-5-5");
+  expect(WORK_MAP_DEFAULT_MODEL).toBe("claude-opus-5-6");
 });
 
 test("WORK_MAP_* parse: names trimmed, hour 0–23, a known effort", () => {

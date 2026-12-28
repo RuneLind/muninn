@@ -19,7 +19,7 @@ The server fetches the transcript, summarizes it with Claude, categorizes it, an
 
 Lists your Muninn's named connectors (the `connectors` table, the same ones a
 chat thread can pick), each a connector type plus a model, e.g. "claude-sdk
-claude-sonnet-5-5". **Default** is the summarizer bot's own connector and model.
+claude-sonnet-5-6". **Default** is the summarizer bot's own connector and model.
 The picker is hidden on a Muninn with no named connectors.
 
 The connector decides which kinds exist and whether Slides work, so changing it

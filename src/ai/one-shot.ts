@@ -79,6 +79,8 @@ export interface OneShotOptions {
    * that does not state it. See `src/ai/tool-surface.ts`.
    */
   toolSurface: ToolSurface;
+  /** See `BotConfig.abortSignal`. The self-check's; a turn has none. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -123,7 +125,7 @@ export async function executeOneShot(
   botConfig: BotConfig,
   opts: OneShotOptions,
 ): Promise<ClaudeExecResult> {
-  const { systemPrompt, timeoutMs, thinkingMaxTokens, effort, onProgress, toolSurface } = opts;
+  const { systemPrompt, timeoutMs, thinkingMaxTokens, effort, onProgress, toolSurface, signal } = opts;
 
   checkPromptResolved(prompt);
 
@@ -139,6 +141,11 @@ export async function executeOneShot(
 
   if (effort !== undefined) {
     effective = { ...effective, effort };
+  }
+
+  if (signal) {
+    if (effective.connector === "openai-compat") throw new Error("executeOneShot: openai-compat takes no signal");
+    effective = { ...effective, abortSignal: signal };
   }
 
   const connector = resolveConnector(effective);

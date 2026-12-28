@@ -46,7 +46,7 @@ export const ROUTE_PATHS: readonly string[] = [
     "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
     "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "usage-routes", "wiki-start-side", "wiki-work-map"].map(routeFile),
-  "src/auth/", "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/uncaught-route-error.ts", "src/dashboard/usage-report.ts", "src/wiki/start-search-service.ts",
+  "src/auth/", "src/dashboard/health.ts", "src/dashboard/routes.ts", "src/dashboard/self-check.ts", "src/dashboard/uncaught-route-error.ts", "src/dashboard/usage-report.ts", "src/wiki/start-search-service.ts",
   "src/today/", "src/wiki/readonly.ts", "src/wiki/registry-memo.ts",
 ];
 const TEXT_FIELDS = new Set(["message", "stack"]);

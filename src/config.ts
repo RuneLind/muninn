@@ -920,7 +920,7 @@ export function schedulerEnabledFromEnv(): boolean {
  *  spelled again so this file imports no bot discovery; a test pins the two equal. */
 export const WORK_MAP_EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max"] as const;
 export type WorkMapEffort = (typeof WORK_MAP_EFFORT_VALUES)[number];
-export const WORK_MAP_DEFAULT_MODEL = "claude-opus-5-5";
+export const WORK_MAP_DEFAULT_MODEL = "claude-opus-5-6";
 export const WORK_MAP_DEFAULT_HOUR = 5;
 
 /**

@@ -31,6 +31,10 @@ test("no test asks a real model: the `claude` found here and by a spawned e2e mu
   }
 });
 
+test("a spawned e2e muninn calls no model by itself after boot, on the nais profile too", () => {
+  expect(e2eEnv().SELF_CHECK_AT_BOOT).toBe("0");
+});
+
 test("a scheduler-on spec server sets every configurable retention window of the hourly cleanup past any row of the shared test database", () => {
   const env = schedulerOnEnv();
   expect(env.SCHEDULER_ENABLED).toBe("true");

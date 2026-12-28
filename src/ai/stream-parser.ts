@@ -111,6 +111,39 @@ interface PendingToolCall {
   isError?: boolean;
 }
 
+/** How much longer than the try before it a try may take and still count as failing the same way. */
+const RETRY_SLACK_MS = 1_000;
+
+/**
+ * The HTTP error Claude Code is retrying, which it can do past the caller's
+ * time limit. It says `api_retry` when a try has failed and nothing when the
+ * next one starts, or is accepted and hangs (CLI 2.1.353). So the status counts
+ * through the announced wait and about as long as the failed try took.
+ */
+export class RetriedStatus {
+  private status?: number;
+  private until = 0;
+  /** When the try under way began. */
+  private began = performance.now();
+
+  read(event: { type?: string; subtype?: string; error_status?: number | null; retry_delay_ms?: number }): void {
+    const now = performance.now();
+    if (event.subtype === "api_retry") {
+      const took = now - this.began;
+      this.status = event.error_status ?? undefined;
+      this.began = now + (event.retry_delay_ms ?? 0);
+      this.until = this.began + took + RETRY_SLACK_MS;
+    } else if (event.type === "stream_event") {
+      this.status = undefined;
+      this.began = now;
+    }
+  }
+
+  get current(): number | undefined {
+    return performance.now() < this.until ? this.status : undefined;
+  }
+}
+
 export class StreamParser {
   private resultText = "";
   private costUsd = 0;
@@ -192,6 +225,15 @@ export class StreamParser {
     } else if (type === "system" && event.subtype === "init" && Array.isArray(event.tools)) {
       this.offeredTools = claudeOfferedTools(event.tools);
     }
+    // Of the "system" type, `init` is read above and the retries here; the rest is ignored
+    this.retries.read(event);
+  }
+
+  private retries = new RetriedStatus();
+
+  /** See {@link RetriedStatus}. */
+  get retriedStatus(): number | undefined {
+    return this.retries.current;
   }
 
   /** Parse all lines from completed stdout (no real-time timestamps). */

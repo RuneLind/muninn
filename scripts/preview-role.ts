@@ -98,6 +98,7 @@ export function previewRoleEnv(o: PreviewRoleOptions): Record<string, string> {
     LOG_DIR: "none",
     RESEARCH_MCP_PORT: "0",
     MUNINN_PROFILE: "nais",
+    SELF_CHECK_AT_BOOT: "0", // a preview calls no model on its own
     MUNINN_AUTH: "local",
     MUNINN_LOCAL_TOKEN: crypto.randomUUID().replaceAll("-", ""),
     MUNINN_LOCAL_USER: `preview-${o.role}`,

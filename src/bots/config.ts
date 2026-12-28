@@ -207,6 +207,12 @@ export interface BotConfig {
    * refuses the shapes it cannot run. See `src/ai/tool-surface.ts`.
    */
   toolSurface?: ToolSurface;
+  /**
+   * Ends the call and what it started. Set per-call by `executeOneShot` from
+   * its `signal` option, never in config.json: a run with it settles only when
+   * its own Claude process is gone. openai-compat refuses it.
+   */
+  abortSignal?: AbortSignal;
   /** Hivemind peer-to-peer integration config — parsed from `hivemind` block in config.json */
   hivemind?: HivemindBotConfig;
   /** MCP status probing config — controls cache TTL and which servers are critical */
