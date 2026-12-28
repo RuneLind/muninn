@@ -112,7 +112,7 @@ async function harness(opts: {
     // cases are written against.
     "var sessionUser = null;" +
     "var activeThreadId = null; var activeConvId = null;" +
-    "function renderThreadList(){} function updateInspector(){}" +
+    "function keepSend(){} function dropKeptSends(){} function renderThreadList(){} function updateInspector(){}" +
     "function escapeHtml(s){return s;} function getBotInfo(){return null;}" +
     "function getSkipExtractions(){return false;}" +
     "function scrollToBottom(){} function keepPlace(change){ change(); }" +
@@ -340,7 +340,7 @@ async function pageHarness(opts: {
     "var chatSend = ctx.chatSend; var threadList = ctx.threadList;" +
     "var selectedBot = 'jarvis'; var selectedUserId = 'u1'; var selectedUsername = 'Kari';" +
     "var sessionUser = null; var activeThreadId = null; var activeConvId = null;" +
-    "function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
+    "function keepSend(){} function dropKeptSends(){} function returnKeptSends(){} function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
     "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){} function keepPlace(change){ change(); }" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = null; await loadThreads(t); }" +

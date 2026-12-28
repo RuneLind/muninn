@@ -258,7 +258,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function avatarColor(){ return '#000'; } function formatTime(){ return ''; } function timeAgo(){ return ''; }" +
     "function escapeHtml(s){ return String(s); } function escapeAttr(s){ return String(s); }" +
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
-    "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
+    "function messagesArrived(){} function returnKeptSends(){} function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
     "function stampModel(){} function drawSourceCheck(){} function endTurnView(){} function setChatStatusText(){} function threadStatusOf(){ return ''; } function showThreadStatus(){}" +
     "var sourcePanel = { left: function(){}, renew: function(){} }; function keepPlace(change){ change(); } function showChatTransientError(){} var catchUpErrorShown = false; function remakeConversation(){ return Promise.resolve(null); }" +
