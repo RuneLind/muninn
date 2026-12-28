@@ -259,7 +259,7 @@ export async function renderWikiGardenerPage(opts?: {
       padding: 1px 7px; border-radius: 999px; font-size: 10.5px; white-space: nowrap;
       background: color-mix(in srgb, var(--text-disabled) 16%, transparent); color: var(--text-muted);
     }
-    .gard-backlog .bk-doc-fresh { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
+    .gard-backlog .bk-doc-fresh { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--ink-accent); }
     .gard-backlog .bk-doc-drainable { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); }
     .gard-backlog .bk-doc-open { color: var(--ink-info); text-decoration: none; font-size: 11.5px; white-space: nowrap; }
     .gard-backlog .bk-doc-open:hover { text-decoration: underline; }

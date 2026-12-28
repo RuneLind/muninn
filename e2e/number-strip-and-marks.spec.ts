@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { COMPONENT_NAMES } from "../src/format/component-spec.ts";
+import { ANSWER } from "./answer-fixture.ts";
 import { colorParser, paintedMeasure, token } from "./contrast.ts";
 import { drawnPages, id, openRun, serve, step } from "./phone-fixture.ts";
 
@@ -396,8 +398,8 @@ test("a user's marks and the tooltip say where they write from in words", async 
     { userId: "u3", username: "cy", platform: "<b>x", messageCount: 1, lastActive: at },
   ] } }));
   await page.route("**/api/slack-analytics*", (r) => r.fulfill({ json: {
-    totalMessages: 5, uniqueUsers: 1, totalPersonalMemories: 0, totalSharedMemories: 0,
-    platformBreakdown: ["slack_assistant", "slack_dm", "slack_channel", "slack_channel_listen"].map((platform) => ({ platform, messages: 1, users: 1 })),
+    totalMessages: 1_000_000, uniqueUsers: 2345, totalPersonalMemories: 40, totalSharedMemories: 4,
+    platformBreakdown: ["slack_assistant", "slack_dm", "slack_channel", "slack_channel_listen"].map((platform, i) => ({ platform, messages: i ? 1204 : 1, users: i ? 1204 : 1 })),
     users: [{ userId: "u1", username: "christoffer", messageCount: 101, personalMemories: 40, sharedMemories: 4, primaryPlatform: "slack_assistant", lastSeen: at }],
   } }));
   await page.goto("/status#users");
@@ -406,6 +408,10 @@ test("a user's marks and the tooltip say where they write from in words", async 
   await page.locator('[data-tab="slack"]').click();
   await expect(page.locator(".slack-breakdown .slack-platform-badge")).toHaveText(["Slack assistant", "Slack DM", "Slack channel", "Slack channel listen"]);
   await expect(page.locator(".slack-user-item .slack-platform-badge")).toHaveText("Slack assistant");
+  await expect(page.locator("#slackPanel .panel-header")).toHaveText(/ 1,000,000\s*$/);
+  await expect(page.locator("#slackContent .s-tile")).toHaveText(["Messages1,000,000", "Users2,345", "Personal memories40", "Shared memories4"]);
+  await expect(page.locator(".slack-breakdown-row").first()).toHaveText("Slack assistant1 msg1 user");
+  await expect(page.locator(".slack-breakdown-row").nth(1)).toHaveText("Slack DM1,204 msgs1,204 users");
   await page.locator(".slack-user-item").hover();
   await expect(page.locator("#tooltip")).toContainText("Platform: Slack assistant");
   // The numbers and the mark beside a name leave it its room: they go under it where both do not fit.
@@ -792,14 +798,15 @@ test("a count is set off from the name it follows and fainter than it, on the fi
           w.renderAtStatusFilters!(Array.from({ length: 1204 }, (_, i) => ({ enabled: i < 3 })), []);
         }
         const counts = [...document.querySelectorAll<HTMLElement>(`[data-section="${part}"] [class$=pill-count]`)].filter((e) => e.checkVisibility());
-        const box = (n: Node) => { const range = document.createRange(); range.selectNodeContents(n); return range.getBoundingClientRect(); };
+        const box = (n: Node) => { const range = document.createRange(); range.setStart(n, 0); range.setEnd(n, n instanceof Text ? n.data.trimEnd().length : n.childNodes.length); return range.getBoundingClientRect(); };
         for (const chosen of [true, false]) for (const e of counts) {
           const pill = e.parentElement!;
           if (chosen && pill.closest(".mg-tag-cloud")) continue; // a press there chooses the filter of that name
           const fault = (what: string) => wrong.push(`${innerWidth} px, ${pill.textContent}${chosen ? ", chosen" : ""}: ${what}`);
           pill.classList.toggle("active", chosen);
           const name = box(pill.firstChild!), count = box(e), edge = pill.getBoundingClientRect();
-          if (!(count.left - name.right >= 4) || Math.abs(count.top - name.top) > 1) fault(`${(count.left - name.right).toFixed(1)} px after its name`);
+          if (!(count.left - name.right >= 4 && count.left - name.right <= 8) || Math.abs(count.top - name.top) > 1) fault(`${(count.left - name.right).toFixed(1)} px after its name`);
+          if (!/\S \d+$/.test(pill.textContent!)) fault("no space before it, so it is copied and read as one word");
           if (count.right > edge.right || edge.right > innerWidth) fault("is not whole");
           if (!(Number(getComputedStyle(e).fontWeight) < Number(getComputedStyle(pill).fontWeight))) fault("is as heavy as its name");
           for (const [theme, palette] of themes) {
@@ -847,6 +854,7 @@ const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unk
   ["/plans", ".pb-chip"],
   ["/jira", ".ja-secondary"],
   ["/search", ".search-btn"],
+  ["/search/slides", ".sv-btn"],
   ["/summaries", ".sum-links-btn.primary", async (page) => {
     await page.locator("#pasteToggleBtn").click();
     await expect(page.locator(".submit-form button")).toBeVisible();
@@ -887,6 +895,49 @@ test("words can be read under the pointer, on a row that is open or chosen, and 
   expect(faults).toEqual([]);
 });
 
+test("a button and a link that have the accent's letters already answer to the pointer with their line", async ({ page }) => {
+  await page.goto("/summaries");
+  await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div class="doc-panel-notice" style="position: fixed; inset: 0 auto auto 0; z-index: 9999"><a href="#">the tide table</a></div>'));
+  const link = page.locator(".doc-panel-notice a").last();
+  await expect(link).toHaveCSS("text-decoration-thickness", "auto");
+  await link.hover();
+  await expect.soft(link).toHaveCSS("text-decoration-thickness", "2px");
+  await page.goto("/search");
+  await page.evaluate(`renderResults([{ collection: "alpha", title: "ferns", matchedChunks: [{ content: "water them" }] }], "ferns", false)`);
+  const button = page.locator(".result-chunks-toggle");
+  await expect(button).toHaveCSS("text-decoration-line", "none");
+  await button.hover();
+  await expect(button).toHaveCSS("text-decoration-line", "underline");
+});
+
+test("no box of an answer has text under 11 px or a label in capitals, in the chat and on /research", async ({ page }) => {
+  expect(COMPONENT_NAMES.filter((name) => !ANSWER.includes(`<${name}`)), "boxes the answer lacks").toEqual([]);
+  for (const [url, before, after] of [
+    ["/chat", '<div class="msg msg-bot"><div class="msg-body web-content" id="answer">', "</div></div>"],
+    ["/research", '<div class="answer-body" id="answer">', "</div>"],
+  ] as const) {
+    await page.goto(url);
+    const { texts, lacks, wrong } = await page.evaluate(([answer, before, after]) => {
+      const w = window as unknown as Record<string, (...given: unknown[]) => string>;
+      // As the page does it: the chat cleans what it draws, and drops a class it does not know.
+      const html = before.includes("web-content") ? w.sanitizeHtml!(w.formatWebHtml!(answer, { tightHeadings: true }), true) : w.formatWebHtml!(answer);
+      document.body.insertAdjacentHTML("beforeend", before + html + after);
+      const root = document.getElementById("answer")!, wrong: string[] = [];
+      root.querySelectorAll("details").forEach((d) => (d.open = true));
+      const texts = [...root.querySelectorAll("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}✓✗]/u.test(n.textContent!)));
+      for (const e of texts) {
+        const s = getComputedStyle(e);
+        // A size of 11 px is worked out from an em, and may be a hair less.
+        if (Number.parseFloat(s.fontSize) < 10.99 || s.textTransform !== "none" || s.letterSpacing !== "normal") wrong.push(`${location.pathname} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.textTransform}, ${s.letterSpacing}`);
+      }
+      return { texts: texts.length, lacks: [".pill", ".tldr-label", ".q-label", ".fc-count", ".filetree code"].filter((s) => !root.querySelector(s)), wrong };
+    }, [ANSWER, before, after] as const);
+    expect(lacks, `${url}: small text that is not there to be measured`).toEqual([]);
+    expect(texts, `${url}: texts`).toBeGreaterThan(130);
+    expect.soft(wrong).toEqual([]);
+  }
+});
+
 test("what is off, over or not used can be told from what is not, with forced colours too", async ({ page }) => {
   await serve(page);
   const box = (html: string) => `(() => { document.getElementById("probe")?.remove(); document.body.insertAdjacentHTML("beforeend", '<div id="probe" style="position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 400px; padding: 8px; background: var(--bg-panel)"></div>'); document.getElementById("probe").innerHTML = ${html}; })()`;
@@ -898,6 +949,7 @@ test("what is off, over or not used can be told from what is not, with forced co
     ["/research", probe, box(`sourcesHtml([{ n: 1, title: "Tide tables", badge: "Harbour", relevance: 0.5 }, { n: 2, title: "Cranes", badge: "Harbour" }], [ON ? 1 : 2]).split('<div class="source-row').slice(0, 2).join('<div class="source-row')`)],
     ["/status", probe, box(`renderAtTaskRow({ ...${JSON.stringify(row)}, enabled: ON }, 0, false)`)],
     ["/status", probe, box(`renderAtWatcherRow({ ...${JSON.stringify(row)}, enabled: ON }, 0, false)`)],
+    ["/status", probe, box(`renderWatcherDetailsTab({ ...${JSON.stringify(row)}, enabled: ON })`)],
     ["/status", probe, box(`renderGoalRow({ ...${JSON.stringify(row)}, status: ON ? "active" : "completed", createdAt: 0 }, false)`)],
     ["/agents", probe, box(`runCardHtml({ requestId: "r1", kind: "watcher", name: "ferns", phase: "running_task", startedAt: Date.now(), completed: !ON })`)],
     // Queued cannot be pressed, Saved can. With one word on both, only the look says so.

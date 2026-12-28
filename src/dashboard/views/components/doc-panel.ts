@@ -236,7 +236,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
        --bg-surface in dark mode, effectively invisible. --accent-light measures
        7.37:1 dark and 5.77:1 light on that ground. */
     .doc-panel-notice a { color: var(--accent-light); text-decoration: underline; }
-    .doc-panel-notice a:hover { color: var(--accent-light); }
+    .doc-panel-notice a:hover { text-decoration-thickness: 2px; }
     .doc-panel-body {
       flex: 1;
       overflow-y: auto;

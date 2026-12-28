@@ -36,7 +36,7 @@ export function memoryPanelStyles(): string {
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     }
     /* Set off and fainter than the name, so that the tag 2026 used 3 times does not read 20263. */
-    .mg-pill .mg-pill-count { margin-left: 6px; font-weight: 400; color: var(--text-faint); }
+    .mg-pill .mg-pill-count { margin-left: 3px; font-weight: 400; color: var(--text-faint); }
     .mg-pill.active .mg-pill-count { color: var(--text-dim); }
 
     /* Type icons in master list */
@@ -200,7 +200,7 @@ export function memoryPanelScript(): string {
       ];
       el.innerHTML = pills.map(p =>
         '<span class="mg-pill' + (mgFilter.type === p.key ? ' active' : '') + '" data-mg-type="' + p.key + '">' +
-          p.label + '<span class="mg-pill-count">' + p.count + '</span>' +
+          p.label + ' <span class="mg-pill-count">' + p.count + '</span>' +
         '</span>'
       ).join('');
     }
@@ -216,7 +216,7 @@ export function memoryPanelScript(): string {
       ];
       el.innerHTML = pills.map(p =>
         '<span class="mg-pill' + (mgFilter.scope === p.key ? ' active' : '') + '" data-mg-scope="' + p.key + '">' +
-          p.label + (p.count != null ? '<span class="mg-pill-count">' + p.count + '</span>' : '') +
+          p.label + (p.count != null ? ' <span class="mg-pill-count">' + p.count + '</span>' : '') +
         '</span>'
       ).join('');
     }
@@ -227,7 +227,7 @@ export function memoryPanelScript(): string {
       if (!sorted.length) { el.innerHTML = ''; return; }
       el.innerHTML = sorted.map(([tag, count]) =>
         '<span class="mg-pill' + (mgFilter.tag === tag ? ' active' : '') + '" data-mg-tag="' + escapeAttr(tag) + '">' +
-          escapeHtml(tag) + '<span class="mg-pill-count">' + count + '</span>' +
+          escapeHtml(tag) + ' <span class="mg-pill-count">' + count + '</span>' +
         '</span>'
       ).join('');
     }
@@ -352,7 +352,7 @@ export function memoryPanelScript(): string {
       const sorted = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]);
       const cloudHtml = sorted.length ? sorted.map(([tag, count]) =>
         '<span class="mg-pill" data-mg-cloud-tag="' + escapeAttr(tag) + '">' +
-          escapeHtml(tag) + '<span class="mg-pill-count">' + count + '</span>' +
+          escapeHtml(tag) + ' <span class="mg-pill-count">' + count + '</span>' +
         '</span>'
       ).join('') : '<span style="color:var(--text-muted);font-size:12px">No tags yet</span>';
 

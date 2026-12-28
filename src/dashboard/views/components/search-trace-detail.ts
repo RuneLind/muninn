@@ -93,7 +93,7 @@ export function searchTraceDetailStyles(): string {
       display: inline-block; min-width: 16px; text-align: center;
       padding: 1px 6px; border-radius: 3px;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       font-size: 11px; font-weight: 600;
     }
     .stt-corrective .stt-corr-q { color: var(--text-soft); }
@@ -130,7 +130,7 @@ export function searchTraceDetailStyles(): string {
       display: inline-block; margin-left: 8px;
       padding: 1px 6px; border-radius: 3px;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       font-size: 11px; font-weight: 600;
     }
 

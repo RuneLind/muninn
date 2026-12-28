@@ -465,6 +465,22 @@ describe("letters on a tint", () => {
   }
 });
 
+// `--accent-light` has under 4.5:1 there when the row has an accent ground too.
+test("a mark on an accent ground has --ink-accent; what is chosen, and a button with a line, may keep --accent-light", () => {
+  const CHOSEN = /(\.active|\.current|\[aria-pressed="true"\]|-filter-on)$/, BUTTONS = [".je-primary", "a.pb-openbig"];
+  const rules = SOURCES.filter(({ file }) => !/\/wiki-/.test(file) || /wiki-(gardener|board)-page/.test(file)).flatMap(({ file, text }) =>
+    [...text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]*)\{([^{}]*)\}/g)].map((m) => ({ file, selector: m[1]!.trim(), body: m[2]! })))
+    .filter(({ body }) => Number(/background(?:-color)?:\s*color-mix\(in srgb, var\(--accent\) (\d+)%/.exec(body)?.[1]) >= 12);
+  const pale = rules.filter(({ body }) => /(?<![\w-])color:\s*var\(--accent-light/.test(body)).filter(({ selector }) => !CHOSEN.test(selector) && !BUTTONS.includes(selector));
+  expect(pale.map(({ file, selector }) => `${file} ${selector}`)).toEqual([]);
+  expect(rules.length).toBeGreaterThan(40);
+});
+
+test("the bar of an expired session, which has no token, at 4.5:1", () => {
+  const [, ground, ink] = /'background:(#[0-9a-f]{6});color:(#[0-9a-f]{3});/.exec(source("../../../chat/views/components/authed-fetch.ts"))!;
+  expect(contrastRatio(parseHex(ink!.replace(/[^#]/g, "$&$&")), parseHex(ground!))).toBeGreaterThanOrEqual(4.5);
+});
+
 test("the tick on a copied code block keeps the mark's green", () => {
   expect(ruleOf(SHARED_STYLES, ".fence-copy.is-done svg")).toContain("stroke: var(--status-success);");
 });

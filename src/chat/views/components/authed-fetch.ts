@@ -276,7 +276,7 @@ export function authedFetchScript(initialProvider: IdentityProvider | null = nul
     banner.setAttribute('role', 'alert');
     banner.style.cssText =
       'position:fixed;top:0;left:0;right:0;z-index:99999;padding:8px 14px;' +
-      'background:#ef4444;color:#fff;font:600 13px/1.4 ui-sans-serif,system-ui,sans-serif;' +
+      'background:#dc2626;color:#fff;font:600 13px/1.4 ui-sans-serif,system-ui,sans-serif;' +
       'text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
     banner.textContent = 'Your session expired — reload the page to sign in again.';
     document.body.appendChild(banner);

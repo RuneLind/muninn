@@ -688,7 +688,7 @@ export function shareDialogStyles(): string {
     .wiki-share-md { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
     .wiki-share-live { opacity: 0.85; }
     .wiki-share-warn {
-      border: 1px solid var(--warning, #d29922); border-radius: 8px; padding: 8px 10px;
+      border: 1px solid var(--status-warning); border-radius: 8px; padding: 8px 10px;
       color: var(--text-primary); background: rgba(210, 153, 34, 0.12); margin-bottom: 6px;
     }
     .wiki-share-status { color: var(--text-secondary); }

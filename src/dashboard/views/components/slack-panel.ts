@@ -142,13 +142,14 @@ export function slackPanelScript(): string {
       }
       panel.style.display = '';
       showTab('slack');
-      document.getElementById('slackMsgCount').textContent = data.totalMessages;
+      const grouped = n => Number(n).toLocaleString('en'), amount = (n, one) => grouped(n) + ' ' + one + (Number(n) === 1 ? '' : 's');
+      document.getElementById('slackMsgCount').textContent = grouped(data.totalMessages);
 
       const breakdownHtml = data.platformBreakdown.map(b =>
         '<div class="slack-breakdown-row">' +
           '<span class="slack-platform-badge ' + escapeAttr(b.platform) + '">' + escapeHtml(platformName(b.platform)) + '</span>' +
-          '<span style="color:var(--text-soft)">' + escapeHtml(String(b.messages)) + ' msgs</span>' +
-          '<span style="color:var(--text-dim)">' + escapeHtml(String(b.users)) + ' users</span>' +
+          '<span style="color:var(--text-soft)">' + amount(b.messages, 'msg') + '</span>' +
+          '<span style="color:var(--text-dim)">' + amount(b.users, 'user') + '</span>' +
         '</div>'
       ).join('');
 
@@ -159,7 +160,7 @@ export function slackPanelScript(): string {
         return '<div class="slack-user-item" data-user-id="' + escapeAttr(u.userId) + '" data-username="' + escapeAttr(u.username) + '" data-tip=\\'' + escapeAttr(tipData) + '\\'>' +
           '<span class="slack-user-name">' + escapeHtml(u.username) + '</span>' +
           '<span class="slack-user-meta">' +
-            u.messageCount + ' msgs' +
+            amount(u.messageCount, 'msg') +
             (memCount > 0 ? ' &middot; ' + memCount + ' mem' : '') +
             ' &middot; ' + badge +
           '</span>' +
@@ -170,7 +171,7 @@ export function slackPanelScript(): string {
         '<div class="summary-tiles">' + [
           { label: 'Messages', value: data.totalMessages }, { label: 'Users', value: data.uniqueUsers },
           { label: 'Personal memories', value: data.totalPersonalMemories }, { label: 'Shared memories', value: data.totalSharedMemories },
-        ].map(tileHtml).join('') + '</div>' +
+        ].map(t => tileHtml({ ...t, value: grouped(t.value) })).join('') + '</div>' +
         (breakdownHtml ? '<div class="slack-section-title">Platform breakdown</div><div class="slack-breakdown">' + breakdownHtml + '</div>' : '') +
         (usersHtml ? '<div class="slack-section-title">Users</div><div class="panel-body">' + usersHtml + '</div>' : '');
     }

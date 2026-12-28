@@ -133,7 +133,7 @@ export function memsearchPanelStyles(): string {
       align-items: center;
       gap: 4px;
       background: color-mix(in srgb, var(--accent) 15%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       padding: 2px 8px;
       border-radius: 4px;
       font-size: 12px;

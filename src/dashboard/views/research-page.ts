@@ -142,6 +142,7 @@ export async function renderResearchPage(): Promise<string> {
     .answer-status.error { color: var(--ink-error); }
 
     .answer-body {
+      --box-text-least: 11px; --box-label-case: none; --box-label-space: normal; /* componentBlockCss reads them */
       color: var(--text-secondary);
       line-height: 1.7;
       font-size: 15px;
@@ -181,7 +182,7 @@ export async function renderResearchPage(): Promise<string> {
       transition: border-color 0.15s;
     }
     .source-row:hover { border-color: var(--accent); }
-        .source-num {
+    .source-num {
       flex-shrink: 0;
       width: 22px; height: 22px;
       display: flex; align-items: center; justify-content: center;
@@ -198,7 +199,7 @@ export async function renderResearchPage(): Promise<string> {
       padding: 2px 7px;
       border-radius: 5px;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .source-title {
       flex: 1;
@@ -220,7 +221,7 @@ export async function renderResearchPage(): Promise<string> {
       padding: 2px 7px;
       border-radius: 5px;
       border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       background: color-mix(in srgb, var(--accent) 12%, transparent);
     }
     .source-wiki:hover { border-color: var(--accent); }

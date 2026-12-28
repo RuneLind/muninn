@@ -45,7 +45,7 @@ export function searchResultsStyles(): string {
       align-items: center;
       gap: 4px;
       background: color-mix(in srgb, var(--accent) 15%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       padding: 2px 8px;
       border-radius: 4px;
       font-size: 12px;
@@ -134,7 +134,7 @@ export function searchResultsStyles(): string {
       background: none;
       padding: 4px 0;
     }
-    .result-chunks-toggle:hover { color: var(--accent-light); }
+    .result-chunks-toggle:hover { text-decoration: underline; }
 
     .result-chunks {
       max-height: 0;

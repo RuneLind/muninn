@@ -266,7 +266,7 @@ export function sumCandidatesStyles(): string {
       font-weight: 600;
       white-space: nowrap;
       border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       background: color-mix(in srgb, var(--accent) 12%, transparent);
     }
     .candidate-spinner {

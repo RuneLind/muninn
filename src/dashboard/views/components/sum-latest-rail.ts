@@ -161,7 +161,7 @@ export function sumLatestRailStyles(): string {
       color: var(--text-soft);
     }
     .sum-latest-meta .source-badge { padding: 0 6px; font-size: 11px; }
-    /* The shelf's status-coloured badge ink is under AA at 10px on its own
+    /* The shelf's status-coloured badge ink is under AA on its own
        tint in light; mixed toward --text-primary it passes in both themes
        (e2e-pinned: summaries-reader, "rail text and source badges"). */
     .sum-latest-meta .source-badge[data-source="youtube"] { color: color-mix(in srgb, var(--ink-error) 70%, var(--text-primary)); }

@@ -40,7 +40,7 @@ export function automationPanelStyles(): string {
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     }
     /* As on the tags in memory-panel.ts. */
-    .at-pill .at-pill-count { margin-left: 6px; font-weight: 400; color: var(--text-faint); }
+    .at-pill .at-pill-count { margin-left: 3px; font-weight: 400; color: var(--text-faint); }
     .at-pill.active .at-pill-count { color: var(--text-dim); }
 
     /* Type icons in master list */
@@ -364,7 +364,7 @@ export function automationPanelScript(): string {
       ];
       el.innerHTML = pills.map(p =>
         '<span class="at-pill' + (atFilter.type === p.key ? ' active' : '') + '" data-at-type="' + p.key + '">' +
-          p.label + '<span class="at-pill-count">' + p.count + '</span>' +
+          p.label + ' <span class="at-pill-count">' + p.count + '</span>' +
         '</span>'
       ).join('');
     }
@@ -384,7 +384,7 @@ export function automationPanelScript(): string {
       ];
       el.innerHTML = pills.map(p =>
         '<span class="at-pill' + (atFilter.status === p.key ? ' active' : '') + '" data-at-status="' + p.key + '">' +
-          p.label + (p.count != null ? '<span class="at-pill-count">' + p.count + '</span>' : '') +
+          p.label + (p.count != null ? ' <span class="at-pill-count">' + p.count + '</span>' : '') +
         '</span>'
       ).join('');
     }
@@ -711,7 +711,7 @@ export function automationPanelScript(): string {
 
       return '<div class="md-detail-body">' +
         '<div class="detail-field"><div class="detail-label">Type</div>' +
-          '<div class="detail-value"><span class="watcher-badge ' + escapeAttr(w.type) + '">' + escapeHtml(w.type) + '</span></div></div>' +
+          '<div class="detail-value"><span class="watcher-badge ' + (w.enabled ? escapeAttr(w.type) : 'disabled') + '">' + escapeHtml(w.type) + '</span></div></div>' +
         '<div class="detail-field"><div class="detail-label">Schedule</div><div class="detail-value">' + intervalLabel + '</div></div>' +
         '<div class="detail-field"><div class="detail-label">Next Run</div><div class="detail-value">' + nextRun + '</div></div>' +
         '<div class="detail-field"><div class="detail-label">Last Run</div><div class="detail-value">' + lastLabel + '</div></div>' +

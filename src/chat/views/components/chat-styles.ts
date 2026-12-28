@@ -793,7 +793,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-weight: 600;
       border-radius: 4px;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light, var(--accent));
+      color: var(--ink-accent);
       vertical-align: middle;
     }
     .msg-bot a { color: var(--accent-light); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent-light) 40%, transparent); }
@@ -813,7 +813,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
        in front of a heading is no element, so a heading after it would match. */
     .web-content:not(.msg-bot > .msg-body)::before { content: ""; display: block; margin: -14px 0 14px; }
     /* The same inside a callout and the other boxes: componentBlockCss reads it. */
-    .web-content { --box-heading-space: 14px; --box-body-display: flow-root; }
+    .web-content { --box-heading-space: 14px; --box-body-display: flow-root; --box-text-least: 11px; --box-label-case: none; --box-label-space: normal; }
     .web-content h2 { font-size: 1.25em; }
     .web-content h3 { font-size: 1.15em; }
     .web-content h4 { font-size: 1.05em; }
@@ -840,7 +840,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       background: var(--bg-surface);
       padding: 2px 5px;
       border-radius: 3px;
-      font-size: 0.9em;
+      font-size: max(0.9em, 11px); /* in a file tree the text is small already */
     }
     .web-content code:not(pre > code) {
       background: var(--bg-code-inline); box-shadow: inset 0 0 0 1px var(--code-inline-border);
@@ -1014,7 +1014,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .ins-tab.active .ins-tab-count {
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .ins-tab-new {
       width: 6px;
@@ -1135,7 +1135,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border-radius: 6px;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .ins-skeleton {
       background: linear-gradient(90deg, var(--border-subtle) 25%, var(--border-secondary) 50%, var(--border-subtle) 75%);

@@ -295,7 +295,7 @@ export function layoutStyles(): string {
     }
     .md-detail-tab.active .md-tab-count {
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .md-detail-body {
       flex: 1;
