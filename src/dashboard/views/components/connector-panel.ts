@@ -255,7 +255,7 @@ export function connectorPanelHtml(): string {
           </div>
           <div class="connector-form-group">
             <label>Model</label>
-            <input type="text" id="connectorModel" placeholder="e.g. claude-sonnet-5-5 (Copilot: claude-sonnet-5.5), qwen3.5:35b">
+            <input type="text" id="connectorModel" placeholder="e.g. claude-sonnet-5-6 (Copilot: claude-sonnet-5.6), qwen3.5:35b">
           </div>
           <div class="connector-form-group">
             <label>Base URL</label>
@@ -271,7 +271,7 @@ export function connectorPanelHtml(): string {
               <option value="xhigh">xhigh</option>
               <option value="max">max</option>
             </select>
-            <div class="connector-form-hint">The thinking control on adaptive-thinking Claude models (Opus/Sonnet 4.6 and later, every 5.5 model), via claude-cli and claude-sdk.</div>
+            <div class="connector-form-hint">The thinking control on adaptive-thinking Claude models (Opus/Sonnet 4.6 and later, every 5.5 and 5.6 model), via claude-cli and claude-sdk.</div>
           </div>
           <div class="connector-form-group">
             <label>Thinking Max Tokens</label>

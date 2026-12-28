@@ -344,7 +344,7 @@ export async function callHaikuDirect(
 /**
  * An explicit model id in Copilot's dotted catalog form. Copilot serves its
  * default model for an unknown id without an error, so a dash-form
- * `claude-sonnet-5-5` would silently run on another model. Sent as-is when the
+ * `claude-sonnet-5-6` would silently run on another model. Sent as-is when the
  * catalog cannot be listed.
  */
 async function copilotCatalogId(cl: CopilotClient, requested: string): Promise<string> {

@@ -9,7 +9,7 @@ All fields are optional — falls back to global `.env` values:
 ```json
 {
   "connector": "claude-sdk",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "effort": "medium",
   "timeoutMs": 180000
 }
@@ -19,7 +19,7 @@ All fields are optional — falls back to global `.env` values:
 |---|---|---|---|
 | `connector` | string | `"claude-cli"` | AI backend: `"claude-cli"`, `"copilot-sdk"`, `"openai-compat"`, or `"claude-sdk"` |
 | `haikuBackend` | string | derived from `connector` | Per-bot Haiku backend for the `research_knowledge` decomposer and memory/goal/schedule extractors. One of `"cli"`, `"anthropic"`, `"copilot"`, `"vertex"`. Default is `copilot` for `copilot-sdk` bots, `cli` otherwise — **there is no derived default for `vertex`**, deliberately: the connector that would imply it (`openai-compat`) is equally the local-Ollama shape, and telling them apart needs the bot's `baseUrl`, which the router is not given. A deployment that must keep these calls on an approved endpoint sets this field (or `HAIKU_BACKEND`). See "Switching Haiku backend (Copilot vs Anthropic vs Vertex vs CLI)" in `src/ai/CLAUDE.md`. |
-| `model` | string | `CLAUDE_MODEL` env | Model name (e.g. "claude-sonnet-5-5", "qwen3.5:35b"; Copilot takes the dotted "claude-sonnet-5.5") |
+| `model` | string | `CLAUDE_MODEL` env | Model name (e.g. "claude-sonnet-5-6", "qwen3.5:35b"; Copilot takes the dotted "claude-sonnet-5.6") |
 | `thinkingMaxTokens` | number | CLI default | Thinking budget, honored only on models that take one (Haiku 4.5 and older). Claude Code ignores it on adaptive-thinking models — Opus/Sonnet 4.6 and later, including the 5.5 models — and `0` does not turn thinking off on a model that rejects disabled thinking; use `effort` there. Copilot ignores it. For openai-compat: used as max_tokens. |
 | `effort` | string | Claude Code's default for the model | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"` — the thinking control on adaptive-thinking models. `claude-cli` passes `--effort`, `claude-sdk` the SDK's `effort`; Copilot and openai-compat ignore it. One-shot jobs that cap thinking for first-token latency (captures, fenced drafts, fact-check compose) override it to `low`. |
 | `timeoutMs` | number | `CLAUDE_TIMEOUT_MS` env | Response timeout in ms |

@@ -32,7 +32,7 @@ All fields are optional — falls back to global `.env` values:
 ```json
 {
   "connector": "claude-cli",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "effort": "medium",
   "timeoutMs": 180000,
   "baseUrl": "http://localhost:11434/v1",
@@ -44,7 +44,7 @@ All fields are optional — falls back to global `.env` values:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `connector` | string | `"claude-cli"` | AI backend: `"claude-cli"`, `"copilot-sdk"`, `"openai-compat"`, or `"claude-sdk"` |
-| `model` | string | `CLAUDE_MODEL` env | Model name (e.g. `"claude-sonnet-5-5"`, `"qwen3:32b"`) |
+| `model` | string | `CLAUDE_MODEL` env | Model name (e.g. `"claude-sonnet-5-6"`, `"qwen3:32b"`) |
 | `thinkingMaxTokens` | number | CLI default | Thinking budget for models that take one (Haiku 4.5 and older); ignored on Opus/Sonnet 4.6 and later, where `effort` is the control. For openai-compat: used as `max_tokens` |
 | `effort` | string | model default | `low` / `medium` / `high` / `xhigh` / `max` — thinking control for the Claude connectors |
 | `timeoutMs` | number | `CLAUDE_TIMEOUT_MS` env | Response timeout in ms |
@@ -123,7 +123,7 @@ Spawns Claude Code in headless mode with `--output-format stream-json --verbose`
 
 ```json
 {
-  "model": "claude-opus-5-5",
+  "model": "claude-opus-5-6",
   "effort": "medium",
   "timeoutMs": 300000
 }
@@ -138,7 +138,7 @@ Uses GitHub Copilot SDK with a shared singleton client. MCP tools from `.mcp.jso
 ```json
 {
   "connector": "copilot-sdk",
-  "model": "claude-sonnet-5.5",
+  "model": "claude-sonnet-5.6",
   "timeoutMs": 180000
 }
 ```
@@ -150,7 +150,7 @@ Uses Anthropic's `@anthropic-ai/claude-agent-sdk` `query()` iterable as a direct
 ```json
 {
   "connector": "claude-sdk",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "effort": "medium",
   "timeoutMs": 180000
 }

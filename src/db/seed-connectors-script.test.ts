@@ -45,12 +45,12 @@ async function spawnSeed(...args: string[]): Promise<{ out: string; err: string;
 test("a re-run skips a default the user has since set an effort on", async () => {
   await runSeed();
   const [seeded] = (await listConnectors()).filter((c) => c.connectorType === "copilot-sdk");
-  expect(seeded?.model).toBe("claude-sonnet-5.5");
+  expect(seeded?.model).toBe("claude-sonnet-5.6");
   await updateConnector(seeded!.id, { effort: "high" });
   await runSeed();
-  await runSeed("--add", "copilot-sdk", "claude-sonnet-5.5");
+  await runSeed("--add", "copilot-sdk", "claude-sonnet-5.6");
   const copilot = (await listConnectors()).filter((c) => c.connectorType === "copilot-sdk");
-  expect(copilot.map((c) => `${c.model}|${c.effort ?? null}`)).toEqual(["claude-sonnet-5.5|high"]);
+  expect(copilot.map((c) => `${c.model}|${c.effort ?? null}`)).toEqual(["claude-sonnet-5.6|high"]);
   // A connector with no row yet is still created.
   await runSeed("--add", "openai-compat", "qwen3.5:35b", "http://localhost:11434/v1");
   expect((await listConnectors()).filter((c) => c.connectorType === "openai-compat")).toHaveLength(1);
@@ -58,7 +58,7 @@ test("a re-run skips a default the user has since set an effort on", async () =>
 
 test("a seed at another base URL is created beside the default one", async () => {
   await runSeed();
-  await runSeed("--add", "copilot-sdk", "claude-sonnet-5.5", "http://proxy:1");
+  await runSeed("--add", "copilot-sdk", "claude-sonnet-5.6", "http://proxy:1");
   const copilot = (await listConnectors()).filter((c) => c.connectorType === "copilot-sdk");
   expect(copilot.map((c) => c.baseUrl ?? null).sort()).toEqual(["http://proxy:1", null]);
 });
