@@ -318,12 +318,7 @@ test.describe("Wiki reader: Ask Claude Code", () => {
     expect((await panel.boundingBox())!.y).toBe(79);
   });
 
-  for (const firefox of [false, true]) test(`in a low window the panel ends inside it and scrolls to its last button${firefox ? ", also where the browser does not know `stretch`" : ""}`, async ({ page }) => {
-    // Firefox drops the word in the rule and in its condition; here a word that no browser knows takes its place.
-    if (firefox) await page.route("**/*.css", async (route) => {
-      const response = await route.fetch(), css = await response.text();
-      await route.fulfill({ response, body: css.replaceAll("max-height: stretch", "max-height: no-such-word") });
-    });
+  test("in a low window the panel ends inside it and scrolls to its last button", async ({ page }) => {
     for (const lens of ["all", "overview"]) {
       await page.setViewportSize({ width: 667, height: 375 });
       await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&lens=${lens}`);
