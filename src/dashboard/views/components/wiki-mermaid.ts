@@ -241,7 +241,6 @@ let resizer: ResizeObserver | null = null;
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 const resizePending = new Set<DiagramState>();
 const RESIZE_DEBOUNCE_MS = 120;
-const SCROLL_LABEL = "Diagram, scrolls sideways";
 
 /** Inject the pinned mermaid script once; reuse the shared Promise thereafter. */
 function loadMermaid(): Promise<void> {
@@ -424,7 +423,7 @@ function laidOutWidth(body: HTMLElement): number {
 async function layout(st: DiagramState): Promise<void> {
   const width = laidOutWidth(st.body);
   if (width <= 0 || !st.orig.vb) {
-    syncScrollStop(st.body, SCROLL_LABEL);
+    syncScrollStop(st.body, DIAGRAM_WORDS[railLanguage()].scrolls);
     return;
   }
   st.measuredWidth = width;
@@ -445,7 +444,7 @@ async function layout(st: DiagramState): Promise<void> {
   }
   const origVb = st.orig.vb;
   if (!origVb) {
-    syncScrollStop(st.body, SCROLL_LABEL);
+    syncScrollStop(st.body, DIAGRAM_WORDS[railLanguage()].scrolls);
     return;
   }
   const original = { ...origVb, minText: st.orig.minText };
@@ -483,7 +482,7 @@ async function layout(st: DiagramState): Promise<void> {
     svg.setAttribute("data-widened", ""); // print scales it back (component-styles.ts)
     st.widened = w;
   }
-  syncScrollStop(st.body, SCROLL_LABEL);
+  syncScrollStop(st.body, DIAGRAM_WORDS[railLanguage()].scrolls);
 }
 
 /** Start watching a body for width changes (fold opened, rail drag, window). */
@@ -494,7 +493,7 @@ function watchBody(st: DiagramState): void {
       const body = e.target as HTMLElement;
       const st = states.get(body);
       if (!st) continue;
-      syncScrollStop(body, SCROLL_LABEL);
+      syncScrollStop(body, DIAGRAM_WORDS[railLanguage()].scrolls);
       const w = laidOutWidth(body);
       if (w > 0 && w !== st.measuredWidth) resizePending.add(st);
     }
@@ -516,7 +515,7 @@ function watchBody(st: DiagramState): void {
   states.set(st.body, st);
   watched.add(st.body);
   resizer.observe(st.body);
-  st.body.addEventListener("blur", () => syncScrollStop(st.body, SCROLL_LABEL));
+  st.body.addEventListener("blur", () => syncScrollStop(st.body, DIAGRAM_WORDS[railLanguage()].scrolls));
 }
 
 /** Unobserve bodies no longer in the document (the article was replaced). */
@@ -547,22 +546,22 @@ let dlgWrap: HTMLElement | null = null;
 let dlgOpener: HTMLButtonElement | null = null;
 let dlgSeq = 0;
 /** Here and not in `wiki-frame-words.ts`, which would come with this file into every page that draws a diagram. */
-const DIALOG_WORDS: Record<QuestionLanguage, { dialog: string; close: string; open: string; openTitle: string }> = {
-  en: { dialog: "Diagram, full window", close: "Close full-window diagram", open: "Open diagram full-window", openTitle: "Open full-window" },
-  no: { dialog: "Diagram i hele vinduet", close: "Lukk diagrammet", open: "Åpne diagrammet i hele vinduet", openTitle: "Åpne i hele vinduet" },
+const DIAGRAM_WORDS: Record<QuestionLanguage, { dialog: string; close: string; open: string; openTitle: string; scrolls: string }> = {
+  en: { dialog: "Diagram, full window", close: "Close full-window diagram", open: "Open diagram full-window", openTitle: "Open full-window", scrolls: "Diagram, scrolls sideways" },
+  no: { dialog: "Diagram i hele vinduet", close: "Lukk diagrammet", open: "Åpne diagrammet i hele vinduet", openTitle: "Åpne i hele vinduet", scrolls: "Diagram, kan rulles sidelengs" },
 };
 
 function ensureDialog(): HTMLDialogElement {
   if (dlg) return dlg;
   dlg = document.createElement("dialog");
   dlg.className = "diagram-dialog";
-  dlg.setAttribute("aria-label", DIALOG_WORDS[railLanguage()].dialog);
+  dlg.setAttribute("aria-label", DIAGRAM_WORDS[railLanguage()].dialog);
   const inner = document.createElement("div");
   inner.className = "diagram-dialog-inner";
   dlgClose = document.createElement("button");
   dlgClose.type = "button";
   dlgClose.className = "diagram-dialog-close";
-  dlgClose.setAttribute("aria-label", DIALOG_WORDS[railLanguage()].close);
+  dlgClose.setAttribute("aria-label", DIAGRAM_WORDS[railLanguage()].close);
   dlgClose.textContent = "✕";
   dlgClose.addEventListener("click", () => dlg?.close());
   dlgBody = document.createElement("div");
@@ -684,8 +683,8 @@ function addExpandButton(wrap: HTMLElement): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "diagram-expand";
-  b.setAttribute("aria-label", DIALOG_WORDS[railLanguage()].open);
-  b.title = DIALOG_WORDS[railLanguage()].openTitle;
+  b.setAttribute("aria-label", DIAGRAM_WORDS[railLanguage()].open);
+  b.title = DIAGRAM_WORDS[railLanguage()].openTitle;
   b.textContent = "⤢";
   b.addEventListener("click", () => openDialog(wrap, b));
   wrap.appendChild(b);

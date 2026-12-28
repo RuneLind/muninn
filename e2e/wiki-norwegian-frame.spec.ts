@@ -23,6 +23,8 @@ const DAY = 86_400_000;
 const day = (ago: number) => new Date(Date.now() - ago * DAY).toISOString().slice(0, 10);
 let base = "";
 let muninn: ChildProcess | undefined;
+/** Too wide for the column, and too tall if it is turned: this diagram scrolls. */
+const WIDE = Array.from({ length: 16 }, (_, i) => ` N${i}[Zqstep] --> N${i + 1}[Zqstep]`).join("\n");
 const LANGS = ["no", "en"] as const;
 
 const AREAS = {
@@ -68,7 +70,7 @@ test.beforeAll(async ({}, info) => {
     const w = `zqwork-${lang}`;
     await put(`${w}/.wiki-reader.json`, JSON.stringify({ language: lang, typeMap: { plans: "plan", archive: "report" }, trackers: [{ id: "jira", label: "Zqjira", projects: ["ZQ"], hosts: ["jira.example.invalid"] }], project: { pathFolders: ["archive"] } }));
     await put(`${w}/.efforts.json`, JSON.stringify(EFFORTS));
-    await put(`${w}/plans/zqplan.mdx`, fm("Zqplan", `plan_status: in-flight\njira: [ZQ-1]\nsessions: [claude-code:0f0e2c1a-5b8e-4c33-9a51-2d8f1e7c9b10]\nprs: [zq/zq#12]\ntags: [zqtag]\nseries: zqs\nseries_label: Zqseries\nupdated: ${day(1)}`, "Zqtext [[zqlight]] ZQ-1\n\n## Zqone\n\n```mermaid\nflowchart LR\n A[Zq] --> B[Zq]\n```\n\n## Zqtwo\n\nZqtext\n\n## Zqthree\n\nZq [[zqloose]]"));
+    await put(`${w}/plans/zqplan.mdx`, fm("Zqplan", `plan_status: in-flight\njira: [ZQ-1]\nsessions: [claude-code:0f0e2c1a-5b8e-4c33-9a51-2d8f1e7c9b10]\nprs: [zq/zq#12]\ntags: [zqtag]\nseries: zqs\nseries_label: Zqseries\nupdated: ${day(1)}`, "Zqtext [[zqlight]] ZQ-1\n\n## Zqone\n\n```mermaid\nflowchart LR\n A[Zq] --> B[Zq]\n```\n\n```mermaid\ngraph LR\n" + WIDE + "\n```\n\n## Zqtwo\n\nZqtext\n\n## Zqthree\n\nZq [[zqloose]]"));
     await put(`${w}/plans/zqplan-c.mdx`, fm("Zqreport", `series: zqs\nupdated: ${day(3)}`, "Zqtext [[zqplan]]"));
     await put(`${w}/plans/zqlight.mdx`, fm("Zqlight", `plan_status: shipped\nupdated: ${day(4)}`, "Zqtext [[zqjetty]]"));
     await put(`${w}/plans/zqjetty.mdx`, fm("Zqjetty", "plan_status: proposed", "Zqtext"));
@@ -196,6 +198,7 @@ const STATES: State[] = [
   ["series open", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.click("#wikiOptionsBtn"); await p.uncheck("#wikiGroupEfforts"); await settle(p); await p.locator(".wiki-group-fold", { hasText: "Zqseries" }).dispatchEvent("click"); }, "Skjul serien Zqseries"],
   ["fold open", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.locator(".wiki-fold-chip").first().dispatchEvent("click"); }, "Aktivitet"],
   ["efforts help", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.locator("[data-rail-tab]").nth(2).click(); await p.locator(".wiki-earlier-chip").nth(3).click(); }, "Uten innsats"],
+  ["wide diagram", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx"))), "Diagram, kan rulles sidelengs"],
   ["diagram", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); await p.locator(".diagram-expand").first().click(); }, "Lukk diagrammet"],
   ["hop", async (p, l) => { await p.goto(url(`zqareas-${l}`, "&relPath=concepts%2FZqalfa.md")); await p.locator(".wiki-rel-hop").first().click(); }, "Ingen andre sider er relatert til Zqbeta."],
   ["hop with pages", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); await p.locator(".wiki-rel-hop").first().click(); }, "Relatert til"],
@@ -206,7 +209,7 @@ const STATES: State[] = [
 /** What is the same in both languages, and should be: names of folders and files, and words that are the same word. */
 const SAME = [
   "concepts", "concepts/", "a.md", "concepts 3", "entities 1", "life 1", "sources", "sources 1", "plans", "plans 6", "archive", "archive 3", "index", "log",
-  "Wiki", "Wiki — Muninn", "Esc", "Jira", "Jira (1)", "0 epics", "Epics", "plan", "plan: Zqplan", "0f0e2c1a", "claude-code",
+  "Wiki", "Wiki — Muninn", "Esc", "Ctrl K", "Jira", "Jira (1)", "0 epics", "Epics", "plan", "plan: Zqplan", "0f0e2c1a", "claude-code",
 ];
 
 /** One view in one language: its texts, once it says `says`. */
