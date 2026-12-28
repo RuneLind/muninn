@@ -292,8 +292,11 @@ test("a title that comes just as the wait ends is still there, and the document 
   let left = 0;
   const { load } = setup({
     waitMs,
-    // All of the wait: at its end nothing is left for the document.
-    slideVideos: () => new Promise((resolve) => setTimeout(resolve, waitMs, new Map([[KEY, { title: "Cranes", author: null, date: null, category: null, url: URL, docId: "a.md" }]]))),
+    // All of the wait, by the clock: a timer may come before its time (1.04 ms on a GitHub runner), and then a little is left.
+    slideVideos: async () => {
+      for (const from = performance.now(); performance.now() - from < waitMs; ) await Bun.sleep(1);
+      return new Map([[KEY, { title: "Cranes", author: null, date: null, category: null, url: URL, docId: "a.md" }]]);
+    },
     document: async (_, __, timeoutMs) => ((left = timeoutMs), { text: TEXT }),
   });
   expect((await load())!.title).toBe("Cranes");
