@@ -11,7 +11,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
-import { DAY, MESSAGE, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, unseen, words } from "./phone-fixture.ts";
+import { DAY, MESSAGE, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, trace, unseen, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
 test.beforeAll(() => { drawn = drawnPages(); });
@@ -41,7 +41,8 @@ async function opened(page: Page): Promise<void> {
 }
 
 /** What a page shows only while something runs or was asked: put in by the page's own functions, with a long title, a word and a short one. */
-const answer = (page: Page) => page.evaluate(`{
+const answer = async (page: Page) => {
+  await page.evaluate(`{
   document.getElementById("turnsWrap").innerHTML = sourcesHtml(${JSON.stringify([
     { n: 1, badge: "Docs", title: TITLE, relevance: 0.82 }, { n: 2, badge: "Summaries", title: TITLE, relevance: 0.7, sourceId: "anthropic", wikiName: "x", pageName: "y" },
     { n: 12, badge: "Release notes", title: WORD, relevance: 0.7, wikiName: "x", pageName: "y" }, { n: 13, badge: "Docs", title: "Ferry", relevance: 0.5 },
@@ -50,6 +51,9 @@ const answer = (page: Page) => page.evaluate(`{
   allDocuments = ${JSON.stringify([{ id: `a/${TITLE}.md`, url: "https://example.com/1" }, { id: `${WORD}.md` }])};
   renderDocuments();
 }`);
+  // The list of collections comes when «Browse» opens, and is as wide as its longest name.
+  await page.locator("#collectionSelect option").nth(1).waitFor({ state: "attached" });
+};
 const capture = (title: string, category = "") => (page: Page) => page.evaluate(`{
   document.getElementById("jobCard").style.display = "";
   document.getElementById("jobTitle").textContent = ${JSON.stringify(title)};
@@ -112,6 +116,9 @@ const CASES: Case[] = [
   { url: "/mcp-debug", kinds: 17, rows: ".mcp-layout", margin: [344, ".right-panel > *"], then: tools },
   { url: "/", kinds: 24, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip", then: (page) => page.locator("#graph-controls").evaluate((e: HTMLDetailsElement) => { e.open = true; }) },
   { url: "/chat", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/chat?as=user", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/usage", kinds: 15, rows: "#tools td", margin: [21, ".pghdr", ".us-scroll"] },
+  { url: "/usage/conversation/c1", kinds: 15, rows: ".us-md table", margin: [21, ".us-back", ".pghdr", ".us-msg"] },
 ];
 async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" | "then">): Promise<void> {
   await page.goto(url.split(" ")[0]!, { waitUntil: "domcontentloaded" });
@@ -133,7 +140,7 @@ for (const c of CASES) {
       const [own, ...parts] = c.margin ?? [0];
       if (width <= 701) for (const part of parts) {
         const left = await page.locator(part).filter({ visible: true }).first().evaluate((e) => e.getBoundingClientRect().left);
-        if (left !== (width <= 700 ? 16 : own)) faults.push(`${width} px: ${part} begins at ${left}`);
+        if (Math.abs(left - (width <= 700 ? 16 : own)) > 0.1) faults.push(`${width} px: ${part} begins at ${left}`);
       }
       if (width <= 900) seen.push([width, await kinds(page, box)]);
       if (at && width === 390) await expect(page.locator(at).filter({ visible: true }), "the way to what a phone has elsewhere").toHaveCount(at.split(",").length);
@@ -164,6 +171,27 @@ for (const [url, rows, then] of [["/traces", "tr[data-trace]"], ["/logs", ".log-
   });
 }
 
+/** Names from the data, each given the word: on a phone it neither pushes the page nor leaves a box around it. */
+for (const [url, names] of [
+  ["/serena", ".meta-item"], ["/wiki/gardener", ".gard-title, .gard-path"], ["/status#memories-goals", ".mg-pill"], ["/agents", ".run-conn"],
+  ["/jira", ".ja-meta-bit"], ["/jira?draft=d1", ".ja-meta-bit"], ["/summaries/discover", ".dsc-q"], ["/benchmark/runs/r1", ".claim-head > :last-child"],
+] as const) {
+  test(`${url}: a word of 70 letters in ${names} stays in its box on a phone`, async ({ page }) => {
+    await open(page, { url, rows: names });
+    for (const width of [320, 390, 700]) {
+      await size(page, width);
+      expect.soft(await page.locator(names).evaluateAll((els, word) => els.flatMap((e) => {
+        e.textContent = word;
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) if (range.getBoundingClientRect().right > x.getBoundingClientRect().right + 0.5) return [`${e.className} leaves ${x.className || x.localName}`];
+        return [];
+      }), WORD), `${width} px`).toEqual([]);
+      expect.soft(await over(page), `${width} px: the page is too wide by`).toBe(0);
+    }
+  });
+}
+
 /** Names and titles, whole at these widths. */
 const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] = [
   ["/traces", "tr[data-trace] > td:not(.none) > :not(.unit)", [320, 390, 700, 900, 901]],
@@ -189,7 +217,7 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   ["/agents", ".run-meta > *, .run-prog-label, .run-tool > *", [701, 1001, 1280]],
   ["/mcp-debug", ".server-name, .tool-item-name, .tool-detail h2", [320, 390, 700, 701, 901, 1280], async (page) => { await tools(page); await page.locator(".server-name").evaluate((e, word) => { e.textContent = word; }, WORD); }],
   ["/models", ".bc-name, .bc-fval > *, .seen-model, .lc-wiki, .sync-warn", [320, 390, 700]],
-  ["/models", ".bc-name, .seen-model, .sync-warn", [701, 1001, 1280]],
+  ["/models", ".bc-name, .seen-model, .sync-warn, .mismatch-callout", [701, 900, 1001, 1280]],
   ["/wiki/gardener", ".bk-doc-row > *", [320, 390, 700], queue],
   ["/wiki/gardener", ".lint-path, .lint-msg", [320, 390, 700, 1280]],
 ];
@@ -230,12 +258,51 @@ for (const [url, row, parts, then] of SHORT) {
 
 test("a long title has its row's width on a phone, and a source's number stands beside it", async ({ page }) => {
   await size(page, 390);
-  for (const [url, row, title, then] of [["/research", ".source-row", ".source-title", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", queue], ["/models", ".bc-title", ".bc-name", undefined]] as const) {
+  for (const [url, row, title, then] of [["/research", ".source-row", ".source-title", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", queue], ["/models", ".bc-title", ".bc-name", undefined],
+    ["/benchmark/runs/r1", ".claim-head", ".claim-head > :last-child", (page: Page) => page.locator(".claim-head > :last-child").evaluate((e, title) => { e.textContent = title; }, TITLE)]] as const) {
     await open(page, { url, rows: row, then });
     expect(await page.locator(row).first().evaluate((e, title) => e.querySelector(title)!.getBoundingClientRect().width / e.clientWidth, title), url).toBeGreaterThan(0.8);
   }
   await open(page, { url: "/research", rows: ".source-row", then: answer });
   expect(await page.locator(".source-row").evaluateAll((els) => els.every((e) => e.querySelector(".source-num")!.getBoundingClientRect().bottom > e.querySelector(".source-title")!.getBoundingClientRect().top))).toBe(true);
+});
+
+for (const url of ["/research", "/search"]) test(`${url}: on a phone an opened document's long title has a line of its own, and the document the rest`, async ({ page }) => {
+  await page.route("**/document/**", (r) => r.fulfill({ json: { id: `ai/${TITLE}.md`, text: "A line on boats and berths. ".repeat(200) } }));
+  for (const [width, height] of [[320, 568], [390, 844], [700, 844]] as const) {
+    await size(page, width, height);
+    await page.goto(url);
+    await page.evaluate((title) => (window as unknown as { openDocPanel: (...a: string[]) => void }).openDocPanel("harbour", `ai/${title}.md`, "https://example.com/1"), TITLE);
+    await expect(page.locator(".doc-panel-body")).toContainText("berths");
+    const at = await page.locator(".doc-panel-header").evaluate((head) => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect(), title = box(".doc-panel-title");
+      return { title: title.width / head.clientWidth, under: title.top >= Math.max(box(".doc-panel-close").bottom, box(".doc-panel-links").bottom), link: Math.round(head.getBoundingClientRect().right - box(".doc-panel-links").right), rest: box(".doc-panel-body").height / innerHeight };
+    });
+    expect(at, `${width} px`).toMatchObject({ under: true, link: 20 });
+    expect(at.title, `${width} px: the title's part of the row`).toBeGreaterThan(0.8);
+    expect(at.rest, `${width} px: the document's part of the window`).toBeGreaterThan(0.6);
+    await page.locator("#docPanelTitle").evaluate((e) => { e.textContent = "Ferry"; });
+    expect(await page.locator(".doc-panel-header > *").evaluateAll((els) => { const at = els.map((e) => e.getBoundingClientRect()); return Math.max(...at.map((r) => r.top)) < Math.min(...at.map((r) => r.bottom)); }), `${width} px: a short title beside the buttons`).toBe(true);
+  }
+});
+
+test("Summaries: on a phone an opened summary's title stands beside «Back», and its buttons follow each other under it", async ({ page }) => {
+  await size(page, 390);
+  await open(page, { url: "/summaries", rows: ".recent-item", then: shelf });
+  await page.locator(".recent-item").first().click();
+  await expect(page.locator("#docPanelLinks a")).toBeVisible();
+  expect(await page.locator(".doc-panel-header").evaluate((head) => {
+    const at = (s: string) => head.querySelector(s)!.getBoundingClientRect(), title = at(".doc-panel-title"), ask = at("#docPanelFollowUp");
+    return { beside: title.left > at(".doc-panel-close").right, under: ask.top >= title.bottom, gap: Math.round(at(".doc-panel-links").left - ask.right) };
+  })).toEqual({ beside: true, under: true, gap: 12 });
+});
+
+test("Benchmark: on a phone a model's name is whole on one line", async ({ page }) => {
+  await open(page, { url: "/benchmark", rows: ".model-cell" });
+  for (const width of [320, 390, 700]) {
+    await size(page, width);
+    expect(await page.locator("td.model-cell").evaluateAll((els) => els.map((e) => { const range = document.createRange(); range.selectNodeContents(e); return [range.getClientRects().length, e.scrollWidth > e.clientWidth]; })), `${width} px`).toEqual([[1, false]]);
+  }
 });
 
 test("Serena: on a phone no link of an instance lies under its buttons", async ({ page }) => {
@@ -263,10 +330,10 @@ test("Agents, finished: a name that is cut on a wide screen has its whole text a
  */
 const CUT_ON_A_PHONE: Record<string, string[]> = {
   "a press opens the card, with all of it": [".dsc-title", ".dsc-why"],
-  "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip", ".rp-wf-label", ".rp-wf-input"],
+  "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip"],
   "the coloured strip's names stand in the list under it": [".stt-strip-seg"],
   "an extract of a longer text one can open": [".similar-snippet", ".card .said", ".sum-sim-why", ".sv-head h2", ".tip-preview"],
-  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`]),
+  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`, `.us-md ${s}`]),
   "the menu": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
   "the chat's own list, head and side panel": [".agt-peer", ".chat-description", ".chat-explain-chip", ".chat-header-pill > span", ".chat-status", ".chat-title", ".chat-wiki-page", ".ins-tool-name", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".src-head p.src-for", ".thread-item-desc", ".thread-item-name"],
 };
@@ -383,6 +450,15 @@ test("Traces: with wide letters the list is no wider than a small laptop's page"
   for (const width of [901, 1000]) {
     await size(page, width);
     expect(await page.locator(".trace-table").evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right + 24), `${width} px: past the margin`).toBeLessThanOrEqual(0.5);
+  }
+});
+
+test("Traces: on a small laptop a model's usual name stays on one line, and a longer one takes two at most", async ({ page }) => {
+  await serve(page, { "/api/traces": { traces: [1, 3, 4, 5].map((n) => trace(n, { name: "scheduler_tick", botName: "harbour-masters", username: "harbour.pilot.crew", attributes: { workUnits: ["watcher:tides", "goal_checkin"], connector: "openai-compat", model: { 3: "harbour/crane-2.5-flash", 4: "harbour-crane-4-5-20251001-a" }[n] ?? "harbour-opus-5-5", toolCount: 12, inputTokens: 134_000, outputTokens: 11_300 } })) } });
+  await open(page, { url: "/traces", rows: "tr[data-trace]" });
+  for (const width of [901, 1024]) {
+    await size(page, width);
+    expect(await page.locator(".backend-model").evaluateAll((els) => els.map((e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getClientRects().length; })).then(([a, b, long, c]) => [a, b, long! <= 2, c]), `${width} px`).toEqual([1, 1, true, 1]);
   }
 });
 

@@ -124,7 +124,7 @@ export async function renderModelsPage(): Promise<string> {
     .mismatch-callout {
       margin-top: 10px; background: color-mix(in srgb, var(--status-warning) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-warning) 30%, transparent); border-radius: 8px;
-      padding: 8px 11px; font-size: 11px; color: var(--ink-warning); line-height: 1.5;
+      padding: 8px 11px; font-size: 11px; overflow-wrap: anywhere; color: var(--ink-warning); line-height: 1.5;
     }
     .mismatch-callout .mono { color: var(--ink-warning); }
 

@@ -1,4 +1,4 @@
-import { PAGE_TITLE, SHARED_STYLES, wholeOnPhone } from "../shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES } from "../shared-styles.ts";
 import { escHtml } from "../components/escape.ts";
 
 export const BENCHMARK_STYLES = `
@@ -64,13 +64,11 @@ export const BENCHMARK_STYLES = `
     font-family: 'SF Mono', 'Fira Code', monospace;
     font-size: 11px;
     color: var(--text-soft);
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
     cursor: help;
   }
-  ${wholeOnPhone(".runs-table .model-cell")}
+  /* Up to 700 px whole, on its one line: the table scrolls sideways. */
+  @media (min-width: 701px) { .runs-table .model-cell { max-width: 200px; overflow: hidden; text-overflow: ellipsis; } }
 
   .hit-rate {
     font-weight: 700;
@@ -207,10 +205,12 @@ export const BENCHMARK_STYLES = `
 
   .claim-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 2px 10px;
     margin-bottom: 6px;
     font-size: 11px;
+    overflow-wrap: anywhere;
     color: var(--text-dim);
     text-transform: uppercase;
     letter-spacing: 0.04em;

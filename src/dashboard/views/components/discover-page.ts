@@ -63,7 +63,7 @@ export function discoverPageStyles(): string {
     .dsc-because { font-size: 12px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .06em; }
     .dsc-meta { color: var(--text-soft); font-size: 12px; }
     .dsc-qs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-    .dsc-q { font-size: 11.5px; border: 1px dashed var(--border-secondary); border-radius: 4px; padding: 0 6px; color: var(--text-soft); }
+    .dsc-q { font-size: 11.5px; border: 1px dashed var(--border-secondary); border-radius: 4px; padding: 0 6px; color: var(--text-soft); overflow-wrap: anywhere; }
     .dsc-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 260px); gap: 14px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x mandatory; }
 
     .dsc-card { background: var(--bg-card); border: 1px solid var(--border-primary); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; scroll-snap-align: start; transition: border-color .15s; }

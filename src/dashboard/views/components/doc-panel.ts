@@ -125,6 +125,12 @@ export function docPanelStyles(animationName = "slideIn"): string {
       text-decoration: none;
     }
     .doc-panel-links a:hover { text-decoration: underline; }
+    @media (max-width: 700px) {
+      /* A title too long to stand beside the buttons has a line of its own under them. */
+      .doc-panel-header { flex-wrap: wrap; row-gap: 8px; }
+      .doc-panel-title { order: 1; flex: 1 1 auto; }
+      .doc-panel-links { margin-left: auto; }
+    }
     .doc-panel-followup {
       flex-shrink: 0;
       color: var(--accent);

@@ -51,8 +51,11 @@ export function tracesListStyles(): string {
 
     @media (max-width: 1100px) {
       .trace-table > * > tr > :is(th, td) { padding: 10px 3px; }
-      .backend-cell > .backend-model { white-space: normal; }
+      /* A model's usual name keeps its line; one over 24 letters may break at a hyphen. */
+      .backend-cell > .backend-model.mid { white-space: normal; }
     }
+    /* A person's name breaks at a space, or wide letters push the page. */
+    @media (max-width: 1000px) { .trace-table tr[data-trace] > td:nth-child(4) { white-space: normal; } }
     @media (max-width: 900.98px) {
       /* A run is two lines: when, what, how long and how it went; under it the rest, small. */
       .trace-table, .trace-table > tbody, #waterfallHostRow, .trace-table td.waterfall-host-cell, .trace-table > tbody > tr:has(> .empty), .trace-table > tbody > tr > .empty { display: block; }
@@ -177,7 +180,7 @@ export function tracesListScript(): string {
       }
       const parts = [];
       if (connector) parts.push('<span class="backend-connector">' + esc(connectorLabel(connector)) + '</span>');
-      if (model) parts.push('<span class="backend-model' + (model.length > 30 ? ' long' : '') + '">(' + esc(model) + ')</span>');
+      if (model) parts.push('<span class="backend-model' + (model.length > 30 ? ' long' : model.length > 24 ? ' mid' : '') + '">(' + esc(model) + ')</span>');
       return '<span class="backend-cell">' + parts.join(' ') + '</span>';
     }
 

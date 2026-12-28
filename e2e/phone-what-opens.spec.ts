@@ -94,6 +94,21 @@ test("the arrow of a step only folds, and a press that ends a marking opens noth
   await expect(page.locator(".waterfall-row.open")).toHaveCount(0);
 });
 
+test("a long memory on Status and a hit with many parts on Search are there to the last word when one opens them", async ({ page }) => {
+  const content = "The crane lifts one crate at a time while the tide turns. ".repeat(80);
+  await page.route(/\/api\/memsearch\?/, (r) => r.fulfill({ json: { results: [{ content, summary: "Crates", tags: [], username: "Ida", similarity: 0.8 }] } }));
+  await page.route(/\/api\/search\/search\?/, (r) => r.fulfill({ json: { results: [{ title: "Quay", collection: "harbour", relevance: 0.8, matchedChunks: Array(6).fill({ content: content.slice(0, 1_000), relevance: 0.8 }), metadata: {} }], reranked: true } }));
+  await size(page, 390);
+  for (const [url, field, opens, box] of [["/status#memsearch", "#msSearchInput", ".ms-result-summary", ".ms-result-content"], ["/search", "#searchInput", ".result-chunks-toggle", ".result-chunks"]] as const) {
+    await page.goto(url);
+    await page.locator(field).fill("crane");
+    await page.locator(field).press("Enter");
+    await page.locator(opens).click();
+    await expect.poll(() => page.locator(box).evaluate((e) => e.scrollHeight - e.clientHeight), `what is cut of ${box}`).toBe(0);
+    expect(await page.locator(box).evaluate((e) => e.clientHeight), box).toBeGreaterThan(1_000);
+  }
+});
+
 test("the candidates of an opened search keep their heads on a phone and sort at a press", async ({ page }) => {
   await size(page, 390);
   await openRun(page, 1);
@@ -144,6 +159,21 @@ async function draw(page: Page, steps: number, requestId?: string, more?: object
   await expect.poll(() => page.locator("#requestProgress").evaluate((e) => e.getAnimations().length)).toBe(0);
 }
 
+for (const where of ["/status", "/chat"]) test(`a request that runs, on ${where}: a step's name and what it was asked are whole on a phone`, async ({ page }) => {
+  await size(page, 320);
+  await runs(page, where, 3);
+  for (const width of [320, 390, 700]) {
+    await size(page, width);
+    expect(await cut(page, ".rp-wf-label, .rp-wf-input"), `${width} px`).toEqual([]);
+    expect(await page.locator(".rp-wf-row").evaluateAll((els) => els.map((e) => {
+      const letters = (s: string) => { const range = document.createRange(); range.selectNodeContents(e.querySelector(s)!); return [...range.getClientRects()]; };
+      const name = letters(".rp-wf-label").at(-1)!, asked = letters(".rp-wf-input")[0]!;
+      const what = e.querySelector(".rp-wf-what")!, lines = new Set([".rp-wf-label", ".rp-wf-input"].flatMap((s) => letters(s).map((r) => Math.round(r.top)))).size;
+      return { on: Math.abs(asked.top - name.top) < 2 ? asked.left - name.right > 5 : asked.left < name.left + 1, close: (what.clientHeight - 6) / lines < 15 };
+    })), `${width} px: what it was asked goes on after the name, in lines no higher than small letters need`).toEqual(Array(3).fill({ on: true, close: true }));
+  }
+});
+
 for (const where of ["/status", "/chat"]) for (const [width, height] of [[390, 844], [844, 390], [1000, 900], [1280, 900]] as const) {
   test(`a request that runs, on ${where} at ${width} × ${height}: what each step was asked, and nothing over the seconds`, async ({ page }) => {
     await size(page, width, height);
@@ -152,11 +182,12 @@ for (const where of ["/status", "/chat"]) for (const [width, height] of [[390, 8
     const steps = await page.locator(".rp-wf-row").evaluateAll((els) => els.map((e) => {
       const middle = (r: DOMRect) => (r.top + r.bottom) / 2, seconds = document.createRange();
       seconds.selectNodeContents(e.querySelector(".rp-wf-dur")!);
-      const at = (s: string) => e.querySelector(s)!.getBoundingClientRect(), asked = at(".rp-wf-input"), bar = at(".rp-wf-track"), name = at(".rp-wf-label");
+      const at = (s: string) => e.querySelector(s)!.getBoundingClientRect(), asked = at(".rp-wf-input"), bar = at(".rp-wf-track");
+      const lines = (s: string) => [...e.querySelector(s)!.getClientRects()], names = lines(".rp-wf-label");
       return {
         name: e.querySelector(".rp-wf-label")!.textContent!, asked: asked.width, title: e.querySelector<HTMLElement>(".rp-wf-input")!.title,
         beside: Math.abs(middle(seconds.getBoundingClientRect()) - middle(at(".rp-wf-bar"))) <= 0.5,
-        clear: (asked.right <= bar.left || asked.bottom <= bar.top) && (asked.left >= name.right || asked.top >= name.bottom - 1) && at(".rp-wf-dur").right <= document.getElementById("requestProgress")!.getBoundingClientRect().right,
+        clear: (asked.right <= bar.left || asked.bottom <= bar.top) && lines(".rp-wf-input").every((a) => names.every((n) => a.left >= n.right || a.top >= n.bottom - 1)) && at(".rp-wf-dur").right <= document.getElementById("requestProgress")!.getBoundingClientRect().right,
       };
     }));
     for (const [i, s] of steps.entries()) {

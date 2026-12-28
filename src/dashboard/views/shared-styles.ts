@@ -373,6 +373,8 @@ ${SITE_NAV_STYLES}
       :root { --phone-side: 16px; }
       /* An iPhone enlarges the page at a tap on a field with smaller letters, so this goes before a page's own size. */
       input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select { font-size: 16px !important; }
+      /* As wide as its longest choice, unless it is told. */
+      select { max-width: 100%; }
       /* A word or an address wider than its place breaks there. */
       body { overflow-wrap: break-word; }
     }

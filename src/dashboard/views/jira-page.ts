@@ -219,7 +219,7 @@ const JIRA_ARCHIVE_STYLES = `
     a.ja-row:hover { border-color: var(--ja-accent); }
     .ja-row-title { font-size: 13.5px; font-weight: 600; color: var(--ja-ink); line-height: 1.4; overflow-wrap: anywhere; }
     .ja-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .ja-meta-bit { font-size: 11.5px; color: var(--ja-muted); }
+    .ja-meta-bit { font-size: 11.5px; color: var(--ja-muted); overflow-wrap: anywhere; }
     .ja-row-when { font-family: var(--ja-mono); font-size: 11px; color: var(--ja-faint); margin-left: auto; }
 
     /* ---- one draft ------------------------------------------------------- */

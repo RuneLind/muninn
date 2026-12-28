@@ -17,7 +17,7 @@ export const MESSAGE = `The harbour list was read again: ${"a line about boats a
 const ERROR = `The crane did not answer: ${"it was asked again and it was silent. ".repeat(10)}`;
 
 export const id = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
-const trace = (n: number, more: object) => ({ traceId: id(n), name: "chat", startedAt: NOW - n * 86_400_000, durationMs: 83_000, status: "ok", attributes: {}, ...more });
+export const trace = (n: number, more: object) => ({ traceId: id(n), name: "chat", startedAt: NOW - n * 86_400_000, durationMs: 83_000, status: "ok", attributes: {}, ...more });
 const TRACES = [
   trace(1, {
     name: "scheduler_tick", botName: "harbourmaster", username: "a.colleague.with.a.long.name",
@@ -100,7 +100,7 @@ const ANSWERS: Record<string, unknown> = {
   "/api/users": { users: [{ userId: "u1", username: "a.colleague.with.a.long.name", platform: "web", messageCount: 12, memoryCount: 3, threadCount: 2, lastActive: NOW, firstSeen: NOW - 9_000_000, activeGoalCount: 1, scheduledTaskCount: 1, totalTokens: 48_200 }] },
   "/api/connectors": { connectors: [{ id: "c1", name: "claude-sdk harbour", description: "For the bot at the harbour", connectorType: "claude-sdk", model: LONG_MODEL, timeoutMs: 600_000, createdAt: NOW, updatedAt: NOW }, { id: "c2", name: WORD, connectorType: "openai-compat", model: WORD, baseUrl: `http://127.0.0.1:9${ADDRESS}`, createdAt: NOW, updatedAt: NOW }] },
   "/api/users/u1/overview": { recentActivity: [{ type: "message_in", timestamp: NOW - 60_000, text: "Ferry" }, { type: "error", timestamp: NOW - 720_000, text: ERROR, durationMs: 83_000 }, { type: "message_out", timestamp: NOW - 800_000, text: WORD, inputTokens: 1_200 }] },
-  "/api/models/overview": { bots: [{ name: WORD, connector: { value: "openai-compat", origin: "config" }, model: byHand, haikuBackend: { value: "cli", origin: "default" }, usedChatModels: [WORD], mismatchModels: [WORD], mismatch: true }] },
+  "/api/models/overview": { bots: [{ name: WORD, connector: { value: "openai-compat", origin: "config" }, model: byHand, haikuBackend: { value: "cli", origin: "default" }, usedChatModels: [WORD], mismatchModels: [WORD], mismatch: true }, { name: "tern", connector: { value: "openai-compat", origin: "config" }, model: byHand, haikuBackend: { value: "cli", origin: "default" }, mismatchModels: [WORD], mismatch: true }] },
   "/api/sync/status": { configured: true, repos: [{ name: WORD, behind: 1, ahead: 0, dirtyCount: 2, mode: "wiki", state: "ok", warnings: [`The folder ${ADDRESS} is a wiki too`] }] },
   "/api/wiki/linter-findings": { findings: [{ check: "broken-link", relPath: `notes/${WORD}.md`, line: 12, message: `The page names ${WORD}` }, { check: "broken-link", relPath: "notes/lamps.md", message: "The page names a crane that is not there" }] },
   "/api/attention": { items: [{ tone: "warning", text: "The crane did not answer", times: 3, actionHref: "/traces", actionLabel: "Trace →" }], errors: [] },
@@ -130,6 +130,7 @@ const ANSWERS: Record<string, unknown> = {
   "/api/summaries/documents": { documents: DOCS },
   "/api/anthropic/candidates": { candidates: CANDIDATES, authorTiers: null },
   "/api/search/health": { status: "ok" },
+  "/api/research/bot-collections": { collections: [] },
   "/api/search/collections": { collections: [{ name: `a-collection-with-${LONG_MODEL}`, document_count: 3, chunk_count: 3, embedding_count: 3 }] },
   "/api/search/search": { results: [{ title: TITLE, collection: "harbour", relevance: 0.75, confidenceBand: "medium", matchedChunks: [{ content: "Neap tide", relevance: 0.75 }], metadata: {} }], reranked: true },
   "/api/claude-usage/overview": USAGE,
@@ -165,16 +166,30 @@ export function drawnPages(): Record<string, string> {
   const hit = { videoId: "a", title: TITLE, channel: "Harbour school", durationSec: 1_383, viewCount: 48_200, score: 0.9, why: "It shows how a crane is built.", query: "cranes", rank: 1, state: "new", details: null };
   const shelves = [{ runId: "r", seedSource: "youtube", seedDocId: "a", seedTitle: "Cranes for beginners", seedVideoId: "b", seedCategory: "harbour", seedDate: "2026-09-02", queries: [{ query: "cranes", why: "The same subject" }], searched: 9, known: 2, origin: "category", failed: 0, createdAt: NOW, hits: [hit, { ...hit, videoId: "c", rank: 2, title: "Lamps on the quay" }] }];
   const label = `${LONG_MODEL}-${LONG_MODEL}`;
+  const D = 86_400_000, start = Date.UTC(2026, 11, 20, 23), days = (n: number, length = 1) => ({ day: "", startsAt: start + n * D, endsAt: start + (n + length) * D });
+  const failing = { botName: WORD, tool: LONG_TOOL, calls: 1_200, failed: 3, empty: 0, unknown: 4, unjudged: 0 };
+  const report = {
+    generatedAt: start + 1.5 * D, messageDays: 90, traceDays: 7, errors: [],
+    users: { from: "2026-12-10", weeks: [{ ...days(-14, 7), users: 0 }, { ...days(-7, 7), users: 3 }, { ...days(0, 7), users: 12 }] },
+    turns: { from: "2026-12-19", failedFrom: "2026-12-20", days: [{ ...days(-3), turns: 0, failed: 0 }, { ...days(-2), turns: 4, failed: 1 }, { ...days(1), turns: 1_207, failed: 21 }] },
+    thumbsDown: { total: 9, answers: [{ botName: WORD, votedOn: "2026-12-21", conversation: "/usage/conversation/c1?answer=a#answer" }, { botName: "harbour", votedOn: "2026-12-21", conversation: null }] },
+    tools: { from: "2026-12-15", total: 9, clean: 4, undecided: 2, tools: [failing, { ...failing, tool: WORD, empty: 12 }, { ...failing, botName: null, tool: null, unknown: 1_197, unjudged: 1_200 }] },
+  };
+  const line = { position: 1, sender: "user", content: `Which boats are late? ${WORD}`, createdAt: start, thumbsDown: false, linked: false };
+  const talk = {
+    botName: WORD, page: 2, pages: 3, votedPages: [2, 3], answerPage: 3,
+    messages: [line, { ...line, position: 2, sender: "bot", content: `${MARKDOWN}\n\`\`\`\ncrane --lift ${WORD}\n\`\`\`\n\n${WORD}`, thumbsDown: true, linked: true }, { ...line, position: 3, sender: "failure", content: ERROR }],
+  };
   const asks = {
     list: [[run], [{ issueKey: "HARBOUR-1234", title: TITLE }], [{ path: "/x", label }]],
     evals: [{ id: "e1", status: "done", startedAt: NOW, targetFilter: null, queryCount: 12, metrics: null }],
     detail: [run, [{ ...run, id: "c1", parentRunId: "r1" }]],
     live: { traceId: "t1", issueKey: "HARBOUR-1234", treatmentLabel: label, startedAt: NOW - 60_000, status: "running", logs: [] },
-    day, place: { wiki: "harbour", owner: "harbourmaster" }, shelf, drafts: { kind: "list", drafts: [draft], savedOnly: true, limit: 50, limitParam: null, capped: false }, draft: { kind: "draft", draft }, discover: { shelves, hidden: 0 },
+    day, place: { wiki: "harbour", owner: "harbourmaster" }, shelf, drafts: { kind: "list", drafts: [draft], savedOnly: true, limit: 50, limitParam: null, capped: false }, draft: { kind: "draft", draft }, discover: { shelves, hidden: 0 }, report, talk,
   };
   return JSON.parse(execFileSync("bun", ["--no-env-file", "-e", `
     const a = ${JSON.stringify(asks)};
-    const [l, r, d, v, s, sl, j, w, dc, t] = await Promise.all(["benchmark/list", "benchmark/retrieval-list", "benchmark/detail", "benchmark/live", "search", "search-slides", "jira", "wiki-board", "summaries-discover", "day"].map((f) => import("./src/dashboard/views/" + f + "-page.ts")));
+    const [l, r, d, v, s, sl, j, w, dc, t, u, c] = await Promise.all(["benchmark/list", "benchmark/retrieval-list", "benchmark/detail", "benchmark/live", "search", "search-slides", "jira", "wiki-board", "summaries-discover", "day", "usage"].map((f) => import("./src/dashboard/views/" + f + "-page.ts")).concat(import("./src/chat/views/page.ts")));
     const today = t.renderDayPage(a.day, a.place);
     process.stdout.write(JSON.stringify({
       "/benchmark": await l.renderBenchmarkListPage(...a.list), "/benchmark/retrieval": r.renderRetrievalListPage(a.evals),
@@ -182,6 +197,8 @@ export function drawnPages(): Record<string, string> {
       "/search": await s.renderSearchPage({ slides: true }), "/search/slides": await sl.renderSearchSlidesPage({ slides: true }),
       "/jira": await j.renderJiraPage(a.drafts), "/jira?draft=d1": await j.renderJiraPage(a.draft), "/wiki/issues": await w.renderWikiBoardPage({ wiki: "harbour", label: "Jira" }),
       "/summaries/discover": await dc.renderSummariesDiscoverPage(a.discover), "/": today.first + today.rest(a.shelf),
+      "/usage": u.renderUsagePage(a.report, { role: null, logged: true }), "/usage/conversation/c1": u.renderConversationPage(a.talk, null, "a"),
+      "/chat?as=user": await c.renderChatPage({ role: "user" }),
     }));
   `], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", maxBuffer: 20_000_000 }));
 }
@@ -223,7 +240,7 @@ export const DAY = [
   trace(1, { name: "scheduler_tick", attributes: { workUnits: ["watcher:email"] } }),
   trace(0, {}),
   trace(3, { status: "error", attributes: { toolCount: 1 } }),
-  trace(4, { name: "scheduler_tick", botName: "harbour-masters", username: "ferry-crew colleague", durationMs: 700, attributes: { workUnits: ["watcher:tides", "watcher:email", "goal_checkin"], connector: "openai-compat", model: "tides/harbour-2.5-cranes", toolCount: 25, inputTokens: 134_000, outputTokens: 11_300 } }),
+  trace(4, { name: "scheduler_tick", botName: "harbour-masters", username: "ferry-crew colleague", durationMs: 700, attributes: { workUnits: ["watcher:tides", "watcher:email", "goal_checkin"], connector: "openai-compat", model: "tides/harbour-2.5-cranes-large", toolCount: 25, inputTokens: 134_000, outputTokens: 11_300 } }),
   trace(5, { name: WORD }),
 ];
 

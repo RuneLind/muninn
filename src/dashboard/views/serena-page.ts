@@ -215,7 +215,7 @@ export async function renderSerenaPage(): Promise<string> {
       .instance-meta { width: 0; min-width: 100%; } /* its parts wrap, so only the name, folder and error say how long */
       .instance-actions { margin-left: auto; }
     }
-    ${wholeOnPhone(".instance-path, .instance-error")}
+    ${wholeOnPhone(".instance-path, .instance-error, .meta-item")}
   </style>
 </head>
 <body>

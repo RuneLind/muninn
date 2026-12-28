@@ -1,5 +1,7 @@
 /** Live request progress panel — mini-waterfall showing tool timing + parallelism */
 
+import { wholeOnPhone } from "../shared-styles.ts";
+
 export function requestProgressStyles(): string {
   return `
     .request-progress {
@@ -149,6 +151,7 @@ export function requestProgressStyles(): string {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    ${wholeOnPhone(".rp-wf-label, .rp-wf-input")}
 
     /* Now marker */
     .rp-wf-now {
@@ -191,6 +194,9 @@ export function requestProgressStyles(): string {
       .rp-header { align-items: flex-start; }
       .rp-header-left, .rp-summary { flex-wrap: wrap; row-gap: 2px; }
       .rp-wf-row { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 4px; }
+      /* What a step was asked goes on in the line of its name: whole, and a line less than under it. */
+      .rp-wf-what { display: block; font-size: 11px; }
+      .rp-wf-input::before { content: " "; margin-left: 5px; }
     }
   `;
 }
