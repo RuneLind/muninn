@@ -19,10 +19,11 @@ import { callTool, disconnectAll } from "./mcp-tool-caller.ts";
 
 const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-short-"));
 
+/** A dead process that is not collected yet still answers a signal; on Linux `/proc` tells. */
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
+    return process.platform !== "linux" || !/\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch {
     return false;
   }
