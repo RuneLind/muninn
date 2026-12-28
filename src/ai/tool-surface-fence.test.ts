@@ -38,7 +38,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { executeOneShot } from "./one-shot.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import {
@@ -54,10 +54,12 @@ import {
   hasOpenssl,
   hostilePlan,
   PROBE_MARKER,
+  startFakeMessagesApi,
   webFetchPlan,
   type FenceFixture,
   type ObservedToolResult,
 } from "../test/fake-messages-api.ts";
+import { pathWithClaude, pathWithoutClaude } from "../test/no-claude.ts";
 import { driveBot, driveConfig } from "../test/one-shot-drive.ts";
 
 function sdkBinaryAvailable(): boolean {
@@ -75,7 +77,44 @@ function sdkBinaryAvailable(): boolean {
   });
 }
 
+test.skipIf(!hasOpenssl())("the fixture's PATH is the machine's own, without the stand-in that every other test gets", () => {
+  const fixture = createFenceFixture();
+  try {
+    const standIn = pathWithoutClaude().split(delimiter)[0]!;
+    expect(Bun.which("claude", { PATH: savedEnv.PATH! })).toBe(join(standIn, "claude"));
+    expect(savedEnv.PATH!.split(delimiter)).toContain(standIn);
+    expect(fixture.env.PATH?.split(delimiter)).toEqual(savedEnv.PATH!.split(delimiter).filter((dir) => dir !== standIn));
+    expect(fixture.env.ANTHROPIC_BASE_URL).toStartWith("http://127.0.0.1:");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("the fake keeps a probe's tool results when the CLI also asks it for a session title", async () => {
+  const api = startFakeMessagesApi();
+  const user = (content: unknown) => ({ role: "user", content });
+  const ask = async (body: object) => (await fetch(`${api.url}/v1/messages`, { method: "POST", body: JSON.stringify(body) })).json();
+  try {
+    api.setPlan([{ name: "Read", input: { file_path: "/x" } }]);
+    const prompt = user(`${PROBE_MARKER} run the tools`);
+    const { content } = await ask({ messages: [prompt] });
+    await ask({ messages: [prompt, { role: "assistant", content }, user([{ type: "tool_result", tool_use_id: content[0].id, content: "ok" }])] });
+    // Claude CLI 2.1.358 sends this beside the turn, before or after it, with the prompt quoted.
+    const title = await ask({ messages: [user(`<session>\n${PROBE_MARKER} run the tools\n</session>`)], output_config: { format: { type: "json_schema" } } });
+    expect(title.content[0].type).toBe("text");
+    expect(api.toolResults()).toMatchObject([{ name: "Read", isError: false, text: "ok" }]);
+  } finally {
+    api.stop();
+  }
+});
+
 const cliVersion = await installedClaudeCliVersion();
+
+// The version is read before the fixture's PATH is in place. Should that read start the
+// stand-in, every claude-cli arm of the three fence files would skip and the run stay green.
+test.skipIf(!Bun.which("claude", { PATH: pathWithClaude() }))("a machine with claude runs the claude-cli arms", () => {
+  expect(cliVersion).not.toBeNull();
+});
 const cliReady = hasOpenssl() && cliVersion !== null && compareVersions(cliVersion, MIN_RESTRICTED_CLI_VERSION) >= 0;
 const sdkReady = hasOpenssl() && sdkBinaryAvailable();
 
