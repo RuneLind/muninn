@@ -272,7 +272,7 @@ export const DISCUSS_ARTICLE_BTN_ID = "wikiDiscussBtn";
  */
 export function discussArticleBtnHtml(): string {
   return (
-    '<button class="wiki-bc-discuss" id="' + DISCUSS_ARTICLE_BTN_ID + '" ' +
+    '<button lang="en" class="wiki-bc-discuss" id="' + DISCUSS_ARTICLE_BTN_ID + '" ' +
     'title="Ask this wiki\'s bot about this article, in a real chat thread">' +
     "💬 Discuss</button>"
   );

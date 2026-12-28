@@ -94,6 +94,7 @@
  * buttons did, and on a keyboard `click`.
  */
 
+import { ownLang } from "./wiki-reader-language.ts";
 import { copyText } from "./copy-path.ts";
 import { makeSseFrameParser } from "./client-runtime.ts";
 import { enhanceConfidenceHtml, renderStreamingBody } from "./wiki-ask-render.ts";
@@ -231,6 +232,7 @@ function bar(): HTMLElement {
   if (el) return el;
   el = document.createElement("div");
   el.id = SEL_BAR_ID;
+  el.lang = "en";
   el.setAttribute("role", "toolbar");
   el.setAttribute("aria-label", "Selection");
   el.style.display = "none";
@@ -243,6 +245,7 @@ function menu(): HTMLElement {
   if (el) return el;
   el = document.createElement("div");
   el.id = SEL_MENU_ID;
+  el.lang = "en";
   el.setAttribute("role", "menu");
   el.setAttribute("aria-label", "Selection");
   el.style.display = "none";
@@ -324,6 +327,7 @@ function whoBox(): HTMLElement {
   if (el) return el;
   el = document.createElement("div");
   el.id = SEL_WHO_ID;
+  el.lang = "en";
   // A group, never a dialog: `modalOpen()` reads every visible dialog as modal.
   el.setAttribute("role", "group");
   el.setAttribute("aria-label", "Who answers");
@@ -1286,6 +1290,7 @@ function classicExplainCard(s: Shown, why: string): void {
   const ctl = new AbortController();
   let text = "";
   let ended = false;
+  const answered = (html: string) => `<div${ownLang()}>${html}</div>`;
   const fail = (msg: string) => {
     ended = true;
     body.innerHTML = `<div class="wiki-discuss-error" role="alert">${escText(msg)}</div>`;
@@ -1304,11 +1309,11 @@ function classicExplainCard(s: Shown, why: string): void {
       if (typeof m.answer === "string" && m.answer) text = m.answer;
     } else if (f.event === "answer_html" && typeof m.html === "string" && m.html) {
       ended = true;
-      body.innerHTML = enhanceConfidenceHtml(m.html);
+      body.innerHTML = answered(enhanceConfidenceHtml(m.html));
       return;
     } else if (f.event === "app_error") return fail(typeof m.message === "string" && m.message ? m.message : "Something went wrong.");
     else return;
-    body.innerHTML = renderStreamingBody(text);
+    body.innerHTML = answered(renderStreamingBody(text));
   });
   void (async () => {
     try {

@@ -1037,7 +1037,7 @@ function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
     // A selection's actions (Explain, Fact check, …) are the selection menu's
     // bar and right-click menu (`wiki-selection-menu.ts`, Discuss v2 PR 5).
     // Whole-article fact check (markdown pages + explainers), one of the tools.
-    '<button class="wiki-bc-factcheck wiki-bc-factcheck-article" id="wikiFactcheckArticleBtn" ' +
+    '<button class="wiki-bc-factcheck wiki-bc-factcheck-article" id="wikiFactcheckArticleBtn" lang="en" ' +
     'title="Fact-check this whole page against the web">🔎 Fact check</button>' +
     // Another article-level action: turn the page into a pasteable post.
     shareArticleBtnHtml() +
@@ -1112,7 +1112,7 @@ function timelineHtml(): string {
   const groups = timelineGroups(filterPages(railPool(allPages, showRetired(), filters.q), filters), recencyNow());
   const dates = Object.keys(groups).sort().reverse();
   if (!dates.length) {
-    return `<div class="wiki-conn-empty">${frameWords().timelineNone}</div>`;
+    return `<div class="wiki-conn-empty">${frameWords().timelineNone(!allPages.length)}</div>`;
   }
   let html = "";
   dates.forEach((d) => {
@@ -1248,12 +1248,12 @@ function drawStart(): void {
     `<div class="wiki-meta-row"><span class="wiki-dates">${frameWords().startIntro}</span></div></div>` +
     // An areas wiki's «All areas» table (plan muninn-fag-wiki-areas, P4b): `?wiki=` with no `?area=`.
     areasOverviewSlotHtml() +
-    '<div id="wikiWorkCard" class="wiki-whatsnew wiki-workcard" style="display:none"></div>' +
-    '<div id="wikiWhatsNew" class="wiki-whatsnew" style="display:none"></div>' +
-    '<div id="wikiIndexCard" class="wiki-index-card" style="display:none"></div>' +
+    '<div id="wikiWorkCard" lang="en" class="wiki-whatsnew wiki-workcard" style="display:none"></div>' +
+    '<div id="wikiWhatsNew" lang="en" class="wiki-whatsnew" style="display:none"></div>' +
+    '<div id="wikiIndexCard" lang="en" class="wiki-index-card" style="display:none"></div>' +
     // The Stale check's line (PR 2b), beside the Index card rather than in
     // it: that card hides on a wiki with no search collections.
-    (staleTabAvailable() ? `<div id="wikiStaleHome" class="wiki-stale-home">${staleHomeLineHtml(getStaleSummary())}</div>` : "") +
+    (staleTabAvailable() ? `<div id="wikiStaleHome" lang="en" class="wiki-stale-home">${staleHomeLineHtml(getStaleSummary())}</div>` : "") +
     '<div class="wiki-start-stats" id="wikiStartStats">' +
     startStatsHtml();
   html +=
@@ -1261,10 +1261,10 @@ function drawStart(): void {
     '<div class="wiki-tabs">' +
     `<button class="wiki-tab${startTab === "hubs" ? " active" : ""}" data-tab="hubs">${frameWords().hubs}</button>` +
     `<button class="wiki-tab${startTab === "timeline" ? " active" : ""}" data-tab="timeline">${frameWords().timeline}</button>` +
-    (wikiToolsFlag() ? `<button class="wiki-tab${startTab === "atlas" ? " active" : ""}" data-tab="atlas">Atlas</button>` : "") +
-    (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale">Stale</button>` : "") +
+    (wikiToolsFlag() ? `<button class="wiki-tab${startTab === "atlas" ? " active" : ""}" data-tab="atlas" lang="en">Atlas</button>` : "") +
+    (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale" lang="en">Stale</button>` : "") +
     "</div>" +
-    `<div id="startBody">${startBodyHtml()}</div></div>`;
+    `<div id="startBody"${startTab === "atlas" || startTab === "stale" ? ' lang="en"' : ""}>${startBodyHtml()}</div></div>`;
   const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
   const putSideBack = holdStartSide(startSideDeps());
   document.getElementById("articleWrap")!.innerHTML = html;
@@ -2256,7 +2256,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
     activityWeights = parseActivityWeights(data.activity).weights;
   }
   // Re-parsed per field for the same reason; an absent block keeps the defaults.
-  if (data.cullLabels && typeof data.cullLabels === "object") setCullLabels(data.cullLabels);
+  if (data.cullLabels && typeof data.cullLabels === "object") setCullLabels(data.cullLabels, frameWords());
   adoptRailListing(data.defaultLens, data.language, storedLens());
   // After the weights (it reads `workedGate`) and after `scannedAtMs` (so
   // `recencyNow()` is anchored).

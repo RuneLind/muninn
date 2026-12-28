@@ -208,6 +208,7 @@ function openWorkPop(anchor: HTMLElement, key: string, html: string, label: stri
   deps.closeSeriesMenu("replace");
   const el = document.createElement("div");
   el.id = WORK_POP_ID;
+  el.lang = "en";
   el.className = "wiki-series-menu wiki-work-pop";
   el.setAttribute("role", "menu");
   el.setAttribute("aria-label", label);
@@ -328,6 +329,7 @@ function showWorkSeriesStatus(text: string, bad: boolean): void {
   if (!el) {
     el = document.createElement("div");
     el.id = "wikiWorkSeriesStatus";
+    el.lang = "en";
     el.className = "wiki-series-menu wiki-work-series-status";
     el.setAttribute("role", "status");
     el.title = "Click to dismiss";
@@ -349,6 +351,7 @@ export function showWorkBoundaryStatus(text: string | null): void {
   if (!el) {
     el = document.createElement("div");
     el.id = "wikiWorkBoundaryStatus";
+    el.lang = "en";
     el.className = "wiki-series-menu wiki-work-series-status wiki-work-boundary-status bad";
     el.setAttribute("role", "status");
     el.title = "Click to dismiss";

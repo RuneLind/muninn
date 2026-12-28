@@ -198,7 +198,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     asOf: (d) => `per ${d}`,
     jiraAsOf: (d) => `Jira per ${d}`,
     jiraNone: "ingen daterte Jira-saker",
-    loading: "Laster områdene…",
+    loading: "Henter områdene …",
     noMap: "Ingen områdekart ennå. Nattkjøringen skriver det.",
     mapError: "Kunne ikke lese områdekartet.",
     otherKind: (k) => `Det lagrede kartet til wikien er ${k === "work" ? "et arbeidskart" : k === "themes" ? "et temakart" : `av typen «${k}»`}, ikke et områdekart: det er ikke bygget noe områdekart ennå.`,

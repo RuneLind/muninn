@@ -15,6 +15,7 @@
  *   home), each variant with Apply (one page write) and Send to Gardener (a
  *   Stale check card), PR 3. A fix already on a live card says so instead.
  */
+import { ownLang } from "./wiki-reader-language.ts";
 import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
 import { CHECK_MAX_CALLS, staleOpenCounts, staleOpenState } from "../../../wiki/stale-open.ts";
@@ -719,7 +720,7 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
     let h =
       `<div class="wiki-stale-item${settledCard ? " settled" : ""}" data-stale-linking="${esc(l.relPath)}"><div class="wiki-stale-ltitle">${pageLink(l.relPath, l.title)}</div>` +
       `<div class="wiki-stale-why">${esc(staleWhyLine(l))}</div>`;
-    for (const p of l.passages.filter((x) => x.claim)) h += `<div class="wiki-stale-line"><span class="wiki-stale-ln">L${p.line}</span> ${stalePassageHtml(p)}</div>`;
+    for (const p of l.passages.filter((x) => x.claim)) h += `<div class="wiki-stale-line"><span class="wiki-stale-ln">L${p.line}</span> <span${ownLang()}>${stalePassageHtml(p)}</span></div>`;
     const failed = opts.rowErrors?.[l.relPath];
     if (failed) h += `<div class="wiki-stale-error" data-stale-row-error>Not checked: ${esc(failed)}</div>`;
     h += verdictHtml(l.verdict, opts, `fix:linking:${l.relPath}`, {

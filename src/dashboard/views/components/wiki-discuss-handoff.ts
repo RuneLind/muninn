@@ -179,6 +179,7 @@ function panel(): HTMLElement {
   if (el) return el;
   el = document.createElement("div");
   el.id = DISCUSS_HANDOFF_PANEL_ID;
+  el.lang = "en";
   el.className = "wiki-handoff-panel";
   el.hidden = true;
   // A group, not a dialog: `modalOpen()` reads every visible dialog as modal.

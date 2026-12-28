@@ -5,7 +5,7 @@
  * Also `lang`, the way from one wiki to the other, and that no word is cut at three widths.
  *
  * Own muninn, as role `user` on an instance that serves the wikis read only: what a team sees. The
- * tools of an owner's machine are English (`src/dashboard/reference/notes.md`, «The frame's language»).
+ * tools of an owner's machine are English (`wiki-norwegian-tools.spec.ts`).
  */
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -185,7 +185,7 @@ const STATES: State[] = [
   ["work start", async (p, l) => void (await p.goto(url(`zqwork-${l}`))), "Innsatser"],
   ["work timeline", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await p.locator('.wiki-tab[data-tab="timeline"]').click({ timeout: 3000 }); }, "oppdatert"],
   ["work tab 2", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await p.locator("[data-rail-tab]").nth(1).click({ timeout: 3000 }); }, "I dag"],
-  ["work tab 3", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await p.locator("[data-rail-tab]").nth(2).click({ timeout: 3000 }); }, "Ikke ferdig"],
+  ["work tab 3", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await p.locator("[data-rail-tab]").nth(2).click({ timeout: 3000 }); }, "Uferdige"],
   ["work tab 1 help", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await p.locator("[data-rail-tab]").nth(0).click({ timeout: 3000 }); await p.locator("[data-rail-help]").first().click({ timeout: 3000 }); }, "Innsatser"],
   ["work effort info", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await p.locator("[data-effort-info]").first().dispatchEvent("click"); }, "Åpne innsatsen →"],
   ["work filters", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.click("#wikiFiltersBtn"); await p.locator("#statusChips .wiki-chip").nth(1).click(); }, "Alle statuser"],
@@ -202,23 +202,24 @@ const STATES: State[] = [
   ["blocks agent", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=agent"))), "Om siden"],
   ["code copied", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx")); await p.evaluate(() => { navigator.clipboard.writeText = async () => {}; }); await p.locator(".fence-copy").first().click(); }, "Kopiert"],
   ["project", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=archive%2Fzq%2Fzq.mdx&lens=all"))), "Vis bare sidene i dette prosjektet"],
-  ["list failed", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke laste wikien"],
+  ["list failed", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke hente wikien"],
   ["list gone", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ status: 404, json: { error: "wiki directory not found", pages: [] } })); await p.goto(url(`zqwork-${l}`)); }, "Fant ikke sidene til wikien"],
-  ["list aborted", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.abort()); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke laste wikien. Prøv igjen om litt."],
-  ["list text", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ body: "zq" })); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke laste wikien. Prøv igjen om litt."],
+  ["list aborted", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.abort()); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke hente wikien. Prøv igjen om litt."],
+  ["list text", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ body: "zq" })); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke hente wikien. Prøv igjen om litt."],
   ...(["starting", "degraded", "failing", "refused", "zq"].map((health, i): State => [`mirror ${health}`, async (p: Page, l: string) => {
     await p.route("**/api/wiki/pages*", async (r) => { const at = await r.fetch(); await r.fulfill({ response: at, json: { ...(await at.json()), mirror: { health, lastSuccessAt: i === 2 ? null : Date.now() - [0, 0, 9e5, 1e7, 3e8][i]!, consecutiveFailures: 1, failedObjects: i } } }); });
     await p.goto(url(`zqwork-${l}`));
   }, ["Wikien blir hentet nå. Noen sider kan mangle.", "1 side eller fil ble ikke oppdatert", "den får ikke hentet nye sider", "Wikien blir ikke oppdatert lenger", "Wikien kan være utdatert"][i]!])),
-  ["list held", async (p, l) => { await p.route("**/api/wiki/pages*", () => {}); await p.goto(url(`zqwork-${l}`)); }, "Laster wikien …"],
+  ["list held", async (p, l) => { await p.route("**/api/wiki/pages*", () => {}); await p.goto(url(`zqwork-${l}`)); }, "Henter wikien …"],
   ["list held start box", async (p, l) => { await p.route("**/api/wiki/pages*", () => {}); await p.goto(url(`zqareas-${l}`)); }, "Søk i titler, stikkord og filnavn …"],
   ["page failed", async (p, l) => { await p.route("**/api/wiki/page?*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); }, "Koblingene kan ikke vises."],
-  ["page aborted", async (p, l) => { await p.route("**/api/wiki/page?*", (r) => r.abort()); await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); }, "Kunne ikke laste siden. Prøv igjen om litt."],
-  ["page held", async (p, l) => { await p.route("**/api/wiki/page?*", () => {}); await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); }, "Laster"],
-  ["effort map failed", async (p, l) => { await p.route("**/api/wiki/efforts*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`, "&effort=zqharbour")); }, "Kunne ikke laste innsatsene."],
-  ["effort map held", async (p, l) => { await p.route("**/api/wiki/efforts*", () => {}); await p.goto(url(`zqwork-${l}`, "&effort=zqharbour")); }, "Laster innsatsene …"],
+  ["page aborted", async (p, l) => { await p.route("**/api/wiki/page?*", (r) => r.abort()); await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); }, "Kunne ikke hente siden. Prøv igjen om litt."],
+  ["page held", async (p, l) => { await p.route("**/api/wiki/page?*", () => {}); await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx")); }, "Henter"],
+  ["effort map failed", async (p, l) => { await p.route("**/api/wiki/efforts*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`, "&effort=zqharbour")); }, "Kunne ikke hente innsatsene."],
+  ["effort map held", async (p, l) => { await p.route("**/api/wiki/efforts*", () => {}); await p.goto(url(`zqwork-${l}`, "&effort=zqharbour")); }, "Henter innsatsene …"],
   ["graph card", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqplan.mdx&lens=all")); await p.locator("#wikiGraphToggle").dispatchEvent("click"); await settle(p); await p.locator(".wiki-graph-node").nth(0).click(); }, "Vis ut fra denne"],
   ["issue graph", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&display=graph&issue=jira%3AZQ-1")); }, "Sak i Jira"],
+  ["issue graph, no page", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&display=graph&issue=jira%3AZQ-99")); }, "Ingen sider i wikien handler om denne saken. Se om saksnummeret er riktig."],
   ["show retired", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.selectOption("#wikiSort", "title"); await p.click("#wikiOptionsBtn"); await p.check("#wikiShowRetired"); }, "Vis utgåtte (1)"],
   ["retired page", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=archive%2Fzq%2Fzqpost.mdx"))), "Utgått"],
   ["pins", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.locator("[data-rail-tab]").nth(1).click(); await p.locator('.wiki-list-item[data-relpath="plans/zqloose.mdx"] .wiki-pin').dispatchEvent("click"); await p.locator("[data-rail-tab]").nth(0).click(); }, "Festet"],
@@ -293,17 +294,17 @@ const LOGGED_OUT = "Du er logget ut. Last siden på nytt for å logge inn.";
 type Answer = "abort" | [status: number, body: string];
 const refused: Answer = [401, '{"error":"unauthorized"}'];
 const FAILS: [name: string, api: string, answer: Answer, wiki: string, view: string, no: string, why: string, en: string][] = [
-  ["page", "page?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke laste siden. Prøv igjen om litt.", "HTTP 500: no index here", "no index here"],
+  ["page", "page?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke hente siden. Prøv igjen om litt.", "HTTP 500: no index here", "no index here"],
   ["page, logged out", "page?*", refused, "zqwork", "&relPath=plans%2Fzqplan.mdx", LOGGED_OUT, "HTTP 401: unauthorized", "unauthorized"],
-  ["page, no answer", "page?*", "abort", "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke laste siden. Prøv igjen om litt.", "Failed to fetch", "Failed to load page: Failed to fetch"],
-  ["list", "pages*", [200, "zq"], "zqwork", "", "Kunne ikke laste wikien. Prøv igjen om litt.", "malformed response", "Failed to load wiki: malformed response"],
-  ["list, no answer", "pages*", "abort", "zqwork", "", "Kunne ikke laste wikien. Prøv igjen om litt.", "Failed to fetch", "Failed to load wiki: Failed to fetch"],
+  ["page, no answer", "page?*", "abort", "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke hente siden. Prøv igjen om litt.", "Failed to fetch", "Failed to load page: Failed to fetch"],
+  ["list", "pages*", [200, "zq"], "zqwork", "", "Kunne ikke hente wikien. Prøv igjen om litt.", "malformed response", "Failed to load wiki: malformed response"],
+  ["list, no answer", "pages*", "abort", "zqwork", "", "Kunne ikke hente wikien. Prøv igjen om litt.", "Failed to fetch", "Failed to load wiki: Failed to fetch"],
   ["list, logged out", "pages*", refused, "zqwork", "", LOGGED_OUT, "HTTP 401: unauthorized", "No wiki named zqwork-en. Add it as a bot wikiDir or a WIKI_EXTRA entry."],
-  ["areas", "areas*", [500, "{}"], "zqareas", "&area=zqa", "Kunne ikke laste områdene.", "HTTP 500", "Couldn’t load the areas: HTTP 500"],
+  ["areas", "areas*", [500, "{}"], "zqareas", "&area=zqa", "Kunne ikke hente områdene.", "HTTP 500", "Couldn’t load the areas: HTTP 500"],
   ["areas, logged out", "areas*", refused, "zqareas", "&area=zqa", LOGGED_OUT, "HTTP 401", "Couldn’t load the areas: HTTP 401"],
-  ["efforts", "efforts*", [500, "{}"], "zqwork", "&effort=zqharbour", "Kunne ikke laste innsatsene.", "HTTP 500", "Couldn’t load the published efforts: HTTP 500"],
+  ["efforts", "efforts*", [500, "{}"], "zqwork", "&effort=zqharbour", "Kunne ikke hente innsatsene.", "HTTP 500", "Couldn’t load the published efforts: HTTP 500"],
   ["efforts, logged out", "efforts*", refused, "zqwork", "&effort=zqharbour", LOGGED_OUT, "HTTP 401", "Couldn’t load the published efforts: HTTP 401"],
-  ["graph", "graph?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", "Grafen kan ikke vises.", "HTTP 500: no index here", "no index here"],
+  ["graph", "graph?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", "Grafen kan ikke vises. Prøv igjen om litt.", "HTTP 500: no index here", "no index here"],
   ["graph, logged out", "graph?*", refused, "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", LOGGED_OUT, "HTTP 401: unauthorized", "unauthorized"],
 ];
 for (const [name, api, answer, wiki, view, no, why, en] of FAILS) {

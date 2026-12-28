@@ -15,3 +15,6 @@ export function railLanguage(): QuestionLanguage {
   const served = (globalThis as { __WIKI_LANGUAGE__?: QuestionLanguage | null }).__WIKI_LANGUAGE__;
   return served ?? listed ?? "en";
 }
+
+/** ` lang="nb"` for a Norwegian page's own text inside an owner's tool, which says `lang="en"`. */
+export const ownLang = (): string => (railLanguage() === "no" ? ' lang="nb"' : "");

@@ -35,7 +35,7 @@ const WORDS = {
     what: "Aktivitet: sidene som er endret sist i denne wikien.",
     effort: (run: string) => `En overskrift er en innsats: en gruppe sider som arbeidskart-agenten laget${run ? ` (kart fra ${run})` : ""}.`,
     theme: (run: string) => `En overskrift er et tema som temakartet fant${run ? ` (kart fra ${run})` : ""}.`,
-    derived: "En side under en annen side er avledet fra den.",
+    derived: "En side under en annen side bygger på den.",
     moves: "✋ N: punkter som venter på deg.",
     movesTheme: "✋ N: punkter verdt en titt.",
     states: "Det fargede ordet er innsatsens tilstand: aktiv, hviler, stille, foreslått, blokkert eller levert.",

@@ -158,6 +158,7 @@ export function closeSeriesMenu(cause: PopCloseCause): void {
 function paintSeriesMenuEl(anchor: HTMLElement, html: string): HTMLElement {
   const el = document.createElement("div");
   el.id = SERIES_MENU_ID;
+  el.lang = "en";
   el.className = "wiki-series-menu";
   el.setAttribute("role", "menu");
   el.innerHTML = html;

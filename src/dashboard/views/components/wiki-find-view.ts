@@ -92,7 +92,7 @@ export function findListHtml(
   titleOf: (relPath: string) => string | undefined,
 ): string {
   if (!query.trim()) return `<div class="wiki-find-empty">${frameWords().findEmpty}</div>`;
-  if (!result.rows.length) return `<div class="wiki-find-empty">${frameWords().noMatch}</div>`;
+  if (!result.rows.length) return `<div class="wiki-find-empty">${frameWords().noMatch(false)}</div>`;
   let html = "";
   let i = 0;
   for (const g of result.groups) {
@@ -248,7 +248,7 @@ export function findReasonChipsHtml(r: FindEverywhereResult): string {
     const tip = s.title ? `Session: ${s.title}` : `Session ${s.id}`;
     chips.push(`<span class="wiki-find-reason session" title="${esc(tip)}">session ${esc(s.id.slice(0, 8))} #${s.rank}</span>`);
   }
-  return chips.length ? `<span class="wiki-find-reasons">${chips.join("")}</span>` : "";
+  return chips.length ? `<span lang="en" class="wiki-find-reasons">${chips.join("")}</span>` : "";
 }
 
 /**

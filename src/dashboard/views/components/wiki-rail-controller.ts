@@ -267,7 +267,7 @@ function movesPersonal(): boolean {
 function movesFlagHtml(p: WikiListing): string {
   const n = p.movesYou ?? 0;
   return n > 0 && movesPersonal()
-    ? `<span class="wiki-moves-flag" aria-hidden="true" title="${n} step${n === 1 ? "" : "s"} waiting on you">✋ ${n}</span>`
+    ? `<span class="wiki-moves-flag" lang="en" aria-hidden="true" title="${n} step${n === 1 ? "" : "s"} waiting on you">✋ ${n}</span>`
     : "";
 }
 
@@ -862,7 +862,7 @@ function workBarHtml(p: WikiListing, now: number): string {
   if (!bar) return "";
   let steps = "";
   for (let i = 1; i <= WORK_BAR_STEPS; i++) steps += `<i${i <= bar.level ? ' class="on"' : ""}></i>`;
-  return `<span class="wiki-work-bar" data-work-level="${bar.level}" role="img" aria-label="${esc(bar.title)}" title="${esc(bar.title)}">${steps}</span>`;
+  return `<span class="wiki-work-bar" lang="en" data-work-level="${bar.level}" role="img" aria-label="${esc(bar.title)}" title="${esc(bar.title)}">${steps}</span>`;
 }
 
 /** Why a row is in Activity, in the wiki's language. */
@@ -896,6 +896,10 @@ export function paintEffortsToggle(): void {
 
 /** True while `renderList` puts focus back on the rail control its repaint replaced. */
 let restoringRailFocus = false;
+
+/** Pick up, Work threads and the preview of a run: English on every wiki. The rows of pages inside a thread are not. */
+const isToolEntry = (e: RailEntry): boolean =>
+  e.kind === "header" ? !!e.control || e.section === "pickup" : e.kind === "pickup" || e.kind === "touched" || e.kind === "also-in" || (e.kind.startsWith("thread") && e.kind !== "thread-group-end") || e.kind.startsWith("preview-");
 
 /** `cause: "storage"` is a repaint after another tab changed the pin: it runs
  *  no pin step, so it never writes (the no-loop rule, `threadPinStep`).
@@ -1543,6 +1547,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   rail.entries.forEach((entry: RailEntry) => {
     const at = html.length;
     paintEntry(entry);
+    if (isToolEntry(entry)) html = html.slice(0, at) + html.slice(at).replace('class="', 'lang="en" class="');
     // An open sub-effort's body (rail tabs PR 1): its root element gets
     // `in-sub`, which indents it with the sub-effort's heading.
     if ("inSub" in entry && entry.inSub) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-sub ');
@@ -1568,7 +1573,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   listEl.innerHTML =
     (railSectionsVisible(deps.filters) ? quizRailLinkSectionHtml() : "") +
     areasRailSectionHtml(effortsOn(openFolds, true) && railSectionsVisible(deps.filters)) +
-    railListHtml(html, retiredRevealHtml(heldBack));
+    railListHtml(html, retiredRevealHtml(heldBack), !deps.allPages().length);
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.

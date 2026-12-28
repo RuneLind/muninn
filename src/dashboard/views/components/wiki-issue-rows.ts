@@ -11,6 +11,7 @@
 
 import { escHtml as esc } from "./escape.ts";
 import { frameWords } from "./wiki-frame-words.ts";
+import { statusHtml } from "./wiki-issue-status.ts";
 import { relationWord } from "./wiki-issue-pills.ts";
 import {
   LINK_ALL_RELATIONS,
@@ -131,22 +132,6 @@ export function linkRefusalHtml(reason: string, field: string): string {
   }
 }
 
-/** A key's status pill from its lookup facts; empty when the lookup did not
- *  answer. `label` is the tracker's (`Jira`). Connections and the issue board
- *  share it. */
-export function statusHtml(row: Pick<IssueRow, "category" | "known" | "status" | "updated">, label: string): string {
-  if (!row.category) return "";
-  const when = row.updated ? row.updated.slice(0, 10) : "";
-  const title = when
-    ? frameWords().issueUpdated(label, when)
-    : frameWords().issueCaptured;
-  if (row.known === false) {
-    return `<span class="wiki-issue-status cat-unknown" title="${esc(frameWords().issueUnknownTitle(label))}">${frameWords().issueUnknown}</span>`;
-  }
-  const text = row.status || frameWords().issueNoStatus;
-  return `<span class="wiki-issue-status cat-${esc(row.category)}" data-status-cat="${esc(row.category)}" title="${esc(title)}">${esc(text)}</span>`;
-}
-
 function coverHtml(row: IssueRow, relPath: string, hrefFor: (relPath: string) => string): string {
   if (!row.planPages.length) return `<span class="wiki-issue-cover none">${frameWords().issueNoPlan}</span>`;
   const [first, ...rest] = row.planPages;
@@ -159,16 +144,16 @@ function coverHtml(row: IssueRow, relPath: string, hrefFor: (relPath: string) =>
 }
 
 function stateHtml(state: IssueRowState | undefined, field: string): string {
-  if (!state) return `<span class="wiki-issue-msg" hidden></span>`;
-  if (state.kind === "busy") return `<span class="wiki-issue-msg">linking…</span>`;
+  if (!state) return `<span lang="en" class="wiki-issue-msg" hidden></span>`;
+  if (state.kind === "busy") return `<span lang="en" class="wiki-issue-msg">linking…</span>`;
   const text = state.kind === "refused" ? linkRefusalHtml(state.reason, field) : esc(state.text);
-  return `<span class="wiki-issue-msg err" data-issue-state="${esc(state.kind === "refused" ? state.reason : "error")}">${text}</span>`;
+  return `<span lang="en" class="wiki-issue-msg err" data-issue-state="${esc(state.kind === "refused" ? state.reason : "error")}">${text}</span>`;
 }
 
 function linkButton(row: IssueRow, state: IssueRowState | undefined, locked: boolean): string {
   const busy = locked || state?.kind === "busy";
   return (
-    `<button type="button" class="wiki-issue-btn" ${ISSUE_LINK_ATTR}="${esc(row.key)}"` +
+    `<button type="button" lang="en" class="wiki-issue-btn" ${ISSUE_LINK_ATTR}="${esc(row.key)}"` +
     ` data-issue-tracker="${esc(row.tracker)}"${busy ? " disabled" : ""}` +
     ` title="${esc(`Write ${row.key} to this page's ${row.field}: line`)}">Link</button>`
   );
@@ -191,7 +176,7 @@ function rowHtml(row: IssueRow, opts: IssueSectionOptions): string {
   const actions: string[] = [];
   if (opts.discuss !== false && draftPlanOffered(row)) {
     actions.push(
-      `<button type="button" class="wiki-issue-btn" ${DRAFT_PLAN_ATTR}="${esc(row.key)}"` +
+      `<button type="button" lang="en" class="wiki-issue-btn" ${DRAFT_PLAN_ATTR}="${esc(row.key)}"` +
         ` title="${esc(`Discuss this page with a starter question to draft a plan for ${row.key}`)}">Draft plan</button>`,
     );
   }
@@ -200,7 +185,7 @@ function rowHtml(row: IssueRow, opts: IssueSectionOptions): string {
     `<div class="wiki-issue-row${isStamped(row) ? " stamped" : " inferred"}" data-issue-row="${esc(row.key)}">` +
     `<div class="wiki-issue-head">${key}` +
     `<span class="wiki-issue-rel" data-issue-rel="${esc(rel)}" title="${esc(isStamped(row) ? `${relationWord("stamped")}${row.relations.length > 1 ? ` (${frameWords().also} ${row.relations.slice(1).map(relationWord).join(", ")})` : ""}` : `${frameWords().inferred}: ${rels}`)}">${esc(relationWord(rel))}</span>` +
-    statusHtml(row, label) +
+    statusHtml(row, label, frameWords()) +
     `</div>` +
     (row.title ? `<div class="wiki-issue-title">${esc(row.title)}</div>` : "") +
     (row.epic ? `<div class="wiki-issue-epic" title="${esc(row.epic.summary ?? "")}">${frameWords().issueEpic} ${esc(row.epic.key)}${row.epic.summary ? ` — ${esc(row.epic.summary)}` : ""}</div>` : "") +
@@ -241,7 +226,7 @@ export function issueSectionHtml(rows: readonly IssueRow[] | undefined, opts: Is
     `<div class="wiki-conn-section wiki-conn-issues" id="${CONN_ISSUES_ID}" tabindex="-1">` +
     `<div class="wiki-conn-title">${esc(label)} (${counting.length})` +
     (all.length > 1
-      ? ` <button type="button" class="wiki-issue-btn wiki-issue-linkall" ${ISSUE_LINK_ALL_ATTR}="1"${busy ? " disabled" : ""}` +
+      ? ` <button type="button" lang="en" class="wiki-issue-btn wiki-issue-linkall" ${ISSUE_LINK_ALL_ATTR}="1"${busy ? " disabled" : ""}` +
         ` title="${esc(`Write ${all.join(", ")} to this page`)}">Link all (${all.length})</button>`
       : "") +
     `</div>`;

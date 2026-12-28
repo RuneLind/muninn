@@ -1491,6 +1491,8 @@ export type RailEntry =
       section: RailSection;
       tab: RailTab;
       label: string;
+      /** The label is an owner tool's: English on every wiki. */
+      english?: true;
     }
   | {
       /** The open page is not in this tab (D15): the line names it and the
@@ -3081,7 +3083,7 @@ export function buildRail(input: RailInput): RailModel {
         : t === "earlier" && (past || chips)
         ? [frameWords().nEarlierEfforts(past), ...(n ? [counted] : [])].join(" · ")
         : counted;
-    entries.push({ kind: "tab-head", section: sec, tab: t, label });
+    entries.push({ kind: "tab-head", section: sec, tab: t, label, ...(chip === "preview" ? { english: true as const } : {}) });
     if (t === "earlier" && chips) {
       if (input.previewError || input.preview) entries.push({ kind: "preview-line", section: sec, totals: input.preview?.totals ?? null });
       const open = earlierFolds.filter((e) => chips.openEnds.has(e.id)).length;

@@ -1399,11 +1399,11 @@ function askArticleHtml(turn: AskTurn, buffer: string): string {
   const body = askAnswerBodyHtml(turn.html, buffer, turn.answer);
   return (
     '<div class="wiki-article-head"><h1>' + esc(turn.question) + "</h1>" +
-    '<div class="wiki-meta-row"><span class="wiki-dates" id="askAnswerMeta">' +
+    '<div class="wiki-meta-row"><span class="wiki-dates" id="askAnswerMeta" lang="en">' +
     esc(askMetaText(turn)) + "</span></div></div>" +
-    askToolLogHtml(turn) +
-    askToolSourcesHtml(turn) +
+    '<div lang="en">' + askToolLogHtml(turn) + askToolSourcesHtml(turn) + "</div>" +
     '<div class="wiki-article wiki-ask-article" id="askAnswerBody">' + body + "</div>" +
+    '<div lang="en">' +
     '<div class="wiki-ask-sources" id="askAnswerSources">' +
     askSourcesHtml(turn.citations, turn.cited) + "</div>" +
     askFollowupHtml(turn) +
@@ -1415,7 +1415,7 @@ function askArticleHtml(turn: AskTurn, buffer: string): string {
     // Transient per-turn preview host — the proposal is never persisted, so a
     // rehydrated turn simply re-proposes on click (its inputs, the persisted
     // answer + baseHash, are all the propose route needs).
-    '<div class="wiki-fc-int-host" id="wikiFcIntHost"></div>'
+    '<div class="wiki-fc-int-host" id="wikiFcIntHost"></div></div>'
   );
 }
 

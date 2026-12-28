@@ -259,7 +259,7 @@ A wiki with a `startPage` block has something in the reader's side pane on its f
 
 The frame is what stands around a wiki's pages: the page list, the bar, the right pane, the start view, the search palette, the graph and every message. Its words follow the `language` in the wiki's `.wiki-reader.json`, as an article's own blocks do.
 
-- **One table.** `WORDS` has each text in both languages on one line, `t(en, no)`, so one without the other is a type error. `frameWords()` gives the set for the wiki that is open. An article's blocks keep their tables beside them, and the diagram dialog has a small one of its own (`wiki-mermaid.ts`), because its bundle loads on pages that need none of the others.
+- **One table.** `WORDS` has each text in both languages on one line, `t(en, no)`, so one without the other is a type error. `frameWords()` gives the set for the wiki that is open. An article's blocks keep their tables beside them, and the diagram dialog has a small one of its own (`wiki-mermaid.ts`), because its bundle loads on pages that need none of the others. The work board and the chat's source panel load none of the table: a shared view (`wiki-issue-status.ts`, `wiki-cull-view.ts`) is handed its words, never `frameWords()`.
 - **Who says the language.** `wikiWordsOf` (`routes/wiki-start-side.ts`) reads it for the server render, which also writes `window.__WIKI_LANGUAGE__`. `railLanguage()` reads that first and then the list. It is null only where no wiki is served.
 - **Another wiki.** The wiki picker loads the page for the wiki that was chosen, so the frame changes with it.
 - **`lang`.** On a Norwegian wiki `body` has `lang="nb"` and the common header has `lang="en"`: its menu is English on every page. What a script adds to `body` (palette, dialogs) is then Norwegian too.
@@ -267,8 +267,8 @@ The frame is what stands around a wiki's pages: the page list, the bar, the righ
 - **A type's own word.** On a Norwegian wiki the page carries its `typeLabels` (`window.__WIKI_TYPE_LABELS__`), and `typeNo` shows that word wherever a type is named, one or many, as it is written. An English wiki shows what it always did. A page's role in an effort (`roleWord`) is not its type.
 - **When a request fails.** `withWhy` puts the technical reason in the hover of a Norwegian message, since browser code has no logger. A 401 says that the reader is logged out (`failed`).
 - **The copy button on a code block** takes the nearest `lang` above it (`langAt`, `code-block-chrome.ts`), so it is right on `body` and on `html`.
-- **English on every wiki.** What only the owner's machine shows: Ask, Stale, Explained, Discuss, share, fact check, the gardener, the work board, the Atlas, the cards of the start view, the theme page and the palette's Everywhere list.
-- **A new text.** `e2e/wiki-norwegian-frame.spec.ts` opens the same view on a Norwegian and an English wiki and fails on a text that is the same on both. Its list `SAME` holds the ones that should be.
+- **English on every wiki.** What only the owner's machine shows: Ask, Stale, Explained, Discuss, share, fact check, the gardener, the work board, the Atlas, the cards of the start view, the theme page and the palette's Everywhere list. Each says `lang="en"` on its container, and a page's own text inside one has `ownLang()`. In the page list `isToolEntry` marks the entries of Pick up, Work threads and a preview. A hover cannot be marked: a row in a work thread and its worked date are Norwegian rows with an English title.
+- **A new text.** `e2e/wiki-norwegian-frame.spec.ts` opens the same view on a Norwegian and an English wiki and fails on a text that is the same on both. Its list `SAME` holds the ones that should be. For an owner's tool `wiki-norwegian-tools.spec.ts` checks the nearest `lang` in the same way.
 
 ## The page for a day (`day-bot.ts`, `views/day-page.ts`, `src/today/day.ts`)
 

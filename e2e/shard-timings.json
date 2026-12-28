@@ -101,6 +101,7 @@
     "wiki-new-since.spec.ts": 0.8,
     "wiki-next-moves.spec.ts": 2.6,
     "wiki-norwegian-frame.spec.ts": 110,
+    "wiki-norwegian-tools.spec.ts": 25,
     "wiki-oppfolging-roles.spec.ts": 2.8,
     "wiki-package-visit.spec.ts": 25.5,
     "wiki-page-chain.spec.ts": 4.2,

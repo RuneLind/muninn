@@ -44,6 +44,7 @@ import {
 import { escHtml as esc } from "./escape.ts";
 import { fmtCost } from "./fmt-cost.ts";
 import { frameWords } from "./wiki-frame-words.ts";
+import { wikiToolsFlag } from "./wiki-read-slice.ts";
 import { relationsCount } from "../../../wiki/trackers/types.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { COST_WORDS, countOf, PROV_LINE_WORDS } from "../../../format/quiet-header.ts";
@@ -122,7 +123,7 @@ export function costLine(p: ProvenancePayload, lang: Lang = "en"): string | null
 
   if (!p.ledger.asked) {
     if (n === 0) return null;
-    if (!p.ledger.configured) return with_(w.unconfigured(countOf(n, w.session)));
+    if (!p.ledger.configured) return with_(w.unconfigured(countOf(n, w.session), wikiToolsFlag()));
     // Configured, sessions named, and still nobody asked: every id on the page
     // was refused before batching (`invalid`). Saying "unreachable" here blames
     // a service that was never called.
@@ -896,7 +897,7 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions, lang: Lang): 
     const stamp = sessionWhen(chip, opts.timeZone);
     const when = w.bare ? stamp.replace(/(\d{2})-(\d{2})/g, "$2.$1") : stamp;
     const reason = bareChipReason(chip);
-    const bare = reason && w.bare ? w.bare[reason === "unresolved" && !p.ledger.configured ? "unconfigured" : reason] : v.bareCopy;
+    const bare = reason && w.bare ? w.bare[reason === "unresolved" && !p.ledger.configured ? (wikiToolsFlag() ? "unconfigured" : "notAsked") : reason] : v.bareCopy;
     const what = bare ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
     // What the mark is first (D10 in mimir plans/muninn-wiki-page-header-more), then which one.
     const why = ghost ? w.ghost : w.session;
@@ -1172,7 +1173,7 @@ function mergeRowHtml(
  * not get every row of every page expanded.
  */
 export function chainHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}): string {
-  let html = `<div class="wiki-prov-chain" id="${CHAIN_ID}" hidden>`;
+  let html = `<div class="wiki-prov-chain" id="${CHAIN_ID}" lang="en" hidden>`;
   for (const event of chainEvents(p)) {
     if (event.kind === "session") {
       html += sessionRowHtml(event.chip, p.ledger, opts, p.stampable === true);
@@ -1233,7 +1234,7 @@ export function sessionCopyAriaLabel(id: string): string {
 }
 
 /** The rail's empty state — what `#wikiList` says when no page matches. */
-export const listEmptyHtml = (): string => `<div class="wiki-conn-empty">${frameWords().noMatch}</div>`;
+export const listEmptyHtml = (emptyWiki = false): string => `<div class="wiki-conn-empty">${frameWords().noMatch(emptyWiki)}</div>`;
 
 /**
  * Compose the rail: the page rows, or the empty state when there are none.
@@ -1248,6 +1249,6 @@ export const listEmptyHtml = (): string => `<div class="wiki-conn-empty">${frame
  * the filter. `emptyExtra` rides BELOW that answer and only with it (the
  * retired pages' reveal control).
  */
-export function railListHtml(pagesHtml: string, emptyExtra = ""): string {
-  return pagesHtml || listEmptyHtml() + emptyExtra;
+export function railListHtml(pagesHtml: string, emptyExtra = "", emptyWiki = false): string {
+  return pagesHtml || listEmptyHtml(emptyWiki) + emptyExtra;
 }

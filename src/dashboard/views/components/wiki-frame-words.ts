@@ -8,6 +8,7 @@
 import { EFFORT_STATE_WORDS, PLAN_STATE_WORDS } from "../../../format/quiet-header.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
+import { ISSUE_STATUS_EN } from "./wiki-issue-status.ts";
 import { railLanguage } from "./wiki-reader-language.ts";
 import { startBoxWords } from "./wiki-start-box-model.ts";
 
@@ -21,7 +22,7 @@ const upper = (x: string): string => x.charAt(0).toUpperCase() + x.slice(1);
 /** One and many of the page types a wiki has without its own words for them. */
 const TYPES_NO: Readonly<Record<string, readonly [string, string]>> = {
   concept: ["begrep", "Begreper"],
-  entity: ["navn", "Navn"],
+  entity: ["egennavn", "Egennavn"],
   source: ["kilde", "Kilder"],
   analysis: ["analyse", "Analyser"],
   explainer: ["forklaring", "Forklaringer"],
@@ -55,6 +56,13 @@ const typeNo = (type: string, many = false, unknown = type): string => ownType(t
 /** What a reader is told when a request fails, for its technical reason (`HTTP 401: unauthorized`, `Failed to fetch`). */
 const failed = (text: string) => (_said: string, why: string): string => (/^HTTP 401\b/.test(why) ? startBoxWords("no").loggedOut : text);
 
+/** The server's reasons (`wiki-graph.ts`): only the last can be tried again. */
+const graphFailedNo = (said: string, why: string): string =>
+  /relates to that issue$|^HTTP 400\b.* is not a .* key$/.test(why)
+    ? "Ingen sider i wikien handler om denne saken. Se om saksnummeret er riktig."
+    : /no wiki page for/.test(why) ? "Denne siden finnes ikke i wikien." : failed("Grafen kan ikke vises. Prøv igjen om litt.")(said, why);
+const EMPTY_NO = "Wikien har ingen sider ennå.";
+
 const RELATIONS_NO: Readonly<Record<string, string>> = {
   stamped: "registrert", declared: "oppgitt", "created here": "opprettet her", title: "tittel", "file name": "filnavn", link: "lenke", tag: "stikkord", mention: "nevnt",
 };
@@ -64,7 +72,7 @@ const REASONS_NO: Readonly<Record<string, string>> = { "cites this page": "viser
 const agoEn = (age: string): string => (age === "now" ? "just now" : /^\d+[hd]$/.test(age) ? `${age} ago` : `on ${age}`);
 const ageNo = (age: string): string => (age === "now" ? "nå" : age.replace(/^(\d+)h$/, "$1 t").replace(/^(\d+)d$/, "$1 d"));
 const agoNo = (age: string): string =>
-  age === "now" ? "nå nettopp" : age.replace(/^(\d+)h$/, "for $1 t siden").replace(/^1d$/, "i går").replace(/^(\d+)d$/, "for $1 dager siden");
+  age === "now" ? "nå nettopp" : age.replace(/^1h$/, "for 1 time siden").replace(/^(\d+)h$/, "for $1 timer siden").replace(/^1d$/, "i går").replace(/^(\d+)d$/, "for $1 dager siden");
 
 const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MONTHS_NO = ["Januar", "Februar", "Mars", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Desember"];
@@ -96,7 +104,7 @@ const WORDS = {
   pagesButtonTitle: t("Show or hide the page list", "Vis eller skjul sidelisten"),
 
   // ── The panes ──
-  loadingWiki: t("Loading wiki…", "Laster wikien …"),
+  loadingWiki: t("Loading wiki…", "Henter wikien …"),
   exitFocus: t("Exit focus", "Avslutt fokus"),
   leaveFocus: t("Leave focus (Esc)", "Avslutt fokus (Esc)"),
   focus: t("Focus (F)", "Fokus (F)"),
@@ -106,12 +114,12 @@ const WORDS = {
   selectPage: t("Select a page to see its connections.", "Velg en side for å se koblingene."),
   noConnections: t("Connections unavailable.", "Koblingene kan ikke vises."),
   noPageOpen: t("No page open.", "Ingen side er åpen."),
-  loading: t("Loading…", "Laster …"),
+  loading: t("Loading…", "Henter …"),
   none: t("None", "Ingen"),
   linkedFrom: t("Linked from", "Lenket fra"),
   linksTo: t("Links to", "Lenker til"),
   strongestOf: t((n: number, all: number) => `strongest ${n} of ${all} — full lists below`, (n, all) => `de ${n} sterkeste av ${all}, hele listen står under`),
-  issuesNotDrawn: t((n: number) => `+${n} issue${s(n)} not drawn`, (n) => `+${ant(n, "sak", "saker")} som ikke er tegnet`),
+  issuesNotDrawn: t((n: number) => `+${n} issue${s(n)} not drawn`, (n) => `+${ant(n, "sak", "saker")} som ikke vises`),
   movedWith: t("Moved with", "Endret sammen med"),
   movedWithTitle: t("Committed together with this page in the last 28 days (sweeps of 10+ files left out)", "Lagret sammen med denne siden de siste 28 dagene (ikke lagringer med 10 filer eller flere)"),
   sharedCommits: t((n: number) => `${n} shared commit${s(n)}`, (n) => `lagret sammen ${ant(n, "gang", "ganger")}`),
@@ -122,7 +130,7 @@ const WORDS = {
   strongest: t("Strongest", "Sterkest"),
   newest: t("Newest", "Nyest"),
   hop: t((title: string) => `Show what ${title} is related to`, (title) => `Vis hva ${title} er relatert til`),
-  hopTitle: t("Its related work", "Sidens relaterte sider"),
+  hopTitle: t("Its related work", "Sider som er relatert til denne"),
   hopFailed: t("Related work unavailable.", "Relaterte sider kan ikke vises."),
   hopNone: t((via: string) => `Nothing else is related to ${via}.`, (via) => `Ingen andre sider er relatert til ${via}.`),
   hopHead: t((via: string) => `Related to ${via}`, (via) => `Relatert til ${via}`),
@@ -148,7 +156,7 @@ const WORDS = {
   hubHeadAll: t("Top pages by connections", "Sider med flest lenker"),
   hubNone: t("No linked pages yet — this wiki has no resolvable internal links.", "Ingen sider er lenket til ennå."),
   hubLinks: t((n: number) => `${n} pages link here`, (n) => `${sider(n)} lenker hit`),
-  timelineNone: t("No dated pages match the current filters.", "Ingen sider med dato passer med filtrene."),
+  timelineNone: t((_empty: boolean) => "No dated pages match the current filters.", (empty) => (empty ? EMPTY_NO : "Ingen sider med dato passer med filtrene.")),
   nNew: t((n: number) => `${n} new`, (n) => ant(n, "ny", "nye")),
   nUpdated: t((n: number) => `${n} updated`, (n) => ant(n, "oppdatert", "oppdaterte")),
 
@@ -171,11 +179,11 @@ const WORDS = {
 
   // ── When something cannot be shown ──
   /** Each takes what the English text says of the reason, then the reason for {@link withWhy}. */
-  pageFailed: t((said: string, _why: string) => `Failed to load page: ${said}`, failed("Kunne ikke laste siden. Prøv igjen om litt.")),
-  pageRefused: t((said: string, _why: string) => said, failed("Kunne ikke laste siden. Prøv igjen om litt.")),
+  pageFailed: t((said: string, _why: string) => `Failed to load page: ${said}`, failed("Kunne ikke hente siden. Prøv igjen om litt.")),
+  pageRefused: t((said: string, _why: string) => said, failed("Kunne ikke hente siden. Prøv igjen om litt.")),
   pageGone: t(same, () => "Denne siden finnes ikke i wikien."),
-  wikiFailed: t((said: string, _why: string) => `Failed to load wiki: ${said}`, failed("Kunne ikke laste wikien. Prøv igjen om litt.")),
-  areasFailed: t((said: string, _why: string) => `Couldn’t load the areas${said ? `: ${said}` : "."}`, failed("Kunne ikke laste områdene.")),
+  wikiFailed: t((said: string, _why: string) => `Failed to load wiki: ${said}`, failed("Kunne ikke hente wikien. Prøv igjen om litt.")),
+  areasFailed: t((said: string, _why: string) => `Couldn’t load the areas${said ? `: ${said}` : "."}`, failed("Kunne ikke hente områdene.")),
   /** `html` with the reason it does not name as its hover; the English texts name theirs. */
   withWhy: t((html: string, _why: string) => html, (html, why) => (why ? `<span title="${esc(why)}">${html}</span>` : html)),
   wikiMissing: t(
@@ -184,7 +192,7 @@ const WORDS = {
   ),
   wikiUnknown: t(
     (wiki: string, _why: string) => `No wiki named <code>${wiki}</code>. Add it as a bot <code>wikiDir</code> or a <code>WIKI_EXTRA</code> entry.`,
-    (wiki, why) => failed(`Kunne ikke laste wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`)("", why),
+    (wiki, why) => (/no wiki configured/.test(why) ? `Fant ikke wikien <code>${wiki}</code>. Si fra til den som drifter den.` : failed(`Kunne ikke hente wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`)("", why)),
   ),
   mirrorStarting: t("Copying this wiki from the bucket — pages may be missing.", "Wikien blir hentet nå. Noen sider kan mangle."),
   mirrorDegraded: t(
@@ -194,11 +202,11 @@ const WORDS = {
   mirrorFailing: t("Copy may be out of date: the bucket does not answer;", "Wikien kan være utdatert: den får ikke hentet nye sider;"),
   mirrorRefused: t("Copy is no longer updated from the bucket;", "Wikien blir ikke oppdatert lenger;"),
   mirrorOther: t("Copy may be out of date;", "Wikien kan være utdatert;"),
-  mirrorSince: t((ago: string) => `last complete update ${ago}.`, (ago) => `sist oppdatert ${ago}.`),
+  mirrorSince: t((ago: string) => `last complete update ${ago}.`, (ago) => `siste fullstendige oppdatering var ${ago}.`),
   mirrorNever: t("no complete update yet.", "den er ikke ferdig hentet ennå."),
   mirrorAgo: t(
     (n: number, unit: "now" | "min" | "h" | "d") => (unit === "now" ? "just now" : `${n} ${unit} ago`),
-    (n, unit) => (unit === "now" ? "nå nettopp" : `for ${unit === "min" ? `${n} min` : unit === "h" ? ant(n, "time", "timer") : ant(n, "dag", "dager")} siden`),
+    (n, unit) => (unit === "now" ? "for et øyeblikk siden" : `for ${unit === "min" ? ant(n, "minutt", "minutter") : unit === "h" ? ant(n, "time", "timer") : ant(n, "dag", "dager")} siden`),
   ),
 
   // ── The filters ──
@@ -224,10 +232,10 @@ const WORDS = {
   aboutWiki: t("Bookkeeping", "Om wikien"),
   notPlaced: t("Not in an effort yet", "Ikke i en innsats ennå"),
   earlierWork: t("Earlier work", "Tidligere arbeid"),
-  openEnds: t("Open ends", "Ikke ferdig"),
+  openEnds: t("Open ends", "Uferdige"),
   finished: t("Finished", "Ferdig"),
   sectionFold: t((folded: boolean, label: string) => `${folded ? "Show" : "Hide"} the ${label.toLowerCase()} pages`, (folded, label) => `${folded ? "Vis" : "Skjul"} sidene under ${label}`),
-  noMatch: t("No pages match.", "Ingen sider passer."),
+  noMatch: t((_empty: boolean) => "No pages match.", (empty) => (empty ? EMPTY_NO : "Ingen sider passer.")),
   pin: t("Pin this page", "Fest denne siden"),
   unpin: t("Unpin this page", "Løsne denne siden"),
   newTag: t("NEW", "NY"),
@@ -237,7 +245,7 @@ const WORDS = {
   /** Why a row is in Activity. `why` is the English sentence with its score; `age` the change's age. */
   activityWhy: t(
     (a: { why: string; kind: "new" | "changed"; via: string; type: string; age: string }) => a.why,
-    (a) => `${a.via ? `${upper(typeNo(a.type))} «${a.via}» ` : ""}${a.via ? (a.kind === "new" ? "laget" : "endret") : a.kind === "new" ? "Laget" : "Endret"} ${agoNo(a.age)}`,
+    (a) => `${a.via ? `${upper(typeNo(a.type))} «${a.via}» ` : ""}${a.via ? (a.kind === "new" ? "opprettet" : "endret") : a.kind === "new" ? "Opprettet" : "Endret"} ${agoNo(a.age)}`,
   ),
   latestPlan: t("newest plan in this series that is not retired", "nyeste gjeldende plan i serien"),
   attached: t((n: number) => `${n} attached`, (n) => `${n} vedlagt`),
@@ -284,7 +292,7 @@ const WORDS = {
   nSeries: t((n: number) => `${n} series`, (n) => ant(n, "serie", "serier")),
   nInNoEffort: t((n: number) => `${n} page${s(n)} in no effort`, (n) => `${sider(n)} uten innsats`),
   nFinished: t((n: number) => `${n} finished`, (n) => `${n} ferdig`),
-  nOpenEnds: t((n: number) => `${n} open end${s(n)}`, (n) => `${n} ikke ferdig`),
+  nOpenEnds: t((n: number) => `${n} open end${s(n)}`, (n) => ant(n, "uferdig", "uferdige")),
   nEarlierEfforts: t((n: number) => `${n} earlier effort${s(n)}`, (n) => ant(n, "tidligere innsats", "tidligere innsatser")),
   collapseAll: t("Collapse all", "Lukk alle"),
   collapseAllTitle: t("Close every open heading", "Lukk alle åpne overskrifter"),
@@ -356,12 +364,12 @@ const WORDS = {
   effortNoLinks: t("The published efforts carry no connections.", "Innsatsene her har ingen koblinger."),
   effortGone: t("This effort is not among the published efforts.", "Denne innsatsen finnes ikke her."),
   effortGoneMatch: t("It may continue as", "Den kan ha fortsatt som"),
-  pagesDeclaring: t("Pages that declare it", "Sider som oppgir den"),
+  pagesDeclaring: t("Pages that declare it", "Sider som sier at de hører til den"),
   lastWorkedOn: t((day: string) => `last worked on ${day}`, (day) => `sist jobbet med ${day}`),
-  mapLoading: t("Loading the published efforts…", "Laster innsatsene …"),
+  mapLoading: t("Loading the published efforts…", "Henter innsatsene …"),
   mapNone: t("This wiki has no published efforts, so it has no effort pages.", "Denne wikien har ingen innsatser."),
   mapUnreadable: t("The published efforts can’t be read here.", "Innsatsene kan ikke leses her."),
-  mapFailed: t((said: string, _why: string) => `Couldn’t load the published efforts${said ? `: ${said}` : "."}`, failed("Kunne ikke laste innsatsene.")),
+  mapFailed: t((said: string, _why: string) => `Couldn’t load the published efforts${said ? `: ${said}` : "."}`, failed("Kunne ikke hente innsatsene.")),
   mapNoneShort: t("No published efforts.", "Ingen innsatser."),
   retry: t("Retry", "Prøv igjen"),
 
@@ -397,8 +405,8 @@ const WORDS = {
   findPlaceholder: t(`Find pages — words, in:"series", type:plan, age:<14, #tag`, `Ord, in:"serie", age:<14, #stikkord`),
   findResults: t("Results", "Treff"),
   findEmpty: t("Type to find pages in this wiki.", "Skriv for å finne sider i denne wikien."),
-  findLoading: t("Loading pages…", "Laster sidene …"),
-  findFailed: t("Couldn't load pages.", "Kunne ikke laste sidene."),
+  findLoading: t("Loading pages…", "Henter sidene …"),
+  findFailed: t("Couldn't load pages.", "Kunne ikke hente sidene."),
   findChip: t((token: string) => `Only this series (${token})`, (token) => `Bare denne serien (${token})`),
   findKeys: t("↑↓ move · ↵ open · ⇧↵ new tab · esc close", "↑↓ flytt · ↵ åpne · ⇧↵ ny fane · esc lukk"),
   findMore: t((n: number) => `${n} more — narrow the query`, (n) => `${n} til. Skriv flere ord for å få færre treff`),
@@ -416,12 +424,12 @@ const WORDS = {
   issueNotListed: t((key: string) => `${key} is not in this wiki's Jira index — no filter and no link until the page list refreshes`, (key) => `${key} er ikke i sidelisten ennå, så den kan ikke filtreres på`),
   issueNotKey: t((key: string) => `${key} is not a Jira key — no filter, no Jira link`, (key) => `${key} er ikke et saksnummer i Jira`),
   issuePages: t((key: string) => `Show every page serving ${key}`, (key) => `Vis alle sidene om ${key}`),
-  issueUpdated: t((label: string, day: string) => `${label} last updated ${day}, as of huginn's last capture`, (label, day) => `Sist oppdatert i ${label} ${day}, ved siste henting`),
-  issueCaptured: t("as of huginn's last capture", "ved siste henting"),
-  issueUnknown: t("not in huginn", "ikke hentet"),
-  issueUnknownTitle: t((label: string) => `huginn holds no ${label} issue with this key`, (label) => `Saken er ikke hentet fra ${label}`),
+  issueUpdated: t(ISSUE_STATUS_EN.issueUpdated, (label, day) => `Sist oppdatert i ${label} ${day}, ved siste henting`),
+  issueCaptured: t(ISSUE_STATUS_EN.issueCaptured, "ved siste henting"),
+  issueUnknown: t(ISSUE_STATUS_EN.issueUnknown, "status ikke hentet"),
+  issueUnknownTitle: t(ISSUE_STATUS_EN.issueUnknownTitle, (label) => `Saken er ikke hentet fra ${label}`),
   issueKnown: t("huginn's Jira corpus holds this issue", "Saken er hentet fra Jira"),
-  issueNoStatus: t("no status", "uten status"),
+  issueNoStatus: t(ISSUE_STATUS_EN.issueNoStatus, "uten status"),
   issueNoPlan: t("no plan", "ingen plan"),
   issueThisPlan: t("this page is the plan", "denne siden er planen"),
   issuePlan: t("plan:", "plan:"),
@@ -434,19 +442,19 @@ const WORDS = {
     (n, more) => `nevnt i ${n}${more ? "+" : ""} ${n === 1 && !more ? "økt" : "økter"}`,
   ),
   costNone: t("no costed session", "uten kostnad"),
-  costNotTracked: t("not tracked", "følges ikke"),
-  costCap: t("cost not read", "kostnad ikke lest"),
-  costDeadline: t("cost not read (timed out)", "kostnad ikke lest (tok for lang tid)"),
+  costNotTracked: t("not tracked", "økter telles ikke"),
+  costCap: t("cost not read", "kostnad ikke hentet"),
+  costDeadline: t("cost not read (timed out)", "kostnad ikke hentet (tok for lang tid)"),
   costUnreachable: t("cost unavailable", "kostnad kan ikke vises"),
-  costNotTrackedTitle: t("the session ledger records mentions only for some projects, not this one", "Øktene følges bare for noen prosjekter, ikke dette"),
+  costNotTrackedTitle: t("the session ledger records mentions only for some projects, not this one", "Øktene telles bare for noen prosjekter, ikke for dette"),
   costCapTitle: t("only the page's first keys are priced", "Bare de første sakene på siden får en kostnad"),
   costTitle: t("every session that mentions the key, at its full cost — a session mentioning several keys counts under each", "Alle økter som nevner saken, med hele kostnaden. En økt som nevner flere saker, telles på hver av dem"),
 
   // ── The graph ──
   graph: t("Graph", "Graf"),
   graphTitle: t("Graph mode (g)", "Vis som graf (g)"),
-  graphLoading: t("Loading graph…", "Laster grafen …"),
-  graphFailed: t((said: string, _why: string) => said || "Graph unavailable.", failed("Grafen kan ikke vises.")),
+  graphLoading: t("Loading graph…", "Henter grafen …"),
+  graphFailed: t((said: string, _why: string) => said || "Graph unavailable.", graphFailedNo),
   graphLane: t({ issue: "Issues", page: "Pages", session: "Sessions", pr: "PRs" }, { issue: "Saker", page: "Sider", session: "Økter", pr: "PR-er" }),
   graphLaneOne: t({ issue: "Issue", page: "Page", session: "Session", pr: "PR" }, { issue: "Sak", page: "Side", session: "Økt", pr: "PR" }),
   graphLevel: t({ 1: "Issues and pages", 2: "+ sessions", 3: "+ PRs" }, { 1: "Saker og sider", 2: "+ økter", 3: "+ PR-er" }),
@@ -465,7 +473,7 @@ const WORDS = {
   graphNoLedger: t("No session ledger on this host: sessions show their ids, and PRs come only from the pages.", "Øktene vises bare med id her, og PR-ene er bare de sidene nevner."),
   graphLedgerSlow: t("The session ledger timed out: some sessions show their ids only.", "Listen over økter svarte for sent, så noen økter vises bare med id."),
   graphLedgerDown: t("The session ledger did not answer: some sessions show their ids only.", "Listen over økter svarte ikke, så noen økter vises bare med id."),
-  graphLedgerPart: t("The merge ledger answered only in part: some session–PR edges may be missing.", "Bare en del av listen kom frem, så noen linjer mellom økter og PR-er kan mangle."),
+  graphLedgerPart: t("The merge ledger answered only in part: some session–PR edges may be missing.", "Bare en del av listen over økter ble hentet, så noen linjer mellom økter og PR-er kan mangle."),
   graphFocus: t("Focus here", "Vis ut fra denne"),
   graphCounted: t((n: number) => `${n} page${s(n)} count it`, (n) => `${sider(n)} om saken`),
   graphOpenIn: t((tracker: string) => `Open in ${tracker} ↗`, (tracker) => `Åpne i ${tracker} ↗`),
@@ -476,8 +484,8 @@ const WORDS = {
   graphFrom: t((day: string) => `from ${day}`, (day) => `fra ${day}`),
   graphNotInLedger: t("not in the ledger", "ikke i listen over økter"),
   graphNotLooked: t("not looked up", "ikke slått opp"),
-  graphMerged: t((day: string) => `merged ${day}`, (day) => `merget ${day}`),
-  graphUnconfirmed: t("merge unconfirmed", "ikke bekreftet merget"),
+  graphMerged: t((day: string) => `merged ${day}`, (day) => `flettet inn ${day}`),
+  graphUnconfirmed: t("merge unconfirmed", "usikkert om den er flettet inn"),
   close: t("Close", "Lukk"),
 };
 

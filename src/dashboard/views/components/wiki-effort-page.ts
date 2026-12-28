@@ -9,6 +9,7 @@
  * holds reads as its file stem.
  */
 
+import { ownLang } from "./wiki-reader-language.ts";
 import { joinWorkMap, type JoinableEarlierList, type JoinedEarlierEffort, type JoinedEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import { declaredEffortOf, EFFORT_ID_RE, osloDay, slugifyEffortId } from "../../../wiki/work-map/ids.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
@@ -293,7 +294,7 @@ export function activityStripHtml(
       : w.commitsOn(countOf(commits, w.commit), countOf(activeDays, w.day)) + (sessions ? ` · ${w.sessionsSince(countOf(sessions, w.session), since)}` : "");
   return (
     // The head card under an article passes "div": its strip is no section of the article.
-    `<section class="wiki-ef-section wiki-ef-activity"><${headTag} class="wiki-ef-h">${esc(w.heading)}</${headTag}>` +
+    `<section class="wiki-ef-section wiki-ef-activity" lang="${lang === "no" ? "nb" : "en"}"><${headTag} class="wiki-ef-h">${esc(w.heading)}</${headTag}>` +
     `<div class="wiki-ef-strip" role="img" tabindex="0" aria-label="${esc(`${summary}.${old.length ? ` ${w.before(since)}` : ""}`)}">` +
     run(" old", esc(w.earlier), old) +
     run("", esc(w.since(since)), recent) +
@@ -316,8 +317,11 @@ export function pageTitle(page: CardPage): string {
   return page.displayTitle || page.title || (page.relPath.split("/").pop() || page.relPath).replace(/\.[^.]+$/, "");
 }
 
+/** An owner's map has words in English the published one (`slim`) says in the wiki's language. */
+const toolLang = (slim: boolean | undefined): string => (slim ? "" : ' lang="en"');
+
 export function stateHtml(state: string): string {
-  return `<span class="wiki-wm-state wm-state-${esc(state)}">${esc(frameWords().state(state))}</span>`;
+  return `<span class="wiki-wm-state wm-state-${esc(state)}"${ownLang()}>${esc(frameWords().state(state))}</span>`;
 }
 
 export function effortLinkHtml(e: { id: string; name: string }, href: (id: string) => string, cls = "wiki-ef-elink"): string {
@@ -327,7 +331,7 @@ export function effortLinkHtml(e: { id: string; name: string }, href: (id: strin
 /** `home` names the second crumb: «Efforts» on a work map, the theme's domain group on a themes map. */
 export function crumbsHtml(input: { wiki: string; startHref: string }, tail: string[], home = frameWords().tabEfforts): string {
   return (
-    `<nav class="wiki-ef-crumbs" aria-label="${frameWords().breadcrumb}">` +
+    `<nav class="wiki-ef-crumbs"${ownLang()} aria-label="${frameWords().breadcrumb}">` +
     `<a class="wiki-bc-wiki" href="${esc(input.startHref)}" title="${frameWords().backToOverview}"><span aria-hidden="true">⌂</span> ${esc(input.wiki || "Wiki")}</a>` +
     '<span class="wiki-ef-sep" aria-hidden="true">›</span>' +
     `<a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home>${esc(home)}</a>` +
@@ -357,7 +361,7 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
   const parent = isNestedEffort(e, efforts) ? efforts.find((x) => x.id === e.parent) : undefined;
   const themes = joined.themes.filter((t) => t.efforts.includes(e.id));
   const tail: string[] = [];
-  if (!input.slim) tail.push(themes[0] ? `<span class="wiki-ef-crumb-theme">${esc(themes[0].name)}</span>` : '<span class="wiki-ef-crumb-theme">No theme</span>');
+  if (!input.slim) tail.push(themes[0] ? `<span class="wiki-ef-crumb-theme">${esc(themes[0].name)}</span>` : '<span class="wiki-ef-crumb-theme" lang="en">No theme</span>');
   if (parent) tail.push(effortLinkHtml(parent, input.effortHref, "wiki-ef-crumb"));
 
   // «No longer in the wiki» counts map pages the listing lacks; a page that
@@ -367,9 +371,9 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
   const meta: string[] = [stateHtml(e.state)];
   meta.push(`<span class="wiki-ef-meta">${esc(frameWords().nPages(e.pages.length))}${gone > 0 ? esc(frameWords().nGone(gone)) : ""}</span>`);
   if (!input.slim) {
-    meta.push(`<span class="wiki-ef-meta" title="How sure the organize run was that these pages are one piece of work">confidence ${esc(confidenceLabel(e.confidence))}</span>`);
+    meta.push(`<span class="wiki-ef-meta" lang="en" title="How sure the organize run was that these pages are one piece of work">confidence ${esc(confidenceLabel(e.confidence))}</span>`);
     const active = activeLabel(lastActiveDays(e, input.now));
-    if (active) meta.push(`<span class="wiki-ef-meta">${esc(active)}</span>`);
+    if (active) meta.push(`<span class="wiki-ef-meta" lang="en">${esc(active)}</span>`);
   }
 
   const inShort =
@@ -399,7 +403,7 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     movedHtml(e, joined, input, byKey) +
     (input.slim ? "" : activityStripHtml(e.daily, input.map.runAtMs, input.map.coverage.sessionsSinceMs)) +
     (e.why ? `<section class="wiki-ef-section"><h2 class="wiki-ef-h">${frameWords().whyTogether}</h2><p class="wiki-ef-why">${prose(e.why)}</p></section>` : "") +
-    (input.slim ? "" : `<div class="wiki-ef-foot">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>`) +
+    (input.slim ? "" : `<div class="wiki-ef-foot" lang="en">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>`) +
     "</div>";
 
   const connections = input.slim ? slimConnections() : connectionsHtml(e, joined, themes, input, prose);
@@ -420,7 +424,7 @@ export function proposalHtml(e: { proposedName?: string; proposedWhy?: string },
   if (!e.proposedName) return "";
   const btn = (label: string) => `<button type="button" class="wiki-ef-proposal-btn" disabled title="${esc(PROPOSAL_BUTTONS_OFF)}">${label}</button>`;
   return (
-    '<p class="wiki-ef-proposal">' +
+    '<p lang="en" class="wiki-ef-proposal">' +
     `<span class="wiki-ef-proposal-label">Suggested name:</span> <span class="wiki-ef-proposal-name">«${esc(e.proposedName)}»</span>` +
     (e.proposedWhy ? ` <span class="wiki-ef-proposal-why">— ${prose(e.proposedWhy)}</span>` : "") +
     ` <span class="wiki-ef-proposal-acts">${btn("Rename")} · ${btn("Keep")}</span>` +
@@ -473,7 +477,7 @@ function needsHtml<P>(map: JoinedWorkMap<P>, raw: WorkMap, id: string, done: Rea
   const doneCount = items.length - notDone.length;
   const struckCount = notDone.length - open.length;
   return (
-    '<section class="wiki-ef-section"><h2 class="wiki-ef-h">Needs you</h2>' +
+    '<section class="wiki-ef-section" lang="en"><h2 class="wiki-ef-h">Needs you</h2>' +
     (open.length
       ? '<ul class="wiki-ef-needs">' +
         open
@@ -602,17 +606,17 @@ function connectionsHtml<P>(
         .join("")
     : "";
   let html =
-    `<div class="wiki-conn-section"><div class="wiki-ef-conn-title">Related efforts (${related.length})</div>` +
+    `<div class="wiki-conn-section" lang="en"><div class="wiki-ef-conn-title">Related efforts (${related.length})</div>` +
     (relatedHtml ? `<ul class="wiki-ef-conns">${relatedHtml}</ul>` : '<div class="wiki-ef-conn-empty">None</div>') +
     "</div>";
   const shown = new Set([e.id, ...related.map((r) => r.id)]);
   if (!themes.length) {
-    html += '<div class="wiki-conn-section"><div class="wiki-ef-conn-title">Theme</div><div class="wiki-ef-conn-empty">This effort is in no theme.</div></div>';
+    html += '<div class="wiki-conn-section" lang="en"><div class="wiki-ef-conn-title">Theme</div><div class="wiki-ef-conn-empty">This effort is in no theme.</div></div>';
   }
   for (const t of themes) {
     const siblings = [...new Set(t.efforts)].filter((id) => !shown.has(id)).map((id) => byId.get(id)).filter((x): x is JoinedEffort<P> => !!x);
     html +=
-      `<div class="wiki-conn-section"><div class="wiki-ef-conn-title">Also in ${esc(t.name)} (${siblings.length})</div>` +
+      `<div class="wiki-conn-section" lang="en"><div class="wiki-ef-conn-title">Also in ${esc(t.name)} (${siblings.length})</div>` +
       (siblings.length
         ? `<ul class="wiki-ef-conns">${siblings.map((s) => `<li class="wiki-ef-conn">${effortLinkHtml(s, input.effortHref)}${stateHtml(s.state)}</li>`).join("")}</ul>`
         : '<div class="wiki-ef-conn-empty">No other efforts</div>') +
@@ -632,16 +636,16 @@ function droppedView<P extends EffortPageListing>(input: EffortViewInput<P>, mat
     // or a link from a laptop: no organize run is the reason there.
     (input.slim
       ? `<p class="wiki-ef-gone">${frameWords().effortGone}</p>`
-      : '<p class="wiki-ef-gone">This effort is no longer in the map. A later organize run dropped or renamed it.</p>') +
+      : '<p class="wiki-ef-gone" lang="en">This effort is no longer in the map. A later organize run dropped or renamed it.</p>') +
     (matches.length
       ? `<p class="wiki-ef-gone-match">${frameWords().effortGoneMatch} ${matches.map((m) => effortLinkHtml(m, input.effortHref)).join(", ")}.</p>`
       : "") +
     // The read slice has no Your work card to send the reader to.
-    `<p class="wiki-ef-gone-home"><a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home>${input.slim ? frameWords().backToOverview : "See every effort on the Your work card"}</a></p>` +
+    `<p class="wiki-ef-gone-home"><a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home${toolLang(input.slim)}>${input.slim ? frameWords().backToOverview : "See every effort on the Your work card"}</a></p>` +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),
-    connections: `<div class="wiki-ef-conn-empty">${input.slim ? frameWords().effortGone : "This effort is no longer in the map."}</div>`,
+    connections: `<div class="wiki-ef-conn-empty"${toolLang(input.slim)}>${input.slim ? frameWords().effortGone : "This effort is no longer in the map."}</div>`,
   };
 }
 
@@ -683,7 +687,7 @@ function earlierView<P extends EffortPageListing>(input: EffortViewInput<P>, e: 
     `<span class="wiki-ef-meta">${esc(frameWords().nPages(e.pages.length))}</span>` +
     // A slim file without `lastWork` says nothing of activity, so the page doesn't either.
     (e.lastWorkMs > 0 || !input.slim
-      ? `<span class="wiki-ef-meta" data-effort-last-active>${esc(e.lastWorkMs > 0 ? frameWords().lastWorkedOn(osloDay(e.lastWorkMs)) : "no recorded activity")}</span>`
+      ? `<span class="wiki-ef-meta" data-effort-last-active${toolLang(e.lastWorkMs > 0)}>${esc(e.lastWorkMs > 0 ? frameWords().lastWorkedOn(osloDay(e.lastWorkMs)) : "no recorded activity")}</span>`
       : "") +
     "</div>" +
     "</div>" +
@@ -691,11 +695,11 @@ function earlierView<P extends EffortPageListing>(input: EffortViewInput<P>, e: 
     pageTreeHtml(e.pages, input, frameWords().effortPages) +
     declaringHtml(input, e.id, held) +
     // The pod has no work map for the effort to come back to.
-    (input.slim ? "" : '<div class="wiki-ef-foot">This effort is not in the work map now. It comes back when one of its pages is worked on as part of it.</div>') +
+    (input.slim ? "" : '<div class="wiki-ef-foot" lang="en">This effort is not in the work map now. It comes back when one of its pages is worked on as part of it.</div>') +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),
-    connections: input.slim ? slimConnections() : '<div class="wiki-ef-conn-empty">An earlier effort has no connections in the map.</div>',
+    connections: input.slim ? slimConnections() : '<div class="wiki-ef-conn-empty" lang="en">An earlier effort has no connections in the map.</div>',
   };
 }
 
@@ -708,22 +712,22 @@ function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: 
   const last = r.lastActive > 0 ? osloDay(r.lastActive) : null;
   const pages =
     declaringHtml(input, r.id) ||
-    '<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages that declare it</h2><div class="wiki-ef-note">No page in the wiki declares it any more.</div></section>';
+    '<section class="wiki-ef-section" lang="en"><h2 class="wiki-ef-h">Pages that declare it</h2><div class="wiki-ef-note">No page in the wiki declares it any more.</div></section>';
   const article =
     `<div class="wiki-effort wiki-effort-retired" id="wikiEffortPage" data-effort="${esc(r.id)}">` +
     '<div class="wiki-article-head">' +
-    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme">Retired</span>']) +
+    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme" lang="en">Retired</span>']) +
     `<h1>${esc(r.name)}</h1>` +
     `<div class="wiki-meta-row wiki-ef-metarow">${stateHtml("retired")}` +
-    `<span class="wiki-ef-meta" data-effort-last-active>${esc(last ? `last active ${last}` : "no recorded activity")}</span></div>` +
+    `<span class="wiki-ef-meta" data-effort-last-active lang="en">${esc(last ? `last active ${last}` : "no recorded activity")}</span></div>` +
     "</div>" +
-    '<p class="wiki-ef-gone">This effort is retired: pages declare it, but none of them has been active lately. It comes back when one of them is.</p>' +
+    '<p class="wiki-ef-gone" lang="en">This effort is retired: pages declare it, but none of them has been active lately. It comes back when one of them is.</p>' +
     pages +
-    (input.slim ? "" : `<div class="wiki-ef-foot">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>`) +
+    (input.slim ? "" : `<div class="wiki-ef-foot" lang="en">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>`) +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),
-    connections: '<div class="wiki-ef-conn-empty">A retired effort has no connections in the map.</div>',
+    connections: '<div class="wiki-ef-conn-empty" lang="en">A retired effort has no connections in the map.</div>',
   };
 }
 
@@ -756,7 +760,7 @@ export function effortStatusHtml(
     '<div class="wiki-article-head">' +
     crumbsHtml(input, [`<span class="wiki-ef-crumb-theme">${esc(input.id)}</span>`], input.themes ? "Themes" : undefined) +
     `<h1>${esc(input.id)}</h1></div>` +
-    `<p class="wiki-ef-status${kind === "error" || kind === "unreadable" ? " warn" : ""}" role="status">${w.withWhy(esc(text), kind === "error" && slim ? detail : "")}</p>` +
+    `<p class="wiki-ef-status${kind === "error" || kind === "unreadable" ? " warn" : ""}" role="status"${toolLang(slim)}>${w.withWhy(esc(text), kind === "error" && slim ? detail : "")}</p>` +
     (kind === "error" ? `<button type="button" class="wiki-ef-retry" id="wikiEffortRetry">${w.retry}</button>` : "") +
     "</div>",
     "a",

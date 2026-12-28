@@ -324,7 +324,7 @@ test.describe("somebody in the group fag", () => {
       await expect(page.locator("body")).not.toContainText(OLD_LINE);
       if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `list-fails-${width}.png`) });
       await page.locator("body").press("/");
-      await expect(page.locator(".wiki-find-empty").first()).toHaveText("Kunne ikke laste sidene.");
+      await expect(page.locator(".wiki-find-empty").first()).toHaveText("Kunne ikke hente sidene.");
       await page.keyboard.press("Escape");
       // The window crosses the width where the pane is hidden: the panel goes along.
       await page.setViewportSize({ width: width === 390 ? 1280 : 1000, height: 900 });
@@ -338,7 +338,7 @@ test.describe("somebody in the group fag", () => {
     await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }));
     for (const more of ["&relPath=concepts%2FSurdeig.md", "&page=Surdeig", "&quiz=1", "&effort=ovn", "&area=broed", "&display=graph&issue=jira%3ABAK-1"]) {
       await page.goto(first(PORT) + more);
-      await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Kunne ikke laste wikien");
+      await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Kunne ikke hente wikien");
       await expect(page.locator("#wikiStartSide")).toHaveCount(0);
     }
     expect(asked).toEqual([]);
@@ -967,7 +967,7 @@ test.describe("somebody in the group fag", () => {
     failList();
     await answered;
     await page.waitForTimeout(200);
-    await expect(page.locator("#articleWrap .wiki-empty-state")).toHaveText("Laster wikien …");
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toHaveText("Henter wikien …");
     sendPage();
     await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
   });
@@ -1029,7 +1029,7 @@ test.describe("somebody in the group fag", () => {
         await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
         await expect(page.locator("#wikiStartSide")).toBeVisible();
         const before = await firstPageNow(page);
-        expect(before[0]).toContain("Laster wikien …");
+        expect(before[0]).toContain("Henter wikien …");
         await open(page);
         await page.goBack();
         await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
@@ -1049,7 +1049,7 @@ test.describe("somebody in the group fag", () => {
         await expect(page.locator("#wikiStartSide")).toContainText("kunne ikke hentes nå");
         await expect(page.locator("#wikiStartSide")).toBeVisible();
         const before = await firstPageNow(page);
-        expect(before[0]).toContain("Kunne ikke laste wikien");
+        expect(before[0]).toContain("Kunne ikke hente wikien");
         await open(page);
         await page.goBack();
         await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
@@ -1073,7 +1073,7 @@ test.describe("somebody in the group fag", () => {
     await answered;
     await page.waitForTimeout(200);
     await page.goBack();
-    await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Kunne ikke laste wikien");
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Kunne ikke hente wikien");
     await expect(page.locator("#articleWrap .wiki-start")).toHaveCount(0);
   });
 

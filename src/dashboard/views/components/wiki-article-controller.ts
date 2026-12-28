@@ -1049,7 +1049,7 @@ function connectionsHtml(data: WikiPageDetail): string {
     // Pages committed with this one (D10); absent without git or shared commits.
     movedWithSectionHtml(data.movedWith, displayTitleOf) +
     // Placeholder the lazy "Similar" fetch fills in after the page renders.
-    '<div id="wikiSimilar"></div>'
+    '<div id="wikiSimilar" lang="en"></div>'
   );
 }
 

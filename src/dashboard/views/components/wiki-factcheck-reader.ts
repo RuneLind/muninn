@@ -32,6 +32,7 @@
  * DOM-free at import time, so the module can be unit-tested against a shim.
  */
 
+import { railLanguage } from "./wiki-reader-language.ts";
 import { enhanceCodeTabs } from "./code-tabs.ts";
 import { enhanceCodeBlocks, unwrapCodeBlockChrome } from "./code-block-chrome.ts";
 import { adoptMermaidCopies } from "./wiki-mermaid.ts";
@@ -135,6 +136,7 @@ export function buildCard(n: string, section: Element, verdict: string): HTMLEle
   const card = document.createElement("div");
   card.className = "fc-card fc-card-" + verdict;
   card.id = "fc-card-" + n;
+  card.lang = "en";
   card.setAttribute("data-fc-card", n);
   card.setAttribute("role", "region");
   card.setAttribute("aria-label", "Evidence for claim " + n);
@@ -147,6 +149,7 @@ export function buildCard(n: string, section: Element, verdict: string): HTMLEle
 
   const body = document.createElement("div");
   body.className = "fc-card-body";
+  if (railLanguage() === "no") body.lang = "nb";
   const clone = section.cloneNode(true) as HTMLElement;
   clone.removeAttribute("id");
   clone.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
@@ -244,6 +247,7 @@ function toggleLayer(layer: Element, btn: Element): void {
 function buildToolbar(layer: Element): HTMLElement {
   const bar = document.createElement("div");
   bar.className = "fc-toolbar";
+  bar.lang = "en";
 
   const strip = layer.querySelector(".fc-block > summary.fc-strip");
   if (strip) {

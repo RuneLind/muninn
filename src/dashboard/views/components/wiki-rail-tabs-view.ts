@@ -33,7 +33,7 @@ export function railTabRowHtml(tabs: NonNullable<RailModel["tabs"]>): string {
 export function railTabHeadHtml(entry: Extract<RailEntry, { kind: "tab-head" }>, collapse: boolean, lensHtml: string): string {
   return (
     `<div class="wiki-list-sec wiki-tab-head" data-section="${esc(entry.section)}" data-tab-head="${entry.tab}">` +
-    `<span class="wiki-sec-label">${esc(entry.label)}</span>` +
+    `<span class="wiki-sec-label"${entry.english ? ' lang="en"' : ""}>${esc(entry.label)}</span>` +
     (collapse ? `<button type="button" class="wiki-rail-collapse" data-rail-collapse title="${frameWords().collapseAllTitle}">${frameWords().collapseAll}</button>` : "") +
     lensHtml +
     `</div>`
@@ -54,7 +54,7 @@ export function railEarlierChipsHtml(entry: Extract<RailEntry, { kind: "earlier-
   const chip = (c: EarlierChip): string => {
     const [label, title] = labels[c];
     return (
-      `<button type="button" class="wiki-earlier-chip" data-rail-earlier-chip="${c}" aria-pressed="${c === entry.on ? "true" : "false"}" title="${esc(title)}">` +
+      `<button type="button" class="wiki-earlier-chip" data-rail-earlier-chip="${c}" aria-pressed="${c === entry.on ? "true" : "false"}"${c === "preview" ? ' lang="en"' : ""} title="${esc(title)}">` +
       `${esc(label)}<span class="wiki-rail-tab-n">${entry.counts[c] ?? 0}</span></button>`
     );
   };

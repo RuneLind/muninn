@@ -306,7 +306,7 @@ describe("the series editor (wiki-series-controller.ts)", () => {
     hashes["a.md"] = hash;
     hashes["b.md"] = "h-b";
     doc().querySelector<HTMLElement>('#wikiList [data-relpath="a.md"]')!.click();
-    await until(() => (fetched.at(-1)?.url ?? "").length > 0 && !!editBtn() && connBody().textContent !== "Laster …", "a.md again");
+    await until(() => (fetched.at(-1)?.url ?? "").length > 0 && !!editBtn() && connBody().textContent !== "Henter …", "a.md again");
   });
 
   test("a second write from the same page goes through: its own first write's answer became the load-time hash", async () => {
@@ -346,7 +346,7 @@ describe("an explainer-typed markdown page (loadExplainer)", () => {
     await openAlpha();
     doc().querySelector<HTMLElement>('#wikiList [data-relpath="e.md"]')!.click();
     await until(() => !!edit(), "e.md's series head");
-    await until(() => fetched.some((f) => f.url.includes("/api/wiki/page?relPath=e.md")) && connBody().textContent !== "Laster …", "e.md's page payload");
+    await until(() => fetched.some((f) => f.url.includes("/api/wiki/page?relPath=e.md")) && connBody().textContent !== "Henter …", "e.md's page payload");
     const before = seriesPosts().length;
     hashes["e.md"] = "h-e-edited";
     refuseSeriesWrites = true;
@@ -372,7 +372,7 @@ describe("an explainer-typed markdown page (loadExplainer)", () => {
     try {
       doc().querySelector<HTMLElement>('#wikiList [data-relpath="e.md"]')!.click();
       await until(() => !!edit(), "e.md's series head");
-      expect(connBody().textContent).toBe("Laster …");
+      expect(connBody().textContent).toBe("Henter …");
       const before = seriesPosts().length;
       edit()!.click();
       const form = seriesMenu()!.querySelector<HTMLFormElement>('[data-series-form="label"]')!;
@@ -385,7 +385,7 @@ describe("an explainer-typed markdown page (loadExplainer)", () => {
       // The held payload carries the hash read BEFORE that write; it lands now
       // and must not replace the one the write answered.
       heldPage!.release();
-      await until(() => connBody().textContent !== "Laster …", "e.md's late payload");
+      await until(() => connBody().textContent !== "Henter …", "e.md's late payload");
       edit()!.click();
       seriesMenu()!.querySelector<HTMLElement>('[data-series-cmd="remove"]')!.click();
       await until(() => seriesPosts().length === before + 2 || menuNote().includes("changed since"), "the remove to answer");
@@ -400,7 +400,7 @@ describe("an explainer-typed markdown page (loadExplainer)", () => {
       Object.assign(pages["e.md"]!, { series: "solo" });
       delete (pages["e.md"] as { seriesLabel?: string }).seriesLabel;
       hashes["e.md"] = "h-e";
-      await until(() => connBody().textContent !== "Laster …", "e.md's payload to settle");
+      await until(() => connBody().textContent !== "Henter …", "e.md's payload to settle");
     }
   });
 });

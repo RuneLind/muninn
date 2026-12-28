@@ -215,7 +215,7 @@ export async function renderWikiPage(opts?: {
     : "";
   const gardenerHref = `/wiki/gardener${selected ? "?wiki=" + encodeURIComponent(selected) : ""}`;
   const gardenerLink = gardener
-    ? `<a href="${gardenerHref}" class="wiki-gardener-icon" title="Wiki gardener — review drafted pages" aria-label="Wiki gardener${gardenerPending > 0 ? ` (${gardenerPending} pending)` : ""}">🌱${gardenerPending > 0 ? `<span class="wiki-gardener-badge">${gardenerPending}</span>` : ""}</a>`
+    ? `<a lang="en" href="${gardenerHref}" class="wiki-gardener-icon" title="Wiki gardener — review drafted pages" aria-label="Wiki gardener${gardenerPending > 0 ? ` (${gardenerPending} pending)` : ""}">🌱${gardenerPending > 0 ? `<span class="wiki-gardener-badge">${gardenerPending}</span>` : ""}</a>`
     : "";
   // The issue board's link. Rendered hidden for every named wiki, because the
   // page does not read the index: `setPagesData` (wiki-browser.ts) shows it
@@ -223,7 +223,7 @@ export async function renderWikiPage(opts?: {
   // shows it.
   const boardLink =
     selected && !unknownWiki && !envOverride
-      ? `<a href="/wiki/issues?wiki=${escAttr(encodeURIComponent(selected))}" id="wikiBoardLink" class="wiki-gardener-icon wiki-board-icon" title="Issue board — every key and whether a plan covers it" aria-label="Issue board" hidden>▤</a>`
+      ? `<a href="/wiki/issues?wiki=${escAttr(encodeURIComponent(selected))}" id="wikiBoardLink" lang="en" class="wiki-gardener-icon wiki-board-icon" title="Issue board — every key and whether a plan covers it" aria-label="Issue board" hidden>▤</a>`
       : "";
   // An unknown `?wiki=` matches no real option — render its raw name as a
   // disabled, selected placeholder so the picker and the "No wiki named X" pane
@@ -272,7 +272,7 @@ export async function renderWikiPage(opts?: {
             ? `<div class="wiki-head-top">${wikiSelector ? `<span class="wiki-count wiki-head-label">Wiki</span>${wikiSelector}` : ""}${boardLink}${gardenerLink}</div>`
             : ""
         }
-        ${tools ? `<div class="wiki-sort-row">${agentPresenceHtml("wikiPresence")}</div>` : ""}
+        ${tools ? `<div class="wiki-sort-row" lang="en">${agentPresenceHtml("wikiPresence")}</div>` : ""}
         <input type="text" id="wikiSearch" class="wiki-search" placeholder="${w.search}">
         <!-- Domain facet — un-hidden client-side only on a wiki whose pages span
              more than one domain (i.e. one with a life/ subtree). -->
@@ -335,7 +335,7 @@ export async function renderWikiPage(opts?: {
         <div class="wiki-active-options" id="wikiActiveOptions" hidden></div>
         <!-- «Felles: N changed» — painted by the client on a wiki that offers
              ⇪ Felles, after the page has rendered (wiki-felles-publish.ts). -->
-        <div class="wiki-felles-sync" id="wikiFellesSync" aria-live="polite" hidden></div>
+        <div class="wiki-felles-sync" id="wikiFellesSync" lang="en" aria-live="polite" hidden></div>
         <!-- A bucket-mirrored wiki whose copy is stale — painted from the
              listing's \`mirror\` field (wiki-mirror-status.ts). -->
         ${mirrorStatusSlotHtml()}
@@ -365,7 +365,7 @@ export async function renderWikiPage(opts?: {
            measures the tab's list alone. -->
       <div class="wiki-rail-tabs" id="wikiRailTabs" hidden></div>
       <div class="wiki-list" id="wikiList"></div>
-      <div class="wiki-coverage-foot" id="wikiCoverageFoot" style="display:none"></div>
+      <div class="wiki-coverage-foot" id="wikiCoverageFoot" lang="en" style="display:none"></div>
       <div class="wiki-rail-resizer" id="wikiRailResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${w.resizeList}" title="${w.resizeHow}"></div>
     </div>
 
@@ -384,15 +384,15 @@ export async function renderWikiPage(opts?: {
       <div class="wiki-conn-strip" id="wikiConnStrip">
         <button class="wiki-pane-btn" type="button" data-pane-toggle="right" title="${w.showConnections}">${SVG_EXPAND}</button>
         <button class="wiki-pane-btn" type="button" data-pane-open="conn" title="${w.connections}">${SVG_CONN}</button>
-        <button class="wiki-pane-btn" type="button" data-pane-open="ask" title="Ask">${SVG_ASK}</button>
-        <button class="wiki-pane-btn" type="button" data-pane-open="explained" hidden title="Explained">${SVG_EXPLAINED}</button>
+        <button class="wiki-pane-btn" type="button" data-pane-open="ask" lang="en" title="Ask">${SVG_ASK}</button>
+        <button class="wiki-pane-btn" type="button" data-pane-open="explained" lang="en" hidden title="Explained">${SVG_EXPLAINED}</button>
         <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="${w.focus}">${SVG_FOCUS}</button>
       </div>
       <div class="wiki-conn-tabs">
         <button class="wiki-conn-tab active" data-conntab="conn" title="${w.connections}">${SVG_CONN}<span class="wiki-sr-only">${w.connections}</span></button>
-        <button class="wiki-conn-tab" data-conntab="stale" title="${STALE_TAB_TITLE}">${SVG_STALE}<span class="wiki-sr-only">Stale</span><span class="wiki-stale-count" id="wikiStaleCount"></span></button>
-        <button class="wiki-conn-tab" data-conntab="ask" title="Ask this wiki">${SVG_ASK}<span class="wiki-sr-only">Ask</span></button>
-        <button class="wiki-conn-tab" data-conntab="explained" hidden title="Explained: the passages explained on this page, newest first">${SVG_EXPLAINED}<span class="wiki-sr-only">Explained</span></button>
+        <button class="wiki-conn-tab" data-conntab="stale" lang="en" title="${STALE_TAB_TITLE}">${SVG_STALE}<span class="wiki-sr-only">Stale</span><span class="wiki-stale-count" id="wikiStaleCount"></span></button>
+        <button class="wiki-conn-tab" data-conntab="ask" lang="en" title="Ask this wiki">${SVG_ASK}<span class="wiki-sr-only">Ask</span></button>
+        <button class="wiki-conn-tab" data-conntab="explained" lang="en" hidden title="Explained: the passages explained on this page, newest first">${SVG_EXPLAINED}<span class="wiki-sr-only">Explained</span></button>
         <div class="wiki-conn-tools">
           <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="${w.focus}">${SVG_FOCUS}</button>
           <button class="wiki-pane-btn" type="button" data-pane-toggle="right" aria-pressed="false" title="${w.hideConnections}">${SVG_COLLAPSE}</button>
@@ -401,10 +401,10 @@ export async function renderWikiPage(opts?: {
       <div class="wiki-conn-body" id="connBody">
         ${opts?.startSide ? "" : `<div class="wiki-conn-empty">${w.selectPage}</div>`}
       </div>
-      <div class="wiki-conn-body wiki-stale-body" id="staleBody" style="display:none">
+      <div class="wiki-conn-body wiki-stale-body" id="staleBody" lang="en" style="display:none">
         <div class="wiki-conn-empty">Select a page to see what may be stale.</div>
       </div>
-      <div class="wiki-conn-body wiki-ask-body" id="askBody" style="display:none">
+      <div class="wiki-conn-body wiki-ask-body" id="askBody" lang="en" style="display:none">
         <div class="wiki-ask-compose">
           <textarea class="wiki-ask-input" id="wikiAskInput" rows="2" placeholder="${readonlyWiki ? escHtml(wikiReadonlyInputPlaceholder(modelWiki)) : "Ask this wiki…"}"${readonlyWiki ? " disabled" : ""}></textarea>
           <div class="wiki-ask-actions">

@@ -539,6 +539,8 @@ export const E2E_PORTS = {
   "day-page": 3493,
   // The words around a Norwegian and an English wiki, for a teammate.
   "wiki-norwegian-frame": 3470,
+  // The owner's English tools on a Norwegian wiki.
+  "wiki-norwegian-tools": 3483,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;
