@@ -4,15 +4,16 @@
  * before and after.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BotConfig, ConnectorType } from "../bots/config.ts";
 import { ResearchMcpServer } from "../research/mcp-server.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { allEnded } from "../utils/abort.ts";
 import { __testing as toolCache, loadToolsForBot, loadToolsForCheck } from "./connectors/openai-compat-tools.ts";
 import type { RawMcpServerEntry } from "./mcp-config-utils.ts";
-import { __resetMcpShortLivedForTest, stopMcpShortLived } from "./mcp-short-lived.ts";
+import { __resetMcpShortLivedForTest, onlyZombies, stopMcpShortLived } from "./mcp-short-lived.ts";
 import { pingMcpServer } from "./mcp-status.ts";
 import { callTool, disconnectAll } from "./mcp-tool-caller.ts";
 
@@ -63,6 +64,7 @@ const asked: string[] = [];
 let slow: () => Promise<unknown> = () => Bun.sleep(250);
 const open = (path: string) => sessions.get(path)?.size ?? 0;
 let streams = 0;
+let opened = 0;
 const encoder = new TextEncoder();
 const sse = new Map<string, ReadableStreamDefaultController>();
 const answer = (msg: { id?: number; method: string }, path: string) => ({
@@ -74,7 +76,7 @@ const answer = (msg: { id?: number; method: string }, path: string) => ({
 const stub = Bun.serve({
   port: 0, hostname: "127.0.0.1", idleTimeout: 0,
   async fetch(req) {
-    const path = new URL(req.url).pathname;
+    const { pathname: path, searchParams } = new URL(req.url);
     keys.push(req.headers.get("x-key"));
     if (path === "/keyed" && req.headers.get("x-key") !== "riktig") return new Response("no", { status: 401 });
     if (path === "/sse" || path === "/messages") {
@@ -82,20 +84,26 @@ const stub = Bun.serve({
       if (req.method === "GET") {
         const id = crypto.randomUUID();
         streams++;
+        opened++;
         return new Response(new ReadableStream({
           start(c) {
             sse.set(id, c);
-            c.enqueue(encoder.encode(`event: endpoint\ndata: /messages?id=${id}\n\n`));
+            c.enqueue(encoder.encode(`event: endpoint\ndata: /messages?id=${id}${searchParams.has("mute") ? "&mute" : ""}\n\n`));
           },
           cancel() { streams--; },
         }), { headers: { "content-type": "text/event-stream" } });
       }
-      const to = sse.get(new URL(req.url).searchParams.get("id") ?? "");
-      if (!to) return new Response(null, { status: 405 });
+      const to = sse.get(searchParams.get("id") ?? "");
+      if (!to) {
+        await Bun.sleep(Number(searchParams.get("late") ?? 0));
+        return new Response("<p>", { status: Number(searchParams.get("refuses") ?? 405), headers: { "content-type": "text/html" } });
+      }
       const msg = (await req.json()) as { id?: number; method: string };
+      if (searchParams.has("mute") && msg.method === "tools/list") return new Response(null, { status: 202 });
       if (msg.id !== undefined) to.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(answer(msg, path))}\n\n`));
       return new Response(null, { status: 202 });
     }
+    if (path === "/gone") return new Response("no such page", { status: 404 });
     const held = sessions.get(path) ?? new Set<string>();
     sessions.set(path, held);
     const id = req.headers.get("mcp-session-id");
@@ -110,6 +118,7 @@ const stub = Bun.serve({
       held.add(headers["mcp-session-id"]);
       if (path === "/slow") await slow();
     }
+    if (path === "/listless" && msg.method === "tools/list") return new Response("no such page", { status: 404 });
     if (path === "/mute" && msg.method === "tools/list") await Bun.sleep(10_000);
     return Response.json(answer(msg, path), { headers });
   },
@@ -212,6 +221,37 @@ describe("a check leaves nothing behind", () => {
   }, 10_000);
 });
 
+describe("dead processes that nobody collects", () => {
+  test("only a group with nothing but dead processes counts as gone", () => {
+    const proc = join(dir, "proc");
+    const stat = (pid: string, line: string) => {
+      mkdirSync(join(proc, pid), { recursive: true });
+      writeFileSync(join(proc, pid, "stat"), line);
+    };
+    stat("11", "11 (sh) Z 1 10 10 0 -1");
+    stat("12", "12 (a) S 1 (b) X 1 50 50 0 -1");
+    stat("20", "20 (bun) S 1 20 20 0 -1");
+    stat("21", "21 (sh) Z 20 20 20 0 -1");
+    stat("self", "30 (x) Z 1 30 30 0 -1");
+    mkdirSync(join(proc, "40")); // ended while it was read
+    expect([10, 50, 20, 30, 40].map((group) => onlyZombies(group, proc))).toEqual([true, true, false, false, false]);
+    expect(onlyZombies(10, join(dir, "none"))).toBe(false);
+  });
+
+  // As in the image, where muninn is process 1 and collects nobody's orphans.
+  test.if(process.platform === "linux")("a server that leaves one behind is closed at once", async () => {
+    const file = join(dir, "p-zombie");
+    const script = `use POSIX; if (!fork) { exit 0 } POSIX::setsid(); open(F, ">>", "${file}"); print F "$$\n"; close F; sleep 60`;
+    const entry = { command: "/bin/sh", args: ["-c", `echo $$ > '${file}'; perl -e '${script}' > /dev/null & sleep 0.3`] };
+    const { signal } = new AbortController();
+    await expect(pingMcpServer(entry, dir, 5_000, "claude-cli", 1_000, signal)).rejects.toThrow();
+    const start = performance.now();
+    await allEnded(signal);
+    expect(performance.now() - start).toBeLessThan(CLOSE_STEP_MS);
+    expect(() => process.kill(-pids(file)[0]!, 0)).not.toThrow(); // the dead one is still there
+  });
+});
+
 test("a stop ends what runs, a turn's connection excepted, resolves when all is closed, and opens nothing more", async () => {
   const file = join(dir, "p-stop");
   const b = bot("stopper", { h: http("/kept") });
@@ -261,6 +301,38 @@ describe("a server is reached as the bot's connector reaches it", () => {
     expect(streams).toBe(0);
     expect(await ping(entry, "openai-compat")).not.toBe("ok");
     expect(await ping({ ...entry, url: url("/open") }, "openai-compat")).toBe("ok");
+  });
+
+  test("`http` to a server that speaks only SSE: the Claude connectors go on with SSE, as Claude Code does", async () => {
+    const headers = { "x-key": "riktig" };
+    const entry = http("/sse", { headers });
+    for (const c of CONNECTORS.slice(0, 3)) expect(await ping(entry, c), String(c)).toBe("ok");
+    opened = 0;
+    for (const c of ["copilot-sdk", "openai-compat"] as const) expect(await ping(entry, c), c).not.toBe("ok");
+    for (const status of [200, 401, 403, 429, 500, 503]) expect(await ping(http(`/sse?refuses=${status}`, { headers }), "claude-sdk"), String(status)).toContain("Streamable HTTP error");
+    expect(opened).toBe(0);
+    for (const status of [400, 404, 410, 499]) expect(await ping(http(`/sse?refuses=${status}`, { headers }), "claude-sdk"), String(status)).toBe("ok");
+    // Neither way works: the first answer is the reason. A server that was reached is not tried again.
+    expect(await ping(http("/gone"), "claude-cli")).toContain("no such page");
+    expect(await ping(http("/listless"), "claude-cli")).toContain("no such page");
+    expect(asked.filter((a) => a === "/listless initialize")).toHaveLength(1);
+    await until(() => streams === 0, 1_000);
+    expect(streams).toBe(0);
+  });
+
+  test("both ways together have the one time limit, and the second's own failure is told", async () => {
+    const start = performance.now();
+    const entry = http("/sse?late=250&mute", { headers: { "x-key": "riktig" } });
+    await expect(pingMcpServer(entry, dir, 400, "claude-cli")).rejects.toThrow(/timed out/);
+    expect(performance.now() - start).toBeLessThan(600);
+  });
+
+  test("`streamable-http` is a type of the Claude CLI's only", async () => {
+    const entry = { type: "streamable-http", url: url("/open") };
+    expect(await ping(entry, "claude-cli")).toBe("ok");
+    expect(await ping({ type: "streamable-http", url: url("/sse"), headers: { "x-key": "riktig" } }, "claude-cli")).toBe("ok");
+    for (const c of ["claude-sdk", "copilot-sdk", "openai-compat"] as const) expect(await ping(entry, c), c).toContain("missing command");
+    for (const rest of [{ type: "streamableHttp" }, { type: undefined }]) expect(await ping({ ...entry, ...rest }, "claude-cli")).toContain("missing command");
   });
 
   test("the Claude connectors fill in ${NAME} and ${NAME:-default}; the others send the text as it is", async () => {

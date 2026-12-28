@@ -19,7 +19,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { askOnce, NoAnswerError } from "../ai/connectors/openai-compat-check.ts";
+import { askOnce, NoAnswerError, TokenRefusedError } from "../ai/connectors/openai-compat-check.ts";
 import { asksAgain } from "../ai/connectors/openai-compat-retry.ts";
 import { loadToolsForCheck } from "../ai/connectors/openai-compat-tools.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
@@ -213,7 +213,8 @@ function chatModelCheck(config: Config, bot: BotConfig): Check {
       else if (tools.failedServers.length > 0) check.note = `Tools were not sent: ${tools.failedServers.join(", ")} could not be reached.`;
       const offered = tools ?? { openaiTools: [], toolServerMap: new Map(), failedServers: [] };
       return ok(await askOnce(PROMPT, config, bot, bot.persona, offered, modelMs, signal).catch((err) => {
-        if (asksAgain(err)) check.note = ["This was one try; a chat turn tries again after this failure.", check.note].filter(Boolean).join(" ");
+        const again = err instanceof TokenRefusedError ? "with a new token" : asksAgain(err) && "after this failure";
+        if (again) check.note = [`This was one try; a chat turn tries again ${again}.`, check.note].filter(Boolean).join(" ");
         throw err;
       }));
     },

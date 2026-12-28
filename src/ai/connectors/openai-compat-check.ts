@@ -8,11 +8,14 @@ import type { LoadedTools } from "./openai-compat-tools.ts";
 /** The model replied, but with nothing a turn could use. `message` is fixed text; `cause` says what came instead. */
 export class NoAnswerError extends Error {}
 
+/** The service refused a token that a turn would replace and try again with. The token is dropped; `cause` is the refusal. */
+export class TokenRefusedError extends Error {}
+
 /**
  * The first request of a chat turn, sent once: no retry, no second request, no
  * tool run. `timeoutMs` covers the login and the request. Resolves to a sentence
  * on what the answer was; rejects with the request's own error, or with a
- * {@link NoAnswerError}.
+ * {@link NoAnswerError} or a {@link TokenRefusedError}.
  */
 export async function askOnce(
   prompt: string,
@@ -30,7 +33,10 @@ export async function askOnce(
   const mustAnswer = settings.maxToolTurns === 1 && openaiTools.length > 0;
   const body = requestBody(settings, buildInitialMessages(prompt, systemPrompt, failedServers), openaiTools, mustAnswer);
   const headers = await withTimeLimit(settings.authorizer, stop, timeoutMs).headers();
-  const result = await doStreamRequest(settings.url, headers, body, timeoutMs, settings.model, botConfig, undefined, stop);
+  const result = await doStreamRequest(settings.url, headers, body, timeoutMs, settings.model, botConfig, undefined, stop).catch((err) => {
+    if (settings.authorizer.refreshAfterFailure(err)) throw new TokenRefusedError("the token was refused and dropped", { cause: err });
+    throw err;
+  });
 
   const problem = result.toolCalls.length > 0 ? callProblem(result, toolServerMap, mustAnswer) : textProblem(result);
   if (problem) {

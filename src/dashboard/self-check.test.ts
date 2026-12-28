@@ -73,7 +73,7 @@ for (const [name, end] of Object.entries(BREAKS)) {
   STREAMS[`call_${name}`] = [{ choices: [call("t0", "{}")] }, end];
 }
 
-/** Answers by model id: `ok-*`, `missing-*` (404), `denied-*` (401), `hang-*`, {@link STREAMS}, `status-<n>-<Retry-After>`,
+/** Answers by model id: `ok-*`, `missing-*` (404), `denied-*` (401), `google-*` (401 on an old token), `hang-*`, {@link STREAMS}, `status-<n>-<Retry-After>`,
  *  and three that refuse a part of the request. */
 async function modelAnswer(req: Request, streaming: boolean): Promise<Response> {
   const body = (await req.json()) as ModelRequest;
@@ -83,6 +83,7 @@ async function modelAnswer(req: Request, streaming: boolean): Promise<Response> 
   const kind = model.split("/").at(-1)!.split("-")[0];
   if (kind === "missing") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 404 });
   if (kind === "denied") return Response.json({ error: { message: `bad key ${TOKEN}` } }, { status: 401 });
+  if (kind === "google" && req.headers.get("authorization") !== `Bearer ${googleToken}`) return Response.json({}, { status: 401 });
   if (kind === "busy") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 429 });
   if (kind === "hang") return hang();
   if (kind === "slow") await Bun.sleep(500);
@@ -146,6 +147,8 @@ const refusedUrl = `http://127.0.0.1:${closed.port}/mcp`;
 closed.stop(true);
 
 const realFetch = globalThis.fetch;
+/** What the metadata server hands out; `google-*` models accept no other. */
+let googleToken = TOKEN;
 
 // ── The instance ─────────────────────────────────────────────────────────────
 
@@ -205,7 +208,8 @@ async function check(): Promise<{ result: SelfCheckResult; text: string; item: (
 beforeAll(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.includes("metadata.google.internal")) return Response.json({ access_token: TOKEN, expires_in: 3600 });
+    if (url.includes("metadata.google.internal")) return Response.json({ access_token: googleToken, expires_in: 3600 });
+    if (url.includes("aiplatform.googleapis.com") && String(init?.body).includes('"stream":true')) return realFetch(`${base}/v1/chat/completions`, init);
     if (url.includes("aiplatform.googleapis.com")) return realFetch(`${base}/helper`, init);
     return realFetch(input, init);
   }) as typeof fetch;
@@ -438,15 +442,16 @@ describe("the mcp-server item", () => {
 
   test("a stop ends a running check without an error line, and refuses a new one", async () => {
     __resetSelfCheckForTest({ modelMs: 600, mcpMs: 5_000 });
-    __resetMcpShortLivedForTest(50); // each step of closing a server that never answers
+    __resetMcpShortLivedForTest(600); // the close waits this long for a server that never answers
     instance({ alfa: { model: "ok-chat", mcp: { henger: { type: "http", url: `${base}/mcp-hang` } } } });
     const running = check();
     for (let i = 0; i < 100 && hung.length === 0; i++) await Bun.sleep(10);
     const start = performance.now();
     const stopped = stopSelfCheck();
     expect((await running).item("mcp-server", "alfa/henger").status).toBe("failed");
-    expect(performance.now() - start).toBeLessThan(1_000);
+    expect(performance.now() - start).toBeLessThan(400);
     await stopped;
+    expect(performance.now() - start).toBeGreaterThan(550); // the close did hang, and only the stop waited for it
     expect(ownLogs()).toEqual([]);
     calls.length = 0;
     expect((await app().request("/api/self-check")).status).toBe(500);
@@ -545,6 +550,30 @@ describe("the chat-model item", () => {
     await ask("ok-chat");
     mcpUp = true;
     expect((await loadToolsForBot(discoverAllBots()[0]!)).openaiTools).toHaveLength(2);
+  });
+
+  test("a Google token the service refuses is dropped, so the next check has a new one", async () => {
+    const config = { baseUrl: `https://europe-north1-aiplatform.googleapis.com/v1/projects/${PROJECT}/locations/europe-north1/endpoints/openapi` };
+    const old = async () => {
+      vertexTokens.invalidate((await vertexTokens.acquire()).generation);
+      googleToken = "gammelt";
+      await vertexTokens.acquire();
+      googleToken = "nytt";
+    };
+    const refused = "The service refused the credential or the caller (HTTP 401).";
+    try {
+      await old();
+      const checks = [];
+      for (let i = 0; i < 2; i++) checks.push({ ...(await ask("google-chat", { config })), sent: requests.map((r) => r.credential) });
+      expect(checks.map((c) => [c.status, c.sent])).toEqual([["failed", ["Bearer gammelt"]], ["ok", ["Bearer nytt"]]]);
+      expect(checks[0]!.detail).toBe(`${refused} This was one try; a chat turn tries again with a new token.`);
+      await old();
+      expect(await turn()).toEqual({ answer: "OK", requests: 2 }); // what the sentence says of a turn
+      // A static key is not dropped, and a turn does not try it again.
+      expect((await ask("denied-chat")).detail).toBe(refused);
+    } finally {
+      googleToken = TOKEN;
+    }
   });
 
   test("a 429 names the limit, and a full resource name is cut to its last part", async () => {

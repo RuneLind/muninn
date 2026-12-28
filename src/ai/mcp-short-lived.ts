@@ -5,6 +5,7 @@
  * (`mcp-tool-caller.ts`) and are never touched here.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -21,7 +22,8 @@ const CLOSE_STEP_MS = 2_000;
 let closeStepMs = CLOSE_STEP_MS;
 
 type StdioTarget = { command: string; args: string[]; env: Record<string, string>; cwd: string };
-type HttpTarget = { url: URL; sse: boolean; headers: Record<string, string> };
+/** `orSse`: SSE is tried where HTTP is refused. */
+type HttpTarget = { url: URL; sse: boolean; orSse: boolean; headers: Record<string, string> };
 export type McpTarget = StdioTarget | HttpTarget;
 
 /** `${NAME}` and `${NAME:-default}`; a name with no value and no default stays as written. */
@@ -33,18 +35,21 @@ const fillInAll = (map: Record<string, string> | undefined) =>
 /**
  * How a bot's connector reaches a `.mcp.json` entry. The Claude ones (measured
  * with CLI 2.1.353 and the Agent SDK) fill in variables and start every stdio
- * server in the bot folder; `openai-compat` sends no headers and speaks
- * Streamable HTTP to `sse` entries too. Throws on an entry with no url or command.
+ * server in the bot folder, and go from HTTP to SSE ({@link refusesHttp}, 2.1.358 and the SDK's 2.1.352);
+ * the CLI alone knows `streamable-http`, which the other connectors' own code
+ * drops. `openai-compat` sends no headers and speaks Streamable HTTP to `sse`
+ * entries too. Throws on an entry with no url or command.
  */
 export function mcpTarget(raw: RawMcpServerEntry, botDir: string, connector: ConnectorType = "claude-cli"): McpTarget {
   const claude = connector === "claude-cli" || connector === "claude-sdk";
   const entry = claude
     ? { ...raw, url: raw.url && fillIn(raw.url), command: raw.command && fillIn(raw.command), args: raw.args?.map(fillIn), env: fillInAll(raw.env), headers: fillInAll(raw.headers) }
     : raw;
-  if (entry.type === "http" || entry.type === "sse") {
+  const http = entry.type === "http" || (connector === "claude-cli" && entry.type === "streamable-http");
+  if (http || entry.type === "sse") {
     if (!entry.url) throw new Error(`missing url for ${entry.type}`);
     const bare = connector === "openai-compat";
-    return { url: new URL(entry.url), sse: entry.type === "sse" && !bare, headers: bare ? {} : entry.headers ?? {} };
+    return { url: new URL(entry.url), sse: !http && !bare, orSse: http && claude, headers: bare ? {} : entry.headers ?? {} };
   }
   if (!entry.command) throw new Error("missing command");
   return {
@@ -52,6 +57,34 @@ export function mcpTarget(raw: RawMcpServerEntry, botDir: string, connector: Con
     env: { ...process.env, HUGINN_TRACE_DEFAULT: "1", ...entry.env } as Record<string, string>,
     cwd: claude ? botDir : resolveBotCwd(entry.cwd, botDir),
   };
+}
+
+/**
+ * Linux: whether all that is left of a process group is dead and not collected.
+ * In the image muninn is process 1 with no init, and collects no orphans, so
+ * such a group answers signals for good.
+ */
+export function onlyZombies(group: number, proc = "/proc"): boolean {
+  let found = false;
+  try {
+    for (const pid of readdirSync(proc)) {
+      if (!/^\d+$/.test(pid)) continue;
+      let stat = "";
+      try {
+        stat = readFileSync(`${proc}/${pid}/stat`, "utf8");
+      } catch {
+        continue; // it ended meanwhile
+      }
+      // `pid (name) state parent group …`, and the name may hold anything.
+      const [state, , pgrp] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (Number(pgrp) !== group) continue;
+      if (state !== "Z" && state !== "X") return false;
+      found = true;
+    }
+  } catch {
+    return false; // no /proc here
+  }
+  return found;
 }
 
 async function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
@@ -116,18 +149,19 @@ class GroupStdioTransport implements Transport {
     this.child!.stdin!.write(serializeMessage(message));
   }
 
-  /** Signal the group (0 only looks). False, and the group forgotten, when nobody is left in it. */
+  /** Signal the group (0 only looks). False, and the group forgotten, when nobody alive is left in it. */
   private signal(sig: NodeJS.Signals | 0): boolean {
     if (this.group === undefined) return false;
     try {
-      return process.kill(-this.group, sig);
+      process.kill(-this.group, sig);
+      if (!onlyZombies(this.group)) return true;
     } catch (err) {
       // macOS: the last ones are dead and not yet collected, so the number is still taken.
       if ((err as { code?: string }).code === "EPERM") return true;
-      this.group = undefined;
-      this.untrack();
-      return false;
     }
+    this.group = undefined;
+    this.untrack();
+    return false;
   }
 
   private async gone(): Promise<boolean> {
@@ -172,17 +206,38 @@ async function endSession(target: HttpTarget, transport: StreamableHTTPClientTra
 const live = new Map<() => void, Promise<void>>();
 let stopping = false;
 
+type Use<T> = (client: Client, limit: (ms: number) => void) => Promise<T>;
+
+/** The answers after which Claude Code tries SSE: every 4xx but these three (21 of the statuses 400 to 503 measured). */
+function refusesHttp(err: unknown): boolean {
+  const { code } = err as { code?: unknown };
+  return typeof code === "number" && code >= 400 && code < 500 && ![401, 403, 429].includes(code);
+}
+
 /**
  * Connect, run `use`, close. Rejects when `timeoutMs` has passed; `use` may ask
  * for a new limit from now. `signal` ends it too. The close is not awaited: it
  * can take some seconds, and is noted under `signal` (`runsOn`).
  */
-export async function withMcpServer<T>(
-  target: McpTarget,
-  timeoutMs: number,
-  use: (client: Client, limit: (ms: number) => void) => Promise<T>,
-  signal?: AbortSignal,
-): Promise<T> {
+export async function withMcpServer<T>(target: McpTarget, timeoutMs: number, use: Use<T>, signal?: AbortSignal): Promise<T> {
+  const start = performance.now();
+  let connected = false;
+  const used: Use<T> = (client, limit) => {
+    connected = true;
+    return use(client, limit);
+  };
+  try {
+    return await onConnection(target, timeoutMs, used, signal);
+  } catch (err) {
+    if (connected || !("url" in target) || !target.orSse || !refusesHttp(err)) throw err;
+    const left = Math.round(timeoutMs - (performance.now() - start));
+    return await onConnection({ ...target, sse: true }, left, used, signal).catch((sseErr) => {
+      throw connected ? sseErr : err;
+    });
+  }
+}
+
+async function onConnection<T>(target: McpTarget, timeoutMs: number, use: Use<T>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
   if (stopping) throw new Error("muninn is shutting down");
   const client = new Client({ name: "muninn-self-check", version: "1.0.0" }, { capabilities: {} });
