@@ -131,6 +131,9 @@ export function connectorPanelStyles(): string {
       border-radius: 12px;
       width: 90vw;
       max-width: 480px;
+      max-height: calc(100% - 24px);
+      display: flex;
+      flex-direction: column;
       padding: 0;
     }
     .connector-modal-header {
@@ -150,8 +153,10 @@ export function connectorPanelStyles(): string {
       padding: 4px 8px;
     }
     .connector-modal-close:hover { color: var(--text-primary); }
+    /* The fields scroll between the title and the buttons where the screen is low. */
     .connector-modal-body {
       padding: 16px 20px;
+      overflow-y: auto;
     }
     .connector-form-group {
       margin-bottom: 12px;

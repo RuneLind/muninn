@@ -206,7 +206,10 @@ export async function renderModelsPage(): Promise<string> {
     }
     .btn-sync:hover { border-color: var(--accent); color: var(--text-primary); }
     .btn-sync:disabled { opacity: 0.5; cursor: default; }
-    .sync-head-actions { display: flex; gap: 8px; align-items: center; }
+    .sync-head-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+    @media (max-width: 500px) {
+      .lc-head.lc-head-actions { flex-wrap: wrap; row-gap: 6px; }
+    }
     ${wholeOnPhone(".bc-fval code, .lc-wiki")}
     .sync-out {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-dim);

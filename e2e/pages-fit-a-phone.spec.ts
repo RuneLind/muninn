@@ -110,7 +110,7 @@ const CASES: Case[] = [
   { url: "/benchmark/runs/r1", kinds: 25, rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
   { url: "/benchmark/cells/live/t1", kinds: 11, rows: ".lw-row", margin: [24, ".bench-container > *"] },
   { url: "/mcp-debug", kinds: 17, rows: ".mcp-layout", margin: [344, ".right-panel > *"], then: tools },
-  { url: "/", kinds: 24, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip" },
+  { url: "/", kinds: 24, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip", then: (page) => page.locator("#graph-controls").evaluate((e: HTMLDetailsElement) => { e.open = true; }) },
   { url: "/chat", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
 ];
 async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" | "then">): Promise<void> {
@@ -142,7 +142,7 @@ for (const c of CASES) {
     const after = await wide();
     for (const [width, there] of seen) for (const kind in before) {
       const all = Math.min(before[kind]!, after[kind] ?? 0), left = there[kind] ?? 0;
-      if (left < all) faults.push(`${width} px: ${all - left} of ${all} ${kind} are gone`);
+      if (left < all) faults.push(`${width} px: ${all - left} of ${all} ${kind} are gone or cut`);
     }
     expect(faults).toEqual([]);
   });

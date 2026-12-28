@@ -301,9 +301,56 @@ test("Graph is as large as its place, also when the phone is turned, and its las
     await size(page, width, height);
     await expect.poll(async () => { const [drawing, box] = await place(); return drawing === box && drawing!.startsWith(`${width} `) ? "" : `${drawing} in ${box}`; }, { message: `${width} × ${height}` }).toBe("");
   }
+  await page.locator("#graph-controls > summary").click();
   await size(page, 844, 390);
   await wheel(page, ".graph-controls", 2500);
   await expect.poll(() => page.locator(".cat-chip").last().evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 6, r.top + r.height / 2)) && r.bottom <= innerHeight; })).toBe(true);
+});
+
+test("Graph's controls are folded on an upright phone, or they lie over its nodes, and say what is chosen; on a wide screen they are open", async ({ page }) => {
+  await size(page, 390);
+  await page.goto("/graph?collection=harbour");
+  await expect(page.locator(".cat-chip")).toHaveCount(11);
+  // A hundred places where the graph puts its nodes: it keeps 60 px free at each side.
+  expect(await page.locator("#graph-canvas").evaluate((e) => {
+    const { left, top, width, height } = e.getBoundingClientRect(), at = (i: number, all: number) => 60 + (i * (all - 120)) / 9;
+    return Array.from({ length: 100 }, (_, i) => document.elementFromPoint(left + at(i % 10, width), top + at(Math.floor(i / 10), height))).filter((x) => x?.localName === "canvas").length;
+  }), "nodes one can press").toBeGreaterThanOrEqual(95);
+  const button = page.locator("#graph-controls > summary"), says = (what: string) => expect(button).toHaveText(what, { useInnerText: true });
+  await says("Controls · harbour");
+  await button.click();
+  await says("Controls");
+  await page.locator(".cat-chip").first().click();
+  await button.click();
+  await says("Controls · harbour · filtered");
+  await button.click();
+  await page.locator(".cat-chip").first().click();
+  await page.locator("#search-input").fill("crane");
+  await button.click();
+  await says("Controls · harbour · filtered");
+  await page.keyboard.press("Escape"); // It empties the search, also when that is folded away.
+  await says("Controls · harbour");
+  await size(page, 1280);
+  await page.reload();
+  await expect(page.locator(".cat-chip").first()).toBeVisible();
+  await says("Controls");
+});
+
+test("the dialog for a connector is no higher than a phone: its × and «Save» are in sight, and its fields scroll", async ({ page }) => {
+  await page.goto("/status#connectors");
+  await page.locator(".connector-card").first().waitFor();
+  const body = page.locator(".connector-modal-body"), last = page.locator("#connectorTimeout");
+  for (const [width, height, scrolls] of [[390, 664, true], [320, 568, true], [844, 390, true], [1280, 900, false]] as const) {
+    await size(page, width, height);
+    await page.evaluate(() => (window as unknown as { openConnectorModal: () => void }).openConnectorModal());
+    const at = `${width} × ${height}`;
+    for (const part of [".connector-modal-close", ".connector-modal-header h3", ".connector-modal-body label", ".connector-modal-footer .primary"]) expect(await inSight(page, part), `${at}: ${part}`).toBe(true);
+    // From the second time on it was closed at its end.
+    expect(await body.evaluate((e: HTMLElement) => ({ from: e.scrollTop, scrolls: e.scrollHeight > e.clientHeight, whole: e.offsetWidth === e.parentElement!.clientWidth })), at).toEqual({ from: 0, scrolls, whole: true });
+    await last.focus();
+    expect(await last.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.top + 1, r.bottom - 1].every((y) => document.elementFromPoint(r.left + 9, y) === e); }), `${at}: the last field`).toBe(true);
+    await page.locator(".connector-modal-close").click();
+  }
 });
 
 test("Graph's closed panel takes no focus, and the open one is no wider than the screen", async ({ page }) => {

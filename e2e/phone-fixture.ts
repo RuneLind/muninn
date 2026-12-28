@@ -284,15 +284,17 @@ export async function words(page: Page, row: string): Promise<string[][]> {
 }
 
 /**
- * Every kind of text and of control one can see, and how many of each; the menu's own apart. A kind is told by its
- * classes, one without them by the nearest box that has some. `but`: boxes that are looked for in another way.
+ * Every kind of text and of control one can see, and how many of each; the menu's own apart. A control that its card
+ * cuts does not count. A kind is told by its classes, one without them by the nearest box that has some. `but`: boxes
+ * that are looked for in another way.
  */
 export const kinds = (page: Page, but = ":not(*)") => page.evaluate((but) => {
   const count: Record<string, number> = {};
   const name = (e: Element) => e.localName + [...e.classList].filter((c) => !/^(active|open|expanded|selected|visible)$/.test(c)).map((c) => `.${c}`).join("");
   for (const e of document.querySelectorAll<HTMLElement>("body *")) {
     const says = [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
-    if (!(says || e.matches("button, a[href], input, select, textarea, summary, [onclick], [role=button]")) || e.closest(`svg, script, style, option, body > header, ${but}`)) continue;
+    const control = e.matches("button, a[href], input, select, textarea, summary, [onclick], [role=button]");
+    if (!(says || control) || e.closest(`svg, script, style, option, body > header, ${but}`)) continue;
     const r = e.getBoundingClientRect(), box = { left: 0, top: 0, right: Infinity, bottom: Infinity };
     // What stands outside a box that hides and does not scroll is not seen.
     for (let p = e.parentElement; p; p = p.parentElement) {
@@ -301,6 +303,7 @@ export const kinds = (page: Page, but = ":not(*)") => page.evaluate((but) => {
       if (/hidden|clip/.test(flow)) Object.assign(box, { left: Math.max(box.left, q.left), top: Math.max(box.top, q.top), right: Math.min(box.right, q.right), bottom: Math.min(box.bottom, q.bottom) });
     }
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.width < 2 || r.height < 2 || r.right <= box.left + 1 || r.left >= box.right - 1 || r.bottom <= box.top + 1 || r.top >= box.bottom - 1) continue;
+    if (control && (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1)) continue;
     const kind = e.id ? `#${e.id}` : e.classList.length ? name(e) : `${e.localName} in ${name(e.closest("[class]") ?? document.body)}`;
     count[kind] = (count[kind] ?? 0) + 1;
   }
