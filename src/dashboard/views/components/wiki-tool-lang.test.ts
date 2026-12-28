@@ -3,8 +3,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderWikiPage } from "../wiki-page.ts";
 import { applyDiscussFrame, discussTurnBodyParts, newTurn } from "./wiki-discuss-state.ts";
-import { effortView } from "./wiki-effort-page.ts";
+import { effortStatusHtml, effortView } from "./wiki-effort-page.ts";
+import { explainedMarkHtml } from "./wiki-explained-model.ts";
 import { traceTurnHtml } from "./wiki-key-trace-model.ts";
+import { previewAllHtml } from "./wiki-step-done.ts";
+import { themeView } from "./wiki-theme-page.ts";
 import { initialPanelState, parseDonePayload, walkthroughPanelHtml } from "./wiki-walkthrough-view.ts";
 
 const page = globalThis as { __WIKI_LANGUAGE__?: string };
@@ -63,5 +66,34 @@ describe("an owner's tools on a Norwegian wiki", () => {
     expect(read(view("zqgone"), [".wiki-ef-gone", ".wiki-ef-gone-home a", "aside div", "h1"])).toEqual(["en", "en", "en", "nb"]);
     expect(read(view("zqgone", true), [".wiki-ef-gone", ".wiki-ef-gone-home a", "aside div"])).toEqual(["nb", "nb", "nb"]);
     expect(read(view("zqold"), [".wiki-ef-gone", "[data-effort-last-active]", ".wiki-ef-foot", "aside div", ".wiki-wm-state"])).toEqual(["en", "en", "en", "en", "nb"]);
+  });
+
+  test("the mark after an explained passage is English in the page's text", () => {
+    expect(read(`<p>Zq${explainedMarkHtml("g", 2)}</p>`, [".wiki-explained-mark", "p"])).toEqual(["en", "nb"]);
+  });
+
+  test("the steps that «Remove checked steps» takes away are in the wiki's language, its own words in English", () => {
+    const html = () => `<div lang="en">${previewAllHtml({ steps: [{ key: "k", lead: "Zq", text: "Zq" }], removed: [{ line: 1, text: "Zq" }], renumbered: [], lanesRemoved: 0, blocksRemoved: 0, logNote: "", logEntry: "" } as unknown as Parameters<typeof previewAllHtml>[0])}</div>`;
+    const at = [".wiki-step-done-steps li", ".wiki-step-done-lines", ".wiki-step-done-head"];
+    expect(read(html(), at)).toEqual(["en", "en", "en"]);
+    page.__WIKI_LANGUAGE__ = "no";
+    expect(read(html(), at)).toEqual(["nb", "nb", "en"]);
+  });
+
+  test("the crumbs of a theme page: the frame's names are Norwegian, the theme map's words English", () => {
+    page.__WIKI_LANGUAGE__ = "no";
+    const now = Date.now();
+    const theme = { id: "zqa", name: "Zqa", aliases: [], oneLine: "", takeaway: "", disagreement: "", readFirst: [], hubs: [], domain: "ai", state: "active", pages: [], why: "", confidence: 0.8, next: "", related: [], daily: [], weekly: [] };
+    const map = {
+      version: 1, kind: "themes", wiki: "w", runAtMs: now, model: "zq", summary: "", themes: [], loose: [], needsYou: [], efforts: [theme],
+      retired: [{ id: "zqold", name: "Zqold", lastActive: now, weekly: [] }], coverage: { windowDays: 28, warnings: [] },
+    } as unknown as Parameters<typeof themeView>[0]["map"];
+    const view = (id: string) => themeView({ map, pages: [], id, wiki: "w", startHref: "/", hrefFor: String, effortHref: String, now }).article;
+    const [nav, home, tail] = [".wiki-ef-crumbs", ".wiki-ef-crumbs [data-effort-home]", ".wiki-ef-crumb-theme"];
+    expect(read(view("zqa"), [nav, home])).toEqual(["nb", "en"]);
+    expect(read(view("zqold"), [nav, home, tail])).toEqual(["nb", "en", "en"]);
+    expect(read(view("zqgone"), [nav, home])).toEqual(["nb", "en"]);
+    const status = (themes: boolean) => effortStatusHtml({ wiki: "w", startHref: "/", id: "zqa", themes }, "loading");
+    expect([...read(status(true), [home]), ...read(status(false), [home])]).toEqual(["en", "nb"]);
   });
 });

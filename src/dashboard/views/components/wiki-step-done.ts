@@ -449,7 +449,7 @@ export function previewAllHtml(p: PreviewAll): string {
       : "";
   return (
     `<div class="wiki-step-done-head">Remove ${n === 1 ? "this checked step" : `these ${n} checked steps`} from the page. There is no undo.</div>` +
-    `<ol class="wiki-step-done-steps">${steps}</ol>` +
+    `<ol class="wiki-step-done-steps"${ownLang()}>${steps}</ol>` +
     `<pre class="wiki-step-done-lines"${ownLang()}>${lines}</pre>${renum}${goes}` +
     `<div class="wiki-step-done-sub">${esc(p.logNote)}</div>` +
     `<pre class="wiki-step-done-log">${esc(p.logEntry)}</pre>` +

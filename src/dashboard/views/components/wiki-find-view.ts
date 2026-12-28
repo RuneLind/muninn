@@ -304,7 +304,7 @@ export function findEverywhereHtml(
       `href="${esc(everywhereHref(r.wiki, r.relPath))}">` +
       `<span class="wiki-find-title">${esc(r.title)}</span>` +
       `<span class="wiki-find-meta"><span class="wiki-find-wiki">${esc(r.wiki)}</span>` +
-      `<span class="wiki-find-type">${esc(r.type)}</span>` + // another wiki's page: not this one's words
+      `<span class="wiki-find-type">${esc(r.type)}</span>` + // English, as the section: also for this wiki's own pages in it
       `<span class="wiki-find-path">${esc(r.relPath)}</span>${findReasonChipsHtml(r)}</span>` +
       (snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "") +
       `</a>`;

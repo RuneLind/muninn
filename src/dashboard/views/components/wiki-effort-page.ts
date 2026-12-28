@@ -328,13 +328,13 @@ export function effortLinkHtml(e: { id: string; name: string }, href: (id: strin
   return `<a class="${cls}" href="${esc(href(e.id))}" data-effort-link="${esc(e.id)}">${esc(e.name)}</a>`;
 }
 
-/** `home` names the second crumb: «Efforts» on a work map, the theme's domain group on a themes map. */
-export function crumbsHtml(input: { wiki: string; startHref: string }, tail: string[], home = frameWords().tabEfforts): string {
+/** `home` names the second crumb on a themes map, in English: the theme's domain group. Without it: «Efforts». */
+export function crumbsHtml(input: { wiki: string; startHref: string }, tail: string[], home?: string): string {
   return (
     `<nav class="wiki-ef-crumbs"${ownLang()} aria-label="${frameWords().breadcrumb}">` +
     `<a class="wiki-bc-wiki" href="${esc(input.startHref)}" title="${frameWords().backToOverview}"><span aria-hidden="true">⌂</span> ${esc(input.wiki || "Wiki")}</a>` +
     '<span class="wiki-ef-sep" aria-hidden="true">›</span>' +
-    `<a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home>${esc(home)}</a>` +
+    `<a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home${home ? ' lang="en"' : ""}>${esc(home ?? frameWords().tabEfforts)}</a>` +
     tail.map((t) => `<span class="wiki-ef-sep" aria-hidden="true">›</span>${t}`).join("") +
     "</nav>"
   );

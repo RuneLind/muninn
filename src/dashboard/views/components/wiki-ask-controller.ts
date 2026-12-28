@@ -1470,7 +1470,7 @@ export function showAskAnswer(turn: AskTurn, buffer: string): void {
   }
   document.getElementById("articleWrap")!.scrollTop = 0;
   document.getElementById("connBody")!.innerHTML =
-    '<div class="wiki-conn-empty">Showing an Ask answer — sources are listed under it.</div>';
+    '<div class="wiki-conn-empty" lang="en">Showing an Ask answer — sources are listed under it.</div>';
   renderList();
 }
 

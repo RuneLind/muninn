@@ -254,7 +254,7 @@ export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts
  *  (a triple-click on its paragraph) and any `textContent` stay the page's. */
 export function explainedMarkHtml(groupId: string, turns: number): string {
   const label = `Explained: ${turns} turn${turns === 1 ? "" : "s"}. Open its card`;
-  return `<button type="button" class="wiki-explained-mark" data-reader-only data-explained-mark="${esc(groupId)}" data-turns="${turns}" aria-label="${label}" title="${label}"></button>`;
+  return `<button type="button" lang="en" class="wiki-explained-mark" data-reader-only data-explained-mark="${esc(groupId)}" data-turns="${turns}" aria-label="${label}" title="${label}"></button>`;
 }
 
 /**

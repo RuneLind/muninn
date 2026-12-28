@@ -2503,7 +2503,7 @@ function paintBootError(text: string, why: string): void {
     else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${html}</div>`;
   }
   refreshFind();
-  // A list the reader has searched in meanwhile still says that the pages are on their way.
+  // A list the reader has searched in meanwhile still says, on a Norwegian wiki, that the pages are on their way.
   if (document.querySelector("#wikiList > .wiki-conn-empty")) renderList();
 }
 

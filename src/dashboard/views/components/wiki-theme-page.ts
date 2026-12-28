@@ -310,7 +310,7 @@ function retiredThemeView<P extends ThemePageListing>(input: ThemeViewInput<P>, 
   const article =
     `<div class="wiki-effort wiki-effort-retired wiki-theme" id="wikiEffortPage" lang="en" data-effort="${esc(r.id)}" data-kind="themes">` +
     '<div class="wiki-article-head">' +
-    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme">Retired</span>'], THEMES_CRUMB) +
+    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme" lang="en">Retired</span>'], THEMES_CRUMB) +
     `<h1>${esc(r.name)}</h1>` +
     `<div class="wiki-meta-row wiki-ef-metarow">${stateHtml("retired")}` +
     `<span class="wiki-ef-meta" data-effort-last-active>${esc(last ? `last active ${last}` : "no recorded activity")}</span></div>` +

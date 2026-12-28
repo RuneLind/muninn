@@ -167,6 +167,15 @@ const select = async (p: Page) => {
 const ANSWER = `Zq.\n\n${CODE}`;
 const sse = (events: [string, object][]) => ({ contentType: "text/event-stream", body: events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join("") });
 
+const answer = async (p: Page, l: string) => {
+  await p.route("**/api/wiki/ask?*", (r) => r.fulfill(sse([["sources", { citations: [{ n: 1, title: "Zq", name: "zqplan", relPath: PLAN, snippet: "Zq." }] }], ["delta", { text: ANSWER }], ["done", { answer: ANSWER, cited: [1] }], ["end", {}]])));
+  await p.goto(at(l));
+  await p.click('[data-conntab="ask"]');
+  await p.fill("#wikiAskInput", "zq zq?");
+  await p.click("#wikiAskBtn");
+  await expect(p.locator("#askAnswerBody .fence-copy")).toBeVisible();
+};
+
 /** A tool, how to reach it, and what it must hold in English on the Norwegian wiki. */
 const TOOLS: [name: string, open: (p: Page, lang: string) => Promise<unknown>, holds: string][] = [
   ["start", async (p, l) => { await withWork(p); await p.goto(url(l)); }, "#wikiWorkCard"],
@@ -181,14 +190,8 @@ const TOOLS: [name: string, open: (p: Page, lang: string) => Promise<unknown>, h
   ["Stale", async (p, l) => { await p.goto(at(l)); await p.click('[data-conntab="stale"]'); }, "#staleBody"],
   ["Explained", async (p, l) => { await p.goto(at(l)); await p.click('[data-conntab="explained"]'); }, "#explainedBody"],
   ["the closed pane", async (p, l) => { await p.goto(at(l)); await settle(p); await p.keyboard.press("]"); }, '[data-pane-open="ask"]'],
-  ["an answer", async (p, l) => {
-    await p.route("**/api/wiki/ask?*", (r) => r.fulfill(sse([["sources", { citations: [{ n: 1, title: "Zq", name: "zqplan", relPath: PLAN, snippet: "Zq." }] }], ["delta", { text: ANSWER }], ["done", { answer: ANSWER, cited: [1] }], ["end", {}]])));
-    await p.goto(at(l));
-    await p.click('[data-conntab="ask"]');
-    await p.fill("#wikiAskInput", "zq zq?");
-    await p.click("#wikiAskBtn");
-    await expect(p.locator("#askAnswerBody .fence-copy")).toBeVisible();
-  }, "#wikiFollowupBar"],
+  ["an answer", answer, "#wikiFollowupBar"],
+  ["the links beside an answer", async (p, l) => { await answer(p, l); await p.click('[data-conntab="conn"]'); }, "#connBody .wiki-conn-empty"],
   ["the page's tools", async (p, l) => { await p.goto(at(l)); await p.locator("#wikiMoreBtn").click(); }, "#wikiFactcheckArticleBtn"],
   ["Share", async (p, l) => { await p.goto(at(l)); await p.locator("#wikiMoreBtn").click(); await p.click("#wikiShareBtn"); }, ".wiki-share"],
   ["series menu", async (p, l) => { await p.goto(url(l)); await noEfforts(p); await p.locator(".wiki-series-menu-btn").first().dispatchEvent("click"); }, ".wiki-series-menu"],
