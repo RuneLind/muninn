@@ -10,6 +10,7 @@ import type { BotConfig } from "../../bots/config.ts";
 import type { ClaudeExecResult } from "../executor.ts";
 import {
   abbreviateInput,
+  claudeOfferedTools,
   formatToolDisplayName,
   isReportIntentTool,
   extractIntentText,
@@ -264,7 +265,7 @@ export async function executePrompt(
   function handleEvent(event: SDKMessage): void {
     if (event.type === "system" && event.subtype === "init") {
       if (event.model) reportedModel = event.model;
-      if (Array.isArray(event.tools)) offeredTools = new Set(event.tools);
+      if (Array.isArray(event.tools)) offeredTools = claudeOfferedTools(event.tools);
       return;
     }
 

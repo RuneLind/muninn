@@ -69,7 +69,7 @@ function help(r: UsageReport, logged: boolean): string {
     ["How far back.", `${kept}. A time with nothing kept reads «no data», not 0. Messages in a thread its owner deleted are not counted. Weeks run from Monday to Sunday, and days are Oslo's.`],
     ["Users.", "A person who writes from two places, such as the web and Telegram, can have two user ids and then counts as two. A question on a wiki page counts here, but not as a turn."],
     ["Turns that are not seen as failed.", "A turn that ended with nothing stored: muninn was restarted in the middle of it, or a voice message could not be turned into text (not counted at all). An answer that was made but not delivered did not fail."],
-    ["Turns, day by day.", `A question just before midnight and its failure after it are on different days. On days older than the ${count(r.traceDays, "day")} a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many. A message sent on to another agent is no turn. In a thread with another agent a question counts only once the bot has answered it or failed, and of several sent before that only the last one does.`],
+    ["Turns, day by day.", `A question just before midnight and its failure after it are on different days. On days older than the ${count(r.traceDays, "day")} a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many. If muninn was started on the version that stores failed turns a day or more after its database was updated, a 0 from the days between can be false. A message sent on to another agent is no turn. In a thread with another agent a question counts only once the bot has answered it or failed, and of several sent before that only the last one does.`],
     ["Thumbs-down.", "Only the vote of the person who asked counts, and only their newest vote on an answer. A vote is deleted with its message."],
     ["Tools.", "Calls from chat and from background jobs. A chat turn that failed stores no tool calls, so the calls made in it are missing. A result counts as nothing when it is blank or only an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered, also one that found nothing and says so in another way. A tool is named only if the bot had it or it has answered, because the model can call a tool by any name."],
   ];
@@ -106,7 +106,7 @@ function thumbsSection(r: UsageReport): string {
     : v.answers.length === 0 ? `<p class="us-empty">No thumbs-down on any message that is still kept.</p>`
     : table("thumbs-down", ["Voted", "Bot", "Conversation"], v.answers.map((a, i) => {
       const day = escHtml(shortDay(noon(a.votedOn)));
-      // From the day's first vote, so a new vote renumbers none.
+      // From the day's first vote shown: a new vote renumbers none until the list is full and drops the oldest.
       const n = onDay(v.answers, a.votedOn) > 1 ? ` ${onDay(v.answers.slice(i), a.votedOn)}` : "";
       return [day, escHtml(a.botName), a.conversation === null
         ? `<span class="us-none">not in a conversation</span>`

@@ -323,7 +323,7 @@ export function streamingUiScript(): string {
 
   // Attach a lightweight thumbs-up/down control to a finalized bot message. The
   // vote persists per (message, user, source=web); clicking the active button
-  // again clears it. Capture-only — no analytics UI consumes it yet.
+  // again clears it. /usage lists the thumbs-downs.
   function attachFeedbackControls(botDiv, messageId) {
     if (!botDiv || !messageId) return;
     // A failed turn is no answer (appendMessage marks it): nothing to rate or draft from.

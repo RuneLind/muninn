@@ -77,6 +77,12 @@ export function reportClaudeText(event: any, onProgress?: StreamProgressCallback
 /** The mark a progress event carries when a subagent sent it; Claude and Copilot each name the sender. */
 export const ofSubagent = (event: any): { subagent?: true } => (event.parent_tool_use_id || event.agentId ? { subagent: true } : {});
 
+/** The tools of Claude Code's `init` event. It lists `Task` where the model is offered, and calls,
+ *  `Agent`; either name runs the same tool (CLI 2.1.358, Agent SDK 0.3.352). */
+export function claudeOfferedTools(tools: string[]): Set<string> {
+  return new Set(tools.flatMap((name) => (name === "Task" || name === "Agent" ? ["Task", "Agent"] : [name])));
+}
+
 interface TimestampedLine {
   line: string;
   timestamp: number; // performance.now()
@@ -184,7 +190,7 @@ export class StreamParser {
     } else if (type === "stream_event") {
       reportClaudeText(event, this.onProgress);
     } else if (type === "system" && event.subtype === "init" && Array.isArray(event.tools)) {
-      this.offeredTools = new Set(event.tools);
+      this.offeredTools = claudeOfferedTools(event.tools);
     }
   }
 

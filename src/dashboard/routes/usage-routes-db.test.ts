@@ -378,14 +378,30 @@ describe("what a number may claim", () => {
     const week = (n: number, users: number) => ({ day: "", startsAt: START + n * 7 * DAY, endsAt: START + (n + 1) * 7 * DAY, users });
     expect(cells(render({ users: { from: "2026-12-16", weeks: [week(-2, 0), week(-1, 12), week(0, 0)] } }), "users"))
       .toEqual(["21 Dec – 27 Dec so far|0|", "14 Dec – 20 Dec|12 since 16 Dec|", "7 Dec – 13 Dec|no data|"]);
-    // A week whose Monday is the oldest day kept is whole.
+    // A week whose Monday is the oldest day kept is whole; from Tuesday on it is not.
     expect(cells(render({ users: { from: "2026-12-14", weeks: [week(-1, 12)] } }), "users")).toEqual(["14 Dec – 20 Dec|12|"]);
+    expect(cells(render({ users: { from: "2026-12-15", weeks: [week(-1, 12)] } }), "users")).toEqual(["14 Dec – 20 Dec|12 since 15 Dec|"]);
+    // The deletion is in the middle of the first week, and the oldest row kept is from the second.
+    expect(cells(render({ messageDays: 10, users: { from: "2026-12-07", weeks: [week(-2, 5), week(-1, 12)] } }), "users"))
+      .toEqual(["14 Dec – 20 Dec|12|", "7 Dec – 13 Dec|5 partly deleted|"]);
   });
 
   test("a day the deletion has reached the middle of says so, and only that one", () => {
     const turns = { from: "2026-12-19", failedFrom: "2026-12-19", days: [day(-2, 4, 1), day(-1, 3, 0)] };
     expect(cells(render({ messageDays: 3, turns }), "turns")).toEqual(["Sun 20 Dec|3|0|", "Sat 19 Dec|4 partly deleted|1 partly deleted|"]);
     expect(cells(render({ messageDays: null, turns }), "turns")).toEqual(["Sun 20 Dec|3|0|", "Sat 19 Dec|4|1|"]);
+  });
+
+  test("every part of a table has its role, which the phone's layout would take away", () => {
+    const html = render({ tools: { from: "2026-12-21", total: 1, clean: 0, undecided: 0, tools: [{ tool: "a", botName: "b", calls: 1, failed: 1, empty: 0, unknown: 0, unjudged: 0 }] } });
+    const roles: Record<string, string> = {};
+    const table = html.split(`id="tools"`)[1]!.match(/<table.*<\/table>/s)![0];
+    for (const [, tag, attrs] of table.matchAll(/<(table|thead|tbody|tr|th|td)\b([^>]*)>/g)) {
+      const key = `${tag}${attrs!.match(/ scope="\w+"/)?.[0] ?? ""}`;
+      const role = attrs!.match(/ role="(\w+)"/)?.[1] ?? "none";
+      if (roles[key] !== role) roles[key] = `${roles[key] ?? ""}${role}`; // two different ones on one tag are joined
+    }
+    expect(roles).toEqual({ table: "table", thead: "rowgroup", tbody: "rowgroup", tr: "row", 'th scope="col"': "columnheader", 'th scope="row"': "rowheader", td: "cell" });
   });
 
   test("links on one day are numbered from the day's first vote; a day's only link is not", () => {
@@ -416,6 +432,9 @@ describe("what a number may claim", () => {
     expect(html).toContain("A result counts as nothing when it is blank or only an empty list, or has a known tool's words for finding nothing, and as failed when it has a known tool's words for that; every other result without an error counts as answered, also one that found nothing and says so in another way.");
     // In a peer agent's thread a question cut off by a restart, or still running, does not count.
     expect(html).toContain("muninn was restarted in the middle of it, or a voice message");
+    // Both limits of the failed turns: judged from the messages alone, and a 0 from before the restart.
+    expect(html).toContain("On days older than the 7 days a trace is kept, who started a failed turn is worked out from the messages alone, which can miss one or count one too many.");
+    expect(html).toContain("If muninn was started on the version that stores failed turns a day or more after its database was updated, a 0 from the days between can be false.");
     expect(html).toContain("In a thread with another agent a question counts only once the bot has answered it or failed, and of several sent before that only the last one does.");
   });
 

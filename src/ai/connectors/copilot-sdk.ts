@@ -150,6 +150,8 @@ export async function executePrompt(
   // Track tool calls for waterfall
   const toolCalls: ToolCall[] = [];
   const pendingTools = new Map<string, { name: string; startMs: number; input?: string; offered?: boolean }>();
+  /** Every tool the session has listed. Undefined until the first list has come. */
+  let listed: Set<string> | undefined;
 
   // Track usage from assistant.usage events
   let totalInputTokens = 0;
@@ -180,6 +182,13 @@ export async function executePrompt(
   // Wire up streaming events
   const unsubscribe = session.on((event: SessionEvent) => {
     switch (event.type) {
+      // Sent before the model is called; the event names only the model, so the list is read.
+      case "session.tools_updated":
+        void session.rpc.tools.getCurrentMetadata()
+          .then(({ tools }) => { if (tools) listed = new Set([...(listed ?? []), ...tools.map((t) => t.name)]); })
+          .catch((e: unknown) => log.warn("Copilot SDK gave no tool list: {error}", { botName: botConfig.name, error: loggedError(e, String(e)) }));
+        break;
+
       case "assistant.message_delta":
         onProgress?.({ type: "text_delta", text: event.data.deltaContent, ...ofSubagent(event) });
         break;
@@ -207,8 +216,8 @@ export async function executePrompt(
         const displayName = formatToolDisplayName(name);
         const startMs = performance.now();
         const input = abbreviateInput(event.data.arguments);
-        // The runtime names the server or the title of a tool it has, and of no other
-        // (measured on SDK 1.0.34's runtime with an invented name beside real ones).
+        // Only a tool the runtime has gets a server or a title, but `task`, `skill`, `sql`
+        // and the agent tools get neither (SDK 1.0.34): those are known from the list.
         const offered = event.data.mcpServerName !== undefined || event.data.toolTitle !== undefined;
         pendingTools.set(event.data.toolCallId, { name, startMs, input, offered });
         onProgress?.({ type: "tool_start", id: event.data.toolCallId, name, displayName, input, ...ofSubagent(event) });
@@ -231,7 +240,7 @@ export async function executePrompt(
             input: pending.input,
             rawResult: resultPayload,
             isError: !event.data.success,
-            offered: pending.offered,
+            offered: pending.offered || listed?.has(pending.name),
             startMs: pending.startMs,
             endMs: performance.now(),
             wallStart,

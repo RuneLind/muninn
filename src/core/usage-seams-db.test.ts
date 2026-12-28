@@ -23,6 +23,9 @@ import type { ToolCall } from "../types.ts";
 
 let sdkEvents: unknown[] = [];
 let copilotEvents: unknown[] = [];
+/** The Copilot session's own tool list: SDK 1.0.34's, with the stub's two tools. */
+const COPILOT_TOOLS = ["bash", "read_bash", "stop_bash", "list_bash", "view", "create", "edit", "web_fetch", "semantic_code_search", "skill", "run_dynamic_workflow", "dynamic_workflows_manage", "sql", "read_agent", "list_agents", "write_agent", "grep", "glob", "task", "stub-bad", "stub-good"];
+let copilotList = async (): Promise<{ tools: { name: string }[] | null }> => ({ tools: COPILOT_TOOLS.map((name) => ({ name })) });
 mock.module("@anthropic-ai/claude-agent-sdk", () => ({ query: () => (async function* () { yield* sdkEvents; })() }));
 mock.module("@github/copilot-sdk", () => ({
   approveAll: () => ({ kind: "approved" }),
@@ -36,7 +39,12 @@ mock.module("@github/copilot-sdk", () => ({
       return {
         sessionId: "s",
         on: (h: (e: unknown) => void) => { handlers.push(h); return () => {}; },
-        sendAndWait: async () => { for (const e of copilotEvents) for (const h of handlers) h(e); return { data: { content: "ok" } }; },
+        rpc: { tools: { getCurrentMetadata: () => copilotList() } },
+        // The real runtime calls the model after the list is updated, so the answer to a read is there before a call.
+        sendAndWait: async () => {
+          for (const e of copilotEvents) { for (const h of handlers) h(e); if ((e as { type: string }).type === "session.tools_updated") await Bun.sleep(1); }
+          return { data: { content: "ok" } };
+        },
         abort: async () => {}, disconnect: async () => {},
       };
     }
@@ -88,9 +96,9 @@ afterAll(async () => {
 });
 
 /** The Claude stream of one turn. The CLI and the Agent SDK send the same events. */
-function claudeEvents(calls: [name: string, content: unknown, isError?: true][]): Record<string, unknown>[] {
+function claudeEvents(calls: [name: string, content: unknown, isError?: true][], tools = ["Read", "mcp__stub__bad", "mcp__stub__good"]): Record<string, unknown>[] {
   return [
-    { type: "system", subtype: "init", model: "m", tools: ["Read", "mcp__stub__bad", "mcp__stub__good"], mcp_servers: [{ name: "stub", status: "connected" }] },
+    { type: "system", subtype: "init", model: "m", tools, mcp_servers: [{ name: "stub", status: "connected" }] },
     { type: "assistant", message: { model: "m", content: calls.map(([name], i) => ({ type: "tool_use", id: `t${i}`, name, input: {} })) } },
     ...calls.map(([, content, isError], i) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `t${i}`, content, ...(isError && { is_error: true }) }] } })),
     { type: "result", subtype: "success", is_error: false, result: "done" },
@@ -110,7 +118,9 @@ const done = (id: string, success: boolean, text: string) => ({
   type: "tool.execution_complete",
   data: { toolCallId: id, success, ...(success ? {} : { error: { message: text, code: "failure" } }), result: { content: text } },
 });
+const TOOLS_UPDATED = { type: "session.tools_updated", data: { model: "m" } };
 const COPILOT_EVENTS = [
+  TOOLS_UPDATED,
   start("c0", "stub-good", { toolTitle: "good", mcpServerName: "stub", mcpToolName: "good" }),
   start("c1", "stub-bad", { toolTitle: "bad", mcpServerName: "stub", mcpToolName: "bad" }),
   start("c2", "stub-bad", { toolTitle: "bad", mcpServerName: "stub", mcpToolName: "bad" }),
@@ -132,14 +142,14 @@ async function openaiCalls(name: string, names = ["good", "bad", INVENTED]): Pro
   );
   return (await openaiCompat.executePrompt("p", config, bot(name, { dir: toolDir, baseUrl: upstream.baseUrl }), "s")).toolCalls!;
 }
-function cliCalls(calls = CLAUDE_CALLS): ToolCall[] {
+function cliCalls(calls = CLAUDE_CALLS, tools?: string[]): ToolCall[] {
   const parser = new StreamParser(0);
-  for (const e of claudeEvents(calls)) parser.parseLine(JSON.stringify(e), 1);
+  for (const e of claudeEvents(calls, tools)) parser.parseLine(JSON.stringify(e), 1);
   return parser.getResult().toolCalls!;
 }
-async function sdkCalls(calls = CLAUDE_CALLS): Promise<ToolCall[]> {
+async function sdkCalls(calls = CLAUDE_CALLS, tools?: string[]): Promise<ToolCall[]> {
   process.env.ANTHROPIC_API_KEY ??= "sk-ant-fake";
-  sdkEvents = claudeEvents(calls);
+  sdkEvents = claudeEvents(calls, tools);
   return (await claudeSdk.executePrompt("p", config, bot("b"))).toolCalls!;
 }
 async function copilotCalls(events: unknown[] = COPILOT_EVENTS): Promise<ToolCall[]> {
@@ -188,6 +198,47 @@ describe("how a tool call ended, from each connector's own payload", () => {
     // The second `bad`, `Read` and the invented one never ended; `Read` was never confirmed.
     expect(await outcomes()).toEqual({ "good (stub)": [1, 0], "bad (stub)": [2, 2], null: [2, 2] });
   });
+});
+
+describe("a tool the run was given is named, whatever its runtime calls it", () => {
+  const down = "it went wrong";
+  const failed = (names: string[]) => names.flatMap((name, i) => [start(`c${i}`, name), done(`c${i}`, false, down)]);
+  // The runtime puts neither a server nor a title on a call to these (SDK 1.0.34).
+  const OWN = ["task", "skill", "sql", "read_agent", "list_agents", "write_agent"];
+
+  test("copilot-sdk: its own tools, from the session's list", async () => {
+    await store("bot1", await copilotCalls([TOOLS_UPDATED, ...failed([...OWN, "sak_for_Ola_Nordmann"])]), true);
+    expect(await outcomes()).toEqual({ ...Object.fromEntries(OWN.map((n) => [n, [1, 1]])), null: [1, 1] });
+  });
+
+  test("copilot-sdk: a tool that a later update adds or takes away has been the run's", async () => {
+    const list = copilotList;
+    let tools = ["sql"];
+    copilotList = async () => ({ tools: tools.splice(0, 1, "task").map((name) => ({ name })) });
+    try {
+      const calls = await copilotCalls([TOOLS_UPDATED, ...failed(["sql"]), TOOLS_UPDATED, ...failed(["sql", "task", "skill"])]);
+      expect(calls.map((c) => [c.name, c.offered])).toEqual([["sql", true], ["sql", true], ["task", true], ["skill", false]]);
+    } finally { copilotList = list; }
+  });
+
+  test("copilot-sdk: with no list the run goes on, and a call with a title is still known", async () => {
+    const list = copilotList;
+    try {
+      for (const none of [async () => { throw new Error("no such method"); }, async () => ({ tools: null })]) {
+        copilotList = none;
+        const calls = await copilotCalls([TOOLS_UPDATED, ...failed(["sql"]), start("t", "view", { toolTitle: "Viewing file" }), done("t", false, down)]);
+        expect(calls.map((c) => [c.name, c.offered])).toEqual([["sql", undefined], ["view", true]]);
+      }
+    } finally { copilotList = list; }
+  });
+
+  // Measured on CLI 2.1.358 and the Agent SDK's 2.1.352: `init` lists `Task`, and the model is offered `Agent`.
+  for (const [name, run] of [["claude-cli", cliCalls], ["claude-sdk", sdkCalls]] as const) {
+    test.each([["Task", "Agent"], ["Agent", "Task"]])(`${name}: init lists %p, the call is %p`, async (listed, called) => {
+      const calls = async (init: string) => (await run([[called, down, true], [INVENTED, down, true]], [init, "Read"])).map((c) => c.offered);
+      expect([await calls(listed), await calls("Bash")]).toEqual([[true, false], [false, false]]);
+    });
+  }
 });
 
 /** What a tool of huginn, yggdrasil, muninn or the fag wiki answers when it has nothing: tool, words, where they are written. */
