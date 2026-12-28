@@ -383,15 +383,6 @@ export function streamingUiScript(): string {
     down.onclick = function() { choose(down, -1); };
     wrap.appendChild(up);
     wrap.appendChild(down);
-    // With logins an admin gets any conversation (requireOwnedResource), voted on or not.
-    if (sessionUser) {
-      down.title += '. ' + ${say("adminsRead")};
-      var note = document.createElement('span');
-      note.className = 'msg-feedback-note';
-      note.setAttribute('aria-hidden', 'true');
-      note.textContent = ${say("adminsRead")};
-      wrap.appendChild(note);
-    }
     botDiv.appendChild(wrap);
     // «🧾 Lag Jira-sak» rides the SAME row, and deliberately the same attach
     // point rather than a second hook: this function is the one place both paths

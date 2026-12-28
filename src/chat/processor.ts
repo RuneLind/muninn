@@ -29,6 +29,8 @@ export interface ChatTurnOptions {
    * been talking to, with the whole conversation as its context.
    */
   turnInstruction?: string;
+  /** The question's id, when the sender has given it one. */
+  questionId?: string;
   /** Called once the question has its row. Not called: the turn ended before that. */
   onQuestionStored?: () => void;
 }
@@ -95,7 +97,7 @@ export async function processChatMessage(
 
   // Add user message to state (after gathering context)
   const userMessage: ChatMessage = {
-    id: crypto.randomUUID(),
+    id: opts?.questionId ?? crypto.randomUUID(),
     timestamp: Date.now(),
     sender: "user",
     text,

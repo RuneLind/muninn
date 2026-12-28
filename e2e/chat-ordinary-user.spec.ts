@@ -144,7 +144,7 @@ test("a teammate's page is Norwegian, without the developer's panels, their data
   await expect(page.locator(".sidebar-header h3")).toHaveText("Samtaler");
   await expect(page.locator(".thread-item.active")).toContainText("Hovedsamtale");
   await expect(page.locator("#chatHeader .chat-title")).toHaveText(`Kari Nordmann · ${BOT} · Hovedsamtale`);
-  await expect(page.locator("#chatPrivacyNote")).toHaveText("Ikke lim inn fødselsnummer eller andre personopplysninger.");
+  await expect(page.locator("#chatPrivacyNote")).toHaveText("Ikke lim inn fødselsnummer eller andre personopplysninger. Administratorer kan lese samtalene.");
   await expect(page.getByPlaceholder("Skriv en melding ...")).toBeEnabled();
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
   await expect(models(page).filter({ hasText: RUNS })).toHaveCount(1);
@@ -156,8 +156,7 @@ test("a teammate's page is Norwegian, without the developer's panels, their data
   release();
   await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(1, { timeout: 20_000 });
   const bad = page.locator(".msg-bot .msg-feedback-btn").last();
-  await expect(bad).toHaveAttribute("title", "Dårlig svar. Administratorer kan lese samtalen.");
-  await expect(page.locator(".msg-feedback-note")).toHaveText("Administratorer kan lese samtalen.");
+  await expect(bad).toHaveAttribute("title", "Dårlig svar");
   await page.locator(".src-slot button").first().click();
   await expect(page.locator("#inspectorSources .src-card.is-on")).toBeVisible();
 
@@ -170,7 +169,6 @@ test("a teammate's page is Norwegian, without the developer's panels, their data
 
   await page.reload();
   await expect(page.locator(".thread-item.active")).toContainText("2 meldinger");
-  await expect(page.locator(".msg-feedback-note")).toHaveText("Administratorer kan lese samtalen.");
   await page.getByRole("button", { name: "+ Ny samtale" }).click();
   await expect(page.getByLabel("Navn *")).toBeVisible();
   const says = page.waitForEvent("dialog");
@@ -224,10 +222,10 @@ for (const width of [390, 1280]) {
 
 test("a bot whose own model cannot run: it cannot be chosen, and another model answers", async ({ page }) => {
   await open(page, await newThread("main", null, DEAD_BOT), NAIS_BASE, DEAD_BOT);
-  await expect(page.locator("#connectorDropdown option:checked")).toHaveText("Botens vanlige modell (kan ikke brukes her)");
+  await expect(page.locator("#connectorDropdown option:checked")).toHaveText("Standardmodell (kan ikke brukes her)");
   await expect(page.locator("#connectorDropdown option:checked")).toBeDisabled();
   await ask(page, ROOMS.question);
-  await expect(page.locator("#chatRefusal")).toHaveText("Botens vanlige modell kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
+  await expect(page.locator("#chatRefusal")).toHaveText("Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
   // A new conversation starts on one that runs.
   await page.getByRole("button", { name: "+ Ny samtale" }).click();
   await expect(page.locator("#threadModalConnector option:checked")).toBeEnabled();
@@ -261,6 +259,28 @@ test("a Jira draft in a thread whose model cannot run: its window says why, and 
   expect((await sql!`SELECT (SELECT count(*)::int FROM messages WHERE thread_id = ${thread}) AS said, (SELECT count(*)::int FROM jira_drafts WHERE thread_id = ${thread}) AS drafts`)[0]).toEqual({ said: 1, drafts: 0 });
 });
 
+test("a message whose answer is lost: back in the box when the server never got it, and in the thread when it did", async ({ page }) => {
+  await open(page, await newThread("mistet"));
+  const send = (r: { method(): string }) => r.method() === "POST";
+  await page.route("**/chat/conversations/*/messages", (r) => (send(r.request()) ? r.abort("connectionrefused") : r.fallback()));
+  await ask(page, ROOMS.question);
+  await expect(page.locator("#chatInput")).toHaveValue(ROOMS.question);
+  await expect(page.locator("#chatTransientError")).toHaveText("Vi fikk ikke svar fra tjenesten, så meldingen er kanskje ikke sendt. Se etter den i samtalen før du sender den på nytt.");
+  await expect(page.locator(".msg-user")).toHaveCount(0);
+
+  await page.unroute("**/chat/conversations/*/messages");
+  await page.route("**/chat/conversations/*/messages", async (r) => {
+    if (!send(r.request())) return r.fallback();
+    expect((await r.fetch()).status()).toBe(202);
+    await r.abort("connectionreset");
+  });
+  await page.locator("#chatInput").press("Enter");
+  await expect(page.locator(".msg-bot")).toContainText("A room is free");
+  await expect(page.locator(".msg-user")).toHaveCount(1);
+  await expect(page.locator("#chatInput")).toHaveValue("");
+  await expect(page.locator("#chatTransientError")).toHaveCount(0);
+});
+
 test("a turn that failed says so in Norwegian", async ({ page }) => {
   model!.fail = () => 400;
   await open(page, await newThread("feiler"));
@@ -273,6 +293,7 @@ test.describe("a phone", () => {
 
   test("one column: the box on the screen, the threads and the sources behind their buttons", async ({ page }) => {
     await open(page, await newThread("telefon"));
+    for (const part of ["#chatPrivacyNote", "#chatInput"]) await expect(page.locator(part)).toBeInViewport({ ratio: 1 });
     await ask(page, LOANS.question);
     await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(1, { timeout: 20_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
@@ -315,5 +336,4 @@ test("with no login the page is the owner's, in English", async ({ page }) => {
   await ask(page, ROOMS.question);
   await expect(page.locator(".msg-bot")).toContainText("A room is free");
   await expect(page.locator(".msg-feedback-btn").last()).toHaveAttribute("title", "Bad response");
-  await expect(page.locator(".msg-feedback-note")).toHaveCount(0);
 });

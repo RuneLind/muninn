@@ -219,7 +219,7 @@ export function threadManagerScript(): string {
   function threadTitle(name) { return name === 'main' ? ${say("mainThread")} : name; }
 
   function threadAge(ts) {
-    return timeAgo(ts, { now: ${say("agoNow")}, m: ${say("agoMinutes", "'#'")}, h: ${say("agoHours", "'#'")}, d: ${say("agoDays", "'#'")}, dates: ${JSON.stringify(chatLanguage() === "nb" ? "nb-NO" : undefined) ?? "undefined"} });
+    return timeAgo(ts, { now: ${say("agoNow")}, m: ${say("agoMinutes", "'#'")}, h1: ${say("agoOneHour")}, h: ${say("agoHours", "'#'")}, d1: ${say("agoOneDay")}, d: ${say("agoDays", "'#'")}, dates: ${JSON.stringify(chatLanguage() === "nb" ? "nb-NO" : undefined) ?? "undefined"} });
   }
 
   // ── Thread list ─────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import ts from "typescript";
 import { renderChatPage } from "../page.ts";
 import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
+import { timeAgo } from "../../../dashboard/views/components/helpers.ts";
 import { CHAT_TEXTS } from "./chat-texts.ts";
 import { researchCardScript } from "./research-card.ts";
 import { PANEL_TEXTS } from "./source-panel-texts.ts";
@@ -131,6 +132,29 @@ describe("the chat page's own words", () => {
     expect(stringsOf(script).length).toBeGreaterThan(500);
     expect(unknown(["Could not open the thread", '<b title="Upload">Model</b>', "<b>Modell</b>"])).toHaveLength(2);
     expect(unknown([...textsOf(markupOf(html)), ...stringsOf(script)])).toEqual([]);
+  });
+
+  test("role user reads above the box, before the first question, that administrators can read the conversation", async () => {
+    const note = async (profile: string) => /id="chatPrivacyNote">([^<]*)</.exec(await pageOn(profile, "user"))?.[1];
+    expect(await note("nais")).toBe("Ikke lim inn fødselsnummer eller andre personopplysninger. Administratorer kan lese samtalene.");
+    expect(await note("default")).toBe("Do not paste national identity numbers or other personal data. Administrators can read the conversations.");
+    for (const role of ["user", "admin"] as const) expect(ownScript(await pageOn("nais", role))).not.toMatch(/msg-feedback-note|Administratorer/);
+  });
+
+  test("how long ago a thread was used reads as Norwegian, one of a kind too", async () => {
+    const age = /function threadAge\(ts\) \{([\s\S]*?)\n  \}/;
+    const said = async (profile: string) => {
+      const threadAge = new Function("timeAgo", "ts", age.exec(ownScript(await pageOn(profile, "user")))![1]!);
+      return [0.5, 1, 5, 60, 180, 24 * 60, 9 * 24 * 60].map((min) => threadAge(timeAgo, Date.now() - min * 60_000 - 500));
+    };
+    expect(await said("nais")).toEqual(["nå", "1 min siden", "5 min siden", "1 time siden", "3 timer siden", "1 dag siden", "9 dager siden"]);
+    expect(await said("default")).toEqual(["just now", "1m ago", "5m ago", "1h ago", "3h ago", "1d ago", "9d ago"]);
+  });
+
+  test("the unclear Norwegian of the first version is gone, and a bot's own model has one name", async () => {
+    const texts = Object.values(CHAT_TEXTS).map((t) => t.nb).join("\n");
+    expect(texts).not.toMatch(/om du vil|vanlige|fikk ikke vite|fram av seg selv|Fikk ikke svart|sendes på nett|Gjorde|Vis her/);
+    expect(CHAT_TEXTS.botModelRefused.nb).toStartWith(`${CHAT_TEXTS.botDefault.nb}en `);
   });
 
   test("role user's page has no developer panel, and nothing that asks for its data", async () => {

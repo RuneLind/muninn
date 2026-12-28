@@ -1331,7 +1331,7 @@ const chatScript = (plain: boolean) => `
   }
 
   async function postMessage(send) {
-    var payload = { text: send.text.trim(), threadId: send.threadId };
+    var payload = { text: send.text.trim(), threadId: send.threadId, messageId: newMessageId() };
     if (pendingConnector) {
       payload.connector = pendingConnector;
       pendingConnector = null;
@@ -1358,6 +1358,24 @@ const chatScript = (plain: boolean) => `
       if (errBody.code === 'connector_unavailable') send.errorLang = document.documentElement.lang;
       if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
+      return;
+    }
+    // An ordinary message: back in the box of its own thread, unless the server has it.
+    if (!(send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
+      var refused = sendRes && (sendRes.status < 500 || (sendRes.status === 503 && errBody && errBody.error));
+      var arrived = refused ? false : await hasArrived(send, payload.messageId);
+      if (arrived) {
+        if (activeThreadId === send.threadId) catchUpThread();
+        return;
+      }
+      var said = errBody && errBody.error && refused ? notSentBecause(errBody)
+        : refused || (arrived === false && sendRes && sendRes.status === 500) ? ${say("notSent")} : ${say("perhapsNotSent")};
+      if (activeThreadId === send.threadId) showChatTransientError(said);
+      else {
+        send.error = said;
+        send.errorLang = document.documentElement.lang;
+      }
+      returnUnsent(send);
       return;
     }
     // A wiki page's Discuss thread refuses a send it cannot run (a turn still
@@ -1392,6 +1410,31 @@ const chatScript = (plain: boolean) => `
   /** The reason is the page's own words, or the server's. */
   function notSentBecause(body) {
     return body.ours ? ${say("notSentWhy", "body.error")} : ${say("notSentServer", "body.error")};
+  }
+
+  /** A UUID. Not \`randomUUID\`: it is missing on plain http off loopback. */
+  function newMessageId() {
+    return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, function(c) {
+      return (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16);
+    });
+  }
+
+  /** Has the server the message, though its answer was lost? Null when it cannot be asked. Two
+   *  looks: the row can come after the answer, and the server may still be at work on the request. */
+  async function hasArrived(send, messageId) {
+    function isIt(m) { return m.id === messageId; }
+    for (var look = 0; look < 2; look++) {
+      if (look) await new Promise(function(r) { setTimeout(r, 1500); });
+      var conv = conversations[send.convId];
+      if (conv && conv.messages.some(isIt)) return true;
+      try {
+        var res = await authedFetch('/chat/conversations/' + send.convId + '/messages?thread=' + encodeURIComponent(send.threadId),
+          { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) return null;
+        if ((await res.json()).messages.some(isIt)) return true;
+      } catch { return null; }
+    }
+    return false;
   }
 
   async function postTo(convId, payload) {

@@ -112,7 +112,7 @@ describe("a connector that cannot run", () => {
 describe("a bot whose own model cannot run", () => {
   const dead = { ...bot, connector: "claude-cli" } as BotConfig;
   const says = (error: string) => [400, { error, code: "connector_unavailable" }];
-  const OTHERS = says("Botens vanlige modell kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
+  const OTHERS = says("Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
   const NONE = says("Ingen av modellene kan brukes her. En administrator må rette det.");
   const message = async (threadId: string) => {
     const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER });

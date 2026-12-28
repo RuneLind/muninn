@@ -19,8 +19,11 @@ export const CHAT_TEXTS = {
   selectFromSidebar: { en: "Select a thread from the sidebar", nb: "Velg en samtale i listen" },
   tryAgain: { en: "Try again", nb: "Prøv igjen" },
   placeholder: { en: "Type a message...", nb: "Skriv en melding ..." },
-  /** Above the field, for role `user`. */
-  privacy: { en: "Do not paste national identity numbers or other personal data.", nb: "Ikke lim inn fødselsnummer eller andre personopplysninger." },
+  /** Above the field, for role `user`. An admin gets any conversation (requireOwnedResource). */
+  privacy: {
+    en: "Do not paste national identity numbers or other personal data. Administrators can read the conversations.",
+    nb: "Ikke lim inn fødselsnummer eller andre personopplysninger. Administratorer kan lese samtalene.",
+  },
   send: { en: "Send", nb: "Send" },
 
   // A new thread.
@@ -28,9 +31,9 @@ export const CHAT_TEXTS = {
   name: { en: "Name *", nb: "Navn *" },
   namePlaceholder: { en: "Thread name", nb: "Navn på samtalen" },
   description: { en: "Description", nb: "Beskrivelse" },
-  descriptionPlaceholder: { en: "Optional description", nb: "Beskrivelse, om du vil" },
+  descriptionPlaceholder: { en: "Optional description", nb: "Valgfri beskrivelse" },
   connector: { en: "Connector", nb: "Modell" },
-  botDefault: { en: "Bot default", nb: "Botens vanlige modell" },
+  botDefault: { en: "Bot default", nb: "Standardmodell" },
   cancel: { en: "Cancel", nb: "Avbryt" },
   create: { en: "Create", nb: "Lag samtale" },
   nameRequired: { en: "Thread name is required", nb: "Samtalen må ha et navn" },
@@ -65,12 +68,14 @@ export const CHAT_TEXTS = {
   // How long ago. After a number, but for the first.
   agoNow: { en: "just now", nb: "nå" },
   agoMinutes: { en: "{0}m ago", nb: "{0} min siden" },
-  agoHours: { en: "{0}h ago", nb: "{0} t siden" },
-  agoDays: { en: "{0}d ago", nb: "{0} d siden" },
+  agoOneHour: { en: "1h ago", nb: "1 time siden" },
+  agoHours: { en: "{0}h ago", nb: "{0} timer siden" },
+  agoOneDay: { en: "1d ago", nb: "1 dag siden" },
+  agoDays: { en: "{0}d ago", nb: "{0} dager siden" },
 
   // The page could not start.
   notSignedIn: { en: "you are not signed in", nb: "du er ikke logget inn" },
-  whoUnknown: { en: "the server did not say who you are", nb: "fikk ikke vite hvem du er" },
+  whoUnknown: { en: "the server did not say who you are", nb: "vi fant ikke ut hvem du er" },
   botsUnread: { en: "the list of bots could not be read", nb: "fikk ikke hentet listen over boter" },
   andAlso: { en: ", and ", nb: ", og " },
   startFailed: { en: "The chat could not start: {0}.", nb: "Chatten kunne ikke starte: {0}." },
@@ -80,7 +85,7 @@ export const CHAT_TEXTS = {
   },
   defaultUserUnread: {
     en: "The default user could not be read, so the chat opened as {0}.",
-    nb: "Fikk ikke hentet den vanlige brukeren, så chatten ble åpnet som {0}.",
+    nb: "Fikk ikke hentet standardbrukeren, så chatten ble åpnet som {0}.",
   },
   sessionExpired: {
     en: "Your session expired — reload the page to sign in again.",
@@ -88,7 +93,7 @@ export const CHAT_TEXTS = {
   },
   liveStopped: {
     en: "Live updates are unavailable — the chat connection was refused. Your session is still valid; reload the page to try again.",
-    nb: "Nye svar kommer ikke fram av seg selv akkurat nå. Du er fortsatt logget inn. Last siden på nytt for å prøve igjen.",
+    nb: "Nye svar vises ikke automatisk akkurat nå. Du er fortsatt logget inn. Last siden på nytt for å prøve igjen.",
   },
 
   // A message that was not sent, and a thread that was not read.
@@ -96,13 +101,17 @@ export const CHAT_TEXTS = {
   notSentWhy: { en: "The message was not sent: {0}.", nb: "Meldingen ble ikke sendt: {0}." },
   /** The reason is the server's own, in English. */
   notSentServer: { en: "The message was not sent: {0}.", nb: "Meldingen ble ikke sendt." },
+  perhapsNotSent: {
+    en: "The server did not answer, so the message may not have been sent. Look for it in the thread before you send it again.",
+    nb: "Vi fikk ikke svar fra tjenesten, så meldingen er kanskje ikke sendt. Se etter den i samtalen før du sender den på nytt.",
+  },
   whyNoAnswer: { en: "the server did not answer", nb: "fikk ikke kontakt med tjenesten" },
   whyClosed: { en: "its thread is closed", nb: "samtalen er avsluttet" },
   whyRestarted: {
     en: "the server restarted, and the conversation could not be opened again",
     nb: "tjenesten startet på nytt, og samtalen kunne ikke åpnes igjen",
   },
-  turnFailed: { en: "The turn could not run.", nb: "Fikk ikke svart. Prøv igjen." },
+  turnFailed: { en: "The turn could not run.", nb: "Boten kunne ikke svare. Prøv igjen." },
   threadDeleted: {
     en: "This thread was deleted, so the message was not kept.",
     nb: "Samtalen er slettet, så meldingen ble ikke tatt vare på.",
@@ -122,7 +131,7 @@ export const CHAT_TEXTS = {
   },
   botModelRefused: {
     en: "The bot's own model cannot be used here. Choose another model in the chat, at the top of the list of threads.",
-    nb: "Botens vanlige modell kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.",
+    nb: "Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.",
   },
   noModelRuns: {
     en: "None of the models can be used here. An administrator must fix it.",
@@ -133,21 +142,20 @@ export const CHAT_TEXTS = {
   // The messages.
   you: { en: "You", nb: "Du" },
   someUser: { en: "user", nb: "bruker" },
-  fromPlatform: { en: "Conversation from {0} — replies sent via web", nb: "Samtale fra {0}. Svarene herfra sendes på nett." },
+  fromPlatform: { en: "Conversation from {0} — replies sent via web", nb: "Samtale fra {0}. Svar på det du skriver her, vises bare her i nettchatten." },
   slackChannel: { en: "Slack Channel", nb: "Slack-kanal" },
   slackAssistant: { en: "Slack Assistant", nb: "Slack-assistent" },
   web: { en: "Web", nb: "nett" },
   working: { en: "Working...", nb: "Jobber ..." },
   oneTool: { en: "1 tool", nb: "1 steg" },
   tools: { en: "{0} tools", nb: "{0} steg" },
-  usedTools: { en: "Used {0}", nb: "Gjorde {0}" },
+  usedTools: { en: "Used {0}", nb: "Ferdig, {0}" },
   usingTools: { en: "Using {0}...", nb: "Jobber, {0} så langt ..." },
   good: { en: "Good response", nb: "Godt svar" },
   bad: { en: "Bad response", nb: "Dårlig svar" },
-  adminsRead: { en: "Administrators can read the conversation.", nb: "Administratorer kan lese samtalen." },
 
   // The window with a document.
-  index: { en: "Index", nb: "Vis her" },
+  index: { en: "Index", nb: "Vis dokumentet her" },
   back: { en: "Back", nb: "Tilbake" },
   openSource: { en: "Open source", nb: "Åpne kilden" },
   docLoading: { en: "Loading document...", nb: "Henter dokumentet ..." },

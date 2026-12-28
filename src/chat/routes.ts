@@ -746,7 +746,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     c: Context,
     bot: BotConfig,
     conversationId: string,
-    body: { text: string; threadId?: string; skipExtractions?: boolean },
+    body: { text: string; threadId?: string; skipExtractions?: boolean; messageId?: unknown },
     threadConnector: Connector | null,
     connectorOverride?: "copilot-sdk" | "claude-cli",
   ): Promise<{ stored: Promise<boolean> }> {
@@ -759,6 +759,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
     const stored = Promise.withResolvers<boolean>();
     processChatMessage(conversationId, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions, {
+      // The page's own, so that it can find a message whose answer it lost.
+      ...(typeof body.messageId === "string" && isValidUuid(body.messageId) ? { questionId: body.messageId.toLowerCase() } : {}),
       onQuestionStored: () => stored.resolve(true),
     }).catch((err) => {
       log.error("Error processing message: {error}", { error: loggedError(err) });
@@ -845,7 +847,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Conversation not found" }, 404);
     }
 
-    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>().catch(() => null);
+    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean; messageId?: unknown }>().catch(() => null);
     if (!body?.text) {
       return c.json({ error: "text is required" }, 400);
     }

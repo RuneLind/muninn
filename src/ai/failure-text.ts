@@ -103,7 +103,9 @@ const STATUS = {
 export const turnStatus = (state: keyof typeof STATUS, profile: MuninnProfile = resolveServingProfile()): string =>
   STATUS[state][profile === "nais" ? "nb" : "en"];
 
-const ALL_SENTENCES: readonly string[] = [...Object.values(FAILURE_SENTENCES), LIMIT_END].flatMap((s) => [s.nb, s.en]);
+/** Said before a sentence was changed: they still stand in what a platform keeps. */
+const RETIRED = ["Samtalen er for lang for modellen. Start en ny tråd, eller send en kortere melding."];
+const ALL_SENTENCES: readonly string[] = [...[...Object.values(FAILURE_SENTENCES), LIMIT_END].flatMap((s) => [s.nb, s.en]), ...RETIRED];
 
 /** Does this message end with a failure sentence? For history read back from a
  *  platform (a Slack thread), where no stored mark follows the text. */

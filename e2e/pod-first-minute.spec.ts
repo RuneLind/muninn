@@ -75,7 +75,7 @@ Er noe feil? Si fra i kanalen for testhavna.
 `;
 /** A question with this text is answered with WELCOME. */
 const ASK_WELCOME = "Gjenta velkomsten";
-const PRIVACY = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
+const PRIVACY = "Ikke lim inn fødselsnummer eller andre personopplysninger. Administratorer kan lese samtalene.";
 
 const person = (n: number, name: string) => ({
   token: `tok-first-${n}`,

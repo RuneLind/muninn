@@ -188,6 +188,8 @@ export async function openPage(opts: PageOptions = {}) {
     /** Answers kept back after the server has given them, in order. */
     holdAnswer: null as ((c: Call) => boolean) | null,
     heldAnswers: [] as (() => void)[],
+    /** What the page gets for an answer the server has given: another, or, when it throws, none. */
+    instead: null as ((c: Call) => Response | undefined) | null,
     /** Thread reads the page has got. */
     landed: 0,
     /** Live frames kept back, in order. */
@@ -268,7 +270,8 @@ export async function openPage(opts: PageOptions = {}) {
       else await sleep(signal.ms / 100);
       throw new DOMException("timed out", "TimeoutError");
     }
-    const res = await own ?? await serve(url, request);
+    const given = await own ?? await serve(url, request);
+    const res = page.instead?.(call) ?? given;
     if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
       await res.clone().text(); // the read is taken now
       held();
