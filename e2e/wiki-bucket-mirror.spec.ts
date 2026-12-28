@@ -18,6 +18,7 @@ import { createServer, type Server } from "node:http";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { drawWithoutTheNet } from "./cdn-outage.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 
@@ -136,7 +137,8 @@ test.afterAll(async () => {
   if (base) await rm(base, { recursive: true, force: true });
 });
 
-test("a page uploaded to the bucket renders in the reader after one poll", async ({ page: p }) => {
+test("a page uploaded to the bucket renders in the reader after one poll", async ({ page: p, context }) => {
+  await drawWithoutTheNet(context);
   await expect.poll(pageRelPaths, { timeout: 15_000 }).toEqual([REL]);
   await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
   await expect(p.locator(".wiki-article")).toContainText("Versjon: første");
