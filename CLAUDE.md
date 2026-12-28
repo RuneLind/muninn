@@ -80,7 +80,7 @@ A bot is active if its folder has a `CLAUDE.md` and at least one platform token:
 
 #### Per-bot config.json
 
-Every field is optional and falls back to the global `.env` value. The field table (`connector`, `haikuBackend`, `model`, `effort`, `timeoutMs`, `baseUrl`, the wiki fields, the `prompts/` files, `wikiAutoCommit`) and discovery's validation rules are in `src/bots/CLAUDE.md`. On adaptive-thinking models (Opus/Sonnet 4.6 and later, every 5.5 model) set `effort`; `thinkingMaxTokens` is ignored there.
+Every field is optional and falls back to the global `.env` value. The field table (`connector`, `haikuBackend`, `model`, `effort`, `timeoutMs`, `baseUrl`, the wiki fields, the `prompts/` files, `wikiAutoCommit`) and discovery's validation rules are in `src/bots/CLAUDE.md`. On adaptive-thinking models (Opus/Sonnet 4.6 and later, every 5.5 and 5.6 model) set `effort`; `thinkingMaxTokens` is ignored there.
 
 ### Database
 

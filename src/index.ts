@@ -6,6 +6,7 @@ import { createBot } from "./bot/index.ts";
 import { startSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
+import { startBootSelfCheck, stopSelfCheck } from "./dashboard/self-check.ts";
 import { constantJsonErrors } from "./dashboard/routes/json-request.ts";
 import { logUncaughtRouteErrors } from "./dashboard/uncaught-route-error.ts";
 import {
@@ -83,7 +84,8 @@ try {
   }
   throw err;
 }
-await setupLogging(config.logDir);
+// The pod's console is read by a log platform, so it gets one JSON object per line.
+await setupLogging(config.logDir, { jsonConsole: config.profile === "nais" });
 const log = getLog("core");
 
 // The auth contract, resolved before anything is STARTED — no DB pool, no bot
@@ -663,6 +665,10 @@ for (const botConfig of botConfigs) {
   }
 }
 
+// One self-check after boot (`SELF_CHECK_AT_BOOT`, on for nais): arms a timer
+// and returns, so it delays neither boot nor `/api/ready`.
+const cancelBootSelfCheck = startBootSelfCheck(config);
+
 // Start per-bot schedulers after bots are connected (10s delay for stability)
 // Scheduler uses Telegram API — only start for bots with Telegram tokens
 // This timer is armed on every boot and is the last boot step: a throw in it
@@ -690,8 +696,10 @@ async function shutdown() {
   // Media children run in their own process groups, out of reach of the
   // terminal's Ctrl-C: kill them before the waits below.
   killLiveProcessGroups();
+  const selfCheckStopped = stopSelfCheck();
   stopScheduler();
   stopStaleHandoffSweep();
+  cancelBootSelfCheck();
   stopDiscussTurnSweep();
   // Not awaited: a check may need two minutes, and an answer without one reads «not checked».
   sourceCheckQueue.stop();
@@ -711,6 +719,7 @@ async function shutdown() {
   await staleConfirmStopped;
   await workMapStopped;
   await statusSweepStopped;
+  await selfCheckStopped;
 
   for (const bot of telegramBotMap.values()) {
     bot.stop();

@@ -90,7 +90,7 @@ const DEFAULT_RUN: CaptureRunOptions = { thinking: "capped", model: "bot" };
  * connectors speak. Applied by {@link captureBotConfigFor} only on a connector
  * whose model ids ARE that namespace — see the note there.
  */
-export const CAPTURE_DEEP_MODEL = "claude-opus-5-5";
+export const CAPTURE_DEEP_MODEL = "claude-opus-5-6";
 
 /**
  * The `talk-notes` structure: a timeline, one block per section of the talk,
@@ -138,8 +138,8 @@ export const SHIPPED_CAPTURE_PRESETS: readonly CapturePreset[] = [
  * Whether a connector can run {@link CAPTURE_DEEP_MODEL}: its model ids are
  * Anthropic's. `claude-cli` and `claude-sdk` speak that namespace directly;
  * `copilot-sdk` reaches it through `resolveCopilotModelId`'s `-N-M` → `N.M`
- * respelling (measured 2026-09-24 via `CopilotClient.listModels()`: the catalog
- * lists `claude-opus-5.5`, and `claude-opus-5-5` resolves to it with
+ * respelling (measured 2026-12-28 via `CopilotClient.listModels()`: the catalog
+ * lists `claude-opus-5.6`, and `claude-opus-5-6` resolves to it with
  * `known: true`; an id the catalog lacks would make Copilot fall back to its
  * default model with only a server-side error line, and the document would
  * still say `deep` — re-measure when the constant moves). On `openai-compat`
@@ -288,7 +288,7 @@ export const DEEP_KEEPS_MODEL_LABEL = "Deep (full thinking)";
  * The kinds as they run on a connector the reader PICKED that names its own
  * model: a kind that would swap in {@link CAPTURE_DEEP_MODEL} keeps the picked
  * model instead and keeps only its thinking half, and its label stops promising
- * opus. Picking "claude-sdk sonnet-5-5" and then Deep is a request for sonnet
+ * opus. Picking "claude-sdk sonnet-5-6" and then Deep is a request for sonnet
  * with full thinking; silently running opus would override the explicit pick.
  * A picked connector with no model falls back to the bot's, so the swap stays.
  */

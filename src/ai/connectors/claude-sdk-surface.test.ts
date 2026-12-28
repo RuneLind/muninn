@@ -8,17 +8,25 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 
+/** What the fake SDK runs as Claude Code, through the connector's own spawn, before it answers. */
+let program: string | undefined;
 const queryCalls: Array<{ prompt: string; options: Record<string, unknown> }> = [];
 
 mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   query: (params: { prompt: string; options: Record<string, unknown> }) => {
     queryCalls.push(params);
     return (async function* () {
+      if (program) {
+        const start = params.options.spawnClaudeCodeProcess as (o: object) => ChildProcess;
+        const child = start({ command: "/bin/sh", args: ["-c", program], cwd: root, env: process.env });
+        await new Promise((resolve) => child.once("exit", resolve));
+      }
       yield {
         type: "result", subtype: "success", result: "ok", num_turns: 1,
         duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0, is_error: false,
@@ -194,4 +202,28 @@ describe("claude-sdk options, driven from runCaptureOneShot", () => {
       process.env.MUNINN_AGENT_CWD = agentRoot;
     }
   });
+});
+
+test("a run with a signal takes along what its Claude Code left behind", async () => {
+  const { executeOneShot } = await import("../one-shot.ts");
+  const file = join(root, "left");
+  program = `sleep 60 >/dev/null 2>&1 & echo $! > '${file}'`;
+  try {
+    const { result } = await executeOneShot("p", driveConfig, sdkBot(), { toolSurface: "none", signal: new AbortController().signal });
+    expect(result).toBe("ok");
+  } finally {
+    program = undefined;
+  }
+  const pid = Number(readFileSync(file, "utf8"));
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 50 && alive(); i++) await Bun.sleep(10); // killed; the system may need a moment to clear it
+  const left = alive();
+  if (left) process.kill(pid, "SIGKILL");
+  expect(left).toBe(false);
 });

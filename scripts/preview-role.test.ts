@@ -14,6 +14,8 @@ describe("previewRoleEnv", () => {
     expect(env.MUNINN_LOCAL_IDENT).toBe("X900002");
     expect(env.WIKI_ANSWER_GROUPS).toBe("fag=X900001;utvikler=X900002");
     expect(env.WIKI_QUIZ_BANKS).toBe("fagwiki=/tmp/scratch/quiz");
+    // The nais profile's self-check after boot would call a model.
+    expect([env.MUNINN_PROFILE, env.SELF_CHECK_AT_BOOT]).toEqual(["nais", "0"]);
   });
 
   test("the role none carries an ident no group holds, and is no admin", () => {
