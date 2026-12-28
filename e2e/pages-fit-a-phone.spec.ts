@@ -10,7 +10,8 @@
  * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { MESSAGE, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, words } from "./phone-fixture.ts";
+import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
+import { MESSAGE, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
 test.beforeAll(() => { drawn = drawnPages(); });
@@ -38,6 +39,28 @@ async function opened(page: Page): Promise<void> {
   await page.locator(`tr[data-trace="${id(1)}"]`).click();
   await step(page, "read_source").locator(".waterfall-label").click();
 }
+
+/** What a page shows only while something runs or was asked: put in by the page's own functions, with a long title, a word and a short one. */
+const answer = (page: Page) => page.evaluate(`{
+  document.getElementById("turnsWrap").innerHTML = sourcesHtml(${JSON.stringify([
+    { n: 1, badge: "Docs", title: TITLE, relevance: 0.82 }, { n: 2, badge: "Summaries", title: TITLE, relevance: 0.7, sourceId: "anthropic", wikiName: "x", pageName: "y" },
+    { n: 12, badge: "Release notes", title: WORD, relevance: 0.7, wikiName: "x", pageName: "y" }, { n: 13, badge: "Docs", title: "Ferry", relevance: 0.5 },
+  ])}, [1, 2, 12]);
+  document.getElementById("browseDetails").open = true;
+  allDocuments = ${JSON.stringify([{ id: `a/${TITLE}.md`, url: "https://example.com/1" }, { id: `${WORD}.md` }])};
+  renderDocuments();
+}`);
+const capture = (title: string, category = "") => (page: Page) => page.evaluate(`{
+  document.getElementById("jobCard").style.display = "";
+  document.getElementById("jobTitle").textContent = ${JSON.stringify(title)};
+  if (${JSON.stringify(category)}) showCategory(${JSON.stringify(category)});
+  renderSimilar(${JSON.stringify([TITLE, WORD].map((title) => ({ title, url: "https://example.com/1", relevance: 0.8 })))});
+}`);
+const queue = (page: Page) => page.locator("#gardBacklog").evaluate((e, html) => { e.insertAdjacentHTML("afterend", `<div class="gard-backlog">${html}</div>`); }, backlogInspectorHtml({
+  open: true, bucket: "all", collection: "", loading: false, error: null, notice: null, limit: 9, removing: [], drafting: [],
+  docs: [TITLE, WORD, "Crane"].map((label, i) => ({ collection: "harbour-papers", id: `${i}`, label, bucket: "fresh", date: "2026-12-20", url: "https://example.com/1" })),
+}, [{ collection: "harbour-papers", label: "Papers", queued: 3 }], { pruneEnabled: true, draftEnabled: true, wikiName: "harbour" }));
+const user = (page: Page) => page.locator("#usersMasterList .md-row").first().click();
 
 interface Case {
   url: string;
@@ -127,7 +150,7 @@ for (const c of CASES) {
 
 /** Where such a word may break. */
 const WORD_IN: Record<string, string> = {
-  "tr[data-trace]": ".badge, .backend-model, .long", ".log-row": ".badge, .msg-text", ".rf-row": ".rf-name", ".un-row": ".un-name", ".candidate-item": ".candidate-title a, .candidate-why, .candidate-meta > *", ".recent-item": ".recent-item-title, .category-badge",
+  "tr[data-trace]": ".badge, .backend-model, .long", ".log-row": ".badge, .msg-text", ".rf-row": ".rf-name, .rf-bot", ".un-row": ".un-name, .un-bot", ".candidate-item": ".candidate-title a, .candidate-why, .candidate-meta > *", ".recent-item": ".recent-item-title, .category-badge",
 };
 for (const [url, rows, then] of [["/traces", "tr[data-trace]"], ["/logs", ".log-row"], ["/agents", ".rf-row"], ["/agents", ".un-row"], ["/summaries", ".candidate-item", finished], ["/summaries", ".recent-item", shelf]] as [string, string, ((page: Page) => Promise<unknown>)?][]) {
   test(`a word of 70 letters in any part of ${rows} pushes no phone's page`, async ({ page }) => {
@@ -157,6 +180,18 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   ["/summaries", ".recent-item-title", [320, 390, 700], shelf],
   ["/models", ".lc-row > *", [320, 390]],
   ["/status", ".home-card-title, .act-chip", [320, 390]],
+  ["/status#users", ".overview-event > *", [320, 390, 700], user],
+  ["/status#connectors", ".connector-card-name, .connector-field-value", [320, 390, 700, 901]],
+  ["/research", ".source-row > *, .article-row > *", [320, 390, 700], answer],
+  ["/summaries", ".job-strip > *, .similar-item-header > *", [320, 390, 700], capture(TITLE, "harbour/cranes")],
+  ["/serena", ".instance-info > :not(.instance-meta), .meta-item, .instance-actions > *", [320, 390, 700]],
+  ["/agents", ".run-title, .run-meta > *, .run-prog-label, .run-tool > *", [320, 390, 700, 901]],
+  ["/agents", ".run-meta > *, .run-prog-label, .run-tool > *", [701, 1001, 1280]],
+  ["/mcp-debug", ".server-name, .tool-item-name, .tool-detail h2", [320, 390, 700, 701, 901, 1280], async (page) => { await tools(page); await page.locator(".server-name").evaluate((e, word) => { e.textContent = word; }, WORD); }],
+  ["/models", ".bc-name, .bc-fval > *, .seen-model, .lc-wiki, .sync-warn", [320, 390, 700]],
+  ["/models", ".bc-name, .seen-model, .sync-warn", [701, 1001, 1280]],
+  ["/wiki/gardener", ".bk-doc-row > *", [320, 390, 700], queue],
+  ["/wiki/gardener", ".lint-path, .lint-msg", [320, 390, 700, 1280]],
 ];
 for (const [url, selector, widths, then] of NAMES) {
   test(`${url}: ${selector} is neither squeezed nor cut`, async ({ page }) => {
@@ -164,9 +199,122 @@ for (const [url, selector, widths, then] of NAMES) {
     for (const width of widths) {
       await size(page, width);
       expect.soft(await cut(page, selector), `${width} px`).toEqual([]);
+      expect.soft(await over(page), `${width} px: the page is too wide by`).toBe(0);
     }
   });
 }
+
+test("the gardener's queue pushes no page on a wide screen either", async ({ page }) => {
+  await open(page, { url: "/wiki/gardener", rows: ".bk-doc-row", then: queue });
+  for (const width of [701, 1280]) {
+    await size(page, width);
+    expect(await over(page), `${width} px`).toBe(0);
+  }
+});
+
+/** Rows whose long title takes a line of its own on a phone. */
+const SHORT: [string, string, string, (page: Page) => Promise<unknown>][] = [
+  ["/research", ".source-row >> nth=-1", "*", answer], ["/summaries", ".job-strip", "*", capture("Ferry")], ["/serena", ".instance-card >> nth=0", "*", (page) => page.locator(".instance-name, .instance-path").evaluateAll((els) => { for (const e of els) e.textContent = "Quay"; })],
+  ["/status#users", ".overview-event >> nth=0", "*", user], ["/wiki/gardener", ".bk-doc-row >> nth=-1", ".bk-doc-title, .bk-doc-date, .bk-doc-badge", queue],
+];
+for (const [url, row, parts, then] of SHORT) {
+  test(`${url}: ${row} with a short title stays one line on a phone`, async ({ page }) => {
+    await open(page, { url, rows: row, then });
+    await size(page, 390);
+    expect(await page.locator(row).evaluate((e, parts) => {
+      const at = [...e.querySelectorAll(`:scope > :is(${parts})`)].filter((x) => x.checkVisibility()).map((x) => x.getBoundingClientRect());
+      return at.length > 1 && Math.max(...at.map((r) => r.top)) < Math.min(...at.map((r) => r.bottom));
+    }, parts)).toBe(true);
+  });
+}
+
+test("a long title has its row's width on a phone, and a source's number stands beside it", async ({ page }) => {
+  await size(page, 390);
+  for (const [url, row, title, then] of [["/research", ".source-row", ".source-title", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", queue], ["/models", ".bc-title", ".bc-name", undefined]] as const) {
+    await open(page, { url, rows: row, then });
+    expect(await page.locator(row).first().evaluate((e, title) => e.querySelector(title)!.getBoundingClientRect().width / e.clientWidth, title), url).toBeGreaterThan(0.8);
+  }
+  await open(page, { url: "/research", rows: ".source-row", then: answer });
+  expect(await page.locator(".source-row").evaluateAll((els) => els.every((e) => e.querySelector(".source-num")!.getBoundingClientRect().bottom > e.querySelector(".source-title")!.getBoundingClientRect().top))).toBe(true);
+});
+
+test("Serena: on a phone no link of an instance lies under its buttons", async ({ page }) => {
+  await open(page, { url: "/serena", rows: ".instance-card.running" });
+  for (const width of [320, 390]) {
+    await size(page, width);
+    expect(await page.locator(".instance-card").evaluateAll((els) => els.flatMap((card) => {
+      const buttons = card.querySelector(".instance-actions")!.getBoundingClientRect();
+      return [...card.querySelectorAll("a")].filter((a) => { const r = a.getBoundingClientRect(); return r.right > buttons.left && r.left < buttons.right && r.bottom > buttons.top && r.top < buttons.bottom; }).map((a) => a.textContent);
+    })), `${width} px`).toEqual([]);
+  }
+});
+
+test("Agents, finished: a name that is cut on a wide screen has its whole text as title", async ({ page }) => {
+  await size(page, 1001);
+  await open(page, { url: "/agents", rows: ".rf-row" });
+  const names = await page.locator(".rf-name").evaluateAll((els) => els.map((e) => ({ cut: e.scrollWidth > e.clientWidth, title: (e as HTMLElement).title, parts: [e.firstChild!.textContent!.trim(), ...[...e.children].map((x) => x.textContent!)] })));
+  expect(names.some((n) => n.cut), "a name that is cut").toBe(true);
+  for (const n of names) expect(n.title).toBe(n.parts.join(" · "));
+});
+
+/**
+ * Texts a phone may cut, and where one reads the rest. In a rule's own words, so a new rule needs a line of its own:
+ * better is `wholeOnPhone("…")` after the text's own rule.
+ */
+const CUT_ON_A_PHONE: Record<string, string[]> = {
+  "a press opens the card, with all of it": [".dsc-title", ".dsc-why"],
+  "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip", ".rp-wf-label", ".rp-wf-input"],
+  "the coloured strip's names stand in the list under it": [".stt-strip-seg"],
+  "an extract of a longer text one can open": [".similar-snippet", ".card .said", ".sum-sim-why", ".sv-head h2", ".tip-preview"],
+  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`]),
+  "the menu": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
+  "the chat's own list, head and side panel": [".agt-peer", ".chat-description", ".chat-explain-chip", ".chat-header-pill > span", ".chat-status", ".chat-title", ".chat-wiki-page", ".ins-tool-name", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".src-head p.src-for", ".thread-item-desc", ".thread-item-name"],
+};
+/**
+ * The page's rules that cut a text to one line or a few and hold at this width, less those that another rule takes
+ * back. The browser says which rule wins: each selector gets an element of its own, in a page where no text breaks
+ * unless a rule says so. So it sees what is not on the page today.
+ */
+const cutting = (page: Page) => page.evaluate(() => {
+  const parts = (list: string) => list.split(/,(?![^(]*\))/).map((s) => s.trim());
+  /** «.a :is(.b, .c)» is «.a .b» and «.a .c». */
+  const each = (s: string): string[] => { const is = /:(?:is|where)\(([^()]*)\)/.exec(s); return is ? is[1]!.split(",").flatMap((x) => each(s.replace(is[0], x.trim()))) : [s]; };
+  const cuts = new Set<string>(), left: string[] = [];
+  const read = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && !matchMedia(rule.media.mediaText).matches) continue;
+      if (rule instanceof CSSStyleRule) {
+        const s = rule.style;
+        if (s.textOverflow === "ellipsis" || Number.parseInt(s.webkitLineClamp) > 0 || (s.overflowX === "hidden" && s.whiteSpace === "nowrap")) parts(rule.selectorText).flatMap(each).forEach((x) => cuts.add(x));
+      } else if (rule instanceof CSSGroupingRule) read(rule.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) if (!sheet.href || new URL(sheet.href).origin === location.origin) read(sheet.cssRules);
+  document.body.style.whiteSpace = "nowrap";
+  for (const selector of cuts) {
+    let e: HTMLElement = document.body;
+    for (const part of selector.replace(/^body\b|:not\([^)]*\)/g, "").split(/[\s>]+/).filter(Boolean)) {
+      e = e.appendChild(document.createElement(/^[a-z][\w-]*/.exec(part)?.[0] ?? "div"));
+      for (const [, kind, name] of part.matchAll(/([.#])([\w-]+)/g)) if (kind === ".") e.classList.add(name!); else e.id = name!;
+    }
+    const s = getComputedStyle(e);
+    if (!e.matches(selector)) left.push(`${selector} (this test cannot read it)`);
+    // One pixel wide: for a screen reader only.
+    else if (s.width !== "1px" && (s.webkitLineClamp !== "none" || (s.overflowX !== "visible" && s.whiteSpace === "nowrap"))) left.push(selector);
+  }
+  return left;
+});
+test("no rule cuts a text on a phone, but where one can read the rest", async ({ page }) => {
+  await size(page, 390);
+  const found = new Set<string>();
+  for (const url of new Set(CASES.map((c) => c.url.split(/[ #]/)[0]!))) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    for (const selector of await cutting(page)) found.add(selector);
+  }
+  const may = Object.values(CUT_ON_A_PHONE).flat();
+  expect([...found].filter((s) => !may.includes(s)), "cut on a phone: put wholeOnPhone(\"…\") after its last rule, or say in CUT_ON_A_PHONE where one reads the rest").toEqual([]);
+  expect(may.filter((s) => !found.has(s)), "in CUT_ON_A_PHONE, and no page cuts it any more: take it out there").toEqual([]);
+});
 
 /** A row of a list, and how many words the longest says at least: a row with every value is among them. */
 const LISTS: [string, string, number, ((page: Page) => Promise<unknown>)?][] = [

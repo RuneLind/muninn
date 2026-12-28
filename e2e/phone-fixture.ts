@@ -12,7 +12,7 @@ export const LONG_TOOL = "a_tool_with_a_name_of_fifty_six_letters_in_all (harbou
 /** No place to break. */
 export const WORD = "averyveryverylongnamewithoutanyplacetobreakitatallinthewholeofit_seven";
 export const ADDRESS = `/srv/harbour/${"boats_and_cranes_".repeat(6)}list.md`;
-const TITLE = "The harbour's longest title: how a lighthouse, two cranes and a very patient ferry crew learned to share one narrow quay through a whole winter of storms, late boats and visitors who all wanted coffee too";
+export const TITLE = "The harbour's longest title: how a lighthouse, two cranes and a very patient ferry crew learned to share one narrow quay through a whole winter of storms, late boats and visitors who all wanted coffee too";
 export const MESSAGE = `The harbour list was read again: ${"a line about boats and berths; ".repeat(9)}the end of the message`;
 const ERROR = `The crane did not answer: ${"it was asked again and it was silent. ".repeat(10)}`;
 
@@ -67,7 +67,7 @@ const OVERVIEW = {
   ],
   estimates: {}, errors: [],
 };
-const RUNNING = [{ requestId: "q", kind: "gardener_drain", name: "A running look at every boat that is late to the harbour", botName: "harbourmaster", phase: "clustering", connectorLabel: "Claude SDK", model: LONG_MODEL, startedAt: NOW - 90_000, traceId: id(1), progress: { done: 3, total: 12, currentItem: "boats" }, tools: [] }];
+const RUNNING = [{ requestId: "q", kind: "gardener_drain", name: "A running look at every boat that is late to the harbour", botName: WORD, phase: "clustering", connectorLabel: "Claude SDK", model: LONG_MODEL, startedAt: NOW - 90_000, traceId: id(1), progress: { done: 3, total: 12, currentItem: WORD }, tools: [{ displayName: LONG_TOOL, startedAt: NOW - 1_000 }] }];
 const DOCS = [
   { id: `ai/harbour/${TITLE}.md`, source: "youtube", date: "2026-09-02", url: "https://example.com/1", thumbnail_url: "https://example.com/frame.png" },
   { id: "ai/harbour/A second title that is far too long for one line of a phone.md", source: "x-article", date: "2026-09-01", url: "https://example.com/2" },
@@ -79,24 +79,30 @@ const MARKDOWN = `## Boats of the harbour
 
 The list is at https://example.com/${"boats_and_cranes_".repeat(5)}list.html and \`${ADDRESS}\` has the rest.
 
-| Boat | From | What it carried | When | Who |
+| Boat | From | What it carried | \`when_it_came_to_the_harbour\` | Who |
 |---|---|---|---|---|
-| Tern | \`north_harbour_of_the_old_town\` | Salt, rope and four crates of lamps | 2026-12-27 | The crew of the ferry |
+| Tern | \`north_harbour_of_the_old_town\` | Salt, rope and four crates of lamps | **\`early_in_the_morning_tide\`** | The crew of the ferry |
 
 One more line.
 `;
 const KINDS = ["boats", "cranes", "ropes", "tides", "maps", "lamps", "winds", "ferries", "berths", "buoys", "nets"];
 const GRAPH = { nodes: KINDS.map((k, i) => ({ id: `d${i}`, title: `A page about ${k}`, category: `harbour/${k}`, community: i % 3 })), edges: [{ source: "d0", target: "d1", similarity: 0.8 }], communities: [], stats: {} };
-const TOOLS = Array.from({ length: 40 }, (_, i) => ({ name: `list_boats_${i}`, description: "Lists every boat", inputSchema: { type: "object", properties: { quay: { type: "string" }, only: { type: "string", enum: ["late", "early"] }, more: { type: "object" } } } }));
+const TOOLS = Array.from({ length: 40 }, (_, i) => ({ name: i ? `list_boats_${i}` : "a_tool_with_a_name_of_fifty_six_letters_and_not_one_space", description: "Lists every boat", inputSchema: { type: "object", properties: { quay: { type: "string" }, only: { type: "string", enum: ["late", "early"] }, more: { type: "object" } } } }));
 const LIVE_RUN = {
   job: { traceId: "t1", status: "running", startedAt: NOW - 60_000, logs: [] },
   spans: [span("a", null, "analysis", -50_000, 40_000), span("b", "a", `mcp__${LONG_TOOL}`, -40_000, 12_000, { toolName: "x" })],
 };
 
+const instance = { name: "harbour", displayName: "The harbour", projectPath: "/srv/harbour", status: "stopped", port: 7, botName: "harbourmaster" };
+const byHand = { value: LONG_MODEL, origin: "config" };
 const ANSWERS: Record<string, unknown> = {
   "/api/activity": { events: [] },
   "/api/users": { users: [{ userId: "u1", username: "a.colleague.with.a.long.name", platform: "web", messageCount: 12, memoryCount: 3, threadCount: 2, lastActive: NOW, firstSeen: NOW - 9_000_000, activeGoalCount: 1, scheduledTaskCount: 1, totalTokens: 48_200 }] },
-  "/api/connectors": { connectors: [{ id: "c1", name: "claude-sdk harbour", description: "For the bot at the harbour", connectorType: "claude-sdk", model: LONG_MODEL, timeoutMs: 600_000, createdAt: NOW, updatedAt: NOW }] },
+  "/api/connectors": { connectors: [{ id: "c1", name: "claude-sdk harbour", description: "For the bot at the harbour", connectorType: "claude-sdk", model: LONG_MODEL, timeoutMs: 600_000, createdAt: NOW, updatedAt: NOW }, { id: "c2", name: WORD, connectorType: "openai-compat", model: WORD, baseUrl: `http://127.0.0.1:9${ADDRESS}`, createdAt: NOW, updatedAt: NOW }] },
+  "/api/users/u1/overview": { recentActivity: [{ type: "message_in", timestamp: NOW - 60_000, text: "Ferry" }, { type: "error", timestamp: NOW - 720_000, text: ERROR, durationMs: 83_000 }, { type: "message_out", timestamp: NOW - 800_000, text: WORD, inputTokens: 1_200 }] },
+  "/api/models/overview": { bots: [{ name: WORD, connector: { value: "openai-compat", origin: "config" }, model: byHand, haikuBackend: { value: "cli", origin: "default" }, usedChatModels: [WORD], mismatchModels: [WORD], mismatch: true }] },
+  "/api/sync/status": { configured: true, repos: [{ name: WORD, behind: 1, ahead: 0, dirtyCount: 2, mode: "wiki", state: "ok", warnings: [`The folder ${ADDRESS} is a wiki too`] }] },
+  "/api/wiki/linter-findings": { findings: [{ check: "broken-link", relPath: `notes/${WORD}.md`, line: 12, message: `The page names ${WORD}` }, { check: "broken-link", relPath: "notes/lamps.md", message: "The page names a crane that is not there" }] },
   "/api/attention": { items: [{ tone: "warning", text: "The crane did not answer", times: 3, actionHref: "/traces", actionLabel: "Trace →" }], errors: [] },
   "/api/answer-checks": { outcomes: [{ state: "done", count: 3 }, { state: "failed", count: 1 }], marks: {}, medianMs: 2_100, slowestMs: 4_000, answersWithRed: 1, longAnswers: 0, redCount: 1, reds: [{ messageId: "m", createdAt: NOW, botName: "harbour", title: "Cranes", heading: "What they lift", claim: "A crane lifts ten lamps.", sentence: "A crane lifts nine lamps." }] },
   "/api/slack-analytics": { totalMessages: 12, uniqueUsers: 1, totalPersonalMemories: 3, totalSharedMemories: 1, platformBreakdown: [{ platform: "slack_dm", messages: 12, users: 1 }], users: [{ userId: "u1", username: "harbourmaster", primaryPlatform: "slack_dm", messageCount: 12, personalMemories: 3, sharedMemories: 1, lastSeen: NOW }] },
@@ -104,7 +110,11 @@ const ANSWERS: Record<string, unknown> = {
   "/api/goals": { goals: [{ id: "1", userId: "u1", status: "active", title: "Mend the lamp on the quay", tags: ["lamps"], deadline: NOW + 86_400_000, createdAt: NOW - 86_400_000 }] },
   "/api/tasks": { tasks: [{ id: "1", userId: "u1", title: "Tide tables", taskType: "reminder", enabled: true, scheduleHour: 7, scheduleMinute: 5, nextRunAt: NOW + 600_000, createdAt: NOW }] },
   "/api/watchers": { watchers: [{ id: "1", userId: "u1", name: "harbour-highlights", type: "email", enabled: true, intervalMs: 3_600_000, lastRunAt: NOW - 60_000, config: {}, createdAt: NOW }] },
-  "/api/serena/instances": { instances: [{ name: "harbour", displayName: "The harbour", projectPath: "/srv/harbour", status: "stopped", port: 7, botName: "harbourmaster" }], proxy: { running: true, port: 8, url: "http://127.0.0.1:9/mcp", tools: 40 } },
+  "/api/serena/instances": { instances: [
+    instance,
+    { ...instance, name: "late", projectPath: ADDRESS, status: "error", startedAt: NOW - 9_000_000, error: "The program ended with code 1: it could not find the list of cranes, so nothing was started there" },
+    { ...instance, name: "quay", status: "running", startedAt: NOW - 9_000_000, mcpUrl: "http://127.0.0.1:9/mcp", dashboardUrl: "http://127.0.0.1:9/board" },
+  ], proxy: { running: true, port: 8, url: "http://127.0.0.1:9/mcp", tools: 40 } },
   "/api/indexing/overview": { total: 1, generatedAt: NOW, tiles: [{ label: "Healthy", value: "1 / 1", sub: "no failures" }], classes: [{ key: "scheduled", title: "Scheduled & tracked", subtitle: "Jobs with a schedule", rows: [{ collection: "harbour-papers", loaded: true, attention: "stale", lastRelative: "2 h ago", lastDuration: "3m", medians: [{ duration: "4m", variant: "incremental" }], nextScheduled: "05:00", nextRelative: "in 3 h", job: "harbour-nightly" }] }], errors: [] },
   "/api/wiki/proposals": { proposals: [{ id: "1", topicKey: "cranes", title: "Cranes and lamps", kind: "topic", mode: "create", targetPath: "concepts/cranes-and-lamps.md", status: "pending", createdAt: NOW - 3_600_000, resolvedAt: null, rationale: "Two papers say the same of cranes.", sourceDocs: [{ collection: "harbour-papers", docId: "a.md", title: "A paper on cranes", url: "https://example.com/4" }], previewHtml: "<p>A crane lifts a lamp.</p>", diff: null }] },
   "/api/wiki/graph": {
@@ -203,7 +213,7 @@ export async function serve(page: Page, answers: Record<string, unknown> = {}): 
 export const WORDS: Record<string, unknown> = {
   "/api/traces": { traces: [trace(1, { name: WORD, botName: WORD, username: WORD, attributes: { connector: WORD, model: WORD, toolCount: 1 } }), trace(2, { name: "scheduler_tick", attributes: { workUnits: [WORD, WORD] } })] },
   "/api/logs": { entries: [{ ts: new Date(NOW).toISOString(), level: "error", category: WORD, botName: WORD, message: WORD }] },
-  "/api/agents/overview": { ...OVERVIEW, upNext: [{ ...next, name: WORD, nextRunAt: NOW + 80_000_000 }], recent: [{ ...OVERVIEW.recent[0], name: WORD, bot: WORD, model: WORD }] },
+  "/api/agents/overview": { ...OVERVIEW, upNext: [{ ...next, name: WORD, bot: WORD, nextRunAt: NOW + 80_000_000 }], recent: [{ ...OVERVIEW.recent[0], name: WORD, bot: WORD, model: WORD }] },
   "/api/summaries/documents": { documents: [{ ...DOCS[0], id: `${WORD}/harbour/${WORD}.md` }] },
   "/api/anthropic/candidates": { candidates: [{ ...candidate, id: "1", source: WORD, title: WORD, candidateSrc: WORD, why: WORD }, { ...candidate, id: "2", title: WORD, status: "summarized", docId: "x" }], authorTiers: null },
 };

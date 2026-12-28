@@ -1,6 +1,6 @@
 /** Search page — result list with score bars, chunk expansion, and empty states */
 
-import { MARK } from "../shared-styles.ts";
+import { MARK, wholeOnPhone } from "../shared-styles.ts";
 import { plainFactcheckText } from "../../../summaries/factcheck-callout.ts";
 import { searchRowFacts, searchRowTitle } from "./search-result-view.ts";
 
@@ -187,6 +187,7 @@ export function searchResultsStyles(): string {
       text-overflow: ellipsis;
       max-width: 300px;
     }
+    ${wholeOnPhone(".chunk-heading, .badge-collection")}
     .chunk-label {
       color: var(--text-faint);
       font-size: 12px;

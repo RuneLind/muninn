@@ -1,5 +1,5 @@
 import { VERTEX_NOTE_TEXT } from "../models-overview.ts";
-import { MARK, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { pageHeaderHtml, pageHeaderScript, pageHeaderStyles } from "./components/page-header.ts";
@@ -67,8 +67,8 @@ export async function renderModelsPage(): Promise<string> {
     .bot-card.mismatch { border-color: color-mix(in srgb, var(--status-warning) 35%, transparent); }
 
     .bc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-    .bc-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .bc-name { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+    .bc-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+    .bc-name { min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; color: var(--text-primary); }
     .bc-conn {
       ${MARK} font-size: 11px; color: var(--text-soft);
       border: 1px solid var(--border-primary);
@@ -119,7 +119,7 @@ export async function renderModelsPage(): Promise<string> {
     .seen-rows { display: flex; flex-direction: column; gap: 4px; }
     .seen-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
     .seen-kind { color: var(--text-dim); width: 36px; flex-shrink: 0; }
-    .seen-model { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-soft); }
+    .seen-model { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-soft); }
     .seen-model.warn { color: var(--ink-warning); }
     .mismatch-callout {
       margin-top: 10px; background: color-mix(in srgb, var(--status-warning) 8%, transparent);
@@ -193,7 +193,7 @@ export async function renderModelsPage(): Promise<string> {
     /* Never-synced is NOT healthy — it is "no evidence yet", so it must not
        borrow the green that means "in sync with both machines". */
     .sync-state.neutral { color: var(--text-dim); }
-    .sync-warn { font-size: 11px; color: var(--ink-warning); margin-top: 2px; }
+    .sync-warn { font-size: 11px; color: var(--ink-warning); margin-top: 2px; overflow-wrap: anywhere; }
     /* Head actions sit in the head's own flex row rather than a floated span:
        a float escapes the head box and overlapped the sub-line at narrow widths. */
     .lc-head.lc-head-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -207,6 +207,7 @@ export async function renderModelsPage(): Promise<string> {
     .btn-sync:hover { border-color: var(--accent); color: var(--text-primary); }
     .btn-sync:disabled { opacity: 0.5; cursor: default; }
     .sync-head-actions { display: flex; gap: 8px; align-items: center; }
+    ${wholeOnPhone(".bc-fval code, .lc-wiki")}
     .sync-out {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-dim);
       white-space: pre-wrap; margin: 2px 12px 8px; line-height: 1.5;

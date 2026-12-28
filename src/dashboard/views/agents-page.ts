@@ -1,4 +1,4 @@
-import { SECTION_TITLE, SHARED_STYLES, renderNav, twoLineRow } from "./shared-styles.ts";
+import { SECTION_TITLE, SHARED_STYLES, renderNav, twoLineRow, wholeOnPhone } from "./shared-styles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import {
   tracesPromptModalStyles,
@@ -108,8 +108,9 @@ export async function renderAgentsPage(): Promise<string> {
 
     .run-title { font-size: 14px; font-weight: 600; color: var(--text-primary); line-height: 1.4;
       overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    ${wholeOnPhone(".run-title")}
     .run-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
-    .run-bot { font-size: 11px; color: var(--accent-light); background: color-mix(in srgb, var(--accent) 12%, transparent);
+    .run-bot { min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: var(--accent-light); background: color-mix(in srgb, var(--accent) 12%, transparent);
       padding: 2px 9px; border-radius: 10px; }
     /* Truthful backend + model that actually ran (connector · model). */
     .run-conn { font-size: 11px; color: var(--text-muted); }
@@ -125,7 +126,7 @@ export async function renderAgentsPage(): Promise<string> {
 
     .run-tools { display: flex; flex-direction: column; gap: 2px; max-height: 84px; overflow-y: auto; scrollbar-width: thin; }
     .run-tool { font-size: 11px; color: var(--text-soft); display: flex; gap: 6px; align-items: baseline; }
-    .run-tool-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .run-tool-name { min-width: 0; overflow-wrap: anywhere; }
     .run-tool-dur { color: var(--text-dim); font-variant-numeric: tabular-nums; margin-left: auto; flex-shrink: 0; }
 
     /* Token / turns / tools usage summary (live tokens + completion turns/tools). */
@@ -164,7 +165,7 @@ export async function renderAgentsPage(): Promise<string> {
       .un-node { margin-right: 10px; }
       .un-name { white-space: normal; overflow-wrap: anywhere; }
       .un-row .kind-chip { order: 1; margin: 0 0 0 109px; }
-      .un-bot { order: 2; }
+      .un-bot { order: 2; min-width: 0; flex-shrink: 1; overflow-wrap: anywhere; }
     }
 
     /* --- Recently finished feed --------------------------------------------- */
@@ -185,7 +186,8 @@ export async function renderAgentsPage(): Promise<string> {
       /* Two lines: when, how it went and its name; under it the rest, its trace at the right end. */
       ${twoLineRow(".rf-row")}
       .rf-when { width: auto; }
-      .rf-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+      .rf-name { line-height: 1.4; }
+      .rf-name, .rf-bot { white-space: normal; overflow-wrap: anywhere; }
       .rf-row > :is(.kind-chip, .rf-bot, .rf-dur, .rf-cost, .rf-trace) { order: 1; width: auto; }
       .rf-row > .rf-bot { flex-shrink: 1; }
       .rf-row > .rf-trace { margin-left: auto; }
@@ -715,16 +717,17 @@ export async function renderAgentsPage(): Promise<string> {
       // succeeded (green), error/failed → red, running → info. Empty label = dot only.
       var dotStatus = (r.status === 'ok' || !r.status) ? 'succeeded' : r.status;
       var dur = r.durationMs != null ? fmtMs(r.durationMs) : '';
-      var toks = (r.inputTokens != null || r.outputTokens != null)
-        ? '<span class="rf-toks">' + fmtTokens(r.inputTokens || 0) + '\u00a0in · ' + fmtTokens(r.outputTokens || 0) + '\u00a0out</span>'
+      var tokText = (r.inputTokens != null || r.outputTokens != null)
+        ? fmtTokens(r.inputTokens || 0) + '\u00a0in · ' + fmtTokens(r.outputTokens || 0) + '\u00a0out'
         : '';
+      var toks = tokText && '<span class="rf-toks">' + tokText + '</span>';
       var nameHtml = esc(r.name) + (r.model ? ' <code>' + esc(r.model) + '</code>' : '') + toks;
       var trace = r.traceId ? '<a class="run-link" href="/traces#' + escapeAttr(r.traceId) + '">Trace</a>' : '';
       return '<div class="rf-row hover-wash' + (failed ? ' failed' : '') + '">' +
         '<span class="rf-when">' + esc(timeAgo(r.finishedAt)) + '</span>' +
         runStatusChip(dotStatus, '') +
         kindChip(r.kind) +
-        '<span class="rf-name">' + nameHtml + '</span>' +
+        '<span class="rf-name" title="' + escapeAttr([r.name, r.model, tokText].filter(Boolean).join(' · ')) + '">' + nameHtml + '</span>' +
         '<span class="rf-bot">' + (r.bot ? esc(r.bot) : '') + '</span>' +
         '<span class="rf-dur">' + esc(dur) + '</span>' +
         '<span class="rf-cost">' + esc(fmtCost(r.costUsd)) + '</span>' +

@@ -484,22 +484,29 @@ test("the chosen bot is told apart in every theme, and the tabs have their air",
   expect(await air()).toBe(0);
 });
 
-test("on a small phone a long name on a mark ends in dots, and marks and times go to the next line whole", async ({ page }) => {
+test("a long name on a mark is whole on a small phone and ends in dots over 700 px, and marks and times go to the next line whole", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
-  const long = "ferns-and-mosses-".repeat(6);
-  /** Is the mark cut with dots, inside the box around it? */
-  const dots = (e: Element) => {
+  const long = "ferns-and-mosses-".repeat(12);
+  /** Inside the box around it, is the mark whole, or cut with dots? */
+  const shown = (e: Element) => {
     const s = getComputedStyle(e), r = e.getBoundingClientRect(), box = e.parentElement!.getBoundingClientRect();
-    return e.scrollWidth > e.clientWidth && s.textOverflow === "ellipsis" && s.overflow === "hidden" && r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && box.right <= innerWidth;
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || box.right > innerWidth) return "outside its box";
+    return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight ? "whole" : s.textOverflow === "ellipsis" && s.overflow === "hidden" ? "dots" : "cut";
+  };
+  const onBoth = async (mark: string, name: string) => {
+    for (const [width, is] of [[701, "dots"], [320, "whole"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.locator(mark).evaluate(shown), `${name} at ${width} px`).toBe(is);
+    }
   };
   await page.goto(`/search/document/${long}/one`);
   await expect(page.locator("#docCollection")).toHaveText(long);
   await expect(page.locator("#docCollection"), "the whole name under the pointer").toHaveAttribute("title", long);
-  expect(await page.locator("#docCollection").evaluate(dots), "a collection on a document's own page").toBe(true);
+  await onBoth("#docCollection", "a collection on a document's own page");
 
   await page.goto("/status#memsearch");
   await page.evaluate(`msRenderResults([{ similarity: 0.5, scope: "personal", botName: "gardener", username: "ada-of-the-fern-house", summary: "ferns", content: "water", tags: ["${long}"], createdAt: 0 }], "")`);
-  expect(await page.locator(".ms-badge-tag").evaluate(dots), "a memory's tag").toBe(true);
+  await onBoth(".ms-badge-tag", "a memory's tag");
   const card = await page.locator(".ms-result-card").evaluate((e) => {
     const marks = [...e.querySelectorAll(".ms-result-meta > *")].map((m) => m.getBoundingClientRect());
     return { rows: new Set(marks.map((r) => Math.round(r.top))).size > 1, inside: marks.every((r) => r.right <= e.getBoundingClientRect().right) };

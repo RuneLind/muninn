@@ -1,5 +1,5 @@
 /** MemSearch panel — embedded in dashboard as a tab */
-import { MARK } from "../shared-styles.ts";
+import { MARK, wholeOnPhone } from "../shared-styles.ts";
 import { summaryTilesHtml } from "./summary-tiles.ts";
 
 export function memsearchPanelStyles(): string {
@@ -166,6 +166,7 @@ export function memsearchPanelStyles(): string {
       margin-left: auto;
     }
     .ms-badge { ${MARK} display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+    ${wholeOnPhone(".ms-badge")}
     .ms-badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
     .ms-badge-user { background: color-mix(in srgb, var(--status-info) 15%, transparent); color: var(--ink-info); }
     .ms-badge-scope-personal { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); }

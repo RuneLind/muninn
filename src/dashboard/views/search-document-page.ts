@@ -1,4 +1,4 @@
-import { MARK, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { markdownContentStyles, docPanelScript } from "./components/doc-panel.ts";
 import { MARKED_SCRIPT } from "./components/marked-script.ts";
@@ -39,6 +39,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     }
     .badge { ${MARK} display: inline-block; font-size: 12px; }
     .badge-collection { max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
+    ${wholeOnPhone(".badge-collection")}
 
     .doc-content {
       max-width: 800px;

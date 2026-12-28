@@ -62,9 +62,8 @@ export function mcpServerPanelStyles(): string {
       font-weight: 500;
       color: var(--text-secondary);
       flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .server-status {
       width: 8px;

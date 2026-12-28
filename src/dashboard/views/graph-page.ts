@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { isSafeLinkHref } from "../../format/safe-link-href.ts";
 
@@ -212,6 +212,7 @@ export async function renderGraphPage(): Promise<string> {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    ${wholeOnPhone(".conn-item .conn-title")}
     .conn-item .conn-score {
       font-size: 11px;
       color: var(--accent-light);

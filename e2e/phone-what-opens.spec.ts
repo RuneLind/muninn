@@ -103,6 +103,7 @@ test("the candidates of an opened search keep their heads on a phone and sort at
   await expect(first).toHaveText("Tern");
   await heads.nth(1).click();
   await expect(first).toHaveText("Auk");
+  expect(await first.evaluate((e) => e.getBoundingClientRect().width), "room for a long title").toBeGreaterThanOrEqual(200);
   await size(page, 1101);
   const wide = await heads.nth(2).evaluate((e) => getComputedStyle(e).padding);
   for (const width of [320, 390, 700, 701, 900, 901, 1100]) {
@@ -389,7 +390,7 @@ for (const [name, selector, show] of TEXTS) {
           box.scrollWidth > box.clientWidth && "its box is too wide",
           ...[...box.querySelectorAll("p, p > *, h2, table")].filter((e) => seen(e).right > right + 1).map((e) => `${e.tagName} sticks out`),
           table.scrollWidth > table.clientWidth && getComputedStyle(table).overflowX !== "auto" && "the table's end cannot be reached",
-          table.querySelector("td code")!.getClientRects().length > 1 && "a word in the table is broken",
+          ...[...table.querySelectorAll("code")].filter((e) => e.getClientRects().length > 1).map((e) => `«${e.textContent}» in the table is broken`),
           [...table.querySelectorAll("td")].some((e) => seen(e).height > 260) && "a column is squeezed",
         ].filter(Boolean);
       });

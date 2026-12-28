@@ -157,10 +157,8 @@ export async function renderLogsPage(): Promise<string> {
       .log-row > td { padding: 0; border: 0; font-size: 12px; }
       .log-row > td.none { display: none; }
       .log-row .badge { white-space: normal; overflow-wrap: anywhere; }
-      .log-row > td.msg-text {
-        max-width: none; white-space: normal; overflow-wrap: anywhere;
-        font-size: 14px; line-height: 1.4;
-      }
+      .msg-text { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+      .log-row > td.msg-text { font-size: 14px; line-height: 1.4; }
       /* The row holds the whole message, so an opened line does not repeat it. */
       .log-detail .detail-message, .log-detail td:not(:has(pre)) { display: none; }
     }

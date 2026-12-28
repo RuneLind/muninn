@@ -1,4 +1,4 @@
-import { SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SECTION_TITLE, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import {
   pageHeaderHtml,
@@ -88,6 +88,7 @@ export async function renderIndexingPage(): Promise<string> {
     .col-next .cd { font-size: 12px; color: var(--text-tertiary); }
     .col-next .sched { font-size: 11px; color: var(--text-dim); }
     .col-job { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ${wholeOnPhone(".col-name .name, .col-job")}
     .rel-dim { color: var(--text-soft); }
 
     /* Running badge (duration column) — reuses the shared pulse dot, tinted info. */
