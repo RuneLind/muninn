@@ -265,50 +265,26 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (!own.ok) return own.response;
     const viewer = own.userId || undefined;
     return streamSSE(c, async (stream) => {
-      await stream.writeSSE({ event: "agent_status", data: JSON.stringify(agentStatus.get(viewer)) });
+      // Before the first write: a client that leaves during it is told of only once. `writeSSE`
+      // does not say that a write failed.
+      const ended = new Promise<void>((resolve) => stream.onAbort(resolve));
+      const send = (event: string, data: unknown) => stream.writeSSE({ event, data: JSON.stringify(data) });
+
+      await send("agent_status", agentStatus.get(viewer));
       // A run's steps are for whoever runs the bot: role `user`'s page does not ask, and is not told.
       const plain = sessionRole(c) === "user";
-      if (!plain) await stream.writeSSE({ event: "request_progress", data: JSON.stringify(agentStatus.getProgress(viewer)) });
+      if (!plain) await send("request_progress", agentStatus.getProgress(viewer));
 
-      let alive = true;
-      const unsubscribeProgress = agentStatus.subscribeProgress(async (progress) => {
-        if (!alive || plain) return;
-        try {
-          await stream.writeSSE({ event: "request_progress", data: JSON.stringify(progress) });
-        } catch {
-          alive = false;
-        }
-      }, viewer);
-      const unsubscribeStatus = agentStatus.subscribe(async (status) => {
-        if (!alive) return;
-        try {
-          await stream.writeSSE({ event: "agent_status", data: JSON.stringify(status) });
-        } catch {
-          alive = false;
-        }
-      }, viewer);
-
+      const unsubscribeProgress = plain ? null : agentStatus.subscribeProgress((progress) => void send("request_progress", progress), viewer);
+      const unsubscribeStatus = agentStatus.subscribe((status) => void send("agent_status", status), viewer);
       // Same 30s heartbeat as the operator stream: `Bun.serve`'s `idleTimeout`
       // is 255s, so a quiet chat page would otherwise be dropped and reconnect.
-      const heartbeat = setInterval(async () => {
-        if (!alive) return;
-        try {
-          await stream.writeSSE({ event: "heartbeat", data: "{}" });
-        } catch {
-          alive = false;
-        }
-      }, 30_000);
+      const heartbeat = setInterval(() => void send("heartbeat", {}), 30_000);
 
-      stream.onAbort(() => {
-        alive = false;
-        unsubscribeStatus();
-        unsubscribeProgress();
-        clearInterval(heartbeat);
-      });
-
-      while (alive) {
-        await Bun.sleep(1000);
-      }
+      await ended;
+      unsubscribeStatus();
+      unsubscribeProgress?.();
+      clearInterval(heartbeat);
     });
   });
 
