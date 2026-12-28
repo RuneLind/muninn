@@ -1587,10 +1587,12 @@ const chatScript = (plain: boolean) => `
 
   // The list gives the box its room, and all of it for a moment while it is measured.
   function sizeChatInput() {
+    seeStrip();
     keepPlace(function() {
       chatInput.style.height = 'auto';
       chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
     }, true);
+    keepStrip();
   }
 
   // The one notice a refused send (or a turn that failed) leaves in the active

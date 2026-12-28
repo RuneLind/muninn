@@ -17,6 +17,8 @@ export function requestProgressStyles(): string {
       opacity: 1;
       padding: 0 var(--phone-side, 24px) 12px;
     }
+    /* The script below keeps the reader's place. A browser that moves it too would look like the reader's own scroll. */
+    .request-progress > * { overflow-anchor: none; }
     .request-progress.completed {
       border-left: 3px solid var(--status-success);
     }
@@ -131,6 +133,7 @@ export function requestProgressStyles(): string {
     .rp-wf-meta {
       position: absolute;
       top: 0;
+      display: flex; /* else the time stands on the line of 16 px letters, 2 px too low */
       line-height: 14px;
       pointer-events: none;
     }
@@ -207,26 +210,35 @@ export function requestProgressScript(): string {
     function runKey(run) { return run.requestId + '@' + run.startedAt; }
 
     // One at the end of the panel follows the run: the newest step stays in sight, also when the phone is turned or the
-    // panel gets another height. One who has scrolled up keeps their place, also while another run has the panel.
+    // panel gets another height. One who has scrolled up keeps the step under the head, also while another run has the panel.
     const rpPanel = document.getElementById('requestProgress');
-    const rpUp = new Map(); // a run → the place of one who has scrolled up in it
-    let rpRun = null, rpHeights = '', rpTop = 0; // the run in the panel, and how it lay at the last look
-    function lookAtRpPlace(stepComes) {
-      const heights = rpPanel.scrollHeight + '/' + rpPanel.clientHeight, top = rpPanel.scrollTop;
-      // Another place with the same heights is the reader's own doing. With other heights the browser may have moved it.
-      const moved = heights === rpHeights && top !== rpTop;
-      const atEnd = rpPanel.scrollHeight - top - rpPanel.clientHeight < 8;
-      // Who sees the newest step as the next one comes follows, also when a turn brought them there.
-      if (atEnd && (moved || stepComes)) rpUp.delete(rpRun);
-      else if (moved) rpUp.set(rpRun, top);
-      rpHeights = heights; rpTop = top;
+    const rpUp = new Map(); // a run → for one who has scrolled up in it: the step under the head, and how much of it is past
+    // The run in the panel, and how it lay when it was last put right: where each step comes under the head, and how high it is.
+    let rpRun = null, rpTop = 0, rpSteps = [[0, 1]], rpHeight = 0, rpRoom = 0;
+    function lookAtRpPlace(frameComes) {
+      const top = rpPanel.scrollTop, room = rpPanel.clientHeight, end = rpPanel.scrollHeight - room;
+      // The browser moves the place only when there is no more room for it. The rest is the reader's doing.
+      const was = Math.min(rpTop, end), moved = Math.abs(top - was) >= 1;
+      if (moved) {
+        // The reader scrolled what they saw, not the heights that came in the same frame.
+        const step = Math.max(0, rpSteps.findLastIndex(([at]) => at <= top)), [at, high] = rpSteps[step];
+        if (top > was && rpHeight - Math.max(rpRoom, room) - top < 8) rpUp.delete(rpRun);
+        else rpUp.set(rpRun, [step, Math.max(0, top - at) / high]);
+      }
+      // Who sees the newest step as the next frame comes follows, also when a turn brought them there.
+      if (frameComes && end - top < 8) rpUp.delete(rpRun);
+      rpTop = moved ? top : was;
     }
     function keepRpPlace() {
-      const end = rpPanel.scrollHeight - rpPanel.clientHeight, to = Math.min(rpUp.get(rpRun) ?? end, end);
+      const zero = rpPanel.offsetTop + rpPanel.clientTop + (rpPanel.firstElementChild?.offsetHeight ?? 0);
+      rpSteps = [[0, 1], ...[...rpPanel.querySelectorAll('.rp-wf-row')].map((row) => [row.offsetTop - zero, row.offsetHeight])];
+      rpHeight = rpPanel.scrollHeight; rpRoom = rpPanel.clientHeight;
+      const end = rpHeight - rpRoom, [step, past] = rpUp.get(rpRun) ?? [], [at, high] = rpSteps[step] ?? [end, 0];
+      const to = Math.min(end, at + (past ?? 0) * high);
       if (Math.abs(to - rpPanel.scrollTop) >= 1) rpPanel.scrollTop = to; // the same place again would end a finger's roll
-      rpHeights = rpPanel.scrollHeight + '/' + rpPanel.clientHeight; rpTop = rpPanel.scrollTop;
+      rpTop = rpPanel.scrollTop;
     }
-    const rpSizes = new ResizeObserver(keepRpPlace);
+    const rpSizes = new ResizeObserver(() => { lookAtRpPlace(); keepRpPlace(); });
     rpPanel?.addEventListener('scroll', () => lookAtRpPlace(), { passive: true });
 
     function updateRequestProgress(progress) {

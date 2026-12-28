@@ -48,6 +48,10 @@ export function progressStripScript(): string {
     if (stripRun && stripRun.turnId === turnId) drawStrip();
   }
 
+  // Around a change that takes room from the strip for a moment: Safari then moves it, as if its reader had scrolled.
+  function seeStrip() { lookAtRpPlace(); }
+  function keepStrip() { keepRpPlace(); }
+
   // The strip's own button closes it for the whole run.
   dismissRequestProgress = function() {
     if (stripRun) stripOver.add(runKey(stripRun));
