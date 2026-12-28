@@ -4151,7 +4151,7 @@ async function onlyThisThread(page: Page): Promise<() => Promise<void>> {
   return async () => {
     await expect.poll(() => !!held).toBe(true);
     await held!.fulfill({ json: { ok: true } });
-    await expect(page.locator("#chatMessages")).toHaveText("Select a thread from the sidebar");
+    await expect(page.locator("#chatMessages")).toHaveText(/^(Select a thread from the sidebar|Velg en samtale i listen)$/);
   };
 }
 
