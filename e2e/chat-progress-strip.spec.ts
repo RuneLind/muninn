@@ -346,6 +346,38 @@ for (const [size, use] of Object.entries({
   });
 });
 
+const field = async (page: Page, lines: number) => {
+  const before = await stripHeight(page);
+  await page.locator("#chatInput").fill("A line about tides.\n".repeat(lines));
+  await expect.poll(() => stripHeight(page), { message: "the strip gets another height" }).not.toBe(before);
+};
+for (const [name, ways] of Object.entries({
+  "the phone is turned": [(p) => p.setViewportSize({ width: 844, height: 390 }), (p) => p.setViewportSize({ width: 390, height: 844 })],
+  "a long message is written and sent": [(p) => field(p, 9), (p) => field(p, 0)],
+} satisfies Record<string, ((page: Page) => Promise<void>)[]>)) test(`${name}: one who sees the newest step of the strip goes on seeing it`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const chat = await openChat(page, history(20));
+  const left = () => strip(page).evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+  let tools = 15;
+  await chat.steps(run(1, tools));
+  for (const way of ways) {
+    await way(page);
+    await expect.poll(left, { message: "before the next step" }).toBe(0);
+    await chat.steps(run(1, ++tools));
+    expect(await left(), "the next step").toBe(0);
+  }
+});
+
+test("a strip that was scrolled up, goes and comes back shows the newest step", async ({ page }) => {
+  const chat = await openChat(page, history(20));
+  await chat.steps(run(1, 15));
+  await strip(page).evaluate((el) => { el.scrollTop = 20; });
+  await chat.steps(done(1, 15));
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  await chat.steps(run(1, 16));
+  expect(await strip(page).evaluate((el) => [el.scrollHeight > el.clientHeight + 50, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight)])).toEqual([true, 0]);
+});
+
 test("an answer that lands before the page has heard of its run: the run's late frames do not open the strip", async ({ page }) => {
   const chat = await openChat(page, history(20));
   await chat.ask("q1", T0 + 59_000);

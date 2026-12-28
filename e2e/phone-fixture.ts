@@ -8,7 +8,7 @@ import { expect, type Page } from "@playwright/test";
 
 export const NOW = Date.now();
 export const LONG_MODEL = "harbour-model-with-a-name-of-40-letters1";
-export const LONG_TOOL = "a_tool_with_a_name_of_fifty_six_letters_in_all_x (harbour)";
+export const LONG_TOOL = "a_tool_with_a_name_of_fifty_six_letters_in_all (harbour)";
 /** No place to break. */
 export const WORD = "averyveryverylongnamewithoutanyplacetobreakitatallinthewholeofit_seven";
 export const ADDRESS = `/srv/harbour/${"boats_and_cranes_".repeat(6)}list.md`;
@@ -67,13 +67,14 @@ const OVERVIEW = {
   ],
   estimates: {}, errors: [],
 };
+const RUNNING = [{ requestId: "q", kind: "gardener_drain", name: "A running look at every boat that is late to the harbour", botName: "harbourmaster", phase: "clustering", connectorLabel: "Claude SDK", model: LONG_MODEL, startedAt: NOW - 90_000, traceId: id(1), progress: { done: 3, total: 12, currentItem: "boats" }, tools: [] }];
 const DOCS = [
   { id: `ai/harbour/${TITLE}.md`, source: "youtube", date: "2026-09-02", url: "https://example.com/1", thumbnail_url: "https://example.com/frame.png" },
   { id: "ai/harbour/A second title that is far too long for one line of a phone.md", source: "x-article", date: "2026-09-01", url: "https://example.com/2" },
 ];
 const candidate = { source: "anthropic", kind: "blog", status: "new", score: 0.93, title: TITLE, url: "https://example.com/3", candidateSrc: "Harbour news, the long edition for the whole coast", why: "It is about boats.", createdAt: NOW - 7_200_000 };
 const CANDIDATES = [{ ...candidate, id: "1", source: "x", kind: "x-link", metadata: { postUrl: "https://example.com/post" } }, { ...candidate, id: "2", status: "summarized", docId: DOCS[0]!.id }];
-const USAGE = { configured: true, reachable: true, baseUrl: "http://127.0.0.1:9", rows: [{ label: "What the boats burned", value: "$1,234.56 of $2,000.00", note: "over the last seven days", caveat: "one boat is not counted" }], errors: [] };
+const USAGE = { configured: true, reachable: true, baseUrl: "http://127.0.0.1:9", rows: [{ label: "What the boats burned", value: "$1,234.56 of $2,000.00 in 7 days", note: "over the last seven days", caveat: "one boat is not counted" }], errors: [] };
 const MARKDOWN = `## Boats of the harbour
 
 The list is at https://example.com/${"boats_and_cranes_".repeat(5)}list.html and \`${ADDRESS}\` has the rest.
@@ -93,6 +94,25 @@ const LIVE_RUN = {
 };
 
 const ANSWERS: Record<string, unknown> = {
+  "/api/activity": { events: [] },
+  "/api/users": { users: [{ userId: "u1", username: "a.colleague.with.a.long.name", platform: "web", messageCount: 12, memoryCount: 3, threadCount: 2, lastActive: NOW, firstSeen: NOW - 9_000_000, activeGoalCount: 1, scheduledTaskCount: 1, totalTokens: 48_200 }] },
+  "/api/connectors": { connectors: [{ id: "c1", name: "claude-sdk harbour", description: "For the bot at the harbour", connectorType: "claude-sdk", model: LONG_MODEL, timeoutMs: 600_000, createdAt: NOW, updatedAt: NOW }] },
+  "/api/attention": { items: [{ tone: "warning", text: "The crane did not answer", times: 3, actionHref: "/traces", actionLabel: "Trace →" }], errors: [] },
+  "/api/answer-checks": { outcomes: [{ state: "done", count: 3 }, { state: "failed", count: 1 }], marks: {}, medianMs: 2_100, slowestMs: 4_000, answersWithRed: 1, longAnswers: 0, redCount: 1, reds: [{ messageId: "m", createdAt: NOW, botName: "harbour", title: "Cranes", heading: "What they lift", claim: "A crane lifts ten lamps.", sentence: "A crane lifts nine lamps." }] },
+  "/api/slack-analytics": { totalMessages: 12, uniqueUsers: 1, totalPersonalMemories: 3, totalSharedMemories: 1, platformBreakdown: [{ platform: "slack_dm", messages: 12, users: 1 }], users: [{ userId: "u1", username: "harbourmaster", primaryPlatform: "slack_dm", messageCount: 12, personalMemories: 3, sharedMemories: 1, lastSeen: NOW }] },
+  "/api/memories": { memories: [{ id: "1", userId: "u1", scope: "shared", summary: "The crane by the quay is painted in May", content: "In May.", tags: ["cranes"], createdAt: NOW - 86_400_000 }] },
+  "/api/goals": { goals: [{ id: "1", userId: "u1", status: "active", title: "Mend the lamp on the quay", tags: ["lamps"], deadline: NOW + 86_400_000, createdAt: NOW - 86_400_000 }] },
+  "/api/tasks": { tasks: [{ id: "1", userId: "u1", title: "Tide tables", taskType: "reminder", enabled: true, scheduleHour: 7, scheduleMinute: 5, nextRunAt: NOW + 600_000, createdAt: NOW }] },
+  "/api/watchers": { watchers: [{ id: "1", userId: "u1", name: "harbour-highlights", type: "email", enabled: true, intervalMs: 3_600_000, lastRunAt: NOW - 60_000, config: {}, createdAt: NOW }] },
+  "/api/serena/instances": { instances: [{ name: "harbour", displayName: "The harbour", projectPath: "/srv/harbour", status: "stopped", port: 7, botName: "harbourmaster" }], proxy: { running: true, port: 8, url: "http://127.0.0.1:9/mcp", tools: 40 } },
+  "/api/indexing/overview": { total: 1, generatedAt: NOW, tiles: [{ label: "Healthy", value: "1 / 1", sub: "no failures" }], classes: [{ key: "scheduled", title: "Scheduled & tracked", subtitle: "Jobs with a schedule", rows: [{ collection: "harbour-papers", loaded: true, attention: "stale", lastRelative: "2 h ago", lastDuration: "3m", medians: [{ duration: "4m", variant: "incremental" }], nextScheduled: "05:00", nextRelative: "in 3 h", job: "harbour-nightly" }] }], errors: [] },
+  "/api/wiki/proposals": { proposals: [{ id: "1", topicKey: "cranes", title: "Cranes and lamps", kind: "topic", mode: "create", targetPath: "concepts/cranes-and-lamps.md", status: "pending", createdAt: NOW - 3_600_000, resolvedAt: null, rationale: "Two papers say the same of cranes.", sourceDocs: [{ collection: "harbour-papers", docId: "a.md", title: "A paper on cranes", url: "https://example.com/4" }], previewHtml: "<p>A crane lifts a lamp.</p>", diff: null }] },
+  "/api/wiki/graph": {
+    issueLookup: { available: true }, edges: [],
+    nodes: [{ id: "i", lane: "issue", hop: 0, tracker: "jira", key: "HARBOUR-1234", label: "HARBOUR-1234", url: "https://example.com/5", pageCount: 2, planPages: [{ relPath: "plans/a.md", title: "A plan for the cranes" }], stampedCount: 1, lastActivityMs: NOW, prRefs: ["harbour/boats#12"], title: "The crane stops", status: "In Progress", category: "active", known: true }],
+    keylessPages: [{ id: "p", lane: "page", hop: 0, relPath: "notes/lamps.md", title: "Notes on lamps", type: "note", pageTimeMs: NOW, prRefs: [], plan: false }],
+  },
+  "/api/slides/search": { slides: 1, videos: 1, cut: false, kinds: { chart: 1 }, categories: { harbour: 1 }, ofSlides: 9, ofVideos: 3, ms: 2, hits: [{ src: "youtube", id: "a", second: 83, title: "How a tide is measured", author: "Harbour school", date: "2026-09-02", url: "https://example.com/6", line: "The tide at noon", marks: [], more: 2 }] },
   "/api/traces": { traces: TRACES },
   ...Object.fromEntries(Object.entries(SPANS).map(([k, spans]) => [`/api/traces/${k}`, { spans }])),
   "/api/logs/dates": { dates: ["2026-09-02"] }, "/api/logs": { entries: LOGS },
@@ -108,26 +128,50 @@ const ANSWERS: Record<string, unknown> = {
   "/api/benchmark/cells/live/t1": LIVE_RUN,
 };
 
-/** The pages of the benchmark, drawn by its own functions: its tables are not in `db/init.sql`. By bun, as the server does; a spec runs under node. */
-export function benchmarkPages(): Record<string, string> {
+/**
+ * Pages the server draws from what this machine has: slides and shelves in a folder, a day, a draft, the benchmark's
+ * tables. Drawn by their own functions with made-up rows, by bun, as the server does; a spec runs under node.
+ */
+export function drawnPages(): Record<string, string> {
   const run = {
     id: "r1", issueKey: "HARBOUR-1234", candidatePath: "reports/harbour-1234.md", goldPath: "gold/HARBOUR-1234.md", goldContentHash: "a".repeat(64), judgePromptVersion: "judge-v4", judgeModel: LONG_MODEL, startedAt: NOW, finishedAt: NOW, status: "done", error: null, wallclockMs: 83_000,
     inputTokens: 123_456, outputTokens: 12_345, judgeResult: { goldClaims: [{ id: "C1", claim: `The crane stops, as ${ADDRESS} says`, section: "Cranes", highlighted: true, verdict: "found", evidenceQuote: ADDRESS, notes: "" }], stats: { totalClaims: 1, found: 1 } },
     hitRate: 0.5, highlightedRate: 0.5, foundCount: 2, partialCount: 1, missingCount: 3, highlightedTotal: 4, highlightedFound: 2, treatment: null, fullPromptHash: "b".repeat(64), modelSnapshotId: LONG_MODEL, parentRunId: null,
   };
+  const said = { headline: "The late ferry is found", url: "https://example.com/7", posts: 3, accounts: ["quay"] };
+  const day = {
+    day: "2026-12-25", now: "2026-12-27", today: false, previous: "2026-12-24", next: { day: "2026-12-26", today: false }, timeZone: "Europe/Oslo", quiet: false,
+    saves: { lead: { title: TITLE, text: "It is about boats.", relPath: "sources/boats.md", noPage: null, url: "https://example.com/8", savedAt: NOW, slide: null }, also: [{ title: "Lamps on the quay", text: "They are lit at dusk.", relPath: null, noPage: "waiting", url: null, savedAt: NOW, slide: null }] },
+    news: { fresh: [said], told: [said], compared: true, anthropic: [] }, newsKeptDays: 30, drafts: [{ name: "Cranes", drafts: 2 }], failedRuns: 1, lateWatchers: 1,
+    alerts: { urgent: [], mails: [{ sender: "The harbour office", text: "The crane is painted on Friday." }], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false },
+    follows: { upTo: "2026-12-25", themes: [{ id: "t", name: "Cranes", week: 4, normal: 1, isNew: false }] }, needs: [{ title: "What a crane may lift", to: { theme: "t" }, sources: 3 }],
+  };
+  const shelf = { title: "An older paper on tides", text: "It explains the neap tide.", relPath: "sources/tides.md", saved: "2026-09-12", slide: null, because: "It is about cranes too." };
+  const draft = {
+    draftId: "d1", bot: "harbour", status: "ready", template: "bug", depth: "skisse", notes: "The crane stops at noon.", extra: "", markdown: MARKDOWN, excludeDocIds: [], keyVerdicts: [{ key: "HARBOUR-1234", state: "verified", url: "https://example.com/5" }],
+    citations: [{ n: 1, collection: "harbour", docId: "a", title: "A paper on cranes", badge: "Docs", relevance: 0.8, url: "https://example.com/4" }], markdownFlags: [{ kind: "html", line: 3, sample: "<br>" }], retrievalCoverage: "low_confidence", coverage: "low_confidence", retrievalQuestion: "Why does the crane stop?",
+    error: null, source: "thread", threadId: "t", threadName: "Cranes", threadUserId: "u1", messageId: "m", savedAt: NOW, createdAt: NOW, updatedAt: NOW, title: "The crane stops at noon",
+  };
+  const hit = { videoId: "a", title: TITLE, channel: "Harbour school", durationSec: 1_383, viewCount: 48_200, score: 0.9, why: "It shows how a crane is built.", query: "cranes", rank: 1, state: "new", details: null };
+  const shelves = [{ runId: "r", seedSource: "youtube", seedDocId: "a", seedTitle: "Cranes for beginners", seedVideoId: "b", seedCategory: "harbour", seedDate: "2026-09-02", queries: [{ query: "cranes", why: "The same subject" }], searched: 9, known: 2, origin: "category", failed: 0, createdAt: NOW, hits: [hit, { ...hit, videoId: "c", rank: 2, title: "Lamps on the quay" }] }];
   const label = `${LONG_MODEL}-${LONG_MODEL}`;
   const asks = {
     list: [[run], [{ issueKey: "HARBOUR-1234", title: TITLE }], [{ path: "/x", label }]],
     evals: [{ id: "e1", status: "done", startedAt: NOW, targetFilter: null, queryCount: 12, metrics: null }],
     detail: [run, [{ ...run, id: "c1", parentRunId: "r1" }]],
     live: { traceId: "t1", issueKey: "HARBOUR-1234", treatmentLabel: label, startedAt: NOW - 60_000, status: "running", logs: [] },
+    day, place: { wiki: "harbour", owner: "harbourmaster" }, shelf, drafts: { kind: "list", drafts: [draft], savedOnly: true, limit: 50, limitParam: null, capped: false }, draft: { kind: "draft", draft }, discover: { shelves, hidden: 0 },
   };
   return JSON.parse(execFileSync("bun", ["--no-env-file", "-e", `
-    const at = "./src/dashboard/views/benchmark/", a = ${JSON.stringify(asks)};
-    const [l, r, d, v] = await Promise.all(["list-page", "retrieval-list-page", "detail-page", "live-page"].map((f) => import(at + f + ".ts")));
+    const a = ${JSON.stringify(asks)};
+    const [l, r, d, v, s, sl, j, w, dc, t] = await Promise.all(["benchmark/list", "benchmark/retrieval-list", "benchmark/detail", "benchmark/live", "search", "search-slides", "jira", "wiki-board", "summaries-discover", "day"].map((f) => import("./src/dashboard/views/" + f + "-page.ts")));
+    const today = t.renderDayPage(a.day, a.place);
     process.stdout.write(JSON.stringify({
       "/benchmark": await l.renderBenchmarkListPage(...a.list), "/benchmark/retrieval": r.renderRetrievalListPage(a.evals),
       "/benchmark/runs/r1": d.renderBenchmarkDetailPage(...a.detail), "/benchmark/cells/live/t1": await v.renderBenchmarkRunLivePage(a.live),
+      "/search": await s.renderSearchPage({ slides: true }), "/search/slides": await sl.renderSearchSlidesPage({ slides: true }),
+      "/jira": await j.renderJiraPage(a.drafts), "/jira?draft=d1": await j.renderJiraPage(a.draft), "/wiki/issues": await w.renderWikiBoardPage({ wiki: "harbour", label: "Jira" }),
+      "/summaries/discover": await dc.renderSummariesDiscoverPage(a.discover), "/": today.first + today.rest(a.shelf),
     }));
   `], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", maxBuffer: 20_000_000 }));
 }
@@ -138,6 +182,7 @@ export async function serve(page: Page, answers: Record<string, unknown> = {}): 
   await page.clock.setFixedTime(NOW);
   await page.route((u) => u.pathname in all, (r) => r.fulfill({ json: all[new URL(r.request().url()).pathname] }));
   await page.route((u) => u.pathname.startsWith("/api/") && u.pathname.includes("/document/"), (r) => r.fulfill({ json: { id: "Boats.md", text: r.request().url().includes("Breaks.md") ? MARKDOWN.replaceAll("_", "-") : MARKDOWN } }));
+  await page.route((u) => u.pathname === "/api/events", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: agent_runs\ndata: ${JSON.stringify(RUNNING)}\n\n` }));
   await page.route("https://example.com/**", (r) => r.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg'/>" }));
   // Graph's library comes from the net. In its place one with its default size, the window's, and its two setters.
   await page.route("https://cdn.jsdelivr.net/**", (r) => r.abort());
@@ -168,6 +213,7 @@ export const events = (page: Page) => page.evaluate(([error, now]) => {
   const add = (window as unknown as { addEvent: (e: object) => void }).addEvent;
   add({ id: "e1", type: "error", timestamp: now, text: error, botName: "harbourmaster", username: "a.colleague.with.a.long.name", durationMs: 83_000 });
   add({ id: "e2", type: "message_in", timestamp: now, text: "Which boats are late?", botName: "harbourmaster", username: "ann" });
+  add({ id: "e3", type: "message_out", timestamp: now, text: "The ferry is.", botName: "harbourmaster", username: "ann", metadata: { startupMs: 900, apiMs: 4_000, inputTokens: 1_200, outputTokens: 30, model: "harbour-model" } });
 }, [ERROR, NOW] as const);
 
 export const size = (page: Page, width: number, height = 844) => page.setViewportSize({ width, height });
@@ -217,6 +263,30 @@ export async function words(page: Page, row: string): Promise<string[][]> {
     return out.filter((w) => w && w !== "-");
   }));
 }
+
+/**
+ * Every kind of text and of control one can see, and how many of each; the menu's own apart. A kind is told by its
+ * classes, one without them by the nearest box that has some. `but`: boxes that are looked for in another way.
+ */
+export const kinds = (page: Page, but = ":not(*)") => page.evaluate((but) => {
+  const count: Record<string, number> = {};
+  const name = (e: Element) => e.localName + [...e.classList].filter((c) => !/^(active|open|expanded|selected|visible)$/.test(c)).map((c) => `.${c}`).join("");
+  for (const e of document.querySelectorAll<HTMLElement>("body *")) {
+    const says = [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
+    if (!(says || e.matches("button, a[href], input, select, textarea, summary, [onclick], [role=button]")) || e.closest(`svg, script, style, option, body > header, ${but}`)) continue;
+    const r = e.getBoundingClientRect(), box = { left: 0, top: 0, right: Infinity, bottom: Infinity };
+    // What stands outside a box that hides and does not scroll is not seen.
+    for (let p = e.parentElement; p; p = p.parentElement) {
+      const flow = getComputedStyle(p).overflow, q = p.getBoundingClientRect();
+      if (/auto|scroll/.test(flow)) break;
+      if (/hidden|clip/.test(flow)) Object.assign(box, { left: Math.max(box.left, q.left), top: Math.max(box.top, q.top), right: Math.min(box.right, q.right), bottom: Math.min(box.bottom, q.bottom) });
+    }
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.width < 2 || r.height < 2 || r.right <= box.left + 1 || r.left >= box.right - 1 || r.bottom <= box.top + 1 || r.top >= box.bottom - 1) continue;
+    const kind = e.id ? `#${e.id}` : e.classList.length ? name(e) : `${e.localName} in ${name(e.closest("[class]") ?? document.body)}`;
+    count[kind] = (count[kind] ?? 0) + 1;
+  }
+  return count;
+}, but);
 
 /** What `all` holds that `some` does not, each as often as it is there. */
 export function missing(all: string[], some: string[]): string[] {

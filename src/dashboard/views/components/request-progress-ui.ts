@@ -131,9 +131,6 @@ export function requestProgressStyles(): string {
     .rp-wf-meta {
       position: absolute;
       top: 0;
-      display: flex;
-      align-items: center;
-      gap: 6px;
       line-height: 14px;
       pointer-events: none;
     }
@@ -206,6 +203,32 @@ export function requestProgressScript(): string {
     let rpLastTickTime = 0;
     const RP_TICK_MS = 50;
 
+    // A restarted server numbers its runs from 1 again.
+    function runKey(run) { return run.requestId + '@' + run.startedAt; }
+
+    // One at the end of the panel follows the run: the newest step stays in sight, also when the phone is turned or the
+    // panel gets another height. One who has scrolled up keeps their place, also while another run has the panel.
+    const rpPanel = document.getElementById('requestProgress');
+    const rpUp = new Map(); // a run → the place of one who has scrolled up in it
+    let rpRun = null, rpHeights = '', rpTop = 0; // the run in the panel, and how it lay at the last look
+    function lookAtRpPlace(stepComes) {
+      const heights = rpPanel.scrollHeight + '/' + rpPanel.clientHeight, top = rpPanel.scrollTop;
+      // Another place with the same heights is the reader's own doing. With other heights the browser may have moved it.
+      const moved = heights === rpHeights && top !== rpTop;
+      const atEnd = rpPanel.scrollHeight - top - rpPanel.clientHeight < 8;
+      // Who sees the newest step as the next one comes follows, also when a turn brought them there.
+      if (atEnd && (moved || stepComes)) rpUp.delete(rpRun);
+      else if (moved) rpUp.set(rpRun, top);
+      rpHeights = heights; rpTop = top;
+    }
+    function keepRpPlace() {
+      const end = rpPanel.scrollHeight - rpPanel.clientHeight, to = Math.min(rpUp.get(rpRun) ?? end, end);
+      if (Math.abs(to - rpPanel.scrollTop) >= 1) rpPanel.scrollTop = to; // the same place again would end a finger's roll
+      rpHeights = rpPanel.scrollHeight + '/' + rpPanel.clientHeight; rpTop = rpPanel.scrollTop;
+    }
+    const rpSizes = new ResizeObserver(keepRpPlace);
+    rpPanel?.addEventListener('scroll', () => lookAtRpPlace(), { passive: true });
+
     function updateRequestProgress(progress) {
       // Global flag: suppress waterfall panel for bots with showWaterfall=false
       // Set by chat page's selectBot() — checked here to avoid IIFE scope issues
@@ -229,15 +252,19 @@ export function requestProgressScript(): string {
         return;
       }
 
+      if (panel.classList.contains('visible')) lookAtRpPlace(true);
+      else rpUp.clear(); // a panel that opens shows the newest step
+      rpRun = runKey(progress);
+
       rpLastProgress = progress;
       panel.classList.add('visible');
       panel.classList.toggle('completed', !!progress.completed);
 
-      // Full structural render on SSE events (new tools, phase changes, completion).
-      // One who looks at the newest step goes on seeing it.
-      const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 8;
+      // Full structural render on SSE events (new tools, phase changes, completion)
       renderRpPanel(progress);
-      if (atEnd) panel.scrollTop = panel.scrollHeight;
+      keepRpPlace();
+      rpSizes.disconnect();
+      for (const part of [panel, ...panel.children]) rpSizes.observe(part);
 
       if (!progress.completed) {
         startRpAnim();

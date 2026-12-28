@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { colorParser, paintedMeasure, token } from "./contrast.ts";
-import { benchmarkPages, id, openRun, serve, step } from "./phone-fixture.ts";
+import { drawnPages, id, openRun, serve, step } from "./phone-fixture.ts";
 
 /**
  * The number strip, the marks, the page titles and how well the words can be read, as a browser draws them. A
@@ -872,7 +872,7 @@ const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unk
 ];
 
 test("words can be read under the pointer, on a row that is open or chosen, and as the hint of an empty field", async ({ page }) => {
-  const instance = { name: "quay", displayName: "Quay", projectPath: "/srv/quay", port: 7, botName: "harbour" }, benchmark = benchmarkPages();
+  const instance = { name: "quay", displayName: "Quay", projectPath: "/srv/quay", port: 7, botName: "harbour" }, benchmark = drawnPages();
   await serve(page, {
     "/api/mcp/config": { mcpServers: { quay: {}, mole: {} } },
     "/api/serena/instances": { instances: [{ ...instance, status: "running" }, { ...instance, name: "mole", status: "stopped" }] },

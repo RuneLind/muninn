@@ -647,6 +647,10 @@ export function selectionMenuStyles(): string {
     .wiki-sel-follow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .wiki-sel-follow[hidden] { display: none; }
     .wiki-sel-follow-input { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-primary); }
+    @media (max-width: 600px) { /* room for the prepared question in a phone's larger letters */
+      .wiki-sel-follow-input { flex-basis: 100%; padding-inline: 6px; }
+      .${SEL_CARD_CLASS} { padding-inline: 8px; }
+    }
     .wiki-sel-follow-input:focus { outline: none; border-color: var(--accent); }
     .wiki-sel-follow-input::placeholder { color: var(--text-dim); }
     .wiki-sel-follow-msg:empty { display: none; }
