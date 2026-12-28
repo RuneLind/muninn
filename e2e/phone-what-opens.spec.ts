@@ -235,9 +235,9 @@ test("one who reads further up in the panel on Status keeps their place, until t
   await size(page, 390);
   await heard(page);
   expect(await top(page), "narrow again").toBe(near);
-  // Something measures the panel as it gets higher: the browser then tells of the place it moved before it tells of the height.
+  // The browser can tell of the place it moved before it tells of the height: here it always does.
   for (const height of ["500px", "400px"]) {
-    await panel(page).evaluate((e, height) => { e.style.transition = "none"; e.style.maxHeight = height; return e.scrollHeight; }, height);
+    await panel(page).evaluate((e, height) => { e.style.transition = "none"; e.style.maxHeight = height; void e.scrollHeight; e.dispatchEvent(new Event("scroll")); }, height);
     await heard(page);
   }
   expect(await top(page), "higher and back").toBe(near);
