@@ -7,9 +7,6 @@ export function progressStripScript(): string {
   var stripRun = null;       // the run last heard of
   var stripOver = new Set(); // the questions whose turn is over, and the runs closed with ×
 
-  // A restarted server numbers its runs from 1 again.
-  function runKey(run) { return run.requestId + '@' + run.startedAt; }
-
   // The run has written something since its last tool, in whichever thread.
   function runWrites(run) {
     return Object.values(conversations).some(function(conv) {
