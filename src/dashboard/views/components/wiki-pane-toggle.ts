@@ -30,8 +30,8 @@
  * reader a view: opening a page, an effort or the start view, Back and
  * Forward, and a window grown past the breakpoint. Not persisted: a phone
  * reader came for the page. Known gaps: `g` draws the graph under the open
- * panel, and Escape on the header's Tools ▾ dropdown closes both (the
- * dropdown is neither a rendered menu nor a handler that prevents the
+ * panel, and Escape on the header's menu closes both (the
+ * menu is neither a rendered menu nor a handler that prevents the
  * default).
  *
  * The right-pane state persists (localStorage, best-effort like the rail width);

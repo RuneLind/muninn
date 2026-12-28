@@ -29,6 +29,8 @@
  *  5. **Off the page.** A selection inside a link's peek card offers no
  *     control; the start view closes the panel and removes the controls,
  *     and a page shown again brings them back.
+ *  6. **Where the panel stands.** Right under its button, or under the bar's
+ *     second line when that is not drawn, and in a low window it scrolls.
  *  3. **The opt-in and the read-only wiki.** A wiki whose `.wiki-reader.json`
  *     does not set `discuss.handoff` shows neither control; a wiki in
  *     `WIKI_READONLY_ROOTS` still offers them, since nothing here calls a model.
@@ -253,6 +255,15 @@ async function askAndCopy(page: Page, question: string): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
+/** Whether the panel ends a little above the window's end and scrolls, and whether a press on the middle of «Copy prompt» lands on it once the panel is scrolled. */
+const lowWindow = (page: Page) => page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`).evaluate((panel) => {
+  const copy = panel.querySelector("[data-handoff=copy]")!;
+  const inside = panel.getBoundingClientRect().bottom <= innerHeight - 8, scrolls = panel.scrollHeight > panel.clientHeight;
+  panel.scrollTop = panel.scrollHeight;
+  const b = copy.getBoundingClientRect();
+  return { inside, scrolls, copy: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === copy };
+});
+
 test.describe("Wiki reader: Ask Claude Code", () => {
   test("a sentence that appears twice: the second one's own line", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -269,5 +280,53 @@ test.describe("Wiki reader: Ask Claude Code", () => {
     expect(clip).toContain("> The pier opens at six.");
     expect(clip).toContain("Question: When does it open on Sundays?");
     expect(clip).not.toContain("plan-card");
+  });
+
+  test("the panel stands right under its button, with the header shown and hidden", async ({ page }) => {
+    // At 700 and 1140 px the bar's tools take a third line, and the button is on it.
+    for (const width of [700, 1140, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await openPage(page, WIKI);
+      const btn = page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`), panel = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`);
+      await btn.click();
+      await expect(panel).toBeVisible();
+      // ⇧M is a letter in the panel's field, and the header's key outside it. Twice: the choice is remembered.
+      await panel.locator("textarea.wiki-handoff-q").blur();
+      for (const height of [49, 0]) {
+        const [header, b, p] = [await page.locator("body > header").boundingBox(), (await btn.boundingBox())!, (await panel.boundingBox())!];
+        const gap = p.y - (b.y + b.height);
+        expect([width, header?.height ?? 0, gap >= 0 && gap <= 4 ? "right under" : `${gap} px`, width - (p.x + p.width)]).toEqual([width, height, "right under", 24]);
+        // As high as what it holds: under the last row there is its padding and border, and no more.
+        expect(await panel.evaluate((n) => [n.scrollHeight - n.clientHeight, n.getBoundingClientRect().bottom - Math.max(...[...n.children].map((c) => c.getBoundingClientRect().bottom))])).toEqual([0, 13]);
+        await page.keyboard.press("Shift+M");
+      }
+    }
+  });
+
+  test("opened over a selection while its button is not drawn, the panel stands under the bar's second line", async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&lens=overview`);
+    await expect(page.locator(".wiki-article")).toContainText("The night route is unchanged.");
+    await select(page, "The pier opens at six.", 1);
+    await page.locator(`#${SEL_HANDOFF_BTN_ID}`).click();
+    const panel = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`);
+    await expect(panel).toBeVisible();
+    await expect(page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`)).toBeHidden();
+    expect((await panel.boundingBox())!.y).toBe(49 + 79);
+    await panel.locator("textarea.wiki-handoff-q").blur();
+    await page.keyboard.press("Shift+M");
+    expect((await panel.boundingBox())!.y).toBe(79);
+  });
+
+  test("in a low window the panel ends inside it and scrolls to its last button", async ({ page }) => {
+    for (const lens of ["all", "overview"]) {
+      await page.setViewportSize({ width: 667, height: 375 });
+      await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&lens=${lens}`);
+      await expect(page.locator(".wiki-article")).toContainText("Line 29 of the long section");
+      await select(page, "Line 0 of", 1, "berth number 11.");
+      await page.locator(`#${SEL_HANDOFF_BTN_ID}`).click();
+      await expect(page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`)).toBeVisible();
+      expect([lens, await page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`).isVisible(), await lowWindow(page)]).toEqual([lens, lens === "all", { inside: true, scrolls: true, copy: true }]);
+    }
   });
 });

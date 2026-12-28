@@ -1487,6 +1487,7 @@ test("the header carries Wiki, Chat and Quiz and nothing of the operator's; Quiz
   await page.goBack();
   await expect(page.locator("#wikiQuizPage")).toBeVisible();
   await expect(active).toHaveText(["Quiz"]);
+  await expect(siteNav(page).locator('[aria-current="page"]')).toHaveText(["Quiz"]);
   await page.goto(`${SITE}/chat`);
   await expect(siteNav(page).getByRole("link")).toHaveText(["Wiki", "Chat", "Quiz"]);
   await expect(active).toHaveText(["Chat"]);
@@ -1509,6 +1510,7 @@ test("an admin sees the operator's links and no personal-data line", async ({ pa
   signedIn = PEOPLE.admin;
   await page.goto(`${SITE}/chat`);
   await expect(page.locator("#chatInput")).toBeEnabled();
-  await expect(siteNav(page).getByRole("link", { name: "Traces" })).toBeVisible();
+  await page.locator("header .nav-more > summary").click();
+  await expect(siteNav(page).getByRole("link", { name: /^Traces/ })).toBeVisible();
   await expect(page.getByText(PRIVACY)).toHaveCount(0);
 });

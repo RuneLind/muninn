@@ -1,6 +1,7 @@
 import { DEFAULT_X_PROMPT } from "../../../watchers/x.ts";
 import { DEFAULT_EMAIL_PROMPT } from "../../../watchers/email.ts";
 import { DEFAULT_ANTHROPIC_GATE_PROMPT, DEFAULT_ANTHROPIC_DAILY_PROMPT } from "../../../watchers/anthropic.ts";
+import { SECTION_TITLE } from "../shared-styles.ts";
 import { escJsonScript } from "./escape.ts";
 
 /** Automation panel — combined scheduled tasks + watchers master-detail */
@@ -82,10 +83,7 @@ export function automationPanelStyles(): string {
       margin-top: 16px;
     }
     .at-next-up-label {
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: var(--text-faint);
+      ${SECTION_TITLE}
       margin-bottom: 8px;
     }
     .at-next-up-list {
@@ -225,10 +223,8 @@ export function automationPanelStyles(): string {
       gap: 4px;
     }
     .at-edit-group label {
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       color: var(--text-faint);
     }
     .at-edit-group input,
@@ -749,7 +745,7 @@ export function automationPanelScript(): string {
           ' · last ok ' + age +
           (s.consecutive ? ' · ' + s.consecutive + ' consecutive failure(s)' : '');
         return '<span class="watcher-badge" style="background:' + tint + ';color:' + color +
-          ';text-transform:none;margin-right:6px" title="' + escapeAttr(title) + '">' +
+          ';margin-right:6px" title="' + escapeAttr(title) + '">' +
           escapeHtml(s.key) + ' · ' + escapeHtml(s.level === 'ok' ? 'ok' : s.outcome) +
           (s.level === 'stale' ? ' · stale' : '') + '</span>';
       }).join('');

@@ -77,7 +77,7 @@ export function modalOpen(root: Pick<ParentNode, "querySelectorAll">): boolean {
   return Array.prototype.some.call(root.querySelectorAll(MODAL_SELECTOR), (el: Element) => el.getClientRects().length > 0);
 }
 
-/** Is the header's Tools ▾ menu (a native `<details>`) open? It carries no
+/** Is the header's menu, «More ▾» or a phone's «Menu» (native `<details>`), open? It carries no
  *  `role="menu"`, so {@link modalOpen} does not see it. */
 export function navMenuOpen(root: Pick<ParentNode, "querySelector">): boolean {
   return !!root.querySelector("details.nav-dropdown[open]");

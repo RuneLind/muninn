@@ -1,4 +1,6 @@
 /** Detail panel — right-side slide-in panel for drill-down views */
+import { MARK, MARK_ERROR, SECTION_TITLE } from "../shared-styles.ts";
+
 export function detailPanelStyles(): string {
   return `
     .detail-overlay {
@@ -78,9 +80,7 @@ export function detailPanelStyles(): string {
       margin-bottom: 14px;
     }
     .detail-label {
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       color: var(--text-faint);
       margin-bottom: 4px;
     }
@@ -89,20 +89,10 @@ export function detailPanelStyles(): string {
       color: var(--text-tertiary);
       line-height: 1.5;
     }
-    .detail-badge {
-      display: inline-block;
-      font-size: 10px;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-weight: 600;
-      text-transform: uppercase;
-    }
+    .detail-badge { ${MARK} display: inline-block; font-size: 11px; }
     .detail-badge.active { background: var(--tint-success); color: var(--ink-success); }
-    .detail-badge.completed { background: var(--tint-purple); color: var(--accent); }
-    .detail-badge.cancelled { background: var(--tint-neutral); color: var(--text-dim); }
+    .detail-badge.completed, .detail-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
     .detail-badge.enabled { background: var(--tint-success); color: var(--ink-success); }
-    .detail-badge.disabled { background: var(--tint-neutral); color: var(--text-dim); }
-    .detail-badge.personal { background: var(--tint-purple); color: var(--accent); }
     .detail-badge.shared { background: var(--tint-success); color: var(--ink-success); }
 
     .detail-tags {
@@ -207,9 +197,8 @@ export function detailPanelStyles(): string {
       color: var(--text-primary);
     }
     .detail-stat-label {
-      font-size: 10px;
+      font-size: 12px;
       color: var(--text-faint);
-      text-transform: uppercase;
       margin-top: 2px;
     }
 
@@ -218,11 +207,7 @@ export function detailPanelStyles(): string {
       margin-bottom: 16px;
     }
     .detail-section-title {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: var(--text-faint);
-      font-weight: 600;
+      ${SECTION_TITLE}
       margin-bottom: 8px;
       padding-bottom: 4px;
       border-bottom: 1px solid var(--border-subtle);
@@ -256,15 +241,10 @@ export function detailPanelStyles(): string {
       justify-content: space-between;
       align-items: center;
     }
-    .detail-mini-item .mini-badge {
-      font-size: 9px;
-      padding: 1px 6px;
-      border-radius: 6px;
-      font-weight: 600;
-    }
-    .detail-mini-item .mini-badge.deadline { background: var(--island-warning); color: #f0c060; }
-    .detail-mini-item .mini-badge.msgs { background: var(--bg-surface); color: var(--accent-muted); }
-    .detail-mini-item .mini-badge.quiet { background: var(--island-info); color: #60b0f0; }
+    .detail-mini-item .mini-badge { ${MARK} font-size: 11px; }
+    .detail-mini-item .mini-badge.deadline { background: var(--tint-warning); color: var(--ink-warning); }
+    .detail-mini-item .mini-badge.msgs { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
+    .detail-mini-item .mini-badge.quiet { background: var(--tint-info); color: var(--ink-info); }
     .detail-mini-memory {
       padding: 8px 10px;
       background: var(--bg-inset);
@@ -346,20 +326,10 @@ export function detailPanelStyles(): string {
       color: var(--text-disabled);
       text-align: right;
     }
-    .overview-event-badge {
-      flex-shrink: 0;
-      width: 30px;
-      font-size: 9px;
-      font-weight: 700;
-      text-align: center;
-      padding: 2px 0;
-      border-radius: 3px;
-      text-transform: uppercase;
-    }
+    .overview-event-badge { ${MARK} flex-shrink: 0; min-width: 40px; font-size: 11px; font-weight: 600; text-align: center; }
     .overview-event-badge.in { background: var(--tint-info); color: var(--ink-info, #60a5fa); }
     .overview-event-badge.out { background: var(--tint-success); color: var(--ink-success); }
-    .overview-event-badge.err { background: var(--tint-error, #3a1a1a); color: var(--ink-error, #f87171); }
-    .overview-event-badge.sys { background: var(--tint-neutral); color: var(--text-dim); }
+    .overview-event-badge.err { ${MARK_ERROR} }
     .overview-event-text {
       flex: 1;
       min-width: 0;
@@ -491,7 +461,7 @@ export function detailPanelScript(): string {
             '<div class="detail-user-avatar" style="width:48px;height:48px;font-size:18px;' + avatarStyle(u.username || u.userId || '?') + '">' + escapeHtml(initial) + '</div>' +
             '<div style="flex:1">' +
               '<div class="detail-user-name">' + escapeHtml(u.username || u.userId) +
-                ' <span class="user-platform-badge ' + escapeAttr(platformClass) + '" style="font-size:10px">' + escapeHtml(platform) + '</span>' +
+                ' <span class="user-platform-badge ' + escapeAttr(platformClass) + '">' + escapeHtml(platformName(platform)) + '</span>' +
               '</div>' +
               '<div class="detail-user-platform" style="font-family:monospace;font-size:11px;margin-top:2px;color:var(--text-dim)">' + escapeHtml(u.userId || '') + '</div>' +
             '</div>' +
@@ -690,7 +660,7 @@ export function detailPanelScript(): string {
         if (!memories.length) { sec.innerHTML = '<div class="detail-empty-hint">No memories</div>'; return; }
         sec.innerHTML = memories.map(m => {
           const tags = (m.tags || []).map(t => '<span class="tag">' + escapeHtml(t) + '</span>').join('');
-          const scope = '<span class="detail-badge ' + (m.scope || 'personal') + '" style="font-size:9px;margin-left:4px">' + escapeHtml(m.scope || 'personal') + '</span>';
+          const scope = '<span class="detail-badge ' + (m.scope || 'personal') + '" style="margin-left:4px">' + escapeHtml(m.scope || 'personal') + '</span>';
           return '<div class="detail-mini-memory">' + escapeHtml(m.summary) + scope +
             (tags ? '<div class="detail-tags">' + tags + '</div>' : '') +
             '<div style="font-size:10px;color:var(--text-disabled);margin-top:4px">' + timeAgo(m.createdAt) + '</div>' +
@@ -710,7 +680,7 @@ export function detailPanelScript(): string {
         if (!goals.length) { sec.innerHTML = '<div class="detail-empty-hint">No goals</div>'; return; }
         sec.innerHTML = '<div class="detail-mini-list">' + goals.map(g => {
           const dl = g.deadline ? ' <span class="mini-badge deadline">' + deadlineText(g.deadline) + '</span>' : '';
-          const badge = '<span class="detail-badge ' + escapeAttr(g.status) + '" style="font-size:9px">' + escapeHtml(g.status) + '</span>';
+          const badge = '<span class="detail-badge ' + escapeAttr(g.status) + '">' + escapeHtml(g.status) + '</span>';
           return '<div class="detail-mini-item"><span>' + escapeHtml(g.title) + ' ' + badge + '</span>' + dl + '</div>';
         }).join('') + '</div>';
       } catch { sec.innerHTML = '<div class="detail-empty-hint">Failed to load goals</div>'; }
@@ -747,7 +717,7 @@ export function detailPanelScript(): string {
         const tasks = data.tasks || [];
         if (!tasks.length) { sec.innerHTML = '<div class="detail-empty-hint">No scheduled tasks</div>'; return; }
         sec.innerHTML = '<div class="detail-mini-list">' + tasks.map(t => {
-          const badge = '<span class="detail-badge ' + (t.enabled ? 'enabled' : 'disabled') + '" style="font-size:9px">' + (t.enabled ? 'On' : 'Off') + '</span>';
+          const badge = '<span class="detail-badge ' + (t.enabled ? 'enabled' : 'disabled') + '">' + (t.enabled ? 'On' : 'Off') + '</span>';
           return '<div class="detail-mini-item"><span>' + escapeHtml(t.title) + ' ' + badge + '</span><span style="font-size:10px;color:var(--text-dim)">' + formatSchedule(t) + '</span></div>';
         }).join('') + '</div>';
       } catch { sec.innerHTML = '<div class="detail-empty-hint">Failed to load tasks</div>'; }

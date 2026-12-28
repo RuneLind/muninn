@@ -1,17 +1,15 @@
 /**
- * Page header (dashboard redesign, PR 1) — a shared title block that PRs 2–4
- * mount on `/agents`, `/models` and `/indexing`.
+ * The top of a page: its title, a round "?" that opens a help panel, a short
+ * summary beside the title (`metaHtml`) and one line under it that says what the
+ * page is for (`lead`). `.page-top` holds it and the number strip on a page whose
+ * rows reach the edges.
  *
- * Layout: page title + a circular "?" help toggle + a one-line meta summary.
- * Each page's current `.intro` paragraph moves BEHIND the "?" toggle into a
- * collapsible help panel (the migration of the paragraphs themselves happens in
- * the later per-page PRs — PR 1 only ships the component).
- *
- * The open/closed state of the help panel is persisted per page in
+ * Whether the help panel is open is kept per page in
  * `localStorage["muninn-help-" + pageKey]` ("1" = open).
  *
  * Component pattern: `pageHeaderStyles()` / `pageHeaderHtml()` / `pageHeaderScript()`.
  */
+import { PAGE_TITLE } from "../shared-styles.ts";
 
 const ESCAPE_MAP: Record<string, string> = {
   "&": "&amp;",
@@ -30,6 +28,8 @@ export interface PageHeaderOptions {
   title: string;
   /** One-line meta summary to the right of the title. Trusted HTML (server-rendered). */
   metaHtml?: string;
+  /** One line under the title that says what the page is for (plain text — escaped). */
+  lead?: string;
   /** Help-panel body, revealed by the "?" toggle. Trusted HTML (server-rendered). */
   helpHtml?: string;
 }
@@ -39,7 +39,10 @@ export function pageHeaderStyles(): string {
   return `
     .pghdr { margin: 0 0 4px; }
     .pghdr-titlerow { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-    .pghdr-title { font-size: 18px; font-weight: 600; color: var(--text-primary); margin: 0; }
+    .pghdr-title { ${PAGE_TITLE} min-width: 0; margin: 0; }
+    .pghdr-lead { margin-top: 4px; font-size: 14px; line-height: 1.5; color: var(--text-muted); }
+    /* The title and the number strip of a page whose rows reach the edges. */
+    .page-top { padding: 20px 24px 0; }
     .pghdr-help-btn {
       width: 18px; height: 18px; border-radius: 50%;
       border: 1px solid var(--border-secondary); background: transparent;
@@ -62,6 +65,7 @@ export function pageHeaderStyles(): string {
 /** Header markup. The help panel + toggle only render when `helpHtml` is given. */
 export function pageHeaderHtml(opts: PageHeaderOptions): string {
   const meta = opts.metaHtml ? `<div class="pghdr-meta">${opts.metaHtml}</div>` : "";
+  const lead = opts.lead ? `\n      <p class="pghdr-lead">${escapeHtml(opts.lead)}</p>` : "";
   const toggle = opts.helpHtml
     ? `<button type="button" class="pghdr-help-btn" aria-expanded="false" aria-controls="pghdrHelp" aria-label="What is this page?" title="What is this page?">?</button>`
     : "";
@@ -72,7 +76,7 @@ export function pageHeaderHtml(opts: PageHeaderOptions): string {
         <h1 class="pghdr-title">${escapeHtml(opts.title)}</h1>
         ${toggle}
         ${meta}
-      </div>
+      </div>${lead}
       ${help}
     </div>`;
 }

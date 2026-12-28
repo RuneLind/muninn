@@ -43,7 +43,7 @@ export function wireTwinMenu(root: ParentNode, selector: string): void {
     (e) => {
       if (!more.isConnected) return ctl.abort();
       if (e.key !== "Escape" || !more.open || e.defaultPrevented) return;
-      // A dialog or menu in front (the `?` sheet, Share, Discuss, Tools ▾) owns
+      // A dialog or menu in front (the `?` sheet, Share, Discuss, the header's menu) owns
       // this Escape, and focus stays in it.
       if (modalOpen(document) || navMenuOpen(document)) return;
       // Focus in another element (a panel's box): that element's Escape.

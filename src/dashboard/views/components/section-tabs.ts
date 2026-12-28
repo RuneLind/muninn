@@ -62,7 +62,7 @@ export function sectionTabsStyles(config: SectionTabsConfig = DASHBOARD_TABS): s
     .section-tabs {
       display: flex;
       gap: 4px;
-      padding: 0 ${padX} 12px;
+      padding: ${config.padded === false ? 0 : "14px"} ${padX} 12px;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
     }
@@ -100,6 +100,7 @@ export function sectionTabsStyles(config: SectionTabsConfig = DASHBOARD_TABS): s
       background: var(--border-primary);
       color: var(--text-faint);
     }
+    .section-tab .tab-count:empty { display: none; }
     .section-tab.active .tab-count {
       background: color-mix(in srgb, var(--accent) 25%, transparent);
       color: var(--accent-light);

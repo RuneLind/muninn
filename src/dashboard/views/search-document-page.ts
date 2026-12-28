@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { markdownContentStyles, docPanelScript } from "./components/doc-panel.ts";
 import { MARKED_SCRIPT } from "./components/marked-script.ts";
@@ -30,20 +30,15 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     .doc-header a:hover { text-decoration: underline; }
     .doc-meta {
       display: flex;
+      min-width: 0;
       gap: 8px;
       align-items: center;
       margin-left: auto;
       font-size: 12px;
       color: var(--text-dim);
     }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    .badge-collection { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
+    .badge { ${MARK} display: inline-block; font-size: 12px; }
+    .badge-collection { max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
 
     .doc-content {
       max-width: 800px;
@@ -106,7 +101,8 @@ export async function renderSearchDocumentPage(collection: string, docId: string
     const collection = ${JSON.stringify(collection)};
     const docId = ${JSON.stringify(docId)};
 
-    document.getElementById('docCollection').textContent = collection;
+    const collectionMark = document.getElementById('docCollection');
+    collectionMark.textContent = collectionMark.title = collection; // the mark may end in dots
 
     async function loadDocument() {
       const el = document.getElementById('docContent');

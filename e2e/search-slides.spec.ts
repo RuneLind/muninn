@@ -862,7 +862,7 @@ for (const width of [1280, 375]) {
       page.evaluate((below) => document.querySelector(below)!.getBoundingClientRect().top - document.querySelector(".search-switch-row")!.getBoundingClientRect().bottom, below);
     await page.goto(`${BASE}/search?q=crane`);
     await expect(page.locator(".result-card")).toHaveCount(1);
-    expect(await spaceUnderSwitch("#statsBar")).toBe(0);
+    expect(await spaceUnderSwitch(".page-top")).toBe(0);
     await page.route("**/api/search/{health,search?*}", (route) => route.fulfill({ status: 503, body: "{}" }));
     await page.reload();
     await expect(page.locator("#errorBanner")).toBeVisible();

@@ -89,7 +89,8 @@ prompt" opens the prompt the capture's summary pass was sent
 (`GET /api/summaries/prompt?url=`).
 
 What each of them actually sends the model is on **`/summaries/prompts`**
-(reached from the Prompts link in the `/summaries` header): one table, capture
+(reached from the Prompts link in the `/summaries` header, and as «Capture
+prompts» in the header's menu): one table, capture
 sources down and summary kinds across, with a drawer per combination carrying the
 composed system prompt, the user-prompt skeleton, the closing-takeaway check
 prompt, and the path a per-bot `prompts/captureSummary.<id>.md` override would

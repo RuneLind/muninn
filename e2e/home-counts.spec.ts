@@ -603,6 +603,55 @@ test("the tiles take three rows on a phone", async ({ page }) => {
   expect(rows).toEqual({ 360: 3, 375: 3, 390: 3 });
 });
 
+test("an equal warning stands once with how many times, whole on a phone and no higher for it", async ({ page }) => {
+  const failure = (text: string, times?: number, trace = "t") => ({ kind: "failed_run", tone: "error", text, times, actionLabel: "Trace →", actionHref: `/traces#${trace}` });
+  const long = 'Watcher "consolidation-gardener" (e2ehomeharbour) failed';
+  // A watcher's name is typed by people: what looks like markup in it is text.
+  const typed = 'Watcher "<b>News</b>" (e2ehomeharbour) failed';
+  let items = [failure("Chat turn (e2ehomeharbour) failed", 6, "chat"), failure('Watcher "email" (e2ehomeharbour) failed', undefined, "email"), failure(typed, 2, "typed")];
+  await page.route("**/api/attention", (route) => route.fulfill({ json: { generatedAt: 0, items } }));
+  await open(page);
+  const lines = page.locator("#attnBody .attn-row");
+  const number = page.locator("#attnBody .attn-times");
+  await expect(lines.locator(".attn-text")).toHaveText(["Chat turn (e2ehomeharbour) failed ×6", 'Watcher "email" (e2ehomeharbour) failed', `${typed} ×2`]);
+  await expect(number).toHaveText(["×6", "×2"]);
+  await expect(number.first()).toHaveAttribute("title", "6 times in the last 24 hours");
+  await expect(page.locator("#attnCount")).toHaveText("3");
+  expect(await lines.locator("a").evaluateAll((links) => links.map((a) => a.getAttribute("href")))).toEqual(["/traces#chat", "/traces#email", "/traces#typed"]);
+  const heights = await lines.evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height));
+  // Safari's engine rounds the two to a fifth of a pixel apart.
+  expect(Math.abs(heights[0]! - heights[1]!)).toBeLessThan(0.5);
+
+  items = [failure(long, 1048)];
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.reload();
+  await expect(number).toHaveText("×1048");
+  // Whole: on one line, inside the text's own box, and with nothing over its ends.
+  expect(await number.evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+    const box = el.getBoundingClientRect();
+    const text = el.parentElement!.getBoundingClientRect();
+    const y = (box.top + box.bottom) / 2;
+    return {
+      lines: el.getClientRects().length,
+      inside: box.left >= text.left && box.right <= text.right,
+      seen: [box.left + 1, box.right - 1].map((x) => document.elementFromPoint(x, y) === el),
+    };
+  })).toEqual({ lines: 1, inside: true, seen: [true, true] });
+
+  // A name with no break in it wraps inside its own box, short of the link.
+  items = [failure(`Watcher "${"m".repeat(40)}" (e2ehomeharbour) failed`)];
+  await page.reload();
+  await expect(lines.locator(".attn-text")).toHaveText([items[0]!.text]);
+  expect(await lines.evaluate((row) => {
+    const text = row.querySelector<HTMLElement>(".attn-text")!;
+    return {
+      wider: text.scrollWidth > text.clientWidth,
+      clear: text.getBoundingClientRect().right <= row.querySelector(".attn-action")!.getBoundingClientRect().left,
+    };
+  })).toEqual({ wider: false, clear: true });
+});
+
 test("going back to a bot, its earlier answer counts though the other bot's numbers came in between", async ({ page }) => {
   await withoutLive(page);
   const reads = await statsReads(page);

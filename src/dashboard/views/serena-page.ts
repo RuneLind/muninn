@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 
 export async function renderSerenaPage(): Promise<string> {
@@ -26,8 +26,7 @@ export async function renderSerenaPage(): Promise<string> {
       margin-bottom: 24px;
     }
     .page-header h1 {
-      font-size: 20px;
-      color: var(--text-primary);
+      ${PAGE_TITLE}
       margin-bottom: 4px;
     }
     .page-header p {
@@ -107,20 +106,11 @@ export async function renderSerenaPage(): Promise<string> {
       align-items: center;
       gap: 4px;
     }
-    .status-badge {
-      display: inline-block;
-      padding: 1px 8px;
-      border-radius: 4px;
-      font-size: 10px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-    }
-    .status-badge.stopped { background: color-mix(in srgb, var(--text-disabled) 20%, transparent); color: var(--text-dim); }
+    .status-badge { ${MARK} display: inline-block; font-size: 12px; }
     .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); }
     .status-badge.indexing { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
     .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
-    .status-badge.error { background: color-mix(in srgb, var(--status-error) 20%, transparent); color: var(--ink-error); }
+    .status-badge.error { ${MARK_ERROR} }
 
     .instance-link {
       color: var(--accent-light);
@@ -186,10 +176,7 @@ export async function renderSerenaPage(): Promise<string> {
     }
 
     .section-label {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: var(--text-dim);
+      ${SECTION_TITLE}
       margin-bottom: 12px;
     }
 

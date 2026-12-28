@@ -125,7 +125,7 @@ const covered = (page: Page) => page.evaluate(() => {
   }).map((m) => m.textContent!.slice(0, 40));
 });
 const fromEnd = (page: Page) => page.locator("#chatMessages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
-/** In the list: the site's header can take one row more while a run goes on, and the list starts lower then. */
+/** In the list, not on the screen: two tests below make what stands above the list higher, and the list starts lower then. */
 const topOf = (page: Page, text: string) => page.locator("#chatMessages .msg", { hasText: text }).evaluate((el) => el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top);
 const stripHeight = (page: Page) => strip(page).evaluate((el) => el.getBoundingClientRect().height);
 /** What the list holds under its last message. */
@@ -219,8 +219,8 @@ for (const [size, use] of Object.entries({
     await chat.steps(done(1, 5));
     const slid = await topOf(page, "Row 17.") - before;
     expect(slid).toBeGreaterThan(20);
-    // The site's header can give back a row too.
-    expect(slid).toBeLessThan(height + 25);
+    // They were 45 px from the end and get the strip's room, no more: nothing above the list changes its height with it.
+    expect(Math.abs(slid - (height - 45))).toBeLessThan(1);
     // Now they are at the end, and stay there.
     for (const step of [run(2, 0), run(2, 5), done(2, 5)]) {
       expect(await fromEnd(page)).toBeLessThan(1);
@@ -385,8 +385,7 @@ test("the strip goes with its run, the same finished run never brings it back, a
   await expect(strip(page)).toBeVisible();
 });
 
-/** The site's header has a row more while a run goes on, from the second one after a page load. */
-test("three runs one after another, the reader far up: their line stays put to the pixel, also where the site's header changes height", async ({ page }) => {
+test("three runs one after another, the reader far up: their line stays put to the pixel, and the site's header keeps its height", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chat = await openChat(page, history(20));
   const header = () => page.locator("header").first().evaluate((el) => el.getBoundingClientRect().height);
@@ -397,20 +396,32 @@ test("three runs one after another, the reader far up: their line stays put to t
   for (const n of [2, 3, 4]) {
     for (const step of [run(n, 0), run(n, 9), done(n, 9)]) {
       await chat.steps(step);
-      if (!("completed" in step)) expect(await header()).toBeGreaterThan(low + 5);
+      expect(await header()).toBe(low);
       expect(await topOf(page, "Row 13.")).toBe(before);
     }
-    expect(await header()).toBe(low);
   }
 });
 
 for (const [name, frame, back, type] of [
   ["the end of a run", done(2, 9), run(2, 9), "request_progress"],
-  ["the phase alone", { phase: "idle" }, { phase: "a phase with a name so long that the header needs one more row" }, "agent_status"],
-] as const) test(`${name} changes the header's height with the strip closed: the reader's line, and the end, stay`, async ({ page }) => {
+  ["the phase alone", { phase: "idle" }, { phase: "a phase of its own" }, "agent_status"],
+] as const) test(`${name} changes the room above the list with the strip closed: the reader's line, and the end, stay`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chat = await openChat(page, history(20));
   const height = () => page.locator("#chatMessages").evaluate((el) => el.clientHeight);
+  // The site's header has one height whatever goes on. Here it is made higher while a run is on, and
+  // stands for anything above the list that could grow with one.
+  await page.evaluate(() => {
+    type Show = (s: { phase?: string; completed?: boolean } | null) => void;
+    const shown = window as unknown as Record<string, Show>;
+    for (const name of ["updateAgentStatus", "updateAgentStatusFromProgress"]) {
+      const real = shown[name]!;
+      shown[name] = (s) => {
+        real(s);
+        document.documentElement.style.setProperty("--header-h", !s || s.phase === "idle" || s.completed ? "49px" : "79px");
+      };
+    }
+  });
   await chat.steps(done(1, 1));
   await chat.steps(run(2, 9));
   await scrollUp(page, 900);
@@ -420,7 +431,7 @@ for (const [name, frame, back, type] of [
   await chat.steps(frame, type);
   expect(await height()).toBeGreaterThan(small + 5);
   expect(await topOf(page, "Row 13.")).toBe(before);
-  // One at the end, when the header grows again.
+  // One at the end, when it grows again.
   await scrollUp(page, 0);
   await chat.steps(back, type);
   expect(await height()).toBe(small);

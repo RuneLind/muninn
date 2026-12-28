@@ -158,14 +158,14 @@ for (const when of ["with an empty ring", "after a restart"]) {
     await expect(finished).toContainText("claude-sonnet-5");
     await expect(finished).toContainText("1.2k in");
     await expect(finished.locator(".rf-bot")).toHaveText(BOT);
-    await expect(finished.locator(".kind-chip")).toHaveText("CAPTURE");
+    await expect(finished.locator(".kind-chip")).toHaveText("Capture");
     await expect(finished.locator(".run-link")).toHaveAttribute("href", `/traces#${traceIds[0]}`);
 
     const failed = row(page, "Wiki digest: a digest that failed");
     await expect(failed).toHaveCount(1);
     await expect(failed).toHaveClass(/failed/);
     await expect(failed.locator(".rf-cost")).toHaveText("—");
-    await expect(failed.locator(".kind-chip")).toHaveText("DIGEST");
+    await expect(failed.locator(".kind-chip")).toHaveText("Digest");
 
     // With nothing running the page used to say Recent's history resets on restart.
     await expect(page.locator("#runningEmpty")).toContainText("process up since");

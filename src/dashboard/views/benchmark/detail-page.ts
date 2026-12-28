@@ -73,7 +73,7 @@ export function renderBenchmarkDetailPage(
     <a href="/benchmark" class="back-link">← All runs</a>
 
     <div class="detail-header">
-      <h1 style="font-size: 20px; color: var(--text-primary); margin-bottom: 4px;">
+      <h1>
         ${esc(run.issueKey)}
       </h1>
       <p style="font-size: 12px; color: var(--text-dim);">

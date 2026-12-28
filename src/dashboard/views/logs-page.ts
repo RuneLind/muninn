@@ -1,4 +1,6 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
+import { summaryTilesHtml } from "./components/summary-tiles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 
@@ -15,21 +17,7 @@ export async function renderLogsPage(): Promise<string> {
     ${SHARED_STYLES}
     ${botSelectorStyles()}
 
-    /* Stats Bar */
-    .stats-bar {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      padding: 16px 24px;
-    }
-    .stat-card {
-      background: linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-gradient-end) 100%);
-      border: 1px solid var(--border-primary);
-      border-radius: 10px;
-      padding: 16px;
-    }
-    .stat-value { color: var(--text-primary); font-weight: 700; font-size: 24px; }
-    .stat-label { color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
+    ${pageHeaderStyles()}
 
     /* Filters */
     .filters {
@@ -90,11 +78,9 @@ export async function renderLogsPage(): Promise<string> {
     .log-table th {
       text-align: left;
       padding: 10px 12px;
-      color: var(--text-dim);
+      color: var(--text-muted);
       font-weight: 500;
-      text-transform: uppercase;
-      font-size: 11px;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       border-bottom: 1px solid var(--border-primary);
       position: sticky;
       top: 0;
@@ -139,25 +125,17 @@ export async function renderLogsPage(): Promise<string> {
     }
     .log-detail .detail-label {
       color: var(--text-dim);
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       margin-top: 10px;
       margin-bottom: 4px;
     }
 
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
+    .badge { ${MARK} display: inline-block; font-size: 12px; }
     .badge-info { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--ink-success); }
-    .badge-warning { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
-    .badge-error { background: color-mix(in srgb, var(--status-error) 15%, transparent); color: var(--ink-error); }
+    .badge-warning { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); box-shadow: inset 0 0 0 1px var(--status-warning); }
+    .badge-error { ${MARK_ERROR} }
     .badge-debug { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
-    .badge-fatal { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); }
+    .badge-fatal { ${MARK_ERROR} background: var(--status-magenta); }
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
     .badge-category { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
 
@@ -174,11 +152,14 @@ export async function renderLogsPage(): Promise<string> {
 <body>
   ${renderNav("logs", { headerLeftExtra: botSelectorHtml() })}
 
-  <div class="stats-bar" id="statsBar">
-    <div class="stat-card"><div class="stat-value" id="statTotal">-</div><div class="stat-label">Total Entries</div></div>
-    <div class="stat-card"><div class="stat-value" id="statErrors">-</div><div class="stat-label">Errors</div></div>
-    <div class="stat-card"><div class="stat-value" id="statCategories">-</div><div class="stat-label">Categories</div></div>
-    <div class="stat-card"><div class="stat-value" id="statBots">-</div><div class="stat-label">Bots</div></div>
+  <div class="page-top">
+    ${pageHeaderHtml({ title: "Logs", lead: "What the program wrote while it worked." })}
+    ${summaryTilesHtml("statsBar", [
+      { label: "Total entries", value: "-", id: "statTotal" },
+      { label: "Errors", value: "-", id: "statErrors" },
+      { label: "Categories", value: "-", id: "statCategories" },
+      { label: "Bots", value: "-", id: "statBots" },
+    ])}
   </div>
 
   <div class="filters">

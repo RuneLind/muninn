@@ -2,7 +2,7 @@
  * The route GROUPS a serving profile can drop, and which ones `nais` drops.
  *
  * Its own module rather than a corner of `routes.ts` because the NAV needs it
- * too (`views/shared-styles.ts` — a link to a dropped group is a 404 on every
+ * too (`views/components/site-nav.ts` — a link to a dropped group is a 404 on every
  * page that renders it), and a view importing the route factory would be a
  * cycle.
  */

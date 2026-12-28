@@ -1,4 +1,6 @@
 /** Layout styles — section-based layout with detail panel and activity drawer */
+import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+
 export function layoutStyles(): string {
   return `
     /* Section content area */
@@ -27,11 +29,7 @@ export function layoutStyles(): string {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-tertiary);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      ${SECTION_TITLE}
     }
     .panel-header .count {
       background: var(--border-primary);
@@ -69,7 +67,7 @@ export function layoutStyles(): string {
     /* Master-detail layout (shared by users, threads) */
     .md-layout {
       display: flex;
-      height: calc(100vh - var(--header-h, 63px) - 117px);
+      height: calc(100vh - var(--header-h) - 117px);
       background: var(--bg-deep);
       border: 1px solid var(--border-primary);
       border-radius: 10px;
@@ -89,11 +87,7 @@ export function layoutStyles(): string {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-tertiary);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      ${SECTION_TITLE}
       flex-shrink: 0;
     }
     .add-user-btn {
@@ -209,6 +203,9 @@ export function layoutStyles(): string {
       font-size: 10px;
       color: var(--text-faint);
     }
+    /* A time or a count stays on one line. */
+    :is(#usersMasterList, #atMasterList) .md-row-meta { flex-wrap: wrap; }
+    :is(#usersMasterList, #atMasterList) .md-row-meta > span { white-space: nowrap; }
 
     /* User-specific row styles */
     .user-avatar {
@@ -225,18 +222,11 @@ export function layoutStyles(): string {
       flex-shrink: 0;
       text-shadow: 0 1px 2px rgba(0,0,0,0.3);
     }
-    .user-platform-badge {
-      font-size: 9px;
-      padding: 1px 6px;
-      border-radius: 8px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
-    }
-    .user-platform-badge.telegram { background: var(--island-info); color: #54a9eb; }
+    .user-platform-badge { ${MARK} display: inline-block; font-size: 11px; }
+    .user-platform-badge.telegram { background: var(--tint-info); color: var(--ink-info); }
     .user-platform-badge.slack_dm,
     .user-platform-badge.slack_channel,
-    .user-platform-badge.slack_assistant { background: var(--island-magenta); color: #e0a0ff; }
+    .user-platform-badge.slack_assistant { background: var(--tint-magenta); color: var(--ink-magenta); }
 
 
     /* Thread-specific row styles */
@@ -346,14 +336,10 @@ export function layoutStyles(): string {
 
     /* Responsive */
     @media (max-width: 900px) {
-      .stats-bar { grid-template-columns: repeat(3, 1fr); }
       .section-dual { grid-template-columns: 1fr; }
       .md-layout { flex-direction: column; height: auto; }
       .md-master { width: 100%; max-height: 300px; border-right: none; border-bottom: 1px solid var(--border-primary); }
       .md-detail { min-height: 400px; }
-    }
-    @media (max-width: 500px) {
-      .stats-bar { grid-template-columns: repeat(2, 1fr); }
     }
   `;
 }

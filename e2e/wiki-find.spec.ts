@@ -15,7 +15,7 @@
  *  4. **Timing and state the shell owns.** A key inside the 120 ms debounce, an
  *     IME composition, a listing that has not arrived (or failed), a deep-link
  *     boot's own page load, a background listing adoption, a Back press, a
- *     failed or aborted page load and an open Tools menu — each needs the real
+ *     failed or aborted page load and an open header menu — each needs the real
  *     shell around the palette.
  *
  * Fixture: a temp wiki whose pages all share one mtime (`settleWikiMtimes`,

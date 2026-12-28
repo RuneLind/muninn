@@ -151,7 +151,7 @@ export function themeToggleScript(): string {
       if (refocus) btn.focus();
     }
     apply(current(), false); // sync the button glyph on load
-    // No stopPropagation on these clicks: the document-level closers (Tools ▾
+    // No stopPropagation on these clicks: the document-level closers (the header menu's
     // and this menu's own) must see them, so opening one popover closes the other.
     if (btn) btn.addEventListener('click', function() {
       if (isOpen()) closeMenu(false); else openMenu();

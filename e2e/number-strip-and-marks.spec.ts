@@ -1,0 +1,607 @@
+import { expect, test, type Page } from "@playwright/test";
+import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { colorParser, paintedMeasure, token } from "./contrast.ts";
+
+/**
+ * The number strip, the marks and the page titles, as a browser draws them. A
+ * unit test reads the CSS, and cannot see that a number is cut, that a box has
+ * left its strip, or that a page's own rule wins over the shared one.
+ *
+ * On the shared server. The strips are filled by the pages' own scripts and then
+ * with numbers of the spec's own; the marks are put in with the classes of the
+ * page's own style sheet, so no rows are needed.
+ *
+ * Not tried: the title of /benchmark, whose table is not in `db/init.sql`.
+ */
+
+test.beforeEach(async ({ page }) => {
+  // What these pages ask the search service for.
+  await page.route("**/api/search/health", (r) => r.fulfill({ json: { status: "ok" } }));
+  await page.route("**/api/search/collections", (r) => r.fulfill({ json: { collections: [{ name: "alpha", document_count: 29_602, chunk_count: 301_458, embedding_count: 301_458 }] } }));
+  await page.route("**/api/{search,research}/{overview,document/**}", (r) => r.fulfill({ status: 503, json: { error: "not in this spec" } }));
+  await page.route("**/api/indexing/overview", (r) => r.fulfill({ json: { total: 4, classes: [], tiles: [
+    { label: "Healthy", value: "2", sub: "of 4 collections" }, { label: "Stale", value: "1", sub: "ferns", tone: "warning" },
+    { label: "Drift", value: "0", sub: "none" }, { label: "Running", value: "1", sub: "mosses", tone: "success" },
+  ] } }));
+  await page.route("**/api/answer-checks?*", (r) => r.fulfill({ json: {
+    outcomes: [{ state: "done", reason: null, count: 8 }, { state: "failed", reason: "time_up", count: 2 }], marks: { full: 7, red: 3 },
+    medianMs: 4200, slowestMs: 17_500, answersWithRed: 2, longAnswers: 1, redCount: 0, reds: [],
+  } }));
+});
+
+/** Every page with a strip, its strip, and how many boxes the page puts in it. */
+const STRIPS: [string, string, number][] = [
+  ["/status#overview", "#overviewTiles", 6],
+  ["/status#memsearch", "#msStatsBar", 4],
+  ["/traces", "#statsBar", 4],
+  ["/logs", "#statsBar", 4],
+  ["/search", "#statsBar", 4],
+  ["/agents", ".summary-tiles", 4],
+  ["/models", ".summary-tiles", 4],
+  ["/indexing", ".summary-tiles", 4],
+  ["/answer-checks", ".summary-tiles", 6],
+];
+const WIDTHS = [320, 390, 600, 601, 1100, 1440];
+/** Verdana is as wide as the letters get on another machine. */
+const WIDER = "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }";
+
+type Strip = { faults: string[]; columns: number };
+
+/** What is wrong with a strip: a box or a text that is cut, broken inside a word, or outside. */
+function strip(page: Page, selector: string, values: string[] | null): Promise<Strip> {
+  return page.evaluate(([selector, values]) => {
+    const el = document.querySelector<HTMLElement>(selector)!;
+    const boxes = [...el.querySelectorAll<HTMLElement>(".s-tile")];
+    if (values) boxes.forEach((b, i) => (b.querySelector(".s-tile-value")!.textContent = values[i % values.length]!));
+    const faults: string[] = [], outer = el.getBoundingClientRect(), wide = document.documentElement.clientWidth;
+    if (outer.left < 0 || outer.right > wide + 0.5) faults.push(`the strip is ${outer.left} to ${outer.right} on a screen of ${wide}`);
+    if (el.scrollWidth > el.clientWidth) faults.push("the strip hides something");
+    for (const b of boxes) {
+      const name = b.textContent!.trim(), r = b.getBoundingClientRect();
+      if (r.width === 0) faults.push(`«${name}» is not shown`);
+      if (r.left < outer.left || r.right > outer.right + 0.5) faults.push(`«${name}» is outside its strip`);
+      for (const part of b.children) {
+        if (part.scrollWidth > part.clientWidth + 1 || part.getBoundingClientRect().right > r.right + 0.5) faults.push(`«${part.textContent}» is cut`);
+        for (const node of part.childNodes) for (const word of node.textContent!.matchAll(/[^\s–—-]+/g)) {
+          const range = document.createRange();
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          if (new Set([...range.getClientRects()].map((x) => Math.round(x.top))).size > 1) faults.push(`«${word[0]}» is broken`);
+        }
+      }
+    }
+    return { faults, columns: new Set(boxes.map((b) => Math.round(b.getBoundingClientRect().left))).size };
+  }, [selector, values] as const);
+}
+
+for (const [url, selector, boxes] of STRIPS) {
+  test(`${url}: no number is cut and no box leaves the strip, at any width`, async ({ page }) => {
+    await page.goto(url);
+    await expect(page.locator(`${selector} .s-tile`)).toHaveCount(boxes);
+    for (const wider of [false, true]) {
+      if (wider) await page.addStyleTag({ content: WIDER });
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        const where = `${width} px${wider ? ", wider letters" : ""}`;
+        const received = await strip(page, selector, null);
+        expect(received.faults, `${where}, as received`).toEqual([]);
+        const short = await strip(page, selector, ["42", "17.5s", "301,458"]);
+        expect(short.faults, `${where}, short numbers`).toEqual([]);
+        if (width <= 600) expect(short.columns, `${where}: two columns`).toBe(2);
+        expect((await strip(page, selector, ["1,234,567,890,123", "7", "$1,234,567.89"])).faults, `${where}, long numbers`).toEqual([]);
+      }
+    }
+  });
+}
+
+test("on /answer-checks failed checks and red marks have their tones, and a label is text", async ({ page }) => {
+  await page.route("**/answer-checks", async (r) => {
+    const response = await r.fetch();
+    await r.fulfill({ response, body: (await response.text()).replace('"failed":"', '"failed":"<b>') });
+  });
+  await page.goto("/answer-checks");
+  await expect(page.locator(".s-tile-label")).toHaveText(["Checks", "<b>Failed", "Left out", "Time, median", "Answers with a red mark", /^Answers with over/]);
+  const tones = () => page.locator(".s-tile").evaluateAll((all) => all.map((e) => e.className));
+  expect(await tones()).toEqual(["s-tile", "s-tile s-tile-warning", "s-tile", "s-tile", "s-tile s-tile-error", "s-tile"]);
+  await expect(page.locator(".s-tile-sub")).toHaveText(["slowest 17.5 s", "2 of 8", "the rest is not checked"]);
+
+  await page.route("**/api/answer-checks?*", (r) => r.fulfill({ json: {
+    outcomes: [{ state: "done", reason: null, count: 8 }], marks: { full: 8 }, medianMs: 4200, slowestMs: 17_500, answersWithRed: 0, longAnswers: 0, redCount: 0, reds: [],
+  } }));
+  await page.reload();
+  await expect(page.locator(".s-tile-sub").nth(1)).toHaveText("0 of 8");
+  expect(await tones(), "nothing failed and nothing is red").toEqual(Array(6).fill("s-tile"));
+});
+
+test("the box to press on /traces is told apart by a pointer and by the keyboard, inside the strip", async ({ page }) => {
+  await page.goto("/traces");
+  const box = page.locator("#statsBar button.s-tile");
+  await expect(box).toHaveCount(1);
+  const ground = () => box.evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await ground()).toBe(await token(page, "--bg-panel", "backgroundColor"));
+  await box.hover();
+  expect(await ground()).toBe(await token(page, "--bg-surface", "backgroundColor"));
+  await page.locator("#filterName").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveCSS("outline-style", "solid");
+  await expect(box).toHaveCSS("outline-offset", "-2px");
+});
+
+test("a box has its tone, also with forced colours and on paper, and the strip its lines", async ({ page }) => {
+  await page.goto("/agents");
+  await page.evaluate(() => {
+    const { tileHtml } = window as unknown as { tileHtml: (t: object) => string };
+    const box = document.createElement("div");
+    box.id = "probe";
+    box.className = "summary-tiles";
+    box.style.cssText = "position: fixed; inset: 0 auto auto 0; margin: 0; z-index: 9999";
+    // No text: what is seen in a box is then its tone.
+    box.innerHTML = ["error", "warning", "success", "info", ""].map((tone) => tileHtml({ label: "", value: "", tone })).join("");
+    document.body.append(box);
+  });
+  const boxes = page.locator("#probe .s-tile");
+  const tones = await boxes.evaluateAll((all) => all.map((e) => {
+    const label = e.firstElementChild!, dot = getComputedStyle(label, "::before");
+    return { onTop: getComputedStyle(e).boxShadow, label: getComputedStyle(label).color, dot: dot.content === "none" ? "" : dot.backgroundColor };
+  }));
+  expect(tones).toEqual(await Promise.all(["error", "warning", "success", "info", ""].map(async (tone) => {
+    const color = await token(page, `--status-${tone}`);
+    return { onTop: tone ? `${color} 0px 2px 0px 0px inset` : "none", label: await token(page, tone ? `--ink-${tone}` : "--text-muted"), dot: /error|warning/.test(tone) ? color : "" };
+  })));
+  // Playwright's pictures are of the screen, also for print: on paper it is the browser that leaves a ground out, unless this says no.
+  const kept = await boxes.first().evaluate((e) => [e.parentElement!, e].map((x) => getComputedStyle(x).printColorAdjust).concat(getComputedStyle(e.firstElementChild!, "::before").printColorAdjust));
+  expect.soft(kept, "on paper: the lines, the line on top, the dot").toEqual(["exact", "exact", "exact"]);
+
+  await page.emulateMedia({ forcedColors: "active" });
+  // The edge is drawn as the letters are, and what is in a box starts as high with the thick line as without.
+  await expect(page.locator("#probe")).toHaveCSS("border-color", await boxes.last().evaluate((e) => getComputedStyle(e).color));
+  expect(new Set(await boxes.evaluateAll((all) => all.map((e) => e.firstElementChild!.getBoundingClientRect().top))).size).toBe(1);
+  // The letters and the ground of a box are the system's own, as everywhere on the page.
+  expect(await boxes.evaluateAll((all) => all.every((e) => getComputedStyle(e).backgroundColor === getComputedStyle(document.body).backgroundColor))).toBe(true);
+  const places = await boxes.evaluateAll((all) => all.map((e) => ({ left: Math.round(e.getBoundingClientRect().left), top: Math.round(e.getBoundingClientRect().top), low: Math.round(e.getBoundingClientRect().bottom) - 3 })));
+  const png = (await page.locator("#probe").screenshot()).toString("base64");
+  const seen = await page.evaluate(async ([png, places]) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const g = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const at = (x: number, y: number) => g.getImageData(x, y, 1, 1).data.join();
+    return places.map(({ left, top, low }, i) => {
+      const ground = at(left + 60, low);
+      let dot = 0;
+      for (let y = top + 6; y < low; y++) for (let x = left + 14; x < left + 26; x++) dot += Number(at(x, y) !== ground);
+      return { line: i === 0 || (at(left - 1, low) !== ground && at(left - 2, low) === ground), onTop: at(left + 60, top + 1) !== ground, dot: dot > 30 && dot < 70 };
+    });
+  }, [png, places] as const);
+  expect(seen).toEqual([[true, true], [true, true], [true, false], [true, false], [false, false]].map(([onTop, dot]) => ({ line: true, onTop, dot })));
+});
+
+/**
+ * The marks of a page, by the selector of the rule that gives them their shape.
+ * Every mark in the page's own style sheet is tried, named here or not: each
+ * rule with a colour whose class starts as `more` says, or stands beside the
+ * mark's class. A name under an ink says that the mark has it; a mark with a
+ * colour that no name has must have an ink of its own. Not seen unless it is
+ * named: a grey mark with no rule, a rule inside `@media` or with `:` in its
+ * selector, a class that starts in another way, and a colour in a `style`.
+ */
+type Family = {
+  size: 11 | 12; more?: string; weight?: string; least?: number;
+  /** The class of the box around it. */
+  in?: string;
+  inks?: Record<string, string>;
+  /** A solid mark whose ground is not the red of an error. */
+  solid?: Record<string, string>;
+  /** A mark with a line around it. */
+  line?: Record<string, string>;
+};
+const GREY = "--text-muted", SOLID = "--bg-panel";
+/** Colours that are older than this shape: on an inset row in a light theme the
+ *  word has 4.1 to 4.5 to 1, or the ground hardly shows. The muted one shows by
+ *  the line around it in every theme; the ground of the others shows in the dark ones. */
+const OLDER = ["dchip-config", "dchip-pinned", "badge-name", "badge-category", "badge-concept", "indexing", "status-summarizing", "status-extracting_frames", "status-selecting_frames", "stt-chip-reinjected", "tdr-chip-muted"];
+/** Grey words on a ground with a colour, both as before this shape: the units of
+ *  a run stand on 10% of the accent, the name of a bot in the activity list on 8% of a warning. */
+const TINTED = [".badge badge-unit", ".event-bot plain"];
+/** On every page, so tried where they are used. */
+const SHARED: Record<string, Family> = {
+  ".kind-chip": { size: 12, more: "kind-", least: 84, inks: {
+    "--ink-info": "kind-watcher", "--accent-light": "kind-task", "--ink-magenta": "kind-capture", "--ink-cyan": "kind-digest", "--ink-success": "kind-gardener", "--ink-warning": "kind-extractor",
+    [GREY]: "kind-chat kind-research kind-factcheck kind-profile",
+  } },
+  ".dchip": { size: 11, inks: {
+    "--ink-warning": "dchip-attn dchip-fallback dchip-legacy", "--accent-light": "dchip-config dchip-pinned", "--ink-success": "dchip-override dchip-owner", "--ink-info": "dchip-env", "--ink-magenta": "dchip-fixed",
+    [GREY]: "dchip-derived dchip-default dchip-none",
+  } },
+};
+const IN_A_RUN: Record<string, Family> = {
+  ".stt-chip": { size: 11, inks: { "--accent-light": "plain stt-chip-reinjected" } },
+  ".stt-badge": { size: 11, inks: { "--ink-cyan": "plain", "--ink-warning": "stt-warn", "--ink-error": "stt-err" } },
+  ".tdr-chip": { size: 11, inks: { "--accent-light": "plain", "--ink-warning": "tdr-chip-warn", "--ink-error": "tdr-chip-err", "--ink-success": "tdr-chip-success", "--text-dim": "tdr-chip-muted" } },
+};
+const COLLECTION: Record<string, Family> = { ".badge": { size: 12, inks: { "--ink-cyan": "badge-collection" } } };
+const MARKS: Record<string, Record<string, Family>> = {
+  "/traces": {
+    ".badge": { size: 12, inks: { "--ink-success": "badge-ok", [SOLID]: "badge-error", "--accent-light": "badge-name", "--ink-warning": "badge-bot", "--ink-tool": "badge-tools", [GREY]: "badge-quiet badge-unit" } },
+    ...IN_A_RUN,
+  },
+  "/logs": {
+    ".badge": { size: 12, solid: { "badge-fatal": "--status-magenta" }, line: { "badge-warning": "--status-warning" }, inks: {
+      "--ink-success": "badge-info", "--ink-warning": "badge-warning badge-bot", [SOLID]: "badge-error badge-fatal", "--ink-cyan": "badge-debug", "--accent-light": "badge-category",
+    } },
+  },
+  "/search": COLLECTION,
+  "/search/document/alpha/one": COLLECTION,
+  "/status": {
+    ".kind-chip": SHARED[".kind-chip"]!,
+    ".ms-badge": { size: 12, inks: { "--ink-warning": "ms-badge-bot", "--ink-info": "ms-badge-user", "--ink-magenta": "ms-badge-scope-personal", "--ink-cyan": "ms-badge-scope-shared", [GREY]: "ms-badge-tag" } },
+    ".connector-type-badge": { size: 12, inks: { "--ink-info": "claude-cli", "--ink-magenta": "copilot-sdk", "--ink-success": "openai-compat" } },
+    ".detail-badge": { size: 11, inks: { "--ink-success": "active enabled shared", "--accent-light": "completed personal", [GREY]: "cancelled disabled" } },
+    ".detail-mini-item .mini-badge": { size: 11, inks: { "--accent-light": "msgs", "--ink-warning": "deadline", "--ink-info": "quiet" } },
+    ".overview-event-badge": { size: 11, in: "overview-event", weight: "600", least: 40, inks: { "--ink-info": "in", "--ink-success": "out", [SOLID]: "err", [GREY]: "sys" } },
+    ".event-badge": { size: 11, in: "event", weight: "600", least: 40, inks: { "--ink-info": "type-message_in", "--ink-success": "type-message_out", [SOLID]: "type-error", "--ink-warning": "type-system" } },
+    ".event-bot": { size: 11 },
+    ".user-platform-badge": { size: 11, inks: { "--ink-info": "telegram", "--ink-magenta": "slack_dm slack_channel slack_assistant", [GREY]: "web" } },
+    ".slack-platform-badge": { size: 11, inks: { "--ink-info": "slack_dm", "--ink-success": "slack_channel", "--ink-magenta": "slack_assistant" } },
+    ".task-badge": { size: 11, inks: { "--ink-info": "reminder", "--ink-magenta": "briefing", "--ink-warning": "custom", [GREY]: "disabled" } },
+    ".watcher-badge": { size: 11, inks: { "--ink-info": "email", "--ink-magenta": "calendar", "--ink-success": "github", "--ink-warning": "news", "--ink-cyan": "x", [GREY]: "disabled" } },
+    ".tip-badge": { size: 11, inks: { "--ink-success": "active shared", "--accent-light": "completed personal", [GREY]: "cancelled" } },
+  },
+  "/agents": { ".kind-chip": SHARED[".kind-chip"]! },
+  "/models": {
+    ".dchip": SHARED[".dchip"]!,
+    ".rt-chip": { size: 11, inks: { "--ink-success": "rt-run", "--ink-warning": "rt-next", [GREY]: "rt-last" } },
+    ".bc-conn": { size: 11, inks: { "--text-soft": "plain" } },
+  },
+  "/indexing": { ".dchip": SHARED[".dchip"]! },
+  "/serena": { ".status-badge": { size: 12, inks: { "--ink-warning": "starting", "--accent-light": "indexing", "--ink-success": "running", [SOLID]: "error", [GREY]: "stopped" } } },
+  "/summaries": {
+    ".status-badge": { size: 12, more: "status-", inks: {
+      "--ink-info": "status-fetching_transcript status-downloading status-transcribing status-harvesting_captions status-duplicate", "--accent-light": "status-summarizing status-extracting_frames status-selecting_frames",
+      "--ink-warning": "status-ingesting", "--ink-success": "status-complete", [SOLID]: "status-error", [GREY]: "status-pending",
+    } },
+    ".candidate-source-badge": { size: 11, inks: { "--text-soft": "plain", "--text-primary": "data-source=x" } },
+  },
+  "/wiki/gardener": {
+    ".gard-badge": { size: 12, more: "(badge|chip)-", line: { "badge-stale-check": "--accent" }, inks: {
+      "--accent-light": "badge-concept badge-stale-check", "--ink-cyan": "badge-entity badge-lint", "--ink-warning": "badge-source chip-stale chip-unresolved", "--ink-success": "badge-create chip-applied",
+      "--ink-info": "badge-update chip-approved", [SOLID]: "chip-error", [GREY]: "badge-group chip-draft chip-rejected chip-delinked",
+    } },
+  },
+};
+
+for (const [url, families] of Object.entries(MARKS)) {
+  test(`${url}: its marks have one shape, each its own colour, and can be read in every theme and on paper`, async ({ page }) => {
+    await page.goto(url);
+    const themes = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
+    const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
+    const handle = await page.evaluateHandle(([families, everywhere, themes, parse, contrast, GREY, SOLID, OLDER, TINTED]) => {
+      const faults: string[] = [], root = document.documentElement, body = document.createElement("div");
+      document.body.append(body);
+      const classes = (s: string) => [...s.matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
+      const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).filter((r) => r instanceof CSSStyleRule);
+      // What `MARK` gives a rule, and nothing else on these pages has.
+      const shapes = rules.filter((r) => r.style.padding === "1px 8px" && r.style.lineHeight === "1.5" && r.style.whiteSpace === "nowrap").map((r) => r.selectorText);
+      const missing = shapes.filter((s) => !families[s] && !everywhere.includes(s));
+      if (missing.length) faults.push(`marks this test does not know: ${missing}`);
+
+      const marks = Object.entries(families).flatMap(([base, f]) => {
+        const around = [...classes(base).slice(0, -1), ...(f.in ? [f.in] : [])], own = classes(base).at(-1)!, more = new RegExp(`^${f.more ?? `${own}-`}`);
+        const found = new Map<string, HTMLElement>();
+        const add = (name: string, cls: string[], outer: string[], data?: string) => {
+          const box = document.createElement("div"), mark = document.createElement("span");
+          box.className = outer.join(" ");
+          mark.className = [own, ...cls].join(" ");
+          if (data) mark.dataset.source = data;
+          mark.textContent = "ok";
+          box.append(mark);
+          body.append(box);
+          found.set(name, mark);
+        };
+        add("plain", [], around);
+        for (const r of rules) for (const s of r.selectorText.split(",").map((x) => x.trim())) {
+          const parts = s.split(/\s+/), last = classes(parts.at(-1)!), outer = classes(parts.slice(0, -1).join(" "));
+          if (s.includes(":") || outer.includes(own) || !/(^|[ ;{])(background|color)(-color)?:/.test(r.cssText) || !last.some((c) => c === own || more.test(c))) continue;
+          const data = /\[data-source="(.*)"\]/.exec(s)?.[1], cls = last.filter((c) => c !== own);
+          const name = data ? `data-source=${data}` : [...outer.filter((c) => !around.includes(c)), ...cls].join(" ");
+          if (name && !found.has(name)) add(name, cls, [...around, ...outer], data);
+        }
+        for (const name of Object.values(f.inks ?? {}).join(" ").split(" ")) if (name && !found.has(name)) add(name, [name], around);
+        return [...found].map(([name, mark]) => ({ f, base, name, mark, ink: Object.entries(f.inks ?? {}).find(([, names]) => names.split(" ").includes(name))?.[0] ?? (name === "plain" ? GREY : undefined) }));
+      });
+
+      const probe = document.createElement("i");
+      body.append(probe);
+      const color = (token: string) => ((probe.style.color = `var(${token})`), getComputedStyle(probe).color);
+      const bright = ([r, g, b]: number[]) => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      /** Its place on the colour wheel, and how far it is from a grey. */
+      const hue = ([r, g, b]: number[]) => ({ at: (Math.atan2(Math.sqrt(3) * (g! - b!), 2 * r! - g! - b!) * 180) / Math.PI, far: Math.max(r!, g!, b!) - Math.min(r!, g!, b!) });
+      for (const { f, base, name, mark } of marks) {
+        const s = getComputedStyle(mark), seen = [s.padding, s.borderRadius, s.fontWeight, s.fontSize, Number.parseFloat(s.lineHeight) / Number.parseFloat(s.fontSize), s.letterSpacing, s.textTransform, s.whiteSpace].join(" ");
+        const right = `1px 8px 4px ${f.weight ?? 500} ${f.size}px 1.5 normal none nowrap`;
+        if (seen !== right) faults.push(`${base} ${name}: ${seen}, not ${right}`);
+        if (f.least && mark.getBoundingClientRect().width !== f.least) faults.push(`${base} ${name}: ${mark.getBoundingClientRect().width} px wide`);
+      }
+      for (const [theme, palette] of themes) for (const ground of ["--bg-panel", "--bg-inset"]) {
+        root.dataset.theme = theme;
+        if (palette) root.dataset.palette = palette;
+        else delete root.dataset.palette;
+        body.style.background = `var(${ground})`;
+        const under = parse(getComputedStyle(body).backgroundColor);
+        for (const { f, base, name, mark, ink } of marks) {
+          const s = getComputedStyle(mark), fault = (what: string) => faults.push(`${base} ${name} on ${ground}, ${theme} ${palette}: ${what}`);
+          const [r, g, b, a] = parse(s.backgroundColor), own = [r, g, b].map((v, i) => v * a + under[i]! * (1 - a)), word = parse(s.color);
+          if (ink && s.color !== color(ink)) fault(`its word is ${s.color}, not ${ink}`);
+          if (!ink) for (const other of marks) if (other.f === f && other.mark !== mark && getComputedStyle(other.mark).color === s.color) fault(`the colour of ${other.name}`);
+          const line = f.line?.[name];
+          if (line ? !s.boxShadow.startsWith(`${color(line)} 0px 0px 0px 1px`) : s.boxShadow !== "none") fault(`the line around it is ${s.boxShadow}`);
+          const ratio = contrast(mark, false, false), lined = s.borderTopWidth !== "0px", older = OLDER.includes(name) && (ground === "--bg-inset" || lined);
+          if (ratio < (older ? 4.1 : 4.5)) fault(`its word has ${ratio.toFixed(2)}`);
+          if (ink === SOLID) {
+            if (s.backgroundColor !== color(f.solid?.[name] ?? "--status-error")) fault(`its ground is ${s.backgroundColor}`);
+            continue;
+          }
+          if (a === 0) continue; // only the line
+          const apart = Math.max(...own.map((v, i) => Math.abs(v - under[i]!)));
+          if (apart < 12 && !(older && (theme === "light" || lined))) fault(`its ground is ${apart.toFixed(0)} from the one under it`);
+          if (theme === "light" && bright(own) < bright(word)) fault("darker than its word");
+          const [w, o] = [hue(word), hue([r, g, b])], turn = Math.abs(((w.at - o.at + 540) % 360) - 180);
+          // Within 40 degrees: a neighbour on the wheel passes, cyan for blue or orange for yellow.
+          const wrong = ink?.startsWith("--text") ? o.far >= 20 && !TINTED.includes(`${base} ${name}`) : o.far < 15 || turn > 40;
+          if (wrong) fault(`its ground ${s.backgroundColor} is not the colour of its word ${s.color}`);
+        }
+      }
+      return { faults, paper: marks.map(({ base, name, mark, ink }) => ({ name: `${base} ${name}`, mark, keeps: ink === SOLID ? "exact" : "economy" })) };
+    }, [families, Object.keys(SHARED), themes, parse, contrast, GREY, SOLID, OLDER, TINTED] as const);
+    expect(await handle.evaluate((h) => h.faults)).toEqual([]);
+    // A browser prints without grounds, and in a light theme the word of a solid mark is as pale as paper.
+    // It darkens the pale words of a dark theme by itself, but not where the ground is kept.
+    await page.emulateMedia({ media: "print" });
+    expect(await handle.evaluate((h) => h.paper.flatMap(({ name, mark, keeps }) => {
+      const is = getComputedStyle(mark).printColorAdjust;
+      return is === keeps ? [] : [`${name}: ${is}, not ${keeps}`];
+    })), "on paper a solid mark keeps its ground, and no other does").toEqual([]);
+  });
+}
+
+test("every kind of job is as wide as the next, with wider letters too", async ({ page }) => {
+  await page.goto("/agents");
+  const names = page.locator("#probe .kind-chip");
+  const widths = () => page.evaluate(() => {
+    document.getElementById("probe")?.remove();
+    const box = document.createElement("div");
+    box.id = "probe";
+    const kindChip = (window as unknown as { kindChip: (kind: string) => string }).kindChip;
+    box.innerHTML = ["chat", "scheduled_task", "watcher", "gardener_drain", "capture", "research", "digest", "factcheck", "extractor", "profile", "work_map", "decision_triage"].map(kindChip).join("");
+    document.body.append(box);
+    return [...box.children].map((e) => e.getBoundingClientRect().width);
+  });
+  expect(new Set(await widths())).toEqual(new Set([84]));
+  await expect(names).toHaveText(["Chat", "Task", "Watcher", "Gardener", "Capture", "Research", "Digest", "Fact check", "Extractor", "Profile", "Work map", "Triage"]);
+  await page.addStyleTag({ content: WIDER });
+  expect(new Set(await widths())).toEqual(new Set([84]));
+});
+
+test("a user's marks and the tooltip say where they write from in words", async ({ page }) => {
+  const at = Date.now();
+  await page.route(/\/api\/users(\?|$)/, (r) => r.fulfill({ json: { users: [
+    { userId: "u1", username: "ada", platform: "slack_assistant", messageCount: 2, lastActive: at }, { userId: "u2", username: "bo", platform: "web", messageCount: 1, lastActive: at },
+    { userId: "u3", username: "cy", platform: "<b>x", messageCount: 1, lastActive: at },
+  ] } }));
+  await page.route("**/api/slack-analytics*", (r) => r.fulfill({ json: {
+    totalMessages: 5, uniqueUsers: 1, totalPersonalMemories: 0, totalSharedMemories: 0,
+    platformBreakdown: ["slack_assistant", "slack_dm", "slack_channel", "slack_channel_listen"].map((platform) => ({ platform, messages: 1, users: 1 })),
+    users: [{ userId: "u1", username: "christoffer", messageCount: 101, personalMemories: 40, sharedMemories: 4, primaryPlatform: "slack_assistant", lastSeen: at }],
+  } }));
+  await page.goto("/status#users");
+  await expect(page.locator("#usersMasterList .user-platform-badge")).toHaveText(["Slack assistant", "Web", "<b>x"]);
+  await expect(page.locator("#usersDetailContent .detail-user-name .user-platform-badge")).toHaveText("Slack assistant");
+  await page.locator('[data-tab="slack"]').click();
+  await expect(page.locator(".slack-breakdown .slack-platform-badge")).toHaveText(["Slack assistant", "Slack DM", "Slack channel", "Slack channel listen"]);
+  await expect(page.locator(".slack-user-item .slack-platform-badge")).toHaveText("Slack assistant");
+  await page.locator(".slack-user-item").hover();
+  await expect(page.locator("#tooltip")).toContainText("Platform: Slack assistant");
+  // The numbers and the mark beside a name leave it its room: they go under it where both do not fit.
+  for (const [width, under] of [[320, true], [1100, false]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.locator(".slack-user-item").evaluate((e) => {
+      const name = e.querySelector(".slack-user-name")!, meta = e.querySelector(".slack-user-meta")!;
+      return { whole: name.scrollWidth <= name.clientWidth, under: meta.getBoundingClientRect().top >= name.getBoundingClientRect().bottom };
+    }), `the row of a user at ${width} px`).toEqual({ whole: true, under });
+  }
+});
+
+test("a job is written by its kind, in what runs and in what comes next, and one with no name of its own is called by it", async ({ page }) => {
+  // What the stream sends goes into the page's own list, and is drawn and read in one go.
+  const draw = { "/status": "nowRuns = runs; nowUpNext = next; renderNow(); renderOverviewTiles();", "/agents": "renderRunning(runs); renderUpNext(next); renderTiles();" };
+  for (const [url, script] of Object.entries(draw)) {
+    await page.goto(url);
+    for (const [kind, name, mark = name] of [["factcheck", "Fact check"], ["work_map", "Work map"], ["decision_triage", "Decision triage", "Triage"], ["digest", "Wiki digest", "Digest"], ["watcher", "Watcher"]]) {
+      const seen = await page.evaluate(`{ const runs = [{ requestId: "r1", kind: "${kind}", phase: "running_task", startedAt: Date.now() }], next = [{ kind: "${kind}", name: "ferns", nextRunAt: Date.now() + 60000 }]; ${script}
+        [document.querySelector(".now-run-name, .run-title").textContent, [...document.querySelectorAll(".s-tile")].find((t) => /^Running/.test(t.textContent)).querySelector(".s-tile-sub").textContent.split(" \u00b7 ")[0],
+        ...[...document.querySelectorAll("#runningZone .kind-chip, #upNextCard .kind-chip, #nowBody .kind-chip")].map((e) => e.textContent)] }`);
+      expect(seen, `${url}, ${kind}: on its card, in the strip, and its mark in both lists`).toEqual([name, name, mark, mark]);
+    }
+  }
+});
+
+test("what comes next: a sentence breaks before the dot, a time stays on one line", async ({ page }) => {
+  await page.route("**/api/agents/overview", (r) => r.fulfill({ json: { running: [], recent: [], errors: [], upNext: [
+    { kind: "watcher", name: "news", bot: "e2e", nextRunAt: Date.now(), label: "queued for next tick" },
+    { kind: "scheduled_task", name: "water the ferns", bot: "e2e", nextRunAt: Date.now() + (13 * 60 + 47) * 60_000 },
+  ] } }));
+  await page.goto("/agents");
+  const when = page.locator("#upNextCard .un-when");
+  await expect(when).toHaveText(["queued for next tick", /^in 13h 4\dm$/]);
+  for (const [width, letters] of [[390, "0"], [1100, "0"], [1100, "1.5px"]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addStyleTag({ content: `.un-when { letter-spacing: ${letters}; }` });
+    const seen = await when.evaluateAll((all) => all.map((e) => {
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      const rows = [...range.getClientRects()];
+      return { before: Math.max(...rows.map((r) => r.right)) < e.nextElementSibling!.getBoundingClientRect().left, oneLine: rows.length === 1 };
+    }));
+    expect(seen, `${width} px, letters ${letters} apart`).toEqual([{ before: true, oneLine: false }, { before: true, oneLine: true }]);
+  }
+});
+
+test("the chosen bot is told apart in every theme, and the tabs have their air", async ({ page }) => {
+  await page.route("**/api/bots", (r) => r.fulfill({ json: { bots: ["ada"] } }));
+  await page.goto("/status");
+  await expect(page.locator(".bot-pill")).toHaveText(["All Bots", "Ada"]);
+  const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
+  const faults = await page.evaluate(([themes, parse, contrast]) => {
+    const root = document.documentElement, [chosen, other] = document.querySelectorAll<HTMLElement>(".bot-pill");
+    const edge = document.createElement("i");
+    chosen!.parentElement!.append(edge);
+    return themes.flatMap(([theme, palette]) => {
+      root.dataset.theme = theme;
+      if (palette) root.dataset.palette = palette;
+      else delete root.dataset.palette;
+      // The edge lies on the pill's own ground. As a ground beside it, it is measured against the header.
+      const { borderTopColor, backgroundColor } = getComputedStyle(chosen!), others = getComputedStyle(other!);
+      const [r, g, b, a] = parse(borderTopColor), [x, y, z, o] = parse(backgroundColor), all = a + o * (1 - a);
+      edge.style.background = `rgb(${[[r, x], [g, y], [b, z]].map(([v, w]) => (v! * a + w! * o * (1 - a)) / all)} / ${all})`.replaceAll(",", " ");
+      const ratio = contrast(edge, false, true);
+      return ratio >= 3 && parse(others.borderTopColor)[3] === 0 && parse(others.backgroundColor)[3] === 0 ? [] : [`${theme} ${palette}: ${ratio.toFixed(2)}, the other ${others.borderTopColor}`];
+    });
+  }, [[["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])], parse, contrast] as const);
+  expect(faults).toEqual([]);
+
+  const air = () => page.evaluate(() => document.querySelector(".section-tab")!.getBoundingClientRect().top - document.querySelector(".section-tabs")!.getBoundingClientRect().top);
+  expect(await air()).toBe(14);
+  const count = page.locator("#tabCount-users");
+  await count.evaluate((e) => (e.textContent = "3"));
+  await expect(count).toBeVisible();
+  await count.evaluate((e) => (e.textContent = ""));
+  await expect(count).toBeHidden();
+  await page.goto("/summaries");
+  expect(await air()).toBe(0);
+});
+
+test("on a small phone a long name on a mark ends in dots, and marks and times go to the next line whole", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  const long = "ferns-and-mosses-".repeat(6);
+  /** Is the mark cut with dots, inside the box around it? */
+  const dots = (e: Element) => {
+    const s = getComputedStyle(e), r = e.getBoundingClientRect(), box = e.parentElement!.getBoundingClientRect();
+    return e.scrollWidth > e.clientWidth && s.textOverflow === "ellipsis" && s.overflow === "hidden" && r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && box.right <= innerWidth;
+  };
+  await page.goto(`/search/document/${long}/one`);
+  await expect(page.locator("#docCollection")).toHaveText(long);
+  await expect(page.locator("#docCollection"), "the whole name under the pointer").toHaveAttribute("title", long);
+  expect(await page.locator("#docCollection").evaluate(dots), "a collection on a document's own page").toBe(true);
+
+  await page.goto("/status#memsearch");
+  await page.evaluate(`msRenderResults([{ similarity: 0.5, scope: "personal", botName: "gardener", username: "ada-of-the-fern-house", summary: "ferns", content: "water", tags: ["${long}"], createdAt: 0 }], "")`);
+  expect(await page.locator(".ms-badge-tag").evaluate(dots), "a memory's tag").toBe(true);
+  const card = await page.locator(".ms-result-card").evaluate((e) => {
+    const marks = [...e.querySelectorAll(".ms-result-meta > *")].map((m) => m.getBoundingClientRect());
+    return { rows: new Set(marks.map((r) => Math.round(r.top))).size > 1, inside: marks.every((r) => r.right <= e.getBoundingClientRect().right) };
+  });
+  expect(card, "the marks beside a memory's score").toEqual({ rows: true, inside: true });
+
+  // On a computer that list is a column, and as narrow.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.addStyleTag({ content: WIDER });
+  await page.locator('[data-tab="schedules-watchers"]').click();
+  const times = await page.evaluate(`(() => {
+    const list = document.getElementById("atMasterList");
+    list.innerHTML = renderAtWatcherRow({ name: "ferns", type: "consolidation-gardener", enabled: true, intervalMs: 49620000, lastRunAt: Date.now() - 49620000 }, 0, false);
+    const spans = [...list.querySelectorAll(".md-row-meta > span:not([class])")], right = list.querySelector(".md-row").getBoundingClientRect().right;
+    return spans.map((e) => { const range = document.createRange(); range.selectNodeContents(e); return [range.getClientRects().length, e.getBoundingClientRect().right <= right]; });
+  })()`);
+  expect(times, "the times under Schedules").toEqual([[1, true], [1, true]]);
+});
+
+/** What is wrong with the labels, the heads of tables and the titles of cards that are to be seen now.
+ *  `.t-label` is the «api:» in the small line of times under an event, there when the database has one. */
+const letters = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("th, label, h3, h4, h5, [class$=label]:not(.t-label)")].filter((e) => e.offsetParent && e.textContent!.trim()).flatMap((e) => {
+  const s = getComputedStyle(e), size = Number.parseFloat(s.fontSize);
+  // The name of a tab and of the panel at the side are over the cards, not on one.
+  const right = e.matches("h3:not(.connectors-toolbar h3, .detail-header h3)") ? size === 14 && s.fontWeight === "600" : size >= 12;
+  return right && s.textTransform === "none" ? [] : [`${location.pathname} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.fontWeight}, ${s.textTransform}`];
+}));
+
+const RUN = "5f0a1c1e-0000-4000-8000-0000000000fe";
+/** What opens the parts of a page that are closed or empty at first. */
+const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
+  "/agents": async (page) => {
+    await page.locator("#agLedger > summary").click();
+    await expect(page.locator(".lg-table thead th").first()).toBeVisible();
+    await expect(page.locator(".lg-table thead .num").first(), "less room where it is empty").toHaveCSS("padding-left", "7px");
+    // A card of its own: the page draws its list again whenever the server says so.
+    await page.evaluate(`document.body.insertAdjacentHTML("beforeend", runCardHtml({ requestId: "r1", kind: "gardener_drain", startedAt: Date.now(), progress: { done: 1, total: 3, currentItem: "ferns" } }))`);
+    await expect(page.locator(".run-prog-label")).toBeVisible();
+  },
+  "/traces": async (page) => {
+    // By its address once the list is there. Under its row the heads of the list lend it their size.
+    await expect(page.locator('#traceList tr[data-trace="another"]')).toBeVisible();
+    await page.evaluate(`location.hash = "${RUN}"`);
+    await page.locator("#waterfall [data-span-index]").last().click();
+    await expect(page.locator(".stt-cands th").first()).toBeVisible();
+    await expect(page.locator(".stt-cands th").first(), "less room where it is empty").toHaveCSS("padding-right", "2px");
+    await page.evaluate("openPromptModal()"); // the opened step lies over the button for it
+    await expect(page.locator(".prompt-pass-label")).toHaveText("chat");
+    await expect(page.locator(".current-message-label")).toBeVisible();
+  },
+  "/search": async (page) => {
+    await page.evaluate(`renderResults([{ collection: "alpha", title: "ferns", matchedChunks: [{ content: "water them" }] }], "ferns", false)`);
+    await page.locator(".result-chunks-toggle").click();
+    await expect(page.locator(".chunk-label")).toBeVisible();
+  },
+  "/answer-checks": (page) => expect(page.locator(".ac-page h3").last()).toBeVisible(),
+};
+
+test("a page's title has one size and is whole on a small phone, and its labels, heads and cards' titles have theirs", async ({ page }) => {
+  await page.route("**/api/agents/ledger*", (r) => r.fulfill({ json: { days: 14, from: 0, countedAt: 14 * 86_400_000, failedRounds: 0, rows: [
+    { name: "watcher:news", watcherName: "ferns", bot: "e2e", runs: 1, quiet: 0, overlap: 0, unfinished: 0, failed: 0, slept: 0, failedStep: 0, medianMs: 1, maxMs: 1, tokens: 1, costUsd: 0, pricedRuns: 1, priceableRuns: 1, partlyPricedRuns: 0, output: [] },
+  ] } }));
+  const span = { traceId: RUN, kind: "root", status: "ok", startedAt: Date.now(), durationMs: 9, attributes: {} };
+  const searchTrace = { schemaVersion: 1, query: { raw: "ferns" }, collections: [{ name: "alpha", candidates: [{ docTitle: "ferns", stages: {} }] }] };
+  await page.route("**/api/traces?*", (r) => r.fulfill({ json: { traces: [{ ...span, traceId: "another", name: "chat" }] } }));
+  await page.route(`**/api/traces/${RUN}`, (r) => r.fulfill({ json: { spans: [{ ...span, id: "s1", parentId: null, name: "chat" }, { ...span, id: "s2", parentId: "s1", kind: "span", name: "search", attributes: { searchTrace } }] } }));
+  await page.route(`**/api/prompts/${RUN}*`, (r) => r.fulfill({ json: { systemPrompt: "Be kind.", userPrompt: "When do I water them?", pass: "" } }));
+  const pages: [string, string][] = [
+    ...["/agents", "/models", "/indexing", "/traces", "/logs", "/search"].map((url): [string, string] => [url, ".pghdr-title"]),
+    ["/plans", ".pb h1"], ["/answer-checks", ".ac-page h2"], ["/serena", ".page-header h1"], ["/wiki/gardener", ".gard-head h1"],
+    ["/summaries", ".sum-page-head h2"], ["/summaries/discover", ".dsc-head h2"], ["/summaries/prompts", ".pm-head h2"],
+    ["/jira", ".ja h1"],
+    // The page of a wiki that is not there has the same head as a board.
+    ["/wiki/issues?wiki=none", ".board-head h1"],
+  ];
+  const says: Record<string, [string, string]> = {
+    "/traces": ["Traces", "What muninn has run, newest first. Open one to see its steps."],
+    "/logs": ["Logs", "What the program wrote while it worked."],
+    "/search": ["Search", "Finds documents by what they are about, in all collections or one."],
+  };
+  const faults: string[] = [];
+  for (const [url, selector] of pages) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const title = page.locator(selector).first();
+    for (const [width, size] of [[320, "20px"], [1440, "24px"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      const seen = await title.evaluate((e) => {
+        const s = getComputedStyle(e), r = e.getBoundingClientRect();
+        return { size: s.fontSize, weight: s.fontWeight, whole: e.scrollWidth <= e.clientWidth + 1 && r.left >= 0 && r.right <= document.documentElement.clientWidth };
+      });
+      expect(seen, `${url} at ${width} px`).toEqual({ size, weight: "650", whole: true });
+    }
+    if (says[url]) expect(await page.locator(".pghdr-title, .pghdr-lead").allTextContents()).toEqual(says[url]);
+    await OPENED[url]?.(page);
+    if (!/summaries|jira|issues/.test(url)) faults.push(...await letters(page));
+  }
+  await page.goto("/status");
+  for (const tab of await page.locator("[data-tab]:visible").all()) {
+    await tab.click();
+    faults.push(...await letters(page));
+  }
+  await page.locator('[data-tab="connectors"]').click();
+  await page.locator(".connector-add-btn").click();
+  await expect(page.locator(".connector-modal-header h3")).toBeVisible();
+  faults.push(...await letters(page));
+  expect(faults).toEqual([]);
+});

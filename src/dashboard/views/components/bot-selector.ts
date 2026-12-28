@@ -1,35 +1,16 @@
 /** Bot selector — pill-style filter in header area */
 export function botSelectorStyles(): string {
   return `
-    .bot-selector {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      margin-left: 8px;
-    }
+    .bot-selector { display: flex; align-items: center; gap: 2px; }
     .bot-pill {
-      padding: 4px 12px;
-      border-radius: 14px;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text-dim);
-      background: var(--bg-panel);
-      border: 1px solid var(--border-primary);
-      cursor: pointer;
-      white-space: nowrap;
-      transition: all 0.2s;
-      user-select: none;
+      flex: none; padding: 5px 10px; border: 1px solid transparent; border-radius: 999px; background: none; cursor: pointer;
+      font-size: 12px; font-weight: 500; white-space: nowrap; user-select: none; color: var(--text-muted); transition: color 0.15s, background 0.15s;
     }
-    .bot-pill:hover {
-      color: var(--accent-light);
-      border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-      background: color-mix(in srgb, var(--accent) 6%, transparent);
-    }
-    .bot-pill.active {
-      color: var(--text-primary);
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
-      border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    }
+    .bot-pill:hover { color: var(--text-primary); background: var(--bg-hover); }
+    /* The colours of a chosen .section-tab. The pill lies on the header, where the
+       tab's 40% edge has 1.9:1 at worst; 75% has 3:1 or more in every theme. Its
+       ground is not see-through: in a row that is pushed the other bots pass under it. */
+    .bot-pill.active { border-color: color-mix(in srgb, var(--accent) 75%, transparent); background: color-mix(in srgb, var(--accent) 15%, var(--bg-panel)); color: var(--text-primary); }
   `;
 }
 

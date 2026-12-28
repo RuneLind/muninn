@@ -61,7 +61,7 @@ export async function renderDashboardPage(): Promise<string> {
   </style>
 </head>
 <body>
-  ${renderNav("dashboard", { headerLeftExtra: botSelectorHtml() + agentStatusHtml(), headerRight: connectionStatusHtml() })}
+  ${renderNav("dashboard", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), headerRight: connectionStatusHtml() })}
   ${requestProgressHtml()}
   ${sectionTabsHtml()}
   <div class="section-content">

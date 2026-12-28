@@ -436,9 +436,9 @@ test("an arrow key that is held goes one day, not one for each repeat", async ({
 test("a key of the browser, an open menu or a dialog keeps the day", async ({ page }) => {
   await open(page, FULL);
   for (const modifier of ["Alt", "Control", "Meta", "Shift"]) await refuses(page, `${modifier}+ArrowLeft`);
-  await page.locator("header details summary").click();
+  await page.locator("header .nav-more > summary").click();
   await refuses(page, "ArrowLeft");
-  await page.locator("header details summary").click();
+  await page.locator("header .nav-more > summary").click();
   await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div role="dialog" aria-modal="true" id="ask">Sure?</div>'));
   await refuses(page, "ArrowLeft");
   await page.evaluate(() => document.getElementById("ask")!.remove());
