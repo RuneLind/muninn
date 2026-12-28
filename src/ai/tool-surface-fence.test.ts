@@ -59,7 +59,7 @@ import {
   type FenceFixture,
   type ObservedToolResult,
 } from "../test/fake-messages-api.ts";
-import { pathWithoutClaude } from "../test/no-claude.ts";
+import { pathWithClaude, pathWithoutClaude } from "../test/no-claude.ts";
 import { driveBot, driveConfig } from "../test/one-shot-drive.ts";
 
 function sdkBinaryAvailable(): boolean {
@@ -77,12 +77,13 @@ function sdkBinaryAvailable(): boolean {
   });
 }
 
-test.skipIf(!hasOpenssl())("the fixture reaches the installed claude, not the stand-in that every other test gets", () => {
+test.skipIf(!hasOpenssl())("the fixture's PATH is the machine's own, without the stand-in that every other test gets", () => {
   const fixture = createFenceFixture();
   try {
     const standIn = pathWithoutClaude().split(delimiter)[0]!;
     expect(Bun.which("claude", { PATH: savedEnv.PATH! })).toBe(join(standIn, "claude"));
-    expect(fixture.env.PATH!.split(delimiter)).not.toContain(standIn);
+    expect(savedEnv.PATH!.split(delimiter)).toContain(standIn);
+    expect(fixture.env.PATH?.split(delimiter)).toEqual(savedEnv.PATH!.split(delimiter).filter((dir) => dir !== standIn));
     expect(fixture.env.ANTHROPIC_BASE_URL).toStartWith("http://127.0.0.1:");
   } finally {
     fixture.cleanup();
@@ -108,6 +109,12 @@ test("the fake keeps a probe's tool results when the CLI also asks it for a sess
 });
 
 const cliVersion = await installedClaudeCliVersion();
+
+// The version is read before the fixture's PATH is in place. Should that read start the
+// stand-in, every claude-cli arm of the three fence files would skip and the run stay green.
+test.skipIf(!Bun.which("claude", { PATH: pathWithClaude() }))("a machine with claude runs the claude-cli arms", () => {
+  expect(cliVersion).not.toBeNull();
+});
 const cliReady = hasOpenssl() && cliVersion !== null && compareVersions(cliVersion, MIN_RESTRICTED_CLI_VERSION) >= 0;
 const sdkReady = hasOpenssl() && sdkBinaryAvailable();
 

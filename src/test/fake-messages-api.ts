@@ -6,7 +6,8 @@
  * The fake answers the first request that carries {@link PROBE_MARKER} with
  * the scripted `tool_use` blocks, and every later request in that loop with
  * plain text. Any other request (WebFetch's secondary summarizing call,
- * auxiliary calls) gets plain text. The `tool_result` blocks the CLI sends back
+ * auxiliary calls) gets plain text, and so does the CLI's request for a session
+ * title, which quotes the marker. The `tool_result` blocks the CLI sends back
  * are the record of what each tool did.
  *
  * Point a subprocess at it with `ANTHROPIC_BASE_URL` and a dummy
