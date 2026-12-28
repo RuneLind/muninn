@@ -82,7 +82,7 @@ own) and nothing a preset says may un-pick it. `buildVimeoSystemPrompt` lives in
 so `/summaries/prompts` can show it without importing the harvest pipeline.
 
 **A kind is instruction + run options, and a file on disk can only replace the
-instruction.** `deep` is `standard`'s structure on `claude-opus-5-5` with the
+instruction.** `deep` is `standard`'s structure on `claude-opus-5-6` with the
 capture cap lifted (`captureThinkingFor` → `null`, the TikTok mechanism: no 8 k
 budget and no `low` capture effort, so the bot's own thinking settings govern); a per-bot
 `captureSummary.deep.md` keeps those run options, and a NEW per-bot id runs like
