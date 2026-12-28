@@ -150,8 +150,7 @@ for (const c of CASES) {
     await fresh(1280);
     await expect.poll(async () => await still() ? Object.keys(last).length : 0, { intervals: [40], message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
     before = last;
-    // Known: a found memory's date, on its card under the pointer, in light (`memsearch-panel.ts`). Any other word, theme or lower value is a fault.
-    faults.push(...(await faint(page, { least: c.kinds })).filter((f) => !/#memsearch, light .*span\.ms-result-date .* 4\.44$/.test(f)));
+    faults.push(...await faint(page, { least: c.kinds }));
     // What goes only between two of these widths is not seen.
     for (const width of [320, 390, 430, 540, 650, 700, 701, 900, 901, 1001, 1100, 1280]) {
       await size(page, width);

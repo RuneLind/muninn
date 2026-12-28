@@ -210,7 +210,7 @@ export function memsearchPanelStyles(): string {
       flex-wrap: wrap;
     }
     .ms-result-date {
-      color: var(--text-faint);
+      color: var(--text-dim);
       font-size: 11px;
       margin-left: auto;
     }

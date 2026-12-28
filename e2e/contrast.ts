@@ -164,7 +164,8 @@ export const THEMES = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.ba
  *  the brand's. With `control` also every control the page's style sheet changes under the pointer, there or not:
  *  one is made from each rule, on the three grounds a page has, and `control` has to be among them.
  *  Fewer words than `least` is a fault too: a page that has not drawn its rows would say that all is well.
- *  Not seen: a rule for `:focus`, and a word on a picture or a gradient. */
+ *  Not seen: a rule for `:focus`, a word on a picture or a gradient or under another box, what is written or chosen in a
+ *  field, a word from `::before`, in a drawing, or on a control that is off. */
 export async function faint(page: Page, { least = 15, control }: { least?: number; control?: string } = {}): Promise<string[]> {
   const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
   return page.evaluate(([themes, parse, contrast, least, control]) => {

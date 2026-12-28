@@ -578,6 +578,18 @@ const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
   "/answer-checks": (page) => expect(page.locator(".ac-page h3").last()).toBeVisible(),
 };
 
+/** What a page says when it has nothing to show, or when something failed: no view with made-up rows has these. */
+const EMPTY: Record<string, string> = {
+  "/logs": '<span class="badge badge-info">info</span>',
+  "/plans": '<div class="pb-banner pb-banner-bad">The order was not saved</div>',
+  "/wiki/gardener": '<div class="gard-empty">No findings in <code>tides</code></div><div class="gard-backlog"><span class="bk-err">last run failed</span></div>',
+  "/summaries": '<div class="candidate-empty">Nothing new</div><div class="candidate-empty error">Not loaded</div>',
+  "/summaries/discover": '<div class="dsc-empty">No shelves yet. See <a href="#">Summaries</a></div>',
+  "/jira": '<p class="ja-empty">Ingen utkast</p>',
+  "/status": '<div class="detail-empty-hint">No goals</div><div class="connector-empty">No connectors</div>',
+};
+const showEmpty = (page: Page, url: string) => page.evaluate((html) => (document.querySelector(".pb, .ja") ?? document.body).insertAdjacentHTML("beforeend", html), EMPTY[url]!);
+
 test("a page's title has one size and is whole on a small phone, and its labels, heads and cards' titles have theirs", async ({ page }) => {
   await page.route("**/api/agents/ledger*", (r) => r.fulfill({ json: { days: 14, from: 0, countedAt: 14 * 86_400_000, failedRounds: 0, rows: [
     { name: "watcher:news", watcherName: "ferns", bot: "e2e", runs: 1, quiet: 0, overlap: 0, unfinished: 0, failed: 0, slept: 0, failedStep: 0, medianMs: 1, maxMs: 1, tokens: 1, costUsd: 0, pricedRuns: 1, priceableRuns: 1, partlyPricedRuns: 0, output: [] },
@@ -615,9 +627,12 @@ test("a page's title has one size and is whole on a small phone, and its labels,
     if (says[url]) expect(await page.locator(".pghdr-title, .pghdr-lead").allTextContents()).toEqual(says[url]);
     await OPENED[url]?.(page);
     if (!/summaries|jira|issues/.test(url)) faults.push(...await letters(page));
-    if (OPENED[url]) faults.push(...await faint(page)); // The pages as they open: `pages-fit-a-phone.spec.ts`.
+    if (EMPTY[url]) await showEmpty(page, url);
+    if (OPENED[url] || EMPTY[url]) faults.push(...await faint(page, { least: 2 })); // The pages as they open: `pages-fit-a-phone.spec.ts`.
   }
   await page.goto("/status");
+  await showEmpty(page, "/status");
+  faults.push(...await faint(page, { least: 2 }));
   for (const tab of await page.locator("[data-tab]:visible").all()) {
     await tab.click();
     faults.push(...await letters(page));
