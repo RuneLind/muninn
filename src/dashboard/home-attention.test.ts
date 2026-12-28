@@ -5,7 +5,7 @@ import {
   type AttentionDeps,
 } from "./home-attention.ts";
 import type { Watcher } from "../types.ts";
-import type { RecentTraceRow } from "../db/agent-activity.ts";
+import type { FailedRunsRow } from "../db/agent-activity.ts";
 
 const NOW = Date.parse("2026-07-21T12:00:00Z");
 const HOUR = 3_600_000;
@@ -31,20 +31,8 @@ function watcher(over: Partial<Watcher> = {}): Watcher {
   };
 }
 
-function trace(over: Partial<RecentTraceRow> = {}): RecentTraceRow {
-  return {
-    traceId: "t1",
-    name: "telegram_message",
-    status: "ok",
-    botName: "jarvis",
-    startedAt: NOW - HOUR,
-    durationMs: 1000,
-    model: null,
-    inputTokens: null,
-    outputTokens: null,
-    costUsd: null,
-    ...over,
-  };
+function failed(over: Partial<FailedRunsRow> = {}): FailedRunsRow {
+  return { watcher: null, botName: "harbour", times: 1, traceId: "t1", lastAt: NOW - HOUR, ...over };
 }
 
 function deps(over: Partial<AttentionDeps> = {}): AttentionDeps {
@@ -52,7 +40,7 @@ function deps(over: Partial<AttentionDeps> = {}): AttentionDeps {
     getWatchers: async () => [],
     getDraftCounts: async () => [],
     getWikiDraftCounts: async () => [],
-    getRecentTraces: async () => [],
+    getFailedRuns: async () => [],
     ...over,
   };
 }
@@ -126,16 +114,53 @@ test("wiki-keyed draft source degrades to errors[] without failing the page", as
   expect(overview.items.some((i) => i.kind === "gardener_drafts")).toBe(true);
 });
 
-test("old failed runs outside the 24h window are excluded", async () => {
-  const overview = await assembleAttention(
+test("equal failures are one item with how many times, linked to the newest trace, and a single one has no number", async () => {
+  const { items } = await assembleAttention(
     deps({
-      getRecentTraces: async () => [
-        trace({ status: "error", startedAt: NOW - 30 * HOUR }), // too old
+      getFailedRuns: async () => [
+        failed({ times: 6, traceId: "newest-chat" }),
+        failed({ watcher: "email", traceId: "only-email", lastAt: NOW - 2 * HOUR }),
+        failed({ botName: null, times: 2, traceId: "no-bot", lastAt: NOW - 3 * HOUR }),
       ],
     }),
     NOW,
   );
-  expect(overview.items).toHaveLength(0);
+  const line = { kind: "failed_run", tone: "error", actionLabel: "Trace →" } as const;
+  expect(items).toStrictEqual([
+    { ...line, text: "Chat turn (harbour) failed", times: 6, actionHref: "/traces#newest-chat" },
+    { ...line, text: 'Watcher "email" (harbour) failed', actionHref: "/traces#only-email" },
+    { ...line, text: "Chat turn failed", times: 2, actionHref: "/traces#no-bot" },
+  ]);
+});
+
+test("a failed watcher is named as the late one is", async () => {
+  const { items } = await assembleAttention(
+    deps({
+      getFailedRuns: async () => [failed({ watcher: "Harbour news" }), failed({ watcher: "x", botName: null })],
+    }),
+    NOW,
+  );
+  expect(items.map((i) => i.text)).toEqual(['Watcher "Harbour news" (harbour) failed', 'Watcher "x" failed']);
+});
+
+test("at most five failures are listed, in the order they came", async () => {
+  const rows = [1, 2, 3, 4, 5, 6].map((n) => failed({ watcher: `w${n}`, traceId: `t${n}` }));
+  const { items } = await assembleAttention(deps({ getFailedRuns: async () => rows }), NOW);
+  expect(items.map((i) => i.actionHref)).toEqual(["/traces#t1", "/traces#t2", "/traces#t3", "/traces#t4", "/traces#t5"]);
+});
+
+test("a failed read of the failures lands in errors[] and the others still assemble", async () => {
+  const { items, errors } = await assembleAttention(
+    deps({
+      getFailedRuns: async () => {
+        throw new Error("db down");
+      },
+      getDraftCounts: async () => [{ bot: "harbour", count: 1 }],
+    }),
+    NOW,
+  );
+  expect(errors).toEqual(["traces: db down"]);
+  expect(items.map((i) => i.kind)).toEqual(["gardener_drafts"]);
 });
 
 test("never 5xx — a degraded source lands in errors[] and others still assemble", async () => {

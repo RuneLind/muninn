@@ -14,7 +14,6 @@ const LEAST = 11, ROOT_PX = 16;
 /** The rules that may be smaller, each with why. */
 const SMALLER: Record<string, string> = {
   "src/dashboard/views/shared-styles.ts .caret 9px": "a triangle, no text",
-  "src/dashboard/views/components/site-nav.ts .nav-caret 9px": "a triangle, no text",
 };
 
 const NAMED: Record<string, number> = { "xx-small": 9, "x-small": 10 };

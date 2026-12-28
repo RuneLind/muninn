@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
+import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
 
 const PORT = e2ePort("wiki-home");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -121,6 +122,17 @@ test("the start tab lives in the URL, survives reload and Back, and is per wiki"
   expect(await activeTab(page)).toBe("hubs");
   await openStart(page, OTHER);
   expect(await activeTab(page)).toBe("hubs");
+});
+
+test("in the reader the header's «Wiki» leads to the wiki on screen, also when another one was opened last", async ({ page }) => {
+  await openStart(page, OTHER);
+  // A page's address that names no wiki stays in the server's own.
+  await page.goto(`${BASE}/wiki?relPath=${ARTICLE}`);
+  const shown = await renderedWiki(page);
+  expect(shown).not.toBe(OTHER);
+  expect(await page.evaluate((key) => localStorage.getItem(key), LAST_WIKI_KEY)).toBe(OTHER);
+  const links = page.locator("body > header a").filter({ hasText: /^Wiki$/ });
+  expect(await links.evaluateAll((all) => all.map((a) => a.getAttribute("href")))).toEqual(Array(2).fill(`/wiki?wiki=${shown}`));
 });
 
 /**

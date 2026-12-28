@@ -8,8 +8,9 @@ export function botSelectorStyles(): string {
     }
     .bot-pill:hover { color: var(--text-primary); background: var(--bg-hover); }
     /* The colours of a chosen .section-tab. The pill lies on the header, where the
-       tab's 40% edge has 1.9:1 at worst; 75% has 3:1 or more in every theme. */
-    .bot-pill.active { border-color: color-mix(in srgb, var(--accent) 75%, transparent); background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--text-primary); }
+       tab's 40% edge has 1.9:1 at worst; 75% has 3:1 or more in every theme. Its
+       ground is not see-through: in a row that is pushed the other bots pass under it. */
+    .bot-pill.active { border-color: color-mix(in srgb, var(--accent) 75%, transparent); background: color-mix(in srgb, var(--accent) 15%, var(--bg-panel)); color: var(--text-primary); }
   `;
 }
 
