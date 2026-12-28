@@ -33,10 +33,10 @@ import { blindAnswers, buildBlindFiles } from "./blind.ts";
 import { buildTurn, finishAnswer, sendTurn, BENCH_USERNAME } from "./turn.ts";
 import type { JiraMarkdownFlag } from "../../jira/wire.ts";
 import { runProc } from "../../utils/run-proc.ts";
+import { COPILOT_TOKEN_ENV } from "../../ai/connector-availability.ts";
 
 const MUNINN_ROOT = resolve(import.meta.dir, "../../..");
-/** Env names that, when set, authenticate the Copilot runtime ahead of the CLI login. */
-export const COPILOT_TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] as const;
+export { COPILOT_TOKEN_ENV };
 
 export interface RoundOptions {
   benchDir: string;

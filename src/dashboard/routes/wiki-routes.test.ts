@@ -2778,6 +2778,23 @@ describe("POST /api/wiki/ask/chat", () => {
     expect(created).toHaveLength(0);
   });
 
+  test("a connector that cannot run on this instance is for the chat to refuse: a new thread gets it, and one with its own is not touched", async () => {
+    const prev = process.env.MUNINN_PROFILE;
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      const res = await post(askBody({ connectorId: CLI_CONNECTOR_UUID }));
+      expect([res.status, createdConnectorIds, pending.length]).toEqual([200, [CLI_CONNECTOR_UUID], 1]);
+      const id = "cccccccc-dddd-4eee-8fff-000000000000";
+      threadsById[id] = { id, userId: "user-1", botName: "jarviswiki", connectorId: CONNECTOR_UUID };
+      const reused = await post(askBody({ existingThreadId: id, connectorId: CLI_CONNECTOR_UUID }));
+      expect([reused.status, await reused.json()]).toEqual([200, expect.objectContaining({ reusedThread: true, connectorApplied: false, keptConnectorId: CONNECTOR_UUID })]);
+      expect(pending[1]).toMatchObject({ threadId: id });
+    } finally {
+      if (prev === undefined) delete process.env.MUNINN_PROFILE;
+      else process.env.MUNINN_PROFILE = prev;
+    }
+  });
+
   test("the posted connectorId ARRIVES at createThread", async () => {
     // A 200 proves nothing here: the whole point of the picker is that the thread
     // is born on the chosen model, and the seam is where that can silently drop.

@@ -7,15 +7,16 @@ import { docPanelStyles, docPanelHtml, docPanelScript } from "../../dashboard/vi
 import { MARKED_SCRIPT } from "../../dashboard/views/components/marked-script.ts";
 import { chatStyles } from "./components/chat-styles.ts";
 import { webFormatClientScript } from "./components/web-format-client.ts";
-import { inspectorPanelScript } from "./components/inspector-panel.ts";
+import { inspectorPanelScript, noInspectorScript } from "./components/inspector-panel.ts";
 import { inspectorPanelClientScript } from "./components/inspector-panel-client.ts";
 import { streamingUiScript } from "./components/streaming-ui.ts";
-import { progressStripScript } from "./components/progress-strip.ts";
+import { noProgressStripScript, progressStripScript } from "./components/progress-strip.ts";
 import { chatNoticeScript } from "./components/chat-notice-ui.ts";
 import { jiraEntryScript } from "./components/jira-entry.ts";
 import { jiraEntryClientScript } from "./components/jira-entry-client.ts";
 import { jiraCardScript } from "./components/jira-card.ts";
 import { jiraCardClientScript } from "./components/jira-card-client.ts";
+import { keptSendsScript } from "./components/kept-sends.ts";
 import { connectorSelectorScript } from "./components/connector-selector.ts";
 import { researchCardScript } from "./components/research-card.ts";
 import { threadManagerScript } from "./components/thread-manager.ts";
@@ -28,14 +29,12 @@ import { sourceChecksScript, sourceCheckStyles, sourceCheckTextScript } from "./
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import { resolveServingProfile } from "../../config.ts";
 import { droppedRouteGroups } from "../../dashboard/route-groups.ts";
-import { decideZone } from "../../auth/zones.ts";
+import { decideZone, LOGIN_URL_HINT } from "../../auth/zones.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { startExamplesScript } from "./components/start-question.ts";
-import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
-
-/** Above the message box for role `user`. */
-export const CHAT_PRIVACY_NOTE = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
+import { chatLanguage, chatText, say } from "./components/chat-texts.ts";
+import { wsRetryScript, WS_STALLED_NOTICE_ID } from "./components/ws-retry.ts";
 
 const TRACES_PAGE = "/traces";
 
@@ -52,13 +51,16 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
   // Where the pod serves no such page there is none to open, whoever asks.
   const mayOpenTraces = !droppedRouteGroups(resolveServingProfile()).has("traces")
     && decideZone({ method: "GET", path: TRACES_PAGE, role: opts?.role }).allowed;
+  // Role `user` gets the answers, their sources and their own threads. What tells a developer about the bot
+  // (the Details and Agents panels, the steps of a run) is not on their page, and nothing asks for its data.
+  const plain = opts?.role === "user";
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${chatLanguage()}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <title>Muninn Chat</title>
+  <title>${chatText("title")}</title>
   <style>
     ${SHARED_STYLES}
     ${agentStatusStyles()}
@@ -71,26 +73,26 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
   </style>
 </head>
 <body>
-  ${renderNav("chat", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), role: opts?.role, quizHref: opts?.quizHref })}
+  ${renderNav("chat", { headerLeftExtra: (plain ? "" : agentStatusHtml()) + botSelectorHtml(chatText("allBots")), role: opts?.role, quizHref: opts?.quizHref })}
 
-  <div class="sim-layout${opts?.role === "user" ? " sources-only" : ""}">
+  <div class="sim-layout${plain ? " sources-only" : ""}">
     <!-- Left: Threads sidebar -->
     <div class="sim-sidebar">
       <div class="sidebar-user-selector" id="userSelectorContainer" style="display:none">
-        <label>User</label>
+        <label for="userSelector">${chatText("user")}</label>
         <select id="userSelector"></select>
       </div>
       <div class="sidebar-connector" id="connectorSelector" style="display:none">
-        <label>Model</label>
+        <label for="connectorDropdown">${chatText("model")}</label>
         <select id="connectorDropdown"></select>
       </div>
       <div class="sidebar-header">
-        <h3>Threads</h3>
-        <button class="new-thread-btn" id="newThreadBtn">+ New Thread</button>
+        <h3>${chatText("threads")}</h3>
+        <button class="new-thread-btn" id="newThreadBtn">${chatText("newThreadButton")}</button>
         <button type="button" class="drawer-shut">&times;</button>
       </div>
       <div class="thread-list" id="threadList">
-        <div class="empty-state">Select a bot</div>
+        <div class="empty-state">${chatText("selectBot")}</div>
       </div>
     </div>
 
@@ -99,7 +101,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       <div class="chat-header" id="chatHeader">
         <button type="button" class="drawer-btn" id="threadsBtn"></button>
         <div class="chat-header-left">
-          <span class="chat-title">Select a thread</span>
+          <span class="chat-title">${chatText("selectThread")}</span>
           <div class="chat-description" id="chatDescription"></div>
         </div>
         <button class="chat-header-pill auto-respond-pill" id="autoRespondPill" hidden></button>
@@ -108,36 +110,36 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
-      <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">Try again</button></div>
+      <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">${chatText("tryAgain")}</button></div>
       <div class="chat-body">
         <div class="chat-messages" id="chatMessages">
-          <div class="empty-state">Select a thread from the sidebar</div>
+          <div class="empty-state">${chatText("selectFromSidebar")}</div>
         </div>
-        ${requestProgressHtml()}
+        ${plain ? "" : requestProgressHtml()}
       </div>
       <div class="chat-refusal" id="chatRefusal" role="alert" hidden></div>
-      ${opts?.role === "user" ? `<div class="chat-privacy-note" id="chatPrivacyNote">${CHAT_PRIVACY_NOTE}</div>` : ""}
+      ${plain ? `<div class="chat-privacy-note" id="chatPrivacyNote">${chatText("privacy")}</div>` : ""}
       <div class="chat-input">
-        <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled${opts?.role === "user" ? ` aria-describedby="chatPrivacyNote"` : ""}></textarea>
-        <button id="chatSend" disabled>Send</button>
+        <textarea id="chatInput" placeholder="${chatText("placeholder")}" rows="1" disabled${plain ? ` aria-describedby="chatPrivacyNote"` : ""}></textarea>
+        <button id="chatSend" disabled>${chatText("send")}</button>
       </div>
     </div>
 
     <!-- Right: Inspector (Details / Agents / Sources tabs) -->
     <div class="sim-inspector">
-      <div class="ins-tabs" id="inspectorTabs"></div>
+      ${plain ? "" : `<div class="ins-tabs" id="inspectorTabs"></div>`}
       <button type="button" class="drawer-shut">&times;</button>
       <div class="ins-body">
-        <div id="inspectorDetailsTab">
+        ${plain ? "" : `<div id="inspectorDetailsTab">
           <div id="inspectorContent"${mayOpenTraces ? ` data-traces="${TRACES_PAGE}"` : ""}>
-            <div class="empty-state">Select a thread</div>
+            <div class="empty-state">${chatText("selectThread")}</div>
           </div>
           <div id="inspectorMcpStatus"></div>
           <div id="inspectorToolUsage"></div>
           <div id="inspectorContext"></div>
         </div>
-        <div id="inspectorAgents" style="display:none"></div>
-        <div id="inspectorSources"${opts?.role === "user" ? "" : ` style="display:none"`}></div>
+        <div id="inspectorAgents" style="display:none"></div>`}
+        <div id="inspectorSources"${plain ? "" : ` style="display:none"`}></div>
       </div>
     </div>
   </div>
@@ -146,34 +148,34 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
   <div class="thread-modal-backdrop" id="threadModalBackdrop">
     <div class="thread-modal" onclick="event.stopPropagation()">
       <div class="thread-modal-header">
-        <h3>New Thread</h3>
+        <h3>${chatText("newThread")}</h3>
         <button class="thread-modal-close" id="threadModalClose">&times;</button>
       </div>
       <div class="thread-modal-body">
         <div class="thread-form-group">
-          <label>Name *</label>
-          <input type="text" id="threadModalName" placeholder="Thread name" maxlength="50">
+          <label for="threadModalName">${chatText("name")}</label>
+          <input type="text" id="threadModalName" placeholder="${chatText("namePlaceholder")}" maxlength="50">
         </div>
         <div class="thread-form-group">
-          <label>Description</label>
-          <input type="text" id="threadModalDesc" placeholder="Optional description">
+          <label for="threadModalDesc">${chatText("description")}</label>
+          <input type="text" id="threadModalDesc" placeholder="${chatText("descriptionPlaceholder")}">
         </div>
         <div class="thread-form-group">
-          <label>Connector</label>
+          <label for="threadModalConnector">${chatText("connector")}</label>
           <select id="threadModalConnector">
-            <option value="">Bot default</option>
+            <option value="">${chatText("botDefault")}</option>
           </select>
           <div class="thread-form-hint" id="threadConnectorHint"></div>
         </div>
       </div>
       <div class="thread-modal-footer">
-        <button class="thread-modal-cancel" id="threadModalCancel">Cancel</button>
-        <button class="thread-modal-save" id="threadModalSave">Create</button>
+        <button class="thread-modal-cancel" id="threadModalCancel">${chatText("cancel")}</button>
+        <button class="thread-modal-save" id="threadModalSave">${chatText("create")}</button>
       </div>
     </div>
   </div>
 
-  ${docPanelHtml()}
+  ${docPanelHtml({ back: chatText("back") })}
 
   ${MARKED_SCRIPT}
   <script>
@@ -185,16 +187,14 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           path whose job is to degrade gracefully. */ ""}
     ${authedFetchScript(opts?.authProvider ?? null)}
     ${helpersScript}
-    ${agentStatusScript(resolveServingProfile() === "nais" ? "no" : "en")}
-    ${requestProgressScript()}
+    ${plain ? "" : agentStatusScript(chatLanguage() === "nb" ? "no" : "en") + requestProgressScript() + inspectorScript}
     ${webFormatScript}
-    ${inspectorScript}
     ${jiraEntryBundle}
     ${jiraCardBundle}
     ${sourcePanelBundle}
-    ${CHAT_SSE_SCRIPT}
+    ${plain ? "" : CHAT_SSE_SCRIPT}
     ${sourceCheckTextScript()}
-    ${CHAT_SCRIPT}
+    ${chatScript(plain)}
   </script>
 </body>
 </html>`;
@@ -334,7 +334,7 @@ const CHAT_SSE_SCRIPT = `
 })();
 `;
 
-const CHAT_SCRIPT = `
+const chatScript = (plain: boolean) => `
 (function() {
   // Avatar color from name
   var _avatarPalette = [
@@ -433,7 +433,7 @@ const CHAT_SCRIPT = `
   var startFailed = false;
   var READ_LIMIT_MS = 10000;
   // Each start read answers '' when it was read, else what to tell the reader.
-  var NOT_SIGNED_IN = 'you are not signed in';
+  var NOT_SIGNED_IN = ${say("notSignedIn")};
   async function loadSessionUser() {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
@@ -458,13 +458,13 @@ const CHAT_SCRIPT = `
       // failure is either a restart mid-load or a real outage.
       if (attempt === 0) await new Promise(function(r) { setTimeout(r, 300); });
     }
-    return 'the server did not say who you are';
+    return ${say("whoUnknown")};
   }
 
   /** Both start reads; what could not be read, or ''. */
   async function readStart() {
     var failures = (await Promise.all([loadSessionUser(), loadBotList()])).filter(Boolean);
-    return failures.indexOf(NOT_SIGNED_IN) !== -1 ? NOT_SIGNED_IN : failures.join(', and ');
+    return failures.indexOf(NOT_SIGNED_IN) !== -1 ? NOT_SIGNED_IN : failures.join(${say("andAlso")});
   }
 
   // The page could not start, the list of users could not be read, or it opened
@@ -479,7 +479,7 @@ const CHAT_SCRIPT = `
   function showStartFailure(why) {
     startFailed = true;
     setViewer(null);
-    setStartNotice('The chat could not start: ' + why + '.');
+    setStartNotice(${say("startFailed", "why")});
   }
 
   // Loads the page again once both can be read, so one page never starts twice.
@@ -528,11 +528,11 @@ const CHAT_SCRIPT = `
   var mcpExpandState = {}; // key: "<bot>::<server>" → boolean (user toggle); absent = use default
 
   // ── Inspector panel functions (from inspector-panel.ts) ──
-  ${inspectorPanelScript()}
+  ${plain ? noInspectorScript() : inspectorPanelScript()}
 
   // ── Streaming UI functions (from streaming-ui.ts) ──
   ${streamingUiScript()}
-  ${progressStripScript()}
+  ${plain ? noProgressStripScript() : progressStripScript()}
 
   // ── Lines about a schedule a turn stored (from chat-notice-ui.ts) ──
   ${chatNoticeScript()}
@@ -557,18 +557,18 @@ const CHAT_SCRIPT = `
       if (!answer.ok || !Array.isArray(res.bots)) throw new Error('bots ' + answer.status);
       bots = res.bots;
       connectors = res.connectors || [];
+      connectorsUnread = !!res.connectorsUnread;
       // The Jira composer's bot, resolved server-side. Null on an install where
       // JIRA_BOT names no discovered bot — the control then never renders.
       jiraBotName = typeof res.jiraBot === 'string' ? res.jiraBot : null;
       return '';
-    } catch { return 'the list of bots could not be read'; }
+    } catch { return ${say("botsUnread")}; }
   }
 
   function renderBotPills() {
     // No "All Bots" pill — a bot must always be selected
     document.getElementById('botSelector').innerHTML = bots.map(function(b) {
-      var tip = b.connector || 'claude-cli';
-      if (b.model) tip += ' · ' + b.model;
+      var tip = [b.connector, b.model].filter(Boolean).join(' · ');
       return '<button class="bot-pill' + (selectedBot === b.name ? ' active' : '') + '" data-bot="' + escapeAttr(b.name) + '" title="' + escapeAttr(tip) + '">' + escapeHtml(b.name.charAt(0).toUpperCase() + b.name.slice(1)) + '</button>';
     }).join('');
   }
@@ -638,7 +638,7 @@ const CHAT_SCRIPT = `
     var merged = (listed || []).map(function(u) { return { id: u.userId, name: u.username || u.userId }; });
 
     if (merged.length === 0) {
-      if (!listed) setStartNotice('The list of users could not be read. Click the bot to try again.');
+      if (!listed) setStartNotice(${say("usersUnread")});
       container.style.display = 'none';
       selectedUserId = null;
       selectedUsername = null;
@@ -667,7 +667,7 @@ const CHAT_SCRIPT = `
 
     // A stand-in for a default that could not be read is not stored: it would stick as if it had been chosen.
     if (defaultMissing) {
-      setStartNotice('The default user could not be read, so the chat opened as ' + active.name + '.');
+      setStartNotice(${say("defaultUserUnread", "active.name")});
       return;
     }
     // Cache in localStorage for deep-link handoff within same page load
@@ -763,6 +763,9 @@ const CHAT_SCRIPT = `
   // ── Thread manager functions (from thread-manager.ts) ──
   ${threadManagerScript()}
 
+  // ── What was sent and has no outcome yet (from kept-sends.ts) ──
+  ${keptSendsScript()}
+
   // ── The example buttons of an empty chat (from start-question.ts) ──
   ${startExamplesScript()}
 
@@ -777,14 +780,14 @@ const CHAT_SCRIPT = `
 
   function clearChat() {
     var had = document.activeElement;
-    chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
+    chatMessages.innerHTML = '<div class="empty-state">' + ${say("selectFromSidebar")} + '</div>';
     sourcePanel.left();
     // Somebody who writes goes on, for the thread that is opened next: no key of theirs presses a button.
     chatInput.disabled = had !== chatInput;
     chatSend.disabled = true;
     // What had the focus went with the thread, or takes no key now.
     if (had !== document.body && !had.matches('input, textarea') && (document.activeElement === document.body || document.activeElement.disabled)) sourcePanel.focusThreads();
-    chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
+    chatHeader.querySelector('.chat-title').textContent = ${say("selectThread")};
     document.getElementById('chatDescription').textContent = '';
     renderWikiBar(null, null, false);
     var arPill = document.getElementById('autoRespondPill');
@@ -868,7 +871,7 @@ const CHAT_SCRIPT = `
       'position:fixed;top:0;left:0;right:0;z-index:99998;padding:8px 14px;' +
       'background:#f59e0b;color:#1f2937;font:600 13px/1.4 ui-sans-serif,system-ui,sans-serif;' +
       'text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-    bar.textContent = ${JSON.stringify(WS_STALLED_NOTICE_TEXT)};
+    bar.textContent = ${say("liveStopped")};
     document.body.appendChild(bar);
     window.__muninnRestackNotices();
   }
@@ -987,6 +990,7 @@ const CHAT_SCRIPT = `
       var conv = conversations[event.conversationId];
       if (conv) {
         noteLiveMessage(conv, event.message);
+        messagesArrived([event.message.id]);
         if (event.message.sender === 'bot') {
           setTurnText(conv, event.message.threadId, event.message.turnId, '');
           stripTurn(event.message.turnId, true);
@@ -1140,7 +1144,7 @@ const CHAT_SCRIPT = `
       // the D14 note, not the reader pane's wording.
       if (event.reason === 'closed' && teThreadId && isWikiThread(teThreadId)) { wikiThreadClosedHere(teThreadId, null); return; }
       if (activeThreadId && teThreadId !== activeThreadId) return;
-      showChatTransientError(event.message || 'The turn could not run.');
+      showChatTransientError(event.message || ${say("turnFailed")});
       return;
     }
 
@@ -1264,8 +1268,6 @@ const CHAT_SCRIPT = `
       try { localStorage.setItem('muninn-chat-user-' + botName, userParam); } catch {}
     }
 
-    await selectBot(botName, threadParam || undefined);
-
     // A thread deep-linked from the wiki reader had its connector decided in that
     // popover — including "(bot default)", which is expressed as NO connector on
     // the thread. Register THAT THREAD as off-limits to the sidebar's remembered
@@ -1273,7 +1275,10 @@ const CHAT_SCRIPT = `
     // because the reader's follow-up messages in the same thread go through
     // sendMessage's stamp too (see connector-selector.ts for the accepted
     // fresh-tab limitation). Nothing global is set, so nothing can be stranded.
+    // Before the thread is opened: the menu reads it.
     if (params.get('src') === 'wiki' && threadParam) suppressConnectorStamp(threadParam);
+
+    await selectBot(botName, threadParam || undefined);
 
     if (threadParam) await sendPendingMessage(threadParam);
   }
@@ -1317,6 +1322,7 @@ const CHAT_SCRIPT = `
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
     var send = { text: chatInput.value, caret: chatInput.selectionStart, seq: ++sendSeq, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    dropKeptSends(refusedSends.map(function(r) { return r.messageId; }));
     refusedSends = [];
     showInputRefusal();
     chatInput.value = '';
@@ -1332,7 +1338,16 @@ const CHAT_SCRIPT = `
   }
 
   async function postMessage(send) {
-    var payload = { text: send.text.trim(), threadId: send.threadId };
+    send.messageId = newMessageId();
+    keepSend(send);
+    await deliver(send);
+    // The page is loaded again now, or by the reader: the box alone does not hold the text.
+    if (send.loginExpired) keepSend(send, true);
+    else dropKeptSends([send.messageId]);
+  }
+
+  async function deliver(send) {
+    var payload = { text: send.text.trim(), threadId: send.threadId, messageId: send.messageId };
     if (pendingConnector) {
       payload.connector = pendingConnector;
       pendingConnector = null;
@@ -1350,14 +1365,36 @@ const CHAT_SCRIPT = `
       if (remade) {
         sendRes = await postTo(remade, payload);
         errBody = await refusalOf(sendRes);
-      } else errBody = { error: 'the server restarted, and the conversation could not be opened again' };
+      } else errBody = { error: ${say("whyRestarted")}, ours: true };
     }
+    send.loginExpired = !!sendRes && sendRes.status === 401 && !!errBody && errBody.loginUrl === ${JSON.stringify(LOGIN_URL_HINT)};
     // The scanner stopped the text (input-scan.ts), in any kind of thread:
     // nothing was stored, and the box is the only place the text still is.
     if (isInputRefusal(errBody)) {
       send.error = errBody.error;
+      if (errBody.code === 'connector_unavailable') send.errorLang = document.documentElement.lang;
       if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
+      return;
+    }
+    // An ordinary message: back in the box of its own thread, unless the server has it.
+    if (!(send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
+      var refused = sendRes && (sendRes.status < 500 || (sendRes.status === 503 && errBody && errBody.error));
+      var arrived = refused ? false : await hasArrived(send);
+      if (arrived) {
+        if (activeThreadId === send.threadId) catchUpThread();
+        return;
+      }
+      var said = errBody && errBody.error && refused ? notSentBecause(errBody)
+        : refused || (arrived === false && sendRes && sendRes.status === 500) ? ${say("notSent")} : ${say("perhapsNotSent")};
+      if (activeThreadId === send.threadId) {
+        showChatTransientError(said);
+        document.getElementById('chatTransientError').dataset.message = send.messageId;
+      } else {
+        send.error = said;
+        send.errorLang = document.documentElement.lang;
+      }
+      returnUnsent(send);
       return;
     }
     // A wiki page's Discuss thread refuses a send it cannot run (a turn still
@@ -1368,18 +1405,17 @@ const CHAT_SCRIPT = `
     // message comes back too: it exists nowhere else. So does one to a
     // conversation the server had forgotten.
     if ((send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
-      var refusal = 'The message was not sent.';
+      var refusal = ${say("notSent")};
       var refusalReason = null;
       if (sendRes) {
-        if (errBody && typeof errBody.error === 'string') refusal = send.forgotten ? 'The message was not sent: ' + errBody.error + '.' : errBody.error;
+        if (errBody && typeof errBody.error === 'string') refusal = send.forgotten ? notSentBecause(errBody) : errBody.error;
         if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
       } else {
-        refusal = 'The message was not sent: the server did not answer.';
+        refusal = ${say("notSentWhy", say("whyNoAnswer"))};
       }
       if (activeThreadId !== send.threadId) {
-        var why = refusalReason === 'closed' ? 'its thread is closed' : errBody && errBody.error;
-        send.error = why ? 'The message was not sent: ' + why + '.' : refusal;
-        send.errorLang = 'en';
+        send.error = refusalReason === 'closed' ? ${say("notSentWhy", say("whyClosed"))} : errBody && errBody.error ? notSentBecause(errBody) : refusal;
+        send.errorLang = document.documentElement.lang;
       }
       if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
@@ -1388,6 +1424,68 @@ const CHAT_SCRIPT = `
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
       if (activeThreadId === send.threadId) showChatTransientError(refusal);
     }
+  }
+
+  /** The reason is the page's own words, or the server's. */
+  function notSentBecause(body) {
+    return body.ours ? ${say("notSentWhy", "body.error")} : ${say("notSentServer", "body.error")};
+  }
+
+  /** A UUID. Not \`randomUUID\`: it is missing on plain http off loopback. */
+  function newMessageId() {
+    return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, function(c) {
+      return (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16);
+    });
+  }
+
+  /** Has the server the message, though its answer was lost? Null when the last look failed. Two
+   *  looks: the row can come after the answer, and the server may still be at work on the request. */
+  async function hasArrived(send) {
+    function isIt(m) { return m.id === send.messageId; }
+    function isHere() {
+      var conv = conversations[send.convId];
+      return !!messageNode(send.messageId) || (!!conv && conv.messages.some(isIt));
+    }
+    showSending(send, true);
+    var arrived = null;
+    for (var look = 0; look < 2 && !arrived; look++) {
+      if (look) await new Promise(function(r) { setTimeout(r, 1500); });
+      arrived = isHere() || null;
+      if (!arrived) try {
+        var res = await authedFetch('/chat/conversations/' + send.convId + '/messages?thread=' + encodeURIComponent(send.threadId),
+          { signal: AbortSignal.timeout(5000) });
+        if (res.ok) arrived = (await res.json()).messages.some(isIt);
+      } catch {}
+    }
+    arrived = isHere() || arrived;  // it can have come live meanwhile
+    showSending(send, false);
+    return arrived;
+  }
+
+  /** The dots and the status of a turn, until the server's own status of it takes their place. */
+  function showSending(send, on) {
+    var conv = conversations[send.convId];
+    if (!conv) return;
+    var now = runningTurns(send.convId, send.threadId)[send.messageId];
+    if (on ? now : now !== ${say("sending")}) return;
+    setTurnStatus(conv, send.threadId, send.messageId, on ? ${say("sending")} : '');
+    if (send.convId === activeConvId && send.threadId === activeThreadId) showThreadStatus(threadStatusOf(send.convId, send.threadId));
+  }
+
+  /** Messages the server has: one that was given back all the same is not to be sent again. */
+  function messagesArrived(ids) {
+    dropKeptSends(ids);
+    function isHere(send) { return ids.includes(send.messageId); }
+    unsentMessages = unsentMessages.filter(function(send) { return !isHere(send); });
+    var notice = document.getElementById('chatTransientError');
+    if (notice && ids.includes(notice.dataset.message)) clearChatTransientError();
+    if (!refusedSends.some(isHere)) return;
+    if (chatInput.value === refusedBlock(refusedSends)) {
+      refusedSends = refusedSends.filter(function(send) { return !isHere(send); });
+      chatInput.value = refusedBlock(refusedSends);
+      sizeChatInput();
+    } else refusedSends.filter(isHere).forEach(function(send) { send.error = null; });
+    showInputRefusal();
   }
 
   async function postTo(convId, payload) {
@@ -1413,7 +1511,7 @@ const CHAT_SCRIPT = `
   }
 
   function isInputRefusal(body) {
-    return !!body && ['scanner_refused', 'scanner_unavailable', 'text_too_long'].includes(body.code);
+    return !!body && ['scanner_refused', 'scanner_unavailable', 'text_too_long', 'connector_unavailable'].includes(body.code);
   }
 
   // The sends back in the box, in the order they were sent. Each \`error\` is
@@ -1506,7 +1604,10 @@ const CHAT_SCRIPT = `
       el.id = 'chatTransientError';
       el.className = 'chat-transient-error';
       el.setAttribute('role', 'alert');
-    } else delete el.dataset.stale;  // a new notice: the read that is out leaves it
+    } else {
+      delete el.dataset.stale;  // a new notice: the read that is out leaves it
+      delete el.dataset.message;
+    }
     el.textContent = message;
     catchUpErrorShown = false;
     chatMessages.appendChild(el);
@@ -1712,7 +1813,7 @@ const CHAT_SCRIPT = `
       if (convType !== 'web' && !chatMessages.querySelector('.cross-platform-banner')) {
         var banner = document.createElement('div');
         banner.className = 'cross-platform-banner';
-        banner.textContent = 'Conversation from ' + typePlatformLabel(convType) + ' \\u2014 replies sent via web';
+        banner.textContent = ${say("fromPlatform", "typePlatformLabel(convType)")};
         chatMessages.insertBefore(banner, chatMessages.firstChild);
       }
       showRunningText(threadId, turns);
@@ -1725,6 +1826,7 @@ const CHAT_SCRIPT = `
       }
     }
 
+    messagesArrived(msgs.map(function(m) { return m.id; }));
     if (!opening) {
       // A turn can have ended while the connection was down: a question in the read whose turn does not run.
       var now = runningTurns(activeConvId, threadId);
@@ -1800,7 +1902,7 @@ const CHAT_SCRIPT = `
     if (readStartsLater) {
       var gap = document.createElement('div');
       gap.className = 'cross-platform-banner';
-      gap.textContent = 'Messages may be missing here: many came while the connection was down.';
+      gap.textContent = ${say("gap")};
       top.push(gap);
     }
     var focused = document.activeElement, sel = document.getSelection();
@@ -1832,7 +1934,7 @@ const CHAT_SCRIPT = `
       var note = document.createElement('div');
       note.className = 'empty-state';
       note.dataset.stale = '1';  // the next read replaces it
-      note.textContent = 'Failed to load messages';
+      note.textContent = ${say("messagesUnread")};
       chatMessages.insertBefore(note, chatMessages.firstChild);
       return;
     }
@@ -1846,7 +1948,7 @@ const CHAT_SCRIPT = `
       return;
     }
     keepPlace(function() {
-      showChatTransientError('What came while the connection was down could not be read. Select the thread again to see it.');
+      showChatTransientError(${say("catchUpFailed")});
       catchUpErrorShown = true;
     });
   }
@@ -1869,9 +1971,9 @@ const CHAT_SCRIPT = `
     switch(type) {
       case 'telegram_dm': return 'Telegram';
       case 'slack_dm': return 'Slack DM';
-      case 'slack_channel': return 'Slack Channel';
-      case 'slack_assistant': return 'Slack Assistant';
-      case 'web': return 'Web';
+      case 'slack_channel': return ${say("slackChannel")};
+      case 'slack_assistant': return ${say("slackAssistant")};
+      case 'web': return ${say("web")};
       default: return type;
     }
   }
@@ -2033,7 +2135,7 @@ const CHAT_SCRIPT = `
       if (explainChip) body.appendChild(explainChip);
       else body.textContent = msg.text;
       if (msg.id) div.dataset.userMessageId = msg.id;
-      headName = selectedUsername || 'You';
+      headName = selectedUsername || ${say("you")};
       dotColor = avatarColor(selectedUsername || 'user');
     }
 
@@ -2121,7 +2223,7 @@ const CHAT_SCRIPT = `
   // ── Knowledge link functions (from knowledge-links.ts) ──
   ${knowledgeLinksScript()}
 
-  ${docPanelScript()}
+  ${docPanelScript({ open: say("openSource"), loading: say("docLoading"), failed: say("docFailed", "err.message") })}
   // The window's own markup calls it by name, and this script keeps its names to itself.
   window.closeDocPanel = closeDocPanel;
 

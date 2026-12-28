@@ -184,6 +184,12 @@ export async function getMessageById(messageId: string): Promise<MessageOwner | 
   return { id: row.id, userId: row.user_id, botName: row.bot_name, platform: row.platform ?? null };
 }
 
+/** Whose message an id names, and in which thread: a failed turn's too, unlike {@link getMessageById}. */
+export async function getMessagePlace(messageId: string): Promise<{ userId: string; botName: string; threadId: string | null; role: string } | null> {
+  const [row] = await getDb()`SELECT user_id, bot_name, thread_id, role FROM messages WHERE id = ${messageId}`;
+  return row ? { userId: row.user_id, botName: row.bot_name, threadId: row.thread_id, role: row.role } : null;
+}
+
 export async function getRecentMessages(
   userId: string,
   limit = 20,

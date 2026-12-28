@@ -132,6 +132,38 @@ describe("which model is asked", () => {
     expect([await answers(threadId), modelTurns.length]).toEqual([["From the picked one.", "From the picked one."], 0]);
   });
 
+  test("the bot's own when the picked one cannot run on the shared instance", async () => {
+    const id = await pick();
+    await getDb()`UPDATE connectors SET connector_type = 'claude-cli' WHERE id = ${id}`;
+    const profile = process.env.MUNINN_PROFILE;
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      const threadId = await WAYS["the question from a wiki's first page"](app("entra"));
+      await answerFromBot(threadId);
+      expect(await answers(threadId)).toEqual(["From the bot's own."]);
+    } finally {
+      if (profile === undefined) delete process.env.MUNINN_PROFILE;
+      else process.env.MUNINN_PROFILE = profile;
+    }
+  });
+
+  test("the picked one when the bot's own cannot run, for the question and for the next message", async () => {
+    await pick();
+    const profile = process.env.MUNINN_PROFILE;
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      const a = app("entra", { bots: [{ ...bot, connector: "claude-cli" }] });
+      const threadId = await WAYS["the question from a wiki's first page"](a);
+      await answered(threadId);
+      expect((await post(a, `conversations/${await chatState.botConversationId(USER, BOT)}/messages`, { text: "And then?", threadId })).status).toBe(202);
+      await answered(threadId, 2);
+      expect(await answers(threadId)).toEqual(["From the picked one.", "From the picked one."]);
+    } finally {
+      if (profile === undefined) delete process.env.MUNINN_PROFILE;
+      else process.env.MUNINN_PROFILE = profile;
+    }
+  });
+
   test("the bot's own when the picked one cannot be read, and the log says so", async () => {
     await pick();
     spies.push(spyOn(connectors, "getConnector").mockRejectedValue(new Error("no such table")));
