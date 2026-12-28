@@ -322,8 +322,8 @@ export async function renderWikiGardenerPage(opts?: {
     }
     .gard-card-head { padding: 14px 18px; border-bottom: 1px solid var(--border-primary); }
     .gard-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-    .gard-title { font-size: 15.5px; color: var(--text-primary); font-weight: 600; }
-    .gard-path { font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono, monospace); }
+    .gard-title { font-size: 15.5px; color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere; }
+    .gard-path { font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono, monospace); overflow-wrap: anywhere; }
     .gard-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-muted); }
 
     .gard-badge { ${MARK} font-size: 12px; }

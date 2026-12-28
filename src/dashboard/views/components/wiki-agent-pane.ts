@@ -92,7 +92,7 @@ export const AGENT_WORDS: Record<
     locale: "en-US",
   },
   no: {
-    pane: "Agent: plankortet en sesjon laster",
+    pane: "Agent: plankortet en økt henter",
     since: "siden",
     id: "id",
     run: "Kjør plan-card",

@@ -238,7 +238,8 @@ export function sumReaderStyles(): string {
       .sum-hero { flex-direction: column; }
       .sum-hero-thumb { width: 100%; max-width: 360px; }
       /* The title takes its own line beside Back. */
-      .doc-panel-title { flex: 1 1 calc(100% - 90px); }
+      .doc-panel-title { order: 0; flex: 1 1 calc(100% - 90px); }
+      .doc-panel-links { margin-left: 0; }
     }
     ${wholeOnPhone(".sum-nav-t")}
   `;

@@ -93,7 +93,9 @@ export interface QuestionLabels {
     versionCap: string;
     /** A 429 rate_limited: too many saves in the window; the draft stays. */
     rateLimited: string;
-    failed: string;
+    /** Any other failed save: its status (0: no answer) and the reason, if any.
+     *  English names the reason in its text, Norwegian leaves it to `why`, the hover. */
+    failed: (status: number, reason: string) => { text: string; why?: string };
     loadFailed: string;
     /** The POST succeeded, the reload of the answers did not. */
     savedReloadFailed: string;
@@ -254,7 +256,10 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       questionChanged: "The answer was not saved: the question was changed since this page loaded. Reload the page, read the new wording and answer again.",
       versionCap: "The answer was not saved: it already has the most versions an answer can hold.",
       rateLimited: "The answer was not saved: you have saved many times in the last few minutes. Wait a few minutes and save again; your text is kept.",
-      failed: "The answer was not saved",
+      failed: (status, reason) => {
+        const said = status > 0 ? reason || `HTTP ${status}` : "";
+        return { text: said ? `The answer was not saved: ${said}` : "The answer was not saved" };
+      },
       loadFailed: "Answers could not be loaded.",
       savedReloadFailed: "The answer was saved, but the answers could not be loaded again.",
       retry: "Load again",
@@ -375,7 +380,13 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       questionChanged: "Svaret ble ikke lagret: spørsmålet er endret siden siden ble lastet. Last siden på nytt, les den nye ordlyden og svar igjen.",
       versionCap: "Svaret ble ikke lagret: det har allerede så mange versjoner som et svar kan ha.",
       rateLimited: "Svaret ble ikke lagret: du har lagret mange ganger de siste minuttene. Vent noen minutter og lagre igjen; teksten din er beholdt.",
-      failed: "Svaret ble ikke lagret",
+      failed: (status, reason) => ({
+        // The draft is only in this tab, so a reload loses it.
+        text: status === 401
+          ? "Svaret ble ikke lagret fordi du er logget ut. Kopier teksten din før du laster siden på nytt for å logge inn."
+          : "Svaret ble ikke lagret. Teksten din er beholdt. Prøv å lagre igjen om litt, eller si fra til den som drifter wikien.",
+        why: [status > 0 ? `HTTP ${status}` : "", reason].filter(Boolean).join(": "),
+      }),
       loadFailed: "Kunne ikke hente svarene.",
       savedReloadFailed: "Svaret ble lagret, men svarene kunne ikke hentes på nytt.",
       retry: "Hent på nytt",

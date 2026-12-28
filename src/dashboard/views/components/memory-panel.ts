@@ -1,5 +1,5 @@
 /** Memory panel — combined memories + goals master-detail with tag navigation */
-import { SECTION_TITLE } from "../shared-styles.ts";
+import { SECTION_TITLE, wholeOnPhone } from "../shared-styles.ts";
 
 export function memoryPanelStyles(): string {
   return `
@@ -130,6 +130,7 @@ export function memoryPanelStyles(): string {
     .mg-goal-dot.active { background: var(--status-success); }
     .mg-goal-dot.completed { background: var(--accent); }
     .mg-goal-dot.cancelled { background: var(--text-disabled); }
+    ${wholeOnPhone(".mg-pill")}
   `;
 }
 

@@ -49,7 +49,7 @@
  * The zone rows go through a forwarding header plus the token instead, as a
  * request through the pod's proxy would. No model calls; the only writes are
  * the answer rows above, to the test database.
- * The mermaid bundle loads from the CDN, as it does for every reader.
+ * The script that draws a diagram comes from a host outside; a stand-in draws here (`cdn-outage.ts`).
  */
 
 import { test, expect, type Page } from "@playwright/test";
@@ -61,7 +61,7 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
-import { isCdnOutage } from "./cdn-outage.ts";
+import { drawWithoutTheNet, isCdnOutage } from "./cdn-outage.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { SLIM_NEVER, slimNeverInHtml, withoutEarlierDay } from "../src/test/slim-texts.ts";
 import { FIND_EVERY_DEBOUNCE_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
@@ -616,6 +616,7 @@ async function apiLinksOutsideSlice(page: Page): Promise<string[]> {
 for (const scheme of ["light", "dark"] as const) {
   test(`a role-user renders the page in ${scheme} — Callout, mermaid, no dead controls`, async ({ browser }, info) => {
     const context = await browser.newContext({ colorScheme: scheme });
+    await drawWithoutTheNet(context);
     const page = await context.newPage();
     const seen = watch(page);
     const answerRequests: string[] = [];

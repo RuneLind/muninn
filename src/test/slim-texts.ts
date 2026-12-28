@@ -40,12 +40,12 @@ export const SLIM_NEVER: readonly RegExp[] = [
 
 /** `html` without the earlier effort page's own day: its one
  *  `data-effort-last-active` span, taken out only when it says «last worked
- *  on <lastWork>» (or «sist jobbet <lastWork>») with the entry's own day.
+ *  on <lastWork>» (or «sist jobbet med <lastWork>») with the entry's own day.
  *  Every other «worked» stays and is read. */
 export function withoutEarlierDay(html: string, lastWork: string | undefined): string {
   if (!lastWork) return html;
   return html.replace(/<span\b[^>]*\bdata-effort-last-active\b[^>]*>([^<]*)<\/span>/, (span, text: string) =>
-    text === `last worked on ${lastWork}` || text === `sist jobbet ${lastWork}` ? "" : span,
+    text === `last worked on ${lastWork}` || text === `sist jobbet med ${lastWork}` ? "" : span,
   );
 }
 

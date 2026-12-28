@@ -157,11 +157,11 @@ test.describe("Wiki reader: live chips", () => {
     await expect(page.locator(".wiki-article .fact-chip").first()).not.toBeEmpty();
     expect(await chipsByLine(page)).toEqual({
       // D11: «i prod» alone; the release tag is in the title.
-      Bare: ["merget · i prod · i dag"],
-      Link: ["merget · i prod · i dag"],
+      Bare: ["flettet inn · i prod · i dag"],
+      Link: ["flettet inn · i prod · i dag"],
       Keylink: ["1 av 2 i prod · i dag"],
       // A merged PR in a noProd repo: the state alone.
-      Noprod: ["merget · i dag"],
+      Noprod: ["flettet inn · i dag"],
       Alias: ["åpen · i dag"],
       // DEMO-12's other PR is in a noProd repo; DEMO-16's other PR is closed unmerged.
       Keys: ["i prod · i dag", "i prod · i dag"],

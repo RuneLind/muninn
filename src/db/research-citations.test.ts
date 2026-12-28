@@ -197,6 +197,8 @@ describe("thread citations under two concurrent turns on one bot", () => {
       name: "mcp__knowledge__search_knowledge",
       input: "innlogging",
       rawResult: huginnResult(marker),
+      isError: false,
+      offered: true,
       startMs: 0,
       endMs: 1,
       wallStart: 0,

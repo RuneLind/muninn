@@ -9,9 +9,9 @@
  *
  * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
-import { DAY, MESSAGE, NOW, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, unseen, words } from "./phone-fixture.ts";
+import { ADDRESS, DAY, MESSAGE, NOW, TIGHT, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, trace, unseen, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
 test.beforeAll(() => { drawn = drawnPages(); });
@@ -41,7 +41,8 @@ async function opened(page: Page): Promise<void> {
 }
 
 /** What a page shows only while something runs or was asked: put in by the page's own functions, with a long title, a word and a short one. */
-const answer = (page: Page) => page.evaluate(`{
+const answer = async (page: Page) => {
+  await page.evaluate(`{
   document.getElementById("turnsWrap").innerHTML = sourcesHtml(${JSON.stringify([
     { n: 1, badge: "Docs", title: TITLE, relevance: 0.82 }, { n: 2, badge: "Summaries", title: TITLE, relevance: 0.7, sourceId: "anthropic", wikiName: "x", pageName: "y" },
     { n: 12, badge: "Release notes", title: WORD, relevance: 0.7, wikiName: "x", pageName: "y" }, { n: 13, badge: "Docs", title: "Ferry", relevance: 0.5 },
@@ -50,14 +51,18 @@ const answer = (page: Page) => page.evaluate(`{
   allDocuments = ${JSON.stringify([{ id: `a/${TITLE}.md`, url: "https://example.com/1" }, { id: `${WORD}.md` }])};
   renderDocuments();
 }`);
+  // The list of collections comes when «Browse» opens, and is as wide as its longest name.
+  await page.locator("#collectionSelect option").nth(1).waitFor({ state: "attached" });
+};
 const capture = (title: string, category = "") => (page: Page) => page.evaluate(`{
   document.getElementById("jobCard").style.display = "";
   document.getElementById("jobTitle").textContent = ${JSON.stringify(title)};
   if (${JSON.stringify(category)}) showCategory(${JSON.stringify(category)});
   renderSimilar(${JSON.stringify([TITLE, WORD].map((title) => ({ title, url: "https://example.com/1", relevance: 0.8 })))});
 }`);
+/** The gardener's queue, opened, with a notice that names an address. */
 const queue = (page: Page) => page.locator("#gardBacklog").evaluate((e, html) => { e.insertAdjacentHTML("afterend", `<div class="gard-backlog">${html}</div>`); }, backlogInspectorHtml({
-  open: true, bucket: "all", collection: "", loading: false, error: null, notice: null, limit: 9, removing: [], drafting: [],
+  open: true, bucket: "all", collection: "", loading: false, error: null, notice: { kind: "warn", text: `${ADDRESS} is not there` }, limit: 9, removing: [], drafting: [],
   docs: [TITLE, WORD, "Crane"].map((label, i) => ({ collection: "harbour-papers", id: `${i}`, label, bucket: "fresh", date: "2026-12-20", url: "https://example.com/1" })),
 }, [{ collection: "harbour-papers", label: "Papers", queued: 3 }], { pruneEnabled: true, draftEnabled: true, wikiName: "harbour" }));
 const user = (page: Page) => page.locator("#usersMasterList .md-row").first().click();
@@ -76,42 +81,45 @@ interface Case {
 }
 /** The names of the columns, and «-». */
 const TABLE = { box: "thead, td.none" };
-const section = (name: string, kinds: number, rows: string): Case => ({ url: `/status#${name}`, kinds, rows: `[data-section="${name}"] ${rows}`, margin: [24, `[data-section="${name}"] > *`] });
+const section = (name: string, kinds: number, rows: string, then?: Case["then"]): Case => ({ url: `/status#${name}`, kinds, rows: `[data-section="${name}"] ${rows}`, margin: [24, `[data-section="${name}"] > *`], then });
 const CASES: Case[] = [
-  { url: "/status#overview", kinds: 36, rows: ".event-timing", margin: [24, "#overviewTiles", ".home-card"], then: events },
-  { url: "/status#slack", kinds: 13, rows: ".slack-user-item" },
-  section("users", 20, ".md-row"), section("memories-goals", 19, ".md-row >> nth=1"), section("schedules-watchers", 19, ".md-row >> nth=1"),
-  section("connectors", 16, ".connector-card"), section("memsearch", 17, ".ms-filters select"),
-  { url: "/agents", kinds: 33, rows: ".rf-row", margin: [28, ".pghdr", ".rf-card"] },
-  { url: "/traces", kinds: 27, rows: "tr[data-trace]", margin: [24, ".pghdr", ".filters > *", ".trace-table"], elsewhere: TABLE },
-  { url: "/traces (an opened run)", kinds: 48, rows: "#spanDetailsJson .tdr-chip", then: opened, elsewhere: TABLE },
-  { url: "/logs", kinds: 19, rows: ".log-row", margin: [24, ".pghdr", ".filters > *", ".log-table"], elsewhere: TABLE },
-  { url: "/logs (an opened line)", kinds: 21, rows: ".log-detail.visible pre", then: (page) => page.locator(".log-row", { hasText: "Short" }).click(), elsewhere: { box: `${TABLE.box}, .detail-message` } }, // The row above says it whole.
-  { url: "/models", kinds: 40, rows: "#usageBody .lc-row", margin: [28, ".pghdr", ".section"] },
-  { url: "/indexing", kinds: 19, rows: ".idx-row", margin: [28, ".pghdr"] },
-  { url: "/search?q=tide", kinds: 22, rows: ".result-card", margin: [24, ".pghdr", ".search-switch-row > *", ".error-banner", ".search-input-row", ".filters > *", ".result-card"], then: banner },
+  { url: "/status#overview", kinds: 38, rows: ".event-timing", margin: [24, "#overviewTiles", ".home-card"], then: events },
+  { url: "/status#slack", kinds: 12, rows: ".slack-user-item" },
+  section("users", 27, ".md-row"), section("memories-goals", 18, ".md-row >> nth=1"), section("schedules-watchers", 18, ".md-row >> nth=1"),
+  section("connectors", 15, ".connector-card"), section("memsearch", 27, ".ms-result-content", async (page) => { await page.locator("#msSearchInput").fill("crane"); await page.locator("#msSearchInput").press("Enter"); await page.locator(".ms-result-summary").click(); }),
+  { url: "/agents", kinds: 38, rows: ".rf-row", margin: [28, ".pghdr", ".rf-card"] },
+  { url: "/traces", kinds: 30, rows: "tr[data-trace]", margin: [24, ".pghdr", ".filters > *", ".trace-table"], elsewhere: TABLE },
+  { url: "/traces (an opened run)", kinds: 54, rows: "#spanDetailsJson .tdr-chip", then: opened, elsewhere: TABLE },
+  { url: "/logs", kinds: 20, rows: ".log-row", margin: [24, ".pghdr", ".filters > *", ".log-table"], elsewhere: TABLE },
+  { url: "/logs (an opened line)", kinds: 22, rows: ".log-detail.visible pre", then: (page) => page.locator(".log-row", { hasText: "Short" }).click(), elsewhere: { box: `${TABLE.box}, .detail-message` } }, // The row above says it whole.
+  { url: "/models", kinds: 61, rows: "#usageBody .lc-row", margin: [28, ".pghdr", ".section"] },
+  { url: "/indexing", kinds: 20, rows: ".idx-row", margin: [28, ".pghdr"] },
+  { url: "/search?q=tide", kinds: 24, rows: ".result-card", margin: [24, ".pghdr", ".search-switch-row > *", ".error-banner", ".search-input-row", ".filters > *", ".result-card"], then: banner },
   { url: "/search/slides", kinds: 12, rows: ".card", margin: [16, ".slides > *"] },
   // Over 700 px an address with no place to break pushes it still.
   { url: "/search/document/harbour/Breaks.md", kinds: 7, rows: ".doc-content table", margin: [24, ".doc-header > *", ".doc-content > *"] },
-  { url: "/summaries", kinds: 27, rows: ".candidate-item", margin: [24, ".sum-page-head"] },
-  { url: "/summaries (the shelf)", kinds: 24, rows: ".recent-item", margin: [24, "#shelfSection", ".recent-item"], then: shelf },
-  { url: "/summaries/prompts", kinds: 13, rows: ".page-content td", margin: [24, ".page-content > *"] },
-  { url: "/summaries/discover", kinds: 18, rows: ".dsc-title", margin: [16, ".dsc-page > *"] },
-  { url: "/research", kinds: 7, rows: ".ask-input", margin: [24, ".page-content > *"] },
-  { url: "/plans", kinds: 27, rows: ".pb-chip", margin: [24, ".pb h1"] },
-  { url: "/answer-checks", kinds: 13, rows: ".ac-red", margin: [20, ".ac-page > *"] },
-  { url: "/serena", kinds: 13, rows: ".instance-card", margin: [24, ".page-header"] },
-  { url: "/wiki/gardener", kinds: 28, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
-  { url: "/wiki/issues", kinds: 22, rows: "#boardKeylessWrap td", margin: [24, ".board-wrap > *"] },
+  { url: "/summaries", kinds: 29, rows: ".candidate-item", margin: [24, ".sum-page-head"] },
+  { url: "/summaries (the shelf)", kinds: 26, rows: ".recent-item", margin: [24, "#shelfSection", ".recent-item"], then: shelf },
+  { url: "/summaries/prompts", kinds: 14, rows: ".page-content td", margin: [24, ".page-content > *"] },
+  { url: "/summaries/discover", kinds: 19, rows: ".dsc-title", margin: [16, ".dsc-page > *"] },
+  { url: "/research", kinds: 17, rows: ".source-row", margin: [24, ".page-content > *"], then: answer },
+  { url: "/plans", kinds: 35, rows: ".pb-card", margin: [24, ".pb h1"] },
+  { url: "/answer-checks", kinds: 14, rows: ".ac-red", margin: [20, ".ac-page > *"] },
+  { url: "/serena", kinds: 17, rows: ".instance-card", margin: [24, ".page-header"] },
+  { url: "/wiki/gardener", kinds: 47, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
+  { url: "/wiki/issues", kinds: 24, rows: "#boardKeylessWrap td", margin: [24, ".board-wrap > *"] },
   { url: "/jira", kinds: 10, rows: ".ja-row", margin: [24, ".ja h1"] },
-  { url: "/jira?draft=d1", kinds: 19, rows: ".ja-preview table", margin: [24, ".ja > *"] },
-  { url: "/benchmark", kinds: 14, rows: ".runs-table td", margin: [24, ".run-form", ".runs-scroll"] },
+  { url: "/jira?draft=d1", kinds: 20, rows: ".ja-preview table", margin: [24, ".ja > *"] },
+  { url: "/benchmark", kinds: 15, rows: ".runs-table td", margin: [24, ".run-form", ".runs-scroll"] },
   { url: "/benchmark/retrieval", kinds: 6, rows: ".runs-table td", margin: [24, ".page-header", ".runs-scroll"] },
-  { url: "/benchmark/runs/r1", kinds: 25, rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
+  { url: "/benchmark/runs/r1", kinds: 27, rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
   { url: "/benchmark/cells/live/t1", kinds: 11, rows: ".lw-row", margin: [24, ".bench-container > *"] },
-  { url: "/mcp-debug", kinds: 17, rows: ".mcp-layout", margin: [344, ".right-panel > *"], then: tools },
-  { url: "/", kinds: 24, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip" },
-  { url: "/chat", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/mcp-debug", kinds: 18, rows: ".tool-detail h2", margin: [344, ".right-panel > *"], then: tools },
+  { url: "/", kinds: 26, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip", then: (page) => page.locator("#graph-controls").evaluate((e: HTMLDetailsElement) => { e.open = true; }) },
+  { url: "/chat", kinds: 10, rows: ".msg-bot table", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/chat?as=user", kinds: 11, rows: ".msg-bot table", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/usage", kinds: 15, rows: "#tools td", margin: [21, ".pghdr", ".us-scroll"] },
+  { url: "/usage/conversation/c1", kinds: 14, rows: ".us-md table", margin: [21, ".us-back", ".pghdr", ".us-msg"] },
 ];
 async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" | "then">): Promise<void> {
   await page.goto(url.split(" ")[0]!, { waitUntil: "domcontentloaded" });
@@ -119,32 +127,48 @@ async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" |
   await page.locator(rows).first().waitFor();
 }
 
+type Count = Record<string, number>;
 for (const c of CASES) {
   test(`${c.url} fits, up to 700 px its content begins 16 px from the edge, and nothing seen on a wide screen is gone`, async ({ page }) => {
-    const { box, at } = c.elsewhere ?? {}, wide = () => size(page, 1280).then(() => kinds(page, box));
-    await size(page, 1280);
-    await open(page, c);
-    await expect.poll(async () => Object.keys(await wide()).length, { message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
-    const before = await wide(), faults: string[] = [], seen: [number, Record<string, number>][] = [];
-    for (const width of [320, 390, 650, 700, 701, 900, 901, 1001, 1100]) {
+    const { box, at } = c.elsewhere ?? {}, faults: string[] = [], asked = new Set<Request>();
+    let before: Count = {}, last: Count = {};
+    page.on("request", (r) => { if (r.resourceType() === "fetch") asked.add(r); }).on("requestfinished", (r) => asked.delete(r)).on("requestfailed", (r) => asked.delete(r));
+    const fresh = async (width: number) => {
+      await size(page, width);
+      await open(page, c);
+      await page.addStyleTag({ content: "* { transition: none !important; }" }); // What fades out is seen while it fades.
+    };
+    /** Everything has come: no answer is waited for, and two looks see the same. */
+    const still = async () => {
+      const was = JSON.stringify(last), waits = asked.size;
+      last = await kinds(page, box);
+      return !waits && JSON.stringify(last) === was;
+    };
+    /** What of `before` one does not see. */
+    const gone = (there: Count) => Object.entries(before).flatMap(([kind, all]) => (there[kind] ?? 0) < all ? [`${all - (there[kind] ?? 0)} of ${all} ${kind} are gone or cut`] : []);
+    await fresh(1280);
+    await expect.poll(async () => await still() ? Object.keys(last).length : 0, { intervals: [40], message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
+    before = last;
+    // What goes only between two of these widths is not seen.
+    for (const width of [320, 390, 430, 540, 650, 700, 701, 900, 901, 1001, 1100, 1280]) {
       await size(page, width);
       const pushed = await over(page);
       if (pushed) faults.push(`${width} px: ${pushed} px too wide`);
       const [own, ...parts] = c.margin ?? [0];
       if (width <= 701) for (const part of parts) {
-        const left = await page.locator(part).filter({ visible: true }).first().evaluate((e) => e.getBoundingClientRect().left);
-        if (left !== (width <= 700 ? 16 : own)) faults.push(`${width} px: ${part} begins at ${left}`);
+        const left = await page.locator(part).filter({ visible: true }).evaluateAll((els) => els[0]?.getBoundingClientRect().left ?? NaN);
+        if (!(Math.abs(left - (width <= 700 ? 16 : own)) <= 0.1)) faults.push(`${width} px: ${part} begins at ${left}`);
       }
-      if (width <= 900) seen.push([width, await kinds(page, box)]);
+      if (width <= 900 || width === 1280) faults.push(...gone(await kinds(page, box)).map((f) => `${width} px: ${f}`));
       if (at && width === 390) await expect(page.locator(at).filter({ visible: true }), "the way to what a phone has elsewhere").toHaveCount(at.split(",").length);
     }
-    // What has gone on a wide screen too was the page's own doing: a word that it loads, a run that ended.
-    const after = await wide();
-    for (const [width, there] of seen) for (const kind in before) {
-      const all = Math.min(before[kind]!, after[kind] ?? 0), left = there[kind] ?? 0;
-      if (left < all) faults.push(`${width} px: ${all - left} of ${all} ${kind} are gone`);
-    }
     expect(faults).toEqual([]);
+    // Opened on a phone, not made narrow: what a script chooses at load. The same address with a «#» would load nothing.
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await page.goto("about:blank");
+    await fresh(390);
+    await expect.poll(async () => await still() ? gone(last) : ["not all has come"], { intervals: [40], message: "opened at 390 px" }).toEqual([]);
+    expect(await over(page), "opened at 390 px: the page is too wide by").toBe(0);
   });
 }
 
@@ -160,6 +184,27 @@ for (const [url, rows, then] of [["/traces", "tr[data-trace]"], ["/logs", ".log-
       await size(page, width);
       expect(await over(page), `${width} px`).toBe(0);
       expect(await cut(page, `${rows} :is(${WORD_IN[rows]})`), `${width} px`).toEqual([]);
+    }
+  });
+}
+
+/** Names from the data, each given the word: on a phone it neither pushes the page nor leaves a box around it. */
+for (const [url, names] of [
+  ["/serena", ".meta-item"], ["/wiki/gardener", ".gard-title, .gard-path"], ["/status#memories-goals", ".mg-pill"], ["/agents", ".run-conn"],
+  ["/jira", ".ja-meta-bit"], ["/jira?draft=d1", ".ja-meta-bit"], ["/summaries/discover", ".dsc-q"], ["/benchmark/runs/r1", ".claim-head > :last-child"],
+] as const) {
+  test(`${url}: a word of 70 letters in ${names} stays in its box on a phone`, async ({ page }) => {
+    await open(page, { url, rows: names });
+    for (const width of [320, 390, 700]) {
+      await size(page, width);
+      expect.soft(await page.locator(names).evaluateAll((els, word) => els.flatMap((e) => {
+        e.textContent = word;
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) if (range.getBoundingClientRect().right > x.getBoundingClientRect().right + 0.5) return [`${e.className} leaves ${x.className || x.localName}`];
+        return [];
+      }), WORD), `${width} px`).toEqual([]);
+      expect.soft(await over(page), `${width} px: the page is too wide by`).toBe(0);
     }
   });
 }
@@ -181,6 +226,8 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   ["/models", ".lc-row > *", [320, 390]],
   ["/status", ".home-card-title, .act-chip", [320, 390]],
   ["/status#users", ".overview-event > *", [320, 390, 700], user],
+  ["/status#users", ".detail-stat-row > * > *", [320, 390, 540, 650, 700], user],
+  ["/status#users", ".detail-user-name, .detail-user-platform", [320, 390, 700], async (page) => { await user(page); await page.locator(".detail-user-name, .detail-user-platform").evaluateAll((els, word) => { for (const e of els) e.firstChild!.textContent = `${word} `; }, WORD); }],
   ["/status#connectors", ".connector-card-name, .connector-field-value", [320, 390, 700, 901]],
   ["/research", ".source-row > *, .article-row > *", [320, 390, 700], answer],
   ["/summaries", ".job-strip > *, .similar-item-header > *", [320, 390, 700], capture(TITLE, "harbour/cranes")],
@@ -189,7 +236,7 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   ["/agents", ".run-meta > *, .run-prog-label, .run-tool > *", [701, 1001, 1280]],
   ["/mcp-debug", ".server-name, .tool-item-name, .tool-detail h2", [320, 390, 700, 701, 901, 1280], async (page) => { await tools(page); await page.locator(".server-name").evaluate((e, word) => { e.textContent = word; }, WORD); }],
   ["/models", ".bc-name, .bc-fval > *, .seen-model, .lc-wiki, .sync-warn", [320, 390, 700]],
-  ["/models", ".bc-name, .seen-model, .sync-warn", [701, 1001, 1280]],
+  ["/models", ".bc-name, .seen-model, .sync-warn, .mismatch-callout", [701, 900, 1001, 1280]],
   ["/wiki/gardener", ".bk-doc-row > *", [320, 390, 700], queue],
   ["/wiki/gardener", ".lint-path, .lint-msg", [320, 390, 700, 1280]],
 ];
@@ -228,14 +275,81 @@ for (const [url, row, parts, then] of SHORT) {
   });
 }
 
-test("a long title has its row's width on a phone, and a source's number stands beside it", async ({ page }) => {
+test("a long title has its row's width on a phone, its marks under it or over it, and a source's number stands beside it", async ({ page }) => {
   await size(page, 390);
-  for (const [url, row, title, then] of [["/research", ".source-row", ".source-title", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", queue], ["/models", ".bc-title", ".bc-name", undefined]] as const) {
+  for (const [url, row, title, marks, then] of [["/research", ".source-row", ".source-title", "", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", "over", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", "under", queue], ["/summaries", ".job-strip", ".job-title", "under", capture(TITLE, "harbour/cranes")], ["/models", ".bc-title", ".bc-name", "", undefined],
+    ["/benchmark/runs/r1", ".claim-head", ".claim-head > :last-child", "", (page: Page) => page.locator(".claim-head > :last-child").evaluate((e, title) => { e.textContent = title; }, TITLE)]] as const) {
     await open(page, { url, rows: row, then });
     expect(await page.locator(row).first().evaluate((e, title) => e.querySelector(title)!.getBoundingClientRect().width / e.clientWidth, title), url).toBeGreaterThan(0.8);
+    if (marks) expect(await page.locator(row).first().evaluate((e, title) => {
+      const text = e.querySelector(title)!.getBoundingClientRect(), others = [...e.children].filter((x) => !x.matches(title) && x.checkVisibility()).map((x) => x.getBoundingClientRect());
+      return [others.length > 1, others.every((r) => r.bottom <= text.top) ? "over" : others.every((r) => r.top >= text.bottom) ? "under" : "beside"];
+    }, title), `${url}: its marks`).toEqual([true, marks]);
   }
   await open(page, { url: "/research", rows: ".source-row", then: answer });
   expect(await page.locator(".source-row").evaluateAll((els) => els.every((e) => e.querySelector(".source-num")!.getBoundingClientRect().bottom > e.querySelector(".source-title")!.getBoundingClientRect().top))).toBe(true);
+});
+
+for (const url of ["/research", "/search"]) test(`${url}: on a phone an opened document's long title has a line of its own, and the document the rest`, async ({ page }) => {
+  await page.route("**/document/**", (r) => r.fulfill({ json: { id: `ai/${TITLE}.md`, text: "A line on boats and berths. ".repeat(200) } }));
+  for (const [width, height] of [[320, 568], [390, 844], [700, 844]] as const) {
+    await size(page, width, height);
+    await page.goto(url);
+    await page.evaluate((title) => (window as unknown as { openDocPanel: (...a: string[]) => void }).openDocPanel("harbour", `ai/${title}.md`, "https://example.com/1"), TITLE);
+    await expect(page.locator(".doc-panel-body")).toContainText("berths");
+    const at = await page.locator(".doc-panel-header").evaluate((head) => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect(), title = box(".doc-panel-title");
+      return { title: title.width / head.clientWidth, under: title.top >= Math.max(box(".doc-panel-close").bottom, box(".doc-panel-links").bottom), link: Math.round(head.getBoundingClientRect().right - box(".doc-panel-links").right), rest: box(".doc-panel-body").height / innerHeight };
+    });
+    expect(at, `${width} px`).toMatchObject({ under: true, link: 20 });
+    expect(at.title, `${width} px: the title's part of the row`).toBeGreaterThan(0.8);
+    expect(at.rest, `${width} px: the document's part of the window`).toBeGreaterThan(0.6);
+    await page.locator("#docPanelTitle").evaluate((e) => { e.textContent = "Ferry"; });
+    expect(await page.locator(".doc-panel-header > *").evaluateAll((els) => { const at = els.map((e) => e.getBoundingClientRect()); return Math.max(...at.map((r) => r.top)) < Math.min(...at.map((r) => r.bottom)); }), `${width} px: a short title beside the buttons`).toBe(true);
+  }
+});
+
+test("Summaries: on a phone an opened summary's title stands beside «Back», and its buttons follow each other under it", async ({ page }) => {
+  await size(page, 390);
+  await open(page, { url: "/summaries", rows: ".recent-item", then: shelf });
+  await page.locator(".recent-item").first().click();
+  await expect(page.locator("#docPanelLinks a")).toBeVisible();
+  expect(await page.locator(".doc-panel-header").evaluate((head) => {
+    const at = (s: string) => head.querySelector(s)!.getBoundingClientRect(), title = at(".doc-panel-title"), ask = at("#docPanelFollowUp");
+    return { beside: title.left > at(".doc-panel-close").right, under: ask.top >= title.bottom, gap: Math.round(at(".doc-panel-links").left - ask.right) };
+  })).toEqual({ beside: true, under: true, gap: 12 });
+});
+
+test("Benchmark: on a phone a model's name is whole on one line", async ({ page }) => {
+  await open(page, { url: "/benchmark", rows: ".model-cell" });
+  for (const width of [320, 390, 700]) {
+    await size(page, width);
+    expect(await page.locator("td.model-cell").evaluateAll((els) => els.map((e) => { const range = document.createRange(); range.selectNodeContents(e); return [range.getClientRects().length, e.scrollWidth > e.clientWidth]; })), `${width} px`).toEqual([[1, false]]);
+  }
+});
+
+test("Summaries: on a phone «Collapse» stands at the right end of a summary being made, with a long title and a short one", async ({ page }) => {
+  for (const title of [TITLE, "Ferry"]) {
+    await open(page, { url: "/summaries", rows: ".job-expand", then: capture(title, "harbour/cranes") });
+    for (const width of [320, 390, 700]) {
+      await size(page, width);
+      expect(await page.locator(".job-strip").evaluate((e) => e.getBoundingClientRect().right - e.querySelector(".job-expand")!.getBoundingClientRect().right), `${width} px`).toBe(16);
+    }
+  }
+});
+
+test("Serena: on a phone a long path stands beside the dot and has the card's width, the buttons at the right end under it, and the proxy's numbers break between them", async ({ page }) => {
+  await open(page, { url: "/serena", rows: ".instance-card.error" });
+  for (const [width, letters] of [[320, ""], [390, ""], [700, ""], [320, "Verdana, 'DejaVu Sans'"]] as const) {
+    await size(page, width);
+    // The proxy's numbers fill their line only with wide letters.
+    await page.locator("body").evaluate((e, letters) => { e.style.fontFamily = letters; }, letters);
+    expect(await page.locator(".instance-card.error").evaluate((card) => {
+      const at = (s: string) => card.querySelector(s)!.getBoundingClientRect(), dot = at(".status-dot"), info = at(".instance-info"), buttons = at(".instance-actions"), end = card.getBoundingClientRect().right - 21;
+      return { beside: info.left > dot.right && info.top < dot.bottom, wide: info.right > end - 20, under: buttons.top >= info.bottom, end: Math.abs(buttons.right - end) < 0.5 };
+    }), `${width} px`).toEqual({ beside: true, wide: true, under: true, end: true });
+    expect(await page.locator(".proxy-meta > *").evaluateAll((els) => els.filter((e) => { const range = document.createRange(); range.selectNodeContents(e); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1; }).map((e) => e.textContent)), `${width} px: broken`).toEqual([]);
+  }
 });
 
 test("Serena: on a phone no link of an instance lies under its buttons", async ({ page }) => {
@@ -263,53 +377,70 @@ test("Agents, finished: a name that is cut on a wide screen has its whole text a
  */
 const CUT_ON_A_PHONE: Record<string, string[]> = {
   "a press opens the card, with all of it": [".dsc-title", ".dsc-why"],
-  "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip", ".rp-wf-label", ".rp-wf-input"],
+  "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip"],
   "the coloured strip's names stand in the list under it": [".stt-strip-seg"],
   "an extract of a longer text one can open": [".similar-snippet", ".card .said", ".sum-sim-why", ".sv-head h2", ".tip-preview"],
-  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`]),
-  "the menu": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
-  "the chat's own list, head and side panel": [".agt-peer", ".chat-description", ".chat-explain-chip", ".chat-header-pill > span", ".chat-status", ".chat-title", ".chat-wiki-page", ".ins-tool-name", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".src-head p.src-for", ".thread-item-desc", ".thread-item-name"],
+  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title", ".nm-compact .nm-qids"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`, `.us-md ${s}`]),
+  "the opened menu names the page, and Agents what goes on": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
+  "the question stands whole in the chat, the page is whole behind its link": [".src-head p.src-for", ".chat-explain-chip", ".chat-wiki-page"],
+  "the chat's head has three lines for it when one opens it": [".thread-item-name"],
+  "nowhere on a phone: the chat's list, head and side panel are left as they were": [".agt-peer", ".chat-description", ".chat-header-pill > span", ".chat-status", ".chat-title", ".ins-tool-name", ".sim-chat .rp-header span", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".thread-item-desc"],
 };
 /**
- * The page's rules that cut a text to one line or a few and hold at this width, less those that another rule takes
- * back. The browser says which rule wins: each selector gets an element of its own, in a page where no text breaks
- * unless a rule says so. So it sees what is not on the page today.
+ * The page's rules that cut a text at this width, less those that another rule takes back. The browser says which rule
+ * wins: each selector gets an element of its own, inside the boxes the selector names. So it sees what is not on the
+ * page today, two rules that cut only together, and a box that hides what is on one line inside it.
+ * Not seen: a box and its text that no selector names together (`kinds` looks at those, as far as the made-up rows go),
+ * a fixed `height`, a rule inside another (`&`), a container's width, a variable set on a box the selector does not
+ * name, and a rule that holds only between two of the widths.
  */
 const cutting = (page: Page) => page.evaluate(() => {
-  const parts = (list: string) => list.split(/,(?![^(]*\))/).map((s) => s.trim());
+  const IN = String.raw`\(((?:[^()]|\([^()]*\))*)\)`;
+  const parts = (list: string) => list.match(new RegExp(`(?:[^,()]|${IN})+`, "g"))!.map((s) => s.trim());
   /** «.a :is(.b, .c)» is «.a .b» and «.a .c». */
-  const each = (s: string): string[] => { const is = /:(?:is|where)\(([^()]*)\)/.exec(s); return is ? is[1]!.split(",").flatMap((x) => each(s.replace(is[0], x.trim()))) : [s]; };
-  const cuts = new Set<string>(), left: string[] = [];
+  const each = (s: string): string[] => { const is = new RegExp(`:(?:is|where)${IN}`).exec(s); return is ? parts(is[1]!).flatMap((x) => each(s.replace(is[0], x))) : [s]; };
+  const asked = new Set<string>(), left: string[] = [], hides = /hidden|clip/;
   const read = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      if (rule instanceof CSSMediaRule && !matchMedia(rule.media.mediaText).matches) continue;
-      if (rule instanceof CSSStyleRule) {
-        const s = rule.style;
-        if (s.textOverflow === "ellipsis" || Number.parseInt(s.webkitLineClamp) > 0 || (s.overflowX === "hidden" && s.whiteSpace === "nowrap")) parts(rule.selectorText).flatMap(each).forEach((x) => cuts.add(x));
-      } else if (rule instanceof CSSGroupingRule) read(rule.cssRules);
+      if (rule instanceof CSSStyleRule) { if (/overflow|white-space|text-wrap|line-clamp|max-height/.test(rule.style.cssText)) parts(rule.selectorText).flatMap(each).forEach((x) => asked.add(x)); }
+      else if (rule instanceof CSSGroupingRule) read(rule.cssRules);
     }
   };
   for (const sheet of document.styleSheets) if (!sheet.href || new URL(sheet.href).origin === location.origin) read(sheet.cssRules);
-  document.body.style.whiteSpace = "nowrap";
-  for (const selector of cuts) {
-    let e: HTMLElement = document.body;
-    for (const part of selector.replace(/^body\b|:not\([^)]*\)/g, "").split(/[\s>]+/).filter(Boolean)) {
-      e = e.appendChild(document.createElement(/^[a-z][\w-]*/.exec(part)?.[0] ?? "div"));
+  for (const selector of asked) {
+    document.body.style.whiteSpace = "normal";
+    const boxes = [document.body];
+    for (const part of selector.replace(/^(?:html|body|:root)\b/, "").replace(new RegExp(`(^|[\\s>+~]):not${IN}`, "g"), "$1*").replace(new RegExp(`:not${IN}`, "g"), "").split(/[\s>+~]+/).filter(Boolean)) {
+      const tag = /^[a-z][\w-]*/.exec(part)?.[0] ?? (/-table\b/.test(part) ? "table" : "div");
+      for (let n = Number(/:nth-child\((\d+)\)/.exec(part)?.[1]); n > 1; n--) boxes.at(-1)!.append(document.createElement(tag));
+      const e = boxes.at(-1)!.appendChild(document.createElement(tag));
       for (const [, kind, name] of part.matchAll(/([.#])([\w-]+)/g)) if (kind === ".") e.classList.add(name!); else e.id = name!;
+      for (const [, name, value] of part.matchAll(/\[([\w-]+)(?:[~|^$*]?="?([^"\]]*)"?)?\]/g)) e.setAttribute(name!, value ?? "");
+      boxes.push(e);
     }
-    const s = getComputedStyle(e);
+    const e = boxes.at(-1)!, own = getComputedStyle(e);
+    if (e === document.body) continue;
     if (!e.matches(selector)) left.push(`${selector} (this test cannot read it)`);
+    // Dots at the end say that the text is cut, also where a box no selector names keeps it on one line.
+    if (own.textOverflow === "ellipsis") document.body.style.whiteSpace = "nowrap";
+    // The nearest box that does not let it out. A table grows with what is in it.
+    const around = boxes.slice(1).reverse().map((x) => getComputedStyle(x)).find((s) => s.overflowX !== "visible" && !s.display.startsWith("table"));
+    const oneLine = /^(?:nowrap|pre)$/.test(own.whiteSpace) && hides.test(around?.overflowX ?? "");
+    const low = hides.test(own.overflowY) && Number.parseFloat(own.maxHeight) > 0;
     // One pixel wide: for a screen reader only.
-    else if (s.width !== "1px" && (s.webkitLineClamp !== "none" || (s.overflowX !== "visible" && s.whiteSpace === "nowrap"))) left.push(selector);
+    if (own.width !== "1px" && (oneLine || low || own.webkitLineClamp !== "none")) left.push(selector);
+    boxes[1]!.remove();
   }
   return left;
 });
 test("no rule cuts a text on a phone, but where one can read the rest", async ({ page }) => {
-  await size(page, 390);
   const found = new Set<string>();
   for (const url of new Set(CASES.map((c) => c.url.split(/[ #]/)[0]!))) {
     await page.goto(url, { waitUntil: "domcontentloaded" });
-    for (const selector of await cutting(page)) found.add(selector);
+    for (const width of [320, 390, 560, 700]) {
+      await size(page, width);
+      for (const selector of await cutting(page)) found.add(selector);
+    }
   }
   const may = Object.values(CUT_ON_A_PHONE).flat();
   expect([...found].filter((s) => !may.includes(s)), "cut on a phone: put wholeOnPhone(\"…\") after its last rule, or say in CUT_ON_A_PHONE where one reads the rest").toEqual([]);
@@ -338,9 +469,10 @@ for (const [url, row, least, then] of LISTS) {
 
 test("Traces: a row that just fits at 1101 px fits at 1001 px too", async ({ page }) => {
   await open(page, { url: "/traces", rows: "tr[data-trace]" });
+  // In parts of a pixel: how wide the times are hangs on the second the test began, and in whole ones that moves the difference by one.
   const least = async (width: number) => {
     await size(page, width);
-    return page.locator(".trace-table").evaluate((e: HTMLElement) => { e.style.width = "0"; const least = e.offsetWidth; e.style.width = ""; return least; });
+    return page.locator(".trace-table").evaluate((e: HTMLElement) => { e.style.width = "0"; const least = e.getBoundingClientRect().width; e.style.width = ""; return least; });
   };
   expect(await least(1101) - await least(1001)).toBeGreaterThanOrEqual(100);
 });
@@ -363,10 +495,10 @@ test("Traces: a bare number says what it counts, and how it went stands at the r
   await expect(page.locator(".badge-tools").first(), "under a head").toHaveText("12", { useInnerText: true });
 });
 
-test("Traces at 320 px: how a run went stands beside its time, with a date and without one", async ({ page }) => {
+test("Traces on the smallest phones: how a run went stands beside its time, with a date and without one, and the day over the time up to 350 px only", async ({ page }) => {
   await serve(page, { "/api/traces": { traces: DAY } });
   await open(page, { url: "/traces", rows: "tr[data-trace]" });
-  for (const width of [320, 350, 390]) {
+  for (const width of [320, 344, 350, 390]) {
     await size(page, width);
     expect(await page.locator("tr[data-trace]").evaluateAll((els) => els.map((r) => {
       const [time, , , , , , status] = [...(r as HTMLTableRowElement).cells].map((c) => c.getBoundingClientRect());
@@ -374,15 +506,30 @@ test("Traces at 320 px: how a run went stands beside its time, with a date and w
     })), `${width} px`).toEqual(DAY.map(() => true));
     expect(await over(page), `${width} px`).toBe(0);
   }
+  for (const [width, lines] of [[350, 2], [351, 1]] as const) {
+    await size(page, width);
+    expect(await page.locator("tr[data-trace] > td:first-child").first().evaluate((e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getClientRects().length; }), `${width} px: lines of a day with its time`).toBe(lines);
+  }
 });
 
 test("Traces: with wide letters the list is no wider than a small laptop's page", async ({ page }) => {
-  await serve(page, { "/api/traces": { traces: DAY.slice(0, 4) } });
+  for (const [name, traces] of Object.entries({ "a plain day": DAY.slice(0, 4), "a person's long name": [TIGHT[0]], "a model's name of 25 letters": [TIGHT[1]] })) {
+    await serve(page, { "/api/traces": { traces } });
+    await open(page, { url: "/traces", rows: "tr[data-trace]" });
+    await page.addStyleTag({ content: "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
+    for (const width of [901, 960, 1000]) {
+      await size(page, width);
+      expect(await page.locator(".trace-table").evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right + 24), `${name} at ${width} px: past the margin`).toBeLessThanOrEqual(0.5);
+    }
+  }
+});
+
+test("Traces: on a small laptop a model's usual name stays on one line, and a longer one takes two at most", async ({ page }) => {
+  await serve(page, { "/api/traces": { traces: [1, 3, 4, 5].map((n) => trace(n, { name: "scheduler_tick", botName: "harbour-masters", username: "harbour.pilot.crew", attributes: { workUnits: ["watcher:tides", "goal_checkin"], connector: "openai-compat", model: { 3: "harbour/crane-2.5-flash", 4: "harbour-crane-4-5-20251001-a" }[n] ?? "harbour-opus-5-5", toolCount: 12, inputTokens: 134_000, outputTokens: 11_300 } })) } });
   await open(page, { url: "/traces", rows: "tr[data-trace]" });
-  await page.addStyleTag({ content: "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
-  for (const width of [901, 1000]) {
+  for (const width of [901, 1024]) {
     await size(page, width);
-    expect(await page.locator(".trace-table").evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right + 24), `${width} px: past the margin`).toBeLessThanOrEqual(0.5);
+    expect(await page.locator(".backend-model").evaluateAll((els) => els.map((e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getClientRects().length; })).then(([a, b, long, c]) => [a, b, long! <= 2, c]), `${width} px`).toEqual([1, 1, true, 1]);
   }
 });
 

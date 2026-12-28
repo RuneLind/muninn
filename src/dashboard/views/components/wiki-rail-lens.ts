@@ -16,11 +16,11 @@
 
 import { resolveRailLens, type StoredLens } from "../../../format/reader-lens.ts";
 export { chooseReaderLens } from "./wiki-lens.ts";
-import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import { setListedLanguage } from "./wiki-reader-language.ts";
+export { railLanguage } from "./wiki-reader-language.ts";
 
 interface RailListingLens {
   defaultLens: unknown;
-  language: QuestionLanguage;
 }
 
 let listing: RailListingLens | null = null;
@@ -28,7 +28,8 @@ let lens: StoredLens | null = null;
 
 /** A listing arrived. The first one resolves the rail's lens: true when it did. */
 export function adoptRailListing(defaultLens: unknown, language: unknown, stored: unknown): boolean {
-  listing = { defaultLens, language: language === "no" ? "no" : "en" };
+  listing = { defaultLens };
+  setListedLanguage(language === "no" ? "no" : "en");
   if (lens !== null) return false;
   lens = resolveRailLens(stored, defaultLens);
   return true;
@@ -58,15 +59,9 @@ export function railLens(): StoredLens {
   return lens ?? "all";
 }
 
-/** The wiki's language: from the server where the page has something to say before
- *  the listing (`__WIKI_LANGUAGE__`), else from the listing; English until one arrives. */
-export function railLanguage(): QuestionLanguage {
-  const served = (globalThis as { __WIKI_LANGUAGE__?: QuestionLanguage | null }).__WIKI_LANGUAGE__;
-  return served ?? listing?.language ?? "en";
-}
-
 /** For tests: forget the state. */
 export function resetRailLensForTest(): void {
   listing = null;
+  setListedLanguage(null);
   lens = null;
 }

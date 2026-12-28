@@ -153,7 +153,7 @@ const NOTE_WORDS: Record<Lang, { chars: string; min: string }> = {
  *  labels are the header's own words. */
 export const SWITCH_TITLE: Record<Lang, string> = {
   en: `Overview hides the technical clutter (the series and its timeline, the sessions' cost, line refs) and folds the page details under “${HEAD_WORDS.en.about}” and the tools under “${HEAD_WORDS.en.more}”. Click, or press v, to switch`,
-  no: `Oversikt skjuler det tekniske (serien og tidslinjen, sesjonenes kostnad, linjereferanser) og legger detaljene om siden under «${HEAD_WORDS.no.about}» og verktøyene under «${HEAD_WORDS.no.more}». Klikk, eller trykk v, for å bytte`,
+  no: `Oversikt skjuler det tekniske (serien og tidslinjen, øktenes kostnad, linjereferanser) og legger detaljene om siden under «${HEAD_WORDS.no.about}» og verktøyene under «${HEAD_WORDS.no.more}». Klikk, eller trykk v, for å bytte`,
 };
 
 /** A nominal reading rate for the fold size line, not a measured one. */

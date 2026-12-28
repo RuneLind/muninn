@@ -10,6 +10,7 @@
  * or tab, and the tab paints whatever the record holds when it is shown.
  */
 
+import { ownLang } from "./wiki-reader-language.ts";
 import { escHtml as esc } from "./escape.ts";
 import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
 import { EARLIER_EDIT_NOTE, HANDOFF_CONTEXT_MAX, HANDOFF_SELECTION_MAX, replaceStoredEditMarkers } from "../../../wiki/discuss-bounds.ts";
@@ -657,7 +658,7 @@ export function beforeThreadsHtml(oneShot: readonly StoredDiscussTurn[] | null |
           .map((t) => {
             const q = t.selection ? `> ${t.selection.replace(/\s+/g, " ").trim()}\n\n${t.question}` : t.question;
             const answer = beforeThreadsAnswer(t.answer ?? "");
-            return `<div class="wiki-explained-before-turn"><div class="wiki-discuss-q">${esc(q)}</div>${answer ? `<div class="wiki-discuss-answer">${breakablePaths(renderStreamingBody(answer))}</div>` : ""}</div>`;
+            return `<div class="wiki-explained-before-turn"><div class="wiki-discuss-q">${esc(q)}</div>${answer ? `<div class="wiki-discuss-answer"${ownLang()}>${breakablePaths(renderStreamingBody(answer))}</div>` : ""}</div>`;
           })
           .join("") +
         `</div>`,
@@ -1003,7 +1004,7 @@ export function discussTurnBodyParts(t: DiscussTurnView, current: boolean, inCar
     if (t.state === "sending" && t.waiting) parts.push(DISCUSS_WAITING_HTML);
   }
   if (t.tools.length) parts.push(discussToolsHtml(t));
-  if (t.text) parts.push(`<div class="wiki-discuss-answer">${breakablePaths(renderStreamingBody(t.text))}</div>`);
+  if (t.text) parts.push(`<div class="wiki-discuss-answer"${ownLang()}>${breakablePaths(renderStreamingBody(t.text))}</div>`);
   const meta = discussTurnMetaText(t);
   if (meta) parts.push(`<div class="wiki-discuss-model">${esc(meta)}</div>`);
   if (t.message) parts.push(`<div class="wiki-discuss-error" role="alert">${esc(t.message)}</div>`);

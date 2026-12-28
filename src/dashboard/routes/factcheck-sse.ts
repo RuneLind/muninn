@@ -427,7 +427,7 @@ export function pairToolEvents(
   let seq = 0;
   let fallbackKeys = 0;
 
-  const build = (o: Open, endMs: number, unterminated: boolean): ToolCall & { _idx: number } => ({
+  const build = (o: Open, endMs: number, end: Pick<ToolCall, "unterminated" | "isError" | "offered">): ToolCall & { _idx: number } => ({
     _idx: o.idx,
     id: o.id,
     name: o.name,
@@ -435,7 +435,7 @@ export function pairToolEvents(
     durationMs: Math.max(0, Math.round(endMs - o.atMs)),
     startOffsetMs: Math.max(0, Math.round(o.atMs - startedAtMs)),
     ...(o.input !== undefined ? { input: o.input } : {}),
-    ...(unterminated ? { unterminated: true } : {}),
+    ...end,
   });
 
   for (const { event, atMs } of stamped) {
@@ -447,7 +447,7 @@ export function pairToolEvents(
       // one a later end could belong to, so it takes the key — but the displaced
       // call still happened, so it is flushed as unterminated rather than dropped.
       const displaced = open.get(key);
-      if (displaced) out.push(build(displaced, failedAtMs, true));
+      if (displaced) out.push(build(displaced, failedAtMs, { unterminated: true }));
       open.set(key, {
         idx: seq++,
         id: key,
@@ -462,10 +462,10 @@ export function pairToolEvents(
       const o = open.get(event.id);
       if (!o) continue; // unpaired end — no start instant to anchor it to
       open.delete(event.id);
-      out.push(build(o, atMs, false));
+      out.push(build(o, atMs, { isError: event.isError, offered: event.offered }));
     }
   }
-  for (const o of open.values()) out.push(build(o, failedAtMs, true));
+  for (const o of open.values()) out.push(build(o, failedAtMs, { unterminated: true }));
 
   out.sort((a, b) => a._idx - b._idx);
   return out.map(({ _idx, ...tc }) => tc);

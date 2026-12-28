@@ -70,7 +70,7 @@ import {
   overCapText,
   redactErrorText,
   rememberCarryTokens,
-  saveErrorText,
+  saveErrorOf,
   savedAnswerOf,
   statePillText,
   unexportedCount,
@@ -129,7 +129,8 @@ interface CardUi {
    *  the form stays as off as while the save was out; a failed load gives it
    *  back ({@link giveFormsBack}). `editing` is null meanwhile. */
   adopting: (EditBase & { waiting: boolean }) | null;
-  message: { text: string; kind: "error" | "warn"; retry?: boolean } | null;
+  /** `why`: the technical reason, as the line's hover. */
+  message: { text: string; kind: "error" | "warn"; retry?: boolean; why?: string } | null;
   /** A 409 asked for the newer version: move `editing` onto it on the next load. */
   rebaseOnLoad: boolean;
   /** The draft in the new-answer composer was carried from an editor whose
@@ -622,7 +623,7 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   if (ui.editing === null && formShown(ui, answers)) html += composerHtml(composerView(ui), L);
   if (ui.message) {
     const retry = ui.message.retry ? ` <button type="button" class="q-retry">${esc(L.composer.retry)}</button>` : "";
-    html += `<p class="q-msg q-msg-${ui.message.kind}" role="${ui.message.kind === "error" ? "alert" : "status"}">${esc(ui.message.text)}${retry}</p>`;
+    html += `<p class="q-msg q-msg-${ui.message.kind}" role="${ui.message.kind === "error" ? "alert" : "status"}"${ui.message.why ? ` title="${esc(ui.message.why)}"` : ""}>${esc(ui.message.text)}${retry}</p>`;
   }
   section.insertAdjacentHTML("beforeend", html);
   // `.value`, not the escaped text node: a textarea's markup drops a leading newline.
@@ -955,6 +956,7 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
   else if (ui.carried) Object.assign(payload, carryFieldsFor(ui.carriedFrom, ctx.carryTokens));
   let status = 0;
   let data: unknown = null;
+  let thrown = "";
   try {
     const res = await ctx.fetchFn("/api/wiki/answers", {
       method: "POST",
@@ -963,8 +965,9 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
     });
     status = res.status;
     data = await res.json().catch(() => null);
-  } catch {
+  } catch (e) {
     status = 0;
+    thrown = e instanceof Error ? e.message : String(e);
   }
   // Every branch below repaints the card.
   ui.sending = false;
@@ -1023,17 +1026,17 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
       ctx.answers = ctx.answers.map((a) => (a.answerId === base.answerId ? redactedCopy(a) : a));
       notify(ctx);
     }
-    ui.message = { text: saveErrorText(status, data, L), kind: "error" };
+    ui.message = { ...saveErrorOf(status, data, L, thrown), kind: "error" };
     paint(ctx, ui, true);
     await loadAnswers(ctx);
   } else if (base && status === 404 && isUnknownAnswer(data)) {
     // The answer being edited is gone (the retention sweep): reload, and the
     // repaint carries the draft into the new-answer composer.
-    ui.message = { text: saveErrorText(status, data, L), kind: "error" };
+    ui.message = { ...saveErrorOf(status, data, L, thrown), kind: "error" };
     paint(ctx, ui, true);
     await loadAnswers(ctx);
   } else {
-    ui.message = { text: saveErrorText(status, data, L), kind: "error" };
+    ui.message = { ...saveErrorOf(status, data, L, thrown), kind: "error" };
     paint(ctx, ui, true);
   }
 }

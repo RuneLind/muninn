@@ -191,7 +191,7 @@ export async function seedConnectorsFromBotConfigs(botConfigs: BotConfig[]): Pro
     // Always include a copilot-sdk entry
     created += await seedOne(tx, seen, {
       connectorType: "copilot-sdk",
-      model: "claude-sonnet-5.5",
+      model: "claude-sonnet-5.6",
       baseUrl: null,
       thinkingMaxTokens: null,
       timeoutMs: null,
@@ -228,10 +228,10 @@ async function seedOne(
 async function ensureCopilotConnector(tx: Sql): Promise<void> {
   const [row] = await tx`
     INSERT INTO connectors (name, description, connector_type, model)
-    SELECT 'copilot-sdk claude-sonnet-5.5', 'Auto-seeded', 'copilot-sdk', 'claude-sonnet-5.5'
+    SELECT 'copilot-sdk claude-sonnet-5.6', 'Auto-seeded', 'copilot-sdk', 'claude-sonnet-5.6'
     WHERE NOT EXISTS (
       SELECT 1 FROM connectors
-      WHERE connector_type = 'copilot-sdk' AND model = 'claude-sonnet-5.5' AND COALESCE(base_url, '') = ''
+      WHERE connector_type = 'copilot-sdk' AND model = 'claude-sonnet-5.6' AND COALESCE(base_url, '') = ''
     )
     ON CONFLICT (connector_type, COALESCE(model, ''), COALESCE(base_url, ''), COALESCE(effort, '')) DO NOTHING
     RETURNING id

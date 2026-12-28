@@ -1,3 +1,8 @@
+import { emptyNames } from "./empty-names.ts";
+
+/** For a page without the strip. */
+export const noProgressStripScript = (): string => emptyNames(progressStripScript());
+
 /** The strip with a running answer's steps, on /chat: between the messages and the message
  *  field. The dashboard draws the same strip (request-progress-ui.ts) without these rules.
  *  Injected INSIDE the CHAT_SCRIPT IIFE. */
@@ -42,6 +47,10 @@ export function progressStripScript(): string {
     else stripOver.delete(turnId);
     if (stripRun && stripRun.turnId === turnId) drawStrip();
   }
+
+  // Around a change that takes room from the strip for a moment: Safari then moves it, as if its reader had scrolled.
+  function seeStrip() { lookAtRpPlace(); }
+  function keepStrip() { keepRpPlace(); }
 
   // The strip's own button closes it for the whole run.
   dismissRequestProgress = function() {

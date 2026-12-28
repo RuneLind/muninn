@@ -7,7 +7,7 @@
  * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { ADDRESS, LONG_TOOL, NOW, cut, id, missing, openRun, over, serve, shelf, size, step, wheel, words } from "./phone-fixture.ts";
+import { ADDRESS, LONG_TOOL, NOW, WORD, cut, id, missing, openRun, over, serve, shelf, size, step, wheel, words } from "./phone-fixture.ts";
 
 test.beforeEach(async ({ page }) => { await serve(page); });
 
@@ -94,6 +94,21 @@ test("the arrow of a step only folds, and a press that ends a marking opens noth
   await expect(page.locator(".waterfall-row.open")).toHaveCount(0);
 });
 
+test("a long memory on Status and a hit with many parts on Search are there to the last word when one opens them", async ({ page }) => {
+  const content = "The crane lifts one crate at a time while the tide turns. ".repeat(80);
+  await page.route(/\/api\/memsearch\?/, (r) => r.fulfill({ json: { results: [{ content, summary: "Crates", tags: [], username: "Ida", similarity: 0.8 }] } }));
+  await page.route(/\/api\/search\/search\?/, (r) => r.fulfill({ json: { results: [{ title: "Quay", collection: "harbour", relevance: 0.8, matchedChunks: Array(6).fill({ content: content.slice(0, 1_000), relevance: 0.8 }), metadata: {} }], reranked: true } }));
+  await size(page, 390);
+  for (const [url, field, opens, box] of [["/status#memsearch", "#msSearchInput", ".ms-result-summary", ".ms-result-content"], ["/search", "#searchInput", ".result-chunks-toggle", ".result-chunks"]] as const) {
+    await page.goto(url);
+    await page.locator(field).fill("crane");
+    await page.locator(field).press("Enter");
+    await page.locator(opens).click();
+    await expect.poll(() => page.locator(box).evaluate((e) => e.scrollHeight - e.clientHeight), `what is cut of ${box}`).toBe(0);
+    expect(await page.locator(box).evaluate((e) => e.clientHeight), box).toBeGreaterThan(1_000);
+  }
+});
+
 test("the candidates of an opened search keep their heads on a phone and sort at a press", async ({ page }) => {
   await size(page, 390);
   await openRun(page, 1);
@@ -116,15 +131,12 @@ test("the candidates of an opened search keep their heads on a phone and sort at
 
 const did = (i: number, displayName: string, end: number | null = 1_500) => ({ name: "x", displayName, input: JSON.stringify({ query: `every boat that came late to the harbour in winter ${i}` }), startedAt: NOW - 60_000 + i * 3_000, ...(end && { endedAt: NOW - 60_000 + i * 3_000 + end, durationMs: end }) });
 const run = (steps: number, requestId = "r1", more: object = {}) => ({
-  requestId, botName: "harbourmaster", username: "harbour", userId: "viewer-1", kind: "chat", phase: "calling_claude", connectorLabel: "Claude SDK", model: "claude-opus-5-6", startedAt: NOW - 60_000,
+  requestId, botName: "harbourmaster", username: "harbour", userId: "u1", kind: "chat", phase: "calling_claude", connectorLabel: "Claude SDK", model: "claude-opus-5-6", startedAt: NOW - 60_000,
   tools: Array.from({ length: steps }, (_, i) => did(i, i === 1 ? LONG_TOOL : "search_knowledge (knowledge)", i === steps - 1 ? null : 1_500)), ...more,
 });
 /** Opens the page with a run going on. The chat hears of it by its stream. */
 async function runs(page: Page, where: string, steps: number): Promise<void> {
   if (where === "/chat") {
-    await page.route("**/chat/bots", (r) => r.fulfill({ json: { bots: [{ name: "harbourmaster", showWaterfall: true }], connectors: [] } }));
-    await page.route("**/api/users*", (r) => r.fulfill({ json: { users: [{ userId: "viewer-1", username: "harbour", platform: "web" }] } }));
-    await page.route("**/chat/bot-preferences/**", (r) => r.fulfill({ json: { userId: null } }));
     await page.route("**/chat/events*", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: request_progress\ndata: ${JSON.stringify(run(steps))}\n\n` }));
   }
   await page.goto(where);
@@ -144,21 +156,40 @@ async function draw(page: Page, steps: number, requestId?: string, more?: object
   await expect.poll(() => page.locator("#requestProgress").evaluate((e) => e.getAnimations().length)).toBe(0);
 }
 
+for (const where of ["/status", "/chat"]) test(`a request that runs, on ${where}: a step's name and what it was asked are whole on a phone`, async ({ page }) => {
+  await size(page, 320);
+  await runs(page, where, 3);
+  for (const width of [320, 390, 700]) {
+    await size(page, width);
+    expect(await cut(page, ".rp-wf-label, .rp-wf-input"), `${width} px`).toEqual([]);
+    expect(await page.locator(".rp-wf-row").evaluateAll((els) => els.map((e) => {
+      const letters = (s: string) => { const range = document.createRange(); range.selectNodeContents(e.querySelector(s)!); return [...range.getClientRects()]; };
+      const name = letters(".rp-wf-label").at(-1)!, asked = letters(".rp-wf-input")[0]!;
+      const what = e.querySelector(".rp-wf-what")!, lines = new Set([".rp-wf-label", ".rp-wf-input"].flatMap((s) => letters(s).map((r) => Math.round(r.top)))).size;
+      return { on: Math.abs(asked.top - name.top) < 2 ? asked.left - name.right > 5 : asked.left < name.left + 1, close: (what.clientHeight - 6) / lines < 15 };
+    })), `${width} px: what it was asked goes on after the name, in lines no higher than small letters need`).toEqual(Array(3).fill({ on: true, close: true }));
+  }
+});
+
 for (const where of ["/status", "/chat"]) for (const [width, height] of [[390, 844], [844, 390], [1000, 900], [1280, 900]] as const) {
   test(`a request that runs, on ${where} at ${width} × ${height}: what each step was asked, and nothing over the seconds`, async ({ page }) => {
     await size(page, width, height);
     await runs(page, where, 9);
     await expect(page.locator(".rp-wf-row")).toHaveCount(9);
     const steps = await page.locator(".rp-wf-row").evaluateAll((els) => els.map((e) => {
-      const at = (s: string) => e.querySelector(s)!.getBoundingClientRect(), asked = at(".rp-wf-input"), bar = at(".rp-wf-track"), name = at(".rp-wf-label");
+      const middle = (r: DOMRect) => (r.top + r.bottom) / 2, seconds = document.createRange();
+      seconds.selectNodeContents(e.querySelector(".rp-wf-dur")!);
+      const at = (s: string) => e.querySelector(s)!.getBoundingClientRect(), asked = at(".rp-wf-input"), bar = at(".rp-wf-track");
+      const lines = (s: string) => [...e.querySelector(s)!.getClientRects()], names = lines(".rp-wf-label");
       return {
         name: e.querySelector(".rp-wf-label")!.textContent!, asked: asked.width, title: e.querySelector<HTMLElement>(".rp-wf-input")!.title,
-        clear: (asked.right <= bar.left || asked.bottom <= bar.top) && (asked.left >= name.right || asked.top >= name.bottom - 1) && at(".rp-wf-dur").right <= document.getElementById("requestProgress")!.getBoundingClientRect().right,
+        beside: Math.abs(middle(seconds.getBoundingClientRect()) - middle(at(".rp-wf-bar"))) <= 0.5,
+        clear: (asked.right <= bar.left || asked.bottom <= bar.top) && lines(".rp-wf-input").every((a) => names.every((n) => a.left >= n.right || a.top >= n.bottom - 1)) && at(".rp-wf-dur").right <= document.getElementById("requestProgress")!.getBoundingClientRect().right,
       };
     }));
     for (const [i, s] of steps.entries()) {
       expect(s.asked, s.name).toBeGreaterThan(s.name === LONG_TOOL ? 60 : 100);
-      expect(s).toMatchObject({ clear: true, title: `every boat that came late to the harbour in winter ${i}` });
+      expect(s).toMatchObject({ beside: true, clear: true, title: `every boat that came late to the harbour in winter ${i}` });
     }
     if (width === 390) expect(await page.locator(".rp-wf-row").first().evaluate((e) => [e.getBoundingClientRect().left, e.querySelector(".rp-wf-track")!.getBoundingClientRect().left]), "the page's margin, and a bar under its step").toEqual([16, 16]);
     // One who has just come sees the newest step, whole, under the head.
@@ -183,8 +214,18 @@ const panel = (page: Page) => page.locator("#requestProgress");
 /** What of the panel lies under its lower edge. */
 const left = (page: Page) => panel(page).evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
 const top = (page: Page) => panel(page).evaluate((e) => e.scrollTop);
-/** The page has heard of what came before this: a place, another size. */
-const heard = (page: Page) => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+/** Two frames: the page has heard of what came before this, a place or another size. Not by `requestAnimationFrame`, which the clock of `serve` makes a timer. */
+const heard = (page: Page) => page.evaluate(async () => {
+  for (let i = 0; i < 2; i++) await new Promise<void>((done) => {
+    const frame = new ResizeObserver(() => { frame.disconnect(); done(); });
+    frame.observe(document.documentElement);
+  });
+});
+/** The step under the panel's head: what one reads. Of one that is nearly past, the next. */
+const read = (page: Page) => panel(page).evaluate((e) => {
+  const head = e.querySelector(".rp-header")!.getBoundingClientRect().bottom;
+  return [...e.querySelectorAll<HTMLElement>(".rp-wf-row")].findIndex((r) => r.getBoundingClientRect().bottom > head + 4);
+});
 const scrollTo = async (page: Page, at: number) => { await panel(page).evaluate((e, at) => { e.scrollTop = at; }, at); await heard(page); };
 
 test("a request with 15 steps on Status: its panel scrolls, and one who is at the end stays there, also when the phone is turned", async ({ page }) => {
@@ -204,29 +245,34 @@ test("a request with 15 steps on Status: its panel scrolls, and one who is at th
     await draw(page, steps);
     expect(await left(page), `a step at ${width} px`).toBe(0);
   }
-  // Chromium moves the place itself when something above it grows. An older Safari does not.
-  await panel(page).evaluate((e) => { e.style.overflowAnchor = "none"; });
   await page.locator(".rp-header-left").evaluate((e: HTMLElement) => { e.style.height = "80px"; });
   await expect.poll(() => left(page), { message: "the head gets another line" }).toBe(0);
 });
 
-test("one who reads further up in the panel on Status keeps their place, until they see the newest step again", async ({ page }) => {
+test("one who reads further up in the panel on Status keeps the step under its head, until they see the newest step again", async ({ page }) => {
   await size(page, 390);
-  await runs(page, "/status", 15);
-  await scrollTo(page, 60);
-  for (const [steps, width, height] of [[17, 844, 390], [18, 390, 844]] as const) {
+  await runs(page, "/status", 30);
+  await scrollTo(page, 625);
+  // More of a step is past than a whole one is high on a wide screen.
+  const at = 625 + await page.locator(".rp-wf-row").nth(await read(page) + 1).evaluate((e) => Math.round(e.getBoundingClientRect().top - document.querySelector(".rp-header")!.getBoundingClientRect().bottom)) + 30;
+  await scrollTo(page, at);
+  const step = await read(page);
+  expect(step).toBeGreaterThan(8);
+  // Turned across 700 px, on one side of it, and in a window made narrower.
+  for (const [i, [width, height]] of ([[844, 390], [667, 375], [375, 667], [1280, 900], [760, 900], [390, 844]] as const).entries()) {
     await size(page, width, height);
     await heard(page);
-    expect(await top(page), `turned to ${width} px`).toBe(60);
-    await draw(page, steps);
-    expect(await top(page), `a step at ${width} px`).toBe(60);
+    expect(await read(page), `turned to ${width} px`).toBe(step);
+    await draw(page, 31 + i);
+    expect(await read(page), `a step at ${width} px`).toBe(step);
   }
+  expect(await top(page), "to the pixel").toBe(at);
   // The same place written again would end a finger's roll.
   await panel(page).evaluate((e) => {
     const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
     Object.defineProperty(e, "scrollTop", { configurable: true, get: () => own.get!.call(e), set: (v) => { e.dataset.written = "yes"; own.set!.call(e, v); } });
   });
-  await draw(page, 19);
+  await draw(page, 37);
   expect(await panel(page).getAttribute("data-written")).toBeNull();
   // On a wide screen the steps are lower: who was near the end is at it there, and not when the screen is narrow again.
   const near = await top(page) + await left(page) - 12;
@@ -246,9 +292,65 @@ test("one who reads further up in the panel on Status keeps their place, until t
   // Who sees the newest step there as the next one comes follows from then on.
   await size(page, 1280);
   await expect.poll(() => left(page)).toBe(0);
-  await draw(page, 20);
+  await draw(page, 38);
   await draw(page, 60);
   expect(await left(page), "at the end by a turn").toBe(0);
+});
+
+test("a scroll in the same moment as other heights in the panel on Status is the reader's, also while it opens", async ({ page }) => {
+  await size(page, 390);
+  await runs(page, "/status", 30);
+  const end = await top(page);
+  await scrollTo(page, 300);
+  const step = await read(page);
+  /** Both in one task, so in one frame. `late`: after the browser has told of the scrolls of that frame. */
+  const both = async (at: number, style: Record<string, string>, late = false) => {
+    await panel(page).evaluate((e, [at, style, late]) => {
+      const now = () => { e.scrollTop = at; Object.assign(e.style, { transition: "none" }, style); };
+      const frame = new ResizeObserver(() => { frame.disconnect(); now(); });
+      if (late) frame.observe(document.documentElement); else now();
+    }, [at, style, late] as const);
+    await heard(page);
+  };
+  for (const maxHeight of ["300px", "600px", ""]) for (const late of [false, true]) {
+    await both(900, { maxHeight: "" });
+    await both(300, { maxHeight }, late);
+    expect(await top(page), `a panel of ${maxHeight || "400px"}${late ? ", late in the frame" : ""}`).toBe(300);
+  }
+  // To the end, as the panel gets lower and higher.
+  for (const maxHeight of ["300px", ""]) {
+    await scrollTo(page, 300);
+    await both(9_999, { maxHeight });
+    await both(await top(page), { maxHeight: "250px" });
+    expect(await left(page), `at the end of a panel of ${maxHeight || "400px"}`).toBe(0);
+  }
+  await both(900, { maxHeight: "" });
+  await scrollTo(page, 900);
+  await both(300, { width: "1100px" });
+  expect(await read(page), "lower steps").toBe(step);
+  await both(await top(page), { width: "" });
+  expect(await top(page), "and high again").toBe(300);
+  await scrollTo(page, end);
+  await both(end - 5, { maxHeight: "300px" });
+  expect(await top(page), "a slow finger leaves the end").toBe(end - 5);
+  await both(9_999, { maxHeight: "" });
+  await scrollTo(page, end - 5);
+  await draw(page, 31);
+  expect(await left(page), "and sees the newest step, so follows with the next").toBe(0);
+  await scrollTo(page, 300);
+  await scrollTo(page, await top(page) + await left(page) - 5);
+  await both(await top(page), { maxHeight: "250px" });
+  expect(await left(page), "nearly at the end is at the end").toBe(0);
+  await panel(page).evaluate((e) => { e.removeAttribute("style"); });
+  await page.evaluate(() => (window as unknown as { drawRun: (r: null) => void }).drawRun(null));
+  await expect(panel(page)).toHaveCSS("max-height", "0px");
+  await panel(page).evaluate((e, run) => new Promise<void>((done) => {
+    const opening = new ResizeObserver(() => { if (e.clientHeight < 100) return; opening.disconnect(); e.scrollTop = 100; done(); });
+    opening.observe(e);
+    (window as unknown as { drawRun: (r: object) => void }).drawRun(run);
+  }), run(30));
+  await expect(panel(page)).toHaveCSS("max-height", "400px");
+  expect(await top(page), "as it opens").toBe(100);
 });
 
 test("two requests by turns in the panel on Status: each has the reader's place", async ({ page }) => {
@@ -301,9 +403,103 @@ test("Graph is as large as its place, also when the phone is turned, and its las
     await size(page, width, height);
     await expect.poll(async () => { const [drawing, box] = await place(); return drawing === box && drawing!.startsWith(`${width} `) ? "" : `${drawing} in ${box}`; }, { message: `${width} × ${height}` }).toBe("");
   }
+  await page.locator("#graph-controls > summary").click();
   await size(page, 844, 390);
   await wheel(page, ".graph-controls", 2500);
   await expect.poll(() => page.locator(".cat-chip").last().evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 6, r.top + r.height / 2)) && r.bottom <= innerHeight; })).toBe(true);
+});
+
+test("Graph's controls are folded on an upright phone, or they lie over its nodes, and say what is chosen; on a wide screen they are open", async ({ page }) => {
+  await size(page, 390);
+  await serve(page, { "/api/graph/collections": { collections: [{ name: "harbour" }, { name: "wiki" }] } });
+  await page.goto("/graph?collection=harbour");
+  await expect(page.locator(".cat-chip")).toHaveCount(11);
+  // A hundred places where the graph puts its nodes: it keeps 60 px free at each side.
+  expect(await page.locator("#graph-canvas").evaluate((e) => {
+    const { left, top, width, height } = e.getBoundingClientRect(), at = (i: number, all: number) => 60 + (i * (all - 120)) / 9;
+    return Array.from({ length: 100 }, (_, i) => document.elementFromPoint(left + at(i % 10, width), top + at(Math.floor(i / 10), height))).filter((x) => x?.localName === "canvas").length;
+  }), "nodes one can press").toBeGreaterThanOrEqual(95);
+  const button = page.locator("#graph-controls > summary"), says = (what: string) => expect(button).toHaveText(what, { useInnerText: true });
+  await says("Controls · harbour");
+  await button.click();
+  await says("Controls");
+  await page.locator(".cat-chip").first().click();
+  await button.click();
+  await says("Controls · harbour · filtered");
+  await button.click();
+  await page.locator(".cat-chip").first().click();
+  await page.locator("#search-input").fill("crane");
+  await button.click();
+  await says("Controls · harbour · filtered");
+  await page.keyboard.press("Escape"); // It empties the search, also when that is folded away.
+  await says("Controls · harbour");
+  await button.click();
+  await page.locator("#search-input").fill("  ");
+  await button.click();
+  await says("Controls · harbour");
+  for (const [width, what] of [[700, "Controls · harbour"], [701, "Controls"], [1280, "Controls"]] as const) {
+    await size(page, width);
+    await page.reload();
+    await expect(page.locator(".cat-chip").first()).toBeAttached();
+    await says(what);
+  }
+  // Only a wiki has two kinds of line.
+  await page.goto("/graph?collection=wiki");
+  await page.locator("#edge-similarity").click();
+  await button.click();
+  await says("Controls · wiki · filtered");
+});
+
+test("Graph's folded controls are as wide as their words, a long name breaks 16 px from the edge, and one who comes by Tab sees the ring whole", async ({ page }) => {
+  await serve(page, { "/api/graph/collections": { collections: [{ name: "harbour" }, { name: WORD }, { name: WORD + WORD }] } });
+  const box = page.locator("#graph-controls");
+  // Up to 700 px the page itself lets a word break.
+  for (const [name, wide, width] of [[WORD + WORD, true, 701], ["harbour", false, 320], [WORD, true, 320]] as const) {
+    await size(page, width);
+    await page.goto(`/graph?collection=${name}`);
+    await expect(page.locator("#controls-say")).toHaveText(`· ${name}`);
+    await box.evaluate((e: HTMLDetailsElement) => { e.open = false; });
+    expect(await box.evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left === 16, right: innerWidth - r.right, fits: e.scrollWidth <= e.clientWidth }; }), name).toEqual({ left: wide, right: 16, fits: true });
+  }
+  await page.locator("#graph-controls > summary").press("Shift");
+  expect(await page.locator("#graph-controls > summary").evaluate((e) => { const s = getComputedStyle(e); return s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) + Number.parseFloat(s.outlineOffset) <= 0; }), "the ring is inside the box that would cut it").toBe(true);
+});
+
+test("the dialog for a connector is no higher than a phone: its × and «Save» are in sight, and its fields scroll", async ({ page }) => {
+  await page.goto("/status#connectors");
+  await page.locator(".connector-card").first().waitFor();
+  const body = page.locator(".connector-modal-body"), last = page.locator("#connectorTimeout");
+  for (const [width, height, scrolls] of [[390, 664, true], [320, 568, true], [844, 390, true], [1280, 900, false]] as const) {
+    await size(page, width, height);
+    await page.evaluate(() => (window as unknown as { openConnectorModal: () => void }).openConnectorModal());
+    const at = `${width} × ${height}`;
+    for (const part of [".connector-modal-close", ".connector-modal-header h3", ".connector-modal-body label", ".connector-modal-footer .primary"]) expect(await inSight(page, part), `${at}: ${part}`).toBe(true);
+    // From the second time on it was closed at its end.
+    expect(await body.evaluate((e: HTMLElement) => ({ from: e.scrollTop, scrolls: e.scrollHeight > e.clientHeight, whole: e.offsetWidth === e.parentElement!.clientWidth })), at).toEqual({ from: 0, scrolls, whole: true });
+    expect(await page.locator(".connector-modal").evaluate((e) => { const r = e.getBoundingClientRect(); return Math.min(r.top, innerHeight - r.bottom); }), `${at}: to the screen's edge`).toBeGreaterThanOrEqual(12);
+    await last.focus();
+    expect(await last.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.top + 1, r.bottom - 1].every((y) => document.elementFromPoint(r.left + 9, y) === e); }), `${at}: the last field`).toBe(true);
+    await page.locator(".connector-modal-close").click();
+  }
+});
+
+test("the dialog for a connector on a phone: a swipe moves its fields, and at their end not the page behind it", async ({ page }) => {
+  await size(page, 390, 664);
+  await page.goto("/status#connectors");
+  await page.locator(".connector-card").first().waitFor();
+  await page.evaluate(() => (window as unknown as { openConnectorModal: () => void }).openConnectorModal());
+  const fields = ".connector-modal-body", at = () => page.locator(fields).evaluate((e) => [Math.round(scrollY), e.scrollTop]);
+  const end = await page.locator(fields).evaluate((e) => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 100); return e.scrollHeight - e.clientHeight; });
+  expect(end).toBeGreaterThan(50);
+  await wheel(page, fields, 5000);
+  await expect.poll(at, "the fields are at their end").toEqual([100, end]);
+  // Off the fields and back: the next turn is a new swipe, which Chromium would else keep in the box it began in.
+  await page.mouse.move(4, 330);
+  await wheel(page, fields, 300);
+  // Beside the dialog the page moves. It comes to its top only when the turn before it did not reach the page.
+  await page.mouse.move(4, 330);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(at, "the page moved by the turn beside the dialog only").toEqual([0, end]);
 });
 
 test("Graph's closed panel takes no focus, and the open one is no wider than the screen", async ({ page }) => {

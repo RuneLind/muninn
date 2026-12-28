@@ -87,7 +87,7 @@ async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promis
     }
     if (res.status >= 400 && typeof code === "string") {
       if (error && ["scanner_refused", "scanner_unavailable", "text_too_long"].includes(code)) return { say: error, nb: true };
-      return { say: code === "no_bot" ? w.noBot : code === "no_user" ? w.noUser : w.notSent };
+      return { say: code === "no_bot" ? w.noBot : code === "no_user" ? w.noUser : code === "connector_unavailable" ? w.noModel : w.notSent };
     }
   } catch {}
   return { say: w.unsure, chat: `/chat?${new URLSearchParams({ bot })}` };

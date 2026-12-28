@@ -3,6 +3,8 @@
  * (architecture review 2026-10, finding 32). The listing carries `mirror` only
  * while the mirror is not `ok`; absent, the line stays hidden.
  */
+import { frameWords } from "./wiki-frame-words.ts";
+
 export const MIRROR_STATUS_SLOT_ID = "wikiMirrorStatus";
 /** The live region: the health message only, so a screen reader speaks when
  *  the health changes. */
@@ -29,11 +31,11 @@ export interface ListingMirrorStatus {
 
 function ago(ms: number): string {
   const min = Math.max(0, Math.round(ms / 60_000));
-  if (min < 1) return "just now";
-  if (min < 60) return `${min} min ago`;
+  const said = frameWords().mirrorAgo;
+  if (min < 1) return said(0, "now");
+  if (min < 60) return said(min, "min");
   const h = Math.round(min / 60);
-  if (h < 48) return `${h} h ago`;
-  return `${Math.round(h / 24)} d ago`;
+  return h < 48 ? said(h, "h") : said(Math.round(h / 24), "d");
 }
 
 /** The line in two parts: `message` changes only with the health, `since`
@@ -43,23 +45,21 @@ export function mirrorStatusParts(
   now: number,
 ): { message: string; since: string } | null {
   if (!status || typeof status !== "object" || status.health === "ok") return null;
+  const w = frameWords();
   const since = typeof status.lastSuccessAt === "number"
-    ? `last complete update ${ago(now - status.lastSuccessAt)}.`
-    : "no complete update yet.";
+    ? w.mirrorSince(ago(now - status.lastSuccessAt))
+    : w.mirrorNever;
   switch (status.health) {
     case "starting":
-      return { message: "Copying this wiki from the bucket — pages may be missing.", since: "" };
-    case "degraded": {
-      const n = status.failedObjects;
-      const what = n > 0 ? `${n} page${n === 1 ? "" : "s"} or file${n === 1 ? "" : "s"} could not be updated` : "the last update was incomplete";
-      return { message: `Copy may be out of date: ${what};`, since };
-    }
+      return { message: w.mirrorStarting, since: "" };
+    case "degraded":
+      return { message: w.mirrorDegraded(status.failedObjects), since };
     case "failing":
-      return { message: "Copy may be out of date: the bucket does not answer;", since };
+      return { message: w.mirrorFailing, since };
     case "refused":
-      return { message: "Copy is no longer updated from the bucket;", since };
+      return { message: w.mirrorRefused, since };
     default:
-      return { message: "Copy may be out of date;", since };
+      return { message: w.mirrorOther, since };
   }
 }
 

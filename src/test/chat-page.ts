@@ -97,6 +97,8 @@ export interface PageOptions {
   url?: string;
   storage?: Record<string, string>;
   session?: Record<string, string>;
+  /** The browser refuses the page its sessionStorage. */
+  noSession?: boolean;
   /** What `/api/users` lists. */
   users?: { userId: string; username: string }[];
   /** An answer of the test's own in place of the server's; "hang" never answers,
@@ -108,7 +110,7 @@ export interface PageOptions {
   /** The page's clock stands still, and moves by `pass` and `wake` only. */
   stoppedClock?: boolean;
 }
-type WsEvent = { type: string; message?: { sender: string } };
+type WsEvent = { type: string; message?: { sender: string; text?: string } };
 
 const open: { close: () => void }[] = [];
 /** Requests the routes are still working on. */
@@ -124,6 +126,11 @@ export async function openPage(opts: PageOptions = {}) {
   if (opened === script) throw new Error("the page's conversations are declared in another way: fix this hook");
   for (const [k, v] of Object.entries(opts.storage ?? {})) win.localStorage.setItem(k, v);
   for (const [k, v] of Object.entries(opts.session ?? {})) win.sessionStorage.setItem(k, v);
+  if (opts.noSession) {
+    const denied = (): never => { throw new DOMException("denied", "SecurityError"); };
+    // `fs` is read by the header's own script, which a browser runs apart from the page's.
+    Object.defineProperty(win, "sessionStorage", { value: { getItem: (k: string) => (k === "fs" ? null : denied()), setItem: denied, removeItem: denied } });
+  }
   Object.defineProperty(win.location, "reload", { value: () => void page.reloads++ });
 
   const app = new Hono();
@@ -188,6 +195,8 @@ export async function openPage(opts: PageOptions = {}) {
     /** Answers kept back after the server has given them, in order. */
     holdAnswer: null as ((c: Call) => boolean) | null,
     heldAnswers: [] as (() => void)[],
+    /** What the page gets for an answer the server has given: another, or, when it throws, none. */
+    instead: null as ((c: Call) => Response | undefined) | null,
     /** Thread reads the page has got. */
     landed: 0,
     /** Live frames kept back, in order. */
@@ -212,6 +221,7 @@ export async function openPage(opts: PageOptions = {}) {
     /** Times the page has asked to be loaded again. */
     reloads: 0,
     storage: win.localStorage,
+    session: () => Object.fromEntries(Object.entries({ ...win.sessionStorage })) as Record<string, string>,
     $: (s: string) => win.document.querySelector(s) as unknown as HTMLElement | null,
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */
@@ -268,7 +278,8 @@ export async function openPage(opts: PageOptions = {}) {
       else await sleep(signal.ms / 100);
       throw new DOMException("timed out", "TimeoutError");
     }
-    const res = await own ?? await serve(url, request);
+    const given = await own ?? await serve(url, request);
+    const res = page.instead?.(call) ?? given;
     if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
       await res.clone().text(); // the read is taken now
       held();

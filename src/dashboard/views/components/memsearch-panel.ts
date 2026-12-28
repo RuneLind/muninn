@@ -189,10 +189,9 @@ export function memsearchPanelStyles(): string {
       line-height: 1.5;
       max-height: 0;
       overflow: hidden;
-      transition: max-height 0.3s;
     }
     .ms-result-card.expanded .ms-result-content {
-      max-height: 400px;
+      max-height: none;
       margin-bottom: 8px;
     }
     .ms-result-content pre {

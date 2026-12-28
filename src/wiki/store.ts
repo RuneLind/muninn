@@ -4647,6 +4647,20 @@ export function lastWikiIndex(root: string): WikiIndex | null {
   return caches.get(resolveWikiRoot(root)) ?? null;
 }
 
+/** The config last read for each root, by an index build or a served page, for a folder that is gone since. */
+const servedConfigs = new Map<string, WikiReaderConfig>();
+
+/** The reader config a page of this wiki is answered with now: the index's while it is
+ *  fresh ({@link getWikiIndex}), else the file's. A folder that is gone keeps its last one. */
+export async function servedReaderConfig(root: string): Promise<WikiReaderConfig | null> {
+  const key = resolveWikiRoot(root);
+  const cached = caches.get(key);
+  const config = cached && Date.now() - cached.scannedAt < CACHE_TTL_MS ? (cached.readerConfig ?? null) : await readWikiReaderConfig(key);
+  if (config) servedConfigs.set(key, config);
+  else if (servedConfigs.has(key) && (await stat(key).catch(() => null))) servedConfigs.delete(key);
+  return servedConfigs.get(key) ?? null;
+}
+
 /** One build, cached; drops the root's flight when nothing is queued behind it. */
 function runBuild(root: string): Promise<WikiIndex | null> {
   const p: Promise<WikiIndex | null> = buildAndCache(root).finally(() => {
@@ -4676,6 +4690,8 @@ async function buildAndCache(root: string): Promise<WikiIndex | null> {
   buildsStarted++;
   const index = await buildImpl(root);
   caches.set(root, index);
+  if (index.readerConfig) servedConfigs.set(root, index.readerConfig);
+  else servedConfigs.delete(root);
   warnedRoots.delete(root);
   log.info("Wiki index built: {pages} pages in {ms}ms from {path}", {
     pages: index.pages.length,
@@ -4722,6 +4738,7 @@ export async function readWikiPage(index: WikiIndex, meta: WikiPageMeta): Promis
 /** Test-only: drop all per-root caches + re-arm the one-shot warnings between cases. */
 export function __resetWikiCacheForTest(): void {
   caches.clear();
+  servedConfigs.clear();
   warnedRoots.clear();
   unscopedWarned.clear();
   flights.clear();

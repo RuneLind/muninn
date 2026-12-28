@@ -6,6 +6,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { proseText, type CardPage } from "./wiki-work-card.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { effortNeedsOpen, type RailEffort, type RailTreeDraw } from "./wiki-effort-rail.ts";
@@ -102,13 +103,13 @@ export function effortHeadingHtml(
   const n = past ?? members.length;
   // A themes map names its words as the card does: a theme, Worth a look.
   const theme = effort.kind === "themes";
-  const what = theme ? "theme" : "effort";
+  const w = frameWords();
   const why = [
-    entry.forcedOpen ? ctx.forcedWhy : "Open or close",
+    entry.forcedOpen ? ctx.forcedWhy : w.openOrClose,
     effort.name,
-    ...(moves > 0 ? [`✋ ${moves} in ${theme ? "Worth a look" : "Needs you"}`] : []),
-    ...(age && past ? [`newest earlier page ${age === "now" ? "just now" : /^\d{4}-/.test(age) ? `on ${age}` : `${age} ago`}`] : []),
-    ...(age && !past ? [`${entry.members.length ? "newest page" : "newest pinned page"} drawn here ${age === "now" ? "just now" : age + " ago"}`] : []),
+    ...(moves > 0 ? [w.effortMoves(moves, theme)] : []),
+    ...(age && past ? [w.effortNewest(age, "earlier")] : []),
+    ...(age && !past ? [w.effortNewest(age, entry.members.length ? "drawn" : "pinned")] : []),
   ];
   const toggleTitle = `${why[0]}: ${why.slice(1).join(" · ")}`;
   const sep = '<span class="wiki-rollup-sep"> ·</span>';
@@ -117,19 +118,19 @@ export function effortHeadingHtml(
   if (ctx.summary !== undefined) {
     const stateWord = effortStateHtml(effort);
     const line = ctx.summary ? `${stateWord}<span class="wiki-rollup-sep"> · </span>${esc(ctx.summary)}` : stateWord;
-    return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta wiki-effort-calm" title="${esc(ctx.summary)}">${line}</small>`, moves, age, what);
+    return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta wiki-effort-calm" title="${esc(ctx.summary)}">${line}</small>`, moves, w.age(age), theme);
   }
   const parts = [
     effortStateHtml(effort, "wiki-rollup-part "),
-    `<span class="wiki-rollup-part">${n} ${past ? "earlier " : ""}page${n === 1 ? "" : "s"}</span>`,
+    `<span class="wiki-rollup-part">${past ? w.nEarlierPages(n) : w.nPages(n)}</span>`,
     ...roll.parts.map(
-      (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}</span>`,
+      (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(w.state(p.word))}</span>`,
     ),
   ];
   // The separator rides inside the part before it, so a wrapped line never
   // starts with one (the series roll-up's rule).
   const meta = parts.map((h, i) => (i < parts.length - 1 ? h.replace(/<\/span>$/, sep + "</span>") : h)).join(" ");
-  return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta">${meta}</small>`, moves, age, what);
+  return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta">${meta}</small>`, moves, w.age(age), theme);
 }
 
 /** The heading's markup around its second line `metaHtml`. */
@@ -140,7 +141,7 @@ function headingHtml(
   metaHtml: string,
   moves: number,
   age: string,
-  what: string,
+  theme: boolean,
 ): string {
   const { effort } = entry;
   const { href } = ctx;
@@ -152,13 +153,13 @@ function headingHtml(
     ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(toggleTitle)}">` +
     `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span><span class="wiki-effort-name">${esc(effort.name)}</span></button>` +
     `<button type="button" class="wiki-effort-info" data-effort-info="${esc(effort.id)}" aria-haspopup="dialog" aria-expanded="${infoOpen ? "true" : "false"}"` +
-    ` aria-label="${esc(`Summary of the ${what}: ${effort.name}`)}" title="${esc(`What this ${what} is about`)}">${EFFORT_INFO_SVG}</button>` +
+    ` aria-label="${esc(frameWords().summaryOfThe(effort.name, theme))}" title="${esc(frameWords().whatAbout(theme))}">${EFFORT_INFO_SVG}</button>` +
     `<span class="wiki-effort-right">` +
     (moves > 0 ? `<span class="wiki-effort-moves">✋ ${moves}</span>` : "") +
     (age ? `<span class="wiki-effort-age">${esc(age)}</span>` : "") +
     `</span></div>` +
     metaHtml +
-    `<a class="wiki-effort-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the ${what} page: ${effort.name}`)}" title="${esc(`Open the ${what} page: ${effort.name}`)}">Open →</a>` +
+    `<a class="wiki-effort-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(frameWords().openEffort(effort.name, theme))}" title="${esc(frameWords().openEffort(effort.name, theme))}">${frameWords().open}</a>` +
     `</div>`
   );
 }
@@ -168,14 +169,15 @@ function headingHtml(
  *  beside it (`effortSeriesHtml`) but no series. */
 export function earlierInHtml(entry: Extract<RailEntry, { kind: "earlier-in" }>, forcedWhy: string): string {
   const n = entry.members.length + (entry.ghosts?.length ?? 0);
-  const pages = `${n} page${n === 1 ? "" : "s"}`;
-  const title = `${entry.forcedOpen ? `Open: ${forcedWhy}` : `${entry.folded ? "Show" : "Hide"} the earlier pages of ${entry.effort.name}`} · ${pages}`;
+  const w = frameWords();
+  const pages = w.nPages(n);
+  const title = `${entry.forcedOpen ? w.forced(forcedWhy) : w.earlierPagesOf(!!entry.folded, entry.effort.name)} · ${pages}`;
   return (
     `<div class="wiki-list-group earlier-in${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-earlier-in="${esc(entry.effort.id)}">` +
     `<button type="button" class="wiki-group-fold wiki-earlier-in-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
     ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(title)}">` +
     `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span>` +
-    `<span class="wiki-group-label"><span class="wiki-group-name">Earlier in this effort</span></span>` +
+    `<span class="wiki-group-label"><span class="wiki-group-name">${w.earlierInEffort}</span></span>` +
     `<span class="wiki-shelf-count">${pages}</span>` +
     `</button></div>`
   );

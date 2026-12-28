@@ -195,13 +195,27 @@ export function shouldEnhanceFence(
   return true;
 }
 
-function setButtonState(btn: HTMLElement, state: "idle" | "done" | "failed"): void {
+/** The button's words and its name in each state. */
+const COPY_WORDS = {
+  en: { idle: ["Copy", "Copy code block"], done: ["Copied", "Copied code block"], failed: ["Copy failed", "Copy failed code block"] },
+  nb: { idle: ["Kopier", "Kopier koden"], done: ["Kopiert", "Kopiert"], failed: ["Fikk ikke kopiert", "Fikk ikke kopiert"] },
+} as const;
+
+/** The language of the nearest `lang` above `at`: a wiki has it on `body`, the chat on `html`.
+ *  A block not on the page yet has the page's. */
+function langAt(at: Element): keyof typeof COPY_WORDS {
+  const lang = at.closest<HTMLElement>("[lang]")?.lang ?? (document.body.lang || document.documentElement.lang);
+  return lang === "nb" ? "nb" : "en";
+}
+
+/** `at`: the button, or before it is on the page the block it is for. */
+function setButtonState(btn: HTMLElement, state: "idle" | "done" | "failed", at: Element = btn): void {
   btn.classList.toggle("is-done", state === "done");
   btn.classList.toggle("is-failed", state === "failed");
-  const label = state === "done" ? "Copied" : state === "failed" ? "Copy failed" : "Copy";
+  const [label, name] = COPY_WORDS[langAt(at)][state];
   const icon = state === "done" ? CHECK_ICON : COPY_ICON;
   btn.innerHTML = `${icon}<span>${label}</span>`;
-  btn.setAttribute("aria-label", `${label} code block`);
+  btn.setAttribute("aria-label", name);
 }
 
 /**
@@ -270,7 +284,7 @@ export function enhanceCodeBlocks(root: ParentNode): void {
     const btn = document.createElement("button");
     btn.className = "fence-copy";
     btn.type = "button";
-    setButtonState(btn, "idle");
+    setButtonState(btn, "idle", pre);
 
     let revert: ReturnType<typeof setTimeout> | undefined;
     btn.addEventListener("click", () => {

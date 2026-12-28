@@ -344,7 +344,8 @@ describe("the search", () => {
         w.search = (query) => wikiSearch(`http://127.0.0.1:${server.port}`)(query, "quay");
         const log = await loggedOn("default", async () => expect(await w.find()).toBeNull());
         expect(log).not.toMatch(/keeper|Lead|Tides|quay/);
-        return /could not be looked for: (.*?)(?: src\/|$)/m.exec(log)?.[1];
+        // The place in the code is left out when the error's stack has none, as a refused connection's can.
+        return /could not be looked for: (.*?)(?: src\/| \{|$)/m.exec(log)?.[1];
       } finally {
         await server.stop(true);
       }

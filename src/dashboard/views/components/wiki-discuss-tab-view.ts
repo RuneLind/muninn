@@ -72,7 +72,7 @@ export function discussCardStyles(): string {
 
 /** Discuss v3 P5: the Explained tab's body (its rows are painted by `wiki-explained.ts`). */
 export function explainedTabBodyHtml(): string {
-  return `<div class="wiki-conn-body wiki-explained-body" id="explainedBody" style="display:none"></div>`;
+  return `<div class="wiki-conn-body wiki-explained-body" id="explainedBody" lang="en" style="display:none"></div>`;
 }
 
 export function explainedTabStyles(): string {

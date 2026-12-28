@@ -95,7 +95,7 @@ const menuFaults = (page: Page, width: number) => button(page).evaluate((b, widt
 
 /** Every page of the menu, and `/status`, which this instance has under `/`. Not `/benchmark`: it reads a table that
  *  `db/init.sql` does not make, so on a new database it is an error without a header. */
-const PAGES = ["/", "/status", "/wiki", "/chat", "/summaries", "/search/slides", "/research", "/search", "/plans", "/agents", "/traces", "/logs",
+const PAGES = ["/", "/status", "/wiki", "/chat", "/summaries", "/search/slides", "/research", "/search", "/plans", "/agents", "/traces", "/logs", "/usage",
   "/wiki/gardener", "/summaries/discover", "/graph", "/answer-checks", "/models", "/indexing", "/summaries/prompts", "/jira", "/serena", "/mcp-debug"];
 
 test("the pages below are the menu's own", async ({ page }) => {

@@ -537,6 +537,19 @@ export const E2E_PORTS = {
   "home-counts": 3489,
   // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
   "day-page": 3493,
+  // The words around a Norwegian and an English wiki, for a teammate.
+  "wiki-norwegian-frame": 3470,
+  // The owner's English tools on a Norwegian wiki.
+  "wiki-norwegian-tools": 3483,
+  // `/usage` as the shared instance serves it, for an admin and a teammate, and its login service.
+  "usage-page": 3500,
+  "usage-page/texas": 3501,
+  // The chat with no login and in English, then for a teammate on the shared instance, and the model service.
+  "chat-ordinary-user": 3511,
+  "chat-ordinary-user/nais": 3512,
+  "chat-ordinary-user/fake": 3513,
+  // A proxy in front of the first, which resets and cuts connections.
+  "chat-ordinary-user/proxy": 3514,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

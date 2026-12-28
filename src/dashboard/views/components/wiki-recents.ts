@@ -25,6 +25,7 @@
  */
 
 import { displayTitleOf, isMetaPage, localDay, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { WORK_PEEK_MAX, WORK_PEEK_MIN, type ActivityRow } from "./wiki-activity-rank.ts";
 import {
   CLOSED_FOLD_PREFIX,
@@ -467,19 +468,7 @@ export function groupFoldState(
  * the four rules (an embed, a `superseded_by:`) are invisible from the listing.
  */
 export function pairedByWhy(pairedBy: string, parentTitle: string): string {
-  const under = ` under "${parentTitle}"`;
-  switch (pairedBy) {
-    case "stem":
-      return `Attached${under} — same name, same folder`;
-    case "suffix":
-      return `Attached${under} — a prototype of it`;
-    case "link":
-      return `Attached${under} — embedded in the page`;
-    case "superseded":
-      return `Superseded by "${parentTitle}"`;
-    default:
-      return `Attached${under}`;
-  }
+  return frameWords().pairedBy(pairedBy, parentTitle);
 }
 
 /** A row drawn inside a group's body says which group on hover: the group's
@@ -488,9 +477,9 @@ export function pairedByWhy(pairedBy: string, parentTitle: string): string {
 export function railMemberWhy(member: { label: string; kind: RailGroupKind | "effort"; theme?: true; preview?: "new" | "gets" } | undefined): string {
   if (!member) return "";
   if (member.preview) return `Preview: ${member.preview === "new" ? `in the new effort ${member.label}` : `the effort ${member.label} would get this page`}. Nothing is written yet`;
-  if (member.kind === "month") return `In ${member.label}`;
-  if (member.kind === "effort") return `In the ${member.label} ${member.theme ? "theme" : "effort"}`;
-  return `In the ${member.label} ${member.kind === "series" ? "series" : "family"}`;
+  if (member.kind === "month") return frameWords().inMonth(member.label);
+  if (member.kind === "effort") return frameWords().inEffort(member.label, !!member.theme);
+  return member.kind === "series" ? frameWords().inSeries(member.label) : frameWords().inFamily(member.label);
 }
 
 /**
@@ -518,8 +507,8 @@ export function foldChipKinds(children: readonly WikiListing[]): {
 export function foldChipLabel(children: readonly WikiListing[]): string {
   const { attached, superseded } = foldChipKinds(children);
   const parts: string[] = [];
-  if (attached) parts.push(attached + " attached");
-  if (superseded) parts.push(superseded + " superseded");
+  if (attached) parts.push(frameWords().attached(attached));
+  if (superseded) parts.push(frameWords().superseded(superseded));
   return parts.join(" · ");
 }
 
@@ -559,8 +548,9 @@ export function foldChipCompactLabel(children: readonly WikiListing[]): string {
 export function foldChipLabelClass(label: string): "" | "is-long" | "is-wide" {
   if (label.includes(" · ")) return "is-wide";
   const m = /^(\d+) (\S+)$/.exec(label);
-  if (!m) return "";
-  return m[2] === "superseded" || m[1]!.length >= 3 ? "is-long" : "";
+  // A Norwegian status can be two words («uten status»).
+  if (!m) return /^\d+ \S+ \S/.test(label) ? "is-long" : "";
+  return label === frameWords().superseded(Number(m[1])) || m[1]!.length >= 3 ? "is-long" : "";
 }
 
 /**
@@ -829,15 +819,7 @@ export function jiraKeyJump(pages: WikiListing[], parsed: ParsedJiraKey): JiraKe
 /** The jump's one-line header. States: with and without an own page, one or many
  *  references, none at all, and a total past the cap. */
 export function jumpHeaderLabel(jump: JiraKeyJump): string {
-  const parts: string[] = [];
-  if (jump.own.length === 1) parts.push("issue page");
-  else if (jump.own.length > 1) parts.push(jump.own.length + " issue pages");
-  if (jump.refs.length) {
-    parts.push(jump.refs.length + " referencing page" + (jump.refs.length === 1 ? "" : "s"));
-  }
-  let label = jump.parsed.display + " · " + (parts.join(" + ") || "no pages");
-  if (jump.total > jump.rows.length) label += " (showing " + jump.rows.length + ")";
-  return label;
+  return frameWords().jump(jump.parsed.display, jump.own.length, jump.refs.length, jump.total > jump.rows.length ? jump.rows.length : 0);
 }
 
 // ── The rail ──────────────────────────────────────────────────────────
@@ -1509,6 +1491,8 @@ export type RailEntry =
       section: RailSection;
       tab: RailTab;
       label: string;
+      /** The label is an owner tool's: English on every wiki. */
+      english?: true;
     }
   | {
       /** The open page is not in this tab (D15): the line names it and the
@@ -1815,22 +1799,21 @@ function resolve(relPaths: string[], pages: WikiListing[], seen: Set<string>): W
 }
 
 const DAY_MS = 24 * 3600 * 1000;
-const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** The Latest tab's day label for a page dated `ms` (rail tabs PR 1): Today,
  *  Yesterday, This week (the last 7 days), Earlier this month (an older day of
  *  the same calendar month), then the month and year; `Undated` for no date.
  *  Local days. */
 export function latestDayLabel(ms: number, now: number): string {
-  if (!(ms > 0) || !Number.isFinite(ms)) return "Undated";
+  if (!(ms > 0) || !Number.isFinite(ms)) return frameWords().day.undated;
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
-  if (ms >= start.getTime()) return "Today";
-  if (ms >= start.getTime() - DAY_MS) return "Yesterday";
-  if (now - ms < 7 * DAY_MS) return "This week";
+  if (ms >= start.getTime()) return frameWords().day.today;
+  if (ms >= start.getTime() - DAY_MS) return frameWords().day.yesterday;
+  if (now - ms < 7 * DAY_MS) return frameWords().day.week;
   const d = new Date(ms);
-  if (d.getFullYear() === start.getFullYear() && d.getMonth() === start.getMonth()) return "Earlier this month";
-  return `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+  if (d.getFullYear() === start.getFullYear() && d.getMonth() === start.getMonth()) return frameWords().day.month;
+  return `${frameWords().day.months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 /**
@@ -2962,7 +2945,7 @@ export function buildRail(input: RailInput): RailModel {
     const forcedHere = !!input.expandAll || (forcedGroupKey !== null && shelfSeries.some((g) => normalizeFoldKey(g.key) === forcedGroupKey));
     const stored = groupFoldState(open, foldKey);
     const expanded = forcedHere || (stored ? stored === "open" : defaultsOpen);
-    if (withHeader) entries.push({ kind: "header", section: "series", label: "Earlier work" });
+    if (withHeader) entries.push({ kind: "header", section: "series", label: frameWords().earlierWork });
     entries.push({
       kind: "shelf",
       section: "series",
@@ -2976,11 +2959,11 @@ export function buildRail(input: RailInput): RailModel {
     });
     if (expanded) {
       if (ends.length) {
-        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Open ends", count: ends.length });
+        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: frameWords().openEnds, count: ends.length });
         for (const g of ends) emitSeries(g, "series", { shelf: { paint: "heading", dateMs: dateOf(g) } });
       }
       if (finished.length) {
-        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Finished", count: finished.length });
+        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: frameWords().finished, count: finished.length });
         let month = "";
         for (const g of finished) {
           const ms = dateOf(g);
@@ -3087,20 +3070,20 @@ export function buildRail(input: RailInput): RailModel {
     }
     const sec: RailSection = t === "efforts" ? "efforts" : t === "latest" ? "latest" : "series";
     const n = t === "efforts" ? activityEfforts.size : t === "latest" ? latestSet.size : shelfSeries.length;
-    const noun =
-      t === "efforts" ? (themes ? (n === 1 ? "theme" : "themes") : n === 1 ? "effort" : "efforts") : t === "latest" ? (n === 1 ? "page" : "pages") : "series";
+    const w = frameWords();
+    const counted = (t === "efforts" ? (themes ? w.nThemes : w.nEfforts) : t === "latest" ? w.nPages : w.nSeries)(n);
     const past = earlierFolds.length;
     const label =
       chip === "none"
-        ? `${noEffort.length} ${noEffort.length === 1 ? "page" : "pages"} in no effort`
+        ? frameWords().nInNoEffort(noEffort.length)
         : chip === "preview"
         ? `${previewed?.length ?? 0} in the preview`
         : chip !== "all"
-        ? `${chipFolds.length} ${chip === "finished" ? "finished" : chipFolds.length === 1 ? "open end" : "open ends"}`
+        ? (chip === "finished" ? frameWords().nFinished : frameWords().nOpenEnds)(chipFolds.length)
         : t === "earlier" && (past || chips)
-        ? [`${past} earlier ${past === 1 ? "effort" : "efforts"}`, ...(n ? [`${n} ${noun}`] : [])].join(" · ")
-        : `${n} ${noun}`;
-    entries.push({ kind: "tab-head", section: sec, tab: t, label });
+        ? [frameWords().nEarlierEfforts(past), ...(n ? [counted] : [])].join(" · ")
+        : counted;
+    entries.push({ kind: "tab-head", section: sec, tab: t, label, ...(chip === "preview" ? { english: true as const } : {}) });
     if (t === "earlier" && chips) {
       if (input.previewError || input.preview) entries.push({ kind: "preview-line", section: sec, totals: input.preview?.totals ?? null });
       const open = earlierFolds.filter((e) => chips.openEnds.has(e.id)).length;
@@ -3121,13 +3104,13 @@ export function buildRail(input: RailInput): RailModel {
     }
     if (t === "efforts") {
       if (pinned.length) {
-        entries.push({ kind: "header", section: "pinned", label: "Pinned" });
+        entries.push({ kind: "header", section: "pinned", label: frameWords().pinned });
         for (const p of pinned) emitRow(p, "pinned");
       }
       const drawnIds = new Set(activityEfforts.keys());
       for (const b of activityEfforts.values()) emitEffort(b, !!b.effort.parent && drawnIds.has(b.effort.parent));
       if (unplaced.length) {
-        entries.push({ kind: "header", section: "unplaced", label: "Not in an effort yet", count: unplaced.length });
+        entries.push({ kind: "header", section: "unplaced", label: frameWords().notPlaced, count: unplaced.length });
         for (const p of unplaced) if (!claimed.has(normalizeRel(p.relPath))) emitRow(p, "unplaced");
       }
     } else if (t === "earlier") {
@@ -3151,7 +3134,7 @@ export function buildRail(input: RailInput): RailModel {
         entries.push({
           kind: "header",
           section: "meta",
-          label: "Bookkeeping",
+          label: frameWords().aboutWiki,
           foldKey: SECTION_META_FOLD_KEY,
           folded: metaFolded,
           ...(forced.has(SECTION_META_FOLD_KEY) ? { forcedOpen: true } : {}),
@@ -3262,7 +3245,7 @@ export function buildRail(input: RailInput): RailModel {
   }
   if (grouped) {
     if (activityItems.length) {
-      entries.push({ kind: "header", section: "activity", label: "Activity" });
+      entries.push({ kind: "header", section: "activity", label: frameWords().activity });
       for (const item of activityItems) {
         if ("seriesKey" in item) {
           emitSeries(activitySeries.get(item.seriesKey)!.group, "activity");
@@ -3283,7 +3266,7 @@ export function buildRail(input: RailInput): RailModel {
       }
     }
     if (pinned.length) {
-      entries.push({ kind: "header", section: "pinned", label: "Pinned" });
+      entries.push({ kind: "header", section: "pinned", label: frameWords().pinned });
       for (const p of pinned) {
         // A pinned CHILD is lifted here exactly as Activity lifts one — the ★ is
         // the reader's own choice, and a row they asked to keep at hand must not
@@ -3334,7 +3317,7 @@ export function buildRail(input: RailInput): RailModel {
   const rest = split ? remainder.filter((p) => !isMetaPage(p)) : remainder;
   const meta = split ? remainder.filter((p) => isMetaPage(p)) : [];
   if (above && rest.length) {
-    entries.push({ kind: "header", section: "all", label: jump ? "Other matches" : "Other pages" });
+    entries.push({ kind: "header", section: "all", label: jump ? frameWords().otherMatches : frameWords().otherPages });
   }
 
 
@@ -3399,7 +3382,7 @@ export function buildRail(input: RailInput): RailModel {
     entries.push({
       kind: "header",
       section: "meta",
-      label: "Bookkeeping",
+      label: frameWords().aboutWiki,
       foldKey: SECTION_META_FOLD_KEY,
       folded: metaFolded,
       // Forced open by the reader being ON a bookkeeping page — the same dead

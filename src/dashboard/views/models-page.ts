@@ -123,7 +123,7 @@ export async function renderModelsPage(): Promise<string> {
     .mismatch-callout {
       margin-top: 10px; background: color-mix(in srgb, var(--status-warning) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-warning) 30%, transparent); border-radius: 8px;
-      padding: 8px 11px; font-size: 11px; color: var(--ink-warning); line-height: 1.5;
+      padding: 8px 11px; font-size: 11px; overflow-wrap: anywhere; color: var(--ink-warning); line-height: 1.5;
     }
     .mismatch-callout .mono { color: var(--ink-warning); }
 
@@ -205,7 +205,10 @@ export async function renderModelsPage(): Promise<string> {
     }
     .btn-sync:hover { border-color: var(--accent); color: var(--text-primary); }
     .btn-sync:disabled { opacity: 0.5; cursor: default; }
-    .sync-head-actions { display: flex; gap: 8px; align-items: center; }
+    .sync-head-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+    @media (max-width: 500px) {
+      .lc-head.lc-head-actions { flex-wrap: wrap; row-gap: 6px; }
+    }
     ${wholeOnPhone(".bc-fval code, .lc-wiki")}
     .sync-out {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-dim);

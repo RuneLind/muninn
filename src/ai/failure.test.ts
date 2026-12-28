@@ -283,6 +283,8 @@ describe("failureSentence", () => {
   test("a failed turn's message is known by its end, in both languages", () => {
     expect(endsWithFailureSentence(`Half an answer\n\n${FAILURE_SENTENCES.interrupted.nb}\n`)).toBe(true);
     expect(endsWithFailureSentence(FAILURE_SENTENCES.down.en)).toBe(true);
+    // Written before the sentence was changed, and still in a Slack thread.
+    expect(endsWithFailureSentence("Samtalen er for lang for modellen. Start en ny tråd, eller send en kortere melding.")).toBe(true);
     for (const profile of ["nais", "default"] as const) {
       expect(endsWithFailureSentence(failureSentence({ kind: "limit", resets: { hour: 15, minute: 0, utc: false } }, profile))).toBe(true);
     }

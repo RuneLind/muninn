@@ -128,14 +128,6 @@ export const COPY_PATH_IDLE = "⧉";
 export const COPY_PATH_OK = "✓";
 export const COPY_PATH_FAIL = "✕";
 
-/** Its accessible name at rest. Built by a FUNCTION, not written twice: the
- *  markup and the click both need it, and the click cannot read it back off the
- *  element — mid-flash the element carries the verdict-prefixed one, so a second
- *  click within the window would nest them. */
-export function copyPathAriaLabel(full: string): string {
-  return full ? `Copy this page's file path: ${full}` : "Copy this page's file path";
-}
-
 /** How long a copy button shows its verdict before going back to its label.
  *  ONE number for all THREE — the fence button and the two ⧉ Copy path buttons
  *  shipped 1600 and 1500 respectively, which is the same drift this module
@@ -164,6 +156,8 @@ export interface CopyFlashLabels {
   ariaLabel: string;
   okText?: string;
   failText?: string;
+  /** The two words a screen reader hears, where the page is not in English. */
+  said?: { ok: string; fail: string };
 }
 
 /** The revert timer PER BUTTON. A `WeakMap` rather than a field on the element
@@ -195,7 +189,7 @@ export function flashCopyResult(
   idle: CopyFlashLabels,
   timeoutMs: number = COPIED_MS,
 ): void {
-  const words = ok ? "Copied" : "Copy failed";
+  const words = ok ? (idle.said?.ok ?? "Copied") : (idle.said?.fail ?? "Copy failed");
   btn.textContent = ok ? (idle.okText ?? words) : (idle.failText ?? words);
   // The accessible name is ALWAYS the words, whatever the button shows: "✓" read
   // aloud is not a report, and this is the half a screen reader hears.

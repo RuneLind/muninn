@@ -10,6 +10,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import type { FrameWords } from "./wiki-frame-words.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 
 /** What a wiki may rename. Every field is always present once resolved. */
@@ -85,9 +86,18 @@ export function parseCullLabels(raw: unknown): { labels: CullLabels; warnings: C
 let active: CullLabels = { ...DEFAULT_CULL_LABELS };
 
 /** Adopt a wiki's resolved labels. Anything malformed falls back per field, so
- *  a payload from an older server (no `cullLabels`) leaves the defaults. */
-export function setCullLabels(raw: unknown): void {
-  active = parseCullLabels(raw).labels;
+ *  a payload from an older server (no `cullLabels`) leaves the defaults. The reader gives the words of its wiki; importing them
+ *  here would put both languages in the work board and the chat's page. */
+export function setCullLabels(raw: unknown, words?: Pick<FrameWords, "retiredToggle" | "retired" | "supersededBy">): void {
+  const { toggle, banner, marker, successor } = parseCullLabels(raw).labels;
+  const d = DEFAULT_CULL_LABELS;
+  const w = words ?? { retiredToggle: d.toggle, retired: d.banner, supersededBy: d.successor };
+  active = {
+    toggle: toggle === d.toggle ? w.retiredToggle : toggle,
+    banner: banner === d.banner ? w.retired : banner,
+    marker: marker === d.marker ? w.retired : marker,
+    successor: successor === d.successor ? w.supersededBy : successor,
+  };
 }
 
 /** The labels in force for this bundle's wiki. */

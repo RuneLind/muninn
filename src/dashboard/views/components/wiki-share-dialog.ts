@@ -298,7 +298,7 @@ export interface ShareDialogState {
 /** The breadcrumb's always-visible article action, beside 💬 Discuss. */
 export function shareArticleBtnHtml(): string {
   return (
-    '<button class="wiki-bc-share" id="' + SHARE_BTN_ID + '" ' +
+    '<button lang="en" class="wiki-bc-share" id="' + SHARE_BTN_ID + '" ' +
     'title="Turn this page into a post you can paste into Slack or an email">' +
     "📤 Share</button>"
   );

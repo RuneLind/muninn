@@ -452,6 +452,8 @@ test("on a phone the whole row question shows in the box, and Send can be presse
   for (const width of [390, 414, 430, 600]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await boxOverflow(page), `${width} px`).toBeLessThanOrEqual(0);
+    // The question fits by a little where letters are wide, so the text's own room is asked for: all but 113 px of the page.
+    expect(await input.evaluate((e) => { const s = getComputedStyle(e); return e.clientWidth - Number.parseFloat(s.paddingLeft) - Number.parseFloat(s.paddingRight); }), `${width} px: room for the text`).toBeGreaterThanOrEqual(width - 113);
     await pageCard(page).locator("[data-sel-followup-send]").click({ trial: true });
   }
   await page.setViewportSize({ width: 390, height: 844 });

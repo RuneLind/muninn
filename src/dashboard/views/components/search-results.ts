@@ -139,10 +139,9 @@ export function searchResultsStyles(): string {
     .result-chunks {
       max-height: 0;
       overflow: hidden;
-      transition: max-height 0.3s;
     }
     .result-card.expanded .result-chunks {
-      max-height: 2000px;
+      max-height: none;
     }
 
     .chunk-card {

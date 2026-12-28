@@ -9,6 +9,7 @@ import { HEALTH_LIVE_PATH, HEALTH_READY_PATH } from "../auth/zones.ts";
 import { THEME_LAB_PATH, themeLabScript } from "./views/components/theme-lab.ts";
 import { MARKED_PATH, markedFile } from "./views/components/marked-script.ts";
 import { readiness } from "./health.ts";
+import { selfCheck } from "./self-check.ts";
 import { renderDashboardPage } from "./views/page.ts";
 import { FAVICON_SVG, FAVICON_HEADERS } from "./views/favicon.ts";
 import { getDashboardBuildHash } from "./dashboard-build-hash.ts";
@@ -51,6 +52,7 @@ import { registerSyncRoutes } from "./routes/sync-routes.ts";
 import { registerClaudeUsageRoutes } from "./routes/claude-usage-routes.ts";
 import { registerPlansRoutes } from "./routes/plans-routes.ts";
 import { registerJiraRoutes } from "./routes/jira-routes.ts";
+import { registerUsageRoutes } from "./routes/usage-routes.ts";
 
 const log = getLog("dashboard", "day");
 
@@ -58,7 +60,7 @@ const log = getLog("dashboard", "day");
  * Every dashboard route, minus whatever the serving profile drops (the drop
  * list and its rationale: `./route-groups.ts`).
  *
- * The INLINE routes below (`/`, `/status`, the two health paths, the favicons, the theme
+ * The INLINE routes below (`/`, `/status`, the two health paths, the self-check, the favicons, the theme
  * lab script, marked, the build hash, `/api/attention`) are profile-independent and always present —
  * they are the instance itself, not a feature. So is the `/chat` slice, which
  * is mounted separately in `src/index.ts` and is therefore not filterable here
@@ -126,6 +128,12 @@ export function createDashboardRoutes(config: Config): Hono {
   app.get(HEALTH_READY_PATH, async (c) => {
     const result = await readiness();
     return c.json(result, result.ready ? 200 : 503);
+  });
+
+  // The self-check: on every profile, admin by the zone model's default deny.
+  // 200 either way: the body's `ok` is the verdict, and no probe may key on it.
+  app.get("/api/self-check", async (c) => {
+    return c.json(await selfCheck(config), 200, { "Cache-Control": "no-store" });
   });
 
   // Brand favicon. Both paths serve the same SVG — browsers auto-fetch
@@ -208,6 +216,7 @@ export function createDashboardRoutes(config: Config): Hono {
     ["claude-usage", (a) => registerClaudeUsageRoutes(a, config)],
     ["plans", (a) => registerPlansRoutes(a, config)],
     ["jira", (a) => registerJiraRoutes(a, config)],
+    ["usage", (a) => registerUsageRoutes(a, config)],
   ] as const satisfies readonly (readonly [RouteGroup, (a: Hono) => void])[];
 
   // Exhaustiveness tie: a group named in `ROUTE_GROUPS` but never registered

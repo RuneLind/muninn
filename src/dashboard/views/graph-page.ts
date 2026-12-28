@@ -64,12 +64,19 @@ export async function renderGraphPage(): Promise<string> {
       z-index: 5;
       font-size: 13px;
     }
-    .graph-controls h3 {
+    .graph-controls summary {
       font-size: 13px;
       font-weight: 600;
       color: var(--text-primary);
-      margin-bottom: 12px;
+      cursor: pointer;
+      padding: 16px 16px 12px;
+      margin: -16px -16px 0;
+      outline-offset: -2px; /* or the box cuts it */
     }
+    .graph-controls:not([open]) { width: auto; max-width: calc(100% - 32px); padding: 0; }
+    .graph-controls:not([open]) summary { padding: 10px 14px; margin: 0; overflow-wrap: anywhere; }
+    .graph-controls[open] #controls-say { display: none; }
+    #controls-say { color: var(--text-muted); font-weight: 400; }
     .control-group {
       margin-bottom: 12px;
     }
@@ -237,8 +244,8 @@ export async function renderGraphPage(): Promise<string> {
 
     <div id="graph-canvas"></div>
 
-    <div class="graph-controls">
-      <h3>Controls</h3>
+    <details class="graph-controls" id="graph-controls" open>
+      <summary>Controls <span id="controls-say"></span></summary>
       <div class="control-group">
         <label>Collection</label>
         <select id="collection-select" style="width:100%;padding:6px 10px;border-radius:8px;border:1px solid var(--border-primary);background:var(--bg-surface);color:var(--text-primary);font-size:12px;outline:none;">
@@ -280,7 +287,7 @@ export async function renderGraphPage(): Promise<string> {
         </div>
         <div class="category-chips" id="cat-chips"></div>
       </div>
-    </div>
+    </details>
 
     <div class="graph-stats" id="stats"></div>
 
@@ -416,6 +423,13 @@ export async function renderGraphPage(): Promise<string> {
     const typeAuthorBtn = document.getElementById('type-author');
     const similarityControls = document.getElementById('similarity-controls');
     const topkControls = document.getElementById('topk-controls');
+    // Open they lie over the middle of a phone's graph.
+    if (matchMedia('(max-width: 700px)').matches) document.getElementById('graph-controls').open = false;
+    // Folded they say what one looks at, and whether a filter is on.
+    function sayControls() {
+      const fewer = searchInput.value.trim() || edgeFilter !== 'all' || catChipsEl.querySelector('.inactive');
+      document.getElementById('controls-say').textContent = '· ' + selectedCollection() + (fewer ? ' · filtered' : '');
+    }
     const graphTypeGroup = document.getElementById('graph-type-group');
     const edgeTypeGroup = document.getElementById('edge-type-group');
     const edgeAllBtn = document.getElementById('edge-all');
@@ -549,6 +563,7 @@ export async function renderGraphPage(): Promise<string> {
         s += ' &middot; <span>' + communityData.length + '</span> communities: ' + names.join(', ');
       }
       statsEl.innerHTML = s;
+      sayControls();
     }
 
     function getNeighborData(nodeId) {
@@ -630,6 +645,7 @@ export async function renderGraphPage(): Promise<string> {
         if (searchInput.value) {
           searchInput.value = '';
           searchMatches = null;
+          sayControls();
         }
       }
     });
@@ -966,6 +982,7 @@ export async function renderGraphPage(): Promise<string> {
           return terms.every(t => text.includes(t));
         }));
       }
+      sayControls();
     });
 
     const modeCatBtn = document.getElementById('mode-category');

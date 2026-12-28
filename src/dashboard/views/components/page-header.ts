@@ -52,7 +52,7 @@ export function pageHeaderStyles(): string {
     }
     .pghdr-help-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
     .pghdr-help-btn[aria-expanded="true"] { color: var(--accent-light); border-color: var(--accent); }
-    .pghdr-meta { font-size: 12px; color: var(--text-dim); }
+    .pghdr-meta { min-width: 0; overflow-wrap: anywhere; font-size: 12px; color: var(--text-dim); }
     .pghdr-help {
       background: var(--bg-panel); border: 1px solid var(--border-primary);
       border-radius: 10px; padding: 12px 16px; margin: 10px 0 4px;

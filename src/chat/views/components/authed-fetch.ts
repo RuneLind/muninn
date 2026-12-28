@@ -135,6 +135,7 @@
 
 import type { IdentityProvider } from "../../../auth/introspect.ts";
 import { LOGIN_URL_HINT } from "../../../auth/zones.ts";
+import { say } from "./chat-texts.ts";
 
 /** At most one automatic reload per this window, across all three channels. */
 export const RELOAD_WINDOW_MS = 60_000;
@@ -278,7 +279,7 @@ export function authedFetchScript(initialProvider: IdentityProvider | null = nul
       'position:fixed;top:0;left:0;right:0;z-index:99999;padding:8px 14px;' +
       'background:#dc2626;color:#fff;font:600 13px/1.4 ui-sans-serif,system-ui,sans-serif;' +
       'text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-    banner.textContent = 'Your session expired — reload the page to sign in again.';
+    banner.textContent = ${say("sessionExpired")};
     document.body.appendChild(banner);
     restackNotices();
   }

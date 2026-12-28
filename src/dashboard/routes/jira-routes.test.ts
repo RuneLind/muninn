@@ -22,8 +22,9 @@
  * of the suite imports transitively.
  */
 
-import { test, expect, describe, mock, beforeEach } from "bun:test";
+import { test, expect, describe, mock, beforeEach, spyOn } from "bun:test";
 import { Hono } from "hono";
+import * as connectors from "../../db/connectors.ts";
 
 // ── Mocks, all installed BEFORE the route module is imported ─────────────────
 
@@ -772,6 +773,30 @@ describe("POST /api/jira/draft/from-thread", () => {
     // into a search, so `retrieval_question` says the same thing.
     expect(view.notes).toBe("fra samtale: medlemskap-uttrekk");
     expect(view.retrievalQuestion).toBe("fra samtale: medlemskap-uttrekk");
+  });
+
+  test("a model that cannot run here is refused with the chat's sentence, before a turn, a row or a probe", async () => {
+    const profile = process.env.MUNINN_PROFILE;
+    process.env.MUNINN_PROFILE = "nais";
+    const row = (connectorType: string) => ({ id: "c1", name: "Gammel", connectorType }) as never;
+    const spies = [spyOn(connectors, "getConnector").mockResolvedValue(row("claude-cli")), spyOn(connectors, "listConnectors").mockResolvedValue([row("openai-compat")])];
+    try {
+      threads.set(THREAD_ID, { ...THREAD, connectorId: "c1" });
+      const probed = mcpProbes;
+      const res = await post({ threadId: THREAD_ID, template: "bug", depth: "skisse" });
+      expect([res.status, await res.json()]).toEqual([400, {
+        error: "Modellen Gammel kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.",
+        code: "connector_unavailable",
+      }]);
+      expect([rows.size, threadTurns.length, mcpProbes - probed]).toEqual([0, 0, 0]);
+      spies[0]!.mockResolvedValue(row("openai-compat"));
+      expect((await post({ threadId: THREAD_ID, template: "bug", depth: "skisse" })).status).toBe(200);
+      await new Promise((r) => setTimeout(r, 40));
+    } finally {
+      for (const s of spies) s.mockRestore();
+      if (profile === undefined) delete process.env.MUNINN_PROFILE;
+      else process.env.MUNINN_PROFILE = profile;
+    }
   });
 
   test("the hit set is seeded from the THREAD's citations, conversation-used first", async () => {

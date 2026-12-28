@@ -113,7 +113,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
     .run-bot { ${MARK} min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: 11px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink-accent); }
     /* Truthful backend + model that actually ran (connector · model). */
-    .run-conn { font-size: 11px; color: var(--text-muted); }
+    .run-conn { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
     .run-conn code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-secondary); }
 
     .run-bar-track { height: 4px; border-radius: 3px; background: var(--bg-surface); overflow: hidden; position: relative; }
