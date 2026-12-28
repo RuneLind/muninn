@@ -97,6 +97,8 @@ export interface PageOptions {
   url?: string;
   storage?: Record<string, string>;
   session?: Record<string, string>;
+  /** The browser refuses the page its sessionStorage. */
+  noSession?: boolean;
   /** What `/api/users` lists. */
   users?: { userId: string; username: string }[];
   /** An answer of the test's own in place of the server's; "hang" never answers,
@@ -124,6 +126,11 @@ export async function openPage(opts: PageOptions = {}) {
   if (opened === script) throw new Error("the page's conversations are declared in another way: fix this hook");
   for (const [k, v] of Object.entries(opts.storage ?? {})) win.localStorage.setItem(k, v);
   for (const [k, v] of Object.entries(opts.session ?? {})) win.sessionStorage.setItem(k, v);
+  if (opts.noSession) {
+    const denied = (): never => { throw new DOMException("denied", "SecurityError"); };
+    // `fs` is read by the header's own script, which a browser runs apart from the page's.
+    Object.defineProperty(win, "sessionStorage", { value: { getItem: (k: string) => (k === "fs" ? null : denied()), setItem: denied, removeItem: denied } });
+  }
   Object.defineProperty(win.location, "reload", { value: () => void page.reloads++ });
 
   const app = new Hono();
@@ -214,6 +221,7 @@ export async function openPage(opts: PageOptions = {}) {
     /** Times the page has asked to be loaded again. */
     reloads: 0,
     storage: win.localStorage,
+    session: () => Object.fromEntries(Object.entries({ ...win.sessionStorage })) as Record<string, string>,
     $: (s: string) => win.document.querySelector(s) as unknown as HTMLElement | null,
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */

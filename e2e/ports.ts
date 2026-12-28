@@ -541,6 +541,8 @@ export const E2E_PORTS = {
   "chat-ordinary-user": 3511,
   "chat-ordinary-user/nais": 3512,
   "chat-ordinary-user/fake": 3513,
+  // A proxy in front of the first, which resets and cuts connections.
+  "chat-ordinary-user/proxy": 3514,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

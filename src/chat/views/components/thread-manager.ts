@@ -528,6 +528,7 @@ export function threadManagerScript(): string {
     var unsent = unsentMessages;
     unsentMessages = [];
     unsent.forEach(returnUnsent);
+    returnKeptSends(threadId);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of

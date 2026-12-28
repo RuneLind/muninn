@@ -10,6 +10,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
+import net from "node:net";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
+import { LOGIN_URL_HINT } from "../src/auth/zones.ts";
 import { startSourceModel, type SourceModel } from "../src/test/fake-source-model.ts";
 import { LIBRARY, LIBRARY_TOOL, LOANS, ROOMS, writeLibrary } from "../src/test/library-wiki.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
@@ -279,6 +281,120 @@ test("a message whose answer is lost: back in the box when the server never got 
   await expect(page.locator(".msg-user")).toHaveCount(1);
   await expect(page.locator("#chatInput")).toHaveValue("");
   await expect(page.locator("#chatTransientError")).toHaveCount(0);
+});
+
+/** In front of the server: `onSend` decides, for each POST of a message, what becomes of its connection. */
+async function startProxy(onSend: (n: number, connection: { reused: boolean; reset: () => void; resetWhenAnswered: () => void; networkGone: () => void }) => void) {
+  const open = new Set<net.Socket>();
+  const proxy = { sends: 0, down: false, cut: () => { for (const s of open) s.resetAndDestroy(); }, close: () => { proxy.cut(); listener.close(); } };
+  const listener = net.createServer((client) => {
+    if (proxy.down) return void client.resetAndDestroy();
+    open.add(client);
+    let requests = 0;
+    let swallow = false;
+    const server = net.connect(Number(new URL(BASE).port), "127.0.0.1");
+    for (const s of [client, server]) s.on("error", () => {});
+    client.on("close", () => { open.delete(client); setTimeout(() => server.destroy(), 2000); });
+    server.on("close", () => client.destroy());
+    server.on("data", (d) => { if (swallow) client.resetAndDestroy(); else if (!client.destroyed) client.write(d); });
+    client.on("data", (d) => {
+      const head = d.toString("latin1");
+      if (/^(GET|POST|PUT|PATCH) /.test(head)) requests++;
+      server.write(d);
+      if (/^POST \/chat\/conversations\/[^/ ]+\/messages /.test(head)) {
+        // The request has gone on to the server by then.
+        const reset = () => { swallow = true; setTimeout(() => client.resetAndDestroy(), 50); };
+        const networkGone = () => { proxy.down = true; for (const s of open) if (s !== client) s.resetAndDestroy(); reset(); };
+        onSend(++proxy.sends, { reused: requests > 1, reset, resetWhenAnswered: () => { swallow = true; }, networkGone });
+      }
+    });
+  });
+  const port = e2ePort("chat-ordinary-user/proxy");
+  await assertPortFree(port);
+  await new Promise<void>((r) => listener.listen(port, "127.0.0.1", r));
+  return { proxy, base: `http://127.0.0.1:${port}` };
+}
+const saidIn = async (thread: string) => (await sql!`SELECT role FROM messages WHERE thread_id = ${thread} ORDER BY created_at, role DESC`).map((r) => r.role as string);
+
+for (const when of ["before it has an answer", "when the answer is on its way"] as const) {
+  test(`the connection is reset ${when}, and the browser sends the message again by itself: one question, one answer`, async ({ page }) => {
+    const reused: boolean[] = [];
+    const { proxy, base } = await startProxy((n, c) => {
+      reused.push(c.reused);
+      if (n === 1) c[when === "before it has an answer" ? "reset" : "resetWhenAnswered"]();
+    });
+    try {
+      const thread = await newThread("to ganger");
+      await open(page, thread, base);
+      await ask(page, ROOMS.question);
+      await expect(page.locator(".msg-bot")).toContainText("A room is free");
+      await expect.poll(() => saidIn(thread)).toEqual(["user", "assistant"]);
+      // The browser's own second try, or this shows nothing.
+      expect([proxy.sends, reused[0]]).toEqual([2, true]);
+      await page.waitForTimeout(500);
+      expect(await saidIn(thread)).toEqual(["user", "assistant"]);
+      await expect(page.locator(".msg-user")).toHaveCount(1);
+      await expect(page.locator(".msg-bot")).toHaveCount(1);
+      await expect(page.locator("#chatInput")).toHaveValue("");
+    } finally {
+      proxy.close();
+    }
+  });
+}
+
+test("the network is gone for a second: the page looks again, and finds the message", async ({ page }) => {
+  const { proxy, base } = await startProxy((_, c) => {
+    c.networkGone();
+    setTimeout(() => { proxy.down = false; }, 1000);
+  });
+  try {
+    await open(page, await newThread("ett sekund"), base);
+    await ask(page, ROOMS.question);
+    await expect(page.locator("#chatStatus")).toHaveText("Sending...");
+    await expect(page.locator(".msg-bot")).toContainText("A room is free");
+    await expect(page.locator(".msg-user")).toHaveCount(1);
+    await expect(page.locator("#chatInput")).toHaveValue("");
+    await expect(page.locator("#chatTransientError")).toHaveCount(0);
+  } finally {
+    proxy.close();
+  }
+});
+
+test("the network is gone for longer: the text comes back, and goes when the thread shows the message", async ({ page }) => {
+  const { proxy, base } = await startProxy((_, c) => c.networkGone());
+  try {
+    await open(page, await newThread("lenge"), base);
+    await ask(page, ROOMS.question);
+    await expect(page.locator("#chatInput")).toHaveValue(ROOMS.question);
+    await expect(page.locator("#chatTransientError")).toContainText("may not have been sent");
+    await expect(page.locator("#chatStatus")).toHaveText("");
+    proxy.down = false;
+    await expect(page.locator(".msg-bot")).toContainText("A room is free");
+    await expect(page.locator(".msg-user")).toHaveCount(1);
+    await expect(page.locator("#chatInput")).toHaveValue("");
+    await expect(page.locator("#chatTransientError")).toHaveCount(0);
+  } finally {
+    proxy.close();
+  }
+});
+
+test("the login has run out: the page is loaded again, with the text in the box and not sent", async ({ page }) => {
+  const thread = await newThread("utlogget");
+  await open(page, thread);
+  await page.route("**/chat/conversations/*/messages", (r) => (r.request().method() === "POST" ? r.fulfill({ status: 401, json: { error: "unauthenticated", mode: "entra", loginUrl: LOGIN_URL_HINT } }) : r.fallback()));
+  const loaded = page.waitForEvent("load");
+  await ask(page, ROOMS.question);
+  await loaded;
+  await expect(page.locator("#chatRefusal")).toHaveText("Meldingen ble ikke sendt.");
+  await expect(page.locator("#chatInput")).toHaveValue(ROOMS.question);
+  await page.waitForTimeout(300);
+  expect(await saidIn(thread)).toEqual([]);
+
+  await page.unroute("**/chat/conversations/*/messages");
+  await page.reload();
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  await page.waitForTimeout(300);
+  await expect(page.locator("#chatInput")).toHaveValue("");
 });
 
 test("a turn that failed says so in Norwegian", async ({ page }) => {

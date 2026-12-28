@@ -96,6 +96,9 @@ export const CHAT_TEXTS = {
     nb: "Nye svar vises ikke automatisk akkurat nå. Du er fortsatt logget inn. Last siden på nytt for å prøve igjen.",
   },
 
+  /** While the page looks for a message whose answer was lost. */
+  sending: { en: "Sending...", nb: "Sender ..." },
+
   // A message that was not sent, and a thread that was not read.
   notSent: { en: "The message was not sent.", nb: "Meldingen ble ikke sendt." },
   notSentWhy: { en: "The message was not sent: {0}.", nb: "Meldingen ble ikke sendt: {0}." },

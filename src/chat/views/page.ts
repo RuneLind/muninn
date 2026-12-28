@@ -16,6 +16,7 @@ import { jiraEntryScript } from "./components/jira-entry.ts";
 import { jiraEntryClientScript } from "./components/jira-entry-client.ts";
 import { jiraCardScript } from "./components/jira-card.ts";
 import { jiraCardClientScript } from "./components/jira-card-client.ts";
+import { keptSendsScript } from "./components/kept-sends.ts";
 import { connectorSelectorScript } from "./components/connector-selector.ts";
 import { researchCardScript } from "./components/research-card.ts";
 import { threadManagerScript } from "./components/thread-manager.ts";
@@ -28,7 +29,7 @@ import { sourceChecksScript, sourceCheckStyles, sourceCheckTextScript } from "./
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import { resolveServingProfile } from "../../config.ts";
 import { droppedRouteGroups } from "../../dashboard/route-groups.ts";
-import { decideZone } from "../../auth/zones.ts";
+import { decideZone, LOGIN_URL_HINT } from "../../auth/zones.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { startExamplesScript } from "./components/start-question.ts";
@@ -762,6 +763,9 @@ const chatScript = (plain: boolean) => `
   // ── Thread manager functions (from thread-manager.ts) ──
   ${threadManagerScript()}
 
+  // ── What was sent and has no outcome yet (from kept-sends.ts) ──
+  ${keptSendsScript()}
+
   // ── The example buttons of an empty chat (from start-question.ts) ──
   ${startExamplesScript()}
 
@@ -986,6 +990,7 @@ const chatScript = (plain: boolean) => `
       var conv = conversations[event.conversationId];
       if (conv) {
         noteLiveMessage(conv, event.message);
+        messagesArrived([event.message.id]);
         if (event.message.sender === 'bot') {
           setTurnText(conv, event.message.threadId, event.message.turnId, '');
           stripTurn(event.message.turnId, true);
@@ -1316,6 +1321,7 @@ const chatScript = (plain: boolean) => `
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
     var send = { text: chatInput.value, caret: chatInput.selectionStart, seq: ++sendSeq, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    dropKeptSends(refusedSends.map(function(r) { return r.messageId; }));
     refusedSends = [];
     showInputRefusal();
     chatInput.value = '';
@@ -1331,7 +1337,16 @@ const chatScript = (plain: boolean) => `
   }
 
   async function postMessage(send) {
-    var payload = { text: send.text.trim(), threadId: send.threadId, messageId: newMessageId() };
+    send.messageId = newMessageId();
+    keepSend(send);
+    await deliver(send);
+    // The page is loaded again now, or by the reader: the box alone does not hold the text.
+    if (send.loginExpired) keepSend(send, true);
+    else dropKeptSends([send.messageId]);
+  }
+
+  async function deliver(send) {
+    var payload = { text: send.text.trim(), threadId: send.threadId, messageId: send.messageId };
     if (pendingConnector) {
       payload.connector = pendingConnector;
       pendingConnector = null;
@@ -1351,6 +1366,7 @@ const chatScript = (plain: boolean) => `
         errBody = await refusalOf(sendRes);
       } else errBody = { error: ${say("whyRestarted")}, ours: true };
     }
+    send.loginExpired = !!sendRes && sendRes.status === 401 && !!errBody && errBody.loginUrl === ${JSON.stringify(LOGIN_URL_HINT)};
     // The scanner stopped the text (input-scan.ts), in any kind of thread:
     // nothing was stored, and the box is the only place the text still is.
     if (isInputRefusal(errBody)) {
@@ -1363,15 +1379,17 @@ const chatScript = (plain: boolean) => `
     // An ordinary message: back in the box of its own thread, unless the server has it.
     if (!(send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
       var refused = sendRes && (sendRes.status < 500 || (sendRes.status === 503 && errBody && errBody.error));
-      var arrived = refused ? false : await hasArrived(send, payload.messageId);
+      var arrived = refused ? false : await hasArrived(send);
       if (arrived) {
         if (activeThreadId === send.threadId) catchUpThread();
         return;
       }
       var said = errBody && errBody.error && refused ? notSentBecause(errBody)
         : refused || (arrived === false && sendRes && sendRes.status === 500) ? ${say("notSent")} : ${say("perhapsNotSent")};
-      if (activeThreadId === send.threadId) showChatTransientError(said);
-      else {
+      if (activeThreadId === send.threadId) {
+        showChatTransientError(said);
+        document.getElementById('chatTransientError').dataset.message = send.messageId;
+      } else {
         send.error = said;
         send.errorLang = document.documentElement.lang;
       }
@@ -1419,22 +1437,54 @@ const chatScript = (plain: boolean) => `
     });
   }
 
-  /** Has the server the message, though its answer was lost? Null when it cannot be asked. Two
+  /** Has the server the message, though its answer was lost? Null when the last look failed. Two
    *  looks: the row can come after the answer, and the server may still be at work on the request. */
-  async function hasArrived(send, messageId) {
-    function isIt(m) { return m.id === messageId; }
-    for (var look = 0; look < 2; look++) {
-      if (look) await new Promise(function(r) { setTimeout(r, 1500); });
+  async function hasArrived(send) {
+    function isIt(m) { return m.id === send.messageId; }
+    function isHere() {
       var conv = conversations[send.convId];
-      if (conv && conv.messages.some(isIt)) return true;
-      try {
+      return !!messageNode(send.messageId) || (!!conv && conv.messages.some(isIt));
+    }
+    showSending(send, true);
+    var arrived = null;
+    for (var look = 0; look < 2 && !arrived; look++) {
+      if (look) await new Promise(function(r) { setTimeout(r, 1500); });
+      arrived = isHere() || null;
+      if (!arrived) try {
         var res = await authedFetch('/chat/conversations/' + send.convId + '/messages?thread=' + encodeURIComponent(send.threadId),
           { signal: AbortSignal.timeout(5000) });
-        if (!res.ok) return null;
-        if ((await res.json()).messages.some(isIt)) return true;
-      } catch { return null; }
+        if (res.ok) arrived = (await res.json()).messages.some(isIt);
+      } catch {}
     }
-    return false;
+    arrived = isHere() || arrived;  // it can have come live meanwhile
+    showSending(send, false);
+    return arrived;
+  }
+
+  /** The dots and the status of a turn, until the server's own status of it takes their place. */
+  function showSending(send, on) {
+    var conv = conversations[send.convId];
+    if (!conv) return;
+    var now = runningTurns(send.convId, send.threadId)[send.messageId];
+    if (on ? now : now !== ${say("sending")}) return;
+    setTurnStatus(conv, send.threadId, send.messageId, on ? ${say("sending")} : '');
+    if (send.convId === activeConvId && send.threadId === activeThreadId) showThreadStatus(threadStatusOf(send.convId, send.threadId));
+  }
+
+  /** Messages the server has: one that was given back all the same is not to be sent again. */
+  function messagesArrived(ids) {
+    dropKeptSends(ids);
+    function isHere(send) { return ids.includes(send.messageId); }
+    unsentMessages = unsentMessages.filter(function(send) { return !isHere(send); });
+    var notice = document.getElementById('chatTransientError');
+    if (notice && ids.includes(notice.dataset.message)) clearChatTransientError();
+    if (!refusedSends.some(isHere)) return;
+    if (chatInput.value === refusedBlock(refusedSends)) {
+      refusedSends = refusedSends.filter(function(send) { return !isHere(send); });
+      chatInput.value = refusedBlock(refusedSends);
+      sizeChatInput();
+    } else refusedSends.filter(isHere).forEach(function(send) { send.error = null; });
+    showInputRefusal();
   }
 
   async function postTo(convId, payload) {
@@ -1553,7 +1603,10 @@ const chatScript = (plain: boolean) => `
       el.id = 'chatTransientError';
       el.className = 'chat-transient-error';
       el.setAttribute('role', 'alert');
-    } else delete el.dataset.stale;  // a new notice: the read that is out leaves it
+    } else {
+      delete el.dataset.stale;  // a new notice: the read that is out leaves it
+      delete el.dataset.message;
+    }
     el.textContent = message;
     catchUpErrorShown = false;
     chatMessages.appendChild(el);
@@ -1772,6 +1825,7 @@ const chatScript = (plain: boolean) => `
       }
     }
 
+    messagesArrived(msgs.map(function(m) { return m.id; }));
     if (!opening) {
       // A turn can have ended while the connection was down: a question in the read whose turn does not run.
       var now = runningTurns(activeConvId, threadId);

@@ -17,7 +17,7 @@ import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getTh
 import { listConnectors, getConnector, type Connector } from "../db/connectors.ts";
 import { getUsersSummary } from "../db/stats.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
-import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
+import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById, getMessagePlace } from "../db/messages.ts";
 import { upsertFeedback, deleteFeedback } from "../db/message-feedback.ts";
 import { hivemindManager } from "../hivemind/manager.ts";
 import { parsePeerThreadName } from "../hivemind/router.ts";
@@ -133,6 +133,9 @@ async function wikiThreadRead(
 
 /** The page shows a thread's model by its name. */
 const threadFor = (c: Context, thread: Thread) => told(sessionRole(c), thread, "connectorType", "connectorModel");
+
+/** The id of each message whose turn has not ended, and whose it is (`takeMessageId`). */
+const messagesOnTheirWay = new Map<string, string>();
 
 /**
  * Creates the chat Hono sub-router.
@@ -745,6 +748,30 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
   }
 
   /**
+   * The id a message is stored under: the page's own, so that it can find a message whose answer it lost.
+   * `repeat` when the sender's message with that id is on its way or stored: Chrome sends a POST again by
+   * itself. One that another user's or thread's message has is not used, and nothing says so.
+   */
+  async function takeMessageId(given: unknown, userId: string, botName: string, threadId: string | undefined): Promise<{ repeat: true } | { repeat: false; id?: string }> {
+    if (typeof given !== "string" || !isValidUuid(given)) return { repeat: false };
+    const id = given.toLowerCase();
+    const place = (p: { userId: string; botName: string; threadId?: string | null }) => JSON.stringify([p.userId, p.botName, p.threadId?.toLowerCase() ?? null]);
+    const own = place({ userId, botName, threadId });
+    const first = messagesOnTheirWay.get(id);
+    if (first) return first === own ? { repeat: true } : { repeat: false };
+    // Before the look at the rows, so that of two at the same time one is the first.
+    messagesOnTheirWay.set(id, own);
+    let free = false;
+    try {
+      const row = await getMessagePlace(id);
+      free = !row;
+      return !row ? { repeat: false, id } : row.role === "user" && place(row) === own ? { repeat: true } : { repeat: false };
+    } finally {
+      if (!free) messagesOnTheirWay.delete(id);
+    }
+  }
+
+  /**
    * Starts a turn and returns: the answer comes via WebSocket, and so does the word that it failed.
    * `stored` says whether the question got its row, as soon as that is known; it never rejects.
    */
@@ -752,7 +779,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     c: Context,
     bot: BotConfig,
     conversationId: string,
-    body: { text: string; threadId?: string; skipExtractions?: boolean; messageId?: unknown },
+    body: { text: string; threadId?: string; skipExtractions?: boolean; questionId?: string },
     threadConnector: Connector | null,
     connectorOverride?: "copilot-sdk" | "claude-cli",
   ): Promise<{ stored: Promise<boolean> }> {
@@ -765,8 +792,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
     const stored = Promise.withResolvers<boolean>();
     processChatMessage(conversationId, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions, {
-      // The page's own, so that it can find a message whose answer it lost.
-      ...(typeof body.messageId === "string" && isValidUuid(body.messageId) ? { questionId: body.messageId.toLowerCase() } : {}),
+      ...(body.questionId ? { questionId: body.questionId } : {}),
       onQuestionStored: () => stored.resolve(true),
     }).catch((err) => {
       log.error("Error processing message: {error}", { error: loggedError(err) });
@@ -780,7 +806,10 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         unstored: true,
         threadId: body.threadId ?? null,
       });
-    }).finally(() => stored.resolve(false)); // The turn is over: too late for a row.
+    }).finally(() => {
+      if (body.questionId) messagesOnTheirWay.delete(body.questionId);
+      stored.resolve(false); // The turn is over: too late for a row.
+    });
     return { stored: stored.promise };
   }
 
@@ -910,6 +939,10 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const refusedConnector = await refuseTurn(c, bot, threadConnector ?? (connectorOverride ? { name: connectorOverride, connectorType: connectorOverride } : null));
     if (refusedConnector) return refusedConnector;
 
+    // After every refusal, and before the first write.
+    const taken = await takeMessageId(body.messageId, conversation.userId, conversation.botName, body.threadId);
+    if (taken.repeat) return c.json({ status: "processing" }, 202);
+
     // Phase 5: advance the dev_run's research_stage from the analysis-phase
     // prompt markers so the chat can drive affordance visibility off run state
     // (not a positional reply counter). Awaited (it's a single fast UPDATE) so the
@@ -929,7 +962,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       }
     }
 
-    await startTurn(c, bot, id, body, threadConnector, connectorOverride);
+    await startTurn(c, bot, id, { text: body.text, threadId: body.threadId, skipExtractions: body.skipExtractions, questionId: taken.id }, threadConnector, connectorOverride);
     return c.json({ status: "processing" }, 202);
   });
 
