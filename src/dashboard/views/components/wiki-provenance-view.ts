@@ -44,6 +44,7 @@ import {
 import { escHtml as esc } from "./escape.ts";
 import { fmtCost } from "./fmt-cost.ts";
 import { frameWords } from "./wiki-frame-words.ts";
+import type { ListState } from "./wiki-refresh.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
 import { relationsCount } from "../../../wiki/trackers/types.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
@@ -1234,7 +1235,7 @@ export function sessionCopyAriaLabel(id: string): string {
 }
 
 /** The rail's empty state — what `#wikiList` says when no page matches. */
-export const listEmptyHtml = (emptyWiki = false): string => `<div class="wiki-conn-empty">${frameWords().noMatch(emptyWiki)}</div>`;
+export const listEmptyHtml = (pages: ListState = "some"): string => `<div class="wiki-conn-empty">${frameWords().noMatch(pages)}</div>`;
 
 /**
  * Compose the rail: the page rows, or the empty state when there are none.
@@ -1249,6 +1250,6 @@ export const listEmptyHtml = (emptyWiki = false): string => `<div class="wiki-co
  * the filter. `emptyExtra` rides BELOW that answer and only with it (the
  * retired pages' reveal control).
  */
-export function railListHtml(pagesHtml: string, emptyExtra = "", emptyWiki = false): string {
-  return pagesHtml || listEmptyHtml(emptyWiki) + emptyExtra;
+export function railListHtml(pagesHtml: string, emptyExtra = "", pages: ListState = "some"): string {
+  return pagesHtml || listEmptyHtml(pages) + emptyExtra;
 }

@@ -131,16 +131,32 @@ describe("the words of the frame", () => {
     expect([1, 2].map((n) => historicPillLabel(n, "en"))).toEqual(["↻ 1 historic", "↻ 2 historic"]);
   });
 
-  test("an empty wiki has no pages yet; a filter without a hit fits none", () => {
+  test("a list with nothing to show says that the wiki has no pages only when that is known", () => {
     const page = globalThis as { __WIKI_LANGUAGE__?: string };
-    const said = () => [railListHtml("", "", true), railListHtml("", "", false)].map((x) => x.replace(/<[^>]+>/g, ""));
-    expect(said()).toEqual(["No pages match.", "No pages match."]);
+    const STATES = ["some", "empty", "loading", "failed", "starting"] as const;
+    const said = () => STATES.map((x) => [railListHtml("", "", x).replace(/<[^>]+>/g, ""), frameWords().timelineNone(x)]);
+    expect(said()).toEqual(STATES.map(() => ["No pages match.", "No dated pages match the current filters."]));
     page.__WIKI_LANGUAGE__ = "no";
     try {
-      expect(said()).toEqual(["Wikien har ingen sider ennå.", "Ingen sider passer."]);
-      expect([no.timelineNone(true), no.timelineNone(false)]).toEqual(["Wikien har ingen sider ennå.", "Ingen sider med dato passer med filtrene."]);
+      const both = (x: string) => [x, x];
+      expect(said()).toEqual([
+        ["Ingen sider passer.", "Ingen sider med dato passer med filtrene."],
+        both("Wikien har ingen sider ennå."), both("Henter sidene …"), both("Kunne ikke hente sidene."), both("Wikien blir hentet nå. Noen sider kan mangle."),
+      ]);
     } finally {
       delete page.__WIKI_LANGUAGE__;
+    }
+  });
+
+  test("a page's role in an effort has the built-in word, also where the wiki has its own for the type", () => {
+    const page = globalThis as { __WIKI_TYPE_LABELS__?: Record<string, string> };
+    page.__WIKI_TYPE_LABELS__ = { report: "Zqrapporter" };
+    try {
+      expect(["report", "Plan", "analysis", "zq"].map(no.roleWord)).toEqual(["rapport", "plan", "analyse", "zq"]);
+      expect(no.role(no.roleWord("report"), false)).toContain("rapport");
+      expect(["report", "Plan"].map(en.roleWord)).toEqual(["report", "Plan"]);
+    } finally {
+      delete page.__WIKI_TYPE_LABELS__;
     }
   });
 

@@ -10,6 +10,7 @@ import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
 import { ISSUE_STATUS_EN } from "./wiki-issue-status.ts";
 import { railLanguage } from "./wiki-reader-language.ts";
+import type { ListState } from "./wiki-refresh.ts";
 import { startBoxWords } from "./wiki-start-box-model.ts";
 
 const t = <T>(en: T, no: T): Record<QuestionLanguage, T> => ({ en, no });
@@ -61,7 +62,10 @@ const graphFailedNo = (said: string, why: string): string =>
   /relates to that issue$|^HTTP 400\b.* is not a .* key$/.test(why)
     ? "Ingen sider i wikien handler om denne saken. Se om saksnummeret er riktig."
     : /no wiki page for/.test(why) ? "Denne siden finnes ikke i wikien." : failed("Grafen kan ikke vises. Prøv igjen om litt.")(said, why);
-const EMPTY_NO = "Wikien har ingen sider ennå.";
+const [LOADING_PAGES_NO, NO_PAGES_CAME_NO, COPYING_NO] = ["Henter sidene …", "Kunne ikke hente sidene.", "Wikien blir hentet nå. Noen sider kan mangle."];
+/** What a list with nothing in it says; `filtered` when the wiki has pages. */
+const nothingNo = (filtered: string) => (pages: ListState): string =>
+  ({ some: filtered, empty: "Wikien har ingen sider ennå.", loading: LOADING_PAGES_NO, failed: NO_PAGES_CAME_NO, starting: COPYING_NO })[pages];
 
 const RELATIONS_NO: Readonly<Record<string, string>> = {
   stamped: "registrert", declared: "oppgitt", "created here": "opprettet her", title: "tittel", "file name": "filnavn", link: "lenke", tag: "stikkord", mention: "nevnt",
@@ -156,7 +160,7 @@ const WORDS = {
   hubHeadAll: t("Top pages by connections", "Sider med flest lenker"),
   hubNone: t("No linked pages yet — this wiki has no resolvable internal links.", "Ingen sider er lenket til ennå."),
   hubLinks: t((n: number) => `${n} pages link here`, (n) => `${sider(n)} lenker hit`),
-  timelineNone: t((_empty: boolean) => "No dated pages match the current filters.", (empty) => (empty ? EMPTY_NO : "Ingen sider med dato passer med filtrene.")),
+  timelineNone: t((_pages: ListState) => "No dated pages match the current filters.", nothingNo("Ingen sider med dato passer med filtrene.")),
   nNew: t((n: number) => `${n} new`, (n) => ant(n, "ny", "nye")),
   nUpdated: t((n: number) => `${n} updated`, (n) => ant(n, "oppdatert", "oppdaterte")),
 
@@ -200,7 +204,7 @@ const WORDS = {
     (wiki: string, _why: string) => `No wiki named <code>${wiki}</code>. Add it as a bot <code>wikiDir</code> or a <code>WIKI_EXTRA</code> entry.`,
     (wiki, why) => failed(`Kunne ikke hente wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`)("", why),
   ),
-  mirrorStarting: t("Copying this wiki from the bucket — pages may be missing.", "Wikien blir hentet nå. Noen sider kan mangle."),
+  mirrorStarting: t("Copying this wiki from the bucket — pages may be missing.", COPYING_NO),
   mirrorDegraded: t(
     (n: number) => `Copy may be out of date: ${n > 0 ? `${n} page${s(n)} or file${s(n)} could not be updated` : "the last update was incomplete"};`,
     (n) => `Wikien kan være utdatert: ${n > 0 ? `${ant(n, "side eller fil", "sider eller filer")} ble ikke oppdatert` : "den siste oppdateringen ble ikke ferdig"};`,
@@ -241,7 +245,7 @@ const WORDS = {
   openEnds: t("Open ends", "Uferdige"),
   finished: t("Finished", "Ferdig"),
   sectionFold: t((folded: boolean, label: string) => `${folded ? "Show" : "Hide"} the ${label.toLowerCase()} pages`, (folded, label) => `${folded ? "Vis" : "Skjul"} sidene under ${label}`),
-  noMatch: t((_empty: boolean) => "No pages match.", (empty) => (empty ? EMPTY_NO : "Ingen sider passer.")),
+  noMatch: t((_pages: ListState) => "No pages match.", nothingNo("Ingen sider passer.")),
   pin: t("Pin this page", "Fest denne siden"),
   unpin: t("Unpin this page", "Løsne denne siden"),
   newTag: t("NEW", "NY"),
@@ -411,8 +415,8 @@ const WORDS = {
   findPlaceholder: t(`Find pages — words, in:"series", type:plan, age:<14, #tag`, `Ord, in:"serie", age:<14, #stikkord`),
   findResults: t("Results", "Treff"),
   findEmpty: t("Type to find pages in this wiki.", "Skriv for å finne sider i denne wikien."),
-  findLoading: t("Loading pages…", "Henter sidene …"),
-  findFailed: t("Couldn't load pages.", "Kunne ikke hente sidene."),
+  findLoading: t("Loading pages…", LOADING_PAGES_NO),
+  findFailed: t("Couldn't load pages.", NO_PAGES_CAME_NO),
   findChip: t((token: string) => `Only this series (${token})`, (token) => `Bare denne serien (${token})`),
   findKeys: t("↑↓ move · ↵ open · ⇧↵ new tab · esc close", "↑↓ flytt · ↵ åpne · ⇧↵ ny fane · esc lukk"),
   findMore: t((n: number) => `${n} more — narrow the query`, (n) => `${n} til. Skriv flere ord for å få færre treff`),

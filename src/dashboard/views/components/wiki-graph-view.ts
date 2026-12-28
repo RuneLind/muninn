@@ -111,7 +111,7 @@ function money(n: number | null): string {
 function graphNodeLabel(n: GraphNode): { label: string; hint: string } {
   if (n.lane === "issue") {
     const pages = frameWords().nPages(n.pageCount);
-    return { label: n.key, hint: n.planPages.length ? `${pages} · plan` : pages };
+    return { label: n.key, hint: n.planPages.length ? `${pages} · ${frameWords().type("plan")}` : pages };
   }
   if (n.lane === "page") {
     const hint = frameWords().type(n.plan ? "plan" : n.type);

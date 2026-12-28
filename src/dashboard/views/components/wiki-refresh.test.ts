@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import {
   createRefreshModel,
+  listStateOf,
   markApplied,
   pagesFingerprint,
   receivePages,
@@ -222,3 +223,9 @@ function receiveWithMirror(model: PagesRefreshModel, data: WikiPagesResponse, vi
   const seq = startFetch(model, model.lastFetchAt + WIKI_REFETCH_MIN_INTERVAL_MS);
   return receivePages(model, { data, view, seq, fingerprint, onMirror: (m) => paintMirrorStatus(m, now) });
 }
+
+test("a listing that has come says that the wiki is empty only without a copy that may lack its pages", () => {
+  const copy = (health: string): ListingMirrorStatus => ({ health, lastSuccessAt: 1, consecutiveFailures: 0, failedObjects: 0 });
+  expect([listStateOf(0, undefined), ...["ok", "starting", "degraded", "failing", "refused"].map((h) => listStateOf(0, copy(h)))]).toEqual(["empty", "empty", "starting", "failed", "failed", "failed"]);
+  expect([listStateOf(1, undefined), ...["starting", "degraded"].map((h) => listStateOf(1, copy(h)))]).toEqual(["some", "some", "some"]);
+});

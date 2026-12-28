@@ -178,6 +178,8 @@ import {
   WIKI_REFETCH_TICK_MS,
   type PendingPages,
   type ReceiveOutcome,
+  listStateOf,
+  type ListState,
   type WikiPagesResponse,
 } from "./wiki-refresh.ts";
 import {
@@ -620,6 +622,9 @@ let allPages: WikiListing[] = [];
 let pagesLoaded = false;
 /** Why the boot request for the listing failed, as the first page says it (HTML); null while it has not. */
 let pagesError: string | null = null;
+/** The state of the copy the shown listing was read from, when it is a mirrored wiki's and not up to date. */
+let pagesMirror: WikiPagesResponse["mirror"];
+const listState = (): ListState => (pagesLoaded ? listStateOf(allPages.length, pagesMirror) : pagesError !== null ? "failed" : "loading");
 /** What the address asks for is drawn before the listing: the first page's panel, and a page beside a chat answer. */
 const drawsBeforePages = (): boolean => hasStartSide() || wikiPanelFlag();
 /** The listing has not come, where that is so. False on any other wiki, also while its listing is late. */
@@ -1112,7 +1117,7 @@ function timelineHtml(): string {
   const groups = timelineGroups(filterPages(railPool(allPages, showRetired(), filters.q), filters), recencyNow());
   const dates = Object.keys(groups).sort().reverse();
   if (!dates.length) {
-    return `<div class="wiki-conn-empty">${frameWords().timelineNone(!allPages.length)}</div>`;
+    return `<div class="wiki-conn-empty">${frameWords().timelineNone(listState())}</div>`;
   }
   let html = "";
   dates.forEach((d) => {
@@ -2242,6 +2247,7 @@ function currentViewState() {
 function setPagesData(data: WikiPagesResponse, boot = false): void {
   allPages = data.pages;
   pagesLoaded = true;
+  pagesMirror = data.mirror;
   // Anchor every recency read to the server's scan instant BEFORE the first render
   // (`recencyNow`) — a viewer clock running >48h slow would otherwise trip the
   // future-date guard on every frontmatter-dated page in the wiki at once.
@@ -2497,6 +2503,8 @@ function paintBootError(text: string, why: string): void {
     else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${html}</div>`;
   }
   refreshFind();
+  // A list the reader has searched in meanwhile still says that the pages are on their way.
+  if (document.querySelector("#wikiList > .wiki-conn-empty")) renderList();
 }
 
 /** Distinguish the two WIKI-set failures the server reports: an unknown wiki
@@ -2647,6 +2655,7 @@ function railDeps(): RailDeps {
   return {
     WIKI: () => WIKI,
     allPages: () => allPages,
+    listState,
     currentRelPath: () => currentRelPath,
     typeOrder: () => typeOrder,
     folderLabels: () => folderLabels,

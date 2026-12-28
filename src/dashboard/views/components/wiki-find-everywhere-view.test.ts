@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { findFreeTokens, freeText, hasFindFilters, parseFindQuery } from "./wiki-find.ts";
+import { findFreeTokens, freeText, hasFindFilters, parseFindQuery, rankFind } from "./wiki-find.ts";
 import {
   FIND_EVERY_FILTERED_NOTE,
   everywhereHref,
@@ -15,10 +15,12 @@ import {
   everywhereView,
   findDegradeNote,
   findEverywhereHtml,
+  findListHtml,
   findReasonChipsHtml,
   localReasons,
   markedSnippetHtml,
 } from "./wiki-find-view.ts";
+import type { WikiListing } from "./wiki-filter.ts";
 import type { FindEverywhereResponse, FindEverywhereResult } from "../../../wiki/find-everywhere.ts";
 
 const SID = "abcdef12-3456-4789-8abc-def012345678";
@@ -70,4 +72,23 @@ describe("markedSnippetHtml", () => {
       "&lt;x&gt; <mark>felles</mark> &amp; <mark>wiki</mark>",
     );
   });
+});
+
+test("a page of another wiki has the built-in English word for its type on every wiki; this wiki's own rows have the wiki's word", () => {
+  const page = globalThis as { __WIKI_LANGUAGE__?: string; __WIKI_TYPE_LABELS__?: Record<string, string> };
+  const own = { relPath: "a.md", title: "A", name: "a", type: "concept", tags: [], aliases: [] } as unknown as WikiListing;
+  const types = (html: string) => [...html.matchAll(/wiki-find-type">([^<]*)</g)].map((m) => m[1]);
+  const every = () => types(findEverywhereHtml({ kind: "done", data: response([]) }, [row({ type: "concept" }), row({ type: "report" }), row({ type: "zq" })], 0, 0));
+  const local = () => types(findListHtml(rankFind([own], "a", { now: 0 }), "a", 0, (r) => r, () => undefined));
+  try {
+    page.__WIKI_LANGUAGE__ = "no";
+    expect([every(), local()]).toEqual([["concept", "report", "zq"], ["begrep"]]);
+    page.__WIKI_TYPE_LABELS__ = { concept: "Zqideer" };
+    expect([every(), local()]).toEqual([["concept", "report", "zq"], ["Zqideer"]]);
+    page.__WIKI_LANGUAGE__ = "en";
+    expect([every(), local()]).toEqual([["concept", "report", "zq"], ["concept"]]);
+  } finally {
+    delete page.__WIKI_LANGUAGE__;
+    delete page.__WIKI_TYPE_LABELS__;
+  }
 });

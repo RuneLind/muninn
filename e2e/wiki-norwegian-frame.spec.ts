@@ -425,6 +425,83 @@ test("a wiki's own word for a type stands wherever the type is named; without on
   });
 });
 
+/** What the page list is answered with: its pages, none, the state of its copy, or no list. */
+type List = "held" | "failed" | "pages" | "none" | { mirror: string; last: number | null; pages?: true };
+const [NONE_FIT, NONE, FETCHING, NOT_FETCHED, COPYING] = ["Ingen sider passer.", "Wikien har ingen sider ennå.", "Henter sidene …", "Kunne ikke hente sidene.", "Wikien blir hentet nå. Noen sider kan mangle."];
+/** A page list with nothing to show: the answers to its requests in turn, and what the list and the timeline say after each. */
+const EMPTY_LISTS: [name: string, steps: [List, string][]][] = [
+  ["on its way, then failed", [["held", FETCHING], ["failed", NOT_FETCHED]]],
+  ["failed, then come and empty", [["failed", NOT_FETCHED], ["none", NONE]]],
+  ["empty", [["none", NONE]]],
+  ["pages the search does not fit, then a failed refresh", [["pages", NONE_FIT], ["failed", NONE_FIT]]],
+  ["first copy, then a finished and empty one", [[{ mirror: "starting", last: null }, COPYING], ["none", NONE]]],
+  ["first copy with some pages", [[{ mirror: "starting", last: null, pages: true }, NONE_FIT]]],
+  ["a copy without some of its pages, none of them here", [[{ mirror: "degraded", last: null }, NOT_FETCHED], [{ mirror: "degraded", last: 1 }, NOT_FETCHED]]],
+  ["a copy that cannot be updated, no page here", [[{ mirror: "failing", last: null }, NOT_FETCHED], [{ mirror: "refused", last: null }, NOT_FETCHED]]],
+  ["a copy out of date, with pages", [[{ mirror: "degraded", last: 1, pages: true }, NONE_FIT]]],
+];
+for (const [name, steps] of EMPTY_LISTS) {
+  test(`the list and the timeline say that the wiki has no pages only when that is known: ${name}`, async ({ page }) => {
+    for (const lang of ["no", "en"] as const) {
+      let answer = steps[0]![0];
+      let release = () => {};
+      await page.route("**/api/wiki/pages*", async (r) => {
+        if (answer === "held") await new Promise<void>((go) => (release = go));
+        if (answer === "failed") return r.fulfill({ status: 500, body: "{}" });
+        const at = await r.fetch();
+        const body = await at.json();
+        const none = answer === "none" || (typeof answer === "object" && !answer.pages);
+        const mirror = typeof answer === "object" ? { mirror: { health: answer.mirror, lastSuccessAt: answer.last, consecutiveFailures: 1, failedObjects: 1 } } : {};
+        await r.fulfill({ response: at, json: { ...body, ...(none ? { pages: [] } : {}), ...mirror } });
+      });
+      const listed = () => page.waitForResponse("**/api/wiki/pages*");
+      /** Back to the first page, which draws it without asking for the list. */
+      const drawStart = async () => {
+        await page.evaluate(() => { history.pushState({}, "", location.href); history.back(); });
+        await expect(page.locator(".wiki-start")).toBeVisible();
+      };
+      const first = answer === "held" ? null : listed();
+      await page.goto(url(`zqwork-${lang}`, "&view=timeline"));
+      await first;
+      if (answer === "failed") {
+        // Nothing has been searched for: the list is as empty as it was.
+        await expect(page.locator("#articleWrap > [data-load-error='failed']")).toBeVisible();
+        await expect(page.locator("#wikiList")).toBeEmpty();
+      }
+      await drawStart();
+      await page.fill("#wikiSearch", "zqzqzq");
+      const says = async (text: string) => {
+        const [list, timeline] = lang === "en" ? ["No pages match.", "No dated pages match the current filters."] : [text, text === NONE_FIT ? "Ingen sider med dato passer med filtrene." : text];
+        await expect.soft(page.locator("#wikiList > .wiki-conn-empty")).toHaveText(list);
+        await expect.soft(page.locator("#startBody > .wiki-conn-empty")).toHaveText(timeline);
+      };
+      await says(steps[0]![1]);
+      for (const [i, [next, text]] of steps.slice(1).entries()) {
+        const came = listed();
+        answer = next;
+        // The reader is back in the tab a while later, which asks for the list again.
+        if (steps[i]![0] === "held") release();
+        else await page.evaluate((ms) => { const now = Date.now() + ms; Date.now = () => now; window.dispatchEvent(new Event("focus")); }, 31_000);
+        await came;
+        await settle(page);
+        // A failed first request puts its message where the first page was.
+        if (next === "failed" && steps[i]![0] === "held") await expect(page.locator("#wikiList > .wiki-conn-empty")).toHaveText(lang === "en" ? "No pages match." : text);
+        if (!(await page.locator(".wiki-start").isVisible())) await drawStart();
+        await says(text);
+      }
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+}
+
+test("a page's role in an effort has the built-in word on its row", async ({ page }) => {
+  for (const [lang, roles] of [["no", ["plan", "rapport"]], ["en", ["plan", "report"]]] as const) {
+    await page.goto(url(`zqwork-${lang}`, "&effort=zqharbour"));
+    await expect(page.locator(".wiki-ef-role").first()).toBeVisible();
+    expect([...new Set(await page.locator(".wiki-ef-role").allTextContents())].sort()).toEqual([...roles]);
+  }
+});
+
 test("the button on a code block takes the nearest `lang` above it: `body` here, `html` on the chat's page", async ({ page }) => {
   await page.goto(url("zqwork-no", "&relPath=plans%2Fzqblocks.mdx"));
   const button = page.locator(".fence-copy").first();

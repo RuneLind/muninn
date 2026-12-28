@@ -92,7 +92,7 @@ export function findListHtml(
   titleOf: (relPath: string) => string | undefined,
 ): string {
   if (!query.trim()) return `<div class="wiki-find-empty">${frameWords().findEmpty}</div>`;
-  if (!result.rows.length) return `<div class="wiki-find-empty">${frameWords().noMatch(false)}</div>`;
+  if (!result.rows.length) return `<div class="wiki-find-empty">${frameWords().noMatch("some")}</div>`;
   let html = "";
   let i = 0;
   for (const g of result.groups) {
@@ -304,7 +304,7 @@ export function findEverywhereHtml(
       `href="${esc(everywhereHref(r.wiki, r.relPath))}">` +
       `<span class="wiki-find-title">${esc(r.title)}</span>` +
       `<span class="wiki-find-meta"><span class="wiki-find-wiki">${esc(r.wiki)}</span>` +
-      `<span class="wiki-find-type">${esc(frameWords().type(r.type))}</span>` +
+      `<span class="wiki-find-type">${esc(r.type)}</span>` + // another wiki's page: not this one's words
       `<span class="wiki-find-path">${esc(r.relPath)}</span>${findReasonChipsHtml(r)}</span>` +
       (snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "") +
       `</a>`;

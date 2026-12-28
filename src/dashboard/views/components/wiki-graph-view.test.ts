@@ -82,3 +82,21 @@ describe("graphHtml", () => {
     expect(html).not.toContain("data-graph-truncated");
   });
 });
+
+test("an issue with a plan and a plan's own page name a plan with the same word", () => {
+  const page = globalThis as { __WIKI_LANGUAGE__?: string; __WIKI_TYPE_LABELS__?: Record<string, string> };
+  const planned = { ...payload, nodes: [{ ...issue, planPages: [{ relPath: "b.md", title: "B" }] }, other] } as GraphPayload;
+  const hints = () => [...graphHtml(planned, { level: 3, depth: 2, rootLabel: "A" }).matchAll(/wiki-graph-node-hint">([^<]*)</g)].map((m) => m[1]);
+  try {
+    expect(hints()).toEqual(["2 pages · plan", "plan"]);
+    page.__WIKI_TYPE_LABELS__ = { plan: "Zqplaner" };
+    expect(hints()).toEqual(["2 pages · plan", "plan"]);
+    page.__WIKI_LANGUAGE__ = "no";
+    expect(hints()).toEqual(["2 sider · Zqplaner", "Zqplaner"]);
+    delete page.__WIKI_TYPE_LABELS__;
+    expect(hints()).toEqual(["2 sider · plan", "plan"]);
+  } finally {
+    delete page.__WIKI_LANGUAGE__;
+    delete page.__WIKI_TYPE_LABELS__;
+  }
+});

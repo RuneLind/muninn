@@ -135,6 +135,7 @@ import {
 } from "./wiki-filter.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
+import type { ListState } from "./wiki-refresh.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
 import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
@@ -149,6 +150,7 @@ import { getCurrentName, getRevealOnRender, getWorkMapRunAt, getWorkMapSlim, set
 export interface RailDeps {
   WIKI(): string;
   allPages(): WikiListing[];
+  listState(): ListState;
   currentRelPath(): string | null;
   typeOrder(): string[];
   folderLabels(): Record<string, string>;
@@ -1573,7 +1575,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   listEl.innerHTML =
     (railSectionsVisible(deps.filters) ? quizRailLinkSectionHtml() : "") +
     areasRailSectionHtml(effortsOn(openFolds, true) && railSectionsVisible(deps.filters)) +
-    railListHtml(html, retiredRevealHtml(heldBack), !deps.allPages().length);
+    railListHtml(html, retiredRevealHtml(heldBack), deps.listState());
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.
