@@ -637,7 +637,8 @@ carrying the full message text of every turn, and `agent_runs` is
 regardless of which the page reads.
 
 The chat page consumes **`GET /chat/events`** instead: the same `?viewer=` guard,
-`agent_status` and `request_progress` and nothing else.
+`agent_status` and `request_progress` and nothing else; role `user` gets the
+phase of `agent_status` alone.
 
 ⚠️ **The operator consequence:** a `local` identity is role `user`, so on an
 authenticating instance this route is denied to EVERYONE, and the dashboard's
@@ -1007,11 +1008,12 @@ is the one surface the user zone is written around.
 **Order: a short deny list, then two allowlists, then default-deny.**
 
 1. **The deny list** — routes that sit UNDER a user-zone prefix and must not be
-   admitted by it. Today exactly the `/chat/bot-preferences/:botName/default-user`
+   admitted by it. What only the chat's Details panel asks for (`mcp-status`,
+   `context-usage`, `tool-usage`), and the `/chat/bot-preferences/:botName/default-user`
    trio (GET, PUT, and its OPTIONS preflight — reachable from a loopback request,
    where the bypass supplies an identity and zones run: measured, OPTIONS from
    loopback answers 403 here, not 401; through a proxy a credential-less preflight
-   is 401'd by auth first). They set
+   is 401'd by auth first). The trio sets
    BOT-GLOBAL state, so there is no "own" version. `GET` implies `HEAD`, because
    Hono dispatches `HEAD /x` to the `app.get("/x")` handler and RUNS its body.
 2. **The open zone** — `/api/live`, `/api/ready`, `/favicon.svg`, `/favicon.ico`,
@@ -1182,17 +1184,9 @@ operator auditing themselves on their own feed.
   Confluence included — not just the selected bot's `wikiCollections`. The user
   zone is wider than the chat-page fetch it was derived from, and the exposure
   predates the zone model; scoping these two routes to the caller's bot is a follow-up.
-- **`GET /chat/bots` (user zone) discloses filesystem layout and the prompt
-  corpus.** It returns each bot's absolute server `dir` path and full prompt
-  bodies, so any colleague on `entra` reads muninn's directory layout and every
-  persona/system prompt. A follow-up should trim the payload; not re-zoned,
-  because the chat page needs the bot list.
-- **`POST /chat/mcp-status/:botName/refresh` (user zone via the `/chat/` prefix)
-  is a bot-global side effect at role `user`.** It re-probes / re-spawns every
-  MCP server for the bot — a process-spawn amplifier, the same class as the
-  `default-user` deny-list entries — but the inspector panel fetches it, so
-  denying it degrades a user-zone feature. Needs a product decision, not a
-  reflexive deny.
+- **`GET /chat/bots` (user zone) discloses the prompt corpus.** Role `user` gets
+  no `dir`, `connector` or `baseUrl`, but still each bot's full prompt bodies.
+  A follow-up should trim them too.
 - **The four `extensions/` Chrome extensions have no config remedy on an
   authenticating instance.** Their capture/research routes are denied by the zone
   model (not in the user zone), allowlisting the origin does not lift it (F5

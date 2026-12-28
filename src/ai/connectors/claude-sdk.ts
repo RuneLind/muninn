@@ -19,7 +19,7 @@ import {
   RetriedStatus,
   type StreamProgressCallback,
 } from "../stream-parser.ts";
-import { hasHaikuDirectAuth } from "../haiku-direct.ts";
+import { hasClaudeSdkAuth } from "../connector-availability.ts";
 import type { ToolCall } from "../../types.ts";
 import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./claude-sdk-mcp.ts";
@@ -118,8 +118,7 @@ export function fencedSdkOptions(fence: FencedToolSurface): Partial<Options> {
  * all. Copying the consumer's allowlist is the only parse that cannot diverge.
  */
 export function assertHaveAuth(): void {
-  if (hasHaikuDirectAuth()) return;
-  if (resolveVertexConfig().enabled) return;
+  if (hasClaudeSdkAuth()) return;
   throw new Error(
     "claude-sdk: no credential — set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN " +
       "(`claude setup-token`), or CLAUDE_CODE_USE_VERTEX=1 with a Vertex project for " +

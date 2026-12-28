@@ -96,6 +96,11 @@ describe("decideZone", () => {
     for (const method of ["GET", "HEAD", "PUT", "OPTIONS"]) {
       expect(asUser(path, method).allowed, method).toBe(false);
     }
+    // The Details panel's, which role `user`'s page does not have.
+    for (const [method, path] of [["GET", "/chat/mcp-status/jarvis"], ["HEAD", "/chat/mcp-status/jarvis"], ["POST", "/chat/mcp-status/jarvis/refresh"],
+      ["GET", "/chat/context-usage/rune/jarvis"], ["GET", "/chat/tool-usage/rune/jarvis"], ["HEAD", "/chat/tool-usage/rune/jarvis"]] as const) {
+      expect(asUser(path, method).allowed, `${method} ${path}`).toBe(false);
+    }
     // The sibling under the same prefix is still in the user zone.
     expect(asUser("/chat/preferences/rune/jarvis").allowed).toBe(true);
   });

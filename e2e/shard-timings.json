@@ -10,6 +10,7 @@
     "chat-card-fences.spec.ts": 2.3,
     "chat-catch-up.spec.ts": 26.8,
     "chat-fold.spec.ts": 0.3,
+    "chat-ordinary-user.spec.ts": 15,
     "chat-progress-strip.spec.ts": 50.8,
     "chat-session-identity.spec.ts": 6.7,
     "chat-source-panel.spec.ts": 196.7,

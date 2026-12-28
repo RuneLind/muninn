@@ -2,10 +2,8 @@ import type { StreamProgressCallback, StreamProgressEvent } from "../ai/stream-p
 import { createProgressCallback } from "../observability/agent-status.ts";
 import { getToolStatus } from "../ai/tool-status.ts";
 import { formatToolDisplayName } from "../ai/stream-parser.ts";
-
-/** Status header text shown after the last tool finishes and the model
- *  starts streaming the final answer. Replaces the prior tool's status. */
-const STATUS_WRITING_RESPONSE = "Writing response...";
+import { turnStatus } from "../ai/failure-text.ts";
+import { resolveServingProfile } from "../config.ts";
 
 export interface UsageProgress {
   inputTokens: number;
@@ -64,7 +62,7 @@ export function buildProgressCallback(
   const report = (event: StreamProgressEvent): void => {
     if (event.type === "text_delta") {
       if (pendingPostToolText && setStatus) {
-        setStatus(STATUS_WRITING_RESPONSE).catch(() => {});
+        setStatus(turnStatus("writing")).catch(() => {});
         pendingPostToolText = false;
       }
       onTextDelta?.(event.text);
@@ -103,7 +101,7 @@ export function buildProgressCallback(
         // Emit human-friendly tool status (appended as separate lines).
         // Pass structured name + displayName alongside the text so the chat
         // layer can aggregate per-tool counts live in the inspector card.
-        const statusText = getToolStatus(event.name, event.input);
+        const statusText = getToolStatus(event.name, event.input, resolveServingProfile() === "nais" ? "nb" : "en");
         if (statusText) {
           onToolStatus?.({
             text: statusText,

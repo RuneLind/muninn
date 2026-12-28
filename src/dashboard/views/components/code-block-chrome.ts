@@ -195,13 +195,20 @@ export function shouldEnhanceFence(
   return true;
 }
 
+/** In the page's language (`<html lang>`). */
+const COPY_SAYS = {
+  en: { idle: "Copy", done: "Copied", failed: "Copy failed", name: (label: string) => `${label} code block` },
+  nb: { idle: "Kopier", done: "Kopiert", failed: "Fikk ikke kopiert", name: (label: string) => `${label}: kodeblokk` },
+};
+
 function setButtonState(btn: HTMLElement, state: "idle" | "done" | "failed"): void {
   btn.classList.toggle("is-done", state === "done");
   btn.classList.toggle("is-failed", state === "failed");
-  const label = state === "done" ? "Copied" : state === "failed" ? "Copy failed" : "Copy";
+  const says = COPY_SAYS[document.documentElement.lang === "nb" ? "nb" : "en"];
+  const label = says[state];
   const icon = state === "done" ? CHECK_ICON : COPY_ICON;
   btn.innerHTML = `${icon}<span>${label}</span>`;
-  btn.setAttribute("aria-label", `${label} code block`);
+  btn.setAttribute("aria-label", says.name(label));
 }
 
 /**

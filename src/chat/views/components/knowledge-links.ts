@@ -1,6 +1,8 @@
 // Knowledge links helper functions — exported as TypeScript (for testing)
 // AND as a JS string (for browser injection via knowledgeLinksScript()).
 
+import { say } from "./chat-texts.ts";
+
 // ── Pure functions ─────────────────────────────────────────────────────
 
 /** Normalize a URL for comparison: strip www, trailing slash, handle YouTube variants. */
@@ -79,7 +81,7 @@ export function knowledgeLinksScript(): string {
         var btn = document.createElement('a');
         btn.className = 'index-link-inline';
         btn.href = '#';
-        btn.textContent = 'Index';
+        btn.textContent = ${say("index")};
         btn.dataset.collection = match.collection;
         btn.dataset.docid = match.docId;
         btn.dataset.url = a.href;

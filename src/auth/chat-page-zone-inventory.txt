@@ -31,14 +31,14 @@
 ## the chat sub-app — one prefix, one carve-out
 
 /chat/bots | user-zone |
-/chat/context-usage/ | user-zone | /chat/context-usage/u/jarvis
+/chat/context-usage/ | admin-zone | /chat/context-usage/u/jarvis    # the Details panel's
 /chat/conversations | user-zone |
 /chat/conversations/ | user-zone | /chat/conversations/abc
 /chat/dev-run/by-thread/ | user-zone | /chat/dev-run/by-thread/abc
 /chat/events | user-zone |    # the chat page's own stream; /api/events stays admin
 /chat/feedback | user-zone |
 /chat/knowledge-config | user-zone |
-/chat/mcp-status/ | user-zone | /chat/mcp-status/jarvis
+/chat/mcp-status/ | admin-zone | /chat/mcp-status/jarvis    # the Details panel's, which role `user`'s page does not have
 /chat/me | user-zone |
 /chat/pending/ | user-zone | /chat/pending/abc
 /chat/preferences/ | user-zone | /chat/preferences/u/jarvis
@@ -46,7 +46,7 @@
 /chat/specs/ | user-zone | /chat/specs/jarvis/u/KEY-1
 /chat/threads | user-zone |
 /chat/threads/ | user-zone | /chat/threads/abc
-/chat/tool-usage/ | user-zone | /chat/tool-usage/u/jarvis
+/chat/tool-usage/ | admin-zone | /chat/tool-usage/u/jarvis    # the Details panel's
 /chat/ws | user-zone |    # never reaches Hono — src/index.ts handles it before app.fetch; listed because the page names it
 /chat/bot-preferences/ | admin-zone | /chat/bot-preferences/jarvis/default-user    # the deny list: bot-GLOBAL state under a user-zone prefix
 

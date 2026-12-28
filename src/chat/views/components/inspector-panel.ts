@@ -5,6 +5,7 @@
 // name off globalThis.
 
 import { fmtTokens } from "../../../utils/fmt-tokens.ts";
+import { emptyNames } from "./empty-names.ts";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -222,6 +223,15 @@ export function devRunEventIcon(kind: string): string {
 
 // ── Browser-injectable JS string ───────────────────────────────────────
 
+const BOT_INFO = `function getBotInfo() {
+    if (!selectedBot || !bots.length) return null;
+    for (var i = 0; i < bots.length; i++) {
+      if (bots[i].name === selectedBot) return bots[i];
+    }
+    return null;
+  }
+`;
+
 /** Returns the inspector panel's DOM-touching functions as a browser-compatible
  *  JS string (the pure helpers ship separately via inspectorPanelClientScript).
  *  Injected INSIDE the CHAT_SCRIPT IIFE — has access to IIFE-scoped variables
@@ -295,14 +305,7 @@ export function inspectorPanelScript(): string {
 
   // ── DOM helpers (need IIFE-scoped variables) ──────────────────────────
 
-  function getBotInfo() {
-    if (!selectedBot || !bots.length) return null;
-    for (var i = 0; i < bots.length; i++) {
-      if (bots[i].name === selectedBot) return bots[i];
-    }
-    return null;
-  }
-
+  ${BOT_INFO}
   function renderToolList(items) {
     var html = '';
     for (var i = 0; i < items.length; i++) {
@@ -919,3 +922,6 @@ export function inspectorPanelScript(): string {
   }
   `;
 }
+
+/** For a page without the panel: `getBotInfo`, and every other name of the panel's script doing nothing. */
+export const noInspectorScript = (): string => BOT_INFO + emptyNames(inspectorPanelScript(), ["getBotInfo"]);

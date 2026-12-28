@@ -15,7 +15,7 @@
  * consults nothing at all, and that `GET /chat/events` is scoped to its viewer
  * and carries neither of the two channels the `/api/events` denial exists for.
  */
-import { test, expect, describe, afterAll, afterEach } from "bun:test";
+import { test, expect, describe, afterAll, afterEach, spyOn } from "bun:test";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -296,6 +296,26 @@ describe("resource guards on the conversation routes", () => {
   });
 });
 
+/** Counts what `/chat/events` holds while a stream is open: two listeners and the heartbeat. */
+function watchEnds() {
+  let streams = 0, open = 0;
+  const held = (end: () => void) => { open++; let done = false; return () => { if (!done) open--; done = true; end(); }; };
+  const status = agentStatus.subscribe.bind(agentStatus), progress = agentStatus.subscribeProgress.bind(agentStatus);
+  const beats = new Set<unknown>();
+  const start = globalThis.setInterval, stop = globalThis.clearInterval;
+  const spies = [
+    spyOn(agentStatus, "subscribe").mockImplementation((...a) => { streams++; return held(status(...a)); }),
+    spyOn(agentStatus, "subscribeProgress").mockImplementation((...a) => held(progress(...a))),
+    spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number) => {
+      const id = start(fn, ms);
+      if (ms === 30_000) { beats.add(id); }
+      return id;
+    }) as typeof setInterval),
+    spyOn(globalThis, "clearInterval").mockImplementation(((id: Parameters<typeof stop>[0]) => { beats.delete(id); stop(id); }) as typeof clearInterval),
+  ];
+  return { streams: () => streams, open: () => open + beats.size, restore: () => spies.forEach((s) => s.mockRestore()) };
+}
+
 /**
  * PR D's replacement for `GET /api/events`, which is now denied to role `user`.
  * Two channels and no more: `agent_runs` and the 50-event `activity` replay are
@@ -407,6 +427,60 @@ describe("GET /chat/events — the user-scoped stream", () => {
       stop.abort();
       await streams;
       await server.stop(true);
+      agentStatus.clearRequest();
+    }
+  });
+
+  test("a reader that goes away frees its listeners, before the first frame, between the frames or later", async () => {
+    const { app } = await appWithBot();
+    const ends = watchEnds();
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: app.fetch });
+    try {
+      for (const reads of [0, 1, 2]) {
+        const reader = (await app.request("/events?viewer=user-a")).body!.getReader();
+        for (let i = 0; i < reads; i++) await reader.read();
+        await reader.cancel();
+      }
+      for (const waitMs of [0, 100]) {
+        const gone = new AbortController();
+        const res = await fetch(`http://127.0.0.1:${server.port}/events?viewer=user-a`, { signal: gone.signal });
+        await res.body!.getReader().read();
+        await Bun.sleep(waitMs);
+        gone.abort();
+      }
+      for (const end = Date.now() + 2000; ends.open() > 0 && Date.now() < end; ) await Bun.sleep(10);
+      expect({ streams: ends.streams(), open: ends.open() }).toEqual({ streams: 5, open: 0 });
+    } finally {
+      ends.restore();
+      await server.stop(true);
+    }
+  });
+
+  test("a stream that only heartbeats stays open and still gets events", async () => {
+    agentStatus.clearRequest();
+    const beats: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    const clock = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 30_000) beats.push(fn);
+      return real(fn, ms, ...rest);
+    }) as typeof setInterval);
+    const { app } = await appWithBot();
+    const reader = (await app.request("/events?viewer=user-a")).body!.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    try {
+      await next();
+      await next();
+      while (!beats.length) await Bun.sleep(5);
+      await Bun.sleep(300); // Long enough for one that ends by itself to do so.
+      for (let i = 0; i < 3; i++) {
+        beats[0]!();
+        expect(await next()).toBe("event: heartbeat\ndata: {}\n\n");
+      }
+      agentStatus.set("calling_claude", "alice", "after the silence", { userId: "user-a" });
+      expect(await next()).toContain("after the silence");
+    } finally {
+      clock.mockRestore();
+      await reader.cancel();
       agentStatus.clearRequest();
     }
   });
