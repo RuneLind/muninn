@@ -90,7 +90,7 @@ const LAB_CSS = `
 .theme-lab-head button { background: transparent; border: 0; color: var(--text-muted); cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 4px; }
 .theme-lab-head button:hover { color: var(--text-primary); background: var(--bg-hover); }
 .theme-lab-body { padding: 4px 10px 10px; }
-.theme-lab h4 { margin: 10px 0 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.theme-lab h4 { margin: 10px 0 4px; font-size: 12px; color: var(--text-muted); }
 .theme-lab-row { display: grid; grid-template-columns: 74px 1fr 44px; align-items: center; gap: 6px; margin: 3px 0; }
 .theme-lab-row input[type=range] { width: 100%; accent-color: var(--accent); }
 .theme-lab-row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-primary); }

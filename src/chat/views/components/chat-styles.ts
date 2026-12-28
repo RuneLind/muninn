@@ -58,25 +58,23 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .sidebar-user-selector {
       padding: 10px 16px 6px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-primary);
       display: flex;
       align-items: center;
       gap: 8px;
     }
     .sidebar-user-selector label {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
       color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       white-space: nowrap;
     }
     .sidebar-user-selector select {
       flex: 1;
       padding: 4px 6px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-primary);
       border-radius: 4px;
-      background: var(--bg-primary);
+      background: var(--bg-surface);
       color: var(--text-primary);
       font-size: 12px;
       min-width: 0;
@@ -87,7 +85,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       align-items: center;
       justify-content: space-between;
     }
-    .sidebar-header h3 { font-size: 14px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin: 0; }
+    .sidebar-header h3 { font-size: 14px; color: var(--text-muted); margin: 0; }
     .new-thread-btn {
       background: var(--accent);
       color: var(--on-accent-primary);
@@ -156,7 +154,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .thread-item-chips { display: flex; gap: 5px; margin-left: 14px; flex-wrap: wrap; }
     .thread-chip {
-      font-size: 10px;
+      font-size: 11px;
       font-family: var(--mono);
       color: var(--text-muted);
       background: var(--bg-inset);
@@ -167,7 +165,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .thread-chip.count { color: var(--text-faint); }
     .thread-item-time {
-      font-size: 10.5px;
+      font-size: 11px;
       color: var(--text-faint);
       white-space: nowrap;
       flex-shrink: 0;
@@ -204,7 +202,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .thread-item-name:focus-visible { outline: none; }
     .thread-item:has(.thread-item-name:focus-visible) { outline: 2px solid var(--accent-light); outline-offset: -2px; }
     .thread-item-delete:focus-visible { outline: 2px solid var(--accent-light); }
-    .thread-item-delete:hover { background: color-mix(in srgb, #e53935 16%, transparent); color: #ff6b66; }
+    .thread-item-delete:hover { background: color-mix(in srgb, var(--status-error) 14%, transparent); color: var(--ink-error); }
 
     /* Chat */
     .sim-chat {
@@ -264,11 +262,9 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       gap: 8px;
     }
     .sidebar-connector label {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
       color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       white-space: nowrap;
     }
     .sidebar-connector select {
@@ -298,7 +294,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-header-pill:hover { color: var(--text-primary); }
     .auto-respond-pill { border-radius: 999px; }
     .auto-respond-pill:hover { border-color: var(--accent, #58a6ff); }
-    .auto-respond-pill.paused { color: #f0883e; border-color: #f0883e; }
+    .auto-respond-pill.paused { color: var(--ink-warning); border-color: var(--status-warning); }
     .auto-respond-pill[disabled] { opacity: 0.5; cursor: progress; }
     .chat-messages {
       flex: 1;
@@ -397,7 +393,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .je-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
     .je-foot { margin-top: 1px; }
     .je-lab {
-      font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase;
+      font-size: 12px;
       color: var(--text-muted); font-weight: 600;
     }
     .je-select, .je-extra {
@@ -443,7 +439,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .jira-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     .jira-card-title { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
     .jira-card-kind {
-      font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+      font-size: 12px;
       color: var(--text-muted); font-weight: 600;
     }
     .jira-card-archive { margin-left: auto; font-size: 11.5px; color: var(--text-secondary); }
@@ -538,16 +534,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-size: 12px;
       font-weight: 600;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
     }
     .research-card-label { color: var(--accent-light, var(--accent)); }
     .research-card-title {
       color: var(--text-primary);
       font-size: 13px;
       font-weight: 600;
-      text-transform: none;
-      letter-spacing: 0;
     }
     .research-card-prompt {
       padding: 8px 14px;
@@ -627,10 +619,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .dev-run-head { display: flex; align-items: center; gap: 8px; }
     .dev-run-label {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
       color: var(--accent-light, var(--accent));
     }
     .dev-run-status { font-size: 12px; font-weight: 600; }
@@ -735,12 +725,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .msg-peer .msg-body { padding: 0 14px 12px; }
     .msg-peer-tag {
       font-family: var(--mono);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
       color: var(--accent-light);
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
       border-radius: 4px;
       padding: 1px 6px;
@@ -750,10 +738,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     /* Discuss v2: a wiki page's threads, under their own heading. */
     .thread-group-label {
       margin: 10px 8px 4px;
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 700;
-      letter-spacing: 0.5px;
-      text-transform: uppercase;
       color: var(--text-muted);
     }
     .chat-link-notice { padding: 8px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); color: var(--text-primary); font-size: 13px; }
@@ -804,12 +790,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       display: inline-block;
       margin-left: 6px;
       padding: 1px 6px;
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 600;
-      letter-spacing: 0.4px;
-      text-transform: uppercase;
       border-radius: 4px;
-      background: color-mix(in srgb, var(--accent) 22%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light, var(--accent));
       vertical-align: middle;
     }
@@ -1023,14 +1007,14 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); }
     .ins-tab-count {
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       padding: 1px 6px;
       border-radius: 999px;
       background: var(--bg-surface);
       color: var(--text-muted);
     }
     .ins-tab.active .ins-tab-count {
-      background: color-mix(in srgb, var(--accent) 22%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
     }
     .ins-tab-new {
@@ -1048,8 +1032,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-heading {
       font-size: 14px;
       color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       margin: 16px 0 12px;
     }
     .ins-user-header {
@@ -1089,7 +1071,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-info-value-cost { color: var(--accent-light); }
     .ins-info-detail {
       color: var(--text-faint);
-      font-size: 10px;
+      font-size: 11px;
       margin-left: 2px;
       font-variant-numeric: tabular-nums;
     }
@@ -1108,9 +1090,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .ins-section { margin-bottom: 18px; }
     .ins-section-title {
-      font-size: 10.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
+      font-size: 12px;
       color: var(--text-faint);
       font-weight: 650;
       margin-bottom: 9px;
@@ -1119,8 +1099,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      text-transform: none;
-      letter-spacing: 0;
       font-weight: 500;
       font-size: 11px;
       color: var(--text-muted);
@@ -1153,7 +1131,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .ins-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
     .ins-tag {
-      font-size: 10px;
+      font-size: 11px;
       padding: 1px 7px;
       border-radius: 6px;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -1185,7 +1163,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .agt-run-title { font-size: 12px; color: var(--text-muted); margin: 0 0 12px; line-height: 1.4; }
     .agt-badge {
       font-family: var(--mono);
-      font-size: 10.5px;
+      font-size: 11px;
       padding: 2px 8px;
       border-radius: 999px;
       font-weight: 600;
@@ -1258,18 +1236,16 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .tl-body { font-size: 12px; color: var(--text-tertiary); line-height: 1.45; }
     .tl-kind {
       font-family: var(--mono);
-      font-size: 9px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+      font-size: 11px;
       padding: 1px 5px;
       border-radius: 4px;
       margin-right: 5px;
     }
     .tl-kind.tl-discovery { color: var(--ink-cyan); background: color-mix(in srgb, var(--status-cyan) 16%, transparent); }
-    .tl-kind.tl-decision { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+    .tl-kind.tl-decision { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 14%, transparent); }
     .tl-kind.tl-blocker { color: var(--ink-warning); background: color-mix(in srgb, var(--status-warning) 16%, transparent); }
     .tl-kind.tl-milestone { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 16%, transparent); }
-    .tl-meta { font-family: var(--mono); font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
+    .tl-meta { font-family: var(--mono); font-size: 11px; color: var(--text-dim); margin-top: 2px; }
     .tl-empty { color: var(--text-faint); font-size: 12px; font-style: italic; padding: 6px 0; }
 
     .ins-tool-item {
@@ -1291,9 +1267,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .ins-tool-time { color: var(--text-faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
     .ins-trace-link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent-light); }
     .ins-tool-subhead {
-      font-size: 10.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
+      font-size: 12px;
       color: var(--text-faint);
       font-weight: 650;
       margin: 10px 0 6px;
@@ -1317,8 +1291,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      text-transform: none;
-      letter-spacing: 0;
     }
     .ins-mcp-refresh:hover:not(:disabled) {
       color: var(--text-secondary);
@@ -1349,7 +1321,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       width: 9px;
       display: inline-block;
       color: var(--text-faint);
-      font-size: 9px;
+      font-size: 11px;
       transition: transform 0.15s ease;
       flex-shrink: 0;
     }
@@ -1362,9 +1334,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-size: 11.5px;
     }
     .ins-mcp-subtitle {
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       color: var(--text-faint);
       margin: 7px 0 4px;
     }
@@ -1408,7 +1378,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .ins-mcp-tool-chip {
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       padding: 2px 7px;
       border-radius: 6px;
       background: var(--bg-inset);
@@ -1437,7 +1407,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     @keyframes ins-mcp-spin { to { transform: rotate(360deg); } }
 
-    .empty-state { color: var(--text-disabled); font-size: 13px; text-align: center; padding: 24px 0; }
+    .empty-state { color: var(--text-muted); font-size: 13px; text-align: center; padding: 24px 0; }
 
     /* Streaming bubble — full-width transient row */
     .msg-streaming {
@@ -1449,9 +1419,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       line-height: 1.6;
       word-wrap: break-word;
       white-space: pre-wrap;
-      opacity: 0.85;
     }
-    .msg-intermediate { white-space: pre-wrap; opacity: 0.92; }
+    .msg-intermediate { white-space: pre-wrap; }
     /* .msg-streaming.web inherits from .web-content — no duplicate rules needed */
 
     /* Intent bubble — shows what the AI plans to do */
@@ -1476,7 +1445,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-size: 12px;
       font-style: italic;
       color: var(--text-muted);
-      opacity: 0.7;
       line-height: 1.4;
     }
     .msg-tool-status .tool-label {
@@ -1485,7 +1453,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .msg-tool-status .tool-detail {
       color: var(--accent-light, #a8b4ff);
       font-style: normal;
-      opacity: 0.9;
     }
 
     /* Tool activity container — sits between user query and bot response */
@@ -1508,14 +1475,11 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .tool-activity-header:hover {
       color: var(--text-secondary);
     }
-    .tool-activity-label {
-      opacity: 0.7;
-    }
     .tool-activity-toggle {
       background: none;
       border: none;
       color: inherit;
-      font-size: 10px;
+      font-size: 11px;
       cursor: pointer;
       padding: 0;
       transition: transform 0.15s ease;
@@ -1619,10 +1583,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .thread-form-group { margin-bottom: 12px; }
     .thread-form-group label {
       display: block;
-      font-size: 11px;
+      font-size: 12px;
       color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       margin-bottom: 4px;
     }
     .thread-form-group input,

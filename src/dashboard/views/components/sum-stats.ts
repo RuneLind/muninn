@@ -32,8 +32,6 @@ export function sumStatsStyles(): string {
     .stats-block h3 {
       font-size: 13px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-dim);
       margin: 0 0 12px;
     }
@@ -81,7 +79,7 @@ export function sumStatsStyles(): string {
       min-height: 14px;
     }
     .stats-bar-label {
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       white-space: nowrap;
     }

@@ -49,20 +49,20 @@ export function layoutStyles(): string {
     .panel-empty {
       padding: 24px;
       text-align: center;
-      color: var(--text-disabled);
+      color: var(--text-muted);
       font-size: 13px;
     }
 
     /* Tags */
     .tag {
-      font-size: 10px;
+      font-size: 11px;
       padding: 1px 6px;
       border-radius: 8px;
       background: var(--bg-surface);
-      color: var(--accent-muted);
+      color: var(--accent-light);
       border: 1px solid var(--border-secondary);
     }
-    .time-ago { font-size: 10px; color: var(--text-disabled); }
+    .time-ago { font-size: 11px; color: var(--text-faint); }
 
     /* Master-detail layout (shared by users, threads) */
     .md-layout {
@@ -91,7 +91,7 @@ export function layoutStyles(): string {
       flex-shrink: 0;
     }
     .add-user-btn {
-      background: var(--bg-tertiary);
+      background: var(--bg-surface);
       border: 1px solid var(--border-primary);
       color: var(--text-secondary);
       border-radius: 4px;
@@ -108,7 +108,7 @@ export function layoutStyles(): string {
     .create-user-form {
       padding: 12px 16px;
       border-bottom: 1px solid var(--border-primary);
-      background: var(--bg-secondary);
+      background: var(--bg-surface);
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -117,7 +117,7 @@ export function layoutStyles(): string {
       padding: 6px 8px;
       border: 1px solid var(--border-primary);
       border-radius: 4px;
-      background: var(--bg-primary);
+      background: var(--bg-panel);
       color: var(--text-primary);
       font-size: 12px;
     }
@@ -134,12 +134,12 @@ export function layoutStyles(): string {
       cursor: pointer;
     }
     .create-user-form .btn-create {
-      background: var(--accent-primary);
-      color: white;
-      border-color: var(--accent-primary);
+      background: var(--accent);
+      color: var(--on-accent);
+      border-color: var(--accent);
     }
     .create-user-form .btn-cancel {
-      background: var(--bg-tertiary);
+      background: var(--bg-surface);
       color: var(--text-secondary);
     }
     .md-master-body {
@@ -164,7 +164,7 @@ export function layoutStyles(): string {
       align-items: center;
       justify-content: center;
       height: 100%;
-      color: var(--text-disabled);
+      color: var(--text-muted);
       font-size: 14px;
     }
 
@@ -195,14 +195,18 @@ export function layoutStyles(): string {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    /* A goal that is over, a task that is paused. */
+    .md-row.off .md-row-name { color: var(--text-dim); font-weight: 400; }
     .md-row-meta {
       display: flex;
       align-items: center;
       gap: 6px;
       margin-top: 2px;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-faint);
     }
+    /* A row's tags share the room its date leaves. */
+    .md-row-meta .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* A time or a count stays on one line. */
     :is(#usersMasterList, #atMasterList) .md-row-meta { flex-wrap: wrap; }
     :is(#usersMasterList, #atMasterList) .md-row-meta > span { white-space: nowrap; }
@@ -218,9 +222,8 @@ export function layoutStyles(): string {
       justify-content: center;
       font-size: 13px;
       font-weight: 600;
-      color: color-mix(in srgb, var(--on-accent) 90%, transparent);
+      color: #000; /* the circle's colour comes from the name: black is 4.9:1 or more on each */
       flex-shrink: 0;
-      text-shadow: 0 1px 2px rgba(0,0,0,0.3);
     }
     .user-platform-badge { ${MARK} display: inline-block; font-size: 11px; }
     .user-platform-badge.telegram { background: var(--tint-info); color: var(--ink-info); }
@@ -285,13 +288,13 @@ export function layoutStyles(): string {
       margin-left: 4px;
       padding: 0 5px;
       border-radius: 6px;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 400;
       background: var(--border-primary);
-      color: var(--text-faint);
+      color: var(--text-muted);
     }
     .md-detail-tab.active .md-tab-count {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
     }
     .md-detail-body {

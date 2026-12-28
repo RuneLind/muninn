@@ -99,12 +99,12 @@ export async function renderGraphPage(): Promise<string> {
       border-radius: 10px;
       font-size: 11px;
       cursor: pointer;
+      color: var(--text-primary);
       border: 1px solid transparent;
       transition: all 0.15s;
       user-select: none;
     }
-    .cat-chip.active { opacity: 1; }
-    .cat-chip.inactive { opacity: 0.35; }
+    .cat-chip.inactive { color: var(--text-muted); border-color: var(--border-secondary); }
 
     .mode-btn {
       flex: 1;
@@ -188,10 +188,8 @@ export async function renderGraphPage(): Promise<string> {
     }
     .connections-list h4 {
       font-size: 12px;
-      text-transform: uppercase;
       color: var(--text-dim);
       margin-bottom: 8px;
-      letter-spacing: 0.5px;
     }
     .conn-item {
       display: flex;
@@ -464,8 +462,7 @@ export async function renderGraphPage(): Promise<string> {
       chip.textContent = label;
       if (title) chip.title = title;
       chip.style.background = color + '25';
-      chip.style.color = color;
-      chip.style.borderColor = color + '50';
+      chip.style.borderColor = color;
       chip.dataset.cat = String(key);
       chip.onclick = () => toggleChip(key, chip);
       return chip;
@@ -498,11 +495,13 @@ export async function renderGraphPage(): Promise<string> {
       if (activeCategories.has(key)) {
         activeCategories.delete(key);
         chip.className = 'cat-chip inactive';
+        chip.style.background = chip.style.borderColor = '';
       } else {
         activeCategories.add(key);
         chip.className = 'cat-chip active';
         const c = colorMode === 'community' ? commColor(key) : catColor(key);
-        chip.style.borderColor = c + '50';
+        chip.style.background = c + '25';
+        chip.style.borderColor = c;
       }
       applyFilters();
     }

@@ -113,7 +113,7 @@ export function sumFactcheckStyles(): string {
     .sum-fc-int-drop-quote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ${FACTCHECK_CONF_CHIP_CSS}
     /* The Latest rail badge. */
-    .sum-fc-badge { flex-shrink: 0; font-size: 10px; font-weight: 600; }
+    .sum-fc-badge { flex-shrink: 0; font-size: 11px; font-weight: 600; }
     .sum-fc-badge.ok { color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); }
     .sum-fc-badge.bad { color: color-mix(in srgb, var(--ink-error) 70%, var(--text-primary)); }
   `;

@@ -287,6 +287,19 @@ async function serveSearchPage(page: Page, slides: boolean): Promise<void> {
   await page.route((url) => url.pathname === "/search", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
 }
 
+for (const slides of [true, false]) {
+  test(`before a search the page says what it is for, ${slides ? "with" : "without"} slides`, async ({ page }) => {
+    await stubHuginn(page, { reranked: true });
+    await serveSearchPage(page, slides);
+    await page.goto("/search");
+    await expect(page.locator("#searchInput")).toHaveAttribute("placeholder", "What are you looking for?");
+    const says = "Ask for something you half remember, in your own words.";
+    await expect(page.locator("#results")).toHaveText(slides ? `${says} For a word or a figure on a slide, choose Slides.` : says);
+    // No picture.
+    expect(await page.locator("#results").innerText()).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+}
+
 const huginnDown = (page: Page) => page.route("**/api/search/health", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
 
 test("without slides, when the health check fails the page says so, and neither the button nor Enter searches", async ({ page }) => {

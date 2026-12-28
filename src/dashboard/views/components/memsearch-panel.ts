@@ -89,8 +89,8 @@ export function memsearchPanelStyles(): string {
     .ms-mode-pill:last-child { border-right: none; }
     .ms-mode-pill:hover { color: var(--accent-light); }
     .ms-mode-pill.active {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
-      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent-light);
     }
 
     .ms-search-timing {

@@ -18,7 +18,7 @@ export function memoryPanelStyles(): string {
       flex-wrap: wrap;
     }
     .mg-pill {
-      font-size: 10px;
+      font-size: 11px;
       padding: 3px 8px;
       border-radius: 10px;
       background: var(--bg-surface);
@@ -37,7 +37,6 @@ export function memoryPanelStyles(): string {
     }
     .mg-pill .mg-pill-count {
       margin-left: 3px;
-      opacity: 0.6;
     }
 
     /* Type icons in master list */
@@ -93,7 +92,7 @@ export function memoryPanelStyles(): string {
       display: flex;
       gap: 16px;
       margin-top: 6px;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
     }
     .mg-scope-bar-legend span::before {
@@ -284,7 +283,7 @@ export function memoryPanelScript(): string {
     function renderMemoryRow(m, isSelected) {
       const scope = m.scope || 'personal';
       const text = (m.summary || '').length > 80 ? m.summary.slice(0, 80) + '...' : (m.summary || '');
-      const tags = (m.tags || []).slice(0, 2).map(t => '<span class="tag">' + escapeHtml(t) + '</span>').join('');
+      const tags = (m.tags || []).slice(0, 2).map(t => '<span class="tag" title="' + escapeAttr(t) + '">' + escapeHtml(t) + '</span>').join('');
       return '<div class="md-row' + (isSelected ? ' selected' : '') + '" data-mg-select="memory:' + escapeAttr(String(m.id)) + '">' +
         '<div class="mg-type-icon memory">&#129504;</div>' +
         '<div class="md-row-info">' +
@@ -303,8 +302,8 @@ export function memoryPanelScript(): string {
       const isDone = g.status === 'completed' || g.status === 'cancelled';
       const text = (g.title || '').length > 80 ? g.title.slice(0, 80) + '...' : (g.title || '');
       const dl = g.deadline && !isDone ? deadlineText(g.deadline) : '';
-      const tags = (g.tags || []).slice(0, 2).map(t => '<span class="tag">' + escapeHtml(t) + '</span>').join('');
-      return '<div class="md-row' + (isSelected ? ' selected' : '') + (isDone ? ' done' : '') + '" data-mg-select="goal:' + escapeAttr(String(g.id)) + '" style="' + (isDone ? 'opacity:0.5' : '') + '">' +
+      const tags = (g.tags || []).slice(0, 2).map(t => '<span class="tag" title="' + escapeAttr(t) + '">' + escapeHtml(t) + '</span>').join('');
+      return '<div class="md-row' + (isSelected ? ' selected' : '') + (isDone ? ' off' : '') + '" data-mg-select="goal:' + escapeAttr(String(g.id)) + '">' +
         '<div class="mg-type-icon goal">&#127919;</div>' +
         '<div class="md-row-info">' +
           '<div class="md-row-name">' + escapeHtml(text) + '</div>' +
@@ -355,7 +354,7 @@ export function memoryPanelScript(): string {
         '<span class="mg-pill" data-mg-cloud-tag="' + escapeAttr(tag) + '">' +
           escapeHtml(tag) + '<span class="mg-pill-count">' + count + '</span>' +
         '</span>'
-      ).join('') : '<span style="color:var(--text-disabled);font-size:12px">No tags yet</span>';
+      ).join('') : '<span style="color:var(--text-muted);font-size:12px">No tags yet</span>';
 
       el.innerHTML = '' +
         '<div class="mg-overview-stats">' +

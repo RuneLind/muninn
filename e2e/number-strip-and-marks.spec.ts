@@ -3,7 +3,7 @@ import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { colorParser, paintedMeasure, token } from "./contrast.ts";
 
 /**
- * The number strip, the marks and the page titles, as a browser draws them. A
+ * The number strip, the marks, the page titles and how well the words can be read, as a browser draws them. A
  * unit test reads the CSS, and cannot see that a number is cut, that a box has
  * left its strip, or that a page's own rule wins over the shared one.
  *
@@ -187,10 +187,10 @@ type Family = {
   wrap?: "normal";
 };
 const GREY = "--text-muted", SOLID = "--bg-panel";
-/** Colours that are older than this shape: on an inset row in a light theme the
- *  word has 4.1 to 4.5 to 1, or the ground hardly shows. The muted one shows by
+/** Colours that are older than this shape and whose ground hardly shows: the first is the wiki's
+ *  purple on an inset row in a light theme, the second has the ground of such a row and shows by
  *  the line around it. */
-const OLDER = ["dchip-config", "dchip-pinned", "badge-name", "badge-category", "badge-concept", "indexing", "status-summarizing", "status-extracting_frames", "status-selecting_frames", "stt-chip-reinjected", "tdr-chip-muted"];
+const OLDER = ["badge-concept", "tdr-chip-muted"];
 /** On every page, so tried where they are used. */
 const SHARED: Record<string, Family> = {
   ".kind-chip": { size: 12, more: "kind-", least: 84, inks: {
@@ -235,10 +235,11 @@ const MARKS: Record<string, Record<string, Family>> = {
     ".watcher-badge": { size: 11, inks: { "--ink-info": "email", "--ink-magenta": "calendar", "--ink-success": "github", "--ink-warning": "news", "--ink-cyan": "x", [GREY]: "disabled" } },
     ".tip-badge": { size: 11, inks: { "--ink-success": "active shared", "--accent-light": "completed personal", [GREY]: "cancelled" } },
   },
-  "/agents": { ".kind-chip": SHARED[".kind-chip"]! },
+  "/agents": { ".kind-chip": SHARED[".kind-chip"]!, ".run-bot": { size: 11, inks: { "--accent-light": "plain" } } },
   "/models": {
     ".dchip": SHARED[".dchip"]!,
     ".rt-chip": { size: 11, inks: { "--ink-success": "rt-run", "--ink-warning": "rt-next", [GREY]: "rt-last" } },
+    ".chain-wins": { size: 12, inks: { "--ink-success": "plain" } },
     ".bc-conn": { size: 11, inks: { "--text-soft": "plain" } },
   },
   "/indexing": { ".dchip": SHARED[".dchip"]! },
@@ -248,6 +249,7 @@ const MARKS: Record<string, Record<string, Family>> = {
       "--ink-info": "status-fetching_transcript status-downloading status-transcribing status-harvesting_captions status-duplicate", "--accent-light": "status-summarizing status-extracting_frames status-selecting_frames",
       "--ink-warning": "status-ingesting", "--ink-success": "status-complete", [SOLID]: "status-error", [GREY]: "status-pending",
     } },
+    ".category-badge": { size: 12, inks: { "--accent-light": "plain" } },
     ".candidate-source-badge": { size: 11, inks: { "--text-soft": "plain", "--text-primary": "data-source=x" } },
   },
   "/wiki/gardener": {
@@ -324,7 +326,7 @@ for (const [url, families] of Object.entries(MARKS)) {
           const line = f.line?.[name];
           if (line ? !s.boxShadow.startsWith(`${color(line)} 0px 0px 0px 1px`) : s.boxShadow !== "none") fault(`the line around it is ${s.boxShadow}`);
           const ratio = contrast(mark, false, false), older = OLDER.includes(name) && (ground === "--bg-inset" || s.borderTopWidth !== "0px");
-          if (ratio < (older ? 4.1 : 4.5)) fault(`its word has ${ratio.toFixed(2)}`);
+          if (ratio < 4.5) fault(`its word has ${ratio.toFixed(2)}`);
           if (ink === SOLID) {
             if (s.backgroundColor !== color(f.solid?.[name] ?? "--status-error")) fault(`its ground is ${s.backgroundColor}`);
             continue;
@@ -509,6 +511,38 @@ const letters = (page: Page) => page.evaluate(() => [...document.querySelectorAl
   return right && s.textTransform === "none" ? [] : [`${location.pathname} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.fontWeight}, ${s.textTransform}`];
 }));
 
+const THEMES = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
+/** The words to be seen now that have less than 4.5 to 1 on what is painted behind them, in the four themes.
+ *  White on the accent and the M in the menu are the brand's; a step's time on /traces stands beside its bar, not on it;
+ *  a video that is saved or queued on /summaries/discover has 4.48 in the light theme, which is known. */
+async function faint(page: Page): Promise<string[]> {
+  const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
+  return page.evaluate(([themes, parse, contrast]) => {
+    const root = document.documentElement, was = [root.dataset.theme, root.dataset.palette], still = document.createElement("style"), accent = document.createElement("i");
+    still.textContent = "* { transition: none !important; animation: none !important; }";
+    accent.style.cssText = "color: var(--on-accent); background: var(--accent)";
+    document.body.append(still, accent);
+    const words = [...document.querySelectorAll<HTMLElement>("body *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(n.textContent!))
+      && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest("svg, option, script, style, :disabled, header h1 span, .waterfall-duration, .dsc-done") && e.getBoundingClientRect().width > 1);
+    const same = (a: string, b: string) => parse(a).join() === parse(b).join();
+    const faults = themes.flatMap(([theme, palette]) => {
+      root.dataset.theme = theme;
+      if (palette) root.dataset.palette = palette;
+      else delete root.dataset.palette;
+      const brand = getComputedStyle(accent);
+      return words.flatMap((e) => {
+        const ratio = contrast(e, true, false), s = getComputedStyle(e);
+        return ratio >= 4.5 || (same(s.color, brand.color) && same(s.backgroundColor, brand.backgroundColor)) ? [] : [`${location.pathname}${location.hash}, ${theme} ${palette}: ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}» ${ratio.toFixed(2)}`];
+      });
+    });
+    [root.dataset.theme, root.dataset.palette] = was as [string, string];
+    for (const name of ["theme", "palette"]) if (root.dataset[name] === "undefined") delete root.dataset[name];
+    still.remove();
+    accent.remove();
+    return faults;
+  }, [THEMES, parse, contrast] as const);
+}
+
 const RUN = "5f0a1c1e-0000-4000-8000-0000000000fe";
 /** What opens the parts of a page that are closed or empty at first. */
 const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
@@ -574,15 +608,106 @@ test("a page's title has one size and is whole on a small phone, and its labels,
     if (says[url]) expect(await page.locator(".pghdr-title, .pghdr-lead").allTextContents()).toEqual(says[url]);
     await OPENED[url]?.(page);
     if (!/summaries|jira|issues/.test(url)) faults.push(...await letters(page));
+    if (!/wiki/.test(url)) faults.push(...await faint(page));
   }
   await page.goto("/status");
   for (const tab of await page.locator("[data-tab]:visible").all()) {
     await tab.click();
-    faults.push(...await letters(page));
+    faults.push(...await letters(page), ...await faint(page));
   }
   await page.locator('[data-tab="connectors"]').click();
   await page.locator(".connector-add-btn").click();
   await expect(page.locator(".connector-modal-header h3")).toBeVisible();
   faults.push(...await letters(page));
   expect(faults).toEqual([]);
+});
+
+/** Rows of the spec's own for the tabs of /status. */
+const LONG = [`the "north" <b>greenhouse</b> beside the old mill`, "a second name that is just as long as the first"];
+async function statusRows(page: Page): Promise<void> {
+  const at = Date.now() - 90_000, day = (i: number) => `2026-03-${String(i + 1).padStart(2, "0")}`;
+  const task = { id: "t1", title: "water the ferns", taskType: "reminder", enabled: true, scheduleHour: 7, scheduleMinute: 0, nextRunAt: at + 9e6, userId: "u1" };
+  const goal = { id: "g1", title: "Repot the ferns", status: "active", tags: ["ferns"], userId: "u1", createdAt: at };
+  const watcher = { id: "w1", name: "news", type: "news", enabled: true, intervalMs: 36e5, lastRunAt: at, userId: "u1", config: {} };
+  const answers: [string, object][] = [
+    ["users", { users: [{ userId: "u1", username: "ada", platform: "web", messageCount: 2, lastActive: at }] }],
+    ["users/u1/overview", {
+      messagesByDay: [2, 5].map((count, i) => ({ date: day(i), count })), tokensByDay: [], avgResponseMs: 900, modelDistribution: [{ model: "fern-1", count: 3 }],
+      recentActivity: ["message_in", "message_out", "error", "system"].map((type) => ({ type, text: "ferns", timestamp: at, durationMs: 1200 })),
+    }],
+    ["activity", { events: ["message_in", "message_out", "error", "system"].map((type, i) => ({ id: `e${i}`, type, text: "ferns", timestamp: at, botName: "e2e", username: "ada", durationMs: 1200, metadata: { apiMs: 900, inputTokens: 10, outputTokens: 5 } })) }],
+    ["memories*", { memories: [LONG, ["ferns"], []].map((tags, i) => ({ id: `m${i}`, summary: "Ferns like shade", content: "Ferns like shade", scope: i ? "shared" : "personal", tags, userId: "u1", createdAt: at - 40 * 864e5 })) }],
+    ["goals", { goals: [goal, { ...goal, id: "g2", status: "completed" }] }],
+    ["tasks", { tasks: [task, { ...task, id: "t2", enabled: false }] }],
+    ["watchers", { watchers: [watcher, { ...watcher, id: "w2", enabled: false }] }],
+    ["activity/job/*", { events: [] }],
+    ["slack-analytics", { totalMessages: 5, uniqueUsers: 1, totalPersonalMemories: 2, totalSharedMemories: 1, platformBreakdown: [{ platform: "slack_dm", messages: 5, users: 1 }], users: [{ userId: "u1", username: "ada", messageCount: 5, personalMemories: 2, sharedMemories: 1, primaryPlatform: "slack_dm", lastSeen: at }] }],
+  ];
+  for (const [path, json] of answers) await page.route((url) => new RegExp(`^/api/${path.replaceAll("*", ".*")}$`).test(url.pathname), (r) => r.fulfill({ json }));
+}
+
+test("the words of /status, /models and an empty chat can be read in every theme", async ({ page }) => {
+  await statusRows(page);
+  await page.goto("/status#overview");
+  for (const type of ["message_in", "message_out", "error", "system"]) await expect(page.locator(`#feed .type-${type}`).first()).toBeVisible();
+  const faults = await faint(page);
+  /** What is on a tab when it is measured. */
+  const tabs: Record<string, string[]> = {
+    users: [".overview-event-time", ".overview-chart-labels", ".detail-user-avatar", "#usersMasterList .user-avatar"],
+    "memories-goals": [".mg-pill-count", "#mgMasterList .tag", "#mgMasterList .md-row.off"],
+    "schedules-watchers": [".at-pill-count", "#atMasterList .md-row.off"],
+    slack: ["#slackContent .s-tile-label", ".slack-user-item"],
+    memsearch: [".ms-mode-pill.active"],
+  };
+  for (const [tab, seen] of Object.entries(tabs)) {
+    await page.locator(`[data-tab="${tab}"]`).click();
+    for (const what of seen) await expect(page.locator(what).first(), `${tab}: ${what}`).toBeVisible();
+    faults.push(...await faint(page));
+  }
+  await page.locator('[data-tab="users"]').click();
+  await page.locator(".detail-user-avatar").evaluate((e) => {
+    const colours = (window as unknown as { _avatarPalette: string[] })._avatarPalette;
+    e.after(...colours.map((c) => Object.assign(e.cloneNode(true), { style: `background: ${c}` })));
+  });
+  await expect(page.locator(".detail-user-avatar")).toHaveCount(16);
+  faults.push(...await faint(page));
+
+  await page.evaluate("renderUsers([])");
+  await expect(page.locator("#usersMasterList .panel-empty")).toBeVisible();
+  faults.push(...await faint(page));
+
+  // The form for a new user. Its button was white on white.
+  await page.locator("#addUserBtn").click();
+  const create = page.locator(".create-user-form .btn-create");
+  await expect(create).toBeVisible();
+  await expect(create).toHaveCSS("background-color", await token(page, "--accent", "backgroundColor"));
+  await expect(create).toHaveCSS("color", await token(page, "--on-accent"));
+  faults.push(...await faint(page));
+
+  await page.goto("/models");
+  await expect(page.locator(".lc-val.none").first()).toBeVisible();
+  faults.push(...await faint(page));
+  await page.goto("/chat");
+  await expect(page.locator(".empty-state").first()).toBeVisible();
+  faults.push(...await faint(page));
+  expect(faults).toEqual([]);
+});
+
+test("a memory's date is whole beside two long tags, and each tag has its whole name under the pointer", async ({ page }) => {
+  await statusRows(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/status#memories-goals");
+  const row = page.locator("#mgMasterList .md-row").filter({ hasText: "north" });
+  await expect(row.locator(".tag")).toHaveText(LONG);
+  for (const wider of [false, true]) {
+    if (wider) await page.addStyleTag({ content: WIDER });
+    expect(await row.evaluate((e) => {
+      const list = document.getElementById("mgMasterList")!.getBoundingClientRect(), date = e.querySelector(".md-row-meta > span:last-child")!, range = document.createRange();
+      range.selectNodeContents(date);
+      const text = range.getBoundingClientRect();
+      return { inside: text.right <= list.right && text.right <= e.getBoundingClientRect().right, oneLine: range.getClientRects().length === 1, dots: [...e.querySelectorAll(".tag")].map((t) => t.scrollWidth > t.clientWidth && getComputedStyle(t).textOverflow === "ellipsis") };
+    }), wider ? "wider letters" : "as it is").toEqual({ inside: true, oneLine: true, dots: [true, true] });
+  }
+  expect(await row.locator(".tag").evaluateAll((all) => all.map((t) => t.getAttribute("title")))).toEqual(LONG);
+  await expect(row.locator("b")).toHaveCount(0);
 });

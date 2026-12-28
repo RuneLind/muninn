@@ -65,9 +65,9 @@ export function tracesPromptModalStyles(): string {
       transition: all 0.2s;
     }
     .prompt-tab:hover { color: var(--accent-light); }
-    .prompt-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .prompt-tab.active { color: var(--accent-light); border-bottom-color: var(--accent); }
     .prompt-tab .char-count {
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-faint);
       margin-left: 6px;
     }
@@ -142,14 +142,14 @@ export function tracesPromptModalStyles(): string {
     .prompt-section-header:hover { background: color-mix(in srgb, white 3%, transparent); }
     .prompt-section-chevron {
       transition: transform 0.2s;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
     }
     .prompt-section-chevron.collapsed { transform: rotate(-90deg); }
     .prompt-section-title { font-size: 12px; font-weight: 600; }
-    .prompt-section-meta { font-size: 10px; color: var(--text-faint); margin-left: auto; }
+    .prompt-section-meta { font-size: 11px; color: var(--text-faint); margin-left: auto; }
     .prompt-section-badge {
-      font-size: 10px;
+      font-size: 11px;
       padding: 1px 6px;
       border-radius: 8px;
       font-weight: 500;
@@ -168,43 +168,43 @@ export function tracesPromptModalStyles(): string {
     .prompt-section-body.hidden { display: none; }
 
     /* Section color themes */
-    .section-persona .prompt-section-title { color: #c084fc; }
+    .section-persona .prompt-section-title { color: var(--ink-magenta); }
     .section-persona { border-color: rgba(192,132,252,0.2); }
     .section-persona .prompt-section-header { background: rgba(192,132,252,0.05); }
 
-    .section-identity .prompt-section-title { color: #4ade80; }
+    .section-identity .prompt-section-title { color: var(--ink-success); }
     .section-identity { border-color: rgba(74,222,128,0.2); }
     .section-identity .prompt-section-header { background: rgba(74,222,128,0.05); }
 
-    .section-restrictions .prompt-section-title { color: #f87171; }
+    .section-restrictions .prompt-section-title { color: var(--ink-error); }
     .section-restrictions { border-color: rgba(248,113,113,0.2); }
     .section-restrictions .prompt-section-header { background: rgba(248,113,113,0.05); }
 
-    .section-memories .prompt-section-title { color: #60a5fa; }
+    .section-memories .prompt-section-title { color: var(--ink-info); }
     .section-memories { border-color: rgba(96,165,250,0.2); }
     .section-memories .prompt-section-header { background: rgba(96,165,250,0.05); }
 
-    .section-goals .prompt-section-title { color: #fbbf24; }
+    .section-goals .prompt-section-title { color: var(--ink-warning); }
     .section-goals { border-color: rgba(251,191,36,0.2); }
     .section-goals .prompt-section-header { background: rgba(251,191,36,0.05); }
 
-    .section-tasks .prompt-section-title { color: #2dd4bf; }
+    .section-tasks .prompt-section-title { color: var(--ink-cyan); }
     .section-tasks { border-color: rgba(45,212,191,0.2); }
     .section-tasks .prompt-section-header { background: rgba(45,212,191,0.05); }
 
-    .section-alerts .prompt-section-title { color: #f59e0b; }
+    .section-alerts .prompt-section-title { color: var(--ink-warning); }
     .section-alerts { border-color: rgba(245,158,11,0.2); }
     .section-alerts .prompt-section-header { background: rgba(245,158,11,0.05); }
 
-    .section-knowledge .prompt-section-title { color: #8b5cf6; }
+    .section-knowledge .prompt-section-title { color: var(--accent-light); }
     .section-knowledge { border-color: rgba(139,92,246,0.2); }
     .section-knowledge .prompt-section-header { background: rgba(139,92,246,0.05); }
 
-    .section-slack .prompt-section-title { color: #22d3ee; }
+    .section-slack .prompt-section-title { color: var(--ink-cyan); }
     .section-slack { border-color: rgba(34,211,238,0.2); }
     .section-slack .prompt-section-header { background: rgba(34,211,238,0.05); }
 
-    .section-history .prompt-section-title { color: #94a3b8; }
+    .section-history .prompt-section-title { color: var(--text-muted); }
     .section-history { border-color: rgba(148,163,184,0.2); }
     .section-history .prompt-section-header { background: rgba(148,163,184,0.05); }
 
@@ -225,8 +225,8 @@ export function tracesPromptModalStyles(): string {
       font-weight: 600;
       margin-bottom: 2px;
     }
-    .conv-message-user .conv-message-label { color: #60a5fa; }
-    .conv-message-assistant .conv-message-label { color: #c084fc; }
+    .conv-message-user .conv-message-label { color: var(--ink-info); }
+    .conv-message-assistant .conv-message-label { color: var(--ink-magenta); }
 
     /* Current message highlight */
     .current-message-wrapper { margin-top: 8px; }

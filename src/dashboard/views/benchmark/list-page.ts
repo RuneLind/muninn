@@ -132,7 +132,7 @@ export async function renderBenchmarkListPage(
   <div class="bench-container">
     <div class="page-header">
       <h1>Jira Analysis Benchmark</h1>
-      <p>How much of each issue's reviewed analysis does muninn's first-pass capture? · <a href="/benchmark/retrieval" style="color: var(--accent);">Retrieval eval →</a></p>
+      <p>How much of each issue's reviewed analysis does muninn's first-pass capture? · <a href="/benchmark/retrieval" style="color: var(--accent-light);">Retrieval eval →</a></p>
     </div>
     ${runFormHtml}
     ${rowsHtml}
@@ -263,7 +263,7 @@ function renderPreview(p) {
           <div class="kv"><span class="k">analysis</span><span>$\${cost.analysisLowUsd.toFixed(2)} – $\${cost.analysisHighUsd.toFixed(2)}</span></div>
           <div class="kv"><span class="k">judge</span><span>$\${cost.judgeUsd.toFixed(2)}</span></div>
           <div class="kv"><span class="k">total</span><span>\${costStr}</span></div>
-          <div style="margin-top: 8px; color: var(--text-faint); font-size: 10px;">\${esc(cost.note)}</div>
+          <div style="margin-top: 8px; color: var(--text-faint); font-size: 11px;">\${esc(cost.note)}</div>
         </div>
       </div>
       <div class="preview-card">

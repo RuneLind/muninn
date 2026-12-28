@@ -108,7 +108,7 @@ export async function renderSerenaPage(): Promise<string> {
     }
     .status-badge { ${MARK} display: inline-block; font-size: 12px; }
     .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); }
-    .status-badge.indexing { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
+    .status-badge.indexing { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
     .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
     .status-badge.error { ${MARK_ERROR} }
 
@@ -157,16 +157,16 @@ export async function renderSerenaPage(): Promise<string> {
     }
     .btn-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--status-error) 30%, transparent); }
     .btn-index {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
     }
-    .btn-index:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+    .btn-index:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
     .btn-all {
       background: color-mix(in srgb, var(--accent) 15%, transparent);
       color: var(--accent-light);
       padding: 6px 16px;
     }
-    .btn-all:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+    .btn-all:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 
     .empty-state {
       text-align: center;

@@ -90,7 +90,7 @@ export function sumJobCardStyles(): string {
       gap: 6px;
     }
     .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); --spinner: var(--status-info); }
-    .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
+    .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
     .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); --spinner: var(--status-warning); }
     .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
     .status-error { ${MARK_ERROR} }
@@ -112,12 +112,9 @@ export function sumJobCardStyles(): string {
 
     /* --- Category badge --- */
     .category-badge {
+      ${MARK} font-size: 12px;
       display: inline-block;
-      padding: 3px 10px;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: 500;
-      background: color-mix(in srgb, var(--accent) 15%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
     }
 
@@ -244,9 +241,8 @@ export function sumJobCardStyles(): string {
       color: var(--accent-light);
       text-decoration: none;
       cursor: pointer;
-      opacity: 0.7;
     }
-    .similar-view-md:hover { opacity: 1; text-decoration: underline; }
+    .similar-view-md:hover { text-decoration: underline; }
   `;
 }
 

@@ -38,7 +38,7 @@ export function toolDetailRenderersStyles(): string {
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       color: var(--accent-light);
     }
-    .tdr-chip .tdr-chip-type { flex: none; color: var(--text-dim); font-size: 10px; }
+    .tdr-chip .tdr-chip-type { flex: none; color: var(--text-dim); font-size: 11px; }
     .tdr-chip-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .tdr-chip-warn {
       background: color-mix(in srgb, var(--status-warning) 15%, transparent);
@@ -118,7 +118,7 @@ export function toolDetailRenderersStyles(): string {
       align-items: baseline;
     }
     .tdr-list-item:hover { background: var(--bg-inset); }
-    .tdr-list-item .tdr-li-meta { color: var(--text-dim); font-size: 10px; }
+    .tdr-list-item .tdr-li-meta { color: var(--text-dim); font-size: 11px; }
     .tdr-list-item .tdr-li-main { color: var(--text-soft); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
     .tdr-match {
@@ -171,7 +171,7 @@ export function toolDetailRenderersStyles(): string {
       border-radius: 50%;
       border: 1px solid var(--border-primary);
       color: var(--text-dim);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 600;
       cursor: help;
       margin-left: 6px;

@@ -3,20 +3,7 @@ import { MARK, SECTION_TITLE } from "../shared-styles.ts";
 
 export function slackPanelStyles(): string {
   return `
-    .slack-summary {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
-      padding: 12px;
-    }
-    .slack-stat {
-      text-align: center;
-      padding: 8px;
-      background: var(--bg-surface);
-      border-radius: 6px;
-    }
-    .slack-stat-value { font-size: 20px; font-weight: 700; color: var(--text-primary); }
-    .slack-stat-label { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    #slackContent .summary-tiles { margin: 12px; }
     .slack-section-title {
       ${SECTION_TITLE}
       padding: 8px 12px 4px;
@@ -94,13 +81,13 @@ export function slackPanelStyles(): string {
     .role-user .slack-msg-role { background: var(--tint-info); color: var(--ink-info); }
     .role-assistant .slack-msg-role { background: var(--tint-success); color: var(--ink-success); }
     .slack-msg-time { color: var(--text-faint); font-family: monospace; font-size: 11px; }
-    .slack-msg-model { color: var(--text-dim); font-size: 10px; }
+    .slack-msg-model { color: var(--text-dim); font-size: 11px; }
     .slack-msg-content { overflow: hidden; }
     .slack-msg-content.collapsed { max-height: 120px; }
     .slack-msg-expand {
       display: inline-block;
       margin-top: 4px;
-      color: var(--accent);
+      color: var(--accent-light);
       font-size: 11px;
       cursor: pointer;
     }
@@ -118,7 +105,7 @@ export function slackPanelHtml(): string {
   return `
       <div class="panel" id="slackPanel" style="display:none">
         <div class="panel-header">
-          Slack Analytics <span class="count" id="slackMsgCount">0</span>
+          Slack analytics <span class="count" id="slackMsgCount">0</span>
         </div>
         <div id="slackContent"></div>
       </div>`;
@@ -181,13 +168,11 @@ export function slackPanelScript(): string {
       }).join('');
 
       document.getElementById('slackContent').innerHTML =
-        '<div class="slack-summary">' +
-          '<div class="slack-stat"><div class="slack-stat-value">' + data.totalMessages + '</div><div class="slack-stat-label">Messages</div></div>' +
-          '<div class="slack-stat"><div class="slack-stat-value">' + data.uniqueUsers + '</div><div class="slack-stat-label">Users</div></div>' +
-          '<div class="slack-stat"><div class="slack-stat-value">' + data.totalPersonalMemories + '</div><div class="slack-stat-label">Personal Mem</div></div>' +
-          '<div class="slack-stat"><div class="slack-stat-value">' + data.totalSharedMemories + '</div><div class="slack-stat-label">Shared Mem</div></div>' +
-        '</div>' +
-        (breakdownHtml ? '<div class="slack-section-title">Platform Breakdown</div><div class="slack-breakdown">' + breakdownHtml + '</div>' : '') +
+        '<div class="summary-tiles">' + [
+          { label: 'Messages', value: data.totalMessages }, { label: 'Users', value: data.uniqueUsers },
+          { label: 'Personal memories', value: data.totalPersonalMemories }, { label: 'Shared memories', value: data.totalSharedMemories },
+        ].map(tileHtml).join('') + '</div>' +
+        (breakdownHtml ? '<div class="slack-section-title">Platform breakdown</div><div class="slack-breakdown">' + breakdownHtml + '</div>' : '') +
         (usersHtml ? '<div class="slack-section-title">Users</div><div class="panel-body">' + usersHtml + '</div>' : '');
     }
   `;

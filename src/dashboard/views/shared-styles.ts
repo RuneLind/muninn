@@ -42,9 +42,8 @@ const DARK_TOKENS = `
       --accent: #6c63ff;
       --accent-hover: #5a52e0;
       --accent-light: #a5a0ff;
-      /* Text drawn on an --accent / --accent-hover fill. --on-accent is for
-         controls that draw white there; --on-accent-primary for the ones that
-         draw --text-primary (white in dark, near-black in light). */
+      /* Text drawn on an --accent / --accent-hover fill; --on-accent-primary
+         is the same ink for the controls that name it. */
       --on-accent: #fff;
       --on-accent-primary: var(--text-primary);
 
@@ -179,7 +178,7 @@ const LIGHT_TOKENS = `
       --accent-hover: #5247d8;
       --accent-light: #5247d8;
       --on-accent: #fff;
-      --on-accent-primary: var(--text-primary);
+      --on-accent-primary: #fff;
 
       /* Status colors */
       --status-success: #16a34a;
@@ -461,7 +460,7 @@ ${SITE_NAV_STYLES}
       min-height: 30px;
     }
     .fence-lang {
-      font: 500 10.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font: 500 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
       letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
     }
     div.fence > pre {
@@ -560,7 +559,7 @@ ${SITE_NAV_STYLES}
     .dchip-attn     { background: color-mix(in srgb, var(--status-warning) 16%, transparent); color: var(--ink-warning); }
     /* Origin / routing chips (config env override default derived legacy fixed none pinned owner fallback). */
     .dchip-config,
-    .dchip-pinned   { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-light); }
+    .dchip-pinned   { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
     .dchip-override,
     .dchip-owner    { background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); }
     .dchip-env      { background: color-mix(in srgb, var(--status-info) 16%, transparent); color: var(--ink-info); }

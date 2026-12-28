@@ -219,8 +219,8 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
     }
     .pm-source { padding: 10px; width: 168px; background: var(--bg-panel); }
     .pm-source-label { display: block; font-size: 13px; font-weight: 600; color: var(--text-primary); }
-    .pm-source-medium { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-dim); margin-top: 2px; }
-    .pm-fixed { display: block; font-size: 10.5px; line-height: 1.5; color: var(--text-muted); margin-top: 6px; overflow-wrap: anywhere; }
+    .pm-source-medium { display: block; font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    .pm-fixed { display: block; font-size: 11px; line-height: 1.5; color: var(--text-muted); margin-top: 6px; overflow-wrap: anywhere; }
     .pm-fixed b { font-weight: 600; color: var(--text-soft); }
     .pm-cell { padding: 0; }
     .pm-cell-btn {
@@ -231,7 +231,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
     .pm-cell-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
     .pm-chip {
       display: inline-block; margin: 2px 4px 2px 0; padding: 1px 7px; border-radius: 9px;
-      font-size: 10.5px; line-height: 1.7; white-space: nowrap;
+      font-size: 11px; line-height: 1.7; white-space: nowrap;
       background: var(--tint-neutral); color: var(--text-soft);
     }
 
@@ -245,8 +245,8 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
     }
     .pm-drawer[hidden] { display: none !important; }
     .pm-drawer-title { margin: 0 0 8px; font-size: 14px; color: var(--text-primary); }
-    .pm-h4 { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-soft); }
-    .pm-h4-note { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text-dim); }
+    .pm-h4 { margin: 16px 0 6px; font-size: 12px; color: var(--text-soft); }
+    .pm-h4-note { font-weight: 400; color: var(--text-dim); }
     /* A bot dir is one unbreakable ~70-char token, and this sits OUTSIDE the
        table's own scroller — without this the whole document scrolled sideways
        at 390 px (measured 427 CSS px against a 390 viewport). overflow-wrap
@@ -255,7 +255,7 @@ export function renderSummariesPromptsPage(matrix: PromptMatrix): string {
        .pm-note keeps wrapping. Pinned in e2e/summaries-prompts.spec.ts. */
     .pm-note { margin: 0; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
     .pm-path { font-size: 11.5px; color: var(--text-soft); overflow-wrap: anywhere; }
-    .pm-badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+    .pm-badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 12px; font-weight: 700; }
     .pm-badge-on { background: color-mix(in srgb, var(--status-success) 16%, transparent); color: var(--ink-success); }
     /* "Not present" is a STATE the reader has to read, so not --text-disabled. */
     .pm-badge-off { background: var(--tint-neutral); color: var(--text-soft); }

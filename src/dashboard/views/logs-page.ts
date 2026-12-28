@@ -49,13 +49,12 @@ export async function renderLogsPage(): Promise<string> {
       transition: all 0.2s;
       user-select: none;
     }
-    .level-pill.active { opacity: 1; }
-    .level-pill:not(.active) { opacity: 0.35; }
     .level-pill[data-level="info"] { background: color-mix(in srgb, var(--status-success) 15%, transparent); color: var(--ink-success); border-color: color-mix(in srgb, var(--status-success) 30%, transparent); }
     .level-pill[data-level="warning"] { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); border-color: color-mix(in srgb, var(--status-warning) 30%, transparent); }
     .level-pill[data-level="error"] { background: color-mix(in srgb, var(--status-error) 15%, transparent); color: var(--ink-error); border-color: color-mix(in srgb, var(--status-error) 30%, transparent); }
     .level-pill[data-level="debug"] { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); border-color: color-mix(in srgb, var(--status-cyan) 30%, transparent); }
     .level-pill[data-level="fatal"] { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); border-color: color-mix(in srgb, var(--status-magenta) 30%, transparent); }
+    .level-pill:not(.active) { background: transparent; color: var(--text-muted); border-color: var(--border-secondary); }
 
     .filter-count { color: var(--text-faint); font-size: 12px; white-space: nowrap; }
 
@@ -91,7 +90,7 @@ export async function renderLogsPage(): Promise<string> {
     .log-table td {
       padding: 8px 12px;
       border-bottom: 1px solid var(--border-subtle);
-      vertical-align: top;
+      vertical-align: baseline;
     }
     .log-table tr.log-row { cursor: pointer; transition: background 0.15s; }
     .log-table tr.log-row:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
@@ -138,7 +137,7 @@ export async function renderLogsPage(): Promise<string> {
     .badge-debug { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
     .badge-fatal { ${MARK_ERROR} background: var(--status-magenta); }
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
-    .badge-category { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
+    .badge-category { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
 
     /* No width of its own, so the row's other cells take theirs and it takes the rest. */
     .msg-text {

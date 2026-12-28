@@ -188,8 +188,6 @@ export function sumArticleLibraryStyles(): string {
     .sum-side-title {
       font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       color: var(--text-soft);
       margin: 0 0 10px;
     }
@@ -240,8 +238,6 @@ export function sumArticleLibraryStyles(): string {
     .doc-similar h4 {
       font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
       color: var(--text-soft);
       margin: 0 0 10px;
     }

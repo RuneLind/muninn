@@ -44,7 +44,7 @@ export async function renderIndexingPage(): Promise<string> {
     .page { padding: 22px var(--phone-side, 28px) 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .empty { color: var(--text-disabled); }
+    .empty { color: var(--text-muted); }
 
     /* --- One card container with collapsible group headers ------------------ */
     .idx-card { background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 12px; overflow-x: auto; }
@@ -106,12 +106,12 @@ export async function renderIndexingPage(): Promise<string> {
 
     /* Phase chips (page-local ph-*; shared header was renamed pghdr-* to avoid these). */
     .tl { display: flex; align-items: center; flex-wrap: wrap; }
-    .tl-none { color: var(--text-disabled); font-style: italic; font-size: 12px; }
+    .tl-none { color: var(--text-muted); font-style: italic; font-size: 12px; }
     .tl-note { color: var(--text-dim); font-size: 11px; margin-bottom: 6px; }
     .ph { display: flex; flex-direction: column; gap: 3px; padding: 7px 11px; border: 1px solid var(--border-primary); border-radius: 7px; background: var(--bg-surface); min-width: 72px; }
     .ph.fail { border-color: var(--status-error); background: color-mix(in srgb, var(--status-error) 8%, transparent); }
     .ph-name { font-size: 12px; font-weight: 600; color: var(--text-primary); }
-    .ph-meta { display: flex; align-items: center; gap: 5px; font-size: 10px; }
+    .ph-meta { display: flex; align-items: center; gap: 5px; font-size: 11px; }
     .ph-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--status-success); }
     .ph-dot.bad { background: var(--status-error); }
     .ph-dur { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-muted); }
@@ -126,7 +126,7 @@ export async function renderIndexingPage(): Promise<string> {
     .bar { width: 9px; border-radius: 2px 2px 0 0; opacity: 0.9; flex-shrink: 0; }
     .bar-fail { background: transparent; border: 1px solid var(--status-error); box-sizing: border-box; }
     .bar-failmark { outline: 1px solid var(--status-error); outline-offset: -1px; }
-    .bars-empty { color: var(--text-disabled); font-size: 12px; height: 44px; display: flex; align-items: flex-end; }
+    .bars-empty { color: var(--text-muted); font-size: 12px; height: 44px; display: flex; align-items: flex-end; }
     .bars-legend { display: flex; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--text-muted); flex-wrap: wrap; }
     .bars-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
     .bars-legend .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }

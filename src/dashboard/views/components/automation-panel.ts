@@ -22,7 +22,7 @@ export function automationPanelStyles(): string {
       flex-wrap: wrap;
     }
     .at-pill {
-      font-size: 10px;
+      font-size: 11px;
       padding: 3px 8px;
       border-radius: 10px;
       background: var(--bg-surface);
@@ -41,7 +41,6 @@ export function automationPanelStyles(): string {
     }
     .at-pill .at-pill-count {
       margin-left: 3px;
-      opacity: 0.6;
     }
 
     /* Type icons in master list */
@@ -191,7 +190,7 @@ export function automationPanelStyles(): string {
     .at-activity-time {
       color: var(--text-faint);
       font-family: monospace;
-      font-size: 10px;
+      font-size: 11px;
       white-space: nowrap;
       flex-shrink: 0;
       padding-top: 1px;
@@ -272,7 +271,7 @@ export function automationPanelStyles(): string {
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
       color: var(--accent-light);
     }
-    .at-save-btn:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+    .at-save-btn:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
     .at-cancel-btn {
       background: var(--bg-surface);
       border-color: var(--border-secondary);
@@ -430,7 +429,7 @@ export function automationPanelScript(): string {
       const nextLabel = t.nextRunAt && t.nextRunAt > Date.now()
         ? 'next: ' + new Date(t.nextRunAt).toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' })
         : '';
-      return '<div class="md-row' + (isSelected ? ' selected' : '') + '" data-at-select="task:' + index + '" style="' + (!t.enabled ? 'opacity:0.5' : '') + '">' +
+      return '<div class="md-row' + (isSelected ? ' selected' : '') + (t.enabled ? '' : ' off') + '" data-at-select="task:' + index + '">' +
         '<div class="at-type-icon task">&#128197;</div>' +
         '<div class="md-row-info">' +
           '<div class="md-row-name">' + escapeHtml(t.title) + '</div>' +
@@ -449,7 +448,7 @@ export function automationPanelScript(): string {
         ? 'daily ' + fmtHM(w.config.hour, w.config.minute)
         : formatInterval(w.intervalMs);
       const lastRun = w.lastRunAt ? 'ran ' + timeAgo(w.lastRunAt) : 'never ran';
-      return '<div class="md-row' + (isSelected ? ' selected' : '') + '" data-at-select="watcher:' + index + '" style="' + (!w.enabled ? 'opacity:0.5' : '') + '">' +
+      return '<div class="md-row' + (isSelected ? ' selected' : '') + (w.enabled ? '' : ' off') + '" data-at-select="watcher:' + index + '">' +
         '<div class="at-type-icon watcher">&#128065;</div>' +
         '<div class="md-row-info">' +
           '<div class="md-row-name">' + escapeHtml(w.name) + '</div>' +
@@ -707,7 +706,7 @@ export function automationPanelScript(): string {
       var prompt = getWatcherPrompt(w);
       var isDefault = !(w.config && w.config.prompt);
       var promptHtml = prompt
-        ? '<div class="detail-field"><div class="detail-label">Prompt' + (isDefault ? ' <span style="opacity:0.5">(default)</span>' : '') + '</div><div class="detail-value" style="font-family:monospace;font-size:12px;background:var(--bg-panel);padding:8px;border-radius:6px;white-space:pre-wrap">' + escapeHtml(prompt) + '</div></div>'
+        ? '<div class="detail-field"><div class="detail-label">Prompt' + (isDefault ? ' <span style="color:var(--text-faint)">(default)</span>' : '') + '</div><div class="detail-value" style="font-family:monospace;font-size:12px;background:var(--bg-panel);padding:8px;border-radius:6px;white-space:pre-wrap">' + escapeHtml(prompt) + '</div></div>'
         : '';
 
       return '<div class="md-detail-body">' +
@@ -767,8 +766,8 @@ export function automationPanelScript(): string {
       var intervalMin = Math.round(w.intervalMs / 60000);
 
       var scheduleHint = hasSchedule
-        ? '<div style="font-size:10px;color:var(--ink-warning);margin-top:4px">Run-at time overrides interval (runs once daily). Clear hour to use interval instead.</div>'
-        : '<div style="font-size:10px;color:var(--text-faint);margin-top:4px">Set run-at time for daily scheduling, or leave empty to use interval.</div>';
+        ? '<div style="font-size:11px;color:var(--ink-warning);margin-top:4px">Run-at time overrides interval (runs once daily). Clear hour to use interval instead.</div>'
+        : '<div style="font-size:11px;color:var(--text-faint);margin-top:4px">Set run-at time for daily scheduling, or leave empty to use interval.</div>';
 
       return '<div class="at-edit-form">' +
         '<div class="at-edit-group"><label>Name</label><input type="text" id="atEditName" value="' + escapeAttr(w.name) + '"></div>' +

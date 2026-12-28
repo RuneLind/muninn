@@ -165,8 +165,6 @@ export async function renderResearchPage(): Promise<string> {
 
     .sources-head {
       font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-dim);
       margin: 26px 0 10px;
     }
@@ -183,8 +181,7 @@ export async function renderResearchPage(): Promise<string> {
       transition: border-color 0.15s;
     }
     .source-row:hover { border-color: var(--accent); }
-    .source-row.uncited { opacity: 0.55; }
-    .source-num {
+        .source-num {
       flex-shrink: 0;
       width: 22px; height: 22px;
       display: flex; align-items: center; justify-content: center;
@@ -196,13 +193,11 @@ export async function renderResearchPage(): Promise<string> {
     }
     .source-badge {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
       padding: 2px 7px;
       border-radius: 5px;
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
     }
     .source-title {
@@ -213,10 +208,11 @@ export async function renderResearchPage(): Promise<string> {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .source-row.uncited .source-title { color: var(--text-dim); }
     .source-rel { flex-shrink: 0; font-size: 11px; color: var(--text-dim); }
     .source-wiki {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       white-space: nowrap;
       text-decoration: none;
@@ -229,7 +225,7 @@ export async function renderResearchPage(): Promise<string> {
     .source-wiki:hover { border-color: var(--accent); }
     .source-shelf {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       white-space: nowrap;
       padding: 2px 7px;

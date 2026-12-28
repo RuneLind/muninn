@@ -45,9 +45,9 @@ export function overviewSectionStyles(): string {
       text-decoration: none; background: none; border: none; cursor: pointer;
       font-family: inherit; padding: 0;
     }
-    .home-card-link:hover { text-decoration: underline; color: var(--accent); }
+    .home-card-link:hover { text-decoration: underline; }
     .home-card-body { padding: 12px 16px; }
-    .home-empty { padding: 14px 4px; font-size: 12px; color: var(--text-disabled); text-align: center; }
+    .home-empty { padding: 14px 4px; font-size: 12px; color: var(--text-muted); text-align: center; }
 
     /* --- Now card: live runs + up-next -------------------------------------- */
     .now-run {
@@ -99,7 +99,7 @@ export function overviewSectionStyles(): string {
     .attn-dot.error   { background: var(--status-error); }
     .attn-text { color: var(--text-tertiary); flex: 1; min-width: 0; }
     .attn-action { font-size: 11.5px; color: var(--accent-light); text-decoration: none; flex-shrink: 0; }
-    .attn-action:hover { text-decoration: underline; color: var(--accent); }
+    .attn-action:hover { text-decoration: underline; }
     .attn-ok { padding: 10px 4px; font-size: 12.5px; color: var(--text-faint); }
     .attn-err { font-size: 11px; color: var(--ink-warning); padding: 4px 0; }
 
@@ -117,7 +117,7 @@ export function overviewSectionStyles(): string {
     .uchart-line { fill: none; stroke: var(--status-success); stroke-width: 2; }
     .uchart-area { fill: var(--status-success); opacity: 0.09; }
     .uchart-grid { stroke: var(--border-primary); stroke-width: 1; }
-    .uchart-xlabels { display: flex; justify-content: space-around; font-size: 10px;
+    .uchart-xlabels { display: flex; justify-content: space-around; font-size: 11px;
       color: var(--text-faint); margin-top: 4px; }
     .uchart-full { padding: 8px; }
 
@@ -125,7 +125,7 @@ export function overviewSectionStyles(): string {
     .home-card-activity { display: flex; flex-direction: column; }
     .act-filters { margin-left: auto; display: flex; gap: 4px; }
     .act-chip {
-      padding: 2px 9px; border-radius: 10px; font-size: 10.5px; font-weight: 600;
+      padding: 2px 9px; border-radius: 10px; font-size: 11px; font-weight: 600;
       color: var(--text-dim); background: transparent; border: 1px solid var(--border-secondary);
       cursor: pointer; font-family: inherit;
     }
@@ -171,9 +171,9 @@ export function overviewSectionStyles(): string {
     .type-system .event-badge      { background: var(--tint-warning); color: var(--ink-warning); }
     .event-main { flex: 1; min-width: 0; }
     .event-text { color: var(--text-soft); word-break: break-word; white-space: pre-wrap; }
-    .event-timing { font-size: 10.5px; color: var(--text-faint); font-family: ui-monospace, Menlo, monospace;
+    .event-timing { font-size: 11px; color: var(--text-faint); font-family: ui-monospace, Menlo, monospace;
       margin-top: 2px; }
-    .event-timing .t-val { color: var(--accent-muted); }
+    .event-timing .t-val { color: var(--accent-light); }
     .event-bot { ${MARK} font-size: 11px;
       background: color-mix(in srgb, var(--status-warning) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--status-warning) 15%, transparent);

@@ -1,4 +1,4 @@
-import { SECTION_TITLE, SHARED_STYLES, renderNav, twoLineRow } from "./shared-styles.ts";
+import { MARK, SECTION_TITLE, SHARED_STYLES, renderNav, twoLineRow } from "./shared-styles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
 import {
   tracesPromptModalStyles,
@@ -96,7 +96,8 @@ export async function renderAgentsPage(): Promise<string> {
       background: var(--bg-panel); border: 1px solid color-mix(in srgb, var(--status-success) 25%, transparent);
       border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px;
     }
-    .run-card.done { opacity: 0.6; border-color: var(--border-primary); }
+    .run-card.done { border-color: var(--border-primary); }
+    .run-card.done .run-title { color: var(--text-muted); }
     /* .pulse-dot + keyframes live in shared-styles.ts; only the done override is
        card-specific (it stops the ring via --pulse-anim). */
     .run-card.done .pulse-dot { background: var(--text-dim); --pulse-anim: none; }
@@ -109,8 +110,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-title { font-size: 14px; font-weight: 600; color: var(--text-primary); line-height: 1.4;
       overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .run-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
-    .run-bot { font-size: 11px; color: var(--accent-light); background: color-mix(in srgb, var(--accent) 12%, transparent);
-      padding: 2px 9px; border-radius: 10px; }
+    .run-bot { ${MARK} font-size: 11px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
     /* Truthful backend + model that actually ran (connector · model). */
     .run-conn { font-size: 11px; color: var(--text-muted); }
     .run-conn code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-secondary); }
@@ -136,7 +136,7 @@ export async function renderAgentsPage(): Promise<string> {
     .run-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 2px; }
     .run-phase { font-size: 12px; color: var(--accent-light); }
     .run-links { display: flex; gap: 12px; flex-wrap: wrap; }
-    .run-link { color: var(--accent); text-decoration: none; font-size: 12px; background: none; border: none;
+    .run-link { color: var(--accent-light); text-decoration: none; font-size: 12px; background: none; border: none;
       cursor: pointer; padding: 0; font-family: inherit; }
     .run-link:hover { text-decoration: underline; }
 
@@ -192,7 +192,7 @@ export async function renderAgentsPage(): Promise<string> {
       .rf-row > :empty:not(.run-status) { display: none; }
     }
     .rf-more { padding: 9px 12px 5px; font-size: 11px; color: var(--text-faint); }
-    .rf-showall { color: var(--accent); cursor: pointer; font-size: 11px; }
+    .rf-showall { color: var(--accent-light); cursor: pointer; font-size: 11px; }
     .rf-showall:hover { text-decoration: underline; }
     .rf-showall:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
   </style>

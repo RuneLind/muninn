@@ -23,7 +23,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
       gap: 12px;
     }
     .doc-header a {
-      color: var(--accent);
+      color: var(--accent-light);
       text-decoration: none;
       font-size: 13px;
     }
@@ -119,7 +119,7 @@ export async function renderSearchDocumentPage(collection: string, docId: string
         document.title = 'Muninn - ' + (doc.id || docId).replace(/\\.md$/,'');
 
         if (doc.url && /^https?:\\/\\//i.test(doc.url)) {
-          document.getElementById('docUrl').innerHTML = '<a href="' + esc(doc.url) + '" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-size:12px">Open web page &rarr;</a>';
+          document.getElementById('docUrl').innerHTML = '<a href="' + esc(doc.url) + '" target="_blank" rel="noopener" style="color:var(--accent-light);text-decoration:none;font-size:12px">Open web page &rarr;</a>';
         }
 
         const text = doc.text || '';

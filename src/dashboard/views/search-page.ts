@@ -46,7 +46,7 @@ export async function renderSearchPage({ slides }: { slides: boolean }): Promise
 
   ${MARKED_SCRIPT}
 
-  ${searchResultsHtml()}
+  ${searchResultsHtml({ slides })}
 
   <script>
     ${helpers}

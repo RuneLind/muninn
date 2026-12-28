@@ -9,7 +9,7 @@ export const FACTCHECK_CONF_CHIP_CSS = `\
        Confidence NN/100 text line by enhanceConfidenceHtml. */
     .wiki-fc-conf-line { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
     .wiki-fc-conf-key {
-      font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim);
+      font-size: 12px; color: var(--text-dim);
     }
     .wiki-fc-conf-chip {
       font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px;

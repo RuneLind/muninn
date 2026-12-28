@@ -95,15 +95,15 @@ export function sectionTabsStyles(config: SectionTabsConfig = DASHBOARD_TABS): s
       margin-left: 6px;
       padding: 1px 6px;
       border-radius: 8px;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 400;
       background: var(--border-primary);
-      color: var(--text-faint);
+      color: var(--text-muted);
     }
     .section-tab .tab-count:empty { display: none; }
     .section-tab.active .tab-count {
       background: color-mix(in srgb, var(--accent) 25%, transparent);
-      color: var(--accent-light);
+      color: var(--text-primary);
     }
     ${sel} > [data-section] {
       display: none;

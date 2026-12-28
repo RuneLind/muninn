@@ -133,10 +133,8 @@ export function sumCandidatesStyles(): string {
       min-width: 0;
     }
     .candidate-meta {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-dim);
       margin-bottom: 2px;
       display: flex;
@@ -148,8 +146,6 @@ export function sumCandidatesStyles(): string {
       margin-left: auto;
       flex-shrink: 0;
       font-weight: 500;
-      text-transform: none;
-      letter-spacing: 0;
       color: var(--text-faint);
     }
     /* Origin badge (anthropic / x) — one inbox, two verticals. */
@@ -170,7 +166,7 @@ export function sumCandidatesStyles(): string {
       font-size: 12px;
       line-height: 1;
       cursor: help;
-      color: var(--status-warning);
+      color: var(--ink-warning);
     }
     .candidate-author-badge[data-tier="top1"] { color: var(--ink-success); }
     /* "post ↗" — the announcing tweet on a destination-keyed x-link row, whose title
@@ -178,8 +174,6 @@ export function sumCandidatesStyles(): string {
     .candidate-post-link {
       color: var(--text-dim);
       text-decoration: none;
-      text-transform: none;
-      letter-spacing: normal;
       font-weight: 500;
     }
     .candidate-post-link:hover { color: var(--accent-light); }

@@ -130,7 +130,7 @@ export function detailPanelStyles(): string {
       border-bottom-left-radius: 2px;
     }
     .detail-msg-meta {
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       margin-bottom: 4px;
     }
@@ -152,8 +152,7 @@ export function detailPanelStyles(): string {
       justify-content: center;
       font-size: 16px;
       font-weight: 600;
-      color: color-mix(in srgb, var(--on-accent) 90%, transparent);
-      text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+      color: #000;
     }
     .detail-user-name {
       font-size: 16px;
@@ -277,8 +276,8 @@ export function detailPanelStyles(): string {
     .overview-chart-labels {
       display: flex;
       justify-content: space-between;
-      font-size: 9px;
-      color: var(--text-disabled);
+      font-size: 11px;
+      color: var(--text-faint);
       margin-bottom: 12px;
     }
     .overview-model-bar {
@@ -322,8 +321,8 @@ export function detailPanelStyles(): string {
     .overview-event-time {
       flex-shrink: 0;
       width: 28px;
-      font-size: 10px;
-      color: var(--text-disabled);
+      font-size: 11px;
+      color: var(--text-faint);
       text-align: right;
     }
     .overview-event-badge { ${MARK} flex-shrink: 0; min-width: 40px; font-size: 11px; font-weight: 600; text-align: center; }
@@ -340,7 +339,7 @@ export function detailPanelStyles(): string {
     }
     .overview-event-meta {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       text-align: right;
     }
@@ -359,7 +358,7 @@ export function detailPanelStyles(): string {
     }
     .detail-empty-hint {
       font-size: 11px;
-      color: var(--text-disabled);
+      color: var(--text-muted);
       font-style: italic;
       padding: 8px 0;
     }
@@ -663,7 +662,7 @@ export function detailPanelScript(): string {
           const scope = '<span class="detail-badge ' + (m.scope || 'personal') + '" style="margin-left:4px">' + escapeHtml(m.scope || 'personal') + '</span>';
           return '<div class="detail-mini-memory">' + escapeHtml(m.summary) + scope +
             (tags ? '<div class="detail-tags">' + tags + '</div>' : '') +
-            '<div style="font-size:10px;color:var(--text-disabled);margin-top:4px">' + timeAgo(m.createdAt) + '</div>' +
+            '<div style="font-size:11px;color:var(--text-faint);margin-top:4px">' + timeAgo(m.createdAt) + '</div>' +
           '</div>';
         }).join('');
       } catch { sec.innerHTML = '<div class="detail-empty-hint">Failed to load memories</div>'; }
@@ -701,7 +700,7 @@ export function detailPanelScript(): string {
             + '<span>' + escapeHtml(t.name || 'main') + active + '</span>'
             + '<span style="display:flex;gap:6px;align-items:center">'
             + '<span class="mini-badge msgs">' + (t.messageCount || 0) + ' msgs</span>'
-            + '<a class="detail-chat-btn" href="' + chatUrl + '" style="font-size:10px;padding:2px 8px">Open</a>'
+            + '<a class="detail-chat-btn" href="' + chatUrl + '" style="font-size:11px;padding:2px 8px">Open</a>'
             + '</span></div>';
         }).join('') + '</div>';
       } catch { sec.innerHTML = '<div class="detail-empty-hint">Failed to load threads</div>'; }
@@ -718,7 +717,7 @@ export function detailPanelScript(): string {
         if (!tasks.length) { sec.innerHTML = '<div class="detail-empty-hint">No scheduled tasks</div>'; return; }
         sec.innerHTML = '<div class="detail-mini-list">' + tasks.map(t => {
           const badge = '<span class="detail-badge ' + (t.enabled ? 'enabled' : 'disabled') + '">' + (t.enabled ? 'On' : 'Off') + '</span>';
-          return '<div class="detail-mini-item"><span>' + escapeHtml(t.title) + ' ' + badge + '</span><span style="font-size:10px;color:var(--text-dim)">' + formatSchedule(t) + '</span></div>';
+          return '<div class="detail-mini-item"><span>' + escapeHtml(t.title) + ' ' + badge + '</span><span style="font-size:11px;color:var(--text-dim)">' + formatSchedule(t) + '</span></div>';
         }).join('') + '</div>';
       } catch { sec.innerHTML = '<div class="detail-empty-hint">Failed to load tasks</div>'; }
     }

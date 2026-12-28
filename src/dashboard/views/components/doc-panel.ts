@@ -119,13 +119,13 @@ export function docPanelStyles(animationName = "slideIn"): string {
       font-size: 12px;
     }
     .doc-panel-links a {
-      color: var(--accent);
+      color: var(--accent-light);
       text-decoration: none;
     }
     .doc-panel-links a:hover { text-decoration: underline; }
     .doc-panel-followup {
       flex-shrink: 0;
-      color: var(--accent);
+      color: var(--accent-light);
       text-decoration: none;
       font-size: 12px;
       border: 1px solid var(--border-secondary);
@@ -236,7 +236,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
        --bg-surface in dark mode, effectively invisible. --accent-light measures
        7.37:1 dark and 5.77:1 light on that ground. */
     .doc-panel-notice a { color: var(--accent-light); text-decoration: underline; }
-    .doc-panel-notice a:hover { color: var(--accent); }
+    .doc-panel-notice a:hover { color: var(--accent-light); }
     .doc-panel-body {
       flex: 1;
       overflow-y: auto;

@@ -47,18 +47,18 @@ export function searchTraceDetailStyles(): string {
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       color: var(--accent-light);
     }
-    .stt-chip .stt-chip-type { color: var(--text-dim); font-size: 10px; }
+    .stt-chip .stt-chip-type { color: var(--text-dim); font-size: 11px; }
     /* Marker on entity chips that were also re-injected as expansion terms.
        Replaces the separate "+ X" duplicate chip — hover the chip for details. */
     .stt-chip .stt-chip-plus {
       margin-left: 4px;
       padding: 0 4px;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--accent-light);
       border-left: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
     }
     .stt-chip-reinjected {
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
     }
     .stt-badge {
       ${MARK} font-size: 11px;
@@ -92,9 +92,9 @@ export function searchTraceDetailStyles(): string {
     .stt-corrective .stt-corr-pass {
       display: inline-block; min-width: 16px; text-align: center;
       padding: 1px 6px; border-radius: 3px;
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
-      font-size: 10px; font-weight: 600;
+      font-size: 11px; font-weight: 600;
     }
     .stt-corrective .stt-corr-q { color: var(--text-soft); }
     .stt-corrective .stt-corr-tag {
@@ -118,7 +118,7 @@ export function searchTraceDetailStyles(): string {
       border: 1px solid var(--border-subtle);
       color: var(--text-dim);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 10px;
+      font-size: 11px;
       line-height: 16px;
       cursor: help;
     }
@@ -129,9 +129,9 @@ export function searchTraceDetailStyles(): string {
     .stt-coll-pass {
       display: inline-block; margin-left: 8px;
       padding: 1px 6px; border-radius: 3px;
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent-light);
-      font-size: 10px; font-weight: 600;
+      font-size: 11px; font-weight: 600;
     }
 
     /* Stage timing strip */
@@ -147,8 +147,8 @@ export function searchTraceDetailStyles(): string {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 10px;
-      color: rgba(255,255,255,0.85);
+      font-size: 11px;
+      color: #000;
       overflow: hidden;
       white-space: nowrap;
       padding: 0 4px;
@@ -157,7 +157,7 @@ export function searchTraceDetailStyles(): string {
     .stt-strip-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 
     /* Stage colors — huginn */
-    .stt-stage-indexFetch { background: #4f46e5; }
+    .stt-stage-indexFetch { background: #4f46e5; color: #fff; }
     .stt-stage-chunkLoad  { background: #0ea5e9; }
     .stt-stage-rerank     { background: #f59e0b; }
     .stt-stage-titleBoost { background: #ef4444; }
@@ -201,7 +201,7 @@ export function searchTraceDetailStyles(): string {
     .stt-conf-mark-label {
       position: absolute;
       top: 38px;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       transform: translateX(-50%);
       white-space: nowrap;
@@ -215,7 +215,7 @@ export function searchTraceDetailStyles(): string {
     /* Vertical stack offset when two thresholds collide (lowConfThr == noiseThr) —
        move the second label down a row so they don't write over each other. */
     .stt-conf-mark-label.stt-stack-1 { top: 52px; }
-    .stt-conf-label { position: absolute; bottom: -16px; font-size: 10px; color: var(--text-dim); transform: translateX(-50%); }
+    .stt-conf-label { position: absolute; bottom: -16px; font-size: 11px; color: var(--text-dim); transform: translateX(-50%); }
     /* Plain-English interpretation sentence under the legend. */
     .stt-conf-summary {
       font-size: 11px;
@@ -230,7 +230,7 @@ export function searchTraceDetailStyles(): string {
       display: flex;
       gap: 12px;
       flex-wrap: wrap;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       margin-top: 4px;
     }
@@ -257,7 +257,7 @@ export function searchTraceDetailStyles(): string {
       border-radius: 50%;
       border: 1px solid var(--border-primary);
       color: var(--text-dim);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 600;
       cursor: help;
       margin-left: 6px;
@@ -296,7 +296,7 @@ export function searchTraceDetailStyles(): string {
     .stt-cands td.stt-sym {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       color: var(--text-faint);
-      font-size: 10px;
+      font-size: 11px;
     }
     .stt-cands tr.stt-disagree td { background: color-mix(in srgb, var(--status-warning) 8%, transparent); }
     .stt-cands tr.stt-dropped td { color: var(--text-dim); }

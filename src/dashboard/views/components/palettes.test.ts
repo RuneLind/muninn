@@ -323,7 +323,6 @@ describe("a --status-* token paints marks, never letters", () => {
     { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-list-meta\.changed-since::after$/, why: "the dot after a worked date in the list" },
     { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-rel-meta \.wiki-rel-age\.changed-since::after$/, why: "the same dot on a related page" },
     { file: "dashboard/views/components/wiki-mirror-status.ts", rule: /^\.wiki-mirror-status-mark$/, why: "the warning triangle before the mirror's line" },
-    { file: "dashboard/views/components/sum-candidates.ts", rule: /^\.candidate-author-badge$/, why: "the open star of an author in the top 5 %" },
     { file: "chat/views/components/inspector-panel.ts", rule: /^var colorMap =$/, why: "the fill of the context bar" },
     { file: "dashboard/views/components/detail-panel.ts", rule: /^const modelColors =$/, why: "the parts of the model bar and their dots" },
     { file: "dashboard/views/components/sum-stats.ts", rule: /^var STATS_COLORS =$/, why: "the bars of the month chart and their swatches" },
