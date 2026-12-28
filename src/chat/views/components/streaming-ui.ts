@@ -5,6 +5,8 @@
 //  updateInspectorContextUsage, updateInspectorToolUsage, loadToolUsageStats,
 //  augmentIndexLinks, fmtMs, etc.).
 
+import { say } from "./chat-texts.ts";
+
 /** Returns all streaming UI functions as a browser-compatible JS string. */
 export function streamingUiScript(): string {
   return `
@@ -126,7 +128,7 @@ export function streamingUiScript(): string {
     header.onclick = function() { toggleToolActivity(container); };
     var label = document.createElement('span');
     label.className = 'tool-activity-label';
-    label.textContent = 'Working...';
+    label.textContent = ${say("working")};
     var toggle = document.createElement('span');
     toggle.className = 'tool-activity-toggle';
     toggle.textContent = '\\u25BC';
@@ -146,9 +148,13 @@ export function streamingUiScript(): string {
     if (toggle) toggle.textContent = container.classList.contains('collapsed') ? '\\u25B6' : '\\u25BC';
   }
 
+  function toolCountText(n) {
+    return n === 1 ? ${say("oneTool")} : ${say("tools", "n")};
+  }
+
   function toolCountLabel(container) {
     var n = container.querySelectorAll('.msg-tool-status').length;
-    return n + ' tool' + (n !== 1 ? 's' : '');
+    return toolCountText(n);
   }
 
   function collapseToolActivity(container) {
@@ -158,7 +164,7 @@ export function streamingUiScript(): string {
     if (toggle) toggle.textContent = '\\u25B6';
     // Update label with summary
     var label = container.querySelector('.tool-activity-label');
-    if (label) label.textContent = 'Used ' + toolCountLabel(container);
+    if (label) label.textContent = ${say("usedTools", "toolCountLabel(container)")};
   }
 
   // ── Intent + tool status ─────────────────────────────────────────────
@@ -222,7 +228,7 @@ export function streamingUiScript(): string {
     body.appendChild(createToolStatusLine(text));
     // Update header label with running count
     var label = container.querySelector('.tool-activity-label');
-    if (label) label.textContent = 'Using ' + toolCountLabel(container) + '...';
+    if (label) label.textContent = ${say("usingTools", "toolCountLabel(container)")};
     scrollToBottom();
   }
 
@@ -348,12 +354,12 @@ export function streamingUiScript(): string {
     var up = document.createElement('button');
     up.type = 'button';
     up.className = 'msg-feedback-btn';
-    up.title = 'Good response';
+    up.title = ${say("good")};
     up.textContent = '\\uD83D\\uDC4D';
     var down = document.createElement('button');
     down.type = 'button';
     down.className = 'msg-feedback-btn';
-    down.title = 'Bad response';
+    down.title = ${say("bad")};
     down.textContent = '\\uD83D\\uDC4E';
     function send(value) {
       authedFetch('/chat/feedback', {
@@ -377,6 +383,15 @@ export function streamingUiScript(): string {
     down.onclick = function() { choose(down, -1); };
     wrap.appendChild(up);
     wrap.appendChild(down);
+    // With logins an admin gets any conversation (requireOwnedResource), voted on or not.
+    if (sessionUser) {
+      down.title += '. ' + ${say("adminsRead")};
+      var note = document.createElement('span');
+      note.className = 'msg-feedback-note';
+      note.setAttribute('aria-hidden', 'true');
+      note.textContent = ${say("adminsRead")};
+      wrap.appendChild(note);
+    }
     botDiv.appendChild(wrap);
     // «🧾 Lag Jira-sak» rides the SAME row, and deliberately the same attach
     // point rather than a second hook: this function is the one place both paths
@@ -414,7 +429,7 @@ export function streamingUiScript(): string {
         // Calculate total duration from root span
         var rootSpan = spans.find(function(s) { return !s.parentId; });
         var durText = rootSpan && rootSpan.durationMs ? ' \\u00b7 ' + fmtMs(rootSpan.durationMs) : '';
-        label.textContent = 'Used ' + toolSpans.length + ' tool' + (toolSpans.length !== 1 ? 's' : '') + durText;
+        label.textContent = ${say("usedTools", "toolCountText(toolSpans.length)")} + durText;
         var toggle = document.createElement('span');
         toggle.className = 'tool-activity-toggle';
         toggle.textContent = '\\u25B6';

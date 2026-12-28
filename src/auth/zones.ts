@@ -96,6 +96,16 @@ export const ADMIN_DENY_LIST: readonly ZoneDenyEntry[] = [
       "proxy a credential-less preflight is 401'd by auth first. Listed so the " +
       "row cannot be the one method left open either way.",
   },
+  {
+    methods: ["GET", "HEAD"],
+    pattern: "/chat/mcp-status/:botName",
+    note: "the servers and tools behind a bot, for the Details panel, which role `user` does not have",
+  },
+  {
+    methods: ["POST"],
+    pattern: "/chat/mcp-status/:botName/refresh",
+    note: "starts the bot's servers anew, for everybody",
+  },
 ];
 
 /**

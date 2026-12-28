@@ -357,7 +357,7 @@ test("deleting the only thread, not named «main», opens a new «main» that ta
   await expect(active).toHaveText("Notater");
 
   await deleteThread(page, "Notater");
-  await expect(active).toHaveText("main");
+  await expect(active).toHaveText("Hovedsamtale");
   await expect(page.locator("#threadList .thread-item")).toHaveCount(1);
   await expect(input).toBeEnabled();
   await input.fill("Hei igjen");
@@ -388,7 +388,7 @@ test("with no session user, deleting the last thread lists nothing again and lea
   expect(before).toBeGreaterThan(0);
 
   await deleteThread(page, "Notater");
-  await expect(page.locator("#threadList")).toHaveText("No threads");
+  await expect(page.locator("#threadList")).toHaveText("Ingen samtaler");
   await expect(page.locator("#chatInput")).toBeDisabled();
   await page.waitForTimeout(300);
   expect(lists).toBe(before);
@@ -422,7 +422,7 @@ test("a link to a colleague's conversation, or to none, opens one's own and says
     await expect(page.locator("#threadList .thread-item.active .thread-item-name")).toHaveText("Mine notater", { timeout: 5_000 });
     await expect(page.locator("#chatHeader .chat-title")).toContainText("Mine notater");
     await expect(notice).toBeVisible();
-    await expect(notice).toHaveText("The linked conversation is not yours or no longer exists. This is one of your own.");
+    await expect(notice).toHaveText("Samtalen i lenken er ikke din, eller den finnes ikke lenger. Dette er en av dine egne.");
     expect(reads).toEqual([own]);
   }
   await page.locator("#chatInput").fill("Hei");
@@ -809,8 +809,8 @@ test("a message a wiki page's thread refuses after another was opened comes back
   await input.pressSequentially("her");
   await release(0, busy);
   await expect(input).toHaveValue("første\nher");
-  await expect(notice).toHaveText([`The message was not sent: ${BUSY}.`]);
-  await expect(notice).toHaveAttribute("lang", "en");
+  await expect(notice).toHaveText(["Meldingen ble ikke sendt."]);
+  await expect(notice).toHaveAttribute("lang", "nb");
   await expect(page.locator("#chatTransientError")).toHaveCount(0);
 
   await open("forside");
@@ -819,7 +819,7 @@ test("a message a wiki page's thread refuses after another was opened comes back
   await open("Notater");
   await release(1, (r) => r.fulfill({ status: 409, json: { error: "that discussion was closed (Start over); ask without it to start a new one", reason: "closed" } }));
   await expect(input).toHaveValue("andre");
-  await expect(notice).toHaveText(["The message was not sent: its thread is closed."]);
+  await expect(notice).toHaveText(["Meldingen ble ikke sendt: samtalen er avsluttet."]);
 });
 
 /** A queued research message with Windows line endings held in flight, then one typed and sent, then «ny» typed. */
@@ -954,7 +954,7 @@ test("a thread name with a stopped number creates no thread, and the dialog keep
 const names = (page: Page) => page.locator("#threadList .thread-item-name");
 const pill = (page: Page, bot: string) => page.locator(`.bot-pill[data-bot="${bot}"]`);
 const listUrl = (who: Person, bot: string) => `**/chat/threads/${who.userId}/${bot}`;
-const LIST_FAILED = "The list of threads could not be read, so some may be missing.";
+const LIST_FAILED = "Fikk ikke hentet alle samtalene, så noen kan mangle i listen.";
 
 /** Where a message ended up: its bot, and its thread's bot and name. */
 const stored = (text: string) =>
@@ -1124,7 +1124,7 @@ test("while a bot's threads load, the old bot's are not there to pick or send to
   const held = await holdFirst(page, listUrl(PEOPLE.mover, OTHER_BOT));
   await pill(page, OTHER_BOT).click();
   await held.arrived;
-  await expect(page.locator("#threadList")).toHaveText("Loading…");
+  await expect(page.locator("#threadList")).toHaveText("Henter ...");
   await expect(page.locator("#chatInput")).toBeDisabled();
   await held.release();
   await expect(activeName(page)).toHaveText("Andre");
@@ -1246,12 +1246,12 @@ for (const [how, fail] of [
     await page.route(listUrl(PEOPLE.mover, BOT), (r) => (failing ? fail(r) : r.fallback()));
 
     await page.goto(`${SITE}/chat`);
-    await expect(pane).toContainText("The threads could not be read.");
+    await expect(pane).toContainText("Fikk ikke hentet samtalene.");
     await expect(input).toBeDisabled();
-    await pane.getByRole("button", { name: "Try again" }).click();
-    await expect(pane).toContainText("The threads could not be read.");
+    await pane.getByRole("button", { name: "Prøv igjen" }).click();
+    await expect(pane).toContainText("Fikk ikke hentet samtalene.");
     failing = false;
-    await pane.getByRole("button", { name: "Try again" }).click();
+    await pane.getByRole("button", { name: "Prøv igjen" }).click();
     await expect(activeName(page)).toHaveText("Notater");
     await expect(notice).toBeHidden();
 
@@ -1273,10 +1273,10 @@ for (const [how, fail] of [
       await expect(activeName(page)).toHaveText(name);
       await deleteThread(page, name);
     }
-    await expect(pane).toContainText("The threads could not be read.");
+    await expect(pane).toContainText("Fikk ikke hentet samtalene.");
     await expect(notice).toBeHidden();
     failing = false;
-    await pane.getByRole("button", { name: "Try again" }).click();
+    await pane.getByRole("button", { name: "Prøv igjen" }).click();
     await expect(input).toBeEnabled();
   });
 }
@@ -1297,10 +1297,10 @@ test("a link whose list fails still opens its thread when the look-up answers; w
   lookUpFails = true;
   await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: "ventet på nytt forsøk" } }));
   await page.reload();
-  await expect(page.locator("#threadList")).toContainText("The threads could not be read.");
+  await expect(page.locator("#threadList")).toContainText("Fikk ikke hentet samtalene.");
   await expect(page.locator("#chatInput")).toBeDisabled();
   listFails = false;
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Prøv igjen" }).click();
   await expect(activeName(page)).toHaveText("Lenket");
   await expect.poll(() => stored("ventet på nytt forsøk")).toEqual([{ bot: BOT, thread: `${BOT}/Lenket` }]);
 });
@@ -1312,10 +1312,10 @@ test("a conversation that cannot be opened is said, not a box that sends nothing
   await page.routeWebSocket(/\/chat\/ws$/, () => {});
   await page.route("**/chat/conversations", (r) => (failing && r.request().method() === "POST" ? r.abort() : r.fallback()));
   await page.goto(`${SITE}/chat`);
-  await expect(page.locator("#threadList")).toContainText("The threads could not be read.");
+  await expect(page.locator("#threadList")).toContainText("Fikk ikke hentet samtalene.");
   await expect(page.locator("#chatInput")).toBeDisabled();
   failing = false;
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Prøv igjen" }).click();
   await expect(activeName(page)).toHaveText("Notater");
   await say(page, "etter nytt forsøk");
   await expect.poll(() => stored("etter nytt forsøk")).toEqual([{ bot: BOT, thread: `${BOT}/Notater` }]);
@@ -1347,17 +1347,17 @@ test("a dead link's line and address go with it: no thread left, another bot, a 
   await expect(notice).toBeVisible();
   expect(new URL(page.url()).search).toBe("");
   await pill(page, OTHER_BOT).click();
-  await expect(page.locator("#threadList")).toHaveText("No threads");
+  await expect(page.locator("#threadList")).toHaveText("Ingen samtaler");
   await expect(notice).toBeHidden();
   // The reload keeps the bot picked since.
   await page.reload();
   await expect(pill(page, OTHER_BOT)).toHaveClass(/active/);
-  await expect(page.locator("#threadList")).toHaveText("No threads");
+  await expect(page.locator("#threadList")).toHaveText("Ingen samtaler");
 
   await page.goto(dead);
   await expect(notice).toBeVisible();
   await deleteThread(page, "Eneste");
-  await expect(page.locator("#threadList")).toHaveText("No threads");
+  await expect(page.locator("#threadList")).toHaveText("Ingen samtaler");
   await expect(notice).toBeHidden();
 });
 
@@ -1374,7 +1374,7 @@ test("a link that names the wrong bot opens the thread under its own; a thread o
   await sql!`INSERT INTO threads (user_id, bot_name, name, is_active) VALUES (${PEOPLE.mover.userId}, 'e2e-velkomst-borte', 'Borte', false)`;
   await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.mover.userId, "Borte")}`);
   await expect(activeName(page)).toHaveText("Først");
-  await expect(page.locator("#chatLinkNotice")).toHaveText("The linked conversation belongs to a bot that is not here. This is one of your own.");
+  await expect(page.locator("#chatLinkNotice")).toHaveText("Samtalen i lenken hører til en bot som ikke er her. Dette er en av dine egne.");
   expect(new URL(page.url()).search).toBe("");
 });
 

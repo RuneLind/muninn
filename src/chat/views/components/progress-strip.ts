@@ -1,3 +1,8 @@
+import { emptyNames } from "./empty-names.ts";
+
+/** For a page without the strip. */
+export const noProgressStripScript = (): string => emptyNames(progressStripScript());
+
 /** The strip with a running answer's steps, on /chat: between the messages and the message
  *  field. The dashboard draws the same strip (request-progress-ui.ts) without these rules.
  *  Injected INSIDE the CHAT_SCRIPT IIFE. */

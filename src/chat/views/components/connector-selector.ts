@@ -4,6 +4,8 @@
 // selectedUserId, activeThreadId, renderThreadList, updateInspector, escapeHtml,
 // getBotInfo, isWikiThread from thread-manager.ts, etc.).
 
+import { say } from "./chat-texts.ts";
+
 /** Returns all connector selector functions as a browser-compatible JS string. */
 export function connectorSelectorScript(): string {
   return `
@@ -27,22 +29,25 @@ export function connectorSelectorScript(): string {
     return 'muninn-connector-' + (selectedBot || 'default');
   }
 
+  function addConnectorOption(id, name) {
+    var opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = name;
+    connectorDropdown.appendChild(opt);
+    return opt;
+  }
+
   async function populateConnectorDropdown() {
     var gen = threadPickGen;
     var bot = getBotInfo();
-    var defaultLabel = 'Bot default';
-    if (bot) {
-      var dl = bot.connector || 'claude-cli';
+    var defaultLabel = ${say("botDefault")};
+    if (bot && bot.connector) {  // role \`user\` is not told it
+      var dl = bot.connector;
       if (bot.model) dl += ' \\u00b7 ' + bot.model;
       defaultLabel = dl;
     }
     connectorDropdown.innerHTML = '<option value="">' + escapeHtml(defaultLabel) + '</option>';
-    connectors.forEach(function(c) {
-      var opt = document.createElement('option');
-      opt.value = c.id;
-      opt.textContent = c.name;
-      connectorDropdown.appendChild(opt);
-    });
+    connectors.forEach(function(c) { addConnectorOption(c.id, c.name); });
     connectorSelector.style.display = connectors.length > 0 ? '' : 'none';
 
     // Restore from DB (single source of truth), fall back to localStorage for migration
@@ -127,11 +132,17 @@ export function connectorSelectorScript(): string {
       }
     }
     try {
-      await authedFetch('/chat/threads/' + encodeURIComponent(threadId) + '/connector', {
+      var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId) + '/connector', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ connectorId: effectiveId }),
       });
+      if (res.status === 400) {  // the thread keeps what it has, and the menu says so
+        var why = await res.json();
+        syncConnectorDropdown();
+        if (why.code === 'connector_unavailable' && !onlyIfEmpty) setLinkNotice(why.error);
+        return;
+      }
       // Update local thread data
       for (var j = 0; j < threads.length; j++) {
         if (threads[j].id === threadId) {
@@ -166,11 +177,16 @@ export function connectorSelectorScript(): string {
     if (!connectors.length || wiki) return;
 
     // If active thread has its own connector, show that; otherwise show the sidebar selection
+    connectorDropdown.querySelectorAll('option[disabled]').forEach(function(o) { o.remove(); });
     var threadConnId = '';
     if (activeThreadId) {
       for (var i = 0; i < threads.length; i++) {
         if (threads[i].id === activeThreadId && threads[i].connectorId) {
           threadConnId = threads[i].connectorId;
+          // One the instance cannot run is not in the menu (/chat/bots), and a thread can still have it.
+          if (!connectors.some(function(c) { return c.id === threadConnId; })) {
+            addConnectorOption(threadConnId, ${say("connectorOff", "threads[i].connectorName || '?'")}).disabled = true;
+          }
           break;
         }
       }

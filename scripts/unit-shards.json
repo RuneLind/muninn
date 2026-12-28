@@ -69,6 +69,7 @@
       "src/chat/chat-config.test.ts",
       "src/chat/routes.test.ts",
       "src/chat/thread-connector.test.ts",
+      "src/chat/connector-refusal-db.test.ts",
       "src/dashboard/routes/route-utils.test.ts",
       "src/dashboard/routes/wiki-stale-row-open.test.ts",
       "src/dashboard/routes/wiki-decision-inbox-table.test.ts",

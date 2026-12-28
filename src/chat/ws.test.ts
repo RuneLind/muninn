@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, afterAll } from "bun:test";
 import type { ServerWebSocket } from "bun";
-import { chatWebSocket, eventVisibleTo, wsDataFor, WS_CLOSE_EXPIRED, type ChatWsData } from "./ws.ts";
+import { chatWebSocket, eventForUser, eventVisibleTo, wsDataFor, WS_CLOSE_EXPIRED, type ChatWsData } from "./ws.ts";
 import { chatState, type ChatEvent, type ChatConversation } from "./state.ts";
 
 /**
@@ -143,6 +143,22 @@ describe("eventVisibleTo", () => {
     for (const event of addressed) {
       expect(eventVisibleTo(event, A, "user", ownerOf), `${event.type} leaked to A`).toBe(false);
     }
+  });
+});
+
+describe("eventForUser", () => {
+  test("role user hears of an answer without its servers, tokens, cost, tools and trace", () => {
+    const at = { conversationId: "c", threadId: "t", turnId: "q" };
+    expect(eventForUser({ type: "mcp_status", botName: "b", servers: [] })).toBeNull();
+    expect(eventForUser({ type: "usage_progress", ...at, inputTokens: 1, outputTokens: 1 })).toBeNull();
+    expect(eventForUser({ type: "tool_end", ...at, name: "n", displayName: "d" })).toBeNull();
+    expect(eventForUser({ type: "tool_status", ...at, text: "Søker", name: "n", displayName: "d" })).toEqual({ type: "tool_status", ...at, text: "Søker" });
+    expect(eventForUser({
+      type: "response_meta", ...at, messageId: "m", clientMessageId: "cm", model: "x",
+      inputTokens: 1, outputTokens: 1, durationMs: 1, costUsd: 1, numTurns: 1, toolCalls: [], traceId: "tr",
+    })).toEqual({ type: "response_meta", ...at, messageId: "m", clientMessageId: "cm", model: "x" });
+    const said = { type: "text_delta" as const, ...at, delta: "Hei" };
+    expect(eventForUser(said)).toBe(said);
   });
 });
 

@@ -23,6 +23,7 @@ import { ShownText } from "./shown-text.ts";
 import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
 import { loggedError, loggedText } from "../observability/logged-error.ts";
+import { turnStatus } from "../ai/failure-text.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
 export { extractChannelPosts } from "./response-handler.ts";
@@ -243,7 +244,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     // duration of the connector call so peer replies route back here, not into
     // `peer:<ns>/<name>`. See src/hivemind/active-turn.ts + correlation.ts.
     if (threadId) pushActiveTurn(botConfig.name, threadId);
-    if (setStatus) await setStatus("Thinking...").catch(() => {});
+    if (setStatus) await setStatus(turnStatus("thinking", config.profile)).catch(() => {});
     agentStatus.set("calling_claude", username, undefined, { userId });
     agentStatus.updatePhase(requestId, "calling_claude");
     setConnectorInfo(requestId, botConfig, config.claudeModel);

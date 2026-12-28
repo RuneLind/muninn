@@ -95,13 +95,14 @@ function harness(specs: BubbleSpec[]) {
       requests.push({ url, init });
       return { ok: true, json: async () => ({ spans: [] }) };
     },
+    sessionUser: null as { userId: string } | null,
     appendJiraEntryControl: (wrap: FakeNode) => jiraControls.push(wrap),
   };
 
   const made = new Function(
     "ctx",
     "var chatMessages = ctx.chatMessages; var document = ctx.document; var authedFetch = ctx.authedFetch;" +
-      "var appendJiraEntryControl = ctx.appendJiraEntryControl;" +
+      "var appendJiraEntryControl = ctx.appendJiraEntryControl; var sessionUser = ctx.sessionUser;" +
       streamingUiScript() +
       "return { botMessageForMeta: botMessageForMeta, attachFeedbackControls: attachFeedbackControls };",
   )(ctx) as {

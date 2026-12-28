@@ -3121,7 +3121,9 @@ test.describe("on a phone", () => {
       await open(page, await newThread(`phone ${width}`), base);
       const fits = [width, width, width];
       const seen: Record<string, number[]> = { idle: await widths(page) };
-      const status = page.locator("#agentStatus");
+      // The phase in the site's header is not a teammate's; beside the thread's name it says «Tenker».
+      const teammate = base === NAIS_BASE;
+      const status = page.locator(teammate ? "#chatStatus" : "#agentStatus");
       const done = page.locator('.msg-source-note[data-state="done"]');
       await ask(page, PARCEL_ANSWERS[4]!.question);
       await expect(done).toHaveCount(1, { timeout: 20_000 });
@@ -3130,8 +3132,8 @@ test.describe("on a phone", () => {
       try {
         model!.gate = () => held;
         await ask(page, PARCEL_ANSWERS[5]!.question);
-        await expect(status).toHaveClass(/working/);
-        await expect(status).toContainText("Calling");
+        if (!teammate) await expect(status).toHaveClass(/working/);
+        await expect(status).toContainText(teammate ? "Tenker" : "Calling");
         seen.working = await widths(page);
         await page.locator(".msg-bot .src-slot button").first().click();
         await page.locator(".is-inline .src-open").click();
@@ -3141,8 +3143,8 @@ test.describe("on a phone", () => {
         release();
         await expect(done).toHaveCount(2);
         await expect(status).not.toHaveClass(/working/);
-        // The status still names the model.
-        await expect(status).toContainText("(m)");
+        // The phase still names the model.
+        await expect(status).toContainText(teammate ? /^$/ : "(m)");
         seen.done = await widths(page);
         expect(await place()).toEqual([{ x: 0, y: 0, width, height: 844 }, width]);
       } finally {
@@ -3162,7 +3164,7 @@ test.describe("on a phone", () => {
       expect(await page.locator("header a.nav-link").count()).toBeGreaterThanOrEqual(links);
       // Letters are wider on some machines, and a tool can have any name.
       await page.addStyleTag({ content: "* { letter-spacing: 0.5px; }" });
-      await page.evaluate(() => (window as unknown as { updateAgentStatus(s: object): void }).updateAgentStatus({ phase: "read_a_page_of_the_parcel_service_rules_and_tariffs" }));
+      if (base === BASE) await page.evaluate(() => (window as unknown as { updateAgentStatus(s: object): void }).updateAgentStatus({ phase: "read_a_page_of_the_parcel_service_rules_and_tariffs" }));
       for (const width of [390, 360, 485, 768, 860, 950, 1024]) {
         await page.setViewportSize({ width, height: 844 });
         /** What of these is cut at an edge or lies under something else. */
@@ -4206,7 +4208,7 @@ for (const [who, base] of [["a teammate, whose «main» is opened", NAIS_BASE], 
     if (base === NAIS_BASE) {
       await expect.poll(() => !!main).toBe(true);
       await main!.fulfill({ json: { threads: [{ id: "99999999-0000-4000-8000-000000000003", name: "main", kind: "chat" }] } });
-      await expect(page.locator(".chat-title")).toContainText("main");
+      await expect(page.locator(".chat-title")).toContainText("Hovedsamtale");
       await expect(page.locator("#chatSend")).toBeEnabled();
     } else {
       await expect(page.locator("#threadList")).toHaveText("No threads");

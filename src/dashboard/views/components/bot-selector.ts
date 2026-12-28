@@ -14,10 +14,10 @@ export function botSelectorStyles(): string {
   `;
 }
 
-export function botSelectorHtml(): string {
+export function botSelectorHtml(all = "All Bots"): string {
   return `
     <div class="bot-selector" id="botSelector">
-      <button class="bot-pill active" data-bot="">All Bots</button>
+      <button class="bot-pill active" data-bot="">${all}</button>
     </div>`;
 }
 

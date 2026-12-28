@@ -27,16 +27,19 @@ export function formatTime(ts: number): string {
   });
 }
 
-export function timeAgo(ts: number): string {
+/** `#` is the number, and `dates` the locale of a date. The chat gives its own language's. */
+const AGO: { now: string; m: string; h: string; d: string; dates?: string } = { now: "just now", m: "#m ago", h: "#h ago", d: "#d ago" };
+
+export function timeAgo(ts: number, said = AGO): string {
   const diff = Date.now() - ts;
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return mins + "m ago";
+  if (mins < 1) return said.now;
+  if (mins < 60) return said.m.replace("#", String(mins));
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return hrs + "h ago";
+  if (hrs < 24) return said.h.replace("#", String(hrs));
   const days = Math.floor(hrs / 24);
-  if (days < 30) return days + "d ago";
-  return new Date(ts).toLocaleDateString();
+  if (days < 30) return said.d.replace("#", String(days));
+  return new Date(ts).toLocaleDateString(said.dates);
 }
 
 export function deadlineText(ts: number | null | undefined): string {

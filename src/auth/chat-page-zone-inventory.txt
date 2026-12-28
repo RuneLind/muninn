@@ -38,7 +38,7 @@
 /chat/events | user-zone |    # the chat page's own stream; /api/events stays admin
 /chat/feedback | user-zone |
 /chat/knowledge-config | user-zone |
-/chat/mcp-status/ | user-zone | /chat/mcp-status/jarvis
+/chat/mcp-status/ | admin-zone | /chat/mcp-status/jarvis    # the Details panel's, which role `user`'s page does not have
 /chat/me | user-zone |
 /chat/pending/ | user-zone | /chat/pending/abc
 /chat/preferences/ | user-zone | /chat/preferences/u/jarvis

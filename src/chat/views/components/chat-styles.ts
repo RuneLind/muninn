@@ -349,6 +349,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       transition: opacity .15s ease;
     }
     .msg-bot:hover .msg-feedback, .msg-feedback:focus-within { opacity: 1; }
+    .msg-feedback-note { align-self: center; font-size: 12px; color: var(--text-dim); }
     .msg-feedback-btn {
       background: transparent;
       border: 1px solid var(--border-primary);

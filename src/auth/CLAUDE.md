@@ -1182,17 +1182,9 @@ operator auditing themselves on their own feed.
   Confluence included — not just the selected bot's `wikiCollections`. The user
   zone is wider than the chat-page fetch it was derived from, and the exposure
   predates the zone model; scoping these two routes to the caller's bot is a follow-up.
-- **`GET /chat/bots` (user zone) discloses filesystem layout and the prompt
-  corpus.** It returns each bot's absolute server `dir` path and full prompt
-  bodies, so any colleague on `entra` reads muninn's directory layout and every
-  persona/system prompt. A follow-up should trim the payload; not re-zoned,
-  because the chat page needs the bot list.
-- **`POST /chat/mcp-status/:botName/refresh` (user zone via the `/chat/` prefix)
-  is a bot-global side effect at role `user`.** It re-probes / re-spawns every
-  MCP server for the bot — a process-spawn amplifier, the same class as the
-  `default-user` deny-list entries — but the inspector panel fetches it, so
-  denying it degrades a user-zone feature. Needs a product decision, not a
-  reflexive deny.
+- **`GET /chat/bots` (user zone) discloses the prompt corpus.** Role `user` gets
+  no `dir`, `connector` or `baseUrl`, but still each bot's full prompt bodies.
+  A follow-up should trim them too.
 - **The four `extensions/` Chrome extensions have no config remedy on an
   authenticating instance.** Their capture/research routes are denied by the zone
   model (not in the user zone), allowlisting the origin does not lift it (F5

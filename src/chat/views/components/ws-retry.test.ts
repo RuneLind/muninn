@@ -6,7 +6,6 @@ import {
   wsRetryScript,
   WS_PREOPEN_BACKOFF_MS,
   WS_STALLED_NOTICE_ID,
-  WS_STALLED_NOTICE_TEXT,
   WS_UNKNOWN_RETRY_MS,
   type ChatSessionProbe,
   type PreOpenRetry,
@@ -14,6 +13,7 @@ import {
 } from "./ws-retry.ts";
 import { EXPIRED_BANNER_ID } from "./authed-fetch.ts";
 import { renderChatPage } from "../page.ts";
+import { CHAT_TEXTS } from "./chat-texts.ts";
 
 /**
  * The rules for a socket that never opened, driven as a LOOP.

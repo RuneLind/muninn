@@ -26,3 +26,9 @@ describe("rawUrlField", () => {
     expect(rawUrlField(undefined)).toBeUndefined();
   });
 });
+
+test("getToolStatus in Norwegian: a known tool with what it looks for, any other without its name", () => {
+  expect(getToolStatus("mcp__knowledge__search_knowledge", JSON.stringify({ query: "lån av bøker" }), "nb")).toBe("Søker i kildene: lån av bøker");
+  expect(getToolStatus("mcp__research__wiki_read", JSON.stringify({ relPath: "a/b.md" }), "nb")).toBe("Leser en side i wikien ...");
+  expect(getToolStatus("mcp__gmail__search_emails", JSON.stringify({ query: "x" }), "nb")).toBe("Slår opp ...");
+});

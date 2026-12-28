@@ -132,6 +132,21 @@ describe("which model is asked", () => {
     expect([await answers(threadId), modelTurns.length]).toEqual([["From the picked one.", "From the picked one."], 0]);
   });
 
+  test("the bot's own when the picked one cannot run on the shared instance", async () => {
+    const id = await pick();
+    await getDb()`UPDATE connectors SET connector_type = 'claude-cli' WHERE id = ${id}`;
+    const profile = process.env.MUNINN_PROFILE;
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      const threadId = await WAYS["the question from a wiki's first page"](app("entra"));
+      await answerFromBot(threadId);
+      expect(await answers(threadId)).toEqual(["From the bot's own."]);
+    } finally {
+      if (profile === undefined) delete process.env.MUNINN_PROFILE;
+      else process.env.MUNINN_PROFILE = profile;
+    }
+  });
+
   test("the bot's own when the picked one cannot be read, and the log says so", async () => {
     await pick();
     spies.push(spyOn(connectors, "getConnector").mockRejectedValue(new Error("no such table")));

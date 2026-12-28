@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import path from "node:path";
+import { renderChatPage } from "../page.ts";
 import { connectorSelectorScript } from "./connector-selector.ts";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
 import { CHAT_WIKI_CLOSED_NEUTRAL_TEXT, CHAT_WIKI_CLOSED_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
@@ -25,15 +25,13 @@ import { CHAT_WIKI_CLOSED_NEUTRAL_TEXT, CHAT_WIKI_CLOSED_TEXT, wikiThreadBarScri
 /** The deep-link + sendMessage block, verbatim from the chat page source. Lifted
  *  rather than copied so this test can never pass against a stale duplicate. */
 async function deepLinkBlockSource(): Promise<string> {
-  const file = path.join(import.meta.dir, "..", "page.ts");
-  const src = await Bun.file(file).text();
+  const src = await renderChatPage();
   const start = src.indexOf("  // Deep-link: /chat?bot=");
   const end = src.indexOf("  // Load messages filtered by thread from DB");
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("chat page markers moved — update this extraction");
   }
-  // The page is a template literal, so its source holds each backslash twice.
-  return src.slice(start, end).replaceAll("\\\\", "\\");
+  return src.slice(start, end);
 }
 
 interface FetchCall { url: string; method: string; body: unknown }

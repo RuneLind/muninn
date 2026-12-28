@@ -3,6 +3,7 @@ import type { BotConfig } from "../bots/config.ts";
 import type { Platform } from "../types.ts";
 import { processMessage, type ProcessMessageResult } from "../core/message-processor.ts";
 import type { Connector } from "../db/connectors.ts";
+import { turnStatus } from "../ai/failure-text.ts";
 import { applyThreadConnector } from "./thread-connector.ts";
 
 import { chatState, type ChatMessage } from "./state.ts";
@@ -184,7 +185,7 @@ export async function processChatMessage(
 
   try {
     // At once: the page keeps a running turn's question before its row is stored.
-    await setStatus("Thinking...");
+    await setStatus(turnStatus("thinking", config.profile));
     const result = await processMessage({
       text,
       userMessageId: turnId,

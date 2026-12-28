@@ -32,7 +32,7 @@ export const FAILURE_SENTENCES = {
     en: "The answer took too long and was stopped. Try again, perhaps with a smaller question.",
   },
   too_long: {
-    nb: "Samtalen er for lang for modellen. Start en ny tråd, eller send en kortere melding.",
+    nb: "Samtalen er for lang for modellen. Start en ny samtale, eller send en kortere melding.",
     en: "The conversation is too long for the model. Start a new thread, or send a shorter message.",
   },
   interrupted: {
@@ -93,6 +93,15 @@ export function failureSentence(failure: FailureKind | Failure, profile: MuninnP
 export function waitingText(profile: MuninnProfile = resolveServingProfile()): string {
   return profile === "nais" ? "Venter på modelltjenesten..." : "Waiting for the model service...";
 }
+
+const STATUS = {
+  thinking: { nb: "Tenker ...", en: "Thinking..." },
+  writing: { nb: "Skriver svaret ...", en: "Writing response..." },
+};
+
+/** The status line of a turn that thinks, or writes its answer. */
+export const turnStatus = (state: keyof typeof STATUS, profile: MuninnProfile = resolveServingProfile()): string =>
+  STATUS[state][profile === "nais" ? "nb" : "en"];
 
 const ALL_SENTENCES: readonly string[] = [...Object.values(FAILURE_SENTENCES), LIMIT_END].flatMap((s) => [s.nb, s.en]);
 

@@ -6,12 +6,14 @@ import type { BotConfig } from "../bots/config.ts";
 import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
+import { connectorCanRun } from "../ai/connector-availability.ts";
+import { chatText } from "./views/components/chat-texts.ts";
 import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { startThreadName } from "./views/components/start-question.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
-import { listConnectors, getConnector } from "../db/connectors.ts";
+import { listConnectors, getConnector, type Connector } from "../db/connectors.ts";
 import { getUsersSummary } from "../db/stats.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
@@ -128,6 +130,12 @@ async function wikiThreadRead(
   };
 }
 
+/** The refusal of a connector this instance cannot run, or null. The page shows `error` as it is. */
+function refuseConnector(c: Context, connector: Pick<Connector, "name" | "connectorType"> | null): Response | null {
+  if (!connector || connectorCanRun(connector.connectorType)) return null;
+  return c.json({ error: chatText("connectorRefused", connector.name), code: "connector_unavailable" }, 400);
+}
+
 /**
  * Creates the chat Hono sub-router.
  * Mounted at /chat on the main dashboard server.
@@ -156,14 +164,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // List available bots + connectors
   app.get("/bots", async (c) => {
+    // Role `user` is told no more of the machinery than the page shows them.
+    const plain = sessionRole(c) === "user";
     const bots = botConfigs.map((b) => ({
       name: b.name,
-      dir: b.dir,
+      ...(plain ? {} : { dir: b.dir, connector: b.connector ?? "claude-cli", baseUrl: b.baseUrl ?? null }),
       hasTelegram: !!b.telegramBotToken,
       hasSlack: !!b.slackBotToken,
-      connector: b.connector ?? "claude-cli",
       model: b.model ?? null,
-      baseUrl: b.baseUrl ?? null,
       showWaterfall: b.showWaterfall !== false,
       contextWindow: b.contextWindow ?? null,
       // The research-flow prompt BODIES ride along because the chat client types
@@ -179,8 +187,12 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       startExamples: b.startPage?.examples ?? [],
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
     }));
-    let connectors: Awaited<ReturnType<typeof listConnectors>> = [];
-    try { connectors = await listConnectors(); } catch (err) {
+    let connectors: Partial<Connector>[] = [];
+    try {
+      connectors = (await listConnectors())
+        .filter((x) => connectorCanRun(x.connectorType))
+        .map((x) => (plain ? { id: x.id, name: x.name, model: x.model } : x));
+    } catch (err) {
       log.warn("Failed to load connectors: {error}", { error: loggedError(err) });
     }
     // Which of these bots the Jira composer drafts on — the ONE thing the page
@@ -257,11 +269,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const viewer = own.userId || undefined;
     return streamSSE(c, async (stream) => {
       await stream.writeSSE({ event: "agent_status", data: JSON.stringify(agentStatus.get(viewer)) });
-      await stream.writeSSE({ event: "request_progress", data: JSON.stringify(agentStatus.getProgress(viewer)) });
+      // A run's steps are for whoever runs the bot: role `user`'s page does not ask, and is not told.
+      const plain = sessionRole(c) === "user";
+      if (!plain) await stream.writeSSE({ event: "request_progress", data: JSON.stringify(agentStatus.getProgress(viewer)) });
 
       let alive = true;
       const unsubscribeProgress = agentStatus.subscribeProgress(async (progress) => {
-        if (!alive) return;
+        if (!alive || plain) return;
         try {
           await stream.writeSSE({ event: "request_progress", data: JSON.stringify(progress) });
         } catch {
@@ -328,6 +342,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       if (connectorId && !isValidUuid(connectorId)) {
         return c.json({ error: "Invalid connectorId" }, 400);
       }
+      const refused = refuseConnector(c, connectorId ? await getConnector(connectorId) : null);
+      if (refused) return refused;
       await setPreferredConnector(userId, botName, connectorId);
       return c.json({ ok: true });
     } catch (err) {
@@ -499,7 +515,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
-    const refused = await refuseTypedText(c, config, { name: body.name, description: body.description });
+    const refused = refuseConnector(c, body.connectorId ? await getConnector(body.connectorId) : null)
+      ?? await refuseTypedText(c, config, { name: body.name, description: body.description });
     if (refused) return refused;
     try {
       const thread = await createThread(own.userId, body.botName, body.name, body.description, body.connectorId);
@@ -560,6 +577,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Invalid connectorId" }, 400);
     }
     try {
+      const refused = refuseConnector(c, body.connectorId ? await getConnector(body.connectorId) : null);
+      if (refused) return refused;
       const updated = await updateThreadConnector(id, body.connectorId ?? null);
       if (!updated) return c.json({ error: "Thread not found" }, 404);
       return c.json({ ok: true });
@@ -648,7 +667,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: checksAnswers && m.webAnswer }) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
-      traceId: m.traceId,
+      // The trace holds the prompt and every tool call; the page reads it only to redraw a run's steps.
+      ...(sessionRole(c) === "user" ? {} : { traceId: m.traceId }),
       fromPeerId: m.fromPeerId,
       model: m.model,
       ...(m.failure ? { failure: true } : {}),
@@ -733,6 +753,18 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     return c.json({ text: pending.text, jiraContent: pending.jiraContent, title: pending.title });
   });
 
+  /** The thread's own connector, if any. */
+  async function threadConnectorOf(threadId: string | undefined): Promise<Connector | null> {
+    if (!threadId) return null;
+    try {
+      const thread = await getThreadById(threadId);
+      return thread?.connectorId ? await getConnector(thread.connectorId) : null;
+    } catch (err) {
+      log.warn("Failed to resolve thread connector: {error}", { error: loggedError(err) });
+      return null;
+    }
+  }
+
   /**
    * Starts a turn and returns: the answer comes via WebSocket, and so does the word that it failed.
    * `stored` says whether the question got its row, as soon as that is known; it never rejects.
@@ -742,21 +774,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     bot: BotConfig,
     conversationId: string,
     body: { text: string; threadId?: string; skipExtractions?: boolean },
+    threadConnector: Connector | null,
     connectorOverride?: "copilot-sdk" | "claude-cli",
   ): Promise<{ stored: Promise<boolean> }> {
-    // Look up thread's connector override (if any)
-    let threadConnector: Awaited<ReturnType<typeof getConnector>> = null;
-    if (body.threadId) {
-      try {
-        const thread = await getThreadById(body.threadId);
-        if (thread?.connectorId) {
-          threadConnector = await getConnector(thread.connectorId);
-        }
-      } catch (err) {
-        log.warn("Failed to resolve thread connector: {error}", { error: loggedError(err) });
-      }
-    }
-
     // Server-side FORCE, not a default: `skipExtractions` is a checkbox in the
     // inspector panel, so a rule that only read the body could be cleared by
     // the client. §8's ROS decision is that memory/goal/schedule extraction is
@@ -813,13 +833,15 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const user = session ? { id: session.userId, name: session.displayName || session.userId } : await chatPageUser(bot.name, own.userId);
       if (!user) return c.json({ error: "The bot has no user", code: "no_user" }, 409);
       // The model picked in the chat's sidebar, or the thread's next question would go to another than this one.
-      const picked = await getChatPreferences(user.id, bot.name).catch((err) => {
+      const picked = await getChatPreferences(user.id, bot.name).then((p) => p.preferredConnectorId ? getConnector(p.preferredConnectorId) : null).catch((err) => {
         log.warn("The picked model could not be read, so the bot's own answers: {error}", { botName: bot.name, error: loggedError(err) });
         return null;
       });
-      threadId = (await createThread(user.id, bot.name, startThreadName(), undefined, picked?.preferredConnectorId ?? undefined)).id;
+      // One picked before this instance stopped running it is dropped: the bot's own answers.
+      const connectorId = picked && connectorCanRun(picked.connectorType) ? picked.id : undefined;
+      threadId = (await createThread(user.id, bot.name, startThreadName(), undefined, connectorId)).id;
       const { id } = await chatState.findOrCreateBotConversation({ botName: bot.name, userId: user.id, username: user.name });
-      const { stored } = await startTurn(c, bot, id, { text, threadId });
+      const { stored } = await startTurn(c, bot, id, { text, threadId }, await threadConnectorOf(threadId));
       if (!(await stored)) throw new Error("the turn ended before the question was stored");
       // The page names the person in its link only where nobody logs in.
       return c.json({ threadId, ...(session ? {} : { userId: user.id }) }, 202);
@@ -900,6 +922,11 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       ? body.connector as "copilot-sdk" | "claude-cli"
       : undefined;
 
+    // A thread can have one from before: say so, where the turn would fail with «Something went wrong».
+    const threadConnector = await threadConnectorOf(body.threadId);
+    const refusedConnector = refuseConnector(c, threadConnector ?? (connectorOverride ? { name: connectorOverride, connectorType: connectorOverride } : null));
+    if (refusedConnector) return refusedConnector;
+
     // Phase 5: advance the dev_run's research_stage from the analysis-phase
     // prompt markers so the chat can drive affordance visibility off run state
     // (not a positional reply counter). Awaited (it's a single fast UPDATE) so the
@@ -919,7 +946,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       }
     }
 
-    await startTurn(c, bot, id, body, connectorOverride);
+    await startTurn(c, bot, id, body, threadConnector, connectorOverride);
     return c.json({ status: "processing" }, 202);
   });
 
