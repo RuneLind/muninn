@@ -97,7 +97,8 @@ export function overviewSectionStyles(): string {
     .attn-dot.warning { background: var(--status-warning); }
     .attn-dot.info    { background: var(--accent); }
     .attn-dot.error   { background: var(--status-error); }
-    .attn-text { color: var(--text-tertiary); flex: 1; min-width: 0; }
+    .attn-text { color: var(--text-tertiary); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .attn-times { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .attn-action { font-size: 11.5px; color: var(--accent-light); text-decoration: none; flex-shrink: 0; }
     .attn-action:hover { text-decoration: underline; color: var(--accent); }
     .attn-ok { padding: 10px 4px; font-size: 12.5px; color: var(--text-faint); }
@@ -389,7 +390,8 @@ export function overviewSectionScript(): string {
     function attnRowHtml(it) {
       return '<div class="attn-row">' +
         '<span class="attn-dot ' + esc(it.tone) + '"></span>' +
-        '<span class="attn-text">' + esc(it.text) + '</span>' +
+        '<span class="attn-text">' + esc(it.text) +
+          (it.times > 1 ? ' <span class="attn-times" title="' + it.times + ' times in the last 24 hours">&times;' + it.times + '</span>' : '') + '</span>' +
         '<a class="attn-action" href="' + escapeAttr(it.actionHref) + '">' + esc(it.actionLabel) + '</a>' +
       '</div>';
     }

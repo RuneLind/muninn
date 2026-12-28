@@ -87,7 +87,7 @@ export function siteHeaderHtml({ active, profile, role, quizHref, extra, theme, 
   const link = (e: NavEntry) => `<a href="${e.href}" class="nav-link${e === current ? " nav-current" : ""}${e === here ? " active" : ""}"${mark(e === here)}>${e.label}</a>`;
   const item = (e: NavEntry) => `<a href="${e.href}" class="nav-item${e === here ? " active" : ""}"${mark(e === here)}>${e.label}${e.what ? `<small>${e.what}</small>` : ""}</a>`;
   const groups = more.map((g) => `<div class="nav-group"><b>${g.title}</b>${g.entries.map(item).join("")}</div>`).join("");
-  const panel = groups && `<details class="nav-dropdown nav-more${current ? " has-current" : ""}"><summary class="nav-link">More <span class="nav-caret" aria-hidden="true">▾</span></summary><div class="nav-more-panel">${groups}</div></details>`;
+  const panel = groups && `<details class="nav-dropdown nav-more${current ? " has-current" : ""}"><summary class="nav-link">More <span class="nav-caret" aria-hidden="true"></span></summary><div class="nav-more-panel">${groups}</div></details>`;
   return `<header>${title}
     <nav class="nav-row" aria-label="Main">${daily.map(link).join("")}${current ? link(current) : ""}${panel}</nav>
     <span class="nav-here">${here?.label ?? ""}</span>${extra}${theme}
@@ -95,14 +95,14 @@ export function siteHeaderHtml({ active, profile, role, quizHref, extra, theme, 
   </header>`;
 }
 
-/** Where the bots have a row of their own, and where role `user` has it. */
-const BELOW = "(max-width: 1399.98px)", FEW_BELOW = "(max-width: 600.98px)";
+/** Where the bots have a row of their own, where role `user` has it, and where the menu is a button with a sheet. */
+const BELOW = "(max-width: 1399.98px)", FEW_BELOW = "(max-width: 600.98px)", SHEET_BELOW = "(max-width: 900.98px)";
 /** The bots in a row of their own, under the first. `header` says whose. */
 const botsBelow = (header: string) => `
       html:not(.header-hidden):has(> body > ${header} > .bot-selector) { --header-h: 89px; }
       body > ${header} > .bot-selector { position: absolute; inset: 48px 0 auto; height: 40px; padding: 0 16px; border-top: 1px solid var(--border-subtle); }`;
-/** The mark of the page one is on: a line under it. */
-const LINE = "height: 48px; border-radius: 0; color: var(--text-primary); font-weight: 600; background: none; box-shadow: inset 0 -2px 0 var(--accent);";
+/** The mark of the page one is on: a line under it. A border, because forced colours take shadows and grounds away. */
+const LINE = "height: 48px; padding-top: 2px; border-bottom: 2px solid var(--accent); border-radius: 0; color: var(--text-primary); font-weight: 600; background: none;";
 
 export const SITE_NAV_STYLES = `
     /* The header (components/site-nav.ts). --header-h is its real height; a page that fills the screen subtracts it. */
@@ -121,13 +121,15 @@ export const SITE_NAV_STYLES = `
       display: inline-flex; align-items: center; height: 30px; padding: 0 10px; border-radius: 8px;
       font-size: 13px; white-space: nowrap; color: var(--text-muted); text-decoration: none; transition: color 0.15s, background 0.15s;
     }
-    .nav-link:hover, .nav-dropdown[open] > .nav-link { color: var(--text-primary); background: var(--bg-hover); }
+    .nav-link:hover, .nav-dropdown[open] > summary { color: var(--text-primary); background: var(--bg-hover); }
     .nav-link.active { ${LINE} }
     body > header :is(a, button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
     .nav-dropdown > summary { list-style: none; cursor: pointer; user-select: none; gap: 4px; }
     .nav-dropdown > summary::-webkit-details-marker { display: none; }
-    .nav-caret { font-size: 9px; color: var(--text-dim); transition: transform 0.15s ease; }
-    .nav-dropdown[open] .nav-caret { transform: rotate(180deg); }
+    /* Drawn: the sign for it is another one in each browser, and very small. Its own colour: with the button's, which
+       changes slowly, Safari's engine turns it in jerks. */
+    .nav-caret { width: 6px; height: 6px; margin: 0 2px 0 3px; color: var(--text-muted); border: solid; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s ease; }
+    .nav-dropdown[open] .nav-caret { transform: translateY(1px) rotate(225deg); }
     /* The panel hangs from the right end of the row, where its button is, and is never wider than the row: so it is never
        off the screen, whatever stands in the row. In a short row its groups stand under each other. */
     .nav-more-panel {
@@ -137,7 +139,7 @@ export const SITE_NAV_STYLES = `
       background: var(--bg-panel); border: 1px solid var(--border-secondary); border-radius: 0 0 12px 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
     }
     .nav-group { display: flex; flex-direction: column; gap: 1px; }
-    .nav-more-panel .nav-group { flex: 1 1 160px; min-width: 0; }
+    .nav-more-panel .nav-group { flex: 1 1 160px; min-width: 160px; }
     .nav-group > b { padding: 2px 10px 6px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
     .nav-item { display: block; padding: 7px 10px; border-radius: 8px; font-size: 14px; line-height: 1.3; color: var(--text-secondary); text-decoration: none; }
     .nav-item small { display: block; font-size: 12px; font-weight: 400; color: var(--text-dim); }
@@ -145,7 +147,11 @@ export const SITE_NAV_STYLES = `
     .nav-item.active { color: var(--text-primary); font-weight: 600; background: var(--bg-surface); }
     body > header > :is(.nav-here, .nav-menu) { display: none; }
 
-    body > header > .bot-selector { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+    /* A row too short for its bots is pushed sideways. The chosen one stops at the edge it would go out over, so it is
+       always in sight and no script has to know what changes the row. Others pass under it: its ground must not be
+       see-through, not for a moment. The padding lets Tab bring a bot in beside it. */
+    body > header > .bot-selector { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; scroll-padding: 0 140px; }
+    body > header > .bot-selector > .bot-pill.active { position: sticky; left: 0; right: 0; box-shadow: 0 0 0 3px var(--bg-panel); transition: none; }
     /* What goes on can have any length: it is cut short before a bot is. */
     body > header > .agent-status { flex: 0 1000 auto; min-width: 0; height: 28px; margin-top: 10px; overflow: hidden; white-space: nowrap; }
     body > header > .agent-status > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -161,7 +167,7 @@ export const SITE_NAV_STYLES = `
       body > header > .status { width: 20px; gap: 0; justify-content: center; }
       body > header > .status > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     }
-    @media (max-width: 900.98px) {
+    @media ${SHEET_BELOW} {
       body > header .theme-toggle { width: 44px; height: 44px; }
       .nav-few .nav-link:not(.active) { height: 44px; }
       body > header:not(.nav-few) { gap: 0; padding: 0 6px 0 16px; }
@@ -171,7 +177,7 @@ export const SITE_NAV_STYLES = `
       body > header > .nav-menu { display: flex; }
       .nav-menu > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; font-size: 14px; color: var(--text-secondary); }
       .nav-bars { width: 16px; height: 10px; border-block: 2px solid currentColor; position: relative; }
-      .nav-bars::after { content: ""; position: absolute; inset: 2px 0 auto; height: 2px; background: currentColor; }
+      .nav-bars::after { content: ""; position: absolute; inset: 2px 0 auto; border-top: 2px solid; }
       .nav-sheet {
         position: absolute; top: 49px; left: 0; right: 0; z-index: 60; max-height: calc(100dvh - 49px); overflow-y: auto; overscroll-behavior: contain;
         display: grid; grid-template-columns: 1fr 1fr; gap: 14px 6px; padding: 10px 10px 32px;
@@ -184,6 +190,12 @@ export const SITE_NAV_STYLES = `
     }
     @media ${FEW_BELOW} {${botsBelow("header.nav-few")}
       body > header.nav-few { gap: 4px; padding: 0 6px 0 16px; }
+    }
+    /* Forced colours take the ground of the dot and of the open «Menu»: the dot is full when connected and a ring when not. */
+    @media (forced-colors: active) {
+      body > header .status-dot { border: 2px solid; }
+      body > header .status-dot.connected { border-width: 4px; }
+      .nav-menu[open] > summary { padding: 0 9px; border: 1px solid; }
     }
 `;
 
@@ -209,7 +221,13 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
       document.addEventListener('DOMContentLoaded', function() {
         const header = document.querySelector('body > header'), bots = header && header.querySelector('.bot-selector');
         if (!bots) return;
-        const rows = window.matchMedia('${below}'), place = function() { header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker')); };
+        const rows = window.matchMedia('${below}'), place = function() {
+          // A move takes the focus away and sets the row back to its start.
+          const at = bots.contains(document.activeElement) && document.activeElement, pushed = bots.scrollLeft;
+          header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker'));
+          bots.scrollLeft = pushed;
+          if (at) at.focus({ preventScroll: true });
+        };
         place();
         rows.addEventListener('change', place);
       });
@@ -224,7 +242,9 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
           if (d.contains(document.activeElement)) d.querySelector('summary').focus();
           return true;
         });
+        // Out of an open menu the focus would go on under it. The browser moves it after this event.
+        if (e.key === 'Tab') setTimeout(function() { closeMenus(function(d) { return !d.contains(document.activeElement); }); });
       });
       // The other width has the other button: a menu left open there would be open unseen, and ⇧M waits for it.
-      window.matchMedia('(max-width: 900.98px)').addEventListener('change', function() { closeMenus(function() { return true; }); });`;
+      window.matchMedia('${SHEET_BELOW}').addEventListener('change', function() { closeMenus(function() { return true; }); });`;
 }

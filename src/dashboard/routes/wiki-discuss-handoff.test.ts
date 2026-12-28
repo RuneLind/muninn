@@ -14,6 +14,7 @@ import { HANDOFF_BODY_MAX, HANDOFF_CONTEXT_MAX, HANDOFF_QUESTION_MAX, HANDOFF_SE
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { discussHandoffStyles } from "../views/components/wiki-discuss-handoff.ts";
 import { registerWikiDiscussHandoffRoute, WIKI_DISCUSS_HANDOFF_PATH, type DiscussHandoffDeps } from "./wiki-discuss-handoff.ts";
 import { resolveScopedPage } from "./wiki-read-scope.ts";
 
@@ -227,4 +228,12 @@ describe("the log", () => {
     expect(logged).not.toContain("Kari Nordmann");
     expect(logged).not.toContain("night route");
   });
+});
+
+test("a browser with no anchors never reads the rule that needs them, and has a place for the panel without it", () => {
+  const css = discussHandoffStyles(), anchored = /@supports \(top: anchor\(--a bottom\)\) \{\s*\.wiki-handoff-panel \{ top: [^{}]*anchor\(--ask-claude bottom[^{}]*\}\s*\}/;
+  expect(css).toMatch(anchored);
+  const plain = css.replace(anchored, "");
+  expect(plain).not.toContain("anchor(");
+  expect(plain).toContain("top: calc(var(--header-h) + 79px);");
 });

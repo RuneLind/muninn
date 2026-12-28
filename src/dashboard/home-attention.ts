@@ -10,8 +10,10 @@
  *   1. Stale watchers      — an enabled watcher that should have run but hasn't.
  *   2. Gardener drafts     — pending `wiki_proposals` awaiting the review gate.
  *   3. Failed recent runs  — trace-sourced chat/watcher spans with a non-ok
- *                            status in the last 24h (the only Recent source that
- *                            carries a real status — ring/extractor rows don't).
+ *                            status in the last 24h, one item per watcher
+ *                            name (or «Chat turn») and bot with how many
+ *                            times (the only Recent source that carries a
+ *                            real status — ring/extractor rows don't).
  */
 
 import type { Watcher } from "../types.ts";
@@ -19,7 +21,7 @@ import { getAllWatchers } from "../db/watchers.ts";
 import { countDraftWikiProposals, countDraftWikiProposalsByWiki } from "../db/wiki-proposals.ts";
 import { discoverAllBots } from "../bots/config.ts";
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
-import { getRecentAgentTraces, type RecentTraceRow } from "../db/agent-activity.ts";
+import { getFailedRuns, type FailedRunsRow } from "../db/agent-activity.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("dashboard", "attention");
@@ -32,6 +34,8 @@ export interface AttentionItem {
   tone: AttentionTone;
   /** One-line human summary. Plain text — the client escapes it. */
   text: string;
+  /** How many runs the row stands for, when more than one. */
+  times?: number;
   actionLabel: string;
   actionHref: string;
 }
@@ -51,8 +55,8 @@ export interface AttentionDeps {
    *  (consolidation-gardener `synthesis` proposals — keyed by wiki_name, invisible
    *  to the bot-keyed `getDraftCounts`). Surfaced with a `?wiki=` review link. */
   getWikiDraftCounts: () => Promise<{ wiki: string; count: number }[]>;
-  /** Recent trace rows (chat roots + watcher spans) within the failure window. */
-  getRecentTraces: () => Promise<RecentTraceRow[]>;
+  /** Failed runs of the last 24 hours by watcher and bot, the one started last first. */
+  getFailedRuns: () => Promise<FailedRunsRow[]>;
 }
 
 /** Default draft-count source: enumerate discovered bots, count each bot's
@@ -83,15 +87,13 @@ export const DEFAULT_ATTENTION_DEPS: AttentionDeps = {
   getWatchers: () => getAllWatchers(),
   getDraftCounts: () => defaultDraftCounts(),
   getWikiDraftCounts: () => defaultWikiDraftCounts(),
-  // 24h failure window; the Recent trace source already excludes no-op skip spans.
-  getRecentTraces: () => getRecentAgentTraces(40, 24),
+  // The page's `title` on the number names these 24 hours.
+  getFailedRuns: () => getFailedRuns(24),
 };
 
 const ONE_DAY_MS = 86_400_000;
 const MAX_FAILED_ITEMS = 5;
 const MAX_ITEMS = 12;
-/** Failed runs older than this are no longer actionable "attention". */
-const FAILED_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Is an enabled watcher overdue enough to flag?
@@ -126,10 +128,9 @@ function coarseAge(ms: number): string {
   return `${Math.round(hrs / 24)}d`;
 }
 
-/** Humanize a trace span NAME into a run label (mirror of `traceToRecent`). */
-function failedRunLabel(name: string): string {
-  if (name.startsWith("watcher:")) return `Watcher ${name.slice("watcher:".length)}`;
-  return "Chat turn";
+/** All that the rows are grouped by, so no two of them read the same. */
+function failedRunText({ watcher, botName }: FailedRunsRow): string {
+  return `${watcher === null ? "Chat turn" : `Watcher "${watcher}"`}${botName ? ` (${botName})` : ""} failed`;
 }
 
 const TONE_RANK: Record<AttentionTone, number> = { error: 0, warning: 1, info: 2 };
@@ -145,7 +146,7 @@ export async function assembleAttention(
 ): Promise<AttentionOverview> {
   const errors: string[] = [];
 
-  const [watchers, draftCounts, wikiDraftCounts, traces] = await Promise.all([
+  const [watchers, draftCounts, wikiDraftCounts, failed] = await Promise.all([
     deps.getWatchers().catch((err) => {
       errors.push(`watchers: ${err instanceof Error ? err.message : String(err)}`);
       return [] as Watcher[];
@@ -158,9 +159,9 @@ export async function assembleAttention(
       errors.push(`wiki-drafts: ${err instanceof Error ? err.message : String(err)}`);
       return [] as { wiki: string; count: number }[];
     }),
-    deps.getRecentTraces().catch((err) => {
+    deps.getFailedRuns().catch((err) => {
       errors.push(`traces: ${err instanceof Error ? err.message : String(err)}`);
-      return [] as RecentTraceRow[];
+      return [] as FailedRunsRow[];
     }),
   ]);
 
@@ -210,21 +211,14 @@ export async function assembleAttention(
   }
 
   // 3. Failed recent runs (trace-sourced only) --------------------------------
-  const failed = traces
-    .filter((t) => {
-      const status = (t.status || "").toLowerCase();
-      if (!status || status === "ok") return false;
-      return now - t.startedAt <= FAILED_WINDOW_MS;
-    })
-    .slice(0, MAX_FAILED_ITEMS);
-  for (const t of failed) {
-    const label = failedRunLabel(t.name);
+  for (const f of failed.slice(0, MAX_FAILED_ITEMS)) {
     items.push({
       kind: "failed_run",
       tone: "error",
-      text: `${label}${t.botName ? ` (${t.botName})` : ""} failed`,
+      text: failedRunText(f),
+      ...(f.times > 1 ? { times: f.times } : {}),
       actionLabel: "Trace →",
-      actionHref: `/traces#${t.traceId}`,
+      actionHref: `/traces#${f.traceId}`,
     });
   }
 

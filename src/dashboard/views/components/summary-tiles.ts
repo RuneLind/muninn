@@ -1,7 +1,9 @@
 /**
  * The number strip: a page's numbers in one box with a thin line between them.
- * `/plans` has its own (`.pb-meters`), as have the benchmark and the Slack tab of
- * `/status`; every other page that shows numbers in boxes uses this one.
+ * Status, MemSearch, Agents, Traces, Logs, Models, Indexing, Search and Answer
+ * checks use it. Other places have boxes of their own, among them `/plans`
+ * (`.pb-meters`), the benchmark and, on `/status`, the Slack tab and the panels
+ * at the side (`.detail-stat-box`).
  *
  * `summaryTilesHtml(id, tiles)` writes the strip. A page that has no numbers yet
  * leaves the tiles out and fills it later with `tiles.map(tileHtml).join("")`,
