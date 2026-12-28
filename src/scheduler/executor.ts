@@ -8,6 +8,8 @@ import { buildInlineMcpConfig, gmailServerKeys, loadRawMcpServers, mergedBotSett
 import { attachToolSpans } from "../core/tool-spans.ts";
 import type { ClaudeResult, ToolCall } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
+import { ModelTimeoutError } from "../ai/connectors/openai-compat-errors.ts";
+import { endGroupOnAbort } from "../utils/run-proc.ts";
 import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "executor");
@@ -187,6 +189,9 @@ export interface SpawnHaikuOptions extends HaikuTelemetry {
    * (the watchers) passes nothing.
    */
   cliFallback?: HaikuCliFallback;
+  /** Ends the call, on every backend. With it the CLI spawn leads its own
+   *  process group, and the call settles only when that is gone. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -386,6 +391,7 @@ export async function spawnHaiku(
     captureToolOutputs,
     onUsage,
     onModelError,
+    signal,
   } = opts;
   // The ONE door into the Claude CLI, so this is where a profile without one
   // refuses — before the spawn, and for the router and the direct callers
@@ -395,6 +401,7 @@ export async function spawnHaiku(
   const effectiveModel = model || DEFAULT_MODEL;
   const wallStart = performance.now();
 
+  signal?.throwIfAborted();
   const proc = Bun.spawn(
     buildHaikuArgs({ prompt, model: effectiveModel, system, botDir, toolSurface }),
     {
@@ -408,8 +415,11 @@ export async function spawnHaiku(
       stdout: "pipe",
       stderr: "pipe",
       stdin: "ignore",
+      ...(signal ? { detached: true } : {}),
     },
   );
+  const group = signal && endGroupOnAbort(proc.pid, proc.exited, signal);
+  const parser = new StreamParser(wallStart, onProgress);
 
   let timeoutTimer: ReturnType<typeof setTimeout>;
 
@@ -426,7 +436,7 @@ export async function spawnHaiku(
       const elapsedMs = Math.round(performance.now() - wallStart);
       log.error("Haiku process timed out after {elapsedMs}ms (budget {timeoutMs}ms) — killing PID {pid}", { botName: botName ?? "haiku", elapsedMs, timeoutMs, pid: proc.pid });
       proc.kill();
-      reject(new Error(`Haiku timed out after ${elapsedMs}ms (budget ${timeoutMs}ms)`));
+      reject(signal ? new ModelTimeoutError(timeoutMs, "Haiku", parser.retriedStatus) : new Error(`Haiku timed out after ${elapsedMs}ms (budget ${timeoutMs}ms)`));
     }, timeoutMs);
   });
 
@@ -437,9 +447,10 @@ export async function spawnHaiku(
   const resultPromise = (async (): Promise<HaikuResult> => {
     // Read stdout line-by-line so tool progress callbacks + tool timing are live.
     const { result: streamed, rawLines } = await readAndParseHaikuStream(
-      proc.stdout, wallStart, onProgress, botName,
+      proc.stdout, wallStart, onProgress, botName, parser,
     );
     const exitCode = await proc.exited;
+    signal?.throwIfAborted();
 
     if (exitCode !== 0) {
       const stderr = await stderrPromise;
@@ -490,6 +501,7 @@ export async function spawnHaiku(
     throw err;
   } finally {
     clearTimeout(timeoutTimer!);
+    await group?.end();
   }
 }
 
@@ -577,8 +589,8 @@ export async function readAndParseHaikuStream(
   referenceTimestamp: number,
   onProgress: StreamProgressCallback | undefined,
   botName: string | undefined,
+  parser = new StreamParser(referenceTimestamp, onProgress),
 ): Promise<HaikuStreamResult> {
-  const parser = new StreamParser(referenceTimestamp, onProgress);
   const rawLines: string[] = [];
   const reader = stdout.getReader();
   const decoder = new TextDecoder();

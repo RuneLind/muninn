@@ -62,6 +62,9 @@ export interface Failure {
   kind: FailureKind;
   /** Only for `limit`, when the service said it. */
   resets?: ResetTime;
+  /** The service answered HTTP 200 with something else than a message. For the
+   *  self-check; the user's sentence is the kind's. */
+  noMessage?: true;
 }
 
 const MONTH_NAMES = {

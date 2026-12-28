@@ -209,6 +209,49 @@ function installGroupHooks(): void {
   }
 }
 
+/** For a group leader spawned elsewhere (`detached`): the exit kills its group
+ *  as it does {@link runProc}'s, until the returned function is called. */
+export function trackProcessGroup(pgid: number): () => void {
+  installGroupHooks();
+  liveGroups.add(pgid);
+  return () => void liveGroups.delete(pgid);
+}
+
+/**
+ * For a run whose child streams, so that {@link runProc} does not fit: the
+ * child, started `detached`, and all it started end when `signal` aborts or
+ * `end` is called (SIGTERM, SIGKILL after the grace). `end` resolves when the
+ * child is gone; after a normal exit it takes what the child left behind.
+ */
+export function endGroupOnAbort(pid: number, exit: Promise<unknown>, signal: AbortSignal): { end: () => Promise<void> } {
+  const untrack = trackProcessGroup(pid);
+  let exited = false;
+  void exit.then(() => {
+    exited = true;
+    untrack();
+  });
+  const kill = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      /* already gone */
+    }
+  };
+  let ending: Promise<void> | undefined;
+  const end = () => (ending ??= (async () => {
+    signal.removeEventListener("abort", end);
+    if (!exited) {
+      kill("SIGTERM");
+      await Promise.race([exit, Bun.sleep(RUN_PROC_KILL_GRACE_MS)]);
+    }
+    kill("SIGKILL");
+    await Promise.race([exit, Bun.sleep(POST_KILL_WAIT_MS)]);
+  })());
+  if (signal.aborted) void end();
+  else signal.addEventListener("abort", end, { once: true });
+  return { end };
+}
+
 /**
  * Spawn a process, draining stdout AND stderr concurrently with exit (awaiting
  * `exited` first can deadlock if the pipe buffer fills — same fix as stt.ts),
@@ -247,13 +290,10 @@ export async function runProc(
     }
   };
   let exited = false;
-  if (opts.processGroup) {
-    installGroupHooks();
-    liveGroups.add(proc.pid);
-  }
+  const untrack = opts.processGroup ? trackProcessGroup(proc.pid) : undefined;
   void proc.exited.then(() => {
     exited = true;
-    liveGroups.delete(proc.pid);
+    untrack?.();
   });
   // Wrapped: a throw here would leave runProc before the timeout is armed, and
   // the child with no bound.

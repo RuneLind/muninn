@@ -16,6 +16,7 @@ import {
   fencedTools,
   refuseMcpToolsSurface,
 } from "./tool-surface.ts";
+import { endGroupOnAbort } from "../utils/run-proc.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
 import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
@@ -38,6 +39,7 @@ export async function executeClaudePrompt(
 
   const model = botConfig.model ?? config.claudeModel;
   const timeoutMs = botConfig.timeoutMs ?? config.claudeTimeoutMs;
+  const stop = botConfig.abortSignal;
   refuseMcpToolsSurface("claude-cli", botConfig.toolSurface);
   const fence = fencedSurface(botConfig.toolSurface);
   if (fence) {
@@ -129,6 +131,7 @@ export async function executeClaudePrompt(
   }
   for (const name of botConfig.spawnEnvOmit ?? []) delete env[name];
 
+  stop?.throwIfAborted();
   const proc = Bun.spawn(
     args,
     {
@@ -139,8 +142,11 @@ export async function executeClaudePrompt(
       stdout: "pipe",
       stderr: "pipe",
       stdin: "ignore",
+      ...(stop ? { detached: true } : {}),
     },
   );
+  const group = stop && endGroupOnAbort(proc.pid, proc.exited, stop);
+  const parser = new StreamParser(wallStart, onProgress, botConfig.name);
 
   let timeoutTimer: ReturnType<typeof setTimeout>;
 
@@ -149,7 +155,7 @@ export async function executeClaudePrompt(
       () => {
         log.error("Claude process timed out after {timeoutMs}ms — killing PID {pid}", { botName: botConfig.name, timeoutMs, pid: proc.pid });
         proc.kill();
-        reject(new ModelTimeoutError(timeoutMs, "Claude"));
+        reject(new ModelTimeoutError(timeoutMs, "Claude", stop && parser.retriedStatus));
       },
       timeoutMs,
     );
@@ -159,10 +165,11 @@ export async function executeClaudePrompt(
     // Read stdout line-by-line, feeding each to StreamParser incrementally
     // for real-time tool progress callbacks
     const { result: parsed, rawLines } = await readAndParseIncrementally(
-      proc.stdout, wallStart, onProgress, botConfig.name,
+      proc.stdout, parser, botConfig.name,
     );
     captureStreamIfEnabled(botConfig.name, rawLines);
     const exitCode = await proc.exited;
+    stop?.throwIfAborted();
 
     if (exitCode !== 0) {
       const stderr = await new Response(proc.stderr).text();
@@ -195,6 +202,8 @@ export async function executeClaudePrompt(
   } catch (error) {
     clearTimeout(timeoutTimer!);
     throw error;
+  } finally {
+    await group?.end();
   }
 }
 
@@ -206,11 +215,9 @@ interface IncrementalResult {
 /** Read stdout line-by-line, feeding each to StreamParser incrementally for real-time progress */
 async function readAndParseIncrementally(
   stdout: ReadableStream<Uint8Array>,
-  referenceTimestamp: number,
-  onProgress: StreamProgressCallback | undefined,
+  parser: StreamParser,
   botName: string,
 ): Promise<IncrementalResult> {
-  const parser = new StreamParser(referenceTimestamp, onProgress, botName);
   const rawLines: string[] = [];
   const reader = stdout.getReader();
   const decoder = new TextDecoder();
