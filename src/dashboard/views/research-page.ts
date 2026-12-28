@@ -66,9 +66,9 @@ export async function renderResearchPage(): Promise<string> {
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: opacity 0.15s;
+      transition: background 0.15s;
     }
-    .ask-btn:hover { opacity: 0.9; }
+    .ask-btn:hover:not(:disabled) { background: var(--accent-hover); }
     .ask-btn:disabled { opacity: 0.5; cursor: default; }
     .corpus-line {
       font-size: 12px;

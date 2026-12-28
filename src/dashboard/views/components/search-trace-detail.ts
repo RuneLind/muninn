@@ -45,7 +45,7 @@ export function searchTraceDetailStyles(): string {
       gap: 4px;
       background: color-mix(in srgb, var(--accent) 12%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .stt-chip .stt-chip-type { color: var(--text-dim); font-size: 11px; }
     /* Marker on entity chips that were also re-injected as expansion terms.

@@ -146,7 +146,7 @@ export async function renderModelsPage(): Promise<string> {
       background: var(--accent); border: none; color: var(--on-accent); font-size: 12px; font-weight: 600;
       padding: 5px 14px; border-radius: 6px; cursor: pointer;
     }
-    .btn-save:hover { filter: brightness(1.08); }
+    .btn-save:hover:not(:disabled) { background: var(--accent-hover); }
     .btn-save:disabled { opacity: 0.5; cursor: default; }
 
     /* --- Roles + Wiki synthesis: side-by-side list cards -------------------- */

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { colorParser, paintedMeasure, token } from "./contrast.ts";
+import { benchmarkPages, openRun, serve, step } from "./phone-fixture.ts";
 
 /**
  * The number strip, the marks, the page titles and how well the words can be read, as a browser draws them. A
@@ -210,28 +211,28 @@ const TINTED = [".badge badge-unit", ".event-bot plain"];
 /** On every page, so tried where they are used. */
 const SHARED: Record<string, Family> = {
   ".kind-chip": { size: 12, more: "kind-", least: 84, inks: {
-    "--ink-info": "kind-watcher", "--accent-light": "kind-task", "--ink-magenta": "kind-capture", "--ink-cyan": "kind-digest", "--ink-success": "kind-gardener", "--ink-warning": "kind-extractor",
+    "--ink-info": "kind-watcher", "--ink-accent": "kind-task", "--ink-magenta": "kind-capture", "--ink-cyan": "kind-digest", "--ink-success": "kind-gardener", "--ink-warning": "kind-extractor",
     [GREY]: "kind-chat kind-research kind-factcheck kind-profile",
   } },
   ".dchip": { size: 11, inks: {
-    "--ink-warning": "dchip-attn dchip-fallback dchip-legacy", "--accent-light": "dchip-config dchip-pinned", "--ink-success": "dchip-override dchip-owner", "--ink-info": "dchip-env", "--ink-magenta": "dchip-fixed",
+    "--ink-warning": "dchip-attn dchip-fallback dchip-legacy", "--ink-accent": "dchip-config dchip-pinned", "--ink-success": "dchip-override dchip-owner", "--ink-info": "dchip-env", "--ink-magenta": "dchip-fixed",
     [GREY]: "dchip-derived dchip-default dchip-none",
   } },
 };
 const IN_A_RUN: Record<string, Family> = {
-  ".stt-chip": { size: 11, inks: { "--accent-light": "plain stt-chip-reinjected" } },
+  ".stt-chip": { size: 11, inks: { "--ink-accent": "plain stt-chip-reinjected" } },
   ".stt-badge": { size: 11, inks: { "--ink-cyan": "plain", "--ink-warning": "stt-warn", "--ink-error": "stt-err" } },
-  ".tdr-chip": { size: 11, wrap: "normal", inks: { "--accent-light": "plain", "--ink-warning": "tdr-chip-warn", "--ink-error": "tdr-chip-err", "--ink-success": "tdr-chip-success", "--text-dim": "tdr-chip-muted" } },
+  ".tdr-chip": { size: 11, wrap: "normal", inks: { "--ink-accent": "plain", "--ink-warning": "tdr-chip-warn", "--ink-error": "tdr-chip-err", "--ink-success": "tdr-chip-success", "--text-dim": "tdr-chip-muted" } },
 };
 const COLLECTION: Record<string, Family> = { ".badge": { size: 12, inks: { "--ink-cyan": "badge-collection" } } };
 const MARKS: Record<string, Record<string, Family>> = {
   "/traces": {
-    ".badge": { size: 12, inks: { "--ink-success": "badge-ok", [SOLID]: "badge-error", "--accent-light": "badge-name", "--ink-warning": "badge-bot", "--ink-tool": "badge-tools", [GREY]: "badge-quiet badge-unit" } },
+    ".badge": { size: 12, inks: { "--ink-success": "badge-ok", [SOLID]: "badge-error", "--ink-accent": "badge-name", "--ink-warning": "badge-bot", "--ink-tool": "badge-tools", [GREY]: "badge-quiet badge-unit" } },
     ...IN_A_RUN,
   },
   "/logs": {
     ".badge": { size: 12, solid: { "badge-fatal": "--status-magenta" }, line: { "badge-warning": "--status-warning" }, inks: {
-      "--ink-success": "badge-info", "--ink-warning": "badge-warning badge-bot", [SOLID]: "badge-error badge-fatal", "--ink-cyan": "badge-debug", "--accent-light": "badge-category",
+      "--ink-success": "badge-info", "--ink-warning": "badge-warning badge-bot", [SOLID]: "badge-error badge-fatal", "--ink-cyan": "badge-debug", "--ink-accent": "badge-category",
     } },
   },
   "/search": COLLECTION,
@@ -240,8 +241,8 @@ const MARKS: Record<string, Record<string, Family>> = {
     ".kind-chip": SHARED[".kind-chip"]!,
     ".ms-badge": { size: 12, inks: { "--ink-warning": "ms-badge-bot", "--ink-info": "ms-badge-user", "--ink-magenta": "ms-badge-scope-personal", "--ink-cyan": "ms-badge-scope-shared", [GREY]: "ms-badge-tag" } },
     ".connector-type-badge": { size: 12, inks: { "--ink-info": "claude-cli", "--ink-magenta": "copilot-sdk", "--ink-success": "openai-compat" } },
-    ".detail-badge": { size: 11, inks: { "--ink-success": "active enabled shared", "--accent-light": "completed personal", [GREY]: "cancelled disabled" } },
-    ".detail-mini-item .mini-badge": { size: 11, inks: { "--accent-light": "msgs", "--ink-warning": "deadline", "--ink-info": "quiet" } },
+    ".detail-badge": { size: 11, inks: { "--ink-success": "active enabled shared", "--ink-accent": "completed personal", [GREY]: "cancelled disabled" } },
+    ".detail-mini-item .mini-badge": { size: 11, inks: { "--ink-accent": "msgs", "--ink-warning": "deadline", "--ink-info": "quiet" } },
     ".overview-event-badge": { size: 11, in: "overview-event", weight: "600", least: 40, inks: { "--ink-info": "in", "--ink-success": "out", [SOLID]: "err", [GREY]: "sys" } },
     ".event-badge": { size: 11, in: "event", weight: "600", least: 40, inks: { "--ink-info": "type-message_in", "--ink-success": "type-message_out", [SOLID]: "type-error", "--ink-warning": "type-system" } },
     ".event-bot": { size: 11 },
@@ -249,9 +250,9 @@ const MARKS: Record<string, Record<string, Family>> = {
     ".slack-platform-badge": { size: 11, inks: { "--ink-info": "slack_dm", "--ink-success": "slack_channel", "--ink-magenta": "slack_assistant" } },
     ".task-badge": { size: 11, inks: { "--ink-info": "reminder", "--ink-magenta": "briefing", "--ink-warning": "custom", [GREY]: "disabled" } },
     ".watcher-badge": { size: 11, inks: { "--ink-info": "email", "--ink-magenta": "calendar", "--ink-success": "github", "--ink-warning": "news", "--ink-cyan": "x", [GREY]: "disabled" } },
-    ".tip-badge": { size: 11, inks: { "--ink-success": "active shared", "--accent-light": "completed personal", [GREY]: "cancelled" } },
+    ".tip-badge": { size: 11, inks: { "--ink-success": "active shared", "--ink-accent": "completed personal", [GREY]: "cancelled" } },
   },
-  "/agents": { ".kind-chip": SHARED[".kind-chip"]!, ".run-bot": { size: 11, inks: { "--accent-light": "plain" } } },
+  "/agents": { ".kind-chip": SHARED[".kind-chip"]!, ".run-bot": { size: 11, inks: { "--ink-accent": "plain" } } },
   "/models": {
     ".dchip": SHARED[".dchip"]!,
     ".rt-chip": { size: 11, inks: { "--ink-success": "rt-run", "--ink-warning": "rt-next", [GREY]: "rt-last" } },
@@ -259,13 +260,13 @@ const MARKS: Record<string, Record<string, Family>> = {
     ".bc-conn": { size: 11, inks: { "--text-soft": "plain" } },
   },
   "/indexing": { ".dchip": SHARED[".dchip"]! },
-  "/serena": { ".status-badge": { size: 12, inks: { "--ink-warning": "starting", "--accent-light": "indexing", "--ink-success": "running", [SOLID]: "error", [GREY]: "stopped" } } },
+  "/serena": { ".status-badge": { size: 12, inks: { "--ink-warning": "starting", "--ink-accent": "indexing", "--ink-success": "running", [SOLID]: "error", [GREY]: "stopped" } } },
   "/summaries": {
     ".status-badge": { size: 12, more: "status-", inks: {
-      "--ink-info": "status-fetching_transcript status-downloading status-transcribing status-harvesting_captions status-duplicate", "--accent-light": "status-summarizing status-extracting_frames status-selecting_frames",
+      "--ink-info": "status-fetching_transcript status-downloading status-transcribing status-harvesting_captions status-duplicate", "--ink-accent": "status-summarizing status-extracting_frames status-selecting_frames",
       "--ink-warning": "status-ingesting", "--ink-success": "status-complete", [SOLID]: "status-error", [GREY]: "status-pending",
     } },
-    ".category-badge": { size: 12, inks: { "--accent-light": "plain" } },
+    ".category-badge": { size: 12, inks: { "--ink-accent": "plain" } },
     ".candidate-source-badge": { size: 11, inks: { "--text-soft": "plain", "--text-primary": "data-source=x" } },
   },
   "/wiki/gardener": {
@@ -531,35 +532,89 @@ const letters = (page: Page) => page.evaluate(() => [...document.querySelectorAl
 }));
 
 const THEMES = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
-/** The words to be seen now that have less than 4.5 to 1 on what is painted behind them, in the four themes.
- *  White on the accent and the M in the menu are the brand's; a step's time on /traces stands beside its bar, not on it;
- *  a video that is saved or queued on /summaries/discover has 4.48 in the light theme, which is known. */
-async function faint(page: Page): Promise<string[]> {
+/** The words to be seen now that have less than 4.5 to 1 on what is painted behind them, in the four themes: as they
+ *  stand, with the pointer on each of them, and the hint in each empty field. White on the accent and the M in the menu are
+ *  the brand's. With `control` also every control the page's style sheet changes under the pointer, there or not:
+ *  one is made from each rule, on the three grounds a page has, and `control` has to be among them.
+ *  Not seen: a rule for `:focus`, and a word on a picture or a gradient. */
+async function faint(page: Page, control?: string): Promise<string[]> {
   const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
-  return page.evaluate(([themes, parse, contrast]) => {
-    const root = document.documentElement, was = [root.dataset.theme, root.dataset.palette], still = document.createElement("style"), accent = document.createElement("i");
-    still.textContent = "* { transition: none !important; animation: none !important; }";
+  return page.evaluate(([themes, parse, contrast, control]) => {
+    const root = document.documentElement, was = [root.dataset.theme, root.dataset.palette], still = document.createElement("style"), accent = document.createElement("i"), made = document.createElement("div");
+    // A step's time on /traces is in its bar and stands beside it: without the bar's ground it is measured where it is read.
+    still.textContent = "* { transition: none !important; animation: none !important; } .waterfall-bar { background-color: transparent !important; } :where([data-made] :is(button, a)) { color: inherit; background: none; }";
+    made.dataset.made = "";
     accent.style.cssText = "color: var(--on-accent); background: var(--accent)";
-    document.body.append(still, accent);
-    const words = [...document.querySelectorAll<HTMLElement>("body *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(n.textContent!))
-      && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest("svg, option, script, style, :disabled, header h1 span, .waterfall-duration, .dsc-done") && e.getBoundingClientRect().width > 1);
+    // In the page's own box: on some pages it is the one that names the colours.
+    (document.querySelector(".pb, .ja") ?? document.body).append(still, accent, made);
+    const all = (list: CSSRuleList): CSSStyleRule[] => [...list].flatMap((r) => (r instanceof CSSStyleRule ? [r] : r instanceof CSSMediaRule && matchMedia(r.conditionText).matches ? all(r.cssRules) : []));
+    const rules = [...document.styleSheets].flatMap((sheet) => all(sheet.cssRules)), pointed = rules.map((r) => [r, r.selectorText] as const).filter(([, s]) => /:(hover|active)\b/.test(s));
+    /** A class nobody has weighs as much as `:hover` does, so every element is under the pointer at once, and the same rule wins. */
+    const point = (on: boolean) => pointed.forEach(([r, s]) => (r.selectorText = on ? s.replace(/:(hover|active)\b/g, ":not(.nobody)") : s));
+    const above = (e: Element): Element[] => (e.parentElement && e !== made ? [e, ...above(e.parentElement)] : [e]);
+    const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     const same = (a: string, b: string) => parse(a).join() === parse(b).join();
-    const faults = themes.flatMap(([theme, palette]) => {
+    const faults: string[] = [];
+    const measure = (state: string, words: Element[], fields: HTMLInputElement[] = []) => themes.forEach(([theme, palette]) => {
       root.dataset.theme = theme;
       if (palette) root.dataset.palette = palette;
       else delete root.dataset.palette;
-      const brand = getComputedStyle(accent);
-      return words.flatMap((e) => {
-        const ratio = contrast(e, true, false), s = getComputedStyle(e);
-        return ratio >= 4.5 || (same(s.color, brand.color) && same(s.backgroundColor, brand.backgroundColor)) ? [] : [`${location.pathname}${location.hash}, ${theme} ${palette}: ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}» ${ratio.toFixed(2)}`];
-      });
+      const brand = getComputedStyle(accent), usual = Math.min(4.5, contrast(accent, true, false));
+      const fault = (e: Element, text: string, what: string) => faults.push(`${location.pathname}${location.hash}, ${theme} ${palette}${state}: ${e.localName}.${e.className} «${text.trim().slice(0, 30)}» ${what}`);
+      for (const e of words) {
+        const ratio = contrast(e, true, false), s = getComputedStyle(e), least = same(s.color, brand.color) && same(s.backgroundColor, brand.backgroundColor) ? usual : 4.5;
+        if (!(ratio >= least)) fault(e, e.textContent!, ratio.toFixed(2));
+        if (above(e).some((x) => getComputedStyle(x).filter !== "none")) fault(e, e.textContent!, "is under a filter, which this cannot measure");
+      }
+      for (const e of fields) {
+        const { color, opacity } = getComputedStyle(e, "::placeholder"), own = e.style.cssText;
+        e.style.setProperty("color", `color-mix(in srgb, ${color} ${Number(opacity) * 100}%, transparent)`, "important");
+        const ratio = contrast(e, true, false);
+        e.style.cssText = own;
+        if (!(ratio >= 4.5)) fault(e, e.placeholder, `${ratio.toFixed(2)}, its hint`);
+      }
     });
+    for (const on of [false, true]) {
+      point(on);
+      const words = [...document.querySelectorAll("body *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(n.textContent!))
+        && seen(e) && !e.closest("svg, option, script, style, :disabled, header h1 span") && e.getBoundingClientRect().width > 1);
+      measure(on ? ", under the pointer" : "", words, on ? [] : [...document.querySelectorAll<HTMLInputElement>("input, textarea")].filter((e) => e.placeholder && !e.value && !e.disabled && seen(e)));
+    }
+    if (control) {
+      const looks = (e: Element) => above(e).map((x) => { const s = getComputedStyle(x); return [s.color, s.backgroundColor, s.backgroundImage, s.boxShadow, s.borderColor, s.opacity, s.filter]; }).join();
+      const controls = new Map<string, Element>();
+      point(false);
+      for (const r of rules) for (const selector of r.selectorText.split(/,(?![^(]*\))/).map((x) => x.trim())) {
+        // What a rule asks for beyond names, tags and attributes goes. Left out: a bar and a sign, which are no words, events that
+        // are dimmed on purpose, and what `src/format` draws for the wiki too.
+        const parts = selector.replace(/:is\(([^,()]*)[^()]*\)/g, "$1").replace(/:(not|has)\((\([^()]*\)|[^()])*\)|:[\w-]+|\s*[>+~]\s*(?=\S)/g, (x) => (x.startsWith(":") ? "" : " ")).trim();
+        if (!parts || controls.has(parts) || /:|[()]|^(html|body)\b|\b(input|select|textarea|svg|text|path|circle|rect|img)\b|overview-bar|msg-feedback|feed-dim|fc-chip|diagram-expand/.test(parts)) continue;
+        let at: Element = made;
+        for (const part of parts.split(/\s+/)) {
+          const e = document.createElement(/^[a-z][\w-]*/i.exec(part)?.[0] ?? "div");
+          for (const [, name] of part.matchAll(/\.([\w-]+)/g)) e.classList.add(name!);
+          for (const [, name, , value] of part.matchAll(/\[([\w-]+)([*^$~|]?=)?"?([^"\]]*)"?\]/g)) e.setAttribute(name!, value!);
+          at.append(e);
+          at = e;
+        }
+        at.append("word");
+        controls.set(parts, at);
+      }
+      const before = new Map([...controls].map(([name, e]) => [name, looks(e)]));
+      point(true);
+      const changed = [...controls].filter(([name, e]) => looks(e) !== before.get(name) && seen(e) && getComputedStyle(e).pointerEvents !== "none" && !e.closest("[disabled], [aria-disabled]"));
+      if (!changed.some(([name]) => name === control)) faults.push(`${location.pathname}: ${control} is not among the ${changed.length} controls that change under the pointer`);
+      for (const ground of ["--bg-page", "--bg-panel", "--bg-surface"]) {
+        made.style.background = `var(${ground})`;
+        measure(`, under the pointer, on ${ground}`, changed.map(([, e]) => e));
+      }
+    }
+    point(false);
     [root.dataset.theme, root.dataset.palette] = was as [string, string];
     for (const name of ["theme", "palette"]) if (root.dataset[name] === "undefined") delete root.dataset[name];
-    still.remove();
-    accent.remove();
+    for (const e of [still, accent, made]) e.remove();
     return faults;
-  }, [THEMES, parse, contrast] as const);
+  }, [THEMES, parse, contrast, control] as const);
 }
 
 const RUN = "5f0a1c1e-0000-4000-8000-0000000000fe";
@@ -629,7 +684,7 @@ test("a page's title has one size and is whole on a small phone, and its labels,
     if (says[url]) expect(await page.locator(".pghdr-title, .pghdr-lead").allTextContents()).toEqual(says[url]);
     await OPENED[url]?.(page);
     if (!/summaries|jira|issues/.test(url)) faults.push(...await letters(page));
-    if (!/wiki/.test(url)) faults.push(...await faint(page));
+    if (!/issues/.test(url)) faults.push(...await faint(page));
   }
   await page.goto("/status");
   for (const tab of await page.locator("[data-tab]:visible").all()) {
@@ -711,6 +766,69 @@ test("the words of /status, /models and an empty chat can be read in every theme
   await page.goto("/chat");
   await expect(page.locator(".empty-state").first()).toBeVisible();
   faults.push(...await faint(page));
+  expect(faults).toEqual([]);
+});
+
+/** What a page is measured with: a control its style sheet changes under the pointer, and what puts rows on it or opens them. */
+const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unknown>][] = [
+  ["/traces", ".waterfall-bar.kind-tool", async (page) => {
+    await openRun(page, 1);
+    await step(page, "early_tool").locator(".waterfall-label").click();
+    await expect(page.locator(".waterfall-row.open .waterfall-input")).toBeVisible();
+    await expect(page.locator(".trace-table tr.expanded .badge-name").first()).toBeVisible();
+  }],
+  ["/logs", ".log-table tr.log-row", async (page) => {
+    await page.locator(".log-row").first().click();
+    await expect(page.locator(".log-row.expanded .badge-category")).toBeVisible();
+  }],
+  ["/mcp-debug", ".btn-disconnect", async (page) => {
+    await page.locator("#botSelect option", { hasText: "Harbour" }).waitFor({ state: "attached" });
+    await page.locator("#botSelect").selectOption("harbour");
+    await page.locator('.btn-connect[data-server="quay"]').click();
+    await page.locator(".tool-item").first().click();
+    await expect(page.locator(".btn-disconnect, .btn-connect")).toHaveText(["Disconnect", "Connect"]);
+  }],
+  ["/serena", ".btn", (page) => expect(page.locator(".instance-actions .btn")).toHaveText(["Stop", "Index", "Start", "Index"])],
+  ["/research", ".ask-btn", (page) => expect(page.locator("#askInput")).toBeVisible()],
+  ["/graph", ".conn-item", (page) => expect(page.locator(".cat-chip").first()).toBeVisible()],
+  ["/models", ".btn-save"],
+  ["/status", ".at-toggle-btn.enabled"],
+  ["/plans", ".pb-chip"],
+  ["/jira", ".ja-secondary"],
+  ["/search", ".search-btn"],
+  ["/summaries", ".sum-links-btn.primary", async (page) => {
+    await page.locator("#pasteToggleBtn").click();
+    await expect(page.locator(".submit-form button")).toBeVisible();
+  }],
+  ["/summaries/discover", ".dsc-btn.dsc-primary", (page) => page.locator(".dsc-page").evaluate((e) => e.insertAdjacentHTML("beforeend",
+    '<div class="dsc-card"><button class="dsc-btn dsc-primary">Summarize</button><button class="dsc-btn dsc-done" aria-disabled="true">Queued</button></div>'))],
+  ["/wiki/gardener", ".gard-backlog .gard-btn.bk-run"],
+  ["/benchmark/runs/r1", ".rejudge-form button", (page) => expect(page.locator(".rejudge-form button")).toHaveText("Re-judge")],
+  ["/chat", ".research-actions button", async (page) => {
+    await expect(page.locator("#chatInput")).toBeVisible();
+    // Its script keeps the lists to itself: a message of another bot, and the thread one is in.
+    await page.evaluate(() => {
+      document.getElementById("chatMessages")!.insertAdjacentHTML("beforeend", `<div class="msg msg-peer"><div class="msg-head"><span class="msg-head-name">ferry</span><span class="msg-peer-tag">peer</span><span class="msg-head-time">12:00</span></div>
+        <div class="msg-body web-content"><a href="#">The tide table</a> <a href="#" class="index-link-inline">Index</a></div></div>`);
+      document.getElementById("threadList")!.insertAdjacentHTML("beforeend", `<div class="thread-item active"><div class="thread-item-top"><button class="thread-item-name">Cranes <span class="thread-item-tag">peer</span></button><span class="thread-item-time">2h ago</span></div>
+        <div class="thread-item-desc">Which cranes stand idle</div><div class="thread-item-chips"><span class="thread-chip">quay</span><span class="thread-chip count">2 msgs</span></div></div>`);
+    });
+  }],
+];
+
+test("words can be read under the pointer, on a row that is open or chosen, and as the hint of an empty field", async ({ page }) => {
+  const instance = { name: "quay", displayName: "Quay", projectPath: "/srv/quay", port: 9121, botName: "harbour" }, benchmark = benchmarkPages();
+  await serve(page, {
+    "/api/mcp/config": { mcpServers: { quay: {}, mole: {} } },
+    "/api/serena/instances": { instances: [{ ...instance, status: "running" }, { ...instance, name: "mole", status: "stopped" }] },
+  });
+  await page.route((u) => u.pathname in benchmark, (r) => r.fulfill({ contentType: "text/html", body: benchmark[new URL(r.request().url()).pathname]! }));
+  const faults: string[] = [];
+  for (const [url, control, open] of POINTED) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await open?.(page);
+    faults.push(...await faint(page, control));
+  }
   expect(faults).toEqual([]);
 });
 

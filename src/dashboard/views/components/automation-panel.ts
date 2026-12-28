@@ -138,7 +138,7 @@ export function automationPanelStyles(): string {
       border-radius: 6px;
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
       background: color-mix(in srgb, var(--accent) 10%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       cursor: pointer;
       transition: all 0.15s;
       margin-left: auto;
@@ -166,7 +166,7 @@ export function automationPanelStyles(): string {
       border-color: var(--border-secondary);
       color: var(--text-dim);
     }
-    .at-toggle-btn:hover { opacity: 0.8; }
+    .at-toggle-btn:hover { border-color: currentColor; }
 
     /* Embedded activity feed */
     .at-activity-feed {
@@ -269,7 +269,7 @@ export function automationPanelStyles(): string {
     .at-save-btn {
       background: color-mix(in srgb, var(--accent) 15%, transparent);
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .at-save-btn:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
     .at-cancel-btn {

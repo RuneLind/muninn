@@ -328,7 +328,7 @@ export const BENCHMARK_STYLES = `
     cursor: pointer;
     transition: background 0.1s;
   }
-  .rejudge-form button:hover:not(:disabled) { background: var(--accent-light); }
+  .rejudge-form button:hover:not(:disabled) { background: var(--accent-hover); }
   .rejudge-form button:disabled {
     opacity: 0.5;
     cursor: not-allowed;

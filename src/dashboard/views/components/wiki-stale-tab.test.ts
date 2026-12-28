@@ -4,7 +4,6 @@
  * read-only, and the hide rules on the read slice and a read-only instance.
  */
 import { describe, expect, test } from "bun:test";
-import { CHAT_PALETTE_TOKENS, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS } from "./palettes.ts";
 import { confirmedHits, draftFixHtml, openUnknown, STALE_SHELL_HTML, STALE_TAB_TITLE, staleBodyHtml, staleChangeHtml, staleCounts, staleCountsShown, staleFixKey, staleFixResultNotice, staleOpenCount, staleOpenToken, stalePassageHtml, staleRecState, staleTabBadge, staleWhyLine, wikiStaleTabStyles, type StaleLinkingView, type StaleReportView } from "./wiki-stale-tab.ts";
 import * as tab from "./wiki-stale-tab.ts";
 import { staleOpenState } from "../../../wiki/stale-open.ts";

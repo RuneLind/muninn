@@ -90,7 +90,7 @@ export function sumJobCardStyles(): string {
       gap: 6px;
     }
     .status-fetching_transcript, .status-downloading, .status-transcribing, .status-harvesting_captions { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); --spinner: var(--status-info); }
-    .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
+    .status-summarizing, .status-extracting_frames, .status-selecting_frames { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink-accent); }
     .status-ingesting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); --spinner: var(--status-warning); }
     .status-complete { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
     .status-error { ${MARK_ERROR} }
@@ -115,7 +115,7 @@ export function sumJobCardStyles(): string {
       ${MARK} font-size: 12px;
       display: inline-block;
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
 
     /* --- Summary area --- */

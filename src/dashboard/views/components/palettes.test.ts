@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { contrastRatio, flatten, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts";
-import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
+import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
 import { THEME_KEY, themeChoices, themeInitScript, themeToggleHtml, themeToggleScript } from "./theme.ts";
 import { baseTokenNames, SHARED_STYLES, themeTokenStyles } from "../shared-styles.ts";
 import { diagramClassStyles } from "../../../format/diagram-styles.ts";
@@ -46,7 +46,6 @@ function runLoad(stored: Record<string, string>): { dataset: Record<string, stri
 describe("palette registry", () => {
   const chatNames = [...chatStyles().matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]!);
   const declared = new Set([...baseTokenNames(), ...chatNames]);
-  const known = new Set([...declared, ...PALETTE_ONLY_TOKENS]);
 
   test("ids are unique and never collide with a base or system", () => {
     const ids = PALETTES.map((p) => p.id);
@@ -59,19 +58,13 @@ describe("palette registry", () => {
       expect(["light", "dark"]).toContain(p.base);
       expect(p.label.length).toBeGreaterThan(0);
       expect(PALETTE_REQUIRED_TOKENS.filter((t) => !(t in p.tokens))).toEqual([]);
-      expect(Object.keys(p.tokens).filter((t) => !known.has(t))).toEqual([]);
+      expect(Object.keys(p.tokens).filter((t) => !declared.has(t))).toEqual([]);
       for (const v of Object.values(p.tokens)) expect(v.trim().length).toBeGreaterThan(0);
     });
   }
 
-  test("a palette-only token is declared by no base and no chat block", () => {
-    // Undefined in the bases is what keeps their colour main's (inherited).
-    expect(PALETTE_ONLY_TOKENS.filter((t) => declared.has(t))).toEqual([]);
-    expect(PALETTE_ONLY_TOKENS.every((t) => PALETTE_REQUIRED_TOKENS.includes(t))).toBe(true);
-  });
-
   test("every required token is one the bases or the chat page declare", () => {
-    expect(PALETTE_REQUIRED_TOKENS.filter((t) => !known.has(t))).toEqual([]);
+    expect(PALETTE_REQUIRED_TOKENS.filter((t) => !declared.has(t))).toEqual([]);
     expect(CHAT_PALETTE_TOKENS.every((t) => PALETTE_REQUIRED_TOKENS.includes(t))).toBe(true);
   });
 
@@ -167,7 +160,8 @@ function blockTokens(base: PaletteBase, css: string): Record<string, string> {
   const block = css.slice(start, css.indexOf("}", start)).replace(/\/\*[\s\S]*?\*\//g, "");
   return Object.fromEntries([...block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
 }
-const baseTokens = (base: PaletteBase) => ({ ...blockTokens(base, chatStyles()), ...blockTokens(base, themeTokenStyles()) });
+/** Light's blocks lie over the dark ones, which are on `:root` too: a name written once is the same in both. */
+const baseTokens = (base: PaletteBase) => Object.assign({}, ...["dark" as const, base].flatMap((b) => [blockTokens(b, chatStyles()), blockTokens(b, themeTokenStyles())])) as Record<string, string>;
 
 /** Only `#rgb` and `#rrggbb`: anything else must fail a test, not be measured as another colour. */
 function parseHex(value: string): Rgba {
@@ -304,6 +298,20 @@ describe("letters in a status colour", () => {
         .filter((p) => !(p.d >= 6))
         .map((p) => `${p.name}: ${p.d.toFixed(1)}`);
       expect(close).toEqual([]);
+    });
+
+    test(`${id}: --ink-accent at 4.5:1 on a mark of the accent, on an open row, and on a button under the pointer`, () => {
+      const over = (share: number, ground: Rgba) => parseHex(mix(colorOf(tokens, "--accent"), ground, share));
+      const pairs = CHIP_GROUNDS.flatMap((g) => {
+        const rows = [0, 0.08, 0.09].flatMap((row) => [0.12, 0.14].map((mark) => ({ name: `${mark} on a row of ${row} over ${g}`, ground: over(mark, over(row, colorOf(tokens, g))) })));
+        return [...rows, { name: `0.2 over ${g}`, ground: over(0.2, colorOf(tokens, g)) }];
+      });
+      expect(under(4.5, pairs.map((p) => ({ ...p, ink: colorOf(tokens, "--ink-accent") })))).toEqual([]);
+    });
+
+    test(`${id}: --ink-accent is the accent's colour, not a grey`, () => {
+      const grey = ["--text-primary", "--text-secondary", "--text-tertiary", ...GREYS].map((g) => ({ g, d: distance(colorOf(tokens, "--ink-accent"), colorOf(tokens, g)) }));
+      expect(grey.filter((p) => !(p.d >= 6)).map((p) => `${p.g}: ${p.d.toFixed(1)}`)).toEqual([]);
     });
 
     test(`${id}: --on-warning on its fill`, () => {

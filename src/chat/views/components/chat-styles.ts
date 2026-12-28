@@ -196,6 +196,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       pointer-events: none;
       transition: opacity 0.15s, background 0.15s, color 0.15s;
     }
+    .thread-item.active .thread-item-time { color: var(--text-dim); }
     .thread-item:is(:hover, :has(:focus-visible)) .thread-item-time { opacity: 0; }
     .thread-item:is(:hover, :has(:focus-visible)) .thread-item-delete { opacity: 1; pointer-events: auto; }
     /* The name's own ring would be cut with its text. */
@@ -588,12 +589,10 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       align-items: center;
       gap: 6px;
     }
-    /* --on-accent-inherit is a palette-only token: the bases leave it
-       undefined, so these two hovers inherit their colour as on main. */
     .research-actions button:hover:not(:disabled) {
-      background: var(--accent);
-      color: var(--on-accent-inherit);
-      border-color: var(--accent);
+      background: var(--accent-hover);
+      color: var(--on-accent);
+      border-color: var(--accent-hover);
     }
     .research-actions button .btn-icon { font-size: 14px; }
     .research-actions.used button { opacity: 0.5; pointer-events: none; }
@@ -672,9 +671,9 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       cursor: pointer;
     }
     .dev-run-resend:hover {
-      background: var(--accent);
-      color: var(--on-accent-inherit);
-      border-color: var(--accent);
+      background: var(--accent-hover);
+      color: var(--on-accent);
+      border-color: var(--accent-hover);
     }
     /* Compact handle from the inline run card → inspector Agents tab (Phase C) */
     .dev-run-open {
@@ -727,7 +726,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 600;
-      color: var(--accent-light);
+      color: var(--ink-accent);
       background: color-mix(in srgb, var(--accent) 14%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
       border-radius: 4px;
@@ -1242,7 +1241,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       margin-right: 5px;
     }
     .tl-kind.tl-discovery { color: var(--ink-cyan); background: color-mix(in srgb, var(--status-cyan) 16%, transparent); }
-    .tl-kind.tl-decision { color: var(--accent-light); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+    .tl-kind.tl-decision { color: var(--ink-accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
     .tl-kind.tl-blocker { color: var(--ink-warning); background: color-mix(in srgb, var(--status-warning) 16%, transparent); }
     .tl-kind.tl-milestone { color: var(--ink-success); background: color-mix(in srgb, var(--status-success) 16%, transparent); }
     .tl-meta { font-family: var(--mono); font-size: 11px; color: var(--text-dim); margin-top: 2px; }
@@ -1520,7 +1519,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       margin-left: 6px;
       padding: 1px 6px;
       background: color-mix(in srgb, var(--accent) 15%, transparent);
-      color: var(--accent-light) !important;
+      color: var(--ink-accent) !important;
       font-size: 11px;
       border-radius: 3px;
       text-decoration: none !important;
@@ -1529,7 +1528,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
     }
     .index-link-inline:hover {
-      background: color-mix(in srgb, var(--accent) 25%, transparent);
+      background: color-mix(in srgb, var(--accent) 20%, transparent);
       border-color: color-mix(in srgb, var(--accent) 40%, transparent);
     }
 

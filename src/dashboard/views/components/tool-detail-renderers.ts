@@ -36,7 +36,7 @@ export function toolDetailRenderersStyles(): string {
       gap: 4px;
       background: color-mix(in srgb, var(--accent) 12%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
     .tdr-chip .tdr-chip-type { flex: none; color: var(--text-dim); font-size: 11px; }
     .tdr-chip-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

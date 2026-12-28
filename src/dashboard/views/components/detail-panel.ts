@@ -91,7 +91,7 @@ export function detailPanelStyles(): string {
     }
     .detail-badge { ${MARK} display: inline-block; font-size: 11px; }
     .detail-badge.active { background: var(--tint-success); color: var(--ink-success); }
-    .detail-badge.completed, .detail-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
+    .detail-badge.completed, .detail-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink-accent); }
     .detail-badge.enabled { background: var(--tint-success); color: var(--ink-success); }
     .detail-badge.shared { background: var(--tint-success); color: var(--ink-success); }
 
@@ -242,7 +242,7 @@ export function detailPanelStyles(): string {
     }
     .detail-mini-item .mini-badge { ${MARK} font-size: 11px; }
     .detail-mini-item .mini-badge.deadline { background: var(--tint-warning); color: var(--ink-warning); }
-    .detail-mini-item .mini-badge.msgs { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
+    .detail-mini-item .mini-badge.msgs { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink-accent); }
     .detail-mini-item .mini-badge.quiet { background: var(--tint-info); color: var(--ink-info); }
     .detail-mini-memory {
       padding: 8px 10px;

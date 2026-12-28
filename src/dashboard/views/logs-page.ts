@@ -137,7 +137,7 @@ export async function renderLogsPage(): Promise<string> {
     .badge-debug { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); }
     .badge-fatal { ${MARK_ERROR} background: var(--status-magenta); }
     .badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
-    .badge-category { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
+    .badge-category { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink-accent); }
 
     /* No width of its own, so the row's other cells take theirs and it takes the rest. */
     .msg-text {

@@ -88,14 +88,14 @@ export function mcpServerPanelStyles(): string {
     }
     .btn-connect {
       background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
     }
-    .btn-connect:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
     .btn-disconnect {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
       color: var(--ink-error);
     }
-    .btn-disconnect:hover { background: color-mix(in srgb, var(--status-error) 30%, transparent); }
+    /* A line, not a stronger ground: the letters have the ground's colour. */
+    :is(.btn-connect, .btn-disconnect):hover { box-shadow: inset 0 0 0 1px currentColor; }
 
     /* Server info badge */
     .server-info {
