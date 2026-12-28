@@ -387,19 +387,25 @@ export function discussHandoffStyles(): string {
     .wiki-bc-handoff:hover { background: var(--tint-neutral); color: var(--text-primary); }
     ${DISCUSS_TEXT_HIDDEN.split(", ").map((sel) => `.${READING_CLASS} ${sel}`).join(", ")} { display: none !important; }
     /* Under its button, on whichever of the bar's lines that is. With the button not drawn, or in a browser with no
-       anchors, under the bar's second line. */
+       anchors, under the bar's second line. It scrolls where a low window ends; Firefox has no \`stretch\` for that. */
     .wiki-handoff-panel {
       position: fixed; right: 24px; top: calc(var(--header-h) + 79px); z-index: 40;
       width: min(440px, calc(100vw - 32px)); box-sizing: border-box;
-      bottom: 8px; height: fit-content; max-height: stretch; overflow-y: auto; /* it scrolls where a low window ends */
+      max-height: min(100% - 10px, 100dvh - var(--header-h) - 87px); overflow-y: auto;
       padding: 12px; border-radius: 10px;
       background: var(--bg-surface); color: var(--text-primary);
       border: 1px solid var(--border-secondary); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
       font-size: 13px;
     }
-    /* The condition is needed: a browser with no anchors takes a rule with var() for valid, and then has no top at all. */
-    @supports (top: anchor(--a bottom)) {
-      .wiki-handoff-panel { top: calc(anchor(--ask-claude bottom, calc(var(--header-h) + 77px)) + 2px); }
+    /* Its room is then what is left under the button: that is the 100% above. Safari 26.0 needs \`justify-self\`, or it
+       stands at the left. \`always\`: on a phone the list of pages hides the button, and the panel would go with it,
+       still open and with the question in it. The condition is needed: a browser with no anchors takes a \`top\` with
+       var() for valid, and then has no top at all. */
+    @supports (position-area: bottom) {
+      .wiki-handoff-panel {
+        position-anchor: --ask-claude; position-area: bottom span-all; justify-self: end; position-visibility: always;
+        top: calc(anchor(bottom, calc(var(--header-h) + 77px)) + 2px);
+      }
     }
     .wiki-handoff-panel[hidden] { display: none; }
     .wiki-handoff-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }

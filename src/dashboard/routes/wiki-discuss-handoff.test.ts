@@ -231,9 +231,13 @@ describe("the log", () => {
 });
 
 test("a browser with no anchors never reads the rule that needs them, and has a place for the panel without it", () => {
-  const css = discussHandoffStyles(), anchored = /@supports \(top: anchor\(--a bottom\)\) \{\s*\.wiki-handoff-panel \{ top: [^{}]*anchor\(--ask-claude bottom[^{}]*\}\s*\}/;
+  const css = discussHandoffStyles(), anchored = /@supports \(position-area: bottom\) \{\s*\.wiki-handoff-panel \{[^{}]*top: [^{}]*anchor\(bottom[^{}]*\}\s*\}/;
   expect(css).toMatch(anchored);
   const plain = css.replace(anchored, "");
   expect(plain).not.toContain("anchor(");
   expect(plain).toContain("top: calc(var(--header-h) + 79px);");
+});
+
+test("the panel's height is not said with a word Firefox does not know: there it ran out of a low window, and the browser tests run in Chromium only", () => {
+  expect(discussHandoffStyles().replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/(height|block-size):[^;]*(stretch|-available)/);
 });

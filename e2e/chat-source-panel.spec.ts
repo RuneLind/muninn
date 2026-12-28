@@ -18,12 +18,12 @@ import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
+import { drawWithoutTheNet } from "./cdn-outage.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
 import type { CheckedClaim } from "../src/answer-sources/check.ts";
 import type { ShownClaim, ShownMark } from "../src/answer-sources/shown.ts";
-import { MERMAID_CDN_URL } from "../src/dashboard/views/components/wiki-mermaid.ts";
 import { plainText } from "../src/format/claims.ts";
 import { startSourceModel, type SourceModel } from "../src/test/fake-source-model.ts";
 import { LIBRARY, LIBRARY_TOOL, writeLibrary } from "../src/test/library-wiki.ts";
@@ -132,20 +132,7 @@ test.afterAll(async () => {
   }
 });
 
-/** For the library that draws, which the reader fetches from the net: every `X[Text]` of a drawing, with its `click X "address"`. */
-const DRAWS = `mermaid = { initialize() {}, async render(id, source) {
-  const nodes = [...new Map([...source.matchAll(/(\\w+)\\[([^\\]]+)\\]/g)].map((m) => [m[1], m[2]]))];
-  return { svg: '<svg id="' + id + '" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" style="max-width: ' + nodes.length * 130 + 'px" viewBox="0 0 ' + nodes.length * 130 + ' 67">' + nodes.map(([name, text], i) => {
-    const node = '<g class="node" transform="translate(' + (i * 130 + 10) + ', 8)"><rect width="110" height="51"></rect><text x="20" y="30" style="font-size: 14px">' + text + "</text></g>";
-    const to = new RegExp("click " + name + ' "([^"]+)"').exec(source);
-    return to ? '<a xlink:href="' + to[1] + '">' + node + "</a>" : node;
-  }).join("") + "</svg>" };
-} };`;
-test.beforeEach(async ({ context }) => {
-  // The browser runs only the real library's bytes while the page names their hash.
-  await context.addInitScript(() => Object.defineProperty(HTMLScriptElement.prototype, "integrity", { set() {} }));
-  await context.route(MERMAID_CDN_URL, (r) => r.fulfill({ body: DRAWS, contentType: "text/javascript", headers: { "access-control-allow-origin": "*" } }));
-});
+test.beforeEach(({ context }) => drawWithoutTheNet(context));
 /** The page's drawing has come, and pushes nothing further down after this. */
 const drawn = (page: Page) => expect(inFrame(page).locator(".diagram-body svg .node").first()).toBeVisible();
 

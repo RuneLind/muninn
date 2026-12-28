@@ -318,6 +318,22 @@ test.describe("Wiki reader: Ask Claude Code", () => {
     expect((await panel.boundingBox())!.y).toBe(79);
   });
 
+  test("on a phone the open panel is still drawn, with its question, when the list of pages hides its button", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPage(page, WIKI);
+    const btn = page.locator(`#${DISCUSS_HANDOFF_PAGE_BTN_ID}`), field = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID} textarea.wiki-handoff-q`);
+    await btn.click();
+    await field.fill("When does it open?");
+    await page.locator(".wiki-rail-bar").getByRole("button", { name: "Pages" }).click();
+    await expect(btn).toBeHidden();
+    await expect(field).toHaveValue("When does it open?");
+    // `toBeVisible` is green also when the browser leaves the panel undrawn, because the button it hangs on is not seen.
+    expect(await field.evaluate((f) => {
+      const b = f.getBoundingClientRect();
+      return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === f;
+    }), "a press on the field lands in it").toBe(true);
+  });
+
   test("in a low window the panel ends inside it and scrolls to its last button", async ({ page }) => {
     for (const lens of ["all", "overview"]) {
       await page.setViewportSize({ width: 667, height: 375 });
