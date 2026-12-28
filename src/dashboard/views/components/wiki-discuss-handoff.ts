@@ -400,6 +400,8 @@ export function discussHandoffStyles(): string {
     @supports (top: anchor(--a bottom)) {
       .wiki-handoff-panel { top: calc(anchor(--ask-claude bottom, calc(var(--header-h) + 77px)) + 2px); }
     }
+    /* Firefox does not know that word for a height: in a low window its panel fills what is left. */
+    @supports not (max-height: stretch) { @media (max-height: 600px) { .wiki-handoff-panel { height: auto; } } }
     .wiki-handoff-panel[hidden] { display: none; }
     .wiki-handoff-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }
     .wiki-handoff-close { background: transparent; border: 0; color: var(--text-secondary); font-size: 18px; cursor: pointer; line-height: 1; }
