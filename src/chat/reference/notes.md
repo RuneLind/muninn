@@ -10,7 +10,12 @@ The folder's rules are in `src/chat/CLAUDE.md`, and its `## Index` lists the hea
 
 ## An ordinary message that got no 202
 
-The page gives each message its id (`messageId`, which becomes the row's), so after a lost answer, a 500 or a proxy's error it looks for that id in the thread, twice (`hasArrived`, `views/page.ts`). Found: nothing is said, and the open thread is read again. Not found: the text goes back to the box of its own thread, with «not sent» after a 500 and «may not have been sent» where the server may still have it, or could not be asked. A 4xx, and a 503 with a reason, are believed at once.
+The page gives each message its id (`messageId`, which becomes the row's).
+
+- **The same id twice.** Chrome sends a POST again, by itself, when a connection it reuses is reset before the answer. `takeMessageId` (`routes.ts`) decides, after every refusal and before the first write: a message of the same user, bot and thread that is on its way (`messagesOnTheirWay`, until its turn ends) or stored gets the 202 of the first and nothing else happens, also when its text differs. An id that another user's or thread's message has is not used, and the answer is the same.
+- **After a lost answer, a 500 or a proxy's error** the page looks for the id in the thread, twice (`hasArrived`, `views/page.ts`); a look that fails counts as one. The thread shows a running turn meanwhile («Sending...»). Found: nothing is said, and the open thread is read again. Not found: the text goes back to the box of its own thread, with «not sent» after a 500 and «may not have been sent» where the server may still have it, or the last look failed. A 4xx, and a 503 with a reason, are believed at once.
+- **It shows up later**, live or in a read (`messagesArrived`): its notice goes, and its text goes out of the box when the box holds what was given back and nothing else.
+- **A page that is loaded again before the outcome is known** (`views/components/kept-sends.ts`): the text is in `sessionStorage` from the send until then, and after a 401 with the login hint until it is sent again. The next page puts it back in the box of its thread, once, for the same user and bot and for an hour at most. Nothing else that is typed is kept anywhere.
 
 ## The chat's header, the dots and the link to a trace
 

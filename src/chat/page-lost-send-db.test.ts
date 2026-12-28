@@ -11,7 +11,7 @@ import { LOGIN_URL_HINT } from "../auth/zones.ts";
 import { switchThread } from "../db/threads.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
-import { BOT, USER, bot, modelTurns, openThread, plainThread, setupChatPage, sleep, stored, until, type Call, type Page, type PageOptions } from "../test/chat-page.ts";
+import { BOT, USER, bot, modelTurns, openPage, openThread, plainThread, setupChatPage, sleep, stored, until, type Call, type Page, type PageOptions } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -243,12 +243,20 @@ describe("the server gets the same message twice", () => {
         const [theirs, id] = [await other(), crypto.randomUUID()];
         const mine = await sender();
         const first = theirs.post(id, "Theirs?");
-        if (when === "stored") await until("theirs is stored", async () => (await first) === OK && (await stored(theirs.thread, "user")) === 1);
+        if (when === "stored") {
+          await outcome(theirs.thread, 1, []);
+          modelTurns.length = 0;
+        }
         expect([await mine.post(id), await first]).toEqual([OK, OK]);
-        await until("both are asked", () => modelTurns.length === 2);
+        await until("both are asked", () => modelTurns.length === (when === "stored" ? 1 : 2));
         for (const m of modelTurns) { m.say("Hi."); m.end(); }
         await until("both are answered", async () => (await stored(theirs.thread, "assistant")) === 1 && (await stored(mine.thread, "assistant")) === 1);
         expect([await rows(mine.thread), await rows(theirs.thread)]).toEqual([once.rows, ["user: Theirs?", "assistant: Hi."]]);
+        if (when === "stored") {
+          // Not lost either, for want of an id of its own.
+          expect(await mine.post(id, "Again?")).toBe(OK);
+          await until("that one is stored too", async () => (await stored(mine.thread, "user")) === 2);
+        }
       });
     }
   }
@@ -259,6 +267,15 @@ describe("the server gets the same message twice", () => {
     expect(await post(id)).toBe(OK);
     await until("the model is asked", () => modelTurns.length === 1);
     expect(await rows(thread)).toEqual(["assistant: Before.", "user: Hello?"]);
+  });
+
+  test("a turn that ended before its question was stored leaves the id free", async () => {
+    const [{ thread, post }, id] = [await sender(), crypto.randomUUID()];
+    // Postgres takes no NUL in a text.
+    expect(await post(id, "Hello\0?")).toBe(OK);
+    await sleep(100);
+    expect([await post(id), await stored(thread, "user")]).toEqual([OK, 0]);
+    await until("it is stored", async () => (await stored(thread, "user")) === 1);
   });
 
   test("a refused one leaves its id free: sent again, it goes", async () => {
@@ -309,13 +326,34 @@ describe("the second look", () => {
 
   test("the turn's own status takes the place of it, and stays when the look is over", async () => {
     const page = await openThread((await plainThread()).id, SKIP);
+    page.holdAnswer = isSend;
+    page.instead = (c) => (isSend(c) ? new Response("no", { status: 500 }) : undefined);
+    page.send("Hello?");
+    await until("the model is asked", () => modelTurns.length === 1 && page.heldAnswers.length === 1);
+    await sleep(60);
+    const status = page.$("#chatStatus")!.textContent;
+    expect(["", "Sending..."]).not.toContain(status);
+    page.heldAnswers[0]!();
+    await sleep(60);
+    expect([page.$("#chatStatus")!.textContent, page.thinking()]).toEqual([status, true]);
+  });
+
+  test("it comes live during the last look, which fails: it is not given back", async () => {
+    let end = () => {};
+    let looks = 0;
+    let down = false;
+    const page = await openThread((await plainThread()).id, { ...SKIP, answer: (c) => (down && isRead(c) ? (++looks === 1 ? cut() : new Promise<Response>((_, no) => { end = () => no(new TypeError("fetch failed")); })) : undefined) });
+    down = true;
+    page.holdFrame = () => looks < 2;
     page.instead = (c) => (isSend(c) ? cut() : undefined);
     page.send("Hello?");
-    await until("the message is shown", () => page.bubbles().length > 0);
-    await until("the model is asked", () => modelTurns.length === 1);
-    await sleep(60);
-    expect(page.thinking()).toBe(true);
-    expect(page.$("#chatStatus")!.textContent).not.toBe("Sending...");
+    await until("the last look", () => looks === 2);
+    await until("the turn", () => modelTurns.length === 1);
+    for (const f of page.heldFrames.splice(0)) f();
+    down = false;
+    end();
+    await sleep(40);
+    expect(state(page)).toEqual({ box: "", notice: "", said: ["Hello?"] });
   });
 });
 
@@ -360,6 +398,17 @@ describe("the message shows up after the page has given it back", () => {
     expect(state(page)).toEqual({ box: "Hello?\nhalf a thought", notice: "", said: ["Hello?"] });
   });
 
+  test("another notice has taken its place: that one stays", async () => {
+    const { t, page, up } = await givenBack();
+    const frames = page.heldFrames.splice(0);
+    up();
+    chatState.publishTransientError((await chatState.botConversationId(USER, BOT))!, "Something else.", t.id);
+    await until("it is said", () => page.$("#chatTransientError")!.textContent === "Something else.");
+    for (const f of frames) f();
+    await sleep(20);
+    expect(state(page)).toEqual({ box: "", notice: "Something else.", said: ["Hello?"] });
+  });
+
   test("two came back and one shows up: the other stays, with its notice", async () => {
     const page = await openThread((await plainThread()).id, SKIP);
     let down = true;
@@ -376,21 +425,38 @@ describe("the message shows up after the page has given it back", () => {
     expect(state(page)).toEqual({ box: "Second?", notice: PERHAPS, said: ["First?"] });
   });
 
-  test("it waits for its thread to be opened again: it never comes to the box", async () => {
-    const [t, other] = [await plainThread("here"), await plainThread("other")];
-    const page = await openThread(t.id, SKIP);
-    let down = true;
-    page.holdFrame = () => down;
-    page.instead = (c) => (down && (isSend(c) || (isRead(c) && c.url.endsWith(t.id))) ? cut() : undefined);
-    page.send("Hello?");
-    page.pickThread(other.id);
-    await until("the looks are over", () => page.reads().filter((c) => c.url.endsWith(t.id)).length === 3);
-    await sleep(30);
-    down = false;
-    for (const f of page.heldFrames.splice(0)) f();
-    page.pickThread(t.id);
-    await sleep(40);
-    expect(state(page)).toEqual({ box: "", notice: "", said: ["Hello?"] });
+  describe("the reader has gone to another thread, and writes there", () => {
+    async function waiting() {
+      const [t, other] = [await plainThread("here"), await plainThread("other")];
+      const page = await openThread(t.id, SKIP);
+      let down = true;
+      page.holdFrame = () => down;
+      page.instead = (c) => (down && (isSend(c) || (isRead(c) && c.url.endsWith(t.id))) ? cut() : undefined);
+      page.send("Hello?");
+      page.pickThread(other.id);
+      await until("the looks are over", () => page.reads().filter((c) => c.url.endsWith(t.id)).length === 3);
+      await sleep(30);
+      page.box().value = "half a thought";
+      return { page, open: () => page.pickThread(t.id), arrive: () => { down = false; for (const f of page.heldFrames.splice(0)) f(); } };
+    }
+
+    test("it shows up while the text waits for its thread: it never comes to the box", async () => {
+      const { page, open, arrive } = await waiting();
+      arrive();
+      open();
+      await sleep(40);
+      expect(state(page)).toEqual({ box: "half a thought", notice: "", said: ["Hello?"] });
+    });
+
+    test("it shows up after that: the box is left alone, and the notice above it goes", async () => {
+      const { page, open, arrive } = await waiting();
+      open();
+      await sleep(40);
+      expect(state(page)).toEqual({ box: "Hello?\nhalf a thought", notice: PERHAPS, said: [] });
+      arrive();
+      await sleep(40);
+      expect(state(page)).toEqual({ box: "Hello?\nhalf a thought", notice: "", said: ["Hello?"] });
+    });
   });
 });
 
@@ -454,9 +520,28 @@ describe("the page is loaded again before the message is sent", () => {
     const [key, value] = Object.entries(session).find(([, v]) => v.includes("Hello?"))!;
     const aged = (ms: number) => ({ ...session, [key]: JSON.stringify((JSON.parse(value) as { at: number }[]).map((k) => ({ ...k, at: k.at - ms }))) });
     expect((await openThread(t.id, { ...SKIP, session: aged(HOUR - 60_000) })).box().value).toBe("Hello?");
-    const page = await openThread(t.id, { ...SKIP, session: aged(HOUR + 1000) });
-    expect(page.box().value).toBe("");
+    expect((await openThread(t.id, { ...SKIP, session: aged(HOUR + 1000) })).box().value).toBe("");
+    // Also when no thread is opened.
+    const page = await openPage({ ...SKIP, session: aged(HOUR + 1000), answer: (c) => (c.url === "/chat/me" ? new Response("no", { status: 401 }) : undefined) });
     expect(JSON.stringify(page.session())).not.toContain("Hello?");
+  });
+
+  test("kept for another bot: it does not come", async () => {
+    const t = await plainThread();
+    const session = Object.fromEntries(Object.entries(await lapsed(t.id)).map(([k, v]) => [k, v.replace(`"${BOT}"`, '"liv"')]));
+    expect((await openThread(t.id, { ...SKIP, session })).box().value).toBe("");
+  });
+
+  test("the page's own message, still on its way, is not taken for one from before", async () => {
+    const [t, other] = [await plainThread("here"), await plainThread("other")];
+    const page = await openThread(t.id, SKIP);
+    page.holdAnswer = isSend;
+    page.holdFrame = () => true;
+    page.send("Hello?");
+    await until("the answer is held", () => page.heldAnswers.length === 1);
+    page.pickThread(other.id);
+    page.pickThread(t.id);
+    expect(page.box().value).toBe("");
   });
 
   test("a browser that refuses storage: the page works, and the text is in the box until it is loaded again", async () => {
