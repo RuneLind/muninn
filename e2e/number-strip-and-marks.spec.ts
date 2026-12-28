@@ -319,6 +319,8 @@ for (const [url, families] of Object.entries(MARKS)) {
         return [...found].map(([name, mark]) => ({ f, base, name, mark, ink: Object.entries(f.inks ?? {}).find(([, names]) => names.split(" ").includes(name))?.[0] ?? (name === "plain" ? GREY : undefined) }));
       });
 
+      /** A mark of this page that is on a list and does not need it is a fault as well. */
+      const needed = new Set<string>(), may = (list: readonly string[], name: string) => list.includes(name) && !!needed.add(name);
       const probe = document.createElement("i");
       body.append(probe);
       const color = (token: string) => ((probe.style.color = `var(${token})`), getComputedStyle(probe).color);
@@ -344,7 +346,7 @@ for (const [url, families] of Object.entries(MARKS)) {
           if (!ink) for (const other of marks) if (other.f === f && other.mark !== mark && getComputedStyle(other.mark).color === s.color) fault(`the colour of ${other.name}`);
           const line = f.line?.[name];
           if (line ? !s.boxShadow.startsWith(`${color(line)} 0px 0px 0px 1px`) : s.boxShadow !== "none") fault(`the line around it is ${s.boxShadow}`);
-          const ratio = contrast(mark, false, false), lined = s.borderTopWidth !== "0px", older = OLDER.includes(name) && (ground === "--bg-inset" || lined);
+          const ratio = contrast(mark, false, false), lined = s.borderTopWidth !== "0px", older = lined || (ground === "--bg-inset" && theme === "light");
           if (ratio < 4.5) fault(`its word has ${ratio.toFixed(2)}`);
           if (ink === SOLID) {
             if (s.backgroundColor !== color(f.solid?.[name] ?? "--status-error")) fault(`its ground is ${s.backgroundColor}`);
@@ -352,14 +354,15 @@ for (const [url, families] of Object.entries(MARKS)) {
           }
           if (a === 0) continue; // only the line
           const apart = Math.max(...own.map((v, i) => Math.abs(v - under[i]!)));
-          if (apart < 12 && !(older && (theme === "light" || lined))) fault(`its ground is ${apart.toFixed(0)} from the one under it`);
+          if (apart < 12 && !(older && may(OLDER, name))) fault(`its ground is ${apart.toFixed(0)} from the one under it`);
           if (theme === "light" && bright(own) < bright(word)) fault("darker than its word");
           const [w, o] = [hue(word), hue([r, g, b])], turn = Math.abs(((w.at - o.at + 540) % 360) - 180);
           // Within 40 degrees: a neighbour on the wheel passes, cyan for blue or orange for yellow.
-          const wrong = ink?.startsWith("--text") ? o.far >= 20 && !TINTED.includes(`${base} ${name}`) : o.far < 15 || turn > 40;
+          const wrong = ink?.startsWith("--text") ? o.far >= 20 && !may(TINTED, `${base} ${name}`) : o.far < 15 || turn > 40;
           if (wrong) fault(`its ground ${s.backgroundColor} is not the colour of its word ${s.color}`);
         }
       }
+      for (const { base, name } of marks) for (const [list, on] of [[OLDER, name], [TINTED, `${base} ${name}`]] as const) if (list.includes(on) && !needed.has(on)) faults.push(`${on} needs its place on the list no longer`);
       return { faults, paper: marks.map(({ base, name, mark, ink }) => ({ name: `${base} ${name}`, mark, keeps: ink === SOLID ? "exact" : "economy" })) };
     }, [families, Object.keys(SHARED), themes, parse, contrast, GREY, SOLID, OLDER, TINTED] as const);
     expect(await handle.evaluate((h) => h.faults)).toEqual([]);
@@ -600,8 +603,8 @@ async function faint(page: Page, control?: string): Promise<string[]> {
       for (const r of rules) for (const selector of r.selectorText.split(/,(?![^(]*\))/).map((x) => x.trim())) {
         // What a rule asks for beyond names, tags and attributes goes. Left out: a bar and a sign, which are no words, events that
         // are dimmed on purpose, and what `src/format` draws for the wiki too.
-        const parts = selector.replace(/:is\(([^,()]*)[^()]*\)/g, "$1").replace(/:(not|has)\((\([^()]*\)|[^()])*\)|:[\w-]+|\s*[>+~]\s*(?=\S)/g, (x) => (x.startsWith(":") ? "" : " ")).trim();
-        if (!parts || controls.has(parts) || /:|[()]|^(html|body)\b|\b(input|select|textarea|svg|text|path|circle|rect|img)\b|overview-bar|msg-feedback|feed-dim|fc-chip|diagram-expand/.test(parts)) continue;
+        const parts = selector.replace(/:is\(([^,()]*)([^()]|\([^()]*\))*\)/g, "$1").replace(/:(not|has)\((\([^()]*\)|[^()])*\)|:[\w-]+|\s*[>+~]\s*(?=\S)/g, (x) => (x.startsWith(":") ? "" : " ")).trim();
+        if (!parts || controls.has(parts) || /:|[()]|^(html|body)\b|(^| )(input|select|textarea|svg|text|path|circle|rect|img)(?![\w-])|overview-bar|msg-feedback|feed-dim|fc-chip|diagram-expand/.test(parts)) continue;
         let at: Element = made;
         for (const part of parts.split(/\s+/)) {
           const e = document.createElement(/^[a-z][\w-]*/i.exec(part)?.[0] ?? "div");
@@ -613,6 +616,8 @@ async function faint(page: Page, control?: string): Promise<string[]> {
         at.append("word");
         controls.set(parts, at);
       }
+      // What shows only while its row is pointed at is shown.
+      for (const e of controls.values()) for (const x of above(e) as HTMLElement[]) if (getComputedStyle(x).opacity === "0") x.style.cssText = "opacity: 1; pointer-events: auto";
       const before = new Map([...controls].map(([name, e]) => [name, looks(e)]));
       point(true);
       const changed = [...controls].filter(([name, e]) => looks(e) !== before.get(name) && seen(e) && getComputedStyle(e).pointerEvents !== "none" && !e.closest("[disabled], [aria-disabled]"));
@@ -648,6 +653,9 @@ const OPENED: Record<string, (page: Page) => Promise<unknown>> = {
     await page.locator("#waterfall [data-span-index]").last().click();
     await expect(page.locator(".stt-cands th").first()).toBeVisible();
     await expect(page.locator(".stt-cands th").first(), "less room where it is empty").toHaveCSS("padding-right", "2px");
+    // The times of a search, each on its own colour: huginn's as above, and the other kind's.
+    await page.evaluate(`document.querySelector(".stt-strip").insertAdjacentHTML("afterend", sttRenderYggTimings({ embedding: 2, fts: 2, semantic: 2, name: 2, rrf: 2 }))`);
+    await expect(page.locator(".stt-strip-seg").getByText("2ms")).toHaveCount(10);
     await page.evaluate("openPromptModal()"); // the opened step lies over the button for it
     await expect(page.locator(".prompt-pass-label")).toHaveText("chat");
     await expect(page.locator(".current-message-label")).toBeVisible();
@@ -665,7 +673,7 @@ test("a page's title has one size and is whole on a small phone, and its labels,
     { name: "watcher:news", watcherName: "ferns", bot: "e2e", runs: 1, quiet: 0, overlap: 0, unfinished: 0, failed: 0, slept: 0, failedStep: 0, medianMs: 1, maxMs: 1, tokens: 1, costUsd: 0, pricedRuns: 1, priceableRuns: 1, partlyPricedRuns: 0, output: [] },
   ] } }));
   const span = { traceId: RUN, kind: "root", status: "ok", startedAt: Date.now(), durationMs: 9, attributes: {} };
-  const searchTrace = { schemaVersion: 1, query: { raw: "ferns" }, collections: [{ name: "alpha", candidates: [{ docTitle: "ferns", stages: {} }] }] };
+  const searchTrace = { schemaVersion: 1, query: { raw: "ferns" }, collections: [{ name: "alpha", timingsMs: { indexFetch: 2, chunkLoad: 2, rerank: 2, titleBoost: 2, assembly: 2 }, candidates: [{ docTitle: "ferns", stages: {} }] }] };
   await page.route("**/api/traces?*", (r) => r.fulfill({ json: { traces: [{ ...span, traceId: "another", name: "chat" }] } }));
   await page.route(`**/api/traces/${RUN}`, (r) => r.fulfill({ json: { spans: [{ ...span, id: "s1", parentId: null, name: "chat" }, { ...span, id: "s2", parentId: "s1", kind: "span", name: "search", attributes: { searchTrace } }] } }));
   await page.route(`**/api/prompts/${RUN}*`, (r) => r.fulfill({ json: { systemPrompt: "Be kind.", userPrompt: "When do I water them?", pass: "" } }));
@@ -750,6 +758,7 @@ test("the words of /status, /models and an empty chat can be read in every theme
   };
   for (const [tab, seen] of Object.entries(tabs)) {
     await page.locator(`[data-tab="${tab}"]`).click();
+    if (tab === "schedules-watchers") await expect(page.locator("#atMasterList .md-row.off"), "a task and a watcher that are off").toHaveCount(2);
     for (const what of seen) await expect(page.locator(what).first(), `${tab}: ${what}`).toBeVisible();
     faults.push(...await faint(page));
   }
@@ -870,19 +879,19 @@ const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unk
     '<div class="dsc-card"><button class="dsc-btn dsc-primary">Summarize</button><button class="dsc-btn dsc-done" aria-disabled="true">Queued</button></div>'))],
   ["/wiki/gardener", ".gard-backlog .gard-btn.bk-run"],
   ["/benchmark/runs/r1", ".rejudge-form button", (page) => expect(page.locator(".rejudge-form button")).toHaveText("Re-judge")],
-  ["/chat", ".research-actions button", async (page) => {
-    await expect(page.locator("#chatInput")).toBeVisible();
-    // Its script keeps the lists to itself: a message of another bot, and the thread one is in.
+  ["/chat", ".chat-input button", async (page) => {
+    await expect(page.locator(".thread-item.active .thread-item-tag")).toBeVisible();
+    await expect(page.locator(".ins-user-avatar")).toBeVisible();
+    await expect(page.locator("#insMemories .ins-tag")).toBeVisible();
+    await expect(page.locator("#chatInput"), "its hint is measured").toBeEnabled();
     await page.evaluate(() => {
       document.getElementById("chatMessages")!.insertAdjacentHTML("beforeend", `<div class="msg msg-peer"><div class="msg-head"><span class="msg-head-name">ferry</span><span class="msg-peer-tag">peer</span><span class="msg-head-time">12:00</span></div>
         <div class="msg-body web-content"><a href="#">The tide table</a> <a href="#" class="index-link-inline">Index</a></div></div>`);
-      document.getElementById("threadList")!.insertAdjacentHTML("beforeend", `<div class="thread-item active"><div class="thread-item-top"><button class="thread-item-name">Cranes <span class="thread-item-tag">peer</span></button><span class="thread-item-time">2h ago</span></div>
-        <div class="thread-item-desc">Which cranes stand idle</div><div class="thread-item-chips"><span class="thread-chip">quay</span><span class="thread-chip count">2 msgs</span></div></div>`);
-      // The round picture of a user, in each colour the page's script gives one.
-      const colours = [...document.scripts].map((s) => /_avatarPalette = \[([^\]]*)/.exec(s.textContent!)?.[1]).find(Boolean)!.match(/#\w{6}/g)!;
-      document.getElementById("chatMessages")!.insertAdjacentHTML("beforeend", colours.map((c) => `<div class="ins-user-avatar" style="background:${c}">A</div>`).join(""));
+      // The round picture the panel drew, in each colour the page's script gives a user.
+      const picture = document.querySelector<HTMLElement>(".ins-user-avatar")!, colours = [...document.scripts].map((s) => /_avatarPalette = \[([^\]]*)/.exec(s.textContent!)?.[1]).find(Boolean)!.match(/#\w{6}/g)!;
+      picture.after(...colours.map((c) => { const e = picture.cloneNode(true) as HTMLElement; e.style.backgroundColor = c; return e; }));
     });
-    await expect(page.locator("#chatMessages .ins-user-avatar")).toHaveCount(15);
+    await expect(page.locator(".ins-user-avatar")).toHaveCount(16);
   }],
 ];
 
@@ -891,6 +900,15 @@ test("words can be read under the pointer, on a row that is open or chosen, and 
   await serve(page, {
     "/api/mcp/config": { mcpServers: { quay: {}, mole: {} } },
     "/api/serena/instances": { instances: [{ ...instance, status: "running" }, { ...instance, name: "mole", status: "stopped" }] },
+    // The chat with a bot, a user and a thread, so that it draws its list and the panel beside it.
+    "/chat/bots": { bots: [{ name: "harbour" }] },
+    "/api/users": { users: [{ userId: "u1", username: "ada" }] },
+    "/chat/bot-preferences/harbour/default-user": { userId: "u1" },
+    "/chat/conversations": { conversation: { id: "c1", type: "web", userId: "u1", botName: "harbour", messages: [] } },
+    "/api/memories/user/u1": { memories: [{ summary: "Ferns like shade", tags: ["ferns"] }] },
+    "/api/goals/u1": { goals: [{ title: "Repot the ferns", status: "active" }] },
+    "/api/scheduled-tasks/u1": { tasks: [] },
+    "/chat/threads/u1/harbour": { threads: [{ id: "t1", name: "peer:cranes", description: "Which cranes stand idle", connectorName: "quay", messageCount: 2, updatedAt: 1 }] },
   });
   await page.route((u) => u.pathname in benchmark, (r) => r.fulfill({ contentType: "text/html", body: benchmark[new URL(r.request().url()).pathname]! }));
   const faults: string[] = [];
@@ -951,7 +969,7 @@ test("what is off, over or not used can be told from what is not, with forced co
   const probe = "#probe", row = { id: "t1", title: "Water the ferns", name: "ferns", taskType: "reminder", type: "news", scheduleHour: 7, scheduleMinute: 0, intervalMs: 36e5, userId: "u1", config: {} };
   /** The page, what is looked at, and the script that puts it on, or off: `ON` in it is true or false. */
   const states: [url: string, what: string, script: string][] = [
-    ["/logs", ".level-pills", `document.querySelectorAll(".level-pill").forEach((e) => { if (e.classList.contains("active") !== ON) e.click(); })`],
+    ...["info", "warning", "error", "debug", "fatal"].map((level): [string, string, string] => ["/logs", `.level-pill[data-level="${level}"]`, `document.querySelectorAll(".level-pill").forEach((e) => { if (e.classList.contains("active") !== ON) e.click(); })`]),
     ["/graph", ".cat-chip >> nth=0", `{ const chip = document.querySelector(".cat-chip"); if (chip.classList.contains("active") !== ON) chip.click(); }`],
     ["/research", probe, box(`sourcesHtml([{ n: 1, title: "Tide tables", badge: "Harbour", relevance: 0.5 }, { n: 2, title: "Cranes", badge: "Harbour" }], [ON ? 1 : 2]).split('<div class="source-row').slice(0, 2).join('<div class="source-row')`)],
     ["/status", probe, box(`renderAtTaskRow({ ...${JSON.stringify(row)}, enabled: ON }, 0, false)`)],
@@ -962,7 +980,7 @@ test("what is off, over or not used can be told from what is not, with forced co
     // Queued cannot be pressed, Saved can. With one word on both, only the look says so.
     ["/summaries/discover", probe, box(`'<button class="dsc-btn dsc-done"' + (ON ? "" : ' aria-disabled="true"') + ">word</button>"`)],
   ];
-  const same: string[] = [];
+  const faults: string[] = [];
   let at = "";
   for (const [url, what, script] of states) {
     if (url !== at) {
@@ -976,14 +994,16 @@ test("what is off, over or not used can be told from what is not, with forced co
       await page.emulateMedia({ forcedColors });
       const look = async (on: boolean) => {
         await page.evaluate(script.replaceAll("ON", String(on)));
-        return (await page.locator(what).screenshot({ animations: "disabled" })).toString("base64");
+        const box = (await page.locator(what).boundingBox())!;
+        return { size: `${box.width} by ${box.height}`, picture: (await page.locator(what).screenshot({ animations: "disabled" })).toString("base64") };
       };
-      const [on, off] = [await look(true), await look(false)];
-      if (forcedColors === "active") expect(await look(true), `${url}: one state always looks the same`).toBe(on);
-      if (on === off) same.push(`${url}, ${script.match(/render\w+|\w+Html/)?.[0] ?? what}, forced colours ${forcedColors}`);
+      const [on, off] = [await look(true), await look(false)], name = `${url}, ${script.match(/render\w+|\w+Html/)?.[0] ?? what}, forced colours ${forcedColors}`;
+      if (forcedColors === "active") expect(await look(true), `${url}: one state always looks the same`).toEqual(on);
+      if (on.picture === off.picture) faults.push(`${name}: looks the same`);
+      if (what !== probe && on.size !== off.size) faults.push(`${name}: ${on.size}, and off ${off.size}`);
     }
   }
-  expect(same).toEqual([]);
+  expect(faults).toEqual([]);
 });
 
 test("on /graph every category has its colour, on its chip, on its mark and see-through on the drawing", async ({ page }) => {
@@ -1003,15 +1023,18 @@ test("on /graph every category has its colour, on its chip, on its mark and see-
     await page.locator(`#mode-${mode}`).click();
     await expect(page.locator(".cat-chip"), mode).toHaveCount(mode === "category" ? 3 : 2);
     faults.push(...await page.evaluate(([mode, themes, parse, contrast]) => {
-      const { given } = window as unknown as { given: { graphData: { nodes: { id: string; community: number }[] }; onNodeClick: (n: object) => void; onNodeHover: (n: object) => void; nodeCanvasObject: (n: object, g: object, scale: number) => void } };
+      const { given } = window as unknown as { given: { graphData: { nodes: { id: string; category: string; community: number }[] }; onNodeClick: (n: object) => void; onNodeHover: (n: object) => void; nodeCanvasObject: (n: object, g: object, scale: number) => void } };
       const faults: string[] = [], root = document.documentElement, still = document.createElement("style");
       still.textContent = "* { transition: none !important; }";
       document.body.append(still);
-      const marks = [...document.querySelectorAll<HTMLElement>(".cat-chip")];
+      const chips = [...document.querySelectorAll<HTMLElement>(".cat-chip")], marks = [...chips], line = (e: Element) => parse(getComputedStyle(e).borderTopColor).slice(0, 3).join();
+      if (new Set(chips.map(line)).size < chips.length) faults.push(`${mode}: two chips have one colour`);
+      const chip = (n: { category: string; community: number }) => chips.find((e) => e.dataset.cat === String(mode === "category" ? n.category : n.community));
       for (const n of given.graphData.nodes) {
         given.onNodeClick(n);
         const seen = [...document.querySelectorAll<HTMLElement>("#detail-content .cat-badge")];
         if (seen.length !== (n.community < 0 ? 1 : 2)) faults.push(`${n.id}: ${seen.length} marks`);
+        if (chip(n) && line(chip(n)!) !== line(seen[mode === "category" ? 0 : 1]!)) faults.push(`${mode}, ${n.id}: its mark has another colour than its chip`);
         // The next page takes its place: kept beside it, in a box like its own.
         seen.forEach((e) => { const kept = document.getElementById("detail-panel")!.appendChild(document.createElement("div")); kept.className = "meta"; kept.append(e); marks.push(e); });
       }
@@ -1041,6 +1064,7 @@ test("on /graph every category has its colour, on its chip, on its mark and see-
         given.onNodeHover({});
         const pale = parse(drawn(n));
         if (full[3] !== 1 || pale.slice(0, 3).join() !== full.slice(0, 3).join() || !(pale[3] > 0.1 && pale[3] < 0.15)) faults.push(`${mode}, ${n.id} on the drawing: ${full}, and set aside ${pale}`);
+        if (chip(n) && line(chip(n)!) !== full.slice(0, 3).join()) faults.push(`${mode}, ${n.id}: another colour on the drawing than on its chip`);
       }
       return faults;
     }, [mode, THEMES, parse, contrast] as const));

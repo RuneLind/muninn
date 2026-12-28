@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { contrastRatio, flatten, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts";
 import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
@@ -8,6 +7,7 @@ import { baseTokenNames, SHARED_STYLES, themeTokenStyles } from "../shared-style
 import { diagramClassStyles } from "../../../format/diagram-styles.ts";
 import { BOARD_COLUMNS } from "../../../plans/board-client-pure.ts";
 import { chatStyles } from "../../../chat/views/components/chat-styles.ts";
+import { isWikiFile, settings, styleSources, withoutComments } from "../../../test/style-source.ts";
 
 /** Run the real init script against a stub localStorage and <html>. */
 function runInit(stored: Record<string, string>): { dataset: Record<string, string>; storage: Record<string, string> } {
@@ -207,10 +207,8 @@ const STATUS = ["success", "error", "warning", "info", "tool", "cyan", "magenta"
 const INKS = STATUS.map((s) => `--ink-${s}`);
 
 type Source = { file: string; text: string };
-const SRC = new URL("../../../", import.meta.url).pathname;
 /** Every file of the app, without its tests. */
-const SOURCES: Source[] = [...new Glob("**/*.ts").scanSync(SRC)].filter((f) => !/\.test\.ts$/.test(f)).sort()
-  .map((file) => ({ file, text: readFileSync(SRC + file, "utf8") }));
+const SOURCES: Source[] = [...await styleSources("src")].map(([file, text]) => ({ file: file.replace("src/", ""), text }));
 const source = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 /** The declarations of the first rule with exactly this selector. */
 const ruleOf = (css: string, selector: string) => {
@@ -345,8 +343,6 @@ describe("a --status-* token paints marks, never letters", () => {
   const INK = /^--ink-|-ink$/;
   const TONE = /^--tone-(good|warn|info|err)$/;
 
-  /** A comment starts a line or follows a space or a bracket, so a route or a glob with a slash and a star is not one. */
-  const withoutComments = (text: string) => text.replace(/(?<=^|[\s;{}(,])(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*)/gm, "");
   const after = (text: string, at: number, marks: string) => text.slice(Math.max(...[...marks].map((c) => text.lastIndexOf(c, at - 1))) + 1, at);
   /** The selector of the rule around `at`, the statement of a script's list, or the entry in a list of rules (`["sel", "body"]`). */
   const ruleAt = (text: string, at: number) => {
@@ -442,6 +438,17 @@ describe("a --status-* token paints marks, never letters", () => {
   });
 });
 
+test("outside the wiki words take --accent-light: --accent is for fills and marks", () => {
+  const MARKS: Record<string, string> = {
+    "dashboard/views/components/site-nav.ts body > header h1 span": "the M of the menu",
+    "dashboard/views/research-page.ts .turn-question::before": "the sign before a question",
+  };
+  const inAccent = (text: string) => settings(text, "color").filter(({ value }) => /(?<!var\(--[\w-]+,\s*)var\(--(?:pb-|ja-|vc-)?accent\)/.test(value)).map(({ rule }) => rule);
+  const hits = SOURCES.filter(({ file }) => /^(dashboard|chat)\/views\//.test(file) && !isWikiFile(file)).flatMap(({ file, text }) => inAccent(text).map((rule) => `${file} ${rule}`));
+  expect(hits.sort(), "Words take --accent-light. A mark goes on MARKS, with what it is.").toEqual(Object.keys(MARKS));
+  expect(inAccent(".a { color:var(--accent) } .b { color: color-mix(in srgb, var(--pb-accent) 70%, white); } .c { color: var(--accent-light, var(--accent)); border-color: var(--accent); }")).toEqual([".a", ".b"]);
+});
+
 // Most badges sit on a --tint-*.
 describe("letters on a tint", () => {
   const pairs = new Set(SOURCES.flatMap(({ text }) =>
@@ -466,6 +473,7 @@ describe("letters on a tint", () => {
 });
 
 // `--accent-light` has under 4.5:1 there when the row has an accent ground too.
+// Not seen: a ground through a variable (`--pb-accent-wash`), or from a `style` a script writes.
 test("a mark on an accent ground has --ink-accent; what is chosen, and a button with a line, may keep --accent-light", () => {
   const CHOSEN = /(\.active|\.current|\[aria-pressed="true"\]|-filter-on)$/, BUTTONS = [".je-primary", "a.pb-openbig"];
   const rules = SOURCES.filter(({ file }) => !/\/wiki-/.test(file) || /wiki-(gardener|board)-page/.test(file)).flatMap(({ file, text }) =>
