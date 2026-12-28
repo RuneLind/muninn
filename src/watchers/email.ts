@@ -441,17 +441,18 @@ export function gmailLiveness(
   // Reached means a `search_emails` call on the bot's Gmail server whose result
   // arrived and is not an error. A successful `list_email_labels` or `read_email`
   // beside a failed search covers no window: the search is the only call that reads
-  // the window the watermark claims. Two error shapes exist. `is_error` comes from
-  // the CLI side only: a `dontAsk` denial, a disallowed or unknown tool, an MCP
-  // transport failure. The Gmail server (`@gongrzhe/server-gmail-autoauth-mcp`
-  // 1.1.11) never sets `isError`: its catch-all returns every handler error — a
-  // Gmail 429 or 5xx, an expired token, bad arguments — as a normal text result
-  // `Error: …`, so that text is its only signal. Known gap: the CLI's own
-  // placeholder for an oversized MCP result (over `MAX_MCP_OUTPUT_TOKENS`, see
-  // `CLAUDE_CLI_OVERSIZED_RE` in huginn-trace.ts) also starts `Error:` with no
-  // `is_error`, so a very large successful search reads as unreached and the run
-  // fails loudly instead of advancing the watermark. An `unterminated` call is not
-  // reached either: the stream ended before its result arrived.
+  // the window the watermark claims. Two error shapes exist. `is_error` is the CLI's:
+  // a `dontAsk` denial, a disallowed or unknown tool, an MCP transport failure, and a
+  // result the MCP server itself marks `isError`. The Gmail server
+  // (`@gongrzhe/server-gmail-autoauth-mcp` 1.1.11) never marks one: its catch-all
+  // returns every handler error — a Gmail 429 or 5xx, an expired token, bad arguments
+  // — as a normal text result `Error: …`, so that text is its only signal. Known gap:
+  // the CLI's own placeholder for an oversized MCP result (over
+  // `MAX_MCP_OUTPUT_TOKENS`, see `CLAUDE_CLI_OVERSIZED_RE` in huginn-trace.ts) also
+  // starts `Error:` with no `is_error`, so a very large successful search reads as
+  // unreached and the run fails loudly instead of advancing the watermark. An
+  // `unterminated` call is not reached either: the stream ended before its result
+  // arrived.
   // The probe's `gmailError` (`scripts/probe-toolsearch-deferral.ts`) asks another
   // question: it flags a run when ANY Gmail call errored.
   const reachedGmail = toolCalls?.some((t) => isAnsweredSearch(t, prefixes));
@@ -530,8 +531,8 @@ function readUrgency(raw: unknown, botName: string | undefined): WatcherAlert["u
 
 /**
  * The ids of the mails the run's answered searches returned: the Gmail server writes one
- * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
- * cannot be read (none, cut at the 16 KB cap, or another shape).
+ * `ID: …` line per mail, and an empty text for none. `null` when there was no such search, or when
+ * one gave no text at all or one that cannot be read (cut at the 16 KB cap, or another shape).
  */
 export function searchedMailIds(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): Set<string> | null {
   const prefixes = toolCalls ? gmailToolPrefixes(botDir) : null;

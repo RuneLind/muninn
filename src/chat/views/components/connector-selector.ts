@@ -4,6 +4,8 @@
 // selectedUserId, activeThreadId, renderThreadList, updateInspector, escapeHtml,
 // getBotInfo, isWikiThread from thread-manager.ts, etc.).
 
+import { say } from "./chat-texts.ts";
+
 /** Returns all connector selector functions as a browser-compatible JS string. */
 export function connectorSelectorScript(): string {
   return `
@@ -12,6 +14,9 @@ export function connectorSelectorScript(): string {
   var connectorDropdown = document.getElementById('connectorDropdown');
   var connectorSelector = document.getElementById('connectorSelector');
   var selectedConnectorId = '';  // '' = bot default
+  var connectorsUnread = false;  // the server could not read the list: \`connectors\` says nothing then
+
+  function botModelOff() { return !!(getBotInfo() || {}).connectorOff; }
 
   // Sync preferred connector to DB so extensions (Jira plugin) and page reloads get the same selection
   function syncPreferredConnector(userId, botName, connectorId) {
@@ -27,22 +32,26 @@ export function connectorSelectorScript(): string {
     return 'muninn-connector-' + (selectedBot || 'default');
   }
 
+  function addConnectorOption(id, name) {
+    var opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = name;
+    connectorDropdown.appendChild(opt);
+    return opt;
+  }
+
   async function populateConnectorDropdown() {
     var gen = threadPickGen;
     var bot = getBotInfo();
-    var defaultLabel = 'Bot default';
-    if (bot) {
-      var dl = bot.connector || 'claude-cli';
+    var defaultLabel = ${say("botDefault")};
+    if (bot && bot.connector) {  // role \`user\` is not told it
+      var dl = bot.connector;
       if (bot.model) dl += ' \\u00b7 ' + bot.model;
       defaultLabel = dl;
     }
-    connectorDropdown.innerHTML = '<option value="">' + escapeHtml(defaultLabel) + '</option>';
-    connectors.forEach(function(c) {
-      var opt = document.createElement('option');
-      opt.value = c.id;
-      opt.textContent = c.name;
-      connectorDropdown.appendChild(opt);
-    });
+    if (botModelOff()) defaultLabel = ${say("connectorOff", "defaultLabel")};
+    connectorDropdown.innerHTML = '<option value=""' + (botModelOff() ? ' disabled' : '') + '>' + escapeHtml(defaultLabel) + '</option>';
+    connectors.forEach(function(c) { addConnectorOption(c.id, c.name); });
     connectorSelector.style.display = connectors.length > 0 ? '' : 'none';
 
     // Restore from DB (single source of truth), fall back to localStorage for migration
@@ -61,9 +70,13 @@ export function connectorSelectorScript(): string {
     selectedConnectorId = preferred;
     // Fall back to localStorage if DB has no preference yet, and migrate to DB
     if (!selectedConnectorId) {
-      try { selectedConnectorId = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
-      if (selectedConnectorId) {
-        syncPreferredConnector(selectedUserId, selectedBot, selectedConnectorId);
+      var kept = '';
+      try { kept = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
+      if (connectors.some(function(c) { return c.id === kept; })) {
+        selectedConnectorId = kept;
+        syncPreferredConnector(selectedUserId, selectedBot, kept);
+      } else if (kept && !connectorsUnread) {  // it cannot run here, or is gone
+        try { localStorage.removeItem(connectorStorageKey()); } catch {}
       }
     }
     connectorDropdown.value = selectedConnectorId;
@@ -81,9 +94,9 @@ export function connectorSelectorScript(): string {
   // threads that already HAVE a connector — so a connector-less thread got stamped
   // with whatever the sidebar remembered, silently changing which model answered.
   //
-  // The registry lives HERE rather than at a call site because there are TWO
-  // stamping paths (handleDeepLink, then sendMessage right before each send);
-  // gating only the first leaves the seeded turn stamped anyway.
+  // The registry lives HERE rather than at a call site because there are THREE
+  // stamping paths (handleDeepLink, sendMessage right before each send, and a
+  // Jira draft); gating only the first leaves the seeded turn stamped anyway.
   //
   // It is keyed by THREAD and never released. A single boolean released after the
   // seeded turn protected exactly one message: the reader's SECOND message in the
@@ -112,7 +125,7 @@ export function connectorSelectorScript(): string {
   // user's explicit pick to override.
   async function stampConnectorOnThread(threadId, connectorId, onlyIfEmpty) {
     if (!threadId || isWikiThread(threadId)) return;
-    // Suppression applies to the preference-stamping paths only (both pass
+    // Suppression applies to the preference-stamping paths only (all pass
     // onlyIfEmpty) and only to the threads that registered it. An explicit
     // dropdown pick still wins — that is the user deliberately changing this
     // thread's model, not a remembered default — and other threads are untouched.
@@ -127,11 +140,17 @@ export function connectorSelectorScript(): string {
       }
     }
     try {
-      await authedFetch('/chat/threads/' + encodeURIComponent(threadId) + '/connector', {
+      var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId) + '/connector', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ connectorId: effectiveId }),
       });
+      if (res.status === 400) {  // the thread keeps what it has, and the menu says so
+        var why = await res.json();
+        syncConnectorDropdown();
+        if (why.code === 'connector_unavailable' && !onlyIfEmpty) setLinkNotice(why.error);
+        return;
+      }
       // Update local thread data
       for (var j = 0; j < threads.length; j++) {
         if (threads[j].id === threadId) {
@@ -161,25 +180,37 @@ export function connectorSelectorScript(): string {
   });
 
   function syncConnectorDropdown() {
-    var wiki = isWikiThread(activeThreadId);
-    connectorSelector.style.display = connectors.length > 0 && !wiki ? '' : 'none';
-    if (!connectors.length || wiki) return;
+    connectorSelector.style.display = 'none';
+    if (isWikiThread(activeThreadId)) return;
 
-    // If active thread has its own connector, show that; otherwise show the sidebar selection
+    // What the thread runs on: its own connector, else the sidebar selection a send will stamp on it,
+    // or the bot's own where nothing is stamped.
+    connectorDropdown.querySelectorAll('option[data-thread]').forEach(function(o) { o.remove(); });
     var threadConnId = '';
+    var unlisted = false;
     if (activeThreadId) {
       for (var i = 0; i < threads.length; i++) {
         if (threads[i].id === activeThreadId && threads[i].connectorId) {
           threadConnId = threads[i].connectorId;
+          // One the instance cannot run is not in the menu (/chat/bots), and a thread can still have it.
+          unlisted = !connectors.some(function(c) { return c.id === threadConnId; });
+          if (unlisted) {
+            var name = threads[i].connectorName || '?';
+            var opt = addConnectorOption(threadConnId, connectorsUnread ? name : ${say("connectorOff", "name")});
+            opt.disabled = !connectorsUnread;
+            opt.setAttribute('data-thread', '');
+          }
           break;
         }
       }
     }
 
+    // There while something else can be chosen: with none listed, the bot's own is the way out.
+    if (connectors.length || (unlisted && !botModelOff())) connectorSelector.style.display = '';
     if (threadConnId) {
       connectorDropdown.value = threadConnId;
     } else {
-      connectorDropdown.value = selectedConnectorId;
+      connectorDropdown.value = connectorStampSuppressedThreads[activeThreadId] ? '' : selectedConnectorId;
     }
   }
   `;

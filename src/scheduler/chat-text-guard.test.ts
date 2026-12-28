@@ -73,7 +73,7 @@ afterAll(() => knowledge.stop(true));
 const WINDOW = 90;
 const bot: BotConfig = {
   name: "ivar", dir: "/nonexistent", persona: "You are Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [],
-  connector: "claude-sdk", model: "invented-model",
+  connector: "openai-compat", model: "invented-model",
 };
 const config = { profile: "default", claudeModel: "invented-model", claudeTimeoutMs: 1000, tracingCaptureToolOutputs: true } as unknown as Config;
 const cleanupConfig: RetentionCleanupConfig = {

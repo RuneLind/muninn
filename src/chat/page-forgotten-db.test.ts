@@ -135,9 +135,9 @@ describe("a server that restarted and no longer knows the conversation", () => {
 describe("a send refused for another reason is refused once, as before", () => {
   /** What the send answers on a plain and on a wiki thread, and what the page then shows. */
   const refusals: [name: string, kind: "chat" | "wiki", status: number, error: string, box: string, notice: string | undefined][] = [
-    ["an unknown bot", "chat", 404, 'Bot "gone" not found', "", undefined],
+    ["an unknown bot", "chat", 404, 'Bot "gone" not found', "Hello", 'The message was not sent: Bot "gone" not found.'],
     ["an unknown wiki", "wiki", 404, "Unknown wiki", "Hello", "Unknown wiki"],
-    ["a server error", "chat", 500, "down", "", undefined],
+    ["a server error", "chat", 500, "down", "Hello", "The message was not sent."],
   ];
   for (const [name, kind, status, error, box, notice] of refusals) {
     test(name, async () => {

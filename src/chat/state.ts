@@ -1,6 +1,7 @@
 import { registerChatTextHolder } from "../db/chat-text-holders.ts";
 import { getSimConversations, getSimMessages } from "../db/messages.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
+import { chatText } from "./views/components/chat-texts.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { SourceCheckHook, SourceCheckUpdate } from "../core/source-check.ts";
@@ -274,7 +275,7 @@ export class ChatState {
     if (message.threadId && this.deletedThreads.has(message.threadId.toLowerCase())) {
       // Neither kept nor sent: an open tab on the thread gets this notice instead.
       this.publishStreamClear(conversationId, message.threadId, message.turnId);
-      this.publishTransientError(conversationId, "This thread was deleted, so the message was not kept.", message.threadId);
+      this.publishTransientError(conversationId, chatText("threadDeleted"), message.threadId);
       return;
     }
     // The 0→1 transition is what puts a conversation UNDER the cap, and it is the

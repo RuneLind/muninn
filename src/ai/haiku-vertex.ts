@@ -1,6 +1,6 @@
 import { getLog } from "../logging.ts";
 import { HAIKU_DEFAULT_MAX_TOKENS, HAIKU_TIMEOUT_MS, trackUsage, type HaikuResult, type SpawnHaikuOptions } from "../scheduler/executor.ts";
-import { createAuthorizer, requestWithRefresh } from "./connectors/openai-compat-auth.ts";
+import { createAuthorizer, requestWithRefresh, withTimeLimit } from "./connectors/openai-compat-auth.ts";
 import { ModelCallError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { VERTEX_GLOBAL_HOST } from "../config.ts";
 import type { GcpTokenProvider } from "../gcp/access-token.ts";
@@ -196,7 +196,8 @@ export async function callHaikuViaVertex(
   // Resolved per call (this is a one-shot, so per call IS per turn): it can
   // refuse the endpoint outright, and it holds the generation the 401 retry
   // reports as refused.
-  const authorizer = createAuthorizer(target.baseUrl, botName ?? "haiku", deps.provider);
+  const own = createAuthorizer(target.baseUrl, botName ?? "haiku", deps.provider);
+  const authorizer = opts.signal ? withTimeLimit(own, opts.signal, timeoutMs) : own;
   const url = `${target.baseUrl}/chat/completions`;
 
   const body = {
@@ -224,7 +225,7 @@ export async function callHaikuViaVertex(
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]),
       });
     } catch (err) {
       // `AbortSignal.timeout` rejects with a DOMException whose message names

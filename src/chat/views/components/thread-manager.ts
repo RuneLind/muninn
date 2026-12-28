@@ -18,6 +18,7 @@
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
 // renderWikiBar and wikiClosedNote (a closed wiki thread's placeholder).
 
+import { chatLanguage, say } from "./chat-texts.ts";
 import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 
 /**
@@ -97,7 +98,8 @@ export function threadManagerScript(): string {
     threadModalName.value = '';
     threadModalDesc.value = '';
     // Populate connector dropdown
-    threadModalConnector.innerHTML = '<option value="">Bot default</option>';
+    var ownOff = botModelOff();
+    threadModalConnector.innerHTML = '<option value=""' + (ownOff ? ' disabled' : '') + '>' + (ownOff ? ${say("connectorOff", say("botDefault"))} : ${say("botDefault")}) + '</option>';
     connectors.forEach(function(c) {
       var label = c.name;
       if (c.model) label += ' (' + c.model + ')';
@@ -107,7 +109,7 @@ export function threadManagerScript(): string {
       threadModalConnector.appendChild(opt);
     });
     // Pre-fill from sidebar connector selection
-    threadModalConnector.value = selectedConnectorId;
+    threadModalConnector.value = selectedConnectorId || (ownOff && connectors.length ? connectors[0].id : '');
     threadModalConnector.dispatchEvent(new Event('change'));
     threadModal.classList.add('visible');
     threadModalName.focus();
@@ -138,9 +140,7 @@ export function threadManagerScript(): string {
     if (!id) { threadConnectorHint.textContent = ''; return; }
     var c = connectors.find(function(x) { return x.id === id; });
     if (c) {
-      var hint = c.connectorType;
-      if (c.model) hint += ' \\u00b7 ' + c.model;
-      threadConnectorHint.textContent = hint;
+      threadConnectorHint.textContent = [c.connectorType, c.model].filter(Boolean).join(' \\u00b7 ');
     }
   });
 
@@ -148,7 +148,7 @@ export function threadManagerScript(): string {
     var mine = threadModalNo;
     if (threadModalSent === mine) return;
     var name = threadModalName.value.trim();
-    if (!name) { alert('Thread name is required'); return; }
+    if (!name) { alert(${say("nameRequired")}); return; }
     var desc = threadModalDesc.value.trim() || undefined;
     var connId = threadModalConnector.value || undefined;
     var userId = selectedUserId;
@@ -173,7 +173,7 @@ export function threadManagerScript(): string {
       }),
     }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.error) {
-        refused(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
+        refused(isInputRefusal(data) ? data.error : ${say("createFailedWhy", "data.error")});
         return;
       }
       // Given up: the page stays as it is, and the next read of the list brings the thread.
@@ -190,7 +190,7 @@ export function threadManagerScript(): string {
       // The next Space would open the window again, and write a name into it.
       if (document.activeElement === newThreadBtn) newThreadBtn.blur();
       if (here) loadThreads(data.thread.id).then(function() { writeInMade(data.thread.id); });
-    }).catch(function() { refused('Failed to create thread'); });
+    }).catch(function() { refused(${say("createFailed")}); });
   }
 
   newThreadBtn.onclick = openThreadModal;
@@ -213,6 +213,13 @@ export function threadManagerScript(): string {
       if (slashIdx >= 0) label = label.slice(slashIdx + 1);
     }
     return label;
+  }
+
+  // What the page made and named itself reads as one.
+  function threadTitle(name) { return name === 'main' ? ${say("mainThread")} : name; }
+
+  function threadAge(ts) {
+    return timeAgo(ts, { now: ${say("agoNow")}, m: ${say("agoMinutes", "'#'")}, h1: ${say("agoOneHour")}, h: ${say("agoHours", "'#'")}, d1: ${say("agoOneDay")}, d: ${say("agoDays", "'#'")}, dates: ${JSON.stringify(chatLanguage() === "nb" ? "nb-NO" : undefined) ?? "undefined"} });
   }
 
   // ── Thread list ─────────────────────────────────────────────────────────
@@ -249,7 +256,7 @@ export function threadManagerScript(): string {
     if (!selectedUserId || !selectedBot) {
       threadListGen = -1;
       threadListLink = linkedThreadId;
-      threadList.innerHTML = '<div class="empty-state">Select a bot</div>';
+      threadList.innerHTML = '<div class="empty-state">' + ${say("selectBot")} + '</div>';
       return;
     }
     var gen = threadListGen = ++threadPickGen;
@@ -265,7 +272,7 @@ export function threadManagerScript(): string {
     var linked = linkedThreadId && activeConvId ? await lookUpLinkedThread(linkedThreadId) : null;
     if (linked === 'gone') dropLinkFromUrl(linkedThreadId);
     if (gen !== threadPickGen) return;
-    var linkNote = linked === 'gone' ? 'The linked conversation is not yours or no longer exists. This is one of your own.' : '';
+    var linkNote = linked === 'gone' ? ${say("linkGone")} : '';
     if (linked && linked.botName && linked.botName !== selectedBot) {
       // A send stores under the selected bot, so the thread opens under its own.
       if (bots.some(function(b) { return b.name === linked.botName; })) {
@@ -273,7 +280,7 @@ export function threadManagerScript(): string {
         return selectBot(linked.botName, linkedThreadId);
       }
       if (linked.kind !== 'wiki') {
-        linkNote = 'The linked conversation belongs to a bot that is not here. This is one of your own.';
+        linkNote = ${say("linkOtherBot")};
         dropLinkFromUrl(linkedThreadId);
       }
     }
@@ -297,7 +304,7 @@ export function threadManagerScript(): string {
     } else {
       renderThreadList();
     }
-    setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
+    setLinkNotice([linkNote, threadListFailed ? ${say("threadsMissing")} : ''].filter(Boolean).join(' '));
   }
 
   // Also for a bot clicked again whose users could not be read: neither opened the link.
@@ -367,12 +374,12 @@ export function threadManagerScript(): string {
   function drawThreadList() {
     if (threads.length === 0) {
       if (threadListGen === threadPickGen) {
-        threadList.innerHTML = '<div class="empty-state">Loading\u2026</div>';
+        threadList.innerHTML = '<div class="empty-state">' + ${say("loading")} + '</div>';
       } else if (threadListFailed) {
-        threadList.innerHTML = '<div class="empty-state" style="color:var(--text-primary)">The threads could not be read.<br><button type="button" class="chat-wiki-btn" id="threadListRetry">Try again</button></div>';
+        threadList.innerHTML = '<div class="empty-state" style="color:var(--text-primary)">' + ${say("threadsUnread")} + '<br><button type="button" class="chat-wiki-btn" id="threadListRetry">' + ${say("tryAgain")} + '</button></div>';
         document.getElementById('threadListRetry').onclick = retryThreadList;
       } else {
-        threadList.innerHTML = '<div class="empty-state">No threads</div>';
+        threadList.innerHTML = '<div class="empty-state">' + ${say("noThreads")} + '</div>';
       }
       return;
     }
@@ -389,16 +396,16 @@ export function threadManagerScript(): string {
       var isActive = t.id && t.id === activeThreadId;
       var isPeer = t.name && t.name.indexOf('peer:') === 0;
       var isPaused = isPeer && t.autoRespondPaused === true;
-      var displayName = isPeer ? peerDisplayName(t.name, currentBot) : t.name;
+      var displayName = isPeer ? peerDisplayName(t.name, currentBot) : threadTitle(t.name);
 
       var dotClass = 'thread-item-dot' + (isPeer ? ' peer' : '') + (isPaused ? ' paused' : '');
 
       var chips = '';
       if (t.connectorName) chips += '<span class="thread-chip">' + escapeHtml(t.connectorName) + '</span>';
-      if (t.messageCount > 0) chips += '<span class="thread-chip count">' + t.messageCount + ' msgs</span>';
+      if (t.messageCount > 0) chips += '<span class="thread-chip count">' + (t.messageCount === 1 ? ${say("oneMessage")} : ${say("messages", "t.messageCount")}) + '</span>';
 
       var deleteBtn = t.name !== 'main'
-        ? '<button type="button" class="thread-item-delete" data-delete-id="' + escapeAttr(t.id || '') + '" title="Delete thread" aria-label="' + escapeAttr('Delete thread ' + displayName) + '">&times;</button>'
+        ? '<button type="button" class="thread-item-delete" data-delete-id="' + escapeAttr(t.id || '') + '" title="' + ${say("deleteThread")} + '" aria-label="' + escapeAttr(${say("deleteThreadNamed", "displayName")}) + '">&times;</button>'
         : '';
 
       var classes = 'thread-item'
@@ -411,7 +418,7 @@ export function threadManagerScript(): string {
         + '<div class="thread-item-top">'
           + '<span class="' + dotClass + '"></span>'
           + '<button type="button" class="thread-item-name" title="' + escapeAttr(displayName) + '"' + (isActive ? ' aria-current="true"' : '') + '>' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</button>'
-          + (t.updatedAt ? '<span class="thread-item-time">' + escapeHtml(timeAgo(t.updatedAt)) + '</span>' : '')
+          + (t.updatedAt ? '<span class="thread-item-time">' + escapeHtml(threadAge(t.updatedAt)) + '</span>' : '')
           + deleteBtn
         + '</div>'
         + (t.description ? '<div class="thread-item-desc">' + escapeHtml(t.description) + '</div>' : '')
@@ -441,7 +448,7 @@ export function threadManagerScript(): string {
         for (var i = 0; i < threads.length; i++) {
           if (threads[i].id === threadId) { threadName = threads[i].name; break; }
         }
-        if (!confirm('Delete thread "' + threadName + '" and all its messages?')) return;
+        if (!confirm(${say("deleteThreadAsk", "threadName")})) return;
         authedFetch('/chat/threads/' + encodeURIComponent(threadId), { method: 'DELETE' })
           .then(function(res) {
             if (!res.ok) throw new Error('Failed to delete');
@@ -461,7 +468,7 @@ export function threadManagerScript(): string {
               renderThreadList();
             }
           })
-          .catch(function() { alert('Could not delete thread'); });
+          .catch(function() { alert(${say("deleteFailed")}); });
       };
     });
   }
@@ -488,15 +495,15 @@ export function threadManagerScript(): string {
         break;
       }
     }
-    var headerThreadName = threadName;
+    var headerThreadName = threadTitle(threadName);
     if (headerThreadName && headerThreadName.indexOf('peer:') === 0) {
       var hdrBot = bots.find(function(b) { return b.name === selectedBot; });
       headerThreadName = 'peer:' + peerDisplayName(headerThreadName, hdrBot);
     }
     var closedWiki = isClosedWikiThread(threadId);
-    if (closedWiki) headerThreadName += ' (closed)';
+    if (closedWiki) headerThreadName = ${say("closed", "headerThreadName")};
     chatHeader.querySelector('.chat-title').textContent =
-      (selectedUsername || 'user') + ' \\u00b7 ' + selectedBot + ' \\u00b7 ' + headerThreadName;
+      (selectedUsername || ${say("someUser")}) + ' \\u00b7 ' + selectedBot + ' \\u00b7 ' + headerThreadName;
     document.getElementById('chatDescription').textContent = threadDesc;
     syncConnectorDropdown();
     renderAutoRespondPill(activeThread);
@@ -508,7 +515,7 @@ export function threadManagerScript(): string {
     // only once a read has named the wiki writable)
     chatInput.disabled = closedWiki;
     chatSend.disabled = closedWiki;
-    chatInput.placeholder = closedWiki ? wikiClosedNote(threadId) : 'Type a message...';
+    chatInput.placeholder = closedWiki ? wikiClosedNote(threadId) : ${say("placeholder")};
     // A wiki thread's page bar (wiki-thread-bar.ts); the message read fills in its title.
     renderWikiBar(threadId, null, false);
 
@@ -521,6 +528,7 @@ export function threadManagerScript(): string {
     var unsent = unsentMessages;
     unsentMessages = [];
     unsent.forEach(returnUnsent);
+    returnKeptSends(threadId);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of

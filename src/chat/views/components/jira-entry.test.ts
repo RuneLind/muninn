@@ -35,6 +35,8 @@ interface FetchCall {
 }
 
 interface Harness {
+  /** Each connector stamp: its arguments, and the POSTs before it. */
+  stamped: unknown[][];
   fetchCalls: FetchCall[];
   /** The markup currently standing where the picker panel is. */
   panelHtml: () => string | null;
@@ -172,6 +174,8 @@ async function harness(opts: {
     },
     wrapNode,
     msgNode,
+    stamped: [] as unknown[][],
+    posts: () => fetchCalls.filter((f) => f.method === "POST").length,
   };
 
   const prelude =
@@ -186,6 +190,7 @@ async function harness(opts: {
     "var jiraEntryVisible = ctx.pure.jiraEntryVisible;" +
     `var selectedBot = ${JSON.stringify(opts.selectedBot ?? "melosys")};` +
     `var activeThreadId = ${JSON.stringify(opts.activeThreadId === undefined ? "t-1" : opts.activeThreadId)};` +
+    "var selectedConnectorId = 'shown'; async function stampConnectorOnThread(...a){ ctx.stamped.push([...a, ctx.posts()]); }" +
     "function scrollToBottom(){}" +
     `function isWikiThread(){ return ${opts.wikiThread === true}; }`;
 
@@ -221,6 +226,7 @@ async function harness(opts: {
 
   return {
     fetchCalls,
+    stamped: ctx.stamped,
     seeded: () => seeded,
     seededThreads: () => seededThreads,
     panelHtml: () => panelHtml,
@@ -252,6 +258,8 @@ describe("the POST", () => {
     expect(post.url).toBe("/api/jira/draft/from-thread");
     expect(post.contentType).toBe("application/json");
     expect(post.body).toEqual({ threadId: "t-1", template: "bug", depth: "skisse" });
+    // As a send: a thread with no model of its own gets the one the menu shows, before the draft.
+    expect(h.stamped).toEqual([["t-1", "shown", true, 0]]);
   });
 });
 

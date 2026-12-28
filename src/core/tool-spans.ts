@@ -90,6 +90,9 @@ export async function attachToolSpans(
     // measurement. Stamped so the span row says so; the waterfall
     // renders no chip for it today.
     if (tool.unterminated) attrs.unterminated = true;
+    // Read by `/usage` (`src/db/usage-report.ts`) before the output's text.
+    if (tool.isError !== undefined) attrs.isError = tool.isError;
+    if (tool.offered !== undefined) attrs.offered = tool.offered;
     // Snapshot the trace env muninn intends MCP children to inherit, so a
     // missing searchTrace can be diagnosed against the current process'
     // configuration rather than guessed at. The actual adapter env may

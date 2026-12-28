@@ -23,3 +23,17 @@ export async function drawWithoutTheNet(context: BrowserContext): Promise<void> 
   await context.addInitScript(() => Object.defineProperty(HTMLScriptElement.prototype, "integrity", { set() {} }));
   await context.route(MERMAID_CDN_URL, (r) => r.fulfill({ body: DRAWS, contentType: "text/javascript", headers: { "access-control-allow-origin": "*" } }));
 }
+
+/** Another host with the same file. */
+const HOSTS = [MERMAID_CDN_URL, MERMAID_CDN_URL.replace("cdn.jsdelivr.net/npm/", "unpkg.com/")];
+let real: Promise<string> | undefined;
+/** For a test of how the real script draws: from the first of two hosts that answers. The page checks its hash as always. */
+export async function drawFromEitherHost(context: BrowserContext): Promise<void> {
+  real ??= Promise.any(HOSTS.map(async (url) => {
+    const r = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return r.text();
+  }));
+  const body = await real;
+  await context.route(MERMAID_CDN_URL, (r) => r.fulfill({ body, contentType: "text/javascript", headers: { "access-control-allow-origin": "*" } }));
+}

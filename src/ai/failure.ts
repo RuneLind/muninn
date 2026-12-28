@@ -21,6 +21,9 @@ const LIMIT_RE = /\byou['’]ve (?:hit|reached) your\b[^.·|]{0,100}(?:limit|bud
 const TOO_LONG_RE = /(?:prompt|input) is too long|maximum context|context_length_exceeded|exceed_context_size|exceeds? (?:the )?(?:available )?context|than the context|context length of only|than the maximum model length|token count.{0,100}(?:exceeds|only supports up to)|cannot truncate prompt|context window limit|the context refilled/i;
 const CUT_RE = /mid-response|partial response received/i;
 
+/** Claude Code on a 200 that is no message, an error object among them. */
+const NO_MESSAGE_RE = /^API Error: API returned an empty or malformed response \(HTTP 200\)/;
+
 /** Claude's `error` on an assistant message and Copilot's `errorType`. */
 const REASON_KINDS: Readonly<Record<string, FailureKind>> = {
   authentication_failed: "login", oauth_org_not_allowed: "login", account_on_hold: "login", verification_required: "login", cloud_credential_error: "login",
@@ -98,7 +101,7 @@ function resetTime(text: string): ResetTime | undefined {
 function failureOfCall(text: string, status?: number, reason?: string): Failure {
   const kind = kindOfCall(text, status, reason);
   const resets = kind === "limit" ? resetTime(text) : undefined;
-  return { kind, ...(resets ? { resets } : {}) };
+  return { kind, ...(resets ? { resets } : {}), ...(NO_MESSAGE_RE.test(text) ? { noMessage: true } : {}) };
 }
 
 /** For an HTTP error: from the message and the codes of its body, or from the

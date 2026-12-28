@@ -4351,10 +4351,7 @@ export function registerWikiToolRoutes(
       // embedding + warn if the model is unavailable).
       const embedding = await generateEmbedding(distilled.summary);
       if (!embedding) {
-        log.warn("Wiki remember: embedding returned null — saving without embedding", {
-          bot: bot.name,
-          summary: distilled.summary,
-        });
+        log.warn("Wiki remember: embedding returned null — saving without embedding", { bot: bot.name });
       }
 
       await saveMemory({
@@ -4373,12 +4370,7 @@ export function registerWikiToolRoutes(
         userId,
         metadata: { source: "wiki-remember", wiki: entry.name },
       });
-      log.info("Wiki remember: wiki={wiki} bot={bot} user={user} summary={summary}", {
-        wiki: entry.name,
-        bot: bot.name,
-        user: userId,
-        summary: distilled.summary,
-      });
+      log.info("Wiki remember: wiki={wiki} bot={bot} user={user}", { wiki: entry.name, bot: bot.name, user: userId });
 
       return c.json({ saved: true, summary: distilled.summary });
     } catch (err) {
