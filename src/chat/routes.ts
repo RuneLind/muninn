@@ -9,7 +9,7 @@ import { failureSentence } from "../ai/failure-text.ts";
 import { connectorCanRun } from "../ai/connector-availability.ts";
 import { botConnectorRuns, refuseConnector, refuseTurn } from "./connector-refusal.ts";
 import { refuseTypedText } from "./input-scan.ts";
-import { devRunFor, hasPanels, told } from "./told.ts";
+import { devRunFor, hasPanels, savedFor, told } from "./told.ts";
 import { renderChatPage } from "./views/page.ts";
 import { startThreadName } from "./views/components/start-question.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
@@ -1115,7 +1115,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const file = Bun.file(resolve(bot.dir, "reports", userId, `${issueKey}.md`));
     if (!(await file.exists())) return c.json({ error: "Report not found" }, 404);
     const content = await file.text();
-    return c.json({ content });
+    return c.json({ content: savedFor(sessionRole(c), content) });
   });
 
   // Check if a research report exists (lightweight)
@@ -1205,7 +1205,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const file = Bun.file(resolve(bot.dir, "specs", userId, `${issueKey}.md`));
     if (!(await file.exists())) return c.json({ error: "Spec not found" }, 404);
     const content = await file.text();
-    return c.json({ content });
+    return c.json({ content: savedFor(sessionRole(c), content) });
   });
 
   // Check if a domain spec exists (lightweight — gates downstream buttons)

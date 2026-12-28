@@ -3,6 +3,9 @@
  * choice, and a thread that has one from before says so. And what the chat routes tell a role `user`.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
@@ -13,6 +16,7 @@ import { birthDevRun, insertHandoff } from "../db/dev-runs.ts";
 import { createThread, getThreadById } from "../db/threads.ts";
 import { agentStatus } from "../observability/agent-status.ts";
 import { setupTestDb } from "../test/setup-db.ts";
+import { testTempDirSync } from "../test/temp-dir.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
 
@@ -104,6 +108,13 @@ describe("a connector that cannot run", () => {
     expect(await getDb()`SELECT id FROM messages WHERE thread_id = ${id}`).toHaveLength(0);
   });
 
+  test("the bot's own is the way out when no other runs", async () => {
+    await getDb()`DELETE FROM connectors WHERE connector_type = 'openai-compat'`;
+    const { id } = await createThread(USER, BOT, "old", undefined, ids["copilot-sdk"]);
+    const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER });
+    await refused(await send("user", "POST", `conversations/${conv.id}/messages`, { text: "Hei", threadId: id }));
+  });
+
   test("is not refused on a personal instance, where the login can be the CLI's", async () => {
     env({});
     const { id } = await createThread(USER, BOT, "loans");
@@ -114,11 +125,11 @@ describe("a connector that cannot run", () => {
 describe("a bot whose own model cannot run", () => {
   const dead = { ...bot, connector: "claude-cli" } as BotConfig;
   const says = (error: string) => [400, { error, code: "connector_unavailable" }];
-  const OTHERS = says("Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
+  const OTHERS = says("Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler, eller start en ny samtale der.");
   const NONE = says("Ingen av modellene kan brukes her. En administrator må rette det.");
-  const message = async (threadId: string) => {
+  const message = async (threadId: string, b = dead) => {
     const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER });
-    const res = await send("user", "POST", `conversations/${conv.id}/messages`, { text: "Hei", threadId }, dead);
+    const res = await send("user", "POST", `conversations/${conv.id}/messages`, { text: "Hei", threadId }, b);
     return [res.status, await res.json()];
   };
   const noOtherRuns = () => getDb()`DELETE FROM connectors WHERE connector_type = 'openai-compat'`;
@@ -134,6 +145,11 @@ describe("a bot whose own model cannot run", () => {
     const { id: old } = await createThread(USER, BOT, "old", undefined, ids["copilot-sdk"]);
     expect(await message(old)).toEqual(NONE);
     expect(await getDb()`SELECT id FROM messages`).toHaveLength(0);
+  });
+
+  test("one that names none has the CLI's", async () => {
+    const { id } = await createThread(USER, BOT, "loans");
+    expect(await message(id, { ...bot, connector: undefined } as BotConfig)).toEqual(OTHERS);
   });
 
   test("refuses a question from a wiki's first page, and makes no conversation", async () => {
@@ -207,6 +223,21 @@ test("role `user` hears on the page's stream that work goes on, and no model, to
   for (const part of ["request_progress", "the-model", "look_up", "Look up", "22"]) expect(admin).toContain(part);
 });
 
+test("role `user` whose page connects in the middle of a turn hears the phase, and nothing else", async () => {
+  const opening = async (role: "user" | "admin") => {
+    const id = agentStatus.startRequest(BOT, "calling_claude", "Kari", { userId: USER });
+    agentStatus.setForRequest(id, "calling_claude", "Look up");
+    const reader = (await app(role).request("/chat/events")).body!.getReader();
+    const text = new TextDecoder().decode((await reader.read()).value);
+    await reader.cancel();
+    agentStatus.clearRequest();
+    agentStatus.set("idle", undefined, undefined, { userId: USER });
+    return JSON.parse(/^data: (.*)$/m.exec(text)![1]!);
+  };
+  expect(await opening("user")).toEqual({ phase: "calling_claude" });
+  expect(await opening("admin")).toMatchObject({ phase: "calling_claude", detail: "Look up", username: "Kari" });
+});
+
 test("role `user` gets a thread with its model's name, and not its type or its model's id", async () => {
   const { id } = await createThread(USER, BOT, "loans", undefined, ids["openai-compat"]);
   const threads = async (role: "user" | "admin" | null) => {
@@ -224,13 +255,34 @@ test("role `user` gets a thread with its model's name, and not its type or its m
 test("role `user` gets the state of their research, and not its trace, its tokens or the agents' notes", async () => {
   const { id } = await createThread(USER, BOT, "research");
   const run = await birthDevRun({ botName: BOT, userId: USER, issueKey: "LIB-1", threadId: id, analysisTraceId: crypto.randomUUID() });
-  await insertHandoff({ runId: run.id, peerName: "peer", role: "build", correlationToken: "ct" });
+  await insertHandoff({ runId: run.id, peerName: "peer", role: "build", correlationToken: "ct", peerId: "p1" });
+  await getDb()`UPDATE dev_runs SET workplan_path = 'w', e2e_spec_path = 'e', spec_path = 's' WHERE id = ${run.id}`;
   await getDb()`INSERT INTO dev_run_events (run_id, peer_name, kind, text) VALUES (${run.id}, 'peer', 'discovery', 'a note')`;
   const read = async (role: "user" | "admin" | null) => (await app(role).request(`/chat/dev-run/by-thread/${id}`)).json();
   const told = await read("user");
-  expect(told).toMatchObject({ run: { id: run.id, status: run.status }, handoffs: [{ peerName: "peer", role: "build" }] });
-  expect(JSON.stringify(told)).not.toMatch(/analysisTraceId|correlationToken|lastMessage|a note/);
+  expect(told).toMatchObject({ run: { id: run.id, status: run.status, specPath: "s" }, handoffs: [{ peerName: "peer", role: "build" }] });
+  expect(JSON.stringify(told)).not.toMatch(/analysisTraceId|workplanPath|e2eSpecPath|peerId|correlationToken|lastMessage|a note/);
   for (const role of ["admin", null] as const) {
-    expect(await read(role)).toMatchObject({ run: { analysisTraceId: run.analysisTraceId }, handoffs: [{ correlationToken: "ct" }], events: [{ text: "a note" }] });
+    expect(await read(role)).toMatchObject({ run: { analysisTraceId: run.analysisTraceId, workplanPath: "w", e2eSpecPath: "e" }, handoffs: [{ correlationToken: "ct", peerId: "p1" }], events: [{ text: "a note" }] });
+  }
+});
+
+test("role `user` gets a saved report and spec without the trace in its front matter; the file keeps it", async () => {
+  const dir = testTempDirSync(join(tmpdir(), "muninn-saved-"));
+  try {
+    const file = "---\ntitle: Loans\nanalysis_trace_id: 11\ntags: a\n---\nanalysis_trace_id: in the text\n---\nanalysis_trace_id: after a line\n---\n";
+    const bare = "Text\n---\nanalysis_trace_id: 11\n---\n";
+    for (const kind of ["reports", "specs"]) {
+      for (const [key, text] of [["LIB-1", file], ["LIB-2", bare]] as const) {
+        await Bun.write(join(dir, kind, USER, `${key}.md`), text);
+        const read = async (role: "user" | "admin" | null) =>
+          ((await (await app(role, { ...bot, dir }).request(`/chat/${kind}/${BOT}/${USER}/${key}`)).json()) as { content: string }).content;
+        expect(await read("user")).toBe(text === file ? file.replace("analysis_trace_id: 11\n", "") : bare);
+        for (const role of ["admin", null] as const) expect(await read(role)).toBe(text);
+        expect(await Bun.file(join(dir, kind, USER, `${key}.md`)).text()).toBe(text);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

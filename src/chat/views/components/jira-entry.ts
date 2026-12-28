@@ -179,20 +179,24 @@ export function jiraEntryScript(): string {
     jiraEntryState.message = undefined;
     jiraEntryState.messageTone = undefined;
     renderJiraEntryPanel();
+    // Before the wait: a thread switch takes the state away.
+    var draft = JSON.stringify(jiraEntryDraftBody({
+      threadId: threadId,
+      template: jiraEntryState.template,
+      depth: jiraEntryState.depth,
+      extra: jiraEntryState.extra,
+    }));
 
     var status = 0;
     var body = null;
     try {
+      // As a send: a thread with no model of its own gets the one the menu shows.
+      if (selectedConnectorId) await stampConnectorOnThread(threadId, selectedConnectorId, true);
       var res = await authedFetch('/api/jira/draft/from-thread', {
         method: 'POST',
         // NOT optional: the route 415s anything else. See the module header.
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(jiraEntryDraftBody({
-          threadId: threadId,
-          template: jiraEntryState.template,
-          depth: jiraEntryState.depth,
-          extra: jiraEntryState.extra,
-        })),
+        body: draft,
       });
       status = res.status;
       try { body = await res.json(); } catch (e) { body = null; }

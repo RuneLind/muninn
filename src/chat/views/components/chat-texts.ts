@@ -133,8 +133,8 @@ export const CHAT_TEXTS = {
     nb: "Modellen {0} kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.",
   },
   botModelRefused: {
-    en: "The bot's own model cannot be used here. Choose another model in the chat, at the top of the list of threads.",
-    nb: "Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.",
+    en: "The bot's own model cannot be used here. Choose another model in the chat, at the top of the list of threads, or start a new thread there.",
+    nb: "Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler, eller start en ny samtale der.",
   },
   noModelRuns: {
     en: "None of the models can be used here. An administrator must fix it.",

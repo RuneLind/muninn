@@ -1268,8 +1268,6 @@ const chatScript = (plain: boolean) => `
       try { localStorage.setItem('muninn-chat-user-' + botName, userParam); } catch {}
     }
 
-    await selectBot(botName, threadParam || undefined);
-
     // A thread deep-linked from the wiki reader had its connector decided in that
     // popover — including "(bot default)", which is expressed as NO connector on
     // the thread. Register THAT THREAD as off-limits to the sidebar's remembered
@@ -1277,7 +1275,10 @@ const chatScript = (plain: boolean) => `
     // because the reader's follow-up messages in the same thread go through
     // sendMessage's stamp too (see connector-selector.ts for the accepted
     // fresh-tab limitation). Nothing global is set, so nothing can be stranded.
+    // Before the thread is opened: the menu reads it.
     if (params.get('src') === 'wiki' && threadParam) suppressConnectorStamp(threadParam);
+
+    await selectBot(botName, threadParam || undefined);
 
     if (threadParam) await sendPendingMessage(threadParam);
   }

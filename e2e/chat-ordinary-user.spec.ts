@@ -227,12 +227,25 @@ test("a bot whose own model cannot run: it cannot be chosen, and another model a
   await expect(page.locator("#connectorDropdown option:checked")).toHaveText("Standardmodell (kan ikke brukes her)");
   await expect(page.locator("#connectorDropdown option:checked")).toBeDisabled();
   await ask(page, ROOMS.question);
-  await expect(page.locator("#chatRefusal")).toHaveText("Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
+  await expect(page.locator("#chatRefusal")).toHaveText("Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler, eller start en ny samtale der.");
   // A new conversation starts on one that runs.
   await page.getByRole("button", { name: "+ Ny samtale" }).click();
   await expect(page.locator("#threadModalConnector option:checked")).toBeEnabled();
   await expect(page.locator('#threadModalConnector option[value=""]')).toBeDisabled();
   await page.getByRole("button", { name: "Avbryt" }).click();
+  await choose(page, { label: RUNS });
+  await page.locator("#chatInput").press("Enter");
+  await expect(page.locator(".msg-bot")).toContainText("A room is free");
+});
+
+test("a thread from the wiki's window has the bot's own model, which cannot run: the menu shows that one, and the kept one can be chosen", async ({ page }) => {
+  await sql!`INSERT INTO chat_preferences (user_id, bot_name, preferred_connector_id) SELECT ${USER}, ${DEAD_BOT}, id FROM connectors WHERE name = ${RUNS}`;
+  await page.addInitScript(() => localStorage.setItem("muninn-skip-extractions", "1"));
+  await page.goto(`${NAIS_BASE}/chat?bot=${DEAD_BOT}&user=${USER}&thread=${await newThread("fra wikien", null, DEAD_BOT)}&src=wiki`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  await expect(page.locator("#connectorDropdown option:checked")).toHaveText("Standardmodell (kan ikke brukes her)");
+  await ask(page, ROOMS.question);
+  await expect(page.locator("#chatRefusal")).toContainText("Standardmodellen kan ikke brukes her.");
   await choose(page, { label: RUNS });
   await page.locator("#chatInput").press("Enter");
   await expect(page.locator(".msg-bot")).toContainText("A room is free");

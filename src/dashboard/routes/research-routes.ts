@@ -14,11 +14,9 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { loadMcpConfig } from "../../ai/mcp-tool-caller.ts";
 import { chatState } from "../../chat/state.ts";
 import { loadChatConfig } from "../../chat/chat-config.ts";
-import { refuseConnector } from "../../chat/connector-refusal.ts";
 import { setPendingMessage } from "../../chat/pending-messages.ts";
 import { refuseTypedText, scanTypedText, type InputRefusal } from "../../chat/input-scan.ts";
 import type { ResearchTurn } from "../../research/answer.ts";
-import { getConnector } from "../../db/connectors.ts";
 import { createThread, findThreadByName, WikiThreadRefused, type Thread } from "../../db/threads.ts";
 import { birthDevRun } from "../../db/dev-runs.ts";
 import { isValidUuid } from "../routes/route-utils.ts";
@@ -362,8 +360,6 @@ export function registerResearchRoutes(
 
     // Validate connectorId if provided (chat page stamps connector on thread select)
     const connectorId = body.connectorId && isValidUuid(body.connectorId) ? body.connectorId : undefined;
-    const refusedModel = refuseConnector(c, connectorId ? await getConnector(connectorId) : null);
-    if (refusedModel) return refusedModel;
 
     // Create a dedicated thread for this research
     let thread: Thread;

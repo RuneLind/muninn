@@ -637,7 +637,8 @@ carrying the full message text of every turn, and `agent_runs` is
 regardless of which the page reads.
 
 The chat page consumes **`GET /chat/events`** instead: the same `?viewer=` guard,
-`agent_status` and `request_progress` and nothing else.
+`agent_status` and `request_progress` and nothing else; role `user` gets the
+phase of `agent_status` alone.
 
 ⚠️ **The operator consequence:** a `local` identity is role `user`, so on an
 authenticating instance this route is denied to EVERYONE, and the dashboard's

@@ -94,9 +94,9 @@ export function connectorSelectorScript(): string {
   // threads that already HAVE a connector — so a connector-less thread got stamped
   // with whatever the sidebar remembered, silently changing which model answered.
   //
-  // The registry lives HERE rather than at a call site because there are TWO
-  // stamping paths (handleDeepLink, then sendMessage right before each send);
-  // gating only the first leaves the seeded turn stamped anyway.
+  // The registry lives HERE rather than at a call site because there are THREE
+  // stamping paths (handleDeepLink, sendMessage right before each send, and a
+  // Jira draft); gating only the first leaves the seeded turn stamped anyway.
   //
   // It is keyed by THREAD and never released. A single boolean released after the
   // seeded turn protected exactly one message: the reader's SECOND message in the
@@ -183,7 +183,8 @@ export function connectorSelectorScript(): string {
     connectorSelector.style.display = 'none';
     if (isWikiThread(activeThreadId)) return;
 
-    // If active thread has its own connector, show that; otherwise show the sidebar selection
+    // What the thread runs on: its own connector, else the sidebar selection a send will stamp on it,
+    // or the bot's own where nothing is stamped.
     connectorDropdown.querySelectorAll('option[data-thread]').forEach(function(o) { o.remove(); });
     var threadConnId = '';
     var unlisted = false;
@@ -209,7 +210,7 @@ export function connectorSelectorScript(): string {
     if (threadConnId) {
       connectorDropdown.value = threadConnId;
     } else {
-      connectorDropdown.value = selectedConnectorId;
+      connectorDropdown.value = connectorStampSuppressedThreads[activeThreadId] ? '' : selectedConnectorId;
     }
   }
   `;

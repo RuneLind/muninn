@@ -1,14 +1,15 @@
 /**
  * The served /chat page (`src/test/chat-page.ts`) when an ordinary message meets a dead connection or an
  * error: its text comes back with a notice, unless the server has the message all the same. And the route,
- * when it gets a message twice.
+ * when it gets a message twice. And a question from the wiki's window whose model cannot run here.
  *
  * Its own process: it mocks the embedding module.
  */
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import { LOGIN_URL_HINT } from "../auth/zones.ts";
-import { switchThread } from "../db/threads.ts";
+import { createThread, getThreadById, switchThread } from "../db/threads.ts";
+import { setPendingMessage } from "./pending-messages.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
 import { BOT, USER, bot, modelTurns, openPage, openThread, plainThread, setupChatPage, sleep, stored, until, type Call, type Page, type PageOptions } from "../test/chat-page.ts";
@@ -593,12 +594,60 @@ describe("the page is loaded again before the message is sent", () => {
     const t = await plainThread();
     const page = await openThread(t.id, SKIP);
     page.holdAnswer = isSend;
+    page.holdFrame = () => true;
     page.send("Hello?");
     await until("the answer is held", () => page.heldAnswers.length === 1);
     await until("the turn", () => modelTurns.length === 1);
+    expect(JSON.stringify(page.session())).toContain("Hello?");
     const again = await openThread(t.id, { ...SKIP, session: page.session() });
     await until("the message is shown", () => again.bubbles().length > 0);
     await sleep(30);
     expect(state(again)).toEqual({ box: "", notice: "", said: ["Hello?"] });
+  });
+});
+
+describe("a question from the wiki's window, and a model that cannot run here", () => {
+  const profile = process.env.MUNINN_PROFILE;
+  let runs = "";
+  beforeEach(async () => {
+    process.env.MUNINN_PROFILE = "nais";
+    const [row] = await getDb()`INSERT INTO connectors (name, connector_type, model, base_url) VALUES ('Runs', 'openai-compat', 'm', ${bot.baseUrl!}) RETURNING id`;
+    runs = row!.id as string;
+  });
+  afterEach(() => {
+    bot.connector = "openai-compat";
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
+  });
+  /** As the wiki's window leaves it: a new thread, the question on its way, and the link to both. */
+  const fromWiki = async (connectorId?: string) => {
+    const { id } = await createThread(USER, BOT, "wiki question", undefined, connectorId);
+    setPendingMessage(id, "Hello?");
+    const page = await openPage({ ...SKIP, url: `http://localhost/chat?bot=${BOT}&thread=${id}&user=${USER}&src=wiki` });
+    await back(page);
+    return { id, page };
+  };
+  const menu = (page: Page) => page.$("#connectorDropdown") as unknown as HTMLSelectElement;
+  const chosen = (page: Page) => [...menu(page).options].find((o) => o.value === menu(page).value)!;
+
+  test("the picked one: the chat says so with the text in the box, and nothing is stored", async () => {
+    const [dead] = await getDb()`INSERT INTO connectors (name, connector_type) VALUES ('Dead', 'claude-cli') RETURNING id`;
+    const { id, page } = await fromWiki(dead!.id as string);
+    expect(state(page)).toEqual({ ...kept, notice: "Modellen Dead kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale." });
+    expect(chosen(page).textContent).toBe("Dead (cannot be used here)");
+    expect(await stored(id, "user")).toBe(0);
+  });
+
+  test("the bot's own, with another one kept for the bot: the menu shows the bot's own, and the other can be chosen", async () => {
+    bot.connector = "claude-cli";
+    await getDb()`INSERT INTO chat_preferences (user_id, bot_name, preferred_connector_id) VALUES (${USER}, ${BOT}, ${runs})`;
+    const { id, page } = await fromWiki();
+    expect([menu(page).value, chosen(page).textContent, chosen(page).disabled]).toEqual(["", "claude-cli \u00b7 m (cannot be used here)", true]);
+    expect(state(page)).toEqual({ ...kept, notice: "Standardmodellen kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler, eller start en ny samtale der." });
+    page.choose("#connectorDropdown", runs);
+    await until("the thread has it", async () => (await getThreadById(id))!.connectorId === runs);
+    page.send("Hello?");
+    await until("the turn", () => modelTurns.length === 1);
+    expect(state(page)).toMatchObject({ box: "", notice: "" });
   });
 });

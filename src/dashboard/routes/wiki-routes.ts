@@ -245,7 +245,6 @@ import { discoverAllBots, resolveWikiSynthesisBot, type BotConfig } from "../../
 import { discussWhoHere } from "../../wiki/discuss-engine.ts";
 import { chatState } from "../../chat/state.ts";
 import { loadChatConfig } from "../../chat/chat-config.ts";
-import { refuseConnector } from "../../chat/connector-refusal.ts";
 import {
   hasPendingMessage,
   setPendingMessage,
@@ -591,7 +590,7 @@ export interface AskChatDeps {
   getPreferredConnector: (userId: string, botName: string) => Promise<string | null>;
   /** One connector row — validates a posted `connectorId` before it reaches
    *  `createThread`'s FK. */
-  getConnector: (id: string) => Promise<{ id: string; name: string; connectorType: ConnectorType } | null>;
+  getConnector: (id: string) => Promise<{ id: string; connectorType: ConnectorType } | null>;
   /** The thread an `existingThreadId` names, so the route can verify it really
    *  belongs to the resolved user+bot before seeding a question onto it. */
   getThreadById: (
@@ -4704,8 +4703,6 @@ export function registerWikiToolRoutes(
       if (connectorId) {
         const row = await askChatDeps.getConnector(connectorId);
         if (!row) return c.json({ error: `Unknown connector "${connectorId}"` }, 400);
-        const refusedModel = refuseConnector(c, row);
-        if (refusedModel) return refusedModel;
         connectorType = row.connectorType;
       }
       const webSearch = capabilitiesForConnectorType(connectorType).supportsWebTools;
