@@ -909,6 +909,8 @@ test("words can be read under the pointer, on a row that is open or chosen, and 
     "/api/goals/u1": { goals: [{ title: "Repot the ferns", status: "active" }] },
     "/api/scheduled-tasks/u1": { tasks: [] },
     "/chat/threads/u1/harbour": { threads: [{ id: "t1", name: "peer:cranes", description: "Which cranes stand idle", connectorName: "quay", messageCount: 2, updatedAt: 1 }] },
+    "/chat/conversations/c1/messages": { messages: [] }, "/chat/preferences/u1/harbour": { connectorId: null }, "/chat/mcp-status/harbour": { servers: [] },
+    "/chat/context-usage/u1/harbour": { inputTokens: 48_200, outputTokens: 1_900, contextWindow: 200_000 }, "/chat/tool-usage/u1/harbour": { tools: [] },
   });
   await page.route((u) => u.pathname in benchmark, (r) => r.fulfill({ contentType: "text/html", body: benchmark[new URL(r.request().url()).pathname]! }));
   const faults: string[] = [];
