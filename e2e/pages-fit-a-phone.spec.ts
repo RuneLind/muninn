@@ -11,7 +11,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
-import { MESSAGE, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, words } from "./phone-fixture.ts";
+import { MESSAGE, NOW, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
 test.beforeAll(() => { drawn = drawnPages(); });
@@ -263,7 +263,6 @@ test("Agents, finished: a name that is cut on a wide screen has its whole text a
  */
 const CUT_ON_A_PHONE: Record<string, string[]> = {
   "a press opens the card, with all of it": [".dsc-title", ".dsc-why"],
-  "a press opens the row, with all its tags": [".md-row-meta .tag"],
   "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip", ".rp-wf-label", ".rp-wf-input"],
   "the coloured strip's names stand in the list under it": [".stt-strip-seg"],
   "an extract of a longer text one can open": [".similar-snippet", ".card .said", ".sum-sim-why", ".sv-head h2", ".tip-preview"],
@@ -511,6 +510,26 @@ test("Benchmark on a phone: each choice has the form's width, and a step's name 
   expect(await cut(page, ".lw-label")).toEqual([]);
   expect(await page.locator(".lw-row").evaluateAll((els) => els.every((e) => e.querySelector(".lw-label")!.getBoundingClientRect().bottom <= e.querySelector(".lw-bar-track")!.getBoundingClientRect().top))).toBe(true);
   expect(await page.locator(".live-metrics").evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length), "numbers beside each other").toBeGreaterThan(1);
+});
+
+test("the live benchmark: a step's time stands beside its bar, not on it, and inside the card", async ({ page }) => {
+  const at = (key: string, from: number, ms: number | null) => ({ id: key, parentId: key === "whole" ? null : "whole", name: key, kind: "span", status: "ok", startedAt: NOW - 754_000 + from, durationMs: ms, attributes: {} });
+  const spans = [at("whole", 0, 754_000), at("first", 0, 300), at("middle", 300_000, 900), at("half", 1_000, 380_000), at("last", 752_500, 1_500), at("runs", 600_000, null)];
+  await serve(page, { "/api/benchmark/cells/live/t1": { job: { traceId: "t1", status: "running", startedAt: NOW - 754_000, logs: [] }, spans } });
+  await open(page, { url: "/benchmark/cells/live/t1", rows: ".lw-row" });
+  for (const wider of [false, true]) {
+    if (wider) await page.addStyleTag({ content: "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
+    for (const width of [390, 1280]) {
+      await size(page, width);
+      const steps = await page.locator(".lw-row").evaluateAll((els) => els.map((e) => {
+        const range = document.createRange(), bar = e.querySelector(".lw-bar")!.getBoundingClientRect(), card = e.closest(".live-waterfall")!.getBoundingClientRect(), row = e.getBoundingClientRect();
+        range.selectNodeContents(e.querySelector(".lw-duration")!);
+        const text = range.getBoundingClientRect(), gap = text.left - bar.right;
+        return [range.toString(), gap >= 2 && gap <= 10 && text.top < bar.bottom && text.bottom > bar.top ? "beside" : `${Math.round(gap)} px from its bar`, text.right <= card.right && text.top >= row.top - 0.5 && text.bottom <= row.bottom + 0.5 ? "inside" : "outside"];
+      }));
+      expect(steps, `${width} px${wider ? ", wider letters" : ""}`).toEqual(["12m34s", "300ms", "900ms", "6m20s", "1.5s", "—"].map((time) => [time, "beside", "inside"]));
+    }
+  }
 });
 
 test("the filter buttons on Plans have small letters, and a chosen one is told apart", async ({ page }) => {

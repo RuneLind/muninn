@@ -291,8 +291,8 @@ export function memoryPanelScript(): string {
           '<div class="md-row-meta">' +
             '<span class="mg-scope-dot ' + escapeAttr(scope) + '" title="' + escapeAttr(scope) + '"></span>' +
             '<span>' + escapeHtml(scope) + '</span>' +
-            tags +
             '<span>' + timeAgo(m.createdAt) + '</span>' +
+            tags +
           '</div>' +
         '</div>' +
       '</div>';
@@ -311,8 +311,8 @@ export function memoryPanelScript(): string {
             '<span class="mg-goal-dot ' + escapeAttr(g.status) + '"></span>' +
             '<span>' + escapeHtml(g.status) + '</span>' +
             (dl ? '<span>' + dl + '</span>' : '') +
-            tags +
             '<span>' + timeAgo(g.createdAt) + '</span>' +
+            tags +
           '</div>' +
         '</div>' +
       '</div>';

@@ -705,6 +705,7 @@ export const BENCHMARK_STYLES = `
   }
   .lw-bar-track {
     position: relative;
+    margin-right: 56px; /* the time to the right of a bar that ends here */
     height: 14px;
     background: color-mix(in srgb, white 3%, transparent);
     border-radius: 3px;
@@ -722,15 +723,12 @@ export const BENCHMARK_STYLES = `
   .lw-bar.running { background: repeating-linear-gradient(45deg, var(--accent) 0 6px, color-mix(in srgb, var(--accent) 60%, transparent) 6px 12px); }
   .lw-duration {
     position: absolute;
-    right: 4px;
-    top: 50%;
-    transform: translateY(-50%);
+    left: calc(100% + 6px);
+    top: 0;
     font-size: 11px;
-    line-height: 12px;
-    padding: 0 4px;
-    border-radius: 2px;
-    background: var(--bg-panel);
-    color: var(--text-soft);
+    line-height: 14px;
+    white-space: nowrap;
+    color: var(--text-dim);
     font-family: 'SF Mono', 'Fira Code', monospace;
   }
   .lw-empty {

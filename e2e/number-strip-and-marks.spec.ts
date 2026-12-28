@@ -1114,21 +1114,58 @@ test("each part of a prompt has a title in its own colour, in every theme", asyn
   expect(faults).toEqual([]);
 });
 
-test("a memory's date is whole beside two long tags, and each tag has its whole name under the pointer", async ({ page }) => {
+test("on the lists of Status a date and a time stand on one line before the tags, a tag is whole unless it is longer than its row, and nothing leaves the row", async ({ page }) => {
   await statusRows(page);
-  await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/status#memories-goals");
   const row = page.locator("#mgMasterList .md-row").filter({ hasText: "north" });
   await expect(row.locator(".tag")).toHaveText(LONG);
-  for (const wider of [false, true]) {
-    if (wider) await page.addStyleTag({ content: WIDER });
-    expect(await row.evaluate((e) => {
-      const list = document.getElementById("mgMasterList")!.getBoundingClientRect(), date = e.querySelector(".md-row-meta > span:last-child")!, range = document.createRange();
-      range.selectNodeContents(date);
-      const text = range.getBoundingClientRect();
-      return { inside: text.right <= list.right && text.right <= e.getBoundingClientRect().right, oneLine: range.getClientRects().length === 1, dots: [...e.querySelectorAll(".tag")].map((t) => t.scrollWidth > t.clientWidth && getComputedStyle(t).textOverflow === "ellipsis") };
-    }), wider ? "wider letters" : "as it is").toEqual({ inside: true, oneLine: true, dots: [true, true] });
-  }
   expect(await row.locator(".tag").evaluateAll((all) => all.map((t) => t.getAttribute("title")))).toEqual(LONG);
   await expect(row.locator("b")).toHaveCount(0);
+  /** Rows of each list as the page draws them, and what is wrong with them. A script of the page's own would draw them
+   *  again, so both are done in one go. */
+  const measure = (list: string, rows: string) => page.evaluate(`((list) => {
+    const day = 864e5, at = Date.now() - 6e4, faults = [];
+    let dots = 0;
+    const tags = [["tide", "quay"], ["a crane that lifts nine lamps at one go", "the ferry that is late every other day!"], ["${"harbour-".repeat(12)}"], ["cranes", "a rather longer name"]];
+    list.innerHTML = ${rows};
+    for (const row of list.querySelectorAll(".md-row")) {
+      const meta = row.querySelector(".md-row-meta"), right = meta.getBoundingClientRect().right + 0.5;
+      const lines = (e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getClientRects().length; };
+      if (row.scrollWidth > row.clientWidth) faults.push("a row runs out");
+      if (row.querySelector(".tag ~ :not(.tag)")) faults.push("a date stands after the tags");
+      for (const e of meta.children) {
+        const text = "«" + e.textContent.slice(0, 40) + "»";
+        if (e.getBoundingClientRect().right > right) faults.push(text + " leaves its row");
+        const cut = e.scrollWidth > e.clientWidth && getComputedStyle(e).overflow !== "visible";
+        if (!e.matches(".tag")) { if (lines(e) > 1 || cut) faults.push(text + " is not whole on one line"); continue; }
+        if (!cut) continue;
+        dots++;
+        if (e.scrollWidth < meta.clientWidth - 2 || innerWidth <= 700 || getComputedStyle(e).textOverflow !== "ellipsis") faults.push(text + " is cut");
+      }
+    }
+    return { rows: list.children.length, faults, dots };
+  })(document.getElementById("${list}"))`) as Promise<{ rows: number; faults: string[]; dots: number }>;
+  const LISTS = [
+    ["memories-goals", "mgMasterList", 16, `tags.flatMap((tags, id) => [3, 40].flatMap((days) => [
+      renderMemoryRow({ id, scope: "personal", summary: "The crane by the quay", tags, createdAt: at - days * day }, false),
+      renderGoalRow({ id, status: "active", title: "Mend the lamp", tags, deadline: at + (days === 3 ? 1.5 : 2.5) * day, createdAt: at - days * day }, false)])).join("")`],
+    ["schedules-watchers", "atMasterList", 2, `renderAtTaskRow({ title: "Tide tables", taskType: "briefing", enabled: true, scheduleHour: 7, scheduleMinute: 5, scheduleDays: [1, 2, 3], nextRunAt: Date.now() + 6e5 }, 0, false)
+      + renderAtWatcherRow({ name: "Cranes", type: "consolidation-gardener", enabled: true, intervalMs: 49620000, lastRunAt: at - 3 * day }, 0, false)`],
+    ["users", "usersMasterList", 1, `(renderUsers([{ userId: "u1", username: "the-keeper-of-the-quay-".repeat(3), platform: "slack_assistant", messageCount: 123456, lastActive: at - 3 * day }]), list.innerHTML)`],
+  ] as const;
+  const faults: string[] = [];
+  for (const wider of [false, true]) {
+    if (wider) await page.addStyleTag({ content: WIDER });
+    for (const [tab, list, many, rows] of LISTS) {
+      await page.locator(`[data-tab="${tab}"]`).click();
+      for (const width of [320, 390, 1000, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        const is = await measure(list, rows), where = `${tab}, ${width} px${wider ? ", wider letters" : ""}`;
+        expect(is.rows, where).toBe(many);
+        faults.push(...is.faults.map((f) => `${where}: ${f}`));
+        if (width > 700 && list === "mgMasterList") expect(is.dots, `${where}: the tag longer than any row, on two memories and two goals`).toBeGreaterThanOrEqual(4);
+      }
+    }
+  }
+  expect(faults).toEqual([]);
 });

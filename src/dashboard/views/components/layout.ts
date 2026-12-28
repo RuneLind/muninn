@@ -197,19 +197,18 @@ export function layoutStyles(): string {
     }
     /* A goal that is over, a task that is paused. */
     .md-row.off .md-row-name { color: var(--text-dim); font-weight: 400; }
+    /* What has no room goes to the next line, whole. */
     .md-row-meta {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 2px 6px;
       margin-top: 2px;
       font-size: 11px;
       color: var(--text-faint);
     }
-    /* A row's tags share the room its date leaves. */
-    .md-row-meta .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    /* A time or a count stays on one line. */
-    :is(#usersMasterList, #atMasterList) .md-row-meta { flex-wrap: wrap; }
-    :is(#usersMasterList, #atMasterList) .md-row-meta > span { white-space: nowrap; }
+    /* Only a tag longer than the row is cut, and on a phone none. */
+    .md-row-meta .tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* User-specific row styles */
     .user-avatar {
@@ -344,6 +343,6 @@ export function layoutStyles(): string {
       .md-master { width: 100%; max-height: 300px; border-right: none; border-bottom: 1px solid var(--border-primary); }
       .md-detail { min-height: 400px; }
     }
-    ${wholeOnPhone(".md-row-name")}
+    ${wholeOnPhone(".md-row-name, .md-row-meta .tag")}
   `;
 }
