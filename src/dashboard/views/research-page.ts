@@ -209,6 +209,7 @@ export async function renderResearchPage(): Promise<string> {
       white-space: nowrap;
     }
     .source-row.uncited .source-title { color: var(--text-dim); }
+    .source-row.uncited .source-num { background: transparent; border: 1px dashed var(--border-secondary); color: var(--text-dim); font-weight: 400; } /* seen with forced colours too */
     .source-rel { flex-shrink: 0; font-size: 11px; color: var(--text-dim); }
     .source-wiki {
       flex-shrink: 0;
@@ -862,7 +863,7 @@ export async function renderResearchPage(): Promise<string> {
         var wikiLink = (c.wikiName && c.pageName)
           ? '<a class="source-wiki" href="/wiki?wiki=' + encodeURIComponent(c.wikiName) + '&page=' + encodeURIComponent(c.pageName) + '" onclick="event.stopPropagation()" title="Open in the wiki reader">📖 wiki</a>'
           : '';
-        return '<div class="source-row' + uncited + '" data-n="' + c.n + '">' +
+        return '<div class="source-row' + uncited + '"' + (uncited && ' title="Found, but not named in the answer"') + ' data-n="' + c.n + '">' +
           '<span class="source-num">' + c.n + '</span>' +
           '<span class="source-badge">' + esc(c.badge || '') + '</span>' +
           '<span class="source-title">' + esc(c.title || c.docId) + '</span>' +

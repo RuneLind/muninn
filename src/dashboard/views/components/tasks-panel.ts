@@ -7,6 +7,8 @@ export function tasksPanelStyles(): string {
     .task-badge.reminder { background: var(--tint-info); color: var(--ink-info); }
     .task-badge.briefing { background: var(--tint-magenta); color: var(--ink-magenta); }
     .task-badge.custom { background: var(--tint-warning); color: var(--ink-warning); }
+    /* A schedule that is off is grey, and with forced colours only this line says so. */
+    :is(.task-badge, .watcher-badge).disabled { outline: 1px dashed; outline-offset: -1px; }
   `;
 }
 

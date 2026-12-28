@@ -188,15 +188,16 @@ export function tracesPromptModalStyles(): string {
     .section-goals { border-color: rgba(251,191,36,0.2); }
     .section-goals .prompt-section-header { background: rgba(251,191,36,0.05); }
 
-    .section-tasks .prompt-section-title { color: var(--ink-cyan); }
+    /* Each part its own colour, in every theme: one between two inks where the inks are taken. */
+    .section-tasks .prompt-section-title { color: color-mix(in srgb, var(--ink-success) 50%, var(--ink-cyan)); }
     .section-tasks { border-color: rgba(45,212,191,0.2); }
     .section-tasks .prompt-section-header { background: rgba(45,212,191,0.05); }
 
-    .section-alerts .prompt-section-title { color: var(--ink-warning); }
+    .section-alerts .prompt-section-title { color: var(--ink-tool); }
     .section-alerts { border-color: rgba(245,158,11,0.2); }
     .section-alerts .prompt-section-header { background: rgba(245,158,11,0.05); }
 
-    .section-knowledge .prompt-section-title { color: var(--accent-light); }
+    .section-knowledge .prompt-section-title { color: color-mix(in srgb, var(--ink-info) 50%, var(--ink-magenta)); }
     .section-knowledge { border-color: rgba(139,92,246,0.2); }
     .section-knowledge .prompt-section-header { background: rgba(139,92,246,0.05); }
 

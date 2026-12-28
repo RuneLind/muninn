@@ -54,7 +54,8 @@ export async function renderLogsPage(): Promise<string> {
     .level-pill[data-level="error"] { background: color-mix(in srgb, var(--status-error) 15%, transparent); color: var(--ink-error); border-color: color-mix(in srgb, var(--status-error) 30%, transparent); }
     .level-pill[data-level="debug"] { background: color-mix(in srgb, var(--status-cyan) 15%, transparent); color: var(--ink-cyan); border-color: color-mix(in srgb, var(--status-cyan) 30%, transparent); }
     .level-pill[data-level="fatal"] { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); border-color: color-mix(in srgb, var(--status-magenta) 30%, transparent); }
-    .level-pill:not(.active) { background: transparent; color: var(--text-muted); border-color: var(--border-secondary); }
+    /* Off is a broken line too: forced colours take the ground and the colour away. */
+    .level-pill:not(.active) { background: transparent; color: var(--text-muted); border: 1px dashed var(--border-secondary); }
 
     .filter-count { color: var(--text-faint); font-size: 12px; white-space: nowrap; }
 

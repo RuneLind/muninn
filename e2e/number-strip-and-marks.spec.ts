@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { colorParser, paintedMeasure, token } from "./contrast.ts";
-import { benchmarkPages, openRun, serve, step } from "./phone-fixture.ts";
+import { benchmarkPages, id, openRun, serve, step } from "./phone-fixture.ts";
 
 /**
  * The number strip, the marks, the page titles and how well the words can be read, as a browser draws them. A
@@ -828,6 +828,150 @@ test("words can be read under the pointer, on a row that is open or chosen, and 
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await open?.(page);
     faults.push(...await faint(page, control));
+  }
+  expect(faults).toEqual([]);
+});
+
+test("what is off, over or not used can be told from what is not, with forced colours too", async ({ page }) => {
+  await serve(page);
+  const box = (html: string) => `(() => { document.getElementById("probe")?.remove(); document.body.insertAdjacentHTML("beforeend", '<div id="probe" style="position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 400px; padding: 8px; background: var(--bg-panel)"></div>'); document.getElementById("probe").innerHTML = ${html}; })()`;
+  const probe = "#probe", row = { id: "t1", title: "Water the ferns", name: "ferns", taskType: "reminder", type: "news", scheduleHour: 7, scheduleMinute: 0, intervalMs: 36e5, userId: "u1", config: {} };
+  /** The page, what is looked at, and the script that puts it on, or off: `ON` in it is true or false. */
+  const states: [url: string, what: string, script: string][] = [
+    ["/logs", ".level-pills", `document.querySelectorAll(".level-pill").forEach((e) => { if (e.classList.contains("active") !== ON) e.click(); })`],
+    ["/graph", ".cat-chip >> nth=0", `{ const chip = document.querySelector(".cat-chip"); if (chip.classList.contains("active") !== ON) chip.click(); }`],
+    ["/research", probe, box(`sourcesHtml([{ n: 1, title: "Tide tables", badge: "Harbour", relevance: 0.5 }, { n: 2, title: "Cranes", badge: "Harbour" }], [ON ? 1 : 2]).split('<div class="source-row').slice(0, 2).join('<div class="source-row')`)],
+    ["/status", probe, box(`renderAtTaskRow({ ...${JSON.stringify(row)}, enabled: ON }, 0, false)`)],
+    ["/status", probe, box(`renderAtWatcherRow({ ...${JSON.stringify(row)}, enabled: ON }, 0, false)`)],
+    ["/status", probe, box(`renderGoalRow({ ...${JSON.stringify(row)}, status: ON ? "active" : "completed", createdAt: 0 }, false)`)],
+    ["/agents", probe, box(`runCardHtml({ requestId: "r1", kind: "watcher", name: "ferns", phase: "running_task", startedAt: Date.now(), completed: !ON })`)],
+    // Queued cannot be pressed, Saved can. With one word on both, only the look says so.
+    ["/summaries/discover", probe, box(`'<button class="dsc-btn dsc-done"' + (ON ? "" : ' aria-disabled="true"') + ">word</button>"`)],
+  ];
+  const same: string[] = [];
+  let at = "";
+  for (const [url, what, script] of states) {
+    if (url !== at) {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      // In these letters 500 is as thin as 400, as on other machines: a name's weight alone tells nothing there.
+      await page.addStyleTag({ content: WIDER });
+    }
+    at = url;
+    await page.locator(what.replace(probe, "body")).waitFor();
+    for (const forcedColors of ["none", "active"] as const) {
+      await page.emulateMedia({ forcedColors });
+      const look = async (on: boolean) => {
+        await page.evaluate(script.replaceAll("ON", String(on)));
+        return (await page.locator(what).screenshot({ animations: "disabled" })).toString("base64");
+      };
+      const [on, off] = [await look(true), await look(false)];
+      if (forcedColors === "active") expect(await look(true), `${url}: one state always looks the same`).toBe(on);
+      if (on === off) same.push(`${url}, ${script.match(/render\w+|\w+Html/)?.[0] ?? what}, forced colours ${forcedColors}`);
+    }
+  }
+  expect(same).toEqual([]);
+});
+
+test("on /graph every category has its colour, on its chip, on its mark and see-through on the drawing", async ({ page }) => {
+  // «ai» is on the page's list of colours, the harbour's are not. The last page is in no cluster, so it has one mark.
+  const nodes = ["ai", "harbour/cranes", "harbour/tides"].map((category, i) => ({ id: `d${i}`, title: `A page about ${category}`, category, community: [0, 1, -1][i] }));
+  await serve(page, { "/api/graph/similarity": { nodes, edges: [{ source: "d0", target: "d1", similarity: 0.8 }], communities: [{ id: 0, name: "Ferries", size: 2 }, { id: 1, name: "Quays", size: 2 }], stats: {} } });
+  // In place of the library: what the page gives it, to call the drawing and the press on a page here.
+  await page.addInitScript(() => {
+    const given: Record<string, unknown> = { graphData: { nodes: [], links: [] } };
+    const graph: object = new Proxy({}, { get: (_, name: string) => (...values: unknown[]) => (values.length ? ((given[name] = values[0]), graph) : given[name]) });
+    Object.assign(window, { given, ForceGraph: () => () => graph });
+  });
+  await page.goto("/graph");
+  const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
+  const faults: string[] = [];
+  for (const mode of ["category", "community"]) {
+    await page.locator(`#mode-${mode}`).click();
+    await expect(page.locator(".cat-chip"), mode).toHaveCount(mode === "category" ? 3 : 2);
+    faults.push(...await page.evaluate(([mode, themes, parse, contrast]) => {
+      const { given } = window as unknown as { given: { graphData: { nodes: { id: string; community: number }[] }; onNodeClick: (n: object) => void; onNodeHover: (n: object) => void; nodeCanvasObject: (n: object, g: object, scale: number) => void } };
+      const faults: string[] = [], root = document.documentElement, still = document.createElement("style");
+      still.textContent = "* { transition: none !important; }";
+      document.body.append(still);
+      const marks = [...document.querySelectorAll<HTMLElement>(".cat-chip")];
+      for (const n of given.graphData.nodes) {
+        given.onNodeClick(n);
+        const seen = [...document.querySelectorAll<HTMLElement>("#detail-content .cat-badge")];
+        if (seen.length !== (n.community < 0 ? 1 : 2)) faults.push(`${n.id}: ${seen.length} marks`);
+        // The next page takes its place: kept beside it, in a box like its own.
+        seen.forEach((e) => { const kept = document.getElementById("detail-panel")!.appendChild(document.createElement("div")); kept.className = "meta"; kept.append(e); marks.push(e); });
+      }
+      for (const [theme, palette] of themes) {
+        root.dataset.theme = theme;
+        if (palette) root.dataset.palette = palette;
+        else delete root.dataset.palette;
+        for (const e of marks) {
+          const s = getComputedStyle(e), [r, g, b, a] = parse(s.backgroundColor), fault = (what: string) => faults.push(`${mode}, ${theme} ${palette}: ${e.className} «${e.textContent}» ${what}`);
+          if (!(a > 0.1 && a < 0.2) || Math.max(r, g, b) - Math.min(r, g, b) < 60) fault(`has the ground ${s.backgroundColor}`);
+          if (parse(s.borderTopColor).slice(0, 3).join() !== [r, g, b].join()) fault(`has the line ${s.borderTopColor}`);
+          if (!(contrast(e, true, false) >= 4.5)) fault(`has ${contrast(e, true, false).toFixed(2)}`);
+        }
+      }
+      document.querySelectorAll(".detail-panel > .meta").forEach((e) => e.remove());
+      document.getElementById("detail-close")!.click();
+      // With the pointer on one page the others are see-through, each in its own colour.
+      const drawn = (n: object) => {
+        const g = document.createElement("canvas").getContext("2d")!, seen: string[] = [];
+        g.fill = () => void seen.push(String(g.fillStyle));
+        given.nodeCanvasObject(n, g, 0.1);
+        return seen[0]!;
+      };
+      for (const n of given.graphData.nodes) {
+        given.onNodeHover(n);
+        const full = parse(drawn(n));
+        given.onNodeHover({});
+        const pale = parse(drawn(n));
+        if (full[3] !== 1 || pale.slice(0, 3).join() !== full.slice(0, 3).join() || !(pale[3] > 0.1 && pale[3] < 0.15)) faults.push(`${mode}, ${n.id} on the drawing: ${full}, and set aside ${pale}`);
+      }
+      return faults;
+    }, [mode, THEMES, parse, contrast] as const));
+  }
+  expect(faults).toEqual([]);
+});
+
+test("each part of a prompt has a title in its own colour, in every theme", async ({ page }) => {
+  const system = ["You look after the harbour.", "You are currently talking to: Ada", "## Verktøyrestriksjoner", "Your memories about this user:", "Shared team knowledge:", "User's active goals:", "User's scheduled tasks:",
+    "Recent proactive messages sent to user (last 24h):", "Relevant company knowledge (from Notion):", "## Slack Channel Posting", "## Channel Context"].join("\n\nthe tide\n\n");
+  const prompt = { systemPrompt: system, userPrompt: "<conversation_history>\nUser: When is it high?\n</conversation_history>\n\nAnd now?" };
+  await serve(page, { [`/api/prompts/${id(1)}`]: prompt });
+  await page.goto(`/traces#${id(1)}/prompt`);
+  const [contrast, seen] = [await paintedMeasure(page), {} as Record<string, Record<string, string>>];
+  const faults: string[] = [];
+  for (const tab of ["user", "system"]) {
+    await page.locator(tab === "user" ? "#tabUser" : "#tabSystem").click();
+    await expect(page.locator(".prompt-section-title").first()).toBeVisible();
+    const titles = await page.evaluate(([themes, contrast]) => themes.map(([theme, palette]) => {
+      const root = document.documentElement;
+      root.dataset.theme = theme;
+      if (palette) root.dataset.palette = palette;
+      else delete root.dataset.palette;
+      return [`${theme} ${palette}`, [...document.querySelectorAll<HTMLElement>(".prompt-section-title")].map((e) => {
+        const ratio = contrast(e, true, false), own = getComputedStyle(e).color;
+        e.style.color = `oklab(from ${own} l a b)`; // the numbers of how far apart two colours look
+        const looks = getComputedStyle(e).color;
+        e.style.color = "";
+        return [e.textContent!.trim(), looks, ratio] as const;
+      })] as const;
+    }), [THEMES, contrast] as const);
+    for (const [theme, all] of titles) for (const [name, looks, ratio] of all) {
+      (seen[theme] ??= {})[name] = looks;
+      if (!(ratio >= 4.5)) faults.push(`${theme}: «${name}» has ${ratio.toFixed(2)}`);
+    }
+  }
+  /** Two kinds of memories, and two parts that come from Slack: one colour for both, as it always was. */
+  const PAIRS = ["Personal Memories and Shared Memories", "Slack Posting and Channel Context"];
+  for (const [theme, titles] of Object.entries(seen)) {
+    const all = Object.entries(titles).map(([name, looks]) => [name, looks.match(/-?[\d.]+/g)!.map(Number)] as const);
+    expect(all.map(([name]) => name), theme).toEqual(["Conversation History", "Persona", "User Identity", "Tool Restrictions", "Personal Memories", "Shared Memories", "Goals", "Scheduled Tasks", "Alerts", "Knowledge", "Slack Posting", "Channel Context"]);
+    all.forEach(([name, a], i) => all.slice(i + 1).forEach(([other, b]) => {
+      const far = Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+      if (PAIRS.includes(`${name} and ${other}`) ? far !== 0 : far < 0.05) faults.push(`${theme}: «${name}» and «${other}» are ${far.toFixed(3)} apart`);
+    }));
   }
   expect(faults).toEqual([]);
 });

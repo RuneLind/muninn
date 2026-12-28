@@ -91,6 +91,7 @@ export function discoverPageStyles(): string {
     .dsc-btn.dsc-primary:hover:not([disabled], [aria-disabled="true"]) { background: var(--accent-hover); border-color: var(--accent-hover); }
     .dsc-btn.dsc-done { color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); border-color: var(--status-success); background: transparent; }
     .dsc-btn[disabled], .dsc-btn[aria-disabled="true"] { cursor: default; }
+    .dsc-btn.dsc-done[aria-disabled="true"] { border-style: dashed; } /* Queued, which cannot be pressed, beside Saved, which can */
     .dsc-btn:is([disabled], [aria-disabled="true"]):not(.dsc-done) { opacity: .75; }
 
     .dsc-drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; }
