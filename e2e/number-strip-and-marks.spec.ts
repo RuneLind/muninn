@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { COMPONENT_NAMES } from "../src/format/component-spec.ts";
 import { ANSWER } from "./answer-fixture.ts";
-import { colorParser, paintedMeasure, token } from "./contrast.ts";
-import { drawnPages, id, openRun, serve, step } from "./phone-fixture.ts";
+import { colorParser, faint, paintedMeasure, THEMES, token } from "./contrast.ts";
+import { drawnPages, id, NOW, openRun, serve, step } from "./phone-fixture.ts";
 
 /**
  * The number strip, the marks, the page titles and how well the words can be read, as a browser draws them. A
@@ -282,7 +281,6 @@ const MARKS: Record<string, Record<string, Family>> = {
 for (const [url, families] of Object.entries(MARKS)) {
   test(`${url}: its marks have one shape, each its own colour, and can be read in every theme and on paper`, async ({ page }) => {
     await page.goto(url);
-    const themes = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
     const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
     const handle = await page.evaluateHandle(([families, everywhere, themes, parse, contrast, GREY, SOLID, OLDER, TINTED]) => {
       const faults: string[] = [], root = document.documentElement, body = document.createElement("div");
@@ -364,7 +362,7 @@ for (const [url, families] of Object.entries(MARKS)) {
       }
       for (const { base, name } of marks) for (const [list, on] of [[OLDER, name], [TINTED, `${base} ${name}`]] as const) if (list.includes(on) && !needed.has(on)) faults.push(`${on} needs its place on the list no longer`);
       return { faults, paper: marks.map(({ base, name, mark, ink }) => ({ name: `${base} ${name}`, mark, keeps: ink === SOLID ? "exact" : "economy" })) };
-    }, [families, Object.keys(SHARED), themes, parse, contrast, GREY, SOLID, OLDER, TINTED] as const);
+    }, [families, Object.keys(SHARED), THEMES, parse, contrast, GREY, SOLID, OLDER, TINTED] as const);
     expect(await handle.evaluate((h) => h.faults)).toEqual([]);
     // A browser prints without grounds, and in a light theme the word of a solid mark is as pale as paper.
     // It darkens the pale words of a dark theme by itself, but not where the ground is kept.
@@ -482,7 +480,7 @@ test("the chosen bot is told apart in every theme, and the tabs have their air",
       const ratio = contrast(edge, false, true);
       return ratio >= 3 && parse(others.borderTopColor)[3] === 0 && parse(others.backgroundColor)[3] === 0 ? [] : [`${theme} ${palette}: ${ratio.toFixed(2)}, the other ${others.borderTopColor}`];
     });
-  }, [[["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])], parse, contrast] as const);
+  }, [THEMES, parse, contrast] as const);
   expect(faults).toEqual([]);
 
   const air = () => page.evaluate(() => document.querySelector(".section-tab")!.getBoundingClientRect().top - document.querySelector(".section-tabs")!.getBoundingClientRect().top);
@@ -546,94 +544,6 @@ const letters = (page: Page) => page.evaluate(() => [...document.querySelectorAl
   const right = e.matches("h3:not(.connectors-toolbar h3, .detail-header h3)") ? size === 14 && s.fontWeight === "600" : size >= 12;
   return right && s.textTransform === "none" ? [] : [`${location.pathname} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.fontWeight}, ${s.textTransform}`];
 }));
-
-const THEMES = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
-/** The words to be seen now that have less than 4.5 to 1 on what is painted behind them, in the four themes: as they
- *  stand, with the pointer on each of them, and the hint in each empty field. White on the accent and the M in the menu are
- *  the brand's. With `control` also every control the page's style sheet changes under the pointer, there or not:
- *  one is made from each rule, on the three grounds a page has, and `control` has to be among them.
- *  Not seen: a rule for `:focus`, and a word on a picture or a gradient. */
-async function faint(page: Page, control?: string): Promise<string[]> {
-  const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
-  return page.evaluate(([themes, parse, contrast, control]) => {
-    const root = document.documentElement, was = [root.dataset.theme, root.dataset.palette], still = document.createElement("style"), accent = document.createElement("i"), made = document.createElement("div");
-    // A step's time on /traces is in its bar and stands beside it: without the bar's ground it is measured where it is read.
-    still.textContent = "* { transition: none !important; animation: none !important; } .waterfall-bar { background-color: transparent !important; } :where([data-made] :is(button, a)) { color: inherit; background: none; }";
-    made.dataset.made = "";
-    accent.style.cssText = "color: var(--on-accent); background: var(--accent)";
-    // In the page's own box: on some pages it is the one that names the colours.
-    (document.querySelector(".pb, .ja") ?? document.body).append(still, accent, made);
-    const all = (list: CSSRuleList): CSSStyleRule[] => [...list].flatMap((r) => (r instanceof CSSStyleRule ? [r] : r instanceof CSSMediaRule && matchMedia(r.conditionText).matches ? all(r.cssRules) : []));
-    const rules = [...document.styleSheets].flatMap((sheet) => all(sheet.cssRules)), pointed = rules.map((r) => [r, r.selectorText] as const).filter(([, s]) => /:(hover|active)\b/.test(s));
-    /** A class nobody has weighs as much as `:hover` does, so every element is under the pointer at once, and the same rule wins. */
-    const point = (on: boolean) => pointed.forEach(([r, s]) => (r.selectorText = on ? s.replace(/:(hover|active)\b/g, ":not(.nobody)") : s));
-    const above = (e: Element): Element[] => (e.parentElement && e !== made ? [e, ...above(e.parentElement)] : [e]);
-    const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    const same = (a: string, b: string) => parse(a).join() === parse(b).join();
-    const faults: string[] = [];
-    const measure = (state: string, words: Element[], fields: HTMLInputElement[] = []) => themes.forEach(([theme, palette]) => {
-      root.dataset.theme = theme;
-      if (palette) root.dataset.palette = palette;
-      else delete root.dataset.palette;
-      const brand = getComputedStyle(accent), usual = Math.min(4.5, contrast(accent, true, false));
-      const fault = (e: Element, text: string, what: string) => faults.push(`${location.pathname}${location.hash}, ${theme} ${palette}${state}: ${e.localName}.${e.className} «${text.trim().slice(0, 30)}» ${what}`);
-      for (const e of words) {
-        const ratio = contrast(e, true, false), s = getComputedStyle(e), least = same(s.color, brand.color) && same(s.backgroundColor, brand.backgroundColor) ? usual : 4.5;
-        if (!(ratio >= least)) fault(e, e.textContent!, ratio.toFixed(2));
-        if (above(e).some((x) => getComputedStyle(x).filter !== "none")) fault(e, e.textContent!, "is under a filter, which this cannot measure");
-      }
-      for (const e of fields) {
-        const { color, opacity } = getComputedStyle(e, "::placeholder"), own = e.style.cssText;
-        e.style.setProperty("color", `color-mix(in srgb, ${color} ${Number(opacity) * 100}%, transparent)`, "important");
-        const ratio = contrast(e, true, false);
-        e.style.cssText = own;
-        if (!(ratio >= 4.5)) fault(e, e.placeholder, `${ratio.toFixed(2)}, its hint`);
-      }
-    });
-    for (const on of [false, true]) {
-      point(on);
-      const words = [...document.querySelectorAll("body *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(n.textContent!))
-        && seen(e) && !e.closest("svg, option, script, style, :disabled, header h1 span") && e.getBoundingClientRect().width > 1);
-      measure(on ? ", under the pointer" : "", words, on ? [] : [...document.querySelectorAll<HTMLInputElement>("input, textarea")].filter((e) => e.placeholder && !e.value && !e.disabled && seen(e)));
-    }
-    if (control) {
-      const looks = (e: Element) => above(e).map((x) => { const s = getComputedStyle(x); return [s.color, s.backgroundColor, s.backgroundImage, s.boxShadow, s.borderColor, s.opacity, s.filter]; }).join();
-      const controls = new Map<string, Element>();
-      point(false);
-      for (const r of rules) for (const selector of r.selectorText.split(/,(?![^(]*\))/).map((x) => x.trim())) {
-        // What a rule asks for beyond names, tags and attributes goes. Left out: a bar and a sign, which are no words, events that
-        // are dimmed on purpose, and what `src/format` draws for the wiki too.
-        const parts = selector.replace(/:is\(([^,()]*)([^()]|\([^()]*\))*\)/g, "$1").replace(/:(not|has)\((\([^()]*\)|[^()])*\)|:[\w-]+|\s*[>+~]\s*(?=\S)/g, (x) => (x.startsWith(":") ? "" : " ")).trim();
-        if (!parts || controls.has(parts) || /:|[()]|^(html|body)\b|(^| )(input|select|textarea|svg|text|path|circle|rect|img)(?![\w-])|overview-bar|msg-feedback|feed-dim|fc-chip|diagram-expand/.test(parts)) continue;
-        let at: Element = made;
-        for (const part of parts.split(/\s+/)) {
-          const e = document.createElement(/^[a-z][\w-]*/i.exec(part)?.[0] ?? "div");
-          for (const [, name] of part.matchAll(/\.([\w-]+)/g)) e.classList.add(name!);
-          for (const [, name, , value] of part.matchAll(/\[([\w-]+)([*^$~|]?=)?"?([^"\]]*)"?\]/g)) e.setAttribute(name!, value!);
-          at.append(e);
-          at = e;
-        }
-        at.append("word");
-        controls.set(parts, at);
-      }
-      // What shows only while its row is pointed at is shown.
-      for (const e of controls.values()) for (const x of above(e) as HTMLElement[]) if (getComputedStyle(x).opacity === "0") x.style.cssText = "opacity: 1; pointer-events: auto";
-      const before = new Map([...controls].map(([name, e]) => [name, looks(e)]));
-      point(true);
-      const changed = [...controls].filter(([name, e]) => looks(e) !== before.get(name) && seen(e) && getComputedStyle(e).pointerEvents !== "none" && !e.closest("[disabled], [aria-disabled]"));
-      if (!changed.some(([name]) => name === control)) faults.push(`${location.pathname}: ${control} is not among the ${changed.length} controls that change under the pointer`);
-      for (const ground of ["--bg-page", "--bg-panel", "--bg-surface"]) {
-        made.style.background = `var(${ground})`;
-        measure(`, under the pointer, on ${ground}`, changed.map(([, e]) => e));
-      }
-    }
-    point(false);
-    [root.dataset.theme, root.dataset.palette] = was as [string, string];
-    for (const name of ["theme", "palette"]) if (root.dataset[name] === "undefined") delete root.dataset[name];
-    for (const e of [still, accent, made]) e.remove();
-    return faults;
-  }, [THEMES, parse, contrast, control] as const);
-}
 
 const RUN = "5f0a1c1e-0000-4000-8000-0000000000fe";
 /** What opens the parts of a page that are closed or empty at first. */
@@ -705,12 +615,12 @@ test("a page's title has one size and is whole on a small phone, and its labels,
     if (says[url]) expect(await page.locator(".pghdr-title, .pghdr-lead").allTextContents()).toEqual(says[url]);
     await OPENED[url]?.(page);
     if (!/summaries|jira|issues/.test(url)) faults.push(...await letters(page));
-    if (!/issues/.test(url)) faults.push(...await faint(page));
+    if (OPENED[url]) faults.push(...await faint(page)); // The pages as they open: `pages-fit-a-phone.spec.ts`.
   }
   await page.goto("/status");
   for (const tab of await page.locator("[data-tab]:visible").all()) {
     await tab.click();
-    faults.push(...await letters(page), ...await faint(page));
+    faults.push(...await letters(page));
   }
   await page.locator('[data-tab="connectors"]').click();
   await page.locator(".connector-add-btn").click();
@@ -874,6 +784,11 @@ const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unk
   ["/summaries", ".sum-links-btn.primary", async (page) => {
     await page.locator("#pasteToggleBtn").click();
     await expect(page.locator(".submit-form button")).toBeVisible();
+    // An opened summary, chosen in the list beside it: there a badge has the darkest ground.
+    await page.locator('.section-tab[data-tab="shelf"]').click();
+    await page.locator('.recent-item:has([data-source="youtube"])').click();
+    await expect(page.locator('.sum-latest-row.current .source-badge[data-source="youtube"]')).toBeVisible();
+    await expect(page.locator(".sum-col-main")).toContainText("One more line.");
   }],
   ["/summaries/discover", ".dsc-btn.dsc-primary", (page) => page.locator(".dsc-page").evaluate((e) => e.insertAdjacentHTML("beforeend",
     '<div class="dsc-card"><button class="dsc-btn dsc-primary">Summarize</button><button class="dsc-btn dsc-done" aria-disabled="true">Queued</button></div>'))],
@@ -911,13 +826,16 @@ test("words can be read under the pointer, on a row that is open or chosen, and 
     "/chat/threads/u1/harbour": { threads: [{ id: "t1", name: "peer:cranes", description: "Which cranes stand idle", connectorName: "quay", messageCount: 2, updatedAt: 1 }] },
     "/chat/conversations/c1/messages": { messages: [] }, "/chat/preferences/u1/harbour": { connectorId: null }, "/chat/mcp-status/harbour": { servers: [] },
     "/chat/context-usage/u1/harbour": { inputTokens: 48_200, outputTokens: 1_900, contextWindow: 200_000 }, "/chat/tool-usage/u1/harbour": { tools: [] },
+    // Of today: the list beside an opened summary begins with the last 14 days.
+    "/api/summaries/documents": { documents: ["youtube", "x-article"].map((source) => ({ id: `ai/harbour/Tides, ${source}.md`, source, date: new Date(NOW).toISOString().slice(0, 10), url: "https://example.com/1" })) },
+    "/api/summaries/same-story": { results: [] }, "/api/summaries/doc-context": { proposals: [] }, "/api/youtube/similar": { results: [] },
   });
   await page.route((u) => u.pathname in benchmark, (r) => r.fulfill({ contentType: "text/html", body: benchmark[new URL(r.request().url()).pathname]! }));
   const faults: string[] = [];
   for (const [url, control, open] of POINTED) {
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await open?.(page);
-    faults.push(...await faint(page, control));
+    faults.push(...await faint(page, { control }));
   }
   expect(faults).toEqual([]);
 });
@@ -937,7 +855,7 @@ test("a button and a link that have the accent's letters already answer to the p
   await expect(button).toHaveCSS("text-decoration-line", "underline");
 });
 
-test("no box of an answer has text under 11 px or a label in capitals, in the chat and on /research", async ({ page }) => {
+test("no box of an answer has text under 11 px or a label in capitals, and its deepest headings look like headings, in the chat and on /research", async ({ page }) => {
   expect(COMPONENT_NAMES.filter((name) => !ANSWER.includes(`<${name}`)), "boxes the answer lacks").toEqual([]);
   for (const [url, before, after] of [
     ["/chat", '<div class="msg msg-bot"><div class="msg-body web-content" id="answer">', "</div></div>"],
@@ -959,6 +877,9 @@ test("no box of an answer has text under 11 px or a label in capitals, in the ch
         // A size of 11 px is worked out from an em, and may be a hair less.
         if (Number.parseFloat(s.fontSize) < 10.99 || s.textTransform !== "none" || s.letterSpacing !== "normal") wrong.push(`${location.pathname} .${root.className.split(" ")[0]} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.textTransform}, ${s.letterSpacing}`);
       }
+      // The two deepest have the weight, the room and the colour of the one above them.
+      const [above, ...deep] = ["h4", "h5", "h6"].map((h) => { const s = getComputedStyle(root.querySelector(`:scope > ${h}`)!); return `${s.fontWeight}, ${s.marginTop} and ${s.marginBottom}, ${s.color}`; });
+      deep.forEach((look, i) => { if (look !== above) wrong.push(`${location.pathname} .${root.className.split(" ")[0]} h${i + 5}: ${look}, and h4 ${above}`); });
       return { texts: texts.length, lacks: [".pill", ".tldr-label", ".q-label", ".fc-count", ".filetree code"].filter((s) => !root.querySelector(s)), wrong };
     }, [ANSWER, before, after] as const);
     expect(lacks, `${url}: small text that is not there to be measured`).toEqual([]);
@@ -1118,7 +1039,7 @@ test("each part of a prompt has a title in its own colour, in every theme", asyn
   expect(faults).toEqual([]);
 });
 
-test("on the lists of Status a date and a time stand on one line before the tags, a tag is whole unless it is longer than its row, and nothing leaves the row", async ({ page }) => {
+test("on the lists of Status a date and a time stand on one line before the tags unless longer than their row, a tag is whole unless it is longer than its row, and nothing leaves the row", async ({ page }) => {
   await statusRows(page);
   await page.goto("/status#memories-goals");
   const row = page.locator("#mgMasterList .md-row").filter({ hasText: "north" });
@@ -1129,7 +1050,7 @@ test("on the lists of Status a date and a time stand on one line before the tags
    *  again, so both are done in one go. */
   const measure = (list: string, rows: string) => page.evaluate(`((list) => {
     const day = 864e5, at = Date.now() - 6e4, faults = [];
-    let dots = 0;
+    let dots = 0, folds = 0;
     const tags = [["tide", "quay"], ["a crane that lifts nine lamps at one go", "the ferry that is late every other day!"], ["${"harbour-".repeat(12)}"], ["cranes", "a rather longer name"]];
     list.innerHTML = ${rows};
     for (const row of list.querySelectorAll(".md-row")) {
@@ -1141,19 +1062,28 @@ test("on the lists of Status a date and a time stand on one line before the tags
         const text = "«" + e.textContent.slice(0, 40) + "»";
         if (e.getBoundingClientRect().right > right) faults.push(text + " leaves its row");
         const cut = e.scrollWidth > e.clientWidth && getComputedStyle(e).overflow !== "visible";
-        if (!e.matches(".tag")) { if (lines(e) > 1 || cut) faults.push(text + " is not whole on one line"); continue; }
+        if (!e.matches(".tag")) {
+          const many = lines(e);
+          e.style.whiteSpace = "nowrap";
+          const longer = e.getBoundingClientRect().width > meta.getBoundingClientRect().width;
+          e.style.whiteSpace = "";
+          if (many > 1 && longer) folds++;
+          else if (many > 1 || cut) faults.push(text + " is not whole on one line");
+          continue;
+        }
+        if (e.title !== e.textContent) faults.push(text + " does not say its name under the pointer");
         if (!cut) continue;
         dots++;
         if (e.scrollWidth < meta.clientWidth - 2 || innerWidth <= 700 || getComputedStyle(e).textOverflow !== "ellipsis") faults.push(text + " is cut");
       }
     }
-    return { rows: list.children.length, faults, dots };
-  })(document.getElementById("${list}"))`) as Promise<{ rows: number; faults: string[]; dots: number }>;
+    return { rows: list.children.length, faults, dots, folds };
+  })(document.getElementById("${list}"))`) as Promise<{ rows: number; faults: string[]; dots: number; folds: number }>;
   const LISTS = [
     ["memories-goals", "mgMasterList", 16, `tags.flatMap((tags, id) => [3, 40].flatMap((days) => [
       renderMemoryRow({ id, scope: "personal", summary: "The crane by the quay", tags, createdAt: at - days * day }, false),
       renderGoalRow({ id, status: "active", title: "Mend the lamp", tags, deadline: at + (days === 3 ? 1.5 : 2.5) * day, createdAt: at - days * day }, false)])).join("")`],
-    ["schedules-watchers", "atMasterList", 2, `renderAtTaskRow({ title: "Tide tables", taskType: "briefing", enabled: true, scheduleHour: 7, scheduleMinute: 5, scheduleDays: [1, 2, 3], nextRunAt: Date.now() + 6e5 }, 0, false)
+    ["schedules-watchers", "atMasterList", 3, `[[1, 2, 3], [1, 2, 3, 4, 5, 6]].map((scheduleDays) => renderAtTaskRow({ title: "Tide tables", taskType: "briefing", enabled: true, scheduleHour: 7, scheduleMinute: 5, scheduleDays, nextRunAt: Date.now() + 6e5 }, 0, false)).join("")
       + renderAtWatcherRow({ name: "Cranes", type: "consolidation-gardener", enabled: true, intervalMs: 49620000, lastRunAt: at - 3 * day }, 0, false)`],
     ["users", "usersMasterList", 1, `(renderUsers([{ userId: "u1", username: "the-keeper-of-the-quay-".repeat(3), platform: "slack_assistant", messageCount: 123456, lastActive: at - 3 * day }]), list.innerHTML)`],
   ] as const;
@@ -1168,6 +1098,7 @@ test("on the lists of Status a date and a time stand on one line before the tags
         expect(is.rows, where).toBe(many);
         faults.push(...is.faults.map((f) => `${where}: ${f}`));
         if (width > 700 && list === "mgMasterList") expect(is.dots, `${where}: the tag longer than any row, on two memories and two goals`).toBeGreaterThanOrEqual(4);
+        if (width > 700 && wider && list === "atMasterList") expect.soft(is.folds, `${where}: the schedule of six weekdays, longer than its row, takes a second line`).toBeGreaterThan(0);
       }
     }
   }

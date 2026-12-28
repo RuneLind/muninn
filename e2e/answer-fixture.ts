@@ -7,7 +7,7 @@ const small = `<Pill tone="warn">down</Pill>`;
 
 export const ANSWER = [
   "# The harbour\n\nPlain words, `code` and a [link](https://example.org/tide).\n\n- one\n- two\n\n> Said by the ferry.",
-  "#### Four deep, `code`\n\n##### Five deep, `code`\n\n###### Six deep, `code`",
+  "### Three deep\n\n#### Four deep, `code`\n\n##### Five deep, `code`\n\n###### Six deep, `code`",
   box("Callout", "Two cranes are down.", 'tone="warn" title="Mind the tide"'),
   `<Verdict value="yes">it holds</Verdict>`, `<Verdict value="no" />`, `<Pill tone="rec">recommended</Pill>`, `<Pill>plain</Pill>`,
   box("Figure", `${cranes}\n\n${small}`, `caption="Low tide"`),

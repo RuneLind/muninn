@@ -7,6 +7,7 @@
  * three places for it to drift while every spec keeps passing.
  */
 import type { JSHandle, Locator, Page } from "@playwright/test";
+import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 
 /** A computed CSS colour as sRGB 0–255 channels plus a 0–1 alpha. */
 type Rgba = [number, number, number, number];
@@ -155,4 +156,94 @@ export async function token(page: Page, name: string, prop: "color" | "backgroun
     },
     [name, prop] as const,
   );
+}
+
+export const THEMES = [["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])];
+/** The words to be seen now that have less than 4.5 to 1 on what is painted behind them, in the four themes: as they
+ *  stand, with the pointer on each of them, and the hint in each empty field. White on the accent and the M in the menu are
+ *  the brand's. With `control` also every control the page's style sheet changes under the pointer, there or not:
+ *  one is made from each rule, on the three grounds a page has, and `control` has to be among them.
+ *  Fewer words than `least` is a fault too: a page that has not drawn its rows would say that all is well.
+ *  Not seen: a rule for `:focus`, and a word on a picture or a gradient. */
+export async function faint(page: Page, { least = 15, control }: { least?: number; control?: string } = {}): Promise<string[]> {
+  const [parse, contrast] = await Promise.all([colorParser(page), paintedMeasure(page)]);
+  return page.evaluate(([themes, parse, contrast, least, control]) => {
+    const root = document.documentElement, was = [root.dataset.theme, root.dataset.palette], still = document.createElement("style"), accent = document.createElement("i"), made = document.createElement("div");
+    // A step's time, on /traces and in the live benchmark, is in its bar and stands beside it: without the bar's ground it is measured where it is read.
+    still.textContent = "* { transition: none !important; animation: none !important; } .waterfall-bar, .lw-bar { background-color: transparent !important; } :where([data-made] :is(button, a)) { color: inherit; background: none; }";
+    made.dataset.made = "";
+    accent.style.cssText = "color: var(--on-accent); background: var(--accent)";
+    // In the page's own box: on some pages it is the one that names the colours.
+    (document.querySelector(".pb, .ja") ?? document.body).append(still, accent, made);
+    const all = (list: CSSRuleList): CSSStyleRule[] => [...list].flatMap((r) => (r instanceof CSSStyleRule ? [r] : r instanceof CSSMediaRule && matchMedia(r.conditionText).matches ? all(r.cssRules) : []));
+    const rules = [...document.styleSheets].flatMap((sheet) => all(sheet.cssRules)), pointed = rules.map((r) => [r, r.selectorText] as const).filter(([, s]) => /:(hover|active)\b/.test(s));
+    /** A class nobody has weighs as much as `:hover` does, so every element is under the pointer at once, and the same rule wins. */
+    const point = (on: boolean) => pointed.forEach(([r, s]) => (r.selectorText = on ? s.replace(/:(hover|active)\b/g, ":not(.nobody)") : s));
+    const above = (e: Element): Element[] => (e.parentElement && e !== made ? [e, ...above(e.parentElement)] : [e]);
+    const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const same = (a: string, b: string) => parse(a).join() === parse(b).join();
+    const faults: string[] = [];
+    const measure = (state: string, words: Element[], fields: HTMLInputElement[] = []) => themes.forEach(([theme, palette]) => {
+      root.dataset.theme = theme;
+      if (palette) root.dataset.palette = palette;
+      else delete root.dataset.palette;
+      const brand = getComputedStyle(accent), usual = Math.min(4.5, contrast(accent, true, false));
+      const fault = (e: Element, text: string, what: string) => faults.push(`${location.pathname}${location.hash}, ${theme} ${palette}${state}: ${e.localName}.${e.className} «${text.trim().slice(0, 30)}» ${what}`);
+      for (const e of words) {
+        const ratio = contrast(e, true, false), s = getComputedStyle(e), needs = same(s.color, brand.color) && same(s.backgroundColor, brand.backgroundColor) ? usual : 4.5;
+        if (!(ratio >= needs)) fault(e, e.textContent!, ratio.toFixed(2));
+        if (above(e).some((x) => getComputedStyle(x).filter !== "none")) fault(e, e.textContent!, "is under a filter, which this cannot measure");
+      }
+      for (const e of fields) {
+        const { color, opacity } = getComputedStyle(e, "::placeholder"), own = e.style.cssText;
+        e.style.setProperty("color", `color-mix(in srgb, ${color} ${Number(opacity) * 100}%, transparent)`, "important");
+        const ratio = contrast(e, true, false);
+        e.style.cssText = own;
+        if (!(ratio >= 4.5)) fault(e, e.placeholder, `${ratio.toFixed(2)}, its hint`);
+      }
+    });
+    for (const on of [false, true]) {
+      point(on);
+      const words = [...document.querySelectorAll("body *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(n.textContent!))
+        && seen(e) && !e.closest("svg, option, script, style, :disabled, header h1 span") && e.getBoundingClientRect().width > 1);
+      if (!on && words.length < least) faults.push(`${location.pathname}${location.hash}: only ${words.length} words to measure, not ${least}`);
+      measure(on ? ", under the pointer" : "", words, on ? [] : [...document.querySelectorAll<HTMLInputElement>("input, textarea")].filter((e) => e.placeholder && !e.value && !e.disabled && seen(e)));
+    }
+    if (control) {
+      const looks = (e: Element) => above(e).map((x) => { const s = getComputedStyle(x); return [s.color, s.backgroundColor, s.backgroundImage, s.boxShadow, s.borderColor, s.opacity, s.filter]; }).join();
+      const controls = new Map<string, Element>();
+      point(false);
+      for (const r of rules) for (const selector of r.selectorText.split(/,(?![^(]*\))/).map((x) => x.trim())) {
+        // What a rule asks for beyond names, tags and attributes goes. Left out: a bar and a sign, which are no words, events that
+        // are dimmed on purpose, and what `src/format` draws for the wiki too.
+        const parts = selector.replace(/:is\(([^,()]*)([^()]|\([^()]*\))*\)/g, "$1").replace(/:(not|has)\((\([^()]*\)|[^()])*\)|:[\w-]+|\s*[>+~]\s*(?=\S)/g, (x) => (x.startsWith(":") ? "" : " ")).trim();
+        if (!parts || controls.has(parts) || /:|[()]|^(html|body)\b|(^| )(input|select|textarea|svg|text|path|circle|rect|img)(?![\w-])|overview-bar|msg-feedback|feed-dim|fc-chip|diagram-expand/.test(parts)) continue;
+        let at: Element = made;
+        for (const part of parts.split(/\s+/)) {
+          const e = document.createElement(/^[a-z][\w-]*/i.exec(part)?.[0] ?? "div");
+          for (const [, name] of part.matchAll(/\.([\w-]+)/g)) e.classList.add(name!);
+          for (const [, name, , value] of part.matchAll(/\[([\w-]+)([*^$~|]?=)?"?([^"\]]*)"?\]/g)) e.setAttribute(name!, value!);
+          at.append(e);
+          at = e;
+        }
+        at.append("word");
+        controls.set(parts, at);
+      }
+      // What shows only while its row is pointed at is shown.
+      for (const e of controls.values()) for (const x of above(e) as HTMLElement[]) if (getComputedStyle(x).opacity === "0") x.style.cssText = "opacity: 1; pointer-events: auto";
+      const before = new Map([...controls].map(([name, e]) => [name, looks(e)]));
+      point(true);
+      const changed = [...controls].filter(([name, e]) => looks(e) !== before.get(name) && seen(e) && getComputedStyle(e).pointerEvents !== "none" && !e.closest("[disabled], [aria-disabled]"));
+      if (!changed.some(([name]) => name === control)) faults.push(`${location.pathname}: ${control} is not among the ${changed.length} controls that change under the pointer`);
+      for (const ground of ["--bg-page", "--bg-panel", "--bg-surface"]) {
+        made.style.background = `var(${ground})`;
+        measure(`, under the pointer, on ${ground}`, changed.map(([, e]) => e));
+      }
+    }
+    point(false);
+    [root.dataset.theme, root.dataset.palette] = was as [string, string];
+    for (const name of ["theme", "palette"]) if (root.dataset[name] === "undefined") delete root.dataset[name];
+    for (const e of [still, accent, made]) e.remove();
+    return faults;
+  }, [THEMES, parse, contrast, least, control] as const);
 }

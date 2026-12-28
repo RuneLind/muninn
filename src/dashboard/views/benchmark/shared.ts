@@ -727,7 +727,6 @@ export const BENCHMARK_STYLES = `
     top: 0;
     font-size: 11px;
     line-height: 14px;
-    white-space: nowrap;
     color: var(--text-dim);
     font-family: 'SF Mono', 'Fira Code', monospace;
   }

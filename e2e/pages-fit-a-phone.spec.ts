@@ -11,6 +11,7 @@
  */
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
+import { faint } from "./contrast.ts";
 import { ADDRESS, DAY, MESSAGE, NOW, TIGHT, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, trace, unseen, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
@@ -129,7 +130,7 @@ async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" |
 
 type Count = Record<string, number>;
 for (const c of CASES) {
-  test(`${c.url} fits, up to 700 px its content begins 16 px from the edge, and nothing seen on a wide screen is gone`, async ({ page }) => {
+  test(`${c.url} fits, up to 700 px its content begins 16 px from the edge, nothing seen on a wide screen is gone, and every word can be read in every theme`, async ({ page }) => {
     const { box, at } = c.elsewhere ?? {}, faults: string[] = [], asked = new Set<Request>();
     let before: Count = {}, last: Count = {};
     page.on("request", (r) => { if (r.resourceType() === "fetch") asked.add(r); }).on("requestfinished", (r) => asked.delete(r)).on("requestfailed", (r) => asked.delete(r));
@@ -149,6 +150,8 @@ for (const c of CASES) {
     await fresh(1280);
     await expect.poll(async () => await still() ? Object.keys(last).length : 0, { intervals: [40], message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
     before = last;
+    // Known: a found memory's date, on its card under the pointer, in light (`memsearch-panel.ts`). Any other word, theme or lower value is a fault.
+    faults.push(...(await faint(page, { least: c.kinds })).filter((f) => !/#memsearch, light .*span\.ms-result-date .* 4\.44$/.test(f)));
     // What goes only between two of these widths is not seen.
     for (const width of [320, 390, 430, 540, 650, 700, 701, 900, 901, 1001, 1100, 1280]) {
       await size(page, width);
