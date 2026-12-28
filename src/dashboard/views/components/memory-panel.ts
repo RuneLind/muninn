@@ -35,9 +35,9 @@ export function memoryPanelStyles(): string {
       color: var(--accent-light);
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     }
-    .mg-pill .mg-pill-count {
-      margin-left: 3px;
-    }
+    /* Set off and fainter than the name, so that the tag 2026 used 3 times does not read 20263. */
+    .mg-pill .mg-pill-count { margin-left: 6px; font-weight: 400; color: var(--text-faint); }
+    .mg-pill.active .mg-pill-count { color: var(--text-dim); }
 
     /* Type icons in master list */
     .mg-type-icon {

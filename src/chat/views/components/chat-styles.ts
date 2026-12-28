@@ -1049,7 +1049,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       justify-content: center;
       font-size: 15px;
       font-weight: 650;
-      color: color-mix(in srgb, var(--on-accent) 92%, transparent);
+      color: #000; /* as on Status: the circle's colour comes from the name, and black can be read on each */
       box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
       flex-shrink: 0;
     }

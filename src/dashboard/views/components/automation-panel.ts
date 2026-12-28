@@ -39,9 +39,9 @@ export function automationPanelStyles(): string {
       color: var(--accent-light);
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     }
-    .at-pill .at-pill-count {
-      margin-left: 3px;
-    }
+    /* As on the tags in memory-panel.ts. */
+    .at-pill .at-pill-count { margin-left: 6px; font-weight: 400; color: var(--text-faint); }
+    .at-pill.active .at-pill-count { color: var(--text-dim); }
 
     /* Type icons in master list */
     .at-type-icon {

@@ -222,7 +222,7 @@ export function layoutStyles(): string {
       justify-content: center;
       font-size: 13px;
       font-weight: 600;
-      color: #000; /* the circle's colour comes from the name: black is 4.9:1 or more on each */
+      color: #000; /* the circle's colour comes from the name: black is 4.86:1 or more on each */
       flex-shrink: 0;
     }
     .user-platform-badge { ${MARK} display: inline-block; font-size: 11px; }

@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { paintedMeasure } from "./contrast.ts";
 
 /**
  * `/search`: what a result says about its document, and a search that lives in the address bar.
@@ -16,6 +18,18 @@ const ROWS = [
   },
   { title: "Harbour notes.md", collection: "beta", relevance: 0.6, confidenceBand: "medium", matchedChunks: [{ content: "Quay", relevance: 0.6 }], metadata: {} },
 ];
+
+/** On an empty place the small second line is fainter than the sentence it belongs to, and can be read, in the four themes. */
+async function expectFainterHint(page: Page): Promise<void> {
+  const measured = await page.locator("#results .empty").evaluate((e, [themes, contrast]) => themes.map(([theme, palette]) => {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    if (palette) root.dataset.palette = palette;
+    else delete root.dataset.palette;
+    return { theme: palette || theme, sentence: contrast(e, true, false), hint: contrast(e.querySelector(".empty-hint")!, true, false) };
+  }), [[["light", ""], ["dark", ""], ...PALETTES.map((p) => [p.base, p.id])], await paintedMeasure(page)] as const);
+  expect(measured.filter(({ sentence, hint }) => !(hint >= 4.5 && sentence > hint))).toEqual([]);
+}
 
 async function stubHuginn(page: Page, { reranked, ...more }: { reranked?: boolean; corrective?: object; rows?: object[] }): Promise<string[]> {
   const asked: string[] = [];
@@ -85,6 +99,7 @@ test("no results are not called roughly sorted", async ({ page }) => {
   await page.goto("/search?q=tide");
   await expect(page.locator("#results")).toContainText("No results found");
   await expect(page.locator("#resultCount")).toHaveText("");
+  await expectFainterHint(page);
 });
 
 test("a search survives a reload, and Back returns to the one before", async ({ page }) => {
@@ -297,6 +312,7 @@ for (const slides of [true, false]) {
     await expect(page.locator("#results")).toHaveText(slides ? `${says} For a word or a figure on a slide, choose Slides.` : says);
     // No picture.
     expect(await page.locator("#results").innerText()).not.toMatch(/\p{Extended_Pictographic}/u);
+    if (slides) await expectFainterHint(page);
   });
 }
 

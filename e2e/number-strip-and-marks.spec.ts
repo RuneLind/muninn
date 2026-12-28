@@ -769,6 +769,57 @@ test("the words of /status, /models and an empty chat can be read in every theme
   expect(faults).toEqual([]);
 });
 
+test("a count is set off from the name it follows and fainter than it, on the filters and the tags of /status", async ({ page }) => {
+  await statusRows(page);
+  await page.goto("/status");
+  await page.addStyleTag({ content: "* { transition: none !important; }" });
+  const [parts, contrast, faults] = [["memories-goals", "schedules-watchers"], await paintedMeasure(page), [] as string[]];
+  for (const [width, wider] of [[1280, false], [390, false], [390, true]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    if (wider) await page.addStyleTag({ content: WIDER });
+    for (const part of parts) {
+      await page.locator(`[data-tab="${part}"]`).click();
+      await expect(page.locator(`[data-section="${part}"] .md-row`).first()).toBeVisible();
+      const { seen, wrong } = await page.evaluate(([part, themes, contrast]) => {
+        const w = window as unknown as Record<string, (...given: unknown[]) => void>, tags = { 2026: 3, tides: 1204, "cranes-that-stand-idle-in-winter": 12 }, wrong: string[] = [];
+        if (part === "memories-goals") {
+          w.renderMgTypeFilters!(1204, 7);
+          w.renderMgScopeFilters!(Array.from({ length: 1204 }, (_, i) => ({ scope: i < 3 ? "shared" : "personal" })));
+          w.renderMgTagPills!(tags);
+          w.renderMgOverview!(tags, [], []);
+        } else {
+          w.renderAtTypeFilters!(1204, 7);
+          w.renderAtStatusFilters!(Array.from({ length: 1204 }, (_, i) => ({ enabled: i < 3 })), []);
+        }
+        const counts = [...document.querySelectorAll<HTMLElement>(`[data-section="${part}"] [class$=pill-count]`)].filter((e) => e.checkVisibility());
+        const box = (n: Node) => { const range = document.createRange(); range.selectNodeContents(n); return range.getBoundingClientRect(); };
+        for (const chosen of [true, false]) for (const e of counts) {
+          const pill = e.parentElement!;
+          if (chosen && pill.closest(".mg-tag-cloud")) continue; // a press there chooses the filter of that name
+          const fault = (what: string) => wrong.push(`${innerWidth} px, ${pill.textContent}${chosen ? ", chosen" : ""}: ${what}`);
+          pill.classList.toggle("active", chosen);
+          const name = box(pill.firstChild!), count = box(e), edge = pill.getBoundingClientRect();
+          if (!(count.left - name.right >= 4) || Math.abs(count.top - name.top) > 1) fault(`${(count.left - name.right).toFixed(1)} px after its name`);
+          if (count.right > edge.right || edge.right > innerWidth) fault("is not whole");
+          if (!(Number(getComputedStyle(e).fontWeight) < Number(getComputedStyle(pill).fontWeight))) fault("is as heavy as its name");
+          for (const [theme, palette] of themes) {
+            const root = document.documentElement;
+            root.dataset.theme = theme;
+            if (palette) root.dataset.palette = palette;
+            else delete root.dataset.palette;
+            const [a, b] = [contrast(pill, true, false), contrast(e, true, false)];
+            if (!(b >= 4.5 && b < a)) fault(`${theme} ${palette}: ${b.toFixed(2)}, its name ${a.toFixed(2)}`);
+          }
+        }
+        return { seen: counts.map((e) => e.parentElement!.textContent), wrong };
+      }, [part, THEMES, contrast] as const);
+      expect(seen.length, `${part} at ${width} px: ${seen}`).toBe(part === "memories-goals" ? 11 : 5);
+      faults.push(...wrong);
+    }
+  }
+  expect(faults).toEqual([]);
+});
+
 /** What a page is measured with: a control its style sheet changes under the pointer, and what puts rows on it or opens them. */
 const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unknown>][] = [
   ["/traces", ".waterfall-bar.kind-tool", async (page) => {
@@ -812,7 +863,11 @@ const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unk
         <div class="msg-body web-content"><a href="#">The tide table</a> <a href="#" class="index-link-inline">Index</a></div></div>`);
       document.getElementById("threadList")!.insertAdjacentHTML("beforeend", `<div class="thread-item active"><div class="thread-item-top"><button class="thread-item-name">Cranes <span class="thread-item-tag">peer</span></button><span class="thread-item-time">2h ago</span></div>
         <div class="thread-item-desc">Which cranes stand idle</div><div class="thread-item-chips"><span class="thread-chip">quay</span><span class="thread-chip count">2 msgs</span></div></div>`);
+      // The round picture of a user, in each colour the page's script gives one.
+      const colours = [...document.scripts].map((s) => /_avatarPalette = \[([^\]]*)/.exec(s.textContent!)?.[1]).find(Boolean)!.match(/#\w{6}/g)!;
+      document.getElementById("chatMessages")!.insertAdjacentHTML("beforeend", colours.map((c) => `<div class="ins-user-avatar" style="background:${c}">A</div>`).join(""));
     });
+    await expect(page.locator("#chatMessages .ins-user-avatar")).toHaveCount(15);
   }],
 ];
 

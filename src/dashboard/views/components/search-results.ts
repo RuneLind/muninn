@@ -206,13 +206,13 @@ export function searchResultsStyles(): string {
     }
 
     .empty {
-      color: var(--text-faint);
+      color: var(--text-muted);
       text-align: center;
       padding: 60px 24px;
       font-size: 14px;
     }
     .empty-hint {
-      color: var(--text-muted);
+      color: var(--text-faint);
       font-size: 12px;
       margin-top: 8px;
     }
