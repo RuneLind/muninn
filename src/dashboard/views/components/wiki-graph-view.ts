@@ -72,8 +72,9 @@ export function graphLoadingHtml(): string {
   return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph" aria-busy="true"><div class="wiki-graph-note">${frameWords().graphLoading}</div></section>`;
 }
 
-export function graphErrorHtml(text: string): string {
-  return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph"><div class="wiki-graph-note" role="status">${esc(text)}</div></section>`;
+export function graphErrorHtml(said: string, why: string): string {
+  const w = frameWords();
+  return `<section id="${GRAPH_SECTION_ID}" class="wiki-graph"><div class="wiki-graph-note" role="status">${w.withWhy(esc(w.graphFailed(said, why)), why)}</div></section>`;
 }
 
 /** What the banner says when the answer is a prefix, or `""`. */

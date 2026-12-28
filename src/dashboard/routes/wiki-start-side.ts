@@ -45,10 +45,12 @@ export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, c
   };
 }
 
-/** The language of the wiki at `root`, for the frame the server draws around it. Null where no wiki is served. */
-export async function wikiLanguageOf(root: string | null): Promise<QuestionLanguage | null> {
-  if (root === null) return null;
-  return (await readWikiReaderConfig(root))?.language ?? DEFAULT_QUESTION_LANGUAGE;
+/** The language of the wiki at `root`, for the frame the server draws around it, and its own words
+ *  for its page types. Null where no wiki is served. */
+export async function wikiWordsOf(root: string | null): Promise<{ language: QuestionLanguage | null; typeLabels?: Record<string, string> }> {
+  if (root === null) return { language: null };
+  const config = await readWikiReaderConfig(root);
+  return { language: config?.language ?? DEFAULT_QUESTION_LANGUAGE, typeLabels: config?.typeLabels };
 }
 
 export function registerWikiOpenNotesRoute(app: Hono, config: Config): void {

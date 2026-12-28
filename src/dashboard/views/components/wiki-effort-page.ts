@@ -567,7 +567,7 @@ function pageTreeHtml<P extends EffortPageListing>(pages: readonly JoinedEffortP
           `<li class="wiki-ef-page" style="--ef-depth:${Math.min(depth, MAX_INDENT)}" data-depth="${depth}"${from ? ` title="${esc(frameWords().derivedFrom(from))}"` : ""}>` +
           (depth > 0 ? '<span class="wiki-ef-branch" aria-hidden="true">↳</span>' : "") +
           `<a class="wiki-ef-plink" href="${esc(input.hrefFor(page.id))}" data-relpath="${esc(page.id)}">${esc(pageTitle(page.page))}</a>` +
-          `<span class="wiki-ef-role">${esc(frameWords().type(page.role))}</span>` +
+          `<span class="wiki-ef-role">${esc(frameWords().roleWord(page.role))}</span>` +
           pill +
           "</li>"
         );
@@ -750,13 +750,13 @@ export function effortStatusHtml(
             : "This wiki has no work map, so it has no effort pages."
         : kind === "unreadable"
           ? slim ? w.mapUnreadable : `The ${map} can’t be read here.`
-          : slim ? w.mapFailed(detail) : `Couldn’t load the ${map}${detail ? `: ${detail}` : "."}`;
+          : slim ? w.mapFailed(detail, detail) : `Couldn’t load the ${map}${detail ? `: ${detail}` : "."}`;
   return withFocusKeys(
     `<div class="wiki-effort wiki-effort-status" id="wikiEffortPage" data-effort="${esc(input.id)}" data-effort-status="${kind}">` +
     '<div class="wiki-article-head">' +
     crumbsHtml(input, [`<span class="wiki-ef-crumb-theme">${esc(input.id)}</span>`], input.themes ? "Themes" : undefined) +
     `<h1>${esc(input.id)}</h1></div>` +
-    `<p class="wiki-ef-status${kind === "error" || kind === "unreadable" ? " warn" : ""}" role="status">${esc(text)}</p>` +
+    `<p class="wiki-ef-status${kind === "error" || kind === "unreadable" ? " warn" : ""}" role="status">${w.withWhy(esc(text), kind === "error" && slim ? detail : "")}</p>` +
     (kind === "error" ? `<button type="button" class="wiki-ef-retry" id="wikiEffortRetry">${w.retry}</button>` : "") +
     "</div>",
     "a",

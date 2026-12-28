@@ -190,6 +190,8 @@ export async function renderWikiPage(opts?: {
   startSide?: WikiStartSide | null;
   /** The wiki's language, for the frame's words and its `lang`; null where no wiki is served. */
   language?: QuestionLanguage | null;
+  /** The wiki's own words for its page types, which a Norwegian frame shows as they are written. */
+  typeLabels?: Record<string, string>;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -428,7 +430,7 @@ export async function renderWikiPage(opts?: {
   <script>
     window.__WIKI_NAME__ = ${escJsonScript(selected)};
     window.__WIKI_START__ = ${escJsonScript(opts?.startBox ?? null)};
-    window.__WIKI_LANGUAGE__ = ${escJsonScript(opts?.language ?? null)};
+    window.__WIKI_LANGUAGE__ = ${escJsonScript(opts?.language ?? null)};${norwegian && Object.keys(opts?.typeLabels ?? {}).length ? `\n    window.__WIKI_TYPE_LABELS__ = ${escJsonScript(opts!.typeLabels)};` : ""}
     window.__WIKI_START_SIDE__ = ${escJsonScript(opts?.startSide ?? null)};
     // Wiki-readonly instance: the client dims + blocks the write actions so the
     // 403 is visible before the click (the server is still the authority).

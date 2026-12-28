@@ -43,6 +43,20 @@ const EFFORTS = {
     { id: "zqjetty", name: "Zqjetty", state: "quiet", lastWork: "2026-03-01", pages: [{ id: "plans/zqjetty.mdx", role: "plan", source: "map" }] },
   ], edges: [{ id: "zqpier", from: [["archive/zqpier-b.mdx", "archive/zqpier.mdx"]] }] },
 };
+/** One of each block with words of its own, an open one and a settled one where that makes a difference. */
+const BLOCKS = [
+  "Zqtext (`src/zq/Zq.kt:12-14`) zq.", "", "```ts", "const zq = 1;", "```", "",
+  "<StatusRows>", "", "- **Zqa:** zq", "- **Zqb:** zq", "", "</StatusRows>", "",
+  '<Chart kind="bars" value="Zqm">', "", "| Zq | Zqm |", "|---|---:|", "| Zqa | 8 |", "| Zqb | 12 |", "", "</Chart>", "",
+  "<Glossary>", "", "- **Zqword:** zq zq.", "", "</Glossary>", "",
+  ...["you", "waiting", "draft"].flatMap((kind) => ["<NextMoves>", "", `<Lane kind="${kind}"${kind === "waiting" ? "" : ` since="${day(3)}"`}>`, "", "- Zq zq.", "", "</Lane>", "", "</NextMoves>", ""]),
+  '<Question id="O1" title="Zq?" choices="Zqa|Zqb">', "", "Zq zq.", "", "</Question>", "",
+  "<DecisionLog>", "", "- **D1** — Zq. Zq, 01.03.", "- **D2** — Zq. Zq, 02.03.", "- **O1** — Zq?", "", "</DecisionLog>", "",
+  '<Query id="Q-1" question="Zq?" answer="Zq.">', "", "Zq.", "", "</Query>", "",
+  '<CaseBoard src="zqcases.yaml" labels="hold:zqhold" />', "",
+  '<Fold title="Zqfold">', "", "Zq [[zqloose]].", "", "</Fold>", "",
+  '<Historic since="zq">', "", "Zq.", "", "</Historic>", "",
+].join("\n");
 /** `created` is always said: a page without it is as old as its file, and these files are all written in one moment. */
 const fm = (title: string, more: string, body: string) => `---\ntitle: ${title}\n${more}${more.includes("created:") ? "" : `\ncreated: ${day(120)}`}\n---\n# ${title}\n\n${body}\n`;
 
@@ -71,6 +85,8 @@ test.beforeAll(async ({}, info) => {
     await put(`${w}/.wiki-reader.json`, JSON.stringify({ language: lang, typeMap: { plans: "plan", archive: "report" }, trackers: [{ id: "jira", label: "Zqjira", projects: ["ZQ"], hosts: ["jira.example.invalid"] }], project: { pathFolders: ["archive"] } }));
     await put(`${w}/.efforts.json`, JSON.stringify(EFFORTS));
     await put(`${w}/plans/zqplan.mdx`, fm("Zqplan", `plan_status: in-flight\njira: [ZQ-1]\nsessions: [claude-code:0f0e2c1a-5b8e-4c33-9a51-2d8f1e7c9b10]\nprs: [zq/zq#12]\ntags: [zqtag]\nseries: zqs\nseries_label: Zqseries\nupdated: ${day(1)}`, "Zqtext [[zqlight]] ZQ-1\n\n## Zqone\n\n```mermaid\nflowchart LR\n A[Zq] --> B[Zq]\n```\n\n```mermaid\ngraph LR\n" + WIDE + "\n```\n\n## Zqtwo\n\nZqtext\n\n## Zqthree\n\nZq [[zqloose]]"));
+    await put(`${w}/plans/zqcases.yaml`, "- id: ZQ-C1\n  status: hold\n  note: Zq\n  kort: Zq.\n");
+    await put(`${w}/plans/zqblocks.mdx`, fm("Zqblocks", `plan_status: ready\nupdated: ${day(6)}`, BLOCKS));
     await put(`${w}/plans/zqplan-c.mdx`, fm("Zqreport", `series: zqs\nupdated: ${day(3)}`, "Zqtext [[zqplan]]"));
     await put(`${w}/plans/zqlight.mdx`, fm("Zqlight", `plan_status: shipped\nupdated: ${day(4)}`, "Zqtext [[zqjetty]]"));
     await put(`${w}/plans/zqjetty.mdx`, fm("Zqjetty", "plan_status: proposed", "Zqtext"));
@@ -80,10 +96,16 @@ test.beforeAll(async ({}, info) => {
     await put(`${w}/archive/zq/zq.mdx`, fm("Zqhub", `updated: ${day(21)}`, "Zqtext"));
     await put(`${w}/archive/zqpier.mdx`, fm("Zqpier", `updated: 2026-03-01`, "Zqtext"));
     await put(`${w}/archive/zqpier-b.mdx`, fm("Zqpierb", `updated: 2026-03-02`, "Zqtext [[zqpier]]"));
+    const o = `zqown-${lang}`;
+    await put(`${o}/.wiki-reader.json`, JSON.stringify({ language: lang, typeMap: { archive: "report" }, typeLabels: { concept: "Zqideer", report: "Report" }, trackers: [{ id: "jira", label: "Zqjira", projects: ["ZQ"], hosts: ["jira.example.invalid"] }] }));
+    await put(`${o}/zqmisc/Zqalfa.md`, fm("Zqalfa", "type: concept\njira: [ZQ-1]", "Zqtext [[Zqbeta]] [[Zqsaid]]"));
+    await put(`${o}/zqmisc/Zqbeta.md`, fm("Zqbeta", "type: concept", "Zqtext [[Zqalfa]]"));
+    await put(`${o}/zqmisc/Zqsaid.md`, fm("Zqsaid", "type: report\njira: [ZQ-1]", "Zqtext"));
+    await put(`${o}/zqmisc/Zqsource.md`, fm("Zqsource", "type: source\njira: [ZQ-1]", "Zqtext [[Zqalfa]]"));
   }
   await assertPortFree(PORT);
   const root = (n: string) => path.join(base, n);
-  const names = LANGS.flatMap((l) => [`zqareas-${l}`, `zqwork-${l}`]);
+  const names = LANGS.flatMap((l) => [`zqareas-${l}`, `zqwork-${l}`, `zqown-${l}`]);
   const env = previewRoleEnv({ role: "none", wiki: names[0]!, root: root(names[0]!), roleKeys: ["fag", "utvikler"], port: PORT, botsDir: root("bots") });
   muninn = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -174,6 +196,11 @@ const STATES: State[] = [
   ["work superseded", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqold.mdx"))), "Erstattet av «Zqplan»"],
   ["work effort page", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&effort=zqharbour"))), "Del-innsatser"],
   ["work effort none", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&effort=zqnone"))), "Denne innsatsen finnes ikke her."],
+  ["blocks", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx"))), "Om siden"],
+  ["blocks about", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx")); await p.locator(".wiki-about-btn").click(); }, "Om siden"],
+  ["blocks all", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=all"))), "Om siden"],
+  ["blocks agent", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=agent"))), "Om siden"],
+  ["code copied", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx")); await p.evaluate(() => { navigator.clipboard.writeText = async () => {}; }); await p.locator(".fence-copy").first().click(); }, "Kopiert"],
   ["project", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=archive%2Fzq%2Fzq.mdx&lens=all"))), "Vis bare sidene i dette prosjektet"],
   ["list failed", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke laste wikien"],
   ["list gone", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ status: 404, json: { error: "wiki directory not found", pages: [] } })); await p.goto(url(`zqwork-${l}`)); }, "Fant ikke sidene til wikien"],
@@ -208,7 +235,7 @@ const STATES: State[] = [
 
 /** What is the same in both languages, and should be: names of folders and files, and words that are the same word. */
 const SAME = [
-  "concepts", "concepts/", "a.md", "concepts 3", "entities 1", "life 1", "sources", "sources 1", "plans", "plans 6", "archive", "archive 3", "index", "log",
+  "concepts", "concepts/", "a.md", "concepts 3", "entities 1", "life 1", "sources", "sources 1", "plans", "plans 7", "ts", "const", "hold", "archive", "archive 3", "index", "log",
   "Wiki", "Wiki — Muninn", "Esc", "Ctrl K", "Jira", "Jira (1)", "0 epics", "Epics", "plan", "plan: Zqplan", "0f0e2c1a", "claude-code",
 ];
 
@@ -242,7 +269,7 @@ test("every view is in the wiki's language, with no English left on a Norwegian 
       }
     }));
   }
-  expect(wrong).toEqual([]);
+  expect.soft(wrong).toEqual([]);
   expect([...left].map(([t, name]) => `${name}: ${t}`)).toEqual([]);
 });
 
@@ -259,6 +286,92 @@ test("`lang` and the words follow the wiki the reader picks, there and back", as
   await frame(null, null, "Search titles, aliases, tags, paths…", "Timeline", "Browse by search");
   await page.selectOption("#wikiSelect", "zqareas-no");
   await frame("nb", "en", "Søk i titler, stikkord og filnavn …", "Tidslinje", "Finn en side med søket");
+});
+
+/** A request that fails, the view it is for, what the reader is told, the technical reason, and what an English wiki says. */
+const LOGGED_OUT = "Du er logget ut. Last siden på nytt for å logge inn.";
+type Answer = "abort" | [status: number, body: string];
+const refused: Answer = [401, '{"error":"unauthorized"}'];
+const FAILS: [name: string, api: string, answer: Answer, wiki: string, view: string, no: string, why: string, en: string][] = [
+  ["page", "page?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke laste siden. Prøv igjen om litt.", "HTTP 500: no index here", "no index here"],
+  ["page, logged out", "page?*", refused, "zqwork", "&relPath=plans%2Fzqplan.mdx", LOGGED_OUT, "HTTP 401: unauthorized", "unauthorized"],
+  ["page, no answer", "page?*", "abort", "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke laste siden. Prøv igjen om litt.", "Failed to fetch", "Failed to load page: Failed to fetch"],
+  ["list", "pages*", [200, "zq"], "zqwork", "", "Kunne ikke laste wikien. Prøv igjen om litt.", "malformed response", "Failed to load wiki: malformed response"],
+  ["list, no answer", "pages*", "abort", "zqwork", "", "Kunne ikke laste wikien. Prøv igjen om litt.", "Failed to fetch", "Failed to load wiki: Failed to fetch"],
+  ["list, logged out", "pages*", refused, "zqwork", "", LOGGED_OUT, "HTTP 401: unauthorized", "No wiki named zqwork-en. Add it as a bot wikiDir or a WIKI_EXTRA entry."],
+  ["areas", "areas*", [500, "{}"], "zqareas", "&area=zqa", "Kunne ikke laste områdene.", "HTTP 500", "Couldn’t load the areas: HTTP 500"],
+  ["areas, logged out", "areas*", refused, "zqareas", "&area=zqa", LOGGED_OUT, "HTTP 401", "Couldn’t load the areas: HTTP 401"],
+  ["efforts", "efforts*", [500, "{}"], "zqwork", "&effort=zqharbour", "Kunne ikke laste innsatsene.", "HTTP 500", "Couldn’t load the published efforts: HTTP 500"],
+  ["efforts, logged out", "efforts*", refused, "zqwork", "&effort=zqharbour", LOGGED_OUT, "HTTP 401", "Couldn’t load the published efforts: HTTP 401"],
+  ["graph", "graph?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", "Grafen kan ikke vises.", "HTTP 500: no index here", "no index here"],
+  ["graph, logged out", "graph?*", refused, "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", LOGGED_OUT, "HTTP 401: unauthorized", "unauthorized"],
+];
+for (const [name, api, answer, wiki, view, no, why, en] of FAILS) {
+  test(`a request that fails is told in plain words, its reason in a hover: ${name}`, async ({ page }) => {
+    await page.route(`**/api/wiki/${api}`, (r) => (answer === "abort" ? r.abort() : r.fulfill({ status: answer[0], body: answer[1] })));
+    await page.goto(url(`${wiki}-no`, view));
+    const said = page.getByText(no, { exact: true });
+    await expect(said.first()).toBeVisible();
+    for (const el of await said.all()) await expect(el).toHaveAttribute("title", why);
+    expect(await page.locator("body").innerText()).not.toContain(why.replace(/^HTTP \d+: /, ""));
+    await page.goto(url(`${wiki}-en`, view));
+    await expect(page.getByText(en, { exact: true }).first()).toBeVisible();
+    await expect(page.getByTitle(why, { exact: true })).toHaveCount(0);
+  });
+}
+
+test("a wiki's own word for a type stands wherever the type is named; without one the built-in word does", async ({ page }) => {
+  const named = async (lang: string) => {
+    const at = async (sel: string) => (await page.locator(sel).allTextContents()).map((x) => x.replace(/ \d+$/, "").trim());
+    await page.goto(url(`zqown-${lang}`));
+    await expect(page.locator(".wiki-list-item")).toHaveCount(4);
+    const out: Record<string, string[]> = { hubs: await at(".wiki-start h2, .wiki-start h3"), icons: [...new Set(await at(".wiki-list-item .wiki-type-icon title"))].sort() };
+    await page.click("#wikiFiltersBtn");
+    out.filter = (await at("#typeChips .wiki-chip")).slice(1);
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("zqalfa");
+    out.find = [(await page.locator(".wiki-find-type").first().textContent())!];
+    await page.goto(url(`zqown-${lang}`, "&relPath=zqmisc%2FZqalfa.md&lens=all"));
+    await expect(page.locator(".wiki-conn-group").first()).toBeVisible();
+    out.badge = await at(".wiki-article-head .wiki-badge");
+    out.links = [...new Set(await at(".wiki-conn-group"))].sort();
+    await page.goto(url(`zqown-${lang}`, "&relPath=zqmisc%2FZqalfa.md&display=graph"));
+    await expect(page.locator(".wiki-graph-node").first()).toBeVisible();
+    out.graph = [...new Set(await at('.wiki-graph-lane[data-lane="page"] .wiki-graph-node-hint'))].sort();
+    return out;
+  };
+  expect(await named("no")).toEqual({
+    hubs: ["Zqideer med flest lenker", "Kilder med flest lenker", "Report med flest lenker"], icons: ["Report", "Zqideer", "kilde"], filter: ["Zqideer", "Kilder", "Report"],
+    find: ["Zqideer"], badge: ["Zqideer"], links: ["Kilder", "Report", "Zqideer"], graph: ["Report", "Zqideer", "kilde"],
+  });
+  expect(await named("en")).toEqual({
+    hubs: ["Top concepts by connections", "Top sources by connections", "Top report by connections"], icons: ["concept", "report", "source"], filter: ["Concepts", "Sources", "Report"],
+    find: ["concept"], badge: ["concept"], links: ["Concepts", "Report", "Sources"], graph: ["concept", "report", "source"],
+  });
+});
+
+test("the button on a code block takes the nearest `lang` above it: `body` here, `html` on the chat's page", async ({ page }) => {
+  await page.goto(url("zqwork-no", "&relPath=plans%2Fzqblocks.mdx"));
+  const button = page.locator(".fence-copy").first();
+  await expect(button).toHaveAccessibleName("Kopier koden");
+  await page.evaluate(() => {
+    document.body.removeAttribute("lang");
+    document.documentElement.lang = "nb";
+    navigator.clipboard.writeText = async () => {};
+  });
+  await button.click();
+  await expect(button).toHaveText("Kopiert");
+  await expect(button).toHaveAccessibleName("Kopiert");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("zq"); };
+    document.execCommand = () => false;
+  });
+  await button.click();
+  await expect(button).toHaveText("Fikk ikke kopiert");
+  await page.evaluate(() => void (document.documentElement.lang = "en"));
+  await button.click();
+  await expect(button).toHaveText("Copy failed");
+  await expect(button).toHaveAccessibleName("Copy failed code block");
 });
 
 /** The frame's own parts whose words are cut: narrower than their text, or past the edge of the window. */

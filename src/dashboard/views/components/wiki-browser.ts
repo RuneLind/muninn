@@ -1618,8 +1618,10 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         consumeUrlLens();
         // A 404 is also the answer for a wiki that is not there or is closed to this reader: no page is gone then.
         const gone = status === 404 && /^no wiki page for /.test(data.error);
+        const why = `HTTP ${status}: ${data.error}`;
+        const said = gone ? esc(frameWords().pageGone(data.error)) : frameWords().withWhy(esc(frameWords().pageRefused(data.error, why)), why);
         document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${esc(gone ? frameWords().pageGone(data.error) : data.error)}</div>`;
+          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${said}</div>`;
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
@@ -1809,8 +1811,10 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       navInFlight = false;
       removeGraph();
       consumeUrlLens();
+      // An answer that is no JSON has a status too, and a 401 is told apart by it.
+      const why = status >= 400 ? `HTTP ${status}: ${err.message}` : err.message;
       document.getElementById("articleWrap")!.innerHTML =
-        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${esc(frameWords().pageFailed(err.message))}</div>`;
+        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${frameWords().withWhy(esc(frameWords().pageFailed(err.message, why)), why)}</div>`;
       dropLensSwitch();
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
@@ -1932,18 +1936,18 @@ function loadGraph(): void {
     withWiki(`/api/wiki/graph?scope=${r.scope}&root=${encodeURIComponent(r.root)}&depth=${depth}&level=${level}`),
     { signal: abort.signal },
   )
-    .then(async (res) => ({ ok: res.ok, body: (await res.json()) as GraphPayload & { error?: string } }))
-    .then(({ ok, body }) => {
+    .then(async (res) => ({ ok: res.ok, status: res.status, body: (await res.json()) as GraphPayload & { error?: string } }))
+    .then(({ ok, status, body }) => {
       if (graphAbort === abort) graphAbort = null;
       if (!ok || body.error) {
-        paint(graphErrorHtml(frameWords().graphFailed(body.error ?? "")));
+        paint(graphErrorHtml(body.error ?? "", `HTTP ${status}${body.error ? `: ${body.error}` : ""}`));
         return;
       }
       show(body);
     })
-    .catch(() => {
+    .catch((err: Error) => {
       if (abort.signal.aborted) return; // superseded or torn down: nothing to say
-      paint(graphErrorHtml(frameWords().graphFailed("")));
+      paint(graphErrorHtml("", err.message));
     });
 }
 
@@ -2465,8 +2469,9 @@ function applyPendingPages(): boolean {
 
 /** Paint the boot-only "this wiki isn't usable" pane. Suppressed once anything has
  *  rendered successfully — a slow boot response must not bury a healed page. */
-function paintBootError(html: string): void {
+function paintBootError(text: string, why: string): void {
   if (pagesRefresh.bootRendered) return;
+  const html = frameWords().withWhy(text, why);
   // An open palette is still saying "Loading pages…".
   pagesError = html;
   // The first page's panel stands before the list: a page or the quiz opened from it stays.
@@ -2480,14 +2485,16 @@ function paintBootError(html: string): void {
 /** Distinguish the two WIKI-set failures the server reports: an unknown wiki
  *  ("no wiki configured…") vs. a registered wiki whose directory is missing on
  *  disk ("wiki directory not found") — different, accurate hints. */
-function paintWikiSetError(error: string): void {
+function paintWikiSetError(error: string, status: number): void {
   const configured = /directory not found/i.test(error);
+  const why = status >= 400 ? `HTTP ${status}${error ? `: ${error}` : ""}` : error;
   paintBootError(
     WIKI
       ? configured
         ? frameWords().wikiMissing(esc(WIKI))
-        : frameWords().wikiUnknown(esc(WIKI))
+        : frameWords().wikiUnknown(esc(WIKI), why)
       : "Wiki directory not found. Set <code>WIKI_DIR</code> in .env to the wiki path.",
+    why,
   );
 }
 
@@ -2495,7 +2502,7 @@ function paintWikiSetError(error: string): void {
  *  guard; only the error PAINTING is boot-only (a refresh nobody asked for that
  *  fails silently keeps the last good listing, which is strictly better). */
 function handlePagesResponse(
-  text: string,
+  { text, status }: { text: string; status: number },
   seq: number,
   isBoot: boolean,
   force = false,
@@ -2504,17 +2511,18 @@ function handlePagesResponse(
   try {
     data = JSON.parse(text) as WikiPagesResponse;
   } catch {
-    if (isBoot) paintBootError(frameWords().wikiFailed("malformed response"));
+    const why = status >= 400 ? `HTTP ${status}: malformed response` : "malformed response";
+    if (isBoot) paintBootError(frameWords().wikiFailed("malformed response", why), why);
     return "error";
   }
   // Shape guard, not just `data.error`: without it a payload carrying no `pages`
   // array would set `allPages = undefined` and take the whole reader down.
   if (!data || !Array.isArray(data.pages)) {
-    if (isBoot) paintWikiSetError((data && data.error) || "");
+    if (isBoot) paintWikiSetError((data && data.error) || "", status);
     return "error";
   }
   if (data.error && !data.pages.length) {
-    if (isBoot) paintWikiSetError(data.error);
+    if (isBoot) paintWikiSetError(data.error, status);
     return "error";
   }
   const fingerprint = pagesFingerprint(text);
@@ -2576,10 +2584,10 @@ function requestPagesAwaited(opts: {
   // gate open for a pile-up, and responses are adopted in issue order.
   const seq = startFetch(pagesRefresh, Date.now());
   return fetch(withWiki("/api/wiki/pages" + (opts.refresh ? "?refresh=1" : "")))
-    .then((r) => r.text())
-    .then((text) => handlePagesResponse(text, seq, !!opts.boot, !!opts.force))
+    .then(async (r) => ({ text: await r.text(), status: r.status }))
+    .then((answer) => handlePagesResponse(answer, seq, !!opts.boot, !!opts.force))
     .catch((err: Error): ReceiveOutcome | "error" => {
-      if (opts.boot) paintBootError(frameWords().wikiFailed(esc(err.message)));
+      if (opts.boot) paintBootError(frameWords().wikiFailed(esc(err.message), err.message), err.message);
       // Otherwise silent — a failed refresh keeps the last good listing.
       return "error";
     });

@@ -1459,7 +1459,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       movesFlagHtml(p) +
       (isNew ? `<span class="wiki-new-tag" title="${frameWords().newTagTitle}">${frameWords().newTag}</span>` : "") +
       // The page's role in its effort (D14), on a row inside an open effort fold.
-      (entry.role ? `<span class="wiki-effort-role" title="${esc(entry.member?.preview ? `Role in the previewed effort: ${entry.role}` : frameWords().role(frameWords().type(entry.role), !!entry.member?.theme))}">${esc(frameWords().type(entry.role))}</span>` : "") +
+      (entry.role ? `<span class="wiki-effort-role" title="${esc(entry.member?.preview ? `Role in the previewed effort: ${entry.role}` : frameWords().role(frameWords().roleWord(entry.role), !!entry.member?.theme))}">${esc(frameWords().roleWord(entry.role))}</span>` : "") +
       // The Stale check's two numbers (PR 2b, D26), off the summary route.
       deps.railStaleBadge(p.relPath) +
       // A Latest row's effort (rail tabs PR 1): a chip that opens it in the first tab.

@@ -7,7 +7,9 @@
  */
 import { EFFORT_STATE_WORDS, PLAN_STATE_WORDS } from "../../../format/quiet-header.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import { escHtml as esc } from "./escape.ts";
 import { railLanguage } from "./wiki-reader-language.ts";
+import { startBoxWords } from "./wiki-start-box-model.ts";
 
 const t = <T>(en: T, no: T): Record<QuestionLanguage, T> => ({ en, no });
 const same = (s: string): string => s;
@@ -40,7 +42,18 @@ function stateNo(word: string): string {
   const known = own(STATES_NO, word) ?? own(PLAN_STATE_WORDS.no, word) ?? own(EFFORT_STATE_WORDS.no, word);
   return known ? known.toLowerCase() : word.replace(/^(\d+) proposed$/, "$1 foreslått");
 }
-const typeNo = (type: string): string => own(TYPES_NO, type.trim().toLowerCase())?.[0] ?? type;
+/** The wiki's own word for a type (`typeLabels`), which the server puts on a Norwegian wiki's page. */
+function ownType(type: string): string | undefined {
+  const labels = (globalThis as { __WIKI_TYPE_LABELS__?: Readonly<Record<string, string>> }).__WIKI_TYPE_LABELS__ ?? {};
+  return (own(labels, type) ?? own(labels, type.trim().toLowerCase()))?.trim() || undefined;
+}
+/** A role is a type's built-in word: `typeLabels` names the types of pages, not what a page is in an effort. */
+const roleNo = (role: string): string => own(TYPES_NO, role.trim().toLowerCase())?.[0] ?? role;
+/** The one place a type gets its word: the wiki's own as it is written, else the built-in one, one or many. */
+const typeNo = (type: string, many = false, unknown = type): string => ownType(type) ?? own(TYPES_NO, type.trim().toLowerCase())?.[many ? 1 : 0] ?? unknown;
+
+/** What a reader is told when a request fails, for its technical reason (`HTTP 401: unauthorized`, `Failed to fetch`). */
+const failed = (text: string) => (_said: string, why: string): string => (/^HTTP 401\b/.test(why) ? startBoxWords("no").loggedOut : text);
 
 const RELATIONS_NO: Readonly<Record<string, string>> = {
   stamped: "registrert", declared: "oppgitt", "created here": "opprettet her", title: "tittel", "file name": "filnavn", link: "lenke", tag: "stikkord", mention: "nevnt",
@@ -157,16 +170,21 @@ const WORDS = {
   life: t("life", "livet"),
 
   // ── When something cannot be shown ──
-  pageFailed: t((why: string) => `Failed to load page: ${why}`, () => "Kunne ikke laste siden. Prøv igjen om litt."),
+  /** Each takes what the English text says of the reason, then the reason for {@link withWhy}. */
+  pageFailed: t((said: string, _why: string) => `Failed to load page: ${said}`, failed("Kunne ikke laste siden. Prøv igjen om litt.")),
+  pageRefused: t((said: string, _why: string) => said, failed("Kunne ikke laste siden. Prøv igjen om litt.")),
   pageGone: t(same, () => "Denne siden finnes ikke i wikien."),
-  wikiFailed: t((why: string) => `Failed to load wiki: ${why}`, () => "Kunne ikke laste wikien. Prøv igjen om litt."),
+  wikiFailed: t((said: string, _why: string) => `Failed to load wiki: ${said}`, failed("Kunne ikke laste wikien. Prøv igjen om litt.")),
+  areasFailed: t((said: string, _why: string) => `Couldn’t load the areas${said ? `: ${said}` : "."}`, failed("Kunne ikke laste områdene.")),
+  /** `html` with the reason it does not name as its hover; the English texts name theirs. */
+  withWhy: t((html: string, _why: string) => html, (html, why) => (why ? `<span title="${esc(why)}">${html}</span>` : html)),
   wikiMissing: t(
     (wiki: string) => `Wiki directory not found for <code>${wiki}</code>. Check its configured path exists on disk.`,
     (wiki) => `Fant ikke sidene til wikien <code>${wiki}</code>. Si fra til den som drifter den.`,
   ),
   wikiUnknown: t(
-    (wiki: string) => `No wiki named <code>${wiki}</code>. Add it as a bot <code>wikiDir</code> or a <code>WIKI_EXTRA</code> entry.`,
-    (wiki) => `Kunne ikke laste wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`,
+    (wiki: string, _why: string) => `No wiki named <code>${wiki}</code>. Add it as a bot <code>wikiDir</code> or a <code>WIKI_EXTRA</code> entry.`,
+    (wiki, why) => failed(`Kunne ikke laste wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`)("", why),
   ),
   mirrorStarting: t("Copying this wiki from the bucket — pages may be missing.", "Wikien blir hentet nå. Noen sider kan mangle."),
   mirrorDegraded: t(
@@ -343,7 +361,7 @@ const WORDS = {
   mapLoading: t("Loading the published efforts…", "Laster innsatsene …"),
   mapNone: t("This wiki has no published efforts, so it has no effort pages.", "Denne wikien har ingen innsatser."),
   mapUnreadable: t("The published efforts can’t be read here.", "Innsatsene kan ikke leses her."),
-  mapFailed: t((why: string) => `Couldn’t load the published efforts${why ? `: ${why}` : "."}`, () => "Kunne ikke laste innsatsene."),
+  mapFailed: t((said: string, _why: string) => `Couldn’t load the published efforts${said ? `: ${said}` : "."}`, failed("Kunne ikke laste innsatsene.")),
   mapNoneShort: t("No published efforts.", "Ingen innsatser."),
   retry: t("Retry", "Prøv igjen"),
 
@@ -361,12 +379,10 @@ const WORDS = {
   locale: t("en-US", "nb-NO"),
 
   // ── Words that stand in for a wiki's own ──
-  type: t(same, typeNo),
-  /** A type's heading: `label` is the wiki's word for it, or the built-in English one. */
-  typeLabel: t(
-    (_type: string, label: string) => label,
-    (type, label) => (["Concepts", "Entities", "Sources", "Analyses", "Explainers", "Notes", upper(type), type].includes(label) ? (own(TYPES_NO, type)?.[1] ?? label) : label),
-  ),
+  type: t(same, (type) => typeNo(type)),
+  roleWord: t(same, roleNo),
+  /** A type's heading; `label` is the listing's word for it. */
+  typeLabel: t((_type: string, label: string) => label, (type, label) => typeNo(type, true, label)),
   state: t(same, stateNo),
   /** A fold's counts, `2 in-flight · 1 shipped`. */
   rollup: t((parts: readonly { n: number; word: string }[]) => parts.map((p) => `${p.n} ${p.word}`).join(" · "), (parts) => parts.map((p) => `${p.n} ${stateNo(p.word)}`).join(" · ")),
@@ -430,7 +446,7 @@ const WORDS = {
   graph: t("Graph", "Graf"),
   graphTitle: t("Graph mode (g)", "Vis som graf (g)"),
   graphLoading: t("Loading graph…", "Laster grafen …"),
-  graphFailed: t((why: string) => why || "Graph unavailable.", () => "Grafen kan ikke vises."),
+  graphFailed: t((said: string, _why: string) => said || "Graph unavailable.", failed("Grafen kan ikke vises.")),
   graphLane: t({ issue: "Issues", page: "Pages", session: "Sessions", pr: "PRs" }, { issue: "Saker", page: "Sider", session: "Økter", pr: "PR-er" }),
   graphLaneOne: t({ issue: "Issue", page: "Page", session: "Session", pr: "PR" }, { issue: "Sak", page: "Side", session: "Økt", pr: "PR" }),
   graphLevel: t({ 1: "Issues and pages", 2: "+ sessions", 3: "+ PRs" }, { 1: "Saker og sider", 2: "+ økter", 3: "+ PR-er" }),

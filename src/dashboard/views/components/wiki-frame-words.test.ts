@@ -11,8 +11,21 @@ describe("the words of the frame", () => {
     expect(["in-flight", "concept"].map(en.state)).toEqual(["in-flight", "concept"]);
   });
 
-  test("a type's heading: the built-in word is translated, a wiki's own word stands", () => {
-    expect([no.typeLabel("concept", "Concepts"), no.typeLabel("concept", "Ideer"), no.typeLabel("zq", "zq"), en.typeLabel("concept", "Concepts")]).toEqual(["Begreper", "Ideer", "zq", "Concepts"]);
+  test("a type's heading: the built-in word is translated, one that is not built in stands", () => {
+    expect([no.typeLabel("concept", "Concepts"), no.typeLabel("zq", "Zq"), no.typeLabel("zq", "zq"), en.typeLabel("concept", "Concepts")]).toEqual(["Begreper", "Zq", "zq", "Concepts"]);
+  });
+
+  test("the wiki's own word for a type, one and many, also when it is the type itself; English wikis have the words they had", () => {
+    const page = globalThis as { __WIKI_TYPE_LABELS__?: Record<string, string> };
+    page.__WIKI_TYPE_LABELS__ = { concept: "Zqideer", report: "Report", source: " " };
+    try {
+      expect(["concept", "Concept", "report", "source", "constructor"].map(no.type)).toEqual(["Zqideer", "Zqideer", "Report", "kilde", "constructor"]);
+      expect([no.typeLabel("concept", "Concepts"), no.typeLabel("report", "Report"), no.typeLabel("source", "Sources")]).toEqual(["Zqideer", "Report", "Kilder"]);
+      expect(no.activityWhy({ why: "", kind: "new", via: "Zq", type: "concept", age: "now" })).toBe("Zqideer «Zq» laget nå nettopp");
+      expect([en.type("concept"), en.typeLabel("concept", "Concepts")]).toEqual(["concept", "Concepts"]);
+    } finally {
+      delete page.__WIKI_TYPE_LABELS__;
+    }
   });
 
   test("an age, alone and in a sentence", () => {
