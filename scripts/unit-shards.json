@@ -372,6 +372,8 @@
       "src/watchers/digest-sender-stories.test.ts",
       "src/watchers/best-save.test.ts",
       "src/dashboard/day-routes-db.test.ts",
+      "src/dashboard/routes/usage-routes-db.test.ts",
+      "src/core/usage-seams-db.test.ts",
       "src/chat/page-lost-send-db.test.ts",
       "src/chat/page-send-again-db.test.ts"
     ],

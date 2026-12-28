@@ -89,6 +89,7 @@ export const spec = {
     { name: "Traces", description: "Request tracing and prompt snapshots" },
     { name: "Watchers", description: "Background watchers" },
     { name: "Slack", description: "Slack analytics" },
+    { name: "Usage", description: "Usage of the instance, for its operator" },
     { name: "Logs", description: "JSONL log file access" },
     { name: "Knowledge Search", description: "Knowledge API proxy" },
     { name: "Research", description: "Research workbench" },
@@ -648,6 +649,24 @@ export const spec = {
         responses: {
           "200": { description: "Slack analytics data" },
           "500": errorResponse,
+        },
+      },
+    },
+
+    // ===================== Usage =====================
+
+    "/api/usage": {
+      get: {
+        tags: ["Usage"],
+        summary: "Usage of the instance",
+        description:
+          "What the /usage page shows: active users per week (a count, never who), chat turns and failed turns per day, " +
+          "the day, the bot and the conversation's address for the newest 50 thumbs-downs (`total` counts them all), and tool calls that failed or returned nothing. " +
+          "`from` is the day of the oldest row a part rests on: a period before it is unknown, not zero. " +
+          "A part that could not be read is null and named in `errors`. Admin-only; a read is audited where MUNINN_AUTH is entra.",
+        operationId: "getUsage",
+        responses: {
+          "200": { description: "OK", content: { "application/json": { schema: { type: "object" } } } },
         },
       },
     },

@@ -71,7 +71,7 @@ describe("the admin audit rows reach activity_log", () => {
     expect(meta(rows[0]!)).toMatchObject({ audit: "admin-passthrough", reader, owner: "B999999", kind: "trace" });
   });
 
-  test("the collection shape lands for all eight collections / nine path entries", async () => {
+  test("the collection shape lands for every audited path", async () => {
     __resetAuditDedupForTest();
     const reader = `audit-coll-${crypto.randomUUID()}`;
     // Driven from the single path list the zone middleware reads, so a path

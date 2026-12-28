@@ -537,6 +537,9 @@ export const E2E_PORTS = {
   "home-counts": 3489,
   // The first page, which shows a day, with a bot, a wiki, slides and rows of its own.
   "day-page": 3493,
+  // `/usage` as the shared instance serves it, for an admin and a teammate, and its login service.
+  "usage-page": 3500,
+  "usage-page/texas": 3501,
   // The chat with no login and in English, then for a teammate on the shared instance, and the model service.
   "chat-ordinary-user": 3511,
   "chat-ordinary-user/nais": 3512,

@@ -434,7 +434,7 @@ describe("checkEmail coverage reporting", () => {
     ];
     for (const content of shapes) {
       const toolCalls = await parsedSearch(content);
-      expect(toolCalls?.[0]?.isError).toBeUndefined();
+      expect(toolCalls?.[0]?.isError).toBe(false);
       expect(gmailLiveness(toolCalls, botDirWithGmail)).toEqual({
         reached: false,
         failure: expect.stringContaining("mcp__gmail__search_emails (Error: result text)"),
@@ -490,6 +490,8 @@ describe("checkEmail coverage reporting", () => {
   test("the parser hands the count the text as Gmail wrote it", async () => {
     expect(searchedMailIds(await parsedSearch([{ type: "text", text: TWO_MAILS }]), botDirWithGmail)?.size).toBe(2);
     expect(searchedMailIds(await parsedSearch(NO_MAILS), botDirWithGmail)?.size).toBe(0);
+    expect(searchedMailIds(await parsedSearch(""), botDirWithGmail)?.size).toBe(0);
+    expect(searchedMailIds(await parsedSearch(undefined), botDirWithGmail)).toBeNull();
   });
 
   test("gmailLiveness: only the bot's Gmail server key and the exact search tool name count", () => {

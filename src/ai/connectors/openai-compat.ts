@@ -226,6 +226,7 @@ export async function executePrompt(
       onProgress?.({ type: "tool_start", id: tc.id, name: tc.name, displayName, input });
 
       let rawResult: unknown;
+      let isError = true;
       const serverName = toolServerMap.get(tc.name);
       // A name no loaded server has can be any text the model wrote. A tool of a server that is down counts too.
       const loggedTool = serverName ? tc.name : loggedText(tc.name);
@@ -239,6 +240,7 @@ export async function executePrompt(
         } else {
           const args = JSON.parse(tc.arguments);
           rawResult = await callTool(botConfig.name, serverName, tc.name, args);
+          isError = (rawResult as { isError?: unknown } | null)?.isError === true;
         }
       } catch (e) {
         rawResult = { error: e instanceof Error ? e.message : String(e) };
@@ -258,6 +260,8 @@ export async function executePrompt(
         name: tc.name,
         input,
         rawResult,
+        isError,
+        offered: serverName !== undefined,
         startMs: toolStart,
         endMs: performance.now(),
         wallStart,

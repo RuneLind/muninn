@@ -153,7 +153,9 @@ export async function executePrompt(
   const session = await createCopilotSession(cl, botConfig, model, systemPrompt, tools);
   // Track tool calls for waterfall
   const toolCalls: ToolCall[] = [];
-  const pendingTools = new Map<string, { name: string; startMs: number; input?: string }>();
+  const pendingTools = new Map<string, { name: string; startMs: number; input?: string; offered?: boolean }>();
+  /** Every tool the session has listed. Undefined until the first list has come. */
+  let listed: Set<string> | undefined;
 
   // Track usage from assistant.usage events
   let totalInputTokens = 0;
@@ -165,9 +167,32 @@ export async function executePrompt(
   let turnCount = 0;
   let sessionError: ModelCallError | undefined;
 
+  const pushSubagent = (data: { toolCallId: string; agentDisplayName: string }, isError: boolean) => {
+    const pending = pendingTools.get(data.toolCallId);
+    if (!pending) return;
+    toolCalls.push({
+      id: data.toolCallId,
+      name: pending.name,
+      displayName: data.agentDisplayName,
+      durationMs: Math.round(performance.now() - pending.startMs),
+      startOffsetMs: Math.round(pending.startMs - wallStart),
+      input: pending.input,
+      isError,
+      offered: true,
+    });
+    pendingTools.delete(data.toolCallId);
+  };
+
   // Wire up streaming events
   const unsubscribe = session.on((event: SessionEvent) => {
     switch (event.type) {
+      // Sent before the model is called; the event names only the model, so the list is read.
+      case "session.tools_updated":
+        void session.rpc.tools.getCurrentMetadata()
+          .then(({ tools }) => { if (tools) listed = new Set([...(listed ?? []), ...tools.map((t) => t.name)]); })
+          .catch((e: unknown) => log.warn("Copilot SDK gave no tool list: {error}", { botName: botConfig.name, error: loggedError(e, String(e)) }));
+        break;
+
       case "assistant.message_delta":
         onProgress?.({ type: "text_delta", text: event.data.deltaContent, ...ofSubagent(event) });
         break;
@@ -195,7 +220,10 @@ export async function executePrompt(
         const displayName = formatToolDisplayName(name);
         const startMs = performance.now();
         const input = abbreviateInput(event.data.arguments);
-        pendingTools.set(event.data.toolCallId, { name, startMs, input });
+        // Only a tool the runtime has gets a server or a title, but `task`, `skill`, `sql`
+        // and the agent tools get neither (SDK 1.0.34): those are known from the list.
+        const offered = event.data.mcpServerName !== undefined || event.data.toolTitle !== undefined;
+        pendingTools.set(event.data.toolCallId, { name, startMs, input, offered });
         onProgress?.({ type: "tool_start", id: event.data.toolCallId, name, displayName, input, ...ofSubagent(event) });
         break;
       }
@@ -215,6 +243,8 @@ export async function executePrompt(
             name: pending.name,
             input: pending.input,
             rawResult: resultPayload,
+            isError: !event.data.success,
+            offered: pending.offered || listed?.has(pending.name),
             startMs: pending.startMs,
             endMs: performance.now(),
             wallStart,
@@ -265,34 +295,21 @@ export async function executePrompt(
         });
         break;
 
-      case "subagent.completed": {
-        const pendingSub = pendingTools.get(event.data.toolCallId);
-        if (pendingSub) {
-          const endMs = performance.now();
-          toolCalls.push({
-            id: event.data.toolCallId,
-            name: pendingSub.name,
-            displayName: event.data.agentDisplayName,
-            durationMs: Math.round(endMs - pendingSub.startMs),
-            startOffsetMs: Math.round(pendingSub.startMs - wallStart),
-            input: pendingSub.input,
-          });
-          pendingTools.delete(event.data.toolCallId);
-        }
+      case "subagent.completed":
+        pushSubagent(event.data, false);
         log.info("Subagent completed: {agent}", {
           botName: botConfig.name,
           agent: event.data.agentDisplayName,
         });
         break;
-      }
 
       case "subagent.failed":
+        pushSubagent(event.data, true);
         log.error("Subagent failed: {agent} — {error}", {
           botName: botConfig.name,
           agent: event.data.agentDisplayName,
           error: loggedText(event.data.error),
         });
-        pendingTools.delete(event.data.toolCallId);
         break;
     }
   });

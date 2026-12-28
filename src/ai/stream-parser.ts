@@ -35,7 +35,7 @@ import { currentActiveTurn, type ActiveTurnBinding } from "../hivemind/active-tu
 export type StreamProgressEvent =
   /** `subagent`: from an agent working beside the answer, whose text it does not touch. */
   | { type: "tool_start"; id: string; name: string; displayName: string; input?: string; subagent?: true }
-  | { type: "tool_end"; id: string; name: string; displayName: string; outputSize?: number }
+  | { type: "tool_end"; id: string; name: string; displayName: string; outputSize?: number } & Pick<ToolCall, "isError" | "offered">
   | { type: "text" }
   /** `reasoning`: the model's thinking, shown live and no part of the answer. */
   | { type: "text_delta"; text: string; reasoning?: true; subagent?: true }
@@ -77,6 +77,12 @@ export function reportClaudeText(event: any, onProgress?: StreamProgressCallback
 /** The mark a progress event carries when a subagent sent it; Claude and Copilot each name the sender. */
 export const ofSubagent = (event: any): { subagent?: true } => (event.parent_tool_use_id || event.agentId ? { subagent: true } : {});
 
+/** The tools of Claude Code's `init` event. It lists `Task` where the model is offered, and calls,
+ *  `Agent`; either name runs the same tool (CLI 2.1.358, Agent SDK 0.3.352). */
+export function claudeOfferedTools(tools: string[]): Set<string> {
+  return new Set(tools.flatMap((name) => (name === "Task" || name === "Agent" ? ["Task", "Agent"] : [name])));
+}
+
 interface TimestampedLine {
   line: string;
   timestamp: number; // performance.now()
@@ -101,7 +107,7 @@ interface PendingToolCall {
    * window even for sessions that run for many minutes.
    */
   searchTraceFetch?: Promise<unknown | null>;
-  /** The matching `tool_result` carried `is_error: true`. */
+  /** Whether the matching `tool_result` carried `is_error: true`; unset until it came. */
   isError?: boolean;
 }
 
@@ -154,6 +160,8 @@ export class StreamParser {
   private lastTurnInputTokens = 0;
   private toolCalls: ToolCall[] = [];
   private pendingTools: PendingToolCall[] = [];
+  /** The tools the `init` event listed. */
+  private offeredTools?: Set<string>;
   private hasResult = false;
   /** The CLI's word for the API error it wrote as an assistant message. */
   private errorReason?: string;
@@ -214,8 +222,10 @@ export class StreamParser {
       this.handleResult(event);
     } else if (type === "stream_event") {
       reportClaudeText(event, this.onProgress);
+    } else if (type === "system" && event.subtype === "init" && Array.isArray(event.tools)) {
+      this.offeredTools = claudeOfferedTools(event.tools);
     }
-    // Of the "system" type this reads the retries; the rest is ignored
+    // Of the "system" type, `init` is read above and the retries here; the rest is ignored
     this.retries.read(event);
   }
 
@@ -306,7 +316,7 @@ export class StreamParser {
       const idx = this.pendingTools.findIndex((p) => p.id === useId);
       if (idx === -1) continue;
       const pending = this.pendingTools[idx]!;
-      if (block.is_error === true) pending.isError = true;
+      pending.isError = block.is_error === true;
       // Peel the Huginn trace channel BEFORE truncateOutput — the trailing
       // fence (or pointer line) sits at end-of-string and would otherwise
       // fall past the 16 KB cap. processMcpToolResult also kicks off
@@ -358,6 +368,7 @@ export class StreamParser {
     const durationMs = Math.max(0, Math.round(endTimestamp - pending.startTimestamp));
     const startOffsetMs = Math.max(0, Math.round(pending.startTimestamp - this.refTimestamp));
     const displayName = formatToolDisplayName(pending.name);
+    const ended = { isError: pending.isError, offered: this.offeredTools?.has(pending.name) };
     this.toolCalls.push({
       id: pending.id,
       name: pending.name,
@@ -369,7 +380,7 @@ export class StreamParser {
       searchTrace: pending.searchTrace,
       searchTracePointer: pending.searchTracePointer,
       searchTraceFetch: pending.searchTraceFetch,
-      ...(pending.isError ? { isError: true } : {}),
+      ...ended,
       ...(unterminated ? { unterminated: true } : {}),
     });
     this.onProgress?.({
@@ -378,6 +389,7 @@ export class StreamParser {
       name: pending.name,
       displayName,
       outputSize: pending.output ? pending.output.length : undefined,
+      ...ended,
     });
   }
 

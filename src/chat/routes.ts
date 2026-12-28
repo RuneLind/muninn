@@ -669,8 +669,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // Response-quality feedback: a lightweight 👍/👎 on an assistant message.
   // value 1 / -1 upserts; value null clears. user/bot/platform are derived from
-  // the message row (not trusted from the client). Capture-only — nothing
-  // consumes this yet; the point is to accumulate a labeled dataset.
+  // the message row (not trusted from the client). `/usage` lists the answers
+  // whose newest vote by their asker is a 👎.
   app.post("/feedback", async (c) => {
     const body = await c.req.json<{ messageId?: string; value?: number | null }>();
     const messageId = body.messageId;
@@ -684,11 +684,16 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const owner = await getMessageById(messageId);
     // The resource guard runs on the SAME row the route already reads, so the
     // lookup is not repeated: `requireOwnedResource` would re-read `messages`
-    // for an answer that is in hand. The verdict is the shared one.
+    // for an answer that is in hand. The verdict is the shared one, but for an
+    // admin: a vote is stored as the asker's own and lists the answer on `/usage`,
+    // so with logins nobody votes for a colleague. The pinned local user is an
+    // instance's one person.
+    const voter = sessionIdentity(c)?.userId ?? null;
     if (
       !owner ||
+      (voter !== null && pinnedLocalUserId() === null && owner.userId !== voter) ||
       !decideResourceAccess({
-        sessionUserId: sessionIdentity(c)?.userId ?? null,
+        sessionUserId: voter,
         role: sessionRole(c),
         owner: { found: true, userId: owner.userId },
         nullOwnerAllowed: pinnedLocalUserId() !== null,

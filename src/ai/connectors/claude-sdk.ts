@@ -11,6 +11,7 @@ import type { BotConfig } from "../../bots/config.ts";
 import type { ClaudeExecResult } from "../executor.ts";
 import {
   abbreviateInput,
+  claudeOfferedTools,
   formatToolDisplayName,
   isReportIntentTool,
   extractIntentText,
@@ -158,6 +159,7 @@ export async function executePrompt(
 
   const toolCalls: ToolCall[] = [];
   const pendingTools = new Map<string, PendingTool>();
+  let offeredTools: Set<string> | undefined;
 
   let resultText = "";
   const retries = new RetriedStatus();
@@ -288,6 +290,7 @@ export async function executePrompt(
     retries.read(event);
     if (event.type === "system" && event.subtype === "init") {
       if (event.model) reportedModel = event.model;
+      if (Array.isArray(event.tools)) offeredTools = claudeOfferedTools(event.tools);
       return;
     }
 
@@ -361,6 +364,8 @@ export async function executePrompt(
           name: pending.name,
           input: pending.input,
           rawResult: rawPayload,
+          isError: block.is_error === true,
+          offered: offeredTools?.has(pending.name),
           startMs: pending.startMs,
           endMs: performance.now(),
           wallStart,
