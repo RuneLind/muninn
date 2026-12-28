@@ -403,20 +403,20 @@ test("a user's marks and the tooltip say where they write from in words", async 
   await page.route("**/api/slack-analytics*", (r) => r.fulfill({ json: {
     totalMessages: 1_000_000, uniqueUsers: 2345, totalPersonalMemories: 40, totalSharedMemories: 4,
     platformBreakdown: ["slack_assistant", "slack_dm", "slack_channel", "slack_channel_listen"].map((platform, i) => ({ platform, messages: i ? 1204 : 1, users: i ? 1204 : 1 })),
-    users: [{ userId: "u1", username: "christoffer", messageCount: 101, personalMemories: 40, sharedMemories: 4, primaryPlatform: "slack_assistant", lastSeen: at }],
+    users: [{ userId: "u1", username: "christoffer", messageCount: 1204, personalMemories: 1300, sharedMemories: 4, primaryPlatform: "slack_assistant", lastSeen: at }],
   } }));
   await page.goto("/status#users");
   await expect(page.locator("#usersMasterList .user-platform-badge")).toHaveText(["Slack assistant", "Web", "<b>x"]);
   await expect(page.locator("#usersDetailContent .detail-user-name .user-platform-badge")).toHaveText("Slack assistant");
   await page.locator('[data-tab="slack"]').click();
   await expect(page.locator(".slack-breakdown .slack-platform-badge")).toHaveText(["Slack assistant", "Slack DM", "Slack channel", "Slack channel listen"]);
-  await expect(page.locator(".slack-user-item .slack-platform-badge")).toHaveText("Slack assistant");
+  await expect(page.locator(".slack-user-item .slack-user-meta")).toHaveText("1,204 msgs · 1,304 mem · Slack assistant");
   await expect(page.locator("#slackPanel .panel-header")).toHaveText(/ 1,000,000\s*$/);
   await expect(page.locator("#slackContent .s-tile")).toHaveText(["Messages1,000,000", "Users2,345", "Personal memories40", "Shared memories4"]);
   await expect(page.locator(".slack-breakdown-row").first()).toHaveText("Slack assistant1 msg1 user");
   await expect(page.locator(".slack-breakdown-row").nth(1)).toHaveText("Slack DM1,204 msgs1,204 users");
   await page.locator(".slack-user-item").hover();
-  await expect(page.locator("#tooltip")).toContainText("Platform: Slack assistant");
+  await expect(page.locator("#tooltip")).toContainText("Platform: Slack assistantMessages: 1,204");
   // The numbers and the mark beside a name leave it its room: they go under it where both do not fit.
   for (const [width, under] of [[320, true], [1100, false]] as const) {
     await page.setViewportSize({ width, height: 900 });
@@ -939,6 +939,8 @@ test("no box of an answer has text under 11 px or a label in capitals, in the ch
   expect(COMPONENT_NAMES.filter((name) => !ANSWER.includes(`<${name}`)), "boxes the answer lacks").toEqual([]);
   for (const [url, before, after] of [
     ["/chat", '<div class="msg msg-bot"><div class="msg-body web-content" id="answer">', "</div></div>"],
+    ["/chat", '<div class="research-card-body web-content" id="answer">', "</div>"],
+    ["/chat", '<div class="jira-card-body web-content" id="answer">', "</div>"],
     ["/research", '<div class="answer-body" id="answer">', "</div>"],
   ] as const) {
     await page.goto(url);
@@ -953,7 +955,7 @@ test("no box of an answer has text under 11 px or a label in capitals, in the ch
       for (const e of texts) {
         const s = getComputedStyle(e);
         // A size of 11 px is worked out from an em, and may be a hair less.
-        if (Number.parseFloat(s.fontSize) < 10.99 || s.textTransform !== "none" || s.letterSpacing !== "normal") wrong.push(`${location.pathname} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.textTransform}, ${s.letterSpacing}`);
+        if (Number.parseFloat(s.fontSize) < 10.99 || s.textTransform !== "none" || s.letterSpacing !== "normal") wrong.push(`${location.pathname} .${root.className.split(" ")[0]} ${e.localName}.${e.className} «${e.textContent!.trim().slice(0, 30)}»: ${s.fontSize}, ${s.textTransform}, ${s.letterSpacing}`);
       }
       return { texts: texts.length, lacks: [".pill", ".tldr-label", ".q-label", ".fc-count", ".filetree code"].filter((s) => !root.querySelector(s)), wrong };
     }, [ANSWER, before, after] as const);

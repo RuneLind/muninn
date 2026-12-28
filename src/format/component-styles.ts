@@ -28,6 +28,7 @@ export function compactPartsHiddenCss(scope: string): string {
  * explainer's absolute rhythm); font-sizes use `em` so text tracks each scope's
  * own base size. The chat and Research set `--box-text-least`, `--box-label-case`
  * and `--box-label-space`: nothing under 11 px there, and labels as words. The wiki sets none.
+ * (`0.85em` has 11 px in 13 px text. `.chat-notice` has 12.5 px, but no box: its line is a sentence.)
  *
  * `.diagram*` matches no markup yet — it lands with client-side mermaid
  * (visual-parity PR C), which wraps rendered diagrams in this class family.
@@ -594,7 +595,7 @@ export function componentBlockCss(scope: string): string {
     ${scope} .dl-item:target { background: var(--tint-purple); }
     ${scope} .dl-list > .dl-noid { list-style: disc; margin-left: 1.25rem; }
     ${scope} .dl-id {
-      display: inline-block; font-family: var(--mono, ui-monospace, monospace); font-size: 0.8em; font-weight: 700;
+      display: inline-block; font-family: var(--mono, ui-monospace, monospace); font-size: max(0.8em, var(--box-text-least, 0px)); font-weight: 700;
       padding: 0 0.45rem; margin-right: 0.5rem; border-radius: 999px; border: 1px solid var(--border-secondary);
       background: var(--bg-surface); color: var(--accent-light); text-decoration: none;
     }
@@ -778,7 +779,7 @@ export function componentBlockCss(scope: string): string {
     ${scope} .annotated-code-file {
       padding: 0.45rem 0.9rem;
       font-family: var(--mono, ui-monospace, monospace);
-      font-size: 0.8em;
+      font-size: max(0.8em, var(--box-text-least, 0px));
       color: var(--accent-light);
       background: var(--bg-inset);
       border-bottom: 1px solid var(--border-secondary);
@@ -839,7 +840,7 @@ export function componentBlockCss(scope: string): string {
     }
     ${scope} .code-tab-label {
       padding: 0.4rem 0.8rem;
-      font-size: 0.8em;
+      font-size: max(0.8em, var(--box-text-least, 0px));
       font-weight: 600;
       color: var(--accent-light);
       background: var(--bg-inset);

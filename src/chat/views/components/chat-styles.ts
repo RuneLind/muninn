@@ -817,6 +817,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .web-content h2 { font-size: 1.25em; }
     .web-content h3 { font-size: 1.15em; }
     .web-content h4 { font-size: 1.05em; }
+    .web-content h5, .web-content h6 { font-size: 1em; }
     /* The fence WRAPPER follows the same rule as the pre it replaced: .msg-body
        is white-space: pre-wrap, so the source newlines around a block already
        render a blank line and the shared 14px margin doubles it. Measured on a

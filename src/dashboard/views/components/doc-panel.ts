@@ -13,6 +13,7 @@ export function markdownContentStyles(prefix: string): string {
     ${prefix} h2 { font-size: 22px; font-weight: 600; margin: 28px 0 12px; color: var(--text-primary); border-bottom: 1px solid var(--border-primary); padding-bottom: 6px; }
     ${prefix} h3 { font-size: 18px; font-weight: 600; margin: 24px 0 10px; color: var(--text-primary); }
     ${prefix} h4 { font-size: 15px; font-weight: 600; margin: 20px 0 8px; color: var(--text-primary); }
+    ${prefix} h5, ${prefix} h6 { font-size: 14px; font-weight: 600; margin: 20px 0 8px; color: var(--text-primary); }
     ${prefix} p { margin: 0 0 12px; }
     ${prefix} ul, ${prefix} ol { margin: 0 0 12px; padding-left: 24px; }
     ${prefix} li { margin-bottom: 4px; }

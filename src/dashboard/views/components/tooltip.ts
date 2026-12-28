@@ -137,7 +137,7 @@ export function tooltipScript(): string {
 
         case 'user':
           return '<span class="tip-label">Platform:</span> <span class="tip-value">' + escapeHtml(data.platform ? platformName(data.platform) : '') + '</span>' +
-            '<br><span class="tip-label">Messages:</span> <span class="tip-value">' + (data.messageCount || 0) + '</span>' +
+            '<br><span class="tip-label">Messages:</span> <span class="tip-value">' + Number(data.messageCount || 0).toLocaleString('en') + '</span>' +
             (data.lastActive ? '<br><span class="tip-label">Last active:</span> <span class="tip-value">' + escapeHtml(data.lastActive) + '</span>' : '');
 
         case 'overview':

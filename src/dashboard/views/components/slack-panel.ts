@@ -39,65 +39,6 @@ export function slackPanelStyles(): string {
     .slack-user-name { font-size: 13px; color: var(--text-tertiary); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ${wholeOnPhone(".slack-user-name")}
     .slack-user-meta { font-size: 11px; color: var(--text-faint); display: flex; gap: 8px; align-items: center; }
-
-    /* Slack message conversation in detail panel */
-    .slack-msg {
-      padding: 10px 14px;
-      border-radius: 8px;
-      margin: 4px 8px;
-      max-width: 85%;
-      font-size: 13px;
-      line-height: 1.5;
-      word-break: break-word;
-      white-space: pre-wrap;
-    }
-    .slack-msg.role-user {
-      background: var(--tint-info);
-      color: var(--chat-user-text);
-      align-self: flex-end;
-      margin-left: auto;
-      border-bottom-right-radius: 2px;
-    }
-    .slack-msg.role-assistant {
-      background: var(--tint-success);
-      color: var(--chat-assistant-text);
-      align-self: flex-start;
-      margin-right: auto;
-      border-bottom-left-radius: 2px;
-    }
-    .slack-msg-header {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 4px;
-      font-size: 11px;
-    }
-    .slack-msg-role {
-      font-weight: 600;
-      font-size: 12px;
-      padding: 1px 5px;
-      border-radius: 3px;
-    }
-    .role-user .slack-msg-role { background: var(--tint-info); color: var(--ink-info); }
-    .role-assistant .slack-msg-role { background: var(--tint-success); color: var(--ink-success); }
-    .slack-msg-time { color: var(--text-faint); font-family: monospace; font-size: 11px; }
-    .slack-msg-model { color: var(--text-dim); font-size: 11px; }
-    .slack-msg-content { overflow: hidden; }
-    .slack-msg-content.collapsed { max-height: 120px; }
-    .slack-msg-expand {
-      display: inline-block;
-      margin-top: 4px;
-      color: var(--accent-light);
-      font-size: 11px;
-      cursor: pointer;
-    }
-    .slack-msg-expand:hover { color: var(--accent-light); }
-    .slack-convo-container {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      padding: 8px 0;
-    }
   `;
 }
 
@@ -162,7 +103,7 @@ export function slackPanelScript(): string {
           '<span class="slack-user-name">' + escapeHtml(u.username) + '</span>' +
           '<span class="slack-user-meta">' +
             amount(u.messageCount, 'msg') +
-            (memCount > 0 ? ' &middot; ' + memCount + ' mem' : '') +
+            (memCount > 0 ? ' &middot; ' + grouped(memCount) + ' mem' : '') +
             ' &middot; ' + badge +
           '</span>' +
         '</div>';

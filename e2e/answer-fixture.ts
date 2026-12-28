@@ -7,6 +7,7 @@ const small = `<Pill tone="warn">down</Pill>`;
 
 export const ANSWER = [
   "# The harbour\n\nPlain words, `code` and a [link](https://example.org/tide).\n\n- one\n- two\n\n> Said by the ferry.",
+  "#### Four deep, `code`\n\n##### Five deep, `code`\n\n###### Six deep, `code`",
   box("Callout", "Two cranes are down.", 'tone="warn" title="Mind the tide"'),
   `<Verdict value="yes">it holds</Verdict>`, `<Verdict value="no" />`, `<Pill tone="rec">recommended</Pill>`, `<Pill>plain</Pill>`,
   box("Figure", `${cranes}\n\n${small}`, `caption="Low tide"`),
@@ -18,6 +19,7 @@ export const ANSWER = [
   box("Checklist", "- [x] Look at the tide\n- [ ] Lift"),
   box("AnnotatedCode", `${fence("const tide = 1; // (1)")}\n\n1. The first one.\n\n${small}`, 'file="tide.ts" lang="ts"'),
   box("CodeTabs", ["Quay", "Mole"].map((t) => box("Tab", fence("const a = 1;"), `label="${t}"`)).join("\n")),
+  box("Tab", fence("const b = 2;"), 'label="On its own"'),
   `High at noon. <Fact v="ok" id="1">The tide turned.</Fact> <Fact v="bad" id="2">It rained.</Fact>`,
   box("FactCheck", "- **[1]** Right.\n- **[2]** Wrong.", 'date="2026-01-02" ok="1" warn="1" bad="1" unknown="1"'),
   `<Embed src="harbour.html" height="200" title="The harbour" />`,
