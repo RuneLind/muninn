@@ -1,5 +1,5 @@
 /**
- * What `POST /api/wiki/remember` logs when a memory is saved without its
+ * What `POST /api/wiki/remember` logs of a memory, here one saved without its
  * embedding. RUNS IN ITS OWN `bun test` PROCESS: it `mock.module`s the model
  * call, the embedding and two db modules, which the route has no seam for.
  */
@@ -35,7 +35,7 @@ mock.module("../../observability/activity-log.ts", () => ({ ...activity, activit
 const { registerWikiRoutes } = await import("./wiki-routes.ts");
 const { __setWikiRegistryForTest } = await import("../../wiki/registry-memo.ts");
 
-test("a memory saved without its embedding is logged without its summary", async () => {
+test("no log line of a saved memory has its summary", async () => {
   __setWikiRegistryForTest([{ name: "rembot", root, source: "bot" }]);
   const app = new Hono();
   registerWikiRoutes(app, {} as Parameters<typeof registerWikiRoutes>[1]);
@@ -55,6 +55,10 @@ test("a memory saved without its embedding is logged without its summary", async
     await reset();
   }
   expect([status, saved.length]).toEqual([200, 1]);
-  const hit = records.find((r) => String(r.rawMessage).startsWith("Wiki remember: embedding returned null"));
-  expect(hit?.properties).toEqual({ bot: "rembot" });
+  const said = records.map((r) => `${r.level} ${r.message.map(String).join("")} ${JSON.stringify(r.properties)}`);
+  expect(said.filter((line) => line.includes("Wiki remember"))).toEqual([
+    'warning Wiki remember: embedding returned null — saving without embedding {"bot":"rembot"}',
+    'info Wiki remember: wiki=rembot bot=rembot user=u1 {"wiki":"rembot","bot":"rembot","user":"u1"}',
+  ]);
+  expect(said.join("\n")).not.toContain("distilled summary");
 });

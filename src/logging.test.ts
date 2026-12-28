@@ -161,4 +161,15 @@ log.info("{{x}} {n}: {username} ({ user_name }, {who.displayName}, {who['e-mail'
       botUsername: "bot", name: "search",
     }));
   });
+
+  test("jsonConsole: a long message full of open braces is written at once", async () => {
+    const r = await runLogging("braces", JSON_CONSOLE, `
+const text = "{username} " + "{a".repeat(50_000);
+const start = performance.now();
+log.info(text, { username: "Kari Testperson" });
+log.info("done", { ms: performance.now() - start });`);
+    const [long, done] = lines(r.stdout).map((l) => JSON.parse(l));
+    expect(long.message).toBe("[person] " + "{a".repeat(50_000));
+    expect(done.ms).toBeLessThan(1_000); // measured: 55 ms, and 2,800 ms when each `{` was looked up to the end
+  });
 });

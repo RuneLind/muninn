@@ -209,7 +209,7 @@ export const spec = {
         tags: ["Core"],
         summary: "Check what this instance depends on",
         description:
-          "Admin only. Makes one small call to each bot's chat model and to the helper model, pings each bot's MCP servers, and reads the wiki mirrors' age and the applied migrations. " +
+          "Admin only. Makes one call to each bot's chat model (on openai-compat the first request of a chat turn) and to the helper model, pings each bot's MCP servers, and reads the wiki mirrors' age and the applied migrations. " +
           "Concurrent requests share one run and a finished result is reused for a minute. Always 200: read `ok`. No error text: that is in the log.",
         operationId: "getSelfCheck",
         responses: {

@@ -81,7 +81,9 @@ function formatMessageWithoutNames(record: LogRecord): string {
   const message = [...record.message];
   if (typeof record.rawMessage === "string") {
     // The values are every second piece, in the order of the placeholders; `{{` is an escaped brace.
-    const paths = [...record.rawMessage.matchAll(/\{\{|\{([^}]*)\}/g)].flatMap((m) => m[1] ?? []);
+    // Nothing is read after the last `}`: from there each `{` would be looked up to the end.
+    const text = record.rawMessage.slice(0, record.rawMessage.lastIndexOf("}") + 1);
+    const paths = [...text.matchAll(/\{\{|\{([^}]*)\}/g)].flatMap((m) => m[1] ?? []);
     for (const [i, path] of paths.entries()) if (isPersonField(path)) message[2 * i + 1] = "[person]";
   }
   return formatMessage({ ...record, message });
