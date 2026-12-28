@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { markdownContentStyles, docPanelStyles, docPanelHtml, docPanelScript } from "./components/doc-panel.ts";
 import { MARKED_SCRIPT } from "./components/marked-script.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
@@ -326,6 +326,13 @@ export async function renderResearchPage(): Promise<string> {
     .article-row-link { font-size: 12px; color: var(--text-dim); text-decoration: none; flex-shrink: 0; }
     .article-row-link:hover { color: var(--accent-light); }
     .browse-empty { color: var(--text-dim); font-size: 14px; text-align: center; padding: 40px; }
+    @media (max-width: 700px) {
+      /* A source's title stands beside its number, and the rest under it where a long one leaves no room. */
+      .source-row { flex-wrap: wrap; row-gap: 4px; }
+      .source-num, .source-title { order: -1; }
+      .source-title { flex-basis: auto; max-width: calc(100% - 32px); }
+    }
+    ${wholeOnPhone(".source-title, .article-row-title")}
 
     ${docPanelStyles("researchSlideIn")}
   </style>

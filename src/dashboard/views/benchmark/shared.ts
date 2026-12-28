@@ -1,4 +1,4 @@
-import { PAGE_TITLE, SHARED_STYLES } from "../shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, wholeOnPhone } from "../shared-styles.ts";
 import { escHtml } from "../components/escape.ts";
 
 export const BENCHMARK_STYLES = `
@@ -69,6 +69,7 @@ export const BENCHMARK_STYLES = `
     white-space: nowrap;
     cursor: help;
   }
+  ${wholeOnPhone(".runs-table .model-cell")}
 
   .hit-rate {
     font-weight: 700;

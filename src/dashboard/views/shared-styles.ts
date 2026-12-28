@@ -314,6 +314,9 @@ export const SECTION_TITLE = `font-size: 14px; font-weight: 600; color: var(--te
 export const twoLineRow = (row: string) => `${row} { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; padding: 10px 8px; }
       ${row}::after { content: ""; flex-basis: 100%; }`;
 
+/** Texts that have one line on a wide screen, or a few, and are whole on a phone. After their own rule. */
+export const wholeOnPhone = (texts: string) => `@media (max-width: 700px) { ${texts} { white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: none; } }`;
+
 /** Shared CSS for all dashboard pages — base reset, header, and nav */
 export const SHARED_STYLES = `
 ${themeTokenStyles()}
@@ -368,6 +371,8 @@ ${SITE_NAV_STYLES}
       :root { --phone-side: 16px; }
       /* An iPhone enlarges the page at a tap on a field with smaller letters, so this goes before a page's own size. */
       input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select { font-size: 16px !important; }
+      /* A word or an address wider than its place breaks there. */
+      body { overflow-wrap: break-word; }
     }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }

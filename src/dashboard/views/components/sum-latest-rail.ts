@@ -17,6 +17,7 @@
  * openSummaryDoc, renderArticleCategories, loadLibrary, docPanelOverlayOpen,
  * _docRequestId, SOURCES, esc) and sum-shelf.ts (isShelfDoc). */
 
+import { wholeOnPhone } from "../shared-styles.ts";
 import { RAIL_FUNCTIONS, RAIL_READ_STORAGE_KEY } from "../../../summaries/latest-rail.ts";
 import { MODAL_SELECTOR, modalOpen, readerKeyEventOf, readerKeyRefused } from "./wiki-panes.ts";
 
@@ -167,6 +168,7 @@ export function sumLatestRailStyles(): string {
     .sum-latest-meta .source-badge[data-source="youtube"] { color: color-mix(in srgb, var(--ink-error) 70%, var(--text-primary)); }
     .sum-latest-meta .source-badge[data-source="x-article"] { color: color-mix(in srgb, var(--ink-info) 70%, var(--text-primary)); }
     .sum-latest-cat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ${wholeOnPhone(".sum-rail-chip, .sum-latest-title, .sum-latest-cat")}
     .sum-rail-more {
       display: block;
       width: 100%;

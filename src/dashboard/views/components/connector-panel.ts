@@ -25,6 +25,8 @@ export function connectorPanelStyles(): string {
       margin-bottom: 10px;
     }
     .connector-card-name {
+      min-width: 0;
+      overflow-wrap: anywhere;
       font-size: 15px;
       font-weight: 600;
       color: var(--text-primary);
@@ -84,9 +86,8 @@ export function connectorPanelStyles(): string {
     }
     .connector-field-value {
       color: var(--text-secondary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .connector-field-value.empty { color: var(--text-faint); font-style: italic; }
     .connectors-toolbar {

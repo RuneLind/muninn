@@ -1,4 +1,4 @@
-import { MARK } from "../shared-styles.ts";
+import { MARK, wholeOnPhone } from "../shared-styles.ts";
 import { STAGE_KEYS, STAGE_NAMES } from "../../../core/search-trace-spans.ts";
 
 /**
@@ -293,6 +293,8 @@ export function searchTraceDetailStyles(): string {
     .stt-cands th:hover { color: var(--text-soft); }
     .stt-cands td.stt-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
     .stt-cands td.stt-title { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @media (max-width: 700px) { .stt-cands td.stt-title { min-width: 200px; } }
+    ${wholeOnPhone(".stt-cands td.stt-title")}
     .stt-cands td.stt-sym {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       color: var(--text-faint);

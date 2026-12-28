@@ -11,6 +11,8 @@
  * huginn-unreachable collection shows an inline error chip; the rest still
  * render (the route returns partial data + an `errors` array). */
 
+import { wholeOnPhone } from "../shared-styles.ts";
+
 export function sumStatsStyles(): string {
   return `
     .stats-section {
@@ -159,6 +161,7 @@ export function sumStatsStyles(): string {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    ${wholeOnPhone(".stats-never-title")}
     .stats-never-link {
       font-size: 12px;
       color: var(--accent-light);

@@ -21,6 +21,7 @@
 
 import type { AgentKind } from "../../../observability/agent-status.ts";
 import { estimateIdentity, fmtDurationShort } from "../../agent-eta.ts";
+import { wholeOnPhone } from "../shared-styles.ts";
 
 /** Show a preflight (pre-run) chip only for up-next entries firing within this
  *  horizon. An entry already past its slot ("due now") still qualifies. */
@@ -184,6 +185,7 @@ export function agentPresenceStyles(): string {
       border-color: color-mix(in srgb, var(--status-warning) 32%, transparent);
     }
     .agent-presence .ap-label { overflow: hidden; text-overflow: ellipsis; }
+    ${wholeOnPhone(".agent-presence .ap-label")}
     .agent-presence .ap-eta { color: var(--text-dim); font-variant-numeric: tabular-nums; }
     /* Static amber dot for the preflight state (running reuses the shared
        animated .pulse-dot from shared-styles). */

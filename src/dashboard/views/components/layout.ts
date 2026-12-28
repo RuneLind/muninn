@@ -1,5 +1,5 @@
 /** Layout styles — section-based layout with detail panel and activity drawer */
-import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+import { MARK, SECTION_TITLE, wholeOnPhone } from "../shared-styles.ts";
 
 export function layoutStyles(): string {
   return `
@@ -344,5 +344,6 @@ export function layoutStyles(): string {
       .md-master { width: 100%; max-height: 300px; border-right: none; border-bottom: 1px solid var(--border-primary); }
       .md-detail { min-height: 400px; }
     }
+    ${wholeOnPhone(".md-row-name")}
   `;
 }

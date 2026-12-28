@@ -1,5 +1,6 @@
 /** Shared document viewer panel — slide-in overlay for rendering markdown documents */
 
+import { wholeOnPhone } from "../shared-styles.ts";
 import { heldEnterScript } from "./held-enter.ts";
 import { factcheckCalloutScript, factcheckCalloutStyles } from "../../../summaries/factcheck-callout.ts";
 import { SUMMARY_SOURCES } from "../../../summaries/sources.ts";
@@ -113,6 +114,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    ${wholeOnPhone(".doc-panel-title")}
     .doc-panel-links {
       display: flex;
       gap: 10px;

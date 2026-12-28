@@ -17,6 +17,7 @@ export function mcpToolDetailStyles(): string {
       font-size: 14px;
     }
 
+    .tool-detail { overflow-wrap: anywhere; } /* a tool's name has no place to break */
     .tool-detail h2 {
       font-size: 18px;
       color: var(--text-primary);
