@@ -110,7 +110,7 @@ export interface PageOptions {
   /** The page's clock stands still, and moves by `pass` and `wake` only. */
   stoppedClock?: boolean;
 }
-type WsEvent = { type: string; message?: { sender: string } };
+type WsEvent = { type: string; message?: { sender: string; text?: string } };
 
 const open: { close: () => void }[] = [];
 /** Requests the routes are still working on. */

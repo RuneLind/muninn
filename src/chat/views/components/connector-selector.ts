@@ -125,7 +125,7 @@ export function connectorSelectorScript(): string {
   // user's explicit pick to override.
   async function stampConnectorOnThread(threadId, connectorId, onlyIfEmpty) {
     if (!threadId || isWikiThread(threadId)) return;
-    // Suppression applies to the preference-stamping paths only (both pass
+    // Suppression applies to the preference-stamping paths only (all pass
     // onlyIfEmpty) and only to the threads that registered it. An explicit
     // dropdown pick still wins — that is the user deliberately changing this
     // thread's model, not a remembered default — and other threads are untouched.

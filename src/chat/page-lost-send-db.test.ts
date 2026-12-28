@@ -413,7 +413,8 @@ describe("the message shows up after the page has given it back", () => {
   test("two came back and one shows up: the other stays, with its notice", async () => {
     const page = await openThread((await plainThread()).id, SKIP);
     let down = true;
-    page.holdFrame = () => down;
+    // Only this test's own two: the turn of the test before can still publish here.
+    page.holdFrame = (e) => down && ["First?", "Second?"].includes(e.message?.text ?? "");
     page.instead = (c) => (down && (isSend(c) || isRead(c)) ? cut() : undefined);
     page.send("First?");
     await until("the server has the first", () => page.heldFrames.length > 0);
