@@ -530,7 +530,9 @@ test.describe("the link to the trace", () => {
     test(`on the shared instance: ${allowed ? "a link that opens" : "no link, and no page"}`, async ({ page }) => {
       await open(page, await newThread(`nais ${who}`), NAIS_BASE);
       await ask(page, LATER.question);
-      await expect(page.locator("#insLastResponse")).toContainText("Duration");
+      await expect(answerOf(page, LATER)).toBeVisible();
+      if (allowed) await expect(page.locator("#insLastResponse")).toContainText("Duration");
+      else await expect(page.locator("#insLastResponse")).toHaveCount(0);
       expect(await page.evaluate(async () => (await fetch("/traces")).status)).toBe(allowed ? 200 : 403);
       await expect(link(page)).toHaveCount(allowed ? 1 : 0);
     });

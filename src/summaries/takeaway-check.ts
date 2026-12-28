@@ -36,8 +36,8 @@ const log = getLog("summaries", "takeaway-check");
  * Haiku and Sonnet both flag all three defects, but Haiku's rewrite ran to
  * three sentences that read as a list, while Sonnet's was two sentences the
  * body would sign — and the rewrite is what the reader reads. That was Sonnet
- * 4.6; moved to Sonnet 5 on 2026-09-24 and to Sonnet 5.5 on 2026-09-30, neither
- * time re-running that comparison (`bun scripts/eval-takeaway.ts --check-only`
+ * 4.6; moved to Sonnet 5 on 2026-09-24, Sonnet 5.5 on 2026-09-30 and Sonnet 5.6
+ * on 2026-12-28, never re-running that comparison (`bun scripts/eval-takeaway.ts --check-only`
  * is the re-measure). The request is honoured by the anthropic and CLI backends,
  * and on copilot `callHaikuViaCopilot` maps it to the catalog's dotted id
  * (the router's non-Haiku warn line fires — accepted, the summarizer bot is not
@@ -48,7 +48,7 @@ const log = getLog("summaries", "takeaway-check");
  * Claude CLI — inference leaving the one deployment shape that exists to keep
  * it in a named region. There the check runs on the backend's own model.
  */
-export const TAKEAWAY_CHECK_MODEL = "claude-sonnet-5-5";
+export const TAKEAWAY_CHECK_MODEL = "claude-sonnet-5-6";
 
 /** The closer marker every capture prompt asks for (`summary-structure.ts`). */
 export const TAKEAWAY_MARKER = "> 💬 **Takeaway:**";

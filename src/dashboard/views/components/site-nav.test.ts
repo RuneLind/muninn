@@ -32,7 +32,7 @@ describe("the menu", () => {
   test("the default profile has every page, in the row and in three groups", () => {
     const html = header({ active: "today" });
     expect(row(html)).toEqual(["/ Today *", ...ROW.slice(1)]);
-    expect(panel(html)).toEqual([["Is it working?", "/status Status", "/agents Agents", "/traces Traces", "/logs Logs"], KNOWLEDGE, SETUP]);
+    expect(panel(html)).toEqual([["Is it working?", "/status Status", "/agents Agents", "/traces Traces", "/logs Logs", "/usage Usage"], KNOWLEDGE, SETUP]);
     expect(html).toContain("Status<small>what needs attention, and what just happened</small>");
   });
 
@@ -40,7 +40,7 @@ describe("the menu", () => {
     setHomeShowsDay(() => false);
     const html = header({ active: "dashboard" });
     expect(row(html)).toEqual(["/ Dashboard *", ...ROW.slice(1)]);
-    expect(panel(html)[0]).toEqual(["Is it working?", "/agents Agents", "/traces Traces", "/logs Logs"]);
+    expect(panel(html)[0]).toEqual(["Is it working?", "/agents Agents", "/traces Traces", "/logs Logs", "/usage Usage"]);
     expect(html).toContain('<span class="nav-here">Dashboard</span>');
   });
 
@@ -49,7 +49,7 @@ describe("the menu", () => {
     const html = header({ profile: "nais" });
     expect(row(html)).toEqual(["/ Dashboard", "/wiki Wiki", "/chat Chat *", "/research Research", "/search Search"]);
     expect(panel(html)).toEqual([
-      ["Is it working?", "/agents Agents", "/traces Traces"],
+      ["Is it working?", "/agents Agents", "/traces Traces", "/usage Usage"],
       ["Knowledge", "/graph Graph", "/answer-checks Sjekk av svar"],
       ["Setup and tools", "/models Models", "/indexing Indexing", "/jira Jira", "/serena Serena", "/mcp-debug MCP Debug"],
     ]);
@@ -79,7 +79,7 @@ describe("the menu", () => {
   test("a page is marked once in each list, and one under More also stands in the row, after Plans", () => {
     const { daily, more } = menuFor("default");
     const under = more.flatMap((g) => g.entries);
-    expect(new Set([...daily, ...under].map((e) => e.page)).size).toBe(23);
+    expect(new Set([...daily, ...under].map((e) => e.page)).size).toBe(24);
     for (const entry of [...daily, ...under]) {
       const html = header({ active: entry.page }), mine = `${entry.href} ${entry.label} *`, inMore = under.includes(entry);
       expect([entry.page, row(html)]).toEqual([entry.page, inMore ? [...ROW, mine] : ROW.map((l) => (mine.startsWith(l) ? mine : l))]);

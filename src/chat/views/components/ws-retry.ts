@@ -200,9 +200,3 @@ export function wsRetryScript(): string {
 /** The id of the one-per-page "live updates are unavailable" bar. Separate from
  *  `EXPIRED_BANNER_ID` because it reports a different fact. */
 export const WS_STALLED_NOTICE_ID = "chatConnStalledNotice";
-
-/** The copy. Names what stopped working, what did NOT (the session), and the one
- *  recovery a reader has. */
-export const WS_STALLED_NOTICE_TEXT =
-  "Live updates are unavailable — the chat connection was refused. " +
-  "Your session is still valid; reload the page to try again.";

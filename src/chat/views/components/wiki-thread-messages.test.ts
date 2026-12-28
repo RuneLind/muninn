@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import path from "node:path";
+import { renderChatPage } from "../page.ts";
 import { Window } from "happy-dom";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
 import { CHAT_WIKI_CLOSED_MODEL_TEXT, CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
@@ -26,7 +26,7 @@ import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-disc
  */
 
 async function appendBlockSource(): Promise<string> {
-  const src = await Bun.file(path.join(import.meta.dir, "..", "page.ts")).text();
+  const src = await renderChatPage();
   const start = src.indexOf("  function peerLabelForMessage(msg) {");
   const end = src.indexOf("  function scrollToBottom() {");
   if (start === -1 || end === -1 || end <= start) throw new Error("chat page markers moved — update this extraction");
@@ -175,7 +175,7 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
 
 /** The real `loadThreadMessages` lifted out of `views/page.ts`. */
 async function loadThreadSource(): Promise<string> {
-  const src = await Bun.file(path.join(import.meta.dir, "..", "page.ts")).text();
+  const src = await renderChatPage();
   const start = src.indexOf("  // Load messages filtered by thread from DB");
   const end = src.indexOf("  function typePlatformLabel(type) {");
   if (start === -1 || end === -1 || end <= start) throw new Error("chat page markers moved — update this extraction");
@@ -258,7 +258,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function avatarColor(){ return '#000'; } function formatTime(){ return ''; } function timeAgo(){ return ''; }" +
     "function escapeHtml(s){ return String(s); } function escapeAttr(s){ return String(s); }" +
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
-    "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
+    "function messagesArrived(){} function returnKeptSends(){} function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
     "function stampModel(){} function drawSourceCheck(){} function endTurnView(){} function setChatStatusText(){} function threadStatusOf(){ return ''; } function showThreadStatus(){}" +
     "var sourcePanel = { left: function(){}, renew: function(){} }; function keepPlace(change){ change(); } function showChatTransientError(){} var catchUpErrorShown = false; function remakeConversation(){ return Promise.resolve(null); }" +

@@ -88,7 +88,7 @@ interface RequestProgress {
   username?: string;
   phase: AgentPhase;
   connectorLabel?: string;      // e.g., "Copilot SDK"
-  model?: string;               // e.g., "claude-sonnet-5-5"
+  model?: string;               // e.g., "claude-sonnet-5-6"
   startedAt: number;            // epoch ms
   tools: ToolProgress[];        // tool timing bars
   completed?: boolean;

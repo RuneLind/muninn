@@ -15,7 +15,8 @@
  * Evaluated in that order, and the order is the whole design:
  *
  *  1. **The deny list.** A handful of routes that sit UNDER a user-zone prefix
- *     and must not be admitted by it. Today it is exactly the
+ *     and must not be admitted by it: what only the chat's Details panel
+ *     asks for, and the
  *     `/chat/bot-preferences/:botName/default-user` trio (GET, PUT and its
  *     OPTIONS preflight), which lives inside `/chat/*` but sets BOT-GLOBAL state
  *     (`claimed-id-inventory.txt` calls it `admin-zone` for that reason).
@@ -95,6 +96,26 @@ export const ADMIN_DENY_LIST: readonly ZoneDenyEntry[] = [
       "measured: OPTIONS from loopback answers 403 here, not 401). Through a " +
       "proxy a credential-less preflight is 401'd by auth first. Listed so the " +
       "row cannot be the one method left open either way.",
+  },
+  {
+    methods: ["GET", "HEAD"],
+    pattern: "/chat/mcp-status/:botName",
+    note: "the servers and tools behind a bot, for the Details panel, which role `user` does not have",
+  },
+  {
+    methods: ["POST"],
+    pattern: "/chat/mcp-status/:botName/refresh",
+    note: "starts the bot's servers anew, for everybody",
+  },
+  {
+    methods: ["GET", "HEAD"],
+    pattern: "/chat/context-usage/:userId/:botName",
+    note: "tokens, model and trace of the last answer, for the Details panel",
+  },
+  {
+    methods: ["GET", "HEAD"],
+    pattern: "/chat/tool-usage/:userId/:botName",
+    note: "the tools behind the answers, for the Details panel",
   },
 ];
 
@@ -261,6 +282,9 @@ export const AUDITED_COLLECTION_PATHS: readonly string[] = [
   "/api/users",
   // The red marks quote answers; opening one goes through its owner's guard.
   "/api/answer-checks",
+  // The operator's usage page and its JSON link to the conversations people voted down.
+  "/usage",
+  "/api/usage",
 ];
 
 /** `:name` matches one non-empty segment; everything else is compared verbatim. */

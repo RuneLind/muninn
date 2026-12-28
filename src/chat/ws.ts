@@ -1,6 +1,7 @@
 import { chatState, type ChatEvent } from "./state.ts";
 import type { ServerWebSocket } from "bun";
 import { getLog } from "../logging.ts";
+import { devRunFor, hasPanels, told } from "./told.ts";
 
 const log = getLog("chat", "ws");
 
@@ -64,10 +65,8 @@ export const WS_CLOSE_EXPIRED = 4401;
  *  - **auth off (`viewer === null`)** ⇒ everything. Off is off.
  *  - **`admin`** ⇒ everything. The dashboard's own pages consume this socket.
  *    Inert in `local` mode, where `resolveRole` answers `user` unconditionally.
- *  - **`mcp_status`** ⇒ everything. It is the one event carrying no
- *    `conversationId` AND no user data — a per-bot server list — and the chat
- *    page's inspector panel consumes it. §6 names it explicitly: silently
- *    dropping unaddressed events is what would blank that panel.
+ *  - **`mcp_status`** ⇒ visible, for it has no `conversationId`; `eventForUser`
+ *    then leaves it out for role `user`, whose page has no panel for it.
  *  - **everything else** ⇒ resolved through the conversation's owner. An event
  *    for a conversation that is no longer resident is DROPPED, not delivered:
  *    the fail-closed direction, and unreachable in practice since PR A stopped
@@ -92,6 +91,27 @@ export function eventVisibleTo(
   if (event.type === "conversation_created") return event.conversation.userId === viewer;
   const owner = ownerOf(event.conversationId);
   return owner !== undefined && owner === viewer;
+}
+
+/**
+ * What role `user` is told of an event they may hear, or null: their page has no panel with
+ * servers, tokens and tool counts, so the numbers behind an answer stay here.
+ */
+export function eventForUser(event: ChatEvent): Partial<ChatEvent> | null {
+  switch (event.type) {
+    case "mcp_status": case "usage_progress": case "tool_end": case "dev_run_event":
+      return null;
+    case "tool_status":
+      return told("user", event, "name", "displayName");
+    case "dev_run":
+      return { ...event, ...devRunFor("user", event) };
+    case "response_meta": {
+      const { type, conversationId, threadId, turnId, messageId, clientMessageId, model } = event;
+      return { type, conversationId, threadId, turnId, messageId, clientMessageId, model };
+    }
+    default:
+      return event;
+  }
 }
 
 /** WebSocket handlers for Bun.serve's websocket option */
@@ -125,8 +145,10 @@ export const chatWebSocket = {
 
     const unsub = chatState.subscribe((event) => {
       if (!eventVisibleTo(event, viewer, role)) return;
+      const heard = hasPanels(role) ? event : eventForUser(event);
+      if (!heard) return;
       try {
-        ws.send(JSON.stringify(event));
+        ws.send(JSON.stringify(heard));
       } catch {
         // Connection closed, will clean up in close handler
       }

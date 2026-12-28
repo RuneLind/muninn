@@ -139,7 +139,9 @@ await (await import(${JSON.stringify(path.resolve(import.meta.dir, "../ai/embedd
       cwd: path.resolve(import.meta.dir, "../.."),
       env: { PATH: process.env.PATH, HOME: dir, LOG_DIR: dir, MUNINN_PROFILE: "nais", DASHBOARD_PORT: "3977", MUNINN_BOTS_DIR: bots, DATABASE_URL: "postgresql://x@127.0.0.1:5435/x_test?sslmode=verify" },
     });
-    expect(r.stderr).toContain('Uncaught exception: Error: Unsupported sslmode="verify"');
+    // One JSON object a line on this profile (`jsonConsole`, src/logging.ts).
+    const said = r.stderr.trim().split("\n").map((line) => (JSON.parse(line) as { message: string }).message);
+    expect(said.join("\n")).toContain('Uncaught exception: Error: Unsupported sslmode="verify"');
     expect(r.exitCode).toBe(1);
   }, 25_000);
 });

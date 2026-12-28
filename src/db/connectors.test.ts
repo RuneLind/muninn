@@ -120,7 +120,7 @@ describe("connectors", () => {
 
   describe("effort", () => {
     test("is stored, returned, updated and cleared", async () => {
-      const created = await createConnector({ name: "Fast", connectorType: "claude-cli", model: "claude-sonnet-5-5", effort: "low" });
+      const created = await createConnector({ name: "Fast", connectorType: "claude-cli", model: "claude-sonnet-5-6", effort: "low" });
       expect(created.effort).toBe("low");
       expect((await getConnector(created.id))!.effort).toBe("low");
       expect((await updateConnector(created.id, { effort: "high" }))!.effort).toBe("high");
@@ -130,7 +130,7 @@ describe("connectors", () => {
     });
 
     test("two connectors differing only in effort can both exist; a same-effort twin still collides", async () => {
-      const base = { connectorType: "claude-cli" as const, model: "claude-opus-5-5", baseUrl: "http://x.example/v1" };
+      const base = { connectorType: "claude-cli" as const, model: "claude-opus-5-6", baseUrl: "http://x.example/v1" };
       const low = await createConnector({ ...base, name: "Opus low", effort: "low" });
       const high = await createConnector({ ...base, name: "Opus high", effort: "high" });
       const none = await createConnector({ ...base, name: "Opus default" });
@@ -332,9 +332,9 @@ describe("connectors", () => {
       await seedConnectorsFromBotConfigs([]);
       await seedConnectorsFromBotConfigs([]);
       const copilot = (await listConnectors()).filter((c) => c.connectorType === "copilot-sdk");
-      expect(copilot.map((c) => `${c.model}|${c.effort ?? null}`)).toEqual(["claude-sonnet-5.5|high"]);
+      expect(copilot.map((c) => `${c.model}|${c.effort ?? null}`)).toEqual(["claude-sonnet-5.6|high"]);
       // A user can still add an effort variant by hand.
-      await createConnector({ name: "copilot low", connectorType: "copilot-sdk", model: "claude-sonnet-5.5", effort: "low" });
+      await createConnector({ name: "copilot low", connectorType: "copilot-sdk", model: "claude-sonnet-5.6", effort: "low" });
       expect((await listConnectors()).filter((c) => c.connectorType === "copilot-sdk")).toHaveLength(2);
     });
 
@@ -343,7 +343,7 @@ describe("connectors", () => {
     // turns that wait into DO NOTHING instead of a unique violation.
     test("eight boots seeding at once over a populated table leave one copilot row and none throws", async () => {
       await createConnector({ name: "Existing CLI", connectorType: "claude-cli" });
-      const held = await holdUncommittedConnector("copilot-sdk", "claude-sonnet-5.5", null);
+      const held = await holdUncommittedConnector("copilot-sdk", "claude-sonnet-5.6", null);
       try {
         const seeds = Array.from({ length: 8 }, () => seedConnectorsFromBotConfigs([]).then(() => "ok", (e: unknown) => String(e)));
         await held.waitForBlocked(5); // the pool holds 5 connections; the rest queue for one
@@ -356,7 +356,7 @@ describe("connectors", () => {
     });
 
     test("a copilot row at another base URL does not stand in for the default one", async () => {
-      await createConnector({ name: "proxy", connectorType: "copilot-sdk", model: "claude-sonnet-5.5", baseUrl: "http://proxy:1" });
+      await createConnector({ name: "proxy", connectorType: "copilot-sdk", model: "claude-sonnet-5.6", baseUrl: "http://proxy:1" });
       await seedConnectorsFromBotConfigs([]);
       const copilot = (await listConnectors()).filter((c) => c.connectorType === "copilot-sdk");
       expect(copilot.map((c) => c.baseUrl ?? null).sort()).toEqual(["http://proxy:1", null]);

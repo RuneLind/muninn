@@ -340,6 +340,7 @@ export function docPanelHtml(
     factcheck = false,
     findLinks = false,
     discover = false,
+    back = "Back",
   }: {
     askFollowUp?: boolean;
     share?: boolean;
@@ -352,6 +353,8 @@ export function docPanelHtml(
     findLinks?: boolean;
     /** ▶ Find on YouTube (/summaries only); `sum-discover-client.ts` owns its click and visibility. */
     discover?: boolean;
+    /** The word on the button that closes it. */
+    back?: string;
   } = {},
 ): string {
   const linksHtml = `
@@ -388,7 +391,7 @@ export function docPanelHtml(
   <div class="doc-overlay" id="docOverlay" onclick="if(event.target===this)closeDocPanel()">
     <div class="doc-panel">
       <div class="doc-panel-header">
-        <button class="doc-panel-close" onclick="closeDocPanel()">&larr; Back</button>
+        <button class="doc-panel-close" onclick="closeDocPanel()">&larr; ${back}</button>
         <span class="doc-panel-title" id="docPanelTitle"></span>${moreMenu ? `${askFollowUp ? followUpHtml : ""}${linksHtml}` : ""}${rerun ? `
         <span class="doc-panel-menu" id="${DOC_PANEL_RERUN_WRAP_ID}" hidden>
           <button class="doc-panel-followup" id="${DOC_PANEL_RERUN_BTN_ID}" type="button"
@@ -477,7 +480,10 @@ export function docPanelFocusScript(): string {
 }
 
 /** Inline JS for opening/closing the doc panel. Requires esc() and marked.js to be available. */
-export function docPanelScript(): string {
+/** The panel's texts, as expressions of its script; `err` is the error. */
+const DOC_PANEL_SAYS = { open: "'Open source'", loading: "'Loading document...'", failed: "'Failed to load: ' + err.message" };
+
+export function docPanelScript(says = DOC_PANEL_SAYS): string {
   return `
     function renderMarkdown(text) {
       if (typeof marked === 'undefined') return '<pre>' + esc(text) + '</pre>';
@@ -517,9 +523,9 @@ export function docPanelScript(): string {
       titleEl.textContent = docId.replace(/\\.md$/, '').split('/').pop();
       setFollowUpHref(titleEl.textContent, collection, docId);
       linksEl.innerHTML = webUrl && docPanelSafeHref(webUrl)
-        ? '<a href="' + esc(webUrl) + '" target="_blank" rel="noopener">Open source &rarr;</a>'
+        ? '<a href="' + esc(webUrl) + '" target="_blank" rel="noopener">' + ${says.open} + ' &rarr;</a>'
         : '';
-      bodyEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)">Loading document...</div>';
+      bodyEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)">' + ${says.loading} + '</div>';
       showDocPanel();
 
       var encodedDocId = docId.split('/').map(encodeURIComponent).join('/');
@@ -532,14 +538,14 @@ export function docPanelScript(): string {
           titleEl.textContent = (doc.id || docId).replace(/\\.md$/, '').split('/').pop();
           setFollowUpHref(titleEl.textContent, collection, docId);
           if (doc.url && docPanelSafeHref(doc.url)) {
-            linksEl.innerHTML = '<a href="' + esc(doc.url) + '" target="_blank" rel="noopener">Open source &rarr;</a>';
+            linksEl.innerHTML = '<a href="' + esc(doc.url) + '" target="_blank" rel="noopener">' + ${says.open} + ' &rarr;</a>';
           }
           var text = doc.text || '';
           var cleaned = text.replace(/^\\[.*?\\]\\n*/, '');
           bodyEl.innerHTML = renderMarkdown(cleaned);
         })
         .catch(function(err) {
-          bodyEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">Failed to load: ' + esc(err.message) + '</div>';
+          bodyEl.innerHTML = '<div style="color:var(--ink-error);padding:40px;text-align:center">' + esc(${says.failed}) + '</div>';
         });
     }
 

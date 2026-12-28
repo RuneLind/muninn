@@ -124,6 +124,15 @@ test("a name a CHAT thread holds keeps today's threadExists 409 with its id", as
   });
 });
 
+test("a connector that cannot run on this instance is for the chat to refuse: the thread is made with it", async () => {
+  const [row] = await getDb()`INSERT INTO connectors (name, connector_type) VALUES ('Old', 'claude-cli') RETURNING id`;
+  await loggedOn("nais", async () => {
+    const res = await post({ title: "MELO-5", connectorId: row!.id });
+    expect(res.status).toBe(200);
+    expect((await getThreadById(((await res.json()) as { threadId: string }).threadId))!.connectorId).toBe(row!.id);
+  });
+});
+
 test.each([["default", "Research chat created: Owl of Zeppelin | bot=jiraowl"], ["nais", "Research chat created: (15 characters) | bot=jiraowl"]] as const)("on %s the log says of a new analysis: %s", async (profile, says) => {
   const log = await loggedOn(profile, async () => expect((await post({ title: "Owl of Zeppelin" })).status).toBe(200));
   expect(log).toContain(says);

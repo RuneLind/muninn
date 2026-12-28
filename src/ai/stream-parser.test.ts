@@ -139,7 +139,7 @@ describe("StreamParser", () => {
     const calls = parser.getResult().toolCalls!;
     expect(calls.map((c) => [c.name, c.isError])).toEqual([
       ["mcp__gmail__search_emails", true],
-      ["mcp__gmail__read_email", undefined],
+      ["mcp__gmail__read_email", false],
     ]);
   });
 
@@ -478,6 +478,8 @@ describe("StreamParser progress callbacks", () => {
       name: "mcp__gmail__search_emails",
       displayName: "search_emails (gmail)",
       outputSize: "emails".length,
+      isError: false,
+      offered: false,
     });
 
     // Final assistant response

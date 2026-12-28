@@ -10,7 +10,7 @@ import { homeShowsDay } from "../../home-day.ts";
 import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "../../route-groups.ts";
 import { LAST_WIKI_KEY } from "./wiki-home.ts";
 
-export type NavPage = "today" | "dashboard" | "traces" | "search" | "slides" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "discover" | "prompts" | "serena" | "wiki" | "gardener" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks";
+export type NavPage = "today" | "dashboard" | "traces" | "search" | "slides" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "discover" | "prompts" | "serena" | "wiki" | "gardener" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks" | "usage";
 /** `group` is the route group that serves the page: a profile without it has no such page, and so no link. Null is served
  *  everywhere. `what` is the small line in the panel. */
 type NavEntry = { page: NavPage; href: string; label: string; group: RouteGroup | null; what?: string };
@@ -35,6 +35,7 @@ const MENU: Menu = {
       { page: "agents", href: "/agents", label: "Agents", group: "agents", what: "running, next and finished" },
       { page: "traces", href: "/traces", label: "Traces", group: "traces", what: "every run, step by step" },
       { page: "logs", href: "/logs", label: "Logs", group: "logs" },
+      { page: "usage", href: "/usage", label: "Usage", group: "usage", what: "how many use it, and what fails" },
     ] },
     { title: "Knowledge", entries: [
       { page: "gardener", href: "/wiki/gardener", label: "Gardener", group: "wiki-gardener", what: "drafts that wait for you" },

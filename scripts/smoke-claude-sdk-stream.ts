@@ -42,14 +42,14 @@ const botConfig: BotConfig = {
   persona: "You are a concise technical assistant.",
   telegramAllowedUserIds: [],
   slackAllowedUserIds: [],
-  model: "claude-sonnet-5-5",
+  model: "claude-sonnet-5-6",
 };
 
 const config = loadConfig();
 
 console.log(`Question: ${question}`);
 console.log("");
-console.log("→ claude-sdk connector (model=claude-sonnet-5-5) ...");
+console.log("→ claude-sdk connector (model=claude-sonnet-5-6) ...");
 
 const start = performance.now();
 let firstDeltaAt: number | null = null;

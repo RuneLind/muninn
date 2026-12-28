@@ -304,6 +304,19 @@ const SERVER_STATUS: Record<string, string> = {
 /** Known MCP server names (longest first for greedy prefix matching with dash format) */
 const KNOWN_SERVERS = Object.keys(SERVER_STATUS).sort((a, b) => b.length - a.length);
 
+/** Bokmål for the shared (`nais`) instance: what the bot does and what it looks for, never a tool's name. */
+const NB_STATUS: Record<string, ToolStatusEntry> = {
+  WebSearch: { label: "Søker på nettet", detail: searchDetail },
+  WebFetch: { label: "Leser på nettet", detail: urlDetail },
+  "knowledge/search_knowledge": { label: "Søker i kildene", detail: searchDetail },
+  "knowledge/get_document": { label: "Leser et dokument" },
+  "knowledge/list_collections": { label: "Ser hvilke kilder som finnes" },
+  "research/research_knowledge": { label: "Søker i kildene", detail: (input) => extractField(input, "question") },
+  "research/wiki_grep": { label: "Søker i wikien", detail: (input) => extractField(input, "pattern") },
+  "research/wiki_read": { label: "Leser en side i wikien" },
+  "research/wiki_history": { label: "Ser på endringer i wikien" },
+};
+
 /** Format a status entry with optional detail into final text */
 function formatStatus(label: string, detail?: string): string {
   if (detail) return `${label}: ${detail}`;
@@ -358,10 +371,18 @@ export function parseToolName(name: string): { server: string; tool: string } | 
 /**
  * Get human-friendly status text for a tool call.
  * Returns undefined for tools that should not show status (e.g. report_intent).
+ * A trace keeps the English one; only the live status line asks for `nb`.
  */
-export function getToolStatus(toolName: string, input?: string): string | undefined {
+export function getToolStatus(toolName: string, input?: string, lang: "nb" | "en" = "en"): string | undefined {
   // Skip report_intent — it generates its own intent events.
   if (isReportIntentTool(toolName)) return undefined;
+
+  if (lang === "nb") {
+    const name = parseToolName(toolName);
+    const { label, detail } = NB_STATUS[name ? `${name.server}/${name.tool}` : toolName] ?? { label: "Slår opp" };
+    const what = detail?.(input);
+    return what ? `${label}: ${truncate(what, 140)}` : `${label} ...`;
+  }
 
   // Built-in web tools (no server prefix) get their own friendly labels.
   const webEntry = WEB_TOOL_STATUS[toolName];

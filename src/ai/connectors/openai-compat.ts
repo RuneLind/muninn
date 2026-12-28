@@ -31,6 +31,48 @@ type ChatMessage =
   | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown }> }
   | { role: "tool"; tool_call_id: string; content: string };
 
+/** Where and how a bot's requests are sent, for a turn and for the self-check's
+ *  one request (`openai-compat-check.ts`). Throws on an endpoint that is missing
+ *  or must not be called. */
+export function requestSettings(config: Config, botConfig: BotConfig) {
+  const baseUrl = botConfig.baseUrl;
+  if (!baseUrl) {
+    throw new Error(
+      `openai-compat connector requires "baseUrl" in config.json for bot "${botConfig.name}"`,
+    );
+  }
+  return {
+    model: botConfig.model ?? config.claudeModel,
+    url: `${baseUrl.replace(/\/+$/, "")}/chat/completions`,
+    // For thinking models (Qwen3 etc.), max_tokens covers both thinking + answer.
+    maxTokens: botConfig.thinkingMaxTokens && botConfig.thinkingMaxTokens > 0
+      ? botConfig.thinkingMaxTokens
+      : 8192,
+    maxToolTurns: optionalEnvInt("OPENAI_COMPAT_MAX_TOOL_TURNS", DEFAULT_MAX_TOOL_TURNS),
+    // Resolved once per turn (it can refuse the endpoint outright), consulted
+    // before every request: a Vertex access token expires inside a long thread.
+    authorizer: createAuthorizer(baseUrl, botConfig.name),
+  };
+}
+
+/** The body of one request. `isLastRequest`: the model may not call a tool. */
+export function requestBody(
+  { model, maxTokens }: { model: string; maxTokens: number },
+  messages: ChatMessage[],
+  tools: OpenAITool[],
+  isLastRequest: boolean,
+): Record<string, unknown> {
+  return {
+    model,
+    messages,
+    stream: true,
+    stream_options: { include_usage: true },
+    max_tokens: maxTokens,
+    ...(tools.length > 0 ? { tools } : {}),
+    ...(isLastRequest ? { tool_choice: "none" } : {}),
+  };
+}
+
 // ── Main entry point ─────────────────────────────────────────────
 
 export async function executePrompt(
@@ -48,27 +90,11 @@ export async function executePrompt(
   // shared long-lived transport (see `research/thread-citations.ts`).
   const activeTurn = currentActiveTurn();
   const wallStart = performance.now();
-  const model = botConfig.model ?? config.claudeModel;
   const timeoutMs = botConfig.timeoutMs ?? config.claudeTimeoutMs;
-  const baseUrl = botConfig.baseUrl;
-
-  if (!baseUrl) {
-    throw new Error(
-      `openai-compat connector requires "baseUrl" in config.json for bot "${botConfig.name}"`,
-    );
-  }
-
-  const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  // Resolved once per turn (it can refuse the endpoint outright), consulted
-  // before every request: a Vertex access token expires inside a long thread.
-  const authorizer = createAuthorizer(baseUrl, botConfig.name);
+  const settings = requestSettings(config, botConfig);
+  const { model, url, maxToolTurns, authorizer } = settings;
 
   const retry = new TurnRetry(botConfig.name, timeoutMs, onProgress);
-
-  // For thinking models (Qwen3 etc.), max_tokens covers both thinking + answer.
-  const maxTokens = botConfig.thinkingMaxTokens && botConfig.thinkingMaxTokens > 0
-    ? botConfig.thinkingMaxTokens
-    : 8192;
 
   // Pre-flight: warn if a *critical* MCP server is down (cached probe).
   if (!botConfig.toolsDisabled) await preflightMcpForRequest(botConfig, onProgress);
@@ -89,7 +115,6 @@ export async function executePrompt(
   let reportedModel = model;
   let turnCount = 0;
   const trackedToolCalls: ToolCall[] = [];
-  const maxToolTurns = optionalEnvInt("OPENAI_COMPAT_MAX_TOOL_TURNS", DEFAULT_MAX_TOOL_TURNS);
 
   // ── Agent loop: send → tool_calls? → execute → send again ──
   for (let turn = 0; turn < maxToolTurns; turn++) {
@@ -109,15 +134,7 @@ export async function executePrompt(
       });
     }
 
-    const body: Record<string, unknown> = {
-      model,
-      messages,
-      stream: true,
-      stream_options: { include_usage: true },
-      max_tokens: maxTokens,
-      ...(openaiTools.length > 0 ? { tools: openaiTools } : {}),
-      ...(isLastRequest ? { tool_choice: "none" } : {}),
-    };
+    const body = requestBody(settings, messages, openaiTools, isLastRequest);
 
     const stop = AbortSignal.timeout(timeoutMs);
     const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), async (headers) => {
@@ -209,6 +226,7 @@ export async function executePrompt(
       onProgress?.({ type: "tool_start", id: tc.id, name: tc.name, displayName, input });
 
       let rawResult: unknown;
+      let isError = true;
       const serverName = toolServerMap.get(tc.name);
       // A name no loaded server has can be any text the model wrote. A tool of a server that is down counts too.
       const loggedTool = serverName ? tc.name : loggedText(tc.name);
@@ -222,6 +240,7 @@ export async function executePrompt(
         } else {
           const args = JSON.parse(tc.arguments);
           rawResult = await callTool(botConfig.name, serverName, tc.name, args);
+          isError = (rawResult as { isError?: unknown } | null)?.isError === true;
         }
       } catch (e) {
         rawResult = { error: e instanceof Error ? e.message : String(e) };
@@ -241,6 +260,8 @@ export async function executePrompt(
         name: tc.name,
         input,
         rawResult,
+        isError,
+        offered: serverName !== undefined,
         startMs: toolStart,
         endMs: performance.now(),
         wallStart,
