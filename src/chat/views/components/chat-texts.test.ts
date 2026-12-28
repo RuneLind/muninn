@@ -35,19 +35,51 @@ function stringsOf(script: string): string[] {
     if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) out.push(node.text);
     ts.forEachChild(node, walk);
   };
-  walk(ts.createSourceFile("page.js", script, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS));
+  walk(ts.createSourceFile("page.ts", script, ts.ScriptTarget.Latest, false));
   return out;
+}
+
+const SHOWN_ATTRIBUTE = /^(title|aria-label|placeholder|alt|data-tip)$/;
+const SHOWN_PROPERTY = /^(textContent|innerText|innerHTML|title|placeholder|alt|ariaLabel|tip)$/;
+const SHOWN_CALL = /^(alert|confirm|createTextNode|append|prepend|replaceChildren|setLinkNotice|setStartNotice|showRefusal|showChatTransientError)$/;
+/** What a script puts on the screen: there one word is a text too, where elsewhere it is most often a name in the code. */
+function shownIn(script: string): string[] {
+  const out: string[] = [];
+  const shown = (node: ts.Node | undefined): void => {
+    if (!node) return;
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) out.push(node.text);
+    // What is compared or looked up is not shown.
+    else if (ts.isConditionalExpression(node)) [node.whenTrue, node.whenFalse].forEach(shown);
+    else if (ts.isBinaryExpression(node) && !/^(\+|\|\||\?\?)$/.test(node.operatorToken.getText())) return;
+    else if (!ts.isCallExpression(node) && !ts.isElementAccessExpression(node)) ts.forEachChild(node, shown);
+  };
+  const walk = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.getText().endsWith("=") && ts.isPropertyAccessExpression(node.left) && SHOWN_PROPERTY.test(node.left.name.text)) shown(node.right);
+    if (ts.isCallExpression(node)) {
+      const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText();
+      const [first, second, third] = node.arguments;
+      if (name === "setAttribute" && first && ts.isStringLiteralLike(first) && SHOWN_ATTRIBUTE.test(first.text)) shown(second);
+      if (name === "el") shown(third);
+      if (SHOWN_CALL.test(name)) node.arguments.forEach(shown);
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(ts.createSourceFile("page.ts", script, ts.ScriptTarget.Latest, true));
+  return [...out, ...stringsOf(script).filter((t) => /<\/?[a-z]/.test(t))].flatMap(textsOf);
 }
 
 /** Text a reader or a screen reader meets in markup. */
 const markupOf = (html: string): string => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, "").replace(/<!--[\s\S]*?-->/g, "");
 const textsOf = (markup: string): string[] => [
   ...markup.split(/<[^>]*>/),
-  ...[...markup.matchAll(/\b(?:title|aria-label|placeholder|alt)="([^"]*)"/g)].map((m) => m[1]!),
+  ...[...markup.matchAll(/\b(?:title|aria-label|placeholder|alt|data-tip)="([^"]*)"/g)].map((m) => m[1]!),
 ];
 
+/** A table's texts by name, `2` for a value. */
+const said = (texts: object): [string, string][] => Object.entries(texts).flatMap(([key, t]) =>
+  typeof t === "object" ? said(t) : [[key, typeof t === "function" ? String(t(2, 2)) : t as string] as [string, string]]);
 /** What the tables say in Norwegian; `\0` stands for a value. */
-const NORWEGIAN = [...Object.values(CHAT_TEXTS).map((t) => t.nb), ...JSON.stringify(PANEL_TEXTS.nb).split(/"[:,]?"?/)].map((t) => t.replace(/\{\d\}/g, "\0"));
+const NORWEGIAN = [...Object.values(CHAT_TEXTS).map((t) => t.nb), ...said(PANEL_TEXTS.nb).map(([, t]) => t)].map((t) => t.replace(/\{\d\}/g, "\0"));
 const LETTER = /[a-zæøå]/i;
 /** Stands in one of them whole, or as whole words of it. */
 const isNorwegian = (text: string): boolean => NORWEGIAN.some((t) => {
@@ -59,10 +91,12 @@ const isNorwegian = (text: string): boolean => NORWEGIAN.some((t) => {
 const STAYS = new Set([
   // The site's common header (site-nav.ts, theme.ts), on every page.
   "Press ⇧M (Shift+M) to hide or show the header", "Main", "Wiki", "Chat", "Theme (t to cycle)", "Theme",
-  "System", "Light", "Dark", "Reading mode", "Light reading mode", "Theme lab…",
+  "System", "Light", "Dark", "Reading mode", "Light reading mode", "Theme lab…", "uninn",
   // A wiki page's Discuss threads and a peer's threads: a shared instance has neither.
   "Discuss threads of wiki pages: each runs on its wiki agent", ...STORED_EDIT_MARKERS, EARLIER_EDIT_NOTE,
-  "Click to", "autorespond for this peer thread", "Failed to update:", "Failed to update auto-respond", "Auto-respond:", "Paused:",
+  "Click to", "autorespond for this peer thread", "Failed to update:", "Failed to update auto-respond", "Auto-respond:", "Paused:", "resume", "pause", "peer",
+  // The side column's name for an admin, whose page has more in it than the sources.
+  "Details",
   // The research flow.
   "Run e2e (verify)", "Investigate Code", "Deep Analysis", "Generate Test Spec", "Generate Spec", "Re-send handoff", "Fact check",
   // Names.
@@ -72,20 +106,26 @@ const STAYS = new Set([
   "Kunne ikke kopiere automatisk — merk teksten i utkastet og kopier den selv.", "Prøv:",
   // Never shown: thrown and caught, compared with, sent as a header, written to the console.
   "Failed to delete", "thread read", "Conversation not found", "Content-Type", "Failed to parse WS message:",
-  "TimeoutError", "Enter", "Escape", "#chatStartNotice button", ";box-shadow:0 0 0 1px rgba(255,255,255,0.08),inset 0 1px 0 rgba(255,255,255,0.15)",
+  "TimeoutError", "Enter", "Escape", "Tab", "disabled", 'style="display:none"', "#chatStartNotice button", ";box-shadow:0 0 0 1px rgba(255,255,255,0.08),inset 0 1px 0 rgba(255,255,255,0.15)",
 ]);
 
 /** Reads as words for a person: it starts with a capital letter, or has a space, and is no list of CSS classes. */
 const isProse = (text: string): boolean =>
   (/^[^a-z]*[A-Z][a-z]/.test(text) || /[a-z]{2,} [a-z]{2,}/i.test(text)) && !/^[a-z]+( [a-z]+)*( [a-z]+(-[a-z]+)+)|^[a-z]+(-[a-z]+)+/.test(text);
-const unknown = (texts: string[]): string[] => [
+const unknown = (texts: string[], reads = isProse): string[] => [
   ...new Set(
     texts
       .flatMap((t) => (STAYS.has(t) ? [] : t.split(/<[^>]*(?:>|$)|^[^<>]*">/)))
-      .map((t) => t.trim())
-      .filter((t) => !STAYS.has(t) && isProse(t) && !isNorwegian(t)),
+      .map((t) => t.replace(/&\w+;/g, " ").trim())
+      .filter((t) => !STAYS.has(t) && reads(t) && !isNorwegian(t)),
   ),
 ];
+/** For what surely is on the screen: any word is one to read, in small letters too. */
+const isWord = (text: string): boolean => /[a-zæøå]{2,}/i.test(text);
+
+/** The source panel's scripts are bundled, so their sources are read. */
+const panelSource = async (): Promise<string> =>
+  (await Promise.all(["browser", "cards", "model", "page"].map((part) => Bun.file(`${import.meta.dir}/source-panel-${part}.ts`).text()))).join("\n");
 
 const DEVELOPER_PARTS = [
   'id="requestProgress"', 'id="inspectorTabs"', 'id="inspectorDetailsTab"', 'id="inspectorAgents"', 'id="agentStatus"',
@@ -116,15 +156,24 @@ const ENGLISH_BEFORE = [
 ];
 
 describe("the chat page's own words", () => {
-  test("no Norwegian text is the English one, but for the word they share", () => {
-    expect(Object.entries(CHAT_TEXTS).filter(([, t]) => (t.en as string) === t.nb).map(([key]) => key)).toEqual(["send"]);
+  test("no text is the same in both languages, but for the word they share, and the Norwegian ones have no other word of the English", () => {
+    const panel = said(PANEL_TEXTS.en);
+    const pairs = [
+      ...Object.entries(CHAT_TEXTS).map(([key, t]) => [key, t.en, t.nb]),
+      ...said(PANEL_TEXTS.nb).map(([key, nb], i) => [key, panel[i]![1], nb]),
+    ] as [string, string, string][];
+    expect(pairs.length).toBeGreaterThan(120);
+    expect(pairs.filter(([, en, nb]) => en === nb).map(([key]) => key)).toEqual(["send"]);
+    const words = (texts: string[]) => new Set(texts.join(" ").toLowerCase().match(/[a-zæøå]{2,}/g));
+    const english = words(pairs.map(([, en]) => en));
+    expect([...words(pairs.map(([, , nb]) => nb))].filter((w) => english.has(w)).sort()).toEqual(["administrator", "at", "bot", "chat", "for", "muninn", "send", "slack", "start"]);
   });
 
   test("role user on the shared instance reads no English", async () => {
     const html = await pageOn("nais", "user");
     expect(html).toContain('<html lang="nb">');
     let script = ownScript(html);
-    // Not on a colleague's way: the research flow, and a wiki page's thread, whose routes the pod has not.
+    // Not on a colleague's way: the research flow, whose routes are an admin's, and a wiki page's thread, whose routes the pod has not.
     for (const part of [researchCardScript(), wikiThreadBarScript()]) {
       expect(script).toContain(part);
       script = script.replace(part, "");
@@ -132,6 +181,20 @@ describe("the chat page's own words", () => {
     expect(stringsOf(script).length).toBeGreaterThan(500);
     expect(unknown(["Could not open the thread", '<b title="Upload">Model</b>', "<b>Modell</b>"])).toHaveLength(2);
     expect(unknown([...textsOf(markupOf(html)), ...stringsOf(script)])).toEqual([]);
+    expect(unknown([...textsOf(markupOf(html)), ...shownIn(script)], isWord)).toEqual([]);
+  });
+
+  test("the search for English finds a word in small letters, a tip, and a text of the panel's", async () => {
+    const found = (script: string) => unknown(shownIn(script), isWord);
+    expect(found("line.textContent = open ? 'deleted' : 'Lukk'; kind = 'thread'; if (kind === 'other') show();")).toEqual(["deleted"]);
+    expect(found("node.setAttribute('data-tip', 'remove'); node.innerHTML = '<b data-tip=\"copied\">' + n + ' left</b>';")).toEqual(["remove", "copied", "left"]);
+    expect(found('back.textContent = `← ${narrow ? t.back : "return"}`; top.append(el("p", "src-line", "unread"));')).toEqual(["return", "unread"]);
+  });
+
+  test("role user reads no English in the source panel", async () => {
+    const source = await panelSource();
+    expect(unknown(stringsOf(source))).toEqual([]);
+    expect(unknown(shownIn(source), isWord)).toEqual([]);
   });
 
   test("role user reads above the box, before the first question, that administrators can read the conversation", async () => {
@@ -139,6 +202,8 @@ describe("the chat page's own words", () => {
     expect(await note("nais")).toBe("Ikke lim inn fødselsnummer eller andre personopplysninger. Administratorer kan lese samtalene.");
     expect(await note("default")).toBe("Do not paste national identity numbers or other personal data. Administrators can read the conversations.");
     for (const role of ["user", "admin"] as const) expect(ownScript(await pageOn("nais", role))).not.toMatch(/msg-feedback-note|Administratorer/);
+    // Not on an administrator's own page, nor where nobody logs in.
+    for (const role of ["admin", null]) expect(markupOf(await pageOn("nais", role as "admin" | null))).not.toMatch(/chatPrivacyNote|Administratorer/);
   });
 
   test("how long ago a thread was used reads as Norwegian, one of a kind too", async () => {

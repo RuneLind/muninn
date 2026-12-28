@@ -1007,11 +1007,12 @@ is the one surface the user zone is written around.
 **Order: a short deny list, then two allowlists, then default-deny.**
 
 1. **The deny list** — routes that sit UNDER a user-zone prefix and must not be
-   admitted by it. Today exactly the `/chat/bot-preferences/:botName/default-user`
+   admitted by it. What only the chat's Details panel asks for (`mcp-status`,
+   `context-usage`, `tool-usage`), and the `/chat/bot-preferences/:botName/default-user`
    trio (GET, PUT, and its OPTIONS preflight — reachable from a loopback request,
    where the bypass supplies an identity and zones run: measured, OPTIONS from
    loopback answers 403 here, not 401; through a proxy a credential-less preflight
-   is 401'd by auth first). They set
+   is 401'd by auth first). The trio sets
    BOT-GLOBAL state, so there is no "own" version. `GET` implies `HEAD`, because
    Hono dispatches `HEAD /x` to the `app.get("/x")` handler and RUNS its body.
 2. **The open zone** — `/api/live`, `/api/ready`, `/favicon.svg`, `/favicon.ico`,

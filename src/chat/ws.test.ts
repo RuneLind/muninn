@@ -157,6 +157,10 @@ describe("eventForUser", () => {
       type: "response_meta", ...at, messageId: "m", clientMessageId: "cm", model: "x",
       inputTokens: 1, outputTokens: 1, durationMs: 1, costUsd: 1, numTurns: 1, toolCalls: [], traceId: "tr",
     })).toEqual({ type: "response_meta", ...at, messageId: "m", clientMessageId: "cm", model: "x" });
+    const run = { id: "r", status: "building", analysisTraceId: "tr" }, handoff = { id: "h", role: "build", correlationToken: "ct", lastMessage: "note" };
+    expect(eventForUser({ type: "dev_run", conversationId: "c", run, handoffs: [handoff] } as unknown as ChatEvent))
+      .toEqual({ type: "dev_run", conversationId: "c", run: { id: "r", status: "building" }, handoffs: [{ id: "h", role: "build" }] } as never);
+    expect(eventForUser({ type: "dev_run_event", conversationId: "c", runId: "r", event: {} } as unknown as ChatEvent)).toBeNull();
     const said = { type: "text_delta" as const, ...at, delta: "Hei" };
     expect(eventForUser(said)).toBe(said);
   });
@@ -235,6 +239,17 @@ describe("the open handler", () => {
     expect(own.turnText).toEqual({ t: { q1: "A's half" } });
     expect(sent.join("")).not.toContain("B's half");
     chatWebSocket.close(ws);
+  });
+
+  test("role user's socket gets no tokens, and the others' do", () => {
+    for (const role of ["user", "admin", null] as const) {
+      const { mine } = seed();
+      const { ws, sent } = fakeSocket({ userId: role && A, role });
+      chatWebSocket.open(ws);
+      chatState.publishUsageProgress(mine.id, { inputTokens: 11, outputTokens: 22 });
+      expect([role, sent.join("").includes("inputTokens")]).toEqual([role, role !== "user"]);
+      chatWebSocket.close(ws);
+    }
   });
 
   test("A's own turn still reaches A's socket", () => {

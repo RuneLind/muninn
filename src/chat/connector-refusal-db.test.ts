@@ -9,7 +9,9 @@ import type { Config } from "../config.ts";
 import { getChatPreferences } from "../db/chat-preferences.ts";
 import { getDb } from "../db/client.ts";
 import * as connectors from "../db/connectors.ts";
+import { birthDevRun, insertHandoff } from "../db/dev-runs.ts";
 import { createThread, getThreadById } from "../db/threads.ts";
+import { agentStatus } from "../observability/agent-status.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
@@ -69,10 +71,10 @@ describe("the menu", () => {
     expect(await names(null)).toEqual(["the claude-cli", "the claude-sdk", "the copilot-sdk", "the openai-compat"]);
   });
 
-  test("tells role `user` no address, folder or connector type", async () => {
+  test("tells role `user` no address, folder, connector type or size of the window", async () => {
     const told = await listed("user");
     expect(told.connectors).toEqual([{ id: ids["openai-compat"], name: "the openai-compat", model: "m" }]);
-    for (const key of ["dir", "connector", "baseUrl"]) expect([key, key in told.bots[0]!]).toEqual([key, false]);
+    for (const key of ["dir", "connector", "baseUrl", "contextWindow"]) expect([key, key in told.bots[0]!]).toEqual([key, false]);
     expect((await listed("admin")).bots[0]).toMatchObject({ dir: "/somewhere/ivar", connector: "openai-compat", baseUrl: "http://127.0.0.1:1/v1" });
   });
 });
@@ -158,7 +160,7 @@ test("a list of models that could not be read is not told as an empty one", asyn
   }
 });
 
-test("role `user` gets no trace with a message, and no waterfall on the page's stream", async () => {
+test("role `user` gets no trace with a message", async () => {
   const { id } = await createThread(USER, BOT, "loans");
   const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER });
   const trace = crypto.randomUUID();
@@ -167,17 +169,68 @@ test("role `user` gets no trace with a message, and no waterfall on the page's s
     ((await (await app(role).request(`/chat/conversations/${conv.id}/messages?threadId=${id}`)).json()) as { messages: { traceId?: string }[] }).messages;
   expect((await read("user")).map((m) => "traceId" in m)).toEqual([false]);
   expect((await read("admin")).map((m) => m.traceId)).toEqual([trace]);
+});
 
-  const first = async (role: "user" | "admin") => {
+test("role `user` hears on the page's stream that work goes on, and no model, tool or token count", async () => {
+  /** The names of the frames and what is in them, from a turn that uses a tool. */
+  const heard = async (role: "user" | "admin") => {
+    agentStatus.clearRequest();
     const reader = (await app(role).request("/chat/events")).body!.getReader();
     let text = "";
-    for (let i = 0; i < 2; i++) {
-      const got = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), 300))]);
-      if (got?.value) text += new TextDecoder().decode(got.value);
-    }
+    const reading = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        text += new TextDecoder().decode(value);
+      }
+    })();
+    const until = async (part: string) => { for (const end = Date.now() + 3000; !text.includes(part) && Date.now() < end; ) await Bun.sleep(5); };
+    await until("agent_status");
+    await Bun.sleep(50); // The listeners come after the first frames.
+    const id = agentStatus.startRequest(BOT, "receiving", "Kari", { userId: USER });
+    agentStatus.setModel(id, "the-model");
+    agentStatus.setForRequest(id, "calling_claude", "Look up");
+    agentStatus.toolStart(id, "look_up", "Look up");
+    agentStatus.updateUsage(id, { inputTokens: 11, outputTokens: 22 });
+    agentStatus.completeRequest(id, {});
+    agentStatus.set("saving_response", "Kari", undefined, { userId: USER });
+    await until("saving_response");
+    await Bun.sleep(50);
     await reader.cancel();
-    return [...text.matchAll(/^event: (.*)$/gm)].map((m) => m[1]);
+    await reading;
+    agentStatus.clearRequest();
+    agentStatus.set("idle", undefined, undefined, { userId: USER });
+    return [...text.matchAll(/^event: (.*)\ndata: (.*)$/gm)].map((m) => [m[1], JSON.parse(m[2]!)] as const);
   };
-  expect(await first("user")).toEqual(["agent_status"]);
-  expect(await first("admin")).toEqual(["agent_status", "request_progress"]);
+  expect(await heard("user")).toEqual([["agent_status", { phase: "idle" }], ["agent_status", { phase: "calling_claude" }], ["agent_status", { phase: "saving_response" }]]);
+  const admin = JSON.stringify(await heard("admin"));
+  for (const part of ["request_progress", "the-model", "look_up", "Look up", "22"]) expect(admin).toContain(part);
+});
+
+test("role `user` gets a thread with its model's name, and not its type or its model's id", async () => {
+  const { id } = await createThread(USER, BOT, "loans", undefined, ids["openai-compat"]);
+  const threads = async (role: "user" | "admin" | null) => {
+    const get = async (path: string) => (await (await app(role).request(`/chat/${path}`)).json()) as { thread?: object; threads?: object[] };
+    const paused = (await (await send(role, "PATCH", `threads/${id}/auto-respond`, { paused: false })).json()) as { thread: object };
+    return [(await get(`threads/${id}`)).thread!, (await get(`threads/${USER}/${BOT}`)).threads![0]!, paused.thread];
+  };
+  for (const thread of await threads("user")) {
+    expect(thread).toMatchObject({ id, connectorId: ids["openai-compat"], connectorName: "the openai-compat" });
+    expect(Object.keys(thread).filter((k) => /connector(Type|Model)/.test(k))).toEqual([]);
+  }
+  for (const role of ["admin", null] as const) for (const thread of await threads(role)) expect(thread).toMatchObject({ connectorType: "openai-compat", connectorModel: "m" });
+});
+
+test("role `user` gets the state of their research, and not its trace, its tokens or the agents' notes", async () => {
+  const { id } = await createThread(USER, BOT, "research");
+  const run = await birthDevRun({ botName: BOT, userId: USER, issueKey: "LIB-1", threadId: id, analysisTraceId: crypto.randomUUID() });
+  await insertHandoff({ runId: run.id, peerName: "peer", role: "build", correlationToken: "ct" });
+  await getDb()`INSERT INTO dev_run_events (run_id, peer_name, kind, text) VALUES (${run.id}, 'peer', 'discovery', 'a note')`;
+  const read = async (role: "user" | "admin" | null) => (await app(role).request(`/chat/dev-run/by-thread/${id}`)).json();
+  const told = await read("user");
+  expect(told).toMatchObject({ run: { id: run.id, status: run.status }, handoffs: [{ peerName: "peer", role: "build" }] });
+  expect(JSON.stringify(told)).not.toMatch(/analysisTraceId|correlationToken|lastMessage|a note/);
+  for (const role of ["admin", null] as const) {
+    expect(await read(role)).toMatchObject({ run: { analysisTraceId: run.analysisTraceId }, handoffs: [{ correlationToken: "ct" }], events: [{ text: "a note" }] });
+  }
 });

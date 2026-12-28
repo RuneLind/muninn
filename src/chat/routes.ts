@@ -9,10 +9,11 @@ import { failureSentence } from "../ai/failure-text.ts";
 import { connectorCanRun } from "../ai/connector-availability.ts";
 import { botConnectorRuns, refuseConnector, refuseTurn } from "./connector-refusal.ts";
 import { refuseTypedText } from "./input-scan.ts";
+import { devRunFor, hasPanels, told } from "./told.ts";
 import { renderChatPage } from "./views/page.ts";
 import { startThreadName } from "./views/components/start-question.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
-import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
+import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused, type Thread } from "../db/threads.ts";
 import { listConnectors, getConnector, type Connector } from "../db/connectors.ts";
 import { getUsersSummary } from "../db/stats.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
@@ -38,7 +39,7 @@ import { requireOwnUser, forbiddenHead, sessionIdentity, sessionRole, skipExtrac
 import { requireOwnedResource, filterToOwner, decideResourceAccess } from "../auth/resource-guard.ts";
 import { pinnedLocalUserId } from "../auth/policy.ts";
 import { streamSSE } from "hono/streaming";
-import { agentStatus } from "../observability/agent-status.ts";
+import { agentStatus, type AgentStatus } from "../observability/agent-status.ts";
 import { applyCors, corsHeaders } from "../auth/cors.ts";
 import { sharedDiscussEngine, type DiscussEngine } from "../wiki/discuss-engine.ts";
 import { chatUsersFor, runWikiThreadTurnFromChat } from "./wiki-mirror.ts";
@@ -130,6 +131,9 @@ async function wikiThreadRead(
   };
 }
 
+/** The page shows a thread's model by its name. */
+const threadFor = (c: Context, thread: Thread) => told(sessionRole(c), thread, "connectorType", "connectorModel");
+
 /**
  * Creates the chat Hono sub-router.
  * Mounted at /chat on the main dashboard server.
@@ -158,11 +162,12 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // List available bots + connectors
   app.get("/bots", async (c) => {
-    // Role `user` is told no more of the machinery than the page shows them.
-    const plain = sessionRole(c) === "user";
-    const bots = botConfigs.map((b) => ({
+    const role = sessionRole(c);
+    const bots = botConfigs.map((b) => told(role, {
       name: b.name,
-      ...(plain ? {} : { dir: b.dir, connector: b.connector ?? "claude-cli", baseUrl: b.baseUrl ?? null }),
+      dir: b.dir,
+      connector: b.connector ?? "claude-cli",
+      baseUrl: b.baseUrl ?? null,
       ...(botConnectorRuns(b) ? {} : { connectorOff: true }),
       hasTelegram: !!b.telegramBotToken,
       hasSlack: !!b.slackBotToken,
@@ -181,13 +186,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       ...(b.answerSources ? { answerSources: true } : {}),
       startExamples: b.startPage?.examples ?? [],
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
-    }));
+    }, "dir", "connector", "baseUrl", "contextWindow"));
     let connectors: Partial<Connector>[] = [];
     let connectorsUnread = false;
     try {
       connectors = (await listConnectors())
         .filter((x) => connectorCanRun(x.connectorType))
-        .map((x) => (plain ? { id: x.id, name: x.name, model: x.model } : x));
+        .map((x) => (hasPanels(role) ? x : { id: x.id, name: x.name, model: x.model }));
     } catch (err) {
       connectorsUnread = true;  // or the page takes a model that runs for one that is gone
       log.warn("Failed to load connectors: {error}", { error: loggedError(err) });
@@ -270,13 +275,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const ended = new Promise<void>((resolve) => stream.onAbort(resolve));
       const send = (event: string, data: unknown) => stream.writeSSE({ event, data: JSON.stringify(data) });
 
-      await send("agent_status", agentStatus.get(viewer));
-      // A run's steps are for whoever runs the bot: role `user`'s page does not ask, and is not told.
-      const plain = sessionRole(c) === "user";
-      if (!plain) await send("request_progress", agentStatus.getProgress(viewer));
+      // Role `user` hears that work goes on. A run's steps, tools and tokens are for whoever runs the bot.
+      const role = sessionRole(c);
+      const sendStatus = (status: AgentStatus) => send("agent_status", told(role, status, "username", "detail", "startedAt", "userId"));
+      await sendStatus(agentStatus.get(viewer));
+      if (hasPanels(role)) await send("request_progress", agentStatus.getProgress(viewer));
 
-      const unsubscribeProgress = plain ? null : agentStatus.subscribeProgress((progress) => void send("request_progress", progress), viewer);
-      const unsubscribeStatus = agentStatus.subscribe((status) => void send("agent_status", status), viewer);
+      const unsubscribeProgress = hasPanels(role) ? agentStatus.subscribeProgress((progress) => void send("request_progress", progress), viewer) : null;
+      const unsubscribeStatus = agentStatus.subscribe((status) => void sendStatus(status), viewer);
       // Same 30s heartbeat as the operator stream: `Bun.serve`'s `idleTimeout`
       // is 255s, so a quiet chat page would otherwise be dropped and reconnect.
       const heartbeat = setInterval(() => void send("heartbeat", {}), 30_000);
@@ -493,7 +499,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (refused) return refused;
     try {
       const thread = await createThread(own.userId, body.botName, body.name, body.description, body.connectorId);
-      return c.json({ thread }, 201);
+      return c.json({ thread: threadFor(c, thread) }, 201);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
@@ -524,7 +530,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       }
       threads = await listed();
     }
-    return c.json({ threads });
+    return c.json({ threads: threads.map((t) => threadFor(c, t)) });
   });
 
   // One thread by id: a deep link (`/chat?thread=…`) can name one the list
@@ -536,7 +542,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (!owned.ok) return c.json({ error: "Thread not found" }, 404);
     const thread = await getThreadById(id);
     if (!thread) return c.json({ error: "Thread not found" }, 404);
-    return c.json({ thread });
+    return c.json({ thread: threadFor(c, thread) });
   });
 
   // Update a thread's connector
@@ -576,7 +582,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const updated = await setThreadAutoRespondPaused(id, body.paused, body.paused ? body.reason ?? "manual" : null);
       if (!updated) return c.json({ error: "Thread not found" }, 404);
       const thread = await getThreadById(id);
-      return c.json({ ok: true, thread });
+      return c.json({ ok: true, thread: thread && threadFor(c, thread) });
     } catch (err) {
       log.error("Failed to toggle auto-respond: {error}", { error: loggedError(err) });
       return c.json({ error: "Failed to update thread" }, 500);
@@ -634,19 +640,19 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const checks = checksAnswers
       ? await shownChecks(conversation.userId, msgs.filter((m) => m.webAnswer), (messageId) => chatState.sourceCheckSince(messageId))
       : null;
-    const messages = msgs.map((m) => ({
+    const messages = msgs.map((m) => told(sessionRole(c), {
       id: m.id,
       sender: roleToSender(m.role),
       text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: checksAnswers && m.webAnswer }) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
       // The trace holds the prompt and every tool call; the page reads it only to redraw a run's steps.
-      ...(sessionRole(c) === "user" ? {} : { traceId: m.traceId }),
+      traceId: m.traceId,
       fromPeerId: m.fromPeerId,
       model: m.model,
       ...(m.failure ? { failure: true } : {}),
       ...(checks?.has(m.id) ? { sourceCheck: checks.get(m.id) } : {}),
-    }));
+    }, "traceId"));
     const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
     if (!wiki) return c.json({ messages });
     return c.json({
@@ -1209,7 +1215,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       });
       return [];
     });
-    return c.json({ run, handoffs, events });
+    return c.json(told(sessionRole(c), { ...devRunFor(sessionRole(c), { run, handoffs }), events }, "events"));
   });
 
   return app;

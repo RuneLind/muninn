@@ -1,6 +1,7 @@
 import { chatState, type ChatEvent } from "./state.ts";
 import type { ServerWebSocket } from "bun";
 import { getLog } from "../logging.ts";
+import { devRunFor, hasPanels, told } from "./told.ts";
 
 const log = getLog("chat", "ws");
 
@@ -98,12 +99,12 @@ export function eventVisibleTo(
  */
 export function eventForUser(event: ChatEvent): Partial<ChatEvent> | null {
   switch (event.type) {
-    case "mcp_status": case "usage_progress": case "tool_end":
+    case "mcp_status": case "usage_progress": case "tool_end": case "dev_run_event":
       return null;
-    case "tool_status": {
-      const { name: _name, displayName: _displayName, ...rest } = event;
-      return rest;
-    }
+    case "tool_status":
+      return told("user", event, "name", "displayName");
+    case "dev_run":
+      return { ...event, ...devRunFor("user", event) };
     case "response_meta": {
       const { type, conversationId, threadId, turnId, messageId, clientMessageId, model } = event;
       return { type, conversationId, threadId, turnId, messageId, clientMessageId, model };
@@ -144,10 +145,10 @@ export const chatWebSocket = {
 
     const unsub = chatState.subscribe((event) => {
       if (!eventVisibleTo(event, viewer, role)) return;
-      const told = role === "user" ? eventForUser(event) : event;
-      if (!told) return;
+      const heard = hasPanels(role) ? event : eventForUser(event);
+      if (!heard) return;
       try {
-        ws.send(JSON.stringify(told));
+        ws.send(JSON.stringify(heard));
       } catch {
         // Connection closed, will clean up in close handler
       }

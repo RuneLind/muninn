@@ -15,7 +15,8 @@
  * Evaluated in that order, and the order is the whole design:
  *
  *  1. **The deny list.** A handful of routes that sit UNDER a user-zone prefix
- *     and must not be admitted by it. Today it is exactly the
+ *     and must not be admitted by it: what only the chat's Details panel
+ *     asks for, and the
  *     `/chat/bot-preferences/:botName/default-user` trio (GET, PUT and its
  *     OPTIONS preflight), which lives inside `/chat/*` but sets BOT-GLOBAL state
  *     (`claimed-id-inventory.txt` calls it `admin-zone` for that reason).
@@ -105,6 +106,16 @@ export const ADMIN_DENY_LIST: readonly ZoneDenyEntry[] = [
     methods: ["POST"],
     pattern: "/chat/mcp-status/:botName/refresh",
     note: "starts the bot's servers anew, for everybody",
+  },
+  {
+    methods: ["GET", "HEAD"],
+    pattern: "/chat/context-usage/:userId/:botName",
+    note: "tokens, model and trace of the last answer, for the Details panel",
+  },
+  {
+    methods: ["GET", "HEAD"],
+    pattern: "/chat/tool-usage/:userId/:botName",
+    note: "the tools behind the answers, for the Details panel",
   },
 ];
 

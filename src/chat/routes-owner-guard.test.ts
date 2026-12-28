@@ -471,6 +471,7 @@ describe("GET /chat/events — the user-scoped stream", () => {
       await next();
       await next();
       while (!beats.length) await Bun.sleep(5);
+      await Bun.sleep(300); // Long enough for one that ends by itself to do so.
       for (let i = 0; i < 3; i++) {
         beats[0]!();
         expect(await next()).toBe("event: heartbeat\ndata: {}\n\n");
