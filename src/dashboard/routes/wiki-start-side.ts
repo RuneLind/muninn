@@ -15,7 +15,7 @@ import { getLog } from "../../logging.ts";
 import { loggedError } from "../../observability/logged-error.ts";
 import { openNotesOf } from "../../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
-import { getWikiIndex, readWikiReaderConfig } from "../../wiki/store.ts";
+import { getWikiIndex, servedReaderConfig } from "../../wiki/store.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import type { WikiStartSide } from "../views/components/wiki-start-side-model.ts";
 import { quizBankDirFor } from "./wiki-quiz.ts";
@@ -49,7 +49,7 @@ export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, c
  *  for its page types. Null where no wiki is served. */
 export async function wikiWordsOf(root: string | null): Promise<{ language: QuestionLanguage | null; typeLabels?: Record<string, string> }> {
   if (root === null) return { language: null };
-  const config = await readWikiReaderConfig(root);
+  const config = await servedReaderConfig(root);
   return { language: config?.language ?? DEFAULT_QUESTION_LANGUAGE, typeLabels: config?.typeLabels };
 }
 

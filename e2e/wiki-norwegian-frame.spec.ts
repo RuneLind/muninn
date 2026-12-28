@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { previewRoleEnv } from "../scripts/preview-role.ts";
+import { drawWithoutTheNet } from "./cdn-outage.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
@@ -45,7 +46,7 @@ const EFFORTS = {
 };
 /** One of each block with words of its own, an open one and a settled one where that makes a difference. */
 const BLOCKS = [
-  "Zqtext (`src/zq/Zq.kt:12-14`) zq.", "", "```ts", "const zq = 1;", "```", "",
+  "Zqtext (`src/zq/Zq.kt:12-14`) zq D1.", "", "```ts", "const zq = 1;", "```", "",
   "<StatusRows>", "", "- **Zqa:** zq", "- **Zqb:** zq", "", "</StatusRows>", "",
   '<Chart kind="bars" value="Zqm">', "", "| Zq | Zqm |", "|---|---:|", "| Zqa | 8 |", "| Zqb | 12 |", "", "</Chart>", "",
   "<Glossary>", "", "- **Zqword:** zq zq.", "", "</Glossary>", "",
@@ -123,7 +124,9 @@ test.afterAll(async () => {
   if (base) await rm(base, { recursive: true, force: true });
 });
 
-/** Every text a reader can see, hear or hover, outside the common header and the page's own text. */
+test.beforeEach(({ context }) => drawWithoutTheNet(context));
+
+/** Every text a reader can see, hear or hover, outside the common header and the page's own text (a diagram that is not drawn yet shows its source). */
 const texts = (page: Page): Promise<string[]> =>
   page.evaluate(() => {
     const out = new Set<string>();
@@ -136,7 +139,7 @@ const texts = (page: Page): Promise<string[]> =>
     };
     add(document.documentElement, "title", document.title);
     for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
-      if (el.closest("script, style, body > header")) continue;
+      if (el.closest("script, style, body > header, code.language-mermaid")) continue;
       const shown = el instanceof HTMLOptionElement ? !el.hidden && !!el.closest("select")?.checkVisibility() : el.checkVisibility({ visibilityProperty: true });
       if (!shown) continue;
       for (const n of el.childNodes) if (n.nodeType === 3) add(el, "text", n.nodeValue);
@@ -200,6 +203,8 @@ const STATES: State[] = [
   ["blocks about", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx")); await p.locator(".wiki-about-btn").click(); }, "Om siden"],
   ["blocks all", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=all"))), "Om siden"],
   ["blocks agent", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=agent"))), "Om siden"],
+  ["link card", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=all")); await settle(p); await p.locator("a.wiki-ref").first().hover(); await p.locator(".wiki-ref-peek").waitFor(); }, "Gå til ↓"],
+  ["link followed", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx&lens=all")); await settle(p); await p.locator("a.wiki-ref").first().click(); }, "↩ Tilbake"],
   ["code copied", async (p, l) => { await p.goto(url(`zqwork-${l}`, "&relPath=plans%2Fzqblocks.mdx")); await p.evaluate(() => { navigator.clipboard.writeText = async () => {}; }); await p.locator(".fence-copy").first().click(); }, "Kopiert"],
   ["project", async (p, l) => void (await p.goto(url(`zqwork-${l}`, "&relPath=archive%2Fzq%2Fzq.mdx&lens=all"))), "Vis bare sidene i dette prosjektet"],
   ["list failed", async (p, l) => { await p.route("**/api/wiki/pages*", (r) => r.fulfill({ status: 500, body: "{}" })); await p.goto(url(`zqwork-${l}`)); }, "Kunne ikke hente wikien"],
@@ -245,8 +250,9 @@ async function visit(browser: Browser, [, open, says]: State, lang: (typeof LANG
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10_000);
   try {
+    await drawWithoutTheNet(page.context());
     await open(page, lang);
-    if (lang === "no") await expect.poll(async () => (await texts(page)).some((t) => t.includes(says)), { message: `«${says}»` }).toBe(true);
+    if (lang === "no") await expect.poll(async () => (await texts(page)).some((t) => t.includes(says)), { message: `«${says}»`, timeout: 10_000 }).toBe(true);
     await settle(page);
     return await texts(page);
   } finally {
@@ -287,6 +293,19 @@ test("`lang` and the words follow the wiki the reader picks, there and back", as
   await frame(null, null, "Search titles, aliases, tags, paths…", "Timeline", "Browse by search");
   await page.selectOption("#wikiSelect", "zqareas-no");
   await frame("nb", "en", "Søk i titler, stikkord og filnavn …", "Tidslinje", "Finn en side med søket");
+});
+
+test("the frame keeps the language the page was served with, whatever a later answer says", async ({ page }) => {
+  await page.route("**/api/wiki/page?*", async (r) => {
+    const at = await r.fetch();
+    const body = await at.json();
+    await r.fulfill({ response: at, json: { ...body, reader: { ...body.reader, language: "en" } } });
+  });
+  await page.goto(url("zqwork-no", "&relPath=plans%2Fzqblocks.mdx&lens=all"));
+  await expect(page.locator(".wiki-about-btn")).toContainText("Om siden");
+  await expect(page.locator("#wikiMoreBtn")).toContainText("Mer");
+  await expect(page.locator(".wiki-lens-switch")).toContainText("Oversikt");
+  await expect(page.locator(".wiki-lineref-toggle").first()).toContainText("linjehenvisninger");
 });
 
 /** A request that fails, the view it is for, what the reader is told, the technical reason, and what an English wiki says. */

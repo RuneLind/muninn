@@ -15,6 +15,24 @@ import { frameWords } from "./wiki-frame-words.ts";
 const [en, no] = [frameWords("en"), frameWords("no")];
 
 describe("the words of the frame", () => {
+  test("every entry has a Norwegian text of its own", () => {
+    const SAME = ["graphLaneOne: PR", "issuePlan: plan:", "issueEpic: epic"]; // the same word in both
+    // The first arguments of an entry that takes something else than numbers and names.
+    const TAKES: Record<string, unknown[]> = {
+      state: ["shipped"], type: ["concept"], roleWord: ["concept"], typeLabel: ["concept", "Concepts"], relation: ["link"], reason: ["cites this page"], age: ["3h"], ago: ["3h"], decimal: [1.5],
+      activityWhy: [{ why: "zq", kind: "new", via: "", type: "", age: "3h" }], rollup: [[{ n: 1, word: "shipped" }]], graphCut: [["zq"]], withWhy: ["zq", "zq"], hubHead: ["zq"], sectionFold: [true, "zq"], effortNewest: ["3h", "earlier"],
+    };
+    const said = (word: unknown, key: string, n: number) => {
+      const text = typeof word === "function" ? word(...(TAKES[key] ?? [n, n, n, n])) : word;
+      return typeof text === "object" ? Object.values(text) : [text];
+    };
+    const left = Object.keys(en).flatMap((key) => [0, 1, 2].flatMap((n) => {
+      const [english, norwegian] = [en, no].map((w) => said(w[key as keyof typeof w], key, n));
+      return english!.flatMap((text, i) => (JSON.stringify(text) === JSON.stringify(norwegian![i]) ? [`${key}: ${text}`] : []));
+    }));
+    expect([...new Set(left)].sort()).toEqual(SAME.sort());
+  });
+
   test("a status, a type and a relation the table knows are said in Norwegian; any other stands as written", () => {
     expect(["in-flight", "shipped", "cooling", "retired", "3 proposed", "zq", "constructor"].map(no.state)).toEqual(["pågår", "levert", "hviler", "utgått", "3 foreslått", "zq", "constructor"]);
     expect(["concept", "Report", "zq"].map(no.type)).toEqual(["begrep", "rapport", "zq"]);
@@ -40,10 +58,10 @@ describe("the words of the frame", () => {
   });
 
   test("an age, alone and in a sentence", () => {
-    const ages = ["now", "3h", "1d", "2d", "2026-05-26"];
-    expect(ages.map(no.age)).toEqual(["nå", "3 t", "1 d", "2 d", "2026-05-26"]);
-    expect(ages.map(no.ago)).toEqual(["nå nettopp", "for 3 timer siden", "i går", "for 2 dager siden", "2026-05-26"]);
-    expect(ages.map(en.ago)).toEqual(["just now", "3h ago", "1d ago", "2d ago", "on 2026-05-26"]);
+    const ages = ["now", "1h", "3h", "1d", "2d", "2026-05-26"];
+    expect(ages.map(no.age)).toEqual(["nå", "1 t", "3 t", "1 d", "2 d", "2026-05-26"]);
+    expect(ages.map(no.ago)).toEqual(["nå nettopp", "for 1 time siden", "for 3 timer siden", "i går", "for 2 dager siden", "2026-05-26"]);
+    expect(ages.map(en.ago)).toEqual(["just now", "1h ago", "3h ago", "1d ago", "2d ago", "on 2026-05-26"]);
   });
 
   test("one and many", () => {
@@ -90,7 +108,7 @@ describe("the words of the frame", () => {
   });
 
   test("a wiki that is not there is for the one who runs it; a request that failed can be tried again", () => {
-    expect(no.wikiUnknown("zq", "no wiki configured for that name")).toBe("Fant ikke wikien <code>zq</code>. Si fra til den som drifter den.");
+    expect(no.wikiMissing("zq")).toBe("Fant ikke sidene til wikien <code>zq</code>. Si fra til den som drifter den.");
     expect(no.wikiUnknown("zq", "HTTP 500")).toBe("Kunne ikke hente wikien <code>zq</code>. Prøv igjen om litt, eller si fra til den som drifter den.");
   });
 

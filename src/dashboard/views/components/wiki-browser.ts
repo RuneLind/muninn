@@ -918,7 +918,7 @@ let waitsCounted = false;
 // Shows "wiki / folder / page · updated" for the open page and hosts the
 // Explain affordance (a button shown only while a selection exists — see the
 // Select-to-Explain section). Hidden on the start view and on Ask answers.
-type BarReader = { language?: QuestionLanguage; idLabels?: IdLabels };
+type BarReader = { idLabels?: IdLabels };
 /** Set while a page drawn with no listing stands: its bar and its head, drawn again whole from
  *  the listing that has come ({@link drawnAgain}). What the reader and the page's own parts did there stays. */
 let redrawBar: (() => void) | null = null;
@@ -1010,7 +1010,7 @@ function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
   // date on a narrow bar), 💬 Discuss, the lens switch (`enhanceLens` puts it
   // before «Mer») and «Mer»; row 2 the tools «Mer» reveals in Overview; then
   // «Mer»'s row.
-  const lang = reader?.language ?? railLanguage();
+  const lang = railLanguage();
   const now = new Date(recencyNow());
   return (
     '<div class="wiki-bc-trail">' +
@@ -1660,7 +1660,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       const isBlog = data.meta.type === "blog";
       const articleClass = isBlog ? "wiki-article wiki-article-blog" : "wiki-article";
       const accentBlock = isBlog ? blogAccentStyleBlock(data.meta) : "";
-      const headHtml = () => articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins, data.areas);
+      const headHtml = () => articleHeadHtml(data.meta, data.provenancePending, railLanguage(), data.twins, data.areas);
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
         headHtml() +
@@ -1691,7 +1691,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       // P3: the wiki agent (the cards, the page card and the Explained tab).
       setDiscussHandoffEnabled(reader?.discussHandoff === true, reader?.discussAgent === true);
       setSelectionMenuPage(reader);
-      const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
+      const readerLang = railLanguage();
       // An in-place reload of this relPath (`inPlace &&`: a missing relPath never matches) or Back's place keeps the lanes (reader calm PR 2).
       const keptLens = inPlace && inPlace.relPath === data.meta.relPath ? inPlace.lens : null;
       if (!keptLens && reresolveRailLens(storedLens())) renderList();

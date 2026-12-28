@@ -176,6 +176,10 @@ const WORDS = {
   projectPagesTitle: t("Show only this project's pages", "Vis bare sidene i dette prosjektet"),
   followups: t("has open follow-ups", "har åpne oppfølgingspunkter"),
   life: t("life", "livet"),
+  /** A link to a place in the same page: its card's button, and the way back. */
+  goTo: t("Go to ↓", "Gå til ↓"),
+  goBack: t("↩ Back", "↩ Tilbake"),
+  goBackTitle: t("Back to where you were", "Tilbake til der du var"),
 
   // ── When something cannot be shown ──
   /** Each takes what the English text says of the reason, then the reason for {@link withWhy}. */
@@ -192,7 +196,7 @@ const WORDS = {
   ),
   wikiUnknown: t(
     (wiki: string, _why: string) => `No wiki named <code>${wiki}</code>. Add it as a bot <code>wikiDir</code> or a <code>WIKI_EXTRA</code> entry.`,
-    (wiki, why) => (/no wiki configured/.test(why) ? `Fant ikke wikien <code>${wiki}</code>. Si fra til den som drifter den.` : failed(`Kunne ikke hente wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`)("", why)),
+    (wiki, why) => failed(`Kunne ikke hente wikien <code>${wiki}</code>. Prøv igjen om litt, eller si fra til den som drifter den.`)("", why),
   ),
   mirrorStarting: t("Copying this wiki from the bucket — pages may be missing.", "Wikien blir hentet nå. Noen sider kan mangle."),
   mirrorDegraded: t(

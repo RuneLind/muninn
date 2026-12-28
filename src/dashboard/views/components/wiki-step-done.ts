@@ -514,7 +514,7 @@ function addRemoveAll(lane: HTMLElement, keys: string[], article: HTMLElement, c
     if (had) return;
     const panel = doc.createElement("div");
     panel.className = STEP_DONE_PANEL_CLASS;
-  panel.lang = "en";
+    panel.lang = "en";
     panel.setAttribute("role", "region");
     panel.setAttribute("aria-label", "Remove the checked steps");
     panel.setAttribute("data-reader-only", "");
