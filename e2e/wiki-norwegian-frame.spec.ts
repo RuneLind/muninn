@@ -310,12 +310,25 @@ test("the frame keeps the language the page was served with, whatever a later an
 
 /** A request that fails, the view it is for, what the reader is told, the technical reason, and what an English wiki says. */
 const LOGGED_OUT = "Du er logget ut. Last siden på nytt for å logge inn.";
+const LOGGED_OUT_EN = "You are logged out. Load the page again to log in.";
 type Answer = "abort" | [status: number, body: string];
 const refused: Answer = [401, '{"error":"unauthorized"}'];
+/** What a proxy or a login page answers with: a status and no JSON. */
+const HTML = "<h1>zq</h1>";
+const NO_JSON = `Unexpected token '<', "${HTML}" is not valid JSON`;
+const PAGE_FAILED = "Kunne ikke hente siden. Prøv igjen om litt.";
+const GRAPH_FAILED = "Grafen kan ikke vises. Prøv igjen om litt.";
+const SHEET = "&relPath=concepts%2FZqsheet.html";
 const FAILS: [name: string, api: string, answer: Answer, wiki: string, view: string, no: string, why: string, en: string][] = [
   ["page", "page?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke hente siden. Prøv igjen om litt.", "HTTP 500: no index here", "no index here"],
   ["page, logged out", "page?*", refused, "zqwork", "&relPath=plans%2Fzqplan.mdx", LOGGED_OUT, "HTTP 401: unauthorized", "unauthorized"],
   ["page, no answer", "page?*", "abort", "zqwork", "&relPath=plans%2Fzqplan.mdx", "Kunne ikke hente siden. Prøv igjen om litt.", "Failed to fetch", "Failed to load page: Failed to fetch"],
+  ["page, no JSON", "page?*", [502, HTML], "zqwork", "&relPath=plans%2Fzqplan.mdx", PAGE_FAILED, `HTTP 502: ${NO_JSON}`, `Failed to load page: ${NO_JSON}`],
+  ["html page", "page?*", [500, '{"error":"no index here"}'], "zqareas", SHEET, PAGE_FAILED, "HTTP 500: no index here", "no index here"],
+  ["html page, no reason", "page?*", [500, "{}"], "zqareas", SHEET, PAGE_FAILED, "HTTP 500", "Failed to load page: HTTP 500"],
+  ["html page, logged out", "page?*", refused, "zqareas", SHEET, LOGGED_OUT, "HTTP 401: unauthorized", LOGGED_OUT_EN],
+  ["html page, logged out, no JSON", "page?*", [401, HTML], "zqareas", SHEET, LOGGED_OUT, `HTTP 401: ${NO_JSON}`, LOGGED_OUT_EN],
+  ["html page, no answer", "page?*", "abort", "zqareas", SHEET, PAGE_FAILED, "Failed to fetch", "Failed to load page: Failed to fetch"],
   ["list", "pages*", [200, "zq"], "zqwork", "", "Kunne ikke hente wikien. Prøv igjen om litt.", "malformed response", "Failed to load wiki: malformed response"],
   ["list, no answer", "pages*", "abort", "zqwork", "", "Kunne ikke hente wikien. Prøv igjen om litt.", "Failed to fetch", "Failed to load wiki: Failed to fetch"],
   ["list, logged out", "pages*", refused, "zqwork", "", LOGGED_OUT, "HTTP 401: unauthorized", "No wiki named zqwork-en. Add it as a bot wikiDir or a WIKI_EXTRA entry."],
@@ -325,6 +338,9 @@ const FAILS: [name: string, api: string, answer: Answer, wiki: string, view: str
   ["efforts, logged out", "efforts*", refused, "zqwork", "&effort=zqharbour", LOGGED_OUT, "HTTP 401", "Couldn’t load the published efforts: HTTP 401"],
   ["graph", "graph?*", [500, '{"error":"no index here"}'], "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", "Grafen kan ikke vises. Prøv igjen om litt.", "HTTP 500: no index here", "no index here"],
   ["graph, logged out", "graph?*", refused, "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", LOGGED_OUT, "HTTP 401: unauthorized", "unauthorized"],
+  ["graph, no JSON", "graph?*", [502, HTML], "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", GRAPH_FAILED, `HTTP 502: ${NO_JSON}`, "Graph unavailable."],
+  ["graph, logged out, no JSON", "graph?*", [401, HTML], "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", LOGGED_OUT, `HTTP 401: ${NO_JSON}`, "Graph unavailable."],
+  ["graph, no answer", "graph?*", "abort", "zqwork", "&relPath=plans%2Fzqplan.mdx&display=graph", GRAPH_FAILED, "Failed to fetch", "Graph unavailable."],
 ];
 for (const [name, api, answer, wiki, view, no, why, en] of FAILS) {
   test(`a request that fails is told in plain words, its reason in a hover: ${name}`, async ({ page }) => {
@@ -337,6 +353,45 @@ for (const [name, api, answer, wiki, view, no, why, en] of FAILS) {
     await page.goto(url(`${wiki}-en`, view));
     await expect(page.getByText(en, { exact: true }).first()).toBeVisible();
     await expect(page.getByTitle(why, { exact: true })).toHaveCount(0);
+  });
+}
+
+for (const [lang, said, none] of [["no", LOGGED_OUT, "Koblingene kan ikke vises."], ["en", LOGGED_OUT_EN, "Connections unavailable."]] as const) {
+  test(`an HTML page after the login is over: a sentence in place of the frame, and the right pane is done (${lang})`, async ({ page }) => {
+    for (const api of ["page?*", "html?*"]) await page.route(`**/api/wiki/${api}`, (r) => r.fulfill({ status: 401, json: { error: "unauthorized", reason: "zq" } }));
+    await page.goto(url(`zqareas-${lang}`, SHEET));
+    await expect(page.locator("#connBody")).toHaveText(none);
+    await expect(page.locator("#articleWrap > [data-load-error='failed']")).toHaveText(said);
+    await expect(page.locator(".wiki-explainer-frame")).toHaveCount(0);
+    await expect(page.locator("#articleWrap h1")).toHaveText("Zqsheet");
+  });
+}
+
+test("an HTML page that is gone says so, and one that failed stays under the graph", async ({ page }) => {
+  await page.route("**/api/wiki/page?*", (r) => r.fulfill({ status: 404, json: { error: 'no wiki page for relPath "zq"' } }));
+  await page.goto(url("zqareas-no", SHEET));
+  await expect(page.locator("#articleWrap > [data-load-error='gone']")).toHaveText("Denne siden finnes ikke i wikien.");
+  await page.evaluate(() => document.getElementById("articleWrap")!.classList.add("wiki-graph-on"));
+  await expect(page.locator("#articleWrap > [data-load-error]")).toBeHidden();
+});
+
+for (const [name, body] of [["JSON", '{"error":"unauthorized"}'], ["no JSON", HTML]] as const) {
+  test(`a late failure of an HTML page leaves the page opened since alone (${name})`, async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/page?*Zqsheet*", async (r) => { await held; await r.fulfill({ status: 401, body }); });
+    await page.goto(url("zqareas-no", SHEET));
+    await expect(page.locator(".wiki-explainer-frame")).toBeVisible();
+    await page.locator('.wiki-list-item[data-relpath="concepts/Zqalfa.md"]').first().click();
+    await expect(page.locator("#articleWrap .wiki-article")).toContainText("Zqword");
+    await expect(page.locator("#connBody .wiki-conn-group").first()).toBeVisible();
+    const late = page.waitForResponse((r) => /api\/wiki\/page\?.*Zqsheet/.test(r.url()));
+    release();
+    await late;
+    await settle(page);
+    await expect(page.locator("#connBody .wiki-conn-group").first()).toBeVisible();
+    await expect(page.locator("#articleWrap .wiki-article")).toContainText("Zqword");
+    await expect(page.locator("[data-load-error]")).toHaveCount(0);
   });
 }
 

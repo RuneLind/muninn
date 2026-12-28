@@ -1458,15 +1458,24 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   document.getElementById("articleWrap")!.scrollTop = 0;
   applyDisplay();
   document.getElementById("connBody")!.innerHTML = `<div class="wiki-conn-empty">${frameWords().loading}</div>`;
+  const frame = document.querySelector("#articleWrap > .wiki-explainer-frame")!;
+  // The frame's own content cannot be read, so this answer tells for both.
+  const failed = (html: string): void => {
+    frame.outerHTML = html;
+    setDiscussHandoffEnabled(false);
+    connectionsForFailedPage();
+    staleForFailedPage();
+  };
+  let status = 0;
   fetch(withWiki("/api/wiki/page?relPath=" + encodeURIComponent(m.relPath)))
-    .then((r) => r.json())
+    .then((r) => {
+      status = r.status;
+      return r.json();
+    })
     .then((data: WikiPageDetail) => {
       // A fast page flip may have moved on — don't clobber the new page's panel.
       if (!viewIsLive(view)) return;
-      if (data.error) {
-        staleForFailedPage();
-        return;
-      }
+      if (data.error || status >= 400) return failed(pageErrorHtml(status, data.error ?? "", "", true));
       // Re-stamp from the SINGLE-PAGE payload: the listing this render started
       // from came out of `/api/wiki/pages`, which strips `desc` (and an
       // explainer's `description` is sniffed, not always in the listing).
@@ -1485,10 +1494,8 @@ function loadExplainer(m: WikiListing, push: boolean): void {
       loadSimilar(m);
       loadStale(m.relPath);
     })
-    .catch(() => {
-      if (!viewIsLive(view)) return;
-      connectionsForFailedPage();
-      staleForFailedPage();
+    .catch((err: Error) => {
+      if (viewIsLive(view)) failed(pageErrorHtml(status, "", err.message, true));
     });
   setRevealOnRender(true);
   renderList();
@@ -1616,12 +1623,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // A `?lens=` is for the first page this view renders; a failed one
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
-        // A 404 is also the answer for a wiki that is not there or is closed to this reader: no page is gone then.
-        const gone = status === 404 && /^no wiki page for /.test(data.error);
-        const why = `HTTP ${status}: ${data.error}`;
-        const said = gone ? esc(frameWords().pageGone(data.error)) : frameWords().withWhy(esc(frameWords().pageRefused(data.error, why)), why);
-        document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${said}</div>`;
+        document.getElementById("articleWrap")!.innerHTML = pageErrorHtml(status, data.error);
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
@@ -1811,16 +1813,26 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       navInFlight = false;
       removeGraph();
       consumeUrlLens();
-      // An answer that is no JSON has a status too, and a 401 is told apart by it.
-      const why = status >= 400 ? `HTTP ${status}: ${err.message}` : err.message;
-      document.getElementById("articleWrap")!.innerHTML =
-        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${frameWords().withWhy(esc(frameWords().pageFailed(err.message, why)), why)}</div>`;
+      document.getElementById("articleWrap")!.innerHTML = pageErrorHtml(status, "", err.message);
       dropLensSwitch();
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
       connectionsForFailedPage();
       renderList();
     });
+}
+
+/** What stands where a page would, when its request failed: `refused` is the
+ *  server's own error, `thrown` why there was no answer to read. */
+function pageErrorHtml(status: number, refused: string, thrown = "", explainer = false): string {
+  const w = frameWords();
+  // A 404 is also the answer for a wiki that is not there or is closed to this reader: no page is gone then.
+  const gone = status === 404 && /^no wiki page for /.test(refused);
+  const reason = refused || thrown;
+  // An answer that is no JSON has a status too, and a 401 is told apart by it.
+  const why = refused || status >= 400 ? `HTTP ${status}${reason ? `: ${reason}` : ""}` : reason;
+  const said = explainer && status === 401 ? w.loggedOut : refused ? w.pageRefused(refused, why) : w.pageFailed(thrown || why, why);
+  return `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${gone ? "gone" : "failed"}">${gone ? esc(w.pageGone(refused)) : w.withWhy(esc(said), why)}</div>`;
 }
 
 /** A failed page load leaves the previous page's bar, but its lens switch goes
@@ -1932,14 +1944,18 @@ function loadGraph(): void {
   };
   const abort = new AbortController();
   graphAbort = abort;
+  let status = 0;
   fetch(
     withWiki(`/api/wiki/graph?scope=${r.scope}&root=${encodeURIComponent(r.root)}&depth=${depth}&level=${level}`),
     { signal: abort.signal },
   )
-    .then(async (res) => ({ ok: res.ok, status: res.status, body: (await res.json()) as GraphPayload & { error?: string } }))
-    .then(({ ok, status, body }) => {
+    .then((res) => {
+      status = res.status;
+      return res.json();
+    })
+    .then((body: GraphPayload & { error?: string }) => {
       if (graphAbort === abort) graphAbort = null;
-      if (!ok || body.error) {
+      if (status >= 400 || body.error) {
         paint(graphErrorHtml(body.error ?? "", `HTTP ${status}${body.error ? `: ${body.error}` : ""}`));
         return;
       }
@@ -1947,7 +1963,8 @@ function loadGraph(): void {
     })
     .catch((err: Error) => {
       if (abort.signal.aborted) return; // superseded or torn down: nothing to say
-      paint(graphErrorHtml("", err.message));
+      // As for a page: an answer that is no JSON keeps its status.
+      paint(graphErrorHtml("", status >= 400 ? `HTTP ${status}: ${err.message}` : err.message));
     });
 }
 

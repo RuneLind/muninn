@@ -2242,6 +2242,7 @@ function buildWikiPageCss(): string {
     .wiki-graph-toggle.on { color: var(--accent-light); border-color: var(--accent); }
     #articleWrap.${GRAPH_ON_CLASS} > .wiki-article,
     #articleWrap.${GRAPH_ON_CLASS} > .wiki-explainer-frame,
+    #articleWrap.${GRAPH_ON_CLASS} > .wiki-empty-state,
     #articleWrap.${GRAPH_ON_CLASS} > .wiki-agent-pane { display: none !important; }
     .wiki-graph { margin-top: 12px; }
     .wiki-graph-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }

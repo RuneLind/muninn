@@ -185,6 +185,8 @@ const WORDS = {
   /** Each takes what the English text says of the reason, then the reason for {@link withWhy}. */
   pageFailed: t((said: string, _why: string) => `Failed to load page: ${said}`, failed("Kunne ikke hente siden. Prøv igjen om litt.")),
   pageRefused: t((said: string, _why: string) => said, failed("Kunne ikke hente siden. Prøv igjen om litt.")),
+  /** For an HTML page, which said nothing of its own before: a Markdown page in English shows the server's word. */
+  loggedOut: t(startBoxWords("en").loggedOut, startBoxWords("no").loggedOut),
   pageGone: t(same, () => "Denne siden finnes ikke i wikien."),
   wikiFailed: t((said: string, _why: string) => `Failed to load wiki: ${said}`, failed("Kunne ikke hente wikien. Prøv igjen om litt.")),
   areasFailed: t((said: string, _why: string) => `Couldn’t load the areas${said ? `: ${said}` : "."}`, failed("Kunne ikke hente områdene.")),

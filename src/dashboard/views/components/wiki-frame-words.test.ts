@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { historicPillLabel } from "./wiki-report-blocks.ts";
 import { HEAD_WORDS } from "../../../format/quiet-header.ts";
 import { prStateWord } from "../../../format/decision-views.ts";
 import type { ProvenancePayload } from "../../../wiki/provenance.ts";
@@ -119,6 +120,15 @@ describe("the words of the frame", () => {
     expect(said('HTTP 404: no wiki page for relPath "zq.md"')).toBe("Denne siden finnes ikke i wikien.");
     expect([said("HTTP 500"), said("Failed to fetch")]).toEqual(Array(2).fill("Grafen kan ikke vises. Prøv igjen om litt."));
     expect(en.graphFailed("no page in this wiki relates to that issue", "HTTP 404")).toBe("no page in this wiki relates to that issue");
+  });
+
+  test("the reason in a hover is text, whatever stands in it", () => {
+    expect(no.withWhy("<b>zq</b>", `"><img src=x> & 'zq'`)).toBe('<span title="&quot;&gt;&lt;img src=x&gt; &amp; &#39;zq&#39;"><b>zq</b></span>');
+  });
+
+  test("the pill that counts the historic sections", () => {
+    expect([1, 2].map((n) => historicPillLabel(n, "no"))).toEqual(["↻ 1 historisk del", "↻ 2 historiske deler"]);
+    expect([1, 2].map((n) => historicPillLabel(n, "en"))).toEqual(["↻ 1 historic", "↻ 2 historic"]);
   });
 
   test("an empty wiki has no pages yet; a filter without a hit fits none", () => {
