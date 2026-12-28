@@ -9,7 +9,7 @@
  *
  * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
 import { DAY, MESSAGE, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, trace, unseen, words } from "./phone-fixture.ts";
 
@@ -80,45 +80,45 @@ interface Case {
 }
 /** The names of the columns, and «-». */
 const TABLE = { box: "thead, td.none" };
-const section = (name: string, kinds: number, rows: string): Case => ({ url: `/status#${name}`, kinds, rows: `[data-section="${name}"] ${rows}`, margin: [24, `[data-section="${name}"] > *`] });
+const section = (name: string, kinds: number, rows: string, then?: Case["then"]): Case => ({ url: `/status#${name}`, kinds, rows: `[data-section="${name}"] ${rows}`, margin: [24, `[data-section="${name}"] > *`], then });
 const CASES: Case[] = [
-  { url: "/status#overview", kinds: 36, rows: ".event-timing", margin: [24, "#overviewTiles", ".home-card"], then: events },
-  { url: "/status#slack", kinds: 13, rows: ".slack-user-item" },
-  section("users", 20, ".md-row"), section("memories-goals", 19, ".md-row >> nth=1"), section("schedules-watchers", 19, ".md-row >> nth=1"),
-  section("connectors", 16, ".connector-card"), section("memsearch", 17, ".ms-filters select"),
-  { url: "/agents", kinds: 33, rows: ".rf-row", margin: [28, ".pghdr", ".rf-card"] },
-  { url: "/traces", kinds: 27, rows: "tr[data-trace]", margin: [24, ".pghdr", ".filters > *", ".trace-table"], elsewhere: TABLE },
-  { url: "/traces (an opened run)", kinds: 48, rows: "#spanDetailsJson .tdr-chip", then: opened, elsewhere: TABLE },
-  { url: "/logs", kinds: 19, rows: ".log-row", margin: [24, ".pghdr", ".filters > *", ".log-table"], elsewhere: TABLE },
-  { url: "/logs (an opened line)", kinds: 21, rows: ".log-detail.visible pre", then: (page) => page.locator(".log-row", { hasText: "Short" }).click(), elsewhere: { box: `${TABLE.box}, .detail-message` } }, // The row above says it whole.
-  { url: "/models", kinds: 40, rows: "#usageBody .lc-row", margin: [28, ".pghdr", ".section"] },
-  { url: "/indexing", kinds: 19, rows: ".idx-row", margin: [28, ".pghdr"] },
-  { url: "/search?q=tide", kinds: 22, rows: ".result-card", margin: [24, ".pghdr", ".search-switch-row > *", ".error-banner", ".search-input-row", ".filters > *", ".result-card"], then: banner },
+  { url: "/status#overview", kinds: 38, rows: ".event-timing", margin: [24, "#overviewTiles", ".home-card"], then: events },
+  { url: "/status#slack", kinds: 12, rows: ".slack-user-item" },
+  section("users", 27, ".md-row"), section("memories-goals", 18, ".md-row >> nth=1"), section("schedules-watchers", 18, ".md-row >> nth=1"),
+  section("connectors", 15, ".connector-card"), section("memsearch", 27, ".ms-result-content", async (page) => { await page.locator("#msSearchInput").fill("crane"); await page.locator("#msSearchInput").press("Enter"); await page.locator(".ms-result-summary").click(); }),
+  { url: "/agents", kinds: 38, rows: ".rf-row", margin: [28, ".pghdr", ".rf-card"] },
+  { url: "/traces", kinds: 30, rows: "tr[data-trace]", margin: [24, ".pghdr", ".filters > *", ".trace-table"], elsewhere: TABLE },
+  { url: "/traces (an opened run)", kinds: 54, rows: "#spanDetailsJson .tdr-chip", then: opened, elsewhere: TABLE },
+  { url: "/logs", kinds: 20, rows: ".log-row", margin: [24, ".pghdr", ".filters > *", ".log-table"], elsewhere: TABLE },
+  { url: "/logs (an opened line)", kinds: 22, rows: ".log-detail.visible pre", then: (page) => page.locator(".log-row", { hasText: "Short" }).click(), elsewhere: { box: `${TABLE.box}, .detail-message` } }, // The row above says it whole.
+  { url: "/models", kinds: 61, rows: "#usageBody .lc-row", margin: [28, ".pghdr", ".section"] },
+  { url: "/indexing", kinds: 20, rows: ".idx-row", margin: [28, ".pghdr"] },
+  { url: "/search?q=tide", kinds: 24, rows: ".result-card", margin: [24, ".pghdr", ".search-switch-row > *", ".error-banner", ".search-input-row", ".filters > *", ".result-card"], then: banner },
   { url: "/search/slides", kinds: 12, rows: ".card", margin: [16, ".slides > *"] },
   // Over 700 px an address with no place to break pushes it still.
   { url: "/search/document/harbour/Breaks.md", kinds: 7, rows: ".doc-content table", margin: [24, ".doc-header > *", ".doc-content > *"] },
-  { url: "/summaries", kinds: 27, rows: ".candidate-item", margin: [24, ".sum-page-head"] },
-  { url: "/summaries (the shelf)", kinds: 24, rows: ".recent-item", margin: [24, "#shelfSection", ".recent-item"], then: shelf },
-  { url: "/summaries/prompts", kinds: 13, rows: ".page-content td", margin: [24, ".page-content > *"] },
-  { url: "/summaries/discover", kinds: 18, rows: ".dsc-title", margin: [16, ".dsc-page > *"] },
-  { url: "/research", kinds: 7, rows: ".ask-input", margin: [24, ".page-content > *"] },
-  { url: "/plans", kinds: 27, rows: ".pb-chip", margin: [24, ".pb h1"] },
-  { url: "/answer-checks", kinds: 13, rows: ".ac-red", margin: [20, ".ac-page > *"] },
-  { url: "/serena", kinds: 13, rows: ".instance-card", margin: [24, ".page-header"] },
-  { url: "/wiki/gardener", kinds: 28, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
-  { url: "/wiki/issues", kinds: 22, rows: "#boardKeylessWrap td", margin: [24, ".board-wrap > *"] },
+  { url: "/summaries", kinds: 29, rows: ".candidate-item", margin: [24, ".sum-page-head"] },
+  { url: "/summaries (the shelf)", kinds: 26, rows: ".recent-item", margin: [24, "#shelfSection", ".recent-item"], then: shelf },
+  { url: "/summaries/prompts", kinds: 14, rows: ".page-content td", margin: [24, ".page-content > *"] },
+  { url: "/summaries/discover", kinds: 19, rows: ".dsc-title", margin: [16, ".dsc-page > *"] },
+  { url: "/research", kinds: 17, rows: ".source-row", margin: [24, ".page-content > *"], then: answer },
+  { url: "/plans", kinds: 35, rows: ".pb-card", margin: [24, ".pb h1"] },
+  { url: "/answer-checks", kinds: 14, rows: ".ac-red", margin: [20, ".ac-page > *"] },
+  { url: "/serena", kinds: 17, rows: ".instance-card", margin: [24, ".page-header"] },
+  { url: "/wiki/gardener", kinds: 47, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
+  { url: "/wiki/issues", kinds: 24, rows: "#boardKeylessWrap td", margin: [24, ".board-wrap > *"] },
   { url: "/jira", kinds: 10, rows: ".ja-row", margin: [24, ".ja h1"] },
-  { url: "/jira?draft=d1", kinds: 19, rows: ".ja-preview table", margin: [24, ".ja > *"] },
-  { url: "/benchmark", kinds: 14, rows: ".runs-table td", margin: [24, ".run-form", ".runs-scroll"] },
+  { url: "/jira?draft=d1", kinds: 20, rows: ".ja-preview table", margin: [24, ".ja > *"] },
+  { url: "/benchmark", kinds: 15, rows: ".runs-table td", margin: [24, ".run-form", ".runs-scroll"] },
   { url: "/benchmark/retrieval", kinds: 6, rows: ".runs-table td", margin: [24, ".page-header", ".runs-scroll"] },
-  { url: "/benchmark/runs/r1", kinds: 25, rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
+  { url: "/benchmark/runs/r1", kinds: 27, rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
   { url: "/benchmark/cells/live/t1", kinds: 11, rows: ".lw-row", margin: [24, ".bench-container > *"] },
-  { url: "/mcp-debug", kinds: 17, rows: ".mcp-layout", margin: [344, ".right-panel > *"], then: tools },
-  { url: "/", kinds: 24, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip", then: (page) => page.locator("#graph-controls").evaluate((e: HTMLDetailsElement) => { e.open = true; }) },
-  { url: "/chat", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
-  { url: "/chat?as=user", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/mcp-debug", kinds: 18, rows: ".tool-detail h2", margin: [344, ".right-panel > *"], then: tools },
+  { url: "/", kinds: 26, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip", then: (page) => page.locator("#graph-controls").evaluate((e: HTMLDetailsElement) => { e.open = true; }) },
+  { url: "/chat", kinds: 10, rows: ".msg-bot table", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
+  { url: "/chat?as=user", kinds: 11, rows: ".msg-bot table", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
   { url: "/usage", kinds: 15, rows: "#tools td", margin: [21, ".pghdr", ".us-scroll"] },
-  { url: "/usage/conversation/c1", kinds: 15, rows: ".us-md table", margin: [21, ".us-back", ".pghdr", ".us-msg"] },
+  { url: "/usage/conversation/c1", kinds: 14, rows: ".us-md table", margin: [21, ".us-back", ".pghdr", ".us-msg"] },
 ];
 async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" | "then">): Promise<void> {
   await page.goto(url.split(" ")[0]!, { waitUntil: "domcontentloaded" });
@@ -126,32 +126,48 @@ async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" |
   await page.locator(rows).first().waitFor();
 }
 
+type Count = Record<string, number>;
 for (const c of CASES) {
   test(`${c.url} fits, up to 700 px its content begins 16 px from the edge, and nothing seen on a wide screen is gone`, async ({ page }) => {
-    const { box, at } = c.elsewhere ?? {}, wide = () => size(page, 1280).then(() => kinds(page, box));
-    await size(page, 1280);
-    await open(page, c);
-    await expect.poll(async () => Object.keys(await wide()).length, { message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
-    const before = await wide(), faults: string[] = [], seen: [number, Record<string, number>][] = [];
-    for (const width of [320, 390, 650, 700, 701, 900, 901, 1001, 1100]) {
+    const { box, at } = c.elsewhere ?? {}, faults: string[] = [], asked = new Set<Request>();
+    let before: Count = {}, last: Count = {};
+    page.on("request", (r) => { if (r.resourceType() === "fetch") asked.add(r); }).on("requestfinished", (r) => asked.delete(r)).on("requestfailed", (r) => asked.delete(r));
+    const fresh = async (width: number) => {
+      await size(page, width);
+      await open(page, c);
+      await page.addStyleTag({ content: "* { transition: none !important; }" }); // What fades out is seen while it fades.
+    };
+    /** Everything has come: no answer is waited for, and two looks see the same. */
+    const still = async () => {
+      const was = JSON.stringify(last), waits = asked.size;
+      last = await kinds(page, box);
+      return !waits && JSON.stringify(last) === was;
+    };
+    /** What of `before` one does not see. */
+    const gone = (there: Count) => Object.entries(before).flatMap(([kind, all]) => (there[kind] ?? 0) < all ? [`${all - (there[kind] ?? 0)} of ${all} ${kind} are gone or cut`] : []);
+    await fresh(1280);
+    await expect.poll(async () => await still() ? Object.keys(last).length : 0, { intervals: [40], message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
+    before = last;
+    // What goes only between two of these widths is not seen.
+    for (const width of [320, 390, 430, 540, 650, 700, 701, 900, 901, 1001, 1100, 1280]) {
       await size(page, width);
       const pushed = await over(page);
       if (pushed) faults.push(`${width} px: ${pushed} px too wide`);
       const [own, ...parts] = c.margin ?? [0];
       if (width <= 701) for (const part of parts) {
-        const left = await page.locator(part).filter({ visible: true }).first().evaluate((e) => e.getBoundingClientRect().left);
-        if (Math.abs(left - (width <= 700 ? 16 : own)) > 0.1) faults.push(`${width} px: ${part} begins at ${left}`);
+        const left = await page.locator(part).filter({ visible: true }).evaluateAll((els) => els[0]?.getBoundingClientRect().left ?? NaN);
+        if (!(Math.abs(left - (width <= 700 ? 16 : own)) <= 0.1)) faults.push(`${width} px: ${part} begins at ${left}`);
       }
-      if (width <= 900) seen.push([width, await kinds(page, box)]);
+      if (width <= 900 || width === 1280) faults.push(...gone(await kinds(page, box)).map((f) => `${width} px: ${f}`));
       if (at && width === 390) await expect(page.locator(at).filter({ visible: true }), "the way to what a phone has elsewhere").toHaveCount(at.split(",").length);
     }
-    // What has gone on a wide screen too was the page's own doing: a word that it loads, a run that ended.
-    const after = await wide();
-    for (const [width, there] of seen) for (const kind in before) {
-      const all = Math.min(before[kind]!, after[kind] ?? 0), left = there[kind] ?? 0;
-      if (left < all) faults.push(`${width} px: ${all - left} of ${all} ${kind} are gone or cut`);
-    }
     expect(faults).toEqual([]);
+    // Opened on a phone, not made narrow: what a script chooses at load. The same address with a «#» would load nothing.
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await page.goto("about:blank");
+    await fresh(390);
+    await expect.poll(async () => await still() ? gone(last) : ["not all has come"], { intervals: [40], message: "opened at 390 px" }).toEqual([]);
+    expect(await over(page), "opened at 390 px: the page is too wide by").toBe(0);
   });
 }
 

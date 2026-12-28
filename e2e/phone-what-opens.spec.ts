@@ -131,15 +131,12 @@ test("the candidates of an opened search keep their heads on a phone and sort at
 
 const did = (i: number, displayName: string, end: number | null = 1_500) => ({ name: "x", displayName, input: JSON.stringify({ query: `every boat that came late to the harbour in winter ${i}` }), startedAt: NOW - 60_000 + i * 3_000, ...(end && { endedAt: NOW - 60_000 + i * 3_000 + end, durationMs: end }) });
 const run = (steps: number, requestId = "r1", more: object = {}) => ({
-  requestId, botName: "harbourmaster", username: "harbour", userId: "viewer-1", kind: "chat", phase: "calling_claude", connectorLabel: "Claude SDK", model: "claude-opus-5-6", startedAt: NOW - 60_000,
+  requestId, botName: "harbourmaster", username: "harbour", userId: "u1", kind: "chat", phase: "calling_claude", connectorLabel: "Claude SDK", model: "claude-opus-5-6", startedAt: NOW - 60_000,
   tools: Array.from({ length: steps }, (_, i) => did(i, i === 1 ? LONG_TOOL : "search_knowledge (knowledge)", i === steps - 1 ? null : 1_500)), ...more,
 });
 /** Opens the page with a run going on. The chat hears of it by its stream. */
 async function runs(page: Page, where: string, steps: number): Promise<void> {
   if (where === "/chat") {
-    await page.route("**/chat/bots", (r) => r.fulfill({ json: { bots: [{ name: "harbourmaster", showWaterfall: true }], connectors: [] } }));
-    await page.route("**/api/users*", (r) => r.fulfill({ json: { users: [{ userId: "viewer-1", username: "harbour", platform: "web" }] } }));
-    await page.route("**/chat/bot-preferences/**", (r) => r.fulfill({ json: { userId: null } }));
     await page.route("**/chat/events*", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: request_progress\ndata: ${JSON.stringify(run(steps))}\n\n` }));
   }
   await page.goto(where);
