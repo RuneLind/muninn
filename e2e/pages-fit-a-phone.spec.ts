@@ -4,18 +4,20 @@
  * A check for width does not see a title squeezed to nothing, so names are
  * measured against the boxes that cut them, and each word a row says on a wide
  * screen is looked for on a phone, in a box one can see. What opens at a press
- * is in `phone-what-opens.spec.ts`.
+ * is in `phone-what-opens.spec.ts`. Whatever kind of text or control a wide screen
+ * shows is asked for on a phone too; what one may leave out is a case's `elsewhere`.
  *
  * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { MESSAGE, WORDS, benchmarkPages, cut, events, finished, missing, over, serve, shelf, size, words } from "./phone-fixture.ts";
+import { MESSAGE, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, words } from "./phone-fixture.ts";
 
-let benchmark: Record<string, string>;
-test.beforeAll(() => { benchmark = benchmarkPages(); });
+let drawn: Record<string, string>;
+test.beforeAll(() => { drawn = drawnPages(); });
 test.beforeEach(async ({ page }) => {
   await serve(page);
-  await page.route((u) => u.pathname in benchmark, (r) => r.fulfill({ contentType: "text/html", body: benchmark[new URL(r.request().url()).pathname]! }));
+  const at = (u: URL) => drawn[u.pathname + u.search] ?? drawn[u.pathname];
+  await page.route((u) => at(u) !== undefined, (r) => r.fulfill({ contentType: "text/html", body: at(new URL(r.request().url()))! }));
 });
 
 const banner = (page: Page) => page.locator(".error-banner").evaluate((e) => { e.style.display = "block"; e.textContent = "The harbour did not answer"; });
@@ -31,65 +33,93 @@ const head = (page: Page) => page.locator(".gard-head > div").evaluate((e) => {
   e.innerHTML = `<span class="agent-presence running"><span class="ap-dot"></span><span class="ap-label">Drain: clustering 3/7</span></span><select class="wiki-sort"><option>harbour-knowledge-wiki</option></select><a href="#">← Wiki reader</a>`;
 });
 
+/** A tool's step opened in a run. */
+async function opened(page: Page): Promise<void> {
+  await page.locator(`tr[data-trace="${id(1)}"]`).click();
+  await step(page, "read_source").locator(".waterfall-label").click();
+}
+
 interface Case {
   url: string;
-  /** Written by the page's own script, so it is there when the answers are. */
+  /** What one comes to the page for, not its frame or a word that there is nothing. */
   rows: string;
+  /** At least so many kinds of text and control are seen on a wide screen, or the look at a phone says nothing. */
+  kinds: number;
+  /** Boxes a phone does not show there, and where it has them (`at`), or why it needs them not. */
+  elsewhere?: { box: string; at?: string };
   /** What begins at the margin, and where that is over 700 px. */
   margin?: [number, ...string[]];
   then?: (page: Page) => Promise<unknown>;
 }
-const section = (name: string, rows: string): Case => ({ url: `/status#${name}`, rows, margin: [24, `[data-section="${name}"] > *`] });
+/** The names of the columns, and «-». */
+const TABLE = { box: "thead, td.none" };
+const section = (name: string, kinds: number, rows: string): Case => ({ url: `/status#${name}`, kinds, rows: `[data-section="${name}"] ${rows}`, margin: [24, `[data-section="${name}"] > *`] });
 const CASES: Case[] = [
-  { url: "/status#overview", rows: ".event, #nowBody .un-row2", margin: [24, "#overviewTiles", ".home-card"], then: events },
-  { url: "/status#slack", rows: '[data-section="slack"].active' },
-  section("users", "#usersMasterList > *"), section("memories-goals", '[data-section="memories-goals"].active'),
-  section("schedules-watchers", '[data-section="schedules-watchers"].active'), section("connectors", ".connector-card, #connectorsGrid > *"), section("memsearch", ".ms-filters select"),
-  { url: "/agents", rows: ".rf-row", margin: [28, ".pghdr", ".rf-card"] },
-  { url: "/traces", rows: "tr[data-trace]", margin: [24, ".pghdr", ".filters > *", ".trace-table"] },
-  { url: "/logs", rows: ".log-row", margin: [24, ".pghdr", ".filters > *", ".log-table"] },
-  { url: "/models", rows: "#usageBody .lc-row", margin: [28, ".pghdr", ".section"] },
-  { url: "/indexing", rows: ".summary-tiles .s-tile", margin: [28, ".pghdr"] },
-  { url: "/search?q=tide", rows: ".result-card", margin: [24, ".pghdr", ".search-switch-row > *", ".error-banner", ".search-input-row", ".filters > *", ".result-card"], then: banner },
-  { url: "/search/slides", rows: ".slides > *", margin: [16, ".slides > *"] },
+  { url: "/status#overview", kinds: 36, rows: ".event-timing", margin: [24, "#overviewTiles", ".home-card"], then: events },
+  { url: "/status#slack", kinds: 13, rows: ".slack-user-item" },
+  section("users", 20, ".md-row"), section("memories-goals", 19, ".md-row >> nth=1"), section("schedules-watchers", 19, ".md-row >> nth=1"),
+  section("connectors", 16, ".connector-card"), section("memsearch", 17, ".ms-filters select"),
+  { url: "/agents", kinds: 33, rows: ".rf-row", margin: [28, ".pghdr", ".rf-card"] },
+  { url: "/traces", kinds: 27, rows: "tr[data-trace]", margin: [24, ".pghdr", ".filters > *", ".trace-table"], elsewhere: TABLE },
+  { url: "/traces (an opened run)", kinds: 48, rows: "#spanDetailsJson .tdr-chip", then: opened, elsewhere: TABLE },
+  { url: "/logs", kinds: 19, rows: ".log-row", margin: [24, ".pghdr", ".filters > *", ".log-table"], elsewhere: TABLE },
+  { url: "/logs (an opened line)", kinds: 21, rows: ".log-detail.visible pre", then: (page) => page.locator(".log-row", { hasText: "Short" }).click(), elsewhere: { box: `${TABLE.box}, .detail-message` } }, // The row above says it whole.
+  { url: "/models", kinds: 40, rows: "#usageBody .lc-row", margin: [28, ".pghdr", ".section"] },
+  { url: "/indexing", kinds: 19, rows: ".idx-row", margin: [28, ".pghdr"] },
+  { url: "/search?q=tide", kinds: 22, rows: ".result-card", margin: [24, ".pghdr", ".search-switch-row > *", ".error-banner", ".search-input-row", ".filters > *", ".result-card"], then: banner },
+  { url: "/search/slides", kinds: 12, rows: ".card", margin: [16, ".slides > *"] },
   // Over 700 px an address with no place to break pushes it still.
-  { url: "/search/document/harbour/Breaks.md", rows: ".doc-content table", margin: [24, ".doc-header > *", ".doc-content > *"] },
-  { url: "/summaries", rows: ".candidate-item", margin: [24, ".sum-page-head"] },
-  { url: "/summaries (the shelf)", rows: ".recent-item", margin: [24, "#shelfSection", ".recent-item"], then: shelf },
-  { url: "/summaries/prompts", rows: ".page-content > *", margin: [24, ".page-content > *"] },
-  { url: "/summaries/discover", rows: ".dsc-page > *", margin: [16, ".dsc-page > *"] },
-  { url: "/research", rows: ".ask-input", margin: [24, ".page-content > *"] },
-  { url: "/plans", rows: ".pb-chip", margin: [24, ".pb h1"] },
-  { url: "/answer-checks", rows: ".s-tile", margin: [20, ".ac-page > *"] },
-  { url: "/serena", rows: ".page-header", margin: [24, ".page-header"] },
-  { url: "/wiki/gardener", rows: ".gard-filter", margin: [24, ".gard-head", ".gard-sub"], then: head },
-  { url: "/jira", rows: ".ja h1", margin: [24, ".ja h1"] },
-  { url: "/benchmark", rows: ".runs-table", margin: [24, ".run-form", ".runs-scroll"] },
-  { url: "/benchmark/retrieval", rows: ".runs-table", margin: [24, ".page-header", ".runs-scroll"] },
-  { url: "/benchmark/runs/r1", rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
-  { url: "/benchmark/cells/live/t1", rows: ".lw-row", margin: [24, ".bench-container > *"] },
-  { url: "/mcp-debug", rows: ".mcp-layout", margin: [344, ".right-panel > *"], then: tools },
-  { url: "/", rows: "body" }, { url: "/graph", rows: ".cat-chip" }, { url: "/chat", rows: "#chatInput" },
+  { url: "/search/document/harbour/Breaks.md", kinds: 7, rows: ".doc-content table", margin: [24, ".doc-header > *", ".doc-content > *"] },
+  { url: "/summaries", kinds: 27, rows: ".candidate-item", margin: [24, ".sum-page-head"] },
+  { url: "/summaries (the shelf)", kinds: 24, rows: ".recent-item", margin: [24, "#shelfSection", ".recent-item"], then: shelf },
+  { url: "/summaries/prompts", kinds: 13, rows: ".page-content td", margin: [24, ".page-content > *"] },
+  { url: "/summaries/discover", kinds: 18, rows: ".dsc-title", margin: [16, ".dsc-page > *"] },
+  { url: "/research", kinds: 7, rows: ".ask-input", margin: [24, ".page-content > *"] },
+  { url: "/plans", kinds: 27, rows: ".pb-chip", margin: [24, ".pb h1"] },
+  { url: "/answer-checks", kinds: 13, rows: ".ac-red", margin: [20, ".ac-page > *"] },
+  { url: "/serena", kinds: 13, rows: ".instance-card", margin: [24, ".page-header"] },
+  { url: "/wiki/gardener", kinds: 28, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },
+  { url: "/wiki/issues", kinds: 22, rows: "#boardKeylessWrap td", margin: [24, ".board-wrap > *"] },
+  { url: "/jira", kinds: 10, rows: ".ja-row", margin: [24, ".ja h1"] },
+  { url: "/jira?draft=d1", kinds: 19, rows: ".ja-preview table", margin: [24, ".ja > *"] },
+  { url: "/benchmark", kinds: 14, rows: ".runs-table td", margin: [24, ".run-form", ".runs-scroll"] },
+  { url: "/benchmark/retrieval", kinds: 6, rows: ".runs-table td", margin: [24, ".page-header", ".runs-scroll"] },
+  { url: "/benchmark/runs/r1", kinds: 25, rows: ".rejudge-children td", margin: [24, ".bench-container > *"] },
+  { url: "/benchmark/cells/live/t1", kinds: 11, rows: ".lw-row", margin: [24, ".bench-container > *"] },
+  { url: "/mcp-debug", kinds: 17, rows: ".mcp-layout", margin: [344, ".right-panel > *"], then: tools },
+  { url: "/", kinds: 24, rows: ".day-follows li" }, { url: "/graph", kinds: 12, rows: ".cat-chip" },
+  { url: "/chat", kinds: 4, rows: "#chatInput", elsewhere: { box: ".sim-sidebar, .sim-inspector", at: "#threadsBtn, #sideBtn" } },
 ];
-async function open(page: Page, { url, rows, then }: Case): Promise<void> {
+async function open(page: Page, { url, rows, then }: Pick<Case, "url" | "rows" | "then">): Promise<void> {
   await page.goto(url.split(" ")[0]!, { waitUntil: "domcontentloaded" });
   await then?.(page);
   await page.locator(rows).first().waitFor();
 }
 
 for (const c of CASES) {
-  test(`${c.url} fits, and up to 700 px its content begins 16 px from the edge`, async ({ page }) => {
+  test(`${c.url} fits, up to 700 px its content begins 16 px from the edge, and nothing seen on a wide screen is gone`, async ({ page }) => {
+    const { box, at } = c.elsewhere ?? {}, wide = () => size(page, 1280).then(() => kinds(page, box));
+    await size(page, 1280);
     await open(page, c);
-    const faults: string[] = [];
-    for (const width of [320, 390, 700, 701, 900, 901, 1100]) {
+    await expect.poll(async () => Object.keys(await wide()).length, { message: "kinds of text and control at 1280 px" }).toBeGreaterThanOrEqual(c.kinds);
+    const before = await wide(), faults: string[] = [], seen: [number, Record<string, number>][] = [];
+    for (const width of [320, 390, 650, 700, 701, 900, 901, 1001, 1100]) {
       await size(page, width);
-      const wide = await over(page);
-      if (wide) faults.push(`${width} px: ${wide} px too wide`);
+      const pushed = await over(page);
+      if (pushed) faults.push(`${width} px: ${pushed} px too wide`);
       const [own, ...parts] = c.margin ?? [0];
       if (width <= 701) for (const part of parts) {
         const left = await page.locator(part).filter({ visible: true }).first().evaluate((e) => e.getBoundingClientRect().left);
         if (left !== (width <= 700 ? 16 : own)) faults.push(`${width} px: ${part} begins at ${left}`);
       }
+      if (width <= 900) seen.push([width, await kinds(page, box)]);
+      if (at && width === 390) await expect(page.locator(at).filter({ visible: true }), "the way to what a phone has elsewhere").toHaveCount(at.split(",").length);
+    }
+    // What has gone on a wide screen too was the page's own doing: a word that it loads, a run that ended.
+    const after = await wide();
+    for (const [width, there] of seen) for (const kind in before) {
+      const all = Math.min(before[kind]!, after[kind] ?? 0), left = there[kind] ?? 0;
+      if (left < all) faults.push(`${width} px: ${all - left} of ${all} ${kind} are gone`);
     }
     expect(faults).toEqual([]);
   });
@@ -120,6 +150,7 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   // Beside each other the columns have room for 28 letters.
   ["/agents", '.un-name:not([title^="A weekly"])', [1001]],
   ["/status", ".un-name2", [320, 390, 700]],
+  ["/status", ".now-run-name", [320, 390, 700]],
   ["/status", ".event-text", [320, 390, 430, 700], events],
   ["/summaries", ".candidate-title a, .candidate-why, .candidate-meta > *", [320, 390, 700]],
   ["/summaries", ".candidate-done-title", [320, 390, 700], finished],
@@ -156,6 +187,15 @@ for (const [url, row, least, then] of LISTS) {
     }
   });
 }
+
+test("Traces: a row that just fits at 1101 px fits at 1001 px too", async ({ page }) => {
+  await open(page, { url: "/traces", rows: "tr[data-trace]" });
+  const least = async (width: number) => {
+    await size(page, width);
+    return page.locator(".trace-table").evaluate((e: HTMLElement) => { e.style.width = "0"; const least = e.offsetWidth; e.style.width = ""; return least; });
+  };
+  expect(await least(1101) - await least(1001)).toBeGreaterThanOrEqual(100);
+});
 
 test("Traces: a bare number says what it counts, and how it went stands at the right end beside the name", async ({ page }) => {
   await size(page, 390);

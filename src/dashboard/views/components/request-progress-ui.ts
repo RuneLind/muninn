@@ -131,9 +131,6 @@ export function requestProgressStyles(): string {
     .rp-wf-meta {
       position: absolute;
       top: 0;
-      display: flex;
-      align-items: center;
-      gap: 6px;
       line-height: 14px;
       pointer-events: none;
     }
