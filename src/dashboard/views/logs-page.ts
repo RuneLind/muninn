@@ -1,4 +1,4 @@
-import { MARK, MARK_ERROR, SHARED_STYLES, renderNav, twoLineRow } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, SHARED_STYLES, UNSEEN, renderNav, twoLineRow } from "./shared-styles.ts";
 import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
 import { summaryTilesHtml } from "./components/summary-tiles.ts";
 import { botSelectorStyles, botSelectorHtml } from "./components/bot-selector.ts";
@@ -151,11 +151,10 @@ export async function renderLogsPage(): Promise<string> {
 
     @media (max-width: 900.98px) {
       /* A line of the log is two: when, how bad and where from; under it the message, whole. */
-      .log-table thead { display: none; }
+      .log-table thead, .log-row > td.none { ${UNSEEN} }
       ${twoLineRow(".log-table tr.log-row")}
       .log-table tr.log-row { border-bottom: 1px solid var(--border-subtle); }
       .log-row > td { padding: 0; border: 0; font-size: 12px; }
-      .log-row > td.none { display: none; }
       .log-row .badge { white-space: normal; overflow-wrap: anywhere; }
       .msg-text { max-width: none; white-space: normal; overflow-wrap: anywhere; }
       .log-row > td.msg-text { font-size: 14px; line-height: 1.4; }

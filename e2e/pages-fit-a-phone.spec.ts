@@ -11,7 +11,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
-import { MESSAGE, NOW, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, words } from "./phone-fixture.ts";
+import { DAY, MESSAGE, NOW, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, unseen, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
 test.beforeAll(() => { drawn = drawnPages(); });
@@ -350,11 +350,11 @@ test("Traces: a bare number says what it counts, and how it went stands at the r
   await open(page, { url: "/traces", rows: "tr[data-trace]" });
   await expect(page.locator(".badge-tools")).toHaveText(["12 tools", "1 tool"], { useInnerText: true });
   await expect(page.locator(".tokens").first()).toHaveText("48.2k in / 1.9k out", { useInnerText: true });
-  await expect(page.locator("td.none").filter({ visible: true }), "what is «-»").toHaveCount(0);
+  expect(await unseen(page, "td.none"), "what is «-»").toEqual([]);
   const rows = await page.locator("tr[data-trace]").evaluateAll((els) => els.map((r) => {
     const top = (i: number) => { const range = document.createRange(), cell = (r as HTMLTableRowElement).cells[i]!; range.selectNodeContents(cell.querySelector(".badge") ?? cell); return range.getClientRects()[0]!.top; };
     const at = (i: number) => (r as HTMLTableRowElement).cells[i]!.getBoundingClientRect();
-    return { end: r.getBoundingClientRect().right - at(6).right, first: Math.abs(top(0) - top(1)) < 4 && Math.abs(top(6) - top(1)) < 4, under: at(2).height === 0 || at(2).top >= at(1).bottom };
+    return { end: r.getBoundingClientRect().right - at(6).right, first: Math.abs(top(0) - top(1)) < 4 && Math.abs(top(6) - top(1)) < 4, under: at(2).height <= 1 || at(2).top >= at(1).bottom };
   }));
   // The third says «ok» and «failed step», for which its first line has no room.
   const right = { end: 8, first: true, under: true };
@@ -362,6 +362,54 @@ test("Traces: a bare number says what it counts, and how it went stands at the r
   await size(page, 901);
   await expect(page.locator(".badge-tools").first(), "under a head").toHaveText("12", { useInnerText: true });
 });
+
+test("Traces at 320 px: how a run went stands beside its time, with a date and without one", async ({ page }) => {
+  await serve(page, { "/api/traces": { traces: DAY } });
+  await open(page, { url: "/traces", rows: "tr[data-trace]" });
+  for (const width of [320, 350, 390]) {
+    await size(page, width);
+    expect(await page.locator("tr[data-trace]").evaluateAll((els) => els.map((r) => {
+      const [time, , , , , , status] = [...(r as HTMLTableRowElement).cells].map((c) => c.getBoundingClientRect());
+      return status!.top < time!.bottom && status!.bottom > time!.top;
+    })), `${width} px`).toEqual(DAY.map(() => true));
+    expect(await over(page), `${width} px`).toBe(0);
+  }
+});
+
+test("Traces: with wide letters the list is no wider than a small laptop's page", async ({ page }) => {
+  await serve(page, { "/api/traces": { traces: DAY.slice(0, 4) } });
+  await open(page, { url: "/traces", rows: "tr[data-trace]" });
+  await page.addStyleTag({ content: "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
+  for (const width of [901, 1000]) {
+    await size(page, width);
+    expect(await page.locator(".trace-table").evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right + 24), `${width} px: past the margin`).toBeLessThanOrEqual(0.5);
+  }
+});
+
+const HEADS = { "/traces": ["Time", "Name", "Bot", "User", "Backend", "Duration", "Status", "Tools", "Tokens"], "/logs": ["Time", "Level", "Category", "Bot", "Message"] };
+for (const [url, row, empty] of [["/traces", "tr[data-trace]", { "/api/traces": { traces: [] } }], ["/logs", ".log-row", { "/api/logs": { entries: [] } }]] as const) {
+  test(`${url}: a screen reader is told each column's name and each cell where a row is two lines, and nobody sees more for it`, async ({ page }) => {
+    await size(page, 1100);
+    await open(page, { url, rows: row });
+    const wide = await told(page);
+    expect(wide.heads).toEqual(HEADS[url]);
+    expect(wide.rows.flat(), "an empty cell").toContain("-");
+    for (const width of [390, 900]) {
+      await size(page, width);
+      const { heads, rows } = await told(page);
+      expect(heads, `${width} px`).toEqual(wide.heads);
+      // Under its column a number needs no word.
+      expect(rows.map((r) => r.map((c) => c.replace(/ (tools?|in|out)\b/g, ""))), `${width} px`).toEqual(wide.rows);
+      expect(await unseen(page, "thead, td.none"), `${width} px`).toEqual([]);
+    }
+    await page.locator(row).first().click();
+    await page.locator("#waterfallHostRow .waterfall-row, .log-detail.visible pre").first().waitFor();
+    expect(await unseen(page, "thead, td.none"), "a row is opened").toEqual([]);
+    await serve(page, empty);
+    await open(page, { url, rows: ".empty" });
+    expect(await unseen(page, "thead"), "an empty list").toEqual([]);
+  });
+}
 
 test("Agents, up next: two lines, its kind beside its bot under a name with its whole text as title", async ({ page }) => {
   await open(page, { url: "/agents", rows: ".un-row" });
@@ -433,7 +481,7 @@ test("Logs: a row holds the whole message, and an opened line does not say it ag
   await long.click();
   await expect(opened.locator(".detail-message")).toBeVisible();
   await size(page, 390);
-  await expect(page.locator(".log-row > td.none")).toBeHidden();
+  expect(await unseen(page, "td.none")).toEqual([]);
   await expect(opened.locator("pre")).toContainText('"boats": 3');
   await expect(opened.locator(".detail-message")).toBeHidden();
   // The short one: a long line would be wide by itself.

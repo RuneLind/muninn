@@ -317,6 +317,9 @@ export const twoLineRow = (row: string) => `${row} { display: flex; flex-wrap: w
 /** Texts that have one line on a wide screen, or a few, and are whole on a phone. After their own rule. */
 export const wholeOnPhone = (texts: string) => `@media (max-width: 700px) { ${texts} { white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: none; } }`;
 
+/** Out of sight and still read aloud, and not in a text one copies: a list's column names and empty cells, where a row is two lines. */
+export const UNSEEN = `position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; -webkit-user-select: none; user-select: none;`;
+
 /** Shared CSS for all dashboard pages — base reset, header, and nav */
 export const SHARED_STYLES = `
 ${themeTokenStyles()}

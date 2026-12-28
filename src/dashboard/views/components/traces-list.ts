@@ -1,5 +1,5 @@
 /** Traces list — table of trace rows with status badges and token info */
-import { MARK, MARK_ERROR, twoLineRow } from "../shared-styles.ts";
+import { MARK, MARK_ERROR, UNSEEN, twoLineRow } from "../shared-styles.ts";
 
 export function tracesListStyles(): string {
   return `
@@ -49,11 +49,14 @@ export function tracesListStyles(): string {
 
     .empty { color: var(--text-faint); text-align: center; padding: 40px; font-size: 14px; }
 
-    @media (max-width: 1100px) { .trace-table > * > tr > :is(th, td) { padding: 10px 4px; } }
+    @media (max-width: 1100px) {
+      .trace-table > * > tr > :is(th, td) { padding: 10px 3px; }
+      .backend-cell > .backend-model { white-space: normal; }
+    }
     @media (max-width: 900.98px) {
       /* A run is two lines: when, what, how long and how it went; under it the rest, small. */
       .trace-table, .trace-table > tbody, #waterfallHostRow, .trace-table td.waterfall-host-cell, .trace-table > tbody > tr:has(> .empty), .trace-table > tbody > tr > .empty { display: block; }
-      .trace-table > thead { display: none; }
+      .trace-table > thead, .trace-table > tbody > tr > td.none { ${UNSEEN} }
       ${twoLineRow(".trace-table tr[data-trace]")}
       .trace-table tr[data-trace] { border-bottom: 1px solid var(--border-subtle); }
       .trace-table tr[data-trace] > td { padding: 0; border: 0; }
@@ -61,10 +64,11 @@ export function tracesListStyles(): string {
       .trace-table tr[data-trace] > td:nth-child(7) { margin-left: auto; }
       .trace-table tr[data-trace] > td:is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(8), :nth-child(9)) { order: 1; font-size: 12px; color: var(--text-muted); }
       .trace-table tr[data-trace] :is(.badge, .backend-model) { white-space: normal; overflow-wrap: anywhere; }
-      .trace-table tr[data-trace] > td.none { display: none; }
       .trace-table .badge-tools { margin-left: 0; }
       .unit { display: inline; }
     }
+    /* Beside a day with its time in two lines, the name has room and the status stays on its line. */
+    @media (max-width: 350px) { .trace-table tr[data-trace] > td:first-child { width: min-content; white-space: normal; } }
   `;
 }
 
@@ -237,7 +241,7 @@ export function tracesListScript(): string {
         const toolsBadge = toolCount > 0
           ? '<span class="badge badge-tools">' + toolCount + '<span class="unit"> tool' + (toolCount === 1 ? '' : 's') + '</span></span>'
           : '';
-        // .none is left out where a run is two lines.
+        // .none is out of sight where a run is two lines.
         const cell = (html, empty) => html ? '<td>' + html + '</td>' : '<td class="none">' + empty + '</td>';
         const user = String(t.username || t.userId || '');
         const dash = '<span style="color:var(--text-disabled)">-</span>';

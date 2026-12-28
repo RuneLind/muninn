@@ -218,6 +218,15 @@ export const WORDS: Record<string, unknown> = {
   "/api/anthropic/candidates": { candidates: [{ ...candidate, id: "1", source: WORD, title: WORD, candidateSrc: WORD, why: WORD }, { ...candidate, id: "2", title: WORD, status: "summarized", docId: "x" }], authorTiers: null },
 };
 
+/** Runs of a plain day: one of today, whose time has no date, one that failed, three jobs in one, and long values beside each other. */
+export const DAY = [
+  trace(1, { name: "scheduler_tick", attributes: { workUnits: ["watcher:email"] } }),
+  trace(0, {}),
+  trace(3, { status: "error", attributes: { toolCount: 1 } }),
+  trace(4, { name: "scheduler_tick", botName: "harbour-masters", username: "ferry-crew colleague", durationMs: 700, attributes: { workUnits: ["watcher:tides", "watcher:email", "goal_checkin"], connector: "openai-compat", model: "tides/harbour-2.5-cranes", toolCount: 25, inputTokens: 134_000, outputTokens: 11_300 } }),
+  trace(5, { name: WORD }),
+];
+
 /** Events of Status, put in by the page's own function. */
 export const events = (page: Page) => page.evaluate(([error, now]) => {
   const add = (window as unknown as { addEvent: (e: object) => void }).addEvent;
@@ -297,6 +306,46 @@ export const kinds = (page: Page, but = ":not(*)") => page.evaluate((but) => {
   }
   return count;
 }, but);
+
+/**
+ * What there is to say against boxes that are for a screen reader only: one that is not there for it either, is seen,
+ * takes a press or room, or whose text comes along when one marks the list and copies.
+ */
+export const unseen = (page: Page, selector: string) => page.evaluate((selector) => {
+  const root = document.documentElement, list = document.querySelector("table")!, all = [...list.querySelectorAll<HTMLElement>(selector)];
+  const faults = all.length ? [] : [`no ${selector}`];
+  for (const e of all) {
+    const name = `${e.localName} «${e.textContent!.trim()}»`;
+    e.scrollIntoView({ block: "center" });
+    const r = e.getBoundingClientRect();
+    if (!e.checkVisibility()) faults.push(`${name} is not there`);
+    else if (r.width > 1 || r.height > 1 || document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).some((x) => e.contains(x))) faults.push(`${name} is seen`);
+  }
+  const places = () => [root.scrollWidth, root.scrollHeight, ...[...list.querySelectorAll("tbody tr")].map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10)].join(" ");
+  const before = places();
+  getSelection()!.selectAllChildren(list);
+  const marked = getSelection()!.toString();
+  for (const e of all) e.style.display = "none";
+  const after = places();
+  if (before !== after) faults.push(`takes room: ${before}, without it ${after}`);
+  if (marked.trim() !== getSelection()!.toString().trim()) faults.push(`is marked: ${marked.slice(0, 200)}`);
+  for (const e of all) e.style.display = "";
+  getSelection()!.removeAllRanges();
+  return faults;
+}, selector);
+
+/** The names of the columns, and what each row's cells say, as the browser tells a screen reader. */
+export async function told(page: Page): Promise<{ heads: string[]; rows: string[][] }> {
+  const client = await page.context().newCDPSession(page);
+  const { nodes } = await client.send("Accessibility.getFullAXTree");
+  await client.detach();
+  type Node = (typeof nodes)[number];
+  const by = new Map(nodes.map((n) => [n.nodeId, n])), says = (n: Node) => String(n.name?.value ?? "");
+  const inside = (n: Node): Node[] => (n.childIds ?? []).flatMap((id) => { const k = by.get(id); return k ? [k, ...inside(k)] : []; });
+  const parts = (n: Node, role: string) => inside(n).filter((k) => !k.ignored && k.role?.value === role);
+  const rows = nodes.filter((n) => !n.ignored && n.role?.value === "row");
+  return { heads: rows.flatMap((r) => parts(r, "columnheader").map(says)), rows: rows.map((r) => parts(r, "cell").map(says)).filter((r) => r.length) };
+}
 
 /** What `all` holds that `some` does not, each as often as it is there. */
 export function missing(all: string[], some: string[]): string[] {
