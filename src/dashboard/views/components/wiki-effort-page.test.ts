@@ -349,7 +349,7 @@ describe("the name proposal line (effort-names P1)", () => {
   test("under the title: the name, the why with its page link, and Rename and Keep both disabled", () => {
     const m = map({ efforts: [effort("a", ["plans/a.mdx", "plans/b.mdx"], { name: "Alpha", proposedName: "Alpha <and> beta", proposedWhy: "⟦plans/b.mdx⟧ moved in." })] });
     const { article } = view(m, "a");
-    const line = article.match(/<p class="wiki-ef-proposal">.*?<\/p>/)?.[0] ?? "";
+    const line = article.match(/<p lang="en" class="wiki-ef-proposal">.*?<\/p>/)?.[0] ?? "";
     expect(article.indexOf("<h1>Alpha</h1>")).toBeLessThan(article.indexOf('class="wiki-ef-proposal"'));
     expect(line).toContain("«Alpha &lt;and&gt; beta»");
     expect(line).toContain(`href="${href("plans/b.mdx")}"`);

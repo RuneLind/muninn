@@ -18,6 +18,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { effortsGetBody, parseEffortsFile, type EffortsFile } from "../../../wiki/work-map/efforts-file.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { SLIM_NEVER, slimNeverIn, slimNeverInHtml, visibleText, withoutEarlierDay } from "../../../test/slim-texts.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
@@ -551,7 +552,7 @@ describe("«last worked on» is read everywhere but the earlier page's own day",
     expect(pier.article).toContain("last worked on 2026-03-02");
     expect(slimNeverInHtml(withoutEarlierDay(pier.article + pier.connections, "2026-03-02"))).toEqual([]);
     // The same span in Norwegian words is taken out alike.
-    const no = pier.article.replace("last worked on 2026-03-02", "sist jobbet 2026-03-02");
+    const no = pier.article.replace(frameWords("en").lastWorkedOn("2026-03-02"), frameWords("no").lastWorkedOn("2026-03-02"));
     expect(slimNeverInHtml(withoutEarlierDay(no, "2026-03-02"))).toEqual([]);
     expect(slimNeverInHtml(withoutEarlierDay(no, "2026-03-03"))).not.toEqual([]);
   });

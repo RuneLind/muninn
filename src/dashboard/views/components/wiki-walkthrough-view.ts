@@ -11,6 +11,7 @@
  * not offered, because the reveal already gives the answer away.
  */
 
+import { ownLang } from "./wiki-reader-language.ts";
 import {
   normalizeHeadingText,
   WALKTHROUGH_ALL_DROPPED,
@@ -125,7 +126,7 @@ const esc = escHtml;
  *  chrome, which `headingTextOf` strips. */
 export function walkthroughBtnHtml(id: HeadingIdentity): string {
   return (
-    `<button type="button" class="wiki-wt-btn" ${WALKTHROUGH_BTN_ATTR} data-reader-only ` +
+    `<button type="button" lang="en" class="wiki-wt-btn" ${WALKTHROUGH_BTN_ATTR} data-reader-only ` +
     `data-wt-heading="${esc(id.heading)}" data-wt-ordinal="${id.ordinal}" data-wt-count="${id.count}" ` +
     `title="Walk me through this section" aria-label="Walk me through: ${esc(id.heading)}"></button>`
   );
@@ -159,7 +160,7 @@ function quizHtml(state: WalkthroughPanelState, r: WalkthroughDonePayload): stri
       : `<div class="wiki-wt-verdict ${picked === q.answer ? "is-right" : "is-wrong"}" role="status" ` +
         `${WALKTHROUGH_VERDICT_ATTR}="${qi}" tabindex="-1">` +
         (picked === q.answer ? "Right." : `Not quite — the answer is “${esc(q.choices[q.answer]!)}”.`) +
-        `<blockquote class="wiki-wt-quote">${esc(q.quote)}</blockquote></div>`;
+        `<blockquote class="wiki-wt-quote"${ownLang()}>${esc(q.quote)}</blockquote></div>`;
     return `<li class="wiki-wt-q"><p>${esc(q.question)}</p><ul class="wiki-wt-choices">${choices}</ul>${verdict}</li>`;
   });
   return `<h3 class="wiki-wt-sub">Check yourself</h3><ol class="wiki-wt-quiz">${items.join("")}</ol>`;
@@ -186,7 +187,7 @@ export function walkthroughPanelHtml(state: WalkthroughPanelState): string {
     .map(
       (s) =>
         `<li class="wiki-wt-step"><strong>${esc(s.title)}</strong><p>${esc(s.text)}</p>` +
-        `<blockquote class="wiki-wt-quote">${esc(s.quote)}</blockquote></li>`,
+        `<blockquote class="wiki-wt-quote"${ownLang()}>${esc(s.quote)}</blockquote></li>`,
     )
     .join("");
   return head + `<ol class="wiki-wt-steps">${steps}</ol>` + droppedNote(r) + quizHtml(state, r);

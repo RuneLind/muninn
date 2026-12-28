@@ -175,6 +175,7 @@ function render(s: WalkthroughPanelState, focusSel?: string): void {
   if (!panel) {
     panel = document.createElement("div");
     panel.id = WALKTHROUGH_PANEL_ID;
+    panel.lang = "en";
     panel.className = "wiki-wt";
     // A region, not a dialog: see the header's Escape paragraph.
     panel.setAttribute("role", "region");

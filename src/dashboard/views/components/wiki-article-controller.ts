@@ -17,7 +17,7 @@
  * are not port members.
  */
 import { CONN_ISSUES_ID, DRAFT_PLAN_ATTR, ISSUE_LINK_ALL_ATTR, ISSUE_LINK_ATTR, type IssueRowState, issueSectionHtml, linkAllKeys } from "./wiki-issue-rows.ts";
-import { COPY_PATH_BTN_ID, COPY_PATH_FAIL, COPY_PATH_IDLE, COPY_PATH_OK, copyPathAriaLabel, copyText, flashCopyResult, wikiPagePath } from "./copy-path.ts";
+import { COPY_PATH_BTN_ID, COPY_PATH_FAIL, COPY_PATH_IDLE, COPY_PATH_OK, copyText, flashCopyResult, wikiPagePath } from "./copy-path.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { RELATED_HOP_ATTR, RELATED_HOP_BODY_ATTR, RELATED_ORDER_ATTR, relatedHopHtml, type RelatedHopResponse, type RelatedListing, relatedSectionHtml, type RelatedViewOptions } from "./wiki-related-view.ts";
 import { RELATED_HOP_LIMIT_DEFAULT } from "../../../wiki/related-constants.ts";
@@ -28,6 +28,7 @@ import { compactIssues, type IssueRow, relationsCount } from "../../../wiki/trac
 import { connItemHtml, miniNodeHtml } from "./wiki-cull-view.ts";
 import { connectionTypeOrder, displayTitleOf, facetJiraKeys, isSourceStub, shortGraphLabel, type WikiListing } from "./wiki-filter.ts";
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { type MovedWithListing, movedWithSectionHtml } from "./wiki-moved-with.ts";
 import { normalizeRel } from "./wiki-nav.ts";
 import { openShareDialog } from "./share-dialog.ts";
@@ -205,12 +206,12 @@ let currentOutgoingTitles: string[] = [];
  */
 export function copyPathBtnHtml(m: WikiListing): string {
   const full = wikiPagePath(deps.WIKI_ROOT(), m.relPath);
-  const aria = copyPathAriaLabel(full);
+  const aria = frameWords().copyPath(full);
   // Icon-only: the `title` is the whole discoverability story AND names the exact
   // string, which the dropped "Copy path" label never did.
   return (
     `<button class="wiki-bc-copy" id="${COPY_PATH_BTN_ID}" type="button" ` +
-    `data-copy-path="${esc(full)}" title="${esc(full ? "Copy " + full : "Nothing to copy")}" ` +
+    `data-copy-path="${esc(full)}" title="${esc(full ? frameWords().copy(full) : frameWords().copyNothing)}" ` +
     `aria-label="${esc(aria)}">${COPY_PATH_IDLE}</button>`
   );
 }
@@ -225,9 +226,10 @@ export function copyArticlePath(btn: HTMLButtonElement): void {
   const full = btn.getAttribute("data-copy-path") || "";
   const idle = {
     text: COPY_PATH_IDLE,
-    ariaLabel: copyPathAriaLabel(full),
+    ariaLabel: frameWords().copyPath(full),
     okText: COPY_PATH_OK,
     failText: COPY_PATH_FAIL,
+    said: { ok: frameWords().copied, fail: frameWords().copyFailed },
   };
   if (!full) return flashCopyResult(btn, false, idle);
   void copyText(full).then((ok) => flashCopyResult(btn, ok, idle));
@@ -854,8 +856,8 @@ function miniGraphHtml(data: WikiPageDetail, rows: readonly IssueRow[] | null | 
     `<text x="${cx}" y="${cy + 21}" text-anchor="middle">${esc(short(data.meta.title, data.meta))}</text></g>`;
   const hiddenIssues = counting.length - issues.length;
   const more = [
-    all.length > shown.length ? `strongest ${shown.length} of ${all.length} — full lists below` : "",
-    hiddenIssues > 0 ? `+${hiddenIssues} issue${hiddenIssues === 1 ? "" : "s"} not drawn` : "",
+    all.length > shown.length ? frameWords().strongestOf(shown.length, all.length) : "",
+    hiddenIssues > 0 ? frameWords().issuesNotDrawn(hiddenIssues) : "",
   ]
     .filter(Boolean)
     .map((t) => `<div class="wiki-mini-more">${esc(t)}</div>`)
@@ -1017,7 +1019,7 @@ function connectionsHtml(data: WikiPageDetail): string {
   function section(title: string, items: WikiListing[]): string {
     let html = `<div class="wiki-conn-section"><div class="wiki-conn-title">${title} (${items.length})</div>`;
     if (!items.length) {
-      return html + '<div class="wiki-conn-empty">None</div></div>';
+      return html + `<div class="wiki-conn-empty">${frameWords().none}</div></div>`;
     }
     // Group by the union of (stored order ∪ types actually present in the items),
     // ordered by the stored list — so a custom-typed neighbor is NEVER dropped even
@@ -1042,12 +1044,12 @@ function connectionsHtml(data: WikiPageDetail): string {
     // ("what else is this piece of work?") rather than listing a mechanism.
     // The two below are the raw link lists it is derived from.
     relatedBlockHtml(data) +
-    section("Linked from", data.backlinks) +
-    section("Links to", data.outgoing) +
+    section(frameWords().linkedFrom, data.backlinks) +
+    section(frameWords().linksTo, data.outgoing) +
     // Pages committed with this one (D10); absent without git or shared commits.
     movedWithSectionHtml(data.movedWith, displayTitleOf) +
     // Placeholder the lazy "Similar" fetch fills in after the page renders.
-    '<div id="wikiSimilar"></div>'
+    '<div id="wikiSimilar" lang="en"></div>'
   );
 }
 

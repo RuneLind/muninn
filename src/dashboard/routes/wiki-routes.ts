@@ -310,7 +310,7 @@ import { authMode } from "../../auth/policy.ts";
 import { quizBankDirFor, quizNavHref, registerWikiQuizRoutes } from "./wiki-quiz.ts";
 import { startPageFor } from "../../bots/start-page-lookup.ts";
 import { startBoxFor, warmStartSearch, warnUnservedStartPages } from "./wiki-start-search.ts";
-import { earlyLanguageFor, registerWikiOpenNotesRoute, startSideFor } from "./wiki-start-side.ts";
+import { registerWikiOpenNotesRoute, startSideFor, wikiWordsOf } from "./wiki-start-side.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 
 const log = getLog("dashboard", "wiki");
@@ -1570,7 +1570,7 @@ export function registerWikiReadRoutes(
       await renderWikiPage({
         startBox,
         startSide: startSideFor(c, entry, config),
-        language: await earlyLanguageFor(entry),
+        ...(await wikiWordsOf(servedRoot)),
         wikis,
         wikiDates,
         selected,

@@ -15,7 +15,7 @@ import { getLog } from "../../logging.ts";
 import { loggedError } from "../../observability/logged-error.ts";
 import { openNotesOf } from "../../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
-import { getWikiIndex, readWikiReaderConfig } from "../../wiki/store.ts";
+import { getWikiIndex, servedReaderConfig } from "../../wiki/store.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import type { WikiStartSide } from "../views/components/wiki-start-side-model.ts";
 import { quizBankDirFor } from "./wiki-quiz.ts";
@@ -45,10 +45,12 @@ export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, c
   };
 }
 
-/** The wiki's language, for the panel and what it opens before the page list tells it. Null for a wiki no bot names. */
-export async function earlyLanguageFor(entry: WikiRegistryEntry | undefined): Promise<QuestionLanguage | null> {
-  if (!entry || !startPageFor(entry.name)) return null;
-  return (await readWikiReaderConfig(entry.root))?.language ?? DEFAULT_QUESTION_LANGUAGE;
+/** The language of the wiki at `root`, for the frame the server draws around it, and its own words
+ *  for its page types. Null where no wiki is served. */
+export async function wikiWordsOf(root: string | null): Promise<{ language: QuestionLanguage | null; typeLabels?: Record<string, string> }> {
+  if (root === null) return { language: null };
+  const config = await servedReaderConfig(root);
+  return { language: config?.language ?? DEFAULT_QUESTION_LANGUAGE, typeLabels: config?.typeLabels };
 }
 
 export function registerWikiOpenNotesRoute(app: Hono, config: Config): void {

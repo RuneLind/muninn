@@ -16,6 +16,7 @@
  * with accessors only for what the shell and the ⋯ menus controller read or set.
  */
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { seriesEditable } from "./wiki-readonly-client.ts";
 import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
@@ -47,6 +48,7 @@ import {
   storageEventTouchesThreadPin,
   threadPinSettle,
   threadPinStep,
+  type RailActivity,
   type RailEntry,
   type RailWorkCard,
   type ThreadPinState,
@@ -133,6 +135,7 @@ import {
 } from "./wiki-filter.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
+import type { ListState } from "./wiki-refresh.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
 import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
@@ -147,6 +150,7 @@ import { getCurrentName, getRevealOnRender, getWorkMapRunAt, getWorkMapSlim, set
 export interface RailDeps {
   WIKI(): string;
   allPages(): WikiListing[];
+  listState(): ListState;
   currentRelPath(): string | null;
   typeOrder(): string[];
   folderLabels(): Record<string, string>;
@@ -225,9 +229,9 @@ function renderFolderSelect(): void {
     return;
   }
   row.style.display = "";
-  let html = `<option value="">All folders</option>`;
+  let html = `<option value="">${frameWords().allFolders}</option>`;
   folders.forEach((f) => {
-    const label = f === ROOT_FOLDER ? "(root)" : folderLabelOf(f, deps.folderLabels());
+    const label = f === ROOT_FOLDER ? frameWords().rootFolder : folderLabelOf(f, deps.folderLabels());
     html += `<option value="${esc(f)}"${deps.filters.folder === f ? " selected" : ""}>${esc(label)} ${counts[f] || 0}</option>`;
   });
   sel.innerHTML = html;
@@ -235,7 +239,7 @@ function renderFolderSelect(): void {
 
 function renderTypeChips(): void {
   const counts = typeCounts(railPages(), deps.filters.domain);
-  let html = `<button class="wiki-chip${deps.filters.type === "" ? " active" : ""}" data-type="">All types</button>`;
+  let html = `<button class="wiki-chip${deps.filters.type === "" ? " active" : ""}" data-type="">${frameWords().allTypes}</button>`;
   // Union the stored order with the types actually present, so a custom type is
   // never dropped from the chip row even if the stored list is missing/late — and
   // with the ACTIVE type even at count 0 (the status row's rule), so a scope
@@ -265,7 +269,7 @@ function movesPersonal(): boolean {
 function movesFlagHtml(p: WikiListing): string {
   const n = p.movesYou ?? 0;
   return n > 0 && movesPersonal()
-    ? `<span class="wiki-moves-flag" aria-hidden="true" title="${n} step${n === 1 ? "" : "s"} waiting on you">✋ ${n}</span>`
+    ? `<span class="wiki-moves-flag" lang="en" aria-hidden="true" title="${n} step${n === 1 ? "" : "s"} waiting on you">✋ ${n}</span>`
     : "";
 }
 
@@ -319,7 +323,7 @@ function renderStatusChips(): void {
     hide();
     return;
   }
-  let html = `<button class="wiki-chip${deps.filters.status === "" ? " active" : ""}" data-status="">All status</button>`;
+  let html = `<button class="wiki-chip${deps.filters.status === "" ? " active" : ""}" data-status="">${frameWords().allStatus}</button>`;
   // Union the enum order with whatever is actually present, same belt-and-braces
   // as the type row: a status the client's copy of the enum doesn't know still
   // shows. The ACTIVE status joins that union even at count 0 (`facetKeys`, here
@@ -328,13 +332,13 @@ function renderStatusChips(): void {
   connectionTypeOrder(facetKeys(counts, deps.filters.status), STATUS_ORDER).forEach((s) => {
     html +=
       `<button class="wiki-chip${deps.filters.status === s ? " active" : ""}" data-status="${esc(s)}">` +
-      `<span class="wiki-status-dot plan-${esc(s)}"></span>${esc(s)} ${counts[s] || 0}</button>`;
+      `<span class="wiki-status-dot plan-${esc(s)}"></span>${esc(frameWords().state(s))} ${counts[s] || 0}</button>`;
   });
   if (open || deps.filters.followups) {
-    html += `<button class="wiki-chip${deps.filters.followups ? " active" : ""}" data-followups="open" title="Only pages with open follow-ups">⚑ has follow-ups ${open}</button>`;
+    html += `<button class="wiki-chip${deps.filters.followups ? " active" : ""}" data-followups="open" title="${frameWords().hasFollowupsTitle}">${frameWords().hasFollowups(open)}</button>`;
   }
   if (waiting || deps.filters.waiting) {
-    html += `<button class="wiki-chip${deps.filters.waiting ? " active" : ""}" data-waiting="you" title="Only pages with a step waiting on you (a NextMoves you lane)">✋ waiting on you ${waiting}</button>`;
+    html += `<button class="wiki-chip${deps.filters.waiting ? " active" : ""}" data-waiting="you" title="${frameWords().waitingTitle}">${frameWords().waiting(waiting)}</button>`;
   }
   row.innerHTML = html;
   row.style.display = "";
@@ -379,7 +383,7 @@ function renderProjectChips(): void {
     hide();
     return;
   }
-  let html = `<button class="wiki-chip${deps.filters.project === "" ? " active" : ""}" data-project="">All projects</button>`;
+  let html = `<button class="wiki-chip${deps.filters.project === "" ? " active" : ""}" data-project="">${frameWords().allProjects}</button>`;
   // The ACTIVE project joins the list even at count 0 (`facetKeys`, the status
   // row's rule), so a domain/type/folder switch that empties it cannot delete the
   // very chip that is emptying the list.
@@ -466,7 +470,7 @@ export function renderJiraChips(): void {
   }
   const label = deps.trackerLabels()[JIRA_TRACKER_ID] ?? "";
   let html = label ? `<span class="wiki-chip-row-label">${esc(label)}</span>` : "";
-  html += `<button class="wiki-chip${deps.filters.jira === "" ? " active" : ""}" data-jira="">All issues</button>`;
+  html += `<button class="wiki-chip${deps.filters.jira === "" ? " active" : ""}" data-jira="">${frameWords().allIssues}</button>`;
   const chipRow = jiraChipRow(counts, deps.filters.jira, jiraChipsExpanded, !!label);
   chipRow.keys.forEach((k) => {
     html +=
@@ -477,7 +481,7 @@ export function renderJiraChips(): void {
     const open = chipRow.expander === "less";
     html +=
       `<button type="button" class="wiki-chip" data-jira-more="1" aria-expanded="${open}">` +
-      `${open ? "less" : "+" + chipRow.hidden + " issues"}</button>`;
+      `${open ? frameWords().less : frameWords().moreIssues(chipRow.hidden)}</button>`;
   }
   row.innerHTML = html;
   row.style.display = "";
@@ -528,7 +532,7 @@ function renderTagChips(): void {
     html += `<button class="wiki-chip${deps.filters.tag === t ? " active" : ""}" data-tag="${esc(t)}">#${esc(t)} ${counts[t] || 0}</button>`;
   });
   if (tags.length > shown.length || tagsExpanded) {
-    html += `<button class="wiki-chip" data-tag-more="1">${tagsExpanded ? "less" : "+" + (tags.length - shown.length) + " tags"}</button>`;
+    html += `<button class="wiki-chip" data-tag-more="1">${tagsExpanded ? frameWords().less : frameWords().moreTags(tags.length - shown.length)}</button>`;
   }
   document.getElementById("tagChips")!.innerHTML = html;
 }
@@ -726,8 +730,8 @@ export function paintViewOptions(): void {
   // (the word its retired rows carry), not the toggle's action text.
   const chip = (key: string, text: string) =>
     `<span class="wiki-active-option"><span class="wiki-active-option-label">${esc(text)}</span>` +
-    `<button type="button" data-view-option-off="${key}" aria-label="${esc(`Turn off: ${text}`)}" title="Turn off">×</button></span>`;
-  const html = (families ? chip("families", "group families") : "") + (retired ? chip("retired", cullLabels().marker) : "");
+    `<button type="button" data-view-option-off="${key}" aria-label="${esc(`${frameWords().turnOff}: ${text}`)}" title="${frameWords().turnOff}">×</button></span>`;
+  const html = (families ? chip("families", frameWords().families) : "") + (retired ? chip("retired", cullLabels().marker) : "");
   // Every renderList repaints this; rewriting unchanged markup would drop the
   // focus of a × the reader is on. Compared against the markup last written,
   // not `innerHTML`, which the browser re-serialises (an escaped quote in a
@@ -811,7 +815,7 @@ function setOptionsOpen(open: boolean): void {
  * to a list nothing can navigate makes the page worse, not more accessible.
  */
 function pinBtnHtml(pinned: boolean): string {
-  const label = pinned ? "Unpin this page" : "Pin this page";
+  const label = pinned ? frameWords().unpin : frameWords().pin;
   return (
     `<button type="button" class="wiki-pin${pinned ? " on" : ""}" data-pin="1" tabindex="-1"` +
     ` aria-pressed="${pinned}" title="${label}" aria-label="${label}">\u2605</button>`
@@ -841,7 +845,7 @@ function paintPinState(): void {
     // same question, and a raw comparison here disagreed with the renderer's
     // normalized one — see that function's own doc for what that cost.
     const pinned = isPinnedRelPath(pins, relPath);
-    const label = pinned ? "Unpin this page" : "Pin this page";
+    const label = pinned ? frameWords().unpin : frameWords().pin;
     btn.classList.toggle("on", pinned);
     btn.setAttribute("aria-pressed", String(pinned));
     btn.setAttribute("title", label);
@@ -860,13 +864,19 @@ function workBarHtml(p: WikiListing, now: number): string {
   if (!bar) return "";
   let steps = "";
   for (let i = 1; i <= WORK_BAR_STEPS; i++) steps += `<i${i <= bar.level ? ' class="on"' : ""}></i>`;
-  return `<span class="wiki-work-bar" data-work-level="${bar.level}" role="img" aria-label="${esc(bar.title)}" title="${esc(bar.title)}">${steps}</span>`;
+  return `<span class="wiki-work-bar" lang="en" data-work-level="${bar.level}" role="img" aria-label="${esc(bar.title)}" title="${esc(bar.title)}">${steps}</span>`;
+}
+
+/** Why a row is in Activity, in the wiki's language. */
+function activityWhy(a: RailActivity, now: number): string {
+  const via = a.via ? displayTitleOf(a.via) : "";
+  return frameWords().activityWhy({ why: a.why, kind: a.kind, via, type: a.via?.type ?? "", age: formatRailAge(now - a.ageMs, now) });
 }
 
 /** Why a fold cannot close: a Jira filter opens every fold (`expandAll`), else
  *  the reader is on a page inside it. */
 function forcedOpenWhy(what: "group" | "section"): string {
-  return deps.filters.jira ? "the Jira filter shows every matching page" : `the open page is in this ${what}`;
+  return deps.filters.jira ? frameWords().jiraOpensAll : frameWords().openPageHere(what);
 }
 
 /** The `group by effort` checkbox: shown only on a wiki with a work map,
@@ -888,6 +898,10 @@ export function paintEffortsToggle(): void {
 
 /** True while `renderList` puts focus back on the rail control its repaint replaced. */
 let restoringRailFocus = false;
+
+/** Pick up, Work threads and the preview of a run: English on every wiki. The rows of pages inside a thread are not. */
+const isToolEntry = (e: RailEntry): boolean =>
+  e.kind === "header" ? !!e.control || e.section === "pickup" : e.kind === "pickup" || e.kind === "touched" || e.kind === "also-in" || (e.kind.startsWith("thread") && e.kind !== "thread-group-end") || e.kind.startsWith("preview-");
 
 /** `cause: "storage"` is a repaint after another tab changed the pin: it runs
  *  no pin step, so it never writes (the no-loop rule, `threadPinStep`).
@@ -1112,7 +1126,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
           // is what makes that true — a disabled button dispatches no click.
           (entry.forcedOpen ? ` disabled` : "") +
           // Pick up holds pointers, not pages: its hover names the strip.
-          ` title="${esc(entry.forcedOpen ? forcedOpenWhy("section") : entry.section === "pickup" ? `${label} ${entry.label}` : label + " the " + entry.label.toLowerCase() + " pages")}">` +
+          ` title="${esc(entry.forcedOpen ? forcedOpenWhy("section") : entry.section === "pickup" ? `${label} ${entry.label}` : frameWords().sectionFold(!!entry.folded, entry.label))}">` +
           `<span class="wiki-fold-caret" aria-hidden="true">▸</span>` +
           `<span class="wiki-sec-label">${esc(entry.label)}</span>` +
           `<span class="wiki-sec-count">${entry.count ?? 0}</span>` +
@@ -1176,10 +1190,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       );
       const why = entry.forcedOpen
         ? forcedOpenWhy("group")
-        : (entry.folded ? "Show" : "Hide") +
-          " the " +
-          entry.group.label +
-          (isSeries ? " series" : " pages");
+        : frameWords().groupFold(!!entry.folded, entry.group.label, isSeries);
       // `N of M shown` says a facet is hiding part of the series. It sits on its
       // OWN LINE under the label, inside the same box — beside it, it was inside
       // `.wiki-group-label`'s `overflow: hidden; nowrap`, where the label ate the
@@ -1188,7 +1199,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // while `toHaveText("3 of 4 shown")` still passed. A line under the label
       // costs `.wiki-list-mid` no width, so no chip breakpoint moves.
       const census = seriesCensusText(entry.census);
-      const hover = `${roll.label} — ${why}` + (census ? ` (${census})` : "");
+      const rollLabel = frameWords().rollup(roll.parts);
+      const hover = `${rollLabel} — ${why}` + (census ? ` (${census})` : "");
       // A family or month chip: the same two size classes as a page chip, from
       // the same functions, so the two painters can never classify one label two
       // ways. On a group row `is-wide` selects RAIL_GROUP_CHIP_SWITCH (235) and
@@ -1198,9 +1210,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // `groupRollup`'s `wide` field says the same thing as the label test.
       const chipHtml = isSeries
         ? ""
-        : `<span class="wiki-fold-chip is-group${cls(foldChipLabelClass(roll.label))}` +
+        : `<span class="wiki-fold-chip is-group${cls(foldChipLabelClass(rollLabel))}` +
         `${cls(foldChipCountsClass(roll.compact))} static">` +
-        `<span class="wiki-fold-chip-label">${esc(roll.label)}</span>` +
+        `<span class="wiki-fold-chip-label">${esc(rollLabel)}</span>` +
         `<span class="wiki-fold-chip-counts">${esc(roll.compact)}</span>` +
         `</span>`;
       html +=
@@ -1226,7 +1238,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
             roll.parts
               .map(
                 (p, i) =>
-                  `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}` +
+                  `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(frameWords().state(p.word))}` +
                   (i < roll.parts.length - 1 ? `<span class="wiki-rollup-sep"> ·</span>` : "") +
                   `</span>`,
               )
@@ -1267,10 +1279,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     // An open effort fold's «+N more» (D14), its own stored key; once pressed it
     // stays as «Show fewer», so focus has a control to come back to.
     if (entry.kind === "more" && entry.effort) {
-      const label = entry.expanded ? "Show fewer" : `+${entry.hidden} more`;
+      const label = entry.expanded ? frameWords().showFewer : frameWords().nMore(entry.hidden);
       const why = entry.expanded
-        ? `Show the first pages of ${entry.effort.name} only`
-        : `Show the other ${entry.hidden} ${entry.hidden === 1 ? "page" : "pages"} of ${entry.effort.name}`;
+        ? frameWords().fewerOf(entry.effort.name)
+        : frameWords().moreOf(entry.hidden, entry.effort.name);
       html +=
         `<button type="button" class="wiki-list-more wiki-effort-more" data-section="${esc(entry.section)}"` +
         ` data-fold-key="${esc(entry.toggleKey)}" aria-expanded="${entry.expanded ? "true" : "false"}"` +
@@ -1281,11 +1293,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     // the same fold, so the generic `[data-fold-key]` handler opens the series.
     // Not a page row — no `data-relpath`, and `#wikiCount` does not count it.
     if (entry.kind === "more") {
-      const label = `+${entry.hidden} more`;
+      const label = frameWords().nMore(entry.hidden);
       html +=
         `<button type="button" class="wiki-list-more wiki-series-cont" data-section="${esc(entry.section)}"` +
         ` data-fold-key="${esc(entry.toggleKey)}" aria-expanded="false"` +
-        ` title="${esc(`Show the other ${entry.hidden} ${entry.hidden === 1 ? "member" : "members"} of this series`)}">${esc(label)}</button>`;
+        ` title="${esc(frameWords().moreOfSeries(entry.hidden))}">${esc(label)}</button>`;
       return;
     }
     const p = entry.page;
@@ -1359,7 +1371,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     const dateTitle = chip.title;
     // Every rail row shows a COMPACT age (`formatRailAge`, whose docblock has the
     // why), the backlinks sort its link count instead.
-    const meta = signal === null ? p.backlinkCount + " ←" : formatRailAge(stampMs, now, fullDate);
+    const meta = signal === null ? p.backlinkCount + " ←" : frameWords().age(formatRailAge(stampMs, now, fullDate));
     // Both keys on every row: `data-relpath` is what the click delegate and the
     // active test use (it names ONE page), `data-page` stays for anything still
     // reading the name. `isActivePage` falls back to the name comparison only
@@ -1375,14 +1387,14 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     const memberWhy = railMemberWhy(entry.member);
     // The latest dot (a pseudo-element on the series rail) says WHAT it is here,
     // because a dot cannot: the words live in the reader header.
-    const latestWhy = entry.latest ? "newest plan in this series that is not retired" : "";
+    const latestWhy = entry.latest ? frameWords().latestPlan : "";
     const threadWhy = entry.thread ? `In the ${entry.thread.name} work thread` : "";
     // Overview's calm row (D6) hides the issue pills with the other marks.
     const pills = entry.calm ? "" : railIssuePillsHtml(p.issues, (id) => deps.trackerLabels()[id] ?? "");
     // A retired row (the toggle is on, or a search found it) says so on hover;
     // the row itself is muted by `.culled` and grows no element.
     const culledWhy = p.culled ? cullLabels().marker : "";
-    const rowTitle = [culledWhy, entry.activity?.why ?? "", childWhy, memberWhy, threadWhy, latestWhy]
+    const rowTitle = [culledWhy, entry.activity ? activityWhy(entry.activity, now) : "", childWhy, memberWhy, threadWhy, latestWhy]
       .filter(Boolean)
       .join("\n");
     // The META LINE, under the title: status pill · ⚑ · ✋ · NEW · group chip.
@@ -1407,14 +1419,14 @@ export function renderList(cause: "storage" | "local" = "local"): void {
           const sizeClasses = cls(foldChipLabelClass(full)) + cls(foldChipCountsClass(compact));
           const why = entry.forcedOpen
             ? forcedOpenWhy("group")
-            : (entry.folded ? "Show" : "Hide") + " what folds under this page";
+            : frameWords().foldsUnder(!!entry.folded);
           // The full label rides BOTH attributes whichever form is painted —
           // the compact form is the words moved to the hover, not dropped, and
           // `aria-label` is what makes that true for a screen reader as well
           // (a `display:none` span is out of the accessible name).
           // The dot is drawn by CSS (`.newer::after`, absolute — no chip
           // width), so its meaning lives here, on both attributes.
-          const hover = `${full} — ${why}` + (entry.childNewer ? " (something inside changed after this page)" : "");
+          const hover = `${full} — ${why}` + (entry.childNewer ? frameWords().newerInside : "");
           return (
             `<button type="button" class="wiki-fold-chip${sizeClasses}${entry.folded ? " folded" : ""}${entry.childNewer ? " newer" : ""}"` +
             ` data-fold-key="${esc(normalizeFoldKey(p.relPath))}" aria-expanded="${entry.folded ? "false" : "true"}"` +
@@ -1451,9 +1463,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       statusPillHtml(p) +
       followupFlagHtml(p) +
       movesFlagHtml(p) +
-      (isNew ? `<span class="wiki-new-tag" title="New page">NEW</span>` : "") +
+      (isNew ? `<span class="wiki-new-tag" title="${frameWords().newTagTitle}">${frameWords().newTag}</span>` : "") +
       // The page's role in its effort (D14), on a row inside an open effort fold.
-      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.preview ? "previewed effort" : entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
+      (entry.role ? `<span class="wiki-effort-role" title="${esc(entry.member?.preview ? `Role in the previewed effort: ${entry.role}` : frameWords().role(frameWords().roleWord(entry.role), !!entry.member?.theme))}">${esc(frameWords().roleWord(entry.role))}</span>` : "") +
       // The Stale check's two numbers (PR 2b, D26), off the summary route.
       deps.railStaleBadge(p.relPath) +
       // A Latest row's effort (rail tabs PR 1): a chip that opens it in the first tab.
@@ -1537,6 +1549,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   rail.entries.forEach((entry: RailEntry) => {
     const at = html.length;
     paintEntry(entry);
+    if (isToolEntry(entry)) html = html.slice(0, at) + html.slice(at).replace('class="', 'lang="en" class="');
     // An open sub-effort's body (rail tabs PR 1): its root element gets
     // `in-sub`, which indents it with the sub-effort's heading.
     if ("inSub" in entry && entry.inSub) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-sub ');
@@ -1562,7 +1575,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   listEl.innerHTML =
     (railSectionsVisible(deps.filters) ? quizRailLinkSectionHtml() : "") +
     areasRailSectionHtml(effortsOn(openFolds, true) && railSectionsVisible(deps.filters)) +
-    railListHtml(html, retiredRevealHtml(heldBack));
+    railListHtml(html, retiredRevealHtml(heldBack), deps.listState());
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.

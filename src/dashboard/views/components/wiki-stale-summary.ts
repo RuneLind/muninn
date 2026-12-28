@@ -87,7 +87,7 @@ export function staleRailBadgeHtml(c: StalePageCounts | undefined): string {
   const warn = stale && staleTone(c) === "warn";
   const words = [stale ? staleCountsText(c).replace(/^⚠ /, "") : "", review ? `${inReviewText(review)} in the Gardener` : ""].filter(Boolean).join(" · ");
   return (
-    `<span class="wiki-stale-rail${stale ? (warn ? "" : " unchecked-only") : " review-only"}${unknown ? " unavailable" : ""}" data-stale-rail="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""}${review ? ` data-stale-review="${review}"` : ""} title="${esc(words)}">` +
+    `<span lang="en" class="wiki-stale-rail${stale ? (warn ? "" : " unchecked-only") : " review-only"}${unknown ? " unavailable" : ""}" data-stale-rail="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""}${review ? ` data-stale-review="${review}"` : ""} title="${esc(words)}">` +
     (stale ? `${warn ? "⚠ " : ""}${staleOpenToken(c)}` : "") +
     (review ? `${stale ? " " : ""}<span class="wiki-stale-rail-review">⧗ ${review}</span>` : "") +
     `</span>`

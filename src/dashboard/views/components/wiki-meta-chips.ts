@@ -14,6 +14,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { folderTypeOf, type WikiListing } from "./wiki-filter.ts";
 import { followupFlagHtml } from "./wiki-status-pills.ts";
 
@@ -31,8 +32,8 @@ export function metaChipsHtml(p: WikiListing, map: Readonly<Record<string, strin
   // neutral `.wiki-badge` base styles it. `esc` guards the class and label since
   // the type string can come from a wiki's `.wiki-reader.json`.
   const type = p.type.trim().toLowerCase();
-  let html = folderTypeOf(p.relPath || "", map)?.toLowerCase() === type ? "" : `<span class="wiki-badge badge-${esc(p.type)}">${esc(p.type)}</span>`;
-  if (p.domain === "life") html += '<span class="wiki-badge badge-life">life</span>';
+  let html = folderTypeOf(p.relPath || "", map)?.toLowerCase() === type ? "" : `<span class="wiki-badge badge-${esc(p.type)}">${esc(frameWords().type(p.type))}</span>`;
+  if (p.domain === "life") html += `<span class="wiki-badge badge-life">${frameWords().life}</span>`;
   html += followupFlagHtml(p);
   for (const t of p.tags) if (t.trim().toLowerCase() !== type) html += `<span class="wiki-tag">${esc(t)}</span>`;
   return html;

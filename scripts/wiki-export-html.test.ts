@@ -92,16 +92,16 @@ describe("cleanExport: the head's dates with the worked axis on", () => {
     return span.hasAttribute("hidden") ? "" : shown(span);
   };
 
-  test("a page with no created date: the reader hides the span, the export shows «upd <date>»", () => {
+  test("a page with no created date: the reader hides the span, the export shows «oppdatert <date>»", () => {
     const h = workedHead();
     expect(shownDates(h)).toBe("");
-    expect(shownDates(cleanExport({ ...captured(), headHtml: h }).headHtml)).toBe(` · upd ${UPDATED}`);
+    expect(shownDates(cleanExport({ ...captured(), headHtml: h }).headHtml)).toBe(` · oppdatert ${UPDATED}`);
   });
 
   test("a page with a created date: the export shows both, as before D9", () => {
     const h = workedHead("2026-02-01");
     expect(shownDates(h)).toBe("2026-02-01");
-    expect(shownDates(cleanExport({ ...captured(), headHtml: h }).headHtml)).toBe(`2026-02-01 · upd ${UPDATED}`);
+    expect(shownDates(cleanExport({ ...captured(), headHtml: h }).headHtml)).toBe(`2026-02-01 · oppdatert ${UPDATED}`);
   });
 });
 

@@ -39,7 +39,6 @@ import {
   HOUR,
   waitPage,
   roots,
-  openStart,
   openSettled,
   forceAdopt,
   boardCard,
@@ -97,8 +96,8 @@ async function boardInnerWidth(page: Page): Promise<number> {
 
 test("the column heads count every effort in the column, nested included, in the table's order", async ({ page }) => {
   await openSettled(page, BOARD);
-  const heads = await boardCard(page).locator("details.wiki-wm-col > summary").allInnerTexts();
-  expect(heads.map((h) => h.replace(/\s+/g, " ").trim().toLowerCase())).toEqual(["waiting on you 3", "moving 3", "cooling 1", "quiet 1", "shipped 1"]);
+  const heads = async () => (await boardCard(page).locator("details.wiki-wm-col > summary").allInnerTexts()).map((h) => h.replace(/\s+/g, " ").trim().toLowerCase());
+  await expect.poll(heads).toEqual(["waiting on you 3", "moving 3", "cooling 1", "quiet 1", "shipped 1"]);
   const moves = boardCard(page).locator('[data-wm-lane="moving"] .wiki-wm-tile[data-effort-id="moves"]');
   await expect(moves.locator('.wiki-wm-kid[data-effort-id="sub"]')).toHaveCount(1);
   // A sub-effort in another column stands on its own, naming its parent.
@@ -167,10 +166,10 @@ async function dropMovingEfforts(page: Page): Promise<void> {
 // Fix round 1 batch 2: the wide board's rules and its heads.
 test("the wide board's rules all sit behind @supports selector(::details-content), and without them the folds work at 1920", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 900 });
-  await openStart(page, BOARD);
+  await openSettled(page, BOARD);
   const card = boardCard(page);
   await expect(card.locator(".wiki-wm-tile").first()).toBeAttached();
-  expect(await columnsShown(page)).toEqual(COLUMN_IDS);
+  await expect.poll(() => columnsShown(page)).toEqual(COLUMN_IDS);
   // Chromium supports the selector, so no run here is a browser without it. This
   // is the stylesheet's structure, then what such a browser does: it drops the block.
   const shape = await page.evaluate(() => {
@@ -204,10 +203,10 @@ test("the wide board's rules all sit behind @supports selector(::details-content
       }
     }
   });
-  expect(await columnsShown(page)).toEqual(["you", "moving"]);
+  await expect.poll(() => columnsShown(page)).toEqual(["you", "moving"]);
   await card.locator('[data-wm-lane="cooling"] > summary').click();
   await expect(card.locator('[data-wm-lane="cooling"]')).toHaveAttribute("open", "");
-  expect(await columnsShown(page)).toEqual(["you", "moving", "cooling"]);
+  await expect.poll(() => columnsShown(page)).toEqual(["you", "moving", "cooling"]);
 });
 
 /** What Chromium's accessibility tree says of the board's columns. */

@@ -18,6 +18,7 @@
  * rebuilds the span in place; it carries the language it was built in.
  */
 import { escHtml as esc } from "./escape.ts";
+import { frameWords } from "./wiki-frame-words.ts";
 import { isSafeLinkHref } from "../../../format/safe-link-href.ts";
 import { BAR_DATE_WORDS } from "../../../format/quiet-header.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
@@ -39,7 +40,7 @@ export function headDatesHtml(m: DatedPage, worked: string | undefined, lang: Qu
   const drop = !!upd && !!worked && upd.slice(0, 10) === worked.slice(0, 10);
   const w = BAR_DATE_WORDS[lang] ?? BAR_DATE_WORDS.en;
   const title = drop ? ` title="${esc(`${w.updated} ${upd} · ${w.worked} ${worked}`)}"` : "";
-  const updHtml = upd ? " · upd " + esc(upd) : "";
+  const updHtml = upd ? ` · ${frameWords(lang).updated} ${esc(upd)}` : "";
   return (
     `<span class="${HEAD_DATES_CLASS}" ${HEAD_DATES_ATTR}="${lang}"${drop && !created ? " hidden" : ""}${title}>` +
     esc(created) +
@@ -63,7 +64,7 @@ export function unDropHeadDates(root: { querySelectorAll(sel: string): { forEach
  *  or drafter wrote, so a link only when it is safe. */
 export function sourceUrlHtml(m: Pick<WikiListing, "url">): string {
   return m.url && isSafeLinkHref(m.url)
-    ? `<a class="wiki-source-url" href="${esc(m.url)}" target="_blank" rel="noopener">Open source ↗</a>`
+    ? `<a class="wiki-source-url" href="${esc(m.url)}" target="_blank" rel="noopener">${frameWords().openSource}</a>`
     : "";
 }
 

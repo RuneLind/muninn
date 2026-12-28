@@ -43,6 +43,9 @@ import {
 } from "../../../wiki/provenance.ts";
 import { escHtml as esc } from "./escape.ts";
 import { fmtCost } from "./fmt-cost.ts";
+import { frameWords } from "./wiki-frame-words.ts";
+import type { ListState } from "./wiki-refresh.ts";
+import { wikiToolsFlag } from "./wiki-read-slice.ts";
 import { relationsCount } from "../../../wiki/trackers/types.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { COST_WORDS, countOf, PROV_LINE_WORDS } from "../../../format/quiet-header.ts";
@@ -121,7 +124,7 @@ export function costLine(p: ProvenancePayload, lang: Lang = "en"): string | null
 
   if (!p.ledger.asked) {
     if (n === 0) return null;
-    if (!p.ledger.configured) return with_(w.unconfigured(countOf(n, w.session)));
+    if (!p.ledger.configured) return with_(w.unconfigured(countOf(n, w.session), wikiToolsFlag()));
     // Configured, sessions named, and still nobody asked: every id on the page
     // was refused before batching (`invalid`). Saying "unreachable" here blames
     // a service that was never called.
@@ -464,8 +467,7 @@ export function stripChipViews(p: ProvenancePayload): JiraChipView[] {
 
 /** The mark beside a key huginn's corpus holds. A title, never a bare glyph:
  *  the reader has no way to guess what a check mark on a Jira key means. */
-const HUGINN_KNOWN_MARK =
-  `<span class="wiki-prov-known" title="huginn's Jira corpus holds this issue">✓</span>`;
+const huginnKnownMark = (): string => `<span class="wiki-prov-known" title="${frameWords().issueKnown}">✓</span>`;
 
 /**
  * Is this key a working control, or only a string the page happens to carry?
@@ -566,22 +568,22 @@ export function provStripHtml(
       if (filterable) {
         html +=
           `<button type="button" class="wiki-prov-jira-key" data-prov-jira="${esc(j.key)}"` +
-          ` title="Show every page serving ${esc(j.key)}">${esc(j.key)}</button>`;
+          ` title="${esc(frameWords().issuePages(j.key))}">${esc(j.key)}</button>`;
       } else {
         // Two reasons, two sentences: a value that cannot BE a key is frontmatter
         // the reader can fix, while a well-shaped key the listing has not got is
         // a listing that has not caught up — and telling the second it is
         // malformed would be a false accusation about a real issue.
         const why = isJiraKeyShape(j.key)
-          ? `${j.key} is not in this wiki's Jira index — no filter and no link until the page list refreshes`
-          : `${j.key} is not a Jira key — no filter, no Jira link`;
+          ? frameWords().issueNotListed(j.key)
+          : frameWords().issueNotKey(j.key);
         html += `<span class="wiki-prov-jira-key" title="${esc(why)}">${esc(j.key)}</span>`;
       }
-      html += j.known ? HUGINN_KNOWN_MARK : "";
+      html += j.known ? huginnKnownMark() : "";
       if (filterable && j.url) {
         html +=
           `<a class="wiki-prov-jira-link" href="${esc(j.url)}" target="_blank" rel="noopener"` +
-          ` title="Open ${esc(j.key)} in Jira">↗</a>`;
+          ` title="${esc(frameWords().issueOpen(j.key, "Jira"))}">↗</a>`;
       }
       html += `</span>`;
     }
@@ -896,7 +898,7 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions, lang: Lang): 
     const stamp = sessionWhen(chip, opts.timeZone);
     const when = w.bare ? stamp.replace(/(\d{2})-(\d{2})/g, "$2.$1") : stamp;
     const reason = bareChipReason(chip);
-    const bare = reason && w.bare ? w.bare[reason === "unresolved" && !p.ledger.configured ? "unconfigured" : reason] : v.bareCopy;
+    const bare = reason && w.bare ? w.bare[reason === "unresolved" && !p.ledger.configured ? (wikiToolsFlag() ? "unconfigured" : "notAsked") : reason] : v.bareCopy;
     const what = bare ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
     // What the mark is first (D10 in mimir plans/muninn-wiki-page-header-more), then which one.
     const why = ghost ? w.ghost : w.session;
@@ -1172,7 +1174,7 @@ function mergeRowHtml(
  * not get every row of every page expanded.
  */
 export function chainHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}): string {
-  let html = `<div class="wiki-prov-chain" id="${CHAIN_ID}" hidden>`;
+  let html = `<div class="wiki-prov-chain" id="${CHAIN_ID}" lang="en" hidden>`;
   for (const event of chainEvents(p)) {
     if (event.kind === "session") {
       html += sessionRowHtml(event.chip, p.ledger, opts, p.stampable === true);
@@ -1233,7 +1235,7 @@ export function sessionCopyAriaLabel(id: string): string {
 }
 
 /** The rail's empty state — what `#wikiList` says when no page matches. */
-export const LIST_EMPTY_HTML = '<div class="wiki-conn-empty">No pages match.</div>';
+export const listEmptyHtml = (pages: ListState = "some"): string => `<div class="wiki-conn-empty">${frameWords().noMatch(pages)}</div>`;
 
 /**
  * Compose the rail: the page rows, or the empty state when there are none.
@@ -1248,6 +1250,6 @@ export const LIST_EMPTY_HTML = '<div class="wiki-conn-empty">No pages match.</di
  * the filter. `emptyExtra` rides BELOW that answer and only with it (the
  * retired pages' reveal control).
  */
-export function railListHtml(pagesHtml: string, emptyExtra = ""): string {
-  return pagesHtml || LIST_EMPTY_HTML + emptyExtra;
+export function railListHtml(pagesHtml: string, emptyExtra = "", pages: ListState = "some"): string {
+  return pagesHtml || listEmptyHtml(pages) + emptyExtra;
 }

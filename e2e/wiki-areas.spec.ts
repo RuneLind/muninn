@@ -255,7 +255,7 @@ test("a card opens ?area= with three columns; windows and «Uten meg» change th
   await expect(pane.locator('[data-area-col="wiki"]')).toContainText("Invoice page rewritten");
   await expect(pane.locator('[data-area-col="work"] h2')).toHaveText(`Innsatser i ${WORK}`);
   // Effort states read in English as on the effort page; the pages heading and the chip group's name are Norwegian.
-  await expect.soft(pane.locator('[data-area-col="work"] .wiki-wm-state.wm-state-active').first()).toHaveText("active");
+  await expect.soft(pane.locator('[data-area-col="work"] .wiki-wm-state.wm-state-active').first()).toHaveText("aktiv");
   await expect.soft(pane.locator('[data-area-col="wiki"] h3')).toHaveText(/^Sider \(\d+\)$/);
   await expect.soft(pane.getByRole("group", { name: "Tidsvindu og filter", exact: true })).toHaveCount(1);
   await expect(pane.locator('[data-area-col="jira"] [data-area-epic="DEMO-100"]')).toContainText("Invoice epic");
@@ -793,7 +793,7 @@ test("a page that fails to load from ?area= leaves no area panel beside its erro
   }, FAG);
   await expect(page.locator("#articleWrap > .wiki-empty-state")).toBeVisible();
   await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
-  await expect(conn).toHaveText("Connections unavailable.");
+  await expect(conn).toHaveText("Koblingene kan ikke vises.");
 });
 
 test("a fag page's status line shows its efforts and «I arbeid» with ten issues; keys link to Jira, plain without a URL (P5)", async ({ page }) => {

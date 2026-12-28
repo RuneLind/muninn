@@ -303,7 +303,7 @@ export function threadTouchedHtml(foldKey: string, pages: readonly WikiListing[]
  *  the only keyboard path to Make own thread and Return to its thread. */
 export function threadRowMenuBtnHtml(relPath: string): string {
   return (
-    `<button type="button" class="wiki-series-menu-btn wiki-thread-row-menu" data-thread-row-menu="${esc(relPath)}"` +
+    `<button type="button" lang="en" class="wiki-series-menu-btn wiki-thread-row-menu" data-thread-row-menu="${esc(relPath)}"` +
     ` title="Page menu" aria-label="Page menu" aria-haspopup="menu">⋯</button>`
   );
 }
@@ -486,7 +486,7 @@ export function threadGroupEndHtml(
   const inGroup = `<span class="wiki-sr-only"> in ${esc(name)}</span>`;
   const more =
     hidden > 0
-      ? `<button type="button" class="wiki-thread-more" data-thread-more="${esc(foldKey)}">+ ${hidden} more ${hidden === 1 ? "thread" : "threads"}${inGroup}</button>`
+      ? `<button type="button" lang="en" class="wiki-thread-more" data-thread-more="${esc(foldKey)}">+ ${hidden} more ${hidden === 1 ? "thread" : "threads"}${inGroup}</button>`
       : "";
   let ctx = "";
   if (context.length) {
@@ -505,7 +505,7 @@ export function threadGroupEndHtml(
         ` title="${esc(rest.map(displayTitleOf).join("\n"))}">+${rest.length}<span class="wiki-sr-only"> more shared ${rest.length === 1 ? "page" : "pages"} in ${esc(name)}</span></button>`
       : "";
     ctx =
-      `<div class="wiki-thread-context" data-section="threads" data-thread-group="${esc(foldKey)}">` +
+      `<div lang="en" class="wiki-thread-context" data-section="threads" data-thread-group="${esc(foldKey)}">` +
       `<span class="wiki-thread-touched-label">Shared context:</span> ${links}${tail}</div>`;
   }
   return more + ctx + `</div>`;
