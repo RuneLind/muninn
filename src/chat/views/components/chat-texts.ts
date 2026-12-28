@@ -117,8 +117,16 @@ export const CHAT_TEXTS = {
     nb: "Fikk ikke hentet det som kom mens forbindelsen var nede. Velg samtalen på nytt for å se det.",
   },
   connectorRefused: {
-    en: "The model {0} cannot be used on this instance. Choose another one under Model.",
-    nb: "Modellen {0} kan ikke brukes her. Velg en annen under «Modell».",
+    en: "The model {0} cannot be used here. Choose another model at the top of the list of threads, or start a new thread.",
+    nb: "Modellen {0} kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.",
+  },
+  botModelRefused: {
+    en: "The bot's own model cannot be used here. Choose another model in the chat, at the top of the list of threads.",
+    nb: "Botens vanlige modell kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.",
+  },
+  noModelRuns: {
+    en: "None of the models can be used here. An administrator must fix it.",
+    nb: "Ingen av modellene kan brukes her. En administrator må rette det.",
   },
   connectorOff: { en: "{0} (cannot be used here)", nb: "{0} (kan ikke brukes her)" },
 

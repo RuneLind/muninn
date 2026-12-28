@@ -10,7 +10,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
@@ -24,6 +24,8 @@ import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 const BASE = `http://127.0.0.1:${e2ePort("chat-ordinary-user")}`;
 const NAIS_BASE = `http://127.0.0.1:${e2ePort("chat-ordinary-user/nais")}`;
 const BOT = "e2eordinary";
+/** One whose own model is the CLI, which the shared instance has not. */
+const DEAD_BOT = "e2eordinarydead";
 const USER = "e2e-ordinary";
 const SECRET = "e2e-ordinary-secret-not-real";
 /** A request a proxy passed on is no loopback one, so the server's role for the login holds (auth-zones.spec.ts). */
@@ -40,6 +42,7 @@ async function clean(): Promise<void> {
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
   await sql!`DELETE FROM threads WHERE user_id = ${USER}`;
   await sql!`DELETE FROM users WHERE id = ${USER}`;
+  await sql!`DELETE FROM chat_preferences WHERE user_id = ${USER}`;
   await sql!`DELETE FROM connectors WHERE name IN (${RUNS}, ${CANNOT})`;
 }
 
@@ -50,6 +53,8 @@ test.beforeAll(async () => {
   model = await startSourceModel(e2ePort("chat-ordinary-user/fake"));
   model.rules = [LOANS, ROOMS];
   writeFileSync(path.join(lib.botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
+  cpSync(lib.botDir, path.join(lib.bots, DEAD_BOT), { recursive: true });
+  writeFileSync(path.join(lib.bots, DEAD_BOT, "config.json"), JSON.stringify({ connector: "claude-cli" }));
   sql = postgres(TEST_DB, { max: 2 });
   await clean();
   await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'Kari Nordmann', 'Kari Nordmann', 'web')`;
@@ -76,7 +81,7 @@ test.beforeAll(async () => {
   await Promise.all([
     boot(BASE, {}),
     boot(NAIS_BASE, {
-      MUNINN_PROFILE: "nais", MUNINN_AUTH: "local", MUNINN_LOCAL_TOKEN: SECRET, MUNINN_LOCAL_USER: USER, MUNINN_LOCAL_NAME: "Kari Nordmann",
+      JIRA_BOT: BOT, MUNINN_PROFILE: "nais", MUNINN_AUTH: "local", MUNINN_LOCAL_TOKEN: SECRET, MUNINN_LOCAL_USER: USER, MUNINN_LOCAL_NAME: "Kari Nordmann",
       MUNINN_LOCAL_ROLE: "admin", MUNINN_ADMIN_IDENTS: "X100099", MUNINN_ALLOWED_ORIGINS: NAIS_BASE,
     }),
   ]);
@@ -87,6 +92,7 @@ test.afterEach(async () => {
   model!.fail = null;
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
   await sql!`DELETE FROM threads WHERE user_id = ${USER}`;
+  await sql!`DELETE FROM chat_preferences WHERE user_id = ${USER}`;
 });
 
 test.afterAll(async () => {
@@ -100,18 +106,24 @@ test.afterAll(async () => {
   }
 });
 
-const newThread = async (name: string, connector: string | null = null) =>
+const newThread = async (name: string, connector: string | null = null, bot = BOT) =>
   (await sql!<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name, connector_id)
-    VALUES (${USER}, ${BOT}, ${name}, (SELECT id FROM connectors WHERE name = ${connector})) RETURNING id`)[0]!.id;
-async function open(page: Page, threadId: string, base = NAIS_BASE): Promise<void> {
+    VALUES (${USER}, ${bot}, ${name}, (SELECT id FROM connectors WHERE name = ${connector})) RETURNING id`)[0]!.id;
+async function open(page: Page, threadId: string, base = NAIS_BASE, bot = BOT): Promise<void> {
   // «Skip extractions» is ticked: the memory readings would call the developer's own Haiku.
   await page.addInitScript(() => localStorage.setItem("muninn-skip-extractions", "1"));
-  await page.goto(`${base}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
+  await page.goto(`${base}/chat?bot=${bot}&user=${USER}&thread=${threadId}`);
   await expect(page.locator("#chatInput")).toBeEnabled();
 }
 async function ask(page: Page, question: string): Promise<void> {
   await page.locator("#chatInput").fill(question);
   await page.locator("#chatInput").press("Enter");
+}
+/** Chosen, and stored for the thread: a message sent before that still meets the old one. */
+async function choose(page: Page, model: string | { label: string }): Promise<void> {
+  const stored = page.waitForResponse((r) => r.request().method() === "PATCH");
+  await page.locator("#connectorDropdown").selectOption(model);
+  await stored;
 }
 const models = (page: Page) => page.locator("#connectorDropdown option");
 /** The panel's tabs and boxes, the strip and the phase: what only an admin has. */
@@ -172,11 +184,81 @@ test("a thread that has the model from before says it cannot be used, and gives 
   await open(page, await newThread("fra før", CANNOT));
   await expect(page.locator("#connectorDropdown option:checked")).toHaveText(`${CANNOT} (kan ikke brukes her)`);
   await ask(page, "Hvor lenge?");
-  await expect(page.locator("#chatRefusal")).toHaveText(`Modellen ${CANNOT} kan ikke brukes her. Velg en annen under «Modell».`);
+  await expect(page.locator("#chatRefusal")).toHaveText(`Modellen ${CANNOT} kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.`);
   await expect(page.locator("#chatInput")).toHaveValue("Hvor lenge?");
-  await page.locator("#connectorDropdown").selectOption({ label: RUNS });
+  await choose(page, { label: RUNS });
   await ask(page, ROOMS.question);
   await expect(page.locator(".msg-bot")).toContainText("A room is free");
+});
+
+for (const width of [390, 1280]) {
+  test.describe(`at ${width} px, with no model listed`, () => {
+    test.use({ viewport: { width, height: 844 } });
+    for (const way of ["the bot's own in the menu", "a new conversation"]) {
+      test(`the refusal's way out works: ${way}`, async ({ page }) => {
+        await page.route("**/chat/bots", async (r) => {
+          const response = await r.fetch();
+          await r.fulfill({ response, json: { ...(await response.json()), connectors: [] } });
+        });
+        await open(page, await newThread("fra før", CANNOT));
+        await ask(page, ROOMS.question);
+        await expect(page.locator("#chatRefusal")).toHaveText(`Modellen ${CANNOT} kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.`);
+        if (width < 800) await page.locator("#threadsBtn").click();
+        if (way === "a new conversation") {
+          await page.getByRole("button", { name: "+ Ny samtale" }).click();
+          await page.getByLabel("Navn *").fill("ny");
+          await page.getByRole("button", { name: "Lag samtale" }).click();
+          await expect(page.locator("#chatHeader .chat-title")).toContainText("ny");
+          await page.locator("#chatInput").fill(ROOMS.question);
+        } else {
+          await expect(page.locator("#connectorDropdown")).toBeInViewport({ ratio: 1 });
+          await choose(page, "");
+          if (width < 800) await page.locator(".sim-sidebar .drawer-shut").click();
+        }
+        await page.locator("#chatInput").press("Enter");
+        await expect(page.locator(".msg-bot")).toContainText("A room is free");
+      });
+    }
+  });
+}
+
+test("a bot whose own model cannot run: it cannot be chosen, and another model answers", async ({ page }) => {
+  await open(page, await newThread("main", null, DEAD_BOT), NAIS_BASE, DEAD_BOT);
+  await expect(page.locator("#connectorDropdown option:checked")).toHaveText("Botens vanlige modell (kan ikke brukes her)");
+  await expect(page.locator("#connectorDropdown option:checked")).toBeDisabled();
+  await ask(page, ROOMS.question);
+  await expect(page.locator("#chatRefusal")).toHaveText("Botens vanlige modell kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
+  // A new conversation starts on one that runs.
+  await page.getByRole("button", { name: "+ Ny samtale" }).click();
+  await expect(page.locator("#threadModalConnector option:checked")).toBeEnabled();
+  await expect(page.locator('#threadModalConnector option[value=""]')).toBeDisabled();
+  await page.getByRole("button", { name: "Avbryt" }).click();
+  await choose(page, { label: RUNS });
+  await page.locator("#chatInput").press("Enter");
+  await expect(page.locator(".msg-bot")).toContainText("A room is free");
+});
+
+test("a choice kept in the browser that cannot run is forgotten, and not sent again", async ({ page }) => {
+  await open(page, await newThread("main"));
+  const [row] = await sql!`SELECT id FROM connectors WHERE name = ${CANNOT}`;
+  await page.evaluate(([key, id]) => localStorage.setItem(key!, id!), [`muninn-connector-${BOT}`, row!.id as string]);
+  const refused: string[] = [];
+  page.on("response", (r) => void (r.status() === 400 && refused.push(r.url())));
+  await page.reload();
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  expect(await page.evaluate((key) => localStorage.getItem(key), `muninn-connector-${BOT}`)).toBeNull();
+  expect(refused).toEqual([]);
+});
+
+test("a Jira draft in a thread whose model cannot run: its window says why, and nothing is stored", async ({ page }) => {
+  const thread = await newThread("fra før", CANNOT);
+  await sql!`INSERT INTO messages (user_id, bot_name, thread_id, role, content, platform) VALUES (${USER}, ${BOT}, ${thread}, 'assistant', 'A room is free.', 'web')`;
+  await open(page, thread);
+  await page.locator(".msg-bot").hover();
+  await page.getByRole("button", { name: "Lag Jira-sak" }).click();
+  await page.getByRole("button", { name: "Lag utkast" }).click();
+  await expect(page.locator(".je-msg-err")).toHaveText(`Modellen ${CANNOT} kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.`);
+  expect((await sql!`SELECT (SELECT count(*)::int FROM messages WHERE thread_id = ${thread}) AS said, (SELECT count(*)::int FROM jira_drafts WHERE thread_id = ${thread}) AS drafts`)[0]).toEqual({ said: 1, drafts: 0 });
 });
 
 test("a turn that failed says so in Norwegian", async ({ page }) => {

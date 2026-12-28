@@ -49,7 +49,7 @@
 
 - `processChatMessage()` is the bridge between chat and the core AI pipeline.
 - Creates `say`, `setStatus`, `onTextDelta`, `onIntent`, `onToolStatus` callbacks that write to ChatState.
-- Connector resolution priority: thread connector > inline override > bot config.json. One that cannot run on the instance is refused (`connectorCanRun`).
+- Connector resolution priority: thread connector > inline override > bot config.json. One that cannot run on the instance is refused (`connector-refusal.ts`): a route that starts a chat turn calls `refuseTurn` before it stores anything.
 - All web chat messages are stored with platform `"web"` regardless of original conversation type.
 - For Slack conversations, gathers last 15 messages as channel context and provides `postToChannel` callback.
 

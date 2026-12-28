@@ -7,7 +7,7 @@ import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { connectorCanRun } from "../ai/connector-availability.ts";
-import { chatText } from "./views/components/chat-texts.ts";
+import { botConnectorRuns, refuseConnector, refuseTurn } from "./connector-refusal.ts";
 import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { startThreadName } from "./views/components/start-question.ts";
@@ -130,12 +130,6 @@ async function wikiThreadRead(
   };
 }
 
-/** The refusal of a connector this instance cannot run, or null. The page shows `error` as it is. */
-function refuseConnector(c: Context, connector: Pick<Connector, "name" | "connectorType"> | null): Response | null {
-  if (!connector || connectorCanRun(connector.connectorType)) return null;
-  return c.json({ error: chatText("connectorRefused", connector.name), code: "connector_unavailable" }, 400);
-}
-
 /**
  * Creates the chat Hono sub-router.
  * Mounted at /chat on the main dashboard server.
@@ -169,6 +163,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const bots = botConfigs.map((b) => ({
       name: b.name,
       ...(plain ? {} : { dir: b.dir, connector: b.connector ?? "claude-cli", baseUrl: b.baseUrl ?? null }),
+      ...(botConnectorRuns(b) ? {} : { connectorOff: true }),
       hasTelegram: !!b.telegramBotToken,
       hasSlack: !!b.slackBotToken,
       model: b.model ?? null,
@@ -188,11 +183,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
     }));
     let connectors: Partial<Connector>[] = [];
+    let connectorsUnread = false;
     try {
       connectors = (await listConnectors())
         .filter((x) => connectorCanRun(x.connectorType))
         .map((x) => (plain ? { id: x.id, name: x.name, model: x.model } : x));
     } catch (err) {
+      connectorsUnread = true;  // or the page takes a model that runs for one that is gone
       log.warn("Failed to load connectors: {error}", { error: loggedError(err) });
     }
     // Which of these bots the Jira composer drafts on — the ONE thing the page
@@ -208,7 +205,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // resolves over the live `discoverAllBots()`. Two lookups for one answer is
     // the same class of drift this field exists to remove one layer up.
     const jiraBot = resolveJiraBotLive()?.name ?? null;
-    return c.json({ bots, connectors, jiraBot });
+    return c.json({ bots, connectors, ...(connectorsUnread ? { connectorsUnread } : {}), jiraBot });
   });
 
   /**
@@ -839,6 +836,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       });
       // One picked before this instance stopped running it is dropped: the bot's own answers.
       const connectorId = picked && connectorCanRun(picked.connectorType) ? picked.id : undefined;
+      const refusedModel = connectorId ? null : await refuseTurn(c, bot, null);
+      if (refusedModel) return refusedModel;
       threadId = (await createThread(user.id, bot.name, startThreadName(), undefined, connectorId)).id;
       const { id } = await chatState.findOrCreateBotConversation({ botName: bot.name, userId: user.id, username: user.name });
       const { stored } = await startTurn(c, bot, id, { text, threadId }, await threadConnectorOf(threadId));
@@ -924,7 +923,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
     // A thread can have one from before: say so, where the turn would fail with «Something went wrong».
     const threadConnector = await threadConnectorOf(body.threadId);
-    const refusedConnector = refuseConnector(c, threadConnector ?? (connectorOverride ? { name: connectorOverride, connectorType: connectorOverride } : null));
+    const refusedConnector = await refuseTurn(c, bot, threadConnector ?? (connectorOverride ? { name: connectorOverride, connectorType: connectorOverride } : null));
     if (refusedConnector) return refusedConnector;
 
     // Phase 5: advance the dev_run's research_stage from the analysis-phase

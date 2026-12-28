@@ -556,6 +556,7 @@ const chatScript = (plain: boolean) => `
       if (!answer.ok || !Array.isArray(res.bots)) throw new Error('bots ' + answer.status);
       bots = res.bots;
       connectors = res.connectors || [];
+      connectorsUnread = !!res.connectorsUnread;
       // The Jira composer's bot, resolved server-side. Null on an install where
       // JIRA_BOT names no discovered bot — the control then never renders.
       jiraBotName = typeof res.jiraBot === 'string' ? res.jiraBot : null;

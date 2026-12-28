@@ -532,6 +532,7 @@ test.each<[string, typeof taken, Line]>([
   ["503, the scanner cannot run and gives an empty text", fail(503, { code: "scanner_unavailable", error: "" }), NOT_SENT],
   ["404, the bot is not here", fail(404, { code: "no_bot", error: "Bot not found" }), ["Spørsmålet ble ikke sendt: boten er ikke her.", "The question was not sent: the bot is not here."]],
   ["409, the bot has no user", fail(409, { code: "no_user" }), ["Spørsmålet ble ikke sendt: boten har ingen bruker her.", "The question was not sent: the bot has no user here."]],
+  ["400, the bot's model cannot run", fail(400, { code: "connector_unavailable", error: "x" }), ["Spørsmålet ble ikke sendt: botens modell kan ikke brukes her. Velg en annen i chatten, eller si fra til en administrator.", "The question was not sent: the bot's model cannot be used here. Choose another one in the chat, or tell an administrator."]],
   ["503, it could not be stored", fail(503, { code: "not_sent", error: "The question was not sent." }), NOT_SENT],
   ["500 without a code", fail(500), UNSURE],
   ["500 as a page", fail(500, "Internal Server Error"), UNSURE],

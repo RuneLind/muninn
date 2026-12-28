@@ -1,4 +1,5 @@
 import { test, expect, describe } from "bun:test";
+import { Window } from "happy-dom";
 import { renderChatPage } from "../page.ts";
 import { connectorSelectorScript } from "./connector-selector.ts";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
@@ -454,5 +455,89 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     expect(gone.made.active()).toBe("M1");
     expect(gone.sends).toEqual([]);
     expect(gone.patches).toEqual([]);
+  });
+});
+
+/** The menu's code over a real `<select>`, in a document of its own. */
+function menu(opts: { listed?: string[]; unread?: boolean; botOff?: boolean; threadHas?: string; kept?: string }) {
+  const { document } = new Window();
+  document.body.innerHTML = '<div id="connectorSelector" style="display:none"><select id="connectorDropdown"></select></div>';
+  const calls: string[] = [];
+  const kept = new Map(opts.kept ? [["muninn-connector-ola", opts.kept]] : []);
+  const ctx = {
+    document, kept,
+    localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) },
+    connectors: (opts.listed ?? []).map((id) => ({ id, name: `the ${id}` })),
+    bot: { name: "ola", ...(opts.botOff ? { connectorOff: true } : {}) },
+    threads: [{ id: "T1", connectorId: opts.threadHas ?? null, connectorName: opts.threadHas ? `the ${opts.threadHas}` : null }],
+    fetch: async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method) calls.push(`${init.method} ${init.body}`);
+      return { ok: true, status: 200, json: async () => ({ connectorId: null }) };
+    },
+  };
+  const made = new Function("ctx", `
+    var document = ctx.document, localStorage = ctx.localStorage, authedFetch = ctx.fetch, connectors = ctx.connectors, threads = ctx.threads;
+    var selectedBot = 'ola', selectedUserId = 'u1', activeThreadId = 'T1', threadPickGen = 0;
+    function getBotInfo() { return ctx.bot; } function escapeHtml(s) { return s; } function isWikiThread() { return false; }
+    function renderThreadList() {} function updateInspector() {} function setLinkNotice() {}
+    ${connectorSelectorScript()}
+    connectorsUnread = ${!!opts.unread};
+    return { open: async function() { await populateConnectorDropdown(); syncConnectorDropdown(); }, sync: syncConnectorDropdown };`)(ctx) as { open(): Promise<void>; sync(): void };
+  const select = document.getElementById("connectorDropdown") as unknown as HTMLSelectElement;
+  return {
+    ...made, calls, kept, threads: ctx.threads,
+    /** Each choice; `-` in front of one that cannot be made, `*` at the one that shows. */
+    shows: () => ((document.getElementById("connectorSelector") as unknown as HTMLElement).style.display === "none" ? null : [...select.options].map((o) => `${o.disabled ? "-" : ""}${o.textContent}${o.value === select.value ? "*" : ""}`)),
+    pick: async (value: string) => {
+      select.value = value;
+      select.dispatchEvent(new (document.defaultView as unknown as { Event: typeof Event }).Event("change"));
+      await Bun.sleep(0);
+    },
+  };
+}
+
+describe("a model that cannot be used", () => {
+  test("in the open thread: the menu is there with the bot's own, also when no other is listed", async () => {
+    const m = menu({ threadHas: "dead" });
+    await m.open();
+    expect(m.shows()).toEqual(["Bot default", "-the dead (cannot be used here)*"]);
+    await m.pick("");
+    expect(m.calls).toContain('PATCH {"connectorId":null}');
+    m.sync();
+    expect(m.shows()).toBeNull();  // nothing left to choose between
+  });
+
+  test("beside the listed ones, and once however often the thread is opened", async () => {
+    const m = menu({ listed: ["a"], threadHas: "dead" });
+    await m.open();
+    m.sync();
+    expect(m.shows()).toEqual(["Bot default", "the a", "-the dead (cannot be used here)*"]);
+  });
+
+  test("a list that could not be read says nothing of the thread's own", async () => {
+    const m = menu({ unread: true, threadHas: "b" });
+    await m.open();
+    expect(m.shows()).toEqual(["Bot default", "the b*"]);
+  });
+
+  test("the bot's own is shown and cannot be chosen; with no other there is no menu", async () => {
+    const m = menu({ listed: ["a"], botOff: true });
+    await m.open();
+    m.sync();
+    expect(m.shows()).toEqual(["-Bot default (cannot be used here)*", "the a"]);
+    const none = menu({ botOff: true, threadHas: "dead" });
+    await none.open();
+    expect(none.shows()).toBeNull();
+  });
+
+  test.each([
+    ["is no longer listed: forgotten, and not sent", { listed: ["a"], kept: "dead" }, undefined, []],
+    ["none is listed: forgotten", { kept: "dead" }, undefined, []],
+    ["runs: kept, sent and chosen", { listed: ["a"], kept: "a" }, "a", ['PUT {"connectorId":"a"}']],
+    ["the list could not be read: kept", { unread: true, kept: "a" }, "a", []],
+  ])("the choice kept in the browser %s", async (_, opts, left, calls) => {
+    const m = menu(opts);
+    await m.open();
+    expect([m.kept.get("muninn-connector-ola"), m.calls]).toEqual([left, calls] as never);
   });
 });

@@ -2,12 +2,13 @@
  * A connector the instance cannot run: left out of the page's menu, refused by the routes that store a
  * choice, and a thread that has one from before says so. And what the chat routes tell a role `user`.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import { getChatPreferences } from "../db/chat-preferences.ts";
 import { getDb } from "../db/client.ts";
+import * as connectors from "../db/connectors.ts";
 import { createThread, getThreadById } from "../db/threads.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { createChatRoutes } from "./routes.ts";
@@ -39,19 +40,19 @@ beforeEach(async () => {
 afterEach(() => env(before));
 
 const bot = { name: BOT, dir: "/somewhere/ivar", persona: "", connector: "openai-compat", baseUrl: "http://127.0.0.1:1/v1", model: "m", prompts: {} } as unknown as BotConfig;
-function app(role: "user" | "admin" | null) {
+function app(role: "user" | "admin" | null, b: BotConfig = bot) {
   const a = new Hono();
   if (role) a.use("*", async (c, next) => {
     c.set("identity", { userId: USER, displayName: "Kari", navIdent: null, oid: "o", provider: "entra", expiresAt: null });
     c.set("role", role);
     await next();
   });
-  return a.route("/chat", createChatRoutes([bot], { profile: "nais" } as unknown as Config, {}));
+  return a.route("/chat", createChatRoutes([b], { profile: "nais" } as unknown as Config, {}));
 }
-const send = (role: "user" | "admin" | null, method: string, path: string, body: object) =>
-  app(role).request(`/chat/${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-const listed = async (role: "user" | "admin" | null) =>
-  (await (await app(role).request("/chat/bots")).json()) as { bots: Record<string, unknown>[]; connectors: Record<string, unknown>[] };
+const send = (role: "user" | "admin" | null, method: string, path: string, body: object, b?: BotConfig) =>
+  app(role, b).request(`/chat/${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const listed = async (role: "user" | "admin" | null, b?: BotConfig) =>
+  (await (await app(role, b).request("/chat/bots")).json()) as { connectorsUnread?: boolean; bots: Record<string, unknown>[]; connectors: Record<string, unknown>[] };
 const names = async (role: "user" | "admin" | null) => (await listed(role)).connectors.map((c) => c.name);
 
 describe("the menu", () => {
@@ -76,7 +77,7 @@ describe("the menu", () => {
   });
 });
 
-const NO = { error: "Modellen the copilot-sdk kan ikke brukes her. Velg en annen under «Modell».", code: "connector_unavailable" };
+const NO = { error: "Modellen the copilot-sdk kan ikke brukes her. Velg en annen modell øverst i listen over samtaler, eller start en ny samtale.", code: "connector_unavailable" };
 
 describe("a connector that cannot run", () => {
   const refused = async (res: Response) => expect([res.status, await res.json()]).toEqual([400, NO]);
@@ -106,6 +107,55 @@ describe("a connector that cannot run", () => {
     const { id } = await createThread(USER, BOT, "loans");
     for (const t of ["claude-cli", "copilot-sdk"] as const) expect((await send(null, "PATCH", `threads/${id}/connector`, { connectorId: ids[t] })).status).toBe(200);
   });
+});
+
+describe("a bot whose own model cannot run", () => {
+  const dead = { ...bot, connector: "claude-cli" } as BotConfig;
+  const says = (error: string) => [400, { error, code: "connector_unavailable" }];
+  const OTHERS = says("Botens vanlige modell kan ikke brukes her. Velg en annen modell i chatten, øverst i listen over samtaler.");
+  const NONE = says("Ingen av modellene kan brukes her. En administrator må rette det.");
+  const message = async (threadId: string) => {
+    const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER });
+    const res = await send("user", "POST", `conversations/${conv.id}/messages`, { text: "Hei", threadId }, dead);
+    return [res.status, await res.json()];
+  };
+  const noOtherRuns = () => getDb()`DELETE FROM connectors WHERE connector_type = 'openai-compat'`;
+
+  test("refuses the message before it is stored, and says who can do something", async () => {
+    const { id } = await createThread(USER, BOT, "loans");
+    expect(await message(id)).toEqual(OTHERS);
+    await noOtherRuns();
+    const unread = spyOn(connectors, "listConnectors").mockRejectedValue(new Error("no such table"));
+    expect(await message(id)).toEqual(OTHERS);
+    unread.mockRestore();
+    expect(await message(id)).toEqual(NONE);
+    const { id: old } = await createThread(USER, BOT, "old", undefined, ids["copilot-sdk"]);
+    expect(await message(old)).toEqual(NONE);
+    expect(await getDb()`SELECT id FROM messages`).toHaveLength(0);
+  });
+
+  test("refuses a question from a wiki's first page, and makes no conversation", async () => {
+    const res = await send("user", "POST", "questions", { bot: BOT, text: "Hei?" }, dead);
+    expect([res.status, await res.json()]).toEqual(OTHERS);
+    expect(await getDb()`SELECT id FROM threads`).toHaveLength(0);
+  });
+
+  test("is marked in the list the page reads, for role `user` too", async () => {
+    for (const role of ["user", "admin"] as const) {
+      expect((await listed(role, dead)).bots[0]!.connectorOff).toBe(true);
+      expect("connectorOff" in (await listed(role)).bots[0]!).toBe(false);
+    }
+  });
+});
+
+test("a list of models that could not be read is not told as an empty one", async () => {
+  expect("connectorsUnread" in (await listed("user"))).toBe(false);
+  const read = spyOn(connectors, "listConnectors").mockRejectedValue(new Error("no such table"));
+  try {
+    expect(await listed("user")).toMatchObject({ connectors: [], connectorsUnread: true });
+  } finally {
+    read.mockRestore();
+  }
 });
 
 test("role `user` gets no trace with a message, and no waterfall on the page's stream", async () => {

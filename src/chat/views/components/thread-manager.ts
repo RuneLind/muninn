@@ -98,7 +98,8 @@ export function threadManagerScript(): string {
     threadModalName.value = '';
     threadModalDesc.value = '';
     // Populate connector dropdown
-    threadModalConnector.innerHTML = '<option value="">' + ${say("botDefault")} + '</option>';
+    var ownOff = botModelOff();
+    threadModalConnector.innerHTML = '<option value=""' + (ownOff ? ' disabled' : '') + '>' + (ownOff ? ${say("connectorOff", say("botDefault"))} : ${say("botDefault")}) + '</option>';
     connectors.forEach(function(c) {
       var label = c.name;
       if (c.model) label += ' (' + c.model + ')';
@@ -108,7 +109,7 @@ export function threadManagerScript(): string {
       threadModalConnector.appendChild(opt);
     });
     // Pre-fill from sidebar connector selection
-    threadModalConnector.value = selectedConnectorId;
+    threadModalConnector.value = selectedConnectorId || (ownOff && connectors.length ? connectors[0].id : '');
     threadModalConnector.dispatchEvent(new Event('change'));
     threadModal.classList.add('visible');
     threadModalName.focus();

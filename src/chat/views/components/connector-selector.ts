@@ -14,6 +14,9 @@ export function connectorSelectorScript(): string {
   var connectorDropdown = document.getElementById('connectorDropdown');
   var connectorSelector = document.getElementById('connectorSelector');
   var selectedConnectorId = '';  // '' = bot default
+  var connectorsUnread = false;  // the server could not read the list: \`connectors\` says nothing then
+
+  function botModelOff() { return !!(getBotInfo() || {}).connectorOff; }
 
   // Sync preferred connector to DB so extensions (Jira plugin) and page reloads get the same selection
   function syncPreferredConnector(userId, botName, connectorId) {
@@ -46,7 +49,8 @@ export function connectorSelectorScript(): string {
       if (bot.model) dl += ' \\u00b7 ' + bot.model;
       defaultLabel = dl;
     }
-    connectorDropdown.innerHTML = '<option value="">' + escapeHtml(defaultLabel) + '</option>';
+    if (botModelOff()) defaultLabel = ${say("connectorOff", "defaultLabel")};
+    connectorDropdown.innerHTML = '<option value=""' + (botModelOff() ? ' disabled' : '') + '>' + escapeHtml(defaultLabel) + '</option>';
     connectors.forEach(function(c) { addConnectorOption(c.id, c.name); });
     connectorSelector.style.display = connectors.length > 0 ? '' : 'none';
 
@@ -66,9 +70,13 @@ export function connectorSelectorScript(): string {
     selectedConnectorId = preferred;
     // Fall back to localStorage if DB has no preference yet, and migrate to DB
     if (!selectedConnectorId) {
-      try { selectedConnectorId = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
-      if (selectedConnectorId) {
-        syncPreferredConnector(selectedUserId, selectedBot, selectedConnectorId);
+      var kept = '';
+      try { kept = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
+      if (connectors.some(function(c) { return c.id === kept; })) {
+        selectedConnectorId = kept;
+        syncPreferredConnector(selectedUserId, selectedBot, kept);
+      } else if (kept && !connectorsUnread) {  // it cannot run here, or is gone
+        try { localStorage.removeItem(connectorStorageKey()); } catch {}
       }
     }
     connectorDropdown.value = selectedConnectorId;
@@ -172,26 +180,32 @@ export function connectorSelectorScript(): string {
   });
 
   function syncConnectorDropdown() {
-    var wiki = isWikiThread(activeThreadId);
-    connectorSelector.style.display = connectors.length > 0 && !wiki ? '' : 'none';
-    if (!connectors.length || wiki) return;
+    connectorSelector.style.display = 'none';
+    if (isWikiThread(activeThreadId)) return;
 
     // If active thread has its own connector, show that; otherwise show the sidebar selection
-    connectorDropdown.querySelectorAll('option[disabled]').forEach(function(o) { o.remove(); });
+    connectorDropdown.querySelectorAll('option[data-thread]').forEach(function(o) { o.remove(); });
     var threadConnId = '';
+    var unlisted = false;
     if (activeThreadId) {
       for (var i = 0; i < threads.length; i++) {
         if (threads[i].id === activeThreadId && threads[i].connectorId) {
           threadConnId = threads[i].connectorId;
           // One the instance cannot run is not in the menu (/chat/bots), and a thread can still have it.
-          if (!connectors.some(function(c) { return c.id === threadConnId; })) {
-            addConnectorOption(threadConnId, ${say("connectorOff", "threads[i].connectorName || '?'")}).disabled = true;
+          unlisted = !connectors.some(function(c) { return c.id === threadConnId; });
+          if (unlisted) {
+            var name = threads[i].connectorName || '?';
+            var opt = addConnectorOption(threadConnId, connectorsUnread ? name : ${say("connectorOff", "name")});
+            opt.disabled = !connectorsUnread;
+            opt.setAttribute('data-thread', '');
           }
           break;
         }
       }
     }
 
+    // There while something else can be chosen: with none listed, the bot's own is the way out.
+    if (connectors.length || (unlisted && !botModelOff())) connectorSelector.style.display = '';
     if (threadConnId) {
       connectorDropdown.value = threadConnId;
     } else {

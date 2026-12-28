@@ -2778,6 +2778,19 @@ describe("POST /api/wiki/ask/chat", () => {
     expect(created).toHaveLength(0);
   });
 
+  test("a connector that cannot run on this instance 400s, and no thread is made", async () => {
+    const prev = process.env.MUNINN_PROFILE;
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      const res = await post(askBody({ connectorId: CLI_CONNECTOR_UUID }));
+      expect([res.status, ((await res.json()) as { code?: string }).code]).toEqual([400, "connector_unavailable"]);
+      expect(created).toHaveLength(0);
+    } finally {
+      if (prev === undefined) delete process.env.MUNINN_PROFILE;
+      else process.env.MUNINN_PROFILE = prev;
+    }
+  });
+
   test("the posted connectorId ARRIVES at createThread", async () => {
     // A 200 proves nothing here: the whole point of the picker is that the thread
     // is born on the chosen model, and the seam is where that can silently drop.

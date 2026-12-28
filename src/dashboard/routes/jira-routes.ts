@@ -77,6 +77,7 @@ import {
   listJiraDraftsForThread,
   saveJiraDraft,
 } from "../../db/jira-drafts.ts";
+import { getConnector } from "../../db/connectors.ts";
 import { getThreadById } from "../../db/threads.ts";
 import {
   acquireJiraFlight,
@@ -85,6 +86,7 @@ import {
 } from "./jira-flight.ts";
 import { runJiraThreadDraft, type JiraThreadTurnRunner } from "./jira-thread-run.ts";
 import { threadDraftTurnText, threadSeedLine } from "../../jira/thread-draft.ts";
+import { refuseTurn } from "../../chat/connector-refusal.ts";
 import { refuseTypedText } from "../../chat/input-scan.ts";
 import { getLog } from "../../logging.ts";
 import { loggedError } from "../../observability/logged-error.ts";
@@ -449,6 +451,9 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
           400,
         );
       }
+
+      const refusedModel = await refuseTurn(c, bot, thread.connectorId ? await getConnector(thread.connectorId) : null);
+      if (refusedModel) return refusedModel;
 
       // The steer as typed, then the one line it is stored as: joined lines can
       // make a number no typed line holds.
