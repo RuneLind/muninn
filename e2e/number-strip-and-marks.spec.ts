@@ -817,7 +817,7 @@ const POINTED: [url: string, control: string, open?: (page: Page) => Promise<unk
 ];
 
 test("words can be read under the pointer, on a row that is open or chosen, and as the hint of an empty field", async ({ page }) => {
-  const instance = { name: "quay", displayName: "Quay", projectPath: "/srv/quay", port: 9121, botName: "harbour" }, benchmark = benchmarkPages();
+  const instance = { name: "quay", displayName: "Quay", projectPath: "/srv/quay", port: 7, botName: "harbour" }, benchmark = benchmarkPages();
   await serve(page, {
     "/api/mcp/config": { mcpServers: { quay: {}, mole: {} } },
     "/api/serena/instances": { instances: [{ ...instance, status: "running" }, { ...instance, name: "mole", status: "stopped" }] },
