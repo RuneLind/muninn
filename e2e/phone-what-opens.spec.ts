@@ -7,7 +7,7 @@
  * On the shared server, with made-up answers and long values (`phone-fixture.ts`).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { ADDRESS, LONG_TOOL, NOW, cut, id, missing, openRun, over, serve, shelf, size, step, wheel, words } from "./phone-fixture.ts";
+import { ADDRESS, LONG_TOOL, NOW, WORD, cut, id, missing, openRun, over, serve, shelf, size, step, wheel, words } from "./phone-fixture.ts";
 
 test.beforeEach(async ({ page }) => { await serve(page); });
 
@@ -411,6 +411,7 @@ test("Graph is as large as its place, also when the phone is turned, and its las
 
 test("Graph's controls are folded on an upright phone, or they lie over its nodes, and say what is chosen; on a wide screen they are open", async ({ page }) => {
   await size(page, 390);
+  await serve(page, { "/api/graph/collections": { collections: [{ name: "harbour" }, { name: "wiki" }] } });
   await page.goto("/graph?collection=harbour");
   await expect(page.locator(".cat-chip")).toHaveCount(11);
   // A hundred places where the graph puts its nodes: it keeps 60 px free at each side.
@@ -432,10 +433,36 @@ test("Graph's controls are folded on an upright phone, or they lie over its node
   await says("Controls · harbour · filtered");
   await page.keyboard.press("Escape"); // It empties the search, also when that is folded away.
   await says("Controls · harbour");
-  await size(page, 1280);
-  await page.reload();
-  await expect(page.locator(".cat-chip").first()).toBeVisible();
-  await says("Controls");
+  await button.click();
+  await page.locator("#search-input").fill("  ");
+  await button.click();
+  await says("Controls · harbour");
+  for (const [width, what] of [[700, "Controls · harbour"], [701, "Controls"], [1280, "Controls"]] as const) {
+    await size(page, width);
+    await page.reload();
+    await expect(page.locator(".cat-chip").first()).toBeAttached();
+    await says(what);
+  }
+  // Only a wiki has two kinds of line.
+  await page.goto("/graph?collection=wiki");
+  await page.locator("#edge-similarity").click();
+  await button.click();
+  await says("Controls · wiki · filtered");
+});
+
+test("Graph's folded controls are as wide as their words, a long name breaks 16 px from the edge, and one who comes by Tab sees the ring whole", async ({ page }) => {
+  await serve(page, { "/api/graph/collections": { collections: [{ name: "harbour" }, { name: WORD }, { name: WORD + WORD }] } });
+  const box = page.locator("#graph-controls");
+  // Up to 700 px the page itself lets a word break.
+  for (const [name, wide, width] of [[WORD + WORD, true, 701], ["harbour", false, 320], [WORD, true, 320]] as const) {
+    await size(page, width);
+    await page.goto(`/graph?collection=${name}`);
+    await expect(page.locator("#controls-say")).toHaveText(`· ${name}`);
+    await box.evaluate((e: HTMLDetailsElement) => { e.open = false; });
+    expect(await box.evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left === 16, right: innerWidth - r.right, fits: e.scrollWidth <= e.clientWidth }; }), name).toEqual({ left: wide, right: 16, fits: true });
+  }
+  await page.locator("#graph-controls > summary").press("Shift");
+  expect(await page.locator("#graph-controls > summary").evaluate((e) => { const s = getComputedStyle(e); return s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) + Number.parseFloat(s.outlineOffset) <= 0; }), "the ring is inside the box that would cut it").toBe(true);
 });
 
 test("the dialog for a connector is no higher than a phone: its × and «Save» are in sight, and its fields scroll", async ({ page }) => {
@@ -449,6 +476,7 @@ test("the dialog for a connector is no higher than a phone: its × and «Save» 
     for (const part of [".connector-modal-close", ".connector-modal-header h3", ".connector-modal-body label", ".connector-modal-footer .primary"]) expect(await inSight(page, part), `${at}: ${part}`).toBe(true);
     // From the second time on it was closed at its end.
     expect(await body.evaluate((e: HTMLElement) => ({ from: e.scrollTop, scrolls: e.scrollHeight > e.clientHeight, whole: e.offsetWidth === e.parentElement!.clientWidth })), at).toEqual({ from: 0, scrolls, whole: true });
+    expect(await page.locator(".connector-modal").evaluate((e) => { const r = e.getBoundingClientRect(); return Math.min(r.top, innerHeight - r.bottom); }), `${at}: to the screen's edge`).toBeGreaterThanOrEqual(12);
     await last.focus();
     expect(await last.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.top + 1, r.bottom - 1].every((y) => document.elementFromPoint(r.left + 9, y) === e); }), `${at}: the last field`).toBe(true);
     await page.locator(".connector-modal-close").click();

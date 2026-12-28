@@ -11,7 +11,7 @@
  */
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { backlogInspectorHtml } from "../src/dashboard/views/components/wiki-gardener-strip.ts";
-import { DAY, MESSAGE, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, trace, unseen, words } from "./phone-fixture.ts";
+import { ADDRESS, DAY, MESSAGE, TIGHT, TITLE, WORD, WORDS, cut, drawnPages, events, finished, id, kinds, missing, over, serve, shelf, size, step, told, trace, unseen, words } from "./phone-fixture.ts";
 
 let drawn: Record<string, string>;
 test.beforeAll(() => { drawn = drawnPages(); });
@@ -60,8 +60,9 @@ const capture = (title: string, category = "") => (page: Page) => page.evaluate(
   if (${JSON.stringify(category)}) showCategory(${JSON.stringify(category)});
   renderSimilar(${JSON.stringify([TITLE, WORD].map((title) => ({ title, url: "https://example.com/1", relevance: 0.8 })))});
 }`);
+/** The gardener's queue, opened, with a notice that names an address. */
 const queue = (page: Page) => page.locator("#gardBacklog").evaluate((e, html) => { e.insertAdjacentHTML("afterend", `<div class="gard-backlog">${html}</div>`); }, backlogInspectorHtml({
-  open: true, bucket: "all", collection: "", loading: false, error: null, notice: null, limit: 9, removing: [], drafting: [],
+  open: true, bucket: "all", collection: "", loading: false, error: null, notice: { kind: "warn", text: `${ADDRESS} is not there` }, limit: 9, removing: [], drafting: [],
   docs: [TITLE, WORD, "Crane"].map((label, i) => ({ collection: "harbour-papers", id: `${i}`, label, bucket: "fresh", date: "2026-12-20", url: "https://example.com/1" })),
 }, [{ collection: "harbour-papers", label: "Papers", queued: 3 }], { pruneEnabled: true, draftEnabled: true, wikiName: "harbour" }));
 const user = (page: Page) => page.locator("#usersMasterList .md-row").first().click();
@@ -272,12 +273,16 @@ for (const [url, row, parts, then] of SHORT) {
   });
 }
 
-test("a long title has its row's width on a phone, and a source's number stands beside it", async ({ page }) => {
+test("a long title has its row's width on a phone, its marks under it or over it, and a source's number stands beside it", async ({ page }) => {
   await size(page, 390);
-  for (const [url, row, title, then] of [["/research", ".source-row", ".source-title", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", queue], ["/models", ".bc-title", ".bc-name", undefined],
-    ["/benchmark/runs/r1", ".claim-head", ".claim-head > :last-child", (page: Page) => page.locator(".claim-head > :last-child").evaluate((e, title) => { e.textContent = title; }, TITLE)]] as const) {
+  for (const [url, row, title, marks, then] of [["/research", ".source-row", ".source-title", "", answer], ["/status#users", ".overview-event >> nth=1", ".overview-event-text", "over", user], ["/wiki/gardener", ".bk-doc-row", ".bk-doc-title", "under", queue], ["/summaries", ".job-strip", ".job-title", "under", capture(TITLE, "harbour/cranes")], ["/models", ".bc-title", ".bc-name", "", undefined],
+    ["/benchmark/runs/r1", ".claim-head", ".claim-head > :last-child", "", (page: Page) => page.locator(".claim-head > :last-child").evaluate((e, title) => { e.textContent = title; }, TITLE)]] as const) {
     await open(page, { url, rows: row, then });
     expect(await page.locator(row).first().evaluate((e, title) => e.querySelector(title)!.getBoundingClientRect().width / e.clientWidth, title), url).toBeGreaterThan(0.8);
+    if (marks) expect(await page.locator(row).first().evaluate((e, title) => {
+      const text = e.querySelector(title)!.getBoundingClientRect(), others = [...e.children].filter((x) => !x.matches(title) && x.checkVisibility()).map((x) => x.getBoundingClientRect());
+      return [others.length > 1, others.every((r) => r.bottom <= text.top) ? "over" : others.every((r) => r.top >= text.bottom) ? "under" : "beside"];
+    }, title), `${url}: its marks`).toEqual([true, marks]);
   }
   await open(page, { url: "/research", rows: ".source-row", then: answer });
   expect(await page.locator(".source-row").evaluateAll((els) => els.every((e) => e.querySelector(".source-num")!.getBoundingClientRect().bottom > e.querySelector(".source-title")!.getBoundingClientRect().top))).toBe(true);
@@ -321,6 +326,30 @@ test("Benchmark: on a phone a model's name is whole on one line", async ({ page 
   }
 });
 
+test("Summaries: on a phone «Collapse» stands at the right end of a summary being made, with a long title and a short one", async ({ page }) => {
+  for (const title of [TITLE, "Ferry"]) {
+    await open(page, { url: "/summaries", rows: ".job-expand", then: capture(title, "harbour/cranes") });
+    for (const width of [320, 390, 700]) {
+      await size(page, width);
+      expect(await page.locator(".job-strip").evaluate((e) => e.getBoundingClientRect().right - e.querySelector(".job-expand")!.getBoundingClientRect().right), `${width} px`).toBe(16);
+    }
+  }
+});
+
+test("Serena: on a phone a long path stands beside the dot and has the card's width, the buttons at the right end under it, and the proxy's numbers break between them", async ({ page }) => {
+  await open(page, { url: "/serena", rows: ".instance-card.error" });
+  for (const [width, letters] of [[320, ""], [390, ""], [700, ""], [320, "Verdana, 'DejaVu Sans'"]] as const) {
+    await size(page, width);
+    // The proxy's numbers fill their line only with wide letters.
+    await page.locator("body").evaluate((e, letters) => { e.style.fontFamily = letters; }, letters);
+    expect(await page.locator(".instance-card.error").evaluate((card) => {
+      const at = (s: string) => card.querySelector(s)!.getBoundingClientRect(), dot = at(".status-dot"), info = at(".instance-info"), buttons = at(".instance-actions"), end = card.getBoundingClientRect().right - 21;
+      return { beside: info.left > dot.right && info.top < dot.bottom, wide: info.right > end - 20, under: buttons.top >= info.bottom, end: Math.abs(buttons.right - end) < 0.5 };
+    }), `${width} px`).toEqual({ beside: true, wide: true, under: true, end: true });
+    expect(await page.locator(".proxy-meta > *").evaluateAll((els) => els.filter((e) => { const range = document.createRange(); range.selectNodeContents(e); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1; }).map((e) => e.textContent)), `${width} px: broken`).toEqual([]);
+  }
+});
+
 test("Serena: on a phone no link of an instance lies under its buttons", async ({ page }) => {
   await open(page, { url: "/serena", rows: ".instance-card.running" });
   for (const width of [320, 390]) {
@@ -349,50 +378,68 @@ const CUT_ON_A_PHONE: Record<string, string[]> = {
   "whole in the opened step, or on the line under the bar": [".waterfall-label", ".waterfall-input", ".wf-chip"],
   "the coloured strip's names stand in the list under it": [".stt-strip-seg"],
   "an extract of a longer text one can open": [".similar-snippet", ".card .said", ".sum-sim-why", ".sv-head h2", ".tip-preview"],
-  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`, `.us-md ${s}`]),
-  "the menu": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
-  "the chat's own list, head and side panel": [".agt-peer", ".chat-description", ".chat-explain-chip", ".chat-header-pill > span", ".chat-status", ".chat-title", ".chat-wiki-page", ".ins-tool-name", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".src-head p.src-for", ".thread-item-desc", ".thread-item-name"],
+  "a question's row opens at a press, and is whole then": [".nm-compact .nm-head > .nm-peek", ".nm-compact .q-row-out", ".nm-compact .q-row-title", ".nm-compact .nm-qids"].flatMap((s) => [`.answer-body ${s}`, `.web-content ${s}`, `.us-md ${s}`]),
+  "«Show more» under it shows all": [".slack-msg-content.collapsed"],
+  "the opened menu names the page, and Agents what goes on": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
+  "the question stands whole in the chat, the page is whole behind its link": [".src-head p.src-for", ".chat-explain-chip", ".chat-wiki-page"],
+  "the chat's head has three lines for it when one opens it": [".thread-item-name"],
+  "nowhere on a phone: the chat's list, head and side panel are left as they were": [".agt-peer", ".chat-description", ".chat-header-pill > span", ".chat-status", ".chat-title", ".ins-tool-name", ".sim-chat .rp-header span", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".thread-item-desc"],
 };
 /**
- * The page's rules that cut a text to one line or a few and hold at this width, less those that another rule takes
- * back. The browser says which rule wins: each selector gets an element of its own, in a page where no text breaks
- * unless a rule says so. So it sees what is not on the page today.
+ * The page's rules that cut a text at this width, less those that another rule takes back. The browser says which rule
+ * wins: each selector gets an element of its own, inside the boxes the selector names. So it sees what is not on the
+ * page today, two rules that cut only together, and a box that hides what is on one line inside it.
+ * Not seen: a box and its text that no selector names together (`kinds` looks at those, as far as the made-up rows go),
+ * a fixed `height`, a rule inside another (`&`), a container's width, a variable set on a box the selector does not
+ * name, and a rule that holds only between two of the widths.
  */
 const cutting = (page: Page) => page.evaluate(() => {
-  const parts = (list: string) => list.split(/,(?![^(]*\))/).map((s) => s.trim());
+  const IN = String.raw`\(((?:[^()]|\([^()]*\))*)\)`;
+  const parts = (list: string) => list.match(new RegExp(`(?:[^,()]|${IN})+`, "g"))!.map((s) => s.trim());
   /** «.a :is(.b, .c)» is «.a .b» and «.a .c». */
-  const each = (s: string): string[] => { const is = /:(?:is|where)\(([^()]*)\)/.exec(s); return is ? is[1]!.split(",").flatMap((x) => each(s.replace(is[0], x.trim()))) : [s]; };
-  const cuts = new Set<string>(), left: string[] = [];
+  const each = (s: string): string[] => { const is = new RegExp(`:(?:is|where)${IN}`).exec(s); return is ? parts(is[1]!).flatMap((x) => each(s.replace(is[0], x))) : [s]; };
+  const asked = new Set<string>(), left: string[] = [], hides = /hidden|clip/;
   const read = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      if (rule instanceof CSSMediaRule && !matchMedia(rule.media.mediaText).matches) continue;
-      if (rule instanceof CSSStyleRule) {
-        const s = rule.style;
-        if (s.textOverflow === "ellipsis" || Number.parseInt(s.webkitLineClamp) > 0 || (s.overflowX === "hidden" && s.whiteSpace === "nowrap")) parts(rule.selectorText).flatMap(each).forEach((x) => cuts.add(x));
-      } else if (rule instanceof CSSGroupingRule) read(rule.cssRules);
+      if (rule instanceof CSSStyleRule) { if (/overflow|white-space|text-wrap|line-clamp|max-height/.test(rule.style.cssText)) parts(rule.selectorText).flatMap(each).forEach((x) => asked.add(x)); }
+      else if (rule instanceof CSSGroupingRule) read(rule.cssRules);
     }
   };
   for (const sheet of document.styleSheets) if (!sheet.href || new URL(sheet.href).origin === location.origin) read(sheet.cssRules);
-  document.body.style.whiteSpace = "nowrap";
-  for (const selector of cuts) {
-    let e: HTMLElement = document.body;
-    for (const part of selector.replace(/^body\b|:not\([^)]*\)/g, "").split(/[\s>]+/).filter(Boolean)) {
-      e = e.appendChild(document.createElement(/^[a-z][\w-]*/.exec(part)?.[0] ?? "div"));
+  for (const selector of asked) {
+    document.body.style.whiteSpace = "normal";
+    const boxes = [document.body];
+    for (const part of selector.replace(/^(?:html|body|:root)\b/, "").replace(new RegExp(`(^|[\\s>+~]):not${IN}`, "g"), "$1*").replace(new RegExp(`:not${IN}`, "g"), "").split(/[\s>+~]+/).filter(Boolean)) {
+      const tag = /^[a-z][\w-]*/.exec(part)?.[0] ?? (/-table\b/.test(part) ? "table" : "div");
+      for (let n = Number(/:nth-child\((\d+)\)/.exec(part)?.[1]); n > 1; n--) boxes.at(-1)!.append(document.createElement(tag));
+      const e = boxes.at(-1)!.appendChild(document.createElement(tag));
       for (const [, kind, name] of part.matchAll(/([.#])([\w-]+)/g)) if (kind === ".") e.classList.add(name!); else e.id = name!;
+      for (const [, name, value] of part.matchAll(/\[([\w-]+)(?:[~|^$*]?="?([^"\]]*)"?)?\]/g)) e.setAttribute(name!, value ?? "");
+      boxes.push(e);
     }
-    const s = getComputedStyle(e);
+    const e = boxes.at(-1)!, own = getComputedStyle(e);
+    if (e === document.body) continue;
     if (!e.matches(selector)) left.push(`${selector} (this test cannot read it)`);
+    // Dots at the end say that the text is cut, also where a box no selector names keeps it on one line.
+    if (own.textOverflow === "ellipsis") document.body.style.whiteSpace = "nowrap";
+    // The nearest box that does not let it out. A table grows with what is in it.
+    const around = boxes.slice(1).reverse().map((x) => getComputedStyle(x)).find((s) => s.overflowX !== "visible" && !s.display.startsWith("table"));
+    const oneLine = /^(?:nowrap|pre)$/.test(own.whiteSpace) && hides.test(around?.overflowX ?? "");
+    const low = hides.test(own.overflowY) && Number.parseFloat(own.maxHeight) > 0;
     // One pixel wide: for a screen reader only.
-    else if (s.width !== "1px" && (s.webkitLineClamp !== "none" || (s.overflowX !== "visible" && s.whiteSpace === "nowrap"))) left.push(selector);
+    if (own.width !== "1px" && (oneLine || low || own.webkitLineClamp !== "none")) left.push(selector);
+    boxes[1]!.remove();
   }
   return left;
 });
 test("no rule cuts a text on a phone, but where one can read the rest", async ({ page }) => {
-  await size(page, 390);
   const found = new Set<string>();
   for (const url of new Set(CASES.map((c) => c.url.split(/[ #]/)[0]!))) {
     await page.goto(url, { waitUntil: "domcontentloaded" });
-    for (const selector of await cutting(page)) found.add(selector);
+    for (const width of [320, 390, 560, 700]) {
+      await size(page, width);
+      for (const selector of await cutting(page)) found.add(selector);
+    }
   }
   const may = Object.values(CUT_ON_A_PHONE).flat();
   expect([...found].filter((s) => !may.includes(s)), "cut on a phone: put wholeOnPhone(\"…\") after its last rule, or say in CUT_ON_A_PHONE where one reads the rest").toEqual([]);
@@ -421,9 +468,10 @@ for (const [url, row, least, then] of LISTS) {
 
 test("Traces: a row that just fits at 1101 px fits at 1001 px too", async ({ page }) => {
   await open(page, { url: "/traces", rows: "tr[data-trace]" });
+  // In parts of a pixel: how wide the times are hangs on the second the test began, and in whole ones that moves the difference by one.
   const least = async (width: number) => {
     await size(page, width);
-    return page.locator(".trace-table").evaluate((e: HTMLElement) => { e.style.width = "0"; const least = e.offsetWidth; e.style.width = ""; return least; });
+    return page.locator(".trace-table").evaluate((e: HTMLElement) => { e.style.width = "0"; const least = e.getBoundingClientRect().width; e.style.width = ""; return least; });
   };
   expect(await least(1101) - await least(1001)).toBeGreaterThanOrEqual(100);
 });
@@ -446,10 +494,10 @@ test("Traces: a bare number says what it counts, and how it went stands at the r
   await expect(page.locator(".badge-tools").first(), "under a head").toHaveText("12", { useInnerText: true });
 });
 
-test("Traces at 320 px: how a run went stands beside its time, with a date and without one", async ({ page }) => {
+test("Traces on the smallest phones: how a run went stands beside its time, with a date and without one, and the day over the time up to 350 px only", async ({ page }) => {
   await serve(page, { "/api/traces": { traces: DAY } });
   await open(page, { url: "/traces", rows: "tr[data-trace]" });
-  for (const width of [320, 350, 390]) {
+  for (const width of [320, 344, 350, 390]) {
     await size(page, width);
     expect(await page.locator("tr[data-trace]").evaluateAll((els) => els.map((r) => {
       const [time, , , , , , status] = [...(r as HTMLTableRowElement).cells].map((c) => c.getBoundingClientRect());
@@ -457,15 +505,21 @@ test("Traces at 320 px: how a run went stands beside its time, with a date and w
     })), `${width} px`).toEqual(DAY.map(() => true));
     expect(await over(page), `${width} px`).toBe(0);
   }
+  for (const [width, lines] of [[350, 2], [351, 1]] as const) {
+    await size(page, width);
+    expect(await page.locator("tr[data-trace] > td:first-child").first().evaluate((e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getClientRects().length; }), `${width} px: lines of a day with its time`).toBe(lines);
+  }
 });
 
 test("Traces: with wide letters the list is no wider than a small laptop's page", async ({ page }) => {
-  await serve(page, { "/api/traces": { traces: DAY.slice(0, 4) } });
-  await open(page, { url: "/traces", rows: "tr[data-trace]" });
-  await page.addStyleTag({ content: "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
-  for (const width of [901, 1000]) {
-    await size(page, width);
-    expect(await page.locator(".trace-table").evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right + 24), `${width} px: past the margin`).toBeLessThanOrEqual(0.5);
+  for (const [name, traces] of Object.entries({ "a plain day": DAY.slice(0, 4), "a person's long name": [TIGHT[0]], "a model's name of 25 letters": [TIGHT[1]] })) {
+    await serve(page, { "/api/traces": { traces } });
+    await open(page, { url: "/traces", rows: "tr[data-trace]" });
+    await page.addStyleTag({ content: "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
+    for (const width of [901, 960, 1000]) {
+      await size(page, width);
+      expect(await page.locator(".trace-table").evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right + 24), `${name} at ${width} px: past the margin`).toBeLessThanOrEqual(0.5);
+    }
   }
 });
 

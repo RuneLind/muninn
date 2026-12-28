@@ -149,7 +149,7 @@ const ANSWERS: Record<string, unknown> = {
     instance,
     { ...instance, name: "late", projectPath: ADDRESS, status: "error", startedAt: NOW - 9_000_000, error: "The program ended with code 1: it could not find the list of cranes, so nothing was started there" },
     { ...instance, name: "quay", status: "running", startedAt: NOW - 9_000_000, mcpUrl: "http://127.0.0.1:9/mcp", dashboardUrl: "http://127.0.0.1:9/board" },
-  ], proxy: { running: true, port: 8, url: "http://127.0.0.1:9/mcp", tools: 40 } },
+  ], proxy: { running: true, mcpUrl: "http://127.0.0.1:9/mcp", toolCount: 140, serverCount: 12 } },
   "/api/indexing/overview": { total: 1, generatedAt: NOW, tiles: [{ label: "Healthy", value: "1 / 1", sub: "no failures" }], classes: [{ key: "scheduled", title: "Scheduled & tracked", subtitle: "Jobs with a schedule", rows: [{ collection: "harbour-papers", loaded: true, attention: "stale", lastRelative: "2 h ago", lastDuration: "3m", medians: [{ duration: "4m", variant: "incremental" }], nextScheduled: "05:00", nextRelative: "in 3 h", job: "harbour-nightly" }] }], errors: [] },
   "/api/wiki/proposals": { proposals: [{ id: "1", topicKey: "cranes", title: "Cranes and lamps", kind: "topic", mode: "create", targetPath: "concepts/cranes-and-lamps.md", status: "pending", createdAt: NOW - 3_600_000, resolvedAt: null, rationale: "Two papers say the same of cranes.", sourceDocs: [{ collection: "harbour-papers", docId: "a.md", title: "A paper on cranes", url: "https://example.com/4" }], previewHtml: "<p>A crane lifts a lamp.</p>", diff: null }] },
   "/api/wiki/graph": {
@@ -289,6 +289,10 @@ export const DAY = [
   trace(4, { name: "scheduler_tick", botName: "harbour-masters", username: "ferry-crew colleague", durationMs: 700, attributes: { workUnits: ["watcher:tides", "watcher:email", "goal_checkin"], connector: "openai-compat", model: "tides/harbour-2.5-cranes-large", toolCount: 25, inputTokens: 134_000, outputTokens: 11_300 } }),
   trace(5, { name: WORD }),
 ];
+
+/** With wide letters the first has room only when a person's name breaks at a space, the second when a model's name of 25 letters may break. */
+export const TIGHT = [["tides/harbour-2.5-cranes", "ferry crew of quay7"], ["tides/harbour-2.5-cranes7", "ferry.crew"]].map(([model, username], i) =>
+  trace(4 + i, { name: "scheduler_tick", botName: "harbour-masters", username, durationMs: 700, status: "error", failure: { own: false, kind: "failed", steps: ["crane"] }, attributes: { workUnits: ["watcher:tides", "watcher:email", "goal_checkin"], connector: "openai-compat", model, toolCount: 25, inputTokens: 134_000, outputTokens: 11_300 } }));
 
 /** Events of Status, put in by the page's own function. */
 export const events = (page: Page) => page.evaluate(([error, now]) => {

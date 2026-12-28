@@ -54,7 +54,7 @@ export function tracesListStyles(): string {
       /* A model's usual name keeps its line; one over 24 letters may break at a hyphen. */
       .backend-cell > .backend-model.mid { white-space: normal; }
     }
-    /* A person's name breaks at a space, or wide letters push the page. */
+    /* A person's name breaks at a space, or with wide letters the list goes past its margin. */
     @media (max-width: 1000px) { .trace-table tr[data-trace] > td:nth-child(4) { white-space: normal; } }
     @media (max-width: 900.98px) {
       /* A run is two lines: when, what, how long and how it went; under it the rest, small. */
