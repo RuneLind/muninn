@@ -19,6 +19,7 @@
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathWithClaude } from "./no-claude.ts";
 import { testTempDirSync } from "./temp-dir.ts";
 
 export const PROBE_MARKER = "FENCE-PROBE-7c1e";
@@ -219,7 +220,8 @@ export function startFakeMessagesApi(opts: FakeMessagesApiOptions = {}): FakeMes
       requests.push({ path, body });
       const messages: Array<{ role: string; content: unknown }> = body.messages ?? [];
       const first = messages.find((m) => m.role === "user");
-      const isProbe = first !== undefined && contentText(first.content).includes(PROBE_MARKER);
+      // The CLI's request for a session title quotes the prompt, and only that one asks for a format.
+      const isProbe = first !== undefined && !body.output_config?.format && contentText(first.content).includes(PROBE_MARKER);
 
       let blocks: Block[];
       let stop: "end_turn" | "tool_use" = "end_turn";
@@ -415,6 +417,8 @@ export function createFenceFixture(): FenceFixture {
     ANTHROPIC_BASE_URL: api.url,
     ANTHROPIC_API_KEY: "sk-ant-fake-fence-probe",
     NODE_EXTRA_CA_CERTS: certPath,
+    // The preload hides the installed `claude`; it may run here, where the lines above send it to the fake.
+    PATH: pathWithClaude(),
   };
 
   return {
