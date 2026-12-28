@@ -483,6 +483,25 @@ test("the dialog for a connector is no higher than a phone: its × and «Save» 
   }
 });
 
+test("the dialog for a connector on a phone: a swipe moves its fields, and at their end not the page behind it", async ({ page }) => {
+  await size(page, 390, 664);
+  await page.goto("/status#connectors");
+  await page.locator(".connector-card").first().waitFor();
+  await page.evaluate(() => (window as unknown as { openConnectorModal: () => void }).openConnectorModal());
+  const fields = ".connector-modal-body", at = () => page.locator(fields).evaluate((e) => [Math.round(scrollY), e.scrollTop]);
+  const end = await page.locator(fields).evaluate((e) => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 100); return e.scrollHeight - e.clientHeight; });
+  expect(end).toBeGreaterThan(50);
+  await wheel(page, fields, 5000);
+  await expect.poll(at, "the fields are at their end").toEqual([100, end]);
+  // Off the fields and back: the next turn is a new swipe, which Chromium would else keep in the box it began in.
+  await page.mouse.move(4, 330);
+  await wheel(page, fields, 300);
+  // Beside the dialog the page moves. It comes to its top only when the turn before it did not reach the page.
+  await page.mouse.move(4, 330);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(at, "the page moved by the turn beside the dialog only").toEqual([0, end]);
+});
+
 test("Graph's closed panel takes no focus, and the open one is no wider than the screen", async ({ page }) => {
   await size(page, 320);
   await page.goto("/graph");

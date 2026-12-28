@@ -136,7 +136,7 @@ const ANSWERS: Record<string, unknown> = {
   "/chat/conversations/c/messages": { messages: [{ id: "m1", threadId: "t", sender: "user", text: "Which boats are late?", timestamp: NOW - 60_000 }, { id: "m2", threadId: "t", turnId: "m1", sender: "bot", text: formatAnswerHtml(MARKDOWN), timestamp: NOW }] },
   "/chat/context-usage/u1/harbourmaster": { inputTokens: 48_200, outputTokens: 1_900, contextWindow: 200_000 }, "/chat/tool-usage/u1/harbourmaster": { tools: [] }, "/chat/mcp-status/harbourmaster": { servers: [] },
   "/api/memories/user/u1": { memories: [] }, "/api/goals/u1": { goals: [] }, "/api/scheduled-tasks/u1": { tasks: [] },
-  "/api/users": { users: [{ userId: "u1", username: "a.colleague.with.a.long.name", platform: "web", messageCount: 12, memoryCount: 3, threadCount: 2, lastActive: NOW, firstSeen: NOW - 9_000_000, activeGoalCount: 1, scheduledTaskCount: 1, totalTokens: 48_200 }] },
+  "/api/users": { users: [{ userId: "u1", username: "a.colleague.with.a.long.name", platform: "web", messageCount: 1_234_567, memoryCount: 2_345_678, threadCount: 3_456_789, lastActive: NOW, firstSeen: NOW - 9_000_000, activeGoalCount: 4_567_890, scheduledTaskCount: 5_678_901, totalTokens: 48_200 }] },
   "/api/connectors": { connectors: [{ id: "c1", name: "claude-sdk harbour", description: "For the bot at the harbour", connectorType: "claude-sdk", model: LONG_MODEL, timeoutMs: 600_000, createdAt: NOW, updatedAt: NOW }, { id: "c2", name: WORD, connectorType: "openai-compat", model: WORD, baseUrl: `http://127.0.0.1:9${ADDRESS}`, createdAt: NOW, updatedAt: NOW }] },
   "/api/attention": { items: [{ tone: "warning", text: "The crane did not answer", times: 3, actionHref: "/traces", actionLabel: "Trace →" }], errors: [] },
   "/api/answer-checks": { outcomes: [{ state: "done", count: 3 }, { state: "failed", count: 1 }], marks: {}, medianMs: 2_100, slowestMs: 4_000, answersWithRed: 1, longAnswers: 0, redCount: 1, reds: [{ messageId: "m", createdAt: NOW, botName: "harbour", title: "Cranes", heading: "What they lift", claim: "A crane lifts ten lamps.", sentence: "A crane lifts nine lamps." }] },
@@ -352,10 +352,8 @@ export async function words(page: Page, row: string): Promise<string[][]> {
 
 /**
  * What one pushes sideways on purpose. In any other box a text that stands outside to the side is gone.
- * Not on purpose: the panel of a user on Status, where the last of the five numbers stands outside up to 390 px
- * (`.detail-stat-row`) and with wide letters a long name at 320 px (`.detail-user-name`). They go from here when those break.
  */
-const SIDEWAYS = "table, pre, .section-tabs, .md-detail-tabs, .pb-board, .idx-card, .pl-card, .dsc-row, .ja-preview, .detail-stat-row, .detail-user-name";
+const SIDEWAYS = "table, pre, .section-tabs, .md-detail-tabs, .pb-board, .idx-card, .pl-card, .dsc-row, .ja-preview";
 
 /**
  * Every kind of text and of control one can see, and how many of each; the page's head with the menu apart. A kind is

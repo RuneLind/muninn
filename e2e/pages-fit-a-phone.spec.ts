@@ -226,6 +226,8 @@ const NAMES: [string, string, number[], ((page: Page) => Promise<unknown>)?][] =
   ["/models", ".lc-row > *", [320, 390]],
   ["/status", ".home-card-title, .act-chip", [320, 390]],
   ["/status#users", ".overview-event > *", [320, 390, 700], user],
+  ["/status#users", ".detail-stat-row > * > *", [320, 390, 540, 650, 700], user],
+  ["/status#users", ".detail-user-name, .detail-user-platform", [320, 390, 700], async (page) => { await user(page); await page.locator(".detail-user-name, .detail-user-platform").evaluateAll((els, word) => { for (const e of els) e.firstChild!.textContent = `${word} `; }, WORD); }],
   ["/status#connectors", ".connector-card-name, .connector-field-value", [320, 390, 700, 901]],
   ["/research", ".source-row > *, .article-row > *", [320, 390, 700], answer],
   ["/summaries", ".job-strip > *, .similar-item-header > *", [320, 390, 700], capture(TITLE, "harbour/cranes")],

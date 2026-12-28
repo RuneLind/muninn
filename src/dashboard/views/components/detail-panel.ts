@@ -155,6 +155,7 @@ export function detailPanelStyles(): string {
       color: color-mix(in srgb, var(--on-accent) 90%, transparent);
       text-shadow: 0 1px 2px rgba(0,0,0,0.3);
     }
+    .detail-user-name, .detail-user-platform { overflow-wrap: anywhere; }
     .detail-user-name {
       font-size: 16px;
       font-weight: 600;
@@ -180,6 +181,7 @@ export function detailPanelStyles(): string {
     }
     .detail-stat-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       margin-bottom: 16px;
     }

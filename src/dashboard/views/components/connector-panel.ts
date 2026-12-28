@@ -157,6 +157,7 @@ export function connectorPanelStyles(): string {
     .connector-modal-body {
       padding: 16px 20px;
       overflow-y: auto;
+      overscroll-behavior: contain;
     }
     .connector-form-group {
       margin-bottom: 12px;
