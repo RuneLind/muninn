@@ -397,11 +397,12 @@ export function discussHandoffStyles(): string {
       font-size: 13px;
     }
     /* Its room is then what is left under the button: that is the 100% above. Safari 26.0 needs \`justify-self\`, or it
-       stands at the left. The condition is needed: a browser with no anchors takes a \`top\` with var() for valid, and
-       then has no top at all. */
+       stands at the left. \`always\`: on a phone the list of pages hides the button, and the panel would go with it,
+       still open and with the question in it. The condition is needed: a browser with no anchors takes a \`top\` with
+       var() for valid, and then has no top at all. */
     @supports (position-area: bottom) {
       .wiki-handoff-panel {
-        position-anchor: --ask-claude; position-area: bottom span-all; justify-self: end;
+        position-anchor: --ask-claude; position-area: bottom span-all; justify-self: end; position-visibility: always;
         top: calc(anchor(bottom, calc(var(--header-h) + 77px)) + 2px);
       }
     }

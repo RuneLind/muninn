@@ -239,5 +239,5 @@ test("a browser with no anchors never reads the rule that needs them, and has a 
 });
 
 test("the panel's height is not said with a word Firefox does not know: there it ran out of a low window, and the browser tests run in Chromium only", () => {
-  expect(discussHandoffStyles().replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/height:[^;]*(stretch|-available)/);
+  expect(discussHandoffStyles().replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/(height|block-size):[^;]*(stretch|-available)/);
 });
