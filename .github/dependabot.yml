@@ -33,6 +33,10 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Pinned to 1.0.28 on purpose: from 1.0.29 the runtime enforces the
+      # organization's "Registry only" MCP policy, which blocks every server in
+      # the melosys bot's .mcp.json. Remove when those servers are allowed.
+      - dependency-name: "@github/copilot-sdk"
     # A dependency joins the first group it matches. CI green is not enough for
     # the first two groups.
     groups:
