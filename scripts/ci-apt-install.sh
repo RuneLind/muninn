@@ -22,11 +22,13 @@ key() {
 
 install_debs() {
   compgen -G "$dir/*.deb" > /dev/null || return 0 # everything was installed already
-  # The dead proxy keeps this off the network, so it fails fast instead of
-  # downloading unbounded. `--no-download` refuses local .debs too.
+  # With no package lists apt can only take these files. With them it prefers the
+  # mirror for a version that both have. It reads the files as root, because its
+  # own user has no access to a runner's home directory.
+  local lists
+  lists=$(mktemp -d)
   sudo apt-get install -y --no-install-recommends \
-    -o Acquire::http::Proxy=http://127.0.0.1:9 -o Acquire::https::Proxy=http://127.0.0.1:9 \
-    "$dir"/*.deb
+    -o Dir::State::lists="$lists" -o APT::Sandbox::User=root "$dir"/*.deb
 }
 
 # A missing package would otherwise only skip the tests that need it.
