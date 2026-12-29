@@ -208,7 +208,7 @@ test("a page opened when the check's time is over says so at once", async () => 
   hold("places");
   await ask(LOANS.question, thread.id);
   await until("the check runs", () => states().length === 1);
-  const since = spyOn(chatState, "sourceCheckSince").mockImplementation(() => Date.now() - 130_000);
+  const since = spyOn(chatState, "runningSourceCheck").mockImplementation(() => ({ since: Date.now() - 130_000 }));
   try {
     const page = await openThread(thread.id);
     expect(notes(page)).toEqual(["failed"]);

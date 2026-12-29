@@ -44,16 +44,22 @@ export function sourceChecksScript(): string {
   function noteSourceCheck(id, check, sentSeq) {
     var known = sourceChecks.get(id);
     var ended = SOURCE_CHECK_ENDED.indexOf(check.state) !== -1;
+    // Events and reads can cross, and a check never goes back a step.
+    var step = check.state === 'running' ? Math.max(check.step || 0, (known && known.step) || 0) : 0;
     if (known && !ended) {
       if (SOURCE_CHECK_ENDED.indexOf(known.state) !== -1) return drawSourceCheck(id);
       // The read is older than what an event said. A check that a newer read does
       // not know was cut off, as by a restart.
       if (sentSeq !== undefined && known.at > sentSeq) return drawSourceCheck(id);
       // An event that a sleeping tab gets late: the read that told of the check is newer.
-      if (sentSeq === undefined && check.state === 'running' && known.state === 'running') return drawSourceCheck(id);
+      // Its clock stands, and only the step is news.
+      if (sentSeq === undefined && check.state === 'running' && known.state === 'running') {
+        known.step = step;
+        return drawSourceCheck(id);
+      }
     }
     if (known) clearTimeout(known.timer);
-    var now = { state: check.state, reason: check.reason, marks: check.marks, claims: check.claims, at: ++liveSeq };
+    var now = { state: check.state, step: step, reason: check.reason, marks: check.marks, claims: check.claims, at: ++liveSeq };
     if (check.state === 'running') {
       // «failed» on the word of a read, and for good; a result that comes later is still drawn.
       var left = ${SOURCE_CHECK_LIMIT_MS + RESULT_ON_ITS_WAY_MS} - (check.elapsedMs || 0);
@@ -116,7 +122,7 @@ export function sourceChecksScript(): string {
     // Only a check that ran under the reader's eyes is read out when it ends.
     if (state === 'running') note.setAttribute('role', 'status');
     note.dataset.state = state;
-    sourcePanel.drawLine(note.firstChild, id, marks, state, check.reason);
+    sourcePanel.drawLine(note.firstChild, id, marks, state, check.reason, check.step);
     check.shown = state;
     sourcePanel.renew();
     renderInspectorTabs();

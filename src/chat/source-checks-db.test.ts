@@ -15,8 +15,8 @@ import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
 import { createThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
-import { BOT, bot, conversation, openThread, plainThread, until, USER } from "../test/chat-page.ts";
-import { answerRows, ask, chatApp, checks, checksOver, config, ended, events, hold, LOANS_SIGNS, model, notes, noteText, read, rows, SETTING, setupCheckedChat, shows, signs, states, type ReadRow } from "../test/checked-chat.ts";
+import { BOT, bot, conversation, openThread, plainThread, until, USER, type Page } from "../test/chat-page.ts";
+import { answerRows, ask, chatApp, checks, checksOver, config, ended, events, hold, LOANS_SIGNS, model, notes, noteText, read, rows, SETTING, setupCheckedChat, shows, signs, states, steps, type ReadRow } from "../test/checked-chat.ts";
 import { startSourceModel } from "../test/fake-source-model.ts";
 import { LIBRARY, LOANS, LOANS_MARKS, pageLink, ROOMS, ROOMS_MARKS } from "../test/library-wiki.ts";
 import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
@@ -104,6 +104,67 @@ test("a reload before, during and after the check", async () => {
   }
 });
 
+test("a running check says which of its two steps it is at, live, on a read and in the panel, and never goes back", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const says = async (step: 1 | 2, on = page) => {
+    await until(`step ${step} is shown`, () => !!noteText(on)?.includes(`step ${step} of 2`));
+    expect(notes(on)).toEqual(["running"]);
+    expect(on.$("#inspectorSources")!.textContent).toContain(`step ${step} of 2`);
+  };
+  const first = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the first call is made", () => model.requests.some((r) => r.kind === "places"));
+  await says(1);
+  const second = hold("words");
+  first();
+  await until("the second call is made", () => model.requests.some((r) => r.kind === "words"));
+  await says(2);
+  const row = (await read(thread.id)).at(-1)!;
+  expect(row.sourceCheck).toMatchObject({ state: "running", step: 2 });
+  await says(2, await openThread(thread.id));
+  // One that comes late, as from a connection that was slow.
+  chatState.publishSourceCheck(await conversation(), { messageId: row.id, state: "running", step: 1 }, thread.id);
+  await page.settled();
+  await says(2);
+  second();
+  await shows(page, "done");
+  expect(steps().slice(0, 2)).toEqual([1, 2]);
+});
+
+const activeTab = (page: Page) => page.$("#inspectorTabs .active")?.textContent;
+
+test("the side column turns to the sources when the marks come, also in a thread that is opened later", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  expect(activeTab(page)).toBe("Details");
+  release();
+  await shows(page, "done");
+  expect(activeTab(page)).toBe("Sources");
+  expect(page.$("#inspectorDetailsTab")!.style.display).toBe("none");
+  expect(activeTab(await openThread(thread.id))).toBe("Sources");
+});
+
+test("a tab that the reader picked stays when the marks come, and so does what has the keyboard in Details", async () => {
+  const thread = await plainThread();
+  const [picked, typing] = [await openThread(thread.id), await openThread(thread.id)];
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(picked, "running");
+  picked.$('[data-ins-tab="sources"]')!.click();
+  picked.$('[data-ins-tab="details"]')!.click();
+  const field = typing.$("#inspectorDetailsTab")!;
+  field.tabIndex = -1;
+  field.focus();
+  release();
+  await shows(picked, "done");
+  await shows(typing, "done");
+  expect([activeTab(picked), activeTab(typing)]).toEqual(["Details", "Details"]);
+});
+
 test("two answers at once: each gets its own marks, and each row its own question and the one before it", async () => {
   const thread = await plainThread();
   const page = await openThread(thread.id);
@@ -159,7 +220,7 @@ async function turn(over: Partial<ProcessMessageParams> = {}, onUpdate: SourceCh
 test("a turn in no thread: which question was the one before it is not known, so none is", async () => {
   await turn();
   const { told } = await turn({ text: ROOMS.question });
-  expect(told).toEqual(["running", "done"]);
+  expect(told).toEqual(["running", "running", "running", "done"]);
   expect((await rows()).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[null, false], [null, false]]);
   // The model does get both in the history: that is not what the check goes by.
   expect(model.requests.filter((r) => r.kind === "answer").at(-1)!.prompt).toContain(LOANS.question);
@@ -171,7 +232,7 @@ test("an answer on another platform is not checked, and nobody is told of it", a
   expect(await rows()).toHaveLength(0);
 });
 
-test.each([["a person's question", {}, ["running", "done"]], ["a turn that is not checked", { turnInstruction: "Write a draft." }, ["none"]]])(
+test.each([["a person's question", {}, ["running", "running", "running", "done"]], ["a turn that is not checked", { turnInstruction: "Write a draft." }, ["none"]]])(
   "%s, and the caller fails on what it is told: the turn ends as ever, and the caller is told the rest", async (_what, over, states) => {
     const { result, said, told } = await turn(over, () => { throw new Error("the page is gone"); });
     expect([result?.responseText, said.length, told]).toEqual([LOANS.answer, 1, states]);
@@ -239,7 +300,7 @@ test("nobody gets the marks of another user's answer: not by its id, and not in 
   try {
     await ask(LOANS.question, thread.id);
     await ended(2);
-    expect([mine.checks(), theirs.checks()]).toEqual([2, 0]);
+    expect([mine.checks(), theirs.checks()]).toEqual([4, 0]);
   } finally {
     mine.close();
     theirs.close();

@@ -95,7 +95,10 @@ export async function ask(text: string, threadId: string, extra: object = {}): P
   });
   expect(res.status).toBe(202);
 }
-export const checks = () => events.filter((e): e is ChatEvent & { type: "source_check" } => e.type === "source_check");
+const told = () => events.filter((e): e is ChatEvent & { type: "source_check" } => e.type === "source_check");
+/** How each check began and ended; the steps between are in {@link steps}. */
+export const checks = () => told().filter((e) => !e.step);
+export const steps = () => told().flatMap((e) => e.step ?? []);
 export const states = () => checks().map((e) => e.state);
 export const ended = (n = 1) => until(`${n} checks ended`, () => states().filter((s) => s !== "running").length >= n);
 export const rows = () => getDb()`SELECT * FROM answer_source_checks ORDER BY created_at`;

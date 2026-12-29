@@ -3,7 +3,7 @@ import { getAnswerSourceMarks, type StoredMarks } from "../db/answer-source-chec
 import { plainText } from "../format/claims.ts";
 import { answerClaims } from "../web/answer-html.ts";
 import { getLog } from "../logging.ts";
-import type { CheckedClaim, ClaimMark } from "./check.ts";
+import type { CheckedClaim, CheckStep, ClaimMark } from "./check.ts";
 import type { TextAround } from "./nearby.ts";
 import type { TableCells } from "./pieces.ts";
 import type { WhichPlace } from "./same-words.ts";
@@ -62,6 +62,11 @@ export function shownClaims(claims: readonly Pick<CheckedClaim, "text" | "place"
   });
 }
 
+export interface RunningSourceCheck {
+  since: number;
+  step?: CheckStep;
+}
+
 export interface ShownSourceCheck {
   /** `none`: never made, cut off by a restart, not stored, or made of other claims than the answer has now. */
   state: "running" | "done" | "failed" | "left-out" | "none";
@@ -72,6 +77,8 @@ export interface ShownSourceCheck {
   claims?: ShownClaim[];
   /** How long ago a running check began. A length, because the page's clock can differ. */
   elapsedMs?: number;
+  /** The step a running check is at. */
+  step?: CheckStep;
 }
 
 /** The marks belong to the claims they were made for: with other claims, there are none. */
@@ -85,16 +92,16 @@ export function shownCheck(stored: StoredMarks | undefined, content: string): Sh
 }
 
 /**
- * The checks of `answers`, all owned by `userId`. `runningSince` gives when a check that
- * still runs began; it is read before the table, or a check that ends in between is in neither.
+ * The checks of `answers`, all owned by `userId`. `runningCheck` gives a check that
+ * still runs; it is read before the table, or a check that ends in between is in neither.
  * Null when the table could not be read: that is not the same as "no check".
  */
 export async function shownChecks(
   userId: string,
   answers: readonly { id: string; content: string }[],
-  runningSince: (messageId: string) => number | undefined,
+  runningCheck: (messageId: string) => RunningSourceCheck | undefined,
 ): Promise<Map<string, ShownSourceCheck> | null> {
-  const running = new Map(answers.map((a) => [a.id, runningSince(a.id)]));
+  const running = new Map(answers.map((a) => [a.id, runningCheck(a.id)]));
   // A thread must open also when its marks cannot be read.
   const stored = await getAnswerSourceMarks(userId, answers.map((a) => a.id)).catch((err) => {
     log.error("Source checks not read: {error}", { userId, error: loggedError(err) });
@@ -102,8 +109,8 @@ export async function shownChecks(
   });
   if (!stored) return null;
   return new Map(answers.map(({ id, content }) => {
-    const since = running.get(id);
-    if (since !== undefined && !stored.has(id)) return [id, { state: "running", elapsedMs: Math.max(0, Date.now() - since) }];
+    const now = running.get(id);
+    if (now && !stored.has(id)) return [id, { state: "running", elapsedMs: Math.max(0, Date.now() - now.since), ...(now.step ? { step: now.step } : {}) }];
     return [id, shownCheck(stored.get(id), content)];
   }));
 }

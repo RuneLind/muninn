@@ -94,7 +94,7 @@ test("the line stands for the whole ten seconds after the last read went out", a
 test("a page that is opened while the check runs counts from when the check began", async () => {
   const thread = await plainThread();
   await answer(await open(thread.id), thread.id);
-  const since = spyOn(chatState, "sourceCheckSince").mockImplementation(() => Date.now() - 100_000);
+  const since = spyOn(chatState, "runningSourceCheck").mockImplementation(() => ({ since: Date.now() - 100_000 }));
   try {
     const page = await open(thread.id);
     await page.pass(LIMIT - 101);

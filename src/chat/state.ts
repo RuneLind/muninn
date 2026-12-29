@@ -4,6 +4,7 @@ import { formatAnswerHtml } from "../web/answer-html.ts";
 import { chatText } from "./views/components/chat-texts.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
 import type { BotConfig } from "../bots/config.ts";
+import type { RunningSourceCheck } from "../answer-sources/shown.ts";
 import type { SourceCheckHook, SourceCheckUpdate } from "../core/source-check.ts";
 import type { DevRun, DevRunHandoff, DevRunEvent } from "../db/dev-runs.ts";
 
@@ -121,8 +122,8 @@ export class ChatState {
   /** Ids of threads deleted since the start, lower case: a turn still running
    *  on one answers afterwards. An id is never reused. */
   private deletedThreads = new Set<string>();
-  /** When each running source check began (epoch ms), by its answer's message id. */
-  private sourceChecks = new Map<string, number>();
+  /** When each running source check began (epoch ms) and the step it is at, by its answer's message id. */
+  private sourceChecks = new Map<string, RunningSourceCheck>();
 
   subscribe(fn: EventSubscriber): () => void {
     this.subscribers.add(fn);
@@ -417,7 +418,7 @@ export class ChatState {
 
   /** Tell the page how an answer's source check goes, and remember a running one for a thread read. */
   publishSourceCheck(conversationId: string, update: SourceCheckUpdate, threadId?: string | null): void {
-    if (update.state === "running") this.sourceChecks.set(update.messageId, Date.now());
+    if (update.state === "running") this.sourceChecks.set(update.messageId, { since: this.sourceChecks.get(update.messageId)?.since ?? Date.now(), step: update.step });
     else this.sourceChecks.delete(update.messageId);
     this.publish({ type: "source_check", conversationId, threadId, ...update });
   }
@@ -430,8 +431,8 @@ export class ChatState {
     return { bot, onUpdate: (update) => this.publishSourceCheck(conversationId, update, threadId ?? null) };
   }
 
-  /** When this answer's check began, or undefined when none runs. */
-  sourceCheckSince(messageId: string): number | undefined {
+  /** This answer's check, or undefined when none runs. */
+  runningSourceCheck(messageId: string): RunningSourceCheck | undefined {
     return this.sourceChecks.get(messageId);
   }
 

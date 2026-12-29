@@ -7,7 +7,7 @@ import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
 import { createTaskQueue } from "../ai/extraction-tracker.ts";
 import { isToolNamed } from "../ai/stream-parser.ts";
-import { checkAnswerSources, isNoSource, type AnswerSourcesResult } from "../answer-sources/check.ts";
+import { checkAnswerSources, isNoSource, type AnswerSourcesResult, type CheckStep } from "../answer-sources/check.ts";
 import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
 import { onlyGaveError } from "../answer-sources/pieces.ts";
 import { shownClaims, shownMarks, type ShownClaim, type ShownMark } from "../answer-sources/shown.ts";
@@ -31,6 +31,8 @@ export interface SourceCheckUpdate {
   messageId: string;
   /** `none`: not checked, or we cannot tell that it was. */
   state: "running" | "done" | "failed" | "left-out" | "none";
+  /** Which reading a running check is at; none while it waits for a place in the queue. */
+  step?: CheckStep;
   /** Why it failed or was left out. */
   reason?: string;
   /** One per claim, in the answer's order; only when done. */
@@ -159,6 +161,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
       answer: plainSums(turn.answer),
       toolCalls: turn.toolCalls,
       limitMs,
+      onStep: (step) => tell({ state: "running", step }),
     });
     logOtherTools(bot.name, setting.tools, turn.toolCalls);
     await finish(outcome);

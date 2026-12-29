@@ -61,8 +61,9 @@ test("shownChecks: a check that has its row is over, also when the memory still 
   const stored = spyOn(checksDb, "getAnswerSourceMarks").mockResolvedValue(new Map([["over", failed], ["ended", failed]]));
   try {
     const answers = ["over", "ended", "runs", "never"].map((id) => ({ id, content: "" }));
-    const checks = (await shownChecks("kari", answers, (id) => (id === "over" || id === "never" ? undefined : Date.now() - 7_000)))!;
+    const checks = (await shownChecks("kari", answers, (id) => (id === "over" || id === "never" ? undefined : { since: Date.now() - 7_000, step: 2 })))!;
     expect([...checks].map(([id, c]) => [id, c.state])).toEqual([["over", "failed"], ["ended", "failed"], ["runs", "running"], ["never", "none"]]);
+    expect(checks.get("runs")!.step).toBe(2);
     expect(checks.get("runs")!.elapsedMs).toBeWithin(7_000, 9_000);
   } finally {
     stored.mockRestore();

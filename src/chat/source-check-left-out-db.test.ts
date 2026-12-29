@@ -49,6 +49,8 @@ test.each<[string, typeof LOANS & { closed?: true }, string, string]>([
 test("every text of the line, in both languages, and the page gets those of the instance it is on", () => {
   expect(sourceCheckTexts("nais")).toEqual({
     running: "Sjekker svaret mot wikien …",
+    step1: "Sjekker svaret mot wikien, steg 1 av 2: finner stedet for hver påstand. Det kan ta et par minutter.",
+    step2: "Sjekker svaret mot wikien, steg 2 av 2: sammenligner ordene i svaret med stedene.",
     done: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
     failed: "Fikk ikke sjekket svaret mot wikien.",
     other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
