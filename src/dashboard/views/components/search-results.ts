@@ -1,13 +1,13 @@
 /** Search page — result list with score bars, chunk expansion, and empty states */
 
-import { MARK } from "../shared-styles.ts";
+import { MARK, wholeOnPhone } from "../shared-styles.ts";
 import { plainFactcheckText } from "../../../summaries/factcheck-callout.ts";
 import { searchRowFacts, searchRowTitle } from "./search-result-view.ts";
 
 export function searchResultsStyles(): string {
   return `
     /* Results */
-    .content { padding: 0 24px 24px; }
+    .content { padding: 0 var(--phone-side, 24px) 24px; }
 
     .result-count {
       color: var(--text-dim);
@@ -140,10 +140,9 @@ export function searchResultsStyles(): string {
     .result-chunks {
       max-height: 0;
       overflow: hidden;
-      transition: max-height 0.3s;
     }
     .result-card.expanded .result-chunks {
-      max-height: 2000px;
+      max-height: none;
     }
 
     .chunk-card {
@@ -187,6 +186,7 @@ export function searchResultsStyles(): string {
       text-overflow: ellipsis;
       max-width: 300px;
     }
+    ${wholeOnPhone(".chunk-heading, .badge-collection")}
     .chunk-label {
       color: var(--text-faint);
       font-size: 12px;

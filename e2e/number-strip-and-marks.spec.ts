@@ -196,6 +196,8 @@ type Family = {
   solid?: Record<string, string>;
   /** A mark with a line around it. */
   line?: Record<string, string>;
+  /** One that may break: it can hold a whole address. */
+  wrap?: "normal";
 };
 const GREY = "--text-muted", SOLID = "--bg-panel";
 /** Colours that are older than this shape: on an inset row in a light theme the
@@ -219,7 +221,7 @@ const SHARED: Record<string, Family> = {
 const IN_A_RUN: Record<string, Family> = {
   ".stt-chip": { size: 11, inks: { "--accent-light": "plain stt-chip-reinjected" } },
   ".stt-badge": { size: 11, inks: { "--ink-cyan": "plain", "--ink-warning": "stt-warn", "--ink-error": "stt-err" } },
-  ".tdr-chip": { size: 11, inks: { "--accent-light": "plain", "--ink-warning": "tdr-chip-warn", "--ink-error": "tdr-chip-err", "--ink-success": "tdr-chip-success", "--text-dim": "tdr-chip-muted" } },
+  ".tdr-chip": { size: 11, wrap: "normal", inks: { "--accent-light": "plain", "--ink-warning": "tdr-chip-warn", "--ink-error": "tdr-chip-err", "--ink-success": "tdr-chip-success", "--text-dim": "tdr-chip-muted" } },
 };
 const COLLECTION: Record<string, Family> = { ".badge": { size: 12, inks: { "--ink-cyan": "badge-collection" } } };
 const MARKS: Record<string, Record<string, Family>> = {
@@ -320,7 +322,7 @@ for (const [url, families] of Object.entries(MARKS)) {
       const hue = ([r, g, b]: number[]) => ({ at: (Math.atan2(Math.sqrt(3) * (g! - b!), 2 * r! - g! - b!) * 180) / Math.PI, far: Math.max(r!, g!, b!) - Math.min(r!, g!, b!) });
       for (const { f, base, name, mark } of marks) {
         const s = getComputedStyle(mark), seen = [s.padding, s.borderRadius, s.fontWeight, s.fontSize, Number.parseFloat(s.lineHeight) / Number.parseFloat(s.fontSize), s.letterSpacing, s.textTransform, s.whiteSpace].join(" ");
-        const right = `1px 8px 4px ${f.weight ?? 500} ${f.size}px 1.5 normal none nowrap`;
+        const right = `1px 8px 4px ${f.weight ?? 500} ${f.size}px 1.5 normal none ${f.wrap ?? "nowrap"}`;
         if (seen !== right) faults.push(`${base} ${name}: ${seen}, not ${right}`);
         if (f.least && mark.getBoundingClientRect().width !== f.least) faults.push(`${base} ${name}: ${mark.getBoundingClientRect().width} px wide`);
       }
@@ -482,22 +484,29 @@ test("the chosen bot is told apart in every theme, and the tabs have their air",
   expect(await air()).toBe(0);
 });
 
-test("on a small phone a long name on a mark ends in dots, and marks and times go to the next line whole", async ({ page }) => {
+test("a long name on a mark is whole on a small phone and ends in dots over 700 px, and marks and times go to the next line whole", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
-  const long = "ferns-and-mosses-".repeat(6);
-  /** Is the mark cut with dots, inside the box around it? */
-  const dots = (e: Element) => {
+  const long = "ferns-and-mosses-".repeat(12);
+  /** Inside the box around it, is the mark whole, or cut with dots? */
+  const shown = (e: Element) => {
     const s = getComputedStyle(e), r = e.getBoundingClientRect(), box = e.parentElement!.getBoundingClientRect();
-    return e.scrollWidth > e.clientWidth && s.textOverflow === "ellipsis" && s.overflow === "hidden" && r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && box.right <= innerWidth;
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || box.right > innerWidth) return "outside its box";
+    return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight ? "whole" : s.textOverflow === "ellipsis" && s.overflow === "hidden" ? "dots" : "cut";
+  };
+  const onBoth = async (mark: string, name: string) => {
+    for (const [width, is] of [[701, "dots"], [320, "whole"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.locator(mark).evaluate(shown), `${name} at ${width} px`).toBe(is);
+    }
   };
   await page.goto(`/search/document/${long}/one`);
   await expect(page.locator("#docCollection")).toHaveText(long);
   await expect(page.locator("#docCollection"), "the whole name under the pointer").toHaveAttribute("title", long);
-  expect(await page.locator("#docCollection").evaluate(dots), "a collection on a document's own page").toBe(true);
+  await onBoth("#docCollection", "a collection on a document's own page");
 
   await page.goto("/status#memsearch");
   await page.evaluate(`msRenderResults([{ similarity: 0.5, scope: "personal", botName: "gardener", username: "ada-of-the-fern-house", summary: "ferns", content: "water", tags: ["${long}"], createdAt: 0 }], "")`);
-  expect(await page.locator(".ms-badge-tag").evaluate(dots), "a memory's tag").toBe(true);
+  await onBoth(".ms-badge-tag", "a memory's tag");
   const card = await page.locator(".ms-result-card").evaluate((e) => {
     const marks = [...e.querySelectorAll(".ms-result-meta > *")].map((m) => m.getBoundingClientRect());
     return { rows: new Set(marks.map((r) => Math.round(r.top))).size > 1, inside: marks.every((r) => r.right <= e.getBoundingClientRect().right) };

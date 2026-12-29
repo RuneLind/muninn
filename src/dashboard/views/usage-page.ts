@@ -231,7 +231,7 @@ function shell(title: string, role: AuthRole | null, body: string): string {
 }
 
 const STYLES = `
-    .us { max-width: 1180px; margin: 0 auto; padding: 22px clamp(14px, 3vw, 28px) 56px; color: var(--text-secondary); }
+    .us { max-width: 1180px; margin: 0 auto; padding: 22px var(--phone-side, clamp(14px, 3vw, 28px)) 56px; color: var(--text-secondary); }
     .us > p a, .us-table a, .us-pager a { color: var(--accent-light); text-decoration: underline; text-underline-offset: 2px; }
     .us .pghdr-help ul { margin: 0; padding-left: 18px; }
     .us .pghdr-help li + li { margin-top: 6px; }

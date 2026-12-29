@@ -13,6 +13,7 @@
  * each doc carries its `source` so opens/similar/original-link route to the right
  * collection (SOURCES[source].apiBase). */
 
+import { wholeOnPhone } from "../shared-styles.ts";
 import {
   docPanelStyles,
   DOC_PANEL_SHARE_BTN_ID,
@@ -224,6 +225,7 @@ export function sumArticleLibraryStyles(): string {
     }
     .sum-cat-article:hover { color: var(--text-primary); background: var(--bg-surface); }
     .sum-cat-article.current { color: var(--accent-light); font-weight: 600; }
+    ${wholeOnPhone(".article-row-title, .sum-cat-name, .sum-cat-article")}
 
     /* Collapse to a single column on narrow viewports */
     @media (max-width: 1000px) {

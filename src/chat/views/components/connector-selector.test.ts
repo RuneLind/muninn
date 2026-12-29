@@ -115,7 +115,7 @@ async function harness(opts: {
     "function keepSend(){} function dropKeptSends(){} function renderThreadList(){} function updateInspector(){}" +
     "function escapeHtml(s){return s;} function getBotInfo(){return null;}" +
     "function getSkipExtractions(){return false;}" +
-    "function scrollToBottom(){} function keepPlace(change){ change(); }" +
+    "function scrollToBottom(){} function keepPlace(change){ change(); } function seeStrip(){} function keepStrip(){}" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = t || null; }" +
     "function returnUnsent(send){ returnToBox(send); }" +  // thread-manager.ts, with the thread still open
     threadKindScript() +
@@ -342,7 +342,7 @@ async function pageHarness(opts: {
     "var sessionUser = null; var activeThreadId = null; var activeConvId = null;" +
     "function keepSend(){} function dropKeptSends(){} function returnKeptSends(){} function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
-    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){} function keepPlace(change){ change(); }" +
+    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){} function keepPlace(change){ change(); } function seeStrip(){} function keepStrip(){}" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = null; await loadThreads(t); }" +
     // The real bar (renderWikiBar, WIKI_CLOSED_TEXT, wikiThreadClosedHere); its own tests are wiki-thread-messages.test.ts's.
     wikiThreadBarScript() +

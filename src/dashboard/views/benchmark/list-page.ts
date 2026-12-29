@@ -36,7 +36,7 @@ export async function renderBenchmarkListPage(
           <code>bun run benchmarks/scripts/score-report.ts MELOSYS-7588 bots/melosys/reports/rune-tester-1/MELOSYS-7588.md</code>
         </p>
       </div>`
-    : `<table class="runs-table">
+    : `<div class="runs-scroll"><table class="runs-table">
         <thead>
           <tr>
             <th>Issue</th>
@@ -89,7 +89,7 @@ export async function renderBenchmarkListPage(
             })
             .join("")}
         </tbody>
-      </table>`;
+      </table></div>`;
 
   const runFormHtml = issues.length > 0 && treatments.length > 0
     ? `<form class="run-form" onsubmit="return startRunCell(event)">

@@ -1,4 +1,4 @@
-import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { PAGE_TITLE, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
 import { boardClientScript } from "./components/wiki-board-client.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
@@ -91,6 +91,7 @@ export async function renderWikiBoardPage(opts: {
       color: var(--tok-str); text-decoration: none; overflow-wrap: anywhere;
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
+    ${wholeOnPhone(".board-plan")}
     .board-plan-cell { min-width: 140px; max-width: 240px; }
     .board-table .wiki-issue-status { white-space: nowrap; }
     .board-date { white-space: nowrap; font-variant-numeric: tabular-nums; }

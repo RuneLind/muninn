@@ -42,7 +42,7 @@ export function pageHeaderStyles(): string {
     .pghdr-title { ${PAGE_TITLE} min-width: 0; margin: 0; }
     .pghdr-lead { margin-top: 4px; font-size: 14px; line-height: 1.5; color: var(--text-muted); }
     /* The title and the number strip of a page whose rows reach the edges. */
-    .page-top { padding: 20px 24px 0; }
+    .page-top { padding: 20px var(--phone-side, 24px) 0; }
     .pghdr-help-btn {
       width: 18px; height: 18px; border-radius: 50%;
       border: 1px solid var(--border-secondary); background: transparent;
@@ -52,7 +52,7 @@ export function pageHeaderStyles(): string {
     }
     .pghdr-help-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
     .pghdr-help-btn[aria-expanded="true"] { color: var(--accent-light); border-color: var(--accent); }
-    .pghdr-meta { font-size: 12px; color: var(--text-dim); }
+    .pghdr-meta { min-width: 0; overflow-wrap: anywhere; font-size: 12px; color: var(--text-dim); }
     .pghdr-help {
       background: var(--bg-panel); border: 1px solid var(--border-primary);
       border-radius: 10px; padding: 12px 16px; margin: 10px 0 4px;

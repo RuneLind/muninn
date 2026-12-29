@@ -5,7 +5,7 @@ export function connectorPanelStyles(): string {
   return `
     .connectors-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
       gap: 12px;
     }
     .connector-card {
@@ -25,6 +25,8 @@ export function connectorPanelStyles(): string {
       margin-bottom: 10px;
     }
     .connector-card-name {
+      min-width: 0;
+      overflow-wrap: anywhere;
       font-size: 15px;
       font-weight: 600;
       color: var(--text-primary);
@@ -84,9 +86,8 @@ export function connectorPanelStyles(): string {
     }
     .connector-field-value {
       color: var(--text-secondary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .connector-field-value.empty { color: var(--text-faint); font-style: italic; }
     .connectors-toolbar {
@@ -130,6 +131,9 @@ export function connectorPanelStyles(): string {
       border-radius: 12px;
       width: 90vw;
       max-width: 480px;
+      max-height: calc(100% - 24px);
+      display: flex;
+      flex-direction: column;
       padding: 0;
     }
     .connector-modal-header {
@@ -149,8 +153,11 @@ export function connectorPanelStyles(): string {
       padding: 4px 8px;
     }
     .connector-modal-close:hover { color: var(--text-primary); }
+    /* The fields scroll between the title and the buttons where the screen is low. */
     .connector-modal-body {
       padding: 16px 20px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
     }
     .connector-form-group {
       margin-bottom: 12px;

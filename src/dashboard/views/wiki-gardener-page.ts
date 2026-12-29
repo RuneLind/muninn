@@ -1,4 +1,4 @@
-import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { gardenerClientScript } from "./components/wiki-gardener-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
 import { agentPresenceStyles, agentPresenceHtml, agentPresenceScript } from "./components/agent-presence.ts";
@@ -67,7 +67,8 @@ export async function renderWikiGardenerPage(opts?: {
     ${SHARED_STYLES}
     ${agentPresenceStyles()}
 
-    .gard-wrap { max-width: 980px; margin: 0 auto; padding: 20px 24px 60px; }
+    .gard-wrap { max-width: 980px; margin: 0 auto; padding: 20px var(--phone-side, 24px) 60px; }
+    .gard-head, .gard-head > div { flex-wrap: wrap; }
     .gard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
     .gard-head h1 { ${PAGE_TITLE} }
     .gard-head a { font-size: 12.5px; color: var(--ink-info); text-decoration: none; }
@@ -189,7 +190,7 @@ export async function renderWikiGardenerPage(opts?: {
     }
     .gard-backlog .gard-btn.bk-dismiss:hover { border-color: var(--accent); color: var(--text-primary); }
     /* Source-draft collection picker (which vertical the "Draft source pages" button drains). */
-    .gard-backlog .bk-source-draft { gap: 6px; }
+    .gard-backlog .bk-source-draft { flex-wrap: wrap; gap: 6px; }
     .gard-backlog .bk-source-draft-select {
       background: var(--bg-inset); border: 1px solid var(--border-secondary); color: var(--text-secondary);
       font-size: 12px; padding: 4px 8px; border-radius: 7px; font-family: inherit; cursor: pointer;
@@ -206,7 +207,7 @@ export async function renderWikiGardenerPage(opts?: {
     /* A fully-covered (0 queued) tail row — the same count, but not a toggle. */
     .gard-backlog .bk-tail-item { color: var(--text-muted); }
     .gard-backlog .bk-inspector {
-      flex-basis: 100%; margin-top: 4px; padding: 10px 12px;
+      flex-basis: 100%; min-width: 0; margin-top: 4px; padding: 10px 12px; overflow-wrap: break-word;
       background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 8px;
     }
     .gard-backlog .bk-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
@@ -288,6 +289,11 @@ export async function renderWikiGardenerPage(opts?: {
     /* Prune verbs (PR 2): the dismissed bucket chip + the per-row action buttons. */
     .gard-backlog .bk-doc-dismissed { background: color-mix(in srgb, var(--text-disabled) 16%, transparent); color: var(--text-muted); text-decoration: line-through; }
     .gard-backlog .bk-doc-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    @media (max-width: 700px) {
+      .gard-backlog :is(.bk-doc-row, .bk-doc-actions) { flex-wrap: wrap; row-gap: 3px; }
+      .gard-backlog .bk-doc-title { flex-basis: auto; order: -1; }
+    }
+    ${wholeOnPhone(".gard-backlog .bk-doc-title")}
     .gard-backlog .bk-doc-btn {
       padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-secondary);
       background: transparent; color: var(--text-muted); font-size: 11px; font-family: inherit; cursor: pointer;
@@ -316,8 +322,8 @@ export async function renderWikiGardenerPage(opts?: {
     }
     .gard-card-head { padding: 14px 18px; border-bottom: 1px solid var(--border-primary); }
     .gard-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-    .gard-title { font-size: 15.5px; color: var(--text-primary); font-weight: 600; }
-    .gard-path { font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono, monospace); }
+    .gard-title { font-size: 15.5px; color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere; }
+    .gard-path { font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono, monospace); overflow-wrap: anywhere; }
     .gard-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-muted); }
 
     .gard-badge { ${MARK} font-size: 12px; }
@@ -487,6 +493,7 @@ export async function renderWikiGardenerPage(opts?: {
     .lint-items li:hover { background: var(--bg-surface); }
     .lint-path { color: var(--text-secondary); font-family: var(--font-mono, monospace); font-size: 11.5px; }
     .lint-msg { color: var(--text-muted); }
+    .lint-path, .lint-msg { min-width: 0; overflow-wrap: anywhere; }
     ${wikiReadonlyStyles()}
     .gard-readonly {
       margin: 0 0 12px; padding: 9px 13px; border-radius: 8px; font-size: 12.5px;

@@ -1,5 +1,5 @@
 /** MemSearch panel — embedded in dashboard as a tab */
-import { MARK } from "../shared-styles.ts";
+import { MARK, wholeOnPhone } from "../shared-styles.ts";
 import { summaryTilesHtml } from "./summary-tiles.ts";
 
 export function memsearchPanelStyles(): string {
@@ -13,6 +13,7 @@ export function memsearchPanelStyles(): string {
     }
     .ms-search-input {
       flex: 1;
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);
@@ -48,6 +49,7 @@ export function memsearchPanelStyles(): string {
       margin-bottom: 12px;
     }
     .ms-filter-group {
+      max-width: 100%;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -57,6 +59,7 @@ export function memsearchPanelStyles(): string {
       font-size: 12px;
     }
     .ms-filters select {
+      min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-secondary);
       color: var(--text-secondary);
@@ -163,6 +166,7 @@ export function memsearchPanelStyles(): string {
       margin-left: auto;
     }
     .ms-badge { ${MARK} display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+    ${wholeOnPhone(".ms-badge")}
     .ms-badge-bot { background: color-mix(in srgb, var(--status-warning) 15%, transparent); color: var(--ink-warning); }
     .ms-badge-user { background: color-mix(in srgb, var(--status-info) 15%, transparent); color: var(--ink-info); }
     .ms-badge-scope-personal { background: color-mix(in srgb, var(--status-magenta) 15%, transparent); color: var(--ink-magenta); }
@@ -185,10 +189,9 @@ export function memsearchPanelStyles(): string {
       line-height: 1.5;
       max-height: 0;
       overflow: hidden;
-      transition: max-height 0.3s;
     }
     .ms-result-card.expanded .ms-result-content {
-      max-height: 400px;
+      max-height: none;
       margin-bottom: 8px;
     }
     .ms-result-content pre {
@@ -385,7 +388,8 @@ export function memsearchPanelScript(): string {
           : '<span class="ms-badge ms-badge-scope-personal">personal</span>';
         var tags = (r.tags || []).map(function(t) { return '<span class="ms-badge ms-badge-tag" title="' + esc(t) + '">' + esc(t) + '</span>'; }).join('');
 
-        return '<div class="ms-result-card" onclick="this.classList.toggle(\\'expanded\\')">'
+        // Closed from far down, the card would stand above the window.
+        return '<div class="ms-result-card" onclick="this.classList.toggle(\\'expanded\\') || this.firstElementChild.scrollIntoView({ block: \\'nearest\\' })">'
           + '<div class="ms-result-header">'
             + '<span class="ms-result-score">' + score.toFixed(4) + '</span>'
             + '<div class="ms-result-score-bar"><div class="ms-result-score-fill ' + cls + '" style="width:' + pct + '%"></div></div>'

@@ -1,5 +1,5 @@
 /** Detail panel — right-side slide-in panel for drill-down views */
-import { MARK, MARK_ERROR, SECTION_TITLE } from "../shared-styles.ts";
+import { MARK, MARK_ERROR, SECTION_TITLE, wholeOnPhone } from "../shared-styles.ts";
 
 export function detailPanelStyles(): string {
   return `
@@ -155,6 +155,7 @@ export function detailPanelStyles(): string {
       color: color-mix(in srgb, var(--on-accent) 90%, transparent);
       text-shadow: 0 1px 2px rgba(0,0,0,0.3);
     }
+    .detail-user-name, .detail-user-platform { overflow-wrap: anywhere; }
     .detail-user-name {
       font-size: 16px;
       font-weight: 600;
@@ -180,6 +181,7 @@ export function detailPanelStyles(): string {
     }
     .detail-stat-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       margin-bottom: 16px;
     }
@@ -344,6 +346,12 @@ export function detailPanelStyles(): string {
       color: var(--text-dim);
       text-align: right;
     }
+    @media (max-width: 700px) {
+      /* Under when, what and how long, where it has no room beside them. */
+      .overview-event { flex-wrap: wrap; row-gap: 3px; }
+      .overview-event-text { order: 1; flex-basis: auto; }
+    }
+    ${wholeOnPhone(".overview-event-text")}
 
     .detail-skeleton {
       background: linear-gradient(90deg, var(--border-subtle) 25%, var(--skeleton-shine) 50%, var(--border-subtle) 75%);

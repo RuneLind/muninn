@@ -195,7 +195,7 @@ function renderRejudgePanel(
       ? `<div class="rejudge-empty">
            No re-judge passes yet. Run re-judge to smooth the ~6–7pp judge variance without re-spending analysis cost.
          </div>`
-      : `<table class="rejudge-children">
+      : `<div class="runs-scroll"><table class="rejudge-children">
            <thead>
              <tr>
                <th>#</th>
@@ -211,7 +211,7 @@ function renderRejudgePanel(
              ${rowsHtml}
              ${summaryRow}
            </tbody>
-         </table>`;
+         </table></div>`;
 
   let statusLine = "";
   if (job?.status === "running") {

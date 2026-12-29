@@ -346,6 +346,93 @@ for (const [size, use] of Object.entries({
   });
 });
 
+/** The strip has heard of what came before this: a place, another height. */
+const heard = (page: Page) => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+const field = async (page: Page, lines: number) => {
+  const before = await stripHeight(page);
+  await page.locator("#chatInput").fill("A line about tides.\n".repeat(lines));
+  await expect.poll(() => stripHeight(page), { message: "the strip gets another height" }).not.toBe(before);
+};
+for (const [name, ways] of Object.entries({
+  "the phone is turned": [(p) => p.setViewportSize({ width: 844, height: 390 }), (p) => p.setViewportSize({ width: 390, height: 844 })],
+  "a long message is written and sent": [(p) => field(p, 9), (p) => field(p, 0)],
+} satisfies Record<string, ((page: Page) => Promise<void>)[]>)) {
+test(`${name}: one who sees the newest step of the strip goes on seeing it`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const chat = await openChat(page, history(20));
+  const left = () => strip(page).evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+  let tools = 15;
+  await chat.steps(run(1, tools));
+  for (const way of ways) {
+    await way(page);
+    await expect.poll(left, { message: "before the next step" }).toBe(0);
+    await chat.steps(run(1, ++tools));
+    expect(await left(), "the next step").toBe(0);
+  }
+});
+
+test(`${name}: one who reads further up in the strip keeps the step under its head`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const chat = await openChat(page, history(20));
+  const read = () => strip(page).evaluate((el) => {
+    const head = el.querySelector(".rp-header")!.getBoundingClientRect().bottom;
+    return [...el.querySelectorAll(".rp-wf-row")].findIndex((r) => r.getBoundingClientRect().bottom > head + 4);
+  });
+  let tools = 40;
+  await chat.steps(run(1, tools));
+  await strip(page).evaluate((el) => { el.scrollTop = 500; });
+  await heard(page);
+  const step = await read();
+  expect(step).toBeGreaterThan(8);
+  for (const way of ways) {
+    await way(page);
+    await heard(page);
+    expect(await read(), "before the next step").toBe(step);
+    await chat.steps(run(1, ++tools));
+    expect(await read(), "the next step").toBe(step);
+  }
+});
+}
+
+test("a letter more in a long message: one who sees the newest step of the strip goes on seeing it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const chat = await openChat(page, history(20));
+  await chat.steps(run(1, 15));
+  await field(page, 9);
+  await heard(page);
+  // Safari moves the strip while the field is measured: that takes room from what is under the strip for a moment.
+  const moved = await page.locator("#chatInput").evaluate((el) => {
+    const strip = document.getElementById("requestProgress")!, own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => { strip.scrollTop -= 29; return own.get!.call(el); } });
+    const before = strip.scrollTop;
+    void el.scrollHeight;
+    const by = before - strip.scrollTop;
+    strip.scrollTop = before;
+    return by;
+  });
+  expect(moved).toBe(29);
+  await heard(page);
+  await page.locator("#chatInput").press("a");
+  await heard(page);
+  await chat.steps(run(1, 16));
+  expect(await strip(page).evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))).toBe(0);
+  // And one who scrolls up as a letter comes is there afterwards.
+  await strip(page).evaluate((el) => { el.scrollTop = 100; document.getElementById("chatInput")!.dispatchEvent(new Event("input")); });
+  await heard(page);
+  expect(await strip(page).evaluate((el) => el.scrollTop)).toBe(100);
+});
+
+test("a strip that was scrolled up, goes and comes back shows the newest step", async ({ page }) => {
+  const chat = await openChat(page, history(20));
+  await chat.steps(run(1, 15));
+  await strip(page).evaluate((el) => { el.scrollTop = 20; });
+  await heard(page); // the strip has heard of it
+  await chat.steps(done(1, 15));
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  await chat.steps(run(1, 16));
+  expect(await strip(page).evaluate((el) => [el.scrollHeight > el.clientHeight + 50, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight)])).toEqual([true, 0]);
+});
+
 test("an answer that lands before the page has heard of its run: the run's late frames do not open the strip", async ({ page }) => {
   const chat = await openChat(page, history(20));
   await chat.ask("q1", T0 + 59_000);

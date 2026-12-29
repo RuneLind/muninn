@@ -12,9 +12,6 @@ export function progressStripScript(): string {
   var stripRun = null;       // the run last heard of
   var stripOver = new Set(); // the questions whose turn is over, and the runs closed with ×
 
-  // A restarted server numbers its runs from 1 again.
-  function runKey(run) { return run.requestId + '@' + run.startedAt; }
-
   // The run has written something since its last tool, in whichever thread.
   function runWrites(run) {
     return Object.values(conversations).some(function(conv) {
@@ -26,10 +23,7 @@ export function progressStripScript(): string {
   // One who has scrolled up keeps their line, as far as the list reaches.
   function moveStrip(change) {
     var atEnd = listAtEnd(), listHeight = chatMessages.clientHeight;
-    var stripAt = strip.scrollTop;
-    var newest = strip.scrollHeight - stripAt - strip.clientHeight < 8;
     change();
-    strip.scrollTop = newest ? strip.scrollHeight : stripAt;
     if (atEnd && chatMessages.clientHeight !== listHeight) scrollToBottom();
   }
 
@@ -53,6 +47,10 @@ export function progressStripScript(): string {
     else stripOver.delete(turnId);
     if (stripRun && stripRun.turnId === turnId) drawStrip();
   }
+
+  // Around a change that takes room from the strip for a moment: Safari then moves it, as if its reader had scrolled.
+  function seeStrip() { lookAtRpPlace(); }
+  function keepStrip() { keepRpPlace(); }
 
   // The strip's own button closes it for the whole run.
   dismissRequestProgress = function() {

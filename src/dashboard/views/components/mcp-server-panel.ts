@@ -16,6 +16,10 @@ export function mcpServerPanelStyles(): string {
       overflow-y: auto;
       padding: 16px;
     }
+    @media (max-width: 700px) {
+      .mcp-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+      .left-panel { border-right: 0; border-bottom: 1px solid var(--border-primary); max-height: max(45vh, 240px); }
+    }
 
     .section-title {
       font-size: 11px;
@@ -58,9 +62,8 @@ export function mcpServerPanelStyles(): string {
       font-weight: 500;
       color: var(--text-secondary);
       flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .server-status {
       width: 8px;

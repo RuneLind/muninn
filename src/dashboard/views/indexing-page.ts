@@ -1,4 +1,4 @@
-import { SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SECTION_TITLE, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import {
   pageHeaderHtml,
@@ -41,7 +41,7 @@ export async function renderIndexingPage(): Promise<string> {
     ${SHARED_STYLES}
     ${pageHeaderStyles()}
 
-    .page { padding: 22px 28px 56px; max-width: 1560px; margin: 0 auto; }
+    .page { padding: 22px var(--phone-side, 28px) 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .empty { color: var(--text-disabled); }
@@ -88,6 +88,7 @@ export async function renderIndexingPage(): Promise<string> {
     .col-next .cd { font-size: 12px; color: var(--text-tertiary); }
     .col-next .sched { font-size: 11px; color: var(--text-dim); }
     .col-job { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ${wholeOnPhone(".col-name .name, .col-job")}
     .rel-dim { color: var(--text-soft); }
 
     /* Running badge (duration column) — reuses the shared pulse dot, tinted info. */

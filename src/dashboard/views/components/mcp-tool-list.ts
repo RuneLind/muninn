@@ -19,7 +19,7 @@ export function mcpToolListStyles(): string {
     }
     .tool-item:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text-secondary); }
     .tool-item.active { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-light); }
-    .tool-item-name { font-weight: 500; }
+    .tool-item-name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
   `;
 }
 

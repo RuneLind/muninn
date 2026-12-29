@@ -7,7 +7,7 @@ export const BENCHMARK_STYLES = `
   .bench-container {
     max-width: 1100px;
     margin: 0 auto;
-    padding: 24px;
+    padding: 24px var(--phone-side, 24px);
   }
 
   .page-header {
@@ -22,6 +22,7 @@ export const BENCHMARK_STYLES = `
     color: var(--text-dim);
   }
 
+  .runs-scroll { overflow-x: auto; }
   .runs-table {
     width: 100%;
     border-collapse: collapse;
@@ -63,12 +64,11 @@ export const BENCHMARK_STYLES = `
     font-family: 'SF Mono', 'Fira Code', monospace;
     font-size: 11px;
     color: var(--text-soft);
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
     cursor: help;
   }
+  /* Up to 700 px whole, on its one line: the table scrolls sideways. */
+  @media (min-width: 701px) { .runs-table .model-cell { max-width: 200px; overflow: hidden; text-overflow: ellipsis; } }
 
   .hit-rate {
     font-weight: 700;
@@ -205,10 +205,12 @@ export const BENCHMARK_STYLES = `
 
   .claim-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 2px 10px;
     margin-bottom: 6px;
     font-size: 11px;
+    overflow-wrap: anywhere;
     color: var(--text-dim);
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -236,6 +238,7 @@ export const BENCHMARK_STYLES = `
     font-size: 11px;
   }
 
+  .claim { overflow-wrap: break-word; }
   .claim-text {
     color: var(--text-secondary);
     font-size: 14px;
@@ -602,6 +605,7 @@ export const BENCHMARK_STYLES = `
     align-items: end;
   }
   .run-form .field {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -788,6 +792,14 @@ export const BENCHMARK_STYLES = `
     margin: 0;
   }
   .live-logs pre .stderr { color: var(--ink-error); }
+
+  @media (max-width: 700px) {
+    .run-form { grid-template-columns: minmax(0, 1fr); }
+    .detail-meta, .live-metrics { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
+    /* A step's name stands over its bar. */
+    .lw-row { grid-template-columns: minmax(0, 1fr); height: auto; gap: 2px; margin-bottom: 6px; }
+    .lw-label { white-space: normal; overflow-wrap: anywhere; }
+  }
 `;
 
 /** Benchmark pages alias the shared HTML escaper as `esc`. */

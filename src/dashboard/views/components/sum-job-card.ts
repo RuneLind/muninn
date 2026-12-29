@@ -2,7 +2,7 @@
  * streaming, and similar articles. Source-aware: streaming + similar calls are
  * routed to the active job's source (SOURCES[source].apiBase). */
 
-import { MARK, MARK_ERROR } from "../shared-styles.ts";
+import { MARK, MARK_ERROR, wholeOnPhone } from "../shared-styles.ts";
 import { factcheckCalloutScript } from "../../../summaries/factcheck-callout.ts";
 import { markdownContentStyles, sanitizedMarkedInstallScript } from "./doc-panel.ts";
 import { isSafeLinkHref } from "../../../format/safe-link-href.ts";
@@ -247,6 +247,12 @@ export function sumJobCardStyles(): string {
       opacity: 0.7;
     }
     .similar-view-md:hover { opacity: 1; text-decoration: underline; }
+    @media (max-width: 700px) {
+      .job-strip { flex-wrap: wrap; row-gap: 8px; }
+      .job-title { order: -1; flex: 0 1 auto; } /* a long one takes the line, a short one leaves room beside it */
+      .job-expand { margin-left: auto; }
+    }
+    ${wholeOnPhone(".job-title, .similar-item-header a")}
   `;
 }
 

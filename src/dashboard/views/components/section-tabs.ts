@@ -57,7 +57,7 @@ export const DASHBOARD_SECTIONS: readonly string[] = DASHBOARD_TABS.tabs.map((t)
 
 export function sectionTabsStyles(config: SectionTabsConfig = DASHBOARD_TABS): string {
   const sel = config.contentSelector ?? ".section-content";
-  const padX = config.padded === false ? "0" : "24px";
+  const padX = config.padded === false ? "0" : "var(--phone-side, 24px)";
   return `
     .section-tabs {
       display: flex;

@@ -1,4 +1,4 @@
-import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { MARK, MARK_ERROR, PAGE_TITLE, SECTION_TITLE, SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 
 export async function renderSerenaPage(): Promise<string> {
@@ -16,7 +16,7 @@ export async function renderSerenaPage(): Promise<string> {
     .serena-container {
       max-width: 960px;
       margin: 0 auto;
-      padding: 24px;
+      padding: 24px var(--phone-side, 24px);
     }
 
     .page-header {
@@ -209,6 +209,13 @@ export async function renderSerenaPage(): Promise<string> {
       gap: 12px;
       align-items: center;
     }
+    @media (max-width: 700px) {
+      .instance-card, .instance-meta, .proxy-meta { flex-wrap: wrap; row-gap: 6px; }
+      .instance-info { flex-basis: auto; max-width: calc(100% - 26px); } /* beside the dot, and the buttons under a long one */
+      .instance-meta { width: 0; min-width: 100%; } /* its parts wrap, so only the name, folder and error say how long */
+      .instance-actions { margin-left: auto; }
+    }
+    ${wholeOnPhone(".instance-path, .instance-error, .meta-item")}
   </style>
 </head>
 <body>

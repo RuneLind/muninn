@@ -1,5 +1,6 @@
 /** Shared document viewer panel — slide-in overlay for rendering markdown documents */
 
+import { wholeOnPhone } from "../shared-styles.ts";
 import { heldEnterScript } from "./held-enter.ts";
 import { factcheckCalloutScript, factcheckCalloutStyles } from "../../../summaries/factcheck-callout.ts";
 import { SUMMARY_SOURCES } from "../../../summaries/sources.ts";
@@ -49,6 +50,11 @@ export function markdownContentStyles(prefix: string): string {
     ${prefix} th { background: var(--bg-surface); font-weight: 600; color: var(--text-primary); }
     ${prefix} hr { border: none; border-top: 1px solid var(--border-primary); margin: 24px 0; }
     ${prefix} img { max-width: 100%; border-radius: 6px; }
+    @media (max-width: 700px) {
+      /* A long address breaks, and a wide table scrolls by itself. */
+      ${prefix} { overflow-wrap: anywhere; }
+      ${prefix} table { display: block; overflow-x: auto; overflow-wrap: normal; }
+    }
     ${prefix} strong { color: var(--text-primary); font-weight: var(--strong-weight); }
     @supports (color: oklch(from currentColor calc(l + 0.1 * clamp(-1, (l - 0.5) * 1000, 1)) c h)) {
       ${prefix} strong { color: oklch(from currentColor calc(l + var(--strong-lift) * clamp(-1, (l - var(--strong-pivot)) * 1000, 1)) c h); }
@@ -108,6 +114,7 @@ export function docPanelStyles(animationName = "slideIn"): string {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    ${wholeOnPhone(".doc-panel-title")}
     .doc-panel-links {
       display: flex;
       gap: 10px;
@@ -118,6 +125,12 @@ export function docPanelStyles(animationName = "slideIn"): string {
       text-decoration: none;
     }
     .doc-panel-links a:hover { text-decoration: underline; }
+    @media (max-width: 700px) {
+      /* A title too long to stand beside the buttons has a line of its own under them. */
+      .doc-panel-header { flex-wrap: wrap; row-gap: 8px; }
+      .doc-panel-title { order: 1; flex: 1 1 auto; }
+      .doc-panel-links { margin-left: auto; }
+    }
     .doc-panel-followup {
       flex-shrink: 0;
       color: var(--accent);

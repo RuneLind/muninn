@@ -125,7 +125,7 @@ export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile 
   <title>Muninn - ${title}</title>
   <style>
     ${SHARED_STYLES}
-    .ac-page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
+    .ac-page { max-width: 1100px; margin: 0 auto; padding: 24px var(--phone-side, 20px) 60px; }
     .ac-page h2 { ${PAGE_TITLE} margin: 0 0 4px; }
     .ac-page h3 { ${SECTION_TITLE} margin: 0 0 10px; }
     .ac-intro { font-size: 13px; line-height: 1.5; color: var(--text-muted); margin: 0 0 14px; max-width: 70ch; }

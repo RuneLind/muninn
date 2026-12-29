@@ -2,6 +2,7 @@
  *  (server-rendered, since the bundle tree-shakes anything the browser entry
  *  never references) and the standalone client bundle. */
 
+import { wholeOnPhone } from "../shared-styles.ts";
 import { makeBundledClientScript } from "./bundle-browser-iife.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./factcheck-conf-chip-styles.ts";
 
@@ -111,6 +112,7 @@ export function sumFactcheckStyles(): string {
     .sum-fc-int-drop { display: flex; gap: 8px; padding: 2px 0; }
     .sum-fc-int-drop-reason { flex-shrink: 0; color: color-mix(in srgb, var(--ink-warning) 55%, var(--text-primary)); }
     .sum-fc-int-drop-quote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ${wholeOnPhone(".sum-fc-int-drop-quote")}
 ${FACTCHECK_CONF_CHIP_CSS}
     /* The Latest rail badge. */
     .sum-fc-badge { flex-shrink: 0; font-size: 10px; font-weight: 600; }

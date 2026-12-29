@@ -116,6 +116,8 @@ g.waterfallSpans = [];
 let waterfallSpanById: Record<string, WaterfallSpan> = {};
 let waterfallChildrenByParent: Record<string, WaterfallSpan[]> = {};
 let collapsedSpanIds = new Set<string>();
+/** The step whose details are open, by its place in `waterfallSpans`; -1 is none. */
+let openStep = -1;
 
 function buildWaterfallState(spans: WaterfallSpan[]): {
   sorted: WaterfallSpan[];
@@ -218,6 +220,7 @@ async function loadWaterfall(traceId: string): Promise<void> {
       if (spanHasCollapsibleChildren(s.id)) collapsedSpanIds.add(s.id);
     });
 
+    openStep = -1;
     renderWaterfall();
     document.getElementById("spanDetails")!.classList.remove("visible");
   } catch (e) {
@@ -418,24 +421,29 @@ function renderWaterfall(): void {
         : '<span class="waterfall-toggle waterfall-toggle-spacer"></span>';
       const barKind = isToolSpan(s) ? "tool" : s.kind;
       const inputLabel = isToolSpan(s) ? extractToolInputLabel(s.attributes?.input) : "";
+      const right = 100 - left - width;
+      const place = Math.max(left, right) < 35 ? " under" : left > right ? " before" : "";
       const inputHtml = inputLabel
-        ? `<span class="waterfall-input" title="${escHtml(inputLabel)}">${escHtml(inputLabel)}</span>`
+        ? `<span class="waterfall-input${place}" title="${escHtml(inputLabel)}">${escHtml(inputLabel)}</span>`
         : "";
       return (
-        `<div class="waterfall-row">` +
+        `<div class="waterfall-row${i === openStep ? " open" : ""}" data-span-index="${i}">` +
         `<div class="waterfall-label" title="${escHtml(labelTooltip)}">${toggleHtml}${labelInner}</div>` +
-        `<div class="waterfall-bar-container">` +
+        `<div class="waterfall-bar-container" style="--start:${left}%;--end:${left + width}%">` +
         `<div class="waterfall-bar kind-${barKind}${statusClass}" ` +
-        `style="left:${left}%;width:${width}%" data-span-index="${i}">` +
-        `<span class="waterfall-duration">${fmtDuration(s.durationMs)}</span>` +
+        `style="left:${left}%;width:${width}%">` +
+        `<span class="waterfall-duration">${fmtDuration(s.durationMs)}</span></div>` +
         inputHtml +
-        `</div></div></div>`
+        `</div></div>`
       );
     })
     .join("");
 }
 
-// Delegated click handler: chevron toggles take priority over bar clicks.
+let markedBefore = "";
+document.getElementById("waterfall")!.addEventListener("mousedown", () => { markedBefore = String(getSelection()); });
+
+// Delegated click handler: the arrow only folds; anywhere else on a step opens its details.
 document.getElementById("waterfall")!.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
   const toggle = target.closest<HTMLElement>("[data-toggle-id]");
@@ -444,11 +452,14 @@ document.getElementById("waterfall")!.addEventListener("click", (event) => {
     toggleCollapse(toggle.dataset.toggleId!);
     return;
   }
-  const bar = target.closest<HTMLElement>("[data-span-index]");
-  if (!bar) return;
+  const row = target.closest<HTMLElement>("[data-span-index]");
+  if (!row) return;
+  const marked = String(getSelection());
+  if (marked && marked !== markedBefore) return; // this press marked text
   event.stopPropagation();
-  const span = g.waterfallSpans[parseInt(bar.dataset.spanIndex!, 10)];
+  const at = parseInt(row.dataset.spanIndex!, 10), span = g.waterfallSpans[at];
   if (!span) return;
+  markStep(at);
   document.getElementById("spanDetails")!.classList.add("visible");
   const titleName = isAiSpan(span) ? aiSpanLabel(span) : span.name;
   document.getElementById("spanDetailsTitle")!.textContent =
@@ -467,7 +478,18 @@ document.getElementById("waterfall")!.addEventListener("click", (event) => {
   } else {
     host.innerHTML = "<pre>" + escHtml(JSON.stringify(span.attributes || {}, null, 2)) + "</pre>";
   }
+  // Below the steps on a narrow page, and with many of them below the screen.
+  document.getElementById("spanDetails")!.scrollIntoView({ block: "nearest" });
 });
+
+/** Marks the step whose details are open, so that one finds back to it. Returns the one marked before. */
+function markStep(at: number): HTMLElement | null {
+  const step = (i: number) => document.querySelector<HTMLElement>(`[data-span-index="${i}"]`), was = step(openStep);
+  was?.classList.remove("open");
+  openStep = at;
+  step(at)?.classList.add("open");
+  return was;
+}
 
 function closeWaterfall(): void {
   document.getElementById("waterfallContainer")!.classList.remove("visible");
@@ -478,6 +500,7 @@ function closeWaterfall(): void {
 
 function closeSpanDetails(): void {
   document.getElementById("spanDetails")!.classList.remove("visible");
+  markStep(-1)?.scrollIntoView({ block: "nearest" });
 }
 
 // Esc closes the drawer first if open, then the waterfall. Doesn't

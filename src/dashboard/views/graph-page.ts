@@ -1,4 +1,4 @@
-import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { SHARED_STYLES, renderNav, wholeOnPhone } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { isSafeLinkHref } from "../../format/safe-link-href.ts";
 
@@ -18,6 +18,7 @@ export async function renderGraphPage(): Promise<string> {
 
     .graph-container {
       position: relative;
+      overflow: hidden; /* the closed panel waits outside its right edge */
       width: 100%;
       height: calc(100vh - var(--header-h));
     }
@@ -58,15 +59,24 @@ export async function renderGraphPage(): Promise<string> {
       border-radius: 12px;
       padding: 16px;
       width: 260px;
+      max-height: calc(100% - 32px);
+      overflow-y: auto;
       z-index: 5;
       font-size: 13px;
     }
-    .graph-controls h3 {
+    .graph-controls summary {
       font-size: 13px;
       font-weight: 600;
       color: var(--text-primary);
-      margin-bottom: 12px;
+      cursor: pointer;
+      padding: 16px 16px 12px;
+      margin: -16px -16px 0;
+      outline-offset: -2px; /* or the box cuts it */
     }
+    .graph-controls:not([open]) { width: auto; max-width: calc(100% - 32px); padding: 0; }
+    .graph-controls:not([open]) summary { padding: 10px 14px; margin: 0; overflow-wrap: anywhere; }
+    .graph-controls[open] #controls-say { display: none; }
+    #controls-say { color: var(--text-muted); font-weight: 400; }
     .control-group {
       margin-bottom: 12px;
     }
@@ -134,15 +144,17 @@ export async function renderGraphPage(): Promise<string> {
       top: 0;
       right: -380px;
       width: 360px;
+      max-width: 100%;
       height: 100%;
       background: var(--bg-panel);
       border-left: 1px solid var(--border-primary);
       padding: 20px;
       z-index: 20;
-      transition: right 0.25s ease;
+      transition: right 0.25s ease, visibility 0.25s;
       overflow-y: auto;
+      visibility: hidden; /* or the focus finds its button and pulls it in */
     }
-    .detail-panel.open { right: 0; }
+    .detail-panel.open { right: 0; visibility: visible; }
     .detail-panel h3 {
       font-size: 15px;
       font-weight: 600;
@@ -207,6 +219,7 @@ export async function renderGraphPage(): Promise<string> {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    ${wholeOnPhone(".conn-item .conn-title")}
     .conn-item .conn-score {
       font-size: 11px;
       color: var(--accent-light);
@@ -230,8 +243,8 @@ export async function renderGraphPage(): Promise<string> {
 
     <div id="graph-canvas"></div>
 
-    <div class="graph-controls">
-      <h3>Controls</h3>
+    <details class="graph-controls" id="graph-controls" open>
+      <summary>Controls <span id="controls-say"></span></summary>
       <div class="control-group">
         <label>Collection</label>
         <select id="collection-select" style="width:100%;padding:6px 10px;border-radius:8px;border:1px solid var(--border-primary);background:var(--bg-surface);color:var(--text-primary);font-size:12px;outline:none;">
@@ -273,7 +286,7 @@ export async function renderGraphPage(): Promise<string> {
         </div>
         <div class="category-chips" id="cat-chips"></div>
       </div>
-    </div>
+    </details>
 
     <div class="graph-stats" id="stats"></div>
 
@@ -344,6 +357,10 @@ export async function renderGraphPage(): Promise<string> {
     }
     new MutationObserver(() => { if (graph) graph.backgroundColor(graphCanvasColor()); })
       .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] });
+    // As large as its place, also when the phone is turned.
+    const graphBox = document.getElementById('graph-canvas');
+    function fitGraph() { if (graph) graph.width(graphBox.clientWidth).height(graphBox.clientHeight); }
+    new ResizeObserver(fitGraph).observe(graphBox);
     let activeCategories = new Set();
     let highlightNodes = new Set();
     let highlightLinks = new Set();
@@ -402,6 +419,13 @@ export async function renderGraphPage(): Promise<string> {
     const typeAuthorBtn = document.getElementById('type-author');
     const similarityControls = document.getElementById('similarity-controls');
     const topkControls = document.getElementById('topk-controls');
+    // Open they lie over the middle of a phone's graph.
+    if (matchMedia('(max-width: 700px)').matches) document.getElementById('graph-controls').open = false;
+    // Folded they say what one looks at, and whether a filter is on.
+    function sayControls() {
+      const fewer = searchInput.value.trim() || edgeFilter !== 'all' || catChipsEl.querySelector('.inactive');
+      document.getElementById('controls-say').textContent = '· ' + selectedCollection() + (fewer ? ' · filtered' : '');
+    }
     const graphTypeGroup = document.getElementById('graph-type-group');
     const edgeTypeGroup = document.getElementById('edge-type-group');
     const edgeAllBtn = document.getElementById('edge-all');
@@ -534,6 +558,7 @@ export async function renderGraphPage(): Promise<string> {
         s += ' &middot; <span>' + communityData.length + '</span> communities: ' + names.join(', ');
       }
       statsEl.innerHTML = s;
+      sayControls();
     }
 
     function getNeighborData(nodeId) {
@@ -614,6 +639,7 @@ export async function renderGraphPage(): Promise<string> {
         if (searchInput.value) {
           searchInput.value = '';
           searchMatches = null;
+          sayControls();
         }
       }
     });
@@ -744,8 +770,7 @@ export async function renderGraphPage(): Promise<string> {
       communityMap = new Map(communityData.map(c => [c.id, c]));
       buildChips(graphData.nodes);
 
-      const container = document.getElementById('graph-canvas');
-      graph = ForceGraph()(container)
+      graph = ForceGraph()(graphBox)
         .graphData({
           nodes: graphData.nodes.map(n => ({ ...n })),
           links: graphData.edges
@@ -854,7 +879,7 @@ export async function renderGraphPage(): Promise<string> {
         .nodeRelSize(3)
         .onNodeHover(node => {
           if (lockedNode) {
-            container.style.cursor = node ? 'pointer' : 'default';
+            graphBox.style.cursor = node ? 'pointer' : 'default';
             return;
           }
           clearTimeout(hoverClearTimer);
@@ -866,7 +891,7 @@ export async function renderGraphPage(): Promise<string> {
               highlightLinks.clear();
             }, 40);
           }
-          container.style.cursor = node ? 'pointer' : 'default';
+          graphBox.style.cursor = node ? 'pointer' : 'default';
         })
         .onNodeClick(node => {
           if (lockedNode === node) {
@@ -889,6 +914,7 @@ export async function renderGraphPage(): Promise<string> {
 
       updateStats(graphData.nodes.length, graphData.edges);
 
+      fitGraph();
       setTimeout(() => graph.zoomToFit(400, 60), 500);
     }
 
@@ -950,6 +976,7 @@ export async function renderGraphPage(): Promise<string> {
           return terms.every(t => text.includes(t));
         }));
       }
+      sayControls();
     });
 
     const modeCatBtn = document.getElementById('mode-category');

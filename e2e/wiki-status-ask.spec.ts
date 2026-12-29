@@ -443,13 +443,20 @@ test("on the asked plan page a passage card's turn carries no flag", async ({ pa
   expect(body).not.toHaveProperty("statusRow");
 });
 
-test("at 390 px wide the whole row question shows in the box", async ({ page }) => {
+test("on a phone the whole row question shows in the box, and Send can be pressed", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&ask=status`);
   const input = pageCard(page).locator("[data-sel-followup-input]");
   await expect(input).toHaveValue(STATUS_ASK_QUESTION);
-  expect(await boxOverflow(page)).toBeLessThanOrEqual(0);
+  for (const width of [390, 414, 430, 600]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await boxOverflow(page), `${width} px`).toBeLessThanOrEqual(0);
+    // The question fits by a little where letters are wide, so the text's own room is asked for: all but 113 px of the page.
+    expect(await input.evaluate((e) => { const s = getComputedStyle(e); return e.clientWidth - Number.parseFloat(s.paddingLeft) - Number.parseFloat(s.paddingRight); }), `${width} px: room for the text`).toBeGreaterThanOrEqual(width - 113);
+    await pageCard(page).locator("[data-sel-followup-send]").click({ trial: true });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   // The Edit mark belongs to the row's question: a box that no longer starts with it sends Explore.
   await expect(pageCard(page).locator("[data-sel-followup-send]")).toHaveText("Send as edit");
   await input.fill("When does the ferry run?");

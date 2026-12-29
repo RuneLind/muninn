@@ -1,5 +1,5 @@
 /** Slack analytics panel — message stats, platform breakdown, user drill-down */
-import { MARK, SECTION_TITLE } from "../shared-styles.ts";
+import { MARK, SECTION_TITLE, wholeOnPhone } from "../shared-styles.ts";
 
 export function slackPanelStyles(): string {
   return `
@@ -51,6 +51,7 @@ export function slackPanelStyles(): string {
     .slack-user-item:active { background: #ffffff12; }
     .slack-user-item.active { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); margin: -1px; }
     .slack-user-name { font-size: 13px; color: var(--text-tertiary); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ${wholeOnPhone(".slack-user-name")}
     .slack-user-meta { font-size: 11px; color: var(--text-faint); display: flex; gap: 8px; align-items: center; }
 
     /* Slack message conversation in detail panel */

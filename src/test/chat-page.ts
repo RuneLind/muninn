@@ -348,7 +348,7 @@ export async function openPage(opts: PageOptions = {}) {
       if (k === "window" || k === "globalThis" || k === "self") return sandbox;
       if (k in t) return t[k];
       // Language built-ins are the test's own; everything of the browser's is the window's.
-      if (["document", "location", "history", "navigator", "localStorage", "sessionStorage", "Node", "NodeFilter", "HTMLElement", "Element", "DOMParser", "Event", "CustomEvent", "MutationObserver"].includes(k)) return w[k];
+      if (["document", "location", "history", "navigator", "localStorage", "sessionStorage", "Node", "NodeFilter", "HTMLElement", "Element", "DOMParser", "Event", "CustomEvent", "MutationObserver", "ResizeObserver"].includes(k)) return w[k];
       if (["addEventListener", "getComputedStyle", "matchMedia"].includes(k)) return (w[k] as (...a: unknown[]) => unknown).bind(win);
       return names[k];
     },
