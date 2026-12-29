@@ -28,6 +28,14 @@ describe("an answer rests on another tool when it names something only that tool
     "[background](https://issues.example/browse/SHELF-7)", "[background](https://issues.example/browse/SHELF-7#top)", "[background](https://issues.example/browse/SHELF-7/)", "See https://issues.example/browse/SHELF-7.",
   ])("it does not: %j", (answer) => expect(restsOnOthers(answer, OTHER, WIKI)).toBe(false));
 
+  test("a word counts only when it is written the same way", () => {
+    const wiki = gave("The treatment of a loan. Nav decides, but not alone.");
+    expect(restsOnOthers("The class `Treatment` does it.", gave("class Treatment {}"), wiki)).toBe(true);
+    expect(restsOnOthers("The class `Treatment` does it.", gave("a treatment"), wiki)).toBe(false);
+    expect(restsOnOthers("NAV decides, but NOT alone.", gave("Nav does not decide."), wiki)).toBe(false);
+    expect(restsOnOthers("NAV decides.", gave("NAV does not decide."), wiki)).toBe(true);
+  });
+
   test("an address is the wiki's in another spelling too", () => {
     const wiki = gave("https://a.example/l\u00e5n?b=1&c=2");
     expect(restsOnOthers("[x](https://a.example/l%C3%A5n?b=1&amp;c=2)", OTHER, wiki)).toBe(false);
@@ -58,11 +66,11 @@ describe("an answer rests on another tool when it names something only that tool
   test("no text from the other tool: nobody can tell", () => expect(restsOnOthers("A film.", [{}], WIKI)).toBe(true));
 
   test("takes time in step with the length", () => {
-    const signs = ["a", "aB", "A-", "a.", "_", "`", "`a", "``a`", "https://", "https://(", "https://a(", "https://a#", "(", "- ", "1-", "1a", "A1-1", "\\", "\\u", "\\n", "\\_", "&#", "&#1", "&amp;", "<code>", "</code>", "<", "#", "%", "\u2011", "\u00ad", "f1"];
+    const signs = ["a", "aB", "A-", "a.", "_", "`", "`a", "``a`", "https://", "https://(", "https://a(", "https://a#", "(", "- ", "1-", "1a", "A1-1", "\\", "\\u", "\\n", "\\_", "&#", "&#1", "&amp;", "<code>", "</code>", "<", "#", "%", "\u2011", "\u00ad", "f1", "1", "\u0661", "\u00b2"];
     for (const sign of signs) {
       const long = sign.repeat(100_000 / sign.length);
       const started = performance.now();
-      restsOnOthers(long, gave(long), gave(long));
+      restsOnOthers(`\u2013 ${long}`, gave(`\u2013 ${long}`), gave(`\u2013 ${long}`));
       restsOnOthers(`https://a.example/${long}`, gave(long), gave(`https://a.example/${long}`));
       expect(performance.now() - started, sign).toBeLessThan(1_000);
     }
