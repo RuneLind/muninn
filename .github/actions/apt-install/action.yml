@@ -1,0 +1,34 @@
+name: apt install (cached)
+description: Installs apt packages from cached .deb files, and downloads them only when the cache has none.
+inputs:
+  packages:
+    description: Space-separated package names
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      # Assigned first: a failing `$(…)` inside `echo` does not fail the step.
+      run: |
+        test -n "${PACKAGES// /}" || { echo "::error::no packages given"; exit 1; }
+        key=$(scripts/ci-apt-install.sh key $PACKAGES)
+        echo "key=apt-${{ runner.arch }}-$key" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/ci-apt
+        key: ${{ steps.key.outputs.key }}
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        APT_CACHE_KEY: ${{ steps.key.outputs.key }}
+      run: scripts/ci-apt-install.sh install ~/.cache/ci-apt $PACKAGES
+    # Saved here, not when the job ends, so a red test does not lose the download.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/ci-apt
+        key: ${{ steps.key.outputs.key }}
