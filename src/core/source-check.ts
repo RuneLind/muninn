@@ -60,7 +60,7 @@ export interface CheckedTurn {
   earlier: { id: string; text: string } | null;
   /** The text the page shows. */
   answer: string;
-  toolCalls: readonly Pick<ToolCall, "name" | "output">[];
+  toolCalls: readonly Pick<ToolCall, "name" | "input" | "output">[];
 }
 
 type Outcome = AnswerSourcesResult | (Pick<AnswerSourcesResult, "model" | "ms" | "claimsVersion"> & { status: "failed"; reason: "queue" | "time_up" });

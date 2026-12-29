@@ -47,7 +47,7 @@ export interface AnswerSourcesInput {
   earlier?: string | null;
   /** The markdown the bot wrote, with its sums already as plain text. */
   answer: string;
-  toolCalls: readonly Pick<ToolCall, "name" | "output">[];
+  toolCalls: readonly Pick<ToolCall, "name" | "input" | "output">[];
   /** The time both calls have together, from now; {@link SOURCE_CHECK_LIMIT_MS} when absent. */
   limitMs?: number;
   /** Told as each of the two readings begins. */
@@ -320,11 +320,11 @@ export const isNoSource = (tool: string) => isReportIntentTool(tool) || tool ===
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
   const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isNoSource(c.name));
   const readsWiki = (c: (typeof calls)[number]) => input.wikiTools.some((own) => isToolNamed(c.name, own));
-  const returned = calls.filter(readsWiki).map((c) => returnedText(c.output ?? ""));
-  const others = calls.filter((c) => !readsWiki(c)).map((c) => c.output);
-  if (others.length && restsOnOthers(withoutWikiAddresses(input.answer), others, returned)) return { status: "left_out", reason: "other_source" };
+  const wiki = calls.filter(readsWiki);
+  const others = calls.filter((c) => !readsWiki(c));
+  if (others.length && restsOnOthers(withoutWikiAddresses(input.answer), others, wiki)) return { status: "left_out", reason: "other_source" };
 
-  const pages = await sourcePages(input.answer, returned);
+  const pages = await sourcePages(input.answer, wiki.map((c) => returnedText(c.output ?? "")));
   if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: others.length ? "other_source" : "no_wiki_text" };
 
   const claims = claimsOf(input.answer);

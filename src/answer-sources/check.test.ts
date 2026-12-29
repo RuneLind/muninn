@@ -766,9 +766,16 @@ describe("checkAnswerSources", () => {
       expect(calls).toHaveLength(2);
 
       // The other tool gave a line that is on the page too, and the wiki's tool did not.
-      const only = await run({ toolCalls: [{ name: "library_read", output: "- A film is lent for one week." }, { name: "issue_search", output: LOANS }] }, []);
+      const only = await run({ toolCalls: [{ name: "library_read", output: "- A film is lent for one week." }, { name: "issue_search", output: "You may keep a book for **three weeks**." }] }, []);
       expect(only.calls[0]!.prompt).toContain("A film is lent for one week.");
       expect(only.calls[0]!.prompt).not.toContain("three weeks**");
+    });
+
+    test("a link to another page of the wiki is no address from elsewhere, and what a wiki search says back is not the wiki's", async () => {
+      const other = { name: "issue_search", output: FOUND };
+      expect((await run({ answer: `${ANSWER}\n\nMore: ${link("Rooms")}, https://wiki.example/wiki?wiki=library&relPath=concepts%2FLoans.md, and LoanDesk.`, toolCalls: [read, other] }, FIRST, SECOND)).result).toMatchObject({ status: "done" });
+      const search = { name: "library_read", input: '{"q":"SHELF-12"}', output: "No hits for «SHELF-12»." };
+      expect((await run({ answer: `${ANSWER}\nDecided in SHELF-12.`, toolCalls: [read, search, other] })).result).toMatchObject({ reason: "other_source" });
     });
 
     test("a call whose text we do not have leaves the answer out, and so does another tool when no wiki text was read", async () => {
@@ -794,13 +801,14 @@ describe("checkAnswerSources", () => {
       });
 
     test.each([["Claude", "ToolSearch"], ["Copilot", "tool_search_tool"]])("%s's own search for a tool to load, `%s`, is no source", async (_, name) => {
-      const toolCalls = [{ name, output: "[tool_reference]" }, { name: "mcp__library__library_read", output: LOANS }];
+      const toolCalls = [{ name }, { name: "mcp__library__library_read", output: LOANS }];
       expect(marks((await run({ toolCalls }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
     });
 
     test("a tool name that does not exist, and a tool that says what the bot does, count for nothing", async () => {
-      const toolCalls = [read, { name: "libary_read", output: '{"error":"Unknown tool: libary_read"}' }, { name: "report_intent", output: "ok" }];
-      expect(marks((await run({ toolCalls }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
+      const toolCalls = [read, { name: "libary_read", output: '{"error":"Unknown tool: libary_read"}' }, { name: "report_intent" }];
+      const { result } = await run({ answer: `${ANSWER}\n\nThere is no libary_read.`, toolCalls }, FIRST, SECOND);
+      expect(marks(result).slice(0, 3)).toEqual(["full", "half", "red"]);
     });
   });
 
