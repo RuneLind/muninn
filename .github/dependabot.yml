@@ -6,7 +6,8 @@ updates:
   # The workflow pins major tags (`@v4`), so every update here is a major one:
   # one group for all of them.
   - package-ecosystem: github-actions
-    directory: /
+    # `/` covers the workflows only, not the composite actions.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
       day: monday

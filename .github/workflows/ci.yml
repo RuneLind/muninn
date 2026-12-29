@@ -159,13 +159,12 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
-      # The image's Microsoft package source answers 403 at times, which fails any
-      # `apt-get update`. No job installs from it.
-      - run: grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -v
       # The runner image has no ffmpeg, and the real-ffmpeg tests skip without it:
       # `extractKeyframes` (src/video/media.test.ts), the TikTok frame pass in
       # src/ai/caller-fence.test.ts and the dense scan (scan-run.test.ts).
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ffmpeg
       # Creates `muninn_test`, applies `db/init.sql` and baselines the migrations.
       # The `src/db/` links of the test chain connect to it directly.
       - run: bun run db:setup:test
@@ -276,10 +275,9 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
-      # The image's Microsoft package source answers 403 at times, which fails any
-      # `apt-get update`. No job installs from it.
-      - run: grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -v
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ffmpeg
       - run: bun run db:setup:test
       - run: bun scripts/test-chain.ts refresh
       - uses: actions/upload-artifact@v7
@@ -450,16 +448,25 @@ jobs:
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # The browser download is cached on the Playwright version; the system
-      # libraries chromium needs are apt packages and are installed every time.
+      # libraries chromium needs are apt packages, cached by `apt-install` below.
       # Only chromium: `playwright.config.ts` defines one project.
       - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      # The image's Microsoft package source answers 403 at times, which fails any
-      # `apt-get update`. No job installs from it.
-      - run: grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -v
-      - run: bunx playwright install-deps chromium
+      # `install-deps --dry-run` asks `apt-get install -s` about its packages. This
+      # stand-in for apt-get writes them down, so the list follows Playwright's version.
+      - id: deps
+        run: |
+          shim=$(mktemp -d)
+          printf '#!/bin/sh\nprintf "%%s\\n" "$@" | grep -vxE "install|-.*" > "%s/packages"\n' "$shim" > "$shim/apt-get"
+          chmod +x "$shim/apt-get"
+          PATH="$shim:$PATH" bunx playwright install-deps --dry-run chromium
+          test -s "$shim/packages" || { echo "::error::Playwright asked apt-get for no packages"; exit 1; }
+          echo "packages=$(paste -sd' ' "$shim/packages")" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ${{ steps.deps.outputs.packages }}
       - run: bunx playwright install chromium
       # The schema has to exist before the first server boots — the dashboard and
       # /chat routes query it on the very first request. `db:setup:test` derives
