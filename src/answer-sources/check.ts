@@ -24,6 +24,7 @@ import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { getWikiIndex, readWikiPage, stripFrontmatter } from "../wiki/store.ts";
 import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
 import { wordsAndText, type TextAround } from "./nearby.ts";
+import { restsOnOthers } from "./other-sources.ts";
 import { cutPage, fetchedPieces, onlyGaveError, returnedText, type CutPage, type FetchedPiece, type TableCells } from "./pieces.ts";
 import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompts.ts";
 import type { WhichPlace } from "./same-words.ts";
@@ -37,8 +38,8 @@ export interface AnswerSourcesInput {
   config: Config;
   /** Used as it comes: connector, address, model and thinking. */
   bot: BotConfig;
-  /** The tools that read the wiki, by their own names (`isToolNamed`). Any other
-   *  tool in the turn is another source. */
+  /** The tools that read the wiki, by their own names (`isToolNamed`). What the
+   *  answer names from any other tool is another source. */
   wikiTools: readonly string[];
   tracer: Tracer;
   question: string;
@@ -148,19 +149,31 @@ function linkedPage(address: string): { wiki: string | undefined; relPath: strin
   return { wiki: searchParams.get("wiki") ?? undefined, relPath };
 }
 
-/** The wiki pages an answer links to, in the order it names them. */
-const linkedPages = (answer: string) =>
+/** The links to wiki pages in an answer, in its order, with where each address stands. */
+const wikiLinks = (answer: string) =>
   [...answer.matchAll(ADDRESS_RE)].flatMap(({ 0: found, index }) => {
     const address = isLinkAddress(answer, index, index + found.length) ? found : bareAddress(found);
-    return linkedPage(address.replace(/&amp;/g, "&")) ?? [];
+    const page = linkedPage(address.replace(/&amp;/g, "&"));
+    return page ? [{ ...page, start: index, end: index + address.length }] : [];
   });
+
+/** The answer without the addresses of its links to the wiki. */
+function withoutWikiAddresses(answer: string): string {
+  let rest = "";
+  let from = 0;
+  for (const { start, end } of wikiLinks(answer)) {
+    rest += `${answer.slice(from, start)} `;
+    from = end;
+  }
+  return rest + answer.slice(from);
+}
 
 async function sourcePages(answer: string, returned: readonly string[]): Promise<SourcePage[]> {
   const pages: SourcePage[] = [];
   const seen = new Set<string>();
   const registry = getWikiRegistry();
   const roots = registry.map((w) => w.root);
-  for (const link of linkedPages(answer)) {
+  for (const link of wikiLinks(answer)) {
     const { entry } = resolveWikiRequest(registry, link.wiki, undefined, process.env.WIKI_DIR);
     if (!entry) continue;
     const index = await getWikiIndex({ root: entry.root });
@@ -306,10 +319,13 @@ export const isNoSource = (tool: string) => isReportIntentTool(tool) || tool ===
 
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
   const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isNoSource(c.name));
-  if (calls.some((c) => !input.wikiTools.some((own) => isToolNamed(c.name, own)))) return { status: "left_out", reason: "other_source" };
+  const readsWiki = (c: (typeof calls)[number]) => input.wikiTools.some((own) => isToolNamed(c.name, own));
+  const returned = calls.filter(readsWiki).map((c) => returnedText(c.output ?? ""));
+  const others = calls.filter((c) => !readsWiki(c)).map((c) => c.output);
+  if (others.length && restsOnOthers(withoutWikiAddresses(input.answer), others, returned)) return { status: "left_out", reason: "other_source" };
 
-  const pages = await sourcePages(input.answer, calls.map((c) => returnedText(c.output ?? "")));
-  if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: "no_wiki_text" };
+  const pages = await sourcePages(input.answer, returned);
+  if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: others.length ? "other_source" : "no_wiki_text" };
 
   const claims = claimsOf(input.answer);
   const sent = claims.slice(0, MAX_CHECKED_CLAIMS).map((c) => c.text);

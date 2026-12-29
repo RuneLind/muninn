@@ -77,9 +77,8 @@ export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate
 /** «bot/tool» of every tool the log has named. */
 const namedInLog = new Set<string>();
 
-/** Says once which tools made the check leave answers out: a misspelled name in the
- *  setting looks just like another source. The same calls count as in `check.ts`,
- *  so there are none after a check that was made. */
+/** Says once which other tools the bot used: a misspelled name in the setting looks
+ *  just like another source. The same calls count as in `check.ts`. */
 function logOtherTools(botName: string, wikiTools: readonly string[], calls: CheckedTurn["toolCalls"]): void {
   const others = calls
     .filter((c) => !onlyGaveError(c) && !isNoSource(c.name) && !wikiTools.some((own) => isToolNamed(c.name, own)))
@@ -87,7 +86,7 @@ function logOtherTools(botName: string, wikiTools: readonly string[], calls: Che
   const unnamed = [...new Set(others)].filter((tool) => !namedInLog.has(`${botName}/${tool}`));
   if (!unnamed.length) return;
   for (const tool of unnamed) namedInLog.add(`${botName}/${tool}`);
-  log.info('Answer not checked against the wiki: "answerSources.tools" does not name {tools}', { botName, tools: unnamed.join(", ") });
+  log.info('Counted as another source than the wiki, for "answerSources.tools" does not name it: {tools}', { botName, tools: unnamed.join(", ") });
 }
 
 /** Returns at once; the check runs in {@link sourceCheckQueue}. */
