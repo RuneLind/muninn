@@ -38,8 +38,7 @@ function keyOf(piece: string): string {
   return /^[0-9a-f]{7,}$/.test(word) && /[a-f]/.test(word) ? word.slice(0, 7) : word.replace(/^(\p{N}+)\p{L}{1,2}$/u, "$1");
 }
 
-/** The words of a text, and each pair that a sign joins. A word without a number stands
- *  as it is written: `Loan` in code is not «loan», and «Nav» is not «NAV». */
+/** The words of a text, and each pair that a sign joins. A word without a number stands as it is written. */
 function* termsOf(text: string): Generator<{ term: string; word?: string; at: number }> {
   let before = { key: "", end: NaN };
   for (const { 0: word, index: at } of text.matchAll(PIECE_RE)) {
@@ -114,9 +113,17 @@ export function restsOnOthers(answer: string, others: readonly Call[], wiki: rea
   const addresses = new Set(given.flatMap(({ text }) => addressesIn(text)));
   if (addressesIn(shown).some((address) => !addresses.has(address))) return true;
 
+  // `Loan` in code is not the wiki's «loan». Then only `Loan` is the other tool's too; with no «loan» in the wiki, any spelling is.
   const names = namesIn(shown);
-  for (const { text, asked } of given) for (const { term } of termsOf(text)) if (!asked.has(term)) names.delete(term);
+  const anySpelling = new Set([...names].map((name) => name.toLowerCase()));
+  for (const { text, asked } of given) {
+    for (const { term } of termsOf(text)) {
+      if (asked.has(term)) continue;
+      names.delete(term);
+      anySpelling.delete(term.toLowerCase());
+    }
+  }
   if (!names.size) return false;
   if (others.some((call) => wasCut(call.output!))) return true;
-  return others.some((call) => [...termsOf(toolText(call.output!))].some(({ term }) => names.has(term)));
+  return others.some((call) => [...termsOf(toolText(call.output!))].some(({ term }) => names.has(term) || anySpelling.has(term.toLowerCase())));
 }

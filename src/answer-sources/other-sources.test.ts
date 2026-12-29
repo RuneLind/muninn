@@ -34,6 +34,9 @@ describe("an answer rests on another tool when it names something only that tool
     expect(restsOnOthers("The class `Treatment` does it.", gave("a treatment"), wiki)).toBe(false);
     expect(restsOnOthers("NAV decides, but NOT alone.", gave("Nav does not decide."), wiki)).toBe(false);
     expect(restsOnOthers("NAV decides.", gave("NAV does not decide."), wiki)).toBe(true);
+    // The wiki has these in no spelling at all, so any spelling is the other tool's.
+    expect(restsOnOthers("The column `amount` holds it.", gave("select AMOUNT from DUES"), wiki)).toBe(true);
+    expect(restsOnOthers("It is then WAITING.", gave("status: waiting"), wiki)).toBe(true);
   });
 
   test("an address is the wiki's in another spelling too", () => {
