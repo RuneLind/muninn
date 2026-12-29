@@ -147,6 +147,9 @@ test("the side column turns to the sources when the marks come, also in a thread
   expect(activeTab(page)).toBe("Sources");
   expect(page.$("#inspectorDetailsTab")!.style.display).toBe("none");
   expect(activeTab(await openThread(thread.id))).toBe("Sources");
+  // And back at the first press, also in a browser that gives a pressed button no focus.
+  page.$('[data-ins-tab="details"]')!.click();
+  expect(activeTab(page)).toBe("Details");
 });
 
 test("a reader who has used the side column keeps the tab when the marks come", async () => {
@@ -157,7 +160,7 @@ test("a reader who has used the side column keeps the tab when the marks come", 
       page.$('[data-ins-tab="sources"]')!.click();
       page.$('[data-ins-tab="details"]')!.click();
     },
-    // Drawn anew by the press, so nothing in the column has the focus afterwards. Safari gives it none at all.
+    // Drawn anew by the press, so nothing in the column has the focus afterwards.
     "opened a server's row": (page) => {
       const row = page.$("[data-mcp-toggle]")!;
       row.click();
@@ -192,7 +195,7 @@ test("a reader who has used the side column keeps the tab when the marks come", 
   await until("the marks are drawn", () => activeTab(used) === "Sources");
 });
 
-test("the agents and the sources: a pressed number keeps its card, and the sources never take over from the agents", async () => {
+test("the agents and the sources: a card that the reader uses stays, and the sources never take over from the agents", async () => {
   const thread = await plainThread();
   const run = { id: "run-1", threadId: thread.id, botName: BOT, userId: USER, status: "building", createdAt: 1, updatedAt: 2 };
   const handoffs = [{ id: "h1", runId: "run-1", peerName: "harbour-api", role: "build", status: "sent", createdAt: 1, updatedAt: 2 }];
@@ -209,12 +212,15 @@ test("the agents and the sources: a pressed number keeps its card, and the sourc
   await shows(agentsFirst, "done");
   expect(activeTab(agentsFirst)).toStartWith("Agents");
 
-  const [reads, idle] = [await openThread(thread.id), await openThread(thread.id)];
-  expect([activeTab(reads), activeTab(idle)]).toEqual(["Sources", "Sources"]);
+  const [reads, opens, idle] = [await openThread(thread.id), await openThread(thread.id), await openThread(thread.id)];
+  expect([reads, opens, idle].map(activeTab)).toEqual(["Sources", "Sources", "Sources"]);
   reads.$(".src-slot button")!.click();
+  opens.$("#inspectorSources .src-open")!.click();
   await agentsCome();
   await until("the agents are shown", () => !!activeTab(idle)?.startsWith("Agents"));
-  expect(activeTab(reads)).toBe("Sources");
+  expect([reads, opens].map(activeTab)).toEqual(["Sources", "Sources"]);
+  opens.$(".src-back")!.click();
+  expect([activeTab(opens), opens.$("#inspectorSources")!.style.display]).toEqual(["Sources", ""]);
 });
 
 test("two answers at once: each gets its own marks, and each row its own question and the one before it", async () => {

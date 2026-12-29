@@ -713,7 +713,7 @@ export function inspectorPanelScript(): string {
   // Default tab = Details; Agents auto-focuses the FIRST time it appears, unless
   // the user already picked a tab. Reads the IIFE-scoped devRun + devRunEvents +
   // the inspectorTab/inspectorUserPickedTab/inspectorAgentsAutoFocused/
-  // inspectorAgentsHasNew flags (declared + reset on thread switch in page.ts).
+  // inspectorUsed/inspectorAgentsHasNew flags (declared + reset on thread switch in page.ts).
 
   function switchInspectorTab(tab) {
     inspectorUserPickedTab = true;
@@ -751,8 +751,9 @@ export function inspectorPanelScript(): string {
       return;
     }
 
-    // Agents tab auto-focuses the FIRST time it appears, unless the user picked one.
-    if (hasAgents && !inspectorUserPickedTab && !inspectorAgentsAutoFocused) {
+    // Agents tab auto-focuses the FIRST time it appears, unless the user picked one,
+    // or uses the sources that the column turned to by itself.
+    if (hasAgents && !inspectorUserPickedTab && !(inspectorTab === 'sources' && inspectorUsed) && !inspectorAgentsAutoFocused) {
       inspectorTab = 'agents';
       inspectorAgentsAutoFocused = true;
     }
