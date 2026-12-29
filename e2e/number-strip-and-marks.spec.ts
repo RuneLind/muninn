@@ -1104,7 +1104,8 @@ test("on the lists of Status a date and a time stand on one line before the tags
   ] as const;
   const faults: string[] = [];
   for (const wider of [false, true]) {
-    if (wider) await page.addStyleTag({ content: WIDER });
+    // Set apart too: where neither wide font is, six weekdays would fit their row.
+    if (wider) await page.addStyleTag({ content: `${WIDER} .md-row-meta > :not(.tag) { letter-spacing: 2px; }` });
     for (const [tab, list, many, rows] of LISTS) {
       await page.locator(`[data-tab="${tab}"]`).click();
       for (const width of [320, 390, 1000, 1280]) {
