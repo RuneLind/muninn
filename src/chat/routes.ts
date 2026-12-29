@@ -641,7 +641,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     );
     const checksAnswers = !raw && isWeb && botConfigs.some((b) => b.name === conversation.botName && b.answerSources);
     const checks = checksAnswers
-      ? await shownChecks(conversation.userId, msgs.filter((m) => m.webAnswer), (messageId) => chatState.sourceCheckSince(messageId))
+      ? await shownChecks(conversation.userId, msgs.filter((m) => m.webAnswer), (messageId) => chatState.runningSourceCheck(messageId))
       : null;
     const messages = msgs.map((m) => told(sessionRole(c), {
       id: m.id,

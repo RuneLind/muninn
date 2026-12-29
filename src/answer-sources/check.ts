@@ -49,9 +49,14 @@ export interface AnswerSourcesInput {
   toolCalls: readonly Pick<ToolCall, "name" | "output">[];
   /** The time both calls have together, from now; {@link SOURCE_CHECK_LIMIT_MS} when absent. */
   limitMs?: number;
+  /** Told as each of the two readings begins. */
+  onStep?: (step: CheckStep) => void;
   /** Test seam. */
   oneShot?: typeof executeOneShot;
 }
+
+/** 1: finds the place of each claim. 2: compares the words; left out when no claim has a place to compare with. */
+export type CheckStep = 1 | 2;
 
 /** `full`: the place says all of the claim. `half`: a part. `red`: the place
  *  says something else. `none`: no place. `opens`: the claim only opens a list. */
@@ -310,6 +315,7 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
   const sent = claims.slice(0, MAX_CHECKED_CLAIMS).map((c) => c.text);
   if (!sent.length) return { status: "done", claims: [] };
 
+  input.onStep?.(1);
   const first = await askForList(input, deadline, "claude:source-places", PLACES_SYSTEM, placesPrompt(input, sent, pages));
   setModel(first.model);
 
@@ -327,6 +333,7 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
   });
 
   const placed = found.flatMap((f) => (f.at && f.mark !== "red" ? [{ n: f.n, claim: f.text, page: f.at.page.name, piece: f.at.piece }] : []));
+  if (placed.length) input.onStep?.(2);
   // Without this answer no mark is full, and the check still stands.
   const second = placed.length
     ? await askForList(input, deadline, "claude:source-words", WORDS_SYSTEM, wordsPrompt(input, placed)).then((r) => r.list, () => null)

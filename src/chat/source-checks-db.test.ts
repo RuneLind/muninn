@@ -13,10 +13,11 @@ import * as checksDb from "../db/answer-source-checks.ts";
 import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
+import { saveMessage } from "../db/messages.ts";
 import { createThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
-import { BOT, bot, conversation, openThread, plainThread, until, USER } from "../test/chat-page.ts";
-import { answerRows, ask, chatApp, checks, checksOver, config, ended, events, hold, LOANS_SIGNS, model, notes, noteText, read, rows, SETTING, setupCheckedChat, shows, signs, states, type ReadRow } from "../test/checked-chat.ts";
+import { BOT, bot, conversation, openThread, plainThread, until, USER, type Page } from "../test/chat-page.ts";
+import { answerRows, ask, chatApp, checks, checksOver, config, ended, events, hold, LOANS_SIGNS, model, notes, noteText, read, rows, SETTING, setupCheckedChat, shows, signs, states, steps, type ReadRow } from "../test/checked-chat.ts";
 import { startSourceModel } from "../test/fake-source-model.ts";
 import { LIBRARY, LOANS, LOANS_MARKS, pageLink, ROOMS, ROOMS_MARKS } from "../test/library-wiki.ts";
 import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
@@ -104,6 +105,124 @@ test("a reload before, during and after the check", async () => {
   }
 });
 
+test("a running check says which of its two steps it is at, live, on a read and in the panel, and never goes back", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const says = async (step: 1 | 2, on = page) => {
+    await until(`step ${step} is shown`, () => !!noteText(on)?.includes(`step ${step} of 2`));
+    expect(notes(on)).toEqual(["running"]);
+    expect(on.$("#inspectorSources")!.textContent).toContain(`step ${step} of 2`);
+  };
+  const first = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the first call is made", () => model.requests.some((r) => r.kind === "places"));
+  await says(1);
+  const second = hold("words");
+  first();
+  await until("the second call is made", () => model.requests.some((r) => r.kind === "words"));
+  await says(2);
+  const row = (await read(thread.id)).at(-1)!;
+  expect(row.sourceCheck).toMatchObject({ state: "running", step: 2 });
+  await says(2, await openThread(thread.id));
+  // One that comes late, as from a connection that was slow.
+  chatState.publishSourceCheck(await conversation(), { messageId: row.id, state: "running", step: 1 }, thread.id);
+  await page.settled();
+  await says(2);
+  second();
+  await shows(page, "done");
+  expect(steps().slice(0, 2)).toEqual([1, 2]);
+});
+
+const activeTab = (page: Page) => page.$("#inspectorTabs .active")?.textContent;
+
+test("the side column turns to the sources when the marks come, also in a thread that is opened later", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  expect(activeTab(page)).toBe("Details");
+  release();
+  await shows(page, "done");
+  expect(activeTab(page)).toBe("Sources");
+  expect(page.$("#inspectorDetailsTab")!.style.display).toBe("none");
+  expect(activeTab(await openThread(thread.id))).toBe("Sources");
+  // And back at the first press, also in a browser that gives a pressed button no focus.
+  page.$('[data-ins-tab="details"]')!.click();
+  expect(activeTab(page)).toBe("Details");
+});
+
+test("a reader who has used the side column keeps the tab when the marks come", async () => {
+  const another = await plainThread("another");
+  const thread = await plainThread();
+  const uses: Record<string, (page: Page) => void> = {
+    "picked the tab": (page) => {
+      page.$('[data-ins-tab="sources"]')!.click();
+      page.$('[data-ins-tab="details"]')!.click();
+    },
+    // Drawn anew by the press, so nothing in the column has the focus afterwards.
+    "opened a server's row": (page) => {
+      const row = page.$("[data-mcp-toggle]")!;
+      row.click();
+      expect(row.isConnected).toBe(false);
+    },
+    // Where a drawer opened with the keyboard puts it.
+    "has the focus on the tab": (page) => page.$('[data-ins-tab="details"]')!.focus(),
+    "had the focus in Details": (page) => {
+      page.$("#insMcpRefresh")!.focus();
+      page.box().focus();
+    },
+  };
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  const pages: [string, Page][] = [];
+  for (const what of ["nothing", ...Object.keys(uses)]) pages.push([what, await openThread(thread.id)]);
+  chatState.publishMcpStatus(BOT, [{ name: "library", displayName: "Library", status: "ok", toolCount: 1, tools: [{ name: "library_read", description: "Reads a page." }] }] as never);
+  for (const [what, page] of pages) {
+    await until("the server is listed", () => !!page.$("[data-mcp-toggle]"));
+    uses[what]?.(page);
+    expect([what, activeTab(page)]).toEqual([what, "Details"]);
+  }
+  release();
+  for (const [, page] of pages) await shows(page, "done");
+  expect(pages.map(([what, page]) => [what, activeTab(page)])).toEqual([["nothing", "Sources"], ...Object.keys(uses).map((what) => [what, "Details"])]);
+  // In another thread the reader has not used it yet.
+  const [, used] = pages[1]!;
+  used.pickThread(another.id);
+  await used.quiet();
+  used.pickThread(thread.id);
+  await until("the marks are drawn", () => activeTab(used) === "Sources");
+});
+
+test("the agents and the sources: a card that the reader uses stays, and the sources never take over from the agents", async () => {
+  const thread = await plainThread();
+  const run = { id: "run-1", threadId: thread.id, botName: BOT, userId: USER, status: "building", createdAt: 1, updatedAt: 2 };
+  const handoffs = [{ id: "h1", runId: "run-1", peerName: "harbour-api", role: "build", status: "sent", createdAt: 1, updatedAt: 2 }];
+  const agentsCome = async () => chatState.publishDevRun(await conversation(), run as never, handoffs as never);
+  // Agents are shown on a thread that began with a research card.
+  await saveMessage({ userId: USER, botName: BOT, role: "user", content: "<!-- research:jira --> The harbour", platform: "web", threadId: thread.id });
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  const agentsFirst = await openThread(thread.id);
+  await agentsCome();
+  await until("the agents are shown", () => !!activeTab(agentsFirst)?.startsWith("Agents"));
+  release();
+  await shows(agentsFirst, "done");
+  expect(activeTab(agentsFirst)).toStartWith("Agents");
+
+  const [reads, opens, idle] = [await openThread(thread.id), await openThread(thread.id), await openThread(thread.id)];
+  expect([reads, opens, idle].map(activeTab)).toEqual(["Sources", "Sources", "Sources"]);
+  reads.$(".src-slot button")!.click();
+  opens.$("#inspectorSources .src-open")!.click();
+  await agentsCome();
+  await until("the agents are shown", () => !!activeTab(idle)?.startsWith("Agents"));
+  expect([reads, opens].map(activeTab)).toEqual(["Sources", "Sources"]);
+  opens.$(".src-back")!.click();
+  expect([activeTab(opens), opens.$("#inspectorSources")!.style.display]).toEqual(["Sources", ""]);
+});
+
 test("two answers at once: each gets its own marks, and each row its own question and the one before it", async () => {
   const thread = await plainThread();
   const page = await openThread(thread.id);
@@ -159,7 +278,7 @@ async function turn(over: Partial<ProcessMessageParams> = {}, onUpdate: SourceCh
 test("a turn in no thread: which question was the one before it is not known, so none is", async () => {
   await turn();
   const { told } = await turn({ text: ROOMS.question });
-  expect(told).toEqual(["running", "done"]);
+  expect(told).toEqual(["running", "running", "running", "done"]);
   expect((await rows()).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[null, false], [null, false]]);
   // The model does get both in the history: that is not what the check goes by.
   expect(model.requests.filter((r) => r.kind === "answer").at(-1)!.prompt).toContain(LOANS.question);
@@ -171,7 +290,7 @@ test("an answer on another platform is not checked, and nobody is told of it", a
   expect(await rows()).toHaveLength(0);
 });
 
-test.each([["a person's question", {}, ["running", "done"]], ["a turn that is not checked", { turnInstruction: "Write a draft." }, ["none"]]])(
+test.each([["a person's question", {}, ["running", "running", "running", "done"]], ["a turn that is not checked", { turnInstruction: "Write a draft." }, ["none"]]])(
   "%s, and the caller fails on what it is told: the turn ends as ever, and the caller is told the rest", async (_what, over, states) => {
     const { result, said, told } = await turn(over, () => { throw new Error("the page is gone"); });
     expect([result?.responseText, said.length, told]).toEqual([LOANS.answer, 1, states]);
@@ -239,7 +358,7 @@ test("nobody gets the marks of another user's answer: not by its id, and not in 
   try {
     await ask(LOANS.question, thread.id);
     await ended(2);
-    expect([mine.checks(), theirs.checks()]).toEqual([2, 0]);
+    expect([mine.checks(), theirs.checks()]).toEqual([4, 0]);
   } finally {
     mine.close();
     theirs.close();

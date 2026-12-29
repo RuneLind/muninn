@@ -61,12 +61,12 @@ function inspectorHarness(threads: unknown[]): InspectorHarness {
     "var selectedUserId = 'kari'; var selectedBot = 'ivar'; var selectedUsername = 'Kari'; var activeThreadId = null;" +
     "var activeConvId = null; var conversations = {}; var lastResponseMeta = {}; var connectors = []; var bots = [];" +
     "var connectorDropdown = null; var inspectorContextKey = null; var devRun = null; var devRunEvents = {};" +
-    "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
+    "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorUsed = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "var inspectorContent = ctx.contentEl; var inspectorContext = ctx.contextEl; var inspectorToolUsage = null; var inspectorMcpStatus = null;" +
     "var mcpStatusByBot = {}; var mcpStatusFetchedAt = {}; var mcpStatusRefreshing = false; var mcpExpandState = {};" +
     "function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }" +
     "function escapeAttr(s){ return escapeHtml(s); } function avatarStyle(){ return ''; }" +
-    "var sourcePanel = { renew: function(){}, has: function(){ return false; }, tabName: 'Sources' };" +
+    "var sourcePanel = { renew: function(){}, has: function(){ return false; }, ready: function(){ return false; }, tabName: 'Sources' };" +
     "function getSkipExtractions(){ return false; } function setSkipExtractions(){}";
   const made = new Function(
     "ctx",

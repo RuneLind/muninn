@@ -4,10 +4,10 @@
  *
  * Its own process: it mocks the embedding module.
  */
-import { expect, mock, spyOn, test } from "bun:test";
+import { expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import { saveMessage } from "../db/messages.ts";
-import { BOT, plainThread, USER } from "../test/chat-page.ts";
+import { BOT, conversation, plainThread, USER } from "../test/chat-page.ts";
 import { answer, atTheEnd, CHECKED, CHECKING, end, FAILED, LIMIT, lines, marksUnreadable, noNetwork, NOT, open, OTHER, refuse, secondBefore, setupUnheardCheck, wire, type End } from "../test/unheard-check.ts";
 import { chatState } from "./state.ts";
 
@@ -94,7 +94,7 @@ test("the line stands for the whole ten seconds after the last read went out", a
 test("a page that is opened while the check runs counts from when the check began", async () => {
   const thread = await plainThread();
   await answer(await open(thread.id), thread.id);
-  const since = spyOn(chatState, "sourceCheckSince").mockImplementation(() => Date.now() - 100_000);
+  const since = spyOn(chatState, "runningSourceCheck").mockImplementation(() => ({ since: Date.now() - 100_000 }));
   try {
     const page = await open(thread.id);
     await page.pass(LIMIT - 101);
@@ -104,4 +104,45 @@ test("a page that is opened while the check runs counts from when the check bega
   } finally {
     since.mockRestore();
   }
+});
+
+test("a step that is told while a thread's opening read is out: the page still counts from when the check began", async () => {
+  const thread = await plainThread();
+  const first = await open(thread.id);
+  setSystemTime(new Date(Date.now() - 100_000));
+  const id = await answer(first, thread.id).finally(() => setSystemTime());
+  const page = await open((await plainThread("another")).id);
+  page.holdReads = true;
+  page.pickThread(thread.id);
+  await page.settled();
+  expect(page.heldReads).toHaveLength(1);
+  chatState.publishSourceCheck(await conversation(), { messageId: id, state: "running", step: 2 }, thread.id);
+  // The server's own count goes on too.
+  expect(Date.now() - chatState.runningSourceCheck(id)!.since).toBeWithin(100_000, 110_000);
+  page.holdReads = false;
+  page.heldReads.shift()!();
+  await page.settled();
+  await page.pass(LIMIT - 110);
+  expect(lines(page)).toEqual([expect.stringContaining("step 2 of 2")]);
+  await page.pass(11);
+  expect(lines(page)).toEqual([FAILED]);
+});
+
+test("the panel's heading has the focus, as in a drawer opened with the keyboard: a new step and the end leave it there", async () => {
+  const thread = await plainThread();
+  const page = await open(thread.id);
+  const id = await answer(page, thread.id);
+  const heading = () => page.$("#inspectorSources h3")!;
+  heading().tabIndex = -1;
+  heading().focus();
+  chatState.publishSourceCheck(await conversation(), { messageId: id, state: "running", step: 1 }, thread.id);
+  await page.settled();
+  expect(page.$("#inspectorSources")!.textContent).toContain("step 1 of 2");
+  // A browser gives a heading the focus only with this.
+  expect(heading().getAttribute("tabindex")).toBe("-1");
+  expect(heading().ownerDocument.activeElement === heading()).toBe(true);
+  await end(page, id, thread.id, "failed", false);
+  await page.settled();
+  expect(page.$("#inspectorSources")!.textContent).toContain(FAILED);
+  expect(heading().ownerDocument.activeElement === heading()).toBe(true);
 });

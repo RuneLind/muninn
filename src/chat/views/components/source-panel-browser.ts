@@ -21,6 +21,7 @@ import { checkLine, PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts
 /** One answer's check, as `source-checks.ts` keeps it. */
 interface Check {
   reason?: string;
+  step?: number;
   marks?: ShownMark[];
   claims?: ShownClaim[];
   at: number;
@@ -254,15 +255,21 @@ export function makeSourcePanel(host: Host) {
     const content = check ? contentOf(check) : null;
     const notes = content && [...content.reds, ...content.sources].map(cardHost.note);
     const nothing = check ? "" : nothingYet();
-    const now = JSON.stringify([node?.dataset.msgId, check?.shown, check?.reason, question, content, notes, refused, nothing]);
+    const now = JSON.stringify([node?.dataset.msgId, check?.shown, check?.reason, check?.step, question, content, notes, refused, nothing]);
     if (now === drawn) return light();
     const held = holds(list) ? document.activeElement!.closest<HTMLElement>(".src-card, .src-without") : null;
     const part = partIn(held);
     const was = drawnFor;
     drawn = now;
     drawnFor = node?.dataset.msgId ?? "";
+    const onHeading = holds(list.querySelector("h3"));
     fillList(check, question, content, nothing);
     light();
+    if (onHeading) {
+      const heading = list.querySelector("h3")!;
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
     if (!held) return;
     const same = was === drawnFor ? sameCard(held) : null;
     if (same) focusPart(same, part!);
@@ -285,7 +292,7 @@ export function makeSourcePanel(host: Host) {
     }
     if (question) top.append(el("p", "src-for", t.answerTo(question)));
     if (!content) {
-      top.append(el("p", "src-line", checkLine(t, check.shown!, check.reason)));
+      top.append(el("p", "src-line", checkLine(t, check.shown!, check.reason, check.step)));
       return;
     }
     if (content.sources.length) top.append(el("p", "src-sum", t.summary(content.sources.length, content.pages)));
@@ -587,8 +594,8 @@ export function makeSourcePanel(host: Host) {
    * the check went. Only a change is drawn: the same text written again could be
    * read out again. The button is kept over any other number of misfits.
    */
-  function drawLine(line: HTMLElement, id: string, marks: readonly ShownMark[], state: string, reason?: string): void {
-    const text = checkLine(t, state, reason);
+  function drawLine(line: HTMLElement, id: string, marks: readonly ShownMark[], state: string, reason?: string, step?: number): void {
+    const text = checkLine(t, state, reason, step);
     const reds = marks.filter((m) => m.mark === "red").length;
     const says = reds ? t.misfits(reds) : "";
     if (line.textContent === [says, text].filter(Boolean).join(" ")) return;
@@ -636,6 +643,8 @@ export function makeSourcePanel(host: Host) {
     },
     /** Whether the side column has something to say of sources in this thread. */
     has: () => host.checksAnswers() || !!current(),
+    /** Whether an answer of this thread has its marks. */
+    ready: () => answers().some((n) => checkOf(n)?.shown === "done"),
     tabName: t.sources,
     alone: host.alone,
   };

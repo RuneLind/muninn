@@ -42,6 +42,8 @@ const nb = {
   // How the check went, under the answer and in the panel. The last three: why there was none.
   check: {
     running: "Sjekker svaret mot wikien …",
+    step1: "Sjekker, steg 1 av 2: finner hver påstand i wikien. Det kan ta et par minutter.",
+    step2: "Sjekker, steg 2 av 2: sammenligner ordene i påstandene med wikien.",
     done: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
     failed: "Fikk ikke sjekket svaret mot wikien.",
     other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
@@ -92,6 +94,8 @@ const en: typeof nb = {
   noSourceWhy: "The bot found no place that says this on the pages it read.",
   check: {
     running: "Checking the answer against the wiki …",
+    step1: "Checking, step 1 of 2: finding each claim in the wiki. It can take two minutes.",
+    step2: "Checking, step 2 of 2: comparing the words of each claim with the wiki.",
     done: "Checked against the wiki. What has no mark is not checked.",
     failed: "Could not check the answer against the wiki.",
     other_source: "Not checked against the wiki: the answer also uses other sources.",
@@ -115,8 +119,8 @@ const en: typeof nb = {
 export type PanelTexts = typeof nb;
 export const PANEL_TEXTS: Record<PanelLanguage, PanelTexts> = { nb, en };
 
-/** What is said of a check in this state, and why there was none. */
-export function checkLine({ check }: PanelTexts, state: string, reason = ""): string {
+/** What is said of a check in this state: the step a running one is at, and why there was none. */
+export function checkLine({ check }: PanelTexts, state: string, reason = "", step?: number): string {
   const texts: Record<string, string> = check;
-  return texts[state === "left-out" ? reason : state] ?? check.none;
+  return texts[state === "left-out" ? reason : state === "running" && step ? `step${step}` : state] ?? check.none;
 }
