@@ -220,29 +220,31 @@ export function requestProgressScript(): string {
     const rpPanel = document.getElementById('requestProgress');
     const rpUp = new Map(); // a run → for one who has scrolled up in it: the step under the head, and how much of it is past
     // The run in the panel, and how it lay when it was last put right: where each step comes under the head, and how high it is.
-    let rpRun = null, rpTop = 0, rpSteps = [[0, 1]], rpHeight = 0, rpRoom = 0;
+    let rpRun = null, rpTop = 0, rpSteps = [[0, 1]], rpEnd = 0;
     function lookAtRpPlace(frameComes) {
-      const top = rpPanel.scrollTop, room = rpPanel.clientHeight, end = rpPanel.scrollHeight - room;
-      // The browser moves the place only when there is no more room for it. The rest is the reader's doing.
-      const was = Math.min(rpTop, end), moved = Math.abs(top - was) >= 1;
-      if (moved) {
-        // The reader scrolled what they saw, not the heights that came in the same frame.
-        const step = Math.max(0, rpSteps.findLastIndex(([at]) => at <= top)), [at, high] = rpSteps[step];
-        if (top > was && rpHeight - Math.max(rpRoom, room) - top < 8) rpUp.delete(rpRun);
-        else rpUp.set(rpRun, [step, Math.max(0, top - at) / high]);
+      const top = rpPanel.scrollTop, end = rpPanel.scrollHeight - rpPanel.clientHeight;
+      if (Math.abs(top - rpTop) >= 2) { // less is the browser's rounding, on a zoomed page
+        // Where there is no more room the browser moves the place up to the end, which the rounded sum misses by up to 2 px. The rest is the reader's doing.
+        if (top > rpTop || end - top >= 3) {
+          // The reader scrolled what they saw, not the heights that came in the same frame.
+          const step = Math.max(0, rpSteps.findLastIndex(([at]) => at <= top)), [at, high] = rpSteps[step];
+          if (top > rpTop && Math.min(end, rpEnd) - top < 8) rpUp.delete(rpRun);
+          else rpUp.set(rpRun, [step, (top - at) / high]);
+        }
+        rpTop = top;
       }
       // Who sees the newest step as the next frame comes follows, also when a turn brought them there.
       if (frameComes && end - top < 8) rpUp.delete(rpRun);
-      rpTop = moved ? top : was;
     }
     function keepRpPlace() {
-      const zero = rpPanel.offsetTop + rpPanel.clientTop + (rpPanel.firstElementChild?.offsetHeight ?? 0);
+      const zero = rpPanel.offsetTop + (rpPanel.firstElementChild?.offsetHeight ?? 0);
       rpSteps = [[0, 1], ...[...rpPanel.querySelectorAll('.rp-wf-row')].map((row) => [row.offsetTop - zero, row.offsetHeight])];
-      rpHeight = rpPanel.scrollHeight; rpRoom = rpPanel.clientHeight;
-      const end = rpHeight - rpRoom, [step, past] = rpUp.get(rpRun) ?? [], [at, high] = rpSteps[step] ?? [end, 0];
-      const to = Math.min(end, at + (past ?? 0) * high);
-      if (Math.abs(to - rpPanel.scrollTop) >= 1) rpPanel.scrollTop = to; // the same place again would end a finger's roll
-      rpTop = rpPanel.scrollTop;
+      rpEnd = rpPanel.scrollHeight - rpPanel.clientHeight;
+      const [step, past] = rpUp.get(rpRun) ?? [], [at, high] = rpSteps[step] ?? [rpEnd, 0];
+      const to = Math.min(rpEnd, at + (past ?? 0) * high);
+      const there = Math.abs(to - rpPanel.scrollTop) < 2;
+      if (!there) rpPanel.scrollTop = to; // the same place again would end a finger's roll
+      rpTop = there && past !== undefined ? to : rpPanel.scrollTop; // further up a finger may be 1 px on its way
     }
     const rpSizes = new ResizeObserver(() => { lookAtRpPlace(); keepRpPlace(); });
     rpPanel?.addEventListener('scroll', () => lookAtRpPlace(), { passive: true });

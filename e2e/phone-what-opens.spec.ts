@@ -109,6 +109,31 @@ test("a long memory on Status and a hit with many parts on Search are there to t
   }
 });
 
+test("a memory one closes where it ends is still in sight, and nothing moves when its head is", async ({ page }) => {
+  const content = "The crane lifts one crate at a time while the tide turns. ".repeat(130);
+  await page.route(/\/api\/memsearch\?/, (r) => r.fulfill({ json: { results: Array(9).fill({ content, summary: "Crates", tags: [], username: "Ida", similarity: 0.8 }) } }));
+  for (const [width, height] of [[390, 844], [1280, 600]] as const) {
+    await size(page, width, height);
+    await page.goto("/status#memsearch");
+    await page.locator("#msSearchInput").fill("crane");
+    await page.locator("#msSearchInput").press("Enter");
+    // One among others, and the last on the page.
+    for (const nth of [1, 8]) {
+      const card = page.locator(".ms-result-card").nth(nth), head = card.locator(".ms-result-header");
+      await card.locator(".ms-result-summary").click();
+      const before = await head.boundingBox();
+      await card.locator(".ms-result-summary").click();
+      expect(await head.boundingBox(), `${width} px, ${nth}: closed at its head`).toEqual(before);
+      await card.locator(".ms-result-summary").click();
+      await card.locator(".ms-result-footer").scrollIntoViewIfNeeded();
+      await expect(head).not.toBeInViewport();
+      await card.locator(".ms-result-footer").click();
+      await expect(card).not.toHaveClass(/expanded/);
+      await expect(head, `${width} px, ${nth}: closed at its end`).toBeInViewport({ ratio: 1 });
+    }
+  }
+});
+
 test("the candidates of an opened search keep their heads on a phone and sort at a press", async ({ page }) => {
   await size(page, 390);
   await openRun(page, 1);
@@ -247,6 +272,26 @@ test("a request with 15 steps on Status: its panel scrolls, and one who is at th
   }
   await page.locator(".rp-header-left").evaluate((e: HTMLElement) => { e.style.height = "80px"; });
   await expect.poll(() => left(page), { message: "the head gets another line" }).toBe(0);
+  // On a zoomed page the sum of the browser's rounded heights lies up to 2 px on either side of where it stops. That depends on width, zoom and letters: here it always does.
+  for (const by of [2, -2]) {
+    await size(page, 390);
+    await panel(page).evaluate((e, by) => {
+      const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+      Object.defineProperty(e, "scrollHeight", { configurable: true, get: () => own.get!.call(e) + by });
+    }, by);
+    await draw(page, 30);
+    await scrollTo(page, 9_999);
+    await size(page, 1280, 900);
+    await heard(page);
+    await draw(page, 34);
+    expect(Math.abs(await left(page)), `a wider window, zoomed, ${by}`).toBeLessThanOrEqual(2);
+    // As the zoom changes, the place is rounded once more.
+    for (const maxHeight of ["200px", ""]) {
+      await panel(page).evaluate((e, maxHeight) => { e.scrollTop -= 1; Object.assign(e.style, { transition: "none", maxHeight }); }, maxHeight);
+      await heard(page);
+      expect(Math.abs(await left(page)), `1 px and a panel of ${maxHeight || "400px"}, ${by}`).toBeLessThanOrEqual(2);
+    }
+  }
 });
 
 test("one who reads further up in the panel on Status keeps the step under its head, until they see the newest step again", async ({ page }) => {
@@ -274,6 +319,12 @@ test("one who reads further up in the panel on Status keeps the step under its h
   });
   await draw(page, 37);
   expect(await panel(page).getAttribute("data-written")).toBeNull();
+  // A slow finger, whose every move is as small as the browser's rounding.
+  for (const [between, there] of [[true, at - 6], [false, at - 12]] as const) {
+    for (let i = 0; i < 6; i++) { await scrollTo(page, await top(page) - 1); if (between) await draw(page, 37); }
+    await draw(page, 37);
+    expect(await top(page), `a slow finger, ${between ? "a step after each move" : "a step at last"}`).toBe(there);
+  }
   // On a wide screen the steps are lower: who was near the end is at it there, and not when the screen is narrow again.
   const near = await top(page) + await left(page) - 12;
   await scrollTo(page, near);
@@ -295,6 +346,10 @@ test("one who reads further up in the panel on Status keeps the step under its h
   await draw(page, 38);
   await draw(page, 60);
   expect(await left(page), "at the end by a turn").toBe(0);
+  const above = await top(page) - 30;
+  await scrollTo(page, above);
+  await draw(page, 61);
+  expect(await top(page), "a step above the end").toBe(above);
 });
 
 test("a scroll in the same moment as other heights in the panel on Status is the reader's, also while it opens", async ({ page }) => {
@@ -324,6 +379,16 @@ test("a scroll in the same moment as other heights in the panel on Status is the
     await both(await top(page), { maxHeight: "250px" });
     expect(await left(page), `at the end of a panel of ${maxHeight || "400px"}`).toBe(0);
   }
+  // And as the steps get lower and higher.
+  for (const width of ["1100px", "250px"]) {
+    await scrollTo(page, 300);
+    await both(9_999, { width });
+    expect(await left(page), `at the end of steps ${width} wide`).toBe(0);
+    await both(9_999, { width: "" });
+  }
+  // The browser rounds a place by 1 px as the page's zoom changes: that is no scroll.
+  await both(await top(page) - 1, { maxHeight: "200px" });
+  expect(await left(page), "1 px").toBe(0);
   await both(900, { maxHeight: "" });
   await scrollTo(page, 900);
   await both(300, { width: "1100px" });
