@@ -590,7 +590,7 @@ test("MCP Debug: the chosen tool under the list on a phone, beside it on one lyi
   await page.locator(".tool-item").first().click();
   const place = () => page.evaluate(() => {
     const [list, chosen] = [".left-panel", ".right-panel"].map((s) => document.querySelector(s)!.getBoundingClientRect());
-    const tools = [...document.querySelectorAll(".tool-item")].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= list!.top && r.bottom <= Math.min(list!.bottom, innerHeight); }).length;
+    const tools = [...document.querySelectorAll(".tool-item-name")].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= list!.top && r.bottom <= Math.min(list!.bottom, innerHeight); }).length;
     return { under: chosen!.top >= list!.bottom, width: chosen!.width, list: list!.height, tools };
   });
   const upright = await place();

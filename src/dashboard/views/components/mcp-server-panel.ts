@@ -22,9 +22,7 @@ export function mcpServerPanelStyles(): string {
     }
 
     .section-title {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      font-size: 12px;
       color: var(--text-dim);
       margin-bottom: 8px;
       display: flex;
@@ -88,15 +86,15 @@ export function mcpServerPanelStyles(): string {
       white-space: nowrap;
     }
     .btn-connect {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
-      color: var(--accent-light);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--ink-accent);
     }
-    .btn-connect:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
     .btn-disconnect {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
       color: var(--ink-error);
     }
-    .btn-disconnect:hover { background: color-mix(in srgb, var(--status-error) 30%, transparent); }
+    /* A line, not a stronger ground: the letters have the ground's colour. */
+    :is(.btn-connect, .btn-disconnect):hover { box-shadow: inset 0 0 0 1px currentColor; }
 
     /* Server info badge */
     .server-info {
@@ -129,7 +127,7 @@ export function mcpServerPanelHtml(): string {
 
       <div class="section-title">
         Servers
-        <span id="serverCount" style="color: var(--text-disabled)"></span>
+        <span id="serverCount" style="color: var(--text-faint)"></span>
       </div>
       <div id="serverList"></div>
       <div id="serverError" style="color:var(--ink-error);font-size:12px;padding:4px 0;display:none"></div>
@@ -137,7 +135,7 @@ export function mcpServerPanelHtml(): string {
       <div class="tool-list" id="toolSection" style="display:none">
         <div class="section-title">
           Tools
-          <span id="toolCount" style="color: var(--text-disabled)"></span>
+          <span id="toolCount" style="color: var(--text-faint)"></span>
         </div>
         <div id="toolList"></div>
       </div>

@@ -30,7 +30,7 @@ export function agentStatusStyles(): string {
     }
     @keyframes spin { to { transform: rotate(360deg); } }
     .agent-phase { font-weight: 500; }
-    .agent-detail { color: var(--accent-muted); font-size: 11px; }
+    .agent-detail { color: var(--accent-light); font-size: 11px; }
     .agent-user { color: var(--text-dim); }
   `;
 }

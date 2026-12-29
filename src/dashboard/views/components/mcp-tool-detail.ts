@@ -68,8 +68,6 @@ export function mcpToolDetailStyles(): string {
       font-size: 13px;
       color: var(--text-muted);
       margin-bottom: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
     }
     .form-field {
       margin-bottom: 12px;

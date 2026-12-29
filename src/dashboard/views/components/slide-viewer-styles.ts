@@ -36,7 +36,7 @@ export function slideViewerStyles(): string {
     .slide-viewer[data-rest="missing"] h3:empty { display: none; }
     /* --accent-hover, not --accent: white on --accent has 4.3:1 in Dark. */
     .sv-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--accent-hover); border-radius: 8px; background: var(--accent-hover); color: var(--on-accent); font-weight: 600; text-decoration: none; }
-    .sv-btn:not(.sv-quiet):hover { filter: brightness(1.08); }
+    .sv-btn:not(.sv-quiet):hover { background: color-mix(in srgb, var(--accent-hover) 85%, black); }
     .sv-quiet { background: none; color: var(--text-secondary); border-color: var(--border-secondary); }
     .sv-quiet:hover { background: var(--bg-hover); }
     .sv-ends { display: flex; align-items: center; gap: 12px; padding: 8px var(--sv-pad) 0; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }

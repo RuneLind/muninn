@@ -45,7 +45,7 @@ export function searchResultsStyles(): string {
       align-items: center;
       gap: 4px;
       background: color-mix(in srgb, var(--accent) 15%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       padding: 2px 8px;
       border-radius: 4px;
       font-size: 12px;
@@ -98,14 +98,13 @@ export function searchResultsStyles(): string {
       font-size: 12px;
     }
     .result-links a {
-      color: var(--accent);
+      color: var(--accent-light);
       text-decoration: none;
       display: inline-flex;
       align-items: center;
       gap: 4px;
     }
     .result-links a:hover {
-      color: var(--accent-light);
       text-decoration: underline;
     }
     .result-links .link-icon {
@@ -128,14 +127,14 @@ export function searchResultsStyles(): string {
 
     /* Expandable chunks */
     .result-chunks-toggle {
-      color: var(--accent);
+      color: var(--accent-light);
       font-size: 12px;
       cursor: pointer;
       border: none;
       background: none;
       padding: 4px 0;
     }
-    .result-chunks-toggle:hover { color: var(--accent-light); }
+    .result-chunks-toggle:hover { text-decoration: underline; }
 
     .result-chunks {
       max-height: 0;
@@ -177,7 +176,7 @@ export function searchResultsStyles(): string {
     }
     .chunk-heading {
       background: color-mix(in srgb, var(--accent) 10%, transparent);
-      color: color-mix(in srgb, var(--accent) 50%, var(--accent-light));
+      color: var(--accent-light);
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 4px;
@@ -207,18 +206,13 @@ export function searchResultsStyles(): string {
     }
 
     .empty {
-      color: var(--text-faint);
+      color: var(--text-muted);
       text-align: center;
       padding: 60px 24px;
       font-size: 14px;
     }
-    .empty-icon {
-      font-size: 48px;
-      margin-bottom: 12px;
-      opacity: 0.3;
-    }
     .empty-hint {
-      color: var(--text-disabled);
+      color: var(--text-faint);
       font-size: 12px;
       margin-top: 8px;
     }
@@ -243,15 +237,14 @@ export function searchResultsStyles(): string {
   `;
 }
 
-export function searchResultsHtml(): string {
+export function searchResultsHtml({ slides }: { slides: boolean }): string {
   return `
   <div class="content">
     <div id="resultCount" class="result-count"></div>
     <div id="results" class="results-list">
       <div class="empty">
-        <div class="empty-icon">&#x1F4DA;</div>
-        Search company knowledge using vector similarity
-        <div class="empty-hint">Try: "onboarding process", "AWS best practices", "team structure"</div>
+        Ask for something you half remember, in your own words.${slides ? `
+        <div class="empty-hint">For a word or a figure on a slide, choose Slides.</div>` : ""}
       </div>
     </div>
   </div>`;

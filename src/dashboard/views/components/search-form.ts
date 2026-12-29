@@ -85,7 +85,7 @@ export function searchFormHtml(): string {
   return `
   <div class="search-area">
     <div class="search-input-row">
-      <input type="text" autocomplete="off" class="search-input" id="searchInput" placeholder="Search knowledge base... (vector similarity)" autofocus>
+      <input type="text" autocomplete="off" class="search-input" id="searchInput" placeholder="What are you looking for?" autofocus>
       <button class="search-btn" id="searchBtn" onclick="doSearch()">Search</button>
     </div>
   </div>

@@ -99,10 +99,8 @@ export function sumLatestRailStyles(): string {
       padding: 6px 2px 4px;
       cursor: pointer;
       list-style: none;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-soft);
     }
     .sum-latest-day > summary::-webkit-details-marker { display: none; }
@@ -163,10 +161,9 @@ export function sumLatestRailStyles(): string {
       font-size: 11px;
       color: var(--text-soft);
     }
-    .sum-latest-meta .source-badge { padding: 0 6px; font-size: 10px; }
-    /* The shelf's status-coloured badge ink is under AA at 10px on its own
-       tint in light; mixed toward --text-primary it passes in both themes
-       (e2e-pinned: summaries-reader, "rail text and source badges"). */
+    .sum-latest-meta .source-badge { padding: 0 6px; font-size: 11px; }
+    /* On a chosen row the shelf's red has 4.36 to 1 in the dark brown theme (reading): mixed toward
+       --text-primary it is 5.85. The blue, 4.57 at its lowest, goes with it. */
     .sum-latest-meta .source-badge[data-source="youtube"] { color: color-mix(in srgb, var(--ink-error) 70%, var(--text-primary)); }
     .sum-latest-meta .source-badge[data-source="x-article"] { color: color-mix(in srgb, var(--ink-info) 70%, var(--text-primary)); }
     .sum-latest-cat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

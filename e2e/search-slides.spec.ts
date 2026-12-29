@@ -812,13 +812,15 @@ test("/search says how many slides say it too", async ({ page }) => {
   await expect(line).toHaveText("4 slides in 3 videos say this too");
 });
 
-for (const width of [1280, 375]) {
+for (const width of [1280, 390, 375]) {
   test(`/search at ${width} px: nothing moves when the line comes, changes and goes`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const read = await watchAnswers(page);
     const line = page.locator("#slidesLine a");
     const places = () => page.locator(".search-switch, #statsBar, #searchInput, .filters, #resultCount, .result-card").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
     const release = await hold(page, "slides/search?q=crane");
+    await page.goto(`${BASE}/search`);
+    const field = (await page.locator("#searchInput").boundingBox())!.y;
     await page.goto(`${BASE}/search?q=crane`);
     await expect(page.locator(".result-card")).toContainText("About crane");
     await expect(line).toBeHidden();
@@ -827,6 +829,26 @@ for (const width of [1280, 375]) {
     release();
     await expect(line).toHaveText("4 slides in 3 videos say this too");
     await expect(line).toBeVisible();
+    expect(await places()).toEqual(before);
+    expect((await page.locator("#searchInput").boundingBox())!.y).toBe(field);
+    // At 375 px it depends on the letters of the machine whether there is room beside the switch: both are right.
+    if (width !== 375) {
+      const [beside, toggle] = [(await line.boundingBox())!, (await page.locator(".search-switch").boundingBox())!];
+      expect(beside.x >= toggle.x + toggle.width && beside.y < toggle.y + toggle.height, "the line stands beside the switch").toBe(true);
+    }
+    // The longest one can be higher than its place.
+    for (const text of ["", "1,204 slides in 1,038 videos say the beginning of this too"]) {
+      expect(await line.evaluate((a, text) => {
+        if (text) a.textContent = text;
+        const range = document.createRange(), box = (e: Element) => e.getBoundingClientRect();
+        range.selectNodeContents(a);
+        const words = range.getBoundingClientRect(), touched = ["header", ".search-switch", ".pghdr-title"].filter((s) => {
+          const r = box(document.querySelector(s)!);
+          return words.left < r.right && words.right > r.left && words.top < r.bottom && words.bottom > r.top;
+        });
+        return { touched, whole: words.left >= 0 && words.right <= Math.min(innerWidth, box(a).right) && words.height > 0 };
+      }, text), text || "the line").toEqual({ touched: [], whole: true });
+    }
     expect(await places()).toEqual(before);
     for (const q of ["harbour", "nowhere"]) {
       await searchDocuments(page, q);

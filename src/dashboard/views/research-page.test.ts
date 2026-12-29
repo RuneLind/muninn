@@ -224,3 +224,12 @@ test("Browse renders values into data-* attributes and the delegated listeners r
   expect(grid2).toContain('data-doc-id="e2e/after.md" data-url=""');
   expect(grid2).not.toContain("Open &rarr;");
 });
+
+test("a source the answer does not name says so under the pointer, and only that one", async () => {
+  const html = await pageHtml(), start = html.indexOf("function sourcesHtml(");
+  const sourcesHtml = new Function("esc", `${html.slice(start, html.indexOf("// Bind each rendered source row", start))}; return sourcesHtml;`)(escHtml);
+  const rows = (cited: number[]) => (sourcesHtml([1, 2].map((n) => ({ n, title: `Tide table ${n}` })), cited) as string).match(/<div class="source-row[^>]*>/g);
+  const named = (n: number) => `<div class="source-row" data-n="${n}">`;
+  expect(rows([1])).toEqual([named(1), '<div class="source-row uncited" title="Found, but not named in the answer" data-n="2">']);
+  expect(rows([]), "an answer that names none").toEqual([named(1), named(2)]);
+});

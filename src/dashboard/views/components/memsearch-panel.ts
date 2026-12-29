@@ -89,8 +89,8 @@ export function memsearchPanelStyles(): string {
     .ms-mode-pill:last-child { border-right: none; }
     .ms-mode-pill:hover { color: var(--accent-light); }
     .ms-mode-pill.active {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
-      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent-light);
     }
 
     .ms-search-timing {
@@ -133,7 +133,7 @@ export function memsearchPanelStyles(): string {
       align-items: center;
       gap: 4px;
       background: color-mix(in srgb, var(--accent) 15%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       padding: 2px 8px;
       border-radius: 4px;
       font-size: 12px;
@@ -210,7 +210,7 @@ export function memsearchPanelStyles(): string {
       flex-wrap: wrap;
     }
     .ms-result-date {
-      color: var(--text-faint);
+      color: var(--text-dim);
       font-size: 11px;
       margin-left: auto;
     }

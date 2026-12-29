@@ -108,7 +108,7 @@ export async function renderSerenaPage(): Promise<string> {
     }
     .status-badge { ${MARK} display: inline-block; font-size: 12px; }
     .status-badge.starting { background: color-mix(in srgb, var(--status-warning) 20%, transparent); color: var(--ink-warning); }
-    .status-badge.indexing { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
+    .status-badge.indexing { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink-accent); }
     .status-badge.running { background: color-mix(in srgb, var(--status-success) 20%, transparent); color: var(--ink-success); }
     .status-badge.error { ${MARK_ERROR} }
 
@@ -146,27 +146,25 @@ export async function renderSerenaPage(): Promise<string> {
       white-space: nowrap;
     }
     .btn:disabled { opacity: 0.4; cursor: default; }
+    /* A line, not a stronger ground: the letters have the ground's colour. */
+    .btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
     .btn-start {
       background: color-mix(in srgb, var(--status-success) 20%, transparent);
       color: var(--ink-success);
     }
-    .btn-start:hover:not(:disabled) { background: color-mix(in srgb, var(--status-success) 35%, transparent); }
     .btn-stop {
       background: color-mix(in srgb, var(--status-error) 15%, transparent);
       color: var(--ink-error);
     }
-    .btn-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--status-error) 30%, transparent); }
     .btn-index {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
-      color: var(--accent-light);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--ink-accent);
     }
-    .btn-index:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 35%, transparent); }
     .btn-all {
       background: color-mix(in srgb, var(--accent) 15%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       padding: 6px 16px;
     }
-    .btn-all:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 
     .empty-state {
       text-align: center;

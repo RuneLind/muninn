@@ -68,7 +68,7 @@ export function sumSubmitFormStyles(): string {
       cursor: pointer;
       white-space: nowrap;
     }
-    .submit-form button:hover { opacity: 0.9; }
+    .submit-form button:hover:not(:disabled) { background: var(--accent-hover); }
     .submit-form button:disabled { opacity: 0.5; cursor: not-allowed; }
 
     /* The always-visible URL field. One line, shares the field + button look of
@@ -104,7 +104,7 @@ export function sumSubmitFormStyles(): string {
       cursor: pointer;
       white-space: nowrap;
     }
-    .capture-url-form button:hover { opacity: 0.9; }
+    .capture-url-form button:hover:not(:disabled) { background: var(--accent-hover); }
     .capture-url-form button:disabled { opacity: 0.5; cursor: not-allowed; }
     /* The kind + language picker beside the URL field — the same field look. */
     .capture-url-form select {

@@ -66,9 +66,9 @@ export async function renderResearchPage(): Promise<string> {
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: opacity 0.15s;
+      transition: background 0.15s;
     }
-    .ask-btn:hover { opacity: 0.9; }
+    .ask-btn:hover:not(:disabled) { background: var(--accent-hover); }
     .ask-btn:disabled { opacity: 0.5; cursor: default; }
     .corpus-line {
       font-size: 12px;
@@ -142,6 +142,7 @@ export async function renderResearchPage(): Promise<string> {
     .answer-status.error { color: var(--ink-error); }
 
     .answer-body {
+      --box-text-least: 11px; --box-label-case: none; --box-label-space: normal; /* componentBlockCss reads them */
       color: var(--text-secondary);
       line-height: 1.7;
       font-size: 15px;
@@ -165,8 +166,6 @@ export async function renderResearchPage(): Promise<string> {
 
     .sources-head {
       font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-dim);
       margin: 26px 0 10px;
     }
@@ -183,7 +182,6 @@ export async function renderResearchPage(): Promise<string> {
       transition: border-color 0.15s;
     }
     .source-row:hover { border-color: var(--accent); }
-    .source-row.uncited { opacity: 0.55; }
     .source-num {
       flex-shrink: 0;
       width: 22px; height: 22px;
@@ -196,14 +194,12 @@ export async function renderResearchPage(): Promise<string> {
     }
     .source-badge {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
       padding: 2px 7px;
       border-radius: 5px;
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
-      color: var(--accent-light);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--ink-accent);
     }
     .source-title {
       flex: 1;
@@ -213,23 +209,25 @@ export async function renderResearchPage(): Promise<string> {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .source-row.uncited .source-title { color: var(--text-dim); }
+    .source-row.uncited .source-num { background: transparent; border: 1px dashed var(--border-secondary); color: var(--text-dim); font-weight: 400; } /* seen with forced colours too */
     .source-rel { flex-shrink: 0; font-size: 11px; color: var(--text-dim); }
     .source-wiki {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       white-space: nowrap;
       text-decoration: none;
       padding: 2px 7px;
       border-radius: 5px;
       border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       background: color-mix(in srgb, var(--accent) 12%, transparent);
     }
     .source-wiki:hover { border-color: var(--accent); }
     .source-shelf {
       flex-shrink: 0;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       white-space: nowrap;
       padding: 2px 7px;
@@ -873,7 +871,7 @@ export async function renderResearchPage(): Promise<string> {
         var wikiLink = (c.wikiName && c.pageName)
           ? '<a class="source-wiki" href="/wiki?wiki=' + encodeURIComponent(c.wikiName) + '&page=' + encodeURIComponent(c.pageName) + '" onclick="event.stopPropagation()" title="Open in the wiki reader">📖 wiki</a>'
           : '';
-        return '<div class="source-row' + uncited + '" data-n="' + c.n + '">' +
+        return '<div class="source-row' + uncited + '"' + (uncited && ' title="Found, but not named in the answer"') + ' data-n="' + c.n + '">' +
           '<span class="source-num">' + c.n + '</span>' +
           '<span class="source-badge">' + esc(c.badge || '') + '</span>' +
           '<span class="source-title">' + esc(c.title || c.docId) + '</span>' +

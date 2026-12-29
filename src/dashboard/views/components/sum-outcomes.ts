@@ -46,8 +46,6 @@ export function sumOutcomesStyles(): string {
     .outcomes-block h3 {
       font-size: 13px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-dim);
       margin: 0 0 8px;
     }
@@ -75,9 +73,7 @@ export function sumOutcomesStyles(): string {
     table.outcomes-table thead th {
       color: var(--text-dim);
       font-weight: 600;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
+      font-size: 12px;
     }
     table.outcomes-table tbody tr:last-child td { border-bottom: none; }
     table.outcomes-table td.dim { color: var(--text-dim); }

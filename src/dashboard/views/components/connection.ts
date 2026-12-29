@@ -386,14 +386,6 @@ export function connectionScript(): string {
         showSlackUserMessages(userItem.dataset.userId, userItem.dataset.username);
         return;
       }
-
-      // Slack message expand
-      const expandBtn = e.target.closest('.slack-msg-expand');
-      if (expandBtn) {
-        const content = expandBtn.previousElementSibling;
-        content.classList.toggle('collapsed');
-        expandBtn.textContent = content.classList.contains('collapsed') ? 'Show more' : 'Show less';
-      }
     });
   `;
 }

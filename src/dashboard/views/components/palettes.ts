@@ -48,16 +48,7 @@ export const PALETTE_REQUIRED_TOKENS: readonly string[] = [
   // Chat-only tokens (chat-styles.ts): without them the chat page shows the
   // base's chat surface under the palette's sidebar.
   "--bg-chat", "--bg-elevated",
-  "--on-accent-inherit",
 ];
-
-/**
- * Tokens the bases leave undefined on purpose: a rule that uses one computes
- * main's inherited colour in plain light and dark, and the palette's value
- * under a palette. `--on-accent-inherit` is the ink of the two chat hovers
- * (`.research-actions button:hover`, `.dev-run-resend:hover`) on the accent.
- */
-export const PALETTE_ONLY_TOKENS: readonly string[] = ["--on-accent-inherit"];
 
 /** The chat page's own tokens, re-emitted after its base blocks (chat-styles.ts). */
 export const CHAT_PALETTE_TOKENS: readonly string[] = ["--bg-chat", "--bg-elevated"];
@@ -99,7 +90,6 @@ export const PALETTES: readonly Palette[] = [
       "--accent-muted": "#b09a87",
       "--on-accent": "#1e1c1a",
       "--on-accent-primary": "#1e1c1a",
-      "--on-accent-inherit": "#1e1c1a",
       "--tint-success": "#1a3a2a",
       "--tint-error": "#3a1a1a",
       "--tint-warning": "#2a2a1a",
@@ -180,7 +170,6 @@ export const PALETTES: readonly Palette[] = [
       "--accent-muted": "#7d6250",
       "--on-accent": "#fff",
       "--on-accent-primary": "#fff",
-      "--on-accent-inherit": "#fff",
 
       // The light base's pale tints read on paper: their pill text (--tone-*,
       // 6.4–8.1:1 with the status values below) clears 4.5. --tint-purple

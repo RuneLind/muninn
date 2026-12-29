@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { contrastRatio, flatten, mix, parseCssColor, type Rgba } from "./mermaid-theme.ts";
-import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
+import { CHAT_PALETTE_TOKENS, PALETTES, PALETTE_REQUIRED_TOKENS, SYSTEM_PALETTES, paletteBaseMap, paletteTokenStyles, type PaletteBase } from "./palettes.ts";
 import { THEME_KEY, themeChoices, themeInitScript, themeToggleHtml, themeToggleScript } from "./theme.ts";
 import { baseTokenNames, SHARED_STYLES, themeTokenStyles } from "../shared-styles.ts";
 import { diagramClassStyles } from "../../../format/diagram-styles.ts";
 import { BOARD_COLUMNS } from "../../../plans/board-client-pure.ts";
 import { chatStyles } from "../../../chat/views/components/chat-styles.ts";
+import { isWikiFile, settings, styleSources, withoutComments } from "../../../test/style-source.ts";
 
 /** Run the real init script against a stub localStorage and <html>. */
 function runInit(stored: Record<string, string>): { dataset: Record<string, string>; storage: Record<string, string> } {
@@ -46,7 +46,6 @@ function runLoad(stored: Record<string, string>): { dataset: Record<string, stri
 describe("palette registry", () => {
   const chatNames = [...chatStyles().matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]!);
   const declared = new Set([...baseTokenNames(), ...chatNames]);
-  const known = new Set([...declared, ...PALETTE_ONLY_TOKENS]);
 
   test("ids are unique and never collide with a base or system", () => {
     const ids = PALETTES.map((p) => p.id);
@@ -59,19 +58,13 @@ describe("palette registry", () => {
       expect(["light", "dark"]).toContain(p.base);
       expect(p.label.length).toBeGreaterThan(0);
       expect(PALETTE_REQUIRED_TOKENS.filter((t) => !(t in p.tokens))).toEqual([]);
-      expect(Object.keys(p.tokens).filter((t) => !known.has(t))).toEqual([]);
+      expect(Object.keys(p.tokens).filter((t) => !declared.has(t))).toEqual([]);
       for (const v of Object.values(p.tokens)) expect(v.trim().length).toBeGreaterThan(0);
     });
   }
 
-  test("a palette-only token is declared by no base and no chat block", () => {
-    // Undefined in the bases is what keeps their colour main's (inherited).
-    expect(PALETTE_ONLY_TOKENS.filter((t) => declared.has(t))).toEqual([]);
-    expect(PALETTE_ONLY_TOKENS.every((t) => PALETTE_REQUIRED_TOKENS.includes(t))).toBe(true);
-  });
-
   test("every required token is one the bases or the chat page declare", () => {
-    expect(PALETTE_REQUIRED_TOKENS.filter((t) => !known.has(t))).toEqual([]);
+    expect(PALETTE_REQUIRED_TOKENS.filter((t) => !declared.has(t))).toEqual([]);
     expect(CHAT_PALETTE_TOKENS.every((t) => PALETTE_REQUIRED_TOKENS.includes(t))).toBe(true);
   });
 
@@ -167,7 +160,8 @@ function blockTokens(base: PaletteBase, css: string): Record<string, string> {
   const block = css.slice(start, css.indexOf("}", start)).replace(/\/\*[\s\S]*?\*\//g, "");
   return Object.fromEntries([...block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
 }
-const baseTokens = (base: PaletteBase) => ({ ...blockTokens(base, chatStyles()), ...blockTokens(base, themeTokenStyles()) });
+/** Light's blocks lie over the dark ones, which are on `:root` too: a name written once is the same in both. */
+const baseTokens = (base: PaletteBase) => Object.assign({}, ...["dark" as const, base].flatMap((b) => [blockTokens(b, chatStyles()), blockTokens(b, themeTokenStyles())])) as Record<string, string>;
 
 /** Only `#rgb` and `#rrggbb`: anything else must fail a test, not be measured as another colour. */
 function parseHex(value: string): Rgba {
@@ -213,10 +207,8 @@ const STATUS = ["success", "error", "warning", "info", "tool", "cyan", "magenta"
 const INKS = STATUS.map((s) => `--ink-${s}`);
 
 type Source = { file: string; text: string };
-const SRC = new URL("../../../", import.meta.url).pathname;
 /** Every file of the app, without its tests. */
-const SOURCES: Source[] = [...new Glob("**/*.ts").scanSync(SRC)].filter((f) => !/\.test\.ts$/.test(f)).sort()
-  .map((file) => ({ file, text: readFileSync(SRC + file, "utf8") }));
+const SOURCES: Source[] = [...await styleSources("src")].map(([file, text]) => ({ file: file.replace("src/", ""), text }));
 const source = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 /** The declarations of the first rule with exactly this selector. */
 const ruleOf = (css: string, selector: string) => {
@@ -306,6 +298,20 @@ describe("letters in a status colour", () => {
       expect(close).toEqual([]);
     });
 
+    test(`${id}: --ink-accent at 4.5:1 on a mark of the accent, on an open row, and on a button under the pointer`, () => {
+      const over = (share: number, ground: Rgba) => parseHex(mix(colorOf(tokens, "--accent"), ground, share));
+      const pairs = CHIP_GROUNDS.flatMap((g) => {
+        const rows = [0, 0.08, 0.09].flatMap((row) => [0.12, 0.14].map((mark) => ({ name: `${mark} on a row of ${row} over ${g}`, ground: over(mark, over(row, colorOf(tokens, g))) })));
+        return [...rows, { name: `0.2 over ${g}`, ground: over(0.2, colorOf(tokens, g)) }];
+      });
+      expect(under(4.5, pairs.map((p) => ({ ...p, ink: colorOf(tokens, "--ink-accent") })))).toEqual([]);
+    });
+
+    test(`${id}: --ink-accent is the accent's colour, not a grey`, () => {
+      const grey = ["--text-primary", "--text-secondary", "--text-tertiary", ...GREYS].map((g) => ({ g, d: distance(colorOf(tokens, "--ink-accent"), colorOf(tokens, g)) }));
+      expect(grey.filter((p) => !(p.d >= 6)).map((p) => `${p.g}: ${p.d.toFixed(1)}`)).toEqual([]);
+    });
+
     test(`${id}: --on-warning on its fill`, () => {
       expect(under(4.5, onSurfaces(tokens, ["--on-warning"], ["--status-warning"]))).toEqual([]);
     });
@@ -323,7 +329,6 @@ describe("a --status-* token paints marks, never letters", () => {
     { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-list-meta\.changed-since::after$/, why: "the dot after a worked date in the list" },
     { file: "dashboard/views/wiki-page.ts", rule: /^\.wiki-rel-meta \.wiki-rel-age\.changed-since::after$/, why: "the same dot on a related page" },
     { file: "dashboard/views/components/wiki-mirror-status.ts", rule: /^\.wiki-mirror-status-mark$/, why: "the warning triangle before the mirror's line" },
-    { file: "dashboard/views/components/sum-candidates.ts", rule: /^\.candidate-author-badge$/, why: "the open star of an author in the top 5 %" },
     { file: "chat/views/components/inspector-panel.ts", rule: /^var colorMap =$/, why: "the fill of the context bar" },
     { file: "dashboard/views/components/detail-panel.ts", rule: /^const modelColors =$/, why: "the parts of the model bar and their dots" },
     { file: "dashboard/views/components/sum-stats.ts", rule: /^var STATS_COLORS =$/, why: "the bars of the month chart and their swatches" },
@@ -338,8 +343,6 @@ describe("a --status-* token paints marks, never letters", () => {
   const INK = /^--ink-|-ink$/;
   const TONE = /^--tone-(good|warn|info|err)$/;
 
-  /** A comment starts a line or follows a space or a bracket, so a route or a glob with a slash and a star is not one. */
-  const withoutComments = (text: string) => text.replace(/(?<=^|[\s;{}(,])(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*)/gm, "");
   const after = (text: string, at: number, marks: string) => text.slice(Math.max(...[...marks].map((c) => text.lastIndexOf(c, at - 1))) + 1, at);
   /** The selector of the rule around `at`, the statement of a script's list, or the entry in a list of rules (`["sel", "body"]`). */
   const ruleAt = (text: string, at: number) => {
@@ -435,6 +438,17 @@ describe("a --status-* token paints marks, never letters", () => {
   });
 });
 
+test("outside the wiki words take --accent-light: --accent is for fills and marks", () => {
+  const MARKS: Record<string, string> = {
+    "dashboard/views/components/site-nav.ts body > header h1 span": "the M of the menu",
+    "dashboard/views/research-page.ts .turn-question::before": "the sign before a question",
+  };
+  const inAccent = (text: string) => settings(text, "color").filter(({ value }) => /(?<!var\(--[\w-]+,\s*)var\(--(?:pb-|ja-|vc-)?accent\)/.test(value)).map(({ rule }) => rule);
+  const hits = SOURCES.filter(({ file }) => /^(dashboard|chat)\/views\//.test(file) && !isWikiFile(file)).flatMap(({ file, text }) => inAccent(text).map((rule) => `${file} ${rule}`));
+  expect(hits.sort(), "Words take --accent-light. A mark goes on MARKS, with what it is.").toEqual(Object.keys(MARKS));
+  expect(inAccent(".a { color:var(--accent) } .b { color: color-mix(in srgb, var(--pb-accent) 70%, white); } .c { color: var(--accent-light, var(--accent)); border-color: var(--accent); }")).toEqual([".a", ".b"]);
+});
+
 // Most badges sit on a --tint-*.
 describe("letters on a tint", () => {
   const pairs = new Set(SOURCES.flatMap(({ text }) =>
@@ -456,6 +470,23 @@ describe("letters on a tint", () => {
       }))).toEqual([]);
     });
   }
+});
+
+// `--accent-light` has under 4.5:1 there when the row has an accent ground too.
+// Not seen: a ground through a variable (`--pb-accent-wash`), or from a `style` a script writes.
+test("a mark on an accent ground has --ink-accent; what is chosen, and a button with a line, may keep --accent-light", () => {
+  const CHOSEN = /(\.active|\.current|\[aria-pressed="true"\]|-filter-on)$/, BUTTONS = [".je-primary", "a.pb-openbig"];
+  const rules = SOURCES.filter(({ file }) => !/\/wiki-/.test(file) || /wiki-(gardener|board)-page/.test(file)).flatMap(({ file, text }) =>
+    [...text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]*)\{([^{}]*)\}/g)].map((m) => ({ file, selector: m[1]!.trim(), body: m[2]! })))
+    .filter(({ body }) => Number(/background(?:-color)?:\s*color-mix\(in srgb, var\(--accent\) (\d+)%/.exec(body)?.[1]) >= 12);
+  const pale = rules.filter(({ body }) => /(?<![\w-])color:\s*var\(--accent-light/.test(body)).filter(({ selector }) => !CHOSEN.test(selector) && !BUTTONS.includes(selector));
+  expect(pale.map(({ file, selector }) => `${file} ${selector}`)).toEqual([]);
+  expect(rules.length).toBeGreaterThan(40);
+});
+
+test("the bar of an expired session, which has no token, at 4.5:1", () => {
+  const [, ground, ink] = /'background:(#[0-9a-f]{6});color:(#[0-9a-f]{3});/.exec(source("../../../chat/views/components/authed-fetch.ts"))!;
+  expect(contrastRatio(parseHex(ink!.replace(/[^#]/g, "$&$&")), parseHex(ground!))).toBeGreaterThanOrEqual(4.5);
 });
 
 test("the tick on a copied code block keeps the mark's green", () => {

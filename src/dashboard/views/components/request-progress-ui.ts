@@ -52,7 +52,7 @@ export function requestProgressStyles(): string {
     }
     .rp-bot {
       font-size: 11px;
-      color: var(--text-faint);
+      color: var(--text-muted);
       background: color-mix(in srgb, var(--accent) 10%, transparent);
       padding: 1px 6px;
       border-radius: 4px;
@@ -140,7 +140,7 @@ export function requestProgressStyles(): string {
       pointer-events: none;
     }
     .rp-wf-dur {
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       font-variant-numeric: tabular-nums;
     }
@@ -183,7 +183,7 @@ export function requestProgressStyles(): string {
       font-variant-numeric: tabular-nums;
     }
     .rp-trace-link {
-      color: var(--accent);
+      color: var(--accent-light);
       text-decoration: none;
       font-size: 11px;
     }

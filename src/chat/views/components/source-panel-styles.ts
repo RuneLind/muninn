@@ -18,7 +18,7 @@ export function sourceSignStyles(): string {
       background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 34%, var(--bg-panel)) 50%, var(--bg-panel) 50%);
       border: 1.5px solid var(--accent-light); color: var(--accent-light); font-weight: 700;
     }
-    ${both("red")} { background: var(--status-error); border-color: var(--status-error); color: var(--bg-page); font-weight: 800; }
+    ${both("red")} { background: var(--status-error); border-color: var(--status-error); color: var(--bg-panel); font-weight: 800; }
     ${both("none")} { border: 1px dashed var(--text-muted); color: var(--text-muted); }
 `;
 }

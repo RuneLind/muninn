@@ -187,14 +187,14 @@ export function sumReaderStyles(): string {
       padding: 0 5px;
       border-radius: 4px;
       border: 1px solid var(--border-secondary);
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-soft);
     }
     .sum-sim-src {
       padding: 0 5px;
       border-radius: 4px;
       border: 1px solid var(--border-secondary);
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-soft);
     }
     /* Same story and In your wiki sit under Similar; absent when empty. */

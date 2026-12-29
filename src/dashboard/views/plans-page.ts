@@ -281,7 +281,7 @@ const PLAN_BOARD_STYLES = `
     .pb-chip:hover { border-color: var(--pb-accent); color: var(--pb-ink); }
     .pb-chip[aria-pressed="true"] { background: var(--pb-accent-wash); border-color: var(--pb-accent); color: var(--pb-accent-ink); font-weight: 600; }
     .pb-chip-static { cursor: default; color: var(--pb-muted); }
-    .pb-chip .pb-c { font-family: var(--pb-mono); font-size: 10.5px; color: var(--pb-faint); }
+    .pb-chip .pb-c { font-family: var(--pb-mono); font-size: 11px; color: var(--pb-faint); }
     .pb-seg { display: inline-flex; border: 1px solid var(--pb-line); border-radius: var(--pb-r); overflow: hidden; background: var(--pb-surface); }
     .pb-seg button { border: 0; background: transparent; padding: 4px 11px; font-size: 12px; color: var(--pb-muted); border-right: 1px solid var(--pb-line); }
     .pb-seg button:last-child { border-right: 0; }
@@ -342,7 +342,7 @@ const PLAN_BOARD_STYLES = `
     /* The per-column write marker. It REPLACES disabling the nudges, so it must
        read as activity rather than as a refusal: same weight as the count, in
        the accent, sitting before it. */
-    .pb-saving { font-size: 10.5px; font-style: italic; color: var(--pb-accent-ink); }
+    .pb-saving { font-size: 11px; font-style: italic; color: var(--pb-accent-ink); }
     .pb-money, .pb-draft-pill, .pb-saving, .pb-count { flex: none; white-space: nowrap; }
     .pb-money { font-family: var(--pb-mono); font-size: 11px; color: var(--pb-faint); }
     .pb-stack { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 7px; scrollbar-width: thin; }
@@ -361,20 +361,20 @@ const PLAN_BOARD_STYLES = `
     .pb-title { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--pb-ink); padding-right: 20px; }
     /* Card body text is held at --pb-muted, never --pb-faint. De-emphasis is
        carried in italics instead. */
-    .pb-slug { font-family: var(--pb-mono); font-size: 10.5px; color: var(--pb-muted); overflow-wrap: anywhere; }
+    .pb-slug { font-family: var(--pb-mono); font-size: 11px; color: var(--pb-muted); overflow-wrap: anywhere; }
     .pb-r1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-right: 18px; }
     .pb-r2 { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 11.5px; color: var(--pb-muted); }
     .pb-pri {
-      font-family: var(--pb-mono); font-size: 10px; font-weight: 700; border-radius: 3px;
+      font-family: var(--pb-mono); font-size: 11px; font-weight: 700; border-radius: 3px;
       padding: 1px 5px; color: var(--pb-pri-ink); background: var(--pb-pri-color); flex: none;
     }
     .pb-pri-unset { background: transparent; color: var(--pb-faint); border: 1px dashed var(--pb-line); }
     .pb-pri-draft { outline: 1px dashed var(--status-warning); outline-offset: 1px; }
-    .pb-fam { font-size: 10.5px; color: var(--pb-muted); background: var(--pb-surface-3); border-radius: 3px; padding: 1px 6px; }
+    .pb-fam { font-size: 11px; color: var(--pb-muted); background: var(--pb-surface-3); border-radius: 3px; padding: 1px 6px; }
     .pb-fam-soft { color: var(--pb-muted); font-style: italic; }
     .pb-flag { font-size: 11px; color: var(--pb-followups-ink); font-weight: 600; }
     /* Waiting on you: the ✋ badge and the you-lane step list on a card. */
-    .pb-hand { font-size: 10.5px; font-weight: 700; color: var(--pb-accent-ink); background: var(--pb-accent-wash); border-radius: 3px; padding: 1px 5px; flex: none; }
+    .pb-hand { font-size: 11px; font-weight: 700; color: var(--pb-accent-ink); background: var(--pb-accent-wash); border-radius: 3px; padding: 1px 5px; flex: none; }
     .pb-steps { margin: 5px 0 0; padding-left: 18px; font-size: 11.5px; color: var(--pb-ink-2); text-align: left; }
     .pb-steps li { margin: 1px 0; }
     .pb-steps .pb-steps-more { list-style: none; margin-left: -18px; color: var(--pb-muted); }
@@ -384,7 +384,7 @@ const PLAN_BOARD_STYLES = `
     .pb-est-guess, .pb-prs-guess { color: var(--pb-muted); font-style: italic; }
     .pb-prs { font-family: var(--pb-mono); font-size: 11.5px; }
     .pb-age { font-size: 11.5px; }
-    .pb-rank { font-family: var(--pb-mono); font-size: 10.5px; font-weight: 700; color: var(--pb-accent-ink); background: var(--pb-accent-wash); border-radius: 3px; padding: 1px 5px; flex: none; }
+    .pb-rank { font-family: var(--pb-mono); font-size: 11px; font-weight: 700; color: var(--pb-accent-ink); background: var(--pb-accent-wash); border-radius: 3px; padding: 1px 5px; flex: none; }
 
     a.pb-open {
       position: absolute; top: 6px; right: 6px; z-index: 1; line-height: 0;
@@ -397,7 +397,7 @@ const PLAN_BOARD_STYLES = `
     .pb-cardwrap:hover .pb-nudge, .pb-cardwrap:focus-within .pb-nudge { opacity: 1; }
     .pb-nudge button {
       border: 1px solid var(--pb-line); background: var(--pb-surface); color: var(--pb-muted);
-      border-radius: 3px; width: 19px; height: 17px; line-height: 1; padding: 0; font-size: 10px;
+      border-radius: 3px; width: 19px; height: 17px; line-height: 1; padding: 0; font-size: 11px;
     }
     .pb-nudge button:hover:not(:disabled) { border-color: var(--pb-accent); color: var(--pb-accent-ink); background: var(--pb-accent-wash); }
     .pb-nudge button:disabled { opacity: .3; cursor: default; }

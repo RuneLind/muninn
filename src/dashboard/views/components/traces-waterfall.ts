@@ -86,7 +86,7 @@ export function tracesWaterfallStyles(): string {
       padding: 0 6px;
       margin-right: 4px;
       border-radius: 3px;
-      font-size: 10px;
+      font-size: 11px;
       line-height: 16px;
       vertical-align: middle;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -100,7 +100,7 @@ export function tracesWaterfallStyles(): string {
     .wf-verb-get    { background: color-mix(in srgb, var(--status-info) 18%, transparent); color: var(--ink-info); border: 1px solid color-mix(in srgb, var(--status-info) 40%, transparent); }
     .wf-verb-list   { background: color-mix(in srgb, var(--status-cyan) 18%, transparent); color: var(--ink-cyan); border: 1px solid color-mix(in srgb, var(--status-cyan) 40%, transparent); }
     .wf-verb-read   { background: color-mix(in srgb, var(--status-cyan) 14%, transparent); color: var(--ink-cyan); border: 1px solid color-mix(in srgb, var(--status-cyan) 35%, transparent); }
-    .wf-verb-symbol { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-light); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+    .wf-verb-symbol { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink-accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
     .wf-verb-analyze { background: color-mix(in srgb, var(--status-magenta) 18%, transparent); color: var(--ink-magenta); border: 1px solid color-mix(in srgb, var(--status-magenta) 40%, transparent); }
     .wf-verb-other  { background: color-mix(in srgb, white 6%, transparent); color: var(--text-soft); border: 1px solid color-mix(in srgb, white 12%, transparent); }
     /* Generic extra chip — used for ids, path tails, and patterns alongside
@@ -162,19 +162,19 @@ export function tracesWaterfallStyles(): string {
       border-radius: 3px;
       min-width: 2px;
       cursor: pointer;
-      transition: opacity 0.15s;
     }
-    .waterfall-bar:hover { opacity: 0.8; }
     .waterfall-bar.kind-root { background: var(--accent); }
     .waterfall-bar.kind-span { background: var(--status-cyan); }
     .waterfall-bar.kind-tool { background: var(--status-tool); }
     .waterfall-bar.kind-event { background: var(--status-warning); width: 3px !important; }
     .waterfall-bar.status-error { background: var(--status-error); }
+    /* The ground alone, for the step's time stands in the bar; after the kinds, whose ground would take it away. */
+    .waterfall-bar:hover { background-image: linear-gradient(color-mix(in srgb, var(--bg-panel) 20%, transparent) 0 100%); }
     .waterfall-duration {
       position: absolute;
       right: -60px;
       top: 0;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
       line-height: 16px;
       width: 55px;
@@ -184,7 +184,7 @@ export function tracesWaterfallStyles(): string {
       position: absolute;
       left: calc(var(--end) + 65px);
       top: 0;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-faint);
       line-height: 16px;
       white-space: nowrap;
@@ -200,6 +200,7 @@ export function tracesWaterfallStyles(): string {
     .waterfall-input.under { left: 0; top: 17px; max-width: 100%; }
     .waterfall-row:has(.under) { height: auto; padding: 6px 0 22px; }
     .waterfall-row.open { background: var(--bg-hover); }
+    .waterfall-row.open .waterfall-input { color: var(--text-dim); }
     .waterfall-row, .span-details { scroll-margin: 8px; }
     @media (max-width: 700px) {
       /* A step's name is a line of its own, its bar under it, and what it was asked under that. */
@@ -275,7 +276,7 @@ export function tracesWaterfallStyles(): string {
     .btn-view-prompt {
       background: color-mix(in srgb, var(--accent) 15%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-      color: var(--accent-light);
+      color: var(--ink-accent);
       padding: 4px 12px;
       border-radius: 6px;
       font-size: 12px;
@@ -283,7 +284,7 @@ export function tracesWaterfallStyles(): string {
       transition: all 0.2s;
       margin-right: 8px;
     }
-    .btn-view-prompt:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); border-color: var(--accent); }
+    .btn-view-prompt:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); border-color: var(--accent); }
   `;
 }
 

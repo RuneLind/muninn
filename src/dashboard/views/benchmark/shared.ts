@@ -42,8 +42,6 @@ export const BENCHMARK_STYLES = `
     color: var(--text-soft);
     font-weight: 600;
     font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .runs-table tbody tr {
     cursor: pointer;
@@ -53,6 +51,7 @@ export const BENCHMARK_STYLES = `
     background: var(--bg-surface);
   }
   .runs-table td.num {
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
     font-family: 'SF Mono', 'Fira Code', monospace;
   }
@@ -86,9 +85,8 @@ export const BENCHMARK_STYLES = `
     display: inline-block;
     padding: 2px 8px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    text-transform: uppercase;
   }
   .status-badge.done    { background: var(--tint-success); color: var(--ink-success); }
   .status-badge.running { background: var(--tint-info); color: var(--ink-info); }
@@ -126,10 +124,8 @@ export const BENCHMARK_STYLES = `
     margin-top: 16px;
   }
   .detail-meta .metric .label {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .detail-meta .metric .value {
     font-size: 22px;
@@ -209,11 +205,9 @@ export const BENCHMARK_STYLES = `
     align-items: center;
     gap: 2px 10px;
     margin-bottom: 6px;
-    font-size: 11px;
+    font-size: 12px;
     overflow-wrap: anywhere;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .verdict-badge {
     padding: 2px 8px;
@@ -259,9 +253,7 @@ export const BENCHMARK_STYLES = `
   }
   .claim-evidence .label {
     color: var(--text-faint);
-    text-transform: uppercase;
-    font-size: 10px;
-    letter-spacing: 0.05em;
+    font-size: 12px;
     margin-bottom: 4px;
     display: block;
   }
@@ -300,8 +292,6 @@ export const BENCHMARK_STYLES = `
     font-size: 14px;
     color: var(--text-primary);
     margin: 0 0 4px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .rejudge-panel .subtitle {
     font-size: 12px;
@@ -339,7 +329,7 @@ export const BENCHMARK_STYLES = `
     cursor: pointer;
     transition: background 0.1s;
   }
-  .rejudge-form button:hover:not(:disabled) { background: var(--accent-light); }
+  .rejudge-form button:hover:not(:disabled) { background: var(--accent-hover); }
   .rejudge-form button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -369,10 +359,8 @@ export const BENCHMARK_STYLES = `
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     margin-bottom: 6px;
   }
   .rejudge-stream-clear {
@@ -381,7 +369,7 @@ export const BENCHMARK_STYLES = `
     border: 1px solid var(--border-subtle);
     border-radius: 3px;
     padding: 2px 8px;
-    font-size: 10px;
+    font-size: 11px;
     cursor: pointer;
   }
   .rejudge-stream-clear:hover { color: var(--text-soft); border-color: var(--border-primary); }
@@ -407,9 +395,7 @@ export const BENCHMARK_STYLES = `
     padding: 8px 10px;
     background: var(--bg-deep);
     color: var(--text-dim);
-    text-transform: uppercase;
-    font-size: 10px;
-    letter-spacing: 0.05em;
+    font-size: 12px;
     font-weight: 600;
   }
   .rejudge-children td {
@@ -455,8 +441,6 @@ export const BENCHMARK_STYLES = `
     font-size: 14px;
     color: var(--text-primary);
     margin: 0 0 4px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .preview-panel .subtitle {
     font-size: 11px;
@@ -476,10 +460,8 @@ export const BENCHMARK_STYLES = `
     padding: 12px 14px;
   }
   .preview-card .card-label {
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     margin-bottom: 6px;
   }
   .preview-card .card-body {
@@ -503,10 +485,8 @@ export const BENCHMARK_STYLES = `
     margin-top: 14px;
   }
   .preview-section h3 {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     margin: 0 0 6px;
     font-weight: 700;
   }
@@ -533,11 +513,11 @@ export const BENCHMARK_STYLES = `
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
     padding: 2px 8px;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--text-soft);
     font-family: 'SF Mono', 'Fira Code', monospace;
   }
-  .preview-section .tag.deny { color: var(--ink-error); opacity: 0.75; }
+  .preview-section .tag.deny { color: var(--ink-error); }
   .preview-actions {
     margin-top: 16px;
     display: flex;
@@ -586,7 +566,7 @@ export const BENCHMARK_STYLES = `
   .binary-flag-note {
     display: inline-block;
     margin-left: 6px;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--text-faint);
     font-weight: 400;
     font-style: italic;
@@ -611,10 +591,8 @@ export const BENCHMARK_STYLES = `
     gap: 4px;
   }
   .run-form label {
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .run-form select {
     background: var(--bg-deep);
@@ -664,10 +642,8 @@ export const BENCHMARK_STYLES = `
     display: inline-block;
     padding: 3px 10px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     margin-left: 8px;
   }
   .live-status.pending { background: var(--tint-info); color: var(--ink-info); }
@@ -688,10 +664,8 @@ export const BENCHMARK_STYLES = `
     padding: 10px 12px;
   }
   .live-metrics .metric .label {
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .live-metrics .metric .value {
     font-size: 18px;
@@ -712,8 +686,6 @@ export const BENCHMARK_STYLES = `
     font-size: 13px;
     color: var(--text-primary);
     margin: 0 0 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .lw-bars { position: relative; }
   .lw-row {
@@ -733,6 +705,7 @@ export const BENCHMARK_STYLES = `
   }
   .lw-bar-track {
     position: relative;
+    margin-right: 56px; /* the time to the right of a bar that ends here */
     height: 14px;
     background: color-mix(in srgb, white 3%, transparent);
     border-radius: 3px;
@@ -750,12 +723,11 @@ export const BENCHMARK_STYLES = `
   .lw-bar.running { background: repeating-linear-gradient(45deg, var(--accent) 0 6px, color-mix(in srgb, var(--accent) 60%, transparent) 6px 12px); }
   .lw-duration {
     position: absolute;
-    right: 4px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 10px;
-    color: rgba(255,255,255,0.9);
-    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+    left: calc(100% + 6px);
+    top: 0;
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--text-dim);
     font-family: 'SF Mono', 'Fira Code', monospace;
   }
   .lw-empty {
@@ -775,8 +747,6 @@ export const BENCHMARK_STYLES = `
     font-size: 13px;
     color: var(--text-primary);
     margin: 0 0 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .live-logs pre {
     background: var(--bg-deep);

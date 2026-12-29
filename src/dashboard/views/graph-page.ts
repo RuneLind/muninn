@@ -106,12 +106,13 @@ export async function renderGraphPage(): Promise<string> {
       border-radius: 10px;
       font-size: 11px;
       cursor: pointer;
+      color: var(--text-primary);
       border: 1px solid transparent;
       transition: all 0.15s;
       user-select: none;
     }
-    .cat-chip.active { opacity: 1; }
-    .cat-chip.inactive { opacity: 0.35; }
+    /* Off is a broken line too: forced colours take the ground and the colour away. */
+    .cat-chip.inactive { color: var(--text-muted); border: 1px dashed var(--border-secondary); }
 
     .mode-btn {
       flex: 1;
@@ -177,6 +178,8 @@ export async function renderGraphPage(): Promise<string> {
       padding: 2px 8px;
       border-radius: 10px;
       font-size: 11px;
+      color: var(--text-primary);
+      border: 1px solid;
       margin-right: 4px;
     }
     .detail-close {
@@ -195,10 +198,8 @@ export async function renderGraphPage(): Promise<string> {
     }
     .connections-list h4 {
       font-size: 12px;
-      text-transform: uppercase;
       color: var(--text-dim);
       margin-bottom: 8px;
-      letter-spacing: 0.5px;
     }
     .conn-item {
       display: flex;
@@ -331,7 +332,10 @@ export async function renderGraphPage(): Promise<string> {
       const hue = hashStr(cat) % 360;
       const sat = 55 + (hashStr(cat + '_s') % 25);
       const lum = 55 + (hashStr(cat + '_l') % 15);
-      generatedColors[cat] = 'hsl(' + hue + ',' + sat + '%,' + lum + '%)';
+      // A canvas gives it back as #rrggbb: the page writes two more digits behind a colour to make it see-through.
+      const canvas = document.createElement('canvas').getContext('2d');
+      canvas.fillStyle = 'hsl(' + hue + ',' + sat + '%,' + lum + '%)';
+      generatedColors[cat] = canvas.fillStyle;
       return generatedColors[cat];
     }
 
@@ -479,8 +483,7 @@ export async function renderGraphPage(): Promise<string> {
       chip.textContent = label;
       if (title) chip.title = title;
       chip.style.background = color + '25';
-      chip.style.color = color;
-      chip.style.borderColor = color + '50';
+      chip.style.borderColor = color;
       chip.dataset.cat = String(key);
       chip.onclick = () => toggleChip(key, chip);
       return chip;
@@ -513,11 +516,13 @@ export async function renderGraphPage(): Promise<string> {
       if (activeCategories.has(key)) {
         activeCategories.delete(key);
         chip.className = 'cat-chip inactive';
+        chip.style.background = chip.style.borderColor = '';
       } else {
         activeCategories.add(key);
         chip.className = 'cat-chip active';
         const c = colorMode === 'community' ? commColor(key) : catColor(key);
-        chip.style.borderColor = c + '50';
+        chip.style.background = c + '25';
+        chip.style.borderColor = c;
       }
       applyFilters();
     }
@@ -580,13 +585,14 @@ export async function renderGraphPage(): Promise<string> {
 
     function showDetail(node) {
       const neighbors = getNeighborData(node.id);
+      const badge = (name, color) => '<span class="cat-badge" style="background:' + color + '25;border-color:' + color + '">' + esc(name) + '</span>';
       let html = '<h3>' + esc(node.title) + '</h3>';
       html += '<div class="meta">';
-      html += '<span class="cat-badge" style="background:' + catColor(node.category) + '25;color:' + catColor(node.category) + '">' + esc(node.category) + '</span>';
+      html += badge(node.category, catColor(node.category));
       if (node.community != null && node.community >= 0) {
         const info = communityMap.get(node.community);
         const commName = info ? (info.name || 'Cluster ' + node.community) : 'Cluster ' + node.community;
-        html += ' <span class="cat-badge" style="background:' + commColor(node.community) + '25;color:' + commColor(node.community) + '">' + esc(commName) + '</span>';
+        html += ' ' + badge(commName, commColor(node.community));
       }
       if (node.date) html += ' &middot; ' + esc(node.date);
       if (node.url && graphSafeHref(node.url)) html += '<br><a href="' + esc(node.url) + '" target="_blank">Open source &rarr;</a>';

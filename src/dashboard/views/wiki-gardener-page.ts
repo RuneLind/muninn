@@ -113,7 +113,7 @@ export async function renderWikiGardenerPage(opts?: {
       font-size: 13px; font-weight: 600; padding: 7px 16px; border-radius: 7px;
       font-family: inherit; cursor: pointer;
     }
-    .gard-backlog .gard-btn.bk-run:hover:not(:disabled) { background: var(--accent-light); border-color: var(--accent-light); }
+    .gard-backlog .gard-btn.bk-run:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
     .gard-backlog .gard-btn.bk-run:disabled { opacity: 0.55; cursor: default; }
     .gard-backlog .gard-btn.bk-reset {
       background: transparent; border: 1px solid var(--border-secondary); color: var(--text-muted);
@@ -127,7 +127,7 @@ export async function renderWikiGardenerPage(opts?: {
       font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 7px;
       font-family: inherit; cursor: pointer;
     }
-    .gard-backlog .gard-btn.bk-run-watcher:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+    .gard-backlog .gard-btn.bk-run-watcher:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
     .gard-backlog .gard-btn.bk-run-watcher:disabled { opacity: 0.55; cursor: default; }
     .gard-backlog .bk-queued { color: var(--accent-light); font-size: 12px; font-weight: 600; }
     /* Informational run-suggestion meter — a tiny progress bar toward a suggested run.
@@ -154,7 +154,7 @@ export async function renderWikiGardenerPage(opts?: {
       background: var(--accent); border: 1px solid var(--accent); color: var(--on-accent);
       font-size: 13px; font-weight: 600; padding: 7px 16px; border-radius: 7px; font-family: inherit; cursor: pointer;
     }
-    .gard-backlog .gard-btn.bk-start:hover { background: var(--accent-light); border-color: var(--accent-light); }
+    .gard-backlog .gard-btn.bk-start:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
     .gard-backlog .gard-btn.bk-cancel {
       background: transparent; border: 1px solid var(--border-secondary); color: var(--text-muted);
       font-size: 13px; padding: 7px 16px; border-radius: 7px; font-family: inherit; cursor: pointer;
@@ -183,7 +183,7 @@ export async function renderWikiGardenerPage(opts?: {
       background: var(--accent); border: 1px solid var(--accent); color: var(--on-accent);
       font-size: 12px; font-weight: 600; padding: 4px 13px; border-radius: 7px; font-family: inherit; cursor: pointer;
     }
-    .gard-backlog .gard-btn.bk-recover:hover { background: var(--accent-light); border-color: var(--accent-light); }
+    .gard-backlog .gard-btn.bk-recover:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
     .gard-backlog .gard-btn.bk-dismiss {
       background: transparent; border: 1px solid var(--border-secondary); color: var(--text-muted);
       font-size: 12px; padding: 4px 13px; border-radius: 7px; font-family: inherit; cursor: pointer;
@@ -259,7 +259,7 @@ export async function renderWikiGardenerPage(opts?: {
       padding: 1px 7px; border-radius: 999px; font-size: 10.5px; white-space: nowrap;
       background: color-mix(in srgb, var(--text-disabled) 16%, transparent); color: var(--text-muted);
     }
-    .gard-backlog .bk-doc-fresh { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-light); }
+    .gard-backlog .bk-doc-fresh { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--ink-accent); }
     .gard-backlog .bk-doc-drainable { background: color-mix(in srgb, var(--status-info) 20%, transparent); color: var(--ink-info); }
     .gard-backlog .bk-doc-open { color: var(--ink-info); text-decoration: none; font-size: 11.5px; white-space: nowrap; }
     .gard-backlog .bk-doc-open:hover { text-decoration: underline; }
@@ -446,7 +446,7 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-btn { font-size: 13px; font-family: inherit; padding: 7px 16px; border-radius: 7px; border: 1px solid transparent; cursor: pointer; }
     .gard-btn:disabled { opacity: 0.5; cursor: default; }
     .gard-approve { background: color-mix(in srgb, var(--status-success) 20%, transparent); border-color: var(--status-success); color: var(--ink-success); }
-    .gard-approve:hover:not(:disabled) { background: color-mix(in srgb, var(--status-success) 32%, transparent); }
+    .gard-approve:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
     .gard-redraft { background: transparent; border-color: var(--status-info); color: var(--ink-info); }
     .gard-redraft:hover:not(:disabled) { background: color-mix(in srgb, var(--status-info) 14%, transparent); }
     .gard-fc-note {

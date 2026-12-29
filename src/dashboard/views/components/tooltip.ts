@@ -31,7 +31,7 @@ export function tooltipStyles(): string {
     }
     .tip-badge { ${MARK} display: inline-block; font-size: 11px; vertical-align: middle; }
     .tip-badge.active { background: var(--tint-success); color: var(--ink-success); }
-    .tip-badge.completed, .tip-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-light); }
+    .tip-badge.completed, .tip-badge.personal { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink-accent); }
     .tip-badge.shared { background: var(--tint-success); color: var(--ink-success); }
     .tip-preview {
       color: var(--text-soft);
@@ -137,7 +137,7 @@ export function tooltipScript(): string {
 
         case 'user':
           return '<span class="tip-label">Platform:</span> <span class="tip-value">' + escapeHtml(data.platform ? platformName(data.platform) : '') + '</span>' +
-            '<br><span class="tip-label">Messages:</span> <span class="tip-value">' + (data.messageCount || 0) + '</span>' +
+            '<br><span class="tip-label">Messages:</span> <span class="tip-value">' + Number(data.messageCount || 0).toLocaleString('en') + '</span>' +
             (data.lastActive ? '<br><span class="tip-label">Last active:</span> <span class="tip-value">' + escapeHtml(data.lastActive) + '</span>' : '');
 
         case 'overview':

@@ -71,15 +71,13 @@ export function sumShelfStyles(): string {
       margin: 18px 0 8px;
       font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
       color: var(--text-dim);
       display: flex;
       align-items: baseline;
       gap: 8px;
     }
     .date-bucket:first-child { margin-top: 0; }
-    .date-bucket .bucket-count { font-weight: 500; color: var(--text-dim); opacity: 0.7; }
+    .date-bucket .bucket-count { font-weight: 500; color: var(--text-dim); }
     .recent-list {
       display: flex;
       flex-direction: column;
@@ -136,7 +134,7 @@ export function sumShelfStyles(): string {
       .recent-item-thumb { order: -2; }
       .recent-item-title { order: -1; flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; font-size: 15px; line-height: 1.35; }
       .recent-item-thumb ~ .recent-item-title { flex-basis: calc(100% - 74px); }
-      .recent-item .category-badge { overflow-wrap: anywhere; }
+      .recent-item .category-badge { white-space: normal; overflow-wrap: anywhere; }
       .recent-item-time { margin-left: auto; }
     }
     /* "Showing 10 of 1500 · Show 50 more · Show all" under a truncated list. */

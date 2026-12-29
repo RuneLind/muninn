@@ -18,7 +18,7 @@ export function memoryPanelStyles(): string {
       flex-wrap: wrap;
     }
     .mg-pill {
-      font-size: 10px;
+      font-size: 11px;
       padding: 3px 8px;
       border-radius: 10px;
       background: var(--bg-surface);
@@ -35,10 +35,9 @@ export function memoryPanelStyles(): string {
       color: var(--accent-light);
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     }
-    .mg-pill .mg-pill-count {
-      margin-left: 3px;
-      opacity: 0.6;
-    }
+    /* Set off and fainter than the name, so that the tag 2026 used 3 times does not read 20263. */
+    .mg-pill .mg-pill-count { margin-left: 3px; font-weight: 400; color: var(--text-faint); }
+    .mg-pill.active .mg-pill-count { color: var(--text-dim); }
 
     /* Type icons in master list */
     .mg-type-icon {
@@ -93,7 +92,7 @@ export function memoryPanelStyles(): string {
       display: flex;
       gap: 16px;
       margin-top: 6px;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-dim);
     }
     .mg-scope-bar-legend span::before {
@@ -202,7 +201,7 @@ export function memoryPanelScript(): string {
       ];
       el.innerHTML = pills.map(p =>
         '<span class="mg-pill' + (mgFilter.type === p.key ? ' active' : '') + '" data-mg-type="' + p.key + '">' +
-          p.label + '<span class="mg-pill-count">' + p.count + '</span>' +
+          p.label + ' <span class="mg-pill-count">' + p.count + '</span>' +
         '</span>'
       ).join('');
     }
@@ -218,7 +217,7 @@ export function memoryPanelScript(): string {
       ];
       el.innerHTML = pills.map(p =>
         '<span class="mg-pill' + (mgFilter.scope === p.key ? ' active' : '') + '" data-mg-scope="' + p.key + '">' +
-          p.label + (p.count != null ? '<span class="mg-pill-count">' + p.count + '</span>' : '') +
+          p.label + (p.count != null ? ' <span class="mg-pill-count">' + p.count + '</span>' : '') +
         '</span>'
       ).join('');
     }
@@ -229,7 +228,7 @@ export function memoryPanelScript(): string {
       if (!sorted.length) { el.innerHTML = ''; return; }
       el.innerHTML = sorted.map(([tag, count]) =>
         '<span class="mg-pill' + (mgFilter.tag === tag ? ' active' : '') + '" data-mg-tag="' + escapeAttr(tag) + '">' +
-          escapeHtml(tag) + '<span class="mg-pill-count">' + count + '</span>' +
+          escapeHtml(tag) + ' <span class="mg-pill-count">' + count + '</span>' +
         '</span>'
       ).join('');
     }
@@ -285,7 +284,7 @@ export function memoryPanelScript(): string {
     function renderMemoryRow(m, isSelected) {
       const scope = m.scope || 'personal';
       const text = (m.summary || '').length > 80 ? m.summary.slice(0, 80) + '...' : (m.summary || '');
-      const tags = (m.tags || []).slice(0, 2).map(t => '<span class="tag">' + escapeHtml(t) + '</span>').join('');
+      const tags = (m.tags || []).slice(0, 2).map(t => '<span class="tag" title="' + escapeAttr(t) + '">' + escapeHtml(t) + '</span>').join('');
       return '<div class="md-row' + (isSelected ? ' selected' : '') + '" data-mg-select="memory:' + escapeAttr(String(m.id)) + '">' +
         '<div class="mg-type-icon memory">&#129504;</div>' +
         '<div class="md-row-info">' +
@@ -293,8 +292,8 @@ export function memoryPanelScript(): string {
           '<div class="md-row-meta">' +
             '<span class="mg-scope-dot ' + escapeAttr(scope) + '" title="' + escapeAttr(scope) + '"></span>' +
             '<span>' + escapeHtml(scope) + '</span>' +
-            tags +
             '<span>' + timeAgo(m.createdAt) + '</span>' +
+            tags +
           '</div>' +
         '</div>' +
       '</div>';
@@ -304,8 +303,8 @@ export function memoryPanelScript(): string {
       const isDone = g.status === 'completed' || g.status === 'cancelled';
       const text = (g.title || '').length > 80 ? g.title.slice(0, 80) + '...' : (g.title || '');
       const dl = g.deadline && !isDone ? deadlineText(g.deadline) : '';
-      const tags = (g.tags || []).slice(0, 2).map(t => '<span class="tag">' + escapeHtml(t) + '</span>').join('');
-      return '<div class="md-row' + (isSelected ? ' selected' : '') + (isDone ? ' done' : '') + '" data-mg-select="goal:' + escapeAttr(String(g.id)) + '" style="' + (isDone ? 'opacity:0.5' : '') + '">' +
+      const tags = (g.tags || []).slice(0, 2).map(t => '<span class="tag" title="' + escapeAttr(t) + '">' + escapeHtml(t) + '</span>').join('');
+      return '<div class="md-row' + (isSelected ? ' selected' : '') + (isDone ? ' off' : '') + '" data-mg-select="goal:' + escapeAttr(String(g.id)) + '">' +
         '<div class="mg-type-icon goal">&#127919;</div>' +
         '<div class="md-row-info">' +
           '<div class="md-row-name">' + escapeHtml(text) + '</div>' +
@@ -313,8 +312,8 @@ export function memoryPanelScript(): string {
             '<span class="mg-goal-dot ' + escapeAttr(g.status) + '"></span>' +
             '<span>' + escapeHtml(g.status) + '</span>' +
             (dl ? '<span>' + dl + '</span>' : '') +
-            tags +
             '<span>' + timeAgo(g.createdAt) + '</span>' +
+            tags +
           '</div>' +
         '</div>' +
       '</div>';
@@ -354,9 +353,9 @@ export function memoryPanelScript(): string {
       const sorted = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]);
       const cloudHtml = sorted.length ? sorted.map(([tag, count]) =>
         '<span class="mg-pill" data-mg-cloud-tag="' + escapeAttr(tag) + '">' +
-          escapeHtml(tag) + '<span class="mg-pill-count">' + count + '</span>' +
+          escapeHtml(tag) + ' <span class="mg-pill-count">' + count + '</span>' +
         '</span>'
-      ).join('') : '<span style="color:var(--text-disabled);font-size:12px">No tags yet</span>';
+      ).join('') : '<span style="color:var(--text-muted);font-size:12px">No tags yet</span>';
 
       el.innerHTML = '' +
         '<div class="mg-overview-stats">' +

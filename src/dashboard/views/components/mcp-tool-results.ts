@@ -8,8 +8,6 @@ export function mcpToolResultsStyles(): string {
       font-size: 13px;
       color: var(--text-muted);
       margin-bottom: 8px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
     }
     .result-tabs {
       display: flex;

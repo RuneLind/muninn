@@ -227,10 +227,10 @@ const JIRA_ARCHIVE_STYLES = `
     a.ja-back:hover { color: var(--ja-accent-ink); }
     .ja-title { margin-top: 8px; overflow-wrap: anywhere; }
     .ja-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 14px; }
-    .ja-draftid { font-family: var(--ja-mono); font-size: 10.5px; color: var(--ja-faint); overflow-wrap: anywhere; }
+    .ja-draftid { font-family: var(--ja-mono); font-size: 11px; color: var(--ja-faint); overflow-wrap: anywhere; }
 
     .ja-chip {
-      font-size: 10px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700;
+      font-size: 12px; font-weight: 700;
       border-radius: 3px; padding: 1px 6px; border: 1px solid currentColor; color: var(--ja-muted);
     }
     .ja-chip-ready { color: var(--ink-success); border-color: var(--status-success); }
@@ -238,7 +238,7 @@ const JIRA_ARCHIVE_STYLES = `
     .ja-chip-failed { color: var(--ink-error); border-color: var(--status-error); }
     .ja-chip-saved { color: var(--ink-success); border-color: var(--status-success); }
     .ja-chip-unsaved { color: var(--ja-faint); }
-    .ja-cov { font-size: 10.5px; border-radius: 3px; padding: 1px 6px; border: 1px dashed currentColor; }
+    .ja-cov { font-size: 11px; border-radius: 3px; padding: 1px 6px; border: 1px dashed currentColor; }
     .ja-cov-warn { color: var(--ink-warning); border-color: var(--status-warning); }
     .ja-cov-bad { color: var(--ink-error); border-color: var(--status-error); }
 
@@ -280,13 +280,13 @@ const JIRA_ARCHIVE_STYLES = `
       font-family: var(--ja-mono); font-size: 11px; border-radius: 4px; padding: 2px 7px;
       border: 1px solid currentColor; text-decoration: none; display: inline-flex; gap: 5px; align-items: baseline;
     }
-    .ja-key em { font-family: inherit; font-style: normal; font-size: 10px; opacity: .85; }
+    .ja-key em { font-family: inherit; font-style: normal; font-size: 11px; }
     .ja-key-ok { color: var(--ink-success); border-color: var(--status-success); }
     .ja-key-notes { color: var(--ink-warning); border-color: var(--status-warning); }
     .ja-key-unknown { color: var(--ink-error); border-color: var(--status-error); }
 
     .ja-notes { margin-top: 14px; font-size: 12.5px; color: var(--ja-muted); }
-    .ja-notes summary { cursor: pointer; color: var(--ja-faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; }
+    .ja-notes summary { cursor: pointer; color: var(--ja-faint); font-size: 12px; }
     .ja-notes pre {
       margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ja-mono);
       font-size: 12px; line-height: 1.5; border: 1px solid var(--ja-line-soft); border-radius: 6px;

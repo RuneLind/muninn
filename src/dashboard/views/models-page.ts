@@ -50,7 +50,7 @@ export async function renderModelsPage(): Promise<string> {
     .page { padding: 22px var(--phone-side, 28px) 56px; max-width: 1560px; margin: 0 auto; }
     .pghdr-help code { background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .empty { color: var(--text-disabled); }
+    .empty { color: var(--text-muted); }
     .err-note { color: var(--ink-warning); font-size: 12px; margin: 8px 0; }
     .empty-msg { color: var(--text-faint); padding: 24px; text-align: center; }
 
@@ -91,7 +91,7 @@ export async function renderModelsPage(): Promise<string> {
 
     /* Why-this-backend toggle + resolution chain. */
     .bc-why {
-      font-size: 11px; color: var(--accent-muted); padding: 9px 0 0; cursor: pointer; user-select: none;
+      font-size: 11px; color: var(--accent-light); padding: 9px 0 0; cursor: pointer; user-select: none;
       display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
     }
     .bc-why:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
@@ -109,8 +109,7 @@ export async function renderModelsPage(): Promise<string> {
     .chain-row.win .chain-text .cv { color: var(--text-primary); }
     .chain-text .cd { color: var(--text-faint); }
     .chain-wins {
-      font-size: 12px; font-weight: 500; padding: 1px 6px; border-radius: 8px;
-      background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); flex-shrink: 0;
+      ${MARK} font-size: 12px; background: color-mix(in srgb, var(--status-success) 14%, transparent); color: var(--ink-success); flex-shrink: 0;
     }
 
     /* Seen-in-traces section. */
@@ -147,7 +146,7 @@ export async function renderModelsPage(): Promise<string> {
       background: var(--accent); border: none; color: var(--on-accent); font-size: 12px; font-weight: 600;
       padding: 5px 14px; border-radius: 6px; cursor: pointer;
     }
-    .btn-save:hover { filter: brightness(1.08); }
+    .btn-save:hover:not(:disabled) { background: var(--accent-hover); }
     .btn-save:disabled { opacity: 0.5; cursor: default; }
 
     /* --- Roles + Wiki synthesis: side-by-side list cards -------------------- */
@@ -167,7 +166,7 @@ export async function renderModelsPage(): Promise<string> {
     .lc-note.ok { color: var(--ink-success); }
     .lc-note.warn { color: var(--ink-warning); }
     .lc-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-secondary); flex-shrink: 0; }
-    .lc-val.none { color: var(--text-disabled); }
+    .lc-val.none { color: var(--text-faint); }
     /* Tone classes for the Pipeline ledger rows — the row VALUE is the number a
        reader scans, so the tone lands there as well as on the note. */
     .lc-val.warn { color: var(--ink-warning); }
@@ -177,9 +176,9 @@ export async function renderModelsPage(): Promise<string> {
     .role-edit .m-select { width: auto; }
     .lc-wiki { font-size: 13px; font-weight: 600; color: var(--text-primary); width: 150px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .lc-arrow { color: var(--text-faint); font-size: 11px; flex-shrink: 0; }
-    .lc-via { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-dim); margin-top: 1px; }
+    .lc-via { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-dim); margin-top: 1px; }
     .lc-right { text-align: right; flex-shrink: 0; }
-    .lc-reason { font-size: 10px; color: var(--text-faint); margin-top: 2px; }
+    .lc-reason { font-size: 11px; color: var(--text-faint); margin-top: 2px; }
     .lc-reason.bad { color: var(--ink-error); }
 
     /* --- Repo sync card ------------------------------------------------------
@@ -212,7 +211,7 @@ export async function renderModelsPage(): Promise<string> {
     }
     ${wholeOnPhone(".bc-fval code, .lc-wiki")}
     .sync-out {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-dim);
       white-space: pre-wrap; margin: 2px 12px 8px; line-height: 1.5;
     }
 
@@ -233,7 +232,7 @@ export async function renderModelsPage(): Promise<string> {
     .wiki-src-dot.amber { background: var(--tone-warn); }
     .wiki-src-dot.red { background: var(--tone-err); }
     .wiki-src-name { font-weight: 600; color: var(--text-primary); }
-    .wiki-src-tone { font-size: 10px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--text-secondary); border: 1px solid var(--border-primary); }
+    .wiki-src-tone { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--text-secondary); border: 1px solid var(--border-primary); }
     .wiki-src-row.good .wiki-src-tone { color: var(--tone-good); }
     .wiki-src-row.amber .wiki-src-tone { color: var(--tone-warn); }
     .wiki-src-row.red .wiki-src-tone { color: var(--tone-err); }
@@ -267,7 +266,6 @@ export async function renderModelsPage(): Promise<string> {
     .note { font-size: 11px; color: var(--text-dim); margin-top: 3px; }
     .used { display: flex; flex-direction: column; gap: 2px; }
     .used code { font-size: 11px; color: var(--text-soft); }
-    .used .empty { color: var(--text-disabled); }
 
     /* Live runtime chips (hand-mirror of models-runtime.ts). */
     .rt-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

@@ -15,7 +15,7 @@ export function discoverPageStyles(): string {
     .dsc-back { color: var(--accent-light); font-size: 13px; }
     .dsc-controls { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 0 14px; border-bottom: 1px solid var(--border-primary); margin-bottom: 18px; }
     .dsc-ctl { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
-    .dsc-ctl-label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-soft); }
+    .dsc-ctl-label { font-size: 12px; color: var(--text-soft); }
     .dsc-ctl select {
       font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px;
       background: var(--bg-panel); color: var(--text-primary); border: 1px solid var(--border-primary);
@@ -60,7 +60,7 @@ export function discoverPageStyles(): string {
     .dsc-shelf-head h3 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
     .dsc-shelf-head h3 a { color: var(--text-primary); text-decoration: none; }
     .dsc-shelf-head h3 a:hover { color: var(--accent-light); }
-    .dsc-because { font-size: 12px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .06em; }
+    .dsc-because { font-size: 12px; color: var(--text-soft); }
     .dsc-meta { color: var(--text-soft); font-size: 12px; }
     .dsc-qs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
     .dsc-q { font-size: 11.5px; border: 1px dashed var(--border-secondary); border-radius: 4px; padding: 0 6px; color: var(--text-soft); overflow-wrap: anywhere; }
@@ -88,8 +88,11 @@ export function discoverPageStyles(): string {
     }
     .dsc-btn:hover:not([disabled], [aria-disabled="true"]) { background: var(--bg-hover); }
     .dsc-btn.dsc-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    .dsc-btn.dsc-primary:hover:not([disabled], [aria-disabled="true"]) { background: var(--accent-hover); border-color: var(--accent-hover); }
     .dsc-btn.dsc-done { color: color-mix(in srgb, var(--ink-success) 70%, var(--text-primary)); border-color: var(--status-success); background: transparent; }
-    .dsc-btn[disabled], .dsc-btn[aria-disabled="true"] { cursor: default; opacity: .75; }
+    .dsc-btn[disabled], .dsc-btn[aria-disabled="true"] { cursor: default; }
+    .dsc-btn.dsc-done[aria-disabled="true"] { border-style: dashed; } /* Queued, which cannot be pressed, beside Saved, which can */
+    .dsc-btn:is([disabled], [aria-disabled="true"]):not(.dsc-done) { opacity: .75; }
 
     .dsc-drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; }
     .dsc-drawer { position: fixed; top: 0; right: 0; height: 100%; width: min(560px, 100%); overflow-y: auto; background: var(--bg-page); border-left: 1px solid var(--border-secondary); z-index: 51; padding: 14px; box-sizing: border-box; }
@@ -106,10 +109,10 @@ export function discoverPageStyles(): string {
     .dsc-stat { font-size: 12px; border: 1px solid var(--border-secondary); border-radius: 999px; padding: 2px 9px; color: var(--text-secondary); }
     .dsc-stat b { color: var(--text-primary); font-weight: 600; }
     .dsc-box { border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 13.5px; color: var(--text-primary); }
-    .dsc-lbl { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-light); margin-bottom: 2px; }
+    .dsc-lbl { font-size: 12px; color: var(--accent-light); margin-bottom: 2px; }
     .dsc-from { font-size: 12px; color: var(--text-soft); }
     .dsc-from b { color: var(--text-secondary); font-weight: 500; }
-    .dsc-detail h4 { margin: 0 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-soft); }
+    .dsc-detail h4 { margin: 0 0 4px; font-size: 12px; color: var(--text-soft); }
     .dsc-chapters { list-style: none; margin: 0; padding: 0; font-size: 13px; columns: 2; column-gap: 18px; color: var(--text-primary); }
     .dsc-chapters li { break-inside: avoid; padding: 1px 0; }
     .dsc-chapters span { color: var(--accent-light); font-variant-numeric: tabular-nums; margin-right: 6px; }
