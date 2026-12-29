@@ -388,7 +388,8 @@ export function memsearchPanelScript(): string {
           : '<span class="ms-badge ms-badge-scope-personal">personal</span>';
         var tags = (r.tags || []).map(function(t) { return '<span class="ms-badge ms-badge-tag" title="' + esc(t) + '">' + esc(t) + '</span>'; }).join('');
 
-        return '<div class="ms-result-card" onclick="this.classList.toggle(\\'expanded\\')">'
+        // Closed from far down, the card would stand above the window.
+        return '<div class="ms-result-card" onclick="this.classList.toggle(\\'expanded\\') || this.firstElementChild.scrollIntoView({ block: \\'nearest\\' })">'
           + '<div class="ms-result-header">'
             + '<span class="ms-result-score">' + score.toFixed(4) + '</span>'
             + '<div class="ms-result-score-bar"><div class="ms-result-score-fill ' + cls + '" style="width:' + pct + '%"></div></div>'
