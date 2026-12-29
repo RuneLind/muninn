@@ -10,15 +10,22 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+const DIR = path.join(tmpdir(), "muninn-test-no-claude");
+
 /** PATH with that `claude` first. A test that wants a stand-in of its own puts its folder in front. */
 export function pathWithoutClaude(): string {
-  const dir = path.join(tmpdir(), "muninn-test-no-claude");
-  const file = path.join(dir, "claude");
+  const file = path.join(DIR, "claude");
   if (!existsSync(file)) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(DIR, { recursive: true });
     const whole = `${file}.${process.pid}`;
     writeFileSync(whole, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     renameSync(whole, file); // several specs start at once
   }
-  return [dir, process.env.PATH ?? ""].join(path.delimiter);
+  return [DIR, process.env.PATH ?? ""].join(path.delimiter);
+}
+
+/** PATH without it, so that the installed `claude` is found. Only for a process that is
+ *  pointed at the fake Messages API: see `createFenceFixture`. */
+export function pathWithClaude(): string {
+  return (process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir !== DIR).join(path.delimiter);
 }
