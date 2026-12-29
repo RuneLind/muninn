@@ -252,7 +252,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "var specGenerated = false; var specApproved = false; var researchIssueKey = null; var reportExists = false;" +
     "var TURN_BLOCKS = '.msg-streaming'; function turnBlocks(){ return []; } function runningTurns(){ return {}; } function showRunningText(){}" +
     "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){}" +
-    "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
+    "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorUsed = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "function sanitizeHtml(h){ return h; } function enhanceCodeTabs(){} function enhanceCodeBlocks(){}" +
     "function augmentIndexLinks(){} function augmentIssueLinks(){} function renderSlackMrkdwn(s){ return s; }" +
     "function avatarColor(){ return '#000'; } function formatTime(){ return ''; } function timeAgo(){ return ''; }" +

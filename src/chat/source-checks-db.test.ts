@@ -13,6 +13,7 @@ import * as checksDb from "../db/answer-source-checks.ts";
 import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
+import { saveMessage } from "../db/messages.ts";
 import { createThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
 import { BOT, bot, conversation, openThread, plainThread, until, USER, type Page } from "../test/chat-page.ts";
@@ -148,21 +149,72 @@ test("the side column turns to the sources when the marks come, also in a thread
   expect(activeTab(await openThread(thread.id))).toBe("Sources");
 });
 
-test("a tab that the reader picked stays when the marks come, and so does what has the keyboard in Details", async () => {
+test("a reader who has used the side column keeps the tab when the marks come", async () => {
+  const another = await plainThread("another");
   const thread = await plainThread();
-  const [picked, typing] = [await openThread(thread.id), await openThread(thread.id)];
+  const uses: Record<string, (page: Page) => void> = {
+    "picked the tab": (page) => {
+      page.$('[data-ins-tab="sources"]')!.click();
+      page.$('[data-ins-tab="details"]')!.click();
+    },
+    // Drawn anew by the press, so nothing in the column has the focus afterwards. Safari gives it none at all.
+    "opened a server's row": (page) => {
+      const row = page.$("[data-mcp-toggle]")!;
+      row.click();
+      expect(row.isConnected).toBe(false);
+    },
+    // Where a drawer opened with the keyboard puts it.
+    "has the focus on the tab": (page) => page.$('[data-ins-tab="details"]')!.focus(),
+    "had the focus in Details": (page) => {
+      page.$("#insMcpRefresh")!.focus();
+      page.box().focus();
+    },
+  };
   const release = hold("places");
   await ask(LOANS.question, thread.id);
-  await shows(picked, "running");
-  picked.$('[data-ins-tab="sources"]')!.click();
-  picked.$('[data-ins-tab="details"]')!.click();
-  const field = typing.$("#inspectorDetailsTab")!;
-  field.tabIndex = -1;
-  field.focus();
+  await until("the check runs", () => states().length === 1);
+  const pages: [string, Page][] = [];
+  for (const what of ["nothing", ...Object.keys(uses)]) pages.push([what, await openThread(thread.id)]);
+  chatState.publishMcpStatus(BOT, [{ name: "library", displayName: "Library", status: "ok", toolCount: 1, tools: [{ name: "library_read", description: "Reads a page." }] }] as never);
+  for (const [what, page] of pages) {
+    await until("the server is listed", () => !!page.$("[data-mcp-toggle]"));
+    uses[what]?.(page);
+    expect([what, activeTab(page)]).toEqual([what, "Details"]);
+  }
   release();
-  await shows(picked, "done");
-  await shows(typing, "done");
-  expect([activeTab(picked), activeTab(typing)]).toEqual(["Details", "Details"]);
+  for (const [, page] of pages) await shows(page, "done");
+  expect(pages.map(([what, page]) => [what, activeTab(page)])).toEqual([["nothing", "Sources"], ...Object.keys(uses).map((what) => [what, "Details"])]);
+  // In another thread the reader has not used it yet.
+  const [, used] = pages[1]!;
+  used.pickThread(another.id);
+  await used.quiet();
+  used.pickThread(thread.id);
+  await until("the marks are drawn", () => activeTab(used) === "Sources");
+});
+
+test("the agents and the sources: a pressed number keeps its card, and the sources never take over from the agents", async () => {
+  const thread = await plainThread();
+  const run = { id: "run-1", threadId: thread.id, botName: BOT, userId: USER, status: "building", createdAt: 1, updatedAt: 2 };
+  const handoffs = [{ id: "h1", runId: "run-1", peerName: "harbour-api", role: "build", status: "sent", createdAt: 1, updatedAt: 2 }];
+  const agentsCome = async () => chatState.publishDevRun(await conversation(), run as never, handoffs as never);
+  // Agents are shown on a thread that began with a research card.
+  await saveMessage({ userId: USER, botName: BOT, role: "user", content: "<!-- research:jira --> The harbour", platform: "web", threadId: thread.id });
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  const agentsFirst = await openThread(thread.id);
+  await agentsCome();
+  await until("the agents are shown", () => !!activeTab(agentsFirst)?.startsWith("Agents"));
+  release();
+  await shows(agentsFirst, "done");
+  expect(activeTab(agentsFirst)).toStartWith("Agents");
+
+  const [reads, idle] = [await openThread(thread.id), await openThread(thread.id)];
+  expect([activeTab(reads), activeTab(idle)]).toEqual(["Sources", "Sources"]);
+  reads.$(".src-slot button")!.click();
+  await agentsCome();
+  await until("the agents are shown", () => !!activeTab(idle)?.startsWith("Agents"));
+  expect(activeTab(reads)).toBe("Sources");
 });
 
 test("two answers at once: each gets its own marks, and each row its own question and the one before it", async () => {

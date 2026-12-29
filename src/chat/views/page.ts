@@ -364,6 +364,7 @@ const chatScript = (plain: boolean) => `
   var inspectorTab = 'details'; // Active inspector tab: 'details' | 'agents' | 'sources'
   var inspectorUserPickedTab = false;    // True once the user clicks a tab / the View agents handle (suppresses auto-focus)
   var inspectorAgentsAutoFocused = false; // Latch: the Agents tab auto-focuses once, the first time it appears on a thread
+  var inspectorUsed = false;             // True once the reader has pressed or focused anything in the side column (it no longer turns to the sources by itself)
   var inspectorAgentsHasNew = false;      // True when a note arrived while the Agents tab was inactive (drives the "new" dot)
   var pendingHandoffRoles = []; // Roles (['build'] or ['build','test']) awaiting the bot's agent recommendation after Start Building; empty = none pending
   var pendingOrchestrate = false; // True between Run-e2e (verify) click and the bot's reply (suppresses a duplicate orchestrate confirm)
@@ -520,6 +521,10 @@ const chatScript = (plain: boolean) => `
   var chatStatus = document.getElementById('chatStatus');
   var inspectorToolUsage = document.getElementById('inspectorToolUsage');
   var inspectorContent = document.getElementById('inspectorContent');
+  // Kept as a fact: what was used is often drawn anew, and then nothing there has the focus.
+  ['click', 'focusin'].forEach(function(type) {
+    document.querySelector('.sim-inspector').addEventListener(type, function() { inspectorUsed = true; });
+  });
   var inspectorContext = document.getElementById('inspectorContext');
   var inspectorMcpStatus = document.getElementById('inspectorMcpStatus');
   var mcpStatusByBot = {};
@@ -819,7 +824,10 @@ const chatScript = (plain: boolean) => `
     chat: chatMessages,
     checks: sourceChecks,
     checksAnswers: function() { return botChecksAnswers() && !isWikiThread(activeThreadId); },
-    showTab: function() { if (inspectorTab !== 'sources') switchInspectorTab('sources'); },
+    showTab: function() {
+      if (inspectorTab !== 'sources') switchInspectorTab('sources');
+      inspectorUserPickedTab = true;  // also when the column had turned to them by itself
+    },
   });
 
   // ── A thread read merged with its live messages ──
@@ -1680,6 +1688,7 @@ const chatScript = (plain: boolean) => `
     devRunEvents = {};
     inspectorTab = 'details';
     inspectorUserPickedTab = false;
+    inspectorUsed = false;
     inspectorAgentsAutoFocused = false;
     inspectorAgentsHasNew = false;
     pendingHandoffRoles = [];

@@ -138,6 +138,8 @@ test("the panel's heading has the focus, as in a drawer opened with the keyboard
   chatState.publishSourceCheck(await conversation(), { messageId: id, state: "running", step: 1 }, thread.id);
   await page.settled();
   expect(page.$("#inspectorSources")!.textContent).toContain("step 1 of 2");
+  // A browser gives a heading the focus only with this.
+  expect(heading().getAttribute("tabindex")).toBe("-1");
   expect(heading().ownerDocument.activeElement === heading()).toBe(true);
   await end(page, id, thread.id, "failed", false);
   await page.settled();

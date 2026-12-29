@@ -756,9 +756,9 @@ export function inspectorPanelScript(): string {
       inspectorTab = 'agents';
       inspectorAgentsAutoFocused = true;
     }
-    // So do the sources when an answer has its marks, but never over the agents or a tab
-    // the user picked, nor over something in «Details» that has the keyboard.
-    if (inspectorTab === 'details' && !inspectorUserPickedTab && sourcePanel.ready() && !detailsEl.contains(document.activeElement)) inspectorTab = 'sources';
+    // So do the sources when an answer has its marks, but never over the agents,
+    // nor for a reader who has used the column in this thread.
+    if (inspectorTab === 'details' && !inspectorUserPickedTab && !inspectorUsed && sourcePanel.ready()) inspectorTab = 'sources';
     if (inspectorTab === 'agents') inspectorAgentsHasNew = false;
 
     var newDot = (inspectorAgentsHasNew && inspectorTab !== 'agents') ? '<span class="ins-tab-new"></span>' : '';
