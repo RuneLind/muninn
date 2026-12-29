@@ -262,8 +262,14 @@ export function makeSourcePanel(host: Host) {
     const was = drawnFor;
     drawn = now;
     drawnFor = node?.dataset.msgId ?? "";
+    const onHeading = holds(list.querySelector("h3"));
     fillList(check, question, content, nothing);
     light();
+    if (onHeading) {
+      const heading = list.querySelector("h3")!;
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
     if (!held) return;
     const same = was === drawnFor ? sameCard(held) : null;
     if (same) focusPart(same, part!);

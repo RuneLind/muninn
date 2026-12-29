@@ -71,7 +71,7 @@ export type ChatEvent =
   | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string; turnId?: string }
   | { type: "response_meta"; conversationId: string; threadId?: string | null; turnId?: string; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[]; traceId?: string }
   /** The check of an answer against the wiki. Not tied to the turn: it comes after its end. */
-  | ({ type: "source_check"; conversationId: string; threadId?: string | null } & SourceCheckUpdate)
+  | ({ type: "source_check"; conversationId: string; threadId?: string | null; elapsedMs?: number } & SourceCheckUpdate)
   | { type: "mcp_status"; botName: string; servers: McpServerStatus[] }
   | { type: "dev_run"; conversationId: string; run: DevRun; handoffs: DevRunHandoff[] }
   | { type: "dev_run_event"; conversationId: string; runId: string; threadId?: string; event: DevRunEvent }
@@ -418,9 +418,12 @@ export class ChatState {
 
   /** Tell the page how an answer's source check goes, and remember a running one for a thread read. */
   publishSourceCheck(conversationId: string, update: SourceCheckUpdate, threadId?: string | null): void {
-    if (update.state === "running") this.sourceChecks.set(update.messageId, { since: this.sourceChecks.get(update.messageId)?.since ?? Date.now(), step: update.step });
+    const since = this.sourceChecks.get(update.messageId)?.since;
+    if (update.state === "running") this.sourceChecks.set(update.messageId, { since: since ?? Date.now(), step: update.step });
     else this.sourceChecks.delete(update.messageId);
-    this.publish({ type: "source_check", conversationId, threadId, ...update });
+    // A page can hear of the check for the first time by a later step.
+    const elapsedMs = update.state === "running" && since !== undefined ? { elapsedMs: Math.max(0, Date.now() - since) } : {};
+    this.publish({ type: "source_check", conversationId, threadId, ...update, ...elapsedMs });
   }
 
   /** What a turn in this conversation hands to `processMessage`, when `bot`'s answers

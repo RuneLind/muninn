@@ -2950,13 +2950,13 @@ test("a chosen answer stays when a new one comes, and the answer never moves", a
   try {
     hold();
     await ask(page, PARCEL_ANSWERS[0]!.question);
-    await expect(page.locator("#inspectorSources")).toContainText("Checking the answer against the wiki, step 1 of 2");
+    await expect(page.locator("#inspectorSources")).toContainText("Checking, step 1 of 2");
     release();
     await expect(page.locator(".src-misfit")).toHaveText("1 claim does not match the page");
     // Not pressed yet: a new answer takes the panel over.
     hold();
     await ask(page, PARCEL_ANSWERS[4]!.question);
-    await expect(page.locator("#inspectorSources")).toContainText("Checking the answer against the wiki, step 1 of 2");
+    await expect(page.locator("#inspectorSources")).toContainText("Checking, step 1 of 2");
     release();
     await expect(page.locator("#inspectorSources .src-card")).toHaveCount(2);
     await expect(page.locator(".src-for")).toHaveText(`Answer to: ${PARCEL_ANSWERS[4]!.question}`);
