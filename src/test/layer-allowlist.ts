@@ -24,7 +24,7 @@ export function allowlistDelta(baseText: string, headText: string): { base: numb
 /** What `git` returned for the base: a missing commit, a commit without the list, or its text. */
 export type BaseAllowlist = { kind: "bad-ref" } | { kind: "no-file" } | { kind: "text"; text: string };
 
-export type GitRun = (args: string[]) => { exitCode: number; stdout: string };
+export type GitRun = (args: string[]) => { exitCode: number | null; stdout: string };
 
 export function readBaseAllowlist(ref: string, relPath: string, git: GitRun): BaseAllowlist {
   if (git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).exitCode !== 0) return { kind: "bad-ref" };

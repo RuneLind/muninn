@@ -592,7 +592,7 @@ export type KillFn = (pid: number, signal: NodeJS.Signals) => void;
  * touched, since it may already belong to another process. The returned warning
  * says what was and was not killed.
  */
-export function killGroup(proc: { pid: number; exitCode: number | null; signalCode: string | null }, kill: KillFn = process.kill.bind(process)): string | undefined {
+export function killGroup(proc: { pid: number; exitCode: number | null; signalCode: NodeJS.Signals | number | null }, kill: KillFn = process.kill.bind(process)): string | undefined {
   const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? String(e);
   let groupCode: string;
   try {
