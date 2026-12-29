@@ -24,6 +24,7 @@ runs:
     - shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
+        APT_CACHE_KEY: ${{ steps.key.outputs.key }}
       run: scripts/ci-apt-install.sh install ~/.cache/ci-apt $PACKAGES
     # Saved here, not when the job ends, so a red test does not lose the download.
     - if: steps.cache.outputs.cache-hit != 'true'

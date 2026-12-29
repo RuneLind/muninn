@@ -40,7 +40,6 @@ all_installed() {
   done
 }
 
-# apt resumes partial files, so a second attempt keeps what the first one got.
 download() {
   local limit=$1; shift
   sudo timeout -k 10 "$limit" sh -c '
@@ -59,7 +58,7 @@ install() {
   dir=$(realpath -m "$1"); shift
   if compgen -G "$dir/*.deb" > /dev/null; then
     if install_debs && all_installed "$@"; then return; fi
-    echo "::warning::the cached .debs did not install; downloading them again"
+    echo "::warning::the cached .debs did not install; downloading them again. Delete the cache entry ${APT_CACHE_KEY:-} (gh cache delete), or every run does this"
     sudo rm -rf "$dir"
   fi
   mkdir -p "$dir/partial"
@@ -71,6 +70,8 @@ install() {
   if ! download "$FIRST_LIMIT" "$@"; then
     echo "::warning::apt download failed or took over ${FIRST_LIMIT}s; trying $FALLBACK_HOST"
     use_fallback_mirror
+    # The mirrors can list different versions; a mix of both would be installed.
+    sudo rm -f "$dir"/*.deb
     download "$FALLBACK_LIMIT" "$@"
   fi
   sudo rm -rf "$dir/partial" "$dir/lock"
