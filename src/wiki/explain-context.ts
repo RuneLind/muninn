@@ -12,7 +12,6 @@
 
 import { buildSynthesisSystemPrompt } from "../research/answer.ts";
 import { stripFactWrappers } from "../format/markdown-ast.ts";
-import { blankSlides } from "../format/slide-address.ts";
 import { neutralizePromptFence, toPromptLine } from "../utils/prompt-fence.ts";
 
 /** Server-side cap on the selected passage (chars) — a runaway selection can't blow the prompt. */
@@ -222,8 +221,7 @@ export function locateExcerpt(rawBody: string, selection: string, heading?: stri
   const body = stripFactWrappers(rawBody);
   if (body.length <= EXPLAIN_FULL_BODY_MAX) return body.trim();
 
-  // A selection holds no word of a slide the page quotes, drawn or not.
-  const { collapsed: cBody, map } = collapseWithMap(blankSlides(body));
+  const { collapsed: cBody, map } = collapseWithMap(body);
   const cSel = collapseWithMap(selection).collapsed.trim();
 
   const tryHit = (needle: string): string | null => {

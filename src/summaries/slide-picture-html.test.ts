@@ -17,8 +17,8 @@ beforeAll(async () => {
 });
 
 const at = (tail: string) => `/api/frames/${tail}`;
-const img = (src: string, alt: string) => `<img class="page-slide" src="${src}" alt="${alt}" loading="lazy" decoding="async">`;
-const named = (name: string) => `<span class="page-slide-name">${name}</span>`;
+const img = (src: string, alt: string) => `<div class="page-slide"><img src="${src}" alt="${alt}" loading="lazy" decoding="async"><div class="page-slide-words" aria-hidden="true">!${alt}</div></div>`;
+const named = (name: string) => `<span class="lg-c">!</span>${name}`;
 /** The page's render, as the reader's route asks for it. */
 async function page(markdown: string, from: string | null = root): Promise<string> {
   return renderWikiHtml(markdown, () => undefined, { slidePicture: await slidePictures(markdown, from) }).trim();
@@ -29,13 +29,13 @@ test("a kept slide is drawn, whatever its name", async () => {
   expect(await page(`![Gall's "law" & <b>](${at("vimeo/77/5.jpg")})`)).toContain(`alt="Gall's &quot;law&quot; &amp; &lt;b&gt;"`);
   // Vimeo's address from before the shared route is the same picture.
   expect(await page("![Old](/api/vimeo/frames/77/5.jpg)")).toBe(img(at("vimeo/77/5.jpg"), "Old"));
-  expect(await page(`![](${at("vimeo/77/5.jpg")})`)).toBe(img(at("vimeo/77/5.jpg"), "Slide"));
+  expect(await page(`![](${at("vimeo/77/5.jpg")})`)).toBe(img(at("vimeo/77/5.jpg"), "Slide").replace("!Slide", `![](${at("vimeo/77/5.jpg")})`));
 });
 
 test("a slide that is not kept here, or that this reader may not fetch, is its name", async () => {
   expect(await page(`A ![Slide at 00:09:00](${at(`youtube/${YT}/540.jpg`)}) b`)).toBe(`A ${named("Slide at 00:09:00")} b`);
   expect(await page(`![Slide at 00:02:10](${at(`youtube/${YT}/130.jpg`)})`, null)).toBe(named("Slide at 00:02:10"));
-  expect(await page(`![](${at("vimeo/77/6.jpg")})`)).toBe(named("Slide"));
+  expect(await page(`![](${at("vimeo/77/6.jpg")})`)).toBe(`<span class="lg-c">![](${at("vimeo/77/6.jpg")})</span><span data-reader-only>Slide</span>`);
 });
 
 test("no other address is fetched, and none changes", async () => {

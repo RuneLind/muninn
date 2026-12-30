@@ -37,7 +37,6 @@ import { answerFirstOrder, chainViewHtml, DC_GO_RE, decidedRows, decidedViewHtml
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceImages, replaceMarkdownLinks } from "../format/linear-scan.ts";
-import { SLIDE_NAME_CLASS } from "../format/slide-address.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
@@ -3257,16 +3256,18 @@ function renderInlineWith(text: string, chips: boolean): string {
   result = escapeHtml(result);
 
   // A slide's picture, before the links: the link pass would take its `[…](…)`.
-  // Parked, so no later pass sees the tag. Its name goes into an attribute as
-  // the words the reader would show; a slide that is not drawn is its name.
+  // Parked, so no later pass sees the tag. What stood here without it, `!name`
+  // or the source of a slide with no name, stays in the page's text, unseen: Discuss, Explain, the chat's panel and
+  // the section bar match a page against its source by its text.
   const slide = currentSlidePicture;
   if (slide) {
     result = replaceImages(result, (m, name, address) => {
-      const words = oneLine(peekText(htmlText(withoutFactChrome(ph.restore(emphasisHtml(name)))))).trim() || "Slide";
-      const html = slide(escapeHtml(words), address);
-      if (html === null) return m;
-      if (html) return ph.add("SLIDE", html);
-      return ph.add("SLIDE", `<span class="${SLIDE_NAME_CLASS}">`) + (name.trim() || "Slide") + ph.add("SLIDE", "</span>");
+      const words = escapeHtml(oneLine(peekText(htmlText(withoutFactChrome(ph.restore(emphasisHtml(name)))))).trim());
+      const img = slide(words || "Slide", address);
+      if (img === null) return m;
+      if (img) return ph.add("SLIDE", `<div class="page-slide">${img}<div class="page-slide-words" aria-hidden="true">${words ? `!${words}` : m}</div></div>`);
+      if (words) return ph.add("SLIDE", '<span class="lg-c">!</span>') + name;
+      return ph.add("SLIDE", `<span class="lg-c">${m}</span><span ${READER_ONLY_ATTR}>Slide</span>`);
     });
   }
 

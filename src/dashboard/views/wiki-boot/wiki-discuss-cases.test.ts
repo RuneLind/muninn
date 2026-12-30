@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalWindow } from "happy-dom";
 import { locatePassage, type LocateResult } from "../../../wiki/discuss-locate.ts";
+import { locateExcerpt } from "../../../wiki/explain-context.ts";
 import { DISCUSS_TEXT_HIDDEN, discussContext, discussHeading } from "../components/wiki-discuss-text.ts";
 import { readerSelectionText } from "../components/wiki-lens.ts";
 import { readerArticle } from "./discuss-reader-article.ts";
@@ -184,21 +185,36 @@ describe("chips the reader adds", () => {
   });
 });
 
-describe("a slide the page quotes", () => {
-  const slide = (second: number) => `![Slide at **00:02:10**](/api/frames/vimeo/77/${second}.jpg)`;
-  for (const [what, second] of [["drawn", 5], ["not kept", 6]] as const) {
-    test(`${what}: the passages before it, after it, across it and beside it on its line keep their own lines`, async () => {
+describe("a slide the page quotes: Discuss and Explain read the page past it", () => {
+  const at = (second: string) => `/api/frames/vimeo/77/${second}.jpg`;
+  const FORMS: Record<string, string> = {
+    drawn: `![Slide at **00:02:10**](${at("5")})`,
+    "not kept": `![Slide at **00:02:10**](${at("6")})`,
+    "with no name": `![](${at("5")})`,
+    "with no name, not kept": `![](${at("6")})`,
+    "in code, so text": `\`![Slide](${at("5")})\``,
+    "with an address nothing is served at, so text": `![Slide](${at("005")})`,
+  };
+  for (const [what, slide] of Object.entries(FORMS)) {
+    test(what, async () => {
       const root = await testTempDir(join(tmpdir(), "muninn-discuss-slides-"));
       mkdirSync(join(root, "vimeo/77"), { recursive: true });
       writeFileSync(join(root, "vimeo/77/5.jpg"), "x");
-      const md = page("The gate opens at dawn, before the crew.", "", slide(second), "", "The crane lifts the ropes at noon.", "", `The winch ${slide(second)} turns at night.`);
+      const filler = Array.from({ length: 60 }, (_, i) => `Line ${i} of the harbour's own long record of ropes and winches.\n`);
+      const md = page(...filler, "The gate opens at dawn, before the crew.", "", slide, "", "The crane lifts the ropes at noon.", "", `The winch ${slide} turns at night.`, "", ...filler);
       const a = await readerArticle(md, { slidePicture: await slidePictures(md, root) });
-      expect(a.querySelectorAll("img").length).toBe(second === 5 ? 2 : 0);
+      expect(a.querySelectorAll("img").length).toBe(slide.includes("77/5.") && !slide.startsWith("`") ? 2 : 0);
       const [gate, crane, winch] = ["The gate", "The crane", "The winch"].map((t) => lineOf(md, t)) as [number, number, number];
+      const across = rangeOf(a, "before the crew.", { to: "The crane lifts" });
       expectExact(locate(md, rangeOf(a, "The gate opens at dawn, before the crew.")), gate);
       expectExact(locate(md, rangeOf(a, "The crane lifts the ropes at noon.")), crane);
-      expectExact(locate(md, rangeOf(a, "before the crew.", { to: "The crane lifts" })), gate, crane);
+      expectExact(locate(md, across), gate, crane);
       expectExact(locate(md, rangeOf(a, "turns at night.")), winch);
+      // What a browser's selection reads: a line break as one, which happy-dom leaves out, and none of the reader's own words.
+      const read = across.cloneContents();
+      read.querySelectorAll("br").forEach((e) => e.replaceWith("\n"));
+      read.querySelectorAll(DISCUSS_TEXT_HIDDEN).forEach((e) => e.remove());
+      expect(locateExcerpt(md, read.textContent!)).toContain(`before the crew.\n\n${slide}\n\nThe crane`);
     });
   }
 });

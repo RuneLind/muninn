@@ -37,6 +37,6 @@ export async function slidePictures(markdown: string, root: string | null): Prom
     const at = slideAt(address);
     if (!at) return null;
     const src = frameUrlPath(at.source, at.id, at.sec);
-    return kept.has(src) ? `<img class="page-slide" src="${escapeHtml(src)}" alt="${alt}" loading="lazy" decoding="async">` : "";
+    return kept.has(src) ? `<img src="${escapeHtml(src)}" alt="${alt}" loading="lazy" decoding="async">` : "";
   };
 }

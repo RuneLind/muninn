@@ -31,7 +31,6 @@ import {
   type ListBlock,
 } from "../format/markdown-ast.ts";
 import { parseTimelineItem } from "../format/genre-lists.ts";
-import { isSlideAddress } from "../format/slide-address.ts";
 import { findLiveSentinelBlocks } from "./factcheck-context.ts";
 import { DISCUSS_CONTEXT_KEY_CHARS } from "./discuss-bounds.ts";
 import { keyChar, locateKey, matchStarts } from "./locate-key.ts";
@@ -330,9 +329,7 @@ function mdLinkAt(
  *    ({@link SHOWN_ATTRS}); a `<Diagram>` or `<Embed>` body is dropped whole
  *    (the reader draws or frames it, and shows none of its words);
  *  - a `[[wikilink]]` reads as the reader shows it, `wikiLinkText`: its label,
- *    else its target; a `[label](url)` as its label; inline code as its text;
- *  - a slide the page quotes is dropped: the reader draws it, or shows its
- *    name outside the reading (`SLIDE_NAME_CLASS`).
+ *    else its target; a `[label](url)` as its label; inline code as its text.
  * HTML entities and backslash escapes are NOT decoded, because the reader
  * shows them as written.
  */
@@ -428,15 +425,6 @@ export function collapseForLocate(raw: string, opts: { stripTitle?: string } = {
         continue;
       }
       const ch = line[i]!;
-      if (ch === "!" && line[i + 1] === "[") {
-        // An empty name is a slide too, and `mdLinkAt` refuses one.
-        const j = nextClose(i + 2);
-        const k = j > 0 && line[j + 1] === "(" ? nextParen(j + 2) : -1;
-        if (k > 0 && isSlideAddress(line.slice(j + 2, k))) {
-          i = k + 1;
-          continue;
-        }
-      }
       if (ch === "[") {
         WIKILINK_AT_RE.lastIndex = i;
         const w = WIKILINK_AT_RE.exec(line);

@@ -31,12 +31,6 @@ describe("locateExcerpt", () => {
     expect(excerpt.length).toBeLessThanOrEqual(2 * EXPLAIN_WINDOW + 200);
   });
 
-  test("a selection across a slide the page quotes: found, and the slide stays in the excerpt", () => {
-    const slide = "![Slide at 00:02:10](/api/frames/vimeo/77/130.jpg)";
-    const body = `${pad("A", 120)}\n\n${`${slide}\n`.repeat(80)}\n\nThe crane lifts.\n\n${slide}\n\nThe ropes hold.\n\n${after}`;
-    expect(locateExcerpt(body, "The crane lifts.\n\nThe ropes hold.")).toContain(`The crane lifts.\n\n${slide}\n\nThe ropes hold.`);
-  });
-
   test("heading fallback when the selection is nowhere in the body", () => {
     const body =
       `${before}\n\n## Target Heading Here\n\n` +

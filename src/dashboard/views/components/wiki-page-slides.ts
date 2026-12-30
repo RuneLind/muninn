@@ -62,8 +62,10 @@ async function nameSlides(slides: PageSlides, shots: HTMLElement): Promise<void>
 
 export function pageSlidesStyles(): string {
   return `
-    /* A slide the page quotes: its room is there before the picture is. */
-    .wiki-article .page-slide { display: block; width: 100%; max-width: 720px; max-height: 80vh; aspect-ratio: auto 16 / 9; object-fit: contain; object-position: left; margin: 4px 0; border-radius: 8px; }
+    /* A slide the page quotes: its room is there before the picture is, and stays when the picture has another shape. */
+    .wiki-article .page-slide { margin: 12px 0; }
+    .wiki-article .page-slide > img { display: block; width: 100%; max-width: 720px; max-height: 80vh; aspect-ratio: 16 / 9; object-fit: contain; object-position: left top; border-radius: 8px; }
+    .wiki-article .page-slide-words { font-size: 0; line-height: 0; clip-path: inset(0); }
     .wiki-article .page-slides { margin: 20px 0 24px; padding-top: 14px; border-top: 1px solid var(--border-primary); }
     .wiki-article .page-slides > p { margin: 0 0 10px; font-size: 13px; line-height: 1.4; color: var(--text-muted); }
     .wiki-article .page-slides b { margin-right: 6px; font-size: 14px; font-weight: 600; color: var(--text-primary); }

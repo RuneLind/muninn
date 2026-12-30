@@ -132,9 +132,9 @@ describe("cleanExport: reader chrome", () => {
   });
 
   test("a slide's picture, which the file cannot carry, is its name", () => {
-    const img = '<img class="page-slide" src="/api/frames/youtube/aaaaaaaaaaa/5.jpg" alt="Load &lt;chart&gt;" loading="lazy" decoding="async">';
+    const img = '<div class="page-slide"><img src="/api/frames/youtube/aaaaaaaaaaa/5.jpg" alt="Load &lt;chart&gt;" loading="lazy" decoding="async"><div class="page-slide-words" aria-hidden="true">!Load &lt;chart&gt;</div></div>';
     const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>lead</p>${img}<h2>First</h2></div>` });
-    expect(articleHtml).toContain("<p>lead</p>Load &lt;chart&gt;<h2>First</h2>");
+    expect(articleHtml).toContain('<p>lead</p><div class="page-slide">Load &lt;chart&gt;</div><h2>First</h2>');
     expect(articleHtml).not.toContain("frames");
   });
 
