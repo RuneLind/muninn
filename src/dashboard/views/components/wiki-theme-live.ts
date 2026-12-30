@@ -9,7 +9,7 @@
 import type { SourceFact } from "../../../wiki/work-map/theme-facts.ts";
 import { slidePicture } from "./slide-picture.ts";
 import { openSlides } from "./slide-viewer.ts";
-import { localStore } from "./wiki-local-store.ts";
+import { localStore, sessionStore } from "./wiki-local-store.ts";
 import { openedSources, type ThemeOpened } from "./wiki-theme-seen.ts";
 import { notCameText, shotHtml, type SourcesState, type WeeksBack } from "./wiki-theme-sources.ts";
 
@@ -31,16 +31,23 @@ interface Opening {
   landed: number;
   /** The slides' buttons by their markup. A repaint puts the same ones back, so no picture loads again and the viewer finds the one it was opened from. */
   shots: Map<string, HTMLElement>;
+  /** What a screen reader has been told: the stretch, and the line about facts that did not come. */
+  toldWeeks: WeeksBack;
+  toldNote: string;
 }
 
 let opening: Opening | null = null;
 
+const said = () => document.querySelector(".wiki-tf-said");
+
 export function leaveTheme(): void {
   opening = null;
+  const line = said();
+  if (line) line.textContent = "";
 }
 
 const current = (): Opening =>
-  (opening ??= { weeks: null, before: null, facts: new Map(), standIns: 0, askedFor: "", asked: 0, out: 0, landed: 0, shots: new Map() });
+  (opening ??= { weeks: null, before: null, facts: new Map(), standIns: 0, askedFor: "", asked: 0, out: 0, landed: 0, shots: new Map(), toldWeeks: null, toldNote: "" });
 
 export function sourcesStateOf(opened: ThemeOpened): SourcesState {
   const mine = current();
@@ -48,19 +55,11 @@ export function sourcesStateOf(opened: ThemeOpened): SourcesState {
   return { weeks: mine.weeks, fresh: new Set(opened.sources.filter((source) => !before.has(source))) };
 }
 
-function sessionStore(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Asks for the facts of the theme on screen, once for each run and list of
  * sources, and puts them into `wrap` when they come. Called before the page is
  * written, so that its rows keep room for them. Only the first question of an
- * opening counts as one (`refresh`).
+ * opening counts as one; every later one says `again`.
  */
 export function askThemeFacts(url: string, askedFor: string, wrap: HTMLElement, isShown: () => boolean): void {
   const mine = current();
@@ -73,7 +72,7 @@ export function askThemeFacts(url: string, askedFor: string, wrap: HTMLElement, 
 async function ask(mine: Opening, url: string, wrap: HTMLElement, isOpen: () => boolean, once: boolean): Promise<void> {
   const nth = ++mine.asked;
   mine.out++;
-  const answer = await fetch(nth > 1 ? `${url}&refresh=1` : url)
+  const answer = await fetch(nth > 1 ? `${url}&again=1` : url)
     .then(async (res) => (res.ok ? ((await res.json()) as { sources?: SourceFact[]; standIns?: number }) : null))
     .catch(() => null);
   mine.out--;
@@ -86,9 +85,24 @@ async function ask(mine: Opening, url: string, wrap: HTMLElement, isOpen: () => 
   if (isOpen()) fillHolding(wrap);
 }
 
+/** The status line after the pane, which no redraw replaces: a screen reader tells only of a change in a line that it knows. */
+function saidLine(wrap: HTMLElement): Element {
+  if (!said()) wrap.insertAdjacentHTML("afterend", '<p class="wiki-sr-only wiki-tf-said" role="status" lang="en"></p>');
+  return said()!;
+}
+
+/** The Sources heading takes the focus when what had it is gone from the section. */
+export function focusSources(wrap: HTMLElement): void {
+  const heading = wrap.querySelector<HTMLElement>(".wiki-ef-sources .wiki-ef-h");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
 /** After the markup is written: the choice of weeks gets its clicks, and the rows the facts that are here. */
 export function dressTheme(wrap: HTMLElement, repaint: () => void): void {
   const mine = current();
+  const line = saidLine(wrap);
   for (const button of wrap.querySelectorAll<HTMLElement>("[data-tf-weeks]")) {
     button.addEventListener("click", () => {
       mine.weeks = (Number(button.dataset.tfWeeks) || null) as WeeksBack;
@@ -96,15 +110,19 @@ export function dressTheme(wrap: HTMLElement, repaint: () => void): void {
     });
   }
   fill(wrap);
+  if (mine.toldWeeks === mine.weeks) return;
+  mine.toldWeeks = mine.weeks;
+  line.textContent = ['[aria-pressed="true"]', ".wiki-ef-h", ".wiki-tf-hidden"].flatMap((part) => wrap.querySelector(`.wiki-tf ${part}`)?.textContent ?? []).join(". ");
 }
 
 /** Puts what is known into the rows that stand, and changes only what differs. A row whose facts are on their way keeps room for them. */
 function fill(wrap: HTMLElement): void {
   const mine = current();
   const text = notCameText({ failed: mine.landed === 0 && mine.asked > 0 && mine.out === 0, standIns: mine.standIns });
-  const note = wrap.querySelector(".wiki-tf-note[role]");
+  const note = wrap.querySelector(".wiki-tf-note:not(.wiki-tf-hidden)");
   if (note && note.textContent !== text) note.remove();
-  if (text && !note?.isConnected) wrap.querySelector(".wiki-tf-head")?.insertAdjacentHTML("afterend", `<p class="wiki-tf-note" role="status">${text}</p>`);
+  if (text && !note?.isConnected) wrap.querySelector(".wiki-tf-head")?.insertAdjacentHTML("afterend", `<p class="wiki-tf-note">${text}</p>`);
+  if (text !== mine.toldNote) saidLine(wrap).textContent = mine.toldNote = text;
   for (const row of wrap.querySelectorAll<HTMLElement>(".wiki-tf-row")) {
     const link = row.querySelector<HTMLElement>("a[data-relpath]")!;
     const relPath = link.dataset.relpath!;

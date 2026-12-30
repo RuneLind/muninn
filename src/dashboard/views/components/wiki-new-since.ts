@@ -26,7 +26,7 @@
 import { ITEM_DATE_ATTR } from "../../../format/item-dates.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { revealElement } from "./wiki-hash-target.ts";
-import { localStore } from "./wiki-local-store.ts";
+import { localStore, sessionStore } from "./wiki-local-store.ts";
 import { PEEK_CLASS } from "./wiki-ref-links.ts";
 
 export const LAST_VISIT_KEY = "muninn.wiki.lastVisit.v1";
@@ -160,14 +160,6 @@ export function tabBaseline(session: SessionLike | undefined, key: string, store
     /* memory holds it for this document */
   }
   return baseline;
-}
-
-function sessionStore(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The elements a dated element marks: a lane's top-level items (the lane

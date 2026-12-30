@@ -9,3 +9,12 @@ export function localStore(): Storage | undefined {
     return undefined;
   }
 }
+
+/** The tab's `sessionStorage`, or undefined in the same cases. */
+export function sessionStore(): Storage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}

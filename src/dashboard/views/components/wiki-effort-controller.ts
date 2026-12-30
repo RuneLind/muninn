@@ -13,7 +13,7 @@
 import { EFFORT_PARAM, canonicalEffortParam, effortConnStatusHtml, effortStatusHtml, effortView, type EffortStatusKind } from "./wiki-effort-page.ts";
 import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
-import { askThemeFacts, dressTheme, keepingPlace, leaveTheme, sourcesStateOf } from "./wiki-theme-live.ts";
+import { askThemeFacts, dressTheme, focusSources, keepingPlace, leaveTheme, sourcesStateOf } from "./wiki-theme-live.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor, workMapTimesHeld } from "./wiki-work-map-cache.ts";
@@ -101,7 +101,8 @@ let effortLoadingOwner: () => boolean = () => false;
 /** Write the effort page's two panes. A navigation paints and scrolls to the
  *  top. A background re-join (`background`) skips the write when the markup is
  *  unchanged (a swap drops focus and wipes a selection), and otherwise keeps
- *  the scroll as it is at paint time and focus on the same control. `dress` puts
+ *  the scroll as it is at paint time and focus on the same control, or on the
+ *  heading of a theme's sources when a control there is gone. `dress` puts
  *  a theme's facts into its rows, which changes their height, so the first
  *  control in sight is put back where it stood. */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
@@ -110,6 +111,7 @@ function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, 
   const active = document.activeElement;
   const holder = background && active ? (wrap.contains(active) ? wrap : conn?.contains(active) ? conn : null) : null;
   const key = holder ? focusKeySelector(active) : null;
+  const inSources = holder === wrap && !!active?.closest(".wiki-tf");
   const scroll = background ? wrap.scrollTop : 0;
   const putBack = background && dress ? keepingPlace(wrap) : null;
   wrap.innerHTML = article;
@@ -119,7 +121,9 @@ function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, 
   if (conn) conn.innerHTML = connHtml;
   effortShown = { article, conn: connHtml };
   effortLoadingShown = loading;
-  if (holder && key) (holder.querySelector(key) as HTMLElement | null)?.focus({ preventScroll: true });
+  const again = key ? holder?.querySelector<HTMLElement>(key) : null;
+  if (again) again.focus({ preventScroll: true });
+  else if (inSources) focusSources(wrap);
 }
 
 /** `?effort=<id>`: the effort page fills the article pane, as the issue graph

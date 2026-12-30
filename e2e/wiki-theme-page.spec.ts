@@ -363,6 +363,8 @@ test("on a phone the slide is small, all ends at the pane's edge, and every them
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(found(page)).toHaveCount(3);
   await expect(sources(page).locator(".wiki-tf-new")).toHaveText(["New", "New"]);
+  await expect(sources(page).getByRole("link", { name: "Kite source new", exact: true })).toHaveAccessibleDescription("New");
+  await expect(sources(page).getByRole("link", { name: "Kite source old", exact: true })).toHaveAccessibleDescription("");
   await back(page, "2 weeks").click();
   await expect(found(page)).toHaveCount(2);
   expect((await sources(page).locator(".wiki-tf-shot").boundingBox())!.width).toBe(96);
@@ -393,6 +395,7 @@ test("facts that come late move nothing the reader looks at, and a chosen stretc
   await expect(back(page, "2 weeks")).toBeFocused();
   await expect(back(page, "2 weeks")).toHaveAttribute("aria-pressed", "true");
   await expect(sources(page).locator(".wiki-tf-hidden")).toHaveText("1 older source not shown.");
+  await expect(page.getByRole("status").filter({ hasText: "2 weeks. Sources 2. 1 older source not shown." })).toHaveCount(1);
   const wrap = page.locator("#articleWrap");
   // The second source is the first control in sight; the one above it is about to grow.
   const second = sources(page).locator("a[data-relpath]", { hasText: "Kite source mid" });
@@ -445,9 +448,15 @@ test("a source that was not there last time says New, through a reload and not i
 test("when what they found cannot be loaded, the list stands with one line that says so", async ({ page }) => {
   await page.route("**/api/wiki/theme-facts**", (route) => route.fulfill({ status: 500, body: "{}" }));
   await openTheme(page, "kites");
-  await expect(sources(page).getByRole("status")).toHaveText("What each source found could not be loaded.");
+  const failed = "What each source found could not be loaded.";
+  await expect(sources(page).getByText(failed)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: failed })).toHaveCount(1);
   await expect(sources(page).locator("a[data-relpath]")).toHaveText(["Kite source new", "Kite source mid", "Kite source old"]);
   await expect(found(page)).toHaveCount(0);
+  // An article beside it says nothing of the theme.
+  await sources(page).getByRole("link", { name: "Kite source new", exact: true }).click();
+  await expect(page.locator("#wikiEffortPage")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: failed })).toHaveCount(0);
 });
 
 /** The theme with many sources, its facts held until `land`, which also waits for them to stand there. */
@@ -513,6 +522,42 @@ test("with nothing scrolled the rows have room for their facts, and selected wor
   // The words take three lines, as most do. Less than one line of difference, over all of them.
   expect(Math.max(...moved)).toBeLessThan(21);
   expect(await selected()).toBe("About Gulls on the pier.");
+});
+
+test("on a phone a waiting row has room for the five lines that most sources take there", async ({ page }) => {
+  const { land } = await openBeforeFacts(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const height = async (n: number) => (await sources(page).locator(".wiki-tf-row").nth(n).boundingBox())!.height;
+  const before = await height(1);
+  await land();
+  const lines = await found(page).nth(1).evaluate((p) => Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)));
+  expect(lines).toBe(5);
+  expect(Math.abs((await height(1)) - before)).toBeLessThan(2);
+});
+
+test("space that short facts left goes away when longer ones take their place", async ({ page }) => {
+  await page.clock.install({ time: IN_RUN_WEEK });
+  const answers = [{ words: "Gulls stay.", standIns: 1 }, { words: FOUND[FLOCK[0]!]!, standIns: 0 }];
+  const came = answers.map(() => Promise.withResolvers<void>());
+  let nth = 0;
+  await page.route("**/api/wiki/theme-facts**", async (route) => {
+    const { words, standIns } = answers[nth]!;
+    await came[nth++]!.promise;
+    await route.fulfill({ json: { sources: FLOCK.map((relPath) => ({ relPath, found: words, from: "verdict" })), standIns } });
+  });
+  await openTheme(page, "gulls");
+  await gull(page, 10).focus();
+  await page.locator("#articleWrap").evaluate((wrap) => (wrap.scrollTop = wrap.scrollHeight));
+  const before = await top(gull(page, 10));
+  const left = () => page.locator("#wikiEffortPage").evaluate((el) => [el, el.querySelector(".wiki-tf")!].map((part) => parseFloat((part as HTMLElement).style.paddingBottom || (part as HTMLElement).style.paddingTop || "0")));
+  came[0]!.resolve();
+  await expect(found(page).first()).toHaveText(answers[0]!.words);
+  expect(Math.max(...(await left()))).toBeGreaterThan(20);
+  await page.clock.runFor(36_000);
+  came[1]!.resolve();
+  await expect(found(page).first()).toHaveText(answers[1]!.words);
+  expect(await left()).toEqual([0, 0]);
+  expect(Math.abs((await top(gull(page, 10))) - before)).toBeLessThan(1.01);
 });
 
 test("a press on a title that began before the facts landed opens its page", async ({ page }) => {

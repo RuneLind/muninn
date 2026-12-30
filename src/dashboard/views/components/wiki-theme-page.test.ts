@@ -98,7 +98,7 @@ describe("the sources, with what is known beside the map", () => {
 
   test("the slide is a button with the video's slides, and no link to the page", () => {
     const button = shotHtml({ relPath: rel("new"), title: "Kite <new>" }, { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 });
-    for (const part of ['data-src="youtube"', 'data-id="aaaaaaaaaaa"', 'data-second="60"', 'data-seconds="5,60"', 'aria-label="Slides from Kite &lt;new&gt;"', `data-focus-key="a:button.wiki-tf-shot|${rel("new")}"`]) expect(button).toContain(part);
+    for (const part of ['data-src="youtube"', 'data-id="aaaaaaaaaaa"', 'data-second="60"', 'data-seconds="5,60"', 'aria-label="Slides from Kite &lt;new&gt;"', `data-focus-key="a:button.wiki-tf-shot|${rel("new")}"`, 'aria-haspopup="dialog"', 'data-title="Kite &lt;new&gt;"']) expect(button).toContain(part);
     expect(button).not.toContain("data-relpath");
   });
 
@@ -110,8 +110,18 @@ describe("the sources, with what is known beside the map", () => {
 
   test("a new source has a word for it", () => {
     const html = section({ fresh: new Set([rel("mid")]) });
-    expect(row(html, "mid")).toContain('<span class="wiki-tf-new">New</span>');
-    expect(html.match(/wiki-tf-new/g)).toHaveLength(1);
+    expect(row(html, "mid")).toMatch(/<span class="wiki-tf-new"[^>]*>New<\/span>/);
+    expect(html.match(/class="wiki-tf-new"/g)).toHaveLength(1);
+  });
+
+  test("the word is the description of the source's own link", () => {
+    const html = section({ fresh: new Set([rel("mid"), rel("old")]) });
+    const described = (n: string) => /<a [^>]*aria-describedby="([^"]+)"/.exec(row(html, n))?.[1];
+    const word = (n: string) => /<span class="wiki-tf-new"[^>]* id="([^"]+)"/.exec(row(html, n))?.[1];
+    expect([described("mid"), described("old")]).toEqual([expect.any(String), expect.any(String)]);
+    expect([described("mid"), described("old")]).toEqual([word("mid"), word("old")]);
+    expect(described("mid")).not.toBe(described("old"));
+    expect(described("new")).toBeUndefined();
   });
 
   test("one line for facts that did not come, another for openings that stand in, else none", () => {
@@ -134,6 +144,21 @@ describe("the sources, with what is known beside the map", () => {
   test("a week is seven days, today with it", () => {
     const pages = (...days: string[]) => PAGES.slice(0, days.length).map((p, i) => ({ ...p, created: days[i]! }));
     expect(shown(section({ weeks: 1 }, { pages: pages("2026-10-23", "2026-10-24", "2026-10-30") }))).toEqual(["mid", "new"]);
+  });
+
+  test("today is the day in Oslo, also in the hours when it is still yesterday in UTC", () => {
+    const pages = ["2026-10-24", "2026-10-25"].map((created, i) => ({ ...PAGES[i]!, created }));
+    expect(shown(section({ weeks: 1 }, { pages, now: Date.parse("2026-10-30T22:30:00Z") }))).toEqual(["new", "old"]);
+    expect(shown(section({ weeks: 1 }, { pages, now: Date.parse("2026-10-30T23:30:00Z") }))).toEqual(["new"]);
+  });
+
+  test("one source of ten days ago is enough for the control", () => {
+    expect(section({}, { pages: [PAGES[1]!, PAGES[2]!] })).toContain("data-tf-weeks");
+  });
+
+  test("a title's own signs are text in its row", () => {
+    const html = section({}, { pages: [{ ...PAGES[1]!, title: "Tails & <b>wind</b>" }] });
+    expect(row(html, "new")).toContain(">Tails &amp; &lt;b&gt;wind&lt;/b&gt;</a>");
   });
 
   test("an empty stretch keeps the control and says what it hides", () => {

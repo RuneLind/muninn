@@ -37,7 +37,7 @@ const themeOf = (id: string, ...names: string[]) => fixtureTheme(id, { name: id,
 const mapWith = (runAtMs: number, ...kites: string[]) => ({ ...fixtureThemeMap({ efforts: [themeOf("kites", ...kites), themeOf("sails", "sail-a")] }), runAtMs });
 
 /** Each facts GET, held until the test answers it; a map GET is answered at once. */
-let asked: { url: string; answer: (r: Response) => void }[] = [];
+let asked: { url: string; answer: (r: Response) => void; fail: (why: Error) => void }[] = [];
 let map: unknown;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const slides = { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 };
@@ -53,16 +53,20 @@ const failed = () => wrap().textContent.includes("could not be loaded");
 
 const rows = () => [...wrap().querySelectorAll<HTMLElement>(".wiki-tf-row")];
 const waits = () => rows().map((row) => row.classList.contains("wiki-tf-waits"));
-const note = () => wrap().querySelector(".wiki-ef-sources [role=status]")?.textContent ?? "";
+const note = () => wrap().querySelector(".wiki-tf-note:not(.wiki-tf-hidden)")?.textContent ?? "";
+/** What a screen reader is told: the status lines outside the pane, which no redraw replaces. */
+const lines = () => [...document.querySelectorAll("[role=status]")].filter((el) => !wrap().contains(el));
+const heard = () => lines().map((el) => el.textContent).join("|");
 const KEY = "muninn.wiki.themeSources.v1";
 const stored = () => (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Record<string, string[]>>)[wiki];
 const store = (lists: Record<string, string[]>) => localStorage.setItem(KEY, JSON.stringify({ [wiki]: lists }));
 const src = (...names: string[]) => names.map((n) => `sources/${n}.md`);
 
 let wiki = "";
+let pages = PAGES;
 const deps: EffortDeps = {
   WIKI: () => wiki,
-  allPages: () => PAGES as never,
+  allPages: () => pages as never,
   filters: { q: "", domain: "", folder: "", type: "", tag: "", status: "", followups: "", waiting: "", project: "", jira: "" } as EffortDeps["filters"],
   workMapThemes: () => true,
   withWiki: (u) => `${u}${u.includes("?") ? "&" : "?"}wiki=${wiki}`,
@@ -84,7 +88,7 @@ beforeAll(async () => {
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
     if (!url.startsWith("/api/wiki/theme-facts")) return Promise.resolve(json({ wiki, map }));
-    return new Promise<Response>((answer) => asked.push({ url, answer }));
+    return new Promise<Response>((answer, fail) => asked.push({ url, answer, fail }));
   }) as typeof fetch;
   const rail = await import("../components/wiki-rail-controller.ts");
   mock.module("../components/wiki-rail-controller.ts", () => ({ ...rail, renderList: () => {} }));
@@ -110,6 +114,7 @@ let wikis = 0;
 beforeEach(() => {
   asked = [];
   late = [];
+  pages = PAGES;
   globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === 35_000 ? late.push(fn) : bunSetTimeout(fn, ms))) as unknown as typeof setTimeout;
   wiki = `demo-${wikis++}`; // its own storage and its own map
   document.body.innerHTML = '<div id="articleWrap"></div><div id="connBody"></div>';
@@ -152,7 +157,7 @@ test("facts of a theme that was left land on no other, also when the reader come
   await settle();
   expect(words()).toEqual([]);
   await open("kites");
-  expect(asked.map((a) => a.url.includes("refresh"))).toEqual([false, false, false]);
+  expect(asked.map((a) => a.url.includes("again"))).toEqual([false, false, false]);
   asked[1]!.answer(json({}, 500)); // the sails' late failure is not the kites' either
   await settle();
   expect(failed()).toBe(false);
@@ -174,7 +179,7 @@ test("facts that fail are told of once, and a later map asks again", async () =>
   expect(words()).toEqual(["Found in kite-a."]);
 });
 
-test("a new map keeps the facts, the choice, the slide's own element and focus, and asks again as a refresh", async () => {
+test("a new map keeps the facts, the choice, the slide's own element and focus, and asks again as the same opening", async () => {
   await open("kites", "kite-a", "kite-b");
   asked[0]!.answer(found("kite-a", "kite-b"));
   await settle();
@@ -190,7 +195,7 @@ test("a new map keeps the facts, the choice, the slide's own element and focus, 
   expect(words()).toEqual(["Found in kite-a."]); // kept while the new ones are asked for
   expect(wrap().querySelector(".wiki-tf-shot")).toBe(shot);
   expect(document.activeElement).toBe(shot);
-  expect(asked[1]!.url).toBe(`/api/wiki/theme-facts?id=kites&wiki=${wiki}&refresh=1`);
+  expect(asked[1]!.url).toBe(`/api/wiki/theme-facts?id=kites&wiki=${wiki}&again=1`);
   asked[1]!.answer(json({}, 500));
   await settle();
   expect(words()).toEqual(["Found in kite-a."]); // a refresh that fails takes nothing away
@@ -284,7 +289,7 @@ test("summaries that did not answer are told of, and asked for once more while t
   const shot = wrap().querySelector<HTMLElement>(".wiki-tf-shot")!;
   shot.focus();
   late[0]!();
-  expect(asked[1]!.url).toContain("&refresh=1");
+  expect(asked[1]!.url).toContain("&again=1");
   asked[1]!.answer(standIn("Still begins", 1));
   await settle();
   expect(words()).toEqual(["Still begins kite-a.", "Still begins kite-b."]);
@@ -337,4 +342,92 @@ test("a source that comes while the theme stands open is New, and is not taken f
   await open("kites");
   expect(marked()).toEqual(["Kite C"]);
   expect(stored()).toEqual({ kites: src("kite-c", "kite-a") });
+});
+
+test("a chosen stretch is told in one line that stood before the choice and outlives each redraw", async () => {
+  await open("kites", "kite-a", "kite-b");
+  const line = lines()[0];
+  expect(heard()).toBe("");
+  weeks("2 weeks").click();
+  expect(heard()).toBe("2 weeks. Sources 1. 1 older source not shown.");
+  weeks("3 weeks").click(); // the same sources, and still an answer to the press
+  expect(heard()).toBe("3 weeks. Sources 1. 1 older source not shown.");
+  await refresh("kite-a", "kite-b", "kite-c");
+  expect(heard()).toBe("3 weeks. Sources 1. 1 older source not shown."); // a new map is no choice
+  weeks("All").click();
+  expect(heard()).toBe("All. Sources 3");
+  await open("sails");
+  expect(heard()).toBe("");
+  expect(lines().length === 1 && lines()[0] === line).toBe(true);
+});
+
+test("a line about facts that did not come is told in the same place, once for each time it comes", async () => {
+  await open("kites", "kite-a", "kite-b");
+  const line = lines()[0];
+  asked[0]!.answer(json({}, 500));
+  await settle();
+  expect(heard()).toBe("What each source found could not be loaded.");
+  expect(note()).toBe(heard());
+  expect(wrap().querySelector("[role=status]")).toBeNull(); // not told twice
+  weeks("1 week").click();
+  expect(note()).toBe("What each source found could not be loaded.");
+  expect(heard()).toStartWith("1 week."); // still there, and no news
+  pages = PAGES.map((page) => ({ ...page, title: `${page.title}!` }));
+  ctl.refreshEffortFromListing(); // drawn again with other titles
+  expect(titles()).toEqual(["Kite A!"]);
+  expect(heard()).toStartWith("1 week.");
+  await refresh("kite-a", "kite-b");
+  asked[1]!.answer(json({ sources: factsOf(["kite-a", "kite-b"]), standIns: 1 }));
+  await settle();
+  expect(heard()).toBe("Some saved summaries did not answer. Those sources show how their page begins.");
+  expect(lines().length === 1 && lines()[0] === line).toBe(true);
+});
+
+test("focus goes to the Sources heading when the choice of weeks or the row that had it is gone, and stays there", async () => {
+  const at = () => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`;
+  await open("kites", "kite-a", "kite-b");
+  weeks("All").focus();
+  await refresh("kite-a", "kite-c"); // all from the last week: nothing to choose
+  expect(at()).toBe("H2 Sources 2");
+  await refresh("kite-a", "kite-b", "kite-c");
+  expect(at()).toBe("H2 Sources 3");
+  expect(document.activeElement!.getAttribute("tabindex")).toBe("-1"); // without it no browser gives a heading the focus
+  rows()[2]!.querySelector("a")!.focus();
+  await refresh("kite-a", "kite-c");
+  expect(at()).toBe("H2 Sources 2");
+});
+
+test("a question that never reaches the server is told of as one that fails", async () => {
+  await open("kites", "kite-a");
+  asked[0]!.fail(new TypeError("Failed to fetch"));
+  await settle();
+  expect(failed()).toBe(true);
+  expect(waits()).toEqual([false]);
+});
+
+test("the same map asks again when the theme's sources have changed, and only then", async () => {
+  await open("kites", "kite-a", "kite-b");
+  ctl.refreshEffortFromListing();
+  await settle();
+  expect(asked).toHaveLength(1);
+  pages = PAGES.filter(({ name }) => name !== "kite-b");
+  ctl.refreshEffortFromListing();
+  await settle();
+  expect(titles()).toEqual(["Kite A"]);
+  expect(asked).toHaveLength(2);
+});
+
+test("a sentence that comes again unchanged is not written again, so a selection in it stays", async () => {
+  await open("kites", "kite-a", "kite-b");
+  asked[0]!.answer(json({ sources: factsOf(["kite-a", "kite-b"]), standIns: 1 }));
+  await settle();
+  const texts = () => [...wrap().querySelectorAll(".wiki-tf-found")].map((p) => p.firstChild);
+  const before = texts();
+  late[0]!();
+  const next = factsOf(["kite-a", "kite-b"]);
+  next[1]!.found = "Another word of kite-b.";
+  asked[1]!.answer(json({ sources: next, standIns: 0 }));
+  await settle();
+  expect(words()).toEqual(["Found in kite-a.", "Another word of kite-b."]);
+  expect(texts().map((node, i) => node === before[i])).toEqual([true, false]);
 });

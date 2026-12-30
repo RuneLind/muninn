@@ -39,7 +39,7 @@ export function sourcesSectionHtml(rows: readonly SourceRow[], now: number, { we
   return (
     '<section class="wiki-ef-section wiki-ef-sources wiki-tf"><div class="wiki-tf-head">' +
     `<h2 class="wiki-ef-h">Sources <span class="wiki-ef-count">${shown.length}</span></h2>${choose ? weeksHtml(weeks) : ""}</div>` +
-    (shown.length ? `<ol class="wiki-ef-pages">${shown.map((row) => rowHtml(row, fresh.has(row.relPath))).join("")}</ol>` : "") +
+    (shown.length ? `<ol class="wiki-ef-pages">${shown.map((row, i) => rowHtml(row, fresh.has(row.relPath) ? `wiki-tf-new-${i}` : null)).join("")}</ol>` : "") +
     (hidden ? `<p class="wiki-tf-note wiki-tf-hidden">${hiddenText(hidden, rows.filter(({ day }) => day === undefined).length)}</p>` : "") +
     "</section>"
   );
@@ -58,11 +58,12 @@ function hiddenText(hidden: number, undated: number): string {
   return `${older} older ${older === 1 ? "source" : "sources"}${undated ? ` and ${undated} without a date` : ""} not shown.`;
 }
 
-function rowHtml({ relPath, title, href, day }: SourceRow, fresh: boolean): string {
+/** `newId`: the id of the word «New», which describes the link, or null for a source that is not new. */
+function rowHtml({ relPath, title, href, day }: SourceRow, newId: string | null): string {
   return (
     `<li class="wiki-ef-page wiki-tf-row" style="--ef-depth:0" data-depth="0"${day ? ` data-created="${esc(day)}"` : ""}><div class="wiki-tf-text">` +
-    `<div class="wiki-tf-name"><a class="wiki-ef-plink" href="${esc(href)}" data-relpath="${esc(relPath)}">${esc(title)}</a>` +
-    `<span class="wiki-ef-meta">${esc(day ?? "no date")}</span>${fresh ? '<span class="wiki-tf-new">New</span>' : ""}</div></div></li>`
+    `<div class="wiki-tf-name"><a class="wiki-ef-plink" href="${esc(href)}" data-relpath="${esc(relPath)}"${newId ? ` aria-describedby="${newId}"` : ""}>${esc(title)}</a>` +
+    `<span class="wiki-ef-meta">${esc(day ?? "no date")}</span>${newId ? `<span class="wiki-tf-new" id="${newId}">New</span>` : ""}</div></div></li>`
   );
 }
 
@@ -83,6 +84,8 @@ export function notCameText({ failed, standIns }: { failed: boolean; standIns: n
 export function themeSourcesStyles(): string {
   return `
     .wiki-tf { container: wikitf / inline-size; }
+    /* What was told of a theme is not left beside an article. */
+    .wiki-article-wrap:not(:has(.wiki-theme)) ~ .wiki-tf-said { display: none; }
     .wiki-tf-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-bottom: 8px; }
     .wiki-tf-head > .wiki-ef-h { margin: 0; }
     .wiki-tf-weeks { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg-inset); }

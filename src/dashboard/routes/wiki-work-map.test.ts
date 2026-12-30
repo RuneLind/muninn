@@ -473,7 +473,7 @@ describe("GET /api/wiki/theme-facts", () => {
     const ask = themes("admin");
     const logged = await loggedOn("default", async () => {
       await ask("wiki=garden&id=kites");
-      await ask("wiki=garden&id=kites&refresh=1");
+      await ask("wiki=garden&id=kites&again=1");
       await ask("wiki=garden&id=sails");
     });
     const lines = logged.split("\n").filter((l) => l.startsWith("The page of theme"));
