@@ -34,7 +34,7 @@ import type { ThemeMap } from "../wiki/work-map/theme-schema.ts";
 import { WORK_MAP_FILE } from "../wiki/work-map/write.ts";
 import { followedThemes, wikiNeeds, type Follows, type WikiNeed } from "./beside.ts";
 import { bestSlide, countFigures } from "./best-slide.ts";
-import { atWord, firstSentences, opening } from "./caption.ts";
+import { atWord, firstSentences, opening, withoutSourceLines } from "./caption.ts";
 import { httpUrl, inTime } from "./facts.ts";
 import { pickBestSave, readPage, savedVideo, titleAndBody, watchUrl, type Save } from "./saves.ts";
 import type { Shelf, ShelfSources } from "./shelf.ts";
@@ -387,10 +387,6 @@ async function readOlder(relPath: string, url: string, bot: DayRequest["bot"], s
   const { title, body } = titleAndBody(markdown, relPath);
   return { title: titleText(title), text: opening(parseBlocks(withoutSourceLines(body))), slide };
 }
-
-/** Some older pages begin with a paragraph that only says where they come from: an address, and no sentence. */
-const withoutSourceLines = (body: string) =>
-  body.split(/\n\s*\n/).filter((p) => !/https?:/.test(p) || /[.!?]["')»*_]*(?:\s|$)/.test(p.replace(/https?:\S+/g, ""))).join("\n\n");
 
 /** The lead is the best save by its slide, or by the figures on its page when no save has a slide. */
 function leadAndRest(saves: readonly ReadSave[]): { lead: DaySave | null; also: DaySave[] } {

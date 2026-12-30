@@ -40,6 +40,20 @@ export function opening(blocks: readonly Block[]): string {
   return "";
 }
 
+/** Labels and dates of a paragraph that only says where a page comes from: «Source: …», and «Site, 2026-01-10 — "A title" …». */
+const SOURCE_LABEL = /^\W*(?:Sources?|(?:Primary )?URLs?)\W*:/;
+const DATE = /\b\d{4}-\d{2}-\d{2}\b/;
+const DATED_TITLE = /^[^,.!?]+, \d{4}-\d{2}-\d{2} [—–-] [*_]*["“«]/;
+
+/** Some older pages begin with a paragraph that only says where they come from: an address or a source, and no sentence. */
+function isSourceLine(paragraph: string): boolean {
+  const rest = paragraph.replace(/https?:\S+/g, "");
+  if (SOURCE_LABEL.test(paragraph)) return DATE.test(rest) || !/[.!?]["'”’)»*_]*\s*$/.test(rest);
+  return rest !== paragraph && (DATED_TITLE.test(paragraph) || !/[.!?]["')»*_]*(?:\s|$)/.test(rest));
+}
+
+export const withoutSourceLines = (body: string): string => body.split(/\n\s*\n/).filter((p) => !isSourceLine(p)).join("\n\n");
+
 /** A single capital with a full stop, up to the next word: far more often an initial or a part of «U.S.» than an end. */
 const INITIALS = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*/gu;
 

@@ -31,6 +31,39 @@ describe("what a page found", () => {
     expect(findingWithout(page("**Source:** Video, 2026-10-01 — https://video.example/a\n\nThe string breaks long before the frame of the kite does."), null)?.text).toBe("The string breaks long before the frame of the kite does.");
   });
 
+  const next = "The string breaks long before the frame of the kite does.";
+  test.each([
+    'Site, 2026-10-01 — "A title" by Someone (https://x.example/a).',
+    'Site, 2026-10-01 — *"Do kites swim?"* by Someone (https://x.example/a).',
+    'Source: "Do kites swim?" by Dr. Someone (https://x.example/a).',
+    "Source: `someone/kites` (https://x.example/a), read on 2026-10-01. Docs: https://x.example/b. License: MIT.",
+    "Source: notes from the kite club, 2025-09-25",
+    "Site, 2026-10-01 — https://x.example/a",
+  ])("nor is %s", (line) => expect(findingWithout(page(`${line}\n\n${next}`), null)?.text).toBe(next));
+
+  test.each([
+    "Source: the talk argues that a long tail steadies a small kite in a rough wind.",
+    "Source: [the talk](https://x.example/a) argues that a long tail steadies a small kite.",
+  ])("a sentence that begins with the word stands: %s", (said) => {
+    expect(findingWithout(page(said), null)?.text).toBe(said.replace(/\[(.*?)\]\(.*?\)/, "$1"));
+  });
+
+  test("the sentence about the page stays when the next one leans on it, however long that is", () => {
+    const about = "This page is about a small kite with two long tails, a red one and a blue one.";
+    for (const word of ["It", "Its frame", "This", "These", "They", "He", "She"]) {
+      for (const leans of [`${word} held in a wind above twelve metres for an hour.`, `${word} held in a ${"wide ".repeat(60)}wind.`]) {
+        expect(findingWithout(page(`${about} ${leans} More of it.`), null)?.text).toStartWith(`${about} ${leans}`);
+      }
+    }
+    expect(findingWithout(page(`${about} Italian kites hold in a wind above twelve metres for an hour.`), null)?.text).toStartWith("Italian");
+  });
+
+  test("a first paragraph of 100 KB takes no longer than its length", () => {
+    const began = performance.now();
+    findingWithout(page("The string of the kite breaks. ".repeat(3_300)), null);
+    expect(performance.now() - began).toBeLessThan(1_000);
+  });
+
   test("links, tags and emphasis are gone, and what stands in code keeps its signs", () => {
     expect(verdict("**Long** tails [[Kite Tails|slow]] a [[Small Kite]], see [the _test_](https://kites.example/t) <Pill tone=\"good\">by hand</Pill>, and `wind_speed <= 4` holds.")).toBe(
       "Long tails slow a Small Kite, see the test by hand, and wind_speed <= 4 holds.",
@@ -56,6 +89,11 @@ describe("whole sentences", () => {
     const question = "Does a long tail steady a small kite when the wind comes and goes?";
     expect(verdict(`${question} ${say(300)} More.`)).toBe(`${question} ${say(300)}`);
     expect(verdict(`Did it fly? Partly. ${first} More.`)).toBe(`Did it fly? Partly. ${first}`);
+  });
+
+  test("never more than three", () => {
+    expect(verdict("Did it fly? Did it? Why? Who knows. More.")).toBe("Did it fly? Did it? Why?");
+    expect(verdict("It flew. It fell. It broke. It is gone. More.")).toBe("It flew. It fell. It broke.");
   });
 
   test("an abbreviation, an initial and a number end no sentence", () => {
