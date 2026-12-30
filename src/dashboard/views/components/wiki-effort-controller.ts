@@ -101,9 +101,9 @@ let effortLoadingOwner: () => boolean = () => false;
 /** Write the effort page's two panes. A navigation paints and scrolls to the
  *  top. A background re-join (`background`) skips the write when the markup is
  *  unchanged (a swap drops focus and wipes a selection), and otherwise keeps
- *  the scroll as it is at paint time and focus on the same control. A theme's
- *  sources grow when their facts come: `dress` finishes its markup, and what the
- *  reader looks at stays where it stood. */
+ *  the scroll as it is at paint time and focus on the same control. `dress` puts
+ *  a theme's facts into its rows, which changes their height, so the first
+ *  control in sight is put back where it stood. */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
   const conn = document.getElementById("connBody");
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
@@ -172,14 +172,14 @@ function paintEffort(id: string, background: boolean): void {
         now: Date.now(),
         sources: (relPaths) => {
           sources = relPaths;
-          return sourcesStateOf({ wiki: deps.WIKI(), theme: id, sources: relPaths, themes: new Set([...map.efforts, ...map.retired].map((e) => e.id)) });
+          return sourcesStateOf({ wiki: deps.WIKI(), theme: id, sources: relPaths });
         },
       });
       const repaint = () => {
         if (shownEffort() === id) paintEffort(id, true);
       };
+      if (sources) askThemeFacts(deps.withWiki(`/api/wiki/theme-facts?id=${encodeURIComponent(id)}`), `${map.runAtMs}\n${(sources as string[]).join("\n")}`, wrap, () => shownEffort() === id);
       writeEffortPanes(wrap, view.article, view.connections, background, false, () => dressTheme(wrap, repaint));
-      if (sources) void askThemeFacts(deps.withWiki(`/api/wiki/theme-facts?id=${encodeURIComponent(id)}`), `${map.runAtMs}\n${(sources as string[]).join("\n")}`, repaint);
       return;
     }
     const view = effortView({

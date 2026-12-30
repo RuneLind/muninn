@@ -21,9 +21,12 @@
  *     `wiki-effort-page.spec.ts`.
  *  6. The strip's footer labels sit under its first and last bars (one label
  *     for one week), and the loading and error panes say theme.
- *  7. What each source found fills in with a slide of its video, moves nothing
- *     the reader looks at, fits a phone, and opens the slide viewer. How far
- *     back, New since last time and a failed answer.
+ *  7. What each source found fills in with a slide of its video, fits a phone,
+ *     and opens the slide viewer. How far back, New since last time and a
+ *     failed answer.
+ *  8. While it fills in, what the reader uses stays in its place on the screen
+ *     (the focus, the page's end, the first titles), and a press or a selection
+ *     that has begun outlives it.
  *
  * One muninn on its own port over one temp wiki whose `.wiki-reader.json`
  * declares `workMap: {"kind": "themes"}` and whose map is seeded, not run.
@@ -60,6 +63,9 @@ const AFTER_RUN_WEEK = new Date("2026-11-04T12:00:00Z");
 const OTHERS = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
 const HUBS = ["Hub Kite", "Hub Lark", "Hub Wren", "Hub Owl", "Hub Finch", "Hub Crane"].map((h) => `concepts/${h}.md`);
 
+/** A theme with more sources than a screen holds. */
+const FLOCK = Array.from({ length: 14 }, (_, i) => `sources/gull-${i + 1}.mdx`);
+
 /** relPath → [title, created]. Sources only; hubs are added below. */
 const SOURCES: Record<string, [string, string]> = {
   "sources/kite-old.mdx": ["Kite source old", "2026-10-06"],
@@ -68,6 +74,7 @@ const SOURCES: Record<string, [string, string]> = {
   "sources/wind-one.mdx": ["Wind source one", "2026-10-22"],
   "life/sources/walk-one.mdx": ["Walk source one", "2026-10-18"],
   "sources/retired-one.mdx": ["Retired source one", "2026-10-08"],
+  ...Object.fromEntries(FLOCK.map((rel, i) => [rel, [`Gull source ${i + 1}`, `2026-10-${String(14 - i).padStart(2, "0")}`]])),
   ...Object.fromEntries(OTHERS.map((t, i) => [`sources/${t}-one.mdx`, [`Source of ${t}`, `2026-10-${String(10 + i).padStart(2, "0")}`]])),
 };
 
@@ -76,6 +83,7 @@ const VIDEO = "aaaaaaaaaaa";
 const FOUND: Record<string, string> = {
   "sources/kite-new.mdx": "A steady wind lifts a kite better than a strong one does. The long tail only helps when the wind comes and goes.",
   "sources/kite-mid.mdx": "Every tail in the test slowed its kite down. The six metre ones did it by about a third on the harbour wall.",
+  ...Object.fromEntries(FLOCK.map((rel, i) => [rel, `Gull number ${i + 1} came back to the same post on the pier on every one of the forty mornings that we counted. It left when the first boat came in and the wind made no difference to that, but on the days without a boat it stayed until noon.`])),
 };
 
 const week = (w: string, start: string, count: number, partial = false) => ({ week: w, start, count, ...(partial ? { partial } : {}) });
@@ -109,7 +117,7 @@ const MAP = {
   needsYou: [
     { title: "Hub Kite is behind", kind: "drift", why: "Nine sources arrived since its update.", action: "Refresh Hub Kite.", pages: ["sources/kite-new.mdx"], effort: "kites", hubs: [HUBS[0], HUBS[1]], count: 9 },
   ],
-  themes: [{ name: "AI & tech", efforts: ["kites", "winds", ...OTHERS] }, { name: "Life", efforts: ["walks"] }],
+  themes: [{ name: "AI & tech", efforts: ["kites", "winds", ...OTHERS] }, { name: "Life", efforts: ["walks"] }, { name: "Coast", efforts: ["gulls"] }],
   efforts: [
     theme("kites", "Rising kites", "rising", ["sources/kite-old.mdx", "sources/kite-new.mdx", "sources/kite-mid.mdx"], {
       readFirst: ["sources/kite-mid.mdx"],
@@ -121,6 +129,7 @@ const MAP = {
     }),
     theme("winds", "Steady winds", "steady", ["sources/wind-one.mdx"], { related: [{ id: "kites", why: "The other end." }], weekly: WEEKLY.slice(-5) }),
     ...OTHERS.map((t) => theme(t, `Theme ${t}`, "steady", [`sources/${t}-one.mdx`], { related: [{ id: "kites", why: `${t} and kites.` }] })),
+    theme("gulls", "Gulls on the pier", "steady", FLOCK, { readFirst: [] }),
     theme("walks", "Morning walks", "steady", ["life/sources/walk-one.mdx"], { domain: "life", weekly: WEEKLY.slice(-1) }),
   ],
   retired: [{ id: "old-tides", name: "Old tides", lastActive: Date.parse("2026-10-08T00:00:00Z"), weekly: WEEKLY.slice(0, 6), members: ["sources/retired-one.mdx"] }],
@@ -439,4 +448,81 @@ test("when what they found cannot be loaded, the list stands with one line that 
   await expect(sources(page).getByRole("status")).toHaveText("What each source found could not be loaded.");
   await expect(sources(page).locator("a[data-relpath]")).toHaveText(["Kite source new", "Kite source mid", "Kite source old"]);
   await expect(found(page)).toHaveCount(0);
+});
+
+/** The theme with many sources, its facts held until `land`, which also waits for them to stand there. */
+async function openBeforeFacts(page: Page, allFound?: string): Promise<{ land: () => Promise<void> }> {
+  await page.clock.setFixedTime(IN_RUN_WEEK);
+  let come = () => {};
+  const held = new Promise<void>((done) => (come = done));
+  const answer = allFound && { sources: FLOCK.map((relPath) => ({ relPath, found: allFound, from: "verdict" })), standIns: 0 };
+  await page.route("**/api/wiki/theme-facts**", async (route) => (await held, answer ? route.fulfill({ json: answer }) : route.continue()));
+  await openTheme(page, "gulls");
+  await expect(sources(page).locator("a[data-relpath]")).toHaveCount(FLOCK.length);
+  await expect(found(page)).toHaveCount(0);
+  return { land: async () => (come(), await expect(found(page)).toHaveCount(FLOCK.length)) };
+}
+const gull = (page: Page, n: number) => sources(page).getByRole("link", { name: `Gull source ${n}`, exact: true });
+const top = async (of: ReturnType<Page["locator"]>) => (await of.boundingBox())!.y;
+
+test("facts that land leave the focused row where it is, however many rows above it grow", async ({ page }) => {
+  const { land } = await openBeforeFacts(page);
+  await gull(page, 9).focus();
+  const before = await top(gull(page, 9));
+  await land();
+  expect(Math.abs((await top(gull(page, 9))) - before)).toBeLessThan(1.01);
+  await expect(gull(page, 9)).toBeFocused();
+});
+
+test("facts that land leave a reader at the end of the page there, whether they are long or short", async ({ page }) => {
+  for (const allFound of [undefined, "Gulls stay."]) {
+    const { land } = await openBeforeFacts(page, allFound);
+    const weeks = page.locator("#wikiEffortPage .wiki-ef-weekbox");
+    await page.locator("#articleWrap").evaluate((wrap) => (wrap.scrollTop = wrap.scrollHeight));
+    await expect(weeks).toBeInViewport({ ratio: 1 });
+    const before = await top(weeks);
+    await land();
+    expect(Math.abs((await top(weeks)) - before)).toBeLessThan(1.01);
+    await expect(weeks).toBeInViewport({ ratio: 1 });
+    await page.unroute("**/api/wiki/theme-facts**");
+  }
+});
+
+test("facts shorter than their room leave the focused row in place too, at the page's top and at its end", async ({ page }) => {
+  for (const [n, end] of [[5, false], [10, true]] as const) {
+    const { land } = await openBeforeFacts(page, "Gulls stay.");
+    await gull(page, n).focus();
+    if (end) await page.locator("#articleWrap").evaluate((wrap) => (wrap.scrollTop = wrap.scrollHeight));
+    await expect(gull(page, n)).toBeInViewport({ ratio: 1 });
+    const before = await top(gull(page, n));
+    await land();
+    expect(Math.abs((await top(gull(page, n))) - before)).toBeLessThan(1.01);
+    await page.unroute("**/api/wiki/theme-facts**");
+  }
+});
+
+test("with nothing scrolled the rows have room for their facts, and selected words stay selected", async ({ page }) => {
+  const { land } = await openBeforeFacts(page);
+  const selected = () => page.evaluate(() => getSelection()!.toString());
+  await page.locator("#wikiEffortPage .wiki-ef-oneline").selectText();
+  expect(await selected()).toBe("About Gulls on the pier.");
+  const tops = () => Promise.all([1, 2, 3, 4].map((n) => top(gull(page, n))));
+  const before = await tops();
+  await land();
+  const moved = (await tops()).map((y, i) => Math.abs(y - before[i]!));
+  // The words take three lines, as most do. Less than one line of difference, over all of them.
+  expect(Math.max(...moved)).toBeLessThan(21);
+  expect(await selected()).toBe("About Gulls on the pier.");
+});
+
+test("a press on a title that began before the facts landed opens its page", async ({ page }) => {
+  const { land } = await openBeforeFacts(page, "Gulls stay.");
+  // As in Safari, where a press gives a link no focus.
+  await page.evaluate(() => addEventListener("mousedown", (e) => e.preventDefault()));
+  await gull(page, 9).scrollIntoViewIfNeeded();
+  await gull(page, 9).hover();
+  await page.mouse.down();
+  await land();
+  await page.mouse.up();
+  await expect(page).toHaveURL(/gull-9\.mdx/);
 });

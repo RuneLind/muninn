@@ -1,7 +1,7 @@
 /** The theme page's content: each part a themes map gives it, in its order. Invented themes and pages only. */
 import { describe, expect, test } from "bun:test";
 import { fixtureTheme, fixtureThemeMap, THEME_RUN_AT } from "../../../test/theme-map-fixture.ts";
-import type { SourcesState } from "./wiki-theme-sources.ts";
+import { notCameText, shotHtml, type SourcesState } from "./wiki-theme-sources.ts";
 import { themeView, type ThemePageListing } from "./wiki-theme-page.ts";
 
 const NOW = THEME_RUN_AT + 9 * 3_600_000; // 2026-10-30, noon UTC
@@ -89,25 +89,17 @@ describe("the theme page", () => {
 });
 
 describe("the sources, with what is known beside the map", () => {
-  const KNOWN: SourcesState = { facts: new Map(), failed: false, weeks: null, fresh: new Set() };
+  const KNOWN: SourcesState = { weeks: null, fresh: new Set() };
   const rel = (n: string) => `sources/kite-${n}.mdx`;
   const section = (state: Partial<SourcesState> = {}, over: Partial<Input> = {}) =>
     /<section class="wiki-ef-section wiki-ef-sources[^"]*">(.*?)<\/section>/.exec(themeView(input({ sources: () => ({ ...KNOWN, ...state }), ...over })).article)![1]!;
   const shown = (html: string) => [...html.matchAll(/data-relpath="sources\/kite-(\w+)\.mdx"/g)].map((m) => m[1]);
   const row = (html: string, n: string) => html.split("<li ").find((li) => li.includes(`data-relpath="${rel(n)}"`))!;
 
-  test("what a source found stands under its title and day, as text", () => {
-    const html = section({ facts: new Map([[rel("mid"), { relPath: rel("mid"), found: "Tails < 6 m & a <b>wind</b> do.", from: "verdict" }]]) });
-    expect(row(html, "mid")).toContain("2026-10-20</span></div><p class=\"wiki-tf-found\">Tails &lt; 6 m &amp; a &lt;b&gt;wind&lt;/b&gt; do.</p>");
-    expect(html.match(/wiki-tf-found/g)).toHaveLength(1);
-  });
-
   test("the slide is a button with the video's slides, and no link to the page", () => {
-    const html = section({ facts: new Map([[rel("new"), { relPath: rel("new"), found: null, from: null, slides: { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 } }]]) });
-    const button = /<button type="button" class="wiki-tf-shot"[^>]*>/.exec(row(html, "new"))![0];
-    for (const part of ['data-src="youtube"', 'data-id="aaaaaaaaaaa"', 'data-second="60"', 'data-seconds="5,60"', 'aria-label="Slides from Kite new"']) expect(button).toContain(part);
+    const button = shotHtml({ relPath: rel("new"), title: "Kite <new>" }, { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 });
+    for (const part of ['data-src="youtube"', 'data-id="aaaaaaaaaaa"', 'data-second="60"', 'data-seconds="5,60"', 'aria-label="Slides from Kite &lt;new&gt;"', `data-focus-key="a:button.wiki-tf-shot|${rel("new")}"`]) expect(button).toContain(part);
     expect(button).not.toContain("data-relpath");
-    expect(html.match(/<button[^>]*wiki-tf-shot/g)).toHaveLength(1);
   });
 
   test("the sources are asked about with their paths, as they are drawn", () => {
@@ -122,11 +114,10 @@ describe("the sources, with what is known beside the map", () => {
     expect(html.match(/wiki-tf-new/g)).toHaveLength(1);
   });
 
-  test("facts that did not come: one line under the heading, and the list as before", () => {
-    const html = section({ failed: true });
-    expect(html.match(/could not be loaded/g)).toHaveLength(1);
-    expect(html.indexOf("could not be loaded")).toBeLessThan(html.indexOf("<ol"));
-    expect(shown(html)).toEqual(["new", "mid", "old", "undated"]);
+  test("one line for facts that did not come, another for openings that stand in, else none", () => {
+    expect(notCameText({ failed: true, standIns: 0 })).toBe("What each source found could not be loaded.");
+    expect(notCameText({ failed: false, standIns: 2 })).toBe("Some saved summaries did not answer. Those sources show how their page begins.");
+    expect(notCameText({ failed: false, standIns: 0 })).toBe("");
   });
 
   test("how far back: counted from today, with the count and what is hidden", () => {

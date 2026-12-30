@@ -41,7 +41,8 @@ let asked: { url: string; answer: (r: Response) => void }[] = [];
 let map: unknown;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const slides = { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 };
-const found = (...names: string[]) => json({ sources: names.map((n) => ({ relPath: `sources/${n}.md`, found: `Found in ${n}.`, from: "verdict", slides })) });
+const factsOf = (names: string[], text = "Found in") => names.map((n) => ({ relPath: `sources/${n}.md`, found: `${text} ${n}.`, from: "verdict", slides }));
+const found = (...names: string[]) => json({ sources: factsOf(names), standIns: 0 });
 
 const wrap = () => document.getElementById("articleWrap")!;
 const words = () => [...wrap().querySelectorAll(".wiki-tf-found")].map((p) => p.textContent);
@@ -49,6 +50,14 @@ const titles = () => [...wrap().querySelectorAll(".wiki-ef-sources a[data-relpat
 const marked = () => [...wrap().querySelectorAll(".wiki-tf-new")].map((n) => n.closest("li")!.querySelector("a")!.textContent);
 const weeks = (label: string) => [...wrap().querySelectorAll<HTMLElement>("[data-tf-weeks]")].find((b) => b.textContent === label)!;
 const failed = () => wrap().textContent.includes("could not be loaded");
+
+const rows = () => [...wrap().querySelectorAll<HTMLElement>(".wiki-tf-row")];
+const waits = () => rows().map((row) => row.classList.contains("wiki-tf-waits"));
+const note = () => wrap().querySelector(".wiki-ef-sources [role=status]")?.textContent ?? "";
+const KEY = "muninn.wiki.themeSources.v1";
+const stored = () => (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Record<string, string[]>>)[wiki];
+const store = (lists: Record<string, string[]>) => localStorage.setItem(KEY, JSON.stringify({ [wiki]: lists }));
+const src = (...names: string[]) => names.map((n) => `sources/${n}.md`);
 
 let wiki = "";
 const deps: EffortDeps = {
@@ -86,6 +95,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   globalThis.fetch = realFetch;
+  globalThis.setTimeout = bunSetTimeout;
   state.setWorkMapRunAt(null);
   for (const [key, desc] of saved) {
     if (desc) Object.defineProperty(globalThis, key, desc);
@@ -93,10 +103,14 @@ afterAll(() => {
   }
 });
 
+/** The page's timers of 35 seconds, for the test to end. */
+let late: (() => void)[] = [];
 let run = NOW - DAY;
 let wikis = 0;
 beforeEach(() => {
   asked = [];
+  late = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === 35_000 ? late.push(fn) : bunSetTimeout(fn, ms))) as unknown as typeof setTimeout;
   wiki = `demo-${wikis++}`; // its own storage and its own map
   document.body.innerHTML = '<div id="articleWrap"></div><div id="connBody"></div>';
 });
@@ -211,4 +225,116 @@ test("a source that came since the theme was last opened says New", async () => 
   wiki += "x";
   await open("kites", "kite-a", "kite-c");
   expect(marked()).toEqual(["Kite C"]);
+});
+
+test("facts go into the rows that stand: nothing is drawn again, and what is used stays", async () => {
+  await open("kites", "kite-a", "kite-b");
+  const before = [...wrap().querySelectorAll("*")];
+  const link = rows()[1]!.querySelector("a")!;
+  link.focus();
+  const said = factsOf(["kite-a", "kite-b"]);
+  said[1]!.found = "Tails < 6 m & a <b>wind</b> do.";
+  asked[0]!.answer(json({ sources: said }));
+  await settle();
+  expect(words()).toEqual(["Found in kite-a.", "Tails < 6 m & a <b>wind</b> do."]);
+  expect(before.filter((el) => !el.isConnected).map((el) => el.className)).toEqual([]);
+  expect(document.activeElement === link).toBe(true);
+});
+
+test("a row keeps room for its facts while they are on their way, and no longer when they fail", async () => {
+  await open("kites", "kite-a", "kite-b");
+  expect(waits()).toEqual([true, true]);
+  asked[0]!.answer(found("kite-a", "kite-b"));
+  await settle();
+  expect(waits()).toEqual([false, false]);
+  await refresh("kite-a", "kite-b", "kite-c");
+  expect(titles()[0]).toBe("Kite C");
+  expect(waits()).toEqual([true, false, false]);
+  asked[1]!.answer(json({}, 500));
+  await settle();
+  expect(waits()).toEqual([false, false, false]);
+});
+
+test("a first answer is used when a refresh was asked for meanwhile, whichever of them comes first", async () => {
+  for (const firstLast of [true, false]) {
+    wiki += "x";
+    asked = [];
+    await open("kites", "kite-a");
+    await refresh("kite-a", "kite-c");
+    const answers = [() => asked[1]!.answer(json({}, 500)), () => asked[0]!.answer(found("kite-a"))];
+    if (!firstLast) answers.reverse();
+    answers[0]!();
+    await settle();
+    expect(failed()).toBe(false);
+    expect(words()).toEqual(firstLast ? [] : ["Found in kite-a."]);
+    answers[1]!();
+    await settle();
+    expect(failed()).toBe(false);
+    expect(words()).toEqual(["Found in kite-a."]);
+  }
+});
+
+test("summaries that did not answer are told of, and asked for once more while the theme is open", async () => {
+  const standIn = (text: string, standIns: number) => json({ sources: factsOf(["kite-a", "kite-b"], text), standIns });
+  await open("kites", "kite-a", "kite-b");
+  asked[0]!.answer(standIn("Begins", 1));
+  await settle();
+  expect(note()).toBe("Some saved summaries did not answer. Those sources show how their page begins.");
+  expect([asked.length, late.length]).toEqual([1, 1]);
+  const shot = wrap().querySelector<HTMLElement>(".wiki-tf-shot")!;
+  shot.focus();
+  late[0]!();
+  expect(asked[1]!.url).toContain("&refresh=1");
+  asked[1]!.answer(standIn("Still begins", 1));
+  await settle();
+  expect(words()).toEqual(["Still begins kite-a.", "Still begins kite-b."]);
+  expect(note()).toContain("did not answer");
+  expect(late).toHaveLength(1); // once
+  expect(document.activeElement === shot).toBe(true);
+
+  await refresh("kite-a", "kite-b"); // the next map is a new question
+  asked[2]!.answer(standIn("Begins", 1));
+  await settle();
+  expect(late).toHaveLength(2);
+  late[1]!();
+  asked[3]!.answer(json({ sources: factsOf(["kite-a", "kite-b"]).map((fact) => ({ ...fact, slides: { ...slides, best: 5 } })), standIns: 0 }));
+  await settle();
+  expect(document.activeElement === wrap().querySelector('.wiki-tf-shot[data-second="5"]')).toBe(true); // another slide, in the same place
+  expect(note()).toBe("");
+  expect(words()).toEqual(["Found in kite-a.", "Found in kite-b."]);
+});
+
+test("a theme that was left, or has a newer question out, does not ask again", async () => {
+  const standIn = () => json({ sources: factsOf(["kite-a"]), standIns: 1 });
+  await open("kites", "kite-a");
+  asked[0]!.answer(standIn());
+  await settle();
+  await refresh("kite-a", "kite-c");
+  late[0]!();
+  expect(asked).toHaveLength(2);
+  asked[1]!.answer(standIn());
+  await settle();
+  await open("kites");
+  late[1]!();
+  expect(asked).toHaveLength(3); // the opening's own
+});
+
+test("the list of a theme is stored at each opening and at no repaint: a tab on an older map takes nothing back", async () => {
+  await open("kites", "kite-a", "kite-b");
+  expect(stored()).toEqual({ kites: src("kite-a", "kite-b") });
+  store({ tides: src("x"), kites: src("kite-c", "kite-a", "kite-b") }); // a newer tab
+  weeks("1 week").click();
+  expect(stored()).toEqual({ tides: src("x"), kites: src("kite-c", "kite-a", "kite-b") });
+  await open("kites");
+  expect(stored()).toEqual({ tides: src("x"), kites: src("kite-a", "kite-b", "kite-c") });
+});
+
+test("a source that comes while the theme stands open is New, and is not taken for seen until the theme is opened again", async () => {
+  await open("kites", "kite-a");
+  await refresh("kite-a", "kite-c");
+  expect(marked()).toEqual(["Kite C"]);
+  expect(stored()).toEqual({ kites: src("kite-a") });
+  await open("kites");
+  expect(marked()).toEqual(["Kite C"]);
+  expect(stored()).toEqual({ kites: src("kite-c", "kite-a") });
 });

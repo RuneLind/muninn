@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { newSources, THEME_SOURCES_KEY } from "./wiki-theme-seen.ts";
+import { openedSources, THEME_SOURCES_KEY } from "./wiki-theme-seen.ts";
 
 const store = (start: Record<string, string> = {}) => {
   const data = new Map(Object.entries(start));
@@ -7,15 +7,20 @@ const store = (start: Record<string, string> = {}) => {
 };
 type Store = ReturnType<typeof store>;
 let tabs = 0;
+/** Opens the theme, and gives the sources that are new. */
+const opened = (wiki: string, theme: string, sources: string[], disk: Pick<Store, "getItem" | "setItem"> | undefined, tab: Pick<Store, "getItem" | "setItem"> | undefined) => {
+  const before = openedSources({ wiki, theme, sources }, disk, tab);
+  return sources.filter((source) => !before.has(source));
+};
 /** Opens a theme; each test names its own wiki, since what storage cannot hold is kept in memory. */
 const opens = (wiki: string, disk: Pick<Store, "getItem" | "setItem"> | undefined, tab: Pick<Store, "getItem" | "setItem"> | undefined = store()) =>
-  (sources: string[], theme = "kites", themes = ["kites", "sails"]) => [...newSources({ wiki, theme, sources, themes: new Set(themes) }, disk, tab)];
+  (sources: string[], theme = "kites") => opened(wiki, theme, sources, disk, tab);
 /** A wiki's name for a new tab: the memory of another tab is not there. */
-const inNewTab = (disk: Store, sources: string[], theme = "kites", themes = ["kites", "sails"]) => {
+const inNewTab = (disk: Store, sources: string[], theme = "kites") => {
   const name = `tab-${tabs++}`;
   const own = JSON.parse(disk.data.get(THEME_SOURCES_KEY) ?? "{}") as Record<string, unknown>;
   const seen = store({ [THEME_SOURCES_KEY]: JSON.stringify({ [name]: own.w }) });
-  const found = [...newSources({ wiki: name, theme, sources, themes: new Set(themes) }, seen, store())];
+  const found = opened(name, theme, sources, seen, store());
   disk.data.set(THEME_SOURCES_KEY, JSON.stringify({ ...own, w: (JSON.parse(seen.data.get(THEME_SOURCES_KEY)!) as Record<string, unknown>)[name] }));
   return found;
 };
@@ -45,16 +50,30 @@ describe("sources that are new since the theme was last opened", () => {
     expect([...tab.data.values()]).toEqual(['["a"]']);
   });
 
-  test("a source that comes while the theme stands open the first time is marked", () => {
+  test("a source that came after the first opening of the tab is marked", () => {
     const open = opens("open-long", store());
     expect(open(["a"])).toEqual([]);
     expect(open(["a", "b"])).toEqual(["b"]);
   });
 
-  test("the lists of themes that left the map go, and other wikis keep theirs", () => {
-    const disk = store({ [THEME_SOURCES_KEY]: JSON.stringify({ gone: { kites: ["a"], old: ["x"] }, other: { old: ["y"] } }) });
-    opens("gone", disk)(["a"]);
-    expect(JSON.parse(disk.data.get(THEME_SOURCES_KEY)!)).toEqual({ gone: { kites: ["a"] }, other: { old: ["y"] } });
+  test("a tab on an older map takes nothing away: not a source it lacks, not another theme, not another wiki", () => {
+    const disk = store({ [THEME_SOURCES_KEY]: JSON.stringify({ older: { kites: ["c", "a"], late: ["x"] }, other: { old: ["y"] } }) });
+    expect(opens("older", disk)(["b", "a"])).toEqual(["b"]);
+    expect(JSON.parse(disk.data.get(THEME_SOURCES_KEY)!)).toEqual({ older: { late: ["x"], kites: ["b", "a", "c"] }, other: { old: ["y"] } });
+  });
+
+  test("the hundred themes opened last are kept, and of each its sources with 200 more", () => {
+    const names = Array.from({ length: 100 }, (_, i) => `t${i}`);
+    const disk = store({ [THEME_SOURCES_KEY]: JSON.stringify({ many: Object.fromEntries(names.map((n) => [n, ["a"]])) }) });
+    const open = opens("many", disk);
+    const kept = () => (JSON.parse(disk.data.get(THEME_SOURCES_KEY)!) as { many: Record<string, string[]> }).many;
+    open(["a"], "t0");
+    open(["a"], "next");
+    expect(Object.keys(kept())).toEqual([...names.slice(2), "t0", "next"]);
+    const old = Array.from({ length: 250 }, (_, i) => `s${i}`);
+    open(old, "next");
+    open(["b", "c"], "next");
+    expect(kept().next).toEqual(["b", "c", ...old.slice(0, 200)]);
   });
 
   test("storage that is missing, full, blocked or holds something else", () => {

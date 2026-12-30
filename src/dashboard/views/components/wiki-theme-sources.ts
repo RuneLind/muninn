@@ -1,21 +1,20 @@
 /**
- * The Sources section of the theme page: what each source found, a slide of its
- * video, how far back the list goes and which sources are new. Pure. The slide's
- * picture goes into its button afterwards (`wiki-theme-live.ts`).
+ * The Sources section of the theme page: how far back the list goes, which
+ * sources are new, and what a row gets when its facts come: what the source
+ * found and a slide of its video. Pure. `wiki-theme-live.ts` puts the facts into
+ * the rows that stand, so the section itself is the same with and without them.
  */
 import type { SourceFact } from "../../../wiki/work-map/theme-facts.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { addDays } from "../../../wiki/work-map/theme-digest.ts";
 import { escHtml as esc } from "./escape.ts";
+import { withFocusKeys } from "./wiki-effort-page.ts";
 
 export type WeeksBack = 1 | 2 | 3 | null;
 const WEEKS: readonly WeeksBack[] = [1, 2, 3, null];
 
 /** What the page knows of its sources beside the map. */
 export interface SourcesState {
-  facts: ReadonlyMap<string, SourceFact>;
-  /** The facts could not be loaded. */
-  failed: boolean;
   /** Null shows all. */
   weeks: WeeksBack;
   /** Not in the theme's list when it was last opened. */
@@ -30,9 +29,9 @@ export interface SourceRow {
   day: string | undefined;
 }
 
-const NOTHING_YET: SourcesState = { facts: new Map(), failed: false, weeks: null, fresh: new Set() };
+const NOTHING_YET: SourcesState = { weeks: null, fresh: new Set() };
 
-export function sourcesSectionHtml(rows: readonly SourceRow[], now: number, { facts, failed, weeks, fresh }: SourcesState = NOTHING_YET): string {
+export function sourcesSectionHtml(rows: readonly SourceRow[], now: number, { weeks, fresh }: SourcesState = NOTHING_YET): string {
   const within = (n: WeeksBack) => (n === null ? rows : rows.filter(({ day }) => day !== undefined && day > addDays(osloDay(now), -7 * n)));
   const choose = within(1).length < rows.length;
   const shown = within(weeks);
@@ -40,8 +39,7 @@ export function sourcesSectionHtml(rows: readonly SourceRow[], now: number, { fa
   return (
     '<section class="wiki-ef-section wiki-ef-sources wiki-tf"><div class="wiki-tf-head">' +
     `<h2 class="wiki-ef-h">Sources <span class="wiki-ef-count">${shown.length}</span></h2>${choose ? weeksHtml(weeks) : ""}</div>` +
-    (failed ? '<p class="wiki-tf-note" role="status">What each source found could not be loaded.</p>' : "") +
-    (shown.length ? `<ol class="wiki-ef-pages">${shown.map((row) => rowHtml(row, facts.get(row.relPath), fresh.has(row.relPath))).join("")}</ol>` : "") +
+    (shown.length ? `<ol class="wiki-ef-pages">${shown.map((row) => rowHtml(row, fresh.has(row.relPath))).join("")}</ol>` : "") +
     (hidden ? `<p class="wiki-tf-note wiki-tf-hidden">${hiddenText(hidden, rows.filter(({ day }) => day === undefined).length)}</p>` : "") +
     "</section>"
   );
@@ -60,19 +58,26 @@ function hiddenText(hidden: number, undated: number): string {
   return `${older} older ${older === 1 ? "source" : "sources"}${undated ? ` and ${undated} without a date` : ""} not shown.`;
 }
 
-function rowHtml({ relPath, title, href, day }: SourceRow, fact: SourceFact | undefined, fresh: boolean): string {
-  const slides = fact?.slides;
+function rowHtml({ relPath, title, href, day }: SourceRow, fresh: boolean): string {
   return (
     `<li class="wiki-ef-page wiki-tf-row" style="--ef-depth:0" data-depth="0"${day ? ` data-created="${esc(day)}"` : ""}><div class="wiki-tf-text">` +
     `<div class="wiki-tf-name"><a class="wiki-ef-plink" href="${esc(href)}" data-relpath="${esc(relPath)}">${esc(title)}</a>` +
-    `<span class="wiki-ef-meta">${esc(day ?? "no date")}</span>${fresh ? '<span class="wiki-tf-new">New</span>' : ""}</div>` +
-    (fact?.found ? `<p class="wiki-tf-found">${esc(fact.found)}</p>` : "") +
-    "</div>" +
-    (slides
-      ? `<button type="button" class="wiki-tf-shot" data-fk="${esc(relPath)}" data-src="${esc(slides.src)}" data-id="${esc(slides.id)}" data-second="${slides.best}" data-seconds="${slides.seconds.join(",")}" data-title="${esc(title)}" aria-haspopup="dialog" aria-label="Slides from ${esc(title)}"></button>`
-      : "") +
-    "</li>"
+    `<span class="wiki-ef-meta">${esc(day ?? "no date")}</span>${fresh ? '<span class="wiki-tf-new">New</span>' : ""}</div></div></li>`
   );
+}
+
+/** The slide beside a source: a button, empty until its picture is put in. */
+export function shotHtml({ relPath, title }: Pick<SourceRow, "relPath" | "title">, slides: NonNullable<SourceFact["slides"]>): string {
+  return withFocusKeys(
+    `<button type="button" class="wiki-tf-shot" data-fk="${esc(relPath)}" data-src="${esc(slides.src)}" data-id="${esc(slides.id)}" data-second="${slides.best}" data-seconds="${slides.seconds.join(",")}" data-title="${esc(title)}" aria-haspopup="dialog" aria-label="Slides from ${esc(title)}"></button>`,
+    "a",
+  );
+}
+
+/** The line under the heading when not all came, or "". */
+export function notCameText({ failed, standIns }: { failed: boolean; standIns: number }): string {
+  if (failed) return "What each source found could not be loaded.";
+  return standIns ? "Some saved summaries did not answer. Those sources show how their page begins." : "";
 }
 
 export function themeSourcesStyles(): string {
@@ -88,6 +93,8 @@ export function themeSourcesStyles(): string {
     .wiki-tf-note { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
     .wiki-tf-hidden { margin: 0; padding-top: 10px; border-top: 1px solid var(--border-primary); }
     .wiki-tf-row { flex-wrap: nowrap; align-items: flex-start; gap: 20px; padding-block: 12px; font-size: 14px; }
+    /* Room for three lines of words, what most sources take. */
+    .wiki-tf-waits { padding-bottom: calc(16px + 3 * 1.55 * 14px); }
     .wiki-tf-text { flex: 1; min-width: 0; }
     .wiki-tf-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; line-height: 1.45; }
     .wiki-tf-name > .wiki-ef-plink { min-width: 0; font-weight: 600; }
@@ -99,6 +106,7 @@ export function themeSourcesStyles(): string {
       /* The words below the title and the slide, over the whole width. */
       .wiki-tf-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 12px; }
       .wiki-tf-row:has(.wiki-tf-shot) { grid-template-columns: minmax(0, 1fr) 96px; }
+      .wiki-tf-waits { padding-bottom: calc(18px + 5 * 1.55 * 14px); }
       .wiki-tf-text { display: contents; }
       .wiki-tf-found { grid-area: 2 / 1 / auto / -1; margin: 0; }
       .wiki-tf-shot { width: 96px; }
