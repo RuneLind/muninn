@@ -31,7 +31,7 @@ export function wikiReadingStyles(): string {
     ${a} :not(pre) > code { font-size: .84em; }
     ${a} > :is(ul, ol) > li { margin-block: .35em; }
     /* A path's stops share the width, so larger names would break inside a word. */
-    ${a} .${PC_CLASS} { font-size: 14px; }
+    ${a} .${PC_CLASS} { font-size: 13.5px; }
     /* The larger of the two margins would win: the first task stays near the box. */
     ${a} .tldr:has(+ .next-moves) { margin-bottom: 1rem; }
     ${a} .tldr + .next-moves { margin-top: 0; }
