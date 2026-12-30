@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
+import { loggedOn } from "../../test/logged.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { createSourceFacts, type SourceFactsDeps } from "./theme-facts.ts";
 
@@ -85,12 +86,81 @@ describe("what each source found", () => {
     expect((await ask())[0]!.from).toBe("takeaway");
   });
 
-  test("a document huginn no longer has is an answer: it is asked for once", async () => {
-    let asked = 0;
-    const { ask } = setup({ "b.md": PLAIN }, { document: async () => { asked++; throw new KnowledgeApiError("API returned 404", 502, 404); } });
-    await ask();
+  test("a page whose saved document is not known yet is looked up again: its opening is not kept", async () => {
+    const docs = new Map<string, { collection: string; docId: string }>();
+    const { ask } = setup({ "b.md": PLAIN }, { savedDocs: async () => docs });
     expect((await ask())[0]!.from).toBe("opening");
-    expect(asked).toBe(1);
+    docs.set("b.md", { collection: "talks", docId: "b.md" });
+    expect((await ask())[0]).toMatchObject({ found: TOLD, from: "takeaway" });
+  });
+
+  test("the same for a summary that has no takeaway yet", async () => {
+    let summary = { text: "# Title\n\nBody.\n" };
+    const { ask } = setup({ "b.md": PLAIN }, { document: async () => summary });
+    expect((await ask())[0]).toMatchObject({ found: OPENS, from: "opening" });
+    summary = saved(TOLD);
+    expect((await ask())[0]!.from).toBe("takeaway");
+  });
+
+  test.each(["Collection 'talks' not found", "Document 'b.md' not found"])("after a 404 with «%s» huginn is asked again", async (detail) => {
+    let gone = true;
+    const { ask } = setup({ "b.md": PLAIN }, { document: async () => { if (gone) throw new KnowledgeApiError("API returned 404", 502, 404, detail); return saved(TOLD); } });
+    expect((await ask())[0]!.from).toBe("opening");
+    gone = false;
+    expect((await ask())[0]!.from).toBe("takeaway");
+  });
+
+  test("the log tells of a collection that is not loaded, not of a document that is gone", async () => {
+    const logged = (detail: string) => loggedOn("default", async () => void (await setup({ "b.md": PLAIN }, { document: async () => { throw new KnowledgeApiError("API returned 404", 502, 404, detail); } }).ask()));
+    expect(await logged("Collection 'talks' not found")).toContain("1 saved summaries of garden did not come");
+    expect(await logged("Document 'b.md' not found")).not.toContain("did not come");
+  });
+
+  describe("with a clock", () => {
+    let clock = 0;
+    const now = () => clock;
+
+    test("a takeaway is kept for ten minutes, a verdict until its page changes", async () => {
+      let takeaway = TOLD;
+      const asked: string[] = [];
+      const { ask, root } = setup({ "a.md": WITH_VERDICT, "b.md": PLAIN }, { now, document: async ({ docId }) => (asked.push(docId), saved(takeaway)) });
+      await ask();
+      takeaway = "The summary was corrected: fly late in the day, not early.";
+      const { mtime } = statSync(join(root, "a.md"));
+      put(root, { "a.md": PLAIN });
+      utimesSync(join(root, "a.md"), mtime, mtime);
+      clock += 10 * 60_000 - 1;
+      expect((await ask()).map((f) => f.found)).toEqual([SAID, TOLD]);
+      clock += 1;
+      expect((await ask()).map((f) => f.found)).toEqual([SAID, takeaway]);
+      expect(asked).toEqual(["b.md", "b.md"]);
+    });
+
+    test("when huginn hangs it is left alone for 30 seconds, and what is known still stands", async () => {
+      let hangs = false;
+      let asked = 0;
+      let lookedUp = 0;
+      const { ask } = setup({ "a.md": PLAIN, "b.md": PLAIN }, { now, savedDocs: async () => (lookedUp++, new Map(["a.md", "b.md"].map((docId) => [docId, { collection: "talks", docId }]))), document: async () => (asked++, hangs ? new Promise((resolve) => hung.push(() => resolve({}))) : saved(TOLD)) });
+      await ask(["a.md"]);
+      hangs = true;
+      const from = async () => (await ask()).map((f) => f.from);
+      expect(await from()).toEqual(["takeaway", "opening"]);
+      expect(asked).toBe(2);
+      hangs = false;
+      clock += 30_000 - 1;
+      expect(await from()).toEqual(["takeaway", "opening"]);
+      expect([asked, lookedUp]).toEqual([2, 2]);
+      clock += 1;
+      expect(await from()).toEqual(["takeaway", "takeaway"]);
+    });
+
+    test("an error that comes at once is no reason to wait", async () => {
+      let asked = 0;
+      const { ask } = setup({ "b.md": PLAIN }, { now, document: async () => { asked++; throw new KnowledgeApiError("Knowledge API unreachable", 503); } });
+      await ask();
+      await ask();
+      expect(asked).toBe(2);
+    });
   });
 
   test("one limit for all of them, however many hang, and never more than six at once", async () => {

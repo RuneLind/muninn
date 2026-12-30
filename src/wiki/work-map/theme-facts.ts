@@ -25,6 +25,8 @@ const log = getLog("wiki", "theme-facts");
 /** For all the saved summaries of one answer together. */
 const WAIT_MS = 1_500;
 const AT_ONCE = 6;
+const TAKEAWAY_KEPT_MS = 10 * 60_000;
+const PAUSE_MS = 30_000;
 
 export interface SourceFact {
   relPath: string;
@@ -45,6 +47,7 @@ export interface SourceFactsDeps {
   savedDocs: (bot: string) => Promise<ReadonlyMap<string, SavedDoc>>;
   document: (doc: SavedDoc, timeoutMs: number) => Promise<SavedDocument>;
   waitMs?: number;
+  now?: () => number;
 }
 
 export function sourceFactsDeps(knowledgeApiUrl: string): SourceFactsDeps {
@@ -62,12 +65,16 @@ type Page = Pick<WikiPageMeta, "relPath" | "url">;
 
 /**
  * Returns the function that answers for these pages of a wiki. `framesRoot` is
- * null for a viewer who may not see slides. What a page found is kept in memory
- * until its file changes, but never an opening that only stands in for a saved
- * summary that did not come.
+ * null for a viewer who may not see slides.
+ *
+ * Kept in memory for the page as it is now: a verdict, and for ten minutes a
+ * takeaway. An opening is never kept. When huginn does not answer in time, it
+ * is not asked again for 30 seconds, and what is known answers.
  */
 export function createSourceFacts(deps: SourceFactsDeps) {
-  const known = new Map<string, { mtimeMs: number; finding: Finding | null }>();
+  const now = deps.now ?? Date.now;
+  const known = new Map<string, { mtimeMs: number; until: number; finding: Finding }>();
+  let pausedUntil = -Infinity;
 
   return async (wiki: Pick<WikiRegistryEntry, "name" | "root" | "source">, pages: readonly Page[], framesRoot: string | null): Promise<SourceFact[]> => {
     const waiting: { path: string; mtimeMs: number; text: string; relPath: string }[] = [];
@@ -76,48 +83,51 @@ export function createSourceFacts(deps: SourceFactsDeps) {
       const path = join(wiki.root, relPath);
       const mtimeMs = (await stat(path).catch(() => null))?.mtimeMs;
       const kept = known.get(path);
-      if (mtimeMs !== undefined && kept?.mtimeMs === mtimeMs) return void findings.set(relPath, kept.finding);
+      if (kept && kept.mtimeMs === mtimeMs && now() < kept.until) return void findings.set(relPath, kept.finding);
       const text = mtimeMs === undefined ? null : await readPage(path).catch(() => null);
       if (mtimeMs === undefined || text === null) return;
       const verdict = verdictOf(text);
       findings.set(relPath, verdict ?? findingWithout(text, null));
-      if (verdict) known.set(path, { mtimeMs, finding: verdict });
+      if (verdict) known.set(path, { mtimeMs, until: Infinity, finding: verdict });
       else waiting.push({ path, mtimeMs, text, relPath });
     };
 
+    const paused = () => now() < pausedUntil;
     const askSaved = async () => {
-      if (waiting.length === 0) return;
+      // Only a bot's own wiki has pages written from saved documents.
+      if (waiting.length === 0 || wiki.source !== "bot" || paused()) return;
       const until = performance.now() + (deps.waitMs ?? WAIT_MS);
       const left = () => Math.max(1, until - performance.now());
-      // Only a bot's own wiki has pages written from saved documents.
-      const docs = wiki.source === "bot" ? await inTime(deps.savedDocs(wiki.name), left()) : new Map<string, SavedDoc>();
+      const docs = await inTime(deps.savedDocs(wiki.name), left());
       const queue = waiting.values();
       let missed = 0;
-      let over = false;
       let why: unknown;
       const work = async () => {
         for (const { path, mtimeMs, text, relPath } of queue) {
           const doc = docs.get(relPath);
+          if (!doc) continue;
+          if (paused()) {
+            missed++;
+            continue;
+          }
           try {
-            if (doc && over) {
-              missed++;
-              continue;
-            }
-            const saved = doc ? await inTime(deps.document(doc, left()), left()).catch(goneIsEmpty) : null;
-            const takeaway = typeof saved?.text === "string" ? (splitClosingTakeaway(saved.text)?.takeaway ?? null) : null;
-            const finding = findingWithout(text, takeaway);
+            const saved = await inTime(deps.document(doc, left()), left());
+            const takeaway = typeof saved?.text === "string" ? splitClosingTakeaway(saved.text)?.takeaway : null;
+            const finding = takeaway ? findingWithout(text, takeaway) : null;
+            if (finding?.from !== "takeaway") continue;
             findings.set(relPath, finding);
-            known.set(path, { mtimeMs, finding });
+            known.set(path, { mtimeMs, until: now() + TAKEAWAY_KEPT_MS, finding });
           } catch (err) {
+            if (isGone(err)) continue;
             missed++;
             why ??= err;
             // One late answer means that the time for all of them is gone.
-            over ||= (err as { code?: unknown }).code === "late";
+            if ((err as { code?: unknown }).code === "late") pausedUntil = now() + PAUSE_MS;
           }
         }
       };
       await Promise.all(Array.from({ length: AT_ONCE }, work));
-      if (missed > 0) log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: loggedError(why) });
+      if (why !== undefined) log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: loggedError(why) });
     };
 
     const [slides] = await Promise.all([
@@ -133,11 +143,9 @@ export function createSourceFacts(deps: SourceFactsDeps) {
   };
 }
 
-/** A document that huginn does not have is an answer; any other error is not. */
-function goneIsEmpty(err: unknown): SavedDocument {
-  if (err instanceof KnowledgeApiError && err.upstreamStatus === 404) return {};
-  throw err;
-}
+/** huginn does not have the document. Its other 404 is for a collection that is not loaded. */
+const isGone = (err: unknown): boolean =>
+  err instanceof KnowledgeApiError && err.upstreamStatus === 404 && err.upstreamDetail?.startsWith("Document ") === true;
 
 /** Every kept slide of the page's video. Without text on any, the first stands for the best. */
 async function slidesOf(url: string | undefined, root: string): Promise<SourceFact["slides"] | null> {
