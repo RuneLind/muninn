@@ -25,7 +25,8 @@
  *  - `GET /api/wiki/work-map/checks?wiki=` is the card's GitHub check
  *    (`work-map/gh-check.ts`). It spawns `gh`, so it is on `SIDE_EFFECTING_GETS`.
  *  - `GET /api/wiki/theme-facts?wiki=&id=[&refresh=1]` tells what each source of
- *    a theme found, with the slides kept of its video (`work-map/theme-facts.ts`).
+ *    a theme found, with the slides kept of its video (`work-map/theme-facts.ts`),
+ *    and how many show their opening because the saved summary did not come.
  *    A page that is open and asks again says `refresh=1`, so that one opening is
  *    one log line. Reads only.
  *  - `GET /api/wiki/areas?wiki=` serves an `areas` map (plan
@@ -112,7 +113,7 @@ export function registerWikiWorkMapRoutes(
     const theme = index && stored?.kind === "themes" ? joinWorkMap(stored.map, index.pages, deps.now()).efforts.find((e) => e.id === id) : null;
     if (!theme) return c.json({ error: "no such theme in this wiki" }, 404);
     if (c.req.query("refresh") !== "1") log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
-    return c.json({ sources: await sourceFacts(entry, theme.pages.map((p) => p.page), slidesShown(c, tools) ? framesRoot : null) });
+    return c.json(await sourceFacts(entry, theme.pages.map((p) => p.page), slidesShown(c, tools) ? framesRoot : null));
   });
 
   app.get("/api/wiki/work-map", async (c) => {

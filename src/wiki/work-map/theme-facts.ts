@@ -37,6 +37,12 @@ export interface SourceFact {
   slides?: PageSlides & { best: number };
 }
 
+export interface SourceFacts {
+  sources: SourceFact[];
+  /** How many openings stand in for a saved summary that did not come. A page without a saved summary is not one. */
+  standIns: number;
+}
+
 export interface SavedDoc {
   collection: string;
   docId: string;
@@ -74,9 +80,11 @@ type Page = Pick<WikiPageMeta, "relPath" | "url">;
 export function createSourceFacts(deps: SourceFactsDeps) {
   const now = deps.now ?? Date.now;
   const known = new Map<string, { mtimeMs: number; until: number; finding: Finding }>();
+  /** The last lookup of each wiki's saved documents: while huginn is left alone, it tells which pages miss theirs. */
+  const lookedUp = new Map<string, ReadonlyMap<string, SavedDoc>>();
   let pausedUntil = -Infinity;
 
-  return async (wiki: Pick<WikiRegistryEntry, "name" | "root" | "source">, pages: readonly Page[], framesRoot: string | null): Promise<SourceFact[]> => {
+  return async (wiki: Pick<WikiRegistryEntry, "name" | "root" | "source">, pages: readonly Page[], framesRoot: string | null): Promise<SourceFacts> => {
     const waiting: { path: string; mtimeMs: number; text: string; relPath: string }[] = [];
     const findings = new Map<string, Finding | null>();
     const read = async ({ relPath }: Page) => {
@@ -93,14 +101,15 @@ export function createSourceFacts(deps: SourceFactsDeps) {
     };
 
     const paused = () => now() < pausedUntil;
+    let missed = 0;
     const askSaved = async () => {
       // Only a bot's own wiki has pages written from saved documents.
-      if (waiting.length === 0 || wiki.source !== "bot" || paused()) return;
+      if (waiting.length === 0 || wiki.source !== "bot") return;
       const until = performance.now() + (deps.waitMs ?? WAIT_MS);
       const left = () => Math.max(1, until - performance.now());
-      const docs = await inTime(deps.savedDocs(wiki.name), left());
+      const docs = (paused() && lookedUp.get(wiki.name)) || (await inTime(deps.savedDocs(wiki.name), left()));
+      lookedUp.set(wiki.name, docs);
       const queue = waiting.values();
-      let missed = 0;
       let why: unknown;
       const work = async () => {
         for (const { path, mtimeMs, text, relPath } of queue) {
@@ -136,10 +145,11 @@ export function createSourceFacts(deps: SourceFactsDeps) {
         .then(askSaved)
         .catch((err) => log.warn("The saved summaries of {wiki} could not be looked up: {error}", { wiki: wiki.name, error: loggedError(err) })),
     ]);
-    return pages.map(({ relPath }, i) => {
+    const sources = pages.map(({ relPath }, i) => {
       const finding = findings.get(relPath);
       return { relPath, found: finding?.text ?? null, from: finding?.from ?? null, ...(slides[i] ? { slides: slides[i] } : {}) };
     });
+    return { sources, standIns: missed };
   };
 }
 

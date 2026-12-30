@@ -33,8 +33,9 @@ function setup(files: Record<string, string>, over: Partial<SourceFactsDeps> = {
     waitMs: 60,
     ...over,
   });
-  const ask = (rels = Object.keys(files), source: "bot" | "extra" = "bot") => facts({ name: "garden", root, source }, rels.map((relPath) => ({ relPath })), null);
-  return { root, asked, ask, facts };
+  const answer = (rels = Object.keys(files), source: "bot" | "extra" = "bot") => facts({ name: "garden", root, source }, rels.map((relPath) => ({ relPath })), null);
+  const ask = async (...of: Parameters<typeof answer>) => (await answer(...of)).sources;
+  return { root, asked, ask, answer, facts };
 }
 const PLAIN = `---\ntitle: P\n---\n\n${OPENS}\n`;
 const WITH_VERDICT = `${PLAIN}\n<Verdict>\n${SAID}\n</Verdict>\n`;
@@ -116,6 +117,22 @@ describe("what each source found", () => {
     expect(await logged("Document 'b.md' not found")).not.toContain("did not come");
   });
 
+  test("the answer counts the openings that stand in for a summary that did not come, and no page that has none", async () => {
+    const files = { "a.md": WITH_VERDICT, "b.md": PLAIN, "c.md": PLAIN, "gone.md": PLAIN, "none.md": PLAIN };
+    const docs = new Map(["a.md", "b.md", "c.md", "gone.md"].map((docId) => [docId, { collection: "talks", docId }]));
+    let down = true;
+    const document: SourceFactsDeps["document"] = async ({ docId }) => {
+      if (docId === "gone.md") throw new KnowledgeApiError("API returned 404", 502, 404, "Document 'gone.md' not found");
+      if (down && docId === "b.md") throw new KnowledgeApiError("Knowledge API unreachable", 503);
+      return docId === "c.md" ? { text: "# Title\n\nBody.\n" } : saved(TOLD);
+    };
+    const { answer } = setup(files, { savedDocs: async () => docs, document });
+    const { standIns, sources } = await answer();
+    expect([standIns, sources.map((s) => s.from)]).toEqual([1, ["verdict", "opening", "opening", "opening", "opening"]]);
+    down = false;
+    expect((await answer()).standIns).toBe(0);
+  });
+
   describe("with a clock", () => {
     let clock = 0;
     const now = () => clock;
@@ -140,12 +157,13 @@ describe("what each source found", () => {
       let hangs = false;
       let asked = 0;
       let lookedUp = 0;
-      const { ask } = setup({ "a.md": PLAIN, "b.md": PLAIN }, { now, savedDocs: async () => (lookedUp++, new Map(["a.md", "b.md"].map((docId) => [docId, { collection: "talks", docId }]))), document: async () => (asked++, hangs ? new Promise((resolve) => hung.push(() => resolve({}))) : saved(TOLD)) });
+      const { ask, answer } = setup({ "a.md": PLAIN, "b.md": PLAIN }, { now, savedDocs: async () => (lookedUp++, new Map(["a.md", "b.md"].map((docId) => [docId, { collection: "talks", docId }]))), document: async () => (asked++, hangs ? new Promise((resolve) => hung.push(() => resolve({}))) : saved(TOLD)) });
       await ask(["a.md"]);
       hangs = true;
       const from = async () => (await ask()).map((f) => f.from);
       expect(await from()).toEqual(["takeaway", "opening"]);
       expect(asked).toBe(2);
+      expect((await answer()).standIns).toBe(1); // also while it is left alone
       hangs = false;
       clock += 30_000 - 1;
       expect(await from()).toEqual(["takeaway", "opening"]);
@@ -190,7 +208,7 @@ describe("the slides beside it", () => {
   }
   const slidesOf = async (framesRoot: string | null, address = url) => {
     const { facts, root } = setup({ "a.md": WITH_VERDICT });
-    return (await facts({ name: "garden", root, source: "bot" }, [{ relPath: "a.md", url: address }], framesRoot))[0]!.slides;
+    return (await facts({ name: "garden", root, source: "bot" }, [{ relPath: "a.md", url: address }], framesRoot)).sources[0]!.slides;
   };
 
   test("every kept second, and the slide that says the most", async () => {

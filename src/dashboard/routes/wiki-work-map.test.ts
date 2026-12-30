@@ -451,6 +451,7 @@ describe("GET /api/wiki/theme-facts", () => {
         { relPath: "sources/one.md", found: SAID, from: "verdict", slides: { src: "youtube", id: VIDEO, seconds: [7, 30], best: 7 } },
         { relPath: "sources/two.md", found: SAID, from: "verdict" },
       ],
+      standIns: 0,
     });
   });
 
