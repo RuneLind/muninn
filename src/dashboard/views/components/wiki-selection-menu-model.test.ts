@@ -25,6 +25,7 @@ import {
   whereElseHtml,
   type SelMenuInput,
 } from "./wiki-selection-menu-model.ts";
+import { renderWikiHtml } from "../../../wiki/render.ts";
 import type { MentionsBody } from "../../../wiki/mentions.ts";
 
 const input = (over: Partial<SelMenuInput>): SelMenuInput => ({ text: "The pier opens at six.", explainer: false, mentions: true, follow: false, keys: [], ...over });
@@ -68,6 +69,17 @@ describe("Discuss v3 P1: the handoff item, Explain's tooltip and the who box", (
 // #948 deleted the only test that held this card's escapes (architecture
 // review 2026-12-07, F2). Commit subjects, log.md lines and the key are
 // repository and wiki text; the card reaches the DOM by `innerHTML`.
+test("a card about text in a table goes under the box the table slides in, not into it", () => {
+  const { document } = new Window();
+  document.body.innerHTML = `<div class="wiki-article">${renderWikiHtml("| Pier | Opens |\n|---|---|\n| North | six |\n\nThe text after.", () => undefined, { readerShapes: true, views: true })}</div>`;
+  const article = document.querySelector(".wiki-article")!;
+  const range = document.createRange();
+  range.selectNodeContents(document.querySelector("td")!);
+  const at = inlineCardAnchor(range as never, article as never);
+  expect((at.parent as Element).className).toBe("wiki-article");
+  expect((at.before?.previousSibling as Element | undefined)?.className).toBe("table-box");
+});
+
 describe("the History card escapes what the repository and the wiki wrote", () => {
   const hostile = body({
     key: "<img src=x onerror=alert(1)>",

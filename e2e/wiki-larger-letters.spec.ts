@@ -155,16 +155,30 @@ test("All keeps its letters and its width, and so does the chat's source panel",
   expect(await as(p.frame({ name: "panel" })!)).toEqual(["14px", "22px", 0]);
 });
 
+const exported = (out: string, lens: string) =>
+  new Promise<number | null>((done) => {
+    spawn("bun", ["scripts/wiki-export-html.ts", WIKI, "plans/path.mdx", out, "--base", BASE, "--lens", lens], { cwd: REPO_ROOT, stdio: "ignore" }).on("exit", done);
+  });
+
 test("an exported page has the same letters and edge", async ({ browser }) => {
   test.setTimeout(90_000);
   const out = test.info().outputPath("path.html");
-  const code = await new Promise<number | null>((done) => {
-    spawn("bun", ["scripts/wiki-export-html.ts", WIKI, "plans/path.mdx", out, "--base", BASE, "--lens", "overview"], { cwd: REPO_ROOT, stdio: "ignore" }).on("exit", done);
-  });
+  const code = await exported(out, "overview");
   expect(code).toBe(0);
   const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await p.goto(pathToFileURL(out).href);
   const m = await measure(p);
-  expect(m).toMatchObject({ size: "17.5px", otherEdge: [], sideways: 0, width: 672 });
+  expect(m).toMatchObject({ size: "17.5px", otherEdge: [], sideways: 0, width: 694 });
+  await p.close();
+});
+
+test("in an exported page shown in All, a wide table can be slid to its last column", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const out = test.info().outputPath("all.html");
+  expect(await exported(out, "all")).toBe(0);
+  const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await p.goto(pathToFileURL(out).href);
+  const box = p.locator(".wiki-article.lens-all > .table-box");
+  expect(await box.evaluate((e) => ((e.scrollLeft = 9999), Math.round(e.querySelector("th:last-child")!.getBoundingClientRect().right - e.getBoundingClientRect().right)))).toBeLessThanOrEqual(0);
   await p.close();
 });

@@ -661,6 +661,8 @@ body { background: var(--bg-page); }
 .export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; }
 /* The table's own 12px margin (reader rule .wiki-article table) moves to its scroll box. */
 .export-scroll { overflow-x: auto; margin: 12px 0; }
+/* The reader slides these in Overview alone; in All its pane slides, and here nothing would. */
+.table-box { overflow-x: auto; }
 .export-scroll > table { margin: 0 !important; }
 .diagram:fullscreen { background: var(--bg-panel); overflow: auto; padding: 24px; }
 @media (max-width: 720px) {

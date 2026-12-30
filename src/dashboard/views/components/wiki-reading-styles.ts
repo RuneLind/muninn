@@ -19,8 +19,9 @@ export function wikiReadingStyles(): string {
   const head = `${reader} .wiki-article-head:has(~ ${overview})`;
   const serif = `ui-serif, "New York", Georgia, "Times New Roman", serif`;
   return `
-    /* 42rem holds about 80 letters of body text. */
-    ${a}, ${head} { max-width: 42rem; margin-inline: auto; }
+    /* About 82 letters of body text, and as wide as the column is at 1440, which <Story> drawings are made for (662px and their
+       boxes). In px as the letters are, so a larger root size does not make the lines longer. */
+    ${a}, ${head} { max-width: 694px; margin-inline: auto; }
     ${head} h1 { font: 700 clamp(23px, 1.2rem + .5vw, 27px)/1.2 ${serif}; letter-spacing: -.012em; text-wrap: balance; }
     ${a} { font-size: 17.5px; line-height: 1.62; }
     ${a} :is(h2, h3) { font-family: ${serif}; font-size: 24px; line-height: 1.25; }
