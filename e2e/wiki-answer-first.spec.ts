@@ -290,7 +290,7 @@ const laneState = (p: Page) =>
   );
 
 test.describe("the first screen at 1500 × 950 in Overview", () => {
-  test("«Oppfølging» sits directly under the summary box: the lane within 60 px of it and 500 px of the top", async ({ page: p }) => {
+  test("«Oppfølging» sits directly under the summary box: the lane within 60 px of it and 520 px of the top", async ({ page: p }) => {
     await open(p);
     const order = await topLevel(p);
     expect(order.slice(0, 2)).toEqual(["tldr", "next-moves"]);
@@ -300,7 +300,8 @@ test.describe("the first screen at 1500 × 950 in Overview", () => {
     expect(r.lanesY).not.toBeNull();
     expect(r.summaryToLane!).toBeGreaterThanOrEqual(0);
     expect(r.summaryToLane!).toBeLessThanOrEqual(60);
-    expect(r.lanesY!).toBeLessThanOrEqual(500);
+    // 500 until Overview got larger letters (D4 of the plan for a page made for reading); the runner measured 507.
+    expect(r.lanesY!).toBeLessThanOrEqual(520);
     expect(r.above, r.items.join(" | ")).toBeLessThanOrEqual(10);
   });
 });

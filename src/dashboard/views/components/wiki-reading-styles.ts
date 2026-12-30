@@ -10,6 +10,7 @@
  */
 import { PC_CLASS } from "../../../format/page-chain.ts";
 import { LENS_CLASS_PREFIX } from "../../../format/reader-lens.ts";
+import { CODE_REF_CLASS } from "../../../wiki/code-refs.ts";
 import { WIKI_PANEL_CLASS } from "./wiki-panel-mode.ts";
 
 export function wikiReadingStyles(): string {
@@ -23,13 +24,16 @@ export function wikiReadingStyles(): string {
        boxes). In px as the letters are, so a larger root size does not make the lines longer. */
     ${a}, ${head} { max-width: 694px; margin-inline: auto; }
     ${head} h1 { font: 700 clamp(23px, 1.2rem + .5vw, 27px)/1.2 ${serif}; letter-spacing: -.012em; text-wrap: balance; }
-    ${a} { font-size: 17.5px; line-height: 1.62; }
+    /* A long path or address breaks: the narrower column would else slide with it. */
+    ${a} { font-size: 17.5px; line-height: 1.62; overflow-wrap: break-word; }
     ${a} :is(h2, h3) { font-family: ${serif}; font-size: 24px; line-height: 1.25; }
     ${a} > :is(h1, h2, h3) { font: 700 24px/1.25 ${serif}; margin: 1.6em 0 .5em; text-wrap: balance; }
     ${a} :is(h4, h5) { font: 700 19px/1.3 ${serif}; margin: 1.3em 0 .4em; }
     ${a} .tldr { font-size: 17px; line-height: 1.6; }
     ${a} table { font-size: 14.5px; line-height: 1.5; }
-    ${a} :not(pre) > code { font-size: .84em; }
+    ${a} code:not(pre code, .${CODE_REF_CLASS}) { font-size: .84em; }
+    /* Its letters keep their size, so its lines keep their distance. */
+    ${a} pre { font-size: 14px; }
     ${a} > :is(ul, ol) > li { margin-block: .35em; }
     /* A path's stops share the width, so larger names would break inside a word. */
     ${a} .${PC_CLASS} { font-size: 13.5px; }

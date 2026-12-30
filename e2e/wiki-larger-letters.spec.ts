@@ -39,12 +39,13 @@ const plan = (title: string, long: string) => [
   '<Chart kind="bars" value="Metres">', "", "| Stage | Metres |", "|---|---:|", "| Stage 1 | 800 |", "| Stage 2 | 1200 |", "", "</Chart>", "",
   "<NextMoves>", "", '<Lane kind="you">', "", "1. Order the signs for stage 2.", "2. Measure the width at the bridge.", "", "</Lane>", "", "</NextMoves>", "",
   '<PageChain title="The path, oldest first">', "", ...["Preparations", "Neighbours", "Construction", "Environment", "Signs", "Lights", "Opening"].map((n, i) => `${i + 1}. [[plans/${i ? "short" : "path"}|${n}, 0${i + 1}.10]]`), "", "</PageChain>", "",
-  "- A point about the signs. " + long.repeat(2), "- A short point.", "",
+  "- A point about the signs. " + long.repeat(2), "- A short point.", "- The log is `river_log` in " + "riverbed/measurements/".repeat(6) + "log.", "- The limit stands in `src/river/bridge-level.ts:123`.", "",
+  "The level is read by `river_level` each hour.", "",
   ...WIDE, "",
   '<Fold title="The measurements">', "", "In the fold. " + long.repeat(3), "", ...WIDE, "", "</Fold>", "",
   '<Fold title="Decisions">', "", "<DecisionLog>", "", "- **D1** — The path gets asphalt all the way. Kari Nordmann, 01.03.", "- **D2** — The railing is painted green. Kari Nordmann, 05.03.", "", "</DecisionLog>", "", "</Fold>", "",
   '<Callout tone="info">', "", "A notice. " + long, "", "</Callout>", "",
-  "```", "riverbed_measurement ".repeat(12), "```", "",
+  "```", "riverbed_measurement ".repeat(12), "level", "width", "depth", "```", "",
 ].join("\n");
 
 const PAGES: Record<string, string> = {
@@ -111,7 +112,7 @@ const measure = (p: Page) =>
     };
   });
 
-for (const width of [390, 768, 1440, 1900])
+for (const width of [390, 768, 1000, 1440, 1900])
   test(`${width} px: lines of a length that can be read, one right edge, and only a table slides`, async ({ page: p }) => {
     for (const rel of RELS) {
       await open(p, rel, width);
@@ -139,6 +140,17 @@ test("the first task stands right under the summary box, and no name on the path
   expect(gap).toBeLessThanOrEqual(60);
   const lines = await p.locator(".page-chain .pc-label").evaluateAll((es) => es.map((e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; }));
   expect(lines).toEqual([1, 1, 1, 1, 1, 1, 1]);
+});
+
+test("code has one size in every paragraph and list, a line reference is smaller, and a block of code keeps its lines close", async ({ page: p }) => {
+  await open(p, "plans/path.mdx", 1440);
+  const size = (text: string) => p.locator(".wiki-article code", { hasText: text }).first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  expect(await size("river_level")).toBeCloseTo(14.7, 1);
+  expect(await size("river_log")).toBeCloseTo(14.7, 1);
+  expect(await size("bridge-level.ts")).toBe(11);
+  const lines = await p.locator(".wiki-article pre code").first().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return [...new Set([...r.getClientRects()].map((x) => Math.round(x.top)))]; });
+  expect(lines.length).toBeGreaterThanOrEqual(4);
+  expect(lines[1]! - lines[0]!).toBeLessThanOrEqual(24);
 });
 
 test("All keeps its letters and its width, and so does the chat's source panel", async ({ page: p }) => {
