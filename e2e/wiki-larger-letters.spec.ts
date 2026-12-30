@@ -1,9 +1,9 @@
 /**
  * Overview as a page made for reading (`wiki-reading-styles.ts`): how many
- * letters a line holds, that everything on the page ends at one right edge,
- * that a wide table slides in its own box and never the page, and that All,
- * the chat's source panel and web pages the rules do not name stay as they
- * were. Only a browser that lays the page out can answer these.
+ * letters a line holds, that everything on the page ends at one right edge but
+ * a table that needs more, that such a table slides in its own box and never
+ * the page, and that All, the chat's source panel and web pages the rules do
+ * not name stay as they were. Only a browser that lays the page out can answer these.
  *
  * One muninn on its own port over an invented wiki. Safari's engine is not
  * installed on the runner, so this runs in Chromium alone.
@@ -27,7 +27,9 @@ const WIKI = "e2e-larger-letters";
 
 const LONG = "The stage follows the river from the bridge in the centre and out to the old sawmill, where it meets the forest path. ";
 const LANG = "Etappen følger elva fra brua i sentrum og ut til det gamle sagbruket, der reguleringsplanen møter turveien i skogen. ";
-const WIDE = ["| Stage | " + Array.from({ length: 8 }, (_, i) => `Measurement ${i + 1}`).join(" | ") + " |", "|---|" + "---|".repeat(8), ...[1, 2, 3].map((n) => `| Stage ${n} | ` + Array.from({ length: 8 }, () => `\`riverbed_measurement_${n}\``).join(" | ") + " |")];
+const WIDE = ["| Stage by the gauge | " + Array.from({ length: 8 }, (_, i) => `Measurement ${i + 1}`).join(" | ") + " |", "|---|" + "---|".repeat(8), ...[1, 2, 3].map((n) => `| Stage ${n} | ` + Array.from({ length: 8 }, () => `\`riverbed_measurement_${n}\``).join(" | ") + " |")];
+/** Wider than the text, and narrower than a wide window's middle column. */
+const MIDDLE = ["| " + [1, 2, 3, 4, 5, 6].map((i) => `Month ${i}`).join(" | ") + " |", "|" + "---|".repeat(6), "| " + [1, 2, 3, 4, 5, 6].map((i) => `\`river_level_${i}xx\``).join(" | ") + " |"];
 const front = (title: string) => ["---", `title: ${title}`, "type: plan", "plan_status: in-flight", "---", ""];
 
 const plan = (title: string, long: string) => [
@@ -35,16 +37,19 @@ const plan = (title: string, long: string) => [
   "<Tldr>", "", "The city builds a cycle path along the river in three stages. " + long, "", "</Tldr>", "",
   "This page holds the stages, the choices and what is left. " + long.repeat(4), "",
   "## Summary", "",
-  "| Stage | Length |", "|---|---:|", "| Stage 1 | 800 |", "", "### The three stages", "", "#### The first", "",
+  "| Stage | Length |", "|---|---:|", "| Stage 1 | 800 |", "", "### The three stages", "", "#### The first", "", 
   "<StatusRows>", "", "- **Status:** under way, stage 1 is done", "- **Budget:** within the limit", "", "</StatusRows>", "",
   '<Chart kind="bars" value="Metres">', "", "| Stage | Metres |", "|---|---:|", "| Stage 1 | 800 |", "| Stage 2 | 1200 |", "", "</Chart>", "",
   "<NextMoves>", "", '<Lane kind="you">', "", "1. Order the signs for stage 2.", "2. Measure the width at the bridge.", "", "</Lane>", "", "</NextMoves>", "",
   '<PageChain title="The path, oldest first">', "", ...["Preparations", "Neighbours", "Construction", "Environment", "Signs", "Lights", "Opening"].map((n, i) => `${i + 1}. [[plans/${i ? "short" : "path"}|${n}, 0${i + 1}.10]]`), "", "</PageChain>", "",
   "- A point about the signs. " + long.repeat(2), "- A short point.", "- The log is `river_log` in " + "riverbed/measurements/".repeat(6) + "log.", "- The limit stands in `src/river/bridge-level.ts:123`.", "",
   "The level is read by `river_level` each hour.", "",
-  ...WIDE, "",
+  ...WIDE, "", "By month:", "", ...MIDDLE, "",
   '<Fold title="The measurements">', "", "In the fold. " + long.repeat(3), "", ...WIDE, "", "</Fold>", "",
   '<Fold title="Decisions">', "", "<DecisionLog>", "", "- **D1** — The path gets asphalt all the way. Kari Nordmann, 01.03.", "- **D2** — The railing is painted green. Kari Nordmann, 05.03.", "", "</DecisionLog>", "", "</Fold>", "",
+  "<ComparisonTable>", "", ...WIDE, "", "</ComparisonTable>", "",
+  "<DeltaTable>", "", "| Measure | `riverbed_level_before_1` | `riverbed_level_after_22` |", "|---|---:|---:|", "| Water at the old sawmill | 6 | 7 |", "", "</DeltaTable>", "",
+  "<Glossary>", "", "- **the gauge** — The rod in the river that shows the level.", "", "</Glossary>", "",
   '<Callout tone="info">', "", "A notice. " + long, "", "</Callout>", "",
   "```", "riverbed_measurement ".repeat(12), "level", "width", "depth", "```", "",
 ].join("\n");
@@ -106,15 +111,22 @@ const measure = (p: Page) =>
     return {
       letters: Math.round(letters.reduce((a, b) => a + b, 0) / letters.length),
       size: getComputedStyle(article).fontSize,
-      otherEdge: [...article.children].filter((e) => (e as HTMLElement).offsetHeight && getComputedStyle(e).display !== "inline" && Math.abs(right(e) - right(head)) > 1).map((e) => `${e.className || e.tagName} ${right(e) - right(head)}`),
+      otherEdge: [...article.children].filter((e) => !e.matches(".table-box") && (e as HTMLElement).offsetHeight && getComputedStyle(e).display !== "inline" && Math.abs(right(e) - right(head)) > 1).map((e) => `${e.className || e.tagName} ${right(e) - right(head)}`),
       centred: Math.abs(head.getBoundingClientRect().left - wrap.getBoundingClientRect().left - (wrap.getBoundingClientRect().right - right(head))) <= wrap.offsetWidth - wrap.clientWidth + 1,
       sideways: Math.max(wrap.scrollWidth - wrap.clientWidth, document.documentElement.scrollWidth - innerWidth),
       width: article.getBoundingClientRect().width,
     };
   });
 
-/** How wide a table's right edge fades: only while there is more of it to the right. */
-const fade = (box: Locator) => box.evaluate((e) => new Promise<string>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(/[\d.]+px(?=\)$)/.exec(getComputedStyle(e).maskImage)?.[0] ?? "no fade")))));
+/** The table's mask: how far from its right end the fade starts, how wide it is, and how much of the table is hidden to the right. */
+const fade = (box: Locator) =>
+  box.evaluate((e) => new Promise<{ from: number; wide: number; hidden: number }>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const mask = /^linear-gradient\(to left, rgba\(0, 0, 0, 0\) ([\d.]+)px, rgb\(0, 0, 0\) ([\d.]+)px\)$/.exec(getComputedStyle(e.querySelector("table")!).maskImage);
+    const [from, to] = [Number(mask?.[1] ?? NaN), Number(mask?.[2] ?? NaN)];
+    done({ from: Math.round(from), wide: Math.round(to - from), hidden: e.scrollWidth - e.clientWidth - Math.round(e.scrollLeft) });
+  }))));
+/** It starts where the table is cut off, and is 40 px wide, or as wide as what is hidden. */
+const fadesAtTheCut = (f: { from: number; wide: number; hidden: number }) => Math.abs(f.from - f.hidden) <= 1 && Math.abs(f.wide - Math.min(40, f.hidden)) <= 1;
 
 for (const width of [390, 768, 1000, 1440, 1900])
   test(`${width} px: lines of a length that can be read, one right edge, and only a table slides`, async ({ page: p }) => {
@@ -130,16 +142,72 @@ for (const width of [390, 768, 1000, 1440, 1900])
       if (width > 390) expect(m.letters, rel).toBeGreaterThanOrEqual(60);
       if (rel.includes("short")) continue;
       const [narrow, box] = [0, 1].map((i) => p.locator(".wiki-article > .table-box").nth(i)) as [Locator, Locator];
-      expect([await fade(narrow), await fade(box)], rel).toEqual(["0px", "40px"]);
+      expect(await fade(narrow), rel).toEqual({ from: 0, wide: 0, hidden: 0 });
+      const whole = await fade(box);
+      expect(whole.hidden, rel).toBeGreaterThan(100);
+      expect(fadesAtTheCut(whole), JSON.stringify(whole)).toBe(true);
       expect(await box.locator("td").first().evaluate((e) => getComputedStyle(e).fontSize)).toBe(width === 390 ? "13px" : "14.5px");
       expect(await box.locator("td code").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeCloseTo(width === 390 ? 11.7 : 13.05, 1);
       const [own, slid] = await box.evaluate((e) => { const wide = e.scrollWidth - e.clientWidth; e.scrollLeft = wide; return [wide, e.scrollLeft]; });
       expect(own, rel).toBeGreaterThan(100);
       expect(slid, rel).toBe(own);
-      expect(await fade(box), rel).toBe("0px");
+      expect(await fade(box), rel).toEqual({ from: 0, wide: 0, hidden: 0 });
       await expect(box.getByRole("columnheader")).toHaveCount(9);
     }
   });
+
+test("a table that does not fit takes the empty space beside the text, as far as the column goes, and no other table moves", async ({ page: p }) => {
+  const at = async (width: number) => {
+    await open(p, "plans/path.mdx", width);
+    return p.evaluate(() => {
+      document.querySelectorAll("details").forEach((d) => (d.open = true));
+      const wrap = document.querySelector<HTMLElement>(".wiki-article-wrap")!;
+      const [pad, w, text] = [parseFloat(getComputedStyle(wrap).paddingLeft), wrap.getBoundingClientRect(), document.querySelector(".wiki-article")!.getBoundingClientRect()];
+      const of = (e: Element) => { const r = e.getBoundingClientRect(); return { left: Math.round(text.left - r.left), right: Math.round(r.right - text.right), cut: e.scrollWidth > e.clientWidth }; };
+      const [narrow, wide, middle] = [...document.querySelectorAll(".wiki-article > .table-box")].map(of);
+      const room = Math.round(text.left - w.left - pad);
+      return { room, narrow, wide, middle, fold: of(document.querySelector(".fold .table-box")!) };
+    });
+  };
+  const big = await at(1900);
+  expect(big.room).toBeGreaterThan(150);
+  expect(big.narrow).toEqual({ left: 0, right: 0, cut: false });
+  expect(big.wide).toMatchObject({ left: big.room, cut: true });
+  expect(big.middle!.cut).toBe(false);
+  expect(big.middle!.left).toBeGreaterThan(5);
+  expect(Math.abs(big.middle!.left - big.middle!.right)).toBeLessThanOrEqual(1);
+  expect(big.fold.left).toBeLessThan(0);
+  for (const width of [390, 1000]) {
+    const small = await at(width);
+    expect(small.middle, String(width)).toEqual({ left: 0, right: 0, cut: true });
+  }
+});
+
+test("the fade is no wider than what is hidden, on every kind of box a table slides in", async ({ page: p }) => {
+  await open(p, "plans/path.mdx", 390);
+  const boxes = p.locator(".wiki-article > .tablewrap, .wiki-article .dt-wrap");
+  await expect(boxes).toHaveCount(2);
+  for (const box of await boxes.all()) {
+    const f = await fade(box);
+    expect(f.hidden).toBeGreaterThan(40);
+    expect(fadesAtTheCut(f), JSON.stringify(f)).toBe(true);
+  }
+  // A table 5 px too wide, as «nearly fits» is on real pages; and one slid to its last 5 px.
+  const middle = p.locator(".wiki-article > .table-box").nth(2);
+  await middle.evaluate((e) => (e.scrollLeft = e.scrollWidth - e.clientWidth - 5));
+  expect(await fade(middle)).toEqual({ from: 5, wide: 5, hidden: 5 });
+  await middle.evaluate((e) => ((e.scrollLeft = 0), (e.querySelector("table")!.style.cssText = `display:block;width:${e.clientWidth + 5}px;overflow:hidden`)));
+  expect(await fade(middle)).toEqual({ from: 5, wide: 5, hidden: 5 });
+});
+
+test("an open definition in a table does not fade, and nothing cuts the focus ring of the box", async ({ page: p }) => {
+  await open(p, "plans/path.mdx", 390);
+  const table = p.locator(".wiki-article > .table-box").nth(1).locator("table");
+  await table.locator(".gl-term").first().focus();
+  await expect(table.locator(".gl-tip").first()).toBeVisible();
+  await expect(table).toHaveCSS("mask-image", "none");
+  expect(await table.evaluate((t) => { const on: string[] = []; for (let e = t.parentElement; e; e = e.parentElement) if (getComputedStyle(e).maskImage !== "none") on.push(e.className); return on; })).toEqual([]);
+});
 
 test("the first task stands right under the summary box, and no name on the path breaks inside a word", async ({ page: p }) => {
   await open(p, "plans/path.mdx", 1440);
@@ -199,9 +267,10 @@ test("an exported page has the same letters and edge", async ({ browser }) => {
   const m = await measure(p);
   expect(m).toMatchObject({ size: "17.5px", otherEdge: [], sideways: 0, width: 694 });
   await p.setViewportSize({ width: 390, height: 844 });
-  expect(await fade(p.locator(".wiki-article > .table-box").nth(1))).toBe("40px");
-  expect(await p.locator(".wiki-article > h3").first().evaluate((e) => getComputedStyle(e).fontFamily)).toContain("Wiki title digits");
-  expect(await p.evaluate(() => [...document.fonts].map((f) => `${f.family} ${f.unicodeRange}`).join())).toContain("U+30-39");
+  expect(fadesAtTheCut(await fade(p.locator(".wiki-article > .table-box").nth(1)))).toBe(true);
+  expect(await p.locator(".wiki-article > h3").first().evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^ui-serif, "New York", "Wiki title digits", Georgia/);
+  const face = await p.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSFontFaceRule).map((r) => r.cssText).find((c) => c.includes("Wiki title digits")));
+  expect(face).toMatch(/local\("?Charter Bold"?\).*U\+30-39/s);
   await p.close();
 });
 

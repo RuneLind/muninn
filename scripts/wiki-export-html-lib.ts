@@ -658,7 +658,7 @@ html, body { margin: 0; }
 body { background: var(--bg-page); }
 .export-shell { max-width: 1000px; margin: 24px auto 64px; background: var(--bg-panel);
   border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; }
-.export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; }
+.export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; container: reading / inline-size; }
 /* The table's own 12px margin (reader rule .wiki-article table) moves to its scroll box. */
 .export-scroll { overflow-x: auto; margin: 12px 0; }
 /* The reader slides these in Overview alone; in All its pane slides, and here nothing would. */
