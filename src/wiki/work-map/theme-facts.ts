@@ -16,6 +16,7 @@ import { splitClosingTakeaway } from "../../summaries/takeaway-check.ts";
 import { bestSlide } from "../../today/best-slide.ts";
 import { inTime } from "../../today/facts.ts";
 import { readPage, savedVideo } from "../../today/saves.ts";
+import { mapPool } from "../../utils/map-pool.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import type { WikiPageMeta } from "../store.ts";
 import { findingWithout, verdictOf, type Finding, type FindingFrom } from "./theme-finding.ts";
@@ -109,33 +110,26 @@ export function createSourceFacts(deps: SourceFactsDeps) {
       const left = () => Math.max(1, until - performance.now());
       const docs = (paused() && lookedUp.get(wiki.name)) || (await inTime(deps.savedDocs(wiki.name), left()));
       lookedUp.set(wiki.name, docs);
-      const queue = waiting.values();
       let why: unknown;
-      const work = async () => {
-        for (const { path, mtimeMs, text, relPath } of queue) {
-          const doc = docs.get(relPath);
-          if (!doc) continue;
-          if (paused()) {
-            missed++;
-            continue;
-          }
-          try {
-            const saved = await inTime(deps.document(doc, left()), left());
-            const takeaway = typeof saved?.text === "string" ? splitClosingTakeaway(saved.text)?.takeaway : null;
-            const finding = takeaway ? findingWithout(text, takeaway) : null;
-            if (finding?.from !== "takeaway") continue;
-            findings.set(relPath, finding);
-            known.set(path, { mtimeMs, until: now() + TAKEAWAY_KEPT_MS, finding });
-          } catch (err) {
-            if (isGone(err)) continue;
-            missed++;
-            why ??= err;
-            // One late answer means that the time for all of them is gone.
-            if ((err as { code?: unknown }).code === "late") pausedUntil = now() + PAUSE_MS;
-          }
+      await mapPool(waiting, AT_ONCE, async ({ path, mtimeMs, text, relPath }) => {
+        const doc = docs.get(relPath);
+        if (!doc) return;
+        if (paused()) return void missed++;
+        try {
+          const saved = await inTime(deps.document(doc, left()), left());
+          const takeaway = typeof saved?.text === "string" ? splitClosingTakeaway(saved.text)?.takeaway : null;
+          const finding = takeaway ? findingWithout(text, takeaway) : null;
+          if (finding?.from !== "takeaway") return;
+          findings.set(relPath, finding);
+          known.set(path, { mtimeMs, until: now() + TAKEAWAY_KEPT_MS, finding });
+        } catch (err) {
+          if (isGone(err)) return;
+          missed++;
+          why ??= err;
+          // One late answer means that the time for all of them is gone.
+          if ((err as { code?: unknown }).code === "late") pausedUntil = now() + PAUSE_MS;
         }
-      };
-      await Promise.all(Array.from({ length: AT_ONCE }, work));
+      });
       if (why !== undefined) log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: loggedError(why) });
     };
 
