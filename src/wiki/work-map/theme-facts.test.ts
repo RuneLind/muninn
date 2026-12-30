@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
+import * as proposalsDb from "../../db/wiki-proposals.ts";
 import { loggedOn } from "../../test/logged.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
-import { createSourceFacts, type SourceFactsDeps } from "./theme-facts.ts";
+import { createSourceFacts, sourceFactsDeps, type SourceFactsDeps } from "./theme-facts.ts";
 
 const VIDEO = "aaaaaaaaaaa";
 const SAID = "The harbour kites need a steady wind more than they need a tail.";
@@ -191,6 +192,54 @@ describe("what each source found", () => {
     expect(performance.now() - began).toBeLessThan(1_000);
     expect(got.map(({ from }) => from)).toEqual(Array(20).fill("opening"));
     expect(most).toBe(6);
+  });
+});
+
+describe("the limit of time", () => {
+  test("a lookup of the saved documents that never answers ends at it too", async () => {
+    const { ask } = setup({ "b.md": PLAIN }, { savedDocs: () => new Promise((resolve) => hung.push(() => resolve(new Map()))) });
+    const began = performance.now();
+    expect((await ask())[0]).toMatchObject({ found: OPENS, from: "opening" });
+    expect(performance.now() - began).toBeLessThan(1_000);
+  });
+
+  test("it is a second and a half when nobody says else", async () => {
+    let given = 0;
+    await setup({ "b.md": PLAIN }, { waitMs: undefined, document: async (_, timeoutMs) => ((given = timeoutMs), saved(TOLD)) }).ask();
+    expect(given).toBeLessThanOrEqual(1_500);
+    expect(given).toBeGreaterThan(1_200);
+  });
+});
+
+describe("where the saved summaries come from", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => void (globalThis.fetch = realFetch));
+  const deps = sourceFactsDeps("http://huginn.example");
+
+  test("each page's newest row, and no row whose id is not safe or not there", async () => {
+    const rows = [["a.md", "new"], ["b.md", "../b"], ["a.md", "old"], ["c.md", undefined]].map(([targetPath, docId]) => ({ targetPath, doc: { collection: "talks", docId }, addedAt: 0, status: "applied" }));
+    const listed = spyOn(proposalsDb, "listSourcePagesAdded").mockResolvedValue(rows as never);
+    try {
+      const docs = await deps.savedDocs("garden");
+      expect([...docs].map(([path, { docId }]) => [path, docId])).toEqual([["a.md", "new"]]);
+      expect(listed.mock.calls[0]!.slice(0, 2)).toEqual(["garden", 0]);
+    } finally {
+      listed.mockRestore();
+    }
+  });
+
+  test("the document's own address at huginn, and no longer than the time it was given", async () => {
+    const asked: string[] = [];
+    globalThis.fetch = ((url: string, { signal }: RequestInit) => {
+      asked.push(url);
+      return asked.length === 1 ? Promise.resolve(Response.json(saved(TOLD))) : new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+    }) as typeof fetch;
+    const doc = { collection: "my talks", docId: "2026/a kite?.md" };
+    expect(await deps.document(doc, 1_000)).toEqual(saved(TOLD));
+    expect(asked).toEqual(["http://huginn.example/api/document/my%20talks/2026/a%20kite%3F.md"]);
+    const began = performance.now();
+    expect(await deps.document(doc, 30).catch((err) => err)).toMatchObject({ code: "late" });
+    expect(performance.now() - began).toBeLessThan(1_000);
   });
 });
 

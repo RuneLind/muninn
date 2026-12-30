@@ -40,6 +40,12 @@ describe("sources that are new since the theme was last opened", () => {
     expect(inNewTab(disk, ["a", "b"])).toEqual(["b"]);
   });
 
+  test("two themes opened in one tab have a list each there too", () => {
+    const open = opens("one-tab", store(), store());
+    expect(open(["a", "b"])).toEqual([]);
+    expect(open(["y", "z"], "sails")).toEqual([]);
+  });
+
   test("a reload in the same tab keeps the marks", () => {
     const disk = store({ [THEME_SOURCES_KEY]: JSON.stringify({ reload: { kites: ["a"] } }) });
     const tab = store();

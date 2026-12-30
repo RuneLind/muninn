@@ -11,6 +11,10 @@ describe("what a page found", () => {
     expect(verdictOf(page("No verdict here."))).toBeNull();
   });
 
+  test("a verdict without words gives nothing, and what stands between it and the next is not taken for one", () => {
+    expect(verdictOf(page('<Verdict value="no"/>\n\nThe tails were measured on the pier.\n\n<Verdict>\nLong tails slow a small kite down.\n</Verdict>'))?.text).toBe("Long tails slow a small kite down.");
+  });
+
   test("the takeaway, and without one the page's opening", () => {
     expect(findingWithout(page("The opening."), "Fly early in the day, when the wind along the coast is steady.")).toEqual({ text: "Fly early in the day, when the wind along the coast is steady.", from: "takeaway" });
     expect(findingWithout(page("The opening is long enough to stand alone as one sentence here."), null)).toEqual({ text: "The opening is long enough to stand alone as one sentence here.", from: "opening" });
@@ -39,6 +43,8 @@ describe("what a page found", () => {
     "Source: `someone/kites` (https://x.example/a), read on 2026-10-01. Docs: https://x.example/b. License: MIT.",
     "Source: notes from the kite club, 2025-09-25",
     "Site, 2026-10-01 — https://x.example/a",
+    "URL: https://x.example/a. Read on 2026-10-01.",
+    "Primary URL: the page of the kite club",
   ])("nor is %s", (line) => expect(findingWithout(page(`${line}\n\n${next}`), null)?.text).toBe(next));
 
   test.each([
@@ -46,6 +52,10 @@ describe("what a page found", () => {
     "Source: [the talk](https://x.example/a) argues that a long tail steadies a small kite.",
   ])("a sentence that begins with the word stands: %s", (said) => {
     expect(findingWithout(page(said), null)?.text).toBe(said.replace(/\[(.*?)\]\(.*?\)/, "$1"));
+  });
+
+  test("a paragraph with an address and a dated title in its middle stands", () => {
+    expect(findingWithout(page('The club flew all day in a steady wind along the coast by the pier. Its notes, 2026-10-01 — "Long tails" — are at https://x.example/a now.'), null)?.text).toStartWith("The club flew all day");
   });
 
   test("the sentence about the page stays when the next one leans on it, however long that is", () => {
@@ -65,8 +75,8 @@ describe("what a page found", () => {
   });
 
   test("links, tags and emphasis are gone, and what stands in code keeps its signs", () => {
-    expect(verdict("**Long** tails [[Kite Tails|slow]] a [[Small Kite]], see [the _test_](https://kites.example/t) <Pill tone=\"good\">by hand</Pill>, and `wind_speed <= 4` holds.")).toBe(
-      "Long tails slow a Small Kite, see the test by hand, and wind_speed <= 4 holds.",
+    expect(verdict("**Long** tails [[Kite Tails|slow]] a [[Small Kite]], see [the _test_](https://kites.example/t) <Pill tone=\"good\">by hand</Pill>, and `wind_speed <= 4` holds in `<Pill>` too.")).toBe(
+      "Long tails slow a Small Kite, see the test by hand, and wind_speed <= 4 holds in <Pill> too.",
     );
   });
 });
@@ -78,6 +88,16 @@ describe("whole sentences", () => {
   test("two when both have room, else the first one alone", () => {
     expect(verdict(`${first} It needs no more than that. A third one.`)).toBe(`${first} It needs no more than that.`);
     expect(verdict(`${first} ${say(260)}`)).toBe(first);
+  });
+
+  /** A sentence of exactly `n` characters. */
+  const long = (n: number) => `Wi${"d".repeat(n - 9)} kites.`;
+  test("the room is 280 characters for two, and under 60 is short", () => {
+    expect(long(60)).toHaveLength(60);
+    expect(verdict(`${long(100)} ${long(179)}`)).toBe(`${long(100)} ${long(179)}`);
+    expect(verdict(`${long(100)} ${long(180)}`)).toBe(long(100));
+    expect(verdict(`${long(59)} ${long(300)}`)).toBe(`${long(59)} ${long(300)}`);
+    expect(verdict(`${long(60)} ${long(300)}`)).toBe(long(60));
   });
 
   test("a first sentence longer than the room is kept whole", () => {
