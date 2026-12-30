@@ -464,6 +464,9 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   // back to that code, so neither its ` ⇄` marker nor its accent reads as a link.
   box.querySelectorAll("a.wiki-xlink[data-export-dead]").forEach((a) => a.replaceWith(...a.childNodes));
 
+  // A slide's picture is served by the dashboard too: its name stands for it.
+  box.querySelectorAll(".page-slide").forEach((slide) => slide.replaceChildren(slide.querySelector("img")?.getAttribute("alt") ?? ""));
+
   // An embedded reader page is served by the dashboard; the file cannot carry it.
   box.querySelectorAll("iframe[src]").forEach((f) => {
     if (linkFate(f.getAttribute("src") ?? "", c.readerOrigin) !== "dead") return;

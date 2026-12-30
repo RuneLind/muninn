@@ -36,7 +36,7 @@ import { PC_CLASS, PC_ITEM_CLASS, PC_LIST_CLASS, PC_TITLE_CLASS } from "../forma
 import { answerFirstOrder, chainViewHtml, DC_GO_RE, decidedRows, decidedViewHtml, isBlankOrCommentBlock, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
-import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
+import { replaceAngleLinks, replaceAnglePipeLinks, replaceImages, replaceMarkdownLinks } from "../format/linear-scan.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
@@ -361,6 +361,11 @@ export function formatWebHtml(
      *  empty slot: `renderWikiHtml` passes `checkSlotHtml` (`check-tag.ts`), so
      *  the bundle carries no slot. Absent ⇒ the tag prints nothing. */
     checkSlot?: (attrs: string) => string;
+    /** A markdown picture as HTML: "" for one of muninn's own slides that is
+     *  shown as its name, null for any other address, which stays text. The
+     *  name comes escaped, with no markup in it. Absent (chat) ⇒ every picture
+     *  stays text. */
+    slidePicture?: (name: string, address: string) => string | null;
     /** For a surface that shows line breaks as they are (the chat's
      *  `pre-wrap`): none beside a heading, whose margins are its spacing. */
     tightHeadings?: boolean;
@@ -383,6 +388,7 @@ export function formatWebHtml(
   const prevItemDates = currentItemDates;
   const prevViews = currentViews;
   const prevCheckSlot = currentCheckSlot;
+  const prevSlidePicture = currentSlidePicture;
   const prevChartView = currentChartView;
   const prevLedgerRows = currentLedgerRows;
   const prevLogIds = currentLogIds;
@@ -402,6 +408,7 @@ export function formatWebHtml(
   currentCaseDotsPending = [];
   currentViews = opts?.views === true;
   currentCheckSlot = opts?.checkSlot;
+  currentSlidePicture = opts?.slidePicture;
   currentCaseDotsView = currentViews && text.includes("<CaseBoard") ? (opts?.caseDotsView ?? null) : null;
   currentCaseLimitView = currentViews && text.includes("<CaseBoard") ? (opts?.caseLimitView ?? null) : null;
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
@@ -565,6 +572,7 @@ export function formatWebHtml(
     currentItemDates = prevItemDates;
     currentViews = prevViews;
     currentCheckSlot = prevCheckSlot;
+    currentSlidePicture = prevSlidePicture;
     currentChartView = prevChartView;
     currentLedgerRows = prevLedgerRows;
     currentLogIds = prevLogIds;
@@ -694,6 +702,8 @@ function readerShapesOn(): boolean {
 let currentViews = false;
 /** `formatWebHtml`'s `checkSlot`, for this call. */
 let currentCheckSlot: ((attrs: string) => string) | undefined;
+/** `formatWebHtml`'s `slidePicture`, for this call. */
+let currentSlidePicture: ((name: string, address: string) => string | null) | undefined;
 
 /** `opts.chartView` for the call in progress; null ⇒ a `<Chart>` is its table. */
 let currentChartView: ChartViewRenderer | null = null;
@@ -3245,6 +3255,24 @@ function renderInlineWith(text: string, chips: boolean): string {
   // interpreted as tags. Must happen before generated tags are emitted below.
   result = escapeHtml(result);
 
+  // A slide's picture, before the links: the link pass would take its `[…](…)`.
+  // Parked, so no later pass sees the tag. What stood here without it, `!name`
+  // or the source of a slide with no name, stays in the page's text, unseen:
+  // Discuss, Explain and the chat's panel match a page against its source by
+  // its text.
+  const slide = currentSlidePicture;
+  if (slide) {
+    const unseen = (tag: string, text: string) => `<${tag} class="page-slide-words" aria-hidden="true">${text}</${tag}>`;
+    result = replaceImages(result, (m, name, address) => {
+      const words = escapeHtml(oneLine(peekText(htmlText(withoutFactChrome(ph.restore(emphasisHtml(name)))))).trim());
+      const img = slide(words || "Slide", address);
+      if (img === null) return m;
+      if (img) return ph.add("SLIDE", `<div class="page-slide">${img}${unseen("div", words ? `!${words}` : m)}</div>`);
+      if (words) return ph.add("SLIDE", unseen("span", "!")) + name;
+      return ph.add("SLIDE", `${unseen("span", m)}<span ${READER_ONLY_ATTR}>Slide</span>`);
+    });
+  }
+
   // Markdown links → <a>. Only http/https to prevent javascript: injection,
   // plus an in-page `#fragment` (no quote or space can reach the attribute:
   // the text is escaped above and the class below excludes whitespace).
@@ -3263,10 +3291,7 @@ function renderInlineWith(text: string, chips: boolean): string {
     return label;
   });
 
-  result = result.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  result = result.replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, "<em>$1</em>");
-  result = result.replace(/(?<!\w)_([^_]+?)_(?!\w)/g, "<em>$1</em>");
-  result = result.replace(/~~(.+?)~~/g, "<s>$1</s>");
+  result = emphasisHtml(result);
 
   // Before → after chips, on the text between tags and parked sentinels, so
   // code, hrefs and inline components never take one.
@@ -3274,6 +3299,13 @@ function renderInlineWith(text: string, chips: boolean): string {
 
   return ph.restore(result);
 }
+
+const emphasisHtml = (text: string): string =>
+  text
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, "<em>$1</em>")
+    .replace(/(?<!\w)_([^_]+?)_(?!\w)/g, "<em>$1</em>")
+    .replace(/~~(.+?)~~/g, "<s>$1</s>");
 
 const BLOCK_TAG = "(?:h[2-6]|blockquote|ul|ol|hr|table|thead|tbody|tr|pre|p)";
 const NL_BEFORE_BLOCK = new RegExp(`\\n+(</?${BLOCK_TAG}[>\\s])`, "g");

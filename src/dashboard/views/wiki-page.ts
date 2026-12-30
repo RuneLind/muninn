@@ -3481,6 +3481,10 @@ function buildWikiPageCss(): string {
       font-size: 10px; padding: 1px 6px; border-radius: 999px; white-space: nowrap;
       background: var(--tint-warning); color: var(--tone-warn);
     }
+    /* A counted item's title has its own line: beside kind, count and ✓ it broke inside words. */
+    .wiki-wm-need-head:has(> .wiki-wm-need-count) { flex-wrap: wrap; align-items: center; }
+    .wiki-wm-need-count ~ .wiki-wm-done { margin-left: auto; }
+    .wiki-wm-need-title:has(+ .wiki-wm-need-count) { order: 1; flex-basis: 100%; }
     .wiki-wm-hubs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; font-size: 11.5px; }
     .wiki-wm-hub { padding: 1px 7px; border-radius: 999px; background: var(--tint-neutral); min-width: 0; overflow-wrap: anywhere; }
     .wiki-wm-weeks { display: flex; align-items: flex-end; gap: 5px; height: 18px; margin: 6px 0 2px 2px; }

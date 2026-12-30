@@ -130,6 +130,10 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     await expect(card.locator(".wiki-hc-line")).toContainText("Prod");
     await expect(card.locator(".wiki-hc-line")).toContainText("3 pages");
     await expect(card.locator(".wiki-hc-oneline")).toContainText("Ut i drift, se Gamma");
+    // What waits is on the folded line; the rest shows when the reader opens it.
+    await expect(card.locator(".wiki-hc-line")).toContainText("✋ 1");
+    await expect(card.locator(".wiki-hc-series")).toBeHidden();
+    await card.locator(".wiki-hc-line").click();
     // A prose link keeps its real href (middle-click, «Copy link»), and the article
     // delegate opens it in place through its `data-relpath` (fix round 1). A ⌘-click
     // opens in place too, as on every `[data-relpath]` link (the delegate's generic branch).

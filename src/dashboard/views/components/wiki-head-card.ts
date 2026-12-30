@@ -437,7 +437,7 @@ const foldLens = (lens: Lens | null | undefined): keyof HeadFold => (lens === "o
  *  a good write, after which storage is the truth again. */
 let unstoredFold: Partial<HeadFold> = {};
 
-const HEAD_FOLD_DEFAULTS: HeadFold = { overview: false, all: true };
+const HEAD_FOLD_DEFAULTS: HeadFold = { overview: false, all: false };
 
 /** The stored record's lens values, or null when the read throws or holds
  *  neither. */
@@ -456,8 +456,9 @@ function readHeadFold(): Partial<HeadFold> | null {
   }
 }
 
-/** The open state per lens: All open and Overview folded unless the reader
- *  left them otherwise, here or in another tab. */
+/** The open state per lens: folded unless the reader left it otherwise, here
+ *  or in another tab. A click stores both lenses, so a browser that clicked
+ *  only in Overview while All opened by default keeps All open. */
 export function storedHeadFold(): HeadFold {
   return { ...HEAD_FOLD_DEFAULTS, ...(readHeadFold() ?? {}), ...unstoredFold };
 }

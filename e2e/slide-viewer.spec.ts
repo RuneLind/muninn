@@ -57,6 +57,7 @@ const PAGES: Record<string, string> = {
   "sources/harbour.md": source(HARBOUR.id, `The lead of the page. ${LONG}\n\n## First section\n\nMore, and [the winches](winches.md).\n\n${Array.from({ length: 12 }, (_, i) => `## Part ${i}\n\n${LONG}\n`).join("\n")}\n\nBack to [[winches]].\n`),
   "sources/winches.md": source(WINCH.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/shows-one.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
+  "concepts/quotes.md": `---\ntitle: Quotes\ntype: concept\n---\n\nLead.\n\n![The harbour crane](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\nAfter it.\n\n- One ![Slide at 00:33:19](/api/frames/youtube/${HARBOUR.id}/1999.jpg)\n\n![Elsewhere](https://pictures.example/a.jpg)\n\n## First section\n\nText.\n`,
   "sources/no-slides.md": source("nothingKept", "Text.\n\n## First section\n\nText.\n"),
   "concepts/hub.md": `---\ntitle: Hub\ntype: concept\nsources:\n  - ${watch(HARBOUR.id)}\n---\n\nSee ${watch(HARBOUR.id)}.\n\n## First section\n\nText.\n`,
 };
@@ -1747,6 +1748,74 @@ test.describe("the row on a wiki page", () => {
       expect(asked).toEqual([]);
     }
   });
+
+  test("a slide the page quotes: as much room under it as over it, none for its unseen words, which a selection reads; a picture of another shape moves nothing", async ({ page }) => {
+    const narrow = `<svg xmlns="http://www.w3.org/2000/svg" width="1116" height="720"/>`;
+    let load = () => {};
+    const held = new Promise<void>((resolve) => (load = resolve));
+    await page.route("**/api/frames/**/60.jpg", async (r) => {
+      await held;
+      await r.fulfill({ contentType: "image/svg+xml", body: narrow });
+    });
+    await page.goto(`${wikiPage("concepts/quotes.md")}&lens=all`);
+    const picture = page.locator(".wiki-article").getByRole("img", { name: "The harbour crane" });
+    const read = () =>
+      picture.evaluate((img: HTMLImageElement) => {
+        const article = img.closest(".wiki-article")!;
+        const text = (words: string) => {
+          const w = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) if (n.data.includes(words)) return n;
+          throw new Error(words);
+        };
+        const [lead, after, range] = [text("Lead."), text("After it."), document.createRange()];
+        const box = (n: Text) => (range.setStart(n, n.data.search(/\S/)), range.setEnd(n, n.data.trimEnd().length), range.getBoundingClientRect());
+        const y = box(after).top;
+        const [over, under] = [img.getBoundingClientRect().top - box(lead).bottom, y - img.getBoundingClientRect().bottom];
+        range.setStart(lead, 0);
+        range.setEnd(after, after.data.length);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+        return { over, under, y, natural: img.naturalWidth, read: getSelection()!.toString().replace(/\s+/g, " ").trim() };
+      });
+    const before = await read();
+    load();
+    await expect.poll(async () => (await read()).natural).toBe(1116);
+    const now = await read();
+    expect(now.y).toBe(before.y);
+    expect(now.over).toBeGreaterThan(8);
+    expect(Math.abs(now.under - now.over)).toBeLessThanOrEqual(3); // half an empty line is 11
+    expect(now.read).toBe("Lead. !The harbour crane After it.");
+  });
+
+  for (const lens of ["all", "overview"]) {
+    test(`a slide the page quotes is drawn in ${lens}: in its room, never wider than the text; one that is not kept is its name`, async ({ page }) => {
+      const pictures = countOf(page, ".jpg");
+      let load = () => {};
+      const held = new Promise<void>((resolve) => (load = resolve));
+      await page.route("**/api/frames/**", async (r) => {
+        await held;
+        await r.continue();
+      });
+      await page.goto(`${wikiPage("concepts/quotes.md")}&lens=${lens}`);
+      const article = page.locator(".wiki-article");
+      const picture = article.getByRole("img", { name: "The harbour crane" });
+      const top = () => firstSection(page).evaluate((e) => e.getBoundingClientRect().top);
+      const before = await top();
+      load();
+      await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+      expect(await top()).toBe(before);
+      const [shown, text] = await Promise.all([picture, article].map((l) => l.evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect)));
+      expect(shown!.width).toBeGreaterThan(300);
+      expect(shown!.right).toBeLessThanOrEqual(text!.right);
+      expect(shown!.width / shown!.height).toBeCloseTo(16 / 9, 1);
+      // Its «!» stands in the text, unseen.
+      await expect(article.getByRole("listitem")).toHaveText("One !Slide at 00:33:19");
+      expect(await article.locator("li span").evaluate((e) => e.getBoundingClientRect().width)).toBe(0);
+      // Any other address stays text, and is never asked for.
+      await expect(article.getByRole("img")).toHaveCount(1);
+      expect(pictures).toEqual([`${BASE}/api/frames/youtube/${HARBOUR.id}/60.jpg`]);
+    });
+  }
 
   test("its room is there with the text: nothing moves when the names come", async ({ page }) => {
     const release = await hold(page, HARBOUR.id);

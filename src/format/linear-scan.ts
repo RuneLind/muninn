@@ -122,6 +122,21 @@ export function replaceMarkdownLinks(text: string, replace: (whole: string, labe
   );
 }
 
+/** `/!\[([^\]\n]*)\]\(([^)\n]*)\)/g`: a markdown image, its name maybe empty. */
+export function replaceImages(text: string, replace: (whole: string, name: string, target: string) => string): string {
+  if (!text.includes("](")) return text;
+  const link = linkAt(text, true);
+  return replaceScan(
+    text,
+    "![",
+    (i) => {
+      const m = link(i + 1);
+      return m && { end: m.end, groups: [m.label, m.target] };
+    },
+    replace as (whole: string, ...groups: string[]) => string,
+  );
+}
+
 /** Where a match of `!?\[…` begins whose `[` is at `i`: at the `!`, unless the last match took it. */
 const imageStart = (text: string, i: number, from: number) => (i > from && text[i - 1] === "!" ? i - 1 : i);
 

@@ -833,6 +833,7 @@ test("slice 5: a slim effort file draws the three tabs, the tree, the head card 
   // The head card on the article: the effort's name and the pages, no activity, no run time.
   const card = page.locator(".wiki-effort-card");
   await expect(card).toContainText("Havnearbeid");
+  await card.locator(".wiki-hc-line").click();
   await expect(card.locator('[data-series-go="plans/harbour.mdx"]')).toBeVisible();
   const cardText = (await card.textContent()) ?? "";
   expect(MADE_UP.filter((re) => re.test(cardText)).map(String)).toEqual([]);

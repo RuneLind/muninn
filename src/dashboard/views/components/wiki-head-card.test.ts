@@ -133,7 +133,7 @@ describe("the ARBEIDET line (D2)", () => {
  *  (a double toggle, or another tab writing the click's own value) keeps
  *  overriding other tabs until the next good write, as the rule allows; and a
  *  one-key stored record, which no writer here produces. A fold reads as two digits, Overview then All, 1 open
- *  and 0 folded; the defaults are `01`. Each case runs:
+ *  and 0 folded; the defaults are `00`. Each case runs:
  *   1. click the lenses in `clicks` (All, then Overview), each from the card
  *      a repaint drew;
  *   2. repaint → `e2`;
@@ -147,22 +147,22 @@ describe("the ARBEIDET line (D2)", () => {
  *      record: memory went with the good write.
  *
  *   read     write   other  clicks  e2  e4  next  w5
- *   full     works   -      a       00  00  o     10
- *   full     works   o      a       00  10  a     11
- *   full     works   a      a       00  01  o     11
- *   full     works   -      ao      10  10  a     11
- *   full     works   oa     ao      10  01  a     00
- *   full     throws  -      a       00  00  o     10   ← quota: bb62517f fails
- *   full     throws  o      a       00  10  a     11
- *   full     throws  a      a       00  00  o     10
- *   full     throws  -      ao      10  10  a     11
- *   full     throws  oa     ao      10  10  a     11
+ *   full     works   -      a       01  01  o     11
+ *   full     works   o      a       01  11  a     10
+ *   full     works   a      a       01  00  o     10
+ *   full     works   -      ao      11  11  a     10
+ *   full     works   oa     ao      11  00  a     01
+ *   full     throws  -      a       01  01  o     11   ← quota: bb62517f fails
+ *   full     throws  o      a       01  11  a     10
+ *   full     throws  a      a       01  01  o     11
+ *   full     throws  -      ao      11  11  a     10
+ *   full     throws  oa     ao      11  11  a     10
  *   empty    (each row as full, once per empty form: missing, not JSON,
  *            not an object, no boolean key)
- *   throws   throws  -      a       00  00  o     10
- *   throws   throws  -      ao      10  10  a     11
+ *   throws   throws  -      a       01  01  o     11
+ *   throws   throws  -      ao      11  11  a     10
  *
- *  `full` storage holds the defaults `01`, so an empty read and a full one
+ *  `full` storage holds the defaults `00`, so an empty read and a full one
  *  land the same. Unreachable cells:
  *   - read throws, write works: one Storage object; storage that cannot be
  *     read cannot be written either.
@@ -175,18 +175,18 @@ describe("the ARBEIDET line (D2)", () => {
 type FoldRow = { read: "full" | "empty" | "throws"; write: "works" | "throws"; other: "" | "o" | "a" | "oa"; clicks: "a" | "ao"; e2: string; e4: string; next: "o" | "a"; w5: string };
 const FOLD_TABLE: FoldRow[] = (
   [
-    ["full", "works", "", "a", "00", "00", "o", "10"],
-    ["full", "works", "o", "a", "00", "10", "a", "11"],
-    ["full", "works", "a", "a", "00", "01", "o", "11"],
-    ["full", "works", "", "ao", "10", "10", "a", "11"],
-    ["full", "works", "oa", "ao", "10", "01", "a", "00"],
-    ["full", "throws", "", "a", "00", "00", "o", "10"],
-    ["full", "throws", "o", "a", "00", "10", "a", "11"],
-    ["full", "throws", "a", "a", "00", "00", "o", "10"],
-    ["full", "throws", "", "ao", "10", "10", "a", "11"],
-    ["full", "throws", "oa", "ao", "10", "10", "a", "11"],
-    ["throws", "throws", "", "a", "00", "00", "o", "10"],
-    ["throws", "throws", "", "ao", "10", "10", "a", "11"],
+    ["full", "works", "", "a", "01", "01", "o", "11"],
+    ["full", "works", "o", "a", "01", "11", "a", "10"],
+    ["full", "works", "a", "a", "01", "00", "o", "10"],
+    ["full", "works", "", "ao", "11", "11", "a", "10"],
+    ["full", "works", "oa", "ao", "11", "00", "a", "01"],
+    ["full", "throws", "", "a", "01", "01", "o", "11"],
+    ["full", "throws", "o", "a", "01", "11", "a", "10"],
+    ["full", "throws", "a", "a", "01", "01", "o", "11"],
+    ["full", "throws", "", "ao", "11", "11", "a", "10"],
+    ["full", "throws", "oa", "ao", "11", "11", "a", "10"],
+    ["throws", "throws", "", "a", "01", "01", "o", "11"],
+    ["throws", "throws", "", "ao", "11", "11", "a", "10"],
   ] as const
 ).flatMap(([read, write, other, clicks, e2, e4, next, w5]) => {
   const row = { read, write, other, clicks, e2, e4, next, w5 } as FoldRow;
@@ -219,6 +219,13 @@ function fakeCard(lens: "overview" | "all"): { card: Element; line: HTMLElement 
 const click = (lens: "o" | "a") => toggleHeadCardFold(fakeCard(lens === "o" ? "overview" : "all").line);
 
 describe("the fold's storage, every state", () => {
+  test("nothing stored: the card starts folded in every lens; a stored choice wins", () => {
+    g.window = { localStorage: { getItem: () => null, setItem: () => {} } };
+    expect(storedHeadFold()).toEqual({ overview: false, all: false });
+    g.window = { localStorage: { getItem: () => JSON.stringify({ overview: false, all: true }), setItem: () => {} } };
+    expect(storedHeadFold()).toEqual({ overview: false, all: true });
+  });
+
   const g = globalThis as { window?: unknown };
   const had = g.window;
   /** Storage that works, and one good write: memory starts each case empty. */
@@ -233,7 +240,7 @@ describe("the fold's storage, every state", () => {
   });
 
   for (const row of FOLD_TABLE) {
-    const forms = row.read === "empty" ? EMPTY_FORMS : [JSON.stringify({ overview: false, all: true })];
+    const forms = row.read === "empty" ? EMPTY_FORMS : [JSON.stringify({ overview: false, all: false })];
     for (const start of forms) {
       const name = `read ${row.read}${row.read === "empty" ? ` (${start})` : ""}, write ${row.write}, other tab ${row.other || "-"}, clicks ${row.clicks}`;
       test(name, () => {
@@ -258,7 +265,7 @@ describe("the fold's storage, every state", () => {
           let held: unknown = null;
           try { held = JSON.parse(data.get(KEY) ?? "null"); } catch { /* junk reads as nothing */ }
           const base = held && typeof held === "object" && !Array.isArray(held) ? held : {};
-          data.set(KEY, JSON.stringify({ overview: false, all: true, ...base, ...set }));
+          data.set(KEY, JSON.stringify({ overview: false, all: false, ...base, ...set }));
         };
 
         for (const lens of row.clicks) click(lens as "o" | "a");

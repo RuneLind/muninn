@@ -16,10 +16,10 @@ import { questionRenderOptionsFor, renderWikiHtml, stripFrontmatter } from "../.
 import { PEEK_CLASS } from "../../../dashboard/views/components/wiki-ref-dom.ts";
 import { clearPlaceMarks, markPlace } from "./source-place.ts";
 
-function reader(markdown: string, title: string): Element {
+function reader(markdown: string, title: string, slidePicture?: (name: string, address: string) => string | null): Element {
   const win = new Window({ settings: { disableJavaScriptEvaluation: true } });
   const root = win.document.createElement("div");
-  root.innerHTML = renderWikiHtml(markdown, () => undefined, { stripTitle: title, views: true, readerShapes: true, question: questionRenderOptionsFor(markdown, null, false) });
+  root.innerHTML = renderWikiHtml(markdown, () => undefined, { stripTitle: title, views: true, readerShapes: true, question: questionRenderOptionsFor(markdown, null, false), slidePicture });
   return root as unknown as Element;
 }
 function placeOf(markdown: string, title: string, piece: Piece): ShownPlace {
@@ -80,6 +80,17 @@ test.each(Object.entries(PARCEL_PAGES))("%s: every piece is found under its own 
     return mark ? textBefore(root, mark) : -1;
   });
   expect(at.filter((x, i) => i > 0 && x <= at[i - 1]!)).toEqual([]);
+});
+
+test("a sentence with a slide in it is found, drawn or not", () => {
+  const page = "# Quay\n\n## Winches\n\nThe ropes are dry.\n\nThe winch ![Slide at dusk](/api/frames/vimeo/77/5.jpg) turns at night.\n";
+  const { pieces } = cutPage(page);
+  const piece = pieces.find((p) => p.text.includes("turns"))!;
+  for (const slide of [(alt: string) => `<img alt="${alt}">`, () => ""]) {
+    const root = reader(page, "Quay", slide);
+    root.setAttribute("data-page-hash", sha256(page));
+    expect(marked(root, placeOf(page, "Quay", piece))).toEqual({ text: letters("The winch !Slide at dusk turns at night."), under: "Winches" });
+  }
 });
 
 /** A page in, the server's place for one of its pieces out, and the mark in the reader's HTML is that very piece. */

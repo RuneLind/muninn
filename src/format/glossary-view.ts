@@ -65,6 +65,8 @@ const SKIP_CLASSES = new Set([
   "vc-table", "qt-tag", "qt-changed", "qt-hint", "qp-sum",
   // Its visit: each step stands in two lists with one hidden, where a term's only mark could end up.
   "qp-needs", "qv", "qv-why",
+  // What a quoted slide's source says beyond what is shown: unseen.
+  "page-slide-words",
 ]);
 /** Read for marks although `SKIP_CLASSES` or the reader-only rule covers the
  *  element: a question card's picture is where the reader sees its cells. */

@@ -78,7 +78,7 @@ function mapJson(runAtMs: number): string {
     summary: "Mostly ⟦sources/rise-one.mdx⟧ this month.",
     needsYou: [
       { title: "Hub Kite is behind", kind: "drift", why: "Seven sources arrived since its update.", action: "Refresh Hub Kite.", pages: ["sources/rise-one.mdx"], effort: "rise", hubs: ["concepts/Hub Kite.md"], count: 7 },
-      { title: "Nothing on fade's cost", kind: "gap", why: "", action: "", pages: ["sources/fade-one.mdx"], effort: "fade", hubs: [], count: 1 },
+      { title: "Instrumentation recommendations missing on fade's cost", kind: "gap", why: "", action: "", pages: ["sources/fade-one.mdx"], effort: "fade", hubs: [], count: 1 },
     ],
     themes: [{ name: "AI & tech", efforts: ["rise", "fresh", "steady", "fade"] }, { name: "Life", efforts: ["life"] }],
     efforts: [
@@ -156,6 +156,26 @@ test("the start view shows What you're following over a themes map, not What's n
   const drift = card.locator('.wiki-wm-need[data-wm-need="0"]');
   await expect(drift.locator(".wiki-wm-need-count")).toHaveText("7 new since update");
   await expect(drift.locator('.wiki-wm-hub a[data-relpath="concepts/Hub Kite.md"]')).toHaveText("Hub Kite");
+
+  // The title has a line of its own, the card's whole width, so no word breaks across lines.
+  const heads = await card.locator(".wiki-wm-need-head").evaluateAll((els) =>
+    els.map((head) => {
+      const title = head.querySelector(".wiki-wm-need-title")!;
+      const box = title.getBoundingClientRect();
+      const texts = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      const broken: string[] = [];
+      for (let n = texts.nextNode() as Text | null; n; n = texts.nextNode() as Text | null)
+        for (const m of n.data.matchAll(/\S+/g)) {
+          const r = document.createRange();
+          r.setStart(n, m.index);
+          r.setEnd(n, m.index + m[0].length);
+          if (new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size > 1) broken.push(m[0]);
+        }
+      const others = [...head.children].filter((c) => c !== title).map((c) => c.getBoundingClientRect().bottom);
+      return { broken, whole: Math.round(head.getBoundingClientRect().width - box.width), below: box.top >= Math.max(...others) - 0.5 };
+    }),
+  );
+  expect(heads).toEqual([{ broken: [], whole: 0, below: true }, { broken: [], whole: 0, below: true }]);
 
   // Connected: one row for the pair stored on both ends, A ↔ B: why.
   const conns = card.locator(".wiki-wm-conn");

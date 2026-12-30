@@ -131,6 +131,13 @@ describe("cleanExport: reader chrome", () => {
     expect(articleHtml).toContain("First");
   });
 
+  test("a slide's picture, which the file cannot carry, is its name", () => {
+    const img = '<div class="page-slide"><img src="/api/frames/youtube/aaaaaaaaaaa/5.jpg" alt="Load &lt;chart&gt;" loading="lazy" decoding="async"><div class="page-slide-words" aria-hidden="true">!Load &lt;chart&gt;</div></div>';
+    const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>lead</p>${img}<h2>First</h2></div>` });
+    expect(articleHtml).toContain('<p>lead</p><div class="page-slide">Load &lt;chart&gt;</div><h2>First</h2>');
+    expect(articleHtml).not.toContain("frames");
+  });
+
   test("drops an Explained mark, which says the page was discussed and opens a reader card", () => {
     const mark = '<button type="button" class="wiki-explained-mark" data-reader-only data-explained-mark="g1" data-turns="2" aria-label="Explained: 2 turns. Open its card" title="Explained: 2 turns. Open its card"></button>';
     const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>passage${mark} after</p></div>` });
