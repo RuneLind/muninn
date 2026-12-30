@@ -256,10 +256,13 @@ export function cutPage(body: string): CutPage {
   return { lines, pieces, runs };
 }
 
-/** A tool's text. Over 16 KB it comes in an envelope (`src/ai/truncate-output.ts`):
- *  then its head, without the last line, which may be cut. */
+/** Whether a tool's text was over 16 KB, so that we have its head only (`src/ai/truncate-output.ts`). */
+export const wasCut = (output: string): boolean => output.startsWith('{"_truncated":true');
+
+/** A tool's text. One that was cut comes in an envelope: then its head, without
+ *  the last line, which may be cut. */
 export function returnedText(output: string): string {
-  if (!output.startsWith('{"_truncated":true')) return output;
+  if (!wasCut(output)) return output;
   try {
     const { head } = JSON.parse(output) as { head?: unknown };
     return typeof head === "string" ? head.slice(0, Math.max(0, head.lastIndexOf("\n"))) : "";

@@ -25,7 +25,7 @@ const NO_TEXT = "Not checked against the wiki: found no wiki text to check again
 /** An answer that links to the page the bot read. */
 const linked = (page: string, link: string) => ({ ...LOANS, read: [`concepts/${page}`], answer: `You book a room at the desk, see ${link}.` });
 test.each<[string, typeof LOANS & { closed?: true }, string, string]>([
-  ["another source", { ...LOANS, tools: ["code_search"] }, "other_source", "Not checked against the wiki: the answer also uses other sources."],
+  ["another source", { ...LOANS, tools: ["code_search"], answer: `${LOANS.answer}\n\nThe code calls it \`lend\`.` }, "other_source", "Not checked against the wiki: the answer also uses other sources."],
   ["no page", { ...LOANS, read: [] }, "no_wiki_text", NO_TEXT],
   ["a page it does not link to", { ...LOANS, answer: "You may keep a book for three weeks." }, "no_wiki_text", NO_TEXT],
   ["a page it links to that is HTML", linked("Desk.html", "[the desk](/wiki?wiki=library&relPath=concepts%2FDesk.html)"), "no_wiki_text", NO_TEXT],
@@ -44,6 +44,15 @@ test.each<[string, typeof LOANS & { closed?: true }, string, string]>([
   expect(await rows()).toMatchObject([{ state: "left_out", reason, claims: null }]);
   expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "left-out", reason });
   expect(model.requests.some((r) => r.kind !== "answer")).toBe(false);
+});
+
+test("an answer that shows nothing of what another tool gave is checked", async () => {
+  model.rules = [{ ...LOANS, tools: ["code_search"] }];
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  await ask(LOANS.question, thread.id);
+  await shows(page, "done");
+  expect(await rows()).toMatchObject([{ state: "done", reason: null }]);
 });
 
 test("every text of the line, in both languages, and the page gets those of the instance it is on", () => {
