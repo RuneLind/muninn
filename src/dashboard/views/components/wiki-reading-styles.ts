@@ -22,8 +22,8 @@ export function wikiReadingStyles(): string {
   return `
     /* Georgia draws a zero like a small o («Phase 0»), so its digits come from Charter, where there is one. */
     @font-face { font-family: "Wiki title digits"; src: local("Charter Bold"), local("Charter-Bold"); font-weight: 700; unicode-range: U+30-39; }
-    /* How many pixels of a table are still hidden to the right: over the last 9999px of its slide,
-       one pixel less for each it is slid. A table that fits has no slide, so 0. */
+    /* How many pixels of a sliding box are still hidden to the right: over the last 9999px of its slide,
+       one pixel less for each it is slid. A box whose content fits has no slide, so 0. */
     @property --table-hidden { syntax: "<length>"; inherits: false; initial-value: 0px; }
     @keyframes table-hidden { from { --table-hidden: 9999px; } to { --table-hidden: 0px; } }
     /* About 82 letters of body text, and as wide as the column is at 1440, which <Story> drawings are made for (662px and their
@@ -33,13 +33,12 @@ export function wikiReadingStyles(): string {
     /* A long path or address breaks: the narrower column would else slide with it. */
     ${a} { font-size: 17.5px; line-height: 1.62; overflow-wrap: break-word; }
     ${a} .query-question { min-width: 0; }
-    /* A label keeps to one line while its value has room. */
-    ${a} .sr-grid { grid-template-columns: minmax(0, max-content) minmax(8rem, 1fr); }
     /* A page's «##» is an h3 here, «###» an h4 and so on. */
     ${a} :is(h2, h3) { font-family: ${serif}; font-size: 24px; line-height: 1.25; }
     ${a} > :is(h1, h2, h3) { font: 700 24px/1.25 ${serif}; margin: 1.6em 0 .5em; text-wrap: balance; }
-    ${a} :is(h4, h5) { font: 700 19px/1.3 ${serif}; margin: 1.3em 0 .4em; }
-    ${a} h5 { font-size: 17.5px; }
+    ${a} :is(h4, h5, h6) { font: 700 19px/1.3 ${serif}; }
+    ${a} > :is(h4, h5, h6) { margin: 1.3em 0 .4em; }
+    ${a} :is(h5, h6) { font-size: 17.5px; }
     ${a} .tldr { font-size: 17px; line-height: 1.6; }
     ${a} table { font-size: 14.5px; line-height: 1.5; }
     /* Not code in code, which would shrink twice, nor a <Story>'s own line, which keeps 11px or more. */
@@ -60,14 +59,13 @@ export function wikiReadingStyles(): string {
     ${reader} .wiki-article-wrap:has(> ${overview}) { container: reading / inline-size; }
     ${a} > .table-box { position: relative; left: 50%; transform: translateX(-50%); width: min-content; min-width: 100%; max-width: 100cqi; }
     /* It fades where it is cut off, over 40px or what is hidden if that is less. The mask is on the table,
-       since one on its box would cut the box's focus ring. Without scroll timelines there is no fade. */
+       since one on its box would cut the box's focus ring; so only on a table alone in its box, where what the
+       box hides is what the table hides, and not while a definition is open in it, which would fade too. Without scroll timelines there is no fade. */
     @supports (animation-timeline: scroll()) {
-      ${a} table {
+      ${a} :is(.table-box:not(:is(.tablewrap, .figure-body) *), :is(.tablewrap, .figure-body) > .table-box:only-child, .dt-wrap, .query-table-wrap) > table:only-child:not(:has(.gl-mark:is(:hover, :focus-within))) {
         mask-image: linear-gradient(to left, transparent var(--table-hidden), #000 calc(var(--table-hidden) + min(40px, var(--table-hidden))));
         animation: table-hidden linear both; animation-timeline: scroll(nearest x); animation-range: calc(100% - 9999px) 100%;
       }
-      /* An open definition stands in the table, and would fade with it. */
-      ${a} table:has(.gl-mark:is(:hover, :focus-within)) { mask-image: none; }
     }
     @media (max-width: 700px) {
       ${a} { font-size: 17px; }

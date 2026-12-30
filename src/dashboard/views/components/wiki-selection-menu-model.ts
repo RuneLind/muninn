@@ -338,8 +338,9 @@ export function selectionEndNode(range: Range, within: Node): Node {
   return c;
 }
 
-/** The boxes a wide table slides in: a plain table's, and those of the components that hold one. */
-const SLIDING_BOX_SEL = ".table-box, .tablewrap, .figure-body, .dt-wrap, .query-table-wrap";
+/** The boxes a wide table slides in: a plain table's, and those of the components that hold one. Not the table part
+ *  of a chart or a story (`.vc-table`): a card in it hides with the table when the drawing comes back. */
+const SLIDING_BOX_SEL = ".table-box, .tablewrap:not(.vc-table), .figure-body, .dt-wrap, .query-table-wrap";
 
 /**
  * Where a card about `range` goes: right under the paragraph that holds its

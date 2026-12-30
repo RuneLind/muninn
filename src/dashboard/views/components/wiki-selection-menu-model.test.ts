@@ -88,6 +88,17 @@ test.each([
   expect(before?.className).toBe(box);
 });
 
+test("a card about a query's result goes under its box, and one about a chart's table stays in the part that hides with it", () => {
+  const { document } = new Window();
+  document.body.innerHTML = `<div class="wiki-article"><div class="query-table-wrap"><table><tr><td>one</td></tr></table></div><section class="vc"><div class="vc-plot"></div><div class="vc-table tablewrap"><div class="table-box"><table><tr><td>two</td></tr></table></div></div></section></div>`;
+  const parents = [...document.querySelectorAll("td")].map((td) => {
+    const range = document.createRange();
+    range.selectNodeContents(td);
+    return (inlineCardAnchor(range as never, document.querySelector(".wiki-article") as never).parent as Element).className;
+  });
+  expect(parents).toEqual(["wiki-article", "vc-table tablewrap"]);
+});
+
 describe("the History card escapes what the repository and the wiki wrote", () => {
   const hostile = body({
     key: "<img src=x onerror=alert(1)>",

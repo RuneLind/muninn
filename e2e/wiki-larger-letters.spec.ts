@@ -37,8 +37,8 @@ const plan = (title: string, long: string) => [
   "<Tldr>", "", "The city builds a cycle path along the river in three stages. " + long, "", "</Tldr>", "",
   "This page holds the stages, the choices and what is left. " + long.repeat(4), "",
   "## Summary", "",
-  "| Stage | Length |", "|---|---:|", "| Stage 1 | 800 |", "", "### The three stages", "", "#### The first", "", 
-  "<StatusRows>", "", "- **Status:** under way, stage 1 is done", "- **Budget:** within the limit", `- **${"riverbed/".repeat(14)}:** read each day`, "", "</StatusRows>", "",
+  "| Stage | Length |", "|---|---:|", "| Stage 1 | 800 |", "", "### The three stages", "", "#### The first", "", "##### The bridge", "", 
+  "<StatusRows>", "", "- **Status:** under way, stage 1 is done", "- **Budget:** within the limit", "", "</StatusRows>", "",
   `<Query id="Q1" question="How often is ${"riverbed/".repeat(14)} read?">`, "", "Each day.", "", "</Query>", "",
   '<FileRef path="src/river/level.ts">`river_file` in the river folder</FileRef>', "",
   '<Chart kind="bars" value="Metres">', "", "| Stage | Metres |", "|---|---:|", "| Stage 1 | 800 |", "| Stage 2 | 1200 |", "", "</Chart>", "",
@@ -63,12 +63,32 @@ const PAGES: Record<string, string> = {
 };
 const RELS = Object.keys(PAGES);
 
+const NARROW = ["| Pier | Opens |", "|---|---|", "| North | six |"];
+/** Every box a table slides in, with one table in it and with more. */
+const BOXES = [
+  ...front("Boxes with tables"), "First text.", "",
+  ...WIDE, "", "Between.", "", ...NARROW, "",
+  "<ComparisonTable>", "", ...WIDE, "", "</ComparisonTable>", "",
+  "<ComparisonTable>", "", ...NARROW, "", ...WIDE, "", "</ComparisonTable>", "",
+  '<Figure caption="One table">', "", ...WIDE, "", "</Figure>", "",
+  '<Figure caption="Two tables">', "", ...NARROW, "", ...WIDE, "", "</Figure>", "",
+  "<DeltaTable>", "", "| Measure | `riverbed_level_before_1` | `riverbed_level_after_22` |", "|---|---:|---:|", "| Water at the old sawmill | 6 | 7 |", "", "</DeltaTable>", "",
+  '<Chart kind="bars" value="Metres">', "", "| Stage | Metres |", "|---|---:|", `| \`${"riverbed_".repeat(6)}\` | 800 |`, "| Stage 2 | 1200 |", "", "</Chart>", "",
+  '<Story title="A flood">', "", "| Step | Who | What happens |", "|---|---|---|", "| Rise | The river | The water rises over `src/river/riverbed/measurement-and-levels.ts:123`. |", "| Close | The city | The city closes the path. |", "", "| Case | Path | In short |", "|---|---|---|", "| A wet spring | Rise → Close | The path is closed. |", "| A dry spring | Rise | The path stays open. |", "", "</Story>", "",
+  '<StatusRows view="tiles">', "", "- **Length:** 800", "- **Width:** 3", "- **Bridges:** two, and one more that opens in the spring", "- **Cost:** 4 million", "", "</StatusRows>", "",
+  "<StatusRows>", "", "- **What the city still has to decide:** the railing", "- **Budget:** within the limit", "", "</StatusRows>", "",
+  '<Callout tone="info">', "", "### In a box", "", ...WIDE, "", "</Callout>", "",
+  '<Fold title="Outer">', "", '<Fold title="Inner">', "", ...WIDE, "", "</Fold>", "", "</Fold>", "",
+  "<Glossary>", "", "- **the gauge** — The rod in the river that shows the level.", "", "</Glossary>", "",
+  "A notice.", "",
+].join("\n");
+
 let server: ChildProcess | undefined;
 let root = "";
 test.beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-larger-letters-"));
   await mkdir(path.join(root, "plans"), { recursive: true });
-  for (const [rel, text] of Object.entries(PAGES)) await writeFile(path.join(root, rel), text);
+  for (const [rel, text] of Object.entries({ ...PAGES, "plans/boxes.mdx": BOXES })) await writeFile(path.join(root, rel), text);
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -202,13 +222,60 @@ test("the fade is no wider than what is hidden, on every kind of box a table sli
   expect(await fade(middle)).toEqual({ from: 5, wide: 5, hidden: 5 });
 });
 
+test("a table is never see-through where it shows, and one that is alone in its box fades at the cut", async ({ page: p }) => {
+  for (const width of [390, 1440]) {
+    await open(p, "plans/boxes.mdx", width);
+    const read = (slide: number) =>
+      p.locator(".wiki-article").evaluate(async (article, slide) => {
+        article.querySelectorAll("details").forEach((d) => (d.open = true));
+        article.querySelectorAll<HTMLElement>(".vc-mode[data-vc-mode=table], .vc-modes button:last-child").forEach((b) => b.click());
+        const scrollerOf = (t: Element) => { let e = t.parentElement!; while (e !== article && !(getComputedStyle(e).overflowX === "auto" && getComputedStyle(e).display !== "contents")) e = e.parentElement!; return e; };
+        const tables = [...article.querySelectorAll("table")];
+        tables.forEach((t) => { const s = scrollerOf(t); if (s !== article) s.scrollLeft = (s.scrollWidth - s.clientWidth) * slide; });
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return tables.map((t) => {
+          const box = scrollerOf(t);
+          const mask = getComputedStyle(t).maskImage;
+          const [from, to] = [...mask.matchAll(/([\d.]+)px/g)].map((m) => Number(m[1]));
+          const [r, b] = [t.getBoundingClientRect(), box.getBoundingClientRect()];
+          return { box: box.className, alone: box.querySelectorAll("table").length === 1, from: mask === "none" ? null : from!, wide: mask === "none" ? null : to! - from!, past: Math.max(0, r.right - b.right) };
+        });
+      }, slide);
+    for (const slide of [0, 0.5, 1]) {
+      const tables = await read(slide);
+      const at = `${width} px, slid ${slide}`;
+      expect(tables.length, at).toBe(14);
+      for (const t of tables) {
+        expect(t.from ?? 0, `${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(t.past + 1.5);
+        if (t.alone) expect(Math.abs((t.wide ?? 0) - Math.min(40, t.past)), `${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(1.5);
+      }
+      if (slide === 0) expect(tables.filter((t) => t.alone && t.past > 40).length, at).toBeGreaterThanOrEqual(width === 390 ? 7 : 5);
+    }
+  }
+});
+
 test("an open definition in a table does not fade, and nothing cuts the focus ring of the box", async ({ page: p }) => {
   await open(p, "plans/path.mdx", 390);
   const table = p.locator(".wiki-article > .table-box").nth(1).locator("table");
   await table.locator(".gl-term").first().focus();
   await expect(table.locator(".gl-tip").first()).toBeVisible();
   await expect(table).toHaveCSS("mask-image", "none");
+  await table.locator(".gl-term").first().blur();
+  await expect(table).not.toHaveCSS("mask-image", "none");
+  await table.locator(".gl-term").first().hover();
+  await expect(table).toHaveCSS("mask-image", "none");
   expect(await table.evaluate((t) => { const on: string[] = []; for (let e = t.parentElement; e; e = e.parentElement) if (getComputedStyle(e).maskImage !== "none") on.push(e.className); return on; })).toEqual([]);
+});
+
+test("status rows keep their columns: tiles of one width, and a label over its value on a phone", async ({ page: p }) => {
+  const columns = (sel: string) => p.locator(sel).evaluate((g) => getComputedStyle(g).gridTemplateColumns.split(" ").map((c) => Math.round(parseFloat(c))));
+  await open(p, "plans/boxes.mdx", 1440);
+  const tiles = await columns(".sr-tiles .sr-grid");
+  expect(tiles.length).toBeGreaterThan(2);
+  expect(new Set(tiles).size).toBe(1);
+  expect(await columns(".status-rows:not(.sr-tiles) .sr-grid")).toHaveLength(2);
+  await open(p, "plans/boxes.mdx", 390);
+  expect(await columns(".status-rows:not(.sr-tiles) .sr-grid")).toHaveLength(1);
 });
 
 test("the first task stands right under the summary box, and no name on the path breaks inside a word", async ({ page: p }) => {
@@ -227,6 +294,8 @@ test("code has one size in every paragraph and list, a line reference is smaller
   expect(await size("river_log")).toBeCloseTo(14.7, 1);
   expect(await size("bridge-level.ts")).toBe(11);
   expect(await p.locator(".wiki-article code.fileref code").evaluate((e) => getComputedStyle(e).fontSize === getComputedStyle(e.parentElement!).fontSize)).toBe(true);
+  const inTable = await p.locator(".wiki-article td").first().evaluate((td) => { td.innerHTML = "<code>one <code>two</code></code>"; return [...td.querySelectorAll("code")].map((e) => getComputedStyle(e).fontSize); });
+  expect(new Set(inTable).size).toBe(1);
   const lines = await p.locator(".wiki-article pre code").first().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return [...new Set([...r.getClientRects()].map((x) => Math.round(x.top)))]; });
   expect(lines.length).toBeGreaterThanOrEqual(4);
   expect(lines[1]! - lines[0]!).toBeLessThanOrEqual(24);
@@ -235,10 +304,13 @@ test("code has one size in every paragraph and list, a line reference is smaller
 test("a heading is larger than the ones under it, and none is smaller than the text", async ({ page: p }) => {
   for (const width of [390, 1440]) {
     await open(p, "plans/path.mdx", width);
-    const sizes = await p.locator(".wiki-article").evaluate((a) => [...["h3", "h4", "h5"].map((h) => a.querySelector(`:scope > ${h}`)!), a].map((e) => parseFloat(getComputedStyle(e).fontSize)));
+    const sizes = await p.locator(".wiki-article").evaluate((a) => [...["h3", "h4", "h5", "h6"].map((h) => a.querySelector(`:scope > ${h}`)!), a].map((e) => parseFloat(getComputedStyle(e).fontSize)));
     expect(sizes, String(width)).toEqual([...sizes].sort((x, y) => y - x));
     expect(new Set(sizes.slice(0, 3)).size, String(width)).toBe(3);
   }
+  // A box has its own space above a heading that comes first in it.
+  await open(p, "plans/boxes.mdx", 1440);
+  await expect(p.locator(".wiki-article .callout h4")).toHaveCSS("margin-top", "0px");
 });
 
 test("All keeps its letters and its width, and so does the chat's source panel", async ({ page: p }) => {
