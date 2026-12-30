@@ -9,7 +9,7 @@
  * installed on the runner, so this runs in Chromium alone.
  * ENV PREREQUISITE: `bun run db:setup:test`.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,6 +35,7 @@ const plan = (title: string, long: string) => [
   "<Tldr>", "", "The city builds a cycle path along the river in three stages. " + long, "", "</Tldr>", "",
   "This page holds the stages, the choices and what is left. " + long.repeat(4), "",
   "## Summary", "",
+  "| Stage | Length |", "|---|---:|", "| Stage 1 | 800 |", "", "### The three stages", "", "#### The first", "",
   "<StatusRows>", "", "- **Status:** under way, stage 1 is done", "- **Budget:** within the limit", "", "</StatusRows>", "",
   '<Chart kind="bars" value="Metres">', "", "| Stage | Metres |", "|---|---:|", "| Stage 1 | 800 |", "| Stage 2 | 1200 |", "", "</Chart>", "",
   "<NextMoves>", "", '<Lane kind="you">', "", "1. Order the signs for stage 2.", "2. Measure the width at the bridge.", "", "</Lane>", "", "</NextMoves>", "",
@@ -112,6 +113,9 @@ const measure = (p: Page) =>
     };
   });
 
+/** How wide a table's right edge fades: only while there is more of it to the right. */
+const fade = (box: Locator) => box.evaluate((e) => new Promise<string>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(/[\d.]+px(?=\)$)/.exec(getComputedStyle(e).maskImage)?.[0] ?? "no fade")))));
+
 for (const width of [390, 768, 1000, 1440, 1900])
   test(`${width} px: lines of a length that can be read, one right edge, and only a table slides`, async ({ page: p }) => {
     for (const rel of RELS) {
@@ -125,10 +129,14 @@ for (const width of [390, 768, 1000, 1440, 1900])
       expect(m.letters, rel).toBeLessThanOrEqual(92);
       if (width > 390) expect(m.letters, rel).toBeGreaterThanOrEqual(60);
       if (rel.includes("short")) continue;
-      const box = p.locator(".wiki-article > .table-box");
+      const [narrow, box] = [0, 1].map((i) => p.locator(".wiki-article > .table-box").nth(i)) as [Locator, Locator];
+      expect([await fade(narrow), await fade(box)], rel).toEqual(["0px", "40px"]);
+      expect(await box.locator("td").first().evaluate((e) => getComputedStyle(e).fontSize)).toBe(width === 390 ? "13px" : "14.5px");
+      expect(await box.locator("td code").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeCloseTo(width === 390 ? 11.7 : 13.05, 1);
       const [own, slid] = await box.evaluate((e) => { const wide = e.scrollWidth - e.clientWidth; e.scrollLeft = wide; return [wide, e.scrollLeft]; });
       expect(own, rel).toBeGreaterThan(100);
       expect(slid, rel).toBe(own);
+      expect(await fade(box), rel).toBe("0px");
       await expect(box.getByRole("columnheader")).toHaveCount(9);
     }
   });
@@ -151,6 +159,15 @@ test("code has one size in every paragraph and list, a line reference is smaller
   const lines = await p.locator(".wiki-article pre code").first().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return [...new Set([...r.getClientRects()].map((x) => Math.round(x.top)))]; });
   expect(lines.length).toBeGreaterThanOrEqual(4);
   expect(lines[1]! - lines[0]!).toBeLessThanOrEqual(24);
+});
+
+test("a heading is larger than the ones under it, and none is smaller than the text", async ({ page: p }) => {
+  for (const width of [390, 1440]) {
+    await open(p, "plans/path.mdx", width);
+    const sizes = await p.locator(".wiki-article").evaluate((a) => [...["h3", "h4", "h5"].map((h) => a.querySelector(`:scope > ${h}`)!), a].map((e) => parseFloat(getComputedStyle(e).fontSize)));
+    expect(sizes, String(width)).toEqual([...sizes].sort((x, y) => y - x));
+    expect(new Set(sizes.slice(0, 3)).size, String(width)).toBe(3);
+  }
 });
 
 test("All keeps its letters and its width, and so does the chat's source panel", async ({ page: p }) => {
@@ -181,6 +198,10 @@ test("an exported page has the same letters and edge", async ({ browser }) => {
   await p.goto(pathToFileURL(out).href);
   const m = await measure(p);
   expect(m).toMatchObject({ size: "17.5px", otherEdge: [], sideways: 0, width: 694 });
+  await p.setViewportSize({ width: 390, height: 844 });
+  expect(await fade(p.locator(".wiki-article > .table-box").nth(1))).toBe("40px");
+  expect(await p.locator(".wiki-article > h3").first().evaluate((e) => getComputedStyle(e).fontFamily)).toContain("Wiki title digits");
+  expect(await p.evaluate(() => [...document.fonts].map((f) => `${f.family} ${f.unicodeRange}`).join())).toContain("U+30-39");
   await p.close();
 });
 
@@ -190,7 +211,7 @@ test("in an exported page shown in All, a wide table can be slid to its last col
   expect(await exported(out, "all")).toBe(0);
   const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await p.goto(pathToFileURL(out).href);
-  const box = p.locator(".wiki-article.lens-all > .table-box");
+  const box = p.locator(".wiki-article.lens-all > .table-box").nth(1);
   expect(await box.evaluate((e) => ((e.scrollLeft = 9999), Math.round(e.querySelector("th:last-child")!.getBoundingClientRect().right - e.getBoundingClientRect().right)))).toBeLessThanOrEqual(0);
   await p.close();
 });
