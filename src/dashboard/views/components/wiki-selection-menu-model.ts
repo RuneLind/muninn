@@ -338,6 +338,9 @@ export function selectionEndNode(range: Range, within: Node): Node {
   return c;
 }
 
+/** The boxes a wide table slides in: a plain table's, and those of the components that hold one. */
+const SLIDING_BOX_SEL = ".table-box, .tablewrap, .figure-body, .dt-wrap, .query-table-wrap";
+
 /**
  * Where a card about `range` goes: right under the paragraph that holds its
  * last character ({@link selectionEndNode}). A list item takes it inside,
@@ -352,8 +355,9 @@ export function inlineCardAnchor(range: Range, article: Element): { parent: Node
   const block = start?.closest(BLOCK_SEL);
   if (block && article.contains(block) && block !== article) {
     const table = block.closest("table");
-    // A wide table slides in its box, and a card in there would slide with it.
-    const target = table && article.contains(table) ? (table.closest(".table-box") ?? table) : block;
+    let target: Element = table && article.contains(table) ? table : block;
+    // A wide table slides in its box, and a card in there would slide with it. The boxes can stand in each other.
+    for (let box = table && target.closest(SLIDING_BOX_SEL); box && article.contains(box); box = box.parentElement?.closest(SLIDING_BOX_SEL) ?? null) target = box;
     if (target.tagName === "LI") {
       const nested = Array.from(target.children).find((c) => c.tagName === "UL" || c.tagName === "OL") ?? null;
       return { parent: target, before: nested };

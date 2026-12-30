@@ -38,7 +38,9 @@ const plan = (title: string, long: string) => [
   "This page holds the stages, the choices and what is left. " + long.repeat(4), "",
   "## Summary", "",
   "| Stage | Length |", "|---|---:|", "| Stage 1 | 800 |", "", "### The three stages", "", "#### The first", "", 
-  "<StatusRows>", "", "- **Status:** under way, stage 1 is done", "- **Budget:** within the limit", "", "</StatusRows>", "",
+  "<StatusRows>", "", "- **Status:** under way, stage 1 is done", "- **Budget:** within the limit", `- **${"riverbed/".repeat(14)}:** read each day`, "", "</StatusRows>", "",
+  `<Query id="Q1" question="How often is ${"riverbed/".repeat(14)} read?">`, "", "Each day.", "", "</Query>", "",
+  '<FileRef path="src/river/level.ts">`river_file` in the river folder</FileRef>', "",
   '<Chart kind="bars" value="Metres">', "", "| Stage | Metres |", "|---|---:|", "| Stage 1 | 800 |", "| Stage 2 | 1200 |", "", "</Chart>", "",
   "<NextMoves>", "", '<Lane kind="you">', "", "1. Order the signs for stage 2.", "2. Measure the width at the bridge.", "", "</Lane>", "", "</NextMoves>", "",
   '<PageChain title="The path, oldest first">', "", ...["Preparations", "Neighbours", "Construction", "Environment", "Signs", "Lights", "Opening"].map((n, i) => `${i + 1}. [[plans/${i ? "short" : "path"}|${n}, 0${i + 1}.10]]`), "", "</PageChain>", "",
@@ -224,6 +226,7 @@ test("code has one size in every paragraph and list, a line reference is smaller
   expect(await size("river_level")).toBeCloseTo(14.7, 1);
   expect(await size("river_log")).toBeCloseTo(14.7, 1);
   expect(await size("bridge-level.ts")).toBe(11);
+  expect(await p.locator(".wiki-article code.fileref code").evaluate((e) => getComputedStyle(e).fontSize === getComputedStyle(e.parentElement!).fontSize)).toBe(true);
   const lines = await p.locator(".wiki-article pre code").first().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return [...new Set([...r.getClientRects()].map((x) => Math.round(x.top)))]; });
   expect(lines.length).toBeGreaterThanOrEqual(4);
   expect(lines[1]! - lines[0]!).toBeLessThanOrEqual(24);

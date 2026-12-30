@@ -343,9 +343,10 @@ test("Explain reads the tables in a selection over the story, and paper has them
   await expect(s.locator("table").first()).toHaveCSS("visibility", "visible");
 });
 
-test("code and pills keep «In short» one line of 20 px, with no text under 11 px", async ({ page: p }) => {
+for (const lens of ["overview", "all"])
+  test(`${lens}: code and pills keep «In short» one line of 20 px, with no text under 11 px`, async ({ page: p }) => {
   await p.setViewportSize({ width: 1440, height: 2400 });
-  await open(p, "notes/marked.mdx", "all");
+  await open(p, "notes/marked.mdx", lens);
   const got: Record<string, unknown> = {};
   for (const name of Object.keys(MARKED)) {
     const s = storyAt(p, name);

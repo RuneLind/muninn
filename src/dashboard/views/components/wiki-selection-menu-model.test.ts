@@ -69,15 +69,23 @@ describe("Discuss v3 P1: the handoff item, Explain's tooltip and the who box", (
 // #948 deleted the only test that held this card's escapes (architecture
 // review 2026-12-07, F2). Commit subjects, log.md lines and the key are
 // repository and wiki text; the card reaches the DOM by `innerHTML`.
-test("a card about text in a table goes under the box the table slides in, not into it", () => {
+const PIERS = "| Pier | Before | After |\n|---|---|---|\n| North | 6 | 7 |";
+test.each([
+  ["a plain table", PIERS, "table-box"],
+  ["a table after a list", `- one\n\n${PIERS}`, "table-box"],
+  ["<ComparisonTable>", `<ComparisonTable>\n\n${PIERS}\n\n</ComparisonTable>`, "tablewrap"],
+  ["<Figure>", `<Figure caption="Piers">\n\n${PIERS}\n\n</Figure>`, "figure-body"],
+  ["<DeltaTable>", `<DeltaTable>\n\n${PIERS}\n\n</DeltaTable>`, "dt-wrap"],
+  ["a <ComparisonTable> in a <Fold>", `<Fold title="F">\n\n<ComparisonTable>\n\n${PIERS}\n\n</ComparisonTable>\n\n</Fold>`, "tablewrap"],
+])("a card about text in %s goes under the box it slides in, not into it", (_name, md, box) => {
   const { document } = new Window();
-  document.body.innerHTML = `<div class="wiki-article">${renderWikiHtml("| Pier | Opens |\n|---|---|\n| North | six |\n\nThe text after.", () => undefined, { readerShapes: true, views: true })}</div>`;
-  const article = document.querySelector(".wiki-article")!;
+  document.body.innerHTML = `<div class="wiki-article">${renderWikiHtml(md + "\n\nThe text after.", () => undefined, { readerShapes: true, views: true })}</div>`;
   const range = document.createRange();
   range.selectNodeContents(document.querySelector("td")!);
-  const at = inlineCardAnchor(range as never, article as never);
-  expect((at.parent as Element).className).toBe("wiki-article");
-  expect((at.before?.previousSibling as Element | undefined)?.className).toBe("table-box");
+  const at = inlineCardAnchor(range as never, document.querySelector(".wiki-article") as never);
+  expect((at.parent as Element).closest(".table-box, .tablewrap, .figure-body, .dt-wrap") === null).toBe(true);
+  const before = (at.before ? at.before.previousSibling : at.parent.lastChild) as Element | null;
+  expect(before?.className).toBe(box);
 });
 
 describe("the History card escapes what the repository and the wiki wrote", () => {

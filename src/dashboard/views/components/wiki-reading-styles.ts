@@ -32,6 +32,9 @@ export function wikiReadingStyles(): string {
     ${head} h1 { font: 700 clamp(23px, 1.2rem + .5vw, 27px)/1.2 ${serif}; letter-spacing: -.012em; text-wrap: balance; }
     /* A long path or address breaks: the narrower column would else slide with it. */
     ${a} { font-size: 17.5px; line-height: 1.62; overflow-wrap: break-word; }
+    ${a} .query-question { min-width: 0; }
+    /* A label keeps to one line while its value has room. */
+    ${a} .sr-grid { grid-template-columns: minmax(0, max-content) minmax(8rem, 1fr); }
     /* A page's «##» is an h3 here, «###» an h4 and so on. */
     ${a} :is(h2, h3) { font-family: ${serif}; font-size: 24px; line-height: 1.25; }
     ${a} > :is(h1, h2, h3) { font: 700 24px/1.25 ${serif}; margin: 1.6em 0 .5em; text-wrap: balance; }
@@ -39,8 +42,10 @@ export function wikiReadingStyles(): string {
     ${a} h5 { font-size: 17.5px; }
     ${a} .tldr { font-size: 17px; line-height: 1.6; }
     ${a} table { font-size: 14.5px; line-height: 1.5; }
-    ${a} code:not(pre code, .${CODE_REF_CLASS}) { font-size: .84em; }
-    ${a} table code:not(.${CODE_REF_CLASS}) { font-size: .9em; }
+    /* Not code in code, which would shrink twice, nor a <Story>'s own line, which keeps 11px or more. */
+    ${a} code:not(pre code, code code, .st-short code, .${CODE_REF_CLASS}) { font-size: .84em; }
+    ${a} code code { font-size: inherit; }
+    ${a} table code:not(code code, .${CODE_REF_CLASS}) { font-size: .9em; }
     /* Its letters keep their size, so its lines keep their distance. */
     ${a} pre { font-size: 14px; }
     ${a} > :is(ul, ol) > li { margin-block: .35em; }
