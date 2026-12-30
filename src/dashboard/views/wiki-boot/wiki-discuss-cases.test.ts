@@ -190,6 +190,7 @@ describe("a slide the page quotes: Discuss and Explain read the page past it", (
   const FORMS: Record<string, string> = {
     drawn: `![Slide at **00:02:10**](${at("5")})`,
     "not kept": `![Slide at **00:02:10**](${at("6")})`,
+    "with a title after the address": `![Slide at **00:02:10**](${at("5")} "Dusk")`,
     "with no name": `![](${at("5")})`,
     "with no name, not kept": `![](${at("6")})`,
     "in code, so text": `\`![Slide](${at("5")})\``,

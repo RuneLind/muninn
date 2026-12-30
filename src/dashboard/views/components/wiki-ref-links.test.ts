@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { findRefs, headingSlug, isRefId, linkRefs, nounRuns, PEEK_PAGE_CHAIN_CHROME, peekParts, refTargets } from "./wiki-ref-links.ts";
+import { findRefs, headingSlug, isRefId, linkRefs, nounRuns, PEEK_PAGE_CHAIN_CHROME, peekParts, REF_SKIP, refTargets } from "./wiki-ref-links.ts";
 import { paintPageChains } from "./wiki-page-chain.ts";
 import { PAGE_CHAIN_CHROME_CLASSES } from "../../../format/page-chain.ts";
 import { foldSizeLabel, formatChars, readingMinutes } from "./wiki-lens.ts";
@@ -22,6 +22,14 @@ describe("headingSlug", () => {
     expect(headingSlug("Q2-oppskrift")).toBe("q2-oppskrift");
     expect(headingSlug("Executive Summary")).toBe("executive-summary");
   });
+});
+
+test("the unseen words beside a slide's picture never hold a reference", () => {
+  const html = renderWikiHtml("![D7 at dusk](/api/frames/vimeo/77/5.jpg)", () => undefined, { slidePicture: () => '<img alt="">' });
+  const { document } = new Window();
+  document.body.innerHTML = html;
+  expect(document.querySelector(".page-slide-words")!.textContent).toBe("!D7 at dusk");
+  expect(document.querySelector(".page-slide-words")!.matches(REF_SKIP)).toBe(true);
 });
 
 describe("a peek of a painted <PageChain> (D5)", () => {

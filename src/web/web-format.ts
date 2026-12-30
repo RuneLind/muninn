@@ -3257,17 +3257,24 @@ function renderInlineWith(text: string, chips: boolean): string {
 
   // A slide's picture, before the links: the link pass would take its `[…](…)`.
   // Parked, so no later pass sees the tag. What stood here without it, `!name`
-  // or the source of a slide with no name, stays in the page's text, unseen: Discuss, Explain, the chat's panel and
-  // the section bar match a page against its source by its text.
+  // or the source of a slide with no name, stays in the page's text, unseen:
+  // Discuss, Explain and the chat's panel match a page against its source by
+  // its text.
   const slide = currentSlidePicture;
   if (slide) {
-    result = replaceImages(result, (m, name, address) => {
+    const unseen = (tag: string, text: string) => `<${tag} class="page-slide-words" aria-hidden="true">${text}</${tag}>`;
+    const q = "&quot;";
+    result = replaceImages(result, (m, name, target) => {
+      // One `"title"` may follow the address, as `frameAddressRegExp` has it.
+      const title = target.search(/[ \t]&quot;/) + 1;
+      const titled = title > 0 && target.indexOf(q, title + q.length) === target.length - q.length;
+      const address = titled ? target.slice(0, title).trimEnd() : target;
       const words = escapeHtml(oneLine(peekText(htmlText(withoutFactChrome(ph.restore(emphasisHtml(name)))))).trim());
       const img = slide(words || "Slide", address);
       if (img === null) return m;
-      if (img) return ph.add("SLIDE", `<div class="page-slide">${img}<div class="page-slide-words" aria-hidden="true">${words ? `!${words}` : m}</div></div>`);
-      if (words) return ph.add("SLIDE", '<span class="lg-c">!</span>') + name;
-      return ph.add("SLIDE", `<span class="lg-c">${m}</span><span ${READER_ONLY_ATTR}>Slide</span>`);
+      if (img) return ph.add("SLIDE", `<div class="page-slide">${img}${unseen("div", words ? `!${words}` : m)}</div>`);
+      if (words) return ph.add("SLIDE", unseen("span", "!")) + name;
+      return ph.add("SLIDE", `${unseen("span", m)}<span ${READER_ONLY_ATTR}>Slide</span>`);
     });
   }
 

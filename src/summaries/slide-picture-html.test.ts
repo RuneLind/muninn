@@ -18,7 +18,7 @@ beforeAll(async () => {
 
 const at = (tail: string) => `/api/frames/${tail}`;
 const img = (src: string, alt: string) => `<div class="page-slide"><img src="${src}" alt="${alt}" loading="lazy" decoding="async"><div class="page-slide-words" aria-hidden="true">!${alt}</div></div>`;
-const named = (name: string) => `<span class="lg-c">!</span>${name}`;
+const named = (name: string) => `<span class="page-slide-words" aria-hidden="true">!</span>${name}`;
 /** The page's render, as the reader's route asks for it. */
 async function page(markdown: string, from: string | null = root): Promise<string> {
   return renderWikiHtml(markdown, () => undefined, { slidePicture: await slidePictures(markdown, from) }).trim();
@@ -35,7 +35,12 @@ test("a kept slide is drawn, whatever its name", async () => {
 test("a slide that is not kept here, or that this reader may not fetch, is its name", async () => {
   expect(await page(`A ![Slide at 00:09:00](${at(`youtube/${YT}/540.jpg`)}) b`)).toBe(`A ${named("Slide at 00:09:00")} b`);
   expect(await page(`![Slide at 00:02:10](${at(`youtube/${YT}/130.jpg`)})`, null)).toBe(named("Slide at 00:02:10"));
-  expect(await page(`![](${at("vimeo/77/6.jpg")})`)).toBe(`<span class="lg-c">![](${at("vimeo/77/6.jpg")})</span><span data-reader-only>Slide</span>`);
+  expect(await page(`![](${at("vimeo/77/6.jpg")})`)).toBe(`<span class="page-slide-words" aria-hidden="true">![](${at("vimeo/77/6.jpg")})</span><span data-reader-only>Slide</span>`);
+});
+
+test("a title after the address is left out", async () => {
+  expect(await page(`![Crane](${at("vimeo/77/5.jpg")} "At <dusk> & dawn")`)).toBe(img(at("vimeo/77/5.jpg"), "Crane"));
+  expect(await page(`![Crane](${at("vimeo/77/6.jpg")} \t"")`)).toBe(named("Crane"));
 });
 
 test("no other address is fetched, and none changes", async () => {
@@ -51,6 +56,10 @@ test("no other address is fetched, and none changes", async () => {
     at(`youtube/${YT}/../../vimeo/77/5.jpg`),
     at("youtube/__proto__/130.jpg"),
     "slide.jpg",
+    `slide.jpg "${at("vimeo/77/5.jpg")}"`,
+    `${at("vimeo/77/5.jpg")} "`,
+    `${at("vimeo/77/5.jpg")} "a" "b"`,
+    `${at("vimeo/77/5.jpg")}"a"`,
   ]) {
     const markdown = `![Name](${url})`;
     const html = await page(markdown);
@@ -83,6 +92,15 @@ test("a wikilink or a fact mark in a name is the words the reader shows", async 
   const markdown = `![see [[page|the "crane"]] <Fact status="confirmed" quote="q">twelve</Fact> tons](${at("vimeo/77/5.jpg")})`;
   const html = renderWikiHtml(markdown, () => ({ name: "page", relPath: "page.md", title: "Page" }) as never, { slidePicture: await slidePictures(markdown, root) }).trim();
   expect(html).toBe(img(at("vimeo/77/5.jpg"), "see the &quot;crane&quot; twelve tons"));
+});
+
+test("a glossary term in a slide's unseen words takes no mark from the text", async () => {
+  for (const slide of [`![The winch at dusk](${at("vimeo/77/5.jpg")})`, `![](${at("vimeo/77/5.jpg")})`, `![](${at("vimeo/77/6.jpg")})`]) {
+    const markdown = `<Glossary>\n\n- **winch:** pulls the ropes.\n- **vimeo:** a place for videos.\n\n</Glossary>\n\n## A\n\n${slide}\n\nThe winch from vimeo turns.\n`;
+    const html = renderWikiHtml(markdown, () => undefined, { views: true, readerShapes: true, slidePicture: await slidePictures(markdown, root) });
+    expect(html.match(/class="gl-term"/g)).toHaveLength(2);
+    expect(html.slice(html.lastIndexOf("The ")).match(/class="gl-term"/g)).toHaveLength(2);
+  }
 });
 
 test("without the option nothing changes, so web chat is as before", () => {
