@@ -102,15 +102,20 @@ const doneScript = ({ owner }: DayPlace) => `
         if (!button || button.dataset.busy) return;
         var row = button.closest('li'), said = row.querySelector('[role="status"]'), done = !row.classList.contains('day-gone');
         button.dataset.busy = 'yes';
-        fetch('/api/day/done', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: bot, ref: button.dataset.ref, done: done }) })
+        said.textContent = done ? '' : 'Marked as done.';
+        // Not AbortSignal.timeout: a page clock in a test does not move that one.
+        var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 10000), rest = 0;
+        fetch('/api/day/done', { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: bot, ref: button.dataset.ref, done: done }) })
           .then(function (res) {
             if (!res.ok) throw new Error(String(res.status));
             row.classList.toggle('day-gone', done);
             button.textContent = done ? 'Undo' : 'Done';
             said.textContent = done ? 'Marked as done.' : '';
+            // The second click of a double click would take the mark back.
+            rest = 500;
           })
-          .catch(function () { said.textContent = 'That could not be saved. Try again.'; })
-          .then(function () { delete button.dataset.busy; });
+          .catch(function () { said.textContent = done ? 'That could not be saved. Try again.' : 'Still marked as done: that could not be undone. Try again.'; })
+          .then(function () { clearTimeout(late); setTimeout(function () { delete button.dataset.busy; }, rest); });
       });
     })();
   `;

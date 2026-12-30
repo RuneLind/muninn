@@ -407,10 +407,12 @@ test("«Done» takes a mail off the list for good, «Undo» puts it back, and a 
       await expect(said).toHaveText("Marked as done.");
       await expect(text).toBeHidden();
       await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+      await page.waitForTimeout(600);
       await page.keyboard.press("Enter");
       await expect(text).toBeVisible();
       await expect(said).toHaveText("");
     }
+    await page.waitForTimeout(600);
     await page.route("**/api/day/done", (route) => route.fulfill({ status: 500 }));
     await row.getByRole("button", { name: "Done" }).click();
     await expect(said).toHaveText("That could not be saved. Try again.");
@@ -424,6 +426,54 @@ test("«Done» takes a mail off the list for good, «Undo» puts it back, and a 
   } finally {
     await sql!`DELETE FROM done_alerts WHERE message_id IN (SELECT id FROM messages WHERE bot_name = ${BOT})`;
   }
+});
+
+const forgetMarks = () => sql!`DELETE FROM done_alerts WHERE message_id IN (SELECT id FROM messages WHERE bot_name = ${BOT})`;
+const said = (page: Page) => page.locator(".day-waits [role=status]");
+
+test("a double click on «Done» marks the mail and does not take the mark back", async ({ page }) => {
+  try {
+    await open(page, EMPTY);
+    await page.getByRole("button", { name: "Done" }).dblclick({ delay: 40 });
+    await expect(said(page)).toHaveText("Marked as done.");
+    // Long enough for a second request to have come back.
+    await page.waitForTimeout(400);
+    await expect(said(page)).toHaveText("Marked as done.");
+    expect(await sql!`SELECT 1 FROM done_alerts d JOIN messages m ON m.id = d.message_id WHERE m.bot_name = ${BOT}`).toHaveLength(1);
+  } finally {
+    await forgetMarks();
+  }
+});
+
+test("an «Undo» that fails says that the mail is still marked", async ({ page }) => {
+  try {
+    await open(page, EMPTY);
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(said(page)).toHaveText("Marked as done.");
+    await page.route("**/api/day/done", (route) => route.fulfill({ status: 500 }));
+    await page.waitForTimeout(600);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(said(page)).toHaveText("Still marked as done: that could not be undone. Try again.");
+  } finally {
+    await forgetMarks();
+  }
+});
+
+test("a new try takes the old error away, and one that is never answered ends as an error", async ({ page }) => {
+  await page.clock.install();
+  await open(page, EMPTY);
+  let held = 0;
+  await page.route("**/api/day/done", (route) => route.fulfill({ status: 500 }));
+  const button = page.getByRole("button", { name: "Done" });
+  await button.click();
+  await expect(said(page)).toHaveText("That could not be saved. Try again.");
+  await page.unroute("**/api/day/done");
+  await page.route("**/api/day/done", () => void held++);
+  await button.click();
+  await expect.poll(() => held).toBe(1);
+  await expect(said(page)).toHaveText("");
+  await page.clock.runFor(10_000);
+  await expect(said(page)).toHaveText("That could not be saved. Try again.");
 });
 
 test("the day links and the arrow keys go one day at a time, but not from a field", async ({ page }) => {
