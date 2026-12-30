@@ -445,6 +445,20 @@ test("a double click on «Done» marks the mail and does not take the mark back"
   }
 });
 
+test("the browser's Back does not bring a marked mail back", async ({ page }) => {
+  try {
+    await open(page, EMPTY);
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(said(page)).toHaveText("Marked as done.");
+    await page.goto(`${BASE}/status`);
+    await page.goBack();
+    await expect(page.getByText("Nothing was saved on this day.")).toBeVisible();
+    await expect(page.getByText("The bell is cracked")).toBeHidden();
+  } finally {
+    await forgetMarks();
+  }
+});
+
 test("an «Undo» that fails says that the mail is still marked", async ({ page }) => {
   try {
     await open(page, EMPTY);

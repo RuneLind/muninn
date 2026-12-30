@@ -113,12 +113,14 @@ export function createDashboardRoutes(config: Config): Hono {
       return without;
     });
     c.header("Content-Type", "text/html; charset=UTF-8");
+    // Else Back can show a mail that is marked as done: with `no-cache` too, Chromium takes the page it has.
+    c.header("Cache-Control", "no-store");
     return stream(c, async (out) => {
       await out.write(first);
       await out.write(await second);
     });
   });
-  // «Done» and «Undo» on what waits. Only an alert of the bot's owner can be marked, the ones the page shows.
+  // «Done» and «Undo» on what waits. Only what was held for or sent to the bot's owner can be marked.
   app.post("/api/day/done", async (c) => {
     const notJson = requireJsonRequest(c);
     if (notJson) return notJson;

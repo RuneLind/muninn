@@ -1,5 +1,6 @@
 /** Marking alerts as done on the real test database, on invented alerts. */
 import { expect, test } from "bun:test";
+import type postgres from "postgres";
 import { makeMessage } from "../test/fixtures.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
@@ -48,6 +49,20 @@ test("a mark goes with its alert", async () => {
   await getDb()`DELETE FROM held_alerts`;
   await getDb()`DELETE FROM messages WHERE id = ${id}`;
   expect(await getDb()`SELECT 1 FROM done_alerts`).toHaveLength(0);
+});
+
+test("an alert that is being deleted at that moment cannot be marked, and it is no error", async () => {
+  const [a, id] = [await held(), await message("watcher:email")];
+  for (const [ref, remove] of [[a, (sql: postgres.TransactionSql) => sql`DELETE FROM held_alerts`], [`sent:${id}:0`, (sql: postgres.TransactionSql) => sql`DELETE FROM messages WHERE id = ${id}`]] as const) {
+    let marked: Promise<boolean | Error> | undefined;
+    await getDb().begin(async (sql) => {
+      await remove(sql);
+      marked = setAlertDone(BOT, USER, ref as AlertRef, true).catch((err: Error) => err);
+      // Until it waits for this delete. Asked outside the transaction, which would see one moment only.
+      while ((await getDb()`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).length === 0) await Bun.sleep(5);
+    });
+    expect(await marked).toBe(false);
+  }
 });
 
 test("only a written ref is one", () => {
