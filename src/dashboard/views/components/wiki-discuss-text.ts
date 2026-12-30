@@ -17,6 +17,7 @@
  */
 
 import { DL_ORDER_ATTR, DL_SEP_ATTR, NM_HOME_MARK, NM_MOVED_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
+import { SLIDE_NAME_CLASS } from "../../../format/slide-address.ts";
 import { DISCUSS_CONTEXT_KEY_CHARS, HANDOFF_CONTEXT_MAX } from "../../../wiki/discuss-bounds.ts";
 import { locateKey } from "../../../wiki/locate-key.ts";
 import { FACT_CHIP_SELECTOR, PEEK_CLASS } from "./wiki-ref-dom.ts";
@@ -112,8 +113,9 @@ export const DISCUSS_TEXT_SKIP = [
  * Text the selection's own reading leaves out (`readerSelectionText` under the
  * `discuss-reading` class): the reader-only additions, fact chips, a code
  * fence's bar (its language label and Copy button, added by `enhanceCodeBlocks`),
- * and a checklist row's ✓/✗ mark and a RunChecklist step's number, which stand
- * where the source has `[x]`/`[ ]` and `1.` (the collapse drops those).
+ * a checklist row's ✓/✗ mark and a RunChecklist step's number, which stand
+ * where the source has `[x]`/`[ ]` and `1.`, and the name of a slide that is
+ * not drawn (the collapse drops those).
  * A selection may run through these; the context skips them too.
  */
 export const DISCUSS_TEXT_HIDDEN = [
@@ -124,6 +126,7 @@ export const DISCUSS_TEXT_HIDDEN = [
   ".fence-bar",
   ".check-mark",
   ".rc-num",
+  `.${SLIDE_NAME_CLASS}`,
 ].join(", ");
 
 const TEXT_NODE = 3;

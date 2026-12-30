@@ -11,11 +11,16 @@
  * through `document`), so it is alone in its `bun test` link.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GlobalWindow } from "happy-dom";
 import { locatePassage, type LocateResult } from "../../../wiki/discuss-locate.ts";
 import { DISCUSS_TEXT_HIDDEN, discussContext, discussHeading } from "../components/wiki-discuss-text.ts";
 import { readerSelectionText } from "../components/wiki-lens.ts";
 import { readerArticle } from "./discuss-reader-article.ts";
+import { slidePictures } from "../../../summaries/slide-picture-html.ts";
+import { testTempDir } from "../../../test/temp-dir.ts";
 import {
   DISCUSS_HANDOFF_PAGE_BTN_ID,
   DISCUSS_HANDOFF_PANEL_ID,
@@ -177,6 +182,25 @@ describe("chips the reader adds", () => {
     expectExact(locate(md, rangeOf(a, "checked paragraph")), lineOf(md, "checked paragraph"));
     expectExact(locate(md, rangeOf(a, "a claim after")), lineOf(md, "a claim"));
   });
+});
+
+describe("a slide the page quotes", () => {
+  const slide = (second: number) => `![Slide at **00:02:10**](/api/frames/vimeo/77/${second}.jpg)`;
+  for (const [what, second] of [["drawn", 5], ["not kept", 6]] as const) {
+    test(`${what}: the passages before it, after it, across it and beside it on its line keep their own lines`, async () => {
+      const root = await testTempDir(join(tmpdir(), "muninn-discuss-slides-"));
+      mkdirSync(join(root, "vimeo/77"), { recursive: true });
+      writeFileSync(join(root, "vimeo/77/5.jpg"), "x");
+      const md = page("The gate opens at dawn, before the crew.", "", slide(second), "", "The crane lifts the ropes at noon.", "", `The winch ${slide(second)} turns at night.`);
+      const a = await readerArticle(md, { slidePicture: await slidePictures(md, root) });
+      expect(a.querySelectorAll("img").length).toBe(second === 5 ? 2 : 0);
+      const [gate, crane, winch] = ["The gate", "The crane", "The winch"].map((t) => lineOf(md, t)) as [number, number, number];
+      expectExact(locate(md, rangeOf(a, "The gate opens at dawn, before the crew.")), gate);
+      expectExact(locate(md, rangeOf(a, "The crane lifts the ropes at noon.")), crane);
+      expectExact(locate(md, rangeOf(a, "before the crew.", { to: "The crane lifts" })), gate, crane);
+      expectExact(locate(md, rangeOf(a, "turns at night.")), winch);
+    });
+  }
 });
 
 describe("duplicates", () => {

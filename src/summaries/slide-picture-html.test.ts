@@ -18,6 +18,7 @@ beforeAll(async () => {
 
 const at = (tail: string) => `/api/frames/${tail}`;
 const img = (src: string, alt: string) => `<img class="page-slide" src="${src}" alt="${alt}" loading="lazy" decoding="async">`;
+const named = (name: string) => `<span class="page-slide-name">${name}</span>`;
 /** The page's render, as the reader's route asks for it. */
 async function page(markdown: string, from: string | null = root): Promise<string> {
   return renderWikiHtml(markdown, () => undefined, { slidePicture: await slidePictures(markdown, from) }).trim();
@@ -32,8 +33,9 @@ test("a kept slide is drawn, whatever its name", async () => {
 });
 
 test("a slide that is not kept here, or that this reader may not fetch, is its name", async () => {
-  expect(await page(`A ![Slide at 00:09:00](${at(`youtube/${YT}/540.jpg`)}) b`)).toBe("A Slide at 00:09:00 b");
-  expect(await page(`![Slide at 00:02:10](${at(`youtube/${YT}/130.jpg`)})`, null)).toBe("Slide at 00:02:10");
+  expect(await page(`A ![Slide at 00:09:00](${at(`youtube/${YT}/540.jpg`)}) b`)).toBe(`A ${named("Slide at 00:09:00")} b`);
+  expect(await page(`![Slide at 00:02:10](${at(`youtube/${YT}/130.jpg`)})`, null)).toBe(named("Slide at 00:02:10"));
+  expect(await page(`![](${at("vimeo/77/6.jpg")})`)).toBe(named("Slide"));
 });
 
 test("no other address is fetched, and none changes", async () => {
@@ -69,7 +71,18 @@ test("a picture in a list, a table, a fold and a link; as text in code", async (
 
 test("markup in a name stays out of the attribute", async () => {
   const html = await page(`![a \`code\` **b** _c_ <Pill tone="ok">d</Pill>](${at("vimeo/77/5.jpg")})`);
-  expect(html).toBe(img(at("vimeo/77/5.jpg"), "a code **b** _c_ d"));
+  expect(html).toBe(img(at("vimeo/77/5.jpg"), "a code b c d"));
+});
+
+test("the name of a slide that is not drawn is text like any other", async () => {
+  const html = await page(`![**B** *i* \`c\` ~~s~~](${at("vimeo/77/6.jpg")})`);
+  expect(html).toBe(named("<strong>B</strong> <em>i</em> <code>c</code> <s>s</s>"));
+});
+
+test("a wikilink or a fact mark in a name is the words the reader shows", async () => {
+  const markdown = `![see [[page|the "crane"]] <Fact status="confirmed" quote="q">twelve</Fact> tons](${at("vimeo/77/5.jpg")})`;
+  const html = renderWikiHtml(markdown, () => ({ name: "page", relPath: "page.md", title: "Page" }) as never, { slidePicture: await slidePictures(markdown, root) }).trim();
+  expect(html).toBe(img(at("vimeo/77/5.jpg"), "see the &quot;crane&quot; twelve tons"));
 });
 
 test("without the option nothing changes, so web chat is as before", () => {

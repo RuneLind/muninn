@@ -8,7 +8,7 @@ import { escapeHtml } from "../format/markdown-core.ts";
 import { FRAME_SOURCES, frameAddressRegExp, frameUrlPath, isFrameId, parseFrameAddress } from "./frames.ts";
 import { keptSlides } from "./slide-video.ts";
 
-/** `alt` is text already escaped for HTML. Null: not a slide's address. */
+/** The picture's tag, `alt` escaped for HTML; "" for a slide this reader is not shown; null for any other address. */
 export type SlidePicture = (alt: string, address: string) => string | null;
 
 function slideAt(address: string) {
@@ -37,7 +37,6 @@ export async function slidePictures(markdown: string, root: string | null): Prom
     const at = slideAt(address);
     if (!at) return null;
     const src = frameUrlPath(at.source, at.id, at.sec);
-    const name = alt.trim() || "Slide";
-    return kept.has(src) ? `<img class="page-slide" src="${escapeHtml(src)}" alt="${name}" loading="lazy" decoding="async">` : name;
+    return kept.has(src) ? `<img class="page-slide" src="${escapeHtml(src)}" alt="${alt}" loading="lazy" decoding="async">` : "";
   };
 }

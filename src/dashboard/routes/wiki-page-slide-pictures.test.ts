@@ -45,6 +45,6 @@ for (const [profile, role, drawn] of [
     expect(res.status).toBe(200);
     const { html } = (await res.json()) as { html: string };
     if (drawn) expect(html).toContain(`<img class="page-slide" src="${SLIDE}" alt="A crane"`);
-    else expect(html.trim()).toBe("A crane");
+    else expect(html.trim()).toBe(`<span class="page-slide-name">A crane</span>`);
   });
 }

@@ -37,6 +37,7 @@ import { answerFirstOrder, chainViewHtml, DC_GO_RE, decidedRows, decidedViewHtml
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceImages, replaceMarkdownLinks } from "../format/linear-scan.ts";
+import { SLIDE_NAME_CLASS } from "../format/slide-address.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
@@ -361,9 +362,10 @@ export function formatWebHtml(
      *  empty slot: `renderWikiHtml` passes `checkSlotHtml` (`check-tag.ts`), so
      *  the bundle carries no slot. Absent ⇒ the tag prints nothing. */
     checkSlot?: (attrs: string) => string;
-    /** A markdown picture as HTML, or null for an address that is not one of
-     *  muninn's own slides, which stays text. The name comes escaped, with no
-     *  markup in it. Absent (chat) ⇒ every picture stays text. */
+    /** A markdown picture as HTML: "" for one of muninn's own slides that is
+     *  shown as its name, null for any other address, which stays text. The
+     *  name comes escaped, with no markup in it. Absent (chat) ⇒ every picture
+     *  stays text. */
     slidePicture?: (name: string, address: string) => string | null;
     /** For a surface that shows line breaks as they are (the chat's
      *  `pre-wrap`): none beside a heading, whose margins are its spacing. */
@@ -3255,13 +3257,16 @@ function renderInlineWith(text: string, chips: boolean): string {
   result = escapeHtml(result);
 
   // A slide's picture, before the links: the link pass would take its `[…](…)`.
-  // Parked, so no later pass sees the tag. Its name goes into an attribute:
-  // what is parked in it (code, a pill) goes back as text alone.
+  // Parked, so no later pass sees the tag. Its name goes into an attribute as
+  // the words the reader would show; a slide that is not drawn is its name.
   const slide = currentSlidePicture;
   if (slide) {
     result = replaceImages(result, (m, name, address) => {
-      const html = slide(ph.restore(name).replace(/<[^>]*>/g, ""), address);
-      return html === null ? m : ph.add("SLIDE", html);
+      const words = oneLine(peekText(htmlText(withoutFactChrome(ph.restore(emphasisHtml(name)))))).trim() || "Slide";
+      const html = slide(escapeHtml(words), address);
+      if (html === null) return m;
+      if (html) return ph.add("SLIDE", html);
+      return ph.add("SLIDE", `<span class="${SLIDE_NAME_CLASS}">`) + (name.trim() || "Slide") + ph.add("SLIDE", "</span>");
     });
   }
 
@@ -3283,10 +3288,7 @@ function renderInlineWith(text: string, chips: boolean): string {
     return label;
   });
 
-  result = result.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  result = result.replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, "<em>$1</em>");
-  result = result.replace(/(?<!\w)_([^_]+?)_(?!\w)/g, "<em>$1</em>");
-  result = result.replace(/~~(.+?)~~/g, "<s>$1</s>");
+  result = emphasisHtml(result);
 
   // Before → after chips, on the text between tags and parked sentinels, so
   // code, hrefs and inline components never take one.
@@ -3294,6 +3296,13 @@ function renderInlineWith(text: string, chips: boolean): string {
 
   return ph.restore(result);
 }
+
+const emphasisHtml = (text: string): string =>
+  text
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, "<em>$1</em>")
+    .replace(/(?<!\w)_([^_]+?)_(?!\w)/g, "<em>$1</em>")
+    .replace(/~~(.+?)~~/g, "<s>$1</s>");
 
 const BLOCK_TAG = "(?:h[2-6]|blockquote|ul|ol|hr|table|thead|tbody|tr|pre|p)";
 const NL_BEFORE_BLOCK = new RegExp(`\\n+(</?${BLOCK_TAG}[>\\s])`, "g");

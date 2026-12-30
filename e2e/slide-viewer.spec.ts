@@ -1772,6 +1772,16 @@ test.describe("the row on a wiki page", () => {
       expect(shown!.width / shown!.height).toBeCloseTo(16 / 9, 1);
       await expect(article.getByRole("listitem")).toHaveText("One Slide at 00:33:19");
       await expect(article).not.toContainText("!Slide");
+      // What Explain sends of a selection over that name leaves it out, as its reading of the file does.
+      const sent = await article.getByRole("listitem").evaluate((li) => {
+        document.documentElement.classList.add("reader-only-off");
+        getSelection()!.selectAllChildren(li);
+        const text = getSelection()!.toString();
+        document.documentElement.classList.remove("reader-only-off");
+        getSelection()!.removeAllRanges();
+        return text.trim();
+      });
+      expect(sent).toBe("One");
       // Any other address stays text, and is never asked for.
       await expect(article.getByRole("img")).toHaveCount(1);
       expect(pictures).toEqual([`${BASE}/api/frames/youtube/${HARBOUR.id}/60.jpg`]);

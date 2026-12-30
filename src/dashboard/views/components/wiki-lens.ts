@@ -75,6 +75,7 @@ import {
   writeStoredLens,
   type Lens,
 } from "../../../format/reader-lens.ts";
+import { SLIDE_NAME_CLASS } from "../../../format/slide-address.ts";
 import { readerKeyRefused, type ReaderKeyEvent } from "./wiki-panes.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { fmtTokens } from "../../../utils/fmt-tokens.ts";
@@ -946,7 +947,7 @@ export function lensCss(): string {
     .wiki-article.${LENS_CLASS_PREFIX}agent { display: none !important; }
     .${ROLE_VIEW_CLASS}[hidden] { display: none; }
 ${agentPaneCss()}
-    .${READER_ONLY_OFF_CLASS} [${READER_ONLY_ATTR}] { display: none !important; }
+    .${READER_ONLY_OFF_CLASS} :is([${READER_ONLY_ATTR}], .${SLIDE_NAME_CLASS}) { display: none !important; }
     ${LENSED} .dl-item:not(.${DL_EXPANDED_CLASS}) > .dl-text > .dl-rest:not(.${PEEK_CLASS} *),
     ${LENSED} .dl-item:not(.${DL_EXPANDED_CLASS}) > .dl-text ~ :not(.${DL_WHEN_CLASS}):not(.${SEL_CARD_CLASS}):not(.${PEEK_CLASS} *) { display: none; }
     /* The reader's toggles: «mer», «Vis alle», a case's «mer», «+ N til», «+ N ikke kandidat». */

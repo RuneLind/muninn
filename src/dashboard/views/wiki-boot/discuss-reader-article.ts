@@ -35,6 +35,8 @@ export interface ReaderArticleOptions {
   files?: PageFiles;
   /** The page payload's `answers` flag. */
   answerable?: boolean;
+  /** How the route draws a slide the page quotes. */
+  slidePicture?: (name: string, address: string) => string | null;
 }
 
 /** The steps `fetchAndRenderPage` runs after the article HTML lands, in its
@@ -97,6 +99,7 @@ export async function readerArticle(md: string, opts: ReaderArticleOptions = {})
     question: questionRenderOptionsFor(md, null, opts.answerable === true, null),
     views: true,
     readerShapes: true,
+    slidePicture: opts.slidePicture,
   });
   wrap.innerHTML = `<div class="wiki-article-head"><div class="wiki-meta-row"></div></div><div class="wiki-article">${html}</div>`;
   document.body.appendChild(wrap);
