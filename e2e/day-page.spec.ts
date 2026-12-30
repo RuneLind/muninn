@@ -431,18 +431,65 @@ test("«Done» takes a mail off the list for good, «Undo» puts it back, and a 
 const forgetMarks = () => sql!`DELETE FROM done_alerts WHERE message_id IN (SELECT id FROM messages WHERE bot_name = ${BOT})`;
 const said = (page: Page) => page.locator(".day-waits [role=status]");
 
+/** Two clicks at one place, as far apart as a slow double click. */
+const twice = async (page: Page, button: Locator) => {
+  await button.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await button.boundingBox())!;
+  for (const wait of [250, 0]) {
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.waitForTimeout(wait);
+  }
+  // Long enough for a second request to have come back.
+  await page.waitForTimeout(400);
+};
+const marks = async () => (await sql!`SELECT m.content FROM done_alerts d JOIN messages m ON m.id = d.message_id WHERE m.bot_name = ${BOT}`).length;
+
 test("a double click on «Done» marks the mail and does not take the mark back", async ({ page }) => {
   try {
     await open(page, EMPTY);
-    await page.getByRole("button", { name: "Done" }).dblclick({ delay: 40 });
+    await twice(page, page.getByRole("button", { name: "Done" }));
     await expect(said(page)).toHaveText("Marked as done.");
-    // Long enough for a second request to have come back.
-    await page.waitForTimeout(400);
-    await expect(said(page)).toHaveText("Marked as done.");
-    expect(await sql!`SELECT 1 FROM done_alerts d JOIN messages m ON m.id = d.message_id WHERE m.bot_name = ${BOT}`).toHaveLength(1);
+    expect(await marks()).toBe(1);
   } finally {
     await forgetMarks();
   }
+});
+
+test("on a phone a double tap marks one mail, though the next one moves up under the finger; the next is marked at once from its own place", async ({ page }) => {
+  const at = new Date(noon(7).getTime() - 60_000);
+  try {
+    await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, created_at) VALUES (${USER}, ${BOT}, 'assistant', ${`E2E\n 🟡 **Fra:** Harbour — ${"a long text about the quay ".repeat(6)}`}, 'watcher:email', ${at})`;
+    await page.setViewportSize({ width: 320, height: 900 });
+    await open(page, EMPTY);
+    const buttons = page.locator(".day-done");
+    await expect(buttons).toHaveCount(2);
+    // Tall enough that the next button comes to stand where the first one was.
+    expect((await page.locator(".day-waits li").first().boundingBox())!.height).toBeGreaterThan(138);
+    await twice(page, buttons.first());
+    await expect(buttons).toHaveText(["Undo", "Done"]);
+    expect(await marks()).toBe(1);
+    await forgetMarks();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, EMPTY);
+    await buttons.first().click();
+    await expect(said(page).first()).toHaveText("Marked as done.");
+    await buttons.last().click();
+    await expect(buttons).toHaveText(["Undo", "Undo"]);
+  } finally {
+    await sql!`DELETE FROM messages WHERE bot_name = ${BOT} AND created_at = ${at}`;
+    await forgetMarks();
+  }
+});
+
+test("a day that the browser kept in memory is loaded anew when it comes back", async ({ page }) => {
+  await open(page, EMPTY);
+  await page.evaluate(() => (document.body.dataset.kept = "yes"));
+  const shown = (persisted: boolean) => page.evaluate((p) => void dispatchEvent(new PageTransitionEvent("pageshow", { persisted: p })), persisted);
+  await shown(false);
+  await page.waitForTimeout(300);
+  await expect(page.locator("body")).toHaveAttribute("data-kept", "yes");
+  await shown(true);
+  await expect(page.locator("body")).not.toHaveAttribute("data-kept", "yes");
 });
 
 test("the browser's Back does not bring a marked mail back", async ({ page }) => {
@@ -473,21 +520,41 @@ test("an «Undo» that fails says that the mail is still marked", async ({ page 
   }
 });
 
-test("a new try takes the old error away, and one that is never answered ends as an error", async ({ page }) => {
-  await page.clock.install();
-  await open(page, EMPTY);
-  let held = 0;
-  await page.route("**/api/day/done", (route) => route.fulfill({ status: 500 }));
-  const button = page.getByRole("button", { name: "Done" });
-  await button.click();
-  await expect(said(page)).toHaveText("That could not be saved. Try again.");
-  await page.unroute("**/api/day/done");
-  await page.route("**/api/day/done", () => void held++);
-  await button.click();
-  await expect.poll(() => held).toBe(1);
-  await expect(said(page)).toHaveText("");
-  await page.clock.runFor(10_000);
-  await expect(said(page)).toHaveText("That could not be saved. Try again.");
+test("a new try takes the old error away, and one that gets no answer in ten seconds says that nobody knows", async ({ page }) => {
+  const NO_ANSWER = "No answer, so this may or may not be saved. Try again.";
+  try {
+    await page.clock.install();
+    await open(page, EMPTY);
+    await page.route("**/api/day/done", (route) => route.fulfill({ status: 500 }));
+    const done = page.getByRole("button", { name: "Done" });
+    await done.click();
+    await expect(said(page)).toHaveText("That could not be saved. Try again.");
+    await page.unroute("**/api/day/done");
+    // It is saved, and the answer never comes.
+    let saved = 0;
+    await page.route("**/api/day/done", async (route) => void (await route.fetch(), saved++));
+    await done.click();
+    await expect.poll(() => saved).toBe(1);
+    await expect(said(page)).toHaveText("");
+    await page.clock.runFor(8_000);
+    await expect(said(page)).toHaveText("");
+    await page.clock.runFor(2_000);
+    await expect(said(page)).toHaveText(NO_ANSWER);
+    expect(await marks()).toBe(1);
+    await page.unroute("**/api/day/done");
+    await done.click();
+    await expect(said(page)).toHaveText("Marked as done.");
+    // While an «Undo» is on its way the row still says what it is.
+    await page.route("**/api/day/done", () => {});
+    await page.clock.runFor(600);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await page.waitForTimeout(200);
+    await expect(said(page)).toHaveText("Marked as done.");
+    await page.clock.runFor(10_000);
+    await expect(said(page)).toHaveText(NO_ANSWER);
+  } finally {
+    await forgetMarks();
+  }
 });
 
 test("the day links and the arrow keys go one day at a time, but not from a field", async ({ page }) => {

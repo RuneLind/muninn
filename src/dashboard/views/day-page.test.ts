@@ -203,6 +203,8 @@ describe("what waits", () => {
     expect(waits(alerts({ heldUnread: true, sentUnread: true }))).toEqual(["The mails of this day could not be read."]);
     // Only where a mail or an alert stands that could have been marked.
     expect(waits(alerts({ doneUnread: true, mails: [{ sender: "Ann", text: "Berth 4", ref: "held:1" }] }))).toEqual(["What you have marked as done could not be read, so it stands here too.", "Ann. Berth 4"]);
+    const one = { sender: "Ann", text: "Berth 4", ref: "held:1" as const };
+    for (const only of [{ urgent: [one] }, { others: [{ ...one, from: "Page check" }] }]) expect(waits(alerts({ doneUnread: true, ...only }))).toHaveLength(2);
     expect(waits(alerts({ doneUnread: true, failedRuns: 1 }))).toEqual(["1 mail about failed test runs."]);
   });
 });

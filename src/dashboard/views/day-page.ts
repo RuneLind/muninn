@@ -93,29 +93,35 @@ const keyScript = `
     })();
   `;
 
-/** «Done» sends the mark and leaves «Undo» in its place; the row is gone at the next load. */
+/**
+ * «Done» sends the mark and leaves «Undo» in its place; the row is gone at the next load. A row that is marked gets
+ * lower, so the second click of a double click can land on «Undo» or on the next mail: one at the same place within half
+ * a second is left out. A page the browser kept in memory is loaded anew, because a mail on it can be marked by now.
+ */
 const doneScript = ({ owner }: DayPlace) => `
     (function () {
-      var bot = ${escJsonScript(owner)};
+      var bot = ${escJsonScript(owner)}, last = null;
+      addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
       document.addEventListener('click', function (e) {
         var button = e.target.closest && e.target.closest('.day-done');
         if (!button || button.dataset.busy) return;
+        if (last && Date.now() - last.at < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) return;
         var row = button.closest('li'), said = row.querySelector('[role="status"]'), done = !row.classList.contains('day-gone');
         button.dataset.busy = 'yes';
         said.textContent = done ? '' : 'Marked as done.';
-        // Not AbortSignal.timeout: a page clock in a test does not move that one.
-        var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 10000), rest = 0;
-        fetch('/api/day/done', { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: bot, ref: button.dataset.ref, done: done }) })
+        fetch('/api/day/done', { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: bot, ref: button.dataset.ref, done: done }) })
           .then(function (res) {
-            if (!res.ok) throw new Error(String(res.status));
+            if (!res.ok) {
+              said.textContent = done ? 'That could not be saved. Try again.' : 'Still marked as done: that could not be undone. Try again.';
+              return;
+            }
             row.classList.toggle('day-gone', done);
             button.textContent = done ? 'Undo' : 'Done';
             said.textContent = done ? 'Marked as done.' : '';
-            // The second click of a double click would take the mark back.
-            rest = 500;
+            last = { at: Date.now(), x: e.clientX, y: e.clientY };
           })
-          .catch(function () { said.textContent = done ? 'That could not be saved. Try again.' : 'Still marked as done: that could not be undone. Try again.'; })
-          .then(function () { clearTimeout(late); setTimeout(function () { delete button.dataset.busy; }, rest); });
+          .catch(function () { said.textContent = 'No answer, so this may or may not be saved. Try again.'; })
+          .then(function () { delete button.dataset.busy; });
       });
     })();
   `;
