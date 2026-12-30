@@ -611,10 +611,15 @@ test("the wait for another git counts tries, so slow work of our own does not us
   await writeFile(path.join(wikiDir, "concepts/Slow.md"), "x\n");
   const lock = path.join(repo, ".git/index.lock");
   await writeFile(lock, "");
+  // The minutes pass between the tries only. A clock that moved at every reading
+  // made the lock old enough to be a stale one when a runner read it often.
   let now = Date.now();
-  const clock = spyOn(Date, "now").mockImplementation(() => (now += 60_000));
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
   let waits = 0;
-  const sleep = spyOn(Bun, "sleep").mockImplementation((async () => { if (++waits === 3) await rm(lock); }) as typeof Bun.sleep);
+  const sleep = spyOn(Bun, "sleep").mockImplementation((async () => {
+    now += 60_000;
+    if (++waits === 3) await rm(lock);
+  }) as typeof Bun.sleep);
   const result = await commitWikiChange(wikiDir, ["concepts/Slow.md"], "slow", { push: false });
   clock.mockRestore();
   sleep.mockRestore();
