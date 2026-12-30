@@ -1196,6 +1196,18 @@ CREATE INDEX idx_answer_source_checks_question ON answer_source_checks (question
 CREATE INDEX idx_answer_source_checks_earlier ON answer_source_checks (earlier_id) WHERE earlier_id IS NOT NULL;
 
 -- ============================================================================
+-- The alerts their owner has marked as done, held or sent at once (migration 103).
+-- ============================================================================
+CREATE TABLE done_alerts (
+  held_id    BIGINT UNIQUE REFERENCES held_alerts(id) ON DELETE CASCADE,
+  message_id UUID REFERENCES messages(id) ON DELETE CASCADE,
+  place      INTEGER,
+  done_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT done_alerts_message_place_key UNIQUE (message_id, place),
+  CONSTRAINT done_alerts_one_kind_check CHECK ((held_id IS NULL) = (message_id IS NOT NULL) AND (message_id IS NULL) = (place IS NULL))
+);
+
+-- ============================================================================
 -- Schema migrations: tracks which migrations have been applied
 -- ============================================================================
 CREATE TABLE schema_migrations (

@@ -9,6 +9,7 @@ import { basename, extname, join } from "node:path";
 import { generateEmbedding } from "../ai/embeddings.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { getBotDefaultUser } from "../db/chat-preferences.ts";
+import { listDoneAlerts, type AlertRef } from "../db/done-alerts.ts";
 import { listAlertsQueued, type QueuedAlert } from "../db/held-alerts.ts";
 import { listAlertsSentAtOnce, type SentAlerts } from "../db/messages.ts";
 import { countFailedRuns } from "../db/traces.ts";
@@ -92,15 +93,18 @@ export interface DayMail {
   /** "" when the alert does not name one. */
   sender: string;
   text: string;
+  /** What marks it as done. */
+  ref: AlertRef;
 }
 
+/** Without those the owner has marked as done, but for `failedRuns` and `unlisted`, which have no mark. */
 export interface DayAlerts {
   urgent: DayMail[];
   mails: DayMail[];
   /** Held mails about failed test runs, by GitHub's own subject line. An urgent one is in `urgent`. */
   failedRuns: number;
   /** What other watchers found, by the watcher's name. */
-  others: { from: string; text: string }[];
+  others: { from: string; text: string; ref: AlertRef }[];
   /** Alerts that went out and that the page cannot list. */
   unlisted: number;
   /** Which alerts could not be read: those held for a digest, or those sent at once. */
@@ -155,6 +159,7 @@ export interface DaySources {
   slides: typeof loadSlideText;
   alerts: typeof listAlertsQueued;
   sentAtOnce: typeof listAlertsSentAtOnce;
+  doneAlerts: typeof listDoneAlerts;
   drafts(botName: string): Promise<string[]>;
   failedRuns(): Promise<number>;
   lateWatchers(): Promise<number>;
@@ -201,6 +206,7 @@ export const daySources: Omit<DaySources, "lateWatchers" | "shelf"> = {
   slides: loadSlideText,
   alerts: listAlertsQueued,
   sentAtOnce: listAlertsSentAtOnce,
+  doneAlerts: listDoneAlerts,
   drafts: async (botName) => (await listWikiProposalsByStatus(botName, "draft")).map((p) => p.targetPath),
   failedRuns: countFailedRuns,
   embed: rememberVectors((text) => generateEmbedding(text)),
@@ -264,9 +270,11 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
   // Without an owner nothing says whose alerts these are, and nobody is shown another person's mails.
   const userId = owner?.userId ?? null;
   const ofOwner = async <T>(name: string, read: (userId: string) => Promise<T>) => (userId === null ? null : part(name, () => read(userId)));
-  const [held, sent, drafts, failedRuns, lateWatchers, map] = await Promise.all([
+  const [held, sent, done, drafts, failedRuns, lateWatchers, map] = await Promise.all([
     ofOwner("held alerts", (id) => sources.alerts(bot.name, id, startOfDay(addDays(day, -TOLD_DAYS), timeZone), to)),
     ofOwner("sent alerts", (id) => sources.sentAtOnce(bot.name, id, from, to)),
+    // Unread, it hides nothing: a mail that is back is better than one that is lost.
+    ofOwner("done alerts", (id) => sources.doneAlerts(bot.name, id, from, to)),
     day >= yesterday ? part("drafts", () => sources.drafts(bot.name)) : [],
     part("failed runs", sources.failedRuns),
     part("watchers", sources.lateWatchers),
@@ -307,7 +315,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     saves: shown,
     news,
     newsKeptDays: held && rows.length === 0 && from < now - newsDays * DAY_MS ? newsDays : null,
-    alerts: { ...alertsOf(rows, sent ?? []), heldUnread: held === null, sentUnread: sent === null },
+    alerts: { ...alertsOf(rows, sent ?? [], new Set(done)), heldUnread: held === null, sentUnread: sent === null },
     drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
     failedRuns,
     lateWatchers,
@@ -410,38 +418,40 @@ function anthropicOf(rows: readonly QueuedAlert[]): DayNews["anthropic"] {
 }
 
 /** The alerts that are no news: the held rows, and those that were sent at once and stand only in `messages`. */
-function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[]): Omit<DayAlerts, "heldUnread" | "sentUnread"> {
+function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[], done: ReadonlySet<AlertRef>): Omit<DayAlerts, "heldUnread" | "sentUnread"> {
   const found: (DayMail & { at: number; urgent: boolean; failedRun: boolean })[] = [];
   const others: DayAlerts["others"] = [];
   let unlisted = 0;
   for (const r of rows) {
+    const ref: AlertRef = `held:${r.id}`;
     if (r.watcherType === "email") {
       const said = mailOf(r.body);
-      found.push({ at: r.queuedAt, urgent: r.urgency === "high", failedRun: failedTestRun(r) !== null, sender: senderName(r.sender ?? "") || said.sender, text: r.subject?.trim() || said.text });
+      found.push({ at: r.queuedAt, urgent: r.urgency === "high", failedRun: failedTestRun(r) !== null, sender: senderName(r.sender ?? "") || said.sender, text: r.subject?.trim() || said.text, ref });
     } else if (r.watcherType !== "x" && r.watcherType !== "anthropic") {
       const text = plainText(r.headline?.trim() || r.body);
-      others.push({ from: r.watcherName, text: atWord(text.slice(0, sentenceBreaks(text)[0]), LINE_TEXT) });
+      others.push({ from: r.watcherName, text: atWord(text.slice(0, sentenceBreaks(text)[0]), LINE_TEXT), ref });
     } else if (!r.headline?.trim()) unlisted++;
   }
-  for (const { watcherType, content, createdAt } of sent) {
+  for (const { id, watcherType, content, createdAt } of sent) {
     const alerts = readAlerts(content);
     if (watcherType !== "email") unlisted += alerts.length;
     // Without GitHub's own subject line, only words could tell whether it is about a failed test run, and a wrong guess hides a mail.
-    else for (const { urgency, text } of alerts) found.push({ at: createdAt, urgent: urgency === "high", failedRun: false, ...mailOf(text) });
+    else alerts.forEach(({ urgency, text }, place) => found.push({ at: createdAt, urgent: urgency === "high", failedRun: false, ...mailOf(text), ref: `sent:${id}:${place}` }));
   }
   found.sort((a, b) => a.at - b.at);
-  const mail = ({ sender, text }: DayMail): DayMail => ({ sender: atWord(sender, LINE_TEXT), text: atWord(text, LINE_TEXT) });
+  const mail = ({ sender, text, ref }: DayMail): DayMail => ({ sender: atWord(sender, LINE_TEXT), text: atWord(text, LINE_TEXT), ref });
+  const open = ({ ref }: { ref: AlertRef }) => !done.has(ref);
   return {
-    urgent: found.filter((m) => m.urgent).map(mail),
-    mails: found.filter((m) => !m.urgent && !m.failedRun).map(mail),
+    urgent: found.filter((m) => m.urgent && open(m)).map(mail),
+    mails: found.filter((m) => !m.urgent && !m.failedRun && open(m)).map(mail),
     failedRuns: found.filter((m) => !m.urgent && m.failedRun).length,
-    others,
+    others: others.filter(open),
     unlisted,
   };
 }
 
 /** «**Fra:** Name — text», as the mail watcher writes it. Its oldest messages have `<b>` for the stars. */
-function mailOf(alert: string): DayMail {
+function mailOf(alert: string): Omit<DayMail, "ref"> {
   const markdown = /^\s*<b>/i.test(alert) ? alert.replace(/<\/?b>/gi, "**") : alert;
   const text = plainText(markdown.replace(MAIL_FROM, ""));
   const [, sender, rest] = (MAIL_FROM.test(markdown) && /^(.+?) [—–] (.+)$/.exec(text)) || [];

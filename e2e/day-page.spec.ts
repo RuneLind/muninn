@@ -204,7 +204,7 @@ for (const theme of ["light", "dark"]) {
       await expect(page.locator(".day-lead .day-slide")).toHaveAttribute("href", `https://www.youtube.com/watch?v=${VIDEO}&t=754s`);
       await expect(page.locator(".day-lead h2 a")).toHaveAttribute("href", /^\/wiki\?wiki=.+&relPath=sources%2FHarbour%20cranes\.md$/);
       await expect(page.getByRole("link", { name: "A film about lamps" })).toHaveAttribute("href", "https://example.com/lamps");
-      await expect(page.locator(".day-waits li").first()).toHaveText("Urgent. Harbour Office. Storm at nine");
+      await expect(page.locator(".day-waits li > span").first()).toHaveText("Urgent. Harbour Office. Storm at nine");
       await expect(page.locator(".day-waits li", { hasText: "Keeper. The lamp is out" })).toBeVisible();
       await page.getByText("2 more new stories").click();
 
@@ -389,6 +389,41 @@ test("on a phone «Nothing was saved» stands above what waits", async ({ page }
   const top = async (what: Locator) => (await what.boundingBox())!.y;
   await expect(page.locator(".day-waits")).toContainText("The bell is cracked");
   expect(await top(page.getByText("Nothing was saved on this day."))).toBeLessThan(await top(page.getByRole("heading", { name: "Waits for you" })));
+});
+
+test("«Done» takes a mail off the list for good, «Undo» puts it back, and a mark that is not saved says so", async ({ page }) => {
+  const row = page.locator(".day-waits li", { hasText: "The bell is cracked" });
+  const said = page.locator(".day-waits [role=status]");
+  const text = page.getByText("The bell is cracked");
+  try {
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, EMPTY);
+      const button = page.getByRole("button", { name: "Done" });
+      await expect(button).toHaveAccessibleDescription("Keeper. The bell is cracked");
+      if (width === 375) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(said).toHaveText("Marked as done.");
+      await expect(text).toBeHidden();
+      await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(text).toBeVisible();
+      await expect(said).toHaveText("");
+    }
+    await page.route("**/api/day/done", (route) => route.fulfill({ status: 500 }));
+    await row.getByRole("button", { name: "Done" }).click();
+    await expect(said).toHaveText("That could not be saved. Try again.");
+    await expect(text).toBeVisible();
+    await page.unroute("**/api/day/done");
+    await row.getByRole("button", { name: "Done" }).click();
+    await expect(said).toHaveText("Marked as done.");
+    await page.reload();
+    await expect(page.getByText("Nothing was saved on this day.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Waits for you" })).toHaveCount(0);
+  } finally {
+    await sql!`DELETE FROM done_alerts WHERE message_id IN (SELECT id FROM messages WHERE bot_name = ${BOT})`;
+  }
 });
 
 test("the day links and the arrow keys go one day at a time, but not from a field", async ({ page }) => {
