@@ -17,6 +17,8 @@ import { assembleAttention, isWatcherStale } from "./home-attention.ts";
 import { dayBots } from "./day-bot.ts";
 import { setHomeShowsDay } from "./home-day.ts";
 import { renderDayPage } from "./views/day-page.ts";
+import { getBotDefaultUser } from "../db/chat-preferences.ts";
+import { alertRefOf, setAlertDone } from "../db/done-alerts.ts";
 import { assembleDay, daySources } from "../today/day.ts";
 import { createShelf, wikiSearch } from "../today/shelf.ts";
 import { heldAlertDays } from "../scheduler/retention-cleanup.ts";
@@ -37,6 +39,7 @@ import { registerVimeoRoutes } from "./routes/vimeo-routes.ts";
 import { registerSummariesRoutes } from "./routes/summaries-routes.ts";
 import { registerAnthropicRoutes } from "./routes/anthropic-routes.ts";
 import { registerArticleRoutes } from "./routes/article-routes.ts";
+import { requireJsonRequest } from "./routes/json-request.ts";
 import { registerSSERoutes } from "./routes/sse-routes.ts";
 import { registerGraphRoutes } from "./routes/graph-routes.ts";
 import { acceptsGzip, registerWikiReadRoutes, registerWikiToolRoutes } from "./routes/wiki-routes.ts";
@@ -110,10 +113,24 @@ export function createDashboardRoutes(config: Config): Hono {
       return without;
     });
     c.header("Content-Type", "text/html; charset=UTF-8");
+    // Else Back can show a mail that is marked as done: with `no-cache` too, Chromium takes the page it has.
+    c.header("Cache-Control", "no-store");
     return stream(c, async (out) => {
       await out.write(first);
       await out.write(await second);
     });
+  });
+  // «Done» and «Undo» on what waits. Only what was held for or sent to the bot's owner can be marked.
+  app.post("/api/day/done", async (c) => {
+    const notJson = requireJsonRequest(c);
+    if (notJson) return notJson;
+    const body = await c.req.json().catch(() => null);
+    const ref = alertRefOf(body?.ref);
+    if (!ref || typeof body.bot !== "string" || typeof body.done !== "boolean") return c.json({ error: "bot, ref and done are needed" }, 400);
+    const bot = dayBot(body.bot);
+    const userId = bot?.name === body.bot ? await getBotDefaultUser(body.bot) : null;
+    if (userId === null || !(await setAlertDone(body.bot, userId, ref, body.done))) return c.json({ error: "no such alert" }, 404);
+    return c.json({ ok: true });
   });
   // The old first page: at `/` too, where that does not show the day.
   app.get("/status", async (c) => c.html(await renderDashboardPage()));

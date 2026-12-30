@@ -407,7 +407,7 @@ describe("without the held_alerts table", () => {
     await admin(`DROP DATABASE IF EXISTS ${scratch}`, `CREATE DATABASE ${scratch}`);
     const sql = postgres(at(scratch), { max: 1, onnotice: () => {} });
     await sql.unsafe(await Bun.file(new URL("../../db/init.sql", import.meta.url)).text());
-    await sql`DROP TABLE held_alerts`;
+    await sql`DROP TABLE held_alerts CASCADE`;
     await sql.end();
   });
   afterAll(() => admin(`DROP DATABASE IF EXISTS ${scratch}`));

@@ -7,7 +7,7 @@ import { renderDayPage, type DayPlace } from "./day-page.ts";
 const YEAR = 2026;
 const empty = { fresh: [], told: [], anthropic: [], compared: true };
 const PLACE: DayPlace = { wiki: "harbour", owner: "quaybot" };
-const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false };
+const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false, doneUnread: false };
 const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
   day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
@@ -111,7 +111,7 @@ describe("the news", () => {
   });
   test("how many alerts are not listed, and «more» only below news that is", () => {
     const line = (over: Partial<Day>) => /\d+ [a-z ]+ went out[^.]*\./.exec(text(over))?.[0];
-    const mail = { sender: "Ann", text: "Berth 4" };
+    const mail = { sender: "Ann", text: "Berth 4", ref: "held:1" as const };
     expect(line(alerts({ unlisted: 14 }))).toBe("14 alerts went out on this day and are not listed here.");
     expect(line(alerts({ unlisted: 1 }))).toBe("1 alert went out on this day and is not listed here.");
     expect(line({})).toBeUndefined();
@@ -167,12 +167,12 @@ describe("the news", () => {
 });
 
 describe("what waits", () => {
-  const waits = (over: Partial<Day>) => [...(/<ul class="day-waits">([^]*?)<\/ul>/.exec(html(over))?.[1] ?? "").matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<\/?bdi>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.)])/g, "").trim());
+  const waits = (over: Partial<Day>) => [...(/<ul class="day-waits">([^]*?)<\/ul>/.exec(html(over))?.[1] ?? "").matchAll(/<li[^>]*>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<button[^]*?<\/button>/, "").replace(/<\/?bdi>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[.)])/g, "").trim());
 
   test("the urgent mails first, then the drafts, the other mails, other watchers and the failed test runs", () => {
     expect(waits({
       drafts: drafts("Page"),
-      ...alerts({ urgent: [{ sender: "Harbour Office", text: "Storm" }], mails: [{ sender: "Ann", text: "Berth 4" }, { sender: "", text: "No name" }], others: [{ from: "Page check", text: "Two pages have no links." }], failedRuns: 3 }),
+      ...alerts({ urgent: [{ sender: "Harbour Office", text: "Storm", ref: "held:1" }], mails: [{ sender: "Ann", text: "Berth 4", ref: "held:1" }, { sender: "", text: "No name", ref: "held:1" }], others: [{ from: "Page check", text: "Two pages have no links.", ref: "held:1" }], failedRuns: 3 }),
     })).toEqual(["Urgent. Harbour Office. Storm", "1 wiki draft to say yes or no to. «Page». Open the drafts", "Ann. Berth 4", "No name", "Page check. Two pages have no links.", "3 mails about failed test runs."]);
   });
   test("at most eight drafts by name, a name that stands twice once, and a link to the bot's own", () => {
@@ -183,16 +183,29 @@ describe("what waits", () => {
   });
   test("a sender, a text and a draft's name each keep to themselves, whichever way they are written", () => {
     const rtl = "Quay \u202e4\u202c";
-    const h = html({ drafts: [{ name: rtl, drafts: 2 }], ...alerts({ urgent: [{ sender: rtl, text: "Storm" }], mails: [{ sender: "Ann", text: rtl }, { sender: "", text: rtl }], others: [{ from: rtl, text: "Two pages" }] }) });
-    expect(h).toContain(`<b class="day-urgent">Urgent.</b> <b><bdi>${rtl}</bdi>.</b> <bdi>Storm</bdi></li>`);
-    expect(h).toContain(`<li><b><bdi>Ann</bdi>.</b> <bdi>${rtl}</bdi></li><li><bdi>${rtl}</bdi></li><li><b><bdi>${rtl}</bdi>.</b> <bdi>Two pages</bdi></li>`);
+    const h = html({ drafts: [{ name: rtl, drafts: 2 }], ...alerts({ urgent: [{ sender: rtl, text: "Storm", ref: "held:1" }], mails: [{ sender: "Ann", text: rtl, ref: "held:1" }, { sender: "", text: rtl, ref: "held:1" }], others: [{ from: rtl, text: "Two pages", ref: "held:1" }] }) });
+    expect(h).toContain(`<b class="day-urgent">Urgent.</b> <b><bdi>${rtl}</bdi>.</b> <bdi>Storm</bdi></span>`);
+    for (const row of [`<b><bdi>Ann</bdi>.</b> <bdi>${rtl}</bdi>`, `<bdi>${rtl}</bdi>`, `<b><bdi>${rtl}</bdi>.</b> <bdi>Two pages</bdi>`]) expect(h).toContain(`<span id="held:1">${row}</span>`);
     expect(h).toContain(`«<bdi>${rtl}</bdi>» (2\u00a0drafts).`);
+  });
+  test("each mail and alert has its own Done, named by its text; the drafts, the counts and what could not be read have none", () => {
+    const h = html({
+      drafts: drafts("Page"),
+      ...alerts({ sentUnread: true, failedRuns: 1, urgent: [{ sender: "Ann", text: "Storm", ref: "sent:m1:0" }], mails: [{ sender: "Bo", text: "Berth 4", ref: "held:7" }], others: [{ from: "Page check", text: "Two pages", ref: "held:8" }] }),
+    });
+    expect([...h.matchAll(/<span id="([^"]+)">[^]*?<button type="button" class="day-done" data-ref="([^"]+)" aria-describedby="([^"]+)">Done<\/button>/g)].map((m) => m.slice(1))).toEqual(["sent:m1:0", "held:7", "held:8"].map((r) => [r, r, r]));
+    expect(h.match(/<button/g)).toHaveLength(3);
   });
   test("what could not be read is said, and the rest stands", () => {
     expect(waits({ drafts: null, ...alerts({ failedRuns: 1 }) })).toEqual(["The drafts that wait could not be read.", "1 mail about failed test runs."]);
-    expect(waits(alerts({ heldUnread: true, urgent: [{ sender: "Ann", text: "Storm" }] }))).toEqual(["Some of the mails of this day could not be read.", "Urgent. Ann. Storm"]);
+    expect(waits(alerts({ heldUnread: true, urgent: [{ sender: "Ann", text: "Storm", ref: "held:1" }] }))).toEqual(["Some of the mails of this day could not be read.", "Urgent. Ann. Storm"]);
     expect(waits(alerts({ sentUnread: true }))).toEqual(["Some of the mails of this day could not be read."]);
     expect(waits(alerts({ heldUnread: true, sentUnread: true }))).toEqual(["The mails of this day could not be read."]);
+    // Only where a mail or an alert stands that could have been marked.
+    expect(waits(alerts({ doneUnread: true, mails: [{ sender: "Ann", text: "Berth 4", ref: "held:1" }] }))).toEqual(["What you have marked as done could not be read, so it stands here too.", "Ann. Berth 4"]);
+    const one = { sender: "Ann", text: "Berth 4", ref: "held:1" as const };
+    for (const only of [{ urgent: [one] }, { others: [{ ...one, from: "Page check" }] }]) expect(waits(alerts({ doneUnread: true, ...only }))).toHaveLength(2);
+    expect(waits(alerts({ doneUnread: true, failedRuns: 1 }))).toEqual(["1 mail about failed test runs."]);
   });
 });
 
@@ -215,7 +228,7 @@ describe("beside the day", () => {
   const follows = (...themes: (typeof theme)[]) => upTo(`${YEAR}-06-08`, ...themes);
   const lead = { lead: save("Lead"), also: [save("Tides")] };
   const withAll: Partial<Day> = {
-    saves: lead, news: { ...empty, fresh: [story("new")] }, ...alerts({ urgent: [{ sender: "Ann", text: "Storm" }] }),
+    saves: lead, news: { ...empty, fresh: [story("new")] }, ...alerts({ urgent: [{ sender: "Ann", text: "Storm", ref: "held:1" }] }),
     ...follows(theme), needs: [{ title: "Tides differ", to: { theme: "tides" }, sources: 4 }],
   };
   const headings = (h: string) => [...h.matchAll(/<h2>([^]*?)<\/h2>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
@@ -329,7 +342,7 @@ test("every value is text, never markup", () => {
     saves: { lead: save(bad, { text: bad, url, slide }), also: [save(bad, { text: bad, slide })] },
     news: { fresh: [story(bad, { accounts: [bad], url })], told: [story(bad)], anthropic: [{ headline: bad, url: null }], compared: true },
     drafts: drafts(bad),
-    ...alerts({ urgent: [{ sender: bad, text: bad }], mails: [{ sender: bad, text: bad }], others: [{ from: bad, text: bad }] }),
+    ...alerts({ urgent: [{ sender: bad, text: bad, ref: "held:1" }], mails: [{ sender: bad, text: bad, ref: "held:1" }], others: [{ from: bad, text: bad, ref: "held:1" }] }),
     follows: { upTo: `${YEAR}-06-08`, themes: [{ id: bad, name: bad, week: 1, normal: 1, isNew: true }] }, needs: [{ title: bad, to: { theme: bad }, sources: 1 }, { title: bad, to: { relPath: bad }, sources: 1 }],
   }, { wiki: bad, owner: bad, bot: bad }, shelf);
   const quietDay = html({ quiet: true }, { wiki: bad, owner: bad }, shelf);

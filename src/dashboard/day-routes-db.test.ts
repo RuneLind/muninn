@@ -9,11 +9,12 @@ import { __setAuthPolicyForTest } from "../auth/policy.ts";
 import type { Config } from "../config.ts";
 import { setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getDb } from "../db/client.ts";
+import { saveMessage } from "../db/messages.ts";
 import { _resetSnapshotForTests } from "../db/role-overrides.ts";
 import { saveSpan, updateSpan } from "../db/traces.ts";
 import { saveWatcher } from "../db/watchers.ts";
 import { insertWikiProposal, type InsertWikiProposalParams } from "../db/wiki-proposals.ts";
-import { makeWatcher } from "../test/fixtures.ts";
+import { makeMessage, makeWatcher } from "../test/fixtures.ts";
 import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -405,6 +406,48 @@ describe("the real sources", () => {
     for (let i = 0; i < 3; i++) await daySources.embed("a headline of this test");
     expect(model).toHaveBeenCalledTimes(1);
     model.mockRestore();
+  });
+});
+
+describe("«Done» on what waits", () => {
+  const post = async (body: unknown, on = app()) => (await on.request("/api/day/done", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).status;
+  const urgentMail = (botName = "harbour") => saveMessage(makeMessage({ userId: "u1", botName, role: "assistant", source: "watcher:email", content: "Mail\n 🔴 **Fra:** Ann — Storm\n\n 🔴 **Fra:** Bo — Flood" }));
+  const marks = async () => (await getDb()`SELECT 1 FROM done_alerts`).length;
+
+  test("the one alert leaves the page, its neighbour in the message stays, and «Undo» brings it back", async () => {
+    await setBotDefaultUser("harbour", "u1");
+    const ref = `sent:${await urgentMail()}:0`;
+    const shown = async () => { const html = await get(`/?day=${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}`); return ["Storm", "Flood"].filter((t) => html.includes(t)); };
+    expect(await get(`/?day=9999-01-01`)).toContain(`data-ref="${ref}"`);
+    expect(await shown()).toEqual(["Storm", "Flood"]);
+    expect(await post({ bot: "harbour", ref, done: true })).toBe(200);
+    expect(await shown()).toEqual(["Flood"]);
+    expect(await post({ bot: "harbour", ref, done: false })).toBe(200);
+    expect(await shown()).toEqual(["Storm", "Flood"]);
+  });
+  test("a mail held for a digest leaves the page too, and comes back", async () => {
+    await setBotDefaultUser("harbour", "u1");
+    const [row] = await getDb()`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, subject, urgency, body) VALUES ('harbour', 'u1', 'email', 'Mail', 'a1', 'Berth 4', 'low', '') RETURNING id`;
+    const ref = `held:${row!.id}`;
+    const shown = async () => (await get("/?day=9999-01-01")).includes("Berth 4");
+    expect(await get("/?day=9999-01-01")).toContain(`data-ref="${ref}"`);
+    for (const done of [true, false]) {
+      expect(await post({ bot: "harbour", ref, done })).toBe(200);
+      expect(await shown()).toBe(!done);
+    }
+  });
+  test("refused, with nothing written: a body that is not one, another bot's alert, a bot without a day, no owner, and where `/` is the old page", async () => {
+    const ref = `sent:${await urgentMail()}:0`;
+    expect(await post({ bot: "harbour", ref, done: true })).toBe(404);
+    for (const bot of ["harbour", "meadow", "plain"]) await setBotDefaultUser(bot, "u1");
+    for (const body of [null, "x", {}, { bot: "harbour", ref: "held:x", done: true }, { bot: "harbour", ref }, { ref, done: true }]) expect(await post(body)).toBe(400);
+    expect(await post({ bot: "meadow", ref, done: true })).toBe(404);
+    // `/?bot=plain` shows the saver's day, but a mark names its own bot.
+    expect(await post({ bot: "plain", ref: `sent:${await urgentMail("plain")}:0`, done: true })).toBe(404);
+    expect(await post({ bot: "harbour", ref, done: true }, app("nais"))).toBe(404);
+    __setAuthPolicyForTest({ authenticating: true, mode: "entra" });
+    expect(await post({ bot: "harbour", ref, done: true }, app("default", "admin"))).toBe(404);
+    expect(await marks()).toBe(0);
   });
 });
 

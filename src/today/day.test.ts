@@ -3,6 +3,7 @@ import { afterEach, describe, expect, jest, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AlertRef } from "../db/done-alerts.ts";
 import type { QueuedAlert } from "../db/held-alerts.ts";
 import type { SentAlerts } from "../db/messages.ts";
 import type { AddedSourcePage } from "../db/wiki-proposals.ts";
@@ -36,6 +37,7 @@ const world = ({ rows = [], pages = {}, slidesOf = {}, queued = [], sent = [], w
   slides: async (_, id) => new Map(Object.entries(slidesOf[id] ?? {}).map(([sec, lines]) => [Number(sec), lines.map(line)])),
   alerts: async (_, __, from, to) => queued.filter((r) => r.queuedAt >= from && r.queuedAt < to),
   sentAtOnce: async (_, __, from, to) => sent.filter((r) => r.createdAt >= from && r.createdAt < to),
+  doneAlerts: async () => [],
   drafts: async () => waiting,
   failedRuns: async () => 0,
   lateWatchers: async () => 0,
@@ -379,14 +381,20 @@ describe("the news", () => {
     const then = oslo("2026-03-12T10:00", "+01:00");
     expect(await kept("2026-03-12", { queued: [post("Tides", { queuedAt: then })] })).toBeNull();
     // Messages can be kept for longer, and are no news.
-    expect(await kept("2026-03-12", { sent: [{ watcherType: "email", content: "Mail\n One", createdAt: then }] })).toBe(90);
+    expect(await kept("2026-03-12", { sent: [{ id: "m", watcherType: "email", content: "Mail\n One", createdAt: then }] })).toBe(90);
   });
 });
 
 describe("the other alerts", () => {
-  const alerts = async (over: World) => (await day(over, { wanted: "2026-06-10" })).alerts;
-  const none = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false };
-  const message = (watcherType: string, content: string, ago = 60_000): SentAlerts => ({ watcherType, content: `Header\n${content}`, createdAt: NOW - ago });
+  const marked = async (over: World) => (await day(over, { wanted: "2026-06-10" })).alerts;
+  /** Without the refs, which have a test of their own. */
+  const alerts = async (over: World) => {
+    const a = await marked(over);
+    const bare = <T extends { ref: AlertRef }>(all: T[]) => all.map(({ ref: _, ...rest }) => rest);
+    return { ...a, urgent: bare(a.urgent), mails: bare(a.mails), others: bare(a.others) };
+  };
+  const none = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false, doneUnread: false };
+  const message = (watcherType: string, content: string, ago = 60_000, id = "m"): SentAlerts => ({ id, watcherType, content: `Header\n${content}`, createdAt: NOW - ago });
 
   test("held mails by sender and subject; those about failed test runs are only counted, unless they are urgent", async () => {
     const failed = mailAlert("GitHub <notifications@github.com>", "[quay/harbour] Run failed: CI - main (abc1234)");
@@ -451,6 +459,18 @@ describe("the other alerts", () => {
     const sent = [message("x", " **All posts**\n\n- one\n- two"), message("wiki-linter", " One\n\n Two")];
     expect((await alerts({ queued, sent })).unlisted).toBe(5);
   });
+  test("one marked as done is left out, alone among those of its message; a mark that cannot be read leaves all in", async () => {
+    const queued = [mailAlert("Ann", "Berth 4", { id: 901 }), mailAlert("Bo", "Berth 5", { id: 902 }), alert({ id: 903, watcherType: "news", watcherName: "News", body: "One." }), alert({ id: 904, watcherType: "news", watcherName: "News", body: "Two." })];
+    const sent = [message("email", " 🔴 **Fra:** Cy — Storm\n\n 🔴 **Fra:** Di — Flood\n\n **Fra:** Ed — Calm", 90_000, "m1"), message("email", " 🔴 **Fra:** Fi — Fog", 80_000, "m2")];
+    const refs = async (doneAlerts?: DaySources["doneAlerts"]) => {
+      const { urgent, mails, others } = await marked({ queued, sent, ...(doneAlerts && { doneAlerts }) });
+      return [urgent, mails, others].map((all) => all.map((a) => a.ref));
+    };
+    const all = [["sent:m1:0", "sent:m1:1", "sent:m2:0"], ["sent:m1:2", "held:901", "held:902"], ["held:903", "held:904"]];
+    expect(await refs()).toEqual(all as AlertRef[][]);
+    expect(await refs(async () => ["sent:m1:0", "held:901", "held:904"])).toEqual([["sent:m1:1", "sent:m2:0"], ["sent:m1:2", "held:902"], ["held:903"]]);
+    expect(await refs(async () => { throw new Error("away"); })).toEqual(all as AlertRef[][]);
+  });
   test("they are asked for the bot's owner, and without an owner nobody's are shown", async () => {
     const asked: unknown[] = [];
     const spy: World = {
@@ -462,7 +482,7 @@ describe("the other alerts", () => {
     for (const owner of [async () => ({ userId: null, timeZone: "Europe/Oslo" }), async () => { throw new Error("no answer"); }]) {
       const got = await day({ ...spy, owner }, { wanted: "2026-06-10" });
       expect(got.news).toBeNull();
-      expect(got.alerts).toEqual({ ...none, heldUnread: true, sentUnread: true });
+      expect(got.alerts).toEqual({ ...none, heldUnread: true, sentUnread: true, doneUnread: true });
     }
     expect(asked).toHaveLength(2);
   });
@@ -482,11 +502,11 @@ describe("a source that fails costs its own part", () => {
   const never = () => new Promise<never>(() => {});
   const full: World = { rows: [saved("Cranes")], pages: page("Cranes"), queued: [post("Tides: high")], waiting: ["a.md"] };
   const unread = (d: Awaited<ReturnType<typeof day>>) => [
-    ...(["saves", "news", "drafts", "failedRuns", "lateWatchers"] as const).filter((k) => d[k] === null), ...(["heldUnread", "sentUnread"] as const).filter((k) => d.alerts[k]),
+    ...(["saves", "news", "drafts", "failedRuns", "lateWatchers"] as const).filter((k) => d[k] === null), ...(["heldUnread", "sentUnread", "doneUnread"] as const).filter((k) => d.alerts[k]),
   ];
   const cases = [
-    ["saves", ["saves"]], ["page", []], ["slides", []], ["alerts", ["news", "heldUnread"]], ["sentAtOnce", ["sentUnread"]], ["drafts", ["drafts"]],
-    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread"]], ["themeMap", []],
+    ["saves", ["saves"]], ["page", []], ["slides", []], ["alerts", ["news", "heldUnread"]], ["sentAtOnce", ["sentUnread"]], ["doneAlerts", ["doneUnread"]], ["drafts", ["drafts"]],
+    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread", "doneUnread"]], ["themeMap", []],
   ] as const;
   afterEach(() => void jest.useRealTimers());
 
@@ -518,7 +538,7 @@ describe("a source that fails costs its own part", () => {
     const all = Object.fromEntries(["owner", "alerts", "sentAtOnce", "drafts", "failedRuns", "lateWatchers"].map((k) => [k, broken]));
     const got = await day({ ...all, saves: () => (asked++, broken()) });
     expect(got.day).toBe("2026-06-09");
-    expect(unread(got)).toHaveLength(7);
+    expect(unread(got)).toHaveLength(8);
     expect(asked).toBe(1);
   });
 });

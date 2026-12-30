@@ -44,7 +44,7 @@ export function renderDayPage(day: Day, place: DayPlace): { first: string; rest:
   ${renderNav("today")}
   <main class="day">
     ${heading(day, title, place)}
-    <script>${keyScript}</script>`;
+    <script>${keyScript}${doneScript(place)}</script>`;
   const untilShelf = (quiet: DayShelf | null) => `
     <div class="day-main">
     ${savesHtml(day, place, quiet)}
@@ -89,6 +89,39 @@ const keyScript = `
         var rel = e.key === 'ArrowLeft' ? 'prev' : e.key === 'ArrowRight' ? 'next' : null;
         var link = rel && document.querySelector('.day-links a[rel="' + rel + '"]');
         if (link) link.click();
+      });
+    })();
+  `;
+
+/**
+ * «Done» sends the mark and leaves «Undo» in its place; the row is gone at the next load. A row that is marked gets
+ * lower, so the second click of a double click can land on «Undo» or on the next mail: one at the same place within half
+ * a second is left out. A click by keyboard has no place, so there it is the same button that counts. A page the browser kept in memory is loaded anew, because a mail on it can be marked by now.
+ */
+const doneScript = ({ owner }: DayPlace) => `
+    (function () {
+      var bot = ${escJsonScript(owner)}, last = null;
+      addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+      document.addEventListener('click', function (e) {
+        var button = e.target.closest && e.target.closest('.day-done');
+        if (!button || button.dataset.busy) return;
+        if (last && Date.now() - last.at < 500 && (e.detail === 0 ? button === last.button : Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24)) return;
+        var row = button.closest('li'), said = row.querySelector('[role="status"]'), done = !row.classList.contains('day-gone');
+        button.dataset.busy = 'yes';
+        said.textContent = done ? '' : 'Marked as done.';
+        fetch('/api/day/done', { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: bot, ref: button.dataset.ref, done: done }) })
+          .then(function (res) {
+            if (!res.ok) {
+              said.textContent = done ? 'That could not be saved. Try again.' : 'Still marked as done: that could not be undone. Try again.';
+              return;
+            }
+            row.classList.toggle('day-gone', done);
+            button.textContent = done ? 'Undo' : 'Done';
+            said.textContent = done ? 'Marked as done.' : '';
+            last = { at: Date.now(), button: button, x: e.clientX, y: e.clientY };
+          })
+          .catch(function () { said.textContent = 'No answer, so this may or may not be saved. Try again.'; })
+          .then(function () { delete button.dataset.busy; });
       });
     })();
   `;
@@ -303,19 +336,23 @@ function decoded(part: string): string {
 }
 
 function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
-  const { urgent, mails, others, failedRuns, heldUnread, sentUnread } = alerts;
-  const mail = ({ sender, text }: DayMail) => `${sender && `<b>${apart(sender)}.</b> `}${apart(text)}`;
+  const { urgent, mails, others, failedRuns, heldUnread, sentUnread, doneUnread } = alerts;
+  const mail = ({ sender, text, ref }: DayMail, before = "") => ({
+    html: `<span id="${ref}">${before}${sender && `<b>${apart(sender)}.</b> `}${apart(text)}</span>
+        <button type="button" class="day-done" data-ref="${ref}" aria-describedby="${ref}">Done</button><small role="status"></small>`,
+  });
   const items = [
     ...(heldUnread || sentUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of this day could not be read.`] : []),
-    ...urgent.map((m) => `<b class="day-urgent">Urgent.</b> ${mail(m)}`),
+    ...(doneUnread && urgent.length + mails.length + others.length > 0 ? ["What you have marked as done could not be read, so it stands here too."] : []),
+    ...urgent.map((m) => mail(m, `<b class="day-urgent">Urgent.</b> `)),
     ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, owner)]),
-    ...mails.map(mail),
-    ...others.map(({ from, text }) => mail({ sender: from, text })),
+    ...mails.map((m) => mail(m)),
+    ...others.map(({ from, text, ref }) => mail({ sender: from, text, ref })),
     ...(failedRuns === 0 ? [] : [`${plural(failedRuns, "mail")} about failed test runs.`]),
   ];
   return items.length === 0 ? "" : `<section class="day-first">
       <h2>Waits for you</h2>
-      <ul class="day-waits">${items.map((i) => `<li>${i}</li>`).join("")}</ul>
+      <ul class="day-waits">${items.map((i) => (typeof i === "string" ? `<li>${i}</li>` : `<li class="day-mail">${i.html}</li>`)).join("")}</ul>
     </section>`;
 }
 
@@ -382,6 +419,13 @@ const STYLES = `
     .day-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-primary); }
     .day-waits b { color: var(--text-primary); font-weight: 600; }
     .day-waits .day-urgent { color: var(--ink-error); }
+    .day-mail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: start; }
+    .day-done { font: inherit; font-size: 12px; line-height: 19px; padding: 0 8px; border: 1px solid var(--border-secondary); border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+    .day-done:hover { color: var(--text-primary); border-color: var(--text-muted); }
+    .day-done:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .day-mail small { grid-column: 1; font-size: 13px; color: var(--text-muted); }
+    .day-gone > span { display: none; }
+    .day-gone small { grid-row: 1; }
     .day-muninn { margin-top: 6px; }
     .day-note { margin: 24px 0; color: var(--text-muted); }
     @media (min-width: 1000px) {
@@ -402,7 +446,9 @@ const STYLES = `
       .day .day-lead { gap: 12px; }
       .day-list { columns: auto; }
       .day a:not(.day-slide) { display: inline-block; align-content: center; min-height: 44px; }
-      .day summary { min-height: 44px; }
+      .day summary, .day-done { min-height: 44px; }
+      .day-done { padding: 0 14px; }
+      .day-mail { align-items: center; }
       .day .day-follows li { align-items: center; }
     }
 `;

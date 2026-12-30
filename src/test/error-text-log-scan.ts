@@ -42,7 +42,7 @@ const routeFile = (name: string) => `src/dashboard/routes/${name}.ts`;
 /** The files whose routes the `nais` profile registers (`src/dashboard/route-groups.ts`), the readiness
  *  probe, the login in front of them, and what of the wiki code is given a reader's words there. */
 export const ROUTE_PATHS: readonly string[] = [
-  ...["agents-routes", "answer-checks-routes", "data-routes", "graph-routes", "indexing-routes", "jira-routes", "jira-thread-run",
+  ...["agents-routes", "answer-checks-routes", "data-routes", "graph-routes", "indexing-routes", "jira-routes", "jira-thread-run", "json-request",
     "memsearch-routes", "models-routes", "research-routes", "research-sse", "route-utils", "search-routes", "sse-routes", "tools-routes",
     "traces-routes", "wiki-answers", "wiki-graph", "wiki-provenance", "wiki-quiz", "wiki-read-scope", "wiki-routes", "wiki-start-search",
     "usage-routes", "wiki-start-side", "wiki-work-map"].map(routeFile),

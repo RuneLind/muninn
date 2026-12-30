@@ -35,6 +35,7 @@ export const FAILURE_SOURCE_PREFIX = "failure:";
 
 /** What a watcher sent on its own, as `formatAlerts` wrote it. */
 export interface SentAlerts {
+  id: string;
   watcherType: string;
   content: string;
   createdAt: number; // epoch ms
@@ -45,13 +46,13 @@ export interface SentAlerts {
 export async function listAlertsSentAtOnce(botName: string, userId: string, from: number, to: number): Promise<SentAlerts[]> {
   const sql = getDb();
   const rows = await sql`
-    SELECT source, content, created_at FROM messages
+    SELECT id, source, content, created_at FROM messages
     WHERE bot_name = ${botName} AND user_id = ${userId} AND role = 'assistant'
       AND source LIKE 'watcher:%' AND source NOT IN ('watcher:digest', 'watcher:health', ${BEST_SAVE_SOURCE})
       AND created_at >= ${new Date(from)} AND created_at < ${new Date(to)}
     ORDER BY created_at, id
   `;
-  return rows.map((r) => ({ watcherType: r.source.slice("watcher:".length), content: r.content, createdAt: new Date(r.created_at).getTime() }));
+  return rows.map((r) => ({ id: r.id, watcherType: r.source.slice("watcher:".length), content: r.content, createdAt: new Date(r.created_at).getTime() }));
 }
 
 type SqlClient = ReturnType<typeof getDb>;
