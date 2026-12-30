@@ -330,13 +330,14 @@ function decoded(part: string): string {
 }
 
 function waitsHtml({ drafts, alerts }: Day, { owner }: DayPlace): string {
-  const { urgent, mails, others, failedRuns, heldUnread, sentUnread } = alerts;
+  const { urgent, mails, others, failedRuns, heldUnread, sentUnread, doneUnread } = alerts;
   const mail = ({ sender, text, ref }: DayMail, before = "") => ({
     html: `<span id="${ref}">${before}${sender && `<b>${apart(sender)}.</b> `}${apart(text)}</span>
         <button type="button" class="day-done" data-ref="${ref}" aria-describedby="${ref}">Done</button><small role="status"></small>`,
   });
   const items = [
     ...(heldUnread || sentUnread ? [`${heldUnread && sentUnread ? "The" : "Some of the"} mails of this day could not be read.`] : []),
+    ...(doneUnread && urgent.length + mails.length + others.length > 0 ? ["What you have marked as done could not be read, so it stands here too."] : []),
     ...urgent.map((m) => mail(m, `<b class="day-urgent">Urgent.</b> `)),
     ...(!drafts ? ["The drafts that wait could not be read."] : drafts.length === 0 ? [] : [draftsHtml(drafts, owner)]),
     ...mails.map((m) => mail(m)),

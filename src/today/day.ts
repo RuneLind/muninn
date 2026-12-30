@@ -2,7 +2,7 @@
  * One day of a bot, for the front page: what was saved, what is new and what waits. Put together by
  * rules from what muninn has: no model is asked but the small local one that compares headlines. Each
  * part reads its own source, and one that cannot be read makes no error of the page: it is null, and the
- * alerts have `heldUnread` and `sentUnread`. Of the theme map and the shelf only the log says that they
+ * alerts have `heldUnread`, `sentUnread` and `doneUnread`. Of the theme map and the shelf only the log says that they
  * failed. The page itself: `src/dashboard/views/day-page.ts`.
  */
 import { basename, extname, join } from "node:path";
@@ -110,6 +110,8 @@ export interface DayAlerts {
   /** Which alerts could not be read: those held for a digest, or those sent at once. */
   heldUnread: boolean;
   sentUnread: boolean;
+  /** The marks could not be read, so what is done is listed too. */
+  doneUnread: boolean;
 }
 
 /** An older page of the wiki that belongs to the day (`shelf.ts`). */
@@ -315,7 +317,7 @@ export async function assembleDay({ bot, collection, wanted, now, newsDays }: Da
     saves: shown,
     news,
     newsKeptDays: held && rows.length === 0 && from < now - newsDays * DAY_MS ? newsDays : null,
-    alerts: { ...alertsOf(rows, sent ?? [], new Set(done)), heldUnread: held === null, sentUnread: sent === null },
+    alerts: { ...alertsOf(rows, sent ?? [], new Set(done)), heldUnread: held === null, sentUnread: sent === null, doneUnread: done === null },
     drafts: drafts && [...Map.groupBy(drafts, pageName)].map(([name, same]) => ({ name, drafts: same.length })),
     failedRuns,
     lateWatchers,
@@ -418,7 +420,7 @@ function anthropicOf(rows: readonly QueuedAlert[]): DayNews["anthropic"] {
 }
 
 /** The alerts that are no news: the held rows, and those that were sent at once and stand only in `messages`. */
-function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[], done: ReadonlySet<AlertRef>): Omit<DayAlerts, "heldUnread" | "sentUnread"> {
+function alertsOf(rows: readonly QueuedAlert[], sent: readonly SentAlerts[], done: ReadonlySet<AlertRef>): Omit<DayAlerts, "heldUnread" | "sentUnread" | "doneUnread"> {
   const found: (DayMail & { at: number; urgent: boolean; failedRun: boolean })[] = [];
   const others: DayAlerts["others"] = [];
   let unlisted = 0;

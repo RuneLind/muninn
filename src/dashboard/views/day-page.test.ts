@@ -7,7 +7,7 @@ import { renderDayPage, type DayPlace } from "./day-page.ts";
 const YEAR = 2026;
 const empty = { fresh: [], told: [], anthropic: [], compared: true };
 const PLACE: DayPlace = { wiki: "harbour", owner: "quaybot" };
-const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false };
+const quiet: DayAlerts = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false, doneUnread: false };
 const alerts = (over: Partial<DayAlerts>) => ({ alerts: { ...quiet, ...over } });
 const day = (over: Partial<Day> = {}): Day => ({
   day: `${YEAR}-06-09`, now: `${YEAR}-06-10`, today: false, previous: `${YEAR}-06-08`, next: { day: `${YEAR}-06-10`, today: true }, timeZone: "Europe/Oslo",
@@ -201,6 +201,9 @@ describe("what waits", () => {
     expect(waits(alerts({ heldUnread: true, urgent: [{ sender: "Ann", text: "Storm", ref: "held:1" }] }))).toEqual(["Some of the mails of this day could not be read.", "Urgent. Ann. Storm"]);
     expect(waits(alerts({ sentUnread: true }))).toEqual(["Some of the mails of this day could not be read."]);
     expect(waits(alerts({ heldUnread: true, sentUnread: true }))).toEqual(["The mails of this day could not be read."]);
+    // Only where a mail or an alert stands that could have been marked.
+    expect(waits(alerts({ doneUnread: true, mails: [{ sender: "Ann", text: "Berth 4", ref: "held:1" }] }))).toEqual(["What you have marked as done could not be read, so it stands here too.", "Ann. Berth 4"]);
+    expect(waits(alerts({ doneUnread: true, failedRuns: 1 }))).toEqual(["1 mail about failed test runs."]);
   });
 });
 
@@ -291,7 +294,7 @@ describe("beside the day", () => {
   });
   test("what the owner follows: the number, and a bar with a mark at a normal week", () => {
     const h = html(follows(theme, { id: "lamps", name: "Lamps", week: 1, normal: 5, isNew: false }, { id: "a b", name: "New", week: 2, normal: 0, isNew: true }, { id: "nets", name: "Nets", week: 1, normal: 0, isNew: false }));
-    const rows = [.../<ul class="day-follows">([^]*?)<\/ul>/.exec(h)![1]!.matchAll(/<li[^>]*>([^]*?)<\/li>/g)].map((m) => m[1]!.replace(/<button[^]*?<\/button>/, ""));
+    const rows = [.../<ul class="day-follows">([^]*?)<\/ul>/.exec(h)![1]!.matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]!);
     expect(rows.map((x) => x.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())).toEqual(["Tides 4", "Lamps 1", "New (new) 2", "Nets 1"]);
     expect(rows.map((x) => [/<i style="width: ([^"]*)"/.exec(x)?.[1], /<u style="left: ([^"]*)"/.exec(x)?.[1], /aria-label="([^"]*)"/.exec(x)?.[1]])).toEqual([
       ["80.0%", "40.0%", "A normal week has 2 new pages."], ["20.0%", "100.0%", "A normal week has 5 new pages."], ["40.0%", undefined, "There is no normal week to compare with."], ["20.0%", undefined, "There is no normal week to compare with."],

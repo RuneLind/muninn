@@ -393,7 +393,7 @@ describe("the other alerts", () => {
     const bare = <T extends { ref: AlertRef }>(all: T[]) => all.map(({ ref: _, ...rest }) => rest);
     return { ...a, urgent: bare(a.urgent), mails: bare(a.mails), others: bare(a.others) };
   };
-  const none = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false };
+  const none = { urgent: [], mails: [], failedRuns: 0, others: [], unlisted: 0, heldUnread: false, sentUnread: false, doneUnread: false };
   const message = (watcherType: string, content: string, ago = 60_000, id = "m"): SentAlerts => ({ id, watcherType, content: `Header\n${content}`, createdAt: NOW - ago });
 
   test("held mails by sender and subject; those about failed test runs are only counted, unless they are urgent", async () => {
@@ -482,7 +482,7 @@ describe("the other alerts", () => {
     for (const owner of [async () => ({ userId: null, timeZone: "Europe/Oslo" }), async () => { throw new Error("no answer"); }]) {
       const got = await day({ ...spy, owner }, { wanted: "2026-06-10" });
       expect(got.news).toBeNull();
-      expect(got.alerts).toEqual({ ...none, heldUnread: true, sentUnread: true });
+      expect(got.alerts).toEqual({ ...none, heldUnread: true, sentUnread: true, doneUnread: true });
     }
     expect(asked).toHaveLength(2);
   });
@@ -502,11 +502,11 @@ describe("a source that fails costs its own part", () => {
   const never = () => new Promise<never>(() => {});
   const full: World = { rows: [saved("Cranes")], pages: page("Cranes"), queued: [post("Tides: high")], waiting: ["a.md"] };
   const unread = (d: Awaited<ReturnType<typeof day>>) => [
-    ...(["saves", "news", "drafts", "failedRuns", "lateWatchers"] as const).filter((k) => d[k] === null), ...(["heldUnread", "sentUnread"] as const).filter((k) => d.alerts[k]),
+    ...(["saves", "news", "drafts", "failedRuns", "lateWatchers"] as const).filter((k) => d[k] === null), ...(["heldUnread", "sentUnread", "doneUnread"] as const).filter((k) => d.alerts[k]),
   ];
   const cases = [
-    ["saves", ["saves"]], ["page", []], ["slides", []], ["alerts", ["news", "heldUnread"]], ["sentAtOnce", ["sentUnread"]], ["doneAlerts", []], ["drafts", ["drafts"]],
-    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread"]], ["themeMap", []],
+    ["saves", ["saves"]], ["page", []], ["slides", []], ["alerts", ["news", "heldUnread"]], ["sentAtOnce", ["sentUnread"]], ["doneAlerts", ["doneUnread"]], ["drafts", ["drafts"]],
+    ["failedRuns", ["failedRuns"]], ["lateWatchers", ["lateWatchers"]], ["owner", ["news", "heldUnread", "sentUnread", "doneUnread"]], ["themeMap", []],
   ] as const;
   afterEach(() => void jest.useRealTimers());
 
@@ -538,7 +538,7 @@ describe("a source that fails costs its own part", () => {
     const all = Object.fromEntries(["owner", "alerts", "sentAtOnce", "drafts", "failedRuns", "lateWatchers"].map((k) => [k, broken]));
     const got = await day({ ...all, saves: () => (asked++, broken()) });
     expect(got.day).toBe("2026-06-09");
-    expect(unread(got)).toHaveLength(7);
+    expect(unread(got)).toHaveLength(8);
     expect(asked).toBe(1);
   });
 });

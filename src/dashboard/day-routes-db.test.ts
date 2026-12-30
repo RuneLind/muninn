@@ -425,6 +425,17 @@ describe("«Done» on what waits", () => {
     expect(await post({ bot: "harbour", ref, done: false })).toBe(200);
     expect(await shown()).toEqual(["Storm", "Flood"]);
   });
+  test("a mail held for a digest leaves the page too, and comes back", async () => {
+    await setBotDefaultUser("harbour", "u1");
+    const [row] = await getDb()`INSERT INTO held_alerts (bot_name, user_id, watcher_type, watcher_name, alert_id, subject, urgency, body) VALUES ('harbour', 'u1', 'email', 'Mail', 'a1', 'Berth 4', 'low', '') RETURNING id`;
+    const ref = `held:${row!.id}`;
+    const shown = async () => (await get("/?day=9999-01-01")).includes("Berth 4");
+    expect(await get("/?day=9999-01-01")).toContain(`data-ref="${ref}"`);
+    for (const done of [true, false]) {
+      expect(await post({ bot: "harbour", ref, done })).toBe(200);
+      expect(await shown()).toBe(!done);
+    }
+  });
   test("refused, with nothing written: a body that is not one, another bot's alert, a bot without a day, no owner, and where `/` is the old page", async () => {
     const ref = `sent:${await urgentMail()}:0`;
     expect(await post({ bot: "harbour", ref, done: true })).toBe(404);

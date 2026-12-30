@@ -26,16 +26,20 @@ test("a mark is kept once, listed by the alert's own time, and taken back alone"
   const refs: AlertRef[] = [a, `sent:${id}:0`, `sent:${id}:2`];
   for (const ref of [...refs, ...refs]) expect(await setAlertDone(BOT, USER, ref, true)).toBe(true);
   expect(await done()).toEqual(refs.toSorted());
+  // Before them, after them, and another bot's.
   expect(await done(Date.now() - 2 * HOUR, Date.now() - HOUR)).toEqual([]);
+  expect(await done(Date.now() + HOUR, Date.now() + 2 * HOUR)).toEqual([]);
+  expect(await done(undefined, undefined, USER, "meadowbot")).toEqual([]);
   for (const ref of [a, refs[1]!, b]) expect(await setAlertDone(BOT, USER, ref, false)).toBe(true);
   expect(await done()).toEqual([refs[2]!]);
 });
 
 test("another owner's alert, a chat answer and an alert that is gone cannot be marked, nor another's mark taken back", async () => {
   const [a, id, answer] = [await held(), await message("watcher:email"), await message(null)];
+  const asked = await saveMessage(makeMessage({ userId: USER, botName: BOT, role: "user", content: "x", source: "watcher:email" }));
   const refs: AlertRef[] = [a, `sent:${id}:0`];
   for (const ref of refs) for (const [bot, user] of [[BOT, "u2"], ["meadowbot", USER]] as const) expect(await setAlertDone(bot, user, ref, true)).toBe(false);
-  for (const ref of [`sent:${answer}:0`, "held:999999999", `sent:${crypto.randomUUID()}:0`] as AlertRef[]) expect(await setAlertDone(BOT, USER, ref, true)).toBe(false);
+  for (const ref of [`sent:${answer}:0`, `sent:${asked}:0`, "held:999999999", `sent:${crypto.randomUUID()}:0`] as AlertRef[]) expect(await setAlertDone(BOT, USER, ref, true)).toBe(false);
   expect(await getDb()`SELECT 1 FROM done_alerts`).toHaveLength(0);
   for (const ref of refs) await setAlertDone(BOT, USER, ref, true);
   for (const ref of refs) expect(await setAlertDone(BOT, "u2", ref, false)).toBe(false);
