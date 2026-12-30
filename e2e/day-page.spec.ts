@@ -431,12 +431,12 @@ test("«Done» takes a mail off the list for good, «Undo» puts it back, and a 
 const forgetMarks = () => sql!`DELETE FROM done_alerts WHERE message_id IN (SELECT id FROM messages WHERE bot_name = ${BOT})`;
 const said = (page: Page) => page.locator(".day-waits [role=status]");
 
-/** Two clicks at one place, as far apart as a slow double click. */
+/** Two clicks, as far apart as a slow double click and as a finger that moves a little. */
 const twice = async (page: Page, button: Locator) => {
   await button.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await button.boundingBox())!;
-  for (const wait of [250, 0]) {
-    await page.mouse.click(x + width / 2, y + height / 2);
+  for (const [wait, off] of [[250, 0], [0, 6]] as const) {
+    await page.mouse.click(x + width / 2 + off, y + height / 2 + off);
     await page.waitForTimeout(wait);
   }
   // Long enough for a second request to have come back.
@@ -451,6 +451,46 @@ test("a double click on «Done» marks the mail and does not take the mark back"
     await expect(said(page)).toHaveText("Marked as done.");
     expect(await marks()).toBe(1);
   } finally {
+    await forgetMarks();
+  }
+});
+
+test("a double click on «Undo» takes the mark back and does not mark anew, and a second click before the answer is left out", async ({ page }) => {
+  try {
+    await open(page, EMPTY);
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(said(page)).toHaveText("Marked as done.");
+    await page.waitForTimeout(600);
+    await twice(page, page.getByRole("button", { name: "Undo" }));
+    await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+    expect(await marks()).toBe(0);
+    let asked = 0;
+    await page.route("**/api/day/done", () => void asked++);
+    await twice(page, page.getByRole("button", { name: "Done" }));
+    expect(asked).toBe(1);
+  } finally {
+    await forgetMarks();
+  }
+});
+
+test("by keyboard: a second Enter on the same button is left out, and the next mail can be marked at once", async ({ page }) => {
+  const at = new Date(noon(7).getTime() - 60_000);
+  try {
+    await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, created_at) VALUES (${USER}, ${BOT}, 'assistant', ${"E2E\n 🟡 **Fra:** Harbour — Berth 4"}, 'watcher:email', ${at})`;
+    await open(page, EMPTY);
+    const buttons = page.locator(".day-done");
+    await buttons.first().focus();
+    await page.keyboard.press("Enter");
+    await expect(buttons).toHaveText(["Undo", "Done"]);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(buttons).toHaveText(["Undo", "Undo"]);
+    await page.waitForTimeout(400);
+    await expect(buttons).toHaveText(["Undo", "Undo"]);
+    expect(await marks()).toBe(2);
+  } finally {
+    await sql!`DELETE FROM messages WHERE bot_name = ${BOT} AND created_at = ${at}`;
     await forgetMarks();
   }
 });

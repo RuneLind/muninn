@@ -96,7 +96,7 @@ const keyScript = `
 /**
  * «Done» sends the mark and leaves «Undo» in its place; the row is gone at the next load. A row that is marked gets
  * lower, so the second click of a double click can land on «Undo» or on the next mail: one at the same place within half
- * a second is left out. A page the browser kept in memory is loaded anew, because a mail on it can be marked by now.
+ * a second is left out. A click by keyboard has no place, so there it is the same button that counts. A page the browser kept in memory is loaded anew, because a mail on it can be marked by now.
  */
 const doneScript = ({ owner }: DayPlace) => `
     (function () {
@@ -105,7 +105,7 @@ const doneScript = ({ owner }: DayPlace) => `
       document.addEventListener('click', function (e) {
         var button = e.target.closest && e.target.closest('.day-done');
         if (!button || button.dataset.busy) return;
-        if (last && Date.now() - last.at < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) return;
+        if (last && Date.now() - last.at < 500 && (e.detail === 0 ? button === last.button : Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24)) return;
         var row = button.closest('li'), said = row.querySelector('[role="status"]'), done = !row.classList.contains('day-gone');
         button.dataset.busy = 'yes';
         said.textContent = done ? '' : 'Marked as done.';
@@ -118,7 +118,7 @@ const doneScript = ({ owner }: DayPlace) => `
             row.classList.toggle('day-gone', done);
             button.textContent = done ? 'Undo' : 'Done';
             said.textContent = done ? 'Marked as done.' : '';
-            last = { at: Date.now(), x: e.clientX, y: e.clientY };
+            last = { at: Date.now(), button: button, x: e.clientX, y: e.clientY };
           })
           .catch(function () { said.textContent = 'No answer, so this may or may not be saved. Try again.'; })
           .then(function () { delete button.dataset.busy; });
