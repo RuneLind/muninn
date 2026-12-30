@@ -282,6 +282,7 @@ import { fetchKnowledgeApi, KnowledgeApiError } from "../../ai/knowledge-api-cli
 import { framesRootDir } from "../../summaries/frames.ts";
 import { listCollections } from "../../summaries/list-collections.ts";
 import { pageSlides } from "../../summaries/slide-video.ts";
+import { slidePictures } from "../../summaries/slide-picture-html.ts";
 import {
   buildReindexResponse,
   buildReindexStatusResponse,
@@ -1777,6 +1778,8 @@ export function registerWikiReadRoutes(
     markdown: string,
     answerable: boolean,
     owner: string | null,
+    /** {@link slidesFor} this viewer. */
+    slides: string | null,
     /** The live chips' pass: `GET /api/wiki/page` alone passes it. */
     liveFacts?: LiveFactsInput,
     /** The key marks (Discuss v2 PR 6): `GET /api/wiki/page` alone, where the
@@ -1807,8 +1810,13 @@ export function registerWikiReadRoutes(
       ...(liveFacts ? { liveFacts } : {}),
       ...(keyMarks ? { keyMarks } : {}),
       crossWiki: await pageCrossWiki(index, markdown),
+      slidePicture: await slidePictures(markdown, slides),
     });
   }
+
+  /** Where the kept slides are, or null for a viewer who may not fetch them:
+   *  their routes are dropped with the tools and in the admin zone. */
+  const slidesFor = (c: Context): string | null => (tools && (c.get("role") ?? "admin") === "admin" ? framesRoot : null);
 
   /** The other wikis this page's paths may lead into, from the request's read
    *  scope: a wiki this instance does not serve to the viewer never links. */
@@ -1863,10 +1871,10 @@ export function registerWikiReadRoutes(
           }
         : undefined;
     const render = async (chips: LiveFactsInput | undefined): Promise<string> => {
-      const plain = () => renderPageArticle(entry, index, meta, markdown, answerable, answerCfg.owner ?? null, chips, undefined);
+      const plain = () => renderPageArticle(entry, index, meta, markdown, answerable, answerCfg.owner ?? null, slidesFor(c), chips, undefined);
       if (!keyMarks) return plain();
       try {
-        return await renderPageArticle(entry, index, meta, markdown, answerable, answerCfg.owner ?? null, chips, keyMarks);
+        return await renderPageArticle(entry, index, meta, markdown, answerable, answerCfg.owner ?? null, slidesFor(c), chips, keyMarks);
       } catch (err) {
         // A throw without the marks too is not theirs: it propagates as before.
         const out = await plain();
@@ -1941,8 +1949,8 @@ export function registerWikiReadRoutes(
     // over the bound or unreadable: those it refuses with 422/503).
     const agentRulesOk = tools && (c.get("role") ?? "admin") === "admin" && (await readWikiAgentRules(path.resolve(resolveWikiRoot(entry?.root)))).state === "ok";
 
-    // Only for those who may fetch the pictures: their routes are dropped with the tools and in the admin zone.
-    const slides = tools && (c.get("role") ?? "admin") === "admin" ? await pageSlides(meta.url, markdown, framesRoot) : null;
+    const slideRoot = slidesFor(c);
+    const slides = slideRoot === null ? null : await pageSlides(meta.url, markdown, slideRoot);
 
     return c.json({
       // The two callers that opt fields in — see `toListing`. Deliberately NOT
@@ -2123,7 +2131,7 @@ export function registerWikiReadRoutes(
     if (markdown === null) return c.json({ error: "page file unreadable" }, 503);
     const answerCfg = config.wikiAnswers ?? resolveWikiAnswerConfig();
     const answerable = wikiTakesAnswers(entry?.name, answerCfg);
-    const html = await renderPageArticle(entry, index, meta, markdown, answerable, answerCfg.owner ?? null);
+    const html = await renderPageArticle(entry, index, meta, markdown, answerable, answerCfg.owner ?? null, slidesFor(c));
     const answer: XrefAnswer = { title: displayTitleOf(meta), refs: pageRefTargets(html, markdown, ids) };
     return c.json(answer);
   });

@@ -169,6 +169,10 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
     const text = (await line(page).innerText()).replace(/\s+/g, " ");
     expect(text).toContain(`ARBEIDET Prod · hviler · sist jobbet ${ddmm(WORKED)} · 3 sider ·`);
     expect(text).toContain("7 commits · 1 økt · ✋ 1 i innsatsen ·");
+    // Folded until the reader opens it (D6 in muninn-wiki-page-made-for-reading): the line alone has the counts above.
+    await expect(line(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(body(page)).toBeHidden();
+    await line(page).click();
     await expect(line(page)).toHaveAttribute("aria-expanded", "true");
     await expect(line(page)).toHaveAttribute("aria-label", "Innsats: Prod");
     await expect(line(page).locator(".wiki-hc-spark i.sess")).toHaveCount(1);
@@ -204,9 +208,12 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
     await expect(page.locator(".wiki-article.lens-overview")).toBeAttached();
     await expect(line(page)).toHaveAttribute("aria-expanded", "true");
     await expect(body(page)).toBeVisible();
-    // `v` to All: All's own state (open by default), then fold it there.
+    // `v` to All: All's own state (folded by default), then open and fold it there.
     await pressV(page);
     await expect(page.locator(".wiki-article.lens-all")).toBeAttached();
+    await expect(line(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(body(page)).toBeHidden();
+    await line(page).click();
     await expect(line(page)).toHaveAttribute("aria-expanded", "true");
     await expect(costText(page)).toBeVisible();
     await expect(card(page).locator(".wiki-hc-series")).toBeVisible();
@@ -265,6 +272,7 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
     await stubProv(page, { "plans/c.mdx": prov(2, 2, 12.5), "plans/b.mdx": prov(1, 1, 3) }, { "plans/b.mdx": b.wait });
     await open(page, "plans/c.mdx", { lens: "all" });
     await expect(costText(page)).toHaveText("$12.50 · 2 økter skrev siden");
+    await line(page).click();
     await card(page).locator('.wiki-hc-go[data-series-go="plans/b.mdx"]').click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Beta");
     await expect(line(page)).toBeVisible();
@@ -277,6 +285,7 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
     await stubProv(page, { "plans/c.mdx": prov(3, 2, 9, "partial"), "plans/b.mdx": prov(1, 0, 0, "unreachable"), "plans/d.mdx": "fail" });
     await open(page, "plans/c.mdx", { lens: "all" });
     await expect(costText(page)).toHaveText("≥ $9.00 · 2 av 3 økter");
+    await line(page).click();
     await card(page).locator('.wiki-hc-go[data-series-go="plans/b.mdx"]').click();
     await expect(page.locator(".wiki-prov-cost")).toContainText("claude-usage svarer ikke");
     await expect(cost(page)).toHaveCount(0);
@@ -360,6 +369,7 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
   test("10. `v` folds the card under a focused tree button: focus goes to the ARBEIDET line, not «Mer»", async ({ page }) => {
     await stubProv(page, { "plans/c.mdx": prov(2, 2, 12.5) });
     await open(page, "plans/c.mdx", { lens: "all" });
+    await line(page).click();
     const go = card(page).locator('.wiki-hc-go[data-series-go="plans/b.mdx"]');
     await go.focus();
     expect(await page.evaluate(() => document.activeElement?.classList.contains("wiki-hc-go"))).toBe(true);

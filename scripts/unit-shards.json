@@ -145,6 +145,7 @@
       "src/watchers/alert-route.test.ts",
       "src/dashboard/routes/wiki-relpath-routes.test.ts",
       "src/dashboard/routes/wiki-near.test.ts",
+      "src/dashboard/routes/wiki-page-slide-pictures.test.ts",
       "src/dashboard/routes/wiki-stale-check-routes.test.ts",
       "src/youtube/metadata.test.ts",
       "src/test/claude-md-budget.test.ts"

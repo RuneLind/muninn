@@ -6,6 +6,7 @@ import {
   replaceDelimitedOnLine,
   replaceHtmlAnchors,
   replaceLinksOutsideCode,
+  replaceImages,
   replaceMarkdownLinks,
   replaceTagShapes,
   replaceWholeLinks,
@@ -41,6 +42,12 @@ const CASES: { name: string; alphabet: string[]; regex: RegExp; linear: (s: stri
     alphabet: ["[", "]", "(", ")", "a", " ", "\n", "]("],
     regex: /\[([^\]]+)\]\(([^)]+)\)/g,
     linear: (s) => replaceMarkdownLinks(s, (_w, a, b) => show(a, b)),
+  },
+  {
+    name: "image",
+    alphabet: ["![", "[", "]", "(", ")", "!", "a", " ", "\n", "]("],
+    regex: /!\[([^\]\n]*)\]\(([^)\n]*)\)/g,
+    linear: (s) => replaceImages(s, (_w, a, b) => show(a, b)),
   },
   {
     name: "angle pipe link",
@@ -128,6 +135,7 @@ describe("linear matchers stay linear on unclosed openers", () => {
   // Each regex these replace took seconds on 16k unclosed openers (the review's
   // shape); the bound is ~10x the measured linear time on a slow CI runner.
   const SHAPES: [string, () => void][] = [
+    ["![ without ]", () => replaceImages("![a ".repeat(50_000) + "](", (w) => w)],
     ["[ without ]", () => replaceMarkdownLinks("[a ".repeat(50_000), (w) => w)],
     ["[x]( without )", () => replaceMarkdownLinks("[x](a ".repeat(50_000), (w) => w)],
     ["<http without |", () => replaceAnglePipeLinks("<http://a ".repeat(50_000), (w) => w)],

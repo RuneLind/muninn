@@ -36,7 +36,7 @@ import { PC_CLASS, PC_ITEM_CLASS, PC_LIST_CLASS, PC_TITLE_CLASS } from "../forma
 import { answerFirstOrder, chainViewHtml, DC_GO_RE, decidedRows, decidedViewHtml, isBlankOrCommentBlock, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
-import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
+import { replaceAngleLinks, replaceAnglePipeLinks, replaceImages, replaceMarkdownLinks } from "../format/linear-scan.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
@@ -361,6 +361,10 @@ export function formatWebHtml(
      *  empty slot: `renderWikiHtml` passes `checkSlotHtml` (`check-tag.ts`), so
      *  the bundle carries no slot. Absent ⇒ the tag prints nothing. */
     checkSlot?: (attrs: string) => string;
+    /** A markdown picture as HTML, or null for an address that is not one of
+     *  muninn's own slides, which stays text. The name comes escaped, with no
+     *  markup in it. Absent (chat) ⇒ every picture stays text. */
+    slidePicture?: (name: string, address: string) => string | null;
     /** For a surface that shows line breaks as they are (the chat's
      *  `pre-wrap`): none beside a heading, whose margins are its spacing. */
     tightHeadings?: boolean;
@@ -383,6 +387,7 @@ export function formatWebHtml(
   const prevItemDates = currentItemDates;
   const prevViews = currentViews;
   const prevCheckSlot = currentCheckSlot;
+  const prevSlidePicture = currentSlidePicture;
   const prevChartView = currentChartView;
   const prevLedgerRows = currentLedgerRows;
   const prevLogIds = currentLogIds;
@@ -402,6 +407,7 @@ export function formatWebHtml(
   currentCaseDotsPending = [];
   currentViews = opts?.views === true;
   currentCheckSlot = opts?.checkSlot;
+  currentSlidePicture = opts?.slidePicture;
   currentCaseDotsView = currentViews && text.includes("<CaseBoard") ? (opts?.caseDotsView ?? null) : null;
   currentCaseLimitView = currentViews && text.includes("<CaseBoard") ? (opts?.caseLimitView ?? null) : null;
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
@@ -565,6 +571,7 @@ export function formatWebHtml(
     currentItemDates = prevItemDates;
     currentViews = prevViews;
     currentCheckSlot = prevCheckSlot;
+    currentSlidePicture = prevSlidePicture;
     currentChartView = prevChartView;
     currentLedgerRows = prevLedgerRows;
     currentLogIds = prevLogIds;
@@ -694,6 +701,8 @@ function readerShapesOn(): boolean {
 let currentViews = false;
 /** `formatWebHtml`'s `checkSlot`, for this call. */
 let currentCheckSlot: ((attrs: string) => string) | undefined;
+/** `formatWebHtml`'s `slidePicture`, for this call. */
+let currentSlidePicture: ((name: string, address: string) => string | null) | undefined;
 
 /** `opts.chartView` for the call in progress; null ⇒ a `<Chart>` is its table. */
 let currentChartView: ChartViewRenderer | null = null;
@@ -3244,6 +3253,17 @@ function renderInlineWith(text: string, chips: boolean): string {
   // Escape HTML entities — prevents raw HTML in Claude's response from being
   // interpreted as tags. Must happen before generated tags are emitted below.
   result = escapeHtml(result);
+
+  // A slide's picture, before the links: the link pass would take its `[…](…)`.
+  // Parked, so no later pass sees the tag. Its name goes into an attribute:
+  // what is parked in it (code, a pill) goes back as text alone.
+  const slide = currentSlidePicture;
+  if (slide) {
+    result = replaceImages(result, (m, name, address) => {
+      const html = slide(ph.restore(name).replace(/<[^>]*>/g, ""), address);
+      return html === null ? m : ph.add("SLIDE", html);
+    });
+  }
 
   // Markdown links → <a>. Only http/https to prevent javascript: injection,
   // plus an in-page `#fragment` (no quote or space can reach the attribute:

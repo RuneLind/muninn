@@ -57,6 +57,7 @@ const PAGES: Record<string, string> = {
   "sources/harbour.md": source(HARBOUR.id, `The lead of the page. ${LONG}\n\n## First section\n\nMore, and [the winches](winches.md).\n\n${Array.from({ length: 12 }, (_, i) => `## Part ${i}\n\n${LONG}\n`).join("\n")}\n\nBack to [[winches]].\n`),
   "sources/winches.md": source(WINCH.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/shows-one.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
+  "concepts/quotes.md": `---\ntitle: Quotes\ntype: concept\n---\n\nLead.\n\n![The harbour crane](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n- One ![Slide at 00:33:19](/api/frames/youtube/${HARBOUR.id}/1999.jpg)\n\n![Elsewhere](https://pictures.example/a.jpg)\n\n## First section\n\nText.\n`,
   "sources/no-slides.md": source("nothingKept", "Text.\n\n## First section\n\nText.\n"),
   "concepts/hub.md": `---\ntitle: Hub\ntype: concept\nsources:\n  - ${watch(HARBOUR.id)}\n---\n\nSee ${watch(HARBOUR.id)}.\n\n## First section\n\nText.\n`,
 };
@@ -1747,6 +1748,35 @@ test.describe("the row on a wiki page", () => {
       expect(asked).toEqual([]);
     }
   });
+
+  for (const lens of ["all", "overview"]) {
+    test(`a slide the page quotes is drawn in ${lens}: in its room, never wider than the text; one that is not kept is its name`, async ({ page }) => {
+      const pictures = countOf(page, ".jpg");
+      let load = () => {};
+      const held = new Promise<void>((resolve) => (load = resolve));
+      await page.route("**/api/frames/**", async (r) => {
+        await held;
+        await r.continue();
+      });
+      await page.goto(`${wikiPage("concepts/quotes.md")}&lens=${lens}`);
+      const article = page.locator(".wiki-article");
+      const picture = article.getByRole("img", { name: "The harbour crane" });
+      const top = () => firstSection(page).evaluate((e) => e.getBoundingClientRect().top);
+      const before = await top();
+      load();
+      await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+      expect(await top()).toBe(before);
+      const [shown, text] = await Promise.all([picture, article].map((l) => l.evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect)));
+      expect(shown!.width).toBeGreaterThan(300);
+      expect(shown!.right).toBeLessThanOrEqual(text!.right);
+      expect(shown!.width / shown!.height).toBeCloseTo(16 / 9, 1);
+      await expect(article.getByRole("listitem")).toHaveText("One Slide at 00:33:19");
+      await expect(article).not.toContainText("!Slide");
+      // Any other address stays text, and is never asked for.
+      await expect(article.getByRole("img")).toHaveCount(1);
+      expect(pictures).toEqual([`${BASE}/api/frames/youtube/${HARBOUR.id}/60.jpg`]);
+    });
+  }
 
   test("its room is there with the text: nothing moves when the names come", async ({ page }) => {
     const release = await hold(page, HARBOUR.id);

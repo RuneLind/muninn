@@ -203,6 +203,10 @@ export function renderWikiHtml(
      *  linked and dead, in document order. The lint's reading of a page
      *  (`lint-cross-wiki.ts`), so it reports what the reader shows. */
     onCrossWikiSpans?: (spans: CrossWikiSpan[]) => void;
+    /** A quoted slide's picture, or its name where the reader cannot have it
+     *  (`slidePictures`, `src/summaries/slide-picture-html.ts`). Set by the
+     *  page route alone. Absent ⇒ every picture stays text. */
+    slidePicture?: (name: string, address: string) => string | null;
   },
 ): string {
   // The fact-check sentinels are internal write markers, never content — but
@@ -315,6 +319,7 @@ export function renderWikiHtml(
       idLabels: opts?.idLabels,
       reader: true,
       checkSlot: readerCheckSlot,
+      ...(opts?.slidePicture ? { slidePicture: opts.slidePicture } : {}),
       ...(opts?.readerShapes ? { readerShapes: true } : {}),
       wikiLinkTexts: linkTexts,
       wikiLinkSources: literal,
