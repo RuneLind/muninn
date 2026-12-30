@@ -25,6 +25,7 @@ import {
   withFocusKeys,
   type EffortView,
 } from "./wiki-effort-page.ts";
+import { sourcesSectionHtml, type SourcesState } from "./wiki-theme-sources.ts";
 import { effortNeedItems, lastActiveDays, needCountHtml, openNeeds, proseHtml, themeActiveLabel, weeklyStripHtml, type CardPage } from "./wiki-work-card.ts";
 
 /** The listing fields the theme page reads: a source's `created:` dates it. */
@@ -44,6 +45,8 @@ export interface ThemeViewInput<P extends ThemePageListing> {
   done?: ReadonlySet<string>;
   /** The reader's clock: the strip marks the run's week as running only while it has not ended. */
   now: number;
+  /** What the page knows of these sources beside the map; asked only for a theme the map holds. */
+  sources?(relPaths: string[]): SourcesState;
 }
 
 /** The crumb for a theme no domain group names. */
@@ -208,18 +211,10 @@ function sourcesHtml<P extends ThemePageListing>(e: JoinedTheme<P>, input: Theme
     const note = gone > 0 ? "None of this theme’s sources are in the wiki any more." : e.movedOut.length ? "Every source of this theme now declares another theme." : "This theme has no sources.";
     return `<section class="wiki-ef-section wiki-ef-sources"><h2 class="wiki-ef-h">Sources</h2><div class="wiki-ef-note">${esc(note)}</div></section>`;
   }
-  return (
-    `<section class="wiki-ef-section wiki-ef-sources"><h2 class="wiki-ef-h">Sources <span class="wiki-ef-count">${rows.length}</span></h2><ol class="wiki-ef-pages">` +
-    rows
-      .map(
-        (r) =>
-          `<li class="wiki-ef-page" style="--ef-depth:0" data-depth="0"${r.day ? ` data-created="${esc(r.day)}"` : ""}>` +
-          `<a class="wiki-ef-plink" href="${esc(input.hrefFor(r.id))}" data-relpath="${esc(r.id)}">${esc(pageTitle(r.page))}</a>` +
-          `<span class="wiki-ef-meta">${esc(r.day ?? "no date")}</span>` +
-          "</li>",
-      )
-      .join("") +
-    "</ol></section>"
+  return sourcesSectionHtml(
+    rows.map((r) => ({ relPath: r.id, title: pageTitle(r.page), href: input.hrefFor(r.id), day: r.day })),
+    input.now,
+    input.sources?.(rows.map((r) => r.id)),
   );
 }
 

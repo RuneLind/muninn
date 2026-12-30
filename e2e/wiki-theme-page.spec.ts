@@ -21,6 +21,9 @@
  *     `wiki-effort-page.spec.ts`.
  *  6. The strip's footer labels sit under its first and last bars (one label
  *     for one week), and the loading and error panes say theme.
+ *  7. What each source found fills in with a slide of its video, moves nothing
+ *     the reader looks at, fits a phone, and opens the slide viewer. How far
+ *     back, New since last time and a failed answer.
  *
  * One muninn on its own port over one temp wiki whose `.wiki-reader.json`
  * declares `workMap: {"kind": "themes"}` and whose map is seeded, not run.
@@ -66,6 +69,13 @@ const SOURCES: Record<string, [string, string]> = {
   "life/sources/walk-one.mdx": ["Walk source one", "2026-10-18"],
   "sources/retired-one.mdx": ["Retired source one", "2026-10-08"],
   ...Object.fromEntries(OTHERS.map((t, i) => [`sources/${t}-one.mdx`, [`Source of ${t}`, `2026-10-${String(10 + i).padStart(2, "0")}`]])),
+};
+
+/** What the kites found: long enough to wrap, and one with a video that has slides. */
+const VIDEO = "aaaaaaaaaaa";
+const FOUND: Record<string, string> = {
+  "sources/kite-new.mdx": "A steady wind lifts a kite better than a strong one does. The long tail only helps when the wind comes and goes.",
+  "sources/kite-mid.mdx": "Every tail in the test slowed its kite down. The six metre ones did it by about a third on the harbour wall.",
 };
 
 const week = (w: string, start: string, count: number, partial = false) => ({ week: w, start, count, ...(partial ? { partial } : {}) });
@@ -118,15 +128,25 @@ const MAP = {
 };
 
 let root = "";
+let home = "";
 let server: ChildProcess | undefined;
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
+  home = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${WIKI}-home-`));
+  const frames = path.join(home, ".muninn", "frames", "youtube", VIDEO);
+  await mkdir(frames, { recursive: true });
+  const slide = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  for (const second of [30, 90]) {
+    await slide.setContent(`<body style="background:#123;color:#fff;font:80px sans-serif">Kite slide at ${second}</body>`);
+    await slide.screenshot({ path: path.join(frames, `${second}.jpg`), type: "jpeg" });
+  }
+  await slide.close();
   root = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${WIKI}-`));
   await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "themes" } }), "utf8");
   const write = async (rel: string, title: string, type: string, created: string) => {
     const abs = path.join(root, rel);
     await mkdir(path.dirname(abs), { recursive: true });
-    await writeFile(abs, ["---", `title: ${title}`, `type: ${type}`, `created: ${created}`, "---", "", `Body of ${title}.`, ""].join("\n"), "utf8");
+    await writeFile(abs, ["---", `title: ${title}`, `type: ${type}`, `created: ${created}`, ...(rel === "sources/kite-new.mdx" ? [`url: https://www.youtube.com/watch?v=${VIDEO}`] : []), "---", "", `Body of ${title}.`, "", ...(FOUND[rel] ? ["<Verdict>", FOUND[rel], "</Verdict>", ""] : [])].join("\n"), "utf8");
   };
   for (const [rel, [title, created]] of Object.entries(SOURCES)) await write(rel, title, "source", created);
   for (const rel of HUBS) await write(rel, path.basename(rel, ".md"), "concept", "2026-01-01");
@@ -137,6 +157,7 @@ test.beforeAll(async () => {
     env: {
       ...process.env,
       ...e2eEnv(),
+      HOME: home,
       DASHBOARD_PORT: String(PORT),
       DASHBOARD_HOST: "127.0.0.1",
       SCHEDULER_ENABLED: "false",
@@ -151,7 +172,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   server?.kill("SIGTERM");
-  if (root) await rm(root, { recursive: true, force: true });
+  for (const dir of [root, home]) if (dir) await rm(dir, { recursive: true, force: true });
 });
 
 /** The theme holding the newest source the map places, computed from the fixture. */
@@ -280,3 +301,141 @@ async function sweep(page: Page, selector: string, label: string): Promise<{ low
   expect(what.length, `${label}: nothing to measure`).toBeGreaterThan(0);
   return { low: ratios.flatMap((r, i) => (r < 4.5 ? [`${label}: ${what[i]} ${r.toFixed(2)}`] : [])), classes };
 }
+
+const sources = (page: Page) => page.locator("#wikiEffortPage .wiki-ef-sources");
+const found = (page: Page) => sources(page).locator(".wiki-tf-found");
+const back = (page: Page, label: string) => sources(page).getByRole("group", { name: "How far back" }).getByRole("button", { name: label, exact: true });
+/** Every row, slide and line of text that ends elsewhere than the In short box does, and how far anything reaches past the pane. */
+const edges = (page: Page) =>
+  page.locator("#articleWrap").evaluate((wrap) => {
+    const right = (el: Element) => Math.round(el.getBoundingClientRect().right);
+    const edge = right(wrap.querySelector(".wiki-ef-tldr")!);
+    const off = Array.from(wrap.querySelectorAll(".wiki-ef-sources, .wiki-tf-head, .wiki-tf-row, .wiki-tf-shot, .wiki-tf-row:not(:has(.wiki-tf-shot)) .wiki-tf-found")).filter((el) => Math.abs(right(el) - edge) > 1);
+    return { off: off.map((el) => el.className), sideways: [wrap.scrollWidth - wrap.clientWidth, document.documentElement.scrollWidth - innerWidth] };
+  });
+
+test("what each source found stands under its title, and the slide beside it opens the viewer", async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.clock.setFixedTime(IN_RUN_WEEK);
+  let show = () => {};
+  const held = new Promise<void>((done) => (show = done));
+  await page.route("**/api/frames/**", async (route) => (await held, route.continue()));
+  await openTheme(page, "kites");
+  await expect(found(page)).toHaveText([FOUND["sources/kite-new.mdx"]!, FOUND["sources/kite-mid.mdx"]!, "Body of Kite source old."]);
+  await expect(sources(page).locator("a[data-relpath]")).toHaveText(["Kite source new", "Kite source mid", "Kite source old"]);
+
+  const shot = sources(page).getByRole("button", { name: "Slides from Kite source new" });
+  await expect(sources(page).locator(".wiki-tf-shot")).toHaveCount(1);
+  const before = [await shot.boundingBox(), await sources(page).boundingBox()];
+  expect(before[0]!.width).toBe(160);
+  expect(before[0]!.height).toBeGreaterThan(80);
+  show();
+  await expect(shot.locator("img")).toHaveJSProperty("naturalWidth", 1280);
+  expect([await shot.boundingBox(), await sources(page).boundingBox()]).toEqual(before);
+  expect(await edges(page)).toEqual({ off: [], sideways: [0, 0] });
+
+  await shot.focus();
+  await page.keyboard.press("Enter");
+  const viewer = page.getByRole("dialog");
+  await expect(viewer.locator(".sv-stage img")).toHaveAttribute("src", /\/youtube\/aaaaaaaaaaa\/30\.jpg$/);
+  await expect(viewer.locator(".sv-thumbs button")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(shot).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("on a phone the slide is small, all ends at the pane's edge, and every theme reads", async ({ page }) => {
+  await page.clock.setFixedTime(IN_RUN_WEEK);
+  await page.addInitScript((wiki) => {
+    sessionStorage.setItem(`muninn.wiki.themeSourcesBefore.v1\n${wiki}\nkites`, JSON.stringify(["sources/kite-old.mdx"]));
+  }, WIKI);
+  await openTheme(page, "kites");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(found(page)).toHaveCount(3);
+  await expect(sources(page).locator(".wiki-tf-new")).toHaveText(["New", "New"]);
+  await back(page, "2 weeks").click();
+  await expect(found(page)).toHaveCount(2);
+  expect((await sources(page).locator(".wiki-tf-shot").boundingBox())!.width).toBe(96);
+  expect(await edges(page)).toEqual({ off: [], sideways: [0, 0] });
+  for (const { label, stored, scheme } of THEMES) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.evaluate((v) => (v === null ? localStorage.removeItem("muninn-theme") : localStorage.setItem("muninn-theme", v)), stored);
+    await page.reload();
+    await expect(found(page)).toHaveCount(3);
+    await back(page, "2 weeks").click();
+    const { low, classes } = await sweep(page, "#wikiEffortPage .wiki-ef-sources", label);
+    expect(low).toEqual([]);
+    expect(classes).toEqual(expect.arrayContaining(["wiki-tf-found", "wiki-tf-new", "wiki-tf-hidden", "wiki-tf-weeks"]));
+  }
+});
+
+test("facts that come late move nothing the reader looks at, and a chosen stretch stays", async ({ page }) => {
+  await page.clock.setFixedTime(IN_RUN_WEEK);
+  let come = () => {};
+  const held = new Promise<void>((done) => (come = done));
+  await page.route("**/api/wiki/theme-facts**", async (route) => (await held, route.continue()));
+  await openTheme(page, "kites");
+  await page.setViewportSize({ width: 1400, height: 320 });
+  await back(page, "2 weeks").focus();
+  await page.keyboard.press("Space");
+  const heading = sources(page).locator("h2");
+  await expect(heading).toHaveText("Sources 2");
+  await expect(back(page, "2 weeks")).toBeFocused();
+  await expect(back(page, "2 weeks")).toHaveAttribute("aria-pressed", "true");
+  await expect(sources(page).locator(".wiki-tf-hidden")).toHaveText("1 older source not shown.");
+  const wrap = page.locator("#articleWrap");
+  // The second source is the first control in sight; the one above it is about to grow.
+  const second = sources(page).locator("a[data-relpath]", { hasText: "Kite source mid" });
+  await second.evaluate((el) => {
+    const wrap = document.getElementById("articleWrap")!;
+    wrap.scrollTop += el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 4;
+  });
+  const at = async () => Math.round((await second.boundingBox())!.y - (await wrap.boundingBox())!.y);
+  const before = await at();
+  expect(before).toBeLessThan(10);
+  come();
+  await expect(found(page)).toHaveCount(2);
+  expect(await at()).toBe(before);
+  await expect(heading).toHaveText("Sources 2");
+  await expect(back(page, "2 weeks")).toBeFocused();
+  await back(page, "All").click();
+  await expect(found(page)).toHaveCount(3);
+  await page.reload();
+  await expect(back(page, "All")).toHaveAttribute("aria-pressed", "true");
+  // One source, from the last week: nothing to choose.
+  await page.clock.setFixedTime(Date.parse("2026-10-23T12:00:00Z"));
+  await openTheme(page, "winds");
+  await expect(sources(page).locator("h2")).toHaveText("Sources 1");
+  await expect(sources(page).getByRole("group", { name: "How far back" })).toHaveCount(0);
+});
+
+test("a source that was not there last time says New, through a reload and not in the next tab", async ({ page, context }) => {
+  await page.clock.setFixedTime(IN_RUN_WEEK);
+  await openTheme(page, "kites");
+  await expect(found(page)).toHaveCount(3);
+  await expect(sources(page).locator(".wiki-tf-new")).toHaveCount(0);
+  await page.evaluate((wiki) => localStorage.setItem("muninn.wiki.themeSources.v1", JSON.stringify({ [wiki]: { kites: ["sources/kite-mid.mdx", "sources/kite-old.mdx"] } })), WIKI);
+  const later = await context.newPage();
+  await stubBootLine(later);
+  await later.clock.setFixedTime(IN_RUN_WEEK);
+  await openTheme(later, "kites");
+  const marked = later.locator(".wiki-tf-row", { has: later.locator(".wiki-tf-new") }).locator("a[data-relpath]");
+  await expect(marked).toHaveText(["Kite source new"]);
+  await later.reload();
+  await expect(found(later)).toHaveCount(3);
+  await expect(marked).toHaveText(["Kite source new"]);
+  const next = await context.newPage();
+  await stubBootLine(next);
+  await openTheme(next, "kites");
+  await expect(found(next)).toHaveCount(3);
+  await expect(next.locator(".wiki-tf-new")).toHaveCount(0);
+});
+
+test("when what they found cannot be loaded, the list stands with one line that says so", async ({ page }) => {
+  await page.route("**/api/wiki/theme-facts**", (route) => route.fulfill({ status: 500, body: "{}" }));
+  await openTheme(page, "kites");
+  await expect(sources(page).getByRole("status")).toHaveText("What each source found could not be loaded.");
+  await expect(sources(page).locator("a[data-relpath]")).toHaveText(["Kite source new", "Kite source mid", "Kite source old"]);
+  await expect(found(page)).toHaveCount(0);
+});

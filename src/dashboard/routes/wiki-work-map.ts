@@ -1,6 +1,6 @@
 /**
- * The work map's routes (`src/wiki/work-map/`). The first three are in the
- * `wiki` tool group, so `MUNINN_PROFILE=nais` drops them with the rest of the
+ * The work map's routes (`src/wiki/work-map/`). All but the areas and efforts
+ * GETs are in the `wiki` tool group, so `MUNINN_PROFILE=nais` drops them with the rest of the
  * filesystem-bound wiki surface; the areas GET is in `wiki-read` (P6a,
  * {@link registerWikiAreasRoute}).
  *
@@ -24,6 +24,10 @@
  *    attempt, so it never touches the loop's retry gate.
  *  - `GET /api/wiki/work-map/checks?wiki=` is the card's GitHub check
  *    (`work-map/gh-check.ts`). It spawns `gh`, so it is on `SIDE_EFFECTING_GETS`.
+ *  - `GET /api/wiki/theme-facts?wiki=&id=[&refresh=1]` tells what each source of
+ *    a theme found, with the slides kept of its video (`work-map/theme-facts.ts`).
+ *    A page that is open and asks again says `refresh=1`, so that one opening is
+ *    one log line. Reads only.
  *  - `GET /api/wiki/areas?wiki=` serves an `areas` map (plan
  *    `muninn-fag-wiki-areas`, P3) and one field more, `withoutMe`: the name in
  *    `WIKI_ANSWER_OWNER` with its `(IDENT)` stripped, computed here so no name
@@ -40,7 +44,7 @@
 
 import type { Context, Hono } from "hono";
 import path from "node:path";
-import type { Config } from "../../config.ts";
+import { resolveServingProfile, type Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -56,8 +60,14 @@ import { EFFORTS_FILE, effortsGetBody, parseEffortsFile } from "../../wiki/work-
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
 import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
+import { joinWorkMap } from "../../wiki/work-map/join.ts";
+import { createSourceFacts, sourceFactsDeps, type SourceFactsDeps } from "../../wiki/work-map/theme-facts.ts";
 import { WORK_MAP_FILE } from "../../wiki/work-map/write.ts";
+import { framesRootDir } from "../../summaries/frames.ts";
+import { getWikiIndex } from "../../wiki/store.ts";
+import { wikiToolsRegistered } from "../route-groups.ts";
 import { requireJsonRequest } from "./json-request.ts";
+import { slidesShown } from "./slides-shown.ts";
 import { readonlyRefusal } from "./route-utils.ts";
 
 const log = getLog("dashboard", "wiki-work-map");
@@ -83,7 +93,28 @@ export function registerWikiWorkMapRoutes(
   app: Hono,
   config: Config,
   depsFor: () => WorkMapRunDeps = () => workMapRunDepsFor(config),
+  /** A TEST MUST pass both, as for the frames route. */
+  { facts = sourceFactsDeps(config.knowledgeApiUrl), framesRoot = framesRootDir() }: { facts?: SourceFactsDeps; framesRoot?: string } = {},
 ): void {
+  const sourceFacts = createSourceFacts(facts);
+  const tools = wikiToolsRegistered(config.profile ?? resolveServingProfile());
+
+  app.get("/api/wiki/theme-facts", async (c) => {
+    const deps = depsFor();
+    const id = c.req.query("id")?.trim();
+    if (!c.req.query("wiki")?.trim() || !id) return c.json({ error: "wiki and id are required" }, 400);
+    const entry = resolve(c, deps);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
+    const stored = text === null ? null : readMapFile(text);
+    const index = stored?.kind === "themes" && stored.map.efforts.some((e) => e.id === id) ? await getWikiIndex({ root: entry.root }) : null;
+    // Joined as the reader joins it: a page can name its theme itself.
+    const theme = index && stored?.kind === "themes" ? joinWorkMap(stored.map, index.pages, deps.now()).efforts.find((e) => e.id === id) : null;
+    if (!theme) return c.json({ error: "no such theme in this wiki" }, 404);
+    if (c.req.query("refresh") !== "1") log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
+    return c.json({ sources: await sourceFacts(entry, theme.pages.map((p) => p.page), slidesShown(c, tools) ? framesRoot : null) });
+  });
+
   app.get("/api/wiki/work-map", async (c) => {
     const deps = depsFor();
     if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);

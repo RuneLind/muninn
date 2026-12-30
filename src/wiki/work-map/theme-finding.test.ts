@@ -1,0 +1,65 @@
+import { describe, expect, test } from "bun:test";
+import { findingWithout, verdictOf } from "./theme-finding.ts";
+
+const page = (body: string) => `---\ntitle: Kites\ntype: source\n---\n\n# Kites\n\n${body}\n`;
+const verdict = (text: string) => verdictOf(page(`Opening line.\n\n<Verdict>\n${text}\n</Verdict>`))?.text;
+
+describe("what a page found", () => {
+  test("the first verdict that is a sentence, not a word in a table and not one shown as code", () => {
+    const body = "```\n<Verdict>\nShown as code.\n</Verdict>\n```\n\n| a | b |\n|---|---|\n| tail | <Verdict value=\"yes\">Holds</Verdict> |\n\n<Verdict value=\"no\"/>\n\n<Verdict>\nSteady wind matters more than the length of the tail does.\n</Verdict>\n\n<Verdict>\nA later one.\n</Verdict>";
+    expect(verdictOf(page(body))).toEqual({ text: "Steady wind matters more than the length of the tail does.", from: "verdict" });
+    expect(verdictOf(page("No verdict here."))).toBeNull();
+  });
+
+  test("the takeaway, and without one the page's opening", () => {
+    expect(findingWithout(page("The opening."), "Fly early in the day, when the wind along the coast is steady.")).toEqual({ text: "Fly early in the day, when the wind along the coast is steady.", from: "takeaway" });
+    expect(findingWithout(page("The opening is long enough to stand alone as one sentence here."), null)).toEqual({ text: "The opening is long enough to stand alone as one sentence here.", from: "opening" });
+    expect(findingWithout(page(""), null)).toBeNull();
+  });
+
+  test("an opening that only says what the page is about gives way to the sentence after it, when there is one", () => {
+    const told = "Tails longer than six metres slow a small kite down by about a third.";
+    expect(findingWithout(page(`This page is about kites. ${told}`), null)?.text).toBe(told);
+    expect(findingWithout(page(`Kites are the subject of a long talk. ${told}`), null)?.text).toStartWith("Kites are");
+    expect(findingWithout(page(`Choosing a tail is the subject of a talk. ${told}`), null)?.text).toBe(told);
+    expect(findingWithout(page(`The video covers kites. ${told}`), null)?.text).toBe(told);
+    expect(findingWithout(page(`The video shows that small kites stall in a wind above twelve metres. ${told}`), null)?.text).toStartWith("The video shows");
+    expect(findingWithout(page("This page is about kites."), null)?.text).toBe("This page is about kites.");
+  });
+
+  test("a line with the address it came from is no opening", () => {
+    expect(findingWithout(page("**Source:** Video, 2026-10-01 — https://video.example/a\n\nThe string breaks long before the frame of the kite does."), null)?.text).toBe("The string breaks long before the frame of the kite does.");
+  });
+
+  test("links, tags and emphasis are gone, and what stands in code keeps its signs", () => {
+    expect(verdict("**Long** tails [[Kite Tails|slow]] a [[Small Kite]], see [the _test_](https://kites.example/t) <Pill tone=\"good\">by hand</Pill>, and `wind_speed <= 4` holds.")).toBe(
+      "Long tails slow a Small Kite, see the test by hand, and wind_speed <= 4 holds.",
+    );
+  });
+});
+
+describe("whole sentences", () => {
+  const first = "A long tail steadies a small kite in a wind that comes and goes."; // over 60
+  const say = (n: number) => `${"wide ".repeat(Math.ceil((n - 10) / 5)).trim()} kites.`.replace(/^w/, "W");
+
+  test("two when both have room, else the first one alone", () => {
+    expect(verdict(`${first} It needs no more than that. A third one.`)).toBe(`${first} It needs no more than that.`);
+    expect(verdict(`${first} ${say(260)}`)).toBe(first);
+  });
+
+  test("a first sentence longer than the room is kept whole", () => {
+    expect(verdict(`${say(400)} Next.`)).toBe(say(400));
+  });
+
+  test("a question, or a short first sentence, takes the next with it, also a long one", () => {
+    expect(verdict(`Short tails fail. ${say(300)} More.`)).toBe(`Short tails fail. ${say(300)}`);
+    const question = "Does a long tail steady a small kite when the wind comes and goes?";
+    expect(verdict(`${question} ${say(300)} More.`)).toBe(`${question} ${say(300)}`);
+    expect(verdict(`Did it fly? Partly. ${first} More.`)).toBe(`Did it fly? Partly. ${first}`);
+  });
+
+  test("an abbreviation, an initial and a number end no sentence", () => {
+    const text = "Dr. J. Hale flew version 2.1 of the kite, e.g. on No. 4 beach, for an hour in the rain.";
+    expect(verdict(`${text} ${say(260)}`)).toBe(text);
+  });
+});

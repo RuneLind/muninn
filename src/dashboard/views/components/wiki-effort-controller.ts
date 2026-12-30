@@ -13,6 +13,7 @@
 import { EFFORT_PARAM, canonicalEffortParam, effortConnStatusHtml, effortStatusHtml, effortView, type EffortStatusKind } from "./wiki-effort-page.ts";
 import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
+import { askThemeFacts, dressTheme, keepingPlace, leaveTheme, sourcesStateOf } from "./wiki-theme-live.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor, workMapTimesHeld } from "./wiki-work-map-cache.ts";
@@ -100,16 +101,21 @@ let effortLoadingOwner: () => boolean = () => false;
 /** Write the effort page's two panes. A navigation paints and scrolls to the
  *  top. A background re-join (`background`) skips the write when the markup is
  *  unchanged (a swap drops focus and wipes a selection), and otherwise keeps
- *  the scroll as it is at paint time and focus on the same control. */
-function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false): void {
+ *  the scroll as it is at paint time and focus on the same control. A theme's
+ *  sources grow when their facts come: `dress` finishes its markup, and what the
+ *  reader looks at stays where it stood. */
+function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
   const conn = document.getElementById("connBody");
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
   const active = document.activeElement;
   const holder = background && active ? (wrap.contains(active) ? wrap : conn?.contains(active) ? conn : null) : null;
   const key = holder ? focusKeySelector(active) : null;
   const scroll = background ? wrap.scrollTop : 0;
+  const putBack = background && dress ? keepingPlace(wrap) : null;
   wrap.innerHTML = article;
+  dress?.();
   wrap.scrollTop = scroll;
+  putBack?.();
   if (conn) conn.innerHTML = connHtml;
   effortShown = { article, conn: connHtml };
   effortLoadingShown = loading;
@@ -126,6 +132,7 @@ export function renderEffort(id: string): void {
   deps.applyPendingPages();
   if (!document.getElementById("articleWrap")) return;
   effortOpen = { id, view: enterView("effort") };
+  leaveTheme();
   // No page is open: repaint the rail, so the highlight goes and a fold the
   // page forced open gets its caret back.
   renderList();
@@ -152,6 +159,7 @@ function paintEffort(id: string, background: boolean): void {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
     // so the run's week reads as running only while it has not ended.
     if (isThemeMap(map)) {
+      let sources: string[] | null = null;
       const view = themeView({
         map,
         pages: deps.allPages(),
@@ -162,8 +170,16 @@ function paintEffort(id: string, background: boolean): void {
         effortHref: effortHrefFor,
         done: workMapDoneSet(map.runAtMs),
         now: Date.now(),
+        sources: (relPaths) => {
+          sources = relPaths;
+          return sourcesStateOf({ wiki: deps.WIKI(), theme: id, sources: relPaths, themes: new Set([...map.efforts, ...map.retired].map((e) => e.id)) });
+        },
       });
-      writeEffortPanes(wrap, view.article, view.connections, background);
+      const repaint = () => {
+        if (shownEffort() === id) paintEffort(id, true);
+      };
+      writeEffortPanes(wrap, view.article, view.connections, background, false, () => dressTheme(wrap, repaint));
+      if (sources) void askThemeFacts(deps.withWiki(`/api/wiki/theme-facts?id=${encodeURIComponent(id)}`), `${map.runAtMs}\n${(sources as string[]).join("\n")}`, repaint);
       return;
     }
     const view = effortView({

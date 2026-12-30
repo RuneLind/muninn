@@ -71,6 +71,7 @@ import { areasPageLine } from "../../wiki/work-map/page-line.ts";
 import { registerWikiSeriesRoutes } from "./wiki-series-routes.ts";
 import { registerWikiGraphRoute } from "./wiki-graph.ts";
 import { registerWikiBoardRoute } from "./wiki-board.ts";
+import { slidesShown } from "./slides-shown.ts";
 import { registerWikiAreasRoute, registerWikiEffortsRoute, registerWikiWorkMapRoutes } from "./wiki-work-map.ts";
 import { registerWikiStatusSweepRoutes } from "./wiki-status-sweep.ts";
 import { registerWikiSourcesRoutes } from "./wiki-sources.ts";
@@ -1814,9 +1815,8 @@ export function registerWikiReadRoutes(
     });
   }
 
-  /** Where the kept slides are, or null for a viewer who may not fetch them:
-   *  their routes are dropped with the tools and in the admin zone. */
-  const slidesFor = (c: Context): string | null => (tools && (c.get("role") ?? "admin") === "admin" ? framesRoot : null);
+  /** Where the kept slides are, or null for a viewer who may not fetch them. */
+  const slidesFor = (c: Context): string | null => (slidesShown(c, tools) ? framesRoot : null);
 
   /** The other wikis this page's paths may lead into, from the request's read
    *  scope: a wiki this instance does not serve to the viewer never links. */

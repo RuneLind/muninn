@@ -111,6 +111,13 @@ describe("MUNINN_PROFILE=nais route surface", () => {
     expect(registeredPaths(build("default")).has(path)).toBe(true);
   });
 
+  test("what a theme's sources found is off the pod, with the map it reads", async () => {
+    const path = "/api/wiki/theme-facts";
+    expect(await status(build("nais"), `${path}?wiki=w&id=t`)).toBe(404);
+    expect(registeredPaths(build("nais")).has(path)).toBe(false);
+    expect(registeredPaths(build("default")).has(path)).toBe(true);
+  });
+
   test("the status date check goes with the wiki tool group: it reads what that check cached", async () => {
     const path = "/api/wiki/claim-check";
     expect(await status(build("nais"), `${path}?wiki=w&relPath=plans/a.mdx`)).toBe(404);

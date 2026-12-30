@@ -43,11 +43,14 @@ export function opening(blocks: readonly Block[]): string {
 /** A single capital with a full stop: far more often an initial or a part of «U.S.» than an end. */
 const INITIAL = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*$/u;
 
+/** Where a sentence ends in plain text and another follows. */
+export const sentenceEnds = (text: string): number[] =>
+  sentenceBreaks(text).filter((at) => !INITIAL.test(text.slice(0, at)) && !(/\bNo\.$/.test(text.slice(0, at)) && /^\s*\d/.test(text.slice(at))));
+
 /** As many whole sentences as there is room for; a first one that is longer is cut. */
 export function firstSentences(text: string, max = MAX_OPENING): string {
   if (text.length <= max) return text;
-  const isEnd = (at: number) => !INITIAL.test(text.slice(0, at)) && !(/\bNo\.$/.test(text.slice(0, at)) && /^\s*\d/.test(text.slice(at)));
-  const end = sentenceBreaks(text).findLast((at) => at <= max && isEnd(at));
+  const end = sentenceEnds(text).findLast((at) => at <= max);
   return end === undefined ? atWord(text, max) : text.slice(0, end);
 }
 
