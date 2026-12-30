@@ -38,11 +38,6 @@ test("a slide that is not kept here, or that this reader may not fetch, is its n
   expect(await page(`![](${at("vimeo/77/6.jpg")})`)).toBe(`<span class="page-slide-words" aria-hidden="true">![](${at("vimeo/77/6.jpg")})</span><span data-reader-only>Slide</span>`);
 });
 
-test("a title after the address is left out", async () => {
-  expect(await page(`![Crane](${at("vimeo/77/5.jpg")} "At <dusk> & dawn")`)).toBe(img(at("vimeo/77/5.jpg"), "Crane"));
-  expect(await page(`![Crane](${at("vimeo/77/6.jpg")} \t"")`)).toBe(named("Crane"));
-});
-
 test("no other address is fetched, and none changes", async () => {
   for (const url of [
     "https://example.com/a.jpg",
@@ -57,9 +52,7 @@ test("no other address is fetched, and none changes", async () => {
     at("youtube/__proto__/130.jpg"),
     "slide.jpg",
     `slide.jpg "${at("vimeo/77/5.jpg")}"`,
-    `${at("vimeo/77/5.jpg")} "`,
-    `${at("vimeo/77/5.jpg")} "a" "b"`,
-    `${at("vimeo/77/5.jpg")}"a"`,
+    `${at("vimeo/77/5.jpg")} "A title"`,
   ]) {
     const markdown = `![Name](${url})`;
     const html = await page(markdown);

@@ -3263,12 +3263,7 @@ function renderInlineWith(text: string, chips: boolean): string {
   const slide = currentSlidePicture;
   if (slide) {
     const unseen = (tag: string, text: string) => `<${tag} class="page-slide-words" aria-hidden="true">${text}</${tag}>`;
-    const q = "&quot;";
-    result = replaceImages(result, (m, name, target) => {
-      // One `"title"` may follow the address, as `frameAddressRegExp` has it.
-      const title = target.search(/[ \t]&quot;/) + 1;
-      const titled = title > 0 && target.indexOf(q, title + q.length) === target.length - q.length;
-      const address = titled ? target.slice(0, title).trimEnd() : target;
+    result = replaceImages(result, (m, name, address) => {
       const words = escapeHtml(oneLine(peekText(htmlText(withoutFactChrome(ph.restore(emphasisHtml(name)))))).trim());
       const img = slide(words || "Slide", address);
       if (img === null) return m;

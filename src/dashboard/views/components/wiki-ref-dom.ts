@@ -13,7 +13,7 @@ export const FACT_CHIP_SELECTOR = `.${FACT_CHIP_CLASS}`;
 export const PEEK_CLASS = "wiki-ref-peek";
 
 // `.tl-lanes`, a glossary's `.gl-tip` and `.page-slide-words`: hidden text (visually
-// hidden labels, a role=tooltip definition, a drawn slide's name), where a link
+// hidden labels, a role=tooltip definition, a quoted slide's source words), where a link
 // would be an unseen tab stop. A
 // cross-page id run (`D9 i [[page]]`) waits in its wrapper for the linked
 // page's answer: it never links to this page's item. A live chip's text
