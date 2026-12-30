@@ -431,6 +431,8 @@ export const E2E_PORTS = {
   "wiki-quiet-header": 3261,
   // Answer first (reader calm PR 2): «Oppfølging» under the summary box; no body reading width (D25).
   "wiki-answer-first": 3262,
+  // Overview's letters and width, against All, the chat's panel and an exported file.
+  "wiki-larger-letters": 3516,
   // Page header PR 3: the effort card and the series card in All, on a seeded work map.
   "wiki-head-card": 3263,
   // Effort line PR 1: the ARBEIDET line, its fold per lens, its cost, the cards' words on a no and an en wiki.

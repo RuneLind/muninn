@@ -506,7 +506,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   // bare table scrolls in its own box instead.
   box.querySelectorAll("table").forEach((t) => {
     const parent = t.parentElement;
-    if (!parent || parent.matches(".tablewrap, .dt-wrap, .query-table-wrap") || parent.closest("table")) return;
+    if (!parent || parent.matches(".tablewrap, .dt-wrap, .query-table-wrap, .table-box") || parent.closest("table")) return;
     const scroll = t.ownerDocument.createElement("div");
     scroll.className = "export-scroll";
     parent.insertBefore(scroll, t);
