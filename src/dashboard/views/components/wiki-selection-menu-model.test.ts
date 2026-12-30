@@ -88,6 +88,26 @@ test.each([
   expect(before?.className).toBe(box);
 });
 
+/** Boxes in each other round one table, and where its card stands: outside every box that slides, inside the part that hides with the table. */
+const part = (cls: string, inner: string) => (cls === "details" ? `<details open><summary>F</summary><div class="fold-body">${inner}</div></details>` : `<div class="${cls}">${inner}</div>`);
+test.each([
+  [["figure-body", "vc-table tablewrap", "table-box"], "vc-table tablewrap"],
+  [["tablewrap", "vc-table tablewrap", "table-box"], "vc-table tablewrap"],
+  [["details", "vc-table tablewrap", "table-box"], "vc-table tablewrap"],
+  [["figure-body", "details", "table-box"], "fold-body"],
+  [["figure-body", "details", "tablewrap", "table-box"], "fold-body"],
+  [["details", "figure-body", "table-box"], "fold-body"],
+  [["details", "figure-body", "tablewrap", "table-box"], "fold-body"],
+  [["figure-body", "tablewrap", "table-box"], "wiki-article"],
+  [["dt-wrap"], "wiki-article"],
+])("a card about a table in %j stands in %s", (boxes, parent) => {
+  const { document } = new Window();
+  document.body.innerHTML = `<div class="wiki-article">${boxes.reduceRight((inner, cls) => part(cls, inner), "<table><tr><td>one</td></tr></table>")}</div>`;
+  const range = document.createRange();
+  range.selectNodeContents(document.querySelector("td")!);
+  expect((inlineCardAnchor(range as never, document.querySelector(".wiki-article") as never).parent as Element).className).toBe(parent);
+});
+
 test("a card about a query's result goes under its box, and one about a chart's table stays in the part that hides with it", () => {
   const { document } = new Window();
   document.body.innerHTML = `<div class="wiki-article"><div class="query-table-wrap"><table><tr><td>one</td></tr></table></div><section class="vc"><div class="vc-plot"></div><div class="vc-table tablewrap"><div class="table-box"><table><tr><td>two</td></tr></table></div></div></section></div>`;

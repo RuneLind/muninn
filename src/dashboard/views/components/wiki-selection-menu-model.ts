@@ -338,9 +338,10 @@ export function selectionEndNode(range: Range, within: Node): Node {
   return c;
 }
 
-/** The boxes a wide table slides in: a plain table's, and those of the components that hold one. Not the table part
- *  of a chart or a story (`.vc-table`): a card in it hides with the table when the drawing comes back. */
-const SLIDING_BOX_SEL = ".table-box, .tablewrap:not(.vc-table), .figure-body, .dt-wrap, .query-table-wrap";
+/** The boxes a wide table slides in: a plain table's, and those of the components that hold one. */
+const SLIDING_BOX_SEL = ".table-box, .tablewrap, .figure-body, .dt-wrap, .query-table-wrap";
+/** What can hide a table: a fold, and the table part of a chart or a story. A card stays in it, to hide with the table. */
+const HIDING_PART_SEL = "details, .vc-table";
 
 /**
  * Where a card about `range` goes: right under the paragraph that holds its
@@ -358,7 +359,8 @@ export function inlineCardAnchor(range: Range, article: Element): { parent: Node
     const table = block.closest("table");
     let target: Element = table && article.contains(table) ? table : block;
     // A wide table slides in its box, and a card in there would slide with it. The boxes can stand in each other.
-    for (let box = table && target.closest(SLIDING_BOX_SEL); box && article.contains(box); box = box.parentElement?.closest(SLIDING_BOX_SEL) ?? null) target = box;
+    for (let el = target === table ? table.parentElement : null; el && el !== article && !el.matches(HIDING_PART_SEL); el = el.parentElement)
+      if (el.matches(SLIDING_BOX_SEL)) target = el;
     if (target.tagName === "LI") {
       const nested = Array.from(target.children).find((c) => c.tagName === "UL" || c.tagName === "OL") ?? null;
       return { parent: target, before: nested };

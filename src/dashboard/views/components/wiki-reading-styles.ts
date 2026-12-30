@@ -38,6 +38,8 @@ export function wikiReadingStyles(): string {
     ${a} > :is(h1, h2, h3) { font: 700 24px/1.25 ${serif}; margin: 1.6em 0 .5em; text-wrap: balance; }
     ${a} :is(h4, h5, h6) { font: 700 19px/1.3 ${serif}; }
     ${a} > :is(h4, h5, h6) { margin: 1.3em 0 .4em; }
+    /* In a box, what an h4 has there. Weak, so a box's own rule for its first heading wins. */
+    :where(${a}) :is(h5, h6) { margin: 20px 0 8px; }
     ${a} :is(h5, h6) { font-size: 17.5px; }
     ${a} .tldr { font-size: 17px; line-height: 1.6; }
     ${a} table { font-size: 14.5px; line-height: 1.5; }

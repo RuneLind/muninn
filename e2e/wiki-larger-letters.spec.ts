@@ -78,6 +78,8 @@ const BOXES = [
   '<StatusRows view="tiles">', "", "- **Length:** 800", "- **Width:** 3", "- **Bridges:** two, and one more that opens in the spring", "- **Cost:** 4 million", "", "</StatusRows>", "",
   "<StatusRows>", "", "- **What the city still has to decide:** the railing", "- **Budget:** within the limit", "", "</StatusRows>", "",
   '<Callout tone="info">', "", "### In a box", "", ...WIDE, "", "</Callout>", "",
+  '<Fold title="Headings">', "", "First.", "", "### Level four", "", "Text.", "", "#### Level five", "", "Text.", "", "##### Level six", "", "Text, **the end**.", "", "</Fold>", "",
+  '<Callout tone="info">', "", "#### First in its box", "", "Text.", "", "</Callout>", "",
   '<Fold title="Outer">', "", '<Fold title="Inner">', "", ...WIDE, "", "</Fold>", "", "</Fold>", "",
   "<Glossary>", "", "- **the gauge** — The rod in the river that shows the level.", "", "</Glossary>", "",
   "A notice.", "",
@@ -311,6 +313,11 @@ test("a heading is larger than the ones under it, and none is smaller than the t
   // A box has its own space above a heading that comes first in it.
   await open(p, "plans/boxes.mdx", 1440);
   await expect(p.locator(".wiki-article .callout h4")).toHaveCSS("margin-top", "0px");
+  await expect(p.locator(".wiki-article .callout h5")).toHaveCSS("margin-top", "0px");
+  // One further down has the space a «###» has there.
+  const space = (h: string) => p.locator(`.wiki-article .fold ${h}`).evaluate((e) => [getComputedStyle(e).marginTop, getComputedStyle(e).marginBottom]);
+  expect(await space("h5")).toEqual(["20px", "8px"]);
+  expect(await space("h6")).toEqual(["20px", "8px"]);
 });
 
 test("All keeps its letters and its width, and so does the chat's source panel", async ({ page: p }) => {
