@@ -391,12 +391,13 @@ test("facts that come late move nothing the reader looks at, and a chosen stretc
     const wrap = document.getElementById("articleWrap")!;
     wrap.scrollTop += el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 4;
   });
-  const at = async () => Math.round((await second.boundingBox())!.y - (await wrap.boundingBox())!.y);
+  const at = async () => (await second.boundingBox())!.y - (await wrap.boundingBox())!.y;
   const before = await at();
   expect(before).toBeLessThan(10);
   come();
   await expect(found(page)).toHaveCount(2);
-  expect(await at()).toBe(before);
+  // The browser scrolls in whole pixels, and rows have parts of one.
+  expect(Math.abs((await at()) - before)).toBeLessThan(1.01);
   await expect(heading).toHaveText("Sources 2");
   await expect(back(page, "2 weeks")).toBeFocused();
   await back(page, "All").click();
