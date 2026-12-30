@@ -1,7 +1,7 @@
 /**
  * A slide a wiki page quotes, `![name](/api/frames/<source>/<id>/<second>.jpg)`,
  * as the reader shows it: the picture where it is kept on this machine and the
- * reader may fetch it, else its name. `GET /api/wiki/page` hands the result to
+ * reader may fetch it, else its name. The wiki's page routes hand the result to
  * `renderWikiHtml`; no other address is ever fetched.
  */
 import { escapeHtml } from "../format/markdown-core.ts";

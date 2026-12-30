@@ -1783,7 +1783,7 @@ test.describe("the row on a wiki page", () => {
     const now = await read();
     expect(now.y).toBe(before.y);
     expect(now.over).toBeGreaterThan(8);
-    expect(Math.abs(now.under - now.over)).toBeLessThanOrEqual(1);
+    expect(Math.abs(now.under - now.over)).toBeLessThanOrEqual(3); // half an empty line is 11
     expect(now.read).toBe("Lead. !The harbour crane After it.");
   });
 

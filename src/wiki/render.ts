@@ -205,7 +205,7 @@ export function renderWikiHtml(
     onCrossWikiSpans?: (spans: CrossWikiSpan[]) => void;
     /** A quoted slide's picture, or its name where the reader cannot have it
      *  (`slidePictures`, `src/summaries/slide-picture-html.ts`). Set by the
-     *  page route alone. Absent ⇒ every picture stays text. */
+     *  routes that draw a page (`/api/wiki/page` and `/ref`). Absent ⇒ every picture stays text. */
     slidePicture?: (name: string, address: string) => string | null;
   },
 ): string {
