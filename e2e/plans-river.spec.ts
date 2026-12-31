@@ -376,6 +376,19 @@ test("a tester's ?count=off holds for the tab", async ({ page }) => {
   expect(await page.evaluate(() => sessionStorage.getItem("muninn.count.off"))).toBe("1");
 });
 
+test("the one Tab stop is a plan that is lit, also when the choice changes while the page is open", async ({ page }) => {
+  await open(page);
+  const stop = () => page.locator('.rv-p[tabindex="0"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.p!));
+  const before = await stop();
+  expect(before).toHaveLength(1);
+  const word = PLANS.find((p) => p.slug === before[0])!.title.startsWith("Warm") ? "Mild" : "Warm";
+  await page.locator("#rvFind").fill(word);
+  await expect.poll(async () => (await lit(page)).length).toBeLessThan(PLANS.length);
+  const after = await stop();
+  expect(after).toHaveLength(1);
+  expect(PLANS.find((p) => p.slug === after[0])!.title).toMatch(new RegExp(`^${word}`));
+});
+
 test("the keyboard: one stop for the plans, the arrows inside, a card for where one is, Enter opens", async ({ page }) => {
   await open(page);
   const stops = () => page.locator('.rv-fig [tabindex="0"]').count();

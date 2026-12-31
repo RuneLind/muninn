@@ -117,7 +117,7 @@ const TALK = { id: "c", type: "web", botName: "harbourmaster", userId: "u1", use
 const TODAY = Math.floor(NOW / 86_400_000);
 const river = (slug: string, title: string, state: string, stream: string, back: number, more = {}) => ({
   slug, title, url: `/wiki?wiki=harbour&relPath=plans/${slug}.mdx`, state, stream, born: TODAY - back, work: [[TODAY - back, 60], [TODAY - back + 2, 200]], merged: [[TODAY - back + 2, `boats#${back}`]],
-  stillDays: state === "still" ? back - 2 : null, tags: ["cranes"], note: null, steps: 0, firstStep: null, costUSD: null, ...more,
+  stillDays: state === "still" ? back - 2 : null, stillFrom: state === "still" ? "merged" : null, tags: ["cranes"], note: null, steps: 0, firstStep: null, costUSD: null, ...more,
 });
 const RIVER = {
   generatedAt: NOW, today: TODAY, standstill: { known: true, reason: null }, history: { known: false, reason: ERROR }, warnings: [`plans/streams.yaml names the colour ${WORD}.`],
