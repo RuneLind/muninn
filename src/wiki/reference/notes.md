@@ -3054,8 +3054,8 @@ dialog or menu is open — the header's menu included, which `modalOpen`
 does not see (`navMenuOpen`). A palette opened before the listing arrives says
 "Loading pages…" and ranks when it lands, or says "Couldn't load pages." when
 the boot request fails. Once it shows rows, a background adoption (focus
-refetch, heartbeat) does NOT repaint it — that replaced a Tab-focused row and
-dropped focus to `<body>` behind the dialog — so the rows re-rank over the new
+refetch, heartbeat) does NOT repaint it, which would move the rows under the
+reader's eyes, so the rows re-rank over the new
 listing on the next keystroke. Back/Forward closes it; a page load does not
 (the boot's own `?relPath=` load lands after a palette opened during it, and a
 load the reader starts from a row closes the palette first). The open page's

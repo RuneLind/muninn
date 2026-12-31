@@ -474,7 +474,7 @@ function stopAsking(): void {
 /**
  * Ask for the names of what is typed. `again` is the same question once more,
  * while the server reads the wikis: its rows come in under the choice made,
- * and it never opens anything by itself. `read` also asks for that read.
+ * and it opens nothing but for an Enter that waits. `read` also asks for that read.
  */
 async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   if (!port) return;
@@ -509,12 +509,14 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
     server.failed = true;
     server.answered = q;
   }
-  server.unread = how === "read" && !answer;
+  // Until muninn answers again.
+  if (answer) server.unread = false;
+  else if (how === "read") server.unread = true;
   if (how === "typed") {
     active = 0;
     render();
   } else render(true);
-  // Enter can also have waited for «Read them again», which put the first question aside.
+  // An Enter waits for the first answer to come, also when that is to another question than its own.
   const enter = server.enterFor === q;
   server.enterFor = null;
   // With a wiki that has not been read yet the right page may be in that one.
@@ -557,9 +559,8 @@ function flushPending(): void {
  * Repaint an open palette that is still showing "Loading" or the failure line
  * — the shell calls it whenever the listing arrives or its boot request fails.
  * A palette already showing rows is left alone: a background adoption (focus
- * refetch, heartbeat) would otherwise replace the rows and chips under a
- * Tab-focused one, dropping focus to `<body>`, where reader keys fire behind
- * the open dialog. Its rows re-rank over the new listing on the next keystroke.
+ * refetch, heartbeat) would otherwise move the rows under the reader's eyes.
+ * Its rows re-rank over the new listing on the next keystroke.
  */
 export function refreshFind(): void {
   if (anywhere()) return;
@@ -798,7 +799,8 @@ function onRootClick(e: MouseEvent): void {
   }
   if (t.closest("[data-find-close]")) return closeFind(true);
   if (t.closest(`#${FIND_READ_ID}`)) {
-    input()?.focus();
+    // A key on the button is a click with no count. There the focus stays: the next Enter would open a page.
+    if (e.detail) input()?.focus();
     return void askNames("read");
   }
   const row = t.closest<HTMLElement>("[data-find-row]");

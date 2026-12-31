@@ -404,7 +404,7 @@ const inBox = (page: Page) => page.evaluate(() => { const n = document.activeEle
 test("rows that come by themselves leave the focus on the filter it was on, and in the field when that is gone", async ({ page }) => {
   await page.clock.install();
   await open(page, "/traces");
-  let chips = [{ token: "series:a", label: "A", count: 2 }, { token: "series:b", label: "B", count: 2 }];
+  let chips = ["a", "b", "c"].map((n) => ({ token: `series:${n}`, label: n, count: 2 }));
   await page.route(NAMES, async (r) => {
     const body = (await (await r.fetch()).json()) as FindNamesResponse;
     await r.fulfill({ json: { ...body, chips, lists: { ...body.lists, reading: true } } });
@@ -416,11 +416,11 @@ test("rows that come by themselves leave the focus on the filter it was on, and 
   await page.locator('[data-find-chip="series:b"]').focus();
   chips = chips.slice(1);
   await again(FIND_AGAIN_FIRST_MS + 100);
-  await expect(page.locator("[data-find-chip]")).toHaveCount(1);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(2);
   expect(await inBox(page)).toBe("series:b");
-  chips = [];
+  chips = chips.slice(1);
   await again(FIND_AGAIN_MS + 100);
-  await expect(page.locator("[data-find-chip]")).toHaveCount(0);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(1);
   expect(await inBox(page)).toBe("wikiFindInput");
   await page.keyboard.press("Escape");
   await expect(box(page)).toHaveCount(0);
@@ -452,6 +452,54 @@ test("after a click on «Read them again» one can go on typing", async ({ page 
   await page.locator("#wikiFindRead").click();
   await page.keyboard.type("h");
   await expect(field(page)).toHaveValue("orch");
+});
+
+test("Enter twice on «Read them again» reads twice and opens nothing, and the focus stays there when the rows come", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  const answers: string[] = [];
+  page.on("response", (r) => { if (/read=1/.test(r.url())) answers.push(r.url()); });
+  await page.locator("#wikiFindRead").focus();
+  for (const n of [1, 2]) {
+    await page.keyboard.press("Enter");
+    await expect.poll(() => answers.length).toBe(n);
+  }
+  await expect(names(page)).toHaveCount(1);
+  expect([page.url(), await inBox(page)]).toEqual([`${BASE}/traces`, "wikiFindRead"]);
+});
+
+test("the words that muninn does not answer stay while it does not, and are not said for a search that failed", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "/traces");
+  let up = true;
+  await page.route(NAMES, async (r) => {
+    if (!up) return r.abort();
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, lists: { ...body.lists, reading: true } } });
+  });
+  const foot = page.locator("#wikiFindLists"), silent = /^Muninn does not answer/;
+  await press(page);
+  await field(page).fill("orchard");
+  await page.clock.runFor(200);
+  await expect(names(page)).toHaveCount(1);
+  up = false;
+  await page.locator("#wikiFindRead").click();
+  await expect(foot).toHaveText(silent);
+  const again = page.waitForEvent("requestfailed", (r) => /again=1/.test(r.url()));
+  await page.clock.runFor(FIND_AGAIN_MS + 100);
+  await again;
+  await page.waitForTimeout(100);
+  await expect(foot).toHaveText(silent);
+  up = true;
+  await page.clock.runFor(FIND_AGAIN_MS + 100);
+  await expect(foot).toHaveText(/^Lists from/);
+  up = false;
+  await field(page).fill("meadow");
+  await page.clock.runFor(200);
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer");
+  await expect(foot).toHaveText(/^Lists from/);
 });
 
 test("Enter while «Read them again» is on its way opens the top row for what is typed", async ({ page }) => {
