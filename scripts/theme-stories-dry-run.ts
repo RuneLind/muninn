@@ -71,7 +71,8 @@ if (stored?.kind !== "themes") fail(`${entry.name} has no themes map`);
 const only = values.only?.split(",").map((id) => id.trim());
 const unknown = only?.filter((id) => !stored.map.efforts.some((t) => t.id === id)) ?? [];
 if (unknown.length > 0) fail(`not in the map: ${unknown.join(", ")}`);
-const map = { ...stored.map, efforts: stored.map.efforts.filter((t) => !only || only.includes(t.id)) };
+// The others stay in the map with nothing to read: a theme that is not there would get the day it left.
+const map = { ...stored.map, efforts: stored.map.efforts.map((t) => (!only || only.includes(t.id) ? t : { ...t, pages: [] })) };
 
 const previous = values.stories ? parseThemeStories(await readFile(path.resolve(values.stories), "utf8")) : emptyThemeStories();
 if (!previous) fail(`${values.stories} is not a stories file`);

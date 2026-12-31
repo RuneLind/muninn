@@ -198,6 +198,7 @@ const readTextOrNull = async (abs: string): Promise<string | null> => {
 /** The run deps a real instance uses, from its config. */
 export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
   const state = fileStateStore();
+  const model = realWorkMapModel(config);
   return {
     config: {
       workMapWikis: config.workMapWikis,
@@ -213,13 +214,13 @@ export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
     readText: readTextOrNull,
     exists: (abs) => Bun.file(abs).exists(),
     readStored: readFileState,
-    model: realWorkMapModel(config),
+    model,
     state,
     ghCheck: realGhCheckDeps(),
     stories: {
       wikis: config.themeStoryWikis,
       model: config.workMapModel,
-      callModel: realWorkMapModel(config),
+      callModel: model,
       now: Date.now,
       pages: async (root) => (await getWikiIndex({ root }))?.pages ?? null,
       readText: readTextOrNull,
@@ -283,10 +284,7 @@ export function startWorkMapLoop(
   // Built only past the nais gate, as before: the real deps log the triage's own state.
   const depsNow = () => (made ??= opts.deps ?? realLoopDeps(config as Config));
   const checkStoryWikis = () =>
-    void warnThemeStoryWikis(config.themeStoryWikis ?? [], config.workMapWikis, async (wiki) => {
-      const entry = depsNow().registry().find((e) => e.name.toLowerCase() === wiki);
-      return entry ? (depsNow().readText ?? readTextOrNull)(path.join(entry.root, WIKI_READER_FILE)) : null;
-    }).catch((err) => log.warn("WIKI_THEME_STORIES could not be checked: {error}", { error: err instanceof Error ? err.message : String(err) }));
+    void warnThemeStoryWikis(config.themeStoryWikis ?? [], config.workMapWikis, () => depsNow().registry(), (root) => readFileState(path.join(root, WIKI_READER_FILE))).catch((err) => log.warn("WIKI_THEME_STORIES could not be checked: {error}", { error: err instanceof Error ? err.message : String(err) }));
   const gate = workMapLoopOff(config, () => (depsNow().isReadonly ?? isWikiReadonly)());
   if (gate) {
     if (gate.kind === "nais") log.warn("Work map loop off: MUNINN_PROFILE=nais (WORK_MAP_WIKIS={wikis})", { wikis: listed });

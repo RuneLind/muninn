@@ -6,13 +6,19 @@
  *
  * Money is the thing to be careful with. A theme's originals are fetched before
  * its first call, a try is counted in the state file before it is paid for, and
- * a night that found nothing is saved too, or its sources would be paid for again.
+ * a night that found nothing is saved too, or its sources would be paid for
+ * again. Both files are read again for every theme, since a run can last an
+ * hour, and the run ends where one of them cannot be read or written.
  */
 import path from "node:path";
 import { getLog } from "../../logging.ts";
 import { loggedFacts } from "../../observability/logged-error.ts";
+import { readerDay } from "../../summaries/reader-article.ts";
+import { splitTranscript } from "../../summaries/transcript-split.ts";
 import { extractJson } from "../../utils/json-extract.ts";
 import { mapPool } from "../../utils/map-pool.ts";
+import { sleptThroughText, watchBudget, type Clocks } from "../../utils/slept.ts";
+import { normalizeUploadDate } from "../../youtube/metadata.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import type { WikiPageMeta } from "../store.ts";
 import { stripFrontmatter } from "../store.ts";
@@ -20,23 +26,28 @@ import type { FileRead } from "./earlier.ts";
 import { osloDay } from "./ids.ts";
 import { workMapKindFromReaderText } from "./kind.ts";
 import type { ModelReply, ModelRequest } from "./run.ts";
-import type { StoryTriesStore } from "./state.ts";
-import { addDays, createdDayOf, THEME_WINDOW_DAYS } from "./theme-digest.ts";
-import { isGone, type SavedDoc, type SourceFactsDeps } from "./theme-facts.ts";
+import { timedOut, WORK_MAP_TIMEOUT_MS } from "./run-shared.ts";
+import type { StoryTries, StoryTriesStore } from "./state.ts";
+import { addDays, createdDayOf } from "./theme-digest.ts";
+import type { SavedDoc, SourceFactsDeps } from "./theme-facts.ts";
+import { themeWindowStart } from "./theme-normalize.ts";
 import type { ThemeMap, ThemeMapTheme } from "./theme-schema.ts";
 import { asMaterial, checkerRequest, writerRequest, type StorySource } from "./theme-story-prompt.ts";
 import { applyVerdicts, readWriterAnswer, sourceWords, type StoryItem, type TakenOut } from "./theme-story-rules.ts";
-import { emptyThemeStories, parseThemeStories, THEME_STORIES_FILE, withStoryNews, withThemesSeen, type StoryTurn, type ThemeStories } from "./theme-story-schema.ts";
-import { writeThemeStoriesFile } from "./write.ts";
+import { emptyThemeStories, parseThemeStories, THEME_STORIES_FILE, withMapThemes, withStoryNews, type StoryNews, type StoryTurn, type ThemeStories, type ThemeStory } from "./theme-story-schema.ts";
+import { writeThemeStoriesFile, type WorkMapWriteOutcome } from "./write.ts";
 
 const log = getLog("wiki", "theme-stories");
 
 /** Themes tried in one Oslo day, over all its runs. */
 export const STORY_TRIES_PER_DAY = 6;
+/** After this many failed tries in a row a theme is tried once a week. */
+const FAILED_TRIES_BEFORE_REST = 3;
+const REST_DAYS = 7;
+/** Themes in a row that failed at a model: it is down, and the run ends. */
+const MODEL_FAILURES_MAX = 2;
 const DOCUMENT_MS = 15_000;
 const DOCUMENTS_AT_ONCE = 6;
-/** Failed model calls in a row that end a run. */
-const FAILED_CALLS_MAX = 2;
 
 export interface ThemeStoryDeps {
   /** `WIKI_THEME_STORIES`. */
@@ -44,6 +55,8 @@ export interface ThemeStoryDeps {
   model: string;
   callModel: (req: ModelRequest) => Promise<ModelReply>;
   now: () => number;
+  /** Tells a slept model call from a hung one; default the real clocks. */
+  clocks?: Clocks;
   /** The pages of the index the map was made from. */
   pages: (root: string) => Promise<readonly WikiPageMeta[] | null>;
   readText: (absPath: string) => Promise<string | null>;
@@ -56,14 +69,14 @@ export interface ThemeStoryDeps {
   onTry?: (tried: StoryTry) => Promise<void>;
 }
 
-export interface StoryCall {
+interface StoryCall {
   job: "writer" | "checker";
   costUsd: number;
   seconds: number;
   answer: unknown;
 }
 
-export interface StoryTry {
+interface StoryTry {
   theme: string;
   calls: StoryCall[];
   /** Why nothing was saved, without a word of a page. */
@@ -73,6 +86,12 @@ export interface StoryTry {
   changed: string[];
   saved: StoryItem[];
 }
+
+/**
+ * How a try ended. `model`: a call failed or gave no JSON. `write`: paid for
+ * and not saved. `slept`: the call timed out because the machine slept.
+ */
+type TryEnd = { end: "saved" } | { end: "stopped" } | { end: "model" | "write" | "slept"; why: string };
 
 const inFlight = new Set<string>();
 
@@ -89,45 +108,16 @@ export function startThemeStories(
   track: <T>(write: Promise<T>) => Promise<T>,
 ): Promise<void> | null {
   const key = entry.name.toLowerCase();
-  if (signal.aborted || inFlight.has(key) || !deps.wikis.some((w) => w.toLowerCase() === key)) return null;
+  if (signal.aborted || !deps.wikis.some((w) => w.toLowerCase() === key)) return null;
+  if (inFlight.has(key)) {
+    log.info("The theme stories of {wiki} are being written already, so this map starts no second run", { wiki: entry.name });
+    return null;
+  }
   inFlight.add(key);
-  return runThemeStories(entry, map, deps, signal, track)
+  return new StoryRun(entry, map, deps, signal, track)
+    .run()
     .catch((err) => log.warn("The theme stories of {wiki} failed: {error}", { wiki: entry.name, error: loggedFacts(err) }))
     .finally(() => inFlight.delete(key));
-}
-
-async function runThemeStories(entry: WikiRegistryEntry, map: ThemeMap, deps: ThemeStoryDeps, signal: AbortSignal, track: <T>(write: Promise<T>) => Promise<T>): Promise<void> {
-  const file = await storedStories(entry, deps);
-  if (!file) return;
-  const pages = await deps.pages(entry.root);
-  if (!pages) return void log.warn("No theme stories for {wiki}: its index could not be built", { wiki: entry.name });
-  const byPath = new Map(pages.map((p) => [p.relPath, p]));
-  const write = (commitMessage: string, change: (file: ThemeStories) => ThemeStories, commit?: null) =>
-    track((deps.write ?? writeThemeStoriesFile)({ wikiDir: entry.root, commitMessage, change, proceed: () => !signal.aborted, ...(commit === null ? { commit } : {}) }));
-
-  const run = new StoryRun(entry, deps, signal, byPath, file, (themeId, news) => write("", (now) => withStoryNews(now, themeId, news), null));
-  const ended = await run.themes(map);
-  run.logDone(ended);
-
-  // No later map reaches further back than this one did.
-  const windowStart = addDays(osloDay(map.runAtMs), 1 - THEME_WINDOW_DAYS);
-  const mayReturn = (relPath: string) => {
-    const page = byPath.get(relPath);
-    return page !== undefined && (createdDayOf(page) ?? "") >= windowStart;
-  };
-  const inMap = new Set(map.efforts.map((t) => t.id));
-  // After a stop `proceed` makes this a no-op, and the next night's commit takes the file along.
-  const wrote = await write(`work-map: stories for ${entry.name} (${run.savedThemes} themes)`, (now) => withThemesSeen(now, inMap, osloDay(deps.now()), mayReturn));
-  if ("reason" in wrote) log.warn("The theme stories of {wiki} were not committed: {reason}", { wiki: entry.name, reason: wrote.reason });
-}
-
-/** The stories on disk; null, with a warning, when a file is there that this version cannot read. */
-async function storedStories(entry: WikiRegistryEntry, deps: ThemeStoryDeps): Promise<ThemeStories | null> {
-  const stored = await deps.readStored(path.join(entry.root, THEME_STORIES_FILE));
-  if (stored.kind === "missing") return emptyThemeStories();
-  const file = stored.kind === "text" ? parseThemeStories(stored.text) : null;
-  if (!file) log.warn("No theme stories for {wiki}: {file} is there and cannot be read, so it is left as it is", { wiki: entry.name, file: THEME_STORIES_FILE });
-  return file;
 }
 
 type Prepared =
@@ -135,37 +125,57 @@ type Prepared =
   /** `silent`: no document got an answer of any kind. */
   | { skip: string; silent?: true };
 
+interface Waiting {
+  theme: ThemeMapTheme;
+  /** Its unread sources that have a saved document. */
+  unread: string[];
+}
+
 class StoryRun {
-  savedThemes = 0;
+  /** The stories file has been seen in this run, so a missing one has gone since. */
+  private seenFile = false;
+  private byPath: ReadonlyMap<string, WikiPageMeta> = new Map();
+  private waiting: Waiting[] = [];
+  private readonly saved = new Set<string>();
+  private readonly failed = new Set<string>();
   private tried = 0;
-  private skipped = 0;
-  private failures = 0;
-  private failedCallsInRow = 0;
   private cost = 0;
   private count = { turns: 0, overtaken: 0, ruledOut: 0, checkerOut: 0, changed: 0 };
 
   constructor(
     private readonly entry: WikiRegistryEntry,
+    private readonly map: ThemeMap,
     private readonly deps: ThemeStoryDeps,
     private readonly signal: AbortSignal,
-    private readonly byPath: ReadonlyMap<string, WikiPageMeta>,
-    private readonly file: ThemeStories,
-    private readonly save: (themeId: string, news: Parameters<typeof withStoryNews>[2]) => ReturnType<typeof writeThemeStoriesFile>,
+    private readonly track: <T>(write: Promise<T>) => Promise<T>,
   ) {}
 
-  /** Tries the themes in turn; answers with what ended the run. */
-  async themes(map: ThemeMap): Promise<string> {
-    const { deps, entry, signal } = this;
-    const state = await deps.tries.read(entry.name);
-    const failed = new Set((state?.failed ?? []).filter((id) => map.efforts.some((t) => t.id === id)));
-    let day = state?.day ?? "";
-    let tries = state?.tries ?? 0;
-    const waiting = map.efforts
-      .map((theme) => ({ theme, unread: this.unreadOf(theme) }))
-      .filter((w) => w.unread.length > 0)
-      .sort((a, b) => Number(failed.has(a.theme.id)) - Number(failed.has(b.theme.id)) || b.unread.length - a.unread.length);
-    if (waiting.length === 0) return "nothing new";
+  async run(): Promise<void> {
+    const { deps, entry, map } = this;
+    // Before anything else: a file this version cannot read is left alone.
+    const first = await this.stories();
+    if (!first) return;
+    const pages = await deps.pages(entry.root);
+    if (!pages) return void log.warn("No theme stories for {wiki}: its index could not be built", { wiki: entry.name });
+    this.byPath = new Map(pages.map((p) => [p.relPath, p]));
 
+    this.waiting = this.waitingIn(first, null);
+    const ended = await this.themes();
+    const waiting = this.waiting.filter((w) => !this.saved.has(w.theme.id) && !this.failed.has(w.theme.id)).length;
+    log.info(
+      "Theme stories for {wiki}: {tried} theme(s) tried, {turns} turn(s) and {overtaken} overtaken line(s) added, {ruledOut} taken out by the rules, {checkerOut} by the checker, {changed} changed by it, {failures} failed, {waiting} waiting, ${cost} — {ended}",
+      { wiki: entry.name, tried: this.tried, ...this.count, failures: this.failed.size, waiting, cost: this.cost.toFixed(2), ended },
+    );
+
+    // The one commit, also of a file an earlier run left. After a stop `proceed` makes it a no-op.
+    const inMap = new Set(map.efforts.map((t) => t.id));
+    const wrote = await this.write((file) => withMapThemes(file, inMap, osloDay(deps.now())), { commitMessage: `work-map: stories for ${entry.name} (${this.saved.size} themes)` });
+    if ("reason" in wrote) log.warn("The theme stories of {wiki} were not committed: {reason}", { wiki: entry.name, reason: wrote.reason });
+  }
+
+  /** Tries the themes in turn; answers with what ended the run. */
+  private async themes(): Promise<string> {
+    const { deps, entry, signal } = this;
     let docs: ReadonlyMap<string, SavedDoc>;
     try {
       docs = await deps.docs.savedDocs(entry.name);
@@ -174,122 +184,200 @@ class StoryRun {
       return "no saved documents";
     }
 
+    const seen = new Set<string>();
     let silentInRow = 0;
-    for (const [i, { theme, unread }] of waiting.entries()) {
+    let modelFailuresInRow = 0;
+    for (;;) {
       if (signal.aborted) return "stopped";
-      const today = osloDay(deps.now());
-      if (day !== today) [day, tries] = [today, 0];
-      if (tries >= (deps.triesPerDay ?? STORY_TRIES_PER_DAY)) return "the day's tries are used";
+      const file = await this.stories();
+      if (!file) return "the stories cannot be read";
+      this.waiting = this.waitingIn(file, docs);
+      const tries = await this.triesToday();
+      if (!tries) return "the day's tries cannot be read";
+      // Most unread first, and after those the ones that failed, the one tried longest ago first.
+      const failedAt = ({ theme }: Waiting) => tries.failed[theme.id]?.at ?? 0;
+      this.waiting.sort((a, b) => failedAt(a) - failedAt(b) || b.unread.length - a.unread.length);
+      const next = this.waiting.find((w) => !seen.has(w.theme.id) && !this.rests(w.theme, tries));
+      if (!next) {
+        // One document can be the trouble itself, so one silent theme with others after it says nothing yet.
+        if (silentInRow > 0) return this.apiIsDown();
+        return seen.size > 0 ? "done" : "nothing new";
+      }
+      if (this.usedUp(tries)) return "the day's tries are used";
+      const { theme } = next;
+      seen.add(theme.id);
 
-      const prepared = await this.prepare(theme, unread, docs, today);
+      const stored = file.stories[theme.id]?.turns ?? [];
+      const prepared = await this.prepare(next, stored, docs);
       if (signal.aborted) return "stopped";
       if ("skip" in prepared) {
-        this.skipped++;
-        silentInRow = prepared.silent ? silentInRow + 1 : 0;
         log.info("Theme {theme} of {wiki} waits: {why}", { wiki: entry.name, theme: theme.id, why: prepared.skip });
-        // One document can be the trouble itself, so one silent theme does not say that the API is down.
-        if (silentInRow === 2 || (silentInRow > 0 && i === waiting.length - 1)) {
-          log.warn("The theme stories of {wiki} stop: the knowledge API does not answer", { wiki: entry.name });
-          return "the knowledge API does not answer";
-        }
+        silentInRow = prepared.silent ? silentInRow + 1 : 0;
+        if (silentInRow === 2) return this.apiIsDown();
         continue;
       }
       silentInRow = 0;
 
-      // Before the call, and as failed: a crash in the middle has spent the money too.
-      tries++;
-      failed.add(theme.id);
-      await deps.tries.write(entry.name, { day, tries, failed: [...failed] });
+      // Right before it is paid for: fetching can pass midnight, and another run can have counted since.
+      const now = await this.triesToday();
+      if (!now) return "the day's tries cannot be read";
+      if (this.usedUp(now)) return "the day's tries are used";
+      if (!(await this.saveTries({ ...now, tries: now.tries + 1 }))) return "the try could not be counted";
+      if (signal.aborted) return "stopped";
       this.tried++;
-      const result = await this.tryTheme(theme, prepared.sources, today);
-      if (!result) return "stopped";
-      await deps.onTry?.(result);
-      if (result.failed) {
-        this.failures++;
-        log.warn("No story for theme {theme} of {wiki}: {why}", { wiki: entry.name, theme: theme.id, why: result.failed });
-      } else {
-        failed.delete(theme.id);
-        await deps.tries.write(entry.name, { day, tries, failed: [...failed] });
+
+      const tried: StoryTry = { theme: theme.id, calls: [], ruledOut: [], checkerOut: [], changed: [], saved: [] };
+      const res = await this.tryTheme(theme, stored, prepared.sources, now.day, tried);
+      // The try is used, but the theme has not failed. After a stop nothing more is written.
+      if (res.end === "stopped") return "stopped";
+      if ("why" in res) tried.failed = res.why;
+      await deps.onTry?.(tried);
+      if (res.end === "slept") {
+        log.info("The theme stories of {wiki} stop at {theme}, and its try is given back: {why}", { wiki: entry.name, theme: theme.id, why: res.why });
+        await this.changeTries((t) => ({ ...t, tries: t.day === now.day ? Math.max(0, t.tries - 1) : t.tries }));
+        return "the machine slept";
       }
-      if (this.failedCallsInRow >= FAILED_CALLS_MAX) return "two model calls in a row failed";
+      if (res.end === "saved") {
+        this.saved.add(theme.id);
+        modelFailuresInRow = 0;
+        if (now.failed[theme.id]) await this.changeTries(({ failed: { [theme.id]: _, ...failed }, ...t }) => ({ ...t, failed }));
+        continue;
+      }
+      this.failed.add(theme.id);
+      log.warn("No story for theme {theme} of {wiki}: {why}", { wiki: entry.name, theme: theme.id, why: res.why });
+      await this.changeTries((t) => ({ ...t, failed: { ...t.failed, [theme.id]: { at: deps.now(), times: (t.failed[theme.id]?.times ?? 0) + 1 } } }));
+      if (res.end === "write") return "a story could not be saved";
+      if (++modelFailuresInRow === MODEL_FAILURES_MAX) return "two themes in a row failed at the model";
     }
-    return "done";
   }
 
-  logDone(ended: string): void {
-    log.info(
-      "Theme stories for {wiki}: {tried} theme(s) tried, {turns} turn(s) and {overtaken} overtaken line(s) added, {ruledOut} taken out by the rules, {checkerOut} by the checker, {changed} changed by it, {failures} failed, {skipped} waiting, ${cost} — {ended}",
-      { wiki: this.entry.name, tried: this.tried, ...this.count, failures: this.failures, skipped: this.skipped, cost: this.cost.toFixed(2), ended },
+  private apiIsDown(): string {
+    log.warn("The theme stories of {wiki} stop: the knowledge API does not answer", { wiki: this.entry.name });
+    return "the knowledge API does not answer";
+  }
+
+  /** The stories on disk now; null, with a warning, when a file is or was there and cannot be read. */
+  private async stories(): Promise<ThemeStories | null> {
+    const stored = await this.deps.readStored(path.join(this.entry.root, THEME_STORIES_FILE));
+    if (stored.kind === "missing" && !this.seenFile) return emptyThemeStories();
+    this.seenFile = true;
+    const file = stored.kind === "text" ? parseThemeStories(stored.text) : null;
+    if (!file) {
+      const what = stored.kind === "missing" ? "is gone, and is not made again without its stories" : "is there and cannot be read, so it is left as it is";
+      log.warn("No theme stories for {wiki}: {file} {what}", { wiki: this.entry.name, file: THEME_STORIES_FILE, what });
+    }
+    return file;
+  }
+
+  private async write(change: (file: ThemeStories) => ThemeStories, over: { commitMessage: string; commit?: null }): Promise<WorkMapWriteOutcome> {
+    const wrote = await this.track(
+      (this.deps.write ?? writeThemeStoriesFile)({ wikiDir: this.entry.root, change, proceed: () => !this.signal.aborted, mustExist: this.seenFile, ...over }),
     );
+    if (wrote.outcome === "written") this.seenFile = true;
+    return wrote;
   }
 
-  private unreadOf(theme: ThemeMapTheme): string[] {
-    const read = new Set(this.file.stories[theme.id]?.read ?? []);
-    return theme.pages.map((p) => p.id).filter((id) => !read.has(id));
+  /** What the day has used, in Oslo at this moment; null, with a warning, when it is not known. */
+  private async triesToday(): Promise<StoryTries | null> {
+    try {
+      const stored = await this.deps.tries.read(this.entry.name);
+      const day = osloDay(this.deps.now());
+      return { day, tries: stored?.day === day ? stored.tries : 0, failed: stored?.failed ?? {} };
+    } catch (err) {
+      log.warn("The theme stories of {wiki} stop: the file with the day's tries is there and cannot be read: {error}", { wiki: this.entry.name, error: loggedFacts(err) });
+      return null;
+    }
   }
 
-  private turnsOf(theme: ThemeMapTheme): StoryTurn[] {
-    return this.file.stories[theme.id]?.turns ?? [];
+  private usedUp = (tries: StoryTries): boolean => tries.tries >= (this.deps.triesPerDay ?? STORY_TRIES_PER_DAY);
+
+  /** False, with a warning, when it was not written. A theme that left the map takes its failures along. */
+  private async saveTries(next: StoryTries): Promise<boolean> {
+    const failed = Object.fromEntries(Object.entries(next.failed).filter(([id]) => this.map.efforts.some((t) => t.id === id)));
+    try {
+      await this.deps.tries.write(this.entry.name, { ...next, failed });
+      return true;
+    } catch (err) {
+      log.warn("The tries of the theme stories of {wiki} were not written: {error}", { wiki: this.entry.name, error: loggedFacts(err) });
+      return false;
+    }
   }
 
-  /** The sources the writer gets, with their originals, oldest first. A story with no turns is told again from all of them. */
-  private async prepare(theme: ThemeMapTheme, unread: readonly string[], docs: ReadonlyMap<string, SavedDoc>, today: string): Promise<Prepared> {
-    const { deps, entry } = this;
-    const given = this.turnsOf(theme).length > 0 ? unread : theme.pages.map((p) => p.id);
-    const wanted = given.flatMap((relPath) => {
-      const [page, doc] = [this.byPath.get(relPath), docs.get(relPath)];
-      return page && doc ? [{ relPath, page, doc }] : [];
-    });
-    if (!wanted.some((w) => unread.includes(w.relPath))) return { skip: "no new source has an original" };
+  /** After a try. The money is counted already, so a failure here costs the order of the themes at most. */
+  private async changeTries(change: (tries: StoryTries) => StoryTries): Promise<void> {
+    const now = await this.triesToday();
+    if (now) await this.saveTries(change(now));
+  }
 
+  /** The themes with a source to read that has a saved document; `docs` null: with a source to read. */
+  private waitingIn(file: ThemeStories, docs: ReadonlyMap<string, SavedDoc> | null): Waiting[] {
+    return this.map.efforts
+      .map((theme) => {
+        const read = new Set(file.stories[theme.id]?.read ?? []);
+        return { theme, unread: theme.pages.map((p) => p.id).filter((id) => !read.has(id) && this.byPath.has(id) && (!docs || docs.has(id))) };
+      })
+      .filter((w) => w.unread.length > 0);
+  }
+
+  private rests(theme: ThemeMapTheme, { day, failed }: StoryTries): boolean {
+    const last = failed[theme.id];
+    return last !== undefined && last.times >= FAILED_TRIES_BEFORE_REST && addDays(osloDay(last.at), REST_DAYS) > day;
+  }
+
+  /**
+   * The sources the writer gets, with the words spoken, oldest first. A story
+   * with no turns is told again from all its sources. One without an original
+   * is left out and stays unread; an unread one that got no answer in time
+   * makes the theme wait, since the next night may have it.
+   */
+  private async prepare({ theme, unread }: Waiting, stored: readonly StoryTurn[], docs: ReadonlyMap<string, SavedDoc>): Promise<Prepared> {
+    const { deps, entry, signal } = this;
+    const given = stored.length > 0 ? unread : theme.pages.map((p) => p.id);
     const found: Omit<StorySource, "id">[] = [];
     let answered = false;
-    let broken: unknown;
-    await mapPool(wanted, DOCUMENTS_AT_ONCE, async ({ relPath, page, doc }) => {
+    let late: unknown;
+    await mapPool(given, DOCUMENTS_AT_ONCE, async (relPath) => {
+      const [page, doc] = [this.byPath.get(relPath), docs.get(relPath)];
+      if (signal.aborted || !page || !doc) return;
       try {
         const saved = await deps.docs.document(doc, DOCUMENT_MS);
         answered = true;
+        const spoken = typeof saved.text === "string" ? splitTranscript(saved.text).transcript?.trim() : "";
         const text = await deps.readText(path.join(entry.root, relPath));
-        if (typeof saved.text !== "string" || saved.text.trim() === "" || text === null) return;
-        const author = saved.metadata?.author;
+        if (!spoken || text === null) return;
+        const { author, upload_date } = saved.metadata ?? {};
         found.push({
           relPath,
           title: page.title,
           author: typeof author === "string" ? author : "",
-          published: publishedDay(saved.metadata?.upload_date),
-          saved: createdDayOf(page) ?? today,
+          published: readerDay(upload_date) ?? readerDay(normalizeUploadDate(String(upload_date))) ?? "",
+          saved: createdDayOf(page) ?? osloDay(deps.now()),
           page: asMaterial(stripFrontmatter(text).trim()),
-          original: asMaterial(saved.text),
+          original: asMaterial(spoken),
         });
       } catch (err) {
         if ((err as { upstreamStatus?: unknown }).upstreamStatus !== undefined) answered = true;
-        if (!isGone(err)) broken ??= err;
+        else if (unread.includes(relPath)) late ??= err;
       }
     });
-    if (broken !== undefined) return { skip: `an original did not come (${loggedFacts(broken)})`, ...(answered ? {} : { silent: true }) };
+    if (late !== undefined) return { skip: `an original did not come (${loggedFacts(late)})`, ...(answered ? {} : { silent: true }) };
     if (!found.some((s) => unread.includes(s.relPath))) return { skip: "no new source has an original" };
     found.sort((a, b) => a.saved.localeCompare(b.saved) || a.relPath.localeCompare(b.relPath));
     return { sources: found.map((s, i) => ({ id: `S${i + 1}`, ...s })) };
   }
 
-  /** One theme, both calls and the write; null when the run was stopped on the way. */
-  private async tryTheme(theme: ThemeMapTheme, sources: StorySource[], today: string): Promise<StoryTry | null> {
-    const tried: StoryTry = { theme: theme.id, calls: [], ruledOut: [], checkerOut: [], changed: [], saved: [] };
-    const fail = (why: string) => ({ ...tried, failed: why });
-    const stored = this.turnsOf(theme);
+  /** One theme: both calls and the write. What was found on the way goes into `tried`. */
+  private async tryTheme(theme: ThemeMapTheme, stored: readonly StoryTurn[], sources: StorySource[], today: string, tried: StoryTry): Promise<TryEnd> {
     const words = sourceWords(sources);
-
     const wrote = await this.ask("writer", theme, writerRequest(theme, today, stored, sources), tried, (raw) => readWriterAnswer(raw, stored, words));
-    if (this.signal.aborted) return null;
-    if ("failed" in wrote) return fail(wrote.failed);
+    if ("end" in wrote) return wrote;
+    const { items, none } = wrote.answer;
     tried.ruledOut = wrote.answer.out;
     this.count.ruledOut += tried.ruledOut.length;
 
-    if (wrote.answer.items.length > 0) {
-      const { items } = wrote.answer;
-      const checked = await this.ask("checker", theme, checkerRequest(theme, items, sources), tried, (raw) => applyVerdicts(raw, items, words));
-      if (this.signal.aborted) return null;
-      if ("failed" in checked) return fail(checked.failed);
+    if (items.length > 0) {
+      const checked = await this.ask("checker", theme, checkerRequest(theme, items, sources), tried, (raw) => applyVerdicts(raw, items, stored, words));
+      if ("end" in checked) return checked;
       tried.saved = checked.answer.items;
       tried.checkerOut = checked.answer.out;
       tried.changed = checked.answer.changed;
@@ -301,13 +389,31 @@ class StoryRun {
     const paths = (item: StoryItem) => [...new Set(item.src)].map((id) => sources.find((s) => s.id === id)!.relPath);
     const turns = tried.saved.flatMap((i) => (i.kind === "turn" ? [{ id: crypto.randomUUID(), day: i.day, head: i.head, text: i.text, sources: paths(i), addedAt: at }] : []));
     const overtaken = tried.saved.flatMap((i) => (i.kind === "overtaken" ? [{ turnId: i.turnId, line: { why: i.text, sources: paths(i), at } }] : []));
-    const saved = await this.save(theme.id, { turns, overtaken, none: wrote.answer.none, read: sources.map((s) => s.relPath), at, model: this.deps.model, today });
-    if (this.signal.aborted && saved.outcome === "noop") return null;
-    if ("reason" in saved) return fail(`it was not written: ${saved.reason}`);
-    this.savedThemes++;
-    this.count.turns += turns.length;
-    this.count.overtaken += overtaken.length;
-    return tried;
+    return this.saveNews(theme.id, { turns, overtaken, none, read: sources.map((s) => s.relPath), at, model: this.deps.model });
+  }
+
+  private async saveNews(themeId: string, news: StoryNews): Promise<TryEnd> {
+    const windowStart = themeWindowStart(osloDay(this.map.runAtMs));
+    // Only a day the index knows can say that no later map reaches back to a source.
+    const canReturn = (relPath: string) => {
+      const page = this.byPath.get(relPath);
+      return ((page && createdDayOf(page)) ?? windowStart) >= windowStart;
+    };
+    let story: ThemeStory | undefined;
+    const wrote = await this.write(
+      (file) => {
+        const next = withStoryNews(file, themeId, news, canReturn);
+        story = next.stories[themeId];
+        return next;
+      },
+      { commitMessage: "", commit: null },
+    );
+    if (this.signal.aborted && wrote.outcome === "noop") return { end: "stopped" };
+    if ("reason" in wrote) return { end: "write", why: `it was not written: ${wrote.reason}` };
+    // What is in the file: the limit of twelve can leave a new turn out.
+    this.count.turns += news.turns.filter((t) => story?.turns.includes(t)).length;
+    this.count.overtaken += news.overtaken.filter((o) => story?.turns.some((t) => t.overtaken === o.line)).length;
+    return { end: "saved" };
   }
 
   private async ask<T>(
@@ -316,12 +422,12 @@ class StoryRun {
     request: { systemPrompt: string; prompt: string },
     tried: StoryTry,
     read: (raw: unknown) => T | null,
-  ): Promise<{ answer: T } | { failed: string }> {
+  ): Promise<{ answer: T } | TryEnd> {
     const { deps, entry } = this;
     const started = performance.now();
+    const budget = watchBudget(WORK_MAP_TIMEOUT_MS, deps.clocks);
     const call: StoryCall = { job, costUsd: 0, seconds: 0, answer: null };
     tried.calls.push(call);
-    let failed: string;
     try {
       const reply = await deps.callModel({
         ...request,
@@ -332,20 +438,18 @@ class StoryRun {
       });
       call.costUsd = reply.costUsd ?? 0;
       this.cost += call.costUsd;
+      if (this.signal.aborted) return { end: "stopped" };
       call.answer = jsonOf(reply.text);
       const answer = read(call.answer);
-      if (answer) {
-        this.failedCallsInRow = 0;
-        return { answer };
-      }
-      failed = `the ${job}'s answer was not the JSON it was asked for (${reply.text.length} chars)`;
+      return answer ? { answer } : { end: "model", why: `the ${job}'s answer was not the JSON it was asked for (${reply.text.length} chars)` };
     } catch (err) {
-      failed = `the ${job}'s call failed: ${loggedFacts(err)}`;
+      if (this.signal.aborted) return { end: "stopped" };
+      const slept = timedOut(err) ? budget() : null;
+      if (slept) return { end: "slept", why: sleptThroughText(slept.awakeMs, WORK_MAP_TIMEOUT_MS) };
+      return { end: "model", why: `the ${job}'s call failed: ${loggedFacts(err)}` };
     } finally {
       call.seconds = Math.round((performance.now() - started) / 1000);
     }
-    this.failedCallsInRow++;
-    return { failed };
   }
 }
 
@@ -358,24 +462,25 @@ function jsonOf(text: string): unknown {
   }
 }
 
-/** huginn's `upload_date`, `YYYYMMDD` or `YYYY-MM-DD`. */
-function publishedDay(value: unknown): string {
-  const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(typeof value === "number" ? String(value) : typeof value === "string" ? value : "");
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : "";
-}
-
-/** One warning at boot for each name in `WIKI_THEME_STORIES` that can never have a run. */
+/** One warning at boot for each name in `WIKI_THEME_STORIES` that can never have a run, with the first reason that holds. */
 export async function warnThemeStoryWikis(
   names: readonly string[],
   workMapWikis: readonly string[],
-  readerConfigOf: (wiki: string) => Promise<string | null>,
+  registry: () => readonly WikiRegistryEntry[],
+  readerConfigOf: (root: string) => Promise<FileRead>,
 ): Promise<void> {
+  const why = async (name: string): Promise<string | null> => {
+    const entry = registry().find((e) => e.name.toLowerCase() === name);
+    if (!entry) return "is not a registered wiki";
+    if (!workMapWikis.some((w) => w.toLowerCase() === name)) return "WORK_MAP_WIKIS does not list";
+    if (entry.source !== "bot") return "is not a bot's own wiki, so its saved documents cannot be looked up";
+    const config = await readerConfigOf(entry.root);
+    const kind = config.kind === "error" ? null : workMapKindFromReaderText(config.kind === "text" ? config.text : null);
+    if (!kind?.ok) return "has a .wiki-reader.json that cannot be read";
+    return kind.kind === "themes" ? null : "makes no themes map";
+  };
   for (const wiki of new Set(names.map((n) => n.toLowerCase()))) {
-    if (!workMapWikis.some((w) => w.toLowerCase() === wiki)) {
-      log.warn("WIKI_THEME_STORIES names {wiki}, which WORK_MAP_WIKIS does not: it gets no stories", { wiki });
-      continue;
-    }
-    const kind = workMapKindFromReaderText(await readerConfigOf(wiki));
-    if (kind.ok && kind.kind !== "themes") log.warn("WIKI_THEME_STORIES names {wiki}, which makes no themes map: it gets no stories", { wiki });
+    const reason = await why(wiki);
+    if (reason) log.warn("WIKI_THEME_STORIES names {wiki}, which {reason}: it gets no stories", { wiki, reason });
   }
 }

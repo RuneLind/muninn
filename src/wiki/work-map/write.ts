@@ -71,8 +71,8 @@ export const WORK_MAP_FILE = ".work-map.json";
 
 export type WorkMapWriteOutcome =
   | { outcome: "written"; commit?: CommitWikiResult }
-  /** The file already holds exactly these bytes. */
-  | { outcome: "noop" }
+  /** The file already holds exactly these bytes. `commit` only where a file left uncommitted is taken along. */
+  | { outcome: "noop"; commit?: CommitWikiResult }
   | { outcome: "forbidden"; reason: string }
   | { outcome: "locked"; reason: string }
   | { outcome: "error"; reason: string };
@@ -147,13 +147,18 @@ function refusal(opts: WikiFileWriteOptions): { outcome: "forbidden"; reason: st
   return null;
 }
 
-type Section = { outcome: WorkMapWriteOutcome; commit: string[] };
+type Section = {
+  outcome: WorkMapWriteOutcome;
+  commit: string[];
+  /** Commit the files also when nothing was written: an earlier run may have left them uncommitted. */
+  commitUnchanged?: true;
+};
 
 /** The queue, then the file lock, around `body`, and the commit tail outside both. */
 async function underWriteLock(opts: WikiFileWriteOptions, what: string, body: () => Promise<Section>): Promise<WorkMapWriteOutcome> {
   const refused = refusal(opts);
   if (refused) return refused;
-  const { outcome: section, commit: files } = await runWikiWriteExclusive(opts.wikiDir, async (): Promise<Section> => {
+  const { outcome: section, commit: files, commitUnchanged } = await runWikiWriteExclusive(opts.wikiDir, async (): Promise<Section> => {
     const lock = await takeWikiWriteLock(opts.wikiDir, { waitMs: opts.lockWaitMs, op: "work-map" });
     if (!lock.ok) return { outcome: { outcome: "locked", reason: lock.reason }, commit: [] };
     try {
@@ -165,7 +170,7 @@ async function underWriteLock(opts: WikiFileWriteOptions, what: string, body: ()
       lock.lock?.release();
     }
   });
-  if (section.outcome !== "written") return section;
+  if (section.outcome !== "written" && !(section.outcome === "noop" && commitUnchanged)) return section;
   const commit = opts.commit === undefined ? commitWikiChange : opts.commit;
   if (!commit) return section;
   if (opts.proceed && !opts.proceed()) {
@@ -179,7 +184,7 @@ async function underWriteLock(opts: WikiFileWriteOptions, what: string, body: ()
       else log.info("Work map for {root} written; commit skipped — git ignores {file}", { root: opts.wikiDir, file });
     }
     if (!paths.length) return section;
-    return { outcome: "written", commit: await commit(opts.wikiDir, paths, opts.commitMessage) };
+    return { ...section, commit: await commit(opts.wikiDir, paths, opts.commitMessage) };
   } catch (err) {
     log.warn("Work map commit failed for {root}: {error}", { root: opts.wikiDir, error: errMsg(err) });
     return section;
@@ -357,22 +362,28 @@ export async function applyPreviewFile(opts: WikiFileWriteOptions): Promise<{ wr
 
 /**
  * Change `.theme-stories.json`. `change` gets the file as it is inside the
- * lock; one that is there and does not read as stories refuses the write. The
- * commit tail runs for unchanged bytes too: a run that was stopped left its
- * file uncommitted, and the next night takes it along. A wiki with no story
- * gets no file.
+ * lock. One that is there and does not read as stories refuses the write, and
+ * so does a missing one when the caller has seen it (`mustExist`): a new file
+ * would hold tonight's story and none of the others. No change writes nothing,
+ * but the commit still runs: a stopped run left its file uncommitted, and the
+ * next night takes it along. A wiki with no story gets no file.
  */
-export async function writeThemeStoriesFile(opts: WikiFileWriteOptions & { change: (file: ThemeStories) => ThemeStories }): Promise<WorkMapWriteOutcome> {
+export async function writeThemeStoriesFile(
+  opts: WikiFileWriteOptions & { change: (file: ThemeStories) => ThemeStories; mustExist?: boolean },
+): Promise<WorkMapWriteOutcome> {
   return underWriteLock(opts, THEME_STORIES_FILE, async () => {
     const abs = path.join(opts.wikiDir, THEME_STORIES_FILE);
     const current = await (opts.readFile ?? readFileState)(abs);
     if (current.kind === "error") throw new Error("the stored stories could not be read");
+    if (current.kind === "missing" && opts.mustExist) throw new Error("the stored stories are gone");
     const stored = current.kind === "text" ? parseThemeStories(current.text) : emptyThemeStories();
     if (!stored) throw new Error("the stored stories do not parse");
     const next = opts.change(stored);
-    if (current.kind === "missing" && Object.keys(next.stories).length === 0) return { outcome: { outcome: "noop" }, commit: [] };
-    const bytes = `${JSON.stringify(next, null, 1)}\n`;
-    if (current.kind !== "text" || current.text !== bytes) await (opts.writeFile ?? atomicWrite)(abs, bytes);
+    // Compared as stories, not as text: a file laid out in another way has not changed.
+    if (JSON.stringify(next) === JSON.stringify(stored)) {
+      return { outcome: { outcome: "noop" }, commit: current.kind === "text" ? [THEME_STORIES_FILE] : [], commitUnchanged: true };
+    }
+    await (opts.writeFile ?? atomicWrite)(abs, `${JSON.stringify(next, null, 1)}\n`);
     return { outcome: { outcome: "written" }, commit: [THEME_STORIES_FILE] };
   });
 }

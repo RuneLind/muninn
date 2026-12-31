@@ -280,10 +280,9 @@ export function startWorkMapRun(
   inFlight.set(key, { startedAt, promise });
   // On its own: whoever waits for the map does not wait for its stories.
   void promise.then((res) => {
+    if (!deps.stories?.wikis.length || res.outcome !== "ok" || !("kind" in res.map) || res.map.kind !== "themes") return;
     const entry = deps.registry().find((e) => e.name.toLowerCase() === key);
-    if (deps.stories && entry && res.outcome === "ok" && "kind" in res.map && res.map.kind === "themes") {
-      void startThemeStories(entry, res.map, deps.stories, stop, trackWrite);
-    }
+    if (entry) void startThemeStories(entry, res.map, deps.stories, stop, trackWrite);
   }).catch((err) => log.warn("The theme stories of {wiki} did not start: {error}", { wiki, error: err instanceof Error ? err.message : String(err) }));
   return { joined: false, startedAt, promise };
 }

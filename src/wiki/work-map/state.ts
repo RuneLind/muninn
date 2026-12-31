@@ -127,12 +127,13 @@ const storyTries = z.object({
   /** The Oslo day `tries` counts. */
   day: z.string(),
   tries: z.number().int().nonnegative(),
-  /** The themes whose last try failed: they come after the others. */
-  failed: z.array(z.string()),
+  /** By theme: when its last try was, ms, and how many in a row have failed. Only themes whose last try failed. */
+  failed: z.record(z.string(), z.object({ at: z.number(), times: z.number().int().positive() })),
 });
 export type StoryTries = z.infer<typeof storyTries>;
 
 export interface StoryTriesStore {
+  /** Null only when there is no file. Throws when one is there and cannot be read: the day's count is then not known. */
   read(wiki: string): Promise<StoryTries | null>;
   write(wiki: string, tries: StoryTries): Promise<void>;
 }
@@ -141,11 +142,14 @@ export interface StoryTriesStore {
 export function fileStoryTries(dir: string = path.join(WORK_MAP_STATE_DIR, "theme-stories")): StoryTriesStore {
   return {
     async read(wiki) {
+      let text: string;
       try {
-        return storyTries.safeParse(JSON.parse(await readFile(fileFor(dir, wiki), "utf8"))).data ?? null;
-      } catch {
-        return null;
+        text = await readFile(fileFor(dir, wiki), "utf8");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw err;
       }
+      return storyTries.parse(JSON.parse(text));
     },
     write: (wiki, tries) => writeStateFile(fileFor(dir, wiki), tries),
   };
