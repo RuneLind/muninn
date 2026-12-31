@@ -300,6 +300,13 @@ describe("the two-pass budget", () => {
     expect(split.launch).toBe(false);
     expect(split.remainingMs).toBe(60_000);
   });
+
+  test("the time for finished slides is added to the budget, and is not there for the second call", () => {
+    const [without, whole] = [twoPassBudgetFor(10, 40, FLOOR), twoPassBudgetFor(10, 40, FLOOR, 150_000)];
+    expect(whole).toBe(without + 150_000);
+    const input = { selectionElapsedMs: 123_000, frameCount: 40, floorMs: FLOOR };
+    expect(splitTwoPassBudget({ ...input, wholeMs: whole, finishMs: 150_000 })).toEqual(splitTwoPassBudget({ ...input, wholeMs: without }));
+  });
 });
 
 // --- the switch -------------------------------------------------------------

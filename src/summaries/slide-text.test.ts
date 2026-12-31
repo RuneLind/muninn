@@ -16,6 +16,7 @@ import {
   readWithProgram,
   replaceJson,
   slideLines,
+  slideTextReader,
   slidesWithoutText,
   startSlideTextReader,
   storeSlideText,
@@ -477,6 +478,23 @@ describe("startSlideTextReader", () => {
     });
     expect(readdirSync(dir)).toEqual(["10.jpg"]);
     expect(Object.keys(fileOf(next).slides)).toEqual(["10"]);
+  });
+
+  test("a capture can use the reader that is started, with a time limit of its own", async () => {
+    expect(slideTextReader()).toBeNull();
+    const limits: (number | undefined)[] = [];
+    const reader: ReadPictures = async (paths, timeoutMs) => (limits.push(timeoutMs), namesOnSlides(paths));
+    const stopFirst = startSlideTextReader(reader);
+    const first = slideTextReader()!;
+    expect(await first(["/x/7.jpg"], 1234)).toEqual([[line("7")]]);
+    const stopSecond = startSlideTextReader(reader);
+    const second = slideTextReader()!;
+    stopFirst();
+    expect(slideTextReader()).toBe(second);
+    await expect(first(["/x/7.jpg"], 1234)).rejects.toThrow("stopped");
+    stopSecond();
+    expect(slideTextReader()).toBeNull();
+    expect(limits).toEqual([1234]);
   });
 
   test("a video whose slides are being listed when the end comes is not read", async () => {

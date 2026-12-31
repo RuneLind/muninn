@@ -116,6 +116,7 @@
       "src/research/thread-citations.test.ts",
       "src/youtube/state.test.ts",
       "src/youtube/finish.test.ts",
+      "src/youtube/finished-slide.test.ts",
       "src/youtube/description-links.test.ts",
       "src/tiktok/state.test.ts",
       "src/vimeo/state.test.ts",

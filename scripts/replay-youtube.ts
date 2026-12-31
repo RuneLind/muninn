@@ -149,6 +149,8 @@ import {
   regrabFrames,
   runDenseScan,
 } from "../src/youtube/scan-run.ts";
+import { takeFinishedSlides } from "../src/youtube/finished-slide.ts";
+import { readWithMac } from "../src/summaries/slide-text.ts";
 import { summarizeVideo } from "../src/youtube/summarizer.ts";
 import { createJob, getJob } from "../src/youtube/state.ts";
 import type { DownloadResult } from "../src/video/media.ts";
@@ -538,6 +540,7 @@ for (let run = 1; run <= args.runs; run++) {
   let scanWallMs: number | null = null;
   let sheetWallMs: number | null = null;
   let regrabWallMs: number | null = null;
+  let finishWallMs: number | null = null;
   let cadenceWallMs: number | null = null;
   let scannedSamples: number | null = null;
   let afterDedup: number | null = null;
@@ -545,6 +548,7 @@ for (let run = 1; run <= args.runs; run++) {
   let sheetCount: number | null = null;
   let candidateSeconds: number[] = [];
   const scanThumbDir = join(runDir, "scan-thumbs");
+  const offeredDir = join(runDir, "offered");
   let peakScratchDiskBytes = 0;
   /** The last `du` sample in flight — awaited before `run.json` is written. */
   let scratchSample: Promise<unknown> = Promise.resolve();
@@ -642,6 +646,18 @@ for (let run = 1; run <= args.runs; run++) {
           regrabWallMs = Date.now() - t0;
           extractionEndedAt = Date.now();
         }
+      },
+      slideTextReader: () => (process.platform === "darwin" ? readWithMac : null),
+      // The pictures the summary is offered, copied out for the same reason as
+      // the thumbnails: a slide it does not quote is gone after the job.
+      takeFinishedSlides: async (input) => {
+        const t0 = Date.now();
+        const result = await takeFinishedSlides(input);
+        finishWallMs = Date.now() - t0;
+        extractionEndedAt = Date.now();
+        await mkdir(offeredDir, { recursive: true });
+        for (const frame of result.frames) await copyFile(frame.path, join(offeredDir, basename(frame.path)));
+        return result;
       },
       framesRoot,
     },
@@ -763,10 +779,13 @@ for (let run = 1; run <= args.runs; run++) {
     selectionManifest: summarized?.selectionManifest
       ? (JSON.parse(String(summarized.selectionManifest)) as unknown[])
       : [],
+    /** The slides that got a later picture, `410>416`, or why none was looked for. */
+    finishedSlides: (summarized?.finishedSlides as string | undefined) ?? null,
     // ── what it cost in wall time and disk ───────────────────────────────────
     scanWallMs,
     sheetWallMs,
     regrabWallMs,
+    finishWallMs,
     cadenceWallMs,
     /**
      * Download start to the last frame-producing pass returning, SPLIT at the
@@ -774,7 +793,7 @@ for (let run = 1; run <= args.runs; run++) {
      * that varies by minutes, so it compares nothing between runs.
      */
     ffmpegWallMs:
-      (scanWallMs ?? 0) + (sheetWallMs ?? 0) + (regrabWallMs ?? 0) + (cadenceWallMs ?? 0) || null,
+      (scanWallMs ?? 0) + (sheetWallMs ?? 0) + (regrabWallMs ?? 0) + (finishWallMs ?? 0) + (cadenceWallMs ?? 0) || null,
     selectionWallMs: (selected?.elapsedMs as number | undefined) ?? null,
     extractionWallMs: extractionEndedAt > 0 ? extractionEndedAt - extractionStartedAt : null,
     /**

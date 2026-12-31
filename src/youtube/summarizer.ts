@@ -41,6 +41,7 @@ import {
   extractCadenceFramesFromFile,
   type CaptureFrame,
 } from "../summaries/frames.ts";
+import { slideTextReader, type ReadPictures } from "../summaries/slide-text.ts";
 import {
   DEFAULT_VISUAL_DETAIL,
   visualDetailCaps,
@@ -69,6 +70,12 @@ import {
   runDenseScan as realRunDenseScan,
   type DenseScanResult,
 } from "./scan-run.ts";
+import {
+  FINISHED_SLIDE_TIMEOUT_MS,
+  takeFinishedSlides as realTakeFinishedSlides,
+  type TakeFinishedSlidesInput,
+  type TakeFinishedSlidesResult,
+} from "./finished-slide.ts";
 import {
   downloadVideo as realDownloadVideo,
   summarizeTimeoutFor,
@@ -206,6 +213,14 @@ export interface YouTubeSummarizerDeps {
     outDir: string;
     height: number;
   }) => Promise<CaptureFrame[]>;
+  /** The later pictures of the re-grabbed slides, where one shows the slide finished. Never throws. */
+  takeFinishedSlides: (input: TakeFinishedSlidesInput) => Promise<TakeFinishedSlidesResult>;
+  /**
+   * What reads the text on slides here, or null: only a Mac has a reader. Asked
+   * once in each capture, since `src/index.ts` starts it after this module is
+   * loaded.
+   */
+  slideTextReader: () => ReadPictures | null;
   /** Where quoted frames are kept (test seam); default `framesRootDir()`. */
   framesRoot?: string;
   /**
@@ -236,6 +251,8 @@ const REAL_DEPS: YouTubeSummarizerDeps = {
   scanVideo: (input) => realRunDenseScan(input),
   buildSheets: (input) => realBuildContactSheets(input),
   regrabFrames: (input) => realRegrabFrames(input),
+  takeFinishedSlides: (input) => realTakeFinishedSlides(input),
+  slideTextReader,
   repoLine: githubRepoLookup(),
 };
 
@@ -608,6 +625,8 @@ export async function summarizeVideo(
     let scanOutcome: YouTubeScanOutcome = "off";
     /** What the selection pass asked for, for the completion line and the harness. */
     let selection: SelectionEntry[] = [];
+    /** What the look for finished slides came to, for the same two. */
+    let finishedSlides = "not run";
     /** Numbers only the dense path has, reported on the completion line. */
     let scanSamples = 0;
     let scanCandidates = 0;
@@ -731,10 +750,13 @@ export async function summarizeVideo(
             // here because this is the first moment a second call is certain.
             parentTracer = createCaptureTracer("youtube", runBot);
             const limit = selectionLimitFor(visualDetailCaps(visualDetail).maxTotal);
+            const read = resolved.slideTextReader();
+            const finishMs = read === null ? 0 : FINISHED_SLIDE_TIMEOUT_MS;
             const wholeBudgetMs = twoPassBudgetFor(
               prepared.sheets.length,
               limit,
               CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS,
+              finishMs,
             );
             updateStatus(jobId, "selecting_frames");
             const startedAt = Date.now();
@@ -859,6 +881,7 @@ export async function summarizeVideo(
               selectionElapsedMs: Date.now() - startedAt,
               frameCount: selection.length,
               floorMs: CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS,
+              finishMs,
             });
             if (!split.launch) {
               throw new TwoPassBudgetError(
@@ -872,21 +895,37 @@ export async function summarizeVideo(
             // model call returned rather than held across it.
             stage = "regrab_failed";
             updateStatus(jobId, "extracting_frames");
-            const regrabbed = await framesQueue.run(FRAMES_QUEUE_KEY, () =>
-              resolved.regrabFrames({
+            frames = await framesQueue.run(FRAMES_QUEUE_KEY, async () => {
+              const regrabbed = await resolved.regrabFrames({
                 file: videoPath!,
                 seconds: selection.map((e) => e.tSeconds),
                 outDir: framesDir,
                 height: CAPTURE_FRAME_HEIGHT,
-              }),
-            );
-            // The selection pass's own answer, carried into the summary prompt:
-            // it has already looked at every one of these and said what it is
-            // and why it chose it, and a bare list of paths threw that away. The
-            // note is attached HERE rather than inside the re-grab, so the
-            // extractor stays a file operation and the manifest stays this
-            // vertical's business.
-            frames = attachSelectionNotes(regrabbed, selection);
+              });
+              // The selection pass's own answer, carried into the summary prompt:
+              // it has already looked at every one of these and said what it is
+              // and why it chose it, and a bare list of paths threw that away. The
+              // note is attached HERE rather than inside the re-grab, so the
+              // extractor stays a file operation and the manifest stays this
+              // vertical's business. And before a slide is moved: a note is
+              // found by the second that was picked.
+              const picked = attachSelectionNotes(regrabbed, selection);
+              if (picked.length === 0) return picked;
+              if (read === null) {
+                finishedSlides = "no reader";
+                return picked;
+              }
+              const finished = await resolved.takeFinishedSlides({
+                file: videoPath!,
+                durationSec,
+                frames: picked,
+                height: CAPTURE_FRAME_HEIGHT,
+                read,
+                scratchDir: join(mediaDir, "later"),
+              });
+              finishedSlides = finished.report;
+              return finished.frames;
+            });
             // Early release, and deliberately NOT in a `finally` around the
             // re-grab: a re-grab that threw falls back to the cadence extractor,
             // which needs the same file. It unlinks the video itself, and the
@@ -1094,7 +1133,7 @@ export async function summarizeVideo(
     // `retained` what is on disk to serve. Collapsed into one number, a policy
     // that over-quotes and a model that under-selects are indistinguishable.
     log.info(
-      "Summarized {videoId}: kind={summaryKind}, visual={visualDetail}, category={category}, model={model} (requested {requestedModel}), thinking={thinking}, {tokens} output tokens, scan={frameScan} samples={scanSamples} candidates={scanCandidates} sheets={scanSheets}, frames extracted={frames} selected={selected} referenced={referenced} retained={kept}",
+      "Summarized {videoId}: kind={summaryKind}, visual={visualDetail}, category={category}, model={model} (requested {requestedModel}), thinking={thinking}, {tokens} output tokens, scan={frameScan} samples={scanSamples} candidates={scanCandidates} sheets={scanSheets}, finished slides: {finishedSlides}, frames extracted={frames} selected={selected} referenced={referenced} retained={kept}",
       {
         videoId,
         // A MARKER, not a description: this vertical now writes a second line
@@ -1130,12 +1169,14 @@ export async function summarizeVideo(
         // policy is tuned on — a count alone cannot say whether the frame the
         // reader wanted was never chosen or was chosen and trimmed.
         selectedSeconds: finished.selected.join(","),
-        // What the SELECTION pass asked for, as JSON — a superset of the above
-        // on a dense capture, empty on every other path. It is the only place a
-        // rejected pick is inspectable: `selectedSeconds` is what the summary
-        // quoted, and the difference between the two is what the summary turned
-        // down after reading the frames properly.
+        // What the SELECTION pass asked for, as JSON; empty on every path but the
+        // dense one. It is the only place a rejected pick is inspectable:
+        // `selectedSeconds` is what the summary quoted, and the difference between
+        // the two is what the summary turned down after reading the frames
+        // properly. A slide moved since has its new second there and its picked
+        // one here; `finishedSlides` has the pairs.
         selectionManifest: JSON.stringify(selection),
+        finishedSlides,
         // The `## Links` step: the model's pick, what landed, what was counted.
         description: descriptionLinks === undefined ? "absent" : "present",
         linksPick: finished.links === null ? null : JSON.stringify(finished.links.pick),

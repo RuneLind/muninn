@@ -41,8 +41,11 @@ export interface ReadLine {
   b: [left: number, top: number, width: number, height: number];
 }
 
-/** Reads pictures: one entry per path, in order, `null` for one it could not read. */
-export type ReadPictures = (paths: string[]) => Promise<(ReadLine[] | null)[]>;
+/**
+ * Reads pictures: one entry per path, in order, `null` for one it could not
+ * read. Rejects after `timeoutMs`, or after a time of its own without one.
+ */
+export type ReadPictures = (paths: string[], timeoutMs?: number) => Promise<(ReadLine[] | null)[]>;
 
 /** A place on the picture in thousandths. The Mac's reader gives boxes that reach over the edge. */
 const thousandths = (x: number) => Math.min(1000, Math.max(0, Math.round(x * 1000)));
@@ -255,8 +258,8 @@ const READER_START_MS = 5 * 60_000;
 const READER_PER_PICTURE_MS = 2_000;
 
 /** The real reader. Only a Mac has it. */
-export const readWithMac: ReadPictures = (paths) =>
-  readWithProgram(["/usr/bin/osascript", "-l", "JavaScript", READER_SCRIPT], paths, READER_START_MS + paths.length * READER_PER_PICTURE_MS);
+export const readWithMac: ReadPictures = (paths, timeoutMs = READER_START_MS + paths.length * READER_PER_PICTURE_MS) =>
+  readWithProgram(["/usr/bin/osascript", "-l", "JavaScript", READER_SCRIPT], paths, timeoutMs);
 
 /** Runs `program` with the paths after it. It prints one JSON line per picture. */
 export async function readWithProgram(program: string[], paths: string[], timeoutMs: number): ReturnType<ReadPictures> {
@@ -291,6 +294,11 @@ export async function readSlideText(
   return storeSlideText(source, id, missing, answers, root);
 }
 
+let startedReader: ReadPictures | null = null;
+
+/** The reader {@link startSlideTextReader} was given, for a capture that reads its own pictures. Null when none is started. */
+export const slideTextReader = (): ReadPictures | null => startedReader;
+
 /**
  * From now on, read the text of slides as captures keep them: in the
  * background, one video at a time. Returns a function that ends it: no reader
@@ -303,10 +311,11 @@ export function startSlideTextReader(read: ReadPictures = readWithMac): () => vo
   const queue = createTaskQueue({ what: "slide text reading", maxActive: 1, maxQueued: 500 });
   // The end may come while a video's slides are being listed. The throw is not
   // logged: the queue has stopped.
-  const readUnlessStopped: ReadPictures = async (paths) => {
+  const readUnlessStopped: ReadPictures = async (paths, timeoutMs) => {
     if (queue.stopped) throw new Error("stopped");
-    return read(paths);
+    return read(paths, timeoutMs);
   };
+  startedReader = readUnlessStopped;
   // Every event is queued, so a video whose slides are kept while it is read is
   // read once more; a second reading with nothing missing starts no reader.
   const off = onFramesKept(({ source, id, root }) => {
@@ -325,6 +334,7 @@ export function startSlideTextReader(read: ReadPictures = readWithMac): () => vo
     });
   });
   return () => {
+    if (startedReader === readUnlessStopped) startedReader = null;
     off();
     queue.stop();
   };
