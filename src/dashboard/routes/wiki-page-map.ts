@@ -7,7 +7,8 @@
  *    map cannot be read. Kept until the file, the index or the day changes.
  *  - `GET /api/wiki/page-map/card?wiki=&relPath=`: a page that is on the map, and
  *    no other. The picture only for a viewer who may see slides.
- *  - `POST /api/wiki/page-map/opened`: one line in the count of openings.
+ *  - `POST /api/wiki/page-map/opened`: one line in the count of openings, for a
+ *    wiki the body names and whose map can be read. A body is at most 4 KB.
  *
  * Reading a wiki again holds up the whole server for more than a second, so
  * both GETs answer from the index as it was last read, however old, and it is
@@ -21,6 +22,7 @@
  */
 
 import type { Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -47,6 +49,10 @@ import { createWikiListRefresher, wikiListRefresher } from "./wiki-list-refreshe
 
 const log = getLog("dashboard", "page-map");
 const NOT_ON_MAP = "No page with that path is on the map.";
+const NO_MAP = "This wiki has no map.";
+const MAP_UNREADABLE = "The map of this wiki cannot be read.";
+/** Room for any wiki's name, and no more. */
+const openedLimit = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "The body is too large." }, 413) });
 
 /** The map as one version of the file has it; null when that cannot be read. */
 interface StoredMap {
@@ -149,8 +155,8 @@ export function registerWikiPageMapRoutes(
     const wiki = wikiOf(c.req.query("wiki"));
     if (!wiki) return c.json({ error: "No wiki is configured for that name." }, 404);
     const file = await readMap(wiki.root);
-    if (!file) return c.json({ error: "This wiki has no map." }, 404);
-    if (!file.map) return c.json({ error: "The map of this wiki cannot be read." }, 503);
+    if (!file) return c.json({ error: NO_MAP }, 404);
+    if (!file.map) return c.json({ error: MAP_UNREADABLE }, 503);
     refresher.asked([wiki.root]);
     const index = await indexFor(wiki.root, file, file.map);
     if (!index) return c.json({ error: "The pages of this wiki cannot be read." }, 503);
@@ -197,13 +203,16 @@ export function registerWikiPageMapRoutes(
     return c.json(card);
   });
 
-  app.post(PAGE_MAP_OPENED_PATH, async (c) => {
+  app.post(PAGE_MAP_OPENED_PATH, openedLimit, async (c) => {
     const notJson = requireJsonRequest(c);
     if (notJson) return notJson;
     const body: unknown = await c.req.json().catch(() => null);
-    const named = body && typeof body === "object" && "wiki" in body && typeof body.wiki === "string" ? body.wiki : null;
-    const wiki = named === null ? null : wikiOf(named);
+    const named = body && typeof body === "object" && "wiki" in body && typeof body.wiki === "string" ? body.wiki.trim() : "";
+    const wiki = named ? wikiOf(named) : null;
     if (!wiki) return c.json({ error: "The body must name a wiki." }, 400);
+    const file = await readMap(wiki.root);
+    if (!file) return c.json({ error: NO_MAP }, 404);
+    if (!file.map) return c.json({ error: MAP_UNREADABLE }, 503);
     try {
       await append({ at: new Date(now()).toISOString(), wiki: wiki.name });
       return c.body(null, 204);

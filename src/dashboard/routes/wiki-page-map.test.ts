@@ -376,6 +376,24 @@ describe("the map's answer", () => {
     expect(await title()).toBe("Read again");
   });
 
+  test("the day is Oslo's, also in the hours when it is still yesterday in UTC", async () => {
+    await save(gardenMap());
+    expect((await serve({ now: () => Date.parse("2026-06-19T22:30:00Z") }).get()).body.newSince).toBe("2026-06-07");
+  });
+
+  test("500 when it cannot be drawn, and the next question tries again with the same pages", async () => {
+    await save(gardenMap());
+    await lastRead(1000);
+    const page = lastWikiIndex(root)!.pages[0]!;
+    let fail = true;
+    Object.defineProperty(page, "aliases", { get: () => { if (fail) throw new Error("no names"); return []; } });
+    const { get } = serve();
+    expect(await get()).toMatchObject({ status: 500, body: { error: "The map could not be drawn." } });
+    fail = false;
+    expect((await get()).status).toBe(200);
+    expect(readings()).toBe(0);
+  });
+
   test("goes packed to a browser that takes it", async () => {
     await save(gardenMap());
     const res = await serve().app.request(`${PAGE_MAP_PATH}?wiki=garden`, { headers: { "accept-encoding": "gzip" } });
@@ -465,6 +483,12 @@ describe("a page's card", () => {
     expect((await card("sources/trees-01.md")).body).toEqual({ path: "sources/trees-01.md", first: SENTENCE });
   });
 
+  test("a look for a slide that throws is a card with no picture", async () => {
+    // Without a folder to look in, every look throws.
+    const { card } = serve({ framesRoot: null as never });
+    expect(await card("sources/trees-01.md")).toEqual({ status: 200, body: { path: "sources/trees-01.md", first: SENTENCE } });
+  });
+
   test("no picture for a viewer who may not see slides", async () => {
     await slides(VIDEO);
     const app = new Hono<{ Variables: { role: string } }>();
@@ -510,13 +534,61 @@ describe("a page's card", () => {
 });
 
 describe("the count of openings", () => {
+  beforeEach(() => save(gardenMap()));
   const post = (app: Hono, body: string, type = "application/json") => app.request(PAGE_MAP_OPENED_PATH, { method: "POST", headers: { "content-type": type }, body });
 
   test("a line has the time and the wiki by its own name, and nothing else", async () => {
     const { app, lines } = serve();
     expect((await post(app, '{"wiki":"garden","page":"x"}')).status).toBe(204);
-    expect((await post(app, '{"wiki":""}')).status).toBe(204);
-    expect(lines).toEqual([{ at: "2026-06-20T10:00:00.000Z", wiki: "Garden" }, { at: "2026-06-20T10:00:00.000Z", wiki: "Garden" }]);
+    expect(lines).toEqual([{ at: "2026-06-20T10:00:00.000Z", wiki: "Garden" }]);
+  });
+
+  test("an empty or a blank name is 400 and not counted, also on a server with WIKI_DIR", async () => {
+    const { app, lines } = serve();
+    const was = process.env.WIKI_DIR;
+    try {
+      for (const dir of [undefined, root]) {
+        if (dir) process.env.WIKI_DIR = dir;
+        else delete process.env.WIKI_DIR;
+        for (const name of ["", " \t"]) expect([dir, name, (await post(app, JSON.stringify({ wiki: name }))).status]).toEqual([dir, name, 400]);
+      }
+    } finally {
+      if (was === undefined) delete process.env.WIKI_DIR;
+      else process.env.WIKI_DIR = was;
+    }
+    expect(lines).toEqual([]);
+  });
+
+  test("a wiki with no map is 404 and one whose map cannot be read 503, and neither is counted", async () => {
+    const { app, lines } = serve();
+    await rm(path.join(root, PAGE_MAP_FILE));
+    expect((await post(app, '{"wiki":"garden"}')).status).toBe(404);
+    await save("{");
+    expect((await post(app, '{"wiki":"garden"}')).status).toBe(503);
+    expect(lines).toEqual([]);
+  });
+
+  test("a body over 4 KB is 413 before it is read, with and without a length, and not counted", async () => {
+    const { app, lines } = serve();
+    const [head, tail] = ['{"wiki":"garden","more":"', '"}'];
+    for (const length of [true, false]) {
+      let pulled = 0;
+      // A right body of two million bytes, a thousand at a time.
+      const stream = new ReadableStream<Uint8Array>({
+        pull(ctl) {
+          ctl.enqueue(new TextEncoder().encode(pulled === 0 ? head : pulled > 2000 ? tail : "x".repeat(1000)));
+          if (pulled++ > 2000) ctl.close();
+        },
+      });
+      const headers = { "content-type": "application/json", ...(length ? { "content-length": String(head.length + 2_000_000 + tail.length) } : {}) };
+      const res = await app.request(PAGE_MAP_OPENED_PATH, { method: "POST", headers, body: stream });
+      expect([length, res.status]).toEqual([length, 413]);
+      expect(pulled).toBeLessThan(10);
+    }
+    const body = (bytes: number) => `${head}${"x".repeat(bytes - head.length - tail.length)}${tail}`;
+    const sent = async (bytes: number) => (await app.request(PAGE_MAP_OPENED_PATH, { method: "POST", headers: { "content-type": "application/json", "content-length": String(bytes) }, body: body(bytes) })).status;
+    expect([await sent(4096), await sent(4097)]).toEqual([204, 413]);
+    expect(lines).toHaveLength(1);
   });
 
   test("a body that is not right is 400, one that is not JSON 415, and neither is counted", async () => {

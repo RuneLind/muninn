@@ -7,7 +7,7 @@
 export const PAGE_MAP_PATH = "/api/wiki/page-map";
 /** `?wiki=&relPath=`. Answers a {@link PageMapCard}. */
 export const PAGE_MAP_CARD_PATH = "/api/wiki/page-map/card";
-/** A JSON POST of a {@link PageMapOpened}; answers 204. */
+/** A JSON POST of a {@link PageMapOpened}, at most 4 KB; answers 204, or 404 for a wiki with no map. */
 export const PAGE_MAP_OPENED_PATH = "/api/wiki/page-map/opened";
 
 /** `x`, then `y`, which grows upwards. */
@@ -41,8 +41,9 @@ interface PageMapName {
   name: string;
   /** Where the name is drawn. */
   at: MapSpot;
-  /** Who gave the name: `claude`, or a `page` or a `theme`, which `ref` then names. */
+  /** Who gave the name: `claude`, a `page` or a `theme`. */
   by: string;
+  /** The `path` of the page the name comes from; left out when that page is not in {@link PageMapAnswer.pages}, and for a theme. */
   ref?: string;
   /** How many pages it has, and how many of them are new. */
   count: number;
@@ -70,9 +71,9 @@ export interface PageMapAnswer {
   newSince: string;
   /** How many of the pages are new. */
   newCount: number;
-  /** Pages in the wiki that get their place tonight. */
+  /** Pages in the wiki with no place yet. They get one the next night that places pages, on a machine that does. */
   waiting: number;
-  /** The day of the newest page that has a place; null on an empty map. */
+  /** The newest day among the pages in the map's file, also those gone from the wiki; null when the file has none. */
   lastPlaced: string | null;
   /** The names of the areas and places, and how many of them Claude gave. */
   names: { total: number; claude: number };

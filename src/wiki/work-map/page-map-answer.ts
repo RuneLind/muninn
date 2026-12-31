@@ -3,6 +3,7 @@
  * as it is, so a title is always today's, a page that is gone is not there, and
  * one with no spot yet is counted. Pure.
  */
+import { isAbbreviation } from "../../format/abbreviations.ts";
 import { displayTitleOf } from "../core/wiki-filter.ts";
 import { coverageKey } from "../index-coverage.ts";
 import { normalizeRelPath, stripFrontmatter, type WikiIndex, type WikiPageMeta } from "../store.ts";
@@ -38,9 +39,18 @@ export function missesPages(map: PageMap, index: Pick<WikiIndex, "pages">): bool
   return map.pages.some((l) => !l.gone && !known.has(coverageKey(l.path)));
 }
 
+/** The night stops at «Dr.», and must: another sentence would be other words to place a page by. A reader's does not, nor at an initial. */
+function wholeSentence(text: string): string | undefined {
+  for (const { 0: mark, index } of text.matchAll(/[.!?](?=\s|$)/g)) {
+    if (index < 40) continue;
+    const word = mark === "." ? (/[\p{L}\p{N}.]+$/u.exec(text.slice(0, index))?.[0] ?? "") : "";
+    if (!/^\p{Lu}$/u.test(word) && !isAbbreviation(word, text.slice(index + 1))) return text.slice(0, index + 1);
+  }
+}
+
 /** A page's first sentence, cut at a whole word with «…» when it is long. */
 export function firstLines(content: string): string {
-  const first = firstSentence(stripFrontmatter(content)).trim();
+  const first = firstSentence(stripFrontmatter(content), wholeSentence).trim();
   if (first.length <= FIRST_MAX) return first;
   return `${first.slice(0, FIRST_MAX + 1).replace(/\s+\S*$/, "").replace(/[\s,;:–—(-]+$/, "").slice(0, FIRST_MAX)}…`;
 }
@@ -75,6 +85,11 @@ export async function pageMapAnswer(wiki: string, map: PageMap, index: MapIndex,
     };
   });
 
+  const pathOf = new Map(pages.map((p) => [coverageKey(p.path), p.path]));
+  const withRef = <T extends { ref?: string }>({ ref, ...name }: T) => {
+    const page = ref && pathOf.get(coverageKey(ref));
+    return { ...name, ...(page ? { ref: page } : {}) };
+  };
   const newSince = addDays(today, 1 - NEW_DAYS);
   const newOf = (some: readonly PageMapPage[]) => some.filter((p) => p.day >= newSince).length;
   const land = await drawLand(pages satisfies LandPage[]);
@@ -87,7 +102,7 @@ export async function pageMapAnswer(wiki: string, map: PageMap, index: MapIndex,
     const subjects = own.filter((p) => (p.kind === "concept" || p.kind === "entity") && p.links > 0).sort((x, y) => y.links - x.links);
     return [
       {
-        ...a,
+        ...withRef(a),
         at: land.nameSpot(a.at, a.id, own, NAME_SPREAD.area),
         count: own.length,
         newCount: newOf(own),
@@ -98,7 +113,7 @@ export async function pageMapAnswer(wiki: string, map: PageMap, index: MapIndex,
   });
   const places = map.places.flatMap((p): PageMapPlace[] => {
     const own = byPlace.get(p.id);
-    return own ? [{ ...p, at: land.nameSpot(p.at, p.area, own, NAME_SPREAD.place), count: own.length, newCount: newOf(own) }] : [];
+    return own ? [{ ...withRef(p), at: land.nameSpot(p.at, p.area, own, NAME_SPREAD.place), count: own.length, newCount: newOf(own) }] : [];
   });
   const names = [...areas, ...places];
   return {
