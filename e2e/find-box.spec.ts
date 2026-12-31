@@ -708,6 +708,7 @@ test("the names are there again after a look among muninn's own pages, and the b
     await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100);
     await again;
   }
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("in the reader another wiki's page has no button for its series, which would look in the open wiki", async ({ page }) => {
