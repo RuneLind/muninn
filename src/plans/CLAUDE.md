@@ -15,6 +15,7 @@ All plans over time, one stream for each kind of work. The page is a shell; the 
 - **A day of work is not a day with a commit.** Small changes, a commit on many pages, and one errand run on many pages the same day with a commit for each do not count (the constants at the top of `river-days.ts`). A subject with a tag in front (`[sync] …`) is no errand: a program brings other work home with it. A new kind of clean-up that lights up every plan is mended there, not in the picture.
 - **Git, the ledger and the streams file each fail alone.** The route answers 200, `history`, `standstill` and `warnings` say what is missing, and the page draws the rest.
 - **A name's width is measured in the letters it is drawn with** (`measure`, from a canvas), never guessed from its length. The font there and in the page's styles must be the same.
-- **A sentence names a day only when there was work on it** (`workedOn`). `born` and `lastWork` say where a line lies, and may be a guess.
+- **A sentence says that a plan was worked on a day only when it was** (`workedOn`). `born` and `lastWork` say where a line lies, and may be a guess.
+- **The styles choose between the wide and the narrow layout** (`--narrow`), and the script asks them. Never compare a width in the script: a scrollbar or a zoom makes the two differ.
 - **What is dimmed does not answer:** no pointer, no finger and no arrow stops at a plan that is not lit.
 - **What the reader chose is in the address, and where they were in `history.state`.** A new choice goes into `readChoice` and `writeChoice`, which leave alone what they do not know (`?count=off`).

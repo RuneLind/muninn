@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { dayNumber, type RiverPlan, type RiverState } from "./river-types.ts";
-import { fit, layoutRiver, mergedBars, nearestLine, nextLine, tickWords, type RiverPicture } from "./river-layout.ts";
+import { fit, layoutRiver, mergedBars, nameLines, nearestLine, nextLine, tickWords, type RiverPicture } from "./river-layout.ts";
 import { shortNames, type RiverZoom } from "./river-view.ts";
 
 const TODAY = dayNumber("2026-12-31")!, FIRST = TODAY - 240;
@@ -26,7 +26,7 @@ function crowd(n: number, seed: number): RiverPlan[] {
 }
 /** Wide letters, as wide as Verdana's. */
 const measure = (t: string) => t.length * 7.4;
-const lay = (plans: RiverPlan[], zoom: RiverZoom, width: number) => layoutRiver({ plans, streams: STREAMS, today: TODAY, first: FIRST, zoom, width, names: shortNames(plans), measure });
+const lay = (plans: RiverPlan[], zoom: RiverZoom, width: number) => layoutRiver({ plans, streams: STREAMS, today: TODAY, first: FIRST, zoom, width, phone: width < 860, names: shortNames(plans), measure });
 const lines = (p: RiverPicture) => p.bands.flatMap((b) => b.lines);
 
 type Box = { what: string; l: number; r: number; t: number; b: number };
@@ -103,7 +103,7 @@ describe("the lines", () => {
     for (const seed of [1, 2, 3]) for (const b of lay(crowd(80, seed), "six", 390).bands) for (const s of [b.bed, ...b.lines.map((x) => x.run)]) expect(s).not.toMatch(/NaN|undefined|Infinity/);
   });
   test("a wiki whose first plan is from today is drawn", () => {
-    const p = layoutRiver({ plans: [{ ...crowd(1, 1)[0]!, born: TODAY, work: [], stream: "boats" }], streams: STREAMS, today: TODAY, first: TODAY, zoom: "all", width: 1392, names: new Map(), measure });
+    const p = layoutRiver({ plans: [{ ...crowd(1, 1)[0]!, born: TODAY, work: [], stream: "boats" }], streams: STREAMS, today: TODAY, first: TODAY, zoom: "all", width: 1392, phone: false, names: new Map(), measure });
     expect(p.dayWidth).toBeGreaterThan(0);
     expect(lines(p)).toHaveLength(1);
   });
@@ -128,7 +128,7 @@ describe("on a phone", () => {
 
 describe("the days over the picture", () => {
   const labels = (today: string, back: number, width: number, zoom: RiverZoom = "all") => {
-    const t = dayNumber(today)!, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom, width, names: new Map(), measure });
+    const t = dayNumber(today)!, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom, width, phone: width < 860, names: new Map(), measure });
     return tickWords(p, t, zoom, measure).map((w) => w.text).filter(Boolean);
   };
   test("months by name, each of them, also when the year has just changed: a year stands once", () => {
@@ -149,7 +149,7 @@ describe("the days over the picture", () => {
   test("where not every name has room, they stand at one and the same step", () => {
     let thinned = 0;
     for (const today of ["2026-12-31", "2027-01-01", "2027-03-15", "2027-08-02"]) for (const back of [60, 200, 241, 330, 430, 800, 1500]) for (let width = 320; width <= 1700; width += 60) {
-      const t = dayNumber(today)!, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, names: new Map(), measure });
+      const t = dayNumber(today)!, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, phone: width < 860, names: new Map(), measure });
       const words = tickWords(p, t, "all", measure), at = words.flatMap((w, i) => (w.text ? [i] : [])), steps = new Set(at.slice(1).map((v, i) => v - at[i]!)), what = `${today}, ${back} days, ${width} px: ${words.map((w) => w.text || "·").join(" ")}`;
       expect(steps.size, what).toBeLessThanOrEqual(1);
       const step = [...steps][0] ?? words.length;
@@ -167,12 +167,21 @@ describe("the days over the picture", () => {
   });
   test("no two lie on each other, however long the time is", () => {
     for (const back of [30, 300, 900, 2000]) for (const width of [320, 900, 1680]) {
-      const t = TODAY, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, names: new Map(), measure });
+      const t = TODAY, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, phone: width < 860, names: new Map(), measure });
       const shown = tickWords(p, t, "all", measure).filter((w) => w.text);
       expect(shown.at(-1)!.x + measure(shown.at(-1)!.text)).toBeLessThanOrEqual(p.phone ? p.x1 - measure("Today") : p.x1);
       for (const [i, w] of shown.entries()) if (i) expect(w.x).toBeGreaterThanOrEqual(shown[i - 1]!.x + measure(shown[i - 1]!.text));
     }
   });
+});
+
+test("a stream's name has as many lines as fit over its count, and the lowest stream has two", () => {
+  expect(nameLines(58)).toBe(2);
+  for (let h = 58; h < 500; h++) {
+    expect(nameLines(h) * 17 + 24).toBeLessThanOrEqual(h);
+    expect((nameLines(h) + 1) * 17 + 24).toBeGreaterThan(h);
+  }
+  expect(Math.min(...lay(STATES.map((state, i) => ({ ...crowd(1, i + 1)[0]!, state })), "all", 1392).bands.map((b) => b.height))).toBeGreaterThanOrEqual(58);
 });
 
 describe("the arrows", () => {

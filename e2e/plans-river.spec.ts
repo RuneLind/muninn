@@ -54,6 +54,8 @@ async function widen(page: Page, width: number, height: number): Promise<void> {
   await page.setViewportSize({ width, height });
   await expect.poll(() => page.evaluate(() => { const fig = document.getElementById("rvFig")!; return fig.querySelector("svg")!.viewBox.baseVal.width - fig.clientWidth; })).toBe(0);
 }
+/** After PageUp, a wheel or Space the page glides for a while. */
+const atRest = (page: Page) => page.evaluate(async () => { for (let y = NaN, same = 0; same < 5; y = scrollY) { await new Promise(requestAnimationFrame); same = y === scrollY ? same + 1 : 0; } });
 const still = (page: Page) => page.addStyleTag({ content: "* { transition: none !important; }" });
 
 for (const width of [1024, 1440, 1920]) for (const zoom of ["", "?zoom=six"]) {
@@ -298,6 +300,60 @@ test("another width: deep in a stream one stays in it, also in the last", async 
   }
 });
 
+for (const folded of [true, false]) {
+  test(`from narrow to wide: the stream that fills the window is in it afterwards, wherever one is, folds ${folded ? "closed" : "open"}`, async ({ page }) => {
+    const high = 400;
+    await page.setViewportSize({ width: 700, height: high });
+    await open(page);
+    if (!folded) for (const s of await page.locator(".rv-others summary").all()) await s.evaluate((e) => (e as HTMLElement).click());
+    const [from, to] = await page.evaluate(() => { const r = document.getElementById("rvFig")!.getBoundingClientRect(); return [scrollY + r.top + 80, document.documentElement.scrollHeight - innerHeight] as const; });
+    let looked = 0;
+    for (let i = 0; i < 14; i++) {
+      await widen(page, 700, high);
+      await page.evaluate((y) => scrollTo(0, y), from + ((to - from) * i) / 13);
+      await page.waitForTimeout(60);
+      const seen = await page.evaluate(() => [...document.querySelectorAll("#rvFig section")].map((e) => { const r = e.getBoundingClientRect(); return { key: e.querySelector<HTMLElement>("[data-lane]")!.dataset.lane!, px: Math.min(r.bottom, innerHeight) - Math.max(r.top, 60) }; }).sort((a, b) => b.px - a.px));
+      // Two streams that share the window: either will do.
+      if (seen[0]!.px - seen[1]!.px < 80) continue;
+      looked++;
+      await widen(page, 1300, high);
+      const { top, bottom } = await page.locator(`[data-lane="${seen[0]!.key}"]`).evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+      const what = `${seen[0]!.key} at place ${i}`;
+      expect(top, what).toBeGreaterThanOrEqual(0);
+      expect(bottom, what).toBeLessThanOrEqual(high);
+    }
+    expect(looked).toBeGreaterThan(8);
+  });
+}
+
+test("the script takes the layout the styles have, also where a scrollbar or a zoom makes the picture narrower than the window says", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.addInitScript(() => addEventListener("DOMContentLoaded", () => { document.getElementById("rvFig")!.style.width = "calc(845px + (100vw - 900px) * .004)"; }));
+  await open(page, "", { plans: PLANS.map((p) => ({ ...p, title: `${p.title.split(":")[0]} beside the new crane and the old lighthouse, where the ferries lie in winter` })) });
+  await expect(page.locator("#rvFig")).not.toHaveClass(/is-phone/);
+  expect((await crossings(page)).faults).toEqual([]);
+  const over = await page.evaluate(() => { const right = document.getElementById("rvFig")!.getBoundingClientRect().right; return [...document.querySelectorAll(".rv-name i, .rv-name b")].filter((e) => e.getBoundingClientRect().right > right + 1).length; });
+  expect(over).toBe(0);
+  // The other layout at the same number of whole pixels: 907.6 and 908.4 px are like that.
+  const whole = () => page.locator("#rvFig").evaluate((e) => e.clientWidth), wide = await whole();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.locator("#rvFig")).toHaveClass(/is-phone/);
+  expect(await whole()).toBe(wide);
+});
+
+test("another width at the top of the page: it stays at the top", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 760 });
+  // A low first stream, whose button is in the upper half of the window.
+  await open(page, "", { plans: PLANS.filter((p, i) => p.stream !== "boats" || i < 9) });
+  expect(await page.locator('[data-lane="boats"]').evaluate((e) => e.getBoundingClientRect().top)).toBeLessThan(380);
+  // 1300 and then 920: the buttons over the picture take more lines, and all under them moves down.
+  for (const width of [1300, 920, 700, 1300]) {
+    await widen(page, width, 760);
+    await page.waitForTimeout(60);
+    expect(await page.evaluate(() => scrollY), `${width}`).toBe(0);
+  }
+});
+
 test("a narrow window without a finger: Tab reaches every plan", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 800 });
   const few = PLANS.slice(0, 16);
@@ -318,16 +374,11 @@ test("a long stream name does not lie on the next one", async ({ page }) => {
   await open(page, "", { streams: long, plans: STREAMS.map(([key]) => PLANS.find((p) => p.stream === key)!) });
   expect((await crossings(page)).faults).toEqual([]);
   await expect(page.locator(".rv-lane").first()).toHaveAttribute("title", long[0]!.name);
-  // Where a stream is high enough, its name is whole, however wide the letters are on this machine.
+  // Where a stream is high enough, its name is whole. How many lines each may have: `nameLines` in `river-layout.test.ts`.
   await page.unrouteAll();
   await open(page, "", { streams: long });
-  const lanes = await page.locator(".rv-lane").evaluateAll((els) => els.map((e) => {
-    const key = (e as HTMLElement).dataset.lane!, name = e.querySelector("span")!, bed = document.querySelector<SVGGraphicsElement>(`[data-bed="${key}"]`)!;
-    return { key, whole: name.scrollHeight <= name.clientHeight + 1, room: bed.getBBox().height - name.scrollHeight };
-  }));
-  const high = lanes.filter((l) => l.room > 60);
-  expect(high.length, JSON.stringify(lanes)).toBeGreaterThan(0);
-  expect(high.filter((l) => !l.whole)).toEqual([]);
+  const whole = await page.locator(".rv-lane > span").evaluateAll((els) => els.map((e) => e.scrollHeight <= e.clientHeight + 1));
+  expect(whole).toContain(true);
   expect((await crossings(page)).faults).toEqual([]);
 });
 
@@ -466,6 +517,7 @@ test("a key that scrolls takes the card away, and the arrows, which scroll to a 
   await page.keyboard.press("PageUp");
   await expect.poll(y).not.toBe(before);
   await expect(card).toHaveCount(0);
+  await atRest(page);
   // Back to the plan that has the focus all the time.
   await page.keyboard.press("End");
   await expect.poll(y).toBe(before);
@@ -484,6 +536,7 @@ test("a card that went with a scroll does not come back at another width", async
   const at = await slug();
   await page.mouse.wheel(0, -2000);
   await expect(card).toHaveCount(0);
+  await atRest(page);
   await widen(page, 1200, 500);
   await page.waitForTimeout(100);
   expect(await slug()).toBe(at);

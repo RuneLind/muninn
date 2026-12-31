@@ -12,7 +12,7 @@
 import { escHtml } from "./escape.ts";
 import { openingCounts } from "./count-opening.ts";
 import type { RiverPayload, RiverPlan } from "../../../plans/river-types.ts";
-import { layoutRiver, mergedBars, nearestLine, nextLine, tickWords, type RiverBand, type RiverLine, type RiverPicture } from "../../../plans/river-layout.ts";
+import { layoutRiver, mergedBars, nameLines, nearestLine, nextLine, tickWords, type RiverBand, type RiverLine, type RiverPicture } from "../../../plans/river-layout.ts";
 import {
   count, dayText, firstDay, headline, hits, hitsTitle, isLit, matches, mergedIn, monthText, outsideLine, readChoice, sameSpan, shortNames, SIX_WEEKS,
   stateLine, stateShort, STILL_WEEKS, streamLine, stretches, workedOn, workIn, writeChoice, type RiverChoice,
@@ -22,8 +22,6 @@ import {
 interface Place { y: number; at: string | null; all: boolean; open: string[] }
 
 const LIST_WIDE = 12, LIST_PHONE = 8;
-/** Height of a line of a stream's name; its count and its edges take 24 px more. */
-const LANE_LINE = 17;
 /** Beside the name of a plan with a step for the owner. */
 const YOU = `<u class="rv-you" role="img" aria-label="Waits for you:">◆</u>`;
 const NAME_FONT = "12px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
@@ -117,7 +115,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     const p = pic!, x = (d: number) => p.x0 + (d - p.firstDay) * p.dayWidth, from = Math.max(p.x0 - 4, x(choice.span[0])), to = Math.min(p.x1, x(choice.span[1] + 1));
     return `<rect class="rv-span" x="${from}" y="${top}" width="${Math.max(3, to - from)}" height="${height}"/>`;
   };
-  const laneHtml = (b: RiverBand, phone: boolean) => `<button type="button" class="rv-lane" data-c="${b.stream.color}" data-lane="${escHtml(b.stream.key)}" title="${escHtml(b.stream.name)}"${phone ? "" : ` style="top:${b.top + b.height / 2}px;--lines:${Math.max(2, Math.floor((b.height - 24) / LANE_LINE))}"`}><span>${escHtml(b.stream.name)}</span> <small></small></button>`;
+  const laneHtml = (b: RiverBand, phone: boolean) => `<button type="button" class="rv-lane" data-c="${b.stream.color}" data-lane="${escHtml(b.stream.key)}" title="${escHtml(b.stream.name)}"${phone ? "" : ` style="top:${b.top + b.height / 2}px;--lines:${nameLines(b.height)}"`}><span>${escHtml(b.stream.name)}</span> <small></small></button>`;
   const daysHtml = (p: RiverPlan) => (p.state === "still" && p.stillDays !== null ? `<i>${p.stillDays} days</i>` : p.state === "unknown" ? "<i>not known</i>" : "");
   const nameHtml = (b: RiverBand, phone: boolean) => b.names.map((n) =>
     `<a class="rv-name is-${n.plan.state}" data-c="${b.stream.color}" data-p="${escHtml(n.plan.slug)}" href="${escHtml(n.plan.url)}"${phone ? "" : ` tabindex="-1" aria-hidden="true" style="left:${pic!.x1 + 14}px;width:${pic!.width - pic!.x1 - 14}px;top:${n.y}px"`}>${waits(n.plan) ? YOU : ""}<b>${escHtml(nameOf(n.plan))}</b>${daysHtml(n.plan)}</a>`).join("");
@@ -128,6 +126,10 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
   };
   const labelHtml = (b: RiverBand) => b.labels.map((l) => `<span class="rv-label" data-p="${escHtml(l.slug)}" style="left:${l.x}px;top:${l.y}px">${escHtml(l.text)}</span>`).join("");
 
+  /** The layout is the styles' choice, so the two cannot differ: a scrollbar or a zoom makes the picture narrower than the
+   *  window a style asks about. */
+  const narrow = () => getComputedStyle(fig).getPropertyValue("--narrow").trim() === "1";
+  const isDrawn = () => fig.clientWidth === drawnWidth && pic?.phone === narrow();
   let drawnWidth = 0, drawing = false, inPicture: RiverPlan[] = [], unfolded = kept?.open ?? [];
   /** The open folds. The wide picture has none, and leaves them as they were. */
   const folds = () => (pic?.phone ? (unfolded = [...fig.querySelectorAll<HTMLElement>("details[open]")].map((e) => e.dataset.fold!)) : unfolded);
@@ -138,7 +140,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     const open = folds(), giveBack = focused();
     // Six weeks cannot show a stretch that began before them.
     if (choice.span && choice.zoom === "six" && choice.span[0] < today - SIX_WEEKS) choice = { ...choice, zoom: "all" };
-    const p = (pic = layoutRiver({ plans, streams: data.streams, today, first, zoom: choice.zoom, width, names, measure }));
+    const p = (pic = layoutRiver({ plans, streams: data.streams, today, first, zoom: choice.zoom, width, phone: narrow(), names, measure }));
     const six = choice.zoom === "six";
     inPicture = p.bands.flatMap((b) => b.lines.map((l) => l.plan));
     fig.classList.toggle("is-phone", p.phone);
@@ -421,30 +423,30 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
   /** What stands at the top of the window and where, noted before a width changes: after it the buttons over the picture
    *  may have wrapped. `row` is a stream's button in the upper half, else the row of the narrow layout that is there; with
    *  neither it is the stream one is deep in. */
-  let held: { stream: string; row: string | null; top: number } | null = null;
+  let held: { stream: string; row: string | null; top: number; phone: boolean } | null = null;
   const TOP = 60, topOf = (e: Element) => e.getBoundingClientRect().top;
   const streamTop = (b: RiverBand) => (pic!.phone ? topOf(fig.querySelector(`[data-lane="${CSS.escape(b.stream.key)}"]`)!.closest("section")!) : topOf(fig) + b.top);
   function hold(): void {
     // A scroll can be told of between a new width and the drawing for it: what was noted before is what counts.
-    if (fig.clientWidth !== drawnWidth) return;
+    if (!pic || !isDrawn()) return;
     held = null;
-    if (!pic || topOf(fig) >= 0) return;
+    if (topOf(fig) >= 0) return;
     const under = (e: Element) => e.getBoundingClientRect().bottom > TOP;
     const lane = lanes().find(under), band = pic.bands.findLast((b) => streamTop(b) <= TOP);
-    if (lane && topOf(lane) < innerHeight / 2) held = { stream: lane.dataset.lane!, row: `[data-lane="${CSS.escape(lane.dataset.lane!)}"]`, top: topOf(lane) };
+    if (lane && topOf(lane) < innerHeight / 2) held = { stream: lane.dataset.lane!, row: `[data-lane="${CSS.escape(lane.dataset.lane!)}"]`, top: topOf(lane), phone: pic.phone };
     else if (band) {
       // The links in a closed fold have a place too, over what comes after it.
       const row = pic.phone ? [...fig.querySelectorAll<HTMLElement>("a.rv-name, details, details[open] a")].find((e) => under(e.matches("details") ? e.firstElementChild! : e)) : undefined;
       const [name, v] = row ? Object.entries(row.dataset).find(([k]) => k === "p" || k === "o" || k === "fold")! : [];
-      held = { stream: band.stream.key, row: row ? `${row.localName}[data-${name}="${CSS.escape(v!)}"]` : null, top: row ? topOf(row) : streamTop(band) };
+      held = { stream: band.stream.key, row: row ? `${row.localName}[data-${name}="${CSS.escape(v!)}"]` : null, top: row ? topOf(row) : streamTop(band), phone: pic.phone };
     }
   }
   function putBack(was: typeof held): void {
     const band = was && pic?.bands.find((b) => b.stream.key === was.stream);
     if (!was || !band) return;
-    // A row the new layout does not have, such as a link in a fold, becomes the top of its stream.
-    const row = was.row && fig.querySelector(was.row);
-    scrollBy(0, row ? topOf(row) - was.top : streamTop(band) - (was.row ? TOP : was.top));
+    // Deep in a stream says nothing about where in the other layout, which may be ten times as high or as low: there it is the top of the stream.
+    const same = was.phone === pic!.phone || was.row?.startsWith("[data-lane"), row = was.row && fig.querySelector(was.row);
+    scrollBy(0, same ? (row ? topOf(row) : streamTop(band)) - was.top : streamTop(band) - TOP);
   }
 
   draw();
@@ -454,7 +456,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
   }
   // The first picture is one of the changes: it makes the page so long that some browsers take room for a scrollbar.
   const resized = new ResizeObserver(() => {
-    if (fig.clientWidth === drawnWidth || !fig.clientWidth) return;
+    if (!fig.clientWidth || isDrawn()) return;
     const was = held;
     hideCard();
     draw();

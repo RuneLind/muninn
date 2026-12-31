@@ -12,8 +12,10 @@
 import type { RiverPlan, RiverStream } from "./river-types.ts";
 import { amount, isRunning, lastWork, monthText, shortDay, shortMonth, SIX_WEEKS, type RiverZoom } from "./river-view.ts";
 
-/** Under this width of the picture there is no room for the two columns of names. */
-export const PHONE_UNDER = 860;
+/** Height of a line of a stream's name in the wide picture. Its count and its edges take 24 px more. */
+const LANE_LINE = 17;
+/** How many lines a stream's name may have where the stream is this high. The lowest, 58 px, has room for two. */
+export const nameLines = (height: number): number => Math.floor((height - 24) / LANE_LINE);
 
 export interface RiverMark { kind: "dot" | "cross" | "ring"; x: number; r: number }
 
@@ -70,6 +72,8 @@ export interface RiverLayoutInput {
   first: number;
   zoom: RiverZoom;
   width: number;
+  /** The streams under each other, for a narrow window. The page's styles decide when. */
+  phone: boolean;
   names: ReadonlyMap<string, string>;
   /** Width of a name in the letters it is drawn with. */
   measure: (text: string) => number;
@@ -147,8 +151,8 @@ interface Placing {
 }
 
 export function layoutRiver(input: RiverLayoutInput): RiverPicture {
-  const { plans, streams, today, zoom, width, names, measure } = input;
-  const phone = width < PHONE_UNDER, six = zoom === "six";
+  const { plans, streams, today, zoom, width, phone, names, measure } = input;
+  const six = zoom === "six";
   const x0 = phone ? 2 : LEFT, x1 = phone ? width - 8 : width - rightColumn(width);
   const firstDay = six ? today - SIX_WEEKS : Math.min(input.first, today - 1) - 2;
   const dayWidth = (x1 - x0) / (today - firstDay + 0.6);
