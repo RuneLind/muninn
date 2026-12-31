@@ -16,6 +16,7 @@
  * capture never starts the Mac's reader.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTaskQueue } from "../ai/extraction-tracker.ts";
@@ -95,7 +96,7 @@ const slideBytes = (path: string): Promise<number | null> => stat(path).then((s)
  * this may run after.
  */
 export async function replaceJson(file: string, value: unknown): Promise<boolean> {
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, JSON.stringify(value));
     await rename(tmp, file);

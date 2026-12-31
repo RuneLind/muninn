@@ -58,9 +58,9 @@ function parseNotes(json: string): Map<number, SlideNote> {
   );
 }
 
-/** The notes in a video's folder. A file that is wrong has none. Throws when it cannot be read. */
-async function readNotes(dir: string): Promise<Map<number, SlideNote>> {
-  const json = await readFile(join(dir, NOTES_FILE), "utf8").catch(orIfMissing(null));
+/** What each of a video's slides shows, by second. None when the file is missing or wrong. Throws when it cannot be read. */
+export async function readSlideNotes(source: FrameSource, id: string, root: string): Promise<Map<number, SlideNote>> {
+  const json = await readFile(join(frameDirFor(source, id, root), NOTES_FILE), "utf8").catch(orIfMissing(null));
   if (json === null) return new Map();
   try {
     return parseNotes(json);
@@ -69,14 +69,14 @@ async function readNotes(dir: string): Promise<Map<number, SlideNote>> {
   }
 }
 
-/** What each of a video's slides shows, by second. Empty when it is not known. Never throws. */
+/** The same, and none when it cannot be read either. Never throws. */
 export async function loadSlideNotes(
   source: FrameSource,
   id: string,
   root: string = framesRootDir(),
 ): Promise<Map<number, SlideNote>> {
   try {
-    return await readNotes(frameDirFor(source, id, root));
+    return await readSlideNotes(source, id, root);
   } catch {
     return new Map();
   }
@@ -95,7 +95,7 @@ export async function storeSlideNotes(
   { onlyMissing = false }: { onlyMissing?: boolean } = {},
 ): Promise<number> {
   const dir = frameDirFor(source, id, root);
-  const known = await readNotes(dir);
+  const known = await readSlideNotes(source, id, root);
   const slides: Record<number, SlideNote> = {};
   let stored = 0;
   for (const sec of await slideSeconds(dir)) {

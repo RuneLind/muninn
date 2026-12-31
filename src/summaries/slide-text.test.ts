@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
 import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { VIMEO_FRAME_SOURCE, YOUTUBE_FRAME_SOURCE, keepReferencedFrames, removeKeptFrames } from "./frames.ts";
 import { notifyFramesKept, onFramesKept, type FramesKept } from "./frames-kept.ts";
@@ -14,6 +14,7 @@ import {
   loadSlideText,
   readSlideText,
   readWithProgram,
+  replaceJson,
   slideLines,
   slidesWithoutText,
   startSlideTextReader,
@@ -67,6 +68,18 @@ async function withWarnings(run: (warnings: LogRecord[]) => Promise<void>): Prom
     await resetLogging();
   }
 }
+
+describe("replaceJson", () => {
+  test("two writes at once: each says it wrote, and one of them stands whole", async () => {
+    const file = join(tempRoot(), "x.json");
+    const values = ["a", "b"].map((letter) => letter.repeat(200_000));
+    for (let round = 0; round < 20; round++) {
+      expect(await Promise.all(values.map((value) => replaceJson(file, value)))).toEqual([true, true]);
+      expect(values).toContain(JSON.parse(readFileSync(file, "utf8")));
+    }
+    expect(readdirSync(dirname(file))).toEqual(["x.json"]);
+  });
+});
 
 describe("loadSlideText", () => {
   test("gives the lines by second", async () => {

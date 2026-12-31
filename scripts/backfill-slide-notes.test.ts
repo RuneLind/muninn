@@ -37,6 +37,11 @@ describe("what a prompt says of its slides", () => {
   test("a copy of another shape is an error", () => {
     expect(() => addFromCopy(new Map(), { id: ID })).toThrow("not a list");
     expect(() => addFromCopy(new Map(), [{ id: ID }])).toThrow("another shape");
+    for (const item of [{ sec: 5, reason: "cranes" }, { sec: 5, cat: "chart" }, { cat: "chart", reason: "cranes" }, null]) {
+      const known: Descriptions = new Map();
+      expect(() => addFromCopy(known, [{ id: ID, offered: [item] }])).toThrow("another shape");
+      expect(plain(known)).toEqual({});
+    }
   });
 });
 
@@ -70,12 +75,12 @@ describe("fillSlideNotes", () => {
     expect(await run(dir)).toEqual({ code: 0, lines: ["Described 0 slides of 0 videos", "1 had a description, 2 slides of 2 videos have none"] });
   });
 
-  test("a video that cannot be written costs only itself", async () => {
+  test.each([[true, "Would describe"], [false, "Described"]])("a video whose file cannot be read costs only itself, dry run: %p", async (dryRun, did) => {
     const dir = root();
     mkdirSync(join(dir, "youtube", ID, "about.json"));
-    const { code, lines } = await run(dir);
+    const { code, lines } = await run(dir, dryRun);
     expect(code).toBe(1);
     expect(lines[0]).toStartWith(`! ${ID}: `);
-    expect(lines[1]).toBe("Described 0 slides of 0 videos");
+    expect(lines.slice(1)).toEqual([`${did} 0 slides of 0 videos`, "0 had a description, 1 slides of 1 videos have none"]);
   });
 });

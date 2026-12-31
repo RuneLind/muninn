@@ -23,7 +23,7 @@ import { loadConfig } from "../src/config.ts";
 import { closeDb, getDb, initDb } from "../src/db/client.ts";
 import { SUMMARY_PASS } from "../src/db/prompt-snapshots.ts";
 import { YOUTUBE_FRAME_SOURCE, framesRootDir, isFrameId } from "../src/summaries/frames.ts";
-import { loadSlideNotes, parseSlideNote, storeSlideNotes, type SlideNote } from "../src/summaries/slide-notes.ts";
+import { parseSlideNote, readSlideNotes, storeSlideNotes, type SlideNote } from "../src/summaries/slide-notes.ts";
 import { slideSeconds } from "../src/summaries/slide-text.ts";
 import { extractYouTubeVideoId } from "../src/youtube/url.ts";
 
@@ -51,11 +51,14 @@ export function addFromPrompt(known: Descriptions, id: string, prompt: string): 
 /** Puts in `known` what the copy says of slides it does not have yet. Throws when it is of another shape. */
 export function addFromCopy(known: Descriptions, copy: unknown): void {
   if (!Array.isArray(copy)) throw new Error("the copy is not a list");
-  for (const { id, offered } of copy as { id: string; offered: { sec: number; cat: string; reason: string }[] }[]) {
-    if (typeof id !== "string" || !Array.isArray(offered)) throw new Error("the copy has an entry of another shape");
-    for (const { sec, cat, reason } of offered) {
+  const wrong = new Error("the copy has an entry of another shape");
+  for (const { id, offered } of copy as { id: unknown; offered: unknown }[]) {
+    if (typeof id !== "string" || !Array.isArray(offered)) throw wrong;
+    for (const slide of offered as ({ sec: unknown; cat: unknown; reason: unknown } | null)[]) {
+      const { sec, cat, reason } = slide ?? {};
+      if (!Number.isInteger(sec) || typeof cat !== "string" || typeof reason !== "string") throw wrong;
       const said = parseSlideNote(`${cat}: ${reason}`);
-      if (said && Number.isInteger(sec)) add(known, id, sec, said);
+      if (said) add(known, id, sec as number, said);
     }
   }
 }
@@ -72,7 +75,7 @@ export async function fillSlideNotes(
     if (!isFrameId(SOURCE, id)) continue;
     try {
       const seconds = await slideSeconds(join(root, SOURCE.name, id));
-      const has = await loadSlideNotes(SOURCE, id, root);
+      const has = await readSlideNotes(SOURCE, id, root);
       const notes = new Map([...(known.get(id) ?? [])].filter(([sec]) => seconds.includes(sec) && !has.has(sec)));
       const filled = dryRun ? notes.size : await storeSlideNotes(SOURCE, id, notes, root, { onlyMissing: true });
       const had = seconds.filter((sec) => has.has(sec)).length;
