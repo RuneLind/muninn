@@ -173,6 +173,15 @@ export interface BoardLedgerFacts {
   prs: BoardPr[];
 }
 
+/** The newest pull request merged on a plan, as the ledger has it. */
+export interface LastMerged {
+  /** `YYYY-MM-DD` in Oslo. Null when a merged pull request has no readable
+   *  date, so the last day is not known. */
+  day: string | null;
+  number: number | null;
+  url: string | null;
+}
+
 export interface BoardCard {
   slug: string;
   title: string;
@@ -209,6 +218,93 @@ export interface BoardCard {
   mixedRepos: boolean;
   estimate: BoardEstimate | null;
   ledger: BoardLedgerFacts | null;
+  /** Read from the ledger's row, not from `ledger`, which is null on every card
+   *  while the board may not show money. Null: the row has no merged pull
+   *  request, or there is no row. Says nothing unless {@link Standstill} is known. */
+  lastMerged: LastMerged | null;
+}
+
+// ---------------------------------------------------------------- standing still
+
+/** A running plan stands still after this many days with nothing merged. */
+export const STILL_DAYS = 21;
+
+/** Whether the ledger can say which plans stand still, worked out by the server. */
+export interface Standstill {
+  known: boolean;
+  /** Why not, when it cannot. */
+  reason: string | null;
+  /** The Oslo day the server read the board on. Every count of days on the board
+   *  runs to this day, never to the browser's clock, so the two ends agree; an
+   *  open board moves to the next day on Reload, as the ages do. */
+  today: string;
+}
+
+export const STANDSTILL_NOT_KNOWN: Standstill = Object.freeze({
+  known: false,
+  reason: "the board did not say if the ledger can tell",
+  today: "",
+});
+
+type StillCard = Pick<BoardCard, "planStatus" | "statusDate" | "lastMerged">;
+
+/** Whole calendar days between two `YYYY-MM-DD` days, or null if one is no day. */
+export function daysBetween(from: string, to: string): number | null {
+  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+  return Number.isNaN(days) ? null : days;
+}
+
+/** Days since something was merged on a running plan: since the last merged pull
+ *  request, else since its status date. Null when that is not known, or when the
+ *  plan is not running. */
+function daysStill(card: StillCard, standstill: Standstill): number | null {
+  if (!standstill.known || card.planStatus !== "in-flight") return null;
+  const from = card.lastMerged ? card.lastMerged.day : card.statusDate;
+  return from === null ? null : daysBetween(from, standstill.today);
+}
+
+/** Null is «not known», which is also the answer for a plan that is not running. */
+export function standsStill(card: StillCard, standstill: Standstill): boolean | null {
+  const days = daysStill(card, standstill);
+  return days === null ? null : days >= STILL_DAYS;
+}
+
+/** The toggle's count, over every card. */
+export function stillCardCount(cards: readonly StillCard[], standstill: Standstill): number {
+  return cards.filter((c) => standsStill(c, standstill)).length;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** `14 November`, with the year when it is not `today`'s. */
+export function formatDay(day: string, today: string): string {
+  const [year, month, date] = day.split("-");
+  const text = `${Number(date)} ${MONTHS[Number(month) - 1]}`;
+  return year === today.slice(0, 4) ? text : `${text} ${year}`;
+}
+
+/** The line on a card that stands still: the fact and the day, not a verdict. */
+export function stillLine(card: StillCard, standstill: Standstill): string | null {
+  if (!standsStill(card, standstill)) return null;
+  if (card.lastMerged) {
+    return `No pull request since ${formatDay(card.lastMerged.day!, standstill.today)} · ${daysStill(card, standstill)} days`;
+  }
+  // «found», never «yet»: the ledger does not know of every pull request.
+  return `No pull request found · status from ${formatDay(card.statusDate!, standstill.today)}`;
+}
+
+/** The note in the «In flight» box, over the cards shown. */
+export function inFlightNote(cards: readonly StillCard[], standstill: Standstill): string {
+  const running = cards.filter((c) => c.planStatus === "in-flight");
+  if (running.length === 0) return "nothing running";
+  const one = running.length === 1;
+  const answers = running.map((c) => standsStill(c, standstill));
+  const still = answers.filter((a) => a === true).length;
+  const unknown = answers.filter((a) => a === null).length;
+  if (unknown === running.length) return one ? "not known if it stands still" : "not known if any stand still";
+  if (one) return still ? "it stands still" : "it does not stand still";
+  const text = still === 0 ? "none of them stand still" : `${still} of them ${still === 1 ? "stands" : "stand"} still`;
+  return unknown ? `${text} · ${unknown} not known` : text;
 }
 
 // ---------------------------------------------------------------- overlay
@@ -536,9 +632,13 @@ export interface BoardFilters {
    *  column — while it is on the board renders all of them (`effectiveScope`),
    *  since a plan can wait on the reader in any status. */
   waiting: boolean;
+  /** Nothing merged for 3 weeks: only cards that {@link standsStill}. A filter
+   *  and not a group, since the ▲▼ count places in the column. The page turns it
+   *  off while the ledger cannot tell. */
+  still: boolean;
 }
 
-export const EMPTY_FILTERS: BoardFilters = { families: [], priority: null, query: "", waiting: false };
+export const EMPTY_FILTERS: BoardFilters = { families: [], priority: null, query: "", waiting: false, still: false };
 
 /** The scope the board RENDERS: `all` while the Waiting on you toggle is on (a
  *  shipped plan can still wait on the reader), else the chosen scope. */
@@ -564,8 +664,13 @@ export function waitingCardCount(cards: readonly { movesYou: number; planStatus:
   return cards.filter(waitsOnYou).length;
 }
 
-export function cardMatches(card: EffectiveCard, filters: BoardFilters): boolean {
+export function cardMatches(
+  card: EffectiveCard,
+  filters: BoardFilters,
+  standstill: Standstill = STANDSTILL_NOT_KNOWN,
+): boolean {
   if (filters.waiting && !waitsOnYou(card)) return false;
+  if (filters.still && !standsStill(card, standstill)) return false;
   if (filters.families.length > 0 && !filters.families.includes(card.family)) return false;
   if (filters.priority === "unset") {
     if (card.effectivePriority !== null) return false;
@@ -583,8 +688,9 @@ export function cardMatches(card: EffectiveCard, filters: BoardFilters): boolean
 export function filterCards(
   cards: readonly EffectiveCard[],
   filters: BoardFilters,
+  standstill: Standstill = STANDSTILL_NOT_KNOWN,
 ): EffectiveCard[] {
-  return cards.filter((c) => cardMatches(c, filters));
+  return cards.filter((c) => cardMatches(c, filters, standstill));
 }
 
 /** Families present in the corpus, most-used first — the repo filter's chips. */
@@ -623,6 +729,7 @@ export function viewStateToQuery(view: BoardViewState): string {
   const q = view.filters.query.trim();
   if (q) p.set("q", q);
   if (view.filters.waiting) p.set("waiting", "1");
+  if (view.filters.still) p.set("still", "1");
   const s = p.toString();
   return s ? `?${s}` : "";
 }
@@ -650,6 +757,7 @@ export function viewStateFromQuery(search: string): BoardViewState {
       // produced it.
       query: (p.get("q") ?? "").trim(),
       waiting: p.get("waiting") === "1",
+      still: p.get("still") === "1",
     },
   };
 }

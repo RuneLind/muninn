@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   buildBoardPayload,
   calibrationSentence,
+  lastMerged,
   moneyBlockedReason,
   planWikiUrl,
   LEDGER_REBUILD_MARKER,
@@ -119,6 +120,63 @@ describe("the readonly flag", () => {
     } finally {
       __setReadonlyWikiRootsForTest();
       __setWikiReadonlyForTest();
+    }
+  });
+});
+
+describe("standing still", () => {
+  const pr = (mergedAt: string | null, over: Record<string, unknown> = {}) => ({ prNumber: 7, url: "https://example.test/7", state: "merged", mergedAt, ...over });
+  const row = (prs: unknown) => ({ slug: "board-c", prs }) as LedgerPlan;
+
+  test("the last merged day is the newest one, in Oslo", () => {
+    // 23:30 UTC on 14 November is 15 November in Oslo; the ledger's order is not trusted.
+    expect(lastMerged(row([pr("2026-11-14T23:30:00.000Z"), pr("2026-10-01T10:00:00.000Z", { prNumber: 3 })])))
+      .toEqual({ day: "2026-11-15", number: 7, url: "https://example.test/7" });
+    // Summer time: two hours.
+    expect(lastMerged(row([pr("2026-07-01T22:30:00.000Z")]))?.day).toBe("2026-07-02");
+  });
+
+  test("an unconfirmed merge does not count; a merged one with no date makes the day not known", () => {
+    expect(lastMerged(row([pr("2026-11-14T10:00:00Z", { state: "merge-unconfirmed" })]))).toBeNull();
+    expect(lastMerged(row([pr("2026-11-14T10:00:00Z", { state: undefined })]))?.day).toBe("2026-11-14");
+    for (const bad of [null, "", "soon"])
+      expect(lastMerged(row([pr("2026-11-14T10:00:00Z"), pr(bad, { prNumber: 9, url: null })]))).toEqual({ day: null, number: 9, url: null });
+    for (const none of [undefined, null, [], { length: 2 }, [null]]) expect(lastMerged(row(none))).toBeNull();
+    expect(lastMerged(null)).toBeNull();
+  });
+
+  test("the card has the day while the board shows no money", () => {
+    const p = build(source(), ledger({ plans: [row([pr("2026-08-01T10:00:00Z")])] }));
+    expect(p.money.available).toBe(false);
+    const card = p.cards.find((c) => c.slug === "board-c")!;
+    expect(card.ledger).toBeNull();
+    expect(card.lastMerged?.day).toBe("2026-08-01");
+    expect(p.standstill).toEqual({ known: true, reason: null, today: "2026-08-17" });
+  });
+
+  test("today is the Oslo day the board was read on", () => {
+    expect(buildBoardPayload({ source: source(), ledger: ledger(), now: Date.parse("2026-08-17T22:30:00Z") }).standstill.today).toBe("2026-08-18");
+  });
+
+  test("the four cases where the ledger cannot tell, each with its reason; an empty ledger that was built can", async () => {
+    const answer = async (body: unknown) =>
+      fetchPlanLedger({ baseUrl: "http://ledger.test", urlConfigured: true, fetchPlans: async () => {
+        if (body === null) throw new Error("refused");
+        return body as never;
+      } }, NOW);
+    const built = { configured: true, refreshedAt: "2026-08-17T10:00:00Z", plans: [] };
+    const cases: Array<[unknown, string | null]> = [
+      [null, "did not answer"],
+      [{ ...built, refreshError: "boom", plans: LEDGER_ROWS }, "last rebuild failed"],
+      [{ ...built, configured: false }, "no plans directory"],
+      [{ ...built, refreshedAt: null }, "has not built anything yet"],
+      [built, null],
+    ];
+    for (const [body, want] of cases) {
+      const s = build(source(), await answer(body)).standstill;
+      expect(s.known).toBe(want === null);
+      if (want === null) expect(s.reason).toBeNull();
+      else expect(s.reason).toContain(want);
     }
   });
 });

@@ -48,6 +48,7 @@ import { joinPlans, type JoinedPlan } from "./join.ts";
 import type { PlanRecord, PlanSourceResult } from "./source.ts";
 import type { LedgerPlan, LedgerPr, PlanLedgerResult } from "./ledger.ts";
 import { PLANS_WIKI_NAME } from "./source.ts";
+import { todayOslo } from "../utils/date-hash.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../wiki/readonly.ts";
 import {
   ageInDays,
@@ -61,6 +62,8 @@ import {
   type BoardMeters,
   type BoardOrder,
   type BoardPr,
+  type LastMerged,
+  type Standstill,
 } from "./board-client-pure.ts";
 
 /**
@@ -107,6 +110,9 @@ export interface BoardPayload {
   };
   /** Whether the board may show money at all, and why not when it may not. */
   money: { available: boolean; reason: string | null };
+  /** Whether the ledger can say which running plans stand still. Not the same as
+   *  `money`, which is also off when too few plans have a price. */
+  standstill: Standstill;
   /** The write endpoints answer 403, so the client renders one banner with the
    *  controls disabled rather than letting a reader discover the refusal one
    *  click at a time (`board-writes.ts`, `writeCapability`).
@@ -192,6 +198,26 @@ function ledgerFacts(row: LedgerPlan): BoardLedgerFacts {
   };
 }
 
+/**
+ * The newest pull request MERGED on a plan. A row the ledger calls anything but
+ * `merged` (a queued or unconfirmed merge) does not count, as it does not in the
+ * ledger's own `landed`; a row with no state is taken at its word.
+ *
+ * A merged row with no readable date wins over every dated one: it may be the
+ * newest, so the last day is then not known.
+ */
+export function lastMerged(row: LedgerPlan | null): LastMerged | null {
+  let last: { at: number; pr: LedgerPr } | null = null;
+  for (const pr of Array.isArray(row?.prs) ? row.prs : []) {
+    if (!pr) continue;
+    if (pr.state != null && pr.state !== "merged") continue;
+    const at = Date.parse(str(pr.mergedAt) ?? "");
+    if (Number.isNaN(at)) return { day: null, number: num(pr.prNumber), url: str(pr.url) };
+    if (!last || at > last.at) last = { at, pr };
+  }
+  return last && { day: todayOslo(last.at), number: num(last.pr.prNumber), url: str(last.pr.url) };
+}
+
 function poolPublic(pool: PoolStats): PoolPublic {
   return {
     key: pool.key,
@@ -214,11 +240,8 @@ function pricingSummary(pricing: Pricing): BoardPricingSummary {
   };
 }
 
-/**
- * Why the board may not show money — the first reason that applies, in the
- * order a reader would ask about them. Null means "show it".
- */
-export function moneyBlockedReason(ledger: PlanLedgerResult, pricing: Pricing): string | null {
+/** Why no row of this ledger can be trusted, or null. */
+function ledgerBlockedReason(ledger: PlanLedgerResult): string | null {
   if (!ledger.reachable) {
     return `the claude-usage ledger at ${ledger.baseUrl} did not answer`;
   }
@@ -228,6 +251,26 @@ export function moneyBlockedReason(ledger: PlanLedgerResult, pricing: Pricing): 
   if (ledger.ledgerConfigured === false) {
     return `the ledger at ${ledger.baseUrl} has no plans directory configured`;
   }
+  return null;
+}
+
+/** Why the board cannot say which plans stand still, or null when it can. */
+export function standstillBlockedReason(ledger: PlanLedgerResult): string | null {
+  const reason = ledgerBlockedReason(ledger);
+  if (reason) return reason;
+  if (ledger.refreshedAt === null && ledger.plans.length === 0) {
+    return `the ledger at ${ledger.baseUrl} has not built anything yet`;
+  }
+  return null;
+}
+
+/**
+ * Why the board may not show money — the first reason that applies, in the
+ * order a reader would ask about them. Null means "show it".
+ */
+export function moneyBlockedReason(ledger: PlanLedgerResult, pricing: Pricing): string | null {
+  const reason = ledgerBlockedReason(ledger);
+  if (reason) return reason;
   if (pricing.global.n < MIN_FAMILY_SAMPLES) {
     // Names the host like every branch above it: this is the reason a reader is
     // most likely to be reading on the WRONG claude-usage (a fresh one, or a
@@ -305,6 +348,7 @@ function buildCard(
           }
         : null,
     ledger: moneyAvailable && row ? ledgerFacts(row) : null,
+    lastMerged: lastMerged(row),
   };
 }
 
@@ -346,6 +390,7 @@ export function buildBoardPayload(input: BuildBoardInput): BoardPayload {
   const join = joinPlans(source.plans, ledger.plans);
   const reason = moneyBlockedReason(ledger, join.pricing);
   const moneyAvailable = reason === null;
+  const stillReason = standstillBlockedReason(ledger);
 
   const cards = join.plans
     .map((joined) => buildCard(joined, now, moneyAvailable, join.pricing))
@@ -371,6 +416,7 @@ export function buildBoardPayload(input: BuildBoardInput): BoardPayload {
       errors: ledger.errors ?? [],
     },
     money: { available: moneyAvailable, reason },
+    standstill: { known: stillReason === null, reason: stillReason, today: todayOslo(now) },
     // Either mechanism disables the board's writes — see the field's doc.
     readonly: input.readonly ?? (isWikiReadonly() || isReadonlyWikiRoot(source.root)),
     columns: [...BOARD_COLUMNS],

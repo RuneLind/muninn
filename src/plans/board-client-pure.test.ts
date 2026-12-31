@@ -24,6 +24,12 @@ import {
   filterCards,
   formatAge,
   formatUsd,
+  daysBetween,
+  formatDay,
+  inFlightNote,
+  standsStill,
+  stillCardCount,
+  stillLine,
   nudgeRanked,
   rankOf,
   sanitizeOverlay,
@@ -36,6 +42,7 @@ import {
   type BoardColumnKey,
   type BoardOverlay,
   type EffectiveCard,
+  type Standstill,
 } from "./board-client-pure.ts";
 import type { PlanPriority } from "./constants.ts";
 
@@ -63,6 +70,7 @@ function card(over: Partial<BoardCard> & { slug: string }): BoardCard {
     mixedRepos: false,
     estimate: null,
     ledger: null,
+    lastMerged: null,
     ...over,
   };
 }
@@ -151,6 +159,84 @@ describe("a corrupt draft is dropped field by field, never trusted", () => {
     });
     expect(clean.priority).toEqual({ good: "p1" });
     expect(clean.order).toEqual({ proposed: ["a", "b"] });
+  });
+});
+
+describe("standing still", () => {
+  const known: Standstill = { known: true, reason: null, today: "2026-12-31" };
+  const unknown: Standstill = { ...known, known: false, reason: "why" };
+  const running = (over: Partial<BoardCard> = {}) => eff({ slug: "s", planStatus: "in-flight", column: "in-flight", ...over });
+  const merged = (day: string | null) => ({ lastMerged: { day, number: 1, url: null } });
+
+  test("21 calendar days since the last merged pull request is still, 20 is not; a day ahead is not", () => {
+    expect(standsStill(running(merged("2026-12-10")), known)).toBe(true);
+    expect(standsStill(running(merged("2026-12-11")), known)).toBe(false);
+    expect(standsStill(running(merged("2027-01-01")), known)).toBe(false);
+    // Over both changes of the clock: days, not spans of 24 hours.
+    expect(daysBetween("2026-03-28", "2026-03-30")).toBe(2);
+    expect(daysBetween("2026-10-24", "2026-10-26")).toBe(2);
+  });
+
+  test("the merged day wins over the status date, in both directions", () => {
+    expect(standsStill(running({ statusDate: "2026-12-30", ...merged("2026-11-14") }), known)).toBe(true);
+    expect(standsStill(running({ statusDate: "2026-01-01", ...merged("2026-12-30") }), known)).toBe(false);
+  });
+
+  test("no merged pull request counts from the status date; neither is not known", () => {
+    expect(standsStill(running({ statusDate: "2026-12-10" }), known)).toBe(true);
+    expect(standsStill(running({ statusDate: "2026-12-11" }), known)).toBe(false);
+    expect(standsStill(running(), known)).toBeNull();
+    expect(standsStill(running({ statusDate: "2026-99-99" }), known)).toBeNull();
+  });
+
+  test("a merged pull request with no date is not known: the status date does not answer for it", () => {
+    expect(standsStill(running({ statusDate: "2026-01-01", ...merged(null) }), known)).toBeNull();
+  });
+
+  test("only a running plan can stand still, and none does while the ledger cannot tell", () => {
+    for (const planStatus of ["proposed", "ready", "blocked", "shipped", null] as const)
+      expect(standsStill(running({ planStatus, ...merged("2026-01-01") }), known)).toBeNull();
+    expect(standsStill(running(merged("2026-01-01")), unknown)).toBeNull();
+    expect(stillLine(running(merged("2026-01-01")), unknown)).toBeNull();
+    expect(stillCardCount([running(merged("2026-01-01"))], unknown)).toBe(0);
+  });
+
+  test("the line says the fact and the day, with the year only when it is another", () => {
+    expect(stillLine(running(merged("2026-11-14")), known)).toBe("No pull request since 14 November · 47 days");
+    expect(stillLine(running(merged("2025-12-01")), known)).toBe("No pull request since 1 December 2025 · 395 days");
+    expect(stillLine(running({ statusDate: "2026-11-24" }), known)).toBe("No pull request found · status from 24 November");
+    expect(stillLine(running(merged("2026-12-30")), known)).toBeNull();
+    expect(formatDay("2026-01-05", "2027-01-20")).toBe("5 January 2026");
+  });
+
+  test("the note in the In flight box", () => {
+    const still = running(merged("2026-11-14"));
+    const moves = running(merged("2026-12-30"));
+    const open = running();
+    const other = eff({ slug: "p", ...merged("2026-01-01") });
+    expect(inFlightNote([other], known)).toBe("nothing running");
+    expect(inFlightNote([moves, moves, other], known)).toBe("none of them stand still");
+    expect(inFlightNote([still, moves], known)).toBe("1 of them stands still");
+    expect(inFlightNote([still, still, moves], known)).toBe("2 of them stand still");
+    expect(inFlightNote([still, moves, open], known)).toBe("1 of them stands still · 1 not known");
+    expect(inFlightNote([still, moves], unknown)).toBe("not known if any stand still");
+    expect(inFlightNote([still], known)).toBe("it stands still");
+    expect(inFlightNote([moves], known)).toBe("it does not stand still");
+    expect(inFlightNote([still], unknown)).toBe("not known if it stands still");
+  });
+
+  test("the filter keeps the plans that stand still, joins the others and is in the address", () => {
+    const cards = [running({ slug: "a", ...merged("2026-11-14") }), running({ slug: "b", movesYou: 1, ...merged("2026-11-14") }), running({ slug: "c", movesYou: 1, ...merged("2026-12-30") }), eff({ slug: "d" })];
+    const slugs = (f: Partial<typeof EMPTY_FILTERS>) => filterCards(cards, { ...EMPTY_FILTERS, ...f }, known).map((c) => c.slug);
+    expect(slugs({ still: true })).toEqual(["a", "b"]);
+    expect(slugs({ still: true, waiting: true })).toEqual(["b"]);
+    expect(stillCardCount(cards, known)).toBe(2);
+    const view = { ...DEFAULT_VIEW, filters: { ...EMPTY_FILTERS, still: true } };
+    expect(viewStateToQuery(view)).toBe("?still=1");
+    expect(viewStateFromQuery("?still=1").filters.still).toBe(true);
+    expect(viewStateFromQuery("").filters.still).toBe(false);
+    // It is a column every scope shows, so the scope stays the reader's.
+    expect(effectiveScope(view)).toBe("active");
   });
 });
 

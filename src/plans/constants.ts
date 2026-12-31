@@ -13,6 +13,10 @@
 /** Directory inside the wiki holding the plan pages. */
 export const PLANS_DIR = "plans";
 
+/** Where the board counts that it was opened, and the page's name in the body. */
+export const PLANS_OPENED_PATH = "/api/plans/opened";
+export const PLANS_PAGE = "/plans";
+
 /** The queue file, relative to the wiki root. PR 4's writer targets this path. */
 export const QUEUE_REL_PATH = `${PLANS_DIR}/queue.yaml`;
 

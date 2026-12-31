@@ -1,0 +1,48 @@
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { openingCounts, sendOpening } from "./count-opening.ts";
+
+function store(): Pick<Storage, "getItem" | "setItem"> {
+  const kept = new Map<string, string>();
+  return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) };
+}
+const refuses: Pick<Storage, "getItem" | "setItem"> = {
+  getItem: () => { throw new Error("refused"); },
+  setItem: () => { throw new Error("refused"); },
+};
+
+let spy: { mockRestore(): void } | undefined;
+afterEach(() => spy?.mockRestore());
+
+test("an opening counts, but not in a browser a program drives", () => {
+  expect(openingCounts("?repo=muninn", false, store())).toBe(true);
+  expect(openingCounts("", true, store())).toBe(false);
+});
+
+test("count=off is kept for the tab, and for that tab only; another value is not it", () => {
+  const tab = store();
+  expect(openingCounts("?count=off&repo=muninn", false, tab)).toBe(false);
+  expect(openingCounts("?repo=muninn", false, tab)).toBe(false);
+  expect(openingCounts("", false, store())).toBe(true);
+  expect(openingCounts("?count=on", false, store())).toBe(true);
+});
+
+test("a browser that refuses storage still obeys the address and counts the rest", () => {
+  for (const s of [refuses, undefined]) {
+    expect(openingCounts("?count=off", false, s)).toBe(false);
+    expect(openingCounts("", false, s)).toBe(true);
+  }
+});
+
+test("one JSON POST that names the page, and a fetch that throws at once does not get out", () => {
+  // A fetch that fails later is in e2e/plans-still.spec.ts: `bun test` does not
+  // report the unhandled rejection a page would.
+  const sent: Array<[unknown, RequestInit | undefined]> = [];
+  spy = spyOn(globalThis, "fetch").mockImplementation(((u: unknown, i?: RequestInit) => {
+    sent.push([u, i]);
+    throw new Error("at once");
+  }) as never);
+  expect(() => sendOpening("/api/x/opened", "/x")).not.toThrow();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]![0]).toBe("/api/x/opened");
+  expect(sent[0]![1]).toMatchObject({ method: "POST", headers: { "content-type": "application/json" }, body: '{"page":"/x"}' });
+});
