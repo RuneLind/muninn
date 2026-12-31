@@ -67,6 +67,7 @@ const PAGES: Record<string, string> = {
   "sources/harbour.md": source(HARBOUR.id, `The lead of the page. ${LONG}\n\n## First section\n\nMore, and [the winches](winches.md).\n\n${Array.from({ length: 12 }, (_, i) => `## Part ${i}\n\n${LONG}\n`).join("\n")}\n\nBack to [[winches]].\n`),
   "sources/winches.md": source(WINCH.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/shows-one.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
+  "sources/two-videos.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${WINCH.id}/5.jpg)\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
   "concepts/quotes.md": `---\ntitle: Quotes\ntype: concept\n---\n\nLead.\n\n![The harbour crane](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\nAfter it.\n\n- One ![Slide at 00:33:19](/api/frames/youtube/${HARBOUR.id}/1999.jpg)\n\n![Elsewhere](https://pictures.example/a.jpg)\n\n## First section\n\nText.\n`,
   "sources/ropes.md": source(ROPES.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/no-slides.md": source("nothingKept", "Text.\n\n## First section\n\nText.\n"),
@@ -2221,18 +2222,71 @@ test.describe("in the find box", () => {
   });
 
   test("an address with a slide opens it on a page with a row and on one that shows a slide itself; a slide that is not there opens nothing", async ({ page }) => {
-    for (const file of ["sources/harbour.md", "sources/shows-one.md"]) {
+    for (const file of ["sources/harbour.md", "sources/shows-one.md", "sources/two-videos.md"]) {
       await page.goto(`${wikiPage(file)}&slide=1260`);
       await expect(heading(page), file).toHaveText("The crane at quay 1");
       expect(page.url()).not.toContain("slide=");
       await page.goto("about:blank");
     }
-    for (const where of [`${wikiPage("sources/harbour.md")}&slide=61`, `${wikiPage("sources/harbour.md")}&slide=x`, `${wikiPage("sources/no-slides.md")}&slide=60`]) {
+    for (const where of [`${wikiPage("sources/harbour.md")}&slide=61`, `${wikiPage("sources/harbour.md")}&slide=x`, `${wikiPage("sources/shows-one.md")}&slide=61`, `${wikiPage("concepts/quotes.md")}&slide=60`, `${wikiPage("sources/no-slides.md")}&slide=60`]) {
       await page.goto(where);
       await expect(firstSection(page)).toBeVisible();
       await page.waitForTimeout(200);
       await expect(viewer(page), where).toHaveCount(0);
     }
+  });
+
+  test("a slide whose page never came is forgotten: after the start page, after another page, and after an error", async ({ page }) => {
+    const list = (relPath: string) => page.locator(`#wikiList [data-relpath="${relPath}"], .wiki-sidebar [data-relpath="${relPath}"]`).first();
+    for (const how of ["the start page", "another page", "an error"]) {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await page.goto(`${BASE}/wiki?wiki=slidebot`);
+      await list("concepts/hub.md").click();
+      await expect(firstSection(page)).toBeVisible();
+      let asked = 0, go = () => {};
+      const wait = new Promise<void>((r) => (go = r));
+      await page.route("**/api/wiki/page?*harbour*", async (r) => {
+        if (asked++) return r.continue();
+        if (how === "an error") return r.fulfill({ status: 500, json: { error: "no" } });
+        await wait;
+        await r.continue().catch(() => {});
+      });
+      await page.keyboard.press("ControlOrMeta+k");
+      await field(page).fill("crane");
+      await slides(page).first().click();
+      await expect.poll(() => asked, how).toBe(1);
+      if (how === "the start page") await page.goBack();
+      else if (how === "another page") await list("sources/two-videos.md").click();
+      else await expect(page.locator("#articleWrap")).toContainText("no");
+      await expect(page.locator(".wiki-article").getByText("See https"), how).toHaveCount(0);
+      if (how === "another page") await expect(page).toHaveURL(/two-videos/);
+      await page.waitForTimeout(150);
+      await expect(viewer(page), how).toHaveCount(0);
+      await list("sources/harbour.md").click();
+      await expect(rowOf(page), how).toBeVisible();
+      await page.waitForTimeout(200);
+      await expect(viewer(page), how).toHaveCount(0);
+      go();
+    }
+  });
+
+  test("an address with a slide says so only until it is read: another page first, then Back and a reload open no slide", async ({ page }) => {
+    let asked = 0;
+    await page.route("**/api/wiki/page?*harbour*", (r) => (asked++ ? r.continue() : undefined));
+    await page.goto(`${wikiPage("sources/harbour.md")}&slide=1260`);
+    await expect.poll(() => asked).toBe(1);
+    await page.keyboard.press("ControlOrMeta+k");
+    await field(page).fill("no-slides");
+    await expect(page.locator(".wiki-find-names .wiki-find-row")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/no-slides/);
+    await page.goBack();
+    await expect(rowOf(page)).toBeVisible();
+    expect(page.url()).not.toContain("slide=");
+    await page.reload();
+    await expect(rowOf(page)).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(viewer(page)).toHaveCount(0);
   });
 
   test("on a phone a slide has its picture beside the words, and nothing runs out of the box", async ({ browser }) => {

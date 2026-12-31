@@ -55,11 +55,13 @@ export interface SlideVideoFacts {
   slides: VideoSlide[];
 }
 
-/** The slides a page about a video shows in its row. */
+/** The slides of the video a page is about. */
 export interface PageSlides {
   src: FrameSourceName;
   id: string;
   seconds: number[];
+  /** The page quotes one of them itself, so it has no row of them. */
+  inText?: true;
 }
 
 export interface SavedDocument {
@@ -84,12 +86,13 @@ export async function keptSlides(source: FrameSource, id: string, root: string):
   return folder?.isDirectory() ? slideSeconds(dir).catch(() => []) : [];
 }
 
-/** The slides for the row on a page whose own address is a video's, or null: also when the page quotes such a slide itself. */
+/** The slides of the video whose address is the page's own, or null. */
 export async function pageSlides(url: string | undefined, markdown: string, root: string): Promise<PageSlides | null> {
   const video = savedVideo(url ?? "");
   if (!video) return null;
   const seconds = await keptSlides(video.source, video.id, root);
-  return seconds.length > 0 && referencedFrameSeconds(markdown, video.source, video.id).length === 0 ? { src: video.source.name, id: video.id, seconds } : null;
+  if (!seconds.length) return null;
+  return { src: video.source.name, id: video.id, seconds, ...(referencedFrameSeconds(markdown, video.source, video.id).length > 0 && { inText: true as const }) };
 }
 
 /** Null when no slides are kept of it. The caller has checked the id. */

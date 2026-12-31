@@ -428,7 +428,7 @@ const LENS_PARAM = "lens";
  *  with `replaceState`, so a reload shows the stored choice. It never changes
  *  the stored choice. */
 let pendingUrlLens!: string | null;
-/** The slide to open with the page at `relPath`, until a page has come (`takePendingSlide`). */
+/** The slide to open with the page at `relPath`, until something has been shown (`takePendingSlide`). */
 let pendingSlide: { relPath: string; second: number } | null = null;
 /** The lens of the view an in-place reload replaces ({@link reloadPageInPlace}),
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
@@ -2132,12 +2132,6 @@ function takePendingSlide(meta: WikiPageDetail["meta"] | null, slides?: WikiPage
   const asked = pendingSlide;
   if (!asked) return;
   pendingSlide = null;
-  const u = new URL(location.href);
-  // Taken out before the slide opens: the slide's own step in the history has the page's address, and a reload has that step.
-  if (u.searchParams.has(SLIDE_PARAM)) {
-    u.searchParams.delete(SLIDE_PARAM);
-    history.replaceState(history.state, "", u);
-  }
   if (meta && meta.relPath === asked.relPath) openPageSlide(document.getElementById("articleWrap")!, slides, meta.title, asked.second);
 }
 
@@ -2751,6 +2745,7 @@ function leaveView(kind: PaneViewKind, relPath: string | null): void {
   navInFlight = false; // no page navigation is in flight now
   if (kind !== "start") setAtlasFull(false); // the start view sets it per tab
   consumeUrlLens(); // a `?lens=` is spent by the first view that renders
+  takePendingSlide(null); // and so is a slide
   setCurrentName(null);
   setCurrentRelPath(relPath);
   currentPageHash = null;
@@ -2889,6 +2884,12 @@ export function boot(): { dispose(): void } {
   const asked = new URLSearchParams(location.search), slide = asked.get(SLIDE_PARAM) ?? "";
   pendingUrlLens = asked.get(LENS_PARAM);
   if (/^\d+$/.test(slide)) pendingSlide = { relPath: asked.get("relPath") ?? "", second: Number(slide) };
+  // Taken out at once: Back to this address, or a reload under the open slide, would open it again.
+  if (asked.has(SLIDE_PARAM)) {
+    const u = new URL(location.href);
+    u.searchParams.delete(SLIDE_PARAM);
+    history.replaceState(history.state, "", u);
+  }
   WIKI = readActiveWikiName();
   WIKI_ROOT = readActiveWikiRoot();
   FIND_SELF_WIKI = readFindSelfWiki();
