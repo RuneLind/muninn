@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commonOn, slideName, wordsOf } from "./slide-name.ts";
+import { commonOn, describedName, slideName, wordsOf } from "./slide-name.ts";
 import { buildSlideIndex, indexSlide } from "./slide-search.ts";
 import type { SlideLine } from "./slide-text.ts";
 
@@ -14,6 +14,36 @@ const body = [500, 550, 600, 650, 700].map((top) => line("ropes and winches", to
 const headline = (text: string) => slideName([line(text, 100, 50), ...body], known);
 /** A slide of so many lines in one size. With five or fewer the upper one is its headline. */
 const inOneSize = (lines: number) => [line("Loading the crane", 100, 34), ...Array.from({ length: lines - 1 }, (_, i) => line("ropes and winches", 500 + i * 60, 34))];
+
+describe("a description as a name", () => {
+  test.each([
+    ["ropes used by each crane", "Ropes used by each crane"],
+    ["today's cranes — and winches", "Today's cranes — and winches"],
+    ["ørnen's harbour", "Ørnen's harbour"],
+    ["iPhone in the crane", "iPhone in the crane"],
+    ["crane.ts with its loop", "crane.ts with its loop"],
+    ["load_crane and its test", "load_crane and its test"],
+    ["$40 for each crane", "$40 for each crane"],
+    ["before/after cranes", "Before/after cranes"],
+    ["crane-2 at night", "crane-2 at night"],
+    ["crane(rope) and its test", "crane(rope) and its test"],
+    ["cranes", "Cranes"],
+    ["", ""],
+  ])("%p is %p", (about, name) => expect(describedName(about)).toBe(name));
+
+  test("a long one is cut after a word, within a hundred characters", () => {
+    const long = (n: number) => `Crane ${"x".repeat(n - 6)}`;
+    expect(describedName(long(100))).toBe(long(100));
+    expect(describedName(`${long(99)} winch`)).toBe(`${long(99)}…`);
+    expect(describedName(`${long(98)} winch`)).toBe(`${long(98)}…`);
+    expect(describedName(`${long(97)}, winch`)).toBe(`${long(97)}…`);
+    expect(describedName("X".repeat(120))).toBe(`${"X".repeat(99)}…`);
+    // A name of one word says nothing, so a long word near the start is cut itself, and never inside a sign.
+    expect(describedName(`Crane ${"x".repeat(43)} ${"y".repeat(80)}`)).toBe(`Crane ${"x".repeat(43)} ${"y".repeat(49)}…`);
+    expect(describedName(`Crane ${"x".repeat(44)} ${"y".repeat(80)}`)).toBe(`Crane ${"x".repeat(44)}…`);
+    expect(describedName(`${"X".repeat(98)}🚢 and more`)).toBe(`${"X".repeat(98)}…`);
+  });
+});
 
 describe("a line that reads as a headline", () => {
   test.each([

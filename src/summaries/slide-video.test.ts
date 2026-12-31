@@ -177,6 +177,14 @@ describe("one video", () => {
     expect(asked).toEqual(["ships/Cranes.md"]);
   });
 
+  test("a slide without a headline is called what it was said to show, also when the search's index does not answer", async () => {
+    const framesRoot = frames(`youtube/${ID}/700.jpg`, `youtube/${ID}/65.jpg`);
+    writeFileSync(join(framesRoot, "youtube", ID, "about.json"), JSON.stringify({ v: 1, slides: { 65: { kind: "chart", about: "ropes for each crane" }, 700: { kind: "code", about: "a loop" } } }));
+    const names = async (deps: Partial<SlideVideoDeps> = {}) => (await setup({ framesRoot, ...deps }).load())!.slides.map((slide) => slide.name);
+    expect(await names()).toEqual(["Zorble lifts", "A loop"]);
+    expect(await names({ slideIndex: () => Promise.reject(new Error("no index")) })).toEqual(["Ropes for each crane", "A loop"]);
+  });
+
   test("a word is known from the video's own document or its title, and not without them", async () => {
     const { load } = setup({ document: async () => ({}) });
     expect((await load())!.slides[0]).toEqual({ second: 65, name: "", said: null, section: null });
