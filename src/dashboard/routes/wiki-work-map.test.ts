@@ -414,6 +414,9 @@ describe("GET /api/wiki/efforts (rail tabs slice 5)", () => {
   });
 });
 
+/** A readable map of a wiki that has efforts and no themes. */
+const EFFORTS = { version: 1, wiki: "garden", runAtMs: NOW, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] };
+
 describe("GET /api/wiki/theme-facts", () => {
   const VIDEO = "aaaaaaaaaaa";
   const SAID = "Harbour kites need a steady wind more than they need a long tail.";
@@ -432,6 +435,8 @@ describe("GET /api/wiki/theme-facts", () => {
     const framesRoot = testTempDirSync(path.join(tmpdir(), "theme-route-frames-"));
     mkdirSync(path.join(framesRoot, "youtube", VIDEO), { recursive: true });
     for (const second of [7, 30]) writeFileSync(path.join(framesRoot, "youtube", VIDEO, `${second}.jpg`), "picture");
+    // Text on the later of the two only.
+    writeFileSync(path.join(framesRoot, "youtube", VIDEO, "text.json"), JSON.stringify({ v: 1, slides: { 30: { bytes: 7, lines: [["A steady wind", 10, 10, 600, 40]] } } }));
     const app = new Hono<{ Variables: { role: string } }>();
     if (role) app.use(async (c, next) => (c.set("role", role), next()));
     const deps = { now: () => NOW, registry: () => [{ name: "garden", root, source: "extra" }], readText: (abs: string) => Bun.file(abs).text().catch(() => null) } as unknown as WorkMapRunDeps;
@@ -448,7 +453,7 @@ describe("GET /api/wiki/theme-facts", () => {
     expect(await res.json()).toEqual({
       sources: [
         { relPath: "sources/declares.md", found: SAID, from: "verdict" },
-        { relPath: "sources/one.md", found: SAID, from: "verdict", slides: { src: "youtube", id: VIDEO, seconds: [7, 30], best: 7 } },
+        { relPath: "sources/one.md", found: SAID, from: "verdict", slides: { src: "youtube", id: VIDEO, seconds: [7, 30], best: 30 } },
         { relPath: "sources/two.md", found: SAID, from: "verdict" },
       ],
       standIns: 0,
@@ -461,10 +466,23 @@ describe("GET /api/wiki/theme-facts", () => {
     expect(await slides("user")).toBe(0);
   });
 
-  test("400 without a wiki or an id; 404 for an unknown wiki, theme, retired theme or another kind of map", async () => {
+  test("without an id, a picture for each theme: only for the role whose page shows slides", async () => {
+    const ask = async (role?: string) => {
+      const res = await themes(role)("wiki=garden");
+      return [res.status, await res.json()];
+    };
+    const pictures = { kites: { src: "youtube", id: VIDEO, second: 30 } };
+    expect(await ask()).toEqual([200, { pictures }]);
+    expect(await ask("admin")).toEqual([200, { pictures }]);
+    expect(await ask("user")).toEqual([200, { pictures: {} }]);
+  });
+
+  test("400 without a wiki or with an empty id; 404 for an unknown wiki, theme, retired theme or another kind of map", async () => {
     const ask = themes();
     const status = async (query: string) => (await ask(query)).status;
-    expect([await status("id=kites"), await status("wiki=garden"), await status("wiki=garden&id=")]).toEqual([400, 400, 400]);
+    expect([await status("id=kites"), await status(""), await status("wiki=garden&id=")]).toEqual([400, 400, 400]);
+    expect(await status("wiki=nowhere")).toBe(404);
+    expect((await themes(undefined, EFFORTS)("wiki=garden")).status).toBe(404);
     expect([await status("wiki=nowhere&id=kites"), await status("wiki=garden&id=sails"), await status("wiki=garden&id=old")]).toEqual([404, 404, 404]);
     expect((await themes(undefined, { version: 1 })("wiki=garden&id=kites")).status).toBe(404);
   });
@@ -479,6 +497,19 @@ describe("GET /api/wiki/theme-facts", () => {
     const lines = logged.split("\n").filter((l) => l.startsWith("The page of theme"));
     expect(lines).toEqual(["The page of theme kites in garden was opened {"]);
     expect(logged).toContain('wiki: "garden"');
+    expect(logged).not.toContain("role");
+  });
+
+  test("one log line for the first time the start page is shown, with the wiki and not the reader, none for a later question", async () => {
+    const logged = await loggedOn("default", async () => {
+      for (const role of ["admin", "user"]) {
+        const ask = themes(role);
+        await ask("wiki=garden");
+        await ask("wiki=garden&again=1");
+      }
+      await themes("admin", EFFORTS)("wiki=garden");
+    });
+    expect(logged.split("\n").filter((l) => l.includes("opened"))).toEqual(Array(2).fill("The start page of the themes wiki garden was opened {"));
     expect(logged).not.toContain("role");
   });
 });

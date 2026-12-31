@@ -9,6 +9,7 @@
 import type { SourceFact } from "../../../wiki/work-map/theme-facts.ts";
 import { slidePicture } from "./slide-picture.ts";
 import { openSlides } from "./slide-viewer.ts";
+import { holdPlace } from "./wiki-hold-place.ts";
 import { localStore, sessionStore } from "./wiki-local-store.ts";
 import { openedSources, type ThemeOpened } from "./wiki-theme-seen.ts";
 import { notCameText, shotHtml, type SourcesState, type WeeksBack } from "./wiki-theme-sources.ts";
@@ -204,40 +205,19 @@ function shotOf(mine: Opening, relPath: string, html: string): HTMLElement {
 
 const slideIn = ({ dataset: { src = "", id = "", second = "", title = "" } }: HTMLElement) => ({ src, id, second: Number(second), title });
 
-/** What the reader is most likely looking at: the row or control that is pressed or has the focus, else the page's end when the pane is scrolled to it,
- *  else the first title or section that is not above the pane's edge. */
-function lookedAt(wrap: HTMLElement): Element | null {
-  const { top, bottom } = wrap.getBoundingClientRect();
-  const inView = (el: Element) => el.getBoundingClientRect().bottom > top && el.getBoundingClientRect().top < bottom;
-  const used = [wrap.querySelector("[data-focus-key]:active"), document.activeElement].find((el) => el && el !== wrap && wrap.contains(el) && inView(el));
-  // The row and not its slide, which the facts may take away.
-  if (used) return used.closest(".wiki-tf-row") ?? used;
-  const parts = [...wrap.querySelectorAll(".wiki-theme > :not(.wiki-tf), .wiki-tf-head, .wiki-tf-name")];
-  const atEnd = wrap.scrollTop > 0 && wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1;
-  return (atEnd ? parts.at(-1) : parts.find(inView)) ?? null;
-}
-
 /** Puts the facts in, and what the reader looks at stays where it is on the screen. */
 function fillHolding(wrap: HTMLElement): void {
   const page = wrap.querySelector<HTMLElement>(".wiki-theme");
   const sources = page?.querySelector<HTMLElement>(".wiki-tf");
   if (!page || !sources) return;
-  const held = lookedAt(wrap);
-  const at = held?.getBoundingClientRect().top ?? 0;
-  fill(wrap);
-  page.style.paddingBottom = sources.style.paddingTop = "";
-  if (!held) return;
-  const moved = () => held.getBoundingClientRect().top - at;
-  const back = () => {
-    if (moved()) wrap.scrollTop += moved();
-  };
-  back();
-  // The rows took less than their room, and the pane cannot scroll that far: the rest of it goes where it shows least.
-  const rest = moved();
-  if (Math.abs(rest) <= 1) return;
-  if (rest > 0) page.style.paddingBottom = `${rest}px`;
-  else sources.style.paddingTop = `${-rest}px`;
-  back();
+  holdPlace(wrap, () => fill(wrap), {
+    pressed: "[data-focus-key]:active",
+    parts: ".wiki-theme > :not(.wiki-tf), .wiki-tf-head, .wiki-tf-name",
+    // The row and not its slide, which the facts may take away.
+    partOf: (used) => used.closest(".wiki-tf-row") ?? used,
+    above: (px) => (sources.style.paddingTop = px),
+    below: (px) => (page.style.paddingBottom = px),
+  });
 }
 
 /** Remembers the first control in sight, and returns what puts it back where it stood after a repaint made the page above it taller or lower. */

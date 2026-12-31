@@ -29,6 +29,10 @@
  *    and how many show their opening because the saved summary did not come.
  *    A page that is open and asks again says `again=1`, so that one opening is
  *    one log line. Reads only.
+ *    Without `id` it answers with a picture for each theme, or null for a theme
+ *    that has none (`work-map/theme-pictures.ts`), for the card on the start
+ *    page; a viewer who may not see slides gets none. `again=1` as above: an
+ *    opening is the first time the start page is shown after the browser loads.
  *  - `GET /api/wiki/areas?wiki=` serves an `areas` map (plan
  *    `muninn-fag-wiki-areas`, P3) and one field more, `withoutMe`: the name in
  *    `WIKI_ANSWER_OWNER` with its `(IDENT)` stripped, computed here so no name
@@ -63,6 +67,8 @@ import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
 import { joinWorkMap } from "../../wiki/work-map/join.ts";
 import { createSourceFacts, sourceFactsDeps, type SourceFactsDeps } from "../../wiki/work-map/theme-facts.ts";
+import { themesInOrder } from "../../wiki/work-map/theme-order.ts";
+import { createThemePictures } from "../../wiki/work-map/theme-pictures.ts";
 import { WORK_MAP_FILE } from "../../wiki/work-map/write.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
 import { getWikiIndex } from "../../wiki/store.ts";
@@ -98,22 +104,33 @@ export function registerWikiWorkMapRoutes(
   { facts = sourceFactsDeps(config.knowledgeApiUrl), framesRoot = framesRootDir() }: { facts?: SourceFactsDeps; framesRoot?: string } = {},
 ): void {
   const sourceFacts = createSourceFacts(facts);
+  const themePictures = createThemePictures();
   const tools = wikiToolsRegistered(config.profile ?? resolveServingProfile());
 
   app.get("/api/wiki/theme-facts", async (c) => {
     const deps = depsFor();
     const id = c.req.query("id")?.trim();
-    if (!c.req.query("wiki")?.trim() || !id) return c.json({ error: "wiki and id are required" }, 400);
+    if (!c.req.query("wiki")?.trim() || id === "") return c.json({ error: "wiki is required, and an id is not empty" }, 400);
     const entry = resolve(c, deps);
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
     const stored = text === null ? null : readMapFile(text);
+    const slidesRoot = slidesShown(c, tools) ? framesRoot : null;
+    const opened = c.req.query("again") !== "1";
+    if (id === undefined) {
+      if (!stored || stored.kind !== "themes") return c.json({ error: "this wiki has no themes" }, 404);
+      if (opened) log.info("The start page of the themes wiki {wiki} was opened", { wiki: entry.name });
+      if (slidesRoot === null) return c.json({ pictures: {} });
+      const { efforts } = joinWorkMap(stored.map, (await getWikiIndex({ root: entry.root }))?.pages ?? [], deps.now());
+      const { moving, fading, life } = themesInOrder(efforts, stored.map.runAtMs);
+      return c.json({ pictures: await themePictures([...moving, ...fading, ...life], slidesRoot) });
+    }
     const index = stored?.kind === "themes" && stored.map.efforts.some((e) => e.id === id) ? await getWikiIndex({ root: entry.root }) : null;
     // Joined as the reader joins it: a page can name its theme itself.
     const theme = index && stored?.kind === "themes" ? joinWorkMap(stored.map, index.pages, deps.now()).efforts.find((e) => e.id === id) : null;
     if (!theme) return c.json({ error: "no such theme in this wiki" }, 404);
-    if (c.req.query("again") !== "1") log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
-    return c.json(await sourceFacts(entry, theme.pages.map((p) => p.page), slidesShown(c, tools) ? framesRoot : null));
+    if (opened) log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
+    return c.json(await sourceFacts(entry, theme.pages.map((p) => p.page), slidesRoot));
   });
 
   app.get("/api/wiki/work-map", async (c) => {

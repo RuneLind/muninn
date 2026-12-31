@@ -727,21 +727,73 @@ describe("What you're following (a themes map, theme map P2)", () => {
   test("Connected lists each pair once, A ↔ B: why, with the first end's why", () => {
     const html = themeCard();
     const conns = [...html.matchAll(/data-wm-conn="([^"]+)"/g)].map((m) => m[1]);
-    // Lane order deals the rows: gamma (New) first, its one pair stored on beta's end.
+    expect(html).toContain('data-wm-lane="connected"><summary class="wiki-wm-lane-title">Connected <span class="wiki-wm-count">2</span></summary>');
+    // The card's order deals the rows: gamma (new) first, its one pair stored on beta's end.
     expect(conns).toEqual(["beta|gamma", "alpha|beta"]);
     expect(html).toContain("Both lean on Hub X.");
     expect(html).not.toContain("The other end");
     expect(html).toMatch(/data-effort-link="alpha" data-wm-conn-link>Theme alpha<\/a> <span class="wiki-wm-conn-arrow"[^>]*>↔<\/span> <a [^>]*data-effort-link="beta" data-wm-conn-link>Theme beta<\/a><span class="wiki-wm-conn-why">: Both lean on Hub X\.<\/span>/);
   });
 
-  test("lanes New, Rising, Steady, Fading in that order, Fading closed; Life follows the AI lanes", () => {
-    const html = themeCard();
-    const lanes = [...html.matchAll(/<details class="wiki-wm-lane[^"]*" data-wm-lane="([a-z]+)"( open)?>/g)].map((m) => `${m[1]}${m[2] ? "+" : ""}`);
-    expect(lanes).toEqual(["new+", "rising+", "steady+", "fading", "life+"]);
-    const life = html.slice(html.indexOf('data-wm-lane="life"'));
-    expect(life).toContain(">Life <span");
-    expect(life).toContain('data-effort-id="life-one"');
-    expect(html.indexOf('data-effort-id="life-one"')).toBeGreaterThan(html.indexOf('data-effort-id="delta"'));
+  /** The card's parts in order: each section title, theme and fold (`+` when open), and the coverage line. */
+  const parts = (html: string) =>
+    [...html.matchAll(/<div class="wiki-wm-section-title">([^<]+)|<li class="wiki-wm-effort wiki-wm-theme" data-effort-id="([^"]+)|<details class="wiki-wm-lane[^"]*" data-wm-lane="([a-z]+)"( open)?|class="(wiki-wm-coverage)/g)].map((m) => m[1]?.trim() ?? m[2] ?? (m[3] ? `${m[3]}${m[4] ? "+" : "-"}` : "coverage"));
+  const mapOf = (...efforts: ReturnType<typeof fixtureTheme>[]) => fixtureThemeMap({ efforts });
+  const moving = (n: number) => Array.from({ length: n }, (_, i) => fixtureTheme(`m${i + 1}`, { trend: { recent: 9 - i, earlier: 1 } }));
+
+  test("the three first themes, Worth a look, the others that move, then Fading closed, Life open and Connected closed", () => {
+    const delta = fixtureTheme("delta", { state: "fading", trend: { recent: 9, earlier: 1 } });
+    const life = fixtureTheme("life-one", { domain: "life", trend: { recent: 9, earlier: 1 }, related: [{ id: "m1", why: "Both." }] });
+    expect(parts(themeCard(mapOf(delta, life, ...moving(5))))).toEqual(["Moving most", "m1", "m2", "m3", "Worth a look", "Also in motion", "m4", "m5", "fading-", "delta", "life+", "life-one", "connected-", "coverage"]);
+  });
+
+  test("with fewer than three moving themes the headings that would stand over nothing are left out", () => {
+    expect(parts(themeCard(mapOf(...moving(2))))).toEqual(["Moving most", "m1", "m2", "Worth a look", "coverage"]);
+    expect(parts(themeCard(mapOf(fixtureTheme("delta", { state: "fading" }))))).toEqual(["Worth a look", "fading-", "delta", "coverage"]);
+  });
+
+  test("a theme has one link to its page, with the box for its picture in it, and says how many sources are new", () => {
+    const of = (html: string) => html.slice(html.indexOf('data-effort-id="m1"'), html.indexOf("</li>", html.indexOf('data-effort-id="m1"')));
+    const some = of(themeCard(mapOf(...moving(1))));
+    expect(some.match(/href="\/wiki\?effort=m1"/g)).toHaveLength(1);
+    expect(some).toContain('data-effort-link="m1"><span class="wiki-th-pic"></span>Theme m1</a>');
+    expect(some).toContain("9 new in two weeks");
+    expect(of(themeCard(mapOf(fixtureTheme("m1", { trend: { recent: 0, earlier: 1 } }))))).not.toContain("in two weeks");
+  });
+
+  test("the fold with a theme's sources holds the newest, and says how many", () => {
+    const pages = Array.from({ length: 8 }, (_, i) => ({ relPath: `sources/m1-${i + 1}.mdx`, title: `Source ${i + 1}`, created: `2026-10-${10 + i}` }));
+    const foldOf = (n: number) => {
+      const map = mapOf(fixtureTheme("m1", { pages: pages.slice(0, n).map((p) => ({ id: p.relPath, role: "source" as const })) }));
+      const html = workCardHtml({ body: { map, organizable: true }, pages, now: T_NOW, done: new Set(), hrefFor: href, refresh: { phase: "idle" } });
+      const fold = html.slice(html.indexOf('<details class="wiki-th-sources" data-wm-lane="sources:m1">'));
+      return [/<summary>([^<]+)/.exec(fold)![1], ...[...fold.slice(0, fold.indexOf("</details>")).matchAll(/>(Source \d)</g)].map((m) => m[1]), /\+\d more/.exec(fold.slice(0, fold.indexOf("</details>")))?.[0]];
+    };
+    expect(foldOf(8)).toEqual(["Newest 6 sources", "Source 8", "Source 7", "Source 6", "Source 5", "Source 4", "Source 3", "+2 more"]);
+    expect(foldOf(1)).toEqual(["Newest source", "Source 1", undefined]);
+  });
+
+  test("an item of Worth a look is a line with a button that says if the rest is open; an item with no more to say has none", () => {
+    const item = (over: object) => ({ title: "Kites drift", kind: "drift" as const, why: "", action: "", pages: [], hubs: [], count: 3, ...over });
+    const needs = [item({ why: "Because.", action: "Do it.", pages: ["sources/beta-1.mdx"], hubs: ["concepts/Hub X.md"] }), item({ title: "Only this" })];
+    const html = (openWhy: string[]) =>
+      workCardHtml({ body: { map: fixtureThemeMap({ needsYou: needs }), organizable: true }, pages: fixtureThemePages(), now: T_NOW, done: new Set(), openWhy: new Set(openWhy), hrefFor: href, refresh: { phase: "idle" } });
+    const shut = html([]);
+    expect(shut).toContain('<button type="button" class="wiki-th-open" data-wm-why="drift|Kites drift" aria-expanded="false" aria-controls="wikiThNeed0">Kites drift</button>');
+    const rest = shut.slice(shut.indexOf('<div id="wikiThNeed0" hidden>'), shut.indexOf('data-wm-need="1"'));
+    for (const part of ["Because.", "Do it.", ">Hub X</a>", ">beta-1</a>"]) expect(rest).toContain(part);
+    expect(shut.match(/class="wiki-th-open"/g)).toHaveLength(1);
+    expect(shut).toContain('<span class="wiki-wm-need-title">Only this</span>');
+    const open = html(["drift|Kites drift"]);
+    expect(open).toContain('aria-expanded="true" aria-controls="wikiThNeed0"');
+    expect(open).toContain('<div id="wikiThNeed0">');
+  });
+
+  test("a page the title names is plain words in the button and a link in the rest", () => {
+    const map = fixtureThemeMap({ needsYou: [{ title: "More on ⟦sources/beta-1.mdx⟧", kind: "gap", why: "", action: "", pages: [], hubs: [], count: 1 }] });
+    const html = themeCard(map);
+    expect(html).toContain('aria-controls="wikiThNeed0">More on beta-1</button>');
+    expect(html.slice(html.indexOf('<div id="wikiThNeed0"'))).toContain('data-relpath="sources/beta-1.mdx">beta-1</a>');
   });
 
   test("each theme carries a weekly strip, its hubs and its sources", () => {
@@ -751,6 +803,25 @@ describe("What you're following (a themes map, theme map P2)", () => {
     expect(alpha).toContain("2 sources · this week");
     expect(alpha).toContain('aria-label="7 sources over the last 3 weeks, this week so far, 1 week may miss days"');
     expect(alpha).toContain('data-relpath="sources/alpha-2.mdx"');
+  });
+
+  // The file is what the card rendered before a themes card got its pictures and folds (7be7fc3e2).
+  test("a work map's card is the same HTML, byte for byte", async () => {
+    const m = map({
+      needsYou: [
+        { title: "Decide ⟦plans/a.mdx⟧", kind: "decision", why: "Because ⟦plans/b.mdx⟧ waits.", action: "Read ⟦plans/a.mdx⟧.", pages: ["plans/a.mdx", "plans/c.mdx"], effort: "alpha" },
+        { title: "Second", kind: "followup", why: "", action: "", pages: ["plans/b.mdx"] },
+        { title: "Done one", kind: "followup", why: "", action: "", pages: [] },
+      ],
+      efforts: [
+        effort("alpha", "active", ["plans/a.mdx"], { oneLine: "About ⟦plans/a.mdx⟧.", next: "Go on.", daily: [{ day: "2026-10-28", commits: 2, sessions: 1 }] }),
+        effort("beta", "cooling", ["plans/b.mdx"], { parent: "alpha" }),
+        effort("gamma", "shipped", ["plans/c.mdx"]),
+      ],
+    });
+    const html = workCardHtml({ body: { map: m, organizable: true }, pages: PAGES, now: NOW, done: new Set([needKey(m.needsYou[2]!)]), openWhy: new Set([needKey(m.needsYou[0]!)]), hrefFor: href, effortHref: (id) => `/wiki?effort=${id}`, refresh: { phase: "idle" } });
+    // The run's time is in the words of the machine's own locale.
+    expect(html.replace(new Date(m.runAtMs).toLocaleString(), "RUN")).toBe(await Bun.file(new URL("./wiki-work-card.fixture.html", import.meta.url)).text());
   });
 
   test("a work map renders unchanged words (no themes branch)", () => {

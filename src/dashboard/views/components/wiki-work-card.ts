@@ -25,6 +25,7 @@ import { osloDay } from "../../../wiki/work-map/ids.ts";
 import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
+import { sourcesNewestFirst, themesInOrder } from "../../../wiki/work-map/theme-order.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
 import type { ChecksNeed, NotCheckedReason, WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
@@ -91,7 +92,7 @@ export interface WorkCardInput<P extends CardPage> {
   now: number;
   /** Needs-you keys marked done for this run. */
   done: ReadonlySet<string>;
-  /** Needs-you keys whose clamped why the reader opened. */
+  /** Needs-you keys whose clamped why the reader opened; on a themes card, the items that are open. */
   openWhy?: ReadonlySet<string>;
   hrefFor(relPath: string): string;
   /** The reader URL of an effort page; absent, effort names render as text. */
@@ -351,6 +352,8 @@ function needsYouHtml<P>(
   hrefFor: (rel: string) => string,
   title: string,
   marks: NeedMarks = () => ({ struck: false, notes: [] }),
+  /** A themes card: one line for each item, and the rest of it behind its title. */
+  folded = false,
 ): string {
   // A theme item also carries `hubs` and the runner's `count`.
   const needs = map.needsYou as readonly { kind: string; title: string; why: string; action: string; pages: string[]; hubs?: string[]; count?: number }[];
@@ -359,27 +362,31 @@ function needsYouHtml<P>(
   const open = needs.map((n, i) => ({ n, i })).filter(({ i }) => !done.has(needKey(raw[i]!)));
   const doneCount = needs.length - open.length;
   const cards = open
-    .map(
-      ({ n, i }) =>
-        `<div class="wiki-wm-need${marks(i).struck ? " gh-done" : ""}" data-wm-need="${i}">` +
-        `<div class="wiki-wm-need-head"><span class="wiki-wm-kind">${esc(n.kind)}</span>` +
-        `<span class="wiki-wm-need-title">${prose(n.title)}</span>` +
-        (n.count !== undefined ? needCountHtml(n.kind, n.count) : "") +
-        `<button class="wiki-wm-done" data-wm-done="${i}" data-wm-key="${esc(needKey(raw[i]!))}" title="Mark done" aria-label="Mark done">✓</button></div>` +
-        (n.why ? whyHtml(i, needKey(raw[i]!), openWhy.has(needKey(raw[i]!)), n.why, prose, byKey) : "") +
+    .map(({ n, i }) => {
+      const key = needKey(raw[i]!);
+      // Pages the item's own prose already links are not repeated. A button's title links none.
+      const linked = citedIn(`${folded ? "" : n.title} ${n.why} ${n.action}`);
+      const pages = folded ? [...new Set([...n.pages.map(normalizeRelPath), ...citedIn(n.title)])] : n.pages;
+      const rest =
+        (!n.why ? "" : folded ? `<div class="wiki-wm-why">${prose(n.why)}</div>` : whyHtml(i, key, openWhy.has(key), n.why, prose, byKey)) +
         (n.action ? `<div class="wiki-wm-action">${prose(n.action)}</div>` : "") +
         marks(i)
           .notes.map((note) => `<div class="wiki-wm-ghnote ${note.tone}">${esc(note.text)}</div>`)
           .join("") +
         (n.hubs?.length ? hubsHtml(n.hubs, byKey, hrefFor) : "") +
-        // Pages the item's own prose already links are not repeated.
-        pagesHtml(
-          n.pages.filter((r) => !citedIn(`${n.title} ${n.why} ${n.action}`).has(normalizeRelPath(r))),
-          byKey,
-          hrefFor,
-        ) +
-        "</div>",
-    )
+        pagesHtml(pages.filter((r) => !linked.has(normalizeRelPath(r))), byKey, hrefFor);
+      const isOpen = openWhy.has(key);
+      const fold = folded && rest !== "";
+      return (
+        `<div class="wiki-wm-need${marks(i).struck ? " gh-done" : ""}" data-wm-need="${i}">` +
+        `<div class="wiki-wm-need-head"><span class="wiki-wm-kind">${esc(n.kind)}</span>` +
+        `<span class="wiki-wm-need-title">${fold ? `<button type="button" class="wiki-th-open" data-wm-why="${esc(key)}" aria-expanded="${isOpen}" aria-controls="wikiThNeed${i}">${esc(proseText(n.title, byKey))}</button>` : prose(n.title)}</span>` +
+        (n.count !== undefined ? needCountHtml(n.kind, n.count) : "") +
+        `<button class="wiki-wm-done" data-wm-done="${i}" data-wm-key="${esc(key)}" title="Mark done" aria-label="Mark done">✓</button></div>` +
+        (fold ? `<div id="wikiThNeed${i}"${isOpen ? "" : " hidden"}>${rest}</div>` : rest) +
+        "</div>"
+      );
+    })
     .join("");
   return (
     `<div class="wiki-wm-section"><div class="wiki-wm-section-title">${esc(title)}` +
@@ -915,14 +922,8 @@ function healthStripHtml<P extends CardPage>(
 }
 
 // ── What you're following (a themes map, plan muninn-wiki-theme-map P2) ──
-/** The themes card's lanes, by the runner's trend state. Fading starts closed,
- *  as a work map's Cooling, Quiet and Shipped columns do. */
-export const THEME_MAP_LANES = [
-  { id: "new", label: "New", states: ["new"], open: true },
-  { id: "rising", label: "Rising", states: ["rising"], open: true },
-  { id: "steady", label: "Steady", states: ["steady"], open: true },
-  { id: "fading", label: "Fading", states: ["fading"], open: false },
-] as const;
+/** Themes under «Moving most»; the first has a large picture. */
+export const THEME_LEADS = 3;
 /** Weeks a theme's strip shows, oldest first. */
 export const THEME_STRIP_WEEKS = 8;
 /** Hub chips shown before `+N more`. */
@@ -932,10 +933,10 @@ export const THEME_CONNECTIONS_SHOWN = 6;
 
 /** The card's Connected row: each pair of listed themes once (a connection is
  *  stored on both ends), left end the earlier theme that stores it, with its
- *  why. `themes` come in the card's lane order. Rows are picked greedily so a
+ *  why. `themes` come in the card's order. Rows are picked greedily so a
  *  hub no longer fills every row: each next row is the remaining pair whose
  *  busier end is in the fewest rows so far, then the fewest rows over both
- *  ends, then the earliest pair in lane order. Greedy, not optimal: on some
+ *  ends, then the earliest pair in that order. Greedy, not optimal: on some
  *  graphs a theme lands in one row more than the best pick allows (t0 linked
  *  to t1–t4 and t1 to t2–t4 puts t0 in 4 rows; 3 is possible). */
 export function themeConnections<T extends { id: string; related: readonly { id: string; why: string }[] }>(
@@ -1040,7 +1041,7 @@ export function weeklyStripHtml(weekly: readonly ThemeWeek[], runAtMs?: number, 
   return `<div class="wiki-wm-weeks" role="img" aria-label="${esc(aria)}">${more}${bars}</div>`;
 }
 
-function themeHtml<P>(
+function themeHtml<P extends CardPage>(
   e: JoinedTheme<P>,
   now: number,
   prose: (s: string) => string,
@@ -1052,36 +1053,32 @@ function themeHtml<P>(
   const active = themeActiveLabel(lastActiveDays(e, now));
   const n = e.pages.length;
   return (
-    `<li class="wiki-wm-effort wiki-wm-theme" data-effort-id="${esc(e.id)}">` +
+    `<li class="wiki-wm-effort wiki-wm-theme" data-effort-id="${esc(e.id)}"><div class="wiki-th-text">` +
     '<div class="wiki-wm-effort-head">' +
     (effortHref
-      ? `<a class="wiki-wm-effort-name" href="${esc(effortHref(e.id))}" data-effort-link="${esc(e.id)}">${esc(e.name)}</a>`
+      ? // The box for the theme's picture (`wiki-theme-pictures.ts`) is part of its link, so the two are one stop.
+        `<a class="wiki-wm-effort-name" href="${esc(effortHref(e.id))}" data-effort-link="${esc(e.id)}"><span class="wiki-th-pic"></span>${esc(e.name)}</a>`
       : `<span class="wiki-wm-effort-name">${esc(e.name)}</span>`) +
+    '</div><div class="wiki-th-meta">' +
     `<span class="wiki-wm-state wm-state-${esc(e.state)}">${esc(e.state)}</span>` +
+    (e.trend.recent > 0 ? `<b class="wiki-th-recent">${e.trend.recent} new in two weeks</b>` : "") +
     `<span class="wiki-wm-active">${esc(`${n} source${n === 1 ? "" : "s"}`)}${active ? esc(` · ${active}`) : ""}</span>` +
     "</div>" +
     (e.oneLine ? `<div class="wiki-wm-oneline">${prose(e.oneLine)}</div>` : "") +
     weeklyStripHtml(e.weekly, runAtMs, now) +
     hubsHtml(e.hubs, byKey, hrefFor) +
-    pagesHtml(
-      e.pages.map((p) => p.id),
-      byKey,
-      hrefFor,
-    ) +
-    "</li>"
+    (n
+      ? // A fold of the card like a lane: what the reader opened stays open through a repaint.
+        `<details class="wiki-th-sources" data-wm-lane="sources:${esc(e.id)}"><summary>${n === 1 ? "Newest source" : `Newest ${Math.min(n, EFFORT_PAGES_SHOWN)} sources`}</summary>` +
+        pagesHtml(sourcesNewestFirst(e.pages).map((p) => p.id), byKey, hrefFor) +
+        "</details>"
+      : "") +
+    "</div></li>"
   );
 }
 
-/** A theme's place in the card's lane order: New, Rising, Steady, Fading, then Life. */
-function themeLaneRank(e: { state: string; domain?: string }): number {
-  if (e.domain === "life") return THEME_MAP_LANES.length;
-  const i = THEME_MAP_LANES.findIndex((l) => (l.states as readonly string[]).includes(e.state));
-  return i < 0 ? THEME_MAP_LANES.length : i;
-}
-
 function connectedHtml<P>(themes: readonly JoinedTheme<P>[], prose: (s: string) => string, effortHref?: (id: string) => string): string {
-  // Stable sort: map order within a lane.
-  const pairs = themeConnections([...themes].sort((x, y) => themeLaneRank(x) - themeLaneRank(y)));
+  const pairs = themeConnections(themes);
   if (!pairs.length) return "";
   const name = (t: JoinedTheme<P>) =>
     effortHref
@@ -1091,7 +1088,8 @@ function connectedHtml<P>(themes: readonly JoinedTheme<P>[], prose: (s: string) 
   const shown = pairs.slice(0, THEME_CONNECTIONS_SHOWN);
   const more = pairs.length - shown.length;
   return (
-    '<div class="wiki-wm-section wiki-wm-connected"><div class="wiki-wm-section-title">Connected</div><ul class="wiki-wm-conns">' +
+    '<details class="wiki-wm-lane wiki-wm-connected" data-wm-lane="connected">' +
+    `<summary class="wiki-wm-lane-title">Connected <span class="wiki-wm-count">${pairs.length}</span></summary><ul class="wiki-wm-conns">` +
     shown
       .map(
         ({ a, b, why }) =>
@@ -1102,7 +1100,7 @@ function connectedHtml<P>(themes: readonly JoinedTheme<P>[], prose: (s: string) 
       .join("") +
     "</ul>" +
     (more > 0 ? `<div class="wiki-wm-more">+${more} more</div>` : "") +
-    "</div>"
+    "</details>"
   );
 }
 
@@ -1118,7 +1116,7 @@ function themeLaneHtml<P>(
   return (
     `<details class="wiki-wm-lane${extraClass}" data-wm-lane="${esc(id)}"${open ? " open" : ""}>` +
     `<summary class="wiki-wm-lane-title">${esc(label)} <span class="wiki-wm-count">${themes.length}</span></summary>` +
-    `<ul class="wiki-wm-efforts">${themes.map(render).join("")}</ul></details>`
+    `<ul class="wiki-th-rest">${themes.map(render).join("")}</ul></details>`
   );
 }
 
@@ -1127,28 +1125,23 @@ function themeCardHtml<P extends CardPage>(input: WorkCardInput<P>, map: ThemeMa
   const joined: JoinedThemeMap<P> = joinWorkMap(map, input.pages, now);
   const byKey = new Map<string, CardPage>(input.pages.map((p) => [normalizeRelPath(p.relPath), p]));
   const prose = (s: string) => proseHtml(s, byKey, hrefFor);
-  const listed = joined.efforts.filter((e) => e.pages.length > 0 || e.movedOut.length === 0);
+  const { moving, fading, life } = themesInOrder(joined.efforts, map.runAtMs);
   const render = (e: JoinedTheme<P>) => themeHtml(e, now, prose, byKey, hrefFor, map.runAtMs, input.effortHref);
-  const ai = listed.filter((e) => e.domain !== "life");
-  const life = listed.filter((e) => e.domain === "life");
+  const part = (title: string, list: string, themes: readonly JoinedTheme<P>[]) =>
+    themes.length ? `<div class="wiki-wm-section wiki-th-${list}-part"><div class="wiki-wm-section-title">${title}</div><ul class="wiki-th-${list}">${themes.map(render).join("")}</ul></div>` : "";
   // The Life section takes its name from the stored domain group holding its themes.
   const lifeLabel = joined.themes.find((g) => life.some((e) => g.efforts.includes(e.id)))?.name || "Life";
-  const lanes = THEME_MAP_LANES.map((lane) =>
-    themeLaneHtml(
-      lane.id,
-      lane.label,
-      lane.open,
-      ai.filter((e) => (lane.states as readonly string[]).includes(e.state)),
-      render,
-    ),
-  ).join("");
   return (
     headHtml(joined, body, now, input.refresh, "What you’re following") +
     (joined.summary.trim() ? `<div class="wiki-wm-summary">${prose(joined.summary)}</div>` : "") +
-    needsYouHtml(joined, map.needsYou, input.done, input.openWhy ?? new Set(), prose, byKey, hrefFor, "Worth a look") +
-    connectedHtml(listed, prose, input.effortHref) +
-    lanes +
+    '<div class="wiki-th">' +
+    part("Moving most", "lead", moving.slice(0, THEME_LEADS)) +
+    needsYouHtml(joined, map.needsYou, input.done, input.openWhy ?? new Set(), prose, byKey, hrefFor, "Worth a look", undefined, true) +
+    part("Also in motion", "rest", moving.slice(THEME_LEADS)) +
+    themeLaneHtml("fading", "Fading", false, fading, render) +
     themeLaneHtml("life", lifeLabel, true, life, render, " wiki-wm-life") +
+    connectedHtml([...moving, ...fading, ...life], prose, input.effortHref) +
+    "</div>" +
     themeCoverageHtml(joined)
   );
 }

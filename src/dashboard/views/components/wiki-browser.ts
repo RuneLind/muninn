@@ -2870,6 +2870,7 @@ export function boot(): { dispose(): void } {
     withWiki,
     resolvePageName: relPathToName,
     workMapRunAt: () => getWorkMapRunAt(),
+    workMapThemes: () => workMapThemes,
     // One map cache for the card, the rail and the effort page (P4). The ↻ poll
     // asks `fresh` and hands a newer map back through `adoptWorkMap`.
     fetchWorkMap: (fresh) => (fresh || getWorkMapRunAt() === null ? getWorkMap(withWiki) : workMapFetchFor(getWorkMapRunAt()!, withWiki)),

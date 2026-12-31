@@ -23,6 +23,7 @@
 import { escHtml as esc } from "./escape.ts";
 import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { localStore } from "./wiki-local-store.ts";
+import { askThemePictures, dressThemePictures } from "./wiki-theme-pictures.ts";
 import {
   needKey,
   needMarksReader,
@@ -90,6 +91,8 @@ export interface StartCardsDeps {
   /** The listing's `workMap.runAt`, or null when the wiki has no work map —
    *  then the start view shows What's new. */
   workMapRunAt?(): number | null;
+  /** The listing's work map is a themes map. */
+  workMapThemes?(): boolean;
   /** The map, from the cache the rail and the effort page share (P4);
    *  `fresh` skips the cache (the ↻ poll). Absent, the card fetches itself.
    *  `body` is the parsed JSON, or null when it was not JSON. */
@@ -173,7 +176,10 @@ export function initStartCards(d: StartCardsDeps): void {
         const t = e.target as HTMLElement | null;
         const summary = t && typeof t.closest === "function" ? t.closest("#wikiWorkCard details[data-wm-lane] > summary") : null;
         const lane = summary?.parentElement as HTMLDetailsElement | null | undefined;
-        if (lane) laneOpen.set(lane.getAttribute("data-wm-lane") ?? "", !lane.open);
+        if (!lane) return;
+        laneOpen.set(lane.getAttribute("data-wm-lane") ?? "", !lane.open);
+        // In Safari a press gives the heading no focus, and what had it goes out of sight.
+        if (lane.open && lane.closest(".wiki-th") && lane.contains(document.activeElement)) (summary as HTMLElement).focus({ preventScroll: true });
       },
       true,
     );
@@ -857,7 +863,7 @@ let workLoadGen: number | null = null;
 /** Lanes the reader opened or closed, by lane id; for the page's life. */
 const laneOpen = new Map<string, boolean>();
 let laneListening = false;
-/** Needs-you items whose why the reader opened, by `needKey`; for the page's life. */
+/** Needs-you items whose why the reader opened, or a themes card's open items, by `needKey`; for the page's life. */
 const whyOpen = new Set<string>();
 /** The strip's open cell and list: held here, so a repaint keeps them. */
 let stripView: StripView = { open: null, expanded: false };
@@ -1074,7 +1080,7 @@ function focusCandidates(el: HTMLElement, key: FocusKey): (HTMLElement | null | 
     return [btn, btn?.parentElement?.querySelector<HTMLElement>(".wiki-wm-why-text"), heading];
   }
   // A control in a shut board column takes no focus: the column's head does.
-  // A themes lane is not one: there focus parks on the heading and the next paint retries.
+  // A themes card's fold is not one: there focus parks on the heading and the next paint retries.
   const orFold = (t: HTMLElement | null | undefined) => [t, t?.closest(".wiki-wm-col")?.querySelector<HTMLElement>(":scope > summary"), heading];
   if ("picture" in key) {
     const drawn = el.querySelector(`[data-wi-key="${CSS.escape(key.card)}"] .wiki-wi-detail section.qp`);
@@ -1096,7 +1102,7 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
   const whyKey = active.getAttribute("data-wm-why") ?? (active.classList.contains("wiki-wm-why-text") ? active.parentElement?.querySelector("[data-wm-why]")?.getAttribute("data-wm-why") : null);
   if (whyKey != null) return { why: whyKey };
   // An effort id matches EFFORT_ID_RE, so it needs no escaping in a selector.
-  // A themes card names a theme in its lane and in 0..N Connected rows: the
+  // A themes card names a theme in its place and in 0..N Connected rows: the
   // key picks the same copy, a Connected one by its row's pair.
   const effort = active.getAttribute("data-effort-link");
   if (effort !== null) {
@@ -1302,8 +1308,11 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el);
   pendingFocus = null;
   const caret = caretIn(el);
+  if (themes) askPictures(runAt);
   keepInboxStrip();
   el.innerHTML = html;
+  // Before anything reads a height: a repaint then leaves the pane where it is.
+  dressThemePictures(el);
   paintedCardHtml = html;
   paintInboxPicture(true);
   // Outside `html`: the line's own landing places it, so it never repaints the card under a press or a selection.
@@ -1326,6 +1335,10 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   }
   if (refocus) resolveFocus(el, refocus);
   caret?.();
+}
+
+function askPictures(runAt: number): void {
+  askThemePictures(withWiki("/api/wiki/theme-facts"), runAt);
 }
 
 /** Where the reader is in a text field of the card, as a step that puts the field drawn after it back there.
@@ -2055,6 +2068,8 @@ function loadWorkMap(): void {
   const gen = slot.gen;
   if (workLoadGen === gen) return;
   workLoadGen = gen;
+  // With the map, not after it.
+  if (deps.workMapThemes?.() && slot.runAt !== null) askPictures(slot.runAt);
   const settle = (): boolean => {
     if (workLoadGen === gen) workLoadGen = null;
     return slotLive(slot, gen);
