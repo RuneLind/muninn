@@ -12,16 +12,16 @@
  *     item through a reload.
  *  3. The rail folds Activity by theme: a `rising` and a `new` theme start
  *     open, a `steady` and a `fading` one start closed.
- *  4. Focus on a theme name, in its lane or in Connected (the same
+ *  4. Focus on a theme name, in its place or in Connected (the same
  *     `data-effort-link` more than once), stays on that link through a ↻ poll
- *     repaint, also on a theme's second Connected row; moved into a shut lane
+ *     repaint, also on a theme's second Connected row; moved into a shut fold
  *     it parks on the heading and the next paint retries.
  *  5. The rail's fold says theme and Worth a look, not effort and Needs you,
  *     and View options says «group by theme», also with the fold turned off.
  *  6. The themes' pictures: where they stand at a desktop's width and a
- *     phone's, that nothing reaches past the card at four widths, and that an
- *     answer which gives room back leaves what the reader uses in its place on
- *     the screen (the focus, the middle, the page's end, a selection, a press).
+ *     phone's, that nothing reaches past the card at four widths, that nothing
+ *     on the card moves after it is drawn, and that a repaint and a newer map
+ *     leave the reader's place, focus, selected words and press alone.
  *
  * One muninn on its own port over two temp wikis whose `.wiki-reader.json`
  * declares `workMap: {"kind": "themes"}` and whose map is seeded, not run.
@@ -188,6 +188,12 @@ async function openStart(page: Page): Promise<string[]> {
   return digests;
 }
 
+/** Another window size, and the form the card then has: it follows at the next frame. */
+async function resize(page: Page, width: number, height: number, wide: boolean): Promise<void> {
+  await page.setViewportSize({ width, height });
+  await expect(page.locator("#wikiWorkCard.wiki-th-wide")).toHaveCount(wide ? 1 : 0);
+}
+
 test("the start view shows What you're following over a themes map, not What's new", async ({ page }) => {
   const digests = await openStart(page);
   const card = page.locator("#wikiWorkCard");
@@ -207,7 +213,7 @@ test("the start view shows What you're following over a themes map, not What's n
   await expect(drift).toContainText("Seven sources arrived since its update.");
 
   // An item is one line; on a phone its title has a line of its own, the card's whole width. No word breaks across lines.
-  const headsAt = async (width: number) => (await page.setViewportSize({ width, height: 900 }),  card.locator(".wiki-wm-need-head").evaluateAll((els) =>
+  const headsAt = async (width: number) => (await resize(page, width, 900, width > 390), card.locator(".wiki-wm-need-head").evaluateAll((els) =>
     els.map((head) => {
       const title = head.querySelector(".wiki-wm-need-title")!;
       const box = title.getBoundingClientRect();
@@ -272,7 +278,15 @@ test("the start view shows What you're following over a themes map, not What's n
 
 const themeOf = (page: Page, n: number) => page.locator(`#wikiWorkCard .wiki-wm-theme[data-effort-id="k${n}"]`);
 const nameOf = (page: Page, n: number) => themeOf(page, n).getByRole("link", { name: `Kites of harbour number ${n}`, exact: true });
-const wrapOf = (page: Page) => page.locator("#articleWrap");
+/** What was asked for next has come: the pictures, or the map. */
+const landing = (page: Page, what: "theme-facts" | "work-map") => page.waitForResponse(`**/api/wiki/${what}?**`).then((r) => r.finished());
+/** Opens the wiki with the pictures. Its map lands after them, so they are never late. */
+async function openPictured(page: Page): Promise<void> {
+  const pictures = landing(page, "theme-facts");
+  await page.route("**/api/wiki/work-map?**", async (route) => (await pictures, await route.fallback()));
+  await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
+  await expect(page.locator("#wikiWorkCard .wiki-th-pic img")).toHaveCount(7);
+}
 const boxOf = async (of: ReturnType<Page["locator"]>) => {
   const { x, y, width, height } = (await of.boundingBox())!;
   return { left: x, top: y, right: x + width, bottom: y + height, width };
@@ -280,9 +294,7 @@ const boxOf = async (of: ReturnType<Page["locator"]>) => {
 
 test("the first theme that moves has a large picture beside its text, the next two have theirs on top, the rest a small one beside the name", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
-  const card = page.locator("#wikiWorkCard");
-  await expect(card.locator(".wiki-th-pic img")).toHaveCount(7);
+  await openPictured(page);
   await expect(nameOf(page, 1).locator("img")).toHaveAttribute("src", /\/youtube\/kitevideo01\/30\.jpg$/);
   await expect.poll(() => nameOf(page, 1).locator("img").evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(1280);
   const of = async (n: number) => ({ item: await boxOf(themeOf(page, n)), pic: await boxOf(themeOf(page, n).locator(".wiki-th-pic")), line: await boxOf(themeOf(page, n).locator(".wiki-wm-oneline")), meta: await boxOf(themeOf(page, n).locator(".wiki-th-meta")) });
@@ -303,7 +315,7 @@ test("the first theme that moves has a large picture beside its text, the next t
     expect(small.line.width).toBeCloseTo(small.item.width, 0);
   }
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resize(page, 390, 844, false);
   const [one, two, six] = [await of(1), await of(2), await of(6)];
   expect(one.pic.width).toBeCloseTo(one.item.width, 0);
   expect(one.line.top).toBeGreaterThan(one.pic.bottom);
@@ -313,6 +325,19 @@ test("the first theme that moves has a large picture beside its text, the next t
     expect(small.line.width).toBeCloseTo(small.item.width, 0);
   }
 
+  // With both side panes open there is less room than on a tablet, and the first theme's text still stands beside its picture.
+  await resize(page, 1280, 800, true);
+  const beside = await of(1);
+  expect(beside.line.left).toBeGreaterThan(beside.pic.right);
+  expect((await boxOf(themeOf(page, 5))).top).toBeGreaterThan((await boxOf(themeOf(page, 4))).bottom);
+
+  await resize(page, 1920, 1080, true);
+  const [large, next] = [await of(1), await of(2)];
+  expect(large.item.width).toBeGreaterThan(1000);
+  expect(large.pic.width).toBe(480);
+  expect(large.line.left - large.pic.right).toBeCloseTo(20, 0);
+  expect(next.pic.width).toBe(480);
+
   // The picture leads where the name does.
   await nameOf(page, 2).locator("img").click();
   await expect(page.locator('#wikiEffortPage[data-effort="k2"]')).toBeVisible();
@@ -320,12 +345,11 @@ test("the first theme that moves has a large picture beside its text, the next t
 
 test("nothing on the card reaches past its edge or scrolls sideways, with every fold open", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
-  await expect(page.locator("#wikiWorkCard .wiki-th-pic img")).toHaveCount(7);
+  await openPictured(page);
   for (const shut of await page.locator("#wikiWorkCard .wiki-th-open").all()) await shut.click();
   await page.locator("#wikiWorkCard details").evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)));
   for (const width of [390, 700, 1024, 1400]) {
-    await page.setViewportSize({ width, height: 900 });
+    await resize(page, width, 900, width > 390);
     const past = await page.locator("#wikiWorkCard").evaluate((card) => {
       const cs = getComputedStyle(card);
       const right = card.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
@@ -339,73 +363,150 @@ test("nothing on the card reaches past its edge or scrolls sideways, with every 
   }
 });
 
-/** The card with its pictures' answer held until `land`, which gives none, so every theme gives its room back. */
-async function openBeforePictures(page: Page): Promise<{ land: () => Promise<void> }> {
+test("no part of the card is a size container: in Safari's engine every repaint of one throws the reader up the page", async ({ page }) => {
+  await openPictured(page);
+  expect(await page.locator("#wikiWorkCard").evaluate((card) => [card, ...card.querySelectorAll("*")].filter((el) => getComputedStyle(el).containerType !== "normal").map((el) => el.className))).toEqual([]);
+});
+
+test("the parts are under headings, and a title that wraps leaves its kind, count and ✓ at its first line", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
+  const card = page.locator("#wikiWorkCard");
+  for (const name of ["Moving most", "Worth a look", "Also in motion"]) await expect(card.getByRole("heading", { name, exact: true })).toBeVisible();
+  const at = () => card.locator(".wiki-wm-need-head").first().evaluate((head) => {
+    const of = (part: string) => head.querySelector(part)!.getBoundingClientRect();
+    return { tops: [".wiki-wm-kind", ".wiki-wm-need-count", ".wiki-wm-done"].map((part) => of(part).top - head.getBoundingClientRect().top), title: of(".wiki-th-open").height, fills: of(".wiki-th-open").width === of(".wiki-wm-need-title").width };
+  });
+  const one = await at();
+  await card.locator(".wiki-th-open").first().evaluate((button) => (button.textContent = "kites ".repeat(80)));
+  const many = await at();
+  expect(many.title).toBeGreaterThan(one.title * 2);
+  expect([many.tops, many.fills]).toEqual([one.tops, true]);
+});
+
+/** Holds the answer about the pictures until `land`. */
+async function holdPictures(page: Page): Promise<{ land: () => Promise<void> }> {
   let come = () => {};
   const held = new Promise<void>((done) => (come = done));
-  await page.route("**/api/wiki/theme-facts**", async (route) => {
-    await held;
-    await route.fulfill({ json: { pictures: Object.fromEntries(FLOCKS.map((f) => [f.id, null])) } });
+  await page.route("**/api/wiki/theme-facts**", async (route) => (await held, await route.continue()));
+  return { land: async () => (come(), void (await page.waitForResponse("**/api/wiki/theme-facts**"))) };
+}
+const cardOf = (page: Page) => page.locator("#wikiWorkCard");
+/** Every place the parts of the card have been in since it was drawn, seen once a frame. */
+const placesSeen = (page: Page) => page.evaluate(() => (window as unknown as { places: string[] }).places);
+const watchPlaces = (page: Page) =>
+  page.addInitScript(() => {
+    const places = ((window as unknown as { places: string[] }).places = []) as string[];
+    const look = () => {
+      const now = [...document.querySelectorAll("#wikiWorkCard .wiki-th, #wikiWorkCard .wiki-th *")].map((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return el.tagName === "IMG" ? "" : [left, top, width, height].join(); }).join(" ");
+      if (now && places.at(-1) !== now) places.push(now);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+const loaded = (page: Page, n: number) => expect.poll(() => nameOf(page, n).locator("img").evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(1280);
+
+for (const width of [1400, 390]) {
+  test(`nothing moves after the card is drawn, with its pictures or without, at ${width}`, async ({ page }) => {
+    await watchPlaces(page);
+    await page.setViewportSize({ width, height: 900 });
+    const { land } = await holdPictures(page);
+    await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
+    // The wait for the pictures runs out.
+    await expect(cardOf(page).locator(".wiki-wm-theme")).toHaveCount(FLOCKS.length);
+    await land();
+    await cardOf(page).getByRole("button", { name: "Mark done" }).first().focus();
+    await expect(cardOf(page).locator("img")).toHaveCount(0);
+    expect(await placesSeen(page)).toHaveLength(1);
+
+    // They are here: the reader comes back.
+    await nameOf(page, 2).click();
+    await expect(page.locator('#wikiEffortPage[data-effort="k2"]')).toBeVisible();
+    await page.evaluate(() => ((window as unknown as { places: string[] }).places.length = 0));
+    await page.goBack();
+    await expect(cardOf(page).locator("img")).toHaveCount(7);
+    for (const n of [1, 2, 3]) await loaded(page, n);
+    expect(await placesSeen(page)).toHaveLength(1);
+  });
+}
+
+/** A newer map, as the listing tells of it; it lands with its pictures. */
+async function openWithMaps(page: Page): Promise<{ newer: () => Promise<void> }> {
+  let run = 0;
+  let pictures: Promise<unknown> | undefined;
+  await page.route("**/api/wiki/work-map?**", async (route) => {
+    await pictures;
+    const body = (await (await route.fetch()).json()) as { map: { runAtMs: number } };
+    await route.fulfill({ json: { ...body, map: { ...body.map, runAtMs: body.map.runAtMs + run } } });
+  });
+  await page.route("**/api/wiki/pages?**", async (route) => {
+    const body = (await (await route.fetch()).json()) as { workMap: { runAt: number } };
+    await route.fulfill({ json: { ...body, workMap: { ...body.workMap, runAt: body.workMap.runAt + run } } });
   });
   await page.setViewportSize({ width: 1400, height: 700 });
-  await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
-  const rooms = page.locator("#wikiWorkCard .wiki-th-pictured");
-  await expect(rooms).toHaveCount(FLOCKS.length);
-  return { land: async () => (come(), await expect(rooms).toHaveCount(0)) };
+  await openPictured(page);
+  return {
+    newer: async () => {
+      run += 60_000;
+      pictures = landing(page, "theme-facts");
+      const map = landing(page, "work-map");
+      await page.evaluate(() => { const now = Date.now() + 120_000; Date.now = () => now; window.dispatchEvent(new Event("focus")); });
+      await map;
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    },
+  };
 }
-const topOf = async (of: ReturnType<Page["locator"]>) => (await of.boundingBox())!.y;
+/** Marks what stands, so a card that is drawn anew is seen. */
+const mark = (page: Page) => cardOf(page).evaluate((card) => card.querySelector(".wiki-th")!.setAttribute("data-old", ""));
+const old = (page: Page) => cardOf(page).locator("[data-old]");
 
-test("room that is given back leaves the focused name where it is", async ({ page }) => {
-  const { land } = await openBeforePictures(page);
+test("an item, ✓ and a newer map leave the reader's place, and the first two ask for no picture", async ({ page }) => {
+  const { newer } = await openWithMaps(page);
+  const place = () => page.locator("#articleWrap").evaluate((wrap) => wrap.scrollTop);
+  for (const n of [1, 2, 3, 6, 8]) { await nameOf(page, n).scrollIntoViewIfNeeded(); await loaded(page, n); }
+  await cardOf(page).locator(".wiki-wm-needs").evaluate((el) => { const wrap = document.getElementById("articleWrap")!; wrap.scrollTop += el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 200; });
+  const was = await place();
+  expect(was).toBeGreaterThan(50);
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(new URL(r.url()).pathname));
+  await cardOf(page).locator(".wiki-th-open").last().click();
+  await expect(cardOf(page).locator(".wiki-th-open").last()).toHaveAttribute("aria-expanded", "true");
+  expect(await place()).toBe(was);
+  await cardOf(page).getByRole("button", { name: "Mark done" }).last().click();
+  await expect(page.locator("#wikiWorkMapRestore")).toBeVisible();
+  expect(await place()).toBe(was);
+  expect(requests.filter((path) => /frames|theme-facts/.test(path))).toEqual([]);
+  await mark(page);
+  await newer();
+  await expect(old(page)).toHaveCount(0);
+  expect(await place()).toBe(was);
+});
+
+test("a newer map leaves the focus where it is, and waits for selected words and for a press", async ({ page }) => {
+  const { newer } = await openWithMaps(page);
   await nameOf(page, 6).focus();
-  const before = await topOf(nameOf(page, 6));
-  await land();
-  expect(Math.abs((await topOf(nameOf(page, 6))) - before)).toBeLessThan(1.01);
+  await mark(page);
+  await newer();
+  await expect(old(page)).toHaveCount(0);
   await expect(nameOf(page, 6)).toBeFocused();
-});
 
-test("it leaves a reader in the middle of the card, and one at the page's end, where they are", async ({ page }) => {
-  for (const [part, to] of [[".wiki-wm-needs", "middle"], [".wiki-wm-coverage", "end"]] as const) {
-    const { land } = await openBeforePictures(page);
-    // As in Safari, which keeps nothing in place by itself.
-    await page.addStyleTag({ content: "#articleWrap { overflow-anchor: none; }" });
-    const seen = page.locator(`#wikiWorkCard ${part}`);
-    await seen.evaluate((el, end) => {
-      const wrap = document.getElementById("articleWrap")!;
-      wrap.scrollTop = end ? wrap.scrollHeight : wrap.scrollTop + el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 5;
-    }, to === "end");
-    const last = to === "end" ? page.locator(".wiki-start > *").last() : seen;
-    const before = await topOf(last);
-    expect(await wrapOf(page).evaluate((w) => w.scrollTop)).toBeGreaterThan(50);
-    await land();
-    expect(Math.abs((await topOf(last)) - before), to).toBeLessThan(1.01);
-    await page.unroute("**/api/wiki/theme-facts**");
-  }
-});
-
-test("it leaves selected words selected and in their place", async ({ page }) => {
-  const { land } = await openBeforePictures(page);
   const line = themeOf(page, 5).locator(".wiki-wm-oneline");
-  await line.scrollIntoViewIfNeeded();
   await line.selectText();
   const selected = () => page.evaluate(() => getSelection()!.toString());
-  const [words, before] = [await selected(), await topOf(line)];
+  const words = await selected();
   expect(words).toContain("harbour 5");
-  await land();
-  expect(await selected()).toBe(words);
-  expect(Math.abs((await topOf(line)) - before)).toBeLessThan(1.01);
-});
+  await mark(page);
+  await newer();
+  expect([await selected(), await old(page).count()]).toEqual([words, 1]);
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await expect(old(page)).toHaveCount(0);
 
-test("a press on a name that began before the answer opens the theme", async ({ page }) => {
-  const { land } = await openBeforePictures(page);
-  // As in Safari, where a press gives a link no focus.
-  await page.evaluate(() => addEventListener("mousedown", (e) => e.preventDefault()));
-  const words = themeOf(page, 6).locator(".wiki-wm-effort-name");
-  await words.scrollIntoViewIfNeeded();
-  const box = (await words.boundingBox())!;
-  await page.mouse.move(box.x + 20, box.y + 8);
+  const name = themeOf(page, 6).locator(".wiki-wm-effort-name");
+  await name.scrollIntoViewIfNeeded();
+  const box = (await name.boundingBox())!;
+  await page.mouse.move(box.x + 160, box.y + 8);
   await page.mouse.down();
-  await land();
+  await newer();
   await page.mouse.up();
   await expect(page.locator('#wikiEffortPage[data-effort="k6"]')).toBeVisible();
 });

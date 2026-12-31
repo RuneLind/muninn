@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SlideLine } from "../../summaries/slide-text.ts";
@@ -88,4 +88,20 @@ test("what was read is kept while the folder is as it was, and read again when i
   expect(await pick()).toEqual({ kites: picture(1, 5) });
   utimesSync(dir, at, new Date("2026-10-02T00:00:00Z"));
   expect(await pick()).toEqual({ kites: picture(1, 9) });
+});
+
+test("text that could not be read is not remembered as none", async () => {
+  const { root, pick } = wiki({ kites: { sources: [1] } });
+  const dir = keep(root, video(1), { 5: GOOD });
+  const at = new Date("2026-10-01T00:00:00Z");
+  const text = readFileSync(join(dir, "text.json"));
+  // A folder where the file should be: a read of it fails, and it is not missing.
+  rmSync(join(dir, "text.json"));
+  mkdirSync(join(dir, "text.json"));
+  utimesSync(dir, at, at);
+  expect(await pick()).toEqual({ kites: null });
+  rmSync(join(dir, "text.json"), { recursive: true });
+  writeFileSync(join(dir, "text.json"), text);
+  utimesSync(dir, at, at);
+  expect(await pick()).toEqual({ kites: picture(1, 5) });
 });

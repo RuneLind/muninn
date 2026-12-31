@@ -1272,6 +1272,7 @@ function drawStart(): void {
     `<div id="startBody"${startTab === "atlas" || startTab === "stale" ? ' lang="en"' : ""}>${startBodyHtml()}</div></div>`;
   const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
   const putSideBack = holdStartSide(startSideDeps());
+  const stood = document.getElementById("wikiWorkCard") !== null;
   document.getElementById("articleWrap")!.innerHTML = html;
   putBoxBack();
   setAtlasFull(startTab === "atlas");
@@ -1284,7 +1285,7 @@ function drawStart(): void {
   // Re-attach the "what's new" and index-coverage cards: cached render reused on
   // a tab switch, otherwise a single lazy fetch each, so neither ever blocks the
   // page list from rendering. Both routes are outside the read slice.
-  if (wikiToolsFlag()) mountStartCards();
+  if (wikiToolsFlag()) mountStartCards(stood);
   // No summary fetch here: a start-tab switch is no visit. The visits
   // (goToStart, Back to the home, boot) fetch it themselves (D31).
   renderList();

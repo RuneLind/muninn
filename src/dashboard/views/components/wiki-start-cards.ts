@@ -23,7 +23,7 @@
 import { escHtml as esc } from "./escape.ts";
 import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { localStore } from "./wiki-local-store.ts";
-import { askThemePictures, dressThemePictures } from "./wiki-theme-pictures.ts";
+import { askThemePictures, keepPictures, picturesInTime, type PicturesQuestion } from "./wiki-theme-pictures.ts";
 import {
   needKey,
   needMarksReader,
@@ -47,6 +47,7 @@ import {
 } from "./wiki-work-card.ts";
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
+import type { ThemePictures } from "../../../wiki/work-map/theme-pictures.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, batchReplies, initInbox, keepInboxStrip, paintInboxPicture, loadInbox, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
 import { pictureFocus } from "./wiki-package-picture.ts";
@@ -831,9 +832,12 @@ export function startReindex(): void {
  * `renderStart`), otherwise lazily fetches once — so neither card ever blocks
  * the page list from rendering. The reindex status/button state is re-applied
  * on the cached-HTML path, since a run in flight must survive a tab switch.
+ * `stood`: the start view was open, and is only drawn again.
  */
-export function mountStartCards(): void {
+export function mountStartCards(stood = false): void {
   const wc = document.getElementById("wikiWorkCard");
+  // The reader comes back to a card that got no pictures: it is drawn anew, with what came since or what a new question brings.
+  if (wc && !stood && themesCardStands() && !workBody!.pictures) workBody = null;
   // A wiki with a work map shows the Your work card and never asks for the
   // digest, so What's new's model call stops there (D1: no map ⇒ What's new).
   syncCard({ type: "mount", runAt: wc && deps.workMapRunAt ? deps.workMapRunAt() : null, hasBody: workBody !== null });
@@ -854,8 +858,9 @@ export function mountStartCards(): void {
 /** Which card holds the start slot (`wiki-start-slot.ts`). Every path changes
  *  it through `transition`, and `applySlot` alone sets the two cards' visibility. */
 let slot: SlotState = INITIAL_SLOT;
-/** The last GET body with a map; reused across start-view renders. */
-let workBody: (WorkMapGetBody & { map: AnyWorkMap }) | null = null;
+/** The last GET body with a map, a themes map with its pictures; reused across start-view renders. */
+let workBody: LandedMap | null = null;
+type LandedMap = WorkMapGetBody & { map: AnyWorkMap; pictures?: ThemePictures | null };
 let workRefresh: RefreshView = { phase: "idle" };
 let workPollTimer: ReturnType<typeof setTimeout> | null = null;
 /** The generation of the GET in flight, if any. */
@@ -973,7 +978,7 @@ function syncCard(e: SlotEvent & { type: "mount" | "adopt" }): void {
     if (slot.kind === "card" && workBody && (currentDeclarationKey(workBody.map.runAtMs) !== paintedDeclarationKey || (!isThemeMap(workBody.map) && currentStripKey() !== paintedStripKey))) paintWorkCard(undefined, true);
     return;
   }
-  if (slot.kind === "card") paintWorkCard();
+  if (slot.kind === "card") paintWorkCard(undefined, e.type === "adopt" && themesCardStands());
   if ((slot.kind === "card" || slot.kind === "card-loading") && (!workBody || workBody.map.runAtMs < slot.runAt!)) loadWorkMap();
   // The card shown again from the cached body (a return from an article) loads no map, so the line asks here.
   else if (e.type === "mount" && slot.kind === "card" && workBody) askBootLine(placeLandedBootLine, workCardShowing);
@@ -1272,6 +1277,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     waitsCounted: deps.waitsCounted ? deps.waitsCounted() : false,
     strip: stripView,
     checks: workChecksView(),
+    pictures: workBody.pictures,
   }) + inboxHtml(pageHref, now);
   // A themes card gets no tabs; a work map's card wraps today's markup as its Overview panel, unchanged.
   const themes = isThemeMap(workBody.map);
@@ -1308,11 +1314,10 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el);
   pendingFocus = null;
   const caret = caretIn(el);
-  if (themes) askPictures(runAt);
   keepInboxStrip();
+  sizeThemeCard(el, themes);
   el.innerHTML = html;
-  // Before anything reads a height: a repaint then leaves the pane where it is.
-  dressThemePictures(el);
+  if (themes) keepPictures(el, workBody.pictures);
   paintedCardHtml = html;
   paintInboxPicture(true);
   // Outside `html`: the line's own landing places it, so it never repaints the card under a press or a selection.
@@ -1331,14 +1336,19 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   syncWhyControls(el);
   if (typeof ResizeObserver !== "undefined" && !whyObserved.has(el)) {
     whyObserved.add(el);
-    new ResizeObserver(() => syncWhyControls(el)).observe(el);
+    new ResizeObserver(() => {
+      syncWhyControls(el);
+      sizeThemeCard(el, themesCardStands());
+    }).observe(el);
   }
   if (refocus) resolveFocus(el, refocus);
   caret?.();
 }
 
-function askPictures(runAt: number): void {
-  askThemePictures(withWiki("/api/wiki/theme-facts"), runAt);
+/** The themes that move most have a desktop's layout from 440px inside the card (`wiki-theme-card-styles.ts`). */
+function sizeThemeCard(el: HTMLElement, themes: boolean): void {
+  const inside = () => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight);
+  el.classList.toggle("wiki-th-wide", themes && inside() >= 440);
 }
 
 /** Where the reader is in a text field of the card, as a step that puts the field drawn after it back there.
@@ -2064,25 +2074,42 @@ async function fetchWorkMapBodyRetry(): Promise<WorkMapGetBody> {
   }
 }
 
+const askPictures = (runAt: number): PicturesQuestion => askThemePictures(withWiki("/api/wiki/theme-facts"), runAt);
+
+/** A themes map lands with its pictures, or without them when they take too long. For the run the card stands with, it keeps what it has. */
+async function withPictures(body: WorkMapGetBody, asked?: PicturesQuestion): Promise<WorkMapGetBody & Pick<LandedMap, "pictures">> {
+  if (!body.map || !isThemeMap(body.map)) return body;
+  const run = body.map.runAtMs;
+  const standing = () => (workBody?.map.runAtMs === run ? workBody : null);
+  const pictures = standing() ? null : await picturesInTime(asked?.run === run ? asked : askPictures(run));
+  return { ...body, pictures: (standing() ?? { pictures }).pictures };
+}
+
+/** The card has a themes map. A newer one that lands then waits for a press or a selection on it to end. */
+function themesCardStands(): boolean {
+  return !!workBody && isThemeMap(workBody.map);
+}
+
 function loadWorkMap(): void {
   const gen = slot.gen;
   if (workLoadGen === gen) return;
   workLoadGen = gen;
-  // With the map, not after it.
-  if (deps.workMapThemes?.() && slot.runAt !== null) askPictures(slot.runAt);
+  const asked = deps.workMapThemes?.() && slot.runAt !== null ? askPictures(slot.runAt) : undefined;
   const settle = (): boolean => {
     if (workLoadGen === gen) workLoadGen = null;
     return slotLive(slot, gen);
   };
   fetchWorkMapBodyRetry()
+    .then((body) => withPictures(body, asked))
     .then((body) => {
       if (!settle()) return;
       if (!body.map) return transition({ type: "get-refused", gen });
       transition({ type: "get-map", gen });
       if (slot.kind !== "card") return;
       const prevRunAt = workBody?.map.runAtMs ?? null;
-      workBody = body as WorkMapGetBody & { map: AnyWorkMap };
-      paintWorkCard();
+      const waits = themesCardStands();
+      workBody = body as LandedMap;
+      paintWorkCard(undefined, waits);
       if (prevRunAt !== null && prevRunAt !== workBody.map.runAtMs) refreshSources("adopt");
       askBootLine(placeLandedBootLine, workCardShowing);
       // A wiki outside the decision triage's scope answers 404: the card shows no Decisions section.
@@ -2139,10 +2166,12 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
   workPollTimer = setTimeout(() => {
     workPollTimer = null;
     fetchWorkMapBody(true)
+      .then((body) => withPictures(body))
       .then((body) => {
         if (!slotLive(slot, gen)) return;
+        const waits = themesCardStands();
         const st = pollState(body, prevRunAt, startedAt);
-        if (body.map) workBody = body as WorkMapGetBody & { map: AnyWorkMap };
+        if (body.map) workBody = body as LandedMap;
         deps.adoptWorkMap?.(body);
         if (st.state === "updated") {
           workRefresh = { phase: "idle" };
@@ -2155,10 +2184,10 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
         } else if (Date.now() - since > WORK_POLL_MAX_MS) {
           workRefresh = { phase: "message", text: "Still organizing — reload later to see the new map.", tone: "info" };
         } else {
-          paintWorkCard();
+          paintWorkCard(undefined, waits);
           return pollWorkMap(prevRunAt, startedAt, since);
         }
-        paintWorkCard();
+        paintWorkCard(undefined, waits);
         refreshSources("adopt");
       })
       .catch(() => {
@@ -2220,7 +2249,9 @@ export function handleWorkCardClick(target: Element): boolean {
   const done = target.closest("[data-wm-done]");
   if (done && workBody) {
     const at = Number(done.getAttribute("data-wm-done"));
-    const item = workBody.map.needsYou[at];
+    // By its key: a newer map can be here while the card waits to be drawn.
+    const needs: readonly { kind: string; title: string }[] = workBody.map.needsYou;
+    const item = needs.find((n) => needKey(n) === done.getAttribute("data-wm-key"));
     if (item) {
       // The next item's ✓ is painted where this one was: a later press of this click sequence is swallowed, as for Respond's Done.
       batchStepNo++;

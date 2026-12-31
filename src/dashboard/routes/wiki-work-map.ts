@@ -122,7 +122,7 @@ export function registerWikiWorkMapRoutes(
       if (opened) log.info("The start page of the themes wiki {wiki} was opened", { wiki: entry.name });
       if (slidesRoot === null) return c.json({ pictures: {} });
       const { efforts } = joinWorkMap(stored.map, (await getWikiIndex({ root: entry.root }))?.pages ?? [], deps.now());
-      const { moving, fading, life } = themesInOrder(efforts, stored.map.runAtMs);
+      const { moving, fading, life } = themesInOrder(efforts);
       return c.json({ pictures: await themePictures([...moving, ...fading, ...life], slidesRoot) });
     }
     const index = stored?.kind === "themes" && stored.map.efforts.some((e) => e.id === id) ? await getWikiIndex({ root: entry.root }) : null;

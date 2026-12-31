@@ -1,7 +1,6 @@
 /** The order of the themes on the start page's card, and of their sources. Pure; the card and the pictures' route both read it. */
-import { osloDay } from "./ids.ts";
 import type { JoinedTheme } from "./join.ts";
-import { addDays, createdDayOf } from "./theme-digest.ts";
+import { createdDayOf } from "./theme-digest.ts";
 
 type Dated = Parameters<typeof createdDayOf>[0];
 
@@ -21,20 +20,13 @@ export interface OrderedThemes<P> {
 
 /**
  * The themes the card lists, in its three parts. Within a part: a new theme
- * first, then the most sources in the run's two weeks, then in the week up to
- * the run, then the newest source, then the map's order. A theme whose pages
- * all moved to other themes is not listed.
+ * first, then the most sources in the run's two weeks, then the map's order.
+ * A theme whose pages all moved to other themes is not listed.
  */
-export function themesInOrder<P extends Dated>(themes: readonly JoinedTheme<P>[], runAtMs: number): OrderedThemes<P> {
-  const weekAgo = addDays(osloDay(runAtMs), -7);
+export function themesInOrder<P>(themes: readonly JoinedTheme<P>[]): OrderedThemes<P> {
   const ranked = themes
     .filter((e) => e.pages.length > 0 || e.movedOut.length === 0)
-    .map((e) => {
-      const days = sourcesNewestFirst(e.pages).flatMap(({ day }) => day ?? []);
-      return { e, isNew: Number(e.state === "new"), week: days.filter((day) => day > weekAgo).length, newest: days[0] ?? "" };
-    })
-    .sort((a, b) => b.isNew - a.isNew || b.e.trend.recent - a.e.trend.recent || b.week - a.week || b.newest.localeCompare(a.newest))
-    .map(({ e }) => e);
+    .sort((a, b) => Number(b.state === "new") - Number(a.state === "new") || b.trend.recent - a.trend.recent);
   const ai = ranked.filter((e) => e.domain !== "life");
   return { moving: ai.filter((e) => e.state !== "fading"), fading: ai.filter((e) => e.state === "fading"), life: ranked.filter((e) => e.domain === "life") };
 }

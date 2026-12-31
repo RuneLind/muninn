@@ -5,7 +5,7 @@
  */
 import { lstat } from "node:fs/promises";
 import { frameDirFor, type FrameSourceName } from "../../summaries/frames.ts";
-import { loadSlideText } from "../../summaries/slide-text.ts";
+import { loadSlideTextOrThrow } from "../../summaries/slide-text.ts";
 import { bestSlide, slidePoints } from "../../today/best-slide.ts";
 import { savedVideo, videoKey, type SavedVideo } from "../../today/saves.ts";
 import { mapPool } from "../../utils/map-pool.ts";
@@ -19,6 +19,9 @@ export interface ThemePicture {
   id: string;
   second: number;
 }
+
+/** By theme; null for a theme without one. */
+export type ThemePictures = Record<string, ThemePicture | null>;
 
 interface Best {
   second: number;
@@ -36,7 +39,8 @@ const KEPT = 1_000;
  * has. Null: no source left has a slide with text on it.
  */
 export function createThemePictures() {
-  // A slide or its text that comes or goes changes the folder's time.
+  // By the folder's time, which changes when a slide comes or goes and when the text is written.
+  // A slide that is replaced does not change it; the text that is then read of the new one does.
   const known = new Map<string, { mtimeMs: number; best: Best | null }>();
 
   const bestOf = async ({ source, id }: SavedVideo, root: string): Promise<Best | null> => {
@@ -46,7 +50,9 @@ export function createThemePictures() {
     if (!folder?.isDirectory()) return null;
     const kept = known.get(dir);
     if (kept?.mtimeMs === folder.mtimeMs) return kept.best;
-    const slides = await loadSlideText(source, id, root);
+    const slides = await loadSlideTextOrThrow(source, id, root).catch(() => null);
+    // Not known now, and not remembered as none.
+    if (!slides) return null;
     const second = bestSlide(slides);
     const best = second === null ? null : { second, points: slidePoints(slides.get(second)!) };
     known.delete(dir);
@@ -55,7 +61,7 @@ export function createThemePictures() {
     return best;
   };
 
-  return async (themes: readonly JoinedTheme<WikiPageMeta>[], root: string): Promise<Record<string, ThemePicture | null>> => {
+  return async (themes: readonly JoinedTheme<WikiPageMeta>[], root: string): Promise<ThemePictures> => {
     const asked = new Map<string, Promise<Best | null>>();
     const slideOf = async (page: WikiPageMeta | undefined) => {
       const video = savedVideo(page?.url ?? "");
@@ -72,7 +78,7 @@ export function createThemePictures() {
     await mapPool(themes.flatMap(firstPages), AT_ONCE, async (page) => void (await slideOf(page)));
 
     const taken = new Set<string>();
-    const pictures: Record<string, ThemePicture | null> = {};
+    const pictures: ThemePictures = {};
     for (const theme of themes) {
       const free = (slide: Awaited<ReturnType<typeof slideOf>>) => (slide && !taken.has(slide.key) ? [slide] : []);
       let best = (await Promise.all(firstPages(theme).map(slideOf))).flatMap(free).sort((a, b) => b.points - a.points)[0];

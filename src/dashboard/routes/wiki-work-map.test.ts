@@ -431,6 +431,7 @@ describe("GET /api/wiki/theme-facts", () => {
     writeFileSync(path.join(root, "sources/one.md"), page(`url: https://www.youtube.com/watch?v=${VIDEO}\n`));
     writeFileSync(path.join(root, "sources/two.md"), page(""));
     writeFileSync(path.join(root, "sources/declares.md"), page("effort: kites\n"));
+    for (const id of ["moves", "fades", "life"]) writeFileSync(path.join(root, `sources/${id}.md`), page(`url: https://www.youtube.com/watch?v=${VIDEO}\n`));
     writeFileSync(path.join(root, ".work-map.json"), JSON.stringify(map));
     const framesRoot = testTempDirSync(path.join(tmpdir(), "theme-route-frames-"));
     mkdirSync(path.join(framesRoot, "youtube", VIDEO), { recursive: true });
@@ -475,6 +476,19 @@ describe("GET /api/wiki/theme-facts", () => {
     expect(await ask()).toEqual([200, { pictures }]);
     expect(await ask("admin")).toEqual([200, { pictures }]);
     expect(await ask("user")).toEqual([200, { pictures: {} }]);
+  });
+
+  test("every theme on the card is asked about in the card's order: one that moves before a fading one, and life last", async () => {
+    const kept = { src: "youtube", id: VIDEO, second: 30 };
+    const all = [["life", { domain: "life" }], ["fades", { state: "fading" }], ["moves", {}]] as const;
+    // The three share the one video there is.
+    const picked = async (left: number) => {
+      const efforts = all.slice(0, left).map(([id, over]) => fixtureTheme(id, { pages: [{ id: `sources/${id}.md`, role: "source" }], ...over }));
+      return ((await (await themes(undefined, fixtureThemeMap({ efforts, retired: [] }))("wiki=garden")).json()) as { pictures: unknown }).pictures;
+    };
+    expect(await picked(3)).toEqual({ moves: kept, fades: null, life: null });
+    expect(await picked(2)).toEqual({ fades: kept, life: null });
+    expect(await picked(1)).toEqual({ life: kept });
   });
 
   test("400 without a wiki or with an empty id; 404 for an unknown wiki, theme, retired theme or another kind of map", async () => {

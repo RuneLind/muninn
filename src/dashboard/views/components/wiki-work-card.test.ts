@@ -34,6 +34,7 @@ import {
 } from "./wiki-work-card.ts";
 import { fixtureTheme, fixtureThemeMap, fixtureThemePages, THEME_RUN_AT } from "../../../test/theme-map-fixture.ts";
 import type { ThemeMap } from "../../../wiki/work-map/theme-schema.ts";
+import type { ThemePictures } from "../../../wiki/work-map/theme-pictures.ts";
 
 const NOW = Date.parse("2026-10-29T12:00:00");
 const HOUR = 3_600_000;
@@ -690,7 +691,7 @@ describe("↻", () => {
 
 describe("What you're following (a themes map, theme map P2)", () => {
   const T_NOW = THEME_RUN_AT + 2 * HOUR;
-  const themeCard = (m: ThemeMap = fixtureThemeMap(), done = new Set<string>()) =>
+  const themeCard = (m: ThemeMap = fixtureThemeMap(), done = new Set<string>(), pictures?: ThemePictures) =>
     workCardHtml({
       body: { map: m, organizable: true },
       pages: fixtureThemePages(),
@@ -699,6 +700,7 @@ describe("What you're following (a themes map, theme map P2)", () => {
       hrefFor: href,
       effortHref: (id) => `/wiki?effort=${id}`,
       refresh: { phase: "idle" },
+      ...(pictures ? { pictures } : {}),
     });
 
   test("the head, Worth a look and the coverage read the themes words", () => {
@@ -737,7 +739,7 @@ describe("What you're following (a themes map, theme map P2)", () => {
 
   /** The card's parts in order: each section title, theme and fold (`+` when open), and the coverage line. */
   const parts = (html: string) =>
-    [...html.matchAll(/<div class="wiki-wm-section-title">([^<]+)|<li class="wiki-wm-effort wiki-wm-theme" data-effort-id="([^"]+)|<details class="wiki-wm-lane[^"]*" data-wm-lane="([a-z]+)"( open)?|class="(wiki-wm-coverage)/g)].map((m) => m[1]?.trim() ?? m[2] ?? (m[3] ? `${m[3]}${m[4] ? "+" : "-"}` : "coverage"));
+    [...html.matchAll(/<span role="heading" aria-level="2">([^<]+)|<li class="wiki-wm-effort wiki-wm-theme" data-effort-id="([^"]+)|<details class="wiki-wm-lane[^"]*" data-wm-lane="([a-z]+)"( open)?|class="(wiki-wm-coverage)/g)].map((m) => m[1] ?? m[2] ?? (m[3] ? `${m[3]}${m[4] ? "+" : "-"}` : "coverage"));
   const mapOf = (...efforts: ReturnType<typeof fixtureTheme>[]) => fixtureThemeMap({ efforts });
   const moving = (n: number) => Array.from({ length: n }, (_, i) => fixtureTheme(`m${i + 1}`, { trend: { recent: 9 - i, earlier: 1 } }));
 
@@ -752,13 +754,41 @@ describe("What you're following (a themes map, theme map P2)", () => {
     expect(parts(themeCard(mapOf(fixtureTheme("delta", { state: "fading" }))))).toEqual(["Worth a look", "fading-", "delta", "coverage"]);
   });
 
-  test("a theme has one link to its page, with the box for its picture in it, and says how many sources are new", () => {
+  test("a theme has one link to its page, and says how many sources are new", () => {
     const of = (html: string) => html.slice(html.indexOf('data-effort-id="m1"'), html.indexOf("</li>", html.indexOf('data-effort-id="m1"')));
     const some = of(themeCard(mapOf(...moving(1))));
     expect(some.match(/href="\/wiki\?effort=m1"/g)).toHaveLength(1);
-    expect(some).toContain('data-effort-link="m1"><span class="wiki-th-pic"></span>Theme m1</a>');
+    expect(some).toContain('data-effort-link="m1">Theme m1</a>');
     expect(some).toContain("9 new in two weeks");
     expect(of(themeCard(mapOf(fixtureTheme("m1", { trend: { recent: 0, earlier: 1 } }))))).not.toContain("in two weeks");
+  });
+
+  test("a picture is in the theme's link, beside its name; a theme without one has no box", () => {
+    const html = themeCard(mapOf(...moving(2)), undefined, { m1: { src: "youtube", id: "kite", second: 5 }, m2: null });
+    expect(html).toContain('wiki-wm-theme wiki-th-pictured" data-effort-id="m1"');
+    expect(html).toContain('data-effort-link="m1"><span class="wiki-th-pic"><img alt="" loading="lazy" src="/api/frames/youtube/kite/5.jpg"></span>Theme m1</a>');
+    expect(html.match(/wiki-th-pictured|<img/g)).toHaveLength(2);
+  });
+
+  test("a theme's name and address and an item's title are text, whatever is in them", () => {
+    const bad = `<b title="x">'&`;
+    const map = fixtureThemeMap({ efforts: [fixtureTheme(bad, { name: bad, pages: [{ id: "sources/alpha-1.mdx", role: "source" }] })], needsYou: [{ title: bad, kind: "gap", why: "Because.", action: "", pages: [], hubs: [], count: 1 }] });
+    const html = themeCard(map, undefined, { [bad]: { src: "youtube", id: bad, second: 5 } });
+    expect(html).not.toContain("<b title");
+    const safe = "&lt;b title=&quot;x&quot;&gt;&#39;&amp;";
+    for (const part of [`href="/wiki?effort=${safe}" data-effort-link="${safe}">`, `src="/api/frames/youtube/%3Cb%20title%3D%22x%22%3E&#39;%26/5.jpg"></span>${safe}</a>`, `data-wm-lane="sources:${safe}"`, `data-wm-why="gap|${safe}"`, `>${safe}</button>`]) expect(html).toContain(part);
+  });
+
+  test("Life has the name the map gives it, also when that is another", () => {
+    const map = fixtureThemeMap({ efforts: [fixtureTheme("walks", { domain: "life" })], themes: [{ name: "Home & garden", efforts: ["walks"] }] });
+    expect(themeCard(map)).toContain('data-wm-lane="life" open><summary class="wiki-wm-lane-title">Home &amp; garden <span');
+  });
+
+  test("Connected says how many pairs there are, not how many it shows", () => {
+    const html = themeCard(mapOf(...Array.from({ length: 9 }, (_, i) => fixtureTheme(`c${i}`, { related: i ? [{ id: "c0", why: "Both." }] : [] }))));
+    expect(html).toContain('Connected <span class="wiki-wm-count">8</span>');
+    expect(html.match(/data-wm-conn="/g)).toHaveLength(6);
+    expect(html).toContain('<div class="wiki-wm-more">+2 more</div>');
   });
 
   test("the fold with a theme's sources holds the newest, and says how many", () => {
@@ -794,6 +824,14 @@ describe("What you're following (a themes map, theme map P2)", () => {
     const html = themeCard(map);
     expect(html).toContain('aria-controls="wikiThNeed0">More on beta-1</button>');
     expect(html.slice(html.indexOf('<div id="wikiThNeed0"'))).toContain('data-relpath="sources/beta-1.mdx">beta-1</a>');
+  });
+
+  test("a hub the title names is there once in the rest, among the hubs", () => {
+    const map = fixtureThemeMap({ needsYou: [{ title: "⟦concepts/Hub X.md⟧ is behind", kind: "drift", why: "", action: "", pages: [], hubs: ["concepts/Hub X.md"], count: 1 }] });
+    const html = themeCard(map);
+    const rest = html.slice(html.indexOf('<div id="wikiThNeed0"'), html.indexOf("wiki-wm-lane"));
+    expect(rest.match(/data-relpath="concepts\/Hub X.md"/g)).toHaveLength(1);
+    expect(rest).toContain('<span class="wiki-wm-hub">');
   });
 
   test("each theme carries a weekly strip, its hubs and its sources", () => {
