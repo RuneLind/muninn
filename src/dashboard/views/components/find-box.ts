@@ -87,8 +87,13 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
         if (F.code) return;
         if (e.isComposing || e.keyCode === 229) { /* the composition's key */ }
         else if (e.key === 'Escape' || isFindToggleKey(e, mac)) { e.preventDefault(); close(true); }
-        else if (e.key === 'Tab') e.preventDefault();
-        else if (e.key === 'Enter' && e.target === field()) { e.preventDefault(); enter = !e.shiftKey && !!field().value.trim(); }
+        else if (e.key === 'Tab') {
+          // Round the field and the links \`lost\` puts there.
+          e.preventDefault();
+          var all = [field()].concat(Array.from(scrim.querySelectorAll('a'))), n = all.length;
+          all[(Math.max(all.indexOf(document.activeElement), 0) + (e.shiftKey ? n - 1 : 1)) % n].focus();
+        }
+        else if (e.key === 'Enter' && e.target === field()) { e.preventDefault(); enter = !e.shiftKey && !!field().value.trim(); load(); }
         e.stopPropagation();
       });
       scrim.addEventListener('input', function() { enter = false; });
@@ -108,7 +113,7 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
       script.onerror = lost;
       document.head.appendChild(script);
     }
-    /** The next press tries again. Until then muninn's own pages, as plain links. */
+    /** Enter tries again, and so does the next time it is opened. Until then muninn's own pages, as plain links. */
     function lost() {
       script.remove();
       script = null;

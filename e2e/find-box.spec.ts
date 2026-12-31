@@ -188,18 +188,26 @@ test("Escape before the code has come gives the focus and the text back, and the
   await expect(field(page)).toHaveValue("");
 });
 
-test("code that does not come: the box says so, shows muninn's own pages, and the next press tries again", async ({ page }) => {
+test("code that does not come: the box says so, a key comes to muninn's own pages, and Enter tries again with what is typed", async ({ page }) => {
   await open(page, "/traces");
   await page.route("**/find-box.js", (r) => r.abort());
   await press(page);
   await expect(page.locator("#wikiFindList")).toContainText("did not come");
-  await expect(page.locator("#wikiFindList a", { hasText: "Slides" })).toHaveAttribute("href", "/search/slides");
+  const link = page.locator("#wikiFindList a");
+  await expect(link.filter({ hasText: "Slides" })).toHaveAttribute("href", "/search/slides");
+  // Tab goes round inside the box.
+  await page.keyboard.press("Tab");
+  await expect(link.first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(link.last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type("orchard");
   await page.unroute("**/find-box.js");
-  await press(page);
-  await expect(box(page)).toHaveCount(0);
-  await press(page);
-  await field(page).fill("orchard");
-  await expect(names(page)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toHaveText("Orchard count");
 });
 
 /** Holds back each answer about names until `letGo`. */
@@ -389,6 +397,34 @@ test("after a click on «Read them again» one can go on typing", async ({ page 
   await page.locator("#wikiFindRead").click();
   await page.keyboard.type("h");
   await expect(field(page)).toHaveValue("orch");
+});
+
+test("Enter while «Read them again» is on its way opens the top row for what is typed", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const { letGo, asked } = await holdNames(page);
+  await field(page).fill("orchard");
+  await expect.poll(() => asked).toEqual(["orchard"]);
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => asked).toEqual(["orchard", "orchard"]);
+  await page.keyboard.press("Enter");
+  letGo();
+  await expect(title(page)).toHaveText("Orchard count");
+});
+
+test("«Read them again» without an answer says so, keeps the rows, and the next answer takes the words away", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  await page.route(NAMES, (r) => r.abort());
+  await page.locator("#wikiFindRead").click();
+  await expect(page.locator("#wikiFindLists")).toHaveText(/^Muninn does not answer\. Lists from \d\d:\d\d$/);
+  await expect(names(page)).toHaveCount(1);
+  await page.unroute(NAMES);
+  await field(page).fill("meadow");
+  await expect(page.locator("#wikiFindLists")).toHaveText(/^Lists from /);
 });
 
 test("a wiki that is read for the first time: the box says so, drops an Enter, and the rows come by themselves", async ({ page }) => {

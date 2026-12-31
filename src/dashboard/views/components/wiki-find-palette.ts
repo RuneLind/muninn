@@ -53,6 +53,7 @@ import {
   FIND_ANYWHERE_EMPTY,
   FIND_ANYWHERE_FAILED,
   FIND_ANYWHERE_FILTERED_NOTE,
+  FIND_ANYWHERE_UNREAD,
   FIND_CHIPS_ID,
   FIND_EVERY_ID,
   FIND_ID,
@@ -169,6 +170,8 @@ const server = {
   /** The text `result` is the answer to, or that got no answer. */
   answered: null as string | null,
   failed: false,
+  /** «Read them again» got no answer. */
+  unread: false,
   lists: null as FindLists | null,
   /** The text Enter was pressed for before its answer had come. */
   enterFor: null as string | null,
@@ -455,7 +458,7 @@ function paintLists(): void {
   const line = document.getElementById(FIND_LISTS_ID);
   const read = document.getElementById(FIND_READ_ID);
   if (!line || !read) return;
-  const text = server.lists ? findListsText(server.lists, Date.now()) : "";
+  const text = server.lists ? (server.unread ? FIND_ANYWHERE_UNREAD : "") + findListsText(server.lists, Date.now()) : "";
   // The same words again would be read out again.
   if (line.textContent !== text) line.textContent = text;
   read.hidden = !server.lists;
@@ -506,14 +509,16 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
     server.failed = true;
     server.answered = q;
   }
+  server.unread = how === "read" && !answer;
   if (how === "typed") {
     active = 0;
     render();
-    const enter = server.enterFor === q;
-    server.enterFor = null;
-    // With a wiki that has not been read yet the right page may be in that one.
-    if (enter && localRows.length && !answer?.lists.loading.length) return openRow(own.length, false);
   } else render(true);
+  // Enter can also have waited for «Read them again», which put the first question aside.
+  const enter = server.enterFor === q;
+  server.enterFor = null;
+  // With a wiki that has not been read yet the right page may be in that one.
+  if (enter && localRows.length && !answer?.lists.loading.length) return openRow(own.length, false);
   askAgainLater(how === "read");
 }
 
@@ -679,7 +684,7 @@ export function openFind(handed?: FindHandOver): void {
   every = null;
   everySettled = null;
   everyShown = [];
-  Object.assign(server, { answered: null, failed: false, lists: null, enterFor: null, agains: 0 });
+  Object.assign(server, { answered: null, failed: false, unread: false, lists: null, enterFor: null, agains: 0 });
   render();
   // The focus is in the field already when the box was handed over, and an iPhone's keyboard with it.
   if (document.activeElement !== input()) input()!.focus();

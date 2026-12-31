@@ -66,7 +66,8 @@ export function findPaletteHtml(anywhere = false): string {
 
 export const FIND_ANYWHERE_PLACEHOLDER = "Find a wiki page, a plan or a page in muninn";
 export const FIND_ANYWHERE_EMPTY = "Type to find a page in any of the wikis, or one of muninn's own pages.";
-export const FIND_BOX_LOST = "The rest of the box did not come. Press again to try once more. Muninn's own pages:";
+export const FIND_ANYWHERE_UNREAD = "Muninn does not answer. ";
+export const FIND_BOX_LOST = "The rest of the box did not come. Enter tries once more. Muninn's own pages:";
 export const FIND_ANYWHERE_FAILED = "Muninn does not answer. Its own pages are still found.";
 
 const clockText = (d: Date): string => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
