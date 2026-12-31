@@ -428,7 +428,7 @@ const LENS_PARAM = "lens";
  *  with `replaceState`, so a reload shows the stored choice. It never changes
  *  the stored choice. */
 let pendingUrlLens!: string | null;
-/** The slide to open with the page at `relPath`, until something has been shown (`takePendingSlide`). */
+/** The slide to open with the page at `relPath`: `?slide=<second>`, or one chosen in the find box. For the next page fetch alone. */
 let pendingSlide: { relPath: string; second: number } | null = null;
 /** The lens of the view an in-place reload replaces ({@link reloadPageInPlace}),
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
@@ -1605,6 +1605,8 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
   const inPlace = inPlaceLens;
   const place = pendingReadingPlace;
   pendingReadingPlace = null;
+  const slide = pendingSlide;
+  pendingSlide = null;
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry(target);
@@ -1631,7 +1633,6 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // A `?lens=` is for the first page this view renders; a failed one
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
-        takePendingSlide(null);
         document.getElementById("articleWrap")!.innerHTML = pageErrorHtml(status, data.error);
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
@@ -1815,7 +1816,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       loadStale(data.meta.relPath);
       setRevealOnRender(true);
       renderList();
-      takePendingSlide(data.meta, data.slides);
+      if (slide && slide.relPath === data.meta.relPath) openPageSlide(document.getElementById("articleWrap")!, data.slides, data.meta.title, slide.second);
     })
     .catch((err: Error) => {
       if (entry.superseded()) return;
@@ -1824,7 +1825,6 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       navInFlight = false;
       removeGraph();
       consumeUrlLens();
-      takePendingSlide(null);
       document.getElementById("articleWrap")!.innerHTML = pageErrorHtml(status, "", err.message);
       dropLensSwitch();
       setDiscussHandoffEnabled(false);
@@ -2125,14 +2125,6 @@ function consumeUrlLens(): void {
   if (!u.searchParams.has(LENS_PARAM)) return;
   u.searchParams.delete(LENS_PARAM);
   history.replaceState(history.state, "", u);
-}
-
-// ── The slide a page opens with: `?slide=<second>`, or one chosen in the find box. For the first page that comes ──
-function takePendingSlide(meta: WikiPageDetail["meta"] | null, slides?: WikiPageDetail["slides"]): void {
-  const asked = pendingSlide;
-  if (!asked) return;
-  pendingSlide = null;
-  if (meta && meta.relPath === asked.relPath) openPageSlide(document.getElementById("articleWrap")!, slides, meta.title, asked.second);
 }
 
 // ── In-place reload ──────────────────────────────────────────────────
@@ -2745,7 +2737,6 @@ function leaveView(kind: PaneViewKind, relPath: string | null): void {
   navInFlight = false; // no page navigation is in flight now
   if (kind !== "start") setAtlasFull(false); // the start view sets it per tab
   consumeUrlLens(); // a `?lens=` is spent by the first view that renders
-  takePendingSlide(null); // and so is a slide
   setCurrentName(null);
   setCurrentRelPath(relPath);
   currentPageHash = null;

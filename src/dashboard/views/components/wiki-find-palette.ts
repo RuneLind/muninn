@@ -1152,7 +1152,7 @@ function onRootMousemove(e: MouseEvent): void {
   const first = mouse === "";
   mouse = at;
   // The box came up under it. And an Enter that waits has chosen its row.
-  if (first || !row || server.enterFor !== null) return;
+  if (first || !row || server.enterFor !== null || slidesEnter) return;
   const i = Number(row.getAttribute("data-find-row"));
   if (i === active || (!settled() && i >= own.length)) return;
   active = i;

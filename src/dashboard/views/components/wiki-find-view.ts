@@ -301,8 +301,9 @@ export function drawnSlides({ hits }: SlideSearchAnswer, words: string): DrawnSl
 /** Those on screen. */
 export const shownSlides = (s: FindSlidesState | null, tab: FindTab): DrawnSlide[] => (hasSlides(tab) && s?.status === "done" ? s.slides.slice(0, tab === "slides" ? undefined : FIND_SLIDES_IN_ALL) : []);
 
-/** The words to mark on a slide, as `highlightFind` compares them. */
-export const slideWords = (query: string): string[] => freeText(query).split(" ").filter(Boolean).map(foldText);
+/** The words to mark on a slide, as `highlightFind` compares them: without the signs around a word, but `c++` is not every `c`. */
+export const slideWords = (query: string): string[] =>
+  freeText(query).split(" ").map((w) => (w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").match(/../) ?? { input: /[\p{L}\p{N}]/u.test(w) ? w : "" }).input!).filter(Boolean).map(foldText);
 
 const slideLabel = (): string => `<span class="wiki-find-type slide">${esc(frameWords().findSlide)}</span>`;
 

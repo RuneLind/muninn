@@ -2014,6 +2014,9 @@ test.describe("in the find box", () => {
     await expect(slides(page).first()).toContainText(`Page ${WINCH.id}`);
     await expect(side(page)).toContainText("at 0:05 in the video");
     await expect(side(page).locator("mark").first()).toHaveText("Winch");
+    await field(page).fill("wínch rope");
+    await expect(slides(page).first().locator("mark").first()).toHaveText("Winch");
+    await expect(side(page).locator("mark").first()).toHaveText("Winch");
     await page.keyboard.press("Enter");
     await expect(heading(page)).toHaveText("Winch and rope");
     await expect(firstSection(page)).toBeAttached();
@@ -2090,6 +2093,8 @@ test.describe("in the find box", () => {
     await expect(page.locator("#wikiFindList [data-find-row]")).toHaveText([/Search the texts for «zzzqq»/]);
     await page.waitForTimeout(300);
     await expect(page.locator("#wikiFindSlides")).toBeEmpty();
+    // The rows are numbered as if there were none, so Enter opens the one that is seen.
+    await expect(page.locator("#wikiFindList [data-find-row]")).toHaveAttribute("data-find-row", "0");
     await tab(page, "all").click();
     const go = await held(page, SEARCH);
     await field(page).fill("winch rope");
@@ -2155,6 +2160,63 @@ test.describe("in the find box", () => {
     await expect(page.locator("#wikiFindSlides")).toContainText("No slide says that.");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(`${BASE}/search?q=zqzq`);
+  });
+
+  test("an Enter that waits for the slides has chosen: the mouse changes nothing, no slides open nothing, and a page whose name comes meanwhile is the one", async ({ page }) => {
+    const start = async (words: string) => {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await onePage(page);
+      const go = await held(page, SEARCH);
+      await page.goto("about:blank");
+      await find(page, "/traces", words);
+      await expect(everywhere(page)).toHaveCount(1);
+      return go;
+    };
+    // The search in the texts is there alone until «Everywhere» comes, so that is held here.
+    let go = await start("crane");
+    await page.goto("about:blank");
+    const every = await held(page, "**/api/wiki/find-everywhere?*");
+    await find(page, "/traces", "crane");
+    await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+    await page.keyboard.press("Enter");
+    every();
+    await expect(everywhere(page)).toHaveCount(1);
+    await everywhere(page).hover();
+    await page.locator("#wikiFindGo [data-find-row]").first().hover();
+    // Not marked either: what is marked is what Enter opens.
+    await expect(page.locator("#wikiFindGo .active")).toHaveCount(0);
+    go();
+    await expect(heading(page)).toContainText("crane");
+
+    go = await start("zqzq");
+    await page.goto("about:blank");
+    const later = await held(page, "**/api/wiki/find-everywhere?*");
+    await find(page, "/traces", "zqzq");
+    await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+    await page.keyboard.press("Enter");
+    later();
+    await expect(everywhere(page)).toHaveCount(1);
+    const none = page.waitForResponse(SEARCH);
+    go();
+    await none;
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(`${BASE}/traces`);
+
+    go = await start("zqzq");
+    await page.goto("about:blank");
+    // One wiki is still read, and brings a page of that name.
+    await page.route("**/api/wiki/find-names?*", async (r) => {
+      const url = new URL(r.request().url()), again = url.searchParams.has("again");
+      if (again && url.searchParams.get("q")) url.searchParams.set("q", "quotes");
+      const body = await (await r.fetch({ url: url.href })).json();
+      await r.fulfill({ json: { ...body, lists: { ...body.lists, loading: again ? [] : ["other"] } } });
+    });
+    await find(page, "/traces", "crane");
+    await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".wiki-find-names .wiki-find-row")).toHaveCount(1);
+    go();
+    await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("concepts/quotes.md");
   });
 
   test("letters of a composition take an Enter back that waits for the slides", async ({ page }) => {
@@ -2236,9 +2298,9 @@ test.describe("in the find box", () => {
     }
   });
 
-  test("a slide whose page never came is forgotten: after the start page, after another page, and after an error", async ({ page }) => {
+  test("a slide whose page never came is forgotten: after the start page, after another page, after one that did not come either, and after an error", async ({ page }) => {
     const list = (relPath: string) => page.locator(`#wikiList [data-relpath="${relPath}"], .wiki-sidebar [data-relpath="${relPath}"]`).first();
-    for (const how of ["the start page", "another page", "an error"]) {
+    for (const how of ["the start page", "another page", "another page that is slow too", "an error", "no answer"]) {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await page.goto(`${BASE}/wiki?wiki=slidebot`);
       await list("concepts/hub.md").click();
@@ -2247,6 +2309,7 @@ test.describe("in the find box", () => {
       const wait = new Promise<void>((r) => (go = r));
       await page.route("**/api/wiki/page?*harbour*", async (r) => {
         if (asked++) return r.continue();
+        if (how === "no answer") return r.abort();
         if (how === "an error") return r.fulfill({ status: 500, json: { error: "no" } });
         await wait;
         await r.continue().catch(() => {});
@@ -2256,9 +2319,14 @@ test.describe("in the find box", () => {
       await slides(page).first().click();
       await expect.poll(() => asked, how).toBe(1);
       if (how === "the start page") await page.goBack();
-      else if (how === "another page") await list("sources/two-videos.md").click();
-      else await expect(page.locator("#articleWrap")).toContainText("no");
-      await expect(page.locator(".wiki-article").getByText("See https"), how).toHaveCount(0);
+      else if (how === "another page that is slow too") {
+        await page.route("**/api/wiki/page?*two-videos*", () => {});
+        const next = page.waitForRequest("**/api/wiki/page?*two-videos*");
+        await list("sources/two-videos.md").click();
+        await next;
+      } else if (how === "another page") await list("sources/two-videos.md").click();
+      else await expect(page.locator("#articleWrap .wiki-article")).toHaveCount(0);
+      if (how !== "another page that is slow too") await expect(page.locator(".wiki-article").getByText("See https"), how).toHaveCount(0);
       if (how === "another page") await expect(page).toHaveURL(/two-videos/);
       await page.waitForTimeout(150);
       await expect(viewer(page), how).toHaveCount(0);
@@ -2268,6 +2336,14 @@ test.describe("in the find box", () => {
       await expect(viewer(page), how).toHaveCount(0);
       go();
     }
+  });
+
+  test("an address with a slide and no page opens it on none", async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=slidebot&slide=60`);
+    await page.locator('[data-relpath="sources/harbour.md"]').first().click();
+    await expect(rowOf(page)).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(viewer(page)).toHaveCount(0);
   });
 
   test("an address with a slide says so only until it is read: another page first, then Back and a reload open no slide", async ({ page }) => {
