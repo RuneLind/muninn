@@ -7,7 +7,8 @@ import { renderNav } from "../shared-styles.ts";
 import { renderSummariesDiscoverPage } from "../summaries-discover-page.ts";
 import { renderSummariesPromptsPage } from "../summaries-prompts-page.ts";
 import { renderWikiGardenerPage } from "../wiki-gardener-page.ts";
-import { menuFor, siteHeaderHtml, type NavPage, type SiteHeaderOptions } from "./site-nav.ts";
+import { menuFor, ownPages, siteHeaderHtml, type NavPage, type SiteHeaderOptions } from "./site-nav.ts";
+import { ownPagesFor } from "./wiki-find.ts";
 
 const QUIZ = "/wiki?wiki=w&quiz=1";
 beforeEach(() => { setHomeShowsDay(() => true); setPageMapShown(() => true); });
@@ -45,14 +46,20 @@ describe("the menu", () => {
     expect(html).toContain('<span class="nav-here">Dashboard</span>');
   });
 
-  test("the map has a row only where the wiki has one, and never on nais; «map» and «kart» find it and not the graph", () => {
-    const also = (page: NavPage) => menuFor("default").more.flatMap((g) => g.entries).find((e) => e.page === page)?.also;
-    expect([also("map"), also("graph")]).toEqual([["kart"], ["graf"]]);
+  test("the map has a row only where the wiki has one, and never on nais", () => {
     expect(row(header({ active: "map" })).at(-1)).toBe("/wiki/map Map *");
     expect(renderNav("chat", { profile: "nais" })).not.toContain("/wiki/map");
     setPageMapShown(() => false);
     expect(panel(header())[1]).toEqual(KNOWLEDGE.filter((l) => !l.includes("map")));
     expect(renderNav("chat")).not.toContain("/wiki/map");
+  });
+
+  test("«map» and «kart» find the map alone where it has a row, and else the graph; «graf» is always the graph", () => {
+    const found = (profile: "default" | "nais") => ["map", "kart", "graf"].map((typed) => ownPagesFor(typed, ownPages(profile)).map((p) => p.href));
+    const MAP = ["/wiki/map"], GRAPH = ["/graph"];
+    expect([found("default"), found("nais")]).toEqual([[MAP, MAP, GRAPH], [GRAPH, GRAPH, GRAPH]]);
+    setPageMapShown(() => false);
+    expect([found("default"), found("nais")]).toEqual([[GRAPH, GRAPH, GRAPH], [GRAPH, GRAPH, GRAPH]]);
   });
 
   test("nais has only what it serves, and its own name for the answer checks", () => {
