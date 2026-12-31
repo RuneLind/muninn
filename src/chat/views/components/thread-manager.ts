@@ -477,7 +477,7 @@ export function threadManagerScript(): string {
     // Only a pick that changes the thread outdates a pending «Earlier
     // discussions» look-up: a redraw of the thread shown (wikiThreadClosedHere,
     // a read that finds it closed) is no pick (fix round 2, finding 3).
-    if (threadId !== activeThreadId) threadPickGen++;
+    if (threadId !== activeThreadId) { threadPickGen++; unsentSends = []; }
     // With no thread open (a bot switch under way) it landed since, with its text.
     if (activeThreadId && threadId !== activeThreadId) clearInputRefusal();
     activeThreadId = threadId;
