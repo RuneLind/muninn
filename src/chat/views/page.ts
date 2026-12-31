@@ -1633,7 +1633,11 @@ const chatScript = (plain: boolean) => `
 
   // The messages given back in the open thread that have not shown up, each with what the notice says of it.
   var unsentSends = [];
+  /** A Discuss message, and a \`> …\` to a peer, is stored under another id than the page gave it. Nothing tells the page that such a one has come, so it is said once and not kept. */
   function sayUnsent(send, said) {
+    var thread = findThread(send.threadId);
+    var toPeer = thread && thread.name.indexOf('peer:') === 0 && send.text.trim().charAt(0) === '>';
+    if (send.wiki || toPeer) { showChatTransientError(said); return; }
     unsentSends.push({ messageId: send.messageId, threadId: send.threadId, said: said });
     showUnsentNotice();
   }
