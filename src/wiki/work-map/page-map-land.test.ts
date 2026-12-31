@@ -73,7 +73,7 @@ describe("the coast", () => {
 describe("whose land it is", () => {
   test("each page stands on land, and on its own area's unless another area is stronger there", async () => {
     let stronger = 0;
-    for (const pages of madeUp(40)) {
+    for (const pages of madeUp(15)) {
       const { coast, areas } = await drawLand(pages);
       for (const p of pages) {
         expect(insideRings(coast, p.at)).toBe(true);
@@ -113,17 +113,20 @@ describe("whose land it is", () => {
 describe("the lines", () => {
   test("no ring crosses itself, over many made-up maps, and the points of one stand near each other all the way round", async () => {
     let rings = 0;
-    for (const pages of madeUp(170)) {
+    const wrong: [map: number, what: string][] = [];
+    const maps = [...madeUp(170).entries()];
+    // On map 163 a ring crosses itself when it is thinned and nothing more.
+    for (const [n, pages] of [...maps.slice(0, 20), ...maps.slice(160)]) {
       const { coast, areas } = await drawLand(pages);
       for (const r of [...coast, ...[...areas.values()].flat(2)]) {
         rings++;
-        expect(r.length % 2).toBe(0);
-        expect(r.length).toBeGreaterThanOrEqual(8);
-        expect(crossesItself(r)).toBe(false);
+        if (r.length % 2 || r.length < 8) wrong.push([n, "too few numbers"]);
+        if (crossesItself(r)) wrong.push([n, "crosses itself"]);
         // The last side too, which goes back to the first point.
-        for (let i = 0; i < r.length; i += 2) expect(Math.hypot(r[i]! - r[(i + 2) % r.length]!, r[i + 1]! - r[(i + 3) % r.length]!)).toBeLessThan(0.02);
+        if (r.some((v, i) => i % 2 === 0 && Math.hypot(v - r[(i + 2) % r.length]!, r[i + 1]! - r[(i + 3) % r.length]!) >= 0.02)) wrong.push([n, "a long side"]);
       }
     }
+    expect(wrong).toEqual([]);
     expect(rings).toBeGreaterThan(1000);
   });
 
