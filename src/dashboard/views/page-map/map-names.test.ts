@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { insideRings } from "../../../wiki/work-map/page-map-land.ts";
+import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import { HUB } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
-import { mapModel, type Box } from "./map-model.ts";
+import { mapModel, type Box, type MapArea } from "./map-model.ts";
 import { isClose, namesOf, wrap, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
 import { hold, limitsOf, project, radiusOf, restingFrame, UNIT, wholeMap, type View } from "./map-view.ts";
 
@@ -23,6 +24,10 @@ const picture = (view: View, screen: Screen, more: Partial<NamesAsked> = {}) =>
 const names = (...a: Parameters<typeof picture>) => picture(...a).names;
 const crosses = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
+/** The box around each area's land: most letters are outside most of them. */
+const around = map.areas.map((a) => { const all = a.land[0].flat(), xs = all.filter((_, i) => i % 2 === 0), ys = all.filter((_, i) => i % 2); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const; });
+const onLand = (a: MapArea, [x, y]: MapSpot) => { const [l, t, r, b] = around[a.index]!; return x >= l && x <= r && y >= t && y <= b && insideRings(a.land[0], [x, y]); };
+
 /** Has the name more than a third of its letters on land that is not its own? Asked of the coast lines themselves. */
 function abroad(n: DrawnName, at: ReturnType<typeof project>): boolean {
   const own = "area" in n.of ? n.of.area : "place" in n.of ? n.of.place.inArea : null;
@@ -34,7 +39,7 @@ function abroad(n: DrawnName, at: ReturnType<typeof project>): boolean {
       if (c === " ") return;
       const spot = at.spot(from + ((j + 0.5) * w) / text.length, n.box[1] + (i + 0.5) * n.line);
       all++;
-      if (map.areas.some((a) => a !== own && insideRings(a.land[0], spot))) off++;
+      if (map.areas.some((a) => a !== own && onLand(a, spot))) off++;
     });
   });
   return off > all / 3;
