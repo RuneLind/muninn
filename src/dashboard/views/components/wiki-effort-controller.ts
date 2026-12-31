@@ -104,8 +104,8 @@ let effortLoadingOwner: () => boolean = () => false;
  *  the scroll as it is at paint time and focus on the same control, or on the
  *  heading of a theme's sources or story when a control there is gone, or on the
  *  page's title when that part is. `dress` puts a theme's facts into its rows,
- *  which changes their height, so the first control in sight is put back where
- *  it stood. */
+ *  which changes their height, so the control with the focus, else the first in
+ *  sight that is still there, is put back where it stood (`keepingPlace`). */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
   const conn = document.getElementById("connBody");
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
@@ -218,16 +218,16 @@ function paintEffort(id: string, background: boolean): void {
     paint(cached.body, cached.slim);
     return;
   }
-  // On a slim map a GET whose listing times moved writes nothing: every move
-  // of the times repaints this page (`refreshEffortFromListing`, `adoptWorkMap`),
-  // which painted no-map or a cached map, or sent or joined the GET for the new
-  // times. While the loading state shows, that GET ends it, its failure
-  // included, whichever way the marker turned (the catch).
-  // The laptop's GET keeps the view check alone, so it ends its own loading state.
+  // A GET whose listing times moved writes nothing: every move of the times
+  // repaints this page (`refreshEffortFromListing`, `adoptWorkMap`), which
+  // painted no-map or a cached map, or sent or joined the GET for the new times.
+  // On the laptop a navigation's GET still ends its own loading state, with the
+  // older map or its error. On a slim map the GET for the new times ends it,
+  // its failure included, whichever way the marker turned (the catch).
   const slim = getWorkMapSlim();
   const slimNow = () => slim || getWorkMapSlim();
   const held = workMapTimesHeld();
-  const current = () => viewIsLive(view) && (!slimNow() || held());
+  const current = () => viewIsLive(view) && (held() || (!background && effortLoadingShown && !slimNow()));
   if (!background) {
     writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), conn("loading"), false, true);
     effortLoadingOwner = current;

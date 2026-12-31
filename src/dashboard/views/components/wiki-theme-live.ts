@@ -22,9 +22,9 @@ interface Opening {
   weeks: WeeksBack;
   /** The sources that are not new; null until the theme's sources are first shown. */
   before: ReadonlySet<string> | null;
-  facts: Map<string, SourceFact>;
   /** The same for the turns of the story, by its keys. */
   turnsBefore: ReadonlySet<string> | null;
+  facts: Map<string, SourceFact>;
   /** The first turn that stood outside the fold. A later repaint folds neither it nor those after it: the reader may be at it. */
   firstTurn?: string;
   /** The slide of each turn, by its id. */
@@ -297,17 +297,21 @@ function fillHolding(wrap: HTMLElement): void {
   back();
 }
 
-/** Remembers the control with the focus, else the first one in sight, and returns what puts it back where it stood after a repaint made the page above it taller or lower. */
+/** Remembers where the control with the focus stands, then the others from the pane's edge down, and returns what puts the first of them that
+ *  is still there back after a repaint made the page above it taller or lower. At the pane's top only the one with the focus: what comes above scrolls no page that stands there. */
 export function keepingPlace(wrap: HTMLElement): () => void {
   const { top, bottom } = wrap.getBoundingClientRect();
   const controls = [...wrap.querySelectorAll<HTMLElement>("[data-focus-key]")];
   const inView = (el: Element) => el.getBoundingClientRect().bottom > top && el.getBoundingClientRect().top < bottom;
-  const seen = controls.find((el) => el === document.activeElement && inView(el)) ?? (wrap.scrollTop > 0 ? controls.find((el) => el.getBoundingClientRect().bottom > top) : undefined);
-  if (!seen) return () => {};
-  const { focusKey } = seen.dataset;
-  const at = seen.getBoundingClientRect().top;
+  const focused = controls.filter((el) => el === document.activeElement && inView(el));
+  const below = wrap.scrollTop > 0 ? controls.filter((el) => el.getBoundingClientRect().bottom > top) : [];
+  const seen = [...focused, ...below].map((el) => ({ key: el.dataset.focusKey!, at: el.getBoundingClientRect().top }));
   return () => {
-    const now = wrap.querySelector(`[data-focus-key="${CSS.escape(focusKey!)}"]`);
-    if (now) wrap.scrollTop += now.getBoundingClientRect().top - at;
+    for (const { key, at } of seen) {
+      const now = wrap.querySelector(`[data-focus-key="${CSS.escape(key)}"]`);
+      if (!now) continue;
+      wrap.scrollTop += now.getBoundingClientRect().top - at;
+      return;
+    }
   };
 }

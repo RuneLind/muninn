@@ -2577,8 +2577,12 @@ function handlePagesResponse(
   const wrap = document.getElementById("articleWrap");
   if (wrap && (wikiPanelFlag() || wrap.scrollTop > 0)) keepingText(wrap, take);
   else take();
-  // Also for an unchanged listing, which repaints nothing.
-  if (outcome !== "stale") retryFailedMap(withWiki, renderList);
+  // Also for an unchanged listing, which repaints nothing. The open effort or
+  // theme page waits on the rail's GET, or asks itself when the rail does not.
+  if (outcome !== "stale") {
+    retryFailedMap(withWiki, renderList);
+    refreshEffortFromListing();
+  }
   // Returned for the ONE caller that must know: a write's own refetch, where
   // `defer`/`empty`/`stale`/`unchanged` all mean the screen still shows the
   // listing from before the write.

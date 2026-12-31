@@ -33,14 +33,16 @@ const PAGES = [
   { relPath: "sources/kite-b.md", name: "kite-b", title: "Kite B", type: "source", created: day(40) },
   { relPath: "sources/sail-a.md", name: "sail-a", title: "Sail A", type: "source", created: day(2) },
   { relPath: "sources/kite-c.md", name: "kite-c", title: "Kite C", type: "source", created: day(1) },
+  { relPath: "sources/kite-d.md", name: "kite-d", title: "Kite D", type: "source", created: day(20) },
 ];
 const themeOf = (id: string, ...names: string[]) => fixtureTheme(id, { name: id, pages: names.map((n) => ({ id: `sources/${n}.md`, role: "source" as const })) });
 const mapWith = (runAtMs: number, ...kites: string[]) => ({ ...fixtureThemeMap({ efforts: [themeOf("kites", ...kites), themeOf("sails", "sail-a")] }), runAtMs });
 
-/** Each facts GET, held until the test answers it; a map GET is answered at once. */
+/** Each facts GET, held until the test answers it; a map GET is answered at once, or held in `heldMaps`. */
 let asked: { url: string; answer: (r: Response) => void; fail: (why: Error) => void }[] = [];
 let map: unknown;
 let stories: unknown;
+let heldMaps: (() => void)[] | null = null;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const slides = { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 };
 const factsOf = (names: string[], text = "Found in") => names.map((n) => ({ relPath: `sources/${n}.md`, found: `${text} ${n}.`, from: "verdict", slides }));
@@ -89,7 +91,10 @@ beforeAll(async () => {
   }
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
-    if (!url.startsWith("/api/wiki/theme-facts")) return Promise.resolve(json({ wiki, map, ...(stories ? { stories, storiesAt } : {}) }));
+    if (!url.startsWith("/api/wiki/theme-facts")) {
+      const answer = json({ wiki, map, ...(stories ? { stories, storiesAt } : {}) }); // the file as it is when it is asked for
+      return heldMaps ? new Promise<Response>((r) => heldMaps!.push(() => r(answer))) : Promise.resolve(answer);
+    }
     return new Promise<Response>((answer, fail) => asked.push({ url, answer, fail }));
   }) as typeof fetch;
   const rail = await import("../components/wiki-rail-controller.ts");
@@ -121,6 +126,7 @@ let wikis = 0;
 beforeEach(() => {
   asked = [];
   late = [];
+  heldMaps = null;
   stories = undefined;
   storiesAt = null;
   pages = PAGES;
@@ -668,4 +674,120 @@ test("the reason for no turns opens and closes", async () => {
   expect(why().hidden).toBe(false);
   fold().click();
   expect(why().hidden).toBe(true);
+});
+
+/** Every control is 20 px high and 100 px below the one before it, in a pane of 600 px. */
+async function laidOut(run: () => Promise<void>) {
+  const real = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this === wrap()) return { top: 0, bottom: 600, height: 600 } as DOMRect;
+    const top = [...wrap().querySelectorAll("[data-focus-key]")].indexOf(this) * 100 - wrap().scrollTop;
+    return { top, bottom: top + 20, height: 20 } as DOMRect;
+  };
+  try {
+    await run();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = real;
+  }
+}
+const source = (title: string) => rows().map((row) => row.querySelector<HTMLElement>("a")!).find((a) => a.textContent === title)!;
+const topOf = (title: string) => source(title).getBoundingClientRect().top;
+/** Scrolls until this source stands 50 px down, the first control in sight. */
+const scrollTo = (title: string) => (wrap().scrollTop += topOf(title) - 50);
+
+test("a repaint keeps the control with the focus in place, and not the first one in sight", () =>
+  laidOut(async () => {
+    await open("kites", "kite-a", "kite-b");
+    scrollTo("Kite A");
+    source("Kite B").focus();
+    tell(turns(3)); // above both
+    await refresh("kite-a", "kite-d", "kite-b"); // and one between them
+    expect(titles()).toEqual(["Kite A", "Kite D", "Kite B"]);
+    expect([topOf("Kite B"), topOf("Kite A")]).toEqual([150, -50]);
+  }));
+
+test("when the control with the focus is gone, a repaint keeps the first one that was in sight and still stands", () =>
+  laidOut(async () => {
+    await open("kites", "kite-c", "kite-d", "kite-b");
+    scrollTo("Kite C");
+    source("Kite B").focus();
+    tell(turns(3));
+    await refresh("kite-c", "kite-a", "kite-d"); // and one after the first in sight
+    expect(topOf("Kite C")).toBe(50);
+    source("Kite D").focus();
+    tell(turns(5));
+    await refresh("kite-a"); // the first in sight goes too
+    expect(topOf("Kite A")).toBe(150);
+  }));
+
+test("a page that stands at its top is not scrolled by a story that arrives, also when the control with the focus goes", () =>
+  laidOut(async () => {
+    await open("kites", "kite-a", "kite-b");
+    await storySaved(turns(2));
+    expect(wrap().scrollTop).toBe(0);
+    source("Kite B").focus();
+    tell(turns(4));
+    await refresh("kite-a");
+    expect(wrap().scrollTop).toBe(0);
+    // Also when nothing with a key stands above what arrives.
+    const { keepingPlace } = await import("../components/wiki-theme-live.ts");
+    wrap().innerHTML = '<a href="#" data-focus-key="old">Old</a>';
+    const putBack = keepingPlace(wrap());
+    wrap().innerHTML = '<a href="#" data-focus-key="new">New</a><a href="#" data-focus-key="old">Old</a>';
+    putBack();
+    expect(wrap().scrollTop).toBe(0);
+  }));
+
+/** The next map GETs are held, and `n` turns are saved: the page asks for them. */
+async function saving(...counts: number[]) {
+  heldMaps = [];
+  for (const n of counts) await storySaved(turns(n));
+  expect(heldMaps).toHaveLength(counts.length);
+}
+const land = async (nth: number) => (heldMaps![nth]!(), await settle());
+
+test("a map that was asked for before the times moved is not drawn over a newer one, nor before it", async () => {
+  tell(turns(1));
+  await open("kites", "kite-a");
+  await saving(2, 3);
+  await land(1);
+  expect(heads()).toHaveLength(3);
+  await land(0);
+  expect(heads()).toHaveLength(3);
+  await saving(4, 5);
+  await land(0);
+  expect(heads()).toHaveLength(3);
+  await land(1);
+  expect(heads()).toHaveLength(5);
+});
+
+test("the map of an opening ends its loading state when the times have moved, and is not drawn once a newer one has", async () => {
+  const loading = () => wrap().querySelector("[data-effort-status=loading]") !== null;
+  for (const newestFirst of [false, true]) {
+    wiki += "x";
+    heldMaps = [];
+    tell(turns(2));
+    await open("kites", "kite-a");
+    expect(loading()).toBe(true);
+    await storySaved(turns(3));
+    expect(loading()).toBe(true);
+    await land(newestFirst ? 1 : 0);
+    expect(heads()).toHaveLength(newestFirst ? 3 : 2);
+    await land(newestFirst ? 0 : 1);
+    expect(heads()).toHaveLength(3);
+  }
+});
+
+test("while an opening loads, only its own map and the newest one are drawn, and none between them", async () => {
+  heldMaps = [];
+  tell(turns(1));
+  await open("kites", "kite-a");
+  await storySaved(turns(2));
+  await storySaved(turns(3));
+  await land(1);
+  expect(wrap().querySelector("[data-effort-status=loading]") !== null).toBe(true);
+  await land(0);
+  expect(heads()).toHaveLength(1);
+  await land(2);
+  expect(heads()).toHaveLength(3);
 });
