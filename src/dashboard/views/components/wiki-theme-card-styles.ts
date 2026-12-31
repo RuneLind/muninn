@@ -20,6 +20,7 @@ export function themeCardStyles(): string {
     .wiki-th .wiki-wm-theme { position: relative; align-self: start; padding: 0; border: 0; font-size: 13.5px; }
     /* A pictured theme keeps room with its ::before; the box, which is inside the link, lies over that. */
     .wiki-th-pictured::before { content: ""; display: block; max-width: 480px; aspect-ratio: 16 / 9; }
+    /* min-height: 0 for Safari's engine, where the box is otherwise 2px higher with a picture than without; CI runs Chromium only. */
     .wiki-th-pic { position: absolute; top: 0; left: 0; width: 100%; max-width: 480px; min-height: 0; aspect-ratio: 16 / 9; box-sizing: border-box; overflow: hidden; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-inset); }
     .wiki-th-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
     a:focus-visible > .wiki-th-pic { outline: 2px solid var(--accent); outline-offset: 2px; }

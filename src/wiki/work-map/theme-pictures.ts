@@ -13,7 +13,7 @@ import type { WikiPageMeta } from "../store.ts";
 import type { JoinedTheme } from "./join.ts";
 import { sourcesNewestFirst } from "./theme-order.ts";
 
-export interface ThemePicture {
+interface ThemePicture {
   src: FrameSourceName;
   id: string;
   second: number;

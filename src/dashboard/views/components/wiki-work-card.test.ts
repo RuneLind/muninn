@@ -802,6 +802,9 @@ describe("What you're following (a themes map, theme map P2)", () => {
     };
     expect(foldOf(8)).toEqual(["Newest 6 sources", "Source 8", "Source 7", "Source 6", "Source 5", "Source 4", "Source 3", "+2 more"]);
     expect(foldOf(1)).toEqual(["Newest source", "Source 1", undefined]);
+    // A theme whose pages are gone from the wiki is still listed.
+    const none = themeCard(mapOf(fixtureTheme("m1", { pages: [] })));
+    expect([none.includes('data-effort-id="m1"'), none.includes("wiki-th-sources")]).toEqual([true, false]);
   });
 
   test("an item of Worth a look is a line with a button that says if the rest is open; an item with no more to say has none", () => {
@@ -817,7 +820,9 @@ describe("What you're following (a themes map, theme map P2)", () => {
     expect(shut).toContain('<span class="wiki-wm-need-title">Only this</span>');
     const open = html(["drift|Kites drift"]);
     expect(open).toContain('aria-expanded="true" aria-controls="wikiThNeed0"');
-    expect(open).toContain('<div id="wikiThNeed0">');
+    // The whole why, with no button of its own.
+    expect(open).toContain('<div id="wikiThNeed0"><div class="wiki-wm-why">Because.</div><div class="wiki-wm-action">Do it.</div>');
+    expect(open).not.toContain("wiki-wm-why-");
   });
 
   test("a page the title names is plain words in the button and a link in the rest", () => {
@@ -830,8 +835,8 @@ describe("What you're following (a themes map, theme map P2)", () => {
   test("what only the title names stands first in the rest, beside all that an item without it shows", () => {
     const rels = (kind: string, n: number) => Array.from({ length: n }, (_, i) => `${kind}/${i + 1}.md`);
     const [pages, hubs] = [rels("sources", 8), rels("concepts", 6)];
-    const linksOf = (title: string, why = "") => {
-      const map = fixtureThemeMap({ needsYou: [{ title, kind: "gap", why, action: "", pages, hubs, count: 1 }] });
+    const linksOf = (title: string, why = "", action = "") => {
+      const map = fixtureThemeMap({ needsYou: [{ title, kind: "gap", why, action, pages, hubs, count: 1 }] });
       const html = workCardHtml({ body: { map, organizable: true }, pages: [...pages, ...hubs, "sources/other.md"].map((relPath) => ({ relPath, title: relPath })), now: T_NOW, done: new Set(), hrefFor: href, refresh: { phase: "idle" } });
       const rest = html.slice(html.indexOf('<div id="wikiThNeed0"'), html.indexOf('<div class="wiki-wm-coverage"'));
       return [[...rest.matchAll(/data-relpath="([^"]+)"/g)].map((m) => m[1]), [...rest.matchAll(/\+\d more/g)].map((m) => m[0])];
@@ -841,8 +846,8 @@ describe("What you're following (a themes map, theme map P2)", () => {
       ["concepts/6.md", ...hubs.slice(0, 4), "sources/8.md", "sources/other.md", ...pages.slice(0, 6)],
       ["+1 more", "+1 more"],
     ]);
-    // What the why links too is linked there.
-    expect(linksOf("⟦sources/8.md⟧", "See ⟦sources/8.md⟧.")).toEqual([["sources/8.md", ...hubs.slice(0, 4), ...pages.slice(0, 6)], ["+2 more", "+1 more"]]);
+    // What the why or the action links too is linked there.
+    for (const [why, action] of [["See ⟦sources/8.md⟧.", ""], ["", "Read ⟦sources/8.md⟧."]] as const) expect(linksOf("⟦sources/8.md⟧", why, action)).toEqual([["sources/8.md", ...hubs.slice(0, 4), ...pages.slice(0, 6)], ["+2 more", "+1 more"]]);
   });
 
   test("a hub the title names is there once in the rest, among the hubs", () => {

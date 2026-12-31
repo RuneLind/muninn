@@ -48,11 +48,14 @@ test("the best slide of the three pages to read first, also when a newer source 
   expect(await pick()).toEqual({ kites: picture(3, 8) });
 });
 
-test("the first of the pages to read first counts as the others do", async () => {
-  const { root, pick } = wiki({ kites: { sources: [1, 2], first: [1, 0] } });
-  keep(root, video(1), { 5: WEAK });
-  keep(root, video(2), { 6: GOOD });
-  expect(await pick()).toEqual({ kites: picture(2, 6) });
+test("the first and the third of the pages to read first count as the second does", async () => {
+  for (const first of [[1, 0, 2], [0, 2, 1]]) {
+    const { root, pick } = wiki({ kites: { sources: [1, 2, 3], first } });
+    keep(root, video(1), { 5: WEAK });
+    keep(root, video(2), { 6: GOOD });
+    keep(root, video(3), { 7: WEAK });
+    expect(await pick()).toEqual({ kites: picture(2, 6) });
+  }
 });
 
 test("a fourth page to read first does not count", async () => {

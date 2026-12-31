@@ -1,4 +1,4 @@
-/** The order of the themes on the start page's card, and of their sources. Pure; the card and the pictures' route both read it. */
+/** The order of the themes on the start page's card, and of their sources. Pure; read by the card, the pictures' route and, for the sources, the theme's page. */
 import type { JoinedTheme } from "./join.ts";
 import { createdDayOf } from "./theme-digest.ts";
 

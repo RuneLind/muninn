@@ -122,7 +122,7 @@ export function registerWikiWorkMapRoutes(
   app.get("/api/wiki/theme-facts", async (c) => {
     const deps = depsFor();
     const id = c.req.query("id")?.trim();
-    if (!c.req.query("wiki")?.trim() || id === "") return c.json({ error: "wiki and id are required" }, 400);
+    if (!c.req.query("wiki")?.trim() || id === "") return c.json({ error: "wiki is required, and id cannot be empty" }, 400);
     const entry = resolve(c, deps);
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
