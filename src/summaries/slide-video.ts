@@ -19,6 +19,7 @@ import { loadSlideNotes } from "./slide-notes.ts";
 import { buildSlideIndex, type SlideIndex } from "./slide-search.ts";
 import { slideSeconds } from "./slide-text.ts";
 import type { SlideVideos } from "./slide-videos.ts";
+import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
 import { mapProseLines, splitTranscript } from "./transcript-split.ts";
 import { VISUAL_REFERENCE_HEADING_RE } from "./visual-detail.ts";
 
@@ -54,11 +55,13 @@ export interface SlideVideoFacts {
   slides: VideoSlide[];
 }
 
-/** The slides a page about a video shows in its row. */
+/** The slides of the video a page is about. */
 export interface PageSlides {
   src: FrameSourceName;
   id: string;
   seconds: number[];
+  /** The page quotes one of them itself, so it has no row of them. */
+  inText?: true;
 }
 
 export interface SavedDocument {
@@ -83,12 +86,13 @@ export async function keptSlides(source: FrameSource, id: string, root: string):
   return folder?.isDirectory() ? slideSeconds(dir).catch(() => []) : [];
 }
 
-/** The slides for the row on a page whose own address is a video's, or null: also when the page quotes such a slide itself. */
+/** The slides of the video whose address is the page's own, or null. */
 export async function pageSlides(url: string | undefined, markdown: string, root: string): Promise<PageSlides | null> {
   const video = savedVideo(url ?? "");
   if (!video) return null;
   const seconds = await keptSlides(video.source, video.id, root);
-  return seconds.length > 0 && referencedFrameSeconds(markdown, video.source, video.id).length === 0 ? { src: video.source.name, id: video.id, seconds } : null;
+  if (!seconds.length) return null;
+  return { src: video.source.name, id: video.id, seconds, ...(referencedFrameSeconds(markdown, video.source, video.id).length > 0 && { inText: true as const }) };
 }
 
 /** Null when no slides are kept of it. The caller has checked the id. */
@@ -203,8 +207,17 @@ export function sectionsOf(summary: string, source: FrameSource, id: string): Re
   return sections;
 }
 
-/** Whether this address is that of the video with this key. */
-export const isAbout = (url: string | undefined, key: string): boolean => {
-  const video = savedVideo(url ?? "");
-  return video !== null && videoKey(video) === key;
-};
+const pagesOf = new WeakMap<WikiIndex, Map<string, WikiPageMeta>>();
+
+/** The first page of the wiki about the video with this key (`<source>/<id>`). */
+export function pageAbout(index: WikiIndex, key: string): WikiPageMeta | undefined {
+  let pages = pagesOf.get(index);
+  if (!pages) {
+    pagesOf.set(index, (pages = new Map()));
+    for (const page of index.pages) {
+      const video = savedVideo(page.url ?? ""), of = video && videoKey(video);
+      if (of && !pages.has(of)) pages.set(of, page);
+    }
+  }
+  return pages.get(key);
+}

@@ -13,7 +13,7 @@ import { openSlides } from "./slide-viewer.ts";
 
 export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefined, title: string): void {
   const article = wrap.querySelector<HTMLElement>(":scope > .wiki-article");
-  if (!article || !slides) return;
+  if (!article || !slides || slides.inText) return;
   const { src, id, seconds } = slides;
   const row = el("section", "page-slides");
   row.setAttribute(READER_ONLY_ATTR, "");
@@ -41,6 +41,13 @@ export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefine
   const firstSection = [...article.children].find((child) => /^H[23]$/.test(child.tagName));
   article.insertBefore(row, firstSection ?? article.firstChild);
   void nameSlides(slides, shots);
+}
+
+/** Opens the page with one of its video's slides, from the row when it has one. */
+export function openPageSlide(wrap: HTMLElement, slides: PageSlides | undefined, title: string, second: number): void {
+  if (!slides?.seconds.includes(second)) return;
+  const { src, id, seconds } = slides;
+  openSlides({ src, id, second, title }, wrap.querySelectorAll<HTMLElement>(".page-slides button")[seconds.indexOf(second)] ?? wrap, seconds);
 }
 
 /** The browser leaves a focused slide where a part of it is seen. Only the row scrolls, and only for a slide with the ring, not for a click. */

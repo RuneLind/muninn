@@ -66,8 +66,10 @@ export function slideVideosDeps(knowledgeApiUrl: string, bot: () => { name: stri
  * waits for both for two seconds in all from `since`, when it began on the clock
  * of `now`. While huginn is being asked it counts as asked for `more` too, when
  * those are known. Nobody waits for them, and at other times they are left out.
+ * `known` gives what there is at once. huginn is asked for the next time, and
+ * the wiki is left alone.
  */
-export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): (keys: Iterable<string>, since?: number, more?: Promise<Iterable<string>>) => Promise<SlideVideos> {
+export function createSlideVideos({ list, pages, docs, now = () => performance.now(), waitMs = WAIT_MS }: SlideVideosDeps): ((keys: Iterable<string>, since?: number, more?: Promise<Iterable<string>>) => Promise<SlideVideos>) & { known: (keys: Iterable<string>) => SlideVideos } {
   /** By collection. One that gives no video keeps what it gave before: huginn may just not have been able to read its list. */
   const lists = new Map<string, Found[]>();
   const huginn = kept(async () => {
@@ -103,18 +105,22 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
   const asked = new Set<string>();
   /** huginn was asked after the wiki was. */
   let huginnLast = false;
-  return async (keys, since = now(), more) => {
+  const all = (): SlideVideos => new Map([...wiki.videos(), ...huginn.videos()]);
+  const askHuginn = (wanted: readonly string[], more?: Promise<Iterable<string>>) => {
+    huginn.ask();
+    if (!huginn.loading()) return;
+    huginnLast = true;
+    for (const key of wanted) asked.add(key);
+    void more?.then((others) => { for (const key of others) asked.add(key); });
+  };
+  const known = (keys: Iterable<string>) => (askHuginn([...keys]), all());
+  return Object.assign(async (keys: Iterable<string>, since = now(), more?: Promise<Iterable<string>>): Promise<SlideVideos> => {
     const wanted = [...keys];
     if (wanted.length === 0) return new Map();
     const hasNot = () => !huginn.loading() && wanted.some((key) => asked.has(key) && !huginn.videos().has(key));
     // Before huginn is asked again: otherwise it would be at work at each rare search, and the wiki never asked.
     if (huginnLast && hasNot()) wiki.ask();
-    huginn.ask();
-    if (huginn.loading()) {
-      huginnLast = true;
-      for (const key of wanted) asked.add(key);
-      void more?.then((others) => { for (const key of others) asked.add(key); });
-    }
+    askHuginn(wanted, more);
     // From the first search. After that nobody waits, whatever became of it.
     until ??= since + waitMs;
     await inTime(huginn.loading(), until - now());
@@ -123,8 +129,8 @@ export function createSlideVideos({ list, pages, docs, now = () => performance.n
       wiki.ask();
       await inTime(wiki.loading(), until - now());
     }
-    return new Map([...wiki.videos(), ...huginn.videos()]);
-  };
+    return all();
+  }, { known });
 }
 
 type Found = [SavedVideo, SlideVideo];

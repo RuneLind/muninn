@@ -26,7 +26,6 @@ document.head.appendChild(style);
 
 setFindPort({
   names: { from: "server" },
-  openPage: (wiki, relPath) => window.location.assign(everywhereHref(wiki, relPath)),
   hrefFor: everywhereHref,
   onOpen: () => {},
   selfWiki: lastWiki,

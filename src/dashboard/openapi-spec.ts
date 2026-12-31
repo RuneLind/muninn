@@ -813,6 +813,7 @@ export const spec = {
           { name: "kind", in: "query", schema: { type: "string", enum: ["numbers", "text", "code", "screen", "little"] }, description: "Kind of slide", required: false },
           { name: "cat", in: "query", schema: { type: "string" }, description: "Category: the first folder of the saved document", required: false },
           { name: "n", in: "query", schema: { type: "integer", default: 48, maximum: 200 }, description: "Max cards; 0 gives the counts alone", required: false },
+          { name: "for", in: "query", schema: { type: "string", enum: ["box"] }, description: "The find box: answers at once with the titles it has, and each card has the wiki page about its video (`page`) and the words around its line (`around`)", required: false },
         ],
         responses: {
           "200": { description: "Counts, and a card for each video" },

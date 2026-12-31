@@ -7,7 +7,9 @@
 import { escHtml as esc } from "./escape.ts";
 import { frameWords } from "./wiki-frame-words.ts";
 import { articleUrl, displayTitleOf } from "./wiki-filter.ts";
-import { FIND_TABS, findPiece, inFindTab, findSays, freeText, hasFindFilters, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
+import { clock, slideAddress } from "./slide-picture.ts";
+import type { SlideSearchAnswer } from "./slide-search-answer.ts";
+import { FIND_SLIDES_IN_ALL, FIND_TABS, SLIDE_PARAM, findPiece, slideSearchHref, inFindTab, findSays, foldText, freeText, hasFindFilters, hasSlides, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type DrawnSlide, type FindLast, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
 import type {
   FindEverywhereResponse,
   FindEverywhereResult,
@@ -22,6 +24,8 @@ export const FIND_LIST_ID = "wikiFindList";
 export const FIND_SIDE_ID = "wikiFindSide";
 /** The Everywhere section's container, inside the list. */
 export const FIND_EVERY_ID = "wikiFindEvery";
+/** The slides' container, inside the list. */
+export const FIND_SLIDES_ID = "wikiFindSlides";
 /** Outside the reader: how old the server's lists are, and the button that reads the wikis again. */
 export const FIND_LISTS_ID = "wikiFindLists";
 export const FIND_READ_ID = "wikiFindRead";
@@ -134,9 +138,9 @@ export function findOwnHtml(pages: readonly OwnPage[], query: string, active: nu
 }
 
 /** What was opened last from the box, numbered from 0. */
-export function findLastHtml(rows: readonly ({ page: DrawnPage } | { own: OwnPage })[], active: number, hrefFor: (page: DrawnPage) => string, self: string): string {
+export function findLastHtml(rows: readonly FindLast[], active: number, hrefFor: (page: DrawnPage) => string, self: string): string {
   if (!rows.length) return "";
-  return headHtml(frameWords().findLast) + rows.map((r, i) => ("own" in r ? findOwnHtml([r.own], "", active, i) : pageRowHtml(r.page, [], [], i, i === active, hrefFor(r.page), self))).join("");
+  return headHtml(frameWords().findLast) + rows.map((r, i) => ("own" in r ? findOwnHtml([r.own], "", active, i) : "slide" in r ? slideRowHtml(r.slide, [], i, i === active) : pageRowHtml(r.page, [], [], i, i === active, hrefFor(r.page), self))).join("");
 }
 
 export const findGoHtml = (pages: readonly OwnPage[], active: number, start: number, further: boolean): string =>
@@ -153,12 +157,13 @@ export function findGoPages(own: readonly OwnPage[], at: { wiki: string; bot: st
   ];
 }
 
-/** The search in the texts, for the free words of what is typed. */
-export function findFurther(own: readonly OwnPage[], query: string): OwnPage[] {
-  const words = freeText(query);
-  return words && own.some((p) => p.href === "/search")
-    ? [{ href: `/search?q=${encodeURIComponent(words)}`, label: frameWords().findTexts(words), what: frameWords().findTextsWhat }]
-    : [];
+/** The rest of the slides when there are `more`, and the search in the texts, for the free words of what is typed. */
+export function findFurther(own: readonly OwnPage[], query: string, more = false): OwnPage[] {
+  const words = freeText(query), w = frameWords();
+  return [
+    ...(words && more ? [{ href: slideSearchHref(words), label: w.findSlidesAll(words), what: w.findSlidesAllWhat }] : []),
+    ...(words && own.some((p) => p.href === "/search") ? [{ href: `/search?q=${encodeURIComponent(words)}`, label: w.findTexts(words), what: w.findTextsWhat }] : []),
+  ];
 }
 
 export const findRowId = (i: number): string => `wikiFindRow-${i}`;
@@ -240,13 +245,20 @@ function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly s
   return rowHtml(i, active, more.cls ?? "", `${p.wiki ? `data-wiki="${esc(p.wiki)}" ` : ""}data-relpath="${esc(p.relPath)}" `, href, pageKindHtml(p.type, more.foreign ?? (!!self && !!p.wiki && p.wiki !== self)), highlightFind(displayTitleOf(p), terms), why, meta);
 }
 
-/** What the panel tells: about a page (`elsewhere`: of a wiki the box's filters do not look in), or one of muninn's own or a shortcut. */
-export type FindSide = { page: DrawnPage; terms: readonly string[]; found?: FindEverywhereResult; inSeries: number | null; foreign?: boolean; elsewhere?: boolean } | { own: OwnPage; go: boolean };
+/** What the panel tells: about a page (`elsewhere`: of a wiki the box's filters do not look in), or one of muninn's own or a shortcut, or a slide. */
+export type FindSide = { page: DrawnPage; terms: readonly string[]; found?: FindEverywhereResult; inSeries: number | null; foreign?: boolean; elsewhere?: boolean } | { own: OwnPage; go: boolean } | { slide: DrawnSlide; words: readonly string[] };
 
 export function findSideHtml(s: FindSide | null): string {
   if (!s) return "";
   const w = frameWords();
   if ("own" in s) return `<div class="wiki-find-side-top">${placeHtml(s.go ? w.findGoTo : "Muninn")}</div><h3>${esc(s.own.label)}</h3>${s.own.what ? `<p>${esc(s.own.what.charAt(0).toUpperCase() + s.own.what.slice(1))}</p>` : ""}`;
+  if ("slide" in s) {
+    const { slide, words } = s;
+    return (
+      `<img alt="" src="${esc(slideAddress(slide))}"><div class="wiki-find-side-top">${slideLabel()}${slide.page ? `<span>${esc(slide.page.wiki)}</span>` : ""}</div>` +
+      `<h3>${esc(slide.title)}</h3>${slide.says ? `<p>${highlightFind(slide.says, words)}</p>` : ""}<ul><li>${esc(w.findSlideAt(clock(slide.second)))}</li></ul>`
+    );
+  }
   const { page: p, terms, found } = s;
   const facts = [
     p.day ? esc(w.findDay(p.day.kind, dayText(p.day.ms, true))) : "",
@@ -264,6 +276,54 @@ export function findSideHtml(s: FindSide | null): string {
     (p.aliases?.length ? `<p class="wiki-find-side-also">${w.findAlias(highlightFind(p.aliases.slice(0, 4).join(", "), terms)).replace(/^./, (c) => c.toUpperCase())}</p>` : "") +
     (facts.length ? `<ul>${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : "")
   );
+}
+
+// ── Slides (`GET /api/slides/search`) ────────────────────────────────────
+
+/** The fetch's state, keyed on the free text as Everywhere's is. */
+export type FindSlidesState = { key: string; status: "pending" | "failed" } | { key: string; status: "done"; slides: DrawnSlide[]; videos: number };
+
+/** What the slides are asked for, or null. A filter is about pages, so only the Slides tab looks past one. */
+export function slidesPlan(query: string, tab: FindTab): string | null {
+  if (!hasSlides(tab) || (tab === "all" && hasFindFilters(query))) return null;
+  const words = freeText(query);
+  return Array.from(words).length >= FIND_EVERY_MIN_CHARS ? words : null;
+}
+
+export function drawnSlides({ hits }: SlideSearchAnswer, words: string): DrawnSlide[] {
+  return hits.map(({ src, id, second, title, line, around, page }) => {
+    const at = page?.wiki ? { wiki: page.wiki, relPath: page.relPath } : undefined;
+    const href = at ? `${everywhereHref(at.wiki, at.relPath)}&${SLIDE_PARAM}=${second}` : slideSearchHref(words);
+    return { src, id, second, title, says: around ?? line, href, ...(at && { page: at }) };
+  });
+}
+
+/** Those on screen. */
+export const shownSlides = (s: FindSlidesState | null, tab: FindTab): DrawnSlide[] => (hasSlides(tab) && s?.status === "done" ? s.slides.slice(0, tab === "slides" ? undefined : FIND_SLIDES_IN_ALL) : []);
+
+/** The words to mark on a slide, as `highlightFind` compares them: without the signs around a word, but for those that `c++`, `C#` and `5%` end with. */
+export const slideWords = (query: string): string[] =>
+  freeText(query).split(" ").map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#%]+$/gu, "")).filter(Boolean).map(foldText);
+
+const slideLabel = (): string => `<span class="wiki-find-type slide">${esc(frameWords().findSlide)}</span>`;
+
+function slideRowHtml(s: DrawnSlide, words: readonly string[], i: number, active: boolean): string {
+  const says = s.says ? highlightFind(findPiece(s.says, words), words) : "";
+  return rowHtml(i, active, " wiki-find-slide-row", "", s.href, `${slideLabel()}<img alt="" loading="lazy" src="${esc(slideAddress(s))}">`, esc(s.title), [clock(s.second), says].filter(Boolean).join(" · "), "");
+}
+
+/** The slides, numbered from `start`. All says nothing when there are none. */
+export function findSlidesHtml(state: FindSlidesState | null, tab: FindTab, query: string, start: number, active: number): string {
+  const w = frameWords(), note = (text: string) => `<div class="wiki-find-empty">${esc(text)}</div>`;
+  if (!hasSlides(tab)) return "";
+  if (!state) return tab === "slides" ? note(w.findSlidesEmpty) : "";
+  if (state.status !== "done") {
+    const text = state.status === "pending" ? w.findSlidesReading : w.findSlidesFailed;
+    return tab === "slides" ? note(text) : headHtml(text);
+  }
+  if (!state.slides.length) return tab === "slides" ? note(w.findSlidesNone) : "";
+  const words = slideWords(query);
+  return headHtml(w.findSlides(state.videos)) + shownSlides(state, tab).map((s, i) => slideRowHtml(s, words, start + i, start + i === active)).join("");
 }
 
 // ── Everywhere (`GET /api/wiki/find-everywhere`) ─────────────────────────
@@ -499,6 +559,9 @@ export function findRowStyles(): string {
     .wiki-find-type.warning { background: var(--tint-warning); color: var(--ink-warning); }
     .wiki-find-type.success { background: var(--tint-success); color: var(--ink-success); }
     .wiki-find-type.accent { background: color-mix(in srgb, var(--accent) 17%, transparent); color: var(--ink-accent); }
+    .wiki-find-type.slide { background: var(--text-primary); color: var(--bg-panel); }
+    .wiki-find-slide-row { grid-template-columns: 84px 72px minmax(0, 1fr); }
+    .wiki-find-slide-row img { display: block; width: 72px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: var(--bg-inset); }
     .wiki-find-type.place { background: none; box-shadow: inset 0 0 0 1px var(--border-secondary); }
     .wiki-find-text { min-width: 0; }
     .wiki-find-title, .wiki-find-why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -517,6 +580,10 @@ export function findRowStyles(): string {
     .wiki-find-state.info { color: var(--ink-info); }
     .wiki-find-every-note { padding: 4px 10px 8px; font-size: 12px; color: var(--text-muted); }
     .wiki-find-side-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: 12px; color: var(--text-muted); }
+    .wiki-find-side img {
+      display: block; width: 100%; margin-bottom: 14px; aspect-ratio: 16 / 9; object-fit: cover; object-position: top;
+      border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-inset);
+    }
     .wiki-find-side h3 {
       margin: 11px 0 8px; padding: 0; border: none; font: 700 18px/1.25 ui-serif, "New York", Georgia, "Times New Roman", serif;
       color: var(--text-primary); text-wrap: balance; overflow-wrap: anywhere;
@@ -539,6 +606,9 @@ export function findRowStyles(): string {
         grid-template: "kind meta" auto "text text" auto / minmax(0, 1fr) auto; gap: 3px 10px; min-height: 52px; padding: 9px 8px;
         border-radius: 0; border-bottom: 1px solid var(--border-subtle);
       }
+      .wiki-find-slide-row { grid-template: "shot kind" auto "shot text" auto / 96px minmax(0, 1fr); align-items: start; }
+      .wiki-find-slide-row img { grid-area: shot; width: 96px; }
+      .wiki-find-slide-row .wiki-find-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
       .wiki-find-row > .wiki-find-type { grid-area: kind; }
       .wiki-find-meta { grid-area: meta; }
       .wiki-find-text { grid-area: text; }
