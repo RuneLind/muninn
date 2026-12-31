@@ -141,8 +141,13 @@ describe("standing still", () => {
     expect(lastMerged(row([pr("2026-11-14T10:00:00Z", { state: undefined })]))?.day).toBe("2026-11-14");
     for (const bad of [null, "", "soon"])
       expect(lastMerged(row([pr("2026-11-14T10:00:00Z"), pr(bad, { prNumber: 9, url: null })]))).toEqual({ day: null, number: 9, url: null });
-    for (const none of [undefined, null, [], { length: 2 }, [null]]) expect(lastMerged(row(none))).toBeNull();
+    expect(lastMerged(row([]))).toBeNull();
     expect(lastMerged(null)).toBeNull();
+  });
+
+  test("a row whose list is missing or broken is not known, never «no pull request»", () => {
+    for (const broken of [undefined, null, { length: 2 }, [null], [pr("2026-11-14T10:00:00Z"), null]])
+      expect(lastMerged(row(broken))).toEqual({ day: null, number: null, url: null });
   });
 
   test("the card has the day while the board shows no money", () => {

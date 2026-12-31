@@ -175,8 +175,8 @@ export interface BoardLedgerFacts {
 
 /** The newest pull request merged on a plan, as the ledger has it. */
 export interface LastMerged {
-  /** `YYYY-MM-DD` in Oslo. Null when a merged pull request has no readable
-   *  date, so the last day is not known. */
+  /** `YYYY-MM-DD` in Oslo. Null when it is not known: a merged pull request has
+   *  no readable date, or the row's list cannot be read. */
   day: string | null;
   number: number | null;
   url: string | null;

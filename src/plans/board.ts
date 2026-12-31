@@ -203,13 +203,15 @@ function ledgerFacts(row: LedgerPlan): BoardLedgerFacts {
  * `merged` (a queued or unconfirmed merge) does not count, as it does not in the
  * ledger's own `landed`; a row with no state is taken at its word.
  *
- * A merged row with no readable date wins over every dated one: it may be the
- * newest, so the last day is then not known.
+ * What cannot be read is not known, never «no pull request»: a row whose list is
+ * missing or broken, and a merged row with no readable date, which wins over
+ * every dated one since it may be the newest.
  */
 export function lastMerged(row: LedgerPlan | null): LastMerged | null {
+  if (!row) return null;
+  if (!Array.isArray(row.prs) || row.prs.some((pr) => !pr)) return { day: null, number: null, url: null };
   let last: { at: number; pr: LedgerPr } | null = null;
-  for (const pr of Array.isArray(row?.prs) ? row.prs : []) {
-    if (!pr) continue;
+  for (const pr of row.prs) {
     if (pr.state != null && pr.state !== "merged") continue;
     const at = Date.parse(str(pr.mergedAt) ?? "");
     if (Number.isNaN(at)) return { day: null, number: num(pr.prNumber), url: str(pr.url) };

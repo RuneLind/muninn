@@ -28,6 +28,7 @@ import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
+import { todayOslo } from "../src/utils/date-hash.ts";
 
 const PORT = e2ePort("plans-still");
 const LEDGER_PORT = e2ePort("plans-still/ledger");
@@ -41,7 +42,8 @@ const noon = (daysAgo: number) => new Date(Math.floor(Date.now() / DAY) * DAY - 
  *  when Oslo has the next day already. The day itself is fixed. */
 const DAYS = "4[78] days";
 const inWords = (d: Date) => {
-  const year = d.getUTCFullYear() === new Date().getFullYear() ? {} : ({ year: "numeric" } as const);
+  // The page's year is Oslo's, an hour ahead of the runner's at New Year.
+  const year = String(d.getUTCFullYear()) === todayOslo(Date.now()).slice(0, 4) ? {} : ({ year: "numeric" } as const);
   return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...year, timeZone: "UTC" }).format(d);
 };
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -229,8 +231,13 @@ test("the filter joins «Waiting on you», keeps the scope, and the arrows still
   await saysWhichStandStill(page, false);
 });
 
+/** `playwright-cli`, as far as the page can see: no `webdriver`, but no window. */
+const asExplorer = (page: Page) => page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false }));
 /** A browser no program drives, as far as the page can see. */
-const asPerson = (page: Page) => page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false }));
+const asPerson = async (page: Page) => {
+  await asExplorer(page);
+  await page.addInitScript((ua) => Object.defineProperty(Navigator.prototype, "userAgent", { get: () => ua }), (await page.evaluate(() => navigator.userAgent)).replace("Headless", ""));
+};
 const OPENED = "**/api/plans/opened";
 
 test("one line per opening: not for a Reload or a press, not with count=off in the tab, not for a program", async ({ page, context }) => {
@@ -238,6 +245,10 @@ test("one line per opening: not for a Reload or a press, not with count=off in t
   context.on("request", (r) => void (r.url().endsWith("/api/plans/opened") && posts++));
   await page.goto(`${BASE}/plans`);
   await saysWhichStandStill(page, false);
+  const explorer = await context.newPage();
+  await asExplorer(explorer);
+  await explorer.goto(`${BASE}/plans`);
+  await saysWhichStandStill(explorer, false);
   expect(posts).toBe(0);
 
   const person = await context.newPage();

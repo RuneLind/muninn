@@ -13,23 +13,28 @@ const refuses: Pick<Storage, "getItem" | "setItem"> = {
 let spy: { mockRestore(): void } | undefined;
 afterEach(() => spy?.mockRestore());
 
+const UA = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+const PERSON = { webdriver: false, userAgent: UA };
+
 test("an opening counts, but not in a browser a program drives", () => {
-  expect(openingCounts("?repo=muninn", false, store())).toBe(true);
-  expect(openingCounts("", true, store())).toBe(false);
+  expect(openingCounts("?repo=muninn", PERSON, store())).toBe(true);
+  expect(openingCounts("", { ...PERSON, webdriver: true }, store())).toBe(false);
+  // `playwright-cli` hides `webdriver`, and has no window.
+  expect(openingCounts("", { ...PERSON, userAgent: UA.replace("Chrome/", "HeadlessChrome/") }, store())).toBe(false);
 });
 
 test("count=off is kept for the tab, and for that tab only; another value is not it", () => {
   const tab = store();
-  expect(openingCounts("?count=off&repo=muninn", false, tab)).toBe(false);
-  expect(openingCounts("?repo=muninn", false, tab)).toBe(false);
-  expect(openingCounts("", false, store())).toBe(true);
-  expect(openingCounts("?count=on", false, store())).toBe(true);
+  expect(openingCounts("?count=off&repo=muninn", PERSON, tab)).toBe(false);
+  expect(openingCounts("?repo=muninn", PERSON, tab)).toBe(false);
+  expect(openingCounts("", PERSON, store())).toBe(true);
+  expect(openingCounts("?count=on", PERSON, store())).toBe(true);
 });
 
 test("a browser that refuses storage still obeys the address and counts the rest", () => {
   for (const s of [refuses, undefined]) {
-    expect(openingCounts("?count=off", false, s)).toBe(false);
-    expect(openingCounts("", false, s)).toBe(true);
+    expect(openingCounts("?count=off", PERSON, s)).toBe(false);
+    expect(openingCounts("", PERSON, s)).toBe(true);
   }
 });
 
