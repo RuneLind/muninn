@@ -310,10 +310,9 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
   function writeNow(): void {
     clearTimeout(resting);
     resting = undefined;
-    const now = address();
-    if (now === location.hash) return;
-    history[fresh ? "pushState" : "replaceState"](null, "", now || location.pathname + location.search);
+    const now = address(), step = fresh;
     fresh = false;
+    if (now !== location.hash) history[step ? "pushState" : "replaceState"](null, "", now || location.pathname + location.search);
   }
   function keepAddress(): void {
     clearTimeout(resting);
@@ -323,7 +322,8 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
   function choose(): void {
     writeNow();
     fresh = true;
-    keepAddress();
+    // Written when the press is done with, or a quick Back would take away the step before it too.
+    queueMicrotask(writeNow);
   }
   function readNow(): void {
     halt();

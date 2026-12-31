@@ -337,10 +337,19 @@ test.describe("on a phone", () => {
     const box = (await card(page).boundingBox())!, hub = await dot(page, HUB);
     expect(hub.y).toBeLessThan(box.y);
     expect(hub.y).toBeGreaterThan(130);
+    // No text of the card runs in under its button.
+    const under = () => card(page).evaluate((c) => { const x = c.querySelector(".pm-close")!.getBoundingClientRect(), r = document.createRange(); return [...c.querySelectorAll("h2, p")].filter((n) => (r.selectNodeContents(n), [...r.getClientRects()].some((b) => b.right > x.left && b.left < x.right && b.top < x.bottom && b.bottom > x.top))).length; });
+    expect(await under()).toBe(0);
     const go = card(page).getByRole("link", { name: "Open in the wiki" });
     expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await go.tap();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("The long quay");
+    await page.goBack();
+    await expect(card(page).locator("h2")).toHaveText("The long quay");
+
+    await card(page).locator('[data-area="a0"]').tap();
+    await expect(card(page).locator("h2")).toHaveText("Boats and ferries");
+    expect(await under()).toBe(0);
     await page.goBack();
     await expect(card(page).locator("h2")).toHaveText("The long quay");
 

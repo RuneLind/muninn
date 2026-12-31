@@ -91,7 +91,7 @@ const STYLES = `
     .pm-side { left: 16px; top: 16px; width: 304px; max-height: calc(100% - 32px); display: flex; flex-direction: column; padding: 16px 12px 10px; }
     .pm-side > *, .pm-more > .pm-tabs { flex: none; }
     .pm-side h1 { ${PAGE_TITLE} margin: 0 4px 4px; }
-    .pm-lead { margin: 0 4px 2px; color: var(--text-secondary); }
+    .pm-lead { margin: 0 4px 2px; text-wrap: balance; color: var(--text-secondary); }
     .pm-lead:empty { display: none; }
     .pm-row { display: flex; gap: 8px; margin: 10px 4px 0; }
     .pm-row input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; font: inherit; font-size: 14px; color: var(--text-primary); background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 8px; }
@@ -193,6 +193,7 @@ const STYLES = `
       .pm-card > img { aspect-ratio: 16 / 5; }
       .pm-close { width: 44px; height: 44px; }
       .pm-card h2 { margin-right: 44px; }
+      .pm-card:not(:has(> img)) h2 + .pm-small { margin-right: 44px; }
     }
     /* A phone on its side: no room for a list of its own height, so the panel scrolls whole. */
     @media (max-height: 560px) {
@@ -201,7 +202,7 @@ const STYLES = `
       .pm-side .pm-list { overflow: visible; }
       .pm-card { max-height: 64%; }
       .pm-card > img { display: none; }
-      .pm-numbers { max-height: 26%; overflow-y: auto; }
+      .pm-numbers { bottom: 16px; right: 204px; max-height: 38px; overflow-y: auto; }
     }
     @media (forced-colors: active) { .pm-chip, .pm-dot { forced-color-adjust: none; } }
 `;
