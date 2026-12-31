@@ -54,8 +54,8 @@ export function nextSlot(s: SlotState, e: SlotEvent): SlotState {
       if (e.runAt === null) return leave(s, "whatsnew", null, s.refused);
       if (e.runAt === s.refused) return leave(s, "fallback", e.runAt, s.refused);
       if (isCardKind(s.kind) && e.runAt === s.runAt) {
-        // A rebuilt DOM re-asks a GET that last answered 5xx, and one whose body is dropped; an adopt does not.
-        return e.type === "mount" && (s.kind === "card-error" || !e.hasBody) ? { ...s, kind: "card-loading" } : s;
+        // A rebuilt DOM re-asks a GET that last answered 5xx; an adopt does not.
+        return e.type === "mount" && s.kind === "card-error" ? { ...s, kind: "card-loading" } : s;
       }
       const kind = isCardKind(s.kind) && e.hasBody ? "card" : "card-loading";
       return { kind, runAt: e.runAt, refused: null, gen: s.gen };

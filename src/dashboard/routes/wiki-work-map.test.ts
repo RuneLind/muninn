@@ -20,6 +20,7 @@ import { FILES, fresh, garden, gets, type Garden } from "../../test/rest-garden.
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { fixtureTheme, fixtureThemeMap } from "../../test/theme-map-fixture.ts";
 import { loggedOn } from "../../test/logged.ts";
+import { getWikiIndex, lastWikiIndex } from "../../wiki/store.ts";
 import path from "node:path";
 import { registerWikiAreasRoute, registerWikiEffortsRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
 
@@ -440,12 +441,12 @@ describe("GET /api/wiki/theme-facts", () => {
     writeFileSync(path.join(framesRoot, "youtube", VIDEO, "text.json"), JSON.stringify({ v: 1, slides: { 30: { bytes: 7, lines: [["A steady wind", 10, 10, 600, 40]] } } }));
     const app = new Hono<{ Variables: { role: string } }>();
     if (role) app.use(async (c, next) => (c.set("role", role), next()));
-    const deps = { now: () => NOW, registry: () => [{ name: "garden", root, source: "extra" }], readText: (abs: string) => Bun.file(abs).text().catch(() => null) } as unknown as WorkMapRunDeps;
+    const deps = { config: { workMapWikis: [] }, now: () => NOW, registry: () => [{ name: "garden", root, source: "extra" }], readText: (abs: string) => Bun.file(abs).text().catch(() => null) } as unknown as WorkMapRunDeps;
     registerWikiWorkMapRoutes(app as unknown as Hono, { profile: "default" } as Config, () => deps, {
       framesRoot,
       facts: { savedDocs: async () => new Map(), document: async () => ({}) },
     });
-    return (query: string) => app.request(`/api/wiki/theme-facts?${query}`);
+    return Object.assign((query: string) => app.request(`/api/wiki/theme-facts?${query}`), { root, map: () => app.request("/api/wiki/work-map?wiki=garden") });
   }
 
   test("each source the theme has in the wiki, also a page that names the theme itself while the map has it in another, with its video's slides", async () => {
@@ -467,28 +468,47 @@ describe("GET /api/wiki/theme-facts", () => {
     expect(await slides("user")).toBe(0);
   });
 
-  test("without an id, a picture for each theme: only for the role whose page shows slides", async () => {
-    const ask = async (role?: string) => {
-      const res = await themes(role)("wiki=garden");
-      return [res.status, await res.json()];
-    };
-    const pictures = { kites: { src: "youtube", id: VIDEO, second: 30 } };
-    expect(await ask()).toEqual([200, { pictures }]);
-    expect(await ask("admin")).toEqual([200, { pictures }]);
-    expect(await ask("user")).toEqual([200, { pictures: {} }]);
-  });
+  describe("the map's own answer", () => {
+    const mapOf = async (role?: string, map?: unknown) => (await (await themes(role, map).map()).json()) as { map: unknown; pictures?: unknown };
 
-  test("every theme on the card is asked about in the card's order: one that moves before a fading one, and life last", async () => {
-    const kept = { src: "youtube", id: VIDEO, second: 30 };
-    const all = [["life", { domain: "life" }], ["fades", { state: "fading" }], ["moves", {}]] as const;
-    // The three share the one video there is.
-    const picked = async (left: number) => {
-      const efforts = all.slice(0, left).map(([id, over]) => fixtureTheme(id, { pages: [{ id: `sources/${id}.md`, role: "source" }], ...over }));
-      return ((await (await themes(undefined, fixtureThemeMap({ efforts, retired: [] }))("wiki=garden")).json()) as { pictures: unknown }).pictures;
-    };
-    expect(await picked(3)).toEqual({ moves: kept, fades: null, life: null });
-    expect(await picked(2)).toEqual({ fades: kept, life: null });
-    expect(await picked(1)).toEqual({ life: kept });
+    test("has a picture for each theme that has one: only for the role whose page shows slides, and never for a work map", async () => {
+      const pictures = { kites: { src: "youtube", id: VIDEO, second: 30 } };
+      expect((await mapOf()).pictures).toEqual(pictures);
+      expect((await mapOf("admin")).pictures).toEqual(pictures);
+      const user = await mapOf("user");
+      expect([user.map !== null, "pictures" in user, "pictures" in (await mapOf("admin", EFFORTS))]).toEqual([true, false, false]);
+    });
+
+    test("the pictures are picked in the card's order: a theme that moves before a fading one, and life last", async () => {
+      const kept = { src: "youtube", id: VIDEO, second: 30 };
+      const all = [["life", { domain: "life" }], ["fades", { state: "fading" }], ["moves", {}]] as const;
+      // The three share the one video there is.
+      const picked = async (left: number) => {
+        const efforts = all.slice(0, left).map(([id, over]) => fixtureTheme(id, { pages: [{ id: `sources/${id}.md`, role: "source" }], ...over }));
+        return (await mapOf(undefined, fixtureThemeMap({ efforts, retired: [] }))).pictures;
+      };
+      expect(await picked(3)).toEqual({ moves: kept });
+      expect(await picked(2)).toEqual({ fades: kept });
+      expect(await picked(1)).toEqual({ life: kept });
+    });
+
+    test("the page index is the one that is there, however old", async () => {
+      const ask = themes();
+      const index = (await getWikiIndex({ root: ask.root }))!;
+      index.scannedAt -= 3_600_000;
+      expect(((await (await ask.map()).json()) as { pictures: unknown }).pictures).toHaveProperty("kites");
+      expect(lastWikiIndex(ask.root) === index).toBe(true);
+    });
+
+    test("when the picking fails the map comes without pictures, with one warning", async () => {
+      const ask = themes();
+      const index = (await getWikiIndex({ root: ask.root }))!;
+      Object.defineProperty(index, "pages", { get: () => { throw new Error("no pages"); } });
+      let body: { map: unknown } | undefined;
+      const logged = await loggedOn("default", async () => void (body = (await (await ask.map()).json()) as { map: unknown }));
+      expect([body!.map !== null, "pictures" in body!]).toEqual([true, false]);
+      expect(logged.split("\n").filter((l) => l.includes("could not be picked"))).toEqual(["The pictures for the themes of garden could not be picked: no pages {"]);
+    });
   });
 
   test("400 without a wiki or with an empty id; 404 for an unknown wiki, theme, retired theme or another kind of map", async () => {
@@ -514,15 +534,13 @@ describe("GET /api/wiki/theme-facts", () => {
     expect(logged).not.toContain("role");
   });
 
-  test("one log line for the first time the start page is shown, with the wiki and not the reader, none for a later question", async () => {
+  test("without an id it answers nothing and logs one line, with the wiki and not the reader; a wiki without themes has no such page", async () => {
+    const answers: unknown[] = [];
     const logged = await loggedOn("default", async () => {
-      for (const role of ["admin", "user"]) {
-        const ask = themes(role);
-        await ask("wiki=garden");
-        await ask("wiki=garden&again=1");
-      }
-      await themes("admin", EFFORTS)("wiki=garden");
+      for (const role of ["admin", "user"]) answers.push(await (await themes(role)("wiki=garden")).json());
+      answers.push((await themes("admin", EFFORTS)("wiki=garden")).status);
     });
+    expect(answers).toEqual([{}, {}, 404]);
     expect(logged.split("\n").filter((l) => l.includes("opened"))).toEqual(Array(2).fill("The start page of the themes wiki garden was opened {"));
     expect(logged).not.toContain("role");
   });

@@ -13,7 +13,9 @@
  *    can be used; the map is served either way. Beside a list with the mark, a
  *    preview of the run over the rest is sent as `earlierPreview` (what it would
  *    add to this list and map, `previewAdditions`) or `earlierPreviewError`, with
- *    the file's time (`previewAt`). A local read: no model call, no spawn.
+ *    the file's time (`previewAt`). A themes map carries `pictures`, a slide
+ *    for each theme that has one (`work-map/theme-pictures.ts`), when the
+ *    viewer may see slides. A local read: no model call, no spawn.
  *  - `POST /api/wiki/work-map/refresh?wiki=[&force=1]` starts a run, or joins
  *    the one in flight, and answers 202 at once — a run can outlast Bun's 255 s
  *    `idleTimeout`, so the card polls the GET. It refuses with 403, before any
@@ -29,10 +31,8 @@
  *    and how many show their opening because the saved summary did not come.
  *    A page that is open and asks again says `again=1`, so that one opening is
  *    one log line. Reads only.
- *    Without `id` it answers with a picture for each theme, or null for a theme
- *    that has none (`work-map/theme-pictures.ts`), for the card on the start
- *    page; a viewer who may not see slides gets none. `again=1` as above: an
- *    opening is the first time the start page is shown after the browser loads.
+ *    Without `id` it logs that the start page of a themes wiki was opened, and
+ *    answers `{}`: its card asks once for each time the browser loads the page.
  *  - `GET /api/wiki/areas?wiki=` serves an `areas` map (plan
  *    `muninn-fag-wiki-areas`, P3) and one field more, `withoutMe`: the name in
  *    `WIKI_ANSWER_OWNER` with its `(IDENT)` stripped, computed here so no name
@@ -68,10 +68,11 @@ import { parseQuestionTarget } from "../../utils/config-parsers.ts";
 import { joinWorkMap } from "../../wiki/work-map/join.ts";
 import { createSourceFacts, sourceFactsDeps, type SourceFactsDeps } from "../../wiki/work-map/theme-facts.ts";
 import { themesInOrder } from "../../wiki/work-map/theme-order.ts";
-import { createThemePictures } from "../../wiki/work-map/theme-pictures.ts";
+import { themePictures, type ThemePictures } from "../../wiki/work-map/theme-pictures.ts";
+import type { ThemeMap } from "../../wiki/work-map/theme-schema.ts";
 import { WORK_MAP_FILE } from "../../wiki/work-map/write.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
-import { getWikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex, lastWikiIndex } from "../../wiki/store.ts";
 import { wikiToolsRegistered } from "../route-groups.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { slidesShown } from "./slides-shown.ts";
@@ -104,33 +105,38 @@ export function registerWikiWorkMapRoutes(
   { facts = sourceFactsDeps(config.knowledgeApiUrl), framesRoot = framesRootDir() }: { facts?: SourceFactsDeps; framesRoot?: string } = {},
 ): void {
   const sourceFacts = createSourceFacts(facts);
-  const themePictures = createThemePictures();
   const tools = wikiToolsRegistered(config.profile ?? resolveServingProfile());
+
+  /** A picture for each theme, from the page index that is there, however old. The map is answered without them when they fail. */
+  const picturesOf = async ({ name, root }: { name: string; root: string }, map: ThemeMap, now: number): Promise<ThemePictures | null> => {
+    try {
+      const index = lastWikiIndex(root) ?? (await getWikiIndex({ root }));
+      return await themePictures(themesInOrder(joinWorkMap(map, index?.pages ?? [], now).efforts).all, framesRoot);
+    } catch (err) {
+      log.warn("The pictures for the themes of {wiki} could not be picked: {error}", { wiki: name, error: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  };
 
   app.get("/api/wiki/theme-facts", async (c) => {
     const deps = depsFor();
     const id = c.req.query("id")?.trim();
-    if (!c.req.query("wiki")?.trim() || id === "") return c.json({ error: "wiki is required, and an id is not empty" }, 400);
+    if (!c.req.query("wiki")?.trim() || id === "") return c.json({ error: "wiki and id are required" }, 400);
     const entry = resolve(c, deps);
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
     const stored = text === null ? null : readMapFile(text);
-    const slidesRoot = slidesShown(c, tools) ? framesRoot : null;
-    const opened = c.req.query("again") !== "1";
     if (id === undefined) {
       if (!stored || stored.kind !== "themes") return c.json({ error: "this wiki has no themes" }, 404);
-      if (opened) log.info("The start page of the themes wiki {wiki} was opened", { wiki: entry.name });
-      if (slidesRoot === null) return c.json({ pictures: {} });
-      const { efforts } = joinWorkMap(stored.map, (await getWikiIndex({ root: entry.root }))?.pages ?? [], deps.now());
-      const { moving, fading, life } = themesInOrder(efforts);
-      return c.json({ pictures: await themePictures([...moving, ...fading, ...life], slidesRoot) });
+      log.info("The start page of the themes wiki {wiki} was opened", { wiki: entry.name });
+      return c.json({});
     }
     const index = stored?.kind === "themes" && stored.map.efforts.some((e) => e.id === id) ? await getWikiIndex({ root: entry.root }) : null;
     // Joined as the reader joins it: a page can name its theme itself.
     const theme = index && stored?.kind === "themes" ? joinWorkMap(stored.map, index.pages, deps.now()).efforts.find((e) => e.id === id) : null;
     if (!theme) return c.json({ error: "no such theme in this wiki" }, 404);
-    if (opened) log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
-    return c.json(await sourceFacts(entry, theme.pages.map((p) => p.page), slidesRoot));
+    if (c.req.query("again") !== "1") log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
+    return c.json(await sourceFacts(entry, theme.pages.map((p) => p.page), slidesShown(c, tools) ? framesRoot : null));
   });
 
   app.get("/api/wiki/work-map", async (c) => {
@@ -148,6 +154,7 @@ export function registerWikiWorkMapRoutes(
     const stored = text === null ? null : readMapFile(text);
     // An areas map is no work map here: the card, rail and effort page read this GET.
     const map = stored && WORK_SURFACE_KINDS.includes(stored.kind) ? stored.map : null;
+    const pictures = stored?.kind === "themes" && slidesShown(c, tools) ? await picturesOf(entry, stored.map, deps.now()) : null;
     const org = workMapOrganizable(entry.name, deps);
     const body: Record<string, unknown> = {
       wiki: entry.name,
@@ -162,6 +169,7 @@ export function registerWikiWorkMapRoutes(
             ...(preview?.kind === "broken" ? { earlierPreviewError: preview.reason } : {}),
           }
         : {}),
+      ...(pictures ? { pictures } : {}),
       organizable: org.ok,
     };
     if (!org.ok) body.organizableReason = org.reason;

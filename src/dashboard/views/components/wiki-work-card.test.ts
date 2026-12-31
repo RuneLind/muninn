@@ -693,14 +693,13 @@ describe("What you're following (a themes map, theme map P2)", () => {
   const T_NOW = THEME_RUN_AT + 2 * HOUR;
   const themeCard = (m: ThemeMap = fixtureThemeMap(), done = new Set<string>(), pictures?: ThemePictures) =>
     workCardHtml({
-      body: { map: m, organizable: true },
+      body: { map: m, organizable: true, pictures },
       pages: fixtureThemePages(),
       now: T_NOW,
       done,
       hrefFor: href,
       effortHref: (id) => `/wiki?effort=${id}`,
       refresh: { phase: "idle" },
-      ...(pictures ? { pictures } : {}),
     });
 
   test("the head, Worth a look and the coverage read the themes words", () => {
@@ -760,11 +759,13 @@ describe("What you're following (a themes map, theme map P2)", () => {
     expect(some.match(/href="\/wiki\?effort=m1"/g)).toHaveLength(1);
     expect(some).toContain('data-effort-link="m1">Theme m1</a>');
     expect(some).toContain("9 new in two weeks");
+    expect(of(themeCard(mapOf(fixtureTheme("m1", { trend: { recent: 1, earlier: 1 } }))))).toContain("1 new in two weeks");
     expect(of(themeCard(mapOf(fixtureTheme("m1", { trend: { recent: 0, earlier: 1 } }))))).not.toContain("in two weeks");
   });
 
   test("a picture is in the theme's link, beside its name; a theme without one has no box", () => {
-    const html = themeCard(mapOf(...moving(2)), undefined, { m1: { src: "youtube", id: "kite", second: 5 }, m2: null });
+    // An id can be the name of something every object has.
+    const html = themeCard(mapOf(...moving(1), fixtureTheme("constructor")), undefined, { m1: { src: "youtube", id: "kite", second: 5 } });
     expect(html).toContain('wiki-wm-theme wiki-th-pictured" data-effort-id="m1"');
     expect(html).toContain('data-effort-link="m1"><span class="wiki-th-pic"><img alt="" loading="lazy" src="/api/frames/youtube/kite/5.jpg"></span>Theme m1</a>');
     expect(html.match(/wiki-th-pictured|<img/g)).toHaveLength(2);
@@ -824,6 +825,24 @@ describe("What you're following (a themes map, theme map P2)", () => {
     const html = themeCard(map);
     expect(html).toContain('aria-controls="wikiThNeed0">More on beta-1</button>');
     expect(html.slice(html.indexOf('<div id="wikiThNeed0"'))).toContain('data-relpath="sources/beta-1.mdx">beta-1</a>');
+  });
+
+  test("what only the title names stands first in the rest, beside all that an item without it shows", () => {
+    const rels = (kind: string, n: number) => Array.from({ length: n }, (_, i) => `${kind}/${i + 1}.md`);
+    const [pages, hubs] = [rels("sources", 8), rels("concepts", 6)];
+    const linksOf = (title: string, why = "") => {
+      const map = fixtureThemeMap({ needsYou: [{ title, kind: "gap", why, action: "", pages, hubs, count: 1 }] });
+      const html = workCardHtml({ body: { map, organizable: true }, pages: [...pages, ...hubs, "sources/other.md"].map((relPath) => ({ relPath, title: relPath })), now: T_NOW, done: new Set(), hrefFor: href, refresh: { phase: "idle" } });
+      const rest = html.slice(html.indexOf('<div id="wikiThNeed0"'), html.indexOf('<div class="wiki-wm-coverage"'));
+      return [[...rest.matchAll(/data-relpath="([^"]+)"/g)].map((m) => m[1]), [...rest.matchAll(/\+\d more/g)].map((m) => m[0])];
+    };
+    expect(linksOf("Plain")).toEqual([[...hubs.slice(0, 4), ...pages.slice(0, 6)], ["+2 more", "+2 more"]]);
+    expect(linksOf("⟦concepts/6.md⟧, ⟦sources/8.md⟧ and ⟦sources/other.md⟧, not ⟦sources/unknown.md⟧")).toEqual([
+      ["concepts/6.md", ...hubs.slice(0, 4), "sources/8.md", "sources/other.md", ...pages.slice(0, 6)],
+      ["+1 more", "+1 more"],
+    ]);
+    // What the why links too is linked there.
+    expect(linksOf("⟦sources/8.md⟧", "See ⟦sources/8.md⟧.")).toEqual([["sources/8.md", ...hubs.slice(0, 4), ...pages.slice(0, 6)], ["+2 more", "+1 more"]]);
   });
 
   test("a hub the title names is there once in the rest, among the hubs", () => {
@@ -1048,7 +1067,7 @@ describe("theme helpers", () => {
     expect(rowsOf([t("h", ["a", "b"]), t("a", []), t("b", []), t("c", ["d"]), t("d", [])])).toEqual(["h|a:h-a", "c|d:c-d", "h|b:h-b"]);
   });
 
-  test("Connected: a Life theme sorts after the AI lanes whatever its state", () => {
+  test("Connected: a Life theme sorts after the others whatever its state", () => {
     const m = fixtureThemeMap({
       efforts: [
         fixtureTheme("alpha", { state: "rising", related: [{ id: "beta", why: "ab" }] }),

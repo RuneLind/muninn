@@ -66,7 +66,6 @@ const ROWS: Row[] = [
   ["card-loading", late5, "card-loading", R, false],
   // card (a body is painted)
   ["card", mount(R, true), "card", R, false],
-  ["card", mount(R), "card-loading", R, false], // its body was dropped, to land anew
   ["card", adopt(R, true), "card", R, false],
   ["card", adopt(N, true), "card", N, false],
   ["card", mount(N, true), "card", N, false],

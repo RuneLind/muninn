@@ -19,8 +19,8 @@ export function themeCardStyles(): string {
     .wiki-th-rest { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(250px, 50% - 10px)), 1fr)); }
     .wiki-th .wiki-wm-theme { position: relative; align-self: start; padding: 0; border: 0; font-size: 13.5px; }
     /* A pictured theme keeps room with its ::before; the box, which is inside the link, lies over that. */
-    .wiki-th-pictured::before { content: ""; display: block; aspect-ratio: 16 / 9; }
-    .wiki-th-pic { position: absolute; top: 0; left: 0; width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; overflow: hidden; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-inset); }
+    .wiki-th-pictured::before { content: ""; display: block; max-width: 480px; aspect-ratio: 16 / 9; }
+    .wiki-th-pic { position: absolute; top: 0; left: 0; width: 100%; max-width: 480px; aspect-ratio: 16 / 9; box-sizing: border-box; overflow: hidden; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-inset); }
     .wiki-th-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
     a:focus-visible > .wiki-th-pic { outline: 2px solid var(--accent); outline-offset: 2px; }
     .wiki-th-text { min-width: 0; }
@@ -38,6 +38,7 @@ export function themeCardStyles(): string {
     .wiki-th-open:hover { text-decoration: underline; }
     .wiki-th-open:focus-visible, .wiki-th summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
     .wiki-th .wiki-wm-conns { margin-top: 6px; }
+    .wiki-wm-conns + .wiki-wm-more { font-size: 12.5px; }
     ${SMALL}.wiki-th-pictured { display: grid; grid-template-columns: 120px minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 12px; align-items: start; }
     ${SMALL}.wiki-th-pictured::before { grid-row: 1 / 3; }
     ${SMALL} .wiki-th-pic { width: 120px; }
@@ -46,7 +47,6 @@ export function themeCardStyles(): string {
     ${SMALL}.wiki-th-pictured > .wiki-th-text > :is(.wiki-wm-effort-head, .wiki-th-meta) { grid-column: 2; }
     ${SMALL}.wiki-th-pictured .wiki-wm-oneline { margin-top: 8px; }
     .wiki-th-wide .wiki-th-lead { --lead: min(480px, (100% - 20px) * 11 / 21); grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .wiki-th-lead > .wiki-th-pictured::before, .wiki-th-lead .wiki-th-pic { max-width: 480px; }
     .wiki-th-wide .wiki-th-lead > :first-child { grid-column: 1 / -1; }
     .wiki-th-wide .wiki-th-lead > .wiki-th-pictured:first-child { display: grid; grid-template-columns: var(--lead) minmax(0, 1fr); gap: 20px; align-items: start; }
     .wiki-th-wide .wiki-th-lead > :first-child .wiki-th-pic { width: var(--lead); }

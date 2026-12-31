@@ -26,7 +26,7 @@ import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { sourcesNewestFirst, themesInOrder } from "../../../wiki/work-map/theme-order.ts";
-import type { ThemePicture, ThemePictures } from "../../../wiki/work-map/theme-pictures.ts";
+import type { ThemePictures } from "../../../wiki/work-map/theme-pictures.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
 import type { ChecksNeed, NotCheckedReason, WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
@@ -61,6 +61,8 @@ export interface WorkMapGetBody {
   earlierPreview?: { efforts: PreviewEffort[] };
   previewAt?: number;
   earlierPreviewError?: string;
+  /** A themes map's pictures, by theme; left out for a viewer who may see no slides. */
+  pictures?: ThemePictures;
   organizable: boolean;
   organizableReason?: string;
   lastAttempt?: WorkMapAttempt;
@@ -96,8 +98,6 @@ export interface WorkCardInput<P extends CardPage> {
   done: ReadonlySet<string>;
   /** Needs-you keys whose clamped why the reader opened; on a themes card, the items that are open. */
   openWhy?: ReadonlySet<string>;
-  /** A themes map's pictures, by theme. */
-  pictures?: ThemePictures | null;
   hrefFor(relPath: string): string;
   /** The reader URL of an effort page; absent, effort names render as text. */
   effortHref?(id: string): string;
@@ -342,8 +342,9 @@ function headHtml<P>(map: JoinedAnyMap<P>, body: WorkMapGetBody, now: number, re
 /** A part of a themes card is under a heading for a screen reader. */
 const partTitle = (title: string) => `<span role="heading" aria-level="2">${esc(title)}</span>`;
 
-function pagesHtml(rels: readonly string[], byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string): string {
-  const shown = rels.slice(0, EFFORT_PAGES_SHOWN).map((r) => pageLinkHtml(r, byKey, hrefFor));
+/** `extra`: how many are shown beyond the usual number. */
+function pagesHtml(rels: readonly string[], byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string, extra = 0): string {
+  const shown = rels.slice(0, EFFORT_PAGES_SHOWN + extra).map((r) => pageLinkHtml(r, byKey, hrefFor));
   const more = rels.length - shown.length;
   if (!shown.length) return "";
   return `<div class="wiki-wm-pages">${shown.join('<span class="wiki-wm-sep"> · </span>')}${more > 0 ? `<span class="wiki-wm-more"> +${more} more</span>` : ""}</div>`;
@@ -371,18 +372,21 @@ function needsYouHtml<P>(
   const cards = open
     .map(({ n, i }) => {
       const key = needKey(raw[i]!);
-      // Pages the item's own prose already links are not repeated. A button's title links none: its pages stand under the hubs.
-      const linked = citedIn(`${folded ? "" : n.title} ${n.why} ${n.action}`);
-      if (folded) for (const hub of n.hubs ?? []) linked.add(normalizeRelPath(hub));
-      const pages = folded ? [...new Set([...n.pages.map(normalizeRelPath), ...citedIn(n.title)])] : n.pages;
+      // A button's title links nothing: what no other prose links stands first below, beside as many others as ever.
+      const inRest = citedIn(`${n.why} ${n.action}`);
+      const named = folded ? [...citedIn(n.title)].filter((r) => !inRest.has(r)) : [];
+      const hubs = n.hubs ?? [];
+      const namedHubs = named.filter((r) => hubs.some((hub) => normalizeRelPath(hub) === r));
+      const namedPages = named.filter((r) => !namedHubs.includes(r));
       const rest =
         (!n.why ? "" : folded ? `<div class="wiki-wm-why">${prose(n.why)}</div>` : whyHtml(i, key, openWhy.has(key), n.why, prose, byKey)) +
         (n.action ? `<div class="wiki-wm-action">${prose(n.action)}</div>` : "") +
         marks(i)
           .notes.map((note) => `<div class="wiki-wm-ghnote ${note.tone}">${esc(note.text)}</div>`)
           .join("") +
-        (n.hubs?.length ? hubsHtml(n.hubs, byKey, hrefFor) : "") +
-        pagesHtml(pages.filter((r) => !linked.has(normalizeRelPath(r))), byKey, hrefFor);
+        hubsHtml([...namedHubs, ...hubs.filter((r) => !namedHubs.includes(normalizeRelPath(r)))], byKey, hrefFor, namedHubs.length) +
+        // Pages the item's own prose already links are not repeated.
+        pagesHtml([...namedPages, ...n.pages.filter((r) => !citedIn(`${n.title} ${n.why} ${n.action}`).has(normalizeRelPath(r)))], byKey, hrefFor, namedPages.length);
       const isOpen = openWhy.has(key);
       const fold = folded && rest !== "";
       return (
@@ -931,7 +935,7 @@ function healthStripHtml<P extends CardPage>(
 
 // ── What you're following (a themes map, plan muninn-wiki-theme-map P2) ──
 /** Themes under «Moving most»; the first has a large picture. */
-export const THEME_LEADS = 3;
+const THEME_LEADS = 3;
 /** Weeks a theme's strip shows, oldest first. */
 export const THEME_STRIP_WEEKS = 8;
 /** Hub chips shown before `+N more`. */
@@ -997,8 +1001,8 @@ export function needCountHtml(kind: string, count: number): string {
   return `<span class="wiki-wm-need-count" title="${esc(title)}">${esc(text)}</span>`;
 }
 
-function hubsHtml(rels: readonly string[], byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string): string {
-  const shown = rels.slice(0, THEME_HUBS_SHOWN).map((r) => `<span class="wiki-wm-hub">${pageLinkHtml(r, byKey, hrefFor)}</span>`);
+function hubsHtml(rels: readonly string[], byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string, extra = 0): string {
+  const shown = rels.slice(0, THEME_HUBS_SHOWN + extra).map((r) => `<span class="wiki-wm-hub">${pageLinkHtml(r, byKey, hrefFor)}</span>`);
   if (!shown.length) return "";
   const more = rels.length - shown.length;
   return `<div class="wiki-wm-hubs">${shown.join("")}${more > 0 ? `<span class="wiki-wm-more">+${more} more</span>` : ""}</div>`;
@@ -1057,12 +1061,12 @@ function themeHtml<P extends CardPage>(
   hrefFor: (rel: string) => string,
   runAtMs: number,
   effortHref?: (id: string) => string,
-  picture?: ThemePicture | null,
+  pictures: ThemePictures = {},
 ): string {
   const active = themeActiveLabel(lastActiveDays(e, now));
   const n = e.pages.length;
   // Part of the theme's link, so the two are one stop.
-  const pic = picture && effortHref ? `<span class="wiki-th-pic"><img alt="" loading="lazy" src="${esc(slideAddress(picture))}"></span>` : "";
+  const pic = effortHref && Object.hasOwn(pictures, e.id) ? `<span class="wiki-th-pic"><img alt="" loading="lazy" src="${esc(slideAddress(pictures[e.id]!))}"></span>` : "";
   return (
     `<li class="wiki-wm-effort wiki-wm-theme${pic ? " wiki-th-pictured" : ""}" data-effort-id="${esc(e.id)}"><div class="wiki-th-text">` +
     '<div class="wiki-wm-effort-head">' +
@@ -1134,8 +1138,8 @@ function themeCardHtml<P extends CardPage>(input: WorkCardInput<P>, map: ThemeMa
   const joined: JoinedThemeMap<P> = joinWorkMap(map, input.pages, now);
   const byKey = new Map<string, CardPage>(input.pages.map((p) => [normalizeRelPath(p.relPath), p]));
   const prose = (s: string) => proseHtml(s, byKey, hrefFor);
-  const { moving, fading, life } = themesInOrder(joined.efforts);
-  const render = (e: JoinedTheme<P>) => themeHtml(e, now, prose, byKey, hrefFor, map.runAtMs, input.effortHref, input.pictures?.[e.id]);
+  const { moving, fading, life, all } = themesInOrder(joined.efforts);
+  const render = (e: JoinedTheme<P>) => themeHtml(e, now, prose, byKey, hrefFor, map.runAtMs, input.effortHref, body.pictures);
   const part = (title: string, list: string, themes: readonly JoinedTheme<P>[]) =>
     themes.length ? `<div class="wiki-wm-section"><div class="wiki-wm-section-title">${partTitle(title)}</div><ul class="wiki-th-${list}">${themes.map(render).join("")}</ul></div>` : "";
   // The Life section takes its name from the stored domain group holding its themes.
@@ -1149,7 +1153,7 @@ function themeCardHtml<P extends CardPage>(input: WorkCardInput<P>, map: ThemeMa
     part("Also in motion", "rest", moving.slice(THEME_LEADS)) +
     themeLaneHtml("fading", "Fading", false, fading, render) +
     themeLaneHtml("life", lifeLabel, true, life, render) +
-    connectedHtml([...moving, ...fading, ...life], prose, input.effortHref) +
+    connectedHtml(all, prose, input.effortHref) +
     "</div>" +
     themeCoverageHtml(joined)
   );

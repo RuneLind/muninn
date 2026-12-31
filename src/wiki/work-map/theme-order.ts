@@ -11,11 +11,13 @@ export function sourcesNewestFirst<P extends Dated>(pages: readonly { id: string
     .sort((a, b) => (a.day === b.day ? 0 : a.day === undefined ? 1 : b.day === undefined ? -1 : b.day.localeCompare(a.day)));
 }
 
-export interface OrderedThemes<P> {
+interface OrderedThemes<P> {
   /** New, rising or steady. */
   moving: JoinedTheme<P>[];
   fading: JoinedTheme<P>[];
   life: JoinedTheme<P>[];
+  /** The three after one another. */
+  all: JoinedTheme<P>[];
 }
 
 /**
@@ -28,5 +30,8 @@ export function themesInOrder<P>(themes: readonly JoinedTheme<P>[]): OrderedThem
     .filter((e) => e.pages.length > 0 || e.movedOut.length === 0)
     .sort((a, b) => Number(b.state === "new") - Number(a.state === "new") || b.trend.recent - a.trend.recent);
   const ai = ranked.filter((e) => e.domain !== "life");
-  return { moving: ai.filter((e) => e.state !== "fading"), fading: ai.filter((e) => e.state === "fading"), life: ranked.filter((e) => e.domain === "life") };
+  const moving = ai.filter((e) => e.state !== "fading");
+  const fading = ai.filter((e) => e.state === "fading");
+  const life = ranked.filter((e) => e.domain === "life");
+  return { moving, fading, life, all: [...moving, ...fading, ...life] };
 }

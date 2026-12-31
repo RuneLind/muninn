@@ -1,8 +1,7 @@
 /**
- * The start page's card for a wiki with themes: the map and its pictures land
- * together, and a repaint draws what stands (`wiki-theme-pictures.ts` with the
- * start cards). The second a map waits is a timer that the test lets run out.
- * Invented wiki only.
+ * The start page's card for a wiki with themes, in the page: the pictures that
+ * came with its map, what a repaint keeps, and the one question that tells of
+ * an opening. Invented wiki only.
  *
  * Own process: it installs happy-dom's globals, so it is alone in its
  * `bun test` link.
@@ -26,33 +25,29 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 const PAGES = ["kites", "sails", "winds"].map((id) => ({ relPath: `sources/${id}.md`, title: id }));
 const themeOf = (id: string) => fixtureTheme(id, { pages: [{ id: `sources/${id}.md`, role: "source" }] });
-const pic = (id: string, second = 5) => ({ src: "youtube", id, second });
-const address = (id: string, second = 5) => `/api/frames/youtube/${id}/${second}.jpg`;
+const pic = (id: string) => ({ src: "youtube", id, second: 5 });
+const address = (id: string) => `/api/frames/youtube/${id}/5.jpg`;
+const WORK_MAP = { version: 1, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] };
 
-let wiki = "";
 let run = 0;
+let workMap = false;
 let themes: string[] = [];
-let needs: unknown[] | undefined;
-let asked: { url: string; answer: (r: Response) => void; fail: (e: Error) => void }[] = [];
-let mapAsks = 0;
-let holdMap: Promise<void> | null = null;
-/** The timers for the map's wait and for the ↻ poll, by their length. */
-let timers = new Map<number, () => void>();
+let pictures: Record<string, unknown> = {};
+/** What the card asked for, without the wiki. */
+let asked: string[] = [];
+const openings = () => asked.filter((url) => url.startsWith("/api/wiki/theme-facts"));
+/** The ↻ poll's timer. */
+let poll = () => {};
 
 const card = () => document.getElementById("wikiWorkCard")!;
 const theme = (id: string) => card().querySelector<HTMLElement>(`.wiki-wm-theme[data-effort-id="${id}"]`)!;
 const img = (id: string) => theme(id).querySelector("img");
-const drawn = () => card().querySelector(".wiki-wm-theme") !== null;
 /** Each theme's picture, or null for a theme without one. */
 const shown = () => Object.fromEntries(themes.map((id) => [id, img(id)?.getAttribute("src") ?? null]));
-const answer = async (nth: number, pictures: unknown) => (asked[nth]!.answer(json({ pictures })), await settle());
-const runOut = async (ms: number) => (timers.get(ms)!(), await settle());
-const WAIT = 1_000;
-const POLL = 5_000;
-/** The start page is drawn anew: the reader comes back to it, or (`stood`) presses one of its tabs. */
-async function open(stood = false): Promise<void> {
+/** The start page is drawn anew: the reader comes to it, or back. */
+async function open(): Promise<void> {
   document.body.innerHTML = '<div id="articleWrap"><div class="wiki-start"><h1>Wiki</h1><div id="wikiWorkCard"></div><div id="wikiWhatsNew"></div></div></div>';
-  cards.mountStartCards(stood);
+  cards.mountStartCards();
   await settle();
 }
 /** The night's map lands, and the listing tells of it. */
@@ -79,23 +74,21 @@ beforeAll(async () => {
   }
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.startsWith("/api/wiki/theme-facts")) return new Promise<Response>((answer, fail) => asked.push({ url, answer, fail }));
+    asked.push(url.replace(/[?&]wiki=demo$/, ""));
+    if (url.startsWith("/api/wiki/theme-facts")) return json({});
     if (url.startsWith("/api/wiki/work-map/refresh")) return json({ startedAt: Date.now() }, 202);
     if (!url.startsWith("/api/wiki/work-map?")) return json({}, 404);
-    mapAsks++;
-    const map = { ...fixtureThemeMap({ efforts: themes.map(themeOf), ...(needs ? { needsYou: needs as never } : {}) }), runAtMs: run };
-    await holdMap;
-    return json({ wiki, map, organizable: true });
+    if (workMap) return json({ map: { ...WORK_MAP, wiki: "demo", runAtMs: run }, organizable: true });
+    return json({ map: { ...fixtureThemeMap({ efforts: themes.map(themeOf) }), runAtMs: run }, pictures, organizable: true });
   }) as typeof fetch;
-  globalThis.setTimeout = ((fn: () => void, ms = 0) => (ms === WAIT || ms === POLL ? (timers.set(ms, fn), 0) : bunSetTimeout(fn, ms))) as unknown as typeof setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms = 0) => (ms === 5_000 ? ((poll = fn), 0) : bunSetTimeout(fn, ms))) as unknown as typeof setTimeout;
   cards = await import("../components/wiki-start-cards.ts");
   cards.initStartCards({
-    withWiki: (url) => `${url}${url.includes("?") ? "&" : "?"}wiki=${wiki}`,
+    withWiki: (url) => `${url}${url.includes("?") ? "&" : "?"}wiki=demo`,
     resolvePageName: () => null,
     workMapRunAt: () => run || null,
-    workMapThemes: () => true,
     pages: () => PAGES,
-    effortHref: (id) => `/wiki?wiki=${wiki}&effort=${id}`,
+    effortHref: (id) => `/wiki?wiki=demo&effort=${id}`,
   });
   document.addEventListener("click", (e) => void cards.handleWorkCardClick(e.target as Element));
 });
@@ -109,171 +102,91 @@ afterAll(() => {
   }
 });
 
-let wikis = 0;
-beforeEach(() => {
-  // The last test's card leaves; this one's wiki is its own.
+beforeEach(async () => {
+  // The last test's card leaves, and its map with it.
   run = 0;
-  document.body.innerHTML = '<div id="wikiWorkCard"></div>';
-  cards.mountStartCards();
-  wiki = `demo-${++wikis}`;
+  await open();
   run = Date.now() - 3_600_000;
+  workMap = false;
   themes = ["kites", "sails"];
-  needs = undefined;
+  pictures = { kites: pic("a") };
   asked = [];
-  timers = new Map();
-  mapAsks = 0;
-  holdMap = null;
 });
 
-test("the map and its pictures are asked for at once, and the card is drawn when both are here", async () => {
-  let give = () => {};
-  holdMap = new Promise((done) => (give = done));
+// First: what is counted is the page load, and every test here is in one.
+test("the first themes card after the page load is told of once; a wiki without a map and a work map's card tell of nothing", async () => {
+  run = 0;
   await open();
-  expect([mapAsks, asked.map((a) => a.url)]).toEqual([1, [`/api/wiki/theme-facts?wiki=${wiki}`]]);
-  give();
-  await settle();
-  expect([drawn(), card().style.display]).toEqual([false, "none"]);
-  await answer(0, { kites: pic("a"), sails: null });
-  expect(shown()).toEqual({ kites: address("a"), sails: null });
-  expect([card().style.display, asked.length]).toEqual(["", 1]);
-});
-
-test("pictures that take longer than the wait are left out, and change nothing when they come; the reader who comes back has them", async () => {
+  run = Date.now() - 3_600_000;
+  workMap = true;
   await open();
-  expect(drawn()).toBe(false);
-  await runOut(WAIT);
-  expect(shown()).toEqual({ kites: null, sails: null });
-  const stands = card().innerHTML;
-  await answer(0, { kites: pic("a"), sails: null });
-  expect(card().innerHTML).toBe(stands);
+  expect([card().querySelector(".wiki-wn-title")?.textContent, openings()]).toEqual(["Your work", []]);
+  run = 0;
+  await open();
+  run = Date.now() - 3_600_000;
+  workMap = false;
+  await open();
+  expect(openings()).toEqual(["/api/wiki/theme-facts"]);
   repaint();
-  await open(true);
-  expect(shown()).toEqual({ kites: null, sails: null });
+  await newMap();
+  await open();
+  expect(openings()).toHaveLength(1);
+});
+
+test("the card has the pictures its map came with, and no question of its own", async () => {
   await open();
   expect(shown()).toEqual({ kites: address("a"), sails: null });
-  expect([asked.length, mapAsks]).toEqual([1, 2]);
+  expect(asked.filter((url) => url.startsWith("/api/wiki/work-map") && !url.includes("checks"))).toEqual(["/api/wiki/work-map"]);
 });
 
-for (const [how, fail] of [["an error", (nth: number) => asked[nth]!.answer(json({ error: "no" }, 500))], ["no answer", (nth: number) => asked[nth]!.fail(new Error("gone"))]] as const) {
-  test(`with ${how} the card is drawn at once without pictures; it asks again when the reader comes back, and says so`, async () => {
-    let give = () => {};
-    holdMap = new Promise((done) => (give = done));
-    await open();
-    fail(0);
-    await settle();
-    give();
-    await settle();
-    expect([shown(), asked.length]).toEqual([{ kites: null, sails: null }, 1]);
-    repaint();
-    card().querySelector<HTMLElement>("#wikiWorkMapRefresh")!.click();
-    await settle();
-    await runOut(POLL);
-    await open(true);
-    expect([drawn(), asked.length]).toEqual([true, 1]);
-    await open();
-    expect([drawn(), card().style.display, asked[1]!.url]).toEqual([false, "none", `/api/wiki/theme-facts?wiki=${wiki}&again=1`]);
-    await answer(1, { kites: pic("a"), sails: null });
-    expect(shown()).toEqual({ kites: address("a"), sails: null });
-  });
-}
-
-test("a viewer who may see no slides is not asked for again", async () => {
+test("a repaint keeps the elements of the pictures", async () => {
   await open();
-  await answer(0, {});
-  await open();
-  expect([drawn(), asked.length]).toEqual([true, 1]);
-});
-
-test("a repaint and a return put the same pictures back, and ask for nothing", async () => {
-  await open();
-  await answer(0, { kites: pic("a"), sails: null });
   const was = img("kites")!;
+  asked = [];
   repaint();
-  expect(img("kites") === was).toBe(true);
-  await open();
-  expect(img("kites") === was).toBe(true);
-  expect([asked.length, mapAsks]).toEqual([1, 1]);
+  expect([img("kites") === was, asked]).toEqual([true, []]);
 });
 
-test("a newer map lands with its own pictures; until then the card stands as it was", async () => {
+test("a newer map lands at once with its own pictures, from the listing and from ↻", async () => {
   await open();
-  await answer(0, { kites: pic("a"), sails: null });
-  const stands = card().innerHTML;
+  const was = img("kites")!;
   themes = ["winds", "kites", "sails"];
+  pictures = { winds: pic("w"), kites: pic("a") };
   await newMap();
-  expect(asked[1]!.url).toBe(`/api/wiki/theme-facts?wiki=${wiki}&again=1`);
-  expect(card().innerHTML).toBe(stands);
-  await answer(1, { winds: pic("w"), kites: pic("a"), sails: null });
-  expect(shown()).toEqual({ winds: address("w"), kites: address("a"), sails: null });
-  await newMap();
-  asked[2]!.answer(json({}, 500));
-  await settle();
-  expect(shown()).toEqual({ winds: null, kites: null, sails: null });
-});
-
-test("a map that the ↻ poll brings lands with its pictures too, and a poll that brings the same one asks for none", async () => {
-  await open();
-  await answer(0, { kites: pic("a"), sails: null });
+  expect([shown(), img("kites") === was]).toEqual([{ winds: address("w"), kites: address("a"), sails: null }, true]);
   card().querySelector<HTMLElement>("#wikiWorkMapRefresh")!.click();
   await settle();
-  await runOut(POLL);
-  expect([asked.length, shown().kites]).toEqual([1, address("a")]);
   run += 60_000;
-  themes = ["winds", "kites"];
-  await runOut(POLL);
-  expect([asked.length, theme("winds") === null]).toEqual([2, true]);
-  await answer(1, { winds: pic("w"), kites: pic("a") });
-  expect(shown()).toEqual({ winds: address("w"), kites: address("a") });
-});
-
-test("an answer for a wiki the reader has left does not land on the next one", async () => {
-  await open();
-  wiki = `demo-${++wikis}`;
-  const same = run;
-  run = 0;
-  cards.mountStartCards();
-  run = same;
-  await open();
-  expect(asked[1]!.url).toBe(`/api/wiki/theme-facts?wiki=${wiki}`);
-  await answer(0, { kites: pic("left"), sails: pic("left") });
-  expect(drawn()).toBe(false);
-  await answer(1, { kites: pic("here"), sails: null });
-  expect(shown()).toEqual({ kites: address("here"), sails: null });
-});
-
-test("a file that does not load keeps its box, with nothing in it; a newer map tries it again", async () => {
-  await open();
-  await answer(0, { kites: pic("a"), sails: pic("b") });
-  const [gone, good] = [img("kites")!, img("sails")!];
-  Object.defineProperty(good, "naturalWidth", { value: 1280 });
-  gone.dispatchEvent(new Event("error"));
-  repaint();
-  expect([img("kites") === gone, gone.style.visibility, theme("kites").querySelector(".wiki-th-pic") !== null]).toEqual([true, "hidden", true]);
-  await newMap();
-  await answer(1, { kites: pic("a"), sails: pic("b") });
-  expect([img("kites") === gone, img("kites")!.style.visibility, img("sails") === good]).toEqual([false, "", true]);
-});
-
-test("a newer map waits for a press on the card, and the ✓ that is pressed ticks off the item it stands at", async () => {
-  const item = (title: string) => ({ title, kind: "gap", why: "", action: "", pages: [], hubs: [], count: 1 });
-  needs = [item("One"), item("Two")];
-  await open();
-  await answer(0, {});
-  const done = card().querySelector<HTMLElement>('[data-wm-done="0"]')!;
-  done.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-  needs = [item("Zero"), item("One"), item("Two")];
-  await newMap();
-  await answer(1, {});
-  expect(done.isConnected).toBe(true);
-  done.dispatchEvent(new Event("pointerup", { bubbles: true }));
-  done.click();
+  pictures = { kites: pic("b") };
+  poll();
   await settle();
-  expect([...card().querySelectorAll(".wiki-wm-need-title")].map((e) => e.textContent)).toEqual(["Zero", "Two"]);
+  expect(shown()).toEqual({ winds: null, kites: address("b"), sails: null });
+});
+
+test("a file that does not load leaves its box with nothing in it, and the next repaint tries it again", async () => {
+  pictures = { kites: pic("a"), sails: pic("b") };
+  await open();
+  const [gone, good] = [img("kites")!, img("sails")!];
+  gone.dispatchEvent(new Event("error"));
+  expect([img("kites") === null, theme("kites").querySelector(".wiki-th-pic") !== null]).toEqual([true, true]);
+  repaint();
+  expect([img("kites")?.getAttribute("src"), img("kites") === gone, img("sails") === good]).toEqual([address("a"), false, true]);
+});
+
+test("the desktop's form begins at exactly 440px inside the card", async () => {
+  await open();
+  card().style.padding = "0 15px 0 17px";
+  let width = 472;
+  Object.defineProperty(card(), "clientWidth", { get: () => width });
+  repaint();
+  expect(card().classList.contains("wiki-th-wide")).toBe(true);
+  width = 471;
+  repaint();
+  expect(card().classList.contains("wiki-th-wide")).toBe(false);
 });
 
 test("an item that is open stays open through a repaint, and its button keeps the focus", async () => {
   await open();
-  await answer(0, {});
   const button = () => card().querySelector<HTMLElement>(".wiki-th-open")!;
   const rest = () => document.getElementById(button().getAttribute("aria-controls")!)!;
   expect([button().getAttribute("aria-expanded"), rest().hidden]).toEqual(["false", true]);
@@ -281,7 +194,6 @@ test("an item that is open stays open through a repaint, and its button keeps th
   button().click();
   expect([button().getAttribute("aria-expanded"), rest().hidden, document.activeElement === button()]).toEqual(["true", false, true]);
   await newMap();
-  await answer(1, {});
   expect([button().getAttribute("aria-expanded"), document.activeElement === button()]).toEqual(["true", true]);
   button().click();
   expect([button().getAttribute("aria-expanded"), rest().hidden, document.activeElement === button()]).toEqual(["false", true, true]);
@@ -289,7 +201,6 @@ test("an item that is open stays open through a repaint, and its button keeps th
 
 test("a fold with sources stays open through a repaint, and a fold that closes takes the focus from what was in it", async () => {
   await open();
-  await answer(0, {});
   const fold = () => theme("kites").querySelector<HTMLDetailsElement>("details")!;
   // The click, then the browser's own toggle; happy-dom's `click()` does them the other way round.
   const press = () => {
@@ -300,8 +211,11 @@ test("a fold with sources stays open through a repaint, and a fold that closes t
   repaint();
   expect(fold().open).toBe(true);
   fold().querySelector("a")!.focus();
+  const heading = fold().querySelector("summary")!;
+  const how: unknown[] = [];
+  heading.focus = (options) => (how.push(options), HTMLElement.prototype.focus.call(heading));
   press();
-  expect(document.activeElement === fold().querySelector("summary")).toBe(true);
+  expect([document.activeElement === heading, how]).toEqual([true, [{ preventScroll: true }]]);
   repaint();
   expect(fold().open).toBe(false);
 });
