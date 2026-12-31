@@ -3026,19 +3026,13 @@ query": the largest partial result (4 + 10) fits under that row cap, which is
 the palette's only limit, so only full rows are ever hidden, and another word
 can drop them. A digit word matches a whole number outside any ISO date, in
 the scorer and the highlighter alike, so `9` does not hit `2026-09-…`; it
-scores in the title (4), the description and the `status_note` (1) only, never
-in tags, series or the relPath. Series groups, keys and
+scores in the title (4), the file name (1.5), the description and the
+`status_note` (1) only, never in tags, series or the folders of the relPath. Series groups, keys and
 labels are the rail's (`seriesKeyOf`, `seriesCensusKey`, `seriesHead`). Score = text × (1 + 0.8 × near) + 0.6 × e^(−age/30). The
 pool drops bookkeeping pages, attachment children and (unless `is:retired`)
 culled pages; a superseded page stays and names its successor. Rows group by
 series, groups ordered by their best row; a no-series row is a group of one,
-so the best match is always the first row. A query with no rows gets an offer in
-the chip row (`findOffer`): each word no page holds, replaced by the word one
-letter away in a title or a file name, among the pages the query's filters
-leave. Only words of four letters or more, with no digit, and only a word with
-the same first letter. It is offered, never applied by `rankFind`, because
-Everywhere ranks one wiki at a time and would "correct" a word only another
-wiki holds. The highlighter is ONE pass with a
+so the best match is always the first row. The highlighter is ONE pass with a
 combined pattern — word-by-word replacement corrupts its own `<mark>` markup.
 
 ⚠️ **The dialog root owns every key pressed inside it**: its keydown handles

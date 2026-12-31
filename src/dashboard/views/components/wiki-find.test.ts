@@ -6,7 +6,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   applySeriesChip,
-  findOffer,
   findNeed,
   FIND_ROWS_MAX,
   foldText,
@@ -141,6 +140,14 @@ describe("the file name", () => {
     for (const q of ["team-rollout", "rollout", "rollout team", "ROLLOUT"]) expect([q, order(pages, q)]).toEqual([q, [pages[0]!.relPath]]);
   });
 
+  test("a number in the name is found as a word of its own, whole, and never in the date", () => {
+    const page = pg("plans/2026-10-04-review-round-22.mdx", { title: "What the audit said" });
+    for (const q of ["round 22", "22", "#22", "round-22"]) expect([q, order([page], q)]).toEqual([q, [page.relPath]]);
+    for (const q of ["2", "#2", "10", "2026", "#4"]) expect([q, order([page], q)]).toEqual([q, []]);
+    // Like the rest of the name: a tag's weight, below a number in the title.
+    expect(order([page, pg("b.mdx", { title: "Round 22" })], "22")).toEqual(["b.mdx", page.relPath]);
+  });
+
   test("its date, its ending and its folders are not part of the name", () => {
     const pages = [pg("deep/inner-folder/2026-10-01-harbour.mdx", { title: "Everyone gets it" })];
     for (const q of ["10-01", "mdx", "folder"]) expect([q, order(pages, q)]).toEqual([q, []]);
@@ -154,90 +161,6 @@ describe("the file name", () => {
     expect(score(both)).toBe(score(tagged));
     expect(score(named)).toBe(score(tagged));
     expect(order([named, pg("plans/b.mdx", { title: "Harbour" })], "harbour")).toEqual(["plans/b.mdx", named.relPath]);
-  });
-});
-
-describe("findOffer: a word one letter away, when nothing is found", () => {
-  const pages = [
-    pg("a.md", { title: "The Tamagotchi rule" }),
-    pg("b.md", { title: "Kjøring på havna" }),
-    pg("c.md", { title: "Stone walls" }),
-    pg("d.md", { title: "Stony walls" }),
-    pg("e.md", { title: "Stony ground" }),
-    pg("log.md", { title: "Lantern" }),
-  ];
-  const offer = (q: string, list = pages) => findOffer(list, q, NOW);
-
-  test("a letter missing, extra or wrong, and two swapped, each give the title's own spelling", () => {
-    for (const q of ["tamagochi", "tamagottchi", "tamagotchy", "tamagothci"]) {
-      expect([q, offer(q)]).toEqual([q, { words: "Tamagotchi", query: "Tamagotchi" }]);
-    }
-    expect(offer("kjorimg")).toEqual({ words: "Kjøring", query: "Kjøring" });
-  });
-
-  test("the offered query has rows, and filters are kept", () => {
-    const o = offer("tamagochi type:plan")!;
-    expect(o.query).toBe("Tamagotchi type:plan");
-    expect(rankFind(pages, o.query, { now: NOW }).rows.length).toBe(1);
-    // The word exists, but not among blogs: an offer that leads nowhere is none.
-    expect(offer("tamagochi type:blog")).toBeNull();
-  });
-
-  test("a word only a file name has is offered too", () => {
-    const named = pg("plans/harbour-rollout.mdx", { title: "Everyone gets it" });
-    expect(offer("rollut", [...pages, named])).toEqual({ words: "rollout", query: "rollout" });
-  });
-
-  test("the list is walked a fixed number of times, however many words are unknown", () => {
-    const words = Array.from({ length: 30 }, (_, i) => `unknown${String.fromCharCode(97 + i % 26)}${"x".repeat(i)}`);
-    const reads = (q: string) => {
-      let n = 0;
-      const p = pg("a.md", { title: "Harbour" });
-      Object.defineProperty(p, "tags", { get: () => (n++, []) });
-      expect(findOffer([p], q, NOW)).toBeNull();
-      return n;
-    };
-    expect(reads(words[0]!)).toBeGreaterThan(0);
-    expect(reads(words.join(" "))).toBe(reads(words[0]!));
-  });
-
-  test("one wrong letter inside a name with hyphens, or beside a comma or a question mark", () => {
-    const named = [...pages, pg("plans/2026-10-01-harbour-team-rollout.mdx", { title: "Everyone gets it" })];
-    expect(offer("team-rollot", named)).toEqual({ words: "team-rollout", query: "team-rollout" });
-    expect(offer("harbour-team-rolout", named)?.query).toBe("harbour-team-rollout");
-    for (const q of ["tamagochi,", "tamagochi?", "(tamagochi)"]) expect([q, offer(q)?.query]).toEqual([q, "Tamagotchi"]);
-  });
-
-  test("the word comes from the pages the filters keep: another type's commoner word, and a retired page", () => {
-    const mixed = [
-      ...pages,
-      pg("f.md", { title: "Stone garden", type: "blog" }),
-      pg("h.md", { title: "Stony path" }),
-      pg("g.md", { title: "Zeppelins", culled: true }),
-    ];
-    expect(offer("stona type:blog", mixed)).toEqual({ words: "Stone", query: "Stone type:blog" });
-    expect(offer("zepelins is:retired", mixed)?.query).toBe("Zeppelins is:retired");
-    expect(offer("zepelins", mixed)).toBeNull();
-  });
-
-  test("a word of three letters gets no offer, one of four does", () => {
-    const short = [pg("a.md", { title: "Cat" }), pg("b.md", { title: "Boat" })];
-    expect(offer("cbt", short)).toBeNull();
-    expect(offer("bost", short)?.query).toBe("Boat");
-  });
-
-  test("the word most pages have wins", () => {
-    expect(offer("stona")?.words).toBe("Stony");
-  });
-
-  test("no offer: a word some page has, a short word, a number, two letters off, another first letter, a page outside the pool", () => {
-    for (const q of ["tamagotchi", "walls", "wal", "ston3", "tamagoshy", "yamagotchi", "lanterm", "", "type:plam"]) {
-      expect([q, offer(q)]).toEqual([q, null]);
-    }
-  });
-
-  test("a word another wiki holds is never changed by the ranking itself", () => {
-    expect(rankFind(pages, "tamagochi", { now: NOW }).rows).toEqual([]);
   });
 });
 
@@ -967,16 +890,6 @@ describe("the rarity pool: every filtered page, before word matching", () => {
       "plan-felles1.md",
       "plan-felles2.md",
     ]);
-  });
-});
-
-describe("the offer's button", () => {
-  test("carries the whole query, escaped, and says the word; no offer is no button", async () => {
-    const { findOfferHtml } = await import("./wiki-find-view.ts");
-    const html = findOfferHtml({ words: "Rock&roll", query: 'Rock&roll in:"a b"' });
-    expect(html).toContain('data-find-offer="Rock&amp;roll in:&quot;a b&quot;"');
-    expect(html).toContain("Look for “Rock&amp;roll”?");
-    expect(findOfferHtml(null)).toBe("");
   });
 });
 

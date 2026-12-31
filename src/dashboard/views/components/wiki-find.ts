@@ -35,7 +35,8 @@
  * `team-rollout` and `rollout` both find `x-team-rollout.mdx`.
  * Total = text × (1 + 0.8 × near) + 0.6 × e^(−age/30). A pure-digit word
  * matches a WHOLE number outside any ISO date in the title (weight 4, so `9`
- * does not hit `2026-09-…`), the description or the status_note (1).
+ * does not hit `2026-09-…`), the description or the status_note (1), or the
+ * file name (1.5).
  *
  * Soft AND — filters stay hard, long free words do not. Every page listed
  * hits every REQUIRED word: a `#<digits>` word, and any free word shorter than
@@ -453,7 +454,8 @@ function textScore(
   const raw = seriesKeyOf(p);
   const key = foldText(raw);
   const label = foldText(seriesLabelFor(p, labels));
-  const tags = [...p.tags, ...p.aliases, fileNameOf(p.relPath)].map(foldText);
+  const file = foldText(fileNameOf(p.relPath));
+  const tags = [...[...p.tags, ...p.aliases].map(foldText), file];
   const desc = foldText(p.description ?? "");
   const note = foldText(p.status_note ?? "");
   const rel = foldText(p.relPath);
@@ -465,6 +467,7 @@ function textScore(
       if (titles.some((t) => hasWholeNumber(t, w))) s += FIND_WEIGHTS.titleNumber;
       if (desc && hasWholeNumber(desc, w)) s += FIND_WEIGHTS.description;
       if (note && hasWholeNumber(note, w)) s += FIND_WEIGHTS.statusNote;
+      if (hasWholeNumber(file, w)) s += FIND_WEIGHTS.tag;
     } else {
       if (titles.some((t) => t.includes(w))) s += FIND_WEIGHTS.title;
       if (key && (key.includes(w) || label.includes(w))) s += FIND_WEIGHTS.series;
@@ -712,77 +715,4 @@ export function findLogBody(
   const q = typed.trim().slice(0, 200);
   if (q.length < 2 || !s.wiki) return null;
   return { wiki: s.wiki, session: s.session, q, shown: shown.trim().slice(0, 200), opened, rows: { local: s.local, everywhere: s.everywhere } };
-}
-
-/** A word shorter than this (folded) gets no spelling offer. */
-export const FIND_OFFER_MIN = 4;
-
-/** One letter wrong, missing or extra, or two neighbours swapped. */
-function oneLetterApart(a: string, b: string): boolean {
-  if (a === b || Math.abs(a.length - b.length) > 1) return false;
-  let i = 0;
-  while (i < a.length && a[i] === b[i]) i++;
-  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
-  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
-  return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
-}
-
-/** Runs of letters and digits: what a typed word and a title are compared by. */
-const WORD_RUN = /[\p{L}\p{M}\p{N}]+/gu;
-
-/**
- * For a query with no rows: the same query with each unknown word replaced by
- * the word one letter away in a title or a file name, or null. Looked up: runs
- * of `FIND_OFFER_MIN` letters or more, no digit, the first letter kept, among
- * the pages the query's own filters leave. An OFFER the reader takes, never
- * applied by `rankFind`: Everywhere ranks one wiki at a time, and a right word
- * that only another wiki holds would be "corrected". Walks the list a fixed
- * number of times, since a long question with no rows comes here at each pause.
- */
-export function findOffer(pages: readonly WikiListing[], raw: string, now: number): { words: string; query: string } | null {
-  const tokens = tokenize(raw);
-  const lost = new Set<string>();
-  for (const tok of tokens) {
-    if (classifyToken(tok).kind !== "word") continue;
-    for (const run of tok.match(WORD_RUN) ?? []) {
-      const w = foldText(run);
-      if (w.length >= FIND_OFFER_MIN && !/\d/.test(w)) lost.add(w);
-    }
-  }
-  if (!lost.size) return null;
-  const filters = tokens.filter(isFindFilterToken).join(" ");
-  const pool = filters
-    ? rankFind(pages, filters, { now, limit: Infinity }).rows.map((r) => r.page)
-    : pages.filter((p) => inFindPool(p, false));
-  // Folded word → its spelling and how many pages have it in the title or the file name.
-  const known = new Map<string, { word: string; n: number }>();
-  const labels = seriesLabels(pages);
-  for (const p of pool) {
-    for (const w of textScore(p, [...lost], labels).hit) lost.delete(w);
-    if (!lost.size) return null;
-    for (const [key, word] of new Map((`${fileNameOf(p.relPath)} ${displayTitleOf(p)}`.match(WORD_RUN) ?? []).map((w) => [foldText(w), w]))) {
-      const seen = known.get(key);
-      if (seen) seen.n++;
-      else known.set(key, { word, n: 1 });
-    }
-  }
-  const fixed = new Map<string, string>();
-  for (const w of lost) {
-    let best: { word: string; n: number } | undefined;
-    for (const [key, k] of known) if (key[0] === w[0] && oneLetterApart(w, key) && (!best || k.n > best.n)) best = k;
-    if (best) fixed.set(w, best.word);
-  }
-  const words: string[] = [];
-  const query = tokens
-    .map((tok) => {
-      if (classifyToken(tok).kind !== "word") return tok;
-      const next = tok.replace(WORD_RUN, (run) => fixed.get(foldText(run)) ?? run);
-      if (next === tok) return tok;
-      // `tamagochi?`: the ranking reads the mark as part of the word.
-      const bare = next.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
-      words.push(bare);
-      return bare;
-    })
-    .join(" ");
-  return words.length && rankFind(pages, query, { now, limit: 1 }).rows.length ? { words: words.join(" "), query } : null;
 }

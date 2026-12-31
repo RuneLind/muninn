@@ -26,7 +26,7 @@
  */
 
 import { anchorNow, displayTitleOf, type WikiListing } from "./wiki-filter.ts";
-import { applySeriesChip, everywhereRequestQuery, findLogBody, findOffer, rankFind, type FindLogOpened, type FindResult } from "./wiki-find.ts";
+import { applySeriesChip, everywhereRequestQuery, findLogBody, rankFind, type FindLogOpened, type FindResult } from "./wiki-find.ts";
 import {
   FIND_CHIPS_ID,
   FIND_EVERY_ID,
@@ -44,7 +44,6 @@ import {
   findReasonChipsHtml,
   findListHtml,
   findLoadingHtml,
-  findOfferHtml,
   findPaletteHtml,
   findRowId,
   isFindToggleKey,
@@ -175,9 +174,11 @@ function render(keep = false): void {
     result = null;
     chips.innerHTML = "";
   } else {
-    const now = anchorNow(Date.now(), port.getScannedAt());
-    result = rankFind(port.getPages(), query, { near: port.getNear(), now });
-    chips.innerHTML = !query.trim() ? "" : result.rows.length ? findChipsHtml(result) : findOfferHtml(findOffer(port.getPages(), query, now));
+    result = rankFind(port.getPages(), query, {
+      near: port.getNear(),
+      now: anchorNow(Date.now(), port.getScannedAt()),
+    });
+    chips.innerHTML = query.trim() ? findChipsHtml(result) : "";
   }
   const view = currentView();
   everyShown = shownRows(view);
@@ -544,11 +545,11 @@ function onRootKeydown(e: KeyboardEvent): void {
 
 function onRootClick(e: MouseEvent): void {
   const t = e.target as HTMLElement;
-  const chip = t.closest<HTMLElement>("[data-find-chip], [data-find-offer]");
+  const chip = t.closest<HTMLElement>("[data-find-chip]");
   if (chip) {
     const box = input();
     if (!box) return;
-    box.value = chip.getAttribute("data-find-offer") ?? applySeriesChip(box.value, chip.getAttribute("data-find-chip") ?? "");
+    box.value = applySeriesChip(box.value, chip.getAttribute("data-find-chip") ?? "");
     active = 0;
     render();
     updateEverywhere();
