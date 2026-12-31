@@ -987,6 +987,7 @@ describe("what a row and the panel tell about a page", () => {
     expect(why({ tags: ["crane", "sea"] })).toBe("tagged crane");
     expect(why({ relPath: "notes/crane.md", name: "crane" })).toBe("the file is notes/crane.md");
     expect(why({ aliases: ["<crane>"] })).toBe("also called &lt;crane&gt;");
+    expect(why({ status_note: "The crane waits." })).toBe("The crane waits.");
   });
 });
 
@@ -1068,6 +1069,18 @@ describe("a box with nothing typed", () => {
     expect(find.findLogBody("", "", go, s)).toMatchObject({ q: "", opened: go });
     expect([find.findLogBody("", "", null, s), find.findLogBody("a", "a", null, s)]).toEqual([null, null]);
   });
+});
+
+test("a row and the panel say which page replaced it and that it is retired, and a row found by its series names that", async () => {
+  const { findListHtml, findSideHtml } = await import("./wiki-find-view.ts");
+  const page: find.DrawnPage = { title: "Harbour", type: "plan", relPath: "a.md", culled: true, replacedBy: "The <new> one", series: { label: "Crane & sea", token: "series:c" }, note: "Waits for spring." };
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const row = text(findListHtml({ groups: [{ rows: [{ page, matched: 1, terms: ["crane"], partial: false }] }], chips: [], total: 1, terms: ["crane"] }, "crane", 0, () => "/x"));
+  for (const part of ["replaced by The &lt;new&gt; one", "in the series Crane &amp; sea", "retired"]) expect(row).toContain(part);
+  const side = text(findSideHtml({ page, terms: ["crane"], inSeries: 1 }));
+  for (const part of ["replaced by The &lt;new&gt; one", "retired"]) expect(side).toContain(part);
+  // The only page in its series has no button for keeping the series alone.
+  expect(side).not.toContain("Only the pages in this series");
 });
 
 test("the panel: the page's kind, wiki, state, summary and facts, with nothing of it taken for markup", async () => {

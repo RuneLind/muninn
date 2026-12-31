@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
 import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
-import { FIND_AGAIN_FIRST_MS, FIND_AGAIN_MAX, FIND_AGAIN_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
+import { FIND_ABOUT_DEBOUNCE_MS, FIND_AGAIN_FIRST_MS, FIND_AGAIN_MAX, FIND_AGAIN_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
 import { FIND_LAST_KEY, type FindNamesResponse } from "../src/dashboard/views/components/wiki-find.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
@@ -811,6 +811,32 @@ test("what the server says of a page opened last takes the place of what was kep
   await page.waitForURL(/orchard/);
   const now = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!)[0].page, FIND_LAST_KEY);
   expect([now.title, now.displayTitle, now.about]).toEqual(["Orchard count", undefined, "x"]);
+});
+
+test("one of muninn's own pages opened last has the name and the words it has now", async ({ page }) => {
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ own: { href: "/traces", label: "Its old name" } }, { own: { href: "/gone", label: "Gone" } }])]);
+  await open(page, "/logs");
+  await press(page);
+  await expect(rows(page).first().locator(".wiki-find-title")).toHaveText("Traces");
+  await expect(side(page).locator("h3")).toHaveText("Traces");
+  await expect(side(page).locator("p")).toContainText("step by step");
+  await expect(box(page)).not.toContainText("Gone");
+});
+
+test("outside the reader a page found by name is not asked about: its row came with all there is", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/api/wiki/find-card")) asked.push(r.url()); });
+  await page.route(NAMES, async (r) => {
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    for (const row of body.groups.flatMap((g) => g.rows)) delete row.page.about;
+    await r.fulfill({ json: body });
+  });
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(side(page).locator("h3")).toHaveText("Orchard count");
+  await page.waitForTimeout(FIND_ABOUT_DEBOUNCE_MS * 4);
+  expect(asked).toEqual([]);
 });
 
 test("a page opened last says how it stands now, not how it stood then", async ({ page }) => {
