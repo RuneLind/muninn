@@ -51,6 +51,7 @@ import type { Context, Hono } from "hono";
 import path from "node:path";
 import { resolveServingProfile, type Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
@@ -113,7 +114,7 @@ export function registerWikiWorkMapRoutes(
       const index = lastWikiIndex(root) ?? (await getWikiIndex({ root }));
       return await themePictures(themesInOrder(joinWorkMap(map, index?.pages ?? [], now).efforts).all, framesRoot);
     } catch (err) {
-      log.warn("The pictures for the themes of {wiki} could not be picked: {error}", { wiki: name, error: err instanceof Error ? err.message : String(err) });
+      log.warn("The pictures for the themes of {wiki} could not be picked: {error}", { wiki: name, error: loggedError(err) });
       return null;
     }
   };
