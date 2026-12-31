@@ -380,10 +380,13 @@ export function findNeed(n: number): number {
 /** A page with the name of its wiki: only the server's list of all the wikis has it. */
 export type FindPage = WikiListing & { wiki?: string };
 
-/** Where the box looks: everywhere, in the pages that are no plans, in the plans, or in muninn's own pages. */
-export type FindTab = "all" | "pages" | "plans" | "own";
-export const FIND_TABS: readonly FindTab[] = ["all", "pages", "plans", "own"];
-export const inFindTab = (type: string, tab: FindTab = "all"): boolean => tab === "all" || (tab !== "own" && (type === "plan") === (tab === "plans"));
+/** Where the box looks: everywhere, in the pages that are no plans, in the plans, on the slides, or in muninn's own pages. */
+export type FindTab = "all" | "pages" | "plans" | "slides" | "own";
+export const FIND_TABS: readonly FindTab[] = ["all", "pages", "plans", "slides", "own"];
+/** Is it a tab with wiki pages? */
+export const hasNames = (tab: FindTab): boolean => tab !== "slides" && tab !== "own";
+export const hasSlides = (tab: FindTab): boolean => tab === "slides" || tab === "all";
+export const inFindTab = (type: string, tab: FindTab = "all"): boolean => tab === "all" || (hasNames(tab) && (type === "plan") === (tab === "plans"));
 
 const seriesToken = (match: string): string => (/\s/.test(match) ? `series:"${match}"` : `series:${match}`);
 
@@ -878,15 +881,21 @@ export function ownPagesOn(pages: readonly OwnPage[], pathname: string, lastWiki
 export const FIND_LAST_KEY = "muninn.find.last.v1";
 export const FIND_LAST_MAX = 7;
 /** Of a page only what lasts: how it stands is asked for when the panel tells about it. */
-export type FindLast = { page: Pick<DrawnPage, "title" | "displayTitle" | "type" | "relPath" | "about"> & { wiki: string } } | { own: OwnPage };
+export type FindLast = { page: Pick<DrawnPage, "title" | "displayTitle" | "type" | "relPath" | "about"> & { wiki: string } } | { own: OwnPage } | { slide: DrawnSlide };
 
-const lastKey = (x: FindLast): string => ("own" in x ? x.own.href : `${x.page.wiki}\u0000${x.page.relPath}`);
+const lastKey = (x: FindLast): string => ("own" in x ? x.own.href : "slide" in x ? slideKey(x.slide) : `${x.page.wiki}\u0000${x.page.relPath}`);
 
 /** A row to keep, or null when it is none: another version may have written it. */
 function lasting(x: unknown): FindLast | null {
-  const { page: p, own } = (x ?? {}) as { page?: Record<string, unknown>; own?: Record<string, unknown> };
+  const { page: p, own, slide: s } = (x ?? {}) as Record<"page" | "own" | "slide", Record<string, unknown> | undefined>;
   const text = (v: unknown): v is string => typeof v === "string" && v !== "";
-  if (own) return text(own.label) && text(own.href) && /^\/(?!\/)/.test(own.href) ? { own: { href: own.href, label: own.label } } : null;
+  const here = (v: unknown): v is string => text(v) && /^\/(?!\/)/.test(v);
+  if (own) return text(own.label) && here(own.href) ? { own: { href: own.href, label: own.label } } : null;
+  if (s) {
+    if (!text(s.title) || !here(s.href) || !text(s.src) || !text(s.id) || !Number.isInteger(s.second) || typeof s.says !== "string") return null;
+    const of = (s.page ?? {}) as Record<string, unknown>;
+    return { slide: { src: s.src, id: s.id, second: s.second as number, title: s.title, says: s.says, href: s.href, ...(text(of.wiki) && text(of.relPath) && { page: { wiki: of.wiki, relPath: of.relPath } }) } };
+  }
   if (!p || !text(p.title) || !text(p.type) || !text(p.relPath) || typeof p.wiki !== "string") return null;
   return { page: { title: p.title, type: p.type, relPath: p.relPath, wiki: p.wiki, ...(text(p.displayTitle) && { displayTitle: p.displayTitle }), ...(text(p.about) && { about: p.about }) } };
 }
@@ -905,6 +914,29 @@ export function parseFindLast(raw: string | null): FindLast[] {
 
 export const withFindLast = (all: readonly FindLast[], x: FindLast): FindLast[] => lastingOf([x, ...all.filter((o) => lastKey(o) !== lastKey(x))]);
 
+// ── Slides (`GET /api/slides/search`) ────────────────────────────────────
+
+/** A slide from a video, as the box draws it. */
+export interface DrawnSlide {
+  src: string;
+  id: string;
+  second: number;
+  title: string;
+  /** What stands on it, around the words. */
+  says: string;
+  /** The page about the video with the slide open, or the slide search for a video that has no page. */
+  href: string;
+  page?: { wiki: string; relPath: string };
+}
+
+/** At most so many in All; the Slides tab has them all. */
+export const FIND_SLIDES_IN_ALL = 4;
+export const FIND_SLIDES_MAX = 24;
+/** The slide a page opens with, by its second in the page's own video. */
+export const SLIDE_PARAM = "slide";
+export const slideKey = (s: Pick<DrawnSlide, "src" | "id" | "second">): string => `${s.src}/${s.id}/${s.second}`;
+export const slideSearchHref = (words: string): string => `/search/slides?q=${encodeURIComponent(words)}`;
+
 // ── The query log ────────────────────────────────────────────────────────
 
 /** What a palette session opened, as the query log names it: a wiki page, or one of muninn's own by its address. */
@@ -912,7 +944,9 @@ export type FindLogOpened =
   | { section: "local" | "everywhere"; wiki: string; relPath: string; rank: number }
   | { section: "last"; wiki: string; relPath: string; rank: number }
   /** One of muninn's own pages, or a shortcut to a place on one. */
-  | { section: "page" | "go"; href: string; rank: number };
+  | { section: "page" | "go"; href: string; rank: number }
+  /** A slide, by {@link slideKey}. */
+  | { section: "slide"; slide: string; rank: number };
 
 export interface FindLogBody {
   wiki: string;

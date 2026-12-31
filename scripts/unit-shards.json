@@ -32,6 +32,7 @@
       "src/dashboard/routes/summaries-factcheck-writeback.test.ts",
       "src/dashboard/routes/anthropic-stats-routes.test.ts",
       "src/dashboard/routes/wiki-find-names.test.ts",
+      "src/dashboard/routes/wiki-page-map.test.ts",
       "src/dashboard/routes/wiki-provenance.test.ts",
       "src/dashboard/routes/wiki-sources.test.ts",
       "src/dashboard/routes/wiki-plan-status.test.ts",

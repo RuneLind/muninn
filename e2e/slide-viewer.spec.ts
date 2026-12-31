@@ -18,6 +18,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
+import { FIND_LAST_KEY } from "../src/dashboard/views/components/wiki-find.ts";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { contrastOf, paintedContrast } from "./contrast.ts";
 import { e2eEnv } from "./e2e-env.ts";
@@ -66,6 +67,7 @@ const PAGES: Record<string, string> = {
   "sources/harbour.md": source(HARBOUR.id, `The lead of the page. ${LONG}\n\n## First section\n\nMore, and [the winches](winches.md).\n\n${Array.from({ length: 12 }, (_, i) => `## Part ${i}\n\n${LONG}\n`).join("\n")}\n\nBack to [[winches]].\n`),
   "sources/winches.md": source(WINCH.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/shows-one.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
+  "sources/two-videos.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${WINCH.id}/5.jpg)\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
   "concepts/quotes.md": `---\ntitle: Quotes\ntype: concept\n---\n\nLead.\n\n![The harbour crane](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\nAfter it.\n\n- One ![Slide at 00:33:19](/api/frames/youtube/${HARBOUR.id}/1999.jpg)\n\n![Elsewhere](https://pictures.example/a.jpg)\n\n## First section\n\nText.\n`,
   "sources/ropes.md": source(ROPES.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/no-slides.md": source("nothingKept", "Text.\n\n## First section\n\nText.\n"),
@@ -1984,3 +1986,427 @@ for (const [width, height] of [[1280, 800], [375, 700], [320, 568]] as const) {
     expect(await viewer(page).evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0);
   });
 }
+
+test.describe("in the find box", () => {
+  const field = (page: Page) => page.locator("#wikiFindInput");
+  const slides = (page: Page) => page.locator(".wiki-find-slide-row");
+  const side = (page: Page) => page.locator("#wikiFindSide");
+  const tab = (page: Page, name: string) => page.locator(`[data-find-tab="${name}"]`);
+  const SEARCH = "**/api/slides/search?*";
+  async function find(page: Page, where: string, words: string): Promise<void> {
+    await page.goto(BASE + where);
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(field(page)).toBeFocused();
+    if (words) await page.keyboard.type(words);
+  }
+
+  test("the slides stand under the pages, with their picture and minute, and Enter opens the page with that slide; Back closes it, and then goes back", async ({ page }) => {
+    await find(page, "/traces", "winch");
+    await expect(page.locator("#wikiFindSlides")).toContainText("On the slides · 2 videos");
+    await expect(slides(page)).toHaveCount(2);
+    expect(await page.locator("#wikiFindList [data-find-row]").evaluateAll((rows) => rows.every((r, i) => Number(r.getAttribute("data-find-row")) === i) && rows.length > 2)).toBe(true);
+    await page.keyboard.type(" rope");
+    await tab(page, "slides").click();
+    await expect(slides(page)).toHaveCount(1);
+    await expect(slides(page).first()).toHaveClass(/active/);
+    await expect(slides(page).first().locator("img")).toHaveJSProperty("naturalWidth", 1280);
+    await expect(side(page).locator("img")).toHaveJSProperty("naturalWidth", 1280);
+    await expect(slides(page).first()).toContainText(`Page ${WINCH.id}`);
+    await expect(side(page)).toContainText("at 0:05 in the video");
+    await expect(side(page).locator("mark").first()).toHaveText("Winch");
+    await field(page).fill("wínch rope");
+    await expect(slides(page).first().locator("mark").first()).toHaveText("Winch");
+    await expect(side(page).locator("mark").first()).toHaveText("Winch");
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Winch and rope");
+    await expect(firstSection(page)).toBeAttached();
+    expect(new URL(page.url()).searchParams.get("relPath")).toBe("sources/winches.md");
+    expect(page.url()).not.toContain("slide=");
+    await page.goBack();
+    await expect(viewer(page)).toBeHidden();
+    await expect(firstSection(page)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(`${BASE}/traces`);
+  });
+
+  test("a slide opened last is the first thing in an empty box, and opens again", async ({ page }) => {
+    await find(page, "/traces", "winch rope");
+    await tab(page, "slides").click();
+    await expect(slides(page)).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Winch and rope");
+    await find(page, "/graph", "");
+    await expect(slides(page)).toHaveCount(1);
+    await expect(slides(page)).toHaveClass(/active/);
+    await expect(side(page).locator("img")).toHaveJSProperty("naturalWidth", 1280);
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Winch and rope");
+  });
+
+  test("a slide that is gone leaves an empty place in the row and the panel", async ({ page }) => {
+    await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ slide: { src: "youtube", id: WINCH.id, second: 99, title: "Gone", says: "s", href: "/wiki" } }])]);
+    await find(page, "/traces", "");
+    for (const img of [slides(page).locator("img"), side(page).locator("img")]) await expect(img).toHaveCSS("visibility", "hidden");
+  });
+
+  test("in the reader the page is opened in place, also when it is the page one is on", async ({ page }) => {
+    await page.goto(wikiPage("concepts/hub.md"));
+    await expect(firstSection(page)).toBeVisible();
+    await page.evaluate(() => void ((window as { __same?: number }).__same = 1));
+    for (const time of ["the page is another", "the page is this one"]) {
+      await page.keyboard.press("ControlOrMeta+k");
+      await field(page).fill("winch rope");
+      await slides(page).filter({ hasText: `Page ${WINCH.id}` }).click();
+      await expect(heading(page), time).toHaveText("Winch and rope");
+      expect(await page.evaluate(() => (window as { __same?: number }).__same), time).toBe(1);
+      expect(new URL(page.url()).searchParams.get("relPath")).toBe("sources/winches.md");
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toBeHidden();
+      await stepIsGone(page);
+    }
+  });
+
+  /** Holds what `glob` asks for until the returned function is called. */
+  async function held(page: Page, glob: string): Promise<() => void> {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    await page.route(glob, async (r) => { await wait; await r.fallback().catch(() => {}); });
+    return go;
+  }
+  /** «Everywhere» has one page, whatever is typed. */
+  const onePage = (page: Page) => page.route("**/api/wiki/find-everywhere?*", async (r) => {
+    const body = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...body, results: [{ wiki: "slidebot", relPath: "sources/ropes.md", title: "Found in the texts", type: "source", score: 1, head: true, legs: { text: { rank: 1 } } }] } });
+  });
+  const everywhere = (page: Page) => page.locator(".wiki-find-every-row");
+
+  test("a tab without slides shows none, also when the words change there or the slides come while one is in it", async ({ page }) => {
+    await find(page, "/traces", "winch");
+    await expect(slides(page)).toHaveCount(2);
+    for (const name of ["pages", "plans", "own"]) {
+      await tab(page, name).click();
+      await expect(page.locator("#wikiFindSlides"), name).toBeEmpty();
+      await expect(page.locator("#wikiFindGo"), name).not.toContainText("All slides");
+    }
+    await tab(page, "pages").click();
+    await field(page).fill("zzzqq");
+    await expect(page.locator("#wikiFindList [data-find-row]")).toHaveText([/Search the texts for «zzzqq»/]);
+    await page.waitForTimeout(300);
+    await expect(page.locator("#wikiFindSlides")).toBeEmpty();
+    // The rows are numbered as if there were none, so Enter opens the one that is seen.
+    await expect(page.locator("#wikiFindList [data-find-row]")).toHaveAttribute("data-find-row", "0");
+    await tab(page, "all").click();
+    const go = await held(page, SEARCH);
+    await field(page).fill("winch rope");
+    await tab(page, "own").click();
+    const came = page.waitForResponse(SEARCH);
+    go();
+    await came;
+    await page.waitForTimeout(100);
+    await expect(page.locator("#wikiFindSlides")).toBeEmpty();
+    await tab(page, "all").click();
+    await expect(slides(page)).toHaveCount(1);
+  });
+
+  test("slides that come leave the choice and the focus on their row", async ({ page }) => {
+    await onePage(page);
+    const go = await held(page, SEARCH);
+    await find(page, "/traces", "winch");
+    await expect(everywhere(page)).toHaveCount(1);
+    while (!(await everywhere(page).getAttribute("class"))!.includes("active")) await page.keyboard.press("ArrowDown");
+    await everywhere(page).focus();
+    go();
+    await expect(slides(page)).toHaveCount(2);
+    await expect(everywhere(page)).toHaveClass(/active/);
+    await expect(everywhere(page)).toBeFocused();
+    await expect(slides(page).and(page.locator(".active"))).toHaveCount(0);
+    await field(page).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("sources/ropes.md");
+  });
+
+  test("Enter in All before the slides have come, with no page of that name: the first slide opens, also when «Everywhere» came before it; an arrow takes the Enter back", async ({ page }) => {
+    for (const how of ["the names first", "the names last", "an arrow"]) {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await onePage(page);
+      const go = await held(page, SEARCH), names = how === "the names last" ? await held(page, "**/api/wiki/find-names?*") : null;
+      await page.goto("about:blank");
+      await find(page, "/traces", "crane");
+      if (!names) await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+      await page.keyboard.press("Enter");
+      names?.();
+      await expect(everywhere(page), how).toHaveCount(1);
+      if (how === "an arrow") {
+        await page.keyboard.press("ArrowDown");
+        go();
+        await expect(slides(page).first()).toBeVisible();
+        await page.waitForTimeout(150);
+        expect(page.url()).toBe(`${BASE}/traces`);
+      } else {
+        await page.waitForTimeout(100);
+        expect(page.url(), how).toBe(`${BASE}/traces`);
+        go();
+        await expect(heading(page), how).toContainText("crane");
+        expect(new URL(page.url()).searchParams.get("relPath"), how).toBe("sources/harbour.md");
+      }
+    }
+  });
+
+  test("Enter on the search of the texts among the slides opens it, also when the names have failed in All", async ({ page }) => {
+    await page.route("**/api/wiki/find-names?*", (r) => (new URL(r.request().url()).searchParams.get("q") ? r.fulfill({ status: 500, body: "" }) : r.continue()));
+    await find(page, "/traces", "zqzq");
+    await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+    await tab(page, "slides").click();
+    await expect(page.locator("#wikiFindSlides")).toContainText("No slide says that.");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${BASE}/search?q=zqzq`);
+  });
+
+  test("an Enter that waits for the slides has chosen: the mouse changes nothing, no slides open nothing, and a page whose name comes meanwhile is the one", async ({ page }) => {
+    const start = async (words: string) => {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await onePage(page);
+      const go = await held(page, SEARCH);
+      await page.goto("about:blank");
+      await find(page, "/traces", words);
+      await expect(everywhere(page)).toHaveCount(1);
+      return go;
+    };
+    // The search in the texts is there alone until «Everywhere» comes, so that is held here.
+    let go = await start("crane");
+    await page.goto("about:blank");
+    const every = await held(page, "**/api/wiki/find-everywhere?*");
+    await find(page, "/traces", "crane");
+    await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+    await page.keyboard.press("Enter");
+    every();
+    await expect(everywhere(page)).toHaveCount(1);
+    await everywhere(page).hover();
+    await page.locator("#wikiFindGo [data-find-row]").first().hover();
+    // Not marked either: what is marked is what Enter opens.
+    await expect(page.locator("#wikiFindGo .active")).toHaveCount(0);
+    go();
+    await expect(heading(page)).toContainText("crane");
+
+    go = await start("zqzq");
+    await page.goto("about:blank");
+    const later = await held(page, "**/api/wiki/find-everywhere?*");
+    await find(page, "/traces", "zqzq");
+    await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+    await page.keyboard.press("Enter");
+    later();
+    await expect(everywhere(page)).toHaveCount(1);
+    const none = page.waitForResponse(SEARCH);
+    go();
+    await none;
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(`${BASE}/traces`);
+
+    go = await start("zqzq");
+    await page.goto("about:blank");
+    // One wiki is still read, and brings a page of that name.
+    await page.route("**/api/wiki/find-names?*", async (r) => {
+      const url = new URL(r.request().url()), again = url.searchParams.has("again");
+      if (again && url.searchParams.get("q")) url.searchParams.set("q", "quotes");
+      const body = await (await r.fetch({ url: url.href })).json();
+      await r.fulfill({ json: { ...body, lists: { ...body.lists, loading: again ? [] : ["other"] } } });
+    });
+    await find(page, "/traces", "crane");
+    await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".wiki-find-names .wiki-find-row")).toHaveCount(1);
+    go();
+    await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("concepts/quotes.md");
+  });
+
+  test("letters of a composition take an Enter back that waits for the slides", async ({ page }) => {
+    const go = await held(page, SEARCH);
+    await find(page, "/traces", "");
+    await tab(page, "slides").click();
+    const asked = page.waitForRequest(SEARCH);
+    await page.keyboard.type("winch rope");
+    await page.keyboard.press("Enter");
+    await asked;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "é", selectionStart: 1, selectionEnd: 1 });
+    await expect(field(page)).toHaveValue("winch ropeé");
+    const came = page.waitForResponse(SEARCH);
+    go();
+    await came;
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(`${BASE}/traces`);
+    await expect(field(page)).toBeVisible();
+  });
+
+  test("a slide that is on the screen is not drawn anew when more comes below it", async ({ page }) => {
+    await onePage(page);
+    const go = await held(page, "**/api/wiki/find-everywhere?*");
+    await find(page, "/traces", "winch");
+    await expect(slides(page)).toHaveCount(2);
+    await slides(page).first().evaluate((el) => void ((el as { __same?: number }).__same = 1));
+    go();
+    await expect(everywhere(page)).toHaveCount(1);
+    expect(await slides(page).first().evaluate((el) => (el as { __same?: number }).__same)).toBe(1);
+  });
+
+  test("a slide from a video with no page opens the slide search, and its title is not markup", async ({ page }) => {
+    await find(page, "/traces", "nasty");
+    await expect(slides(page)).toHaveCount(1);
+    await expect(slides(page)).toContainText(HOSTILE);
+    await tab(page, "slides").click();
+    await expect(side(page).locator("h3")).toHaveText(HOSTILE);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${BASE}/search/slides?q=nasty`);
+    expect(await page.evaluate(() => (window as { __ran?: number }).__ran)).toBeUndefined();
+  });
+
+  test("Enter before the slides have come opens the first one when it comes, and one more letter takes it back", async ({ page }) => {
+    let go = () => {};
+    let held = new Promise<void>((r) => (go = r));
+    const asked: string[] = [];
+    await page.route(SEARCH, async (r) => { asked.push(new URL(r.request().url()).searchParams.get("q")!); await held; await r.continue().catch(() => {}); });
+    await find(page, "/traces", "");
+    await tab(page, "slides").click();
+    await page.keyboard.type("winch");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(" rope");
+    await expect.poll(() => asked.at(-1)).toBe("winch rope");
+    go();
+    await expect(slides(page)).toHaveCount(1);
+    expect(page.url()).toBe(`${BASE}/traces`);
+    held = new Promise<void>((r) => (go = r));
+    await field(page).fill("rope winch");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(`${BASE}/traces`);
+    go();
+    await expect(heading(page)).toHaveText("Winch and rope");
+  });
+
+  test("an address with a slide opens it on a page with a row and on one that shows a slide itself; a slide that is not there opens nothing", async ({ page }) => {
+    for (const file of ["sources/harbour.md", "sources/shows-one.md", "sources/two-videos.md"]) {
+      await page.goto(`${wikiPage(file)}&slide=1260`);
+      await expect(heading(page), file).toHaveText("The crane at quay 1");
+      expect(page.url()).not.toContain("slide=");
+      await page.goto("about:blank");
+    }
+    for (const where of [`${wikiPage("sources/harbour.md")}&slide=61`, `${wikiPage("sources/harbour.md")}&slide=x`, `${wikiPage("sources/shows-one.md")}&slide=61`, `${wikiPage("concepts/quotes.md")}&slide=60`, `${wikiPage("sources/no-slides.md")}&slide=60`]) {
+      await page.goto(where);
+      await expect(firstSection(page)).toBeVisible();
+      await page.waitForTimeout(200);
+      await expect(viewer(page), where).toHaveCount(0);
+    }
+  });
+
+  test("a slide whose page never came is forgotten: after the start page, after another page, after one that did not come either, and after an error", async ({ page }) => {
+    const list = (relPath: string) => page.locator(`#wikiList [data-relpath="${relPath}"], .wiki-sidebar [data-relpath="${relPath}"]`).first();
+    for (const how of ["the start page", "another page", "another page that is slow too", "an error", "no answer"]) {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await page.goto(`${BASE}/wiki?wiki=slidebot`);
+      await list("concepts/hub.md").click();
+      await expect(firstSection(page)).toBeVisible();
+      let asked = 0, go = () => {};
+      const wait = new Promise<void>((r) => (go = r));
+      await page.route("**/api/wiki/page?*harbour*", async (r) => {
+        if (asked++) return r.continue();
+        if (how === "no answer") return r.abort();
+        if (how === "an error") return r.fulfill({ status: 500, json: { error: "no" } });
+        await wait;
+        await r.continue().catch(() => {});
+      });
+      await page.keyboard.press("ControlOrMeta+k");
+      await field(page).fill("crane");
+      await slides(page).first().click();
+      await expect.poll(() => asked, how).toBe(1);
+      if (how === "the start page") await page.goBack();
+      else if (how === "another page that is slow too") {
+        await page.route("**/api/wiki/page?*two-videos*", () => {});
+        const next = page.waitForRequest("**/api/wiki/page?*two-videos*");
+        await list("sources/two-videos.md").click();
+        await next;
+      } else if (how === "another page") await list("sources/two-videos.md").click();
+      else await expect(page.locator("#articleWrap .wiki-article")).toHaveCount(0);
+      if (how !== "another page that is slow too") await expect(page.locator(".wiki-article").getByText("See https"), how).toHaveCount(0);
+      if (how === "another page") await expect(page).toHaveURL(/two-videos/);
+      await page.waitForTimeout(150);
+      await expect(viewer(page), how).toHaveCount(0);
+      await list("sources/harbour.md").click();
+      await expect(rowOf(page), how).toBeVisible();
+      await page.waitForTimeout(200);
+      await expect(viewer(page), how).toHaveCount(0);
+      go();
+    }
+  });
+
+  test("an address with a slide whose page an answer came before opens it neither then nor from the answer's link", async ({ page }) => {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    await page.route("**/api/wiki/pages?*", async (r) => { await wait; await r.continue().catch(() => {}); });
+    await page.route("**/api/wiki/ask?*", (r) => r.fulfill({ contentType: "text/event-stream", body: ([
+      ["sources", { citations: [{ n: 1, title: "Harbour", pageName: "harbour", pageRelPath: "sources/harbour.md" }] }],
+      ["delta", { text: "At quay 1 [1]." }], ["done", { answer: "At quay 1 [1].", cited: [1] }], ["end", {}],
+    ] as const).map(([e, d]) => `event: ${e}
+data: ${JSON.stringify(d)}
+
+`).join("") }));
+    await page.goto(`${wikiPage("sources/harbour.md")}&slide=60`);
+    await page.locator('[data-conntab="ask"]').click();
+    await page.locator("#wikiAskInput").fill("Where is the crane?");
+    await page.locator("#wikiAskBtn").click();
+    const link = page.locator('#articleWrap [data-relpath="sources/harbour.md"]').first();
+    await expect(link).toBeVisible();
+    const came = page.waitForResponse("**/api/wiki/pages?*");
+    go();
+    await (await came).finished();
+    await page.waitForTimeout(100);
+    await expect(viewer(page)).toHaveCount(0);
+    await link.click();
+    await expect(rowOf(page)).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
+  test("an address with a slide and no page opens it on none", async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=slidebot&slide=60`);
+    await page.locator('[data-relpath="sources/harbour.md"]').first().click();
+    await expect(rowOf(page)).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
+  test("an address with a slide says so only until it is read: another page first, then Back and a reload open no slide", async ({ page }) => {
+    let asked = 0;
+    await page.route("**/api/wiki/page?*harbour*", (r) => (asked++ ? r.continue() : undefined));
+    await page.goto(`${wikiPage("sources/harbour.md")}&slide=1260`);
+    await expect.poll(() => asked).toBe(1);
+    await page.keyboard.press("ControlOrMeta+k");
+    await field(page).fill("no-slides");
+    await expect(page.locator(".wiki-find-names .wiki-find-row")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/no-slides/);
+    await page.goBack();
+    await expect(rowOf(page)).toBeVisible();
+    expect(page.url()).not.toContain("slide=");
+    await page.reload();
+    await expect(rowOf(page)).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
+  test("on a phone a slide has its picture beside the words, and nothing runs out of the box", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await find(page, "/traces", "winch quay");
+    await tab(page, "slides").click();
+    await expect(slides(page)).toHaveCount(1);
+    await expect(side(page)).toBeHidden();
+    const img = (await slides(page).first().locator("img").boundingBox())!, title = (await slides(page).first().locator(".wiki-find-title").boundingBox())!;
+    expect(img.x + img.width).toBeLessThanOrEqual(title.x);
+    // The words found are seen, not cut off: the last «quay» stands at the end of a line that is too long for the room.
+    const mark = (await slides(page).filter({ hasText: "quay 5" }).locator("mark").last().boundingBox())!, row = (await slides(page).filter({ hasText: "quay 5" }).locator(".wiki-find-why").boundingBox())!;
+    expect(mark.x + mark.width).toBeLessThanOrEqual(row.x + row.width);
+    expect(mark.y + mark.height).toBeLessThanOrEqual(row.y + row.height + 1);
+    expect(await page.locator("#wikiFind").evaluate((b) => [...b.querySelectorAll("*")].filter((e) => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1)).map((e) => e.className))).toEqual([]);
+    await context.close();
+  });
+});

@@ -13,6 +13,7 @@ import { answerBodyLimit } from "./routes/wiki-answers.ts";
 import { quizNavHref } from "./routes/wiki-quiz.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH } from "../wiki/work-map/page-map-types.ts";
 import { LAST_WIKI_KEY } from "./views/components/wiki-home.ts";
 import { HEADER_HIDDEN_CLASS, HEADER_HIDDEN_KEY, HEADER_HIDDEN_USER_KEY, renderNav } from "./views/shared-styles.ts";
 
@@ -135,6 +136,16 @@ describe("MUNINN_PROFILE=nais route surface", () => {
   test("the find box of the other pages is off the pod: its code and its names", async () => {
     for (const path of ["/find-box.js", "/api/wiki/find-names", "/api/wiki/find-card"]) {
       expect([path, await status(build("nais"), path)]).toEqual([path, 404]);
+      expect(registeredPaths(build("default")).has(path)).toBe(true);
+    }
+  });
+
+  test("the page map is off the pod: its data, its card and the count of its openings", async () => {
+    const app = build("nais");
+    for (const path of [PAGE_MAP_PATH, PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH]) {
+      const method = path === PAGE_MAP_OPENED_PATH ? "POST" : "GET";
+      expect([path, (await app.request(path, { method })).status]).toEqual([path, 404]);
+      expect(registeredPaths(app).has(path)).toBe(false);
       expect(registeredPaths(build("default")).has(path)).toBe(true);
     }
   });

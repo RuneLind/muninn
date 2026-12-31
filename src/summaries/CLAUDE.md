@@ -693,6 +693,7 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 - `slide-words.ts` takes a line apart into words, `slide-search.ts` finds and orders them: pure, no model, no network. The test has a row for each rule, both ways. What goes to the slides goes through `oneLine`; the fields and the search in the documents have the text as typed, and the server cuts once more, at 200.
 - `slide-index.ts` holds the text in memory from the first search, video or wiki row. It looks at the folders at most every 30 s, reads what has changed, the old index answers meanwhile. It works in small pieces: keep the pauses.
 - `slide-videos.ts` has the titles, dates and categories: huginn's list, else the bot's wiki page or its `wiki_proposals` row. huginn's list has no author, so a card shows none until it does.
+- The find box asks with `for=box` while one types: titles come from `slideVideos.known()` and pages from `listedVideoPages()`, what is known at that moment. It waits for nobody and starts no reading of a wiki.
 - What is searched for never goes to the log either.
 
 ## One video's slides
@@ -703,4 +704,5 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 - `slide-name.ts` is the headline, else the words in `about.json`. A broken name is worse than none, so in doubt there is none.
 - The viewer is one step in the browser's history. `installSlideViewer()` must run before the page's own `popstate` listener: it stops the event for its own steps.
 - The row «Slides from the video» (`views/components/wiki-page-slides.ts`) is drawn by the reader and never written to the page's file. `/api/wiki/page` sends its seconds with the page (`pageSlides`), so its room is there from the start; the names come later. The HTML export removes it (`CHROME_SELECTORS`).
+- `/wiki?…&slide=<second>` opens the page with that slide (`urlSlide` in `wiki-browser.ts`). The parameter is taken out of the address when it is read: Back, or a reload under the viewer, would open the slide again.
 - A slide a wiki page quotes, `![name](/api/frames/…)`, is drawn by the reader (`slide-picture-html.ts`) when it is kept here and the viewer is an admin where the tools are; else, and in the HTML export, its name stands. No other address becomes a picture, and web chat draws none.

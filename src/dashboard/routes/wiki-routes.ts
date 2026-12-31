@@ -89,6 +89,7 @@ import { realTriageStatusDeps, registerWikiDecisionTriageStatusRoutes } from "./
 import { realTriageRunDeps, registerWikiDecisionTriageRunRoute } from "./wiki-decision-triage-run.ts";
 import { findRowsWikiName, findSelfWikiName, registerWikiFindEverywhereRoute } from "./wiki-find-everywhere.ts";
 import { registerWikiFindNamesRoute } from "./wiki-find-names.ts";
+import { registerWikiPageMapRoutes } from "./wiki-page-map.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
 import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport, type LinkingPage } from "../../wiki/stale.ts";
 import { staleChange, type StaleChange } from "../../wiki/stale-change.ts";
@@ -1975,7 +1976,7 @@ export function registerWikiReadRoutes(
       ...(twins.length ? { twins } : {}),
       // Absent on a page with no effort and no open issue.
       ...(areasLine ? { areas: areasLine } : {}),
-      // The row of a video's slides. Known here, so the reader makes room for it before it shows the text.
+      // The slides of the page's video. Known here, so the reader makes room for their row before it shows the text.
       ...(slides ? { slides } : {}),
       ...(liveFacts ? { facts: liveFacts } : {}),
       // The lens switch's inputs: language, id nouns, the page's default lens
@@ -2290,6 +2291,8 @@ export function registerWikiToolRoutes(
   // The work map's read and its ↻ (`src/wiki/work-map/`): bound to a wiki
   // root on this machine and to a model call, so dropped on nais.
   registerWikiWorkMapRoutes(app, config);
+  // The page map's data, card and count of openings: the wiki's files on this machine.
+  registerWikiPageMapRoutes(app, config);
   // The status run (`src/wiki/status-sweep/`): its stored sweep and Run now,
   // bound to a script and a wiki root on this machine, so dropped on nais.
   registerWikiStatusSweepRoutes(app, config);
