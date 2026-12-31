@@ -58,11 +58,11 @@ function hiddenText(hidden: number, undated: number): string {
   return `${older} older ${older === 1 ? "source" : "sources"}${undated ? ` and ${undated} without a date` : ""} not shown.`;
 }
 
-/** `newId`: the id of the word «New», which describes the link, or null for a source that is not new. */
+/** `newId`: the id of the word «New», which describes the link, or null for a source that is not new. The link has a key of its own, since «Read first» may link the same page. */
 function rowHtml({ relPath, title, href, day }: SourceRow, newId: string | null): string {
   return (
     `<li class="wiki-ef-page wiki-tf-row" style="--ef-depth:0" data-depth="0"${day ? ` data-created="${esc(day)}"` : ""}><div class="wiki-tf-text">` +
-    `<div class="wiki-tf-name"><a class="wiki-ef-plink" href="${esc(href)}" data-relpath="${esc(relPath)}"${newId ? ` aria-describedby="${newId}"` : ""}>${esc(title)}</a>` +
+    `<div class="wiki-tf-name"><a class="wiki-ef-plink" href="${esc(href)}" data-relpath="${esc(relPath)}" data-fk="source ${esc(relPath)}"${newId ? ` aria-describedby="${newId}"` : ""}>${esc(title)}</a>` +
     `<span class="wiki-ef-meta">${esc(day ?? "no date")}</span>${newId ? `<span class="wiki-tf-new" id="${newId}">New</span>` : ""}</div></div></li>`
   );
 }

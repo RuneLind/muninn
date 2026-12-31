@@ -751,6 +751,22 @@ test("when the control with the focus is gone, a repaint keeps the first one tha
     expect(topOf("Kite A")).toBe(150);
   }));
 
+test("a source that the next map also lists under «Read first» keeps its place, with the focus and without", () =>
+  laidOut(async () => {
+    for (const focused of [true, false]) {
+      await open("kites", "kite-c", "kite-d", "kite-b");
+      scrollTo("Kite D");
+      if (focused) source("Kite D").focus();
+      await newMap("kite-c", "kite-d", "kite-b");
+      (map as ReturnType<typeof mapWith>).efforts[0]!.readFirst = ["sources/kite-d.md"];
+      ctl.refreshEffortFromListing();
+      await settle();
+      expect(wrap().querySelectorAll(".wiki-ef-readfirst a")).toHaveLength(1);
+      expect(topOf("Kite D")).toBe(50);
+      expect(document.activeElement === source("Kite D")).toBe(focused);
+    }
+  }));
+
 test("a page that stands at its top is not scrolled by a story that arrives, also when the control with the focus goes", () =>
   laidOut(async () => {
     await open("kites", "kite-a", "kite-b");

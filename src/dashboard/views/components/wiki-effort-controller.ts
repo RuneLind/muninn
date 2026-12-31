@@ -104,8 +104,8 @@ let effortLoadingOwner: () => boolean = () => false;
  *  the scroll as it is at paint time and focus on the same control, or on the
  *  heading of a theme's sources or story when a control there is gone, or on the
  *  page's title when that part is. `dress` puts a theme's facts into its rows,
- *  which changes their height, so the control with the focus, else the first
- *  from the pane's edge down that still stands, is put back where it was (`keepingPlace`). */
+ *  which changes their height, so what the reader looks at is put back where
+ *  it was (`keepingPlace`). */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
   const conn = document.getElementById("connBody");
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
