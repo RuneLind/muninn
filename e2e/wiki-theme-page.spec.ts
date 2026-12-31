@@ -620,8 +620,9 @@ test("a slide that is taken away under the focus leaves its row in place, with t
   expect(Math.abs((await top(gull(page, 5))) - before)).toBeLessThan(1.01);
 });
 
-test("another slide that lands while the viewer is open leaves the focus on the row's slide when it closes, or on the title without one", async ({ page }) => {
-  for (const second of [90, undefined]) {
+// A test each, as the viewer's step in the history goes a moment after it closes.
+for (const [what, second] of [["another slide that lands", 90], ["a slide that is taken away", undefined]] as const) {
+  test(`${what} while the viewer is open leaves the focus on the row's ${second ? "slide" : "title"} when it closes`, async ({ page }) => {
     const { next } = await openWithSlides(page);
     await slideOf(page, 5).focus();
     await page.keyboard.press("Enter");
@@ -631,9 +632,8 @@ test("another slide that lands while the viewer is open leaves the focus on the 
     await page.keyboard.press("Escape");
     await expect(viewer).toHaveCount(0);
     await expect(second ? slideOf(page, 5) : gull(page, 5)).toBeFocused();
-    await page.unroute("**/api/wiki/theme-facts**");
-  }
-});
+  });
+}
 
 test("a press on a slide that began before another one landed opens the viewer", async ({ page }) => {
   const { next } = await openWithSlides(page);
