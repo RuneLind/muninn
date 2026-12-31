@@ -8,7 +8,9 @@
  * second serial fetch. A work map's field also carries `earlierAt`, the earlier
  * list's time ({@link earlierTimeOf}), so a script's write of that list alone
  * makes the client fetch the map again, and `previewAt`, the time of a preview
- * of the run over the rest, so writing, editing and deleting it does too.
+ * of the run over the rest, so writing, editing and deleting it does too. A
+ * themes map's field carries `storiesAt`, the time of the themes' stories, which
+ * the run writes one by one after the map.
  */
 
 import { readFile, stat } from "node:fs/promises";
@@ -17,6 +19,7 @@ import { EARLIER_PREVIEW_FILE } from "./earlier-preview.ts";
 import { EARLIER_COPY_FILE, EARLIER_FILE } from "./earlier.ts";
 import { EFFORTS_FILE, parseEffortsFile } from "./efforts-file.ts";
 import { readMapFile } from "./map-file.ts";
+import { THEME_STORIES_FILE } from "./theme-story-schema.ts";
 import { WORK_MAP_FILE } from "./write.ts";
 
 interface StatKey {
@@ -66,6 +69,9 @@ export const earlierTimeOf = (root: string): Promise<number | null> => firstTime
 /** The preview's time, or null without one. */
 export const previewTimeOf = (root: string): Promise<number | null> => firstTimeOf(root, [EARLIER_PREVIEW_FILE]);
 
+/** The themes' stories' time, or null without a file. */
+export const storiesTimeOf = (root: string): Promise<number | null> => firstTimeOf(root, [THEME_STORIES_FILE]);
+
 async function firstTimeOf(root: string, files: readonly string[]): Promise<number | null> {
   for (const file of files) {
     try {
@@ -78,11 +84,14 @@ async function firstTimeOf(root: string, files: readonly string[]): Promise<numb
 }
 
 /** The listing field: present only when the wiki has a map. */
-export async function workMapListingField(root: string | undefined): Promise<{ workMap?: { runAt: number; kind?: string; earlierAt?: number; previewAt?: number } }> {
+export async function workMapListingField(root: string | undefined): Promise<{ workMap?: { runAt: number; kind?: string; earlierAt?: number; previewAt?: number; storiesAt?: number } }> {
   if (!root) return {};
   const { runAt, kind } = await readEntry(root);
   if (runAt === null) return {};
-  if (kind) return { workMap: { runAt, kind } };
+  if (kind) {
+    const storiesAt = kind === "themes" ? await storiesTimeOf(root) : null;
+    return { workMap: { runAt, kind, ...(storiesAt !== null ? { storiesAt } : {}) } };
+  }
   const earlierAt = await earlierTimeOf(root);
   const previewAt = await previewTimeOf(root);
   return { workMap: { runAt, ...(earlierAt !== null ? { earlierAt } : {}), ...(previewAt !== null ? { previewAt } : {}) } };

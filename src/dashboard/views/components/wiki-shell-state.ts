@@ -56,6 +56,14 @@ export function getWorkMapPreviewAt(): number | null {
   return workMapPreviewAt;
 }
 
+/** The time of the themes' stories (`workMap.storiesAt`), or null without any:
+ *  the fourth key, since the run writes them after the map, one theme at a time. */
+let workMapStoriesAt: number | null = null;
+
+export function getWorkMapStoriesAt(): number | null {
+  return workMapStoriesAt;
+}
+
 /** The listing's `workMap.slim` (rail tabs slice 5): the marker is the read
  *  slice's `.efforts.json`, so the map is fetched from `GET /api/wiki/efforts`
  *  and holds no prose, activity or confidence to draw. */
@@ -65,14 +73,15 @@ export function getWorkMapSlim(): boolean {
   return workMapSlim;
 }
 
-/** All the times at once: a run time never keeps another answer's other two.
+/** All the times at once: a run time never keeps another answer's others.
  *  `slim` goes with them: the listing passes its own marker's, and
  *  `adoptIfNewer` passes the current flag, since it adopts a body of the same
  *  GET the flag chose. A call that leaves it out sets a full map. */
-export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null, previewAt: number | null = null, slim = false): void {
+export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null, previewAt: number | null = null, slim = false, storiesAt: number | null = null): void {
   workMapRunAt = runAt;
   workMapEarlierAt = earlierAt;
   workMapPreviewAt = previewAt;
+  workMapStoriesAt = storiesAt;
   workMapSlim = runAt !== null && slim;
 }
 

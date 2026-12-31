@@ -127,6 +127,13 @@ describe("workMapRunAt", () => {
     // Fix round 2 batch 1: a themes map names its kind, so the rail's words
     // need no map GET; a work map's field stays `{runAt}` exactly.
     expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 4242, kind: "themes" } });
+    const stories = path.join(root, ".theme-stories.json");
+    await writeFile(stories, "{}");
+    await utimes(stories, 7, 7);
+    expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 4242, kind: "themes", storiesAt: 7000 } });
+    // A work map has no stories, whatever lies beside it.
+    await writeFile(path.join(root, ".work-map.json"), mapText(5000));
+    expect((await workMapListingField(root)).workMap).not.toHaveProperty("storiesAt");
     await rm(path.join(root, ".work-map-earlier.json"));
     await writeFile(file, JSON.stringify({ ...themes, kind: "other" }));
     await utimes(file, 9, 9);

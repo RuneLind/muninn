@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { openedSources, THEME_SOURCES_KEY } from "./wiki-theme-seen.ts";
+import { openedSources, openedTurns, THEME_SOURCES_KEY, THEME_TURNS_KEY } from "./wiki-theme-seen.ts";
 
 const store = (start: Record<string, string> = {}) => {
   const data = new Map(Object.entries(start));
@@ -95,4 +95,17 @@ describe("sources that are new since the theme was last opened", () => {
       expect((JSON.parse(disk.data.get(THEME_SOURCES_KEY)!) as Record<string, unknown>)[`odd-${i}`]).toEqual({ kites: ["a"] });
     }
   });
+});
+
+test("turns have a list of their own: the first time a theme has a story none is new, also when its sources were seen", () => {
+  const disk = store();
+  const open = (wiki: string, turns: string[]) => [...openedTurns({ wiki, theme: "kites", turns }, disk, store())];
+  openedSources({ wiki: "turns", theme: "kites", sources: ["a"] }, disk, store());
+  const sources = disk.data.get(THEME_SOURCES_KEY);
+  expect(open("turns", ["t1"])).toEqual(["t1"]);
+  expect(disk.data.get(THEME_SOURCES_KEY)).toBe(sources);
+  expect(JSON.parse(disk.data.get(THEME_TURNS_KEY)!)).toEqual({ turns: { kites: ["t1"] } });
+  // Another tab, later: what it knew is the first list.
+  disk.data.set(THEME_TURNS_KEY, JSON.stringify({ later: { kites: ["t1"] } }));
+  expect(open("later", ["t1", "t2"])).toEqual(["t1"]);
 });

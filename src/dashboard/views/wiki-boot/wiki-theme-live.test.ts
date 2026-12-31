@@ -40,6 +40,7 @@ const mapWith = (runAtMs: number, ...kites: string[]) => ({ ...fixtureThemeMap({
 /** Each facts GET, held until the test answers it; a map GET is answered at once. */
 let asked: { url: string; answer: (r: Response) => void; fail: (why: Error) => void }[] = [];
 let map: unknown;
+let stories: unknown;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const slides = { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 };
 const factsOf = (names: string[], text = "Found in") => names.map((n) => ({ relPath: `sources/${n}.md`, found: `${text} ${n}.`, from: "verdict", slides }));
@@ -88,7 +89,7 @@ beforeAll(async () => {
   }
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
-    if (!url.startsWith("/api/wiki/theme-facts")) return Promise.resolve(json({ wiki, map }));
+    if (!url.startsWith("/api/wiki/theme-facts")) return Promise.resolve(json({ wiki, map, ...(stories ? { stories, storiesAt } : {}) }));
     return new Promise<Response>((answer, fail) => asked.push({ url, answer, fail }));
   }) as typeof fetch;
   const rail = await import("../components/wiki-rail-controller.ts");
@@ -115,10 +116,13 @@ const over = () => {};
 /** How many of them run. */
 const running = () => late.filter((end) => end !== over).length;
 let run = NOW - DAY;
+let storiesAt: number | null = null;
 let wikis = 0;
 beforeEach(() => {
   asked = [];
   late = [];
+  stories = undefined;
+  storiesAt = null;
   pages = PAGES;
   globalThis.setTimeout = ((fn: () => void, ms?: number) => {
     if (ms !== 35_000) return bunSetTimeout(fn, ms);
@@ -581,4 +585,87 @@ test("a redraw gives the Sources heading the focus without a scroll, and takes i
   } finally {
     HTMLElement.prototype.focus = focus;
   }
+});
+
+const turn = (n: number, over: object = {}) => ({ id: `t${n}`, day: day(20 - n), head: `Head ${n}`, text: `Text ${n}.`, sources: ["sources/kite-a.md"], addedAt: NOW, ...over });
+const turns = (count: number) => Array.from({ length: count }, (_, i) => turn(i + 1));
+/** The kites' story, which the next map brings. */
+const tell = (list: object[]) => {
+  stories = { kites: { turns: list, at: NOW, model: "m" } };
+};
+/** A story is saved while the page is open: the listing tells of its time, on the same run. */
+async function storySaved(list: object[]) {
+  tell(list);
+  storiesAt = (storiesAt ?? 0) + 1;
+  state.setWorkMapRunAt(run, null, null, false, storiesAt);
+  ctl.refreshEffortFromListing();
+  await settle();
+}
+const heads = (which = "") => [...wrap().querySelectorAll<HTMLElement>(`.wiki-tt-turn${which} h3`)].map((h) => h.textContent);
+const fold = () => wrap().querySelector<HTMLElement>(".wiki-tt-fold")!;
+const shot = (n: number) => wrap().querySelector<HTMLElement>(`[data-turn="t${n}"] .wiki-tf-shot`);
+const withTurns = (over: Record<string, object>) => json({ sources: factsOf(["kite-a"]), standIns: 0, turns: Object.fromEntries(Object.entries(over).map(([id, s]) => [id, { ...slides, relPath: "sources/kite-a.md", ...s }])) });
+
+test("a story saved while the page is open shows, its turns are new, and its slides are asked for", async () => {
+  await open("kites", "kite-a");
+  asked[0]!.answer(found("kite-a"));
+  await settle();
+  expect(wrap().querySelector(".wiki-tt")).toBeNull();
+  await storySaved(turns(2));
+  expect(heads()).toEqual(["Head 1", "Head 2"]); // the first story this browser sees: none is new
+  expect(asked.map((a) => a.url.includes("again=1"))).toEqual([false, true]);
+  asked[1]!.answer(withTurns({ t1: {} }));
+  await settle();
+  expect([shot(1)?.dataset.second, shot(2)]).toEqual(["60", null]);
+  const slide = shot(1)!;
+  slide.focus();
+  await storySaved(turns(3));
+  expect(heads()).toEqual(["Head 1", "Head 2", "Head 3 New"]);
+  expect([shot(1) === slide, document.activeElement === slide]).toEqual([true, true]);
+});
+
+test("a fold the reader opened is open after a redraw, and the turns that stood open are not folded away", async () => {
+  tell(turns(8));
+  await open("kites", "kite-a");
+  expect(heads("[hidden]")).toEqual(["Head 1", "Head 2"]);
+  expect([fold().textContent, fold().getAttribute("aria-expanded")]).toEqual(["2 earlier turns", "false"]);
+  await storySaved(turns(9));
+  expect(heads("[hidden]")).toEqual(["Head 1", "Head 2"]);
+  fold().click();
+  fold().focus();
+  expect([heads("[hidden]"), fold().getAttribute("aria-expanded")]).toEqual([[], "true"]);
+  await storySaved(turns(10));
+  expect([heads("[hidden]"), fold().getAttribute("aria-expanded"), document.activeElement === fold()]).toEqual([[], "true", true]);
+  fold().click();
+  expect(heads("[hidden]")).toEqual(["Head 1", "Head 2"]);
+  // Another opening starts folded, with the last six.
+  await open("sails");
+  await open("kites");
+  expect(heads("[hidden]")).toHaveLength(4);
+});
+
+test("a slide of a turn that is taken away leaves the focus on a source of the turn, and focus in a turn that is gone goes to the heading", async () => {
+  tell(turns(2));
+  await open("kites", "kite-a");
+  asked[0]!.answer(withTurns({ t2: {} }));
+  await settle();
+  shot(2)!.focus();
+  await refresh("kite-a", "kite-b");
+  asked[1]!.answer(withTurns({}));
+  await settle();
+  expect(shot(2)).toBeNull();
+  expect(document.activeElement!.closest<HTMLElement>("[data-turn]")?.dataset.turn).toBe("t2");
+  await storySaved(turns(1));
+  expect(document.activeElement!.textContent).toBe("Where the story turned");
+});
+
+test("the reason for no turns opens and closes", async () => {
+  stories = { kites: { turns: [], none: "All agree.", at: NOW, model: "m" } };
+  await open("kites", "kite-a");
+  const why = () => wrap().querySelector<HTMLElement>("#wiki-tt-why")!;
+  expect(why().hidden).toBe(true);
+  fold().click();
+  expect(why().hidden).toBe(false);
+  fold().click();
+  expect(why().hidden).toBe(true);
 });

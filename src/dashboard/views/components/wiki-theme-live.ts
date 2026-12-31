@@ -6,12 +6,14 @@
  * on the next. Facts are put into the rows that stand, and nothing is drawn
  * again for them: a press, a selection and the focus outlive their arrival.
  */
-import type { SourceFact } from "../../../wiki/work-map/theme-facts.ts";
+import type { SourceFact, TurnSlides } from "../../../wiki/work-map/theme-facts.ts";
+import type { ShownStory } from "../../../wiki/work-map/theme-story-schema.ts";
 import { slidePicture } from "./slide-picture.ts";
 import { openSlides } from "./slide-viewer.ts";
 import { localStore, sessionStore } from "./wiki-local-store.ts";
-import { openedSources, type ThemeOpened } from "./wiki-theme-seen.ts";
+import { openedSources, openedTurns, type ThemeOpened } from "./wiki-theme-seen.ts";
 import { notCameText, shotHtml, type SourcesState, type WeeksBack } from "./wiki-theme-sources.ts";
+import { storyKeys, turnsToFold, type StoryState } from "./wiki-theme-story.ts";
 
 /** Long enough for a busy huginn to be free again. */
 const ASK_AGAIN_MS = 35_000;
@@ -21,6 +23,14 @@ interface Opening {
   /** The sources that are not new; null until the theme's sources are first shown. */
   before: ReadonlySet<string> | null;
   facts: Map<string, SourceFact>;
+  /** The same for the turns of the story, by its keys. */
+  turnsBefore: ReadonlySet<string> | null;
+  /** The first turn that stood outside the fold. A later repaint folds neither it nor those after it: the reader may be at it. */
+  firstTurn?: string;
+  /** The slide of each turn, by its id. */
+  turns: Map<string, TurnSlides[string]>;
+  /** The folds of the story that the reader opened. */
+  unfolded: Set<string>;
   /** Openings that stand in for a summary that did not come. */
   standIns: number;
   /** The run and the sources the facts were asked for; "" before the first time. */
@@ -32,7 +42,7 @@ interface Opening {
   asked: number;
   out: number;
   landed: number;
-  /** The slides' buttons by their source. A repaint puts the same ones back, so no picture loads again and the viewer finds the one it was opened from. */
+  /** The slides' buttons by their source or turn. A repaint puts the same ones back, so no picture loads again and the viewer finds the one it was opened from. */
   shots: Map<string, HTMLElement>;
   /** What was on the page when a screen reader was last told of it: the stretch, and the line about facts that did not come. */
   toldWeeks: WeeksBack;
@@ -52,7 +62,7 @@ export function leaveTheme(): void {
 }
 
 const current = (): Opening =>
-  (opening ??= { weeks: null, before: null, facts: new Map(), standIns: 0, askedFor: "", askedAgain: new Set(), asked: 0, out: 0, landed: 0, shots: new Map(), toldWeeks: null, toldNote: "" });
+  (opening ??= { weeks: null, before: null, turnsBefore: null, facts: new Map(), turns: new Map(), unfolded: new Set(), standIns: 0, askedFor: "", askedAgain: new Set(), asked: 0, out: 0, landed: 0, shots: new Map(), toldWeeks: null, toldNote: "" });
 
 export function sourcesStateOf(opened: ThemeOpened): SourcesState {
   const mine = current();
@@ -60,9 +70,21 @@ export function sourcesStateOf(opened: ThemeOpened): SourcesState {
   return { weeks: mine.weeks, fresh: new Set(opened.sources.filter((source) => !before.has(source))) };
 }
 
+/** Which turns are new, and how many are folded away, for the story as it is now. */
+export function storyStateOf({ wiki, theme, turns }: { wiki: string; theme: string; turns: ShownStory["turns"] }): StoryState {
+  const mine = current();
+  const keys = storyKeys(turns);
+  const before = (mine.turnsBefore ??= openedTurns({ wiki, theme, turns: keys }, localStore(), sessionStore()));
+  const fresh = new Set(keys.filter((key) => !before.has(key)));
+  const stood = turns.findIndex(({ id }) => id === mine.firstTurn);
+  const folded = Math.min(turnsToFold(turns, fresh), stood < 0 ? turns.length : stood);
+  mine.firstTurn ??= turns[folded]?.id;
+  return { fresh, folded };
+}
+
 /**
  * Asks for the facts of the theme on screen, once for each run and list of
- * sources, and puts them into `wrap` when they come. Called before the page is
+ * sources and turns, and puts them into `wrap` when they come. Called before the page is
  * written, so that its rows keep room for them. Only the first question of an
  * opening counts as one; every later one says `again`.
  */
@@ -83,13 +105,14 @@ async function ask(mine: Opening, url: string, wrap: HTMLElement, isOpen: () => 
   const nth = ++mine.asked;
   mine.out++;
   const answer = await fetch(nth > 1 ? `${url}&again=1` : url)
-    .then(async (res) => (res.ok ? ((await res.json()) as { sources?: SourceFact[]; standIns?: number }) : null))
+    .then(async (res) => (res.ok ? ((await res.json()) as { sources?: SourceFact[]; standIns?: number; turns?: TurnSlides }) : null))
     .catch(() => null);
   mine.out--;
   if (Array.isArray(answer?.sources) && nth > mine.landed) {
     mine.landed = nth;
     mine.facts = new Map(answer.sources.map((fact) => [fact.relPath, fact]));
     mine.standIns = answer.standIns ?? 0;
+    mine.turns = new Map(Object.entries(answer.turns ?? {}));
   }
   if (!isOpen()) return;
   fillHolding(wrap);
@@ -107,15 +130,15 @@ function saidLine(wrap: HTMLElement): Element {
   return said()!;
 }
 
-/** The Sources heading takes the focus when what had it is gone from the section, and the page's title when the section is gone. */
-export function focusSources(wrap: HTMLElement): void {
-  const heading = wrap.querySelector<HTMLElement>(".wiki-tf .wiki-ef-h") ?? wrap.querySelector<HTMLElement>("h1");
+/** The heading of a section takes the focus when what had it is gone from there, and the page's title when the section is gone. */
+export function focusSection(wrap: HTMLElement, section: string): void {
+  const heading = wrap.querySelector<HTMLElement>(`${section} .wiki-ef-h`) ?? wrap.querySelector<HTMLElement>("h1");
   if (!heading) return;
   heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
 }
 
-/** After the markup is written: the choice of weeks gets its clicks, and the rows the facts that are here. */
+/** After the markup is written: the choice of weeks and the folds get their clicks, and the rows and turns the facts that are here. */
 export function dressTheme(wrap: HTMLElement, repaint: () => void): void {
   const mine = current();
   for (const button of wrap.querySelectorAll<HTMLElement>("[data-tf-weeks]")) {
@@ -123,6 +146,19 @@ export function dressTheme(wrap: HTMLElement, repaint: () => void): void {
       mine.weeks = (Number(button.dataset.tfWeeks) || null) as WeeksBack;
       repaint();
     });
+  }
+  for (const button of wrap.querySelectorAll<HTMLElement>(".wiki-tt-fold")) {
+    const target = button.getAttribute("aria-controls")!;
+    const parts = [...wrap.querySelectorAll<HTMLElement>(`#${target}[hidden], #${target} > [hidden]`)];
+    const show = () => {
+      button.setAttribute("aria-expanded", String(mine.unfolded.has(target)));
+      for (const part of parts) part.hidden = !mine.unfolded.has(target);
+    };
+    button.addEventListener("click", () => {
+      if (!mine.unfolded.delete(target)) mine.unfolded.add(target);
+      show();
+    });
+    show();
   }
   fill(wrap);
 }
@@ -164,24 +200,44 @@ function fill(wrap: HTMLElement): void {
       if (words.textContent !== fact.found) words.textContent = fact.found;
     }
 
-    const had = row.querySelector<HTMLElement>(".wiki-tf-shot");
-    if (fact?.slides) {
-      const shot = shotOf(mine, relPath, shotHtml({ relPath, title: link.textContent }, fact.slides));
-      if (!had) row.append(shot);
-    } else if (had) {
-      if (had === document.activeElement) link.focus({ preventScroll: true });
-      had.remove();
-    }
+    putShot(mine, row, { key: relPath, link, back: `.wiki-tf a[data-relpath="${CSS.escape(relPath)}"]` }, fact?.slides);
+  }
+  for (const turn of wrap.querySelectorAll<HTMLElement>(".wiki-tt-turn")) {
+    const id = turn.dataset.turn!;
+    const slides = mine.turns.get(id);
+    const links = [...turn.querySelectorAll<HTMLElement>("a[data-relpath]")];
+    const link = links.find((a) => a.dataset.relpath === slides?.relPath) ?? links[0];
+    // A turn whose sources are all gone from the wiki has no slide either.
+    if (link) putShot(mine, turn.querySelector<HTMLElement>(".wiki-tt-pic")!, { key: `turn ${id}`, link, back: `.wiki-tt-turn[data-turn="${CSS.escape(id)}"] a` }, slides);
   }
   tell(wrap, mine);
 }
 
-/** The source's own button. Another slide goes into it, since it may be pressed, have the focus or have the viewer open. */
-function shotOf(mine: Opening, relPath: string, html: string): HTMLElement {
+/** What a slide stands beside: the source it is from, and what finds the link that takes the focus from it later. */
+interface ShotOf {
+  key: string;
+  link: HTMLElement;
+  back: string;
+}
+
+/** Puts the slide in its place, or takes away the one that stands there. */
+function putShot(mine: Opening, place: HTMLElement, of: ShotOf, slides: SourceFact["slides"]): void {
+  const had = place.querySelector<HTMLElement>(".wiki-tf-shot");
+  if (slides) {
+    const shot = shotOf(mine, of, shotHtml({ key: of.key, title: of.link.textContent }, slides));
+    if (!had) place.append(shot);
+  } else if (had) {
+    if (had === document.activeElement) of.link.focus({ preventScroll: true });
+    had.remove();
+  }
+}
+
+/** The source's or the turn's own button. Another slide goes into it, since it may be pressed, have the focus or have the viewer open. */
+function shotOf(mine: Opening, { key, back }: ShotOf, html: string): HTMLElement {
   const made = document.createElement("template");
   made.innerHTML = html;
   const next = made.content.firstElementChild as HTMLElement;
-  const button = mine.shots.get(relPath);
+  const button = mine.shots.get(key);
   if (button?.cloneNode(false).isEqualNode(next)) return button;
   const picture = slidePicture(slideIn(next), "");
   if (button) {
@@ -195,10 +251,10 @@ function shotOf(mine: Opening, relPath: string, html: string): HTMLElement {
   next.addEventListener("click", () => {
     openSlides(slideIn(next), next, next.dataset.seconds!.split(",").map(Number));
     // When the slide was taken away meanwhile, its source gets the focus that the viewer cannot give back.
-    const toSource = () => next.isConnected || document.querySelector<HTMLElement>(`.wiki-tf a[data-relpath="${CSS.escape(relPath)}"]`)?.focus({ preventScroll: true });
+    const toSource = () => next.isConnected || document.querySelector<HTMLElement>(back)?.focus({ preventScroll: true });
     document.querySelector(".slide-viewer")!.addEventListener("close", toSource, { once: true });
   });
-  mine.shots.set(relPath, next);
+  mine.shots.set(key, next);
   return next;
 }
 
@@ -210,8 +266,8 @@ function lookedAt(wrap: HTMLElement): Element | null {
   const { top, bottom } = wrap.getBoundingClientRect();
   const inView = (el: Element) => el.getBoundingClientRect().bottom > top && el.getBoundingClientRect().top < bottom;
   const used = [wrap.querySelector("[data-focus-key]:active"), document.activeElement].find((el) => el && el !== wrap && wrap.contains(el) && inView(el));
-  // The row and not its slide, which the facts may take away.
-  if (used) return used.closest(".wiki-tf-row") ?? used;
+  // The row or the turn and not its slide, which the facts may take away.
+  if (used) return used.closest(".wiki-tf-row, .wiki-tt-turn") ?? used;
   const parts = [...wrap.querySelectorAll(".wiki-theme > :not(.wiki-tf), .wiki-tf-head, .wiki-tf-name")];
   const atEnd = wrap.scrollTop > 0 && wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1;
   return (atEnd ? parts.at(-1) : parts.find(inView)) ?? null;
@@ -221,11 +277,12 @@ function lookedAt(wrap: HTMLElement): Element | null {
 function fillHolding(wrap: HTMLElement): void {
   const page = wrap.querySelector<HTMLElement>(".wiki-theme");
   const sources = page?.querySelector<HTMLElement>(".wiki-tf");
-  if (!page || !sources) return;
+  if (!page) return;
   const held = lookedAt(wrap);
   const at = held?.getBoundingClientRect().top ?? 0;
   fill(wrap);
-  page.style.paddingBottom = sources.style.paddingTop = "";
+  page.style.paddingBottom = "";
+  if (sources) sources.style.paddingTop = "";
   if (!held) return;
   const moved = () => held.getBoundingClientRect().top - at;
   const back = () => {
@@ -236,14 +293,16 @@ function fillHolding(wrap: HTMLElement): void {
   const rest = moved();
   if (Math.abs(rest) <= 1) return;
   if (rest > 0) page.style.paddingBottom = `${rest}px`;
-  else sources.style.paddingTop = `${-rest}px`;
+  else if (sources) sources.style.paddingTop = `${-rest}px`;
   back();
 }
 
-/** Remembers the first control in sight, and returns what puts it back where it stood after a repaint made the page above it taller or lower. */
+/** Remembers the control with the focus, else the first one in sight, and returns what puts it back where it stood after a repaint made the page above it taller or lower. */
 export function keepingPlace(wrap: HTMLElement): () => void {
-  const top = wrap.getBoundingClientRect().top;
-  const seen = wrap.scrollTop > 0 ? [...wrap.querySelectorAll<HTMLElement>("[data-focus-key]")].find((el) => el.getBoundingClientRect().bottom > top) : undefined;
+  const { top, bottom } = wrap.getBoundingClientRect();
+  const controls = [...wrap.querySelectorAll<HTMLElement>("[data-focus-key]")];
+  const inView = (el: Element) => el.getBoundingClientRect().bottom > top && el.getBoundingClientRect().top < bottom;
+  const seen = controls.find((el) => el === document.activeElement && inView(el)) ?? (wrap.scrollTop > 0 ? controls.find((el) => el.getBoundingClientRect().bottom > top) : undefined);
   if (!seen) return () => {};
   const { focusKey } = seen.dataset;
   const at = seen.getBoundingClientRect().top;

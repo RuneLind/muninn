@@ -1,5 +1,5 @@
 /**
- * Which sources this browser has shown of a theme. A list and not a day: a page
+ * Which sources, and which turns of its story, this browser has shown of a theme. A list and not a day: a page
  * can come into the map days after its own date. As for a page's own marks
  * (`tabBaseline`, `wiki-new-since.ts`), what was read when the theme was first
  * opened in this tab counts for the tab, so a reload keeps the marks.
@@ -8,12 +8,18 @@ type Store = Pick<Storage, "getItem" | "setItem">;
 
 export const THEME_SOURCES_KEY = "muninn.wiki.themeSources.v1";
 export const THEME_SOURCES_TAB_KEY = "muninn.wiki.themeSourcesBefore.v1";
+export const THEME_TURNS_KEY = "muninn.wiki.themeTurns.v1";
+const THEME_TURNS_TAB_KEY = "muninn.wiki.themeTurnsBefore.v1";
 
 export interface ThemeOpened {
   wiki: string;
   theme: string;
   sources: readonly string[];
 }
+
+/** The same for the theme's story: the first time is the first time it had one. */
+export const openedTurns = ({ wiki, theme, turns }: { wiki: string; theme: string; turns: readonly string[] }, storage: Store | undefined, session: Store | undefined): ReadonlySet<string> =>
+  opened({ wiki, theme, shown: turns }, THEME_TURNS_KEY, THEME_TURNS_TAB_KEY, storage, session);
 
 /** Of each wiki, the themes opened last. */
 const THEMES_KEPT = 100;
@@ -49,23 +55,26 @@ const record = (value: unknown): Record<string, unknown> => (value && typeof val
  * is stored. A tab can stand on an older map, so nothing stored is taken away
  * because this map does not have it.
  */
-export function openedSources({ wiki, theme, sources }: ThemeOpened, storage: Store | undefined, session: Store | undefined): ReadonlySet<string> {
-  const all = record(read(storage, THEME_SOURCES_KEY));
+export const openedSources = ({ wiki, theme, sources }: ThemeOpened, storage: Store | undefined, session: Store | undefined): ReadonlySet<string> =>
+  opened({ wiki, theme, shown: sources }, THEME_SOURCES_KEY, THEME_SOURCES_TAB_KEY, storage, session);
+
+function opened({ wiki, theme, shown }: { wiki: string; theme: string; shown: readonly string[] }, key: string, ofTabs: string, storage: Store | undefined, session: Store | undefined): ReadonlySet<string> {
+  const all = record(read(storage, key));
   const lists = new Map(Object.entries(record(new Map(Object.entries(all)).get(wiki))).filter((entry): entry is [string, string[]] => isList(entry[1])));
   const stored = lists.get(theme);
 
-  const tabKey = `${THEME_SOURCES_TAB_KEY}\n${wiki}\n${theme}`;
+  const tabKey = `${ofTabs}\n${wiki}\n${theme}`;
   const ofTab = read(session, tabKey);
   let before = isList(ofTab) ? ofTab : inMemory.get(tabKey);
   if (!before) {
-    before = stored ?? sources;
+    before = stored ?? shown;
     inMemory.set(tabKey, before);
     write(session, tabKey, before);
   }
 
-  const has = new Set(sources);
+  const has = new Set(shown);
   lists.delete(theme); // last in the order again
-  lists.set(theme, [...sources, ...(stored ?? []).filter((source) => !has.has(source)).slice(0, GONE_KEPT)]);
-  write(storage, THEME_SOURCES_KEY, { ...all, [wiki]: Object.fromEntries([...lists].slice(-THEMES_KEPT)) });
+  lists.set(theme, [...shown, ...(stored ?? []).filter((one) => !has.has(one)).slice(0, GONE_KEPT)]);
+  write(storage, key, { ...all, [wiki]: Object.fromEntries([...lists].slice(-THEMES_KEPT)) });
   return new Set(before);
 }

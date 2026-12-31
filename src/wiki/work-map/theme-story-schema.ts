@@ -1,7 +1,7 @@
 /**
  * `.theme-stories.json` at a themes wiki's root: for each theme of the map, the
  * checked texts «Where the story turned». Written by the nightly run
- * (`theme-story-run.ts`), read by the theme page. Pure: the shape, the parser
+ * (`theme-story-run.ts`), read for the theme page (`routes/wiki-work-map.ts`). Pure: the shape, the parser
  * and the changes a night makes.
  *
  * `head`, `text`, `why` and `none` are a model's plain text on one line. They
@@ -70,6 +70,11 @@ export function parseThemeStories(text: string): ThemeStories | null {
     return null;
   }
 }
+
+/** What a page needs of a story. */
+export type ShownStory = Pick<ThemeStory, "turns" | "none" | "at" | "model">;
+
+export const shownStory = ({ turns, none, at, model }: ThemeStory): ShownStory => ({ turns, ...(none === undefined ? {} : { none }), at, model });
 
 /** What one night found for one theme of the map. */
 export interface StoryNews {

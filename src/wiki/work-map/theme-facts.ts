@@ -1,7 +1,8 @@
 /**
- * What each source of a theme found, and the slides kept of its video, for the
- * theme page. Reads the wiki's files, the kept slides and, for a page without a
- * verdict, its saved summary from huginn. No model, no write.
+ * What each source of a theme found, the slides kept of its video, and the slide
+ * beside each turn of its story, for the theme page. Reads the wiki's files, the
+ * kept slides and, for a page without a verdict, its saved summary from huginn.
+ * No model, no write.
  */
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,7 +11,10 @@ import { listSourcePagesAdded } from "../../db/wiki-proposals.ts";
 import { getLog } from "../../logging.ts";
 import { loggedError } from "../../observability/logged-error.ts";
 import { keptSlides, type PageSlides, type SavedDocument } from "../../summaries/slide-video.ts";
+import { LEADS_ON } from "../../summaries/slide-name.ts";
+import { loadSlideNotes } from "../../summaries/slide-notes.ts";
 import { loadSlideText } from "../../summaries/slide-text.ts";
+import { tokensOf } from "../../summaries/slide-words.ts";
 import { encodeDocIdPath, isSafeDocId } from "../../summaries/sources.ts";
 import { splitClosingTakeaway } from "../../summaries/takeaway-check.ts";
 import { bestSlide } from "../../today/best-slide.ts";
@@ -18,8 +22,10 @@ import { inTime } from "../../today/facts.ts";
 import { readPage, savedVideo } from "../../today/saves.ts";
 import { mapPool } from "../../utils/map-pool.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
+import { normalizeRelPath } from "../rel-path.ts";
 import type { WikiPageMeta } from "../store.ts";
 import { findingWithout, verdictOf, type Finding, type FindingFrom } from "./theme-finding.ts";
+import type { StoryTurn } from "./theme-story-schema.ts";
 
 const log = getLog("wiki", "theme-facts");
 
@@ -153,4 +159,78 @@ async function slidesOf(url: string | undefined, root: string): Promise<SourceFa
   const seconds = await keptSlides(video.source, video.id, root);
   if (seconds.length === 0) return null;
   return { src: video.source.name, id: video.id, seconds, best: bestSlide(await loadSlideText(video.source, video.id, root)) ?? seconds[0]! };
+}
+
+/** The slide beside a turn, by the turn's id, with the source it is from. A turn without one is left out. */
+export type TurnSlides = Record<string, NonNullable<SourceFact["slides"]> & { relPath: string }>;
+
+interface Candidate {
+  relPath: string;
+  slides: NonNullable<SourceFact["slides"]>;
+  second: number;
+  words: ReadonlySet<string>;
+  isBest: boolean;
+}
+
+/** What a text is about: its words without «the», «of» and the like, and without single letters. */
+const wordsIn = (...texts: string[]) => new Set(texts.flatMap((text) => tokensOf(text).flatMap(({ word }) => (word.length > 1 && !LEADS_ON.has(word) ? [word] : []))));
+
+/** A slide with fewer words than this counts as having them: one word alone on a slide is not all of what it shows. */
+const WORDS_MIN = 20;
+
+/**
+ * How much of what each slide says is said by the turn too. A word counts for
+ * more the fewer of the slides have it, and for nothing when all do. By the root
+ * of the slide's words, or a full page of small text would win over the chart.
+ */
+function shares(slides: readonly Candidate[], said: ReadonlySet<string>): number[] {
+  const rare = new Map([...said].map((word) => [word, Math.log(slides.length / slides.filter(({ words }) => words.has(word)).length)]));
+  return slides.map(({ words }) => [...said].reduce((sum, word) => sum + (words.has(word) ? rare.get(word)! : 0), 0) / Math.sqrt(Math.max(WORDS_MIN, words.size)));
+}
+
+/**
+ * For each turn, the kept slide of its sources whose words (the text on it, and
+ * what was said of it at the capture) share most with the turn's. With no word
+ * in common it is the first source's best slide. A turn takes the next one when
+ * the turn before it shows the same.
+ */
+export async function turnSlides(turns: readonly Pick<StoryTurn, "id" | "head" | "text" | "sources">[], pages: readonly Page[], root: string): Promise<TurnSlides> {
+  const byPath = new Map(pages.map((page) => [normalizeRelPath(page.relPath), page]));
+  const known = new Map<Page, Promise<Candidate[]>>();
+  const slidesOfSource = (source: string): Promise<Candidate[]> | Candidate[] => {
+    const page = byPath.get(normalizeRelPath(source));
+    if (!page) return [];
+    if (!known.has(page)) known.set(page, candidatesOf(page, root));
+    return known.get(page)!;
+  };
+  const picked: TurnSlides = {};
+  let before = "";
+  for (const { id, head, text, sources } of turns) {
+    const slides = (await Promise.all(sources.map(slidesOfSource))).flat();
+    const share = shares(slides, wordsIn(head, text));
+    const ranked = slides
+      .map((slide, i) => ({ slide, share: share[i]!, key: `${slide.slides.src}/${slide.slides.id}/${slide.second}` }))
+      .sort((a, b) => b.share - a.share || Number(b.slide.isBest) - Number(a.slide.isBest));
+    const pick = ranked.find(({ key }) => key !== before) ?? ranked[0];
+    before = pick?.key ?? "";
+    if (pick) picked[id] = { ...pick.slide.slides, best: pick.slide.second, relPath: pick.slide.relPath };
+  }
+  return picked;
+}
+
+async function candidatesOf({ relPath, url }: Page, root: string): Promise<Candidate[]> {
+  const video = savedVideo(url ?? "");
+  const slides = await slidesOf(url, root);
+  if (!video || !slides) return [];
+  const [lines, notes] = await Promise.all([loadSlideText(video.source, video.id, root), loadSlideNotes(video.source, video.id, root)]);
+  return slides.seconds.map((second) => {
+    const on = lines.get(second) ?? [];
+    return {
+      relPath,
+      slides,
+      second,
+      words: wordsIn(...on.map(([text]) => text), notes.get(second)?.about ?? ""),
+      isBest: second === slides.best, // as the Sources list has it
+    };
+  });
 }

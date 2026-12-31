@@ -27,6 +27,7 @@ import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { sourcesNewestFirst, themesInOrder } from "../../../wiki/work-map/theme-order.ts";
 import type { ThemePictures } from "../../../wiki/work-map/theme-pictures.ts";
+import type { ShownStory } from "../../../wiki/work-map/theme-story-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
 import type { ChecksNeed, NotCheckedReason, WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
@@ -63,6 +64,9 @@ export interface WorkMapGetBody {
   earlierPreviewError?: string;
   /** A themes map's pictures, by theme; left out for a viewer who may see no slides. */
   pictures?: ThemePictures;
+  /** A themes map's stories, by theme, and their file's time. */
+  stories?: Record<string, ShownStory>;
+  storiesAt?: number;
   organizable: boolean;
   organizableReason?: string;
   lastAttempt?: WorkMapAttempt;

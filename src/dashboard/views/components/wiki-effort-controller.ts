@@ -13,7 +13,7 @@
 import { EFFORT_PARAM, canonicalEffortParam, effortConnStatusHtml, effortStatusHtml, effortView, type EffortStatusKind } from "./wiki-effort-page.ts";
 import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
-import { askThemeFacts, dressTheme, focusSources, keepingPlace, leaveTheme, sourcesStateOf } from "./wiki-theme-live.ts";
+import { askThemeFacts, dressTheme, focusSection, keepingPlace, leaveTheme, sourcesStateOf, storyStateOf } from "./wiki-theme-live.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor, workMapTimesHeld } from "./wiki-work-map-cache.ts";
@@ -102,8 +102,8 @@ let effortLoadingOwner: () => boolean = () => false;
  *  top. A background re-join (`background`) skips the write when the markup is
  *  unchanged (a swap drops focus and wipes a selection), and otherwise keeps
  *  the scroll as it is at paint time and focus on the same control, or on the
- *  heading of a theme's sources when a control there is gone, or on the page's
- *  title when the sources are. `dress` puts a theme's facts into its rows,
+ *  heading of a theme's sources or story when a control there is gone, or on the
+ *  page's title when that part is. `dress` puts a theme's facts into its rows,
  *  which changes their height, so the first control in sight is put back where
  *  it stood. */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
@@ -112,8 +112,8 @@ function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, 
   const active = document.activeElement;
   const holder = background && active ? (wrap.contains(active) ? wrap : conn?.contains(active) ? conn : null) : null;
   const key = holder ? focusKeySelector(active) : null;
-  // The title has the focus only when it was given it for the sources.
-  const inSources = holder === wrap && !!active?.closest(".wiki-tf, h1");
+  // The title has the focus only when it was given it for one of the two.
+  const lostFrom = holder !== wrap ? null : active?.closest(".wiki-tt") ? ".wiki-tt" : active?.closest(".wiki-tf, h1") ? ".wiki-tf" : null;
   const scroll = background ? wrap.scrollTop : 0;
   const putBack = background && dress ? keepingPlace(wrap) : null;
   wrap.innerHTML = article;
@@ -125,7 +125,7 @@ function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, 
   effortLoadingShown = loading;
   const again = key ? holder?.querySelector<HTMLElement>(key) : null;
   if (again) again.focus({ preventScroll: true });
-  else if (inSources) focusSources(wrap);
+  else if (lostFrom) focusSection(wrap, lostFrom);
 }
 
 /** `?effort=<id>`: the effort page fills the article pane, as the issue graph
@@ -161,11 +161,13 @@ function paintEffort(id: string, background: boolean): void {
   const themes = deps.workMapThemes();
   const conn = (kind: EffortStatusKind) => effortConnStatusHtml({ themes, slim: getWorkMapSlim() }, kind);
   // `slim`: the flag of the GET the body came from, never the flag when it lands.
-  const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }, slim: boolean) => {
+  const paint = ({ map, earlier, stories }: WorkMapGetBody & { map: AnyWorkMap }, slim: boolean) => {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
     // so the run's week reads as running only while it has not ended.
     if (isThemeMap(map)) {
-      let sources: string[] | null = null;
+      let sources: string[] = [];
+      const story = new Map(Object.entries(stories ?? {})).get(id);
+      const turns = story?.turns ?? [];
       const view = themeView({
         map,
         pages: deps.allPages(),
@@ -180,11 +182,12 @@ function paintEffort(id: string, background: boolean): void {
           sources = relPaths;
           return sourcesStateOf({ wiki: deps.WIKI(), theme: id, sources: relPaths });
         },
+        ...(story ? { story, storyState: storyStateOf({ wiki: deps.WIKI(), theme: id, turns }) } : {}),
       });
       const repaint = () => {
         if (shownEffort() === id) paintEffort(id, true);
       };
-      if (sources) askThemeFacts(deps.withWiki(`/api/wiki/theme-facts?id=${encodeURIComponent(id)}`), `${map.runAtMs}\n${(sources as string[]).join("\n")}`, wrap, () => shownEffort() === id);
+      if (sources.length || turns.length) askThemeFacts(deps.withWiki(`/api/wiki/theme-facts?id=${encodeURIComponent(id)}`), `${map.runAtMs}\n${[...sources, ...turns.map((turn) => turn.id)].join("\n")}`, wrap, () => shownEffort() === id);
       writeEffortPanes(wrap, view.article, view.connections, background, false, () => dressTheme(wrap, repaint));
       return;
     }

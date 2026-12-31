@@ -67,10 +67,10 @@ function rowHtml({ relPath, title, href, day }: SourceRow, newId: string | null)
   );
 }
 
-/** The slide beside a source: a button, empty until its picture is put in. */
-export function shotHtml({ relPath, title }: Pick<SourceRow, "relPath" | "title">, slides: NonNullable<SourceFact["slides"]>): string {
+/** The slide beside a source or a turn: a button, empty until its picture is put in. `key` is for its focus. */
+export function shotHtml({ key, title }: { key: string; title: string }, slides: NonNullable<SourceFact["slides"]>): string {
   return withFocusKeys(
-    `<button type="button" class="wiki-tf-shot" data-fk="${esc(relPath)}" data-src="${esc(slides.src)}" data-id="${esc(slides.id)}" data-second="${slides.best}" data-seconds="${slides.seconds.join(",")}" data-title="${esc(title)}" aria-haspopup="dialog" aria-label="Slides from ${esc(title)}"></button>`,
+    `<button type="button" class="wiki-tf-shot" data-fk="${esc(key)}" data-src="${esc(slides.src)}" data-id="${esc(slides.id)}" data-second="${slides.best}" data-seconds="${slides.seconds.join(",")}" data-title="${esc(title)}" aria-haspopup="dialog" aria-label="Slides from ${esc(title)}"></button>`,
     "a",
   );
 }

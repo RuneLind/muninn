@@ -8,8 +8,8 @@ import { isTurned, type IndexedVideo, type SlideIndex } from "./slide-search.ts"
 import type { SlideLine } from "./slide-text.ts";
 import { fold, wordAt } from "./slide-words.ts";
 
-/** A headline ends with none of these: more was to come. English and Norwegian. */
-const LEADS_ON = new Set(
+/** A headline ends with none of these: more was to come. They say nothing of what a slide is about either. English and Norwegian. */
+export const LEADS_ON = new Set(
   "a an the and or but nor of to in on for with by from as at is are was were be been am that which who whom whose this these those it its their your our my his her if than then so not no into onto over under about before after between during while when where how what why because using compare compared via per vs can will would could should may might must has have had do does did i we you they he she og eller som til av på med en et den det de alle om fra er å".split(" ").map((word) => fold(word).text),
 );
 /** The menus and buttons of a recorded screen. */
