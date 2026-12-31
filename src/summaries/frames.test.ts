@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FRAME_BUDGET_MAX, frameBudgetFor } from "../video/media.ts";
 import {
+  ffmpegGrabFrame,
   FRAME_FILE_RE,
   FRAME_MAX_DURATION_SEC,
   FrameIdError,
@@ -1052,5 +1053,12 @@ describe("the one-time frames-root rename", () => {
     expect(await migrateLegacyVimeoFramesRoot("nais", { legacyRoot: legacy, framesRoot })).toBe("refuse");
     expect(existsSync(join(legacy, "111"))).toBe(true);
     expect(existsSync(framesRoot)).toBe(false);
+  });
+});
+
+describe("ffmpegGrabFrame", () => {
+  test.skipIf(!Bun.which("ffmpeg"))("is ended when the shorter time it is given is up", async () => {
+    await expect(ffmpegGrabFrame("/nowhere.mp4", 0, "/nowhere/0.jpg", 720, 1)).rejects.toThrow("timed out after 1ms");
+    await expect(ffmpegGrabFrame("/nowhere.mp4", 0, "/nowhere/0.jpg", 720)).rejects.toThrow("failed (exit");
   });
 });

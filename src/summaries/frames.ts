@@ -790,7 +790,7 @@ export function framesTimeoutFor(frameCount: number): number {
 }
 
 /** One frame out of `file` at `offsetSec`, scaled to at most `height`, as JPEG. */
-export type GrabFrame = (file: string, offsetSec: number, outPath: string, height: number) => Promise<void>;
+export type GrabFrame = (file: string, offsetSec: number, outPath: string, height: number, timeoutMs?: number) => Promise<void>;
 
 export interface ExtractFramesFromFileOptions {
   /** The tallest the frame may be; a shorter source is never upscaled. */
@@ -930,11 +930,11 @@ export async function runFfmpegQuiet(argv: string[], timeoutMs: number, label: s
   }
 }
 
-/** One frame at `offsetSec` into `file`, scaled to at most `height`, as JPEG. */
-export const ffmpegGrabFrame: GrabFrame = async (file, offsetSec, outPath, height) => {
+/** One frame at `offsetSec` into `file`, scaled to at most `height`, as JPEG. A `timeoutMs` can only make its time shorter. */
+export const ffmpegGrabFrame: GrabFrame = async (file, offsetSec, outPath, height, timeoutMs = Infinity) => {
   await runFfmpegQuiet(
     ffmpegFrameArgs(file, offsetSec, outPath, height),
-    FRAME_FFMPEG_TIMEOUT_MS,
+    Math.min(timeoutMs, FRAME_FFMPEG_TIMEOUT_MS),
     "ffmpeg frame grab",
   );
   if (!(await Bun.file(outPath).exists())) {

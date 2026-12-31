@@ -161,14 +161,62 @@ describe("takeFinishedSlides", () => {
     ["reader failed", { read: () => Promise.reject(new Error("broken")) }],
     ["reader late", { timeoutMs: 30, read: (_paths, ms) => Bun.sleep(ms! + 5).then(() => Promise.reject(new Error("timed out"))) }],
     ["pictures late", { timeoutMs: 20, grabFrame: () => Bun.sleep(30) }],
-    ["comparison failed", { greyPicture: () => Promise.reject(new Error("broken")) }],
-    ["comparison late", { timeoutMs: 30, greyPicture: () => Bun.sleep(40).then(() => new Uint8Array(SCAN_SIGNATURE_BYTES)) }],
   ])("%s: every slide stays, with one warning that does not quote them", async (report, change) => {
     const { run, folder, frames } = talk([410, 600], { 410: START, 416: `${WHOLE} here`, 600: START, 604: `${WHOLE} here` }, change);
     expect(await run()).toEqual({ frames, report });
     expect(folder()).toEqual({ "410.jpg": "410", "600.jpg": "600" });
     expect(warnings).toHaveLength(1);
     expect(JSON.stringify(warnings[0]!.properties)).not.toContain("Tokens");
+  });
+
+  test("a slide that cannot be compared stays, and the others move", async () => {
+    const on = Object.fromEntries([100, 200, 300].flatMap((sec) => [[sec, START], [sec + 4, `${WHOLE} here`]]));
+    const greyPicture = async (path: string) => {
+      if (basename(path) === "204.jpg") throw new Error("broken");
+      return new Uint8Array(SCAN_SIGNATURE_BYTES).fill(100);
+    };
+    const { run, folder } = talk([100, 200, 300], on, { greyPicture });
+    expect((await run()).report).toBe("3 checked, 100>104, 300>304, comparison failed");
+    expect(folder()).toEqual({ "104.jpg": "104", "200.jpg": "200", "304.jpg": "304" });
+    expect(warnings).toHaveLength(1);
+  });
+
+  test("when the time is up during the comparison, what is decided stands and the rest stays", async () => {
+    const on = Object.fromEntries([100, 200, 300].flatMap((sec) => [[sec, START], [sec + 4, `${WHOLE} here`]]));
+    const compared: string[] = [];
+    const greyPicture = async (path: string, _out: string, ms: number) => {
+      compared.push(basename(path));
+      if (basename(path) === "200.jpg") await Bun.sleep(ms + 5);
+      return new Uint8Array(SCAN_SIGNATURE_BYTES).fill(100);
+    };
+    const { run, folder } = talk([100, 200, 300], on, { greyPicture, timeoutMs: 200 });
+    expect((await run()).report).toBe("3 checked, 100>104, comparison late");
+    expect(compared).toEqual(["100.jpg", "104.jpg", "200.jpg"]);
+    expect(folder()).toEqual({ "104.jpg": "104", "200.jpg": "200", "300.jpg": "300" });
+    expect(warnings).toHaveLength(1);
+  });
+
+  test("each step is given only the time that is left", async () => {
+    const given: number[] = [];
+    const { run } = talk([100], { 100: START, 104: `${WHOLE} here` }, {
+      timeoutMs: 5000,
+      grabFrame: async (_file, sec, out, _height, ms) => {
+        given.push(ms!);
+        writeFileSync(out, String(sec));
+        await Bun.sleep(20);
+      },
+      greyPicture: async (_path, _out, ms) => {
+        given.push(ms);
+        await Bun.sleep(20);
+        return new Uint8Array(SCAN_SIGNATURE_BYTES).fill(100);
+      },
+    });
+    expect((await run()).report).toBe("1 checked, 100>104");
+    // Four pictures at once, then two to compare.
+    expect(given).toHaveLength(6);
+    for (const ms of given.slice(0, 4)) expect(ms).toBeWithin(4000, 5001);
+    expect(given[4]!).toBeWithin(3000, 4981);
+    expect(given[5]!).toBeWithin(3000, given[4]! - 15);
   });
 
   test("no more pictures are taken once the time is up", async () => {

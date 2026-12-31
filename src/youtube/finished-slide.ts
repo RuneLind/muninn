@@ -110,7 +110,7 @@ export interface TakeFinishedSlidesInput {
 export interface TakeFinishedSlidesResult {
   /** The slides, a moved one with its new second and picture, and its old note. */
   frames: CaptureFrame[];
-  /** For the capture's log line: `16 checked, 410>416`, or what went wrong, such as `reader late`. */
+  /** For the capture's log line: `16 checked, 410>416`, and what went wrong, such as `reader late`. */
   report: string;
 }
 
@@ -132,41 +132,58 @@ export async function takeFinishedSlides(input: TakeFinishedSlidesInput): Promis
   const pathOf = (sec: number) => join(scratchDir, `${sec}.jpg`);
 
   let stage = "pictures";
-  /** The chosen second for each slide that moves. */
-  const moves = new Map<CaptureFrame, number>();
-  let checked = 0;
+  const problems: string[] = [];
+  /** One warning for a capture: the first thing that goes wrong is the one to know. */
+  const failed = (err: unknown): string => {
+    const problem = `${stage} ${Date.now() >= deadline ? "late" : "failed"}`;
+    if (problems.length === 0) {
+      problems.push(problem);
+      log.warn("Not every slide was checked for a finished picture, {problem}: {error}", { problem, error: message(err) });
+    }
+    return problem;
+  };
+
+  let slides: { frame: CaptureFrame; later: number[] }[];
+  let wordsOn: Map<string, SlideWords | null>;
   try {
     await mkdir(scratchDir, { recursive: true });
-    const wanted = later.flat();
     const taken = new Set<number>();
-    const grabbing = wanted.values();
+    const grabbing = later.flat().values();
     await Promise.all(
       Array.from({ length: GRABS_AT_ONCE }, async () => {
         for (const sec of grabbing) {
-          if (Date.now() >= deadline) return;
+          const ms = deadline - Date.now();
+          if (ms <= 0) return;
           // One that cannot be taken is skipped.
-          await grabFrame(file, sec, pathOf(sec), height).then(() => taken.add(sec), () => {});
+          await grabFrame(file, sec, pathOf(sec), height, ms).then(() => taken.add(sec), () => {});
         }
       }),
     );
     left();
-    const slides = frames.map((frame, i) => ({ frame, later: later[i]!.filter((sec) => taken.has(sec)) })).filter((s) => s.later.length > 0);
+    slides = frames.map((frame, i) => ({ frame, later: later[i]!.filter((sec) => taken.has(sec)) })).filter((s) => s.later.length > 0);
 
     stage = "reader";
     const paths = slides.flatMap((slide) => [slide.frame.path, ...slide.later.map(pathOf)]);
     const answers = paths.length > 0 ? await read(paths, left()) : [];
-    const wordsOn = new Map(paths.map((path, i) => [path, answers[i] ? slideWords(answers[i]) : null]));
+    wordsOn = new Map(paths.map((path, i) => [path, answers[i] ? slideWords(answers[i]) : null]));
+  } catch (err) {
+    return { frames, report: failed(err) };
+  }
 
-    stage = "comparison";
-    for (const { frame, later } of slides) {
-      const first = wordsOn.get(frame.path);
-      if (!first) continue;
-      checked++;
-      const fuller = later
-        .map((sec) => ({ sec, on: wordsOn.get(pathOf(sec)) }))
-        .filter(({ on }) => on && hasMoreText(first, on))
-        .toSorted((a, b) => b.on!.chars - a.on!.chars || a.sec - b.sec);
-      if (fuller.length === 0) continue;
+  stage = "comparison";
+  /** The chosen second for each slide that moves. */
+  const moves = new Map<CaptureFrame, number>();
+  let checked = 0;
+  for (const { frame, later } of slides) {
+    const first = wordsOn.get(frame.path);
+    if (!first) continue;
+    checked++;
+    const fuller = later
+      .map((sec) => ({ sec, on: wordsOn.get(pathOf(sec)) }))
+      .filter(({ on }) => on && hasMoreText(first, on))
+      .toSorted((a, b) => b.on!.chars - a.on!.chars || a.sec - b.sec);
+    if (fuller.length === 0) continue;
+    try {
       const grey = join(scratchDir, "grey");
       const look = await greyPicture(frame.path, grey, left());
       for (const { sec } of fuller) {
@@ -174,11 +191,10 @@ export async function takeFinishedSlides(input: TakeFinishedSlidesInput): Promis
         moves.set(frame, sec);
         break;
       }
+    } catch (err) {
+      // This one stays. What is decided for the others stands.
+      failed(err);
     }
-  } catch (err) {
-    const report = `${stage} ${Date.now() >= deadline ? "late" : "failed"}`;
-    log.warn("The slides stay as they were picked, {report}: {error}", { report, error: message(err) });
-    return { frames, report };
   }
 
   const moved: string[] = [];
@@ -189,7 +205,7 @@ export async function takeFinishedSlides(input: TakeFinishedSlidesInput): Promis
     if (taken) moved.push(`${frame.tSeconds}>${sec}`);
     out.push(taken ?? frame);
   }
-  return { frames: out, report: [`${checked} checked`, ...moved].join(", ") };
+  return { frames: out, report: [`${checked} checked`, ...moved, ...problems].join(", ") };
 }
 
 /** Puts the later picture in the slide's folder and takes the early one away, or leaves the folder as it was: null. */
