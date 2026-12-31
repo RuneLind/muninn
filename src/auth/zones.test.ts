@@ -411,7 +411,7 @@ describe("the wiki read slice in the user zone", () => {
 
   test("the user zone itself carries no wiki path, and the slice entries are exact", () => {
     expect(USER_ZONE_PATHS.filter((p) => p.startsWith("/api/wiki") || p.startsWith("/wiki"))).toEqual([]);
-    for (const path of ["/api/wiki/pages/x", "/wiki/issues", "/wiki/gardener", "/api/wiki/page/provenance/x", "/api/wiki/related/x", "/api/wiki/decision-chain/x", "/api/wiki/ref/x", "/api/wiki/areas/x", "/wiki/"]) {
+    for (const path of ["/api/wiki/pages/x", "/wiki/issues", "/wiki/map", "/api/wiki/page-map", "/wiki/gardener", "/api/wiki/page/provenance/x", "/api/wiki/related/x", "/api/wiki/decision-chain/x", "/api/wiki/ref/x", "/api/wiki/areas/x", "/wiki/"]) {
       expect(asSliceUser(path).allowed, path).toBe(false);
     }
   });

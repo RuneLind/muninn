@@ -62,7 +62,7 @@ const DROPPED_PATHS: Record<string, string> = {
 /** The page routes that go with them — a dropped group must take its HTML
  *  surface with it, or a `/plans` bookmark renders a shell whose every fetch
  *  404s and reads as a broken page rather than as an absent feature. */
-const DROPPED_PAGES = ["/wiki/issues", "/wiki/gardener", "/plans", "/logs", "/benchmark", "/summaries"];
+const DROPPED_PAGES = ["/wiki/issues", "/wiki/map", "/wiki/gardener", "/plans", "/logs", "/benchmark", "/summaries"];
 
 function build(profile: "default" | "nais"): Hono {
   const app = new Hono();

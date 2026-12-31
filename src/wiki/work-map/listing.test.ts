@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { __resetWorkMapListingCacheForTest, effortsListingField, workMapListingField, workMapRunAt } from "./listing.ts";
+import { __resetWorkMapListingCacheForTest, effortsListingField, pageMapListingField, workMapListingField, workMapRunAt } from "./listing.ts";
 import { WORK_MAP_VERSION } from "./schema.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
@@ -24,6 +24,13 @@ let root = "";
 afterEach(async () => {
   __resetWorkMapListingCacheForTest();
   if (root) await rm(root, { recursive: true, force: true });
+});
+
+test("the page map's field is there with the file and only then", async () => {
+  root = await testTempDir("page-map-listing-");
+  expect(await pageMapListingField(root)).toEqual({});
+  await writeFile(path.join(root, ".page-map.json"), "{}");
+  expect([await pageMapListingField(root), await pageMapListingField(undefined)]).toEqual([{ pageMap: true }, {}]);
 });
 
 describe("workMapRunAt", () => {

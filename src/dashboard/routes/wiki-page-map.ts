@@ -1,8 +1,9 @@
 /**
- * What the page map's page asks (`src/wiki/work-map/page-map-types.ts` has the
- * addresses and the answers). It needs only the file `.page-map.json`, not
+ * The page map's page and what it asks (`src/wiki/work-map/page-map-types.ts`
+ * has the addresses and the answers). It needs only the file `.page-map.json`, not
  * `WIKI_PAGE_MAPS`, so a machine that never places a page answers the same.
  *
+ *  - `GET /wiki/map?wiki=`: the page, or one that says why there is no map.
  *  - `GET /api/wiki/page-map?wiki=`: 404 when the wiki has no map, 503 when the
  *    map cannot be read. Kept until the file, the index or the day changes.
  *  - `GET /api/wiki/page-map/card?wiki=&relPath=`: a page that is on the map, and
@@ -20,6 +21,7 @@
 
 import type { Context, Hono } from "hono";
 import { compress } from "hono/compress";
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveServingProfile, type Config } from "../../config.ts";
@@ -39,10 +41,34 @@ import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapCa
 import { PAGE_MAP_FILE, parsePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { bestSlideOf } from "../../wiki/work-map/theme-pictures.ts";
 import { wikiToolsRegistered } from "../route-groups.ts";
+import { renderWikiMapPage } from "../views/wiki-map-page.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { slidesShown } from "./slides-shown.ts";
 
 const log = getLog("dashboard", "page-map");
+
+const NO_WIKI = "No wiki is configured for that name.";
+const NO_MAP = "This wiki has no map.";
+const UNREADABLE = "The map of this wiki cannot be read.";
+
+/** How old the menu's answer may be before the disk is asked again. */
+const MENU_ASKS_EVERY_MS = 10_000;
+/** Whether the wiki that `/wiki` opens has a map, for the menu, which asks on
+ *  every page: from memory, and the disk is asked again beside it. */
+export function firstWikiHasMap(everyMs = MENU_ASKS_EVERY_MS): () => boolean {
+  let last: { file: string; has: boolean; at: number } | null = null;
+  return () => {
+    const root = resolveWikiRoot(resolveWikiRequest(getWikiRegistry(), undefined, undefined, process.env.WIKI_DIR).entry?.root);
+    const file = path.join(root, PAGE_MAP_FILE);
+    if (last?.file !== file) last = { file, has: existsSync(file), at: Date.now() };
+    else if (Date.now() - last.at >= everyMs) {
+      const now = last;
+      now.at = Date.now();
+      void stat(file).then(() => void (now.has = true), (err: NodeJS.ErrnoException) => void (now.has = err.code !== "ENOENT"));
+    }
+    return last.has;
+  };
+}
 
 /** The map as one version of the file has it; null when that cannot be read. */
 interface StoredMap {
@@ -137,15 +163,24 @@ export function registerWikiPageMapRoutes(
   /** The wiki a GET asks about with its map and index, or the answer that says why not. */
   const open = async (c: Context) => {
     const wiki = wikiOf(c.req.query("wiki"));
-    if (!wiki) return c.json({ error: "No wiki is configured for that name." }, 404);
+    if (!wiki) return c.json({ error: NO_WIKI }, 404);
     const file = await readMap(wiki.root);
-    if (!file) return c.json({ error: "This wiki has no map." }, 404);
-    if (!file.map) return c.json({ error: "The map of this wiki cannot be read." }, 503);
+    if (!file) return c.json({ error: NO_MAP }, 404);
+    if (!file.map) return c.json({ error: UNREADABLE }, 503);
     asked(wiki.root);
     const index = await indexFor(wiki.root, file, file.map).catch((err) => void log.warn("The wiki at {path} could not be read: {error}", { path: wiki.root, error: loggedError(err) }));
     if (!index) return c.json({ error: "The pages of this wiki cannot be read." }, 503);
     return { ...wiki, map: file.map, version: file.version, index };
   };
+
+  app.get("/wiki/map", async (c) => {
+    const asked = c.req.query("wiki"), wiki = wikiOf(asked);
+    if (!wiki) return c.html(await renderWikiMapPage({ wiki: asked ?? "", refusal: NO_WIKI }), 404);
+    const file = await readMap(wiki.root);
+    if (!file) return c.html(await renderWikiMapPage({ wiki: wiki.name, refusal: NO_MAP }), 404);
+    if (!file.map) return c.html(await renderWikiMapPage({ wiki: wiki.name, refusal: UNREADABLE }), 503);
+    return c.html(await renderWikiMapPage({ wiki: wiki.name }));
+  });
 
   app.get(PAGE_MAP_PATH, compress({ encoding: "gzip" }), async (c) => {
     const got = await open(c);

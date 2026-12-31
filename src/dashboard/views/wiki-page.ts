@@ -1964,6 +1964,7 @@ function buildWikiPageCss(): string {
       border: none;
       border-bottom: 2px solid transparent;
       font-family: inherit;
+      text-decoration: none;
     }
     .wiki-tab:hover { color: var(--text-primary); }
     .wiki-tab.active { color: var(--accent); border-bottom-color: var(--accent); }

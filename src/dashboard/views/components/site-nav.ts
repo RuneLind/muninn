@@ -7,12 +7,13 @@ import type { AuthRole } from "../../../auth/role.ts";
 import type { MuninnProfile } from "../../../config.ts";
 import { escHtml } from "../../../utils/escape-html.ts";
 import { homeShowsDay } from "../../home-day.ts";
+import { pageMapShown } from "../../page-map-shown.ts";
 import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "../../route-groups.ts";
 import { findButtonHtml } from "./find-box.ts";
 import type { OwnPage } from "./wiki-find.ts";
 import { LAST_WIKI_KEY } from "./wiki-home.ts";
 
-export type NavPage = "today" | "dashboard" | "traces" | "search" | "slides" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "discover" | "prompts" | "serena" | "wiki" | "gardener" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks" | "usage";
+export type NavPage = "today" | "dashboard" | "traces" | "search" | "slides" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "discover" | "prompts" | "serena" | "wiki" | "gardener" | "map" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks" | "usage";
 /** `group` is the route group that serves the page: a profile without it has no such page, and so no link. Null is served
  *  everywhere. `what` is the small line in the panel, `also` the names the find box knows the page by too. */
 type NavEntry = { page: NavPage; href: string; label: string; group: RouteGroup | null; what?: string; also?: readonly string[] };
@@ -42,7 +43,8 @@ const MENU: Menu = {
     { title: "Knowledge", entries: [
       { page: "gardener", href: "/wiki/gardener", also: ["drafts", "utkast", "proposals", "forslag", "gartner"], label: "Gardener", group: "wiki-gardener", what: "drafts that wait for you" },
       { page: "discover", href: "/summaries/discover", also: ["suggestions", "oppdag", "videoforslag"], label: "Discover", group: "summaries", what: "videos worth saving" },
-      { page: "graph", href: "/graph", also: ["map", "kart", "graf"], label: "Graph", group: "graph" },
+      { page: "map", href: "/wiki/map", also: ["kart"], label: "Map", group: "wiki", what: "every page of the wiki, by subject" },
+      { page: "graph", href: "/graph", also: ["graf"], label: "Graph", group: "graph" },
       { page: "answer-checks", href: "/answer-checks", also: ["sjekk av svar"], label: "Answer checks", group: "data" },
     ] },
     { title: "Setup and tools", entries: [
@@ -60,11 +62,12 @@ const MENU: Menu = {
 /** The menu's name for the page, and the page's own title. */
 export const answerChecksLabel = (profile: MuninnProfile): string => (profile === "nais" ? "Sjekk av svar" : "Answer checks");
 
-/** The menu as this instance serves it. Where `/` is not the page for a day it is the old dashboard, which is `/status` too. */
+/** The menu as this instance serves it. Where `/` is not the page for a day it is the old dashboard, which is `/status` too.
+ *  The map has a row where the wiki that `/wiki` opens has one. */
 export function menuFor(profile: MuninnProfile, dropped = droppedRouteGroups(profile)): Menu {
-  const day = homeShowsDay();
+  const day = homeShowsDay(), map = pageMapShown();
   const served = (entries: NavEntry[]) => entries
-    .filter((e) => (e.group === null || !dropped.has(e.group)) && (day || e.href !== "/status"))
+    .filter((e) => (e.group === null || !dropped.has(e.group)) && (day || e.href !== "/status") && (map || e.page !== "map"))
     .map((e): NavEntry => (e.page === "today" && !day ? { ...e, page: "dashboard", label: "Dashboard" } : e.page === "answer-checks" ? { ...e, label: answerChecksLabel(profile) } : e));
   return { daily: served(MENU.daily), more: MENU.more.map((g) => ({ ...g, entries: served(g.entries) })).filter((g) => g.entries.length > 0) };
 }

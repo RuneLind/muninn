@@ -1269,6 +1269,8 @@ function drawStart(): void {
     `<button class="wiki-tab${startTab === "timeline" ? " active" : ""}" data-tab="timeline">${frameWords().timeline}</button>` +
     (wikiToolsFlag() ? `<button class="wiki-tab${startTab === "atlas" ? " active" : ""}" data-tab="atlas" lang="en">Atlas</button>` : "") +
     (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale" lang="en">Stale</button>` : "") +
+    // A link and not a tab: it leaves the reader for a page of its own.
+    (wikiToolsFlag() && pageMapListed ? `<a class="wiki-tab" href="${esc(withWiki("/wiki/map"))}" lang="en">Map</a>` : "") +
     "</div>" +
     `<div id="startBody"${startTab === "atlas" || startTab === "stale" ? ' lang="en"' : ""}>${startBodyHtml()}</div></div>`;
   const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
@@ -2227,6 +2229,8 @@ const pagesRefresh = createRefreshModel();
 /** The listing's `workMap.kind === "themes"`, set by `setPagesData`: View options
  *  and the effort page then say theme. Read by the rail and the effort page through their ports. */
 let workMapThemes = false;
+/** The listing's `pageMap`: the start view then has a link to `/wiki/map`. */
+let pageMapListed = false;
 /** The work threads off the last listing (`work`, set by `setPagesData`), or
  *  null (an older server, a cold sessions memo, no sessions: no section, D11),
  *  never the last known value: stale threads would lift pages the listing no
@@ -2298,6 +2302,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), timeOf(data.workMap?.earlierAt), timeOf(data.workMap?.previewAt), data.workMap?.slim === true, timeOf(data.workMap?.storiesAt));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
+  pageMapListed = data.pageMap === true;
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.
   setAreasListing(data.areasWiki === true, data.workMap);
   // The fag quiz (plan muninn-fag-quiz, P1): the rail's «Quiz» link and `?quiz=1`.
@@ -3036,7 +3041,7 @@ export function boot(): { dispose(): void } {
       }, 0);
       return;
     }
-    const tab = target.closest ? target.closest(".wiki-tab") : null;
+    const tab = target.closest ? target.closest(".wiki-tab[data-tab]") : null;
     if (tab) {
       switchStartTab(tab.getAttribute("data-tab"));
       return;

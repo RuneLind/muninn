@@ -93,6 +93,7 @@
 /usage | admin-zone |
 /wiki | admin-zone |    # on default; under nais it is a read-slice path (zones.ts WIKI_READ_SLICE_PATHS), user zone
 /wiki/gardener | admin-zone |
+/wiki/map | admin-zone |    # in the menu only where the wiki has a page map
 
 ## path suffixes, from `'/a/' + id + '/b'` concatenation
 

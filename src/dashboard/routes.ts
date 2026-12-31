@@ -18,6 +18,8 @@ import { getDashboardBuildHash } from "./dashboard-build-hash.ts";
 import { assembleAttention, isWatcherStale } from "./home-attention.ts";
 import { dayBots } from "./day-bot.ts";
 import { setHomeShowsDay } from "./home-day.ts";
+import { setPageMapShown } from "./page-map-shown.ts";
+import { firstWikiHasMap } from "./routes/wiki-page-map.ts";
 import { renderDayPage } from "./views/day-page.ts";
 import { getBotDefaultUser } from "../db/chat-preferences.ts";
 import { alertRefOf, setAlertDone } from "../db/done-alerts.ts";
@@ -94,6 +96,7 @@ export function createDashboardRoutes(config: Config): Hono {
   const userLanding = servesWikiReadSliceOnly(profile) ? "/wiki" : "/chat";
   const dayBot = dayBots(profile);
   setHomeShowsDay(() => dayBot() !== null);
+  setPageMapShown(firstWikiHasMap());
   const shelf = createShelf({ ...daySources, search: wikiSearch(config.knowledgeApiUrl) });
   app.get("/", async (c) => {
     if (sessionRole(c) === "user") return c.redirect(startWikiHref(profile) ?? userLanding, 302);

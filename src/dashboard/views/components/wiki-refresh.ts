@@ -93,6 +93,8 @@ export interface WikiPagesResponse {
    *  the same for the stories of a themes map. `slim`: the
    *  read slice's `.efforts.json` marker (rail tabs slice 5), `earlierAt` its time. */
   workMap?: { runAt: number; kind?: string; earlierAt?: number; previewAt?: number; storiesAt?: number; slim?: true };
+  /** The wiki has a page map (`/wiki/map`). */
+  pageMap?: true;
   /** The wiki's `.wiki-reader.json` declares `workMap: {"kind": "areas"}` (plan
    *  `muninn-fag-wiki-areas`, P4): the rail draws its Areas section, with or
    *  without a map yet. Absent on the read slice. */

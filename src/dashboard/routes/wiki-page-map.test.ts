@@ -11,7 +11,7 @@ import { gardenMap } from "../../wiki/work-map/page-map-fixture.ts";
 import { appendPageMapOpened, pageMapOpenedPath, type PageMapOpenedLine } from "../../wiki/work-map/page-map-opened.ts";
 import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard } from "../../wiki/work-map/page-map-types.ts";
 import { PAGE_MAP_FILE, serializePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
-import { registerWikiPageMapRoutes, type PageMapRouteDeps } from "./wiki-page-map.ts";
+import { firstWikiHasMap, registerWikiPageMapRoutes, type PageMapRouteDeps } from "./wiki-page-map.ts";
 
 const HOUR = 3_600_000;
 const NOON = Date.parse("2026-06-20T10:00:00Z");
@@ -258,6 +258,60 @@ describe("the map's answer", () => {
     expect(await get()).toMatchObject({ status: 503, body: { error: "The pages of this wiki cannot be read." } });
     disk.fail = false;
     expect((await get()).status).toBe(200);
+  });
+});
+
+describe("the page", () => {
+  const page = async (query = "?wiki=garden") => {
+    const res = await serve().app.request(`/wiki/map${query}`);
+    return { status: res.status, html: await res.text() };
+  };
+
+  test("asks for the map of its wiki before its script has come", async () => {
+    await save(gardenMap());
+    for (const query of ["?wiki=garden", ""]) {
+      const { status, html } = await page(query);
+      expect([status, html.includes('<canvas id="mapCanvas"')]).toEqual([200, true]);
+      const head = html.slice(0, html.indexOf("<title>"));
+      expect(head).toContain(`window.__PAGE_MAP__.asked = fetch("${PAGE_MAP_PATH}?wiki=Garden")`);
+    }
+  });
+
+  test("one with no map, one that cannot be read and one that is not there have a way back and no map", async () => {
+    const said = async (query?: string) => {
+      const { status, html } = await page(query);
+      expect(html).not.toContain("<canvas");
+      expect(html).not.toContain("__PAGE_MAP__");
+      return [status, html.match(/<main[\s\S]*?<p>([^<]*)<\/p><p><a href="([^"]*)"/)!.slice(1)];
+    };
+    expect(await said()).toEqual([404, ["This wiki has no map.", "/wiki?wiki=Garden"]]);
+    await save("{");
+    expect(await said()).toEqual([503, ["The map of this wiki cannot be read.", "/wiki?wiki=Garden"]]);
+    expect(await said("?wiki=%22%3E%3Cb%3E")).toEqual([404, ["No wiki is configured for that name.", "/wiki?wiki=%22%3E%3Cb%3E"]]);
+  });
+});
+
+describe("whether the menu has the map", () => {
+  test("is asked of the disk once, and again beside a later question", async () => {
+    const kept = firstWikiHasMap(60_000), short = firstWikiHasMap(0);
+    expect([kept(), short()]).toEqual([false, false]);
+    await save(gardenMap());
+    expect(kept()).toBe(false);
+    short();
+    await Bun.sleep(50);
+    expect([kept(), short()]).toEqual([false, true]);
+    await rm(path.join(root, PAGE_MAP_FILE));
+    short();
+    await Bun.sleep(50);
+    expect(short()).toBe(false);
+  });
+
+  test("is of the wiki that /wiki opens, also when that is another than before", async () => {
+    const asks = firstWikiHasMap(60_000), other = await testTempDir(path.join(tmpdir(), "page-map-other-"));
+    expect(asks()).toBe(false);
+    await writeFile(path.join(other, PAGE_MAP_FILE), serializePageMap(gardenMap()));
+    __setWikiRegistryForTest([{ name: "Other", root: other, source: "extra" }, { name: "Garden", root, source: "extra" }]);
+    expect(asks()).toBe(true);
   });
 });
 
