@@ -30,10 +30,11 @@ export interface FindLogLine {
   session: string;
   q: string;
   shown: string;
-  /** `rank` counts from 0 inside its section. A `page` is one of muninn's own, by its address. */
+  /** `rank` counts from 0 inside its section. A `page` is one of muninn's own, by its address, and a `go` a shortcut
+   *  to a place on one. `last` is what was opened last. Those three can be opened with nothing typed. */
   opened:
-    | { wiki: string; relPath: string; rank: number; section: "local" | "everywhere" }
-    | { href: string; rank: number; section: "page" }
+    | { wiki: string; relPath: string; rank: number; section: "local" | "everywhere" | "last" }
+    | { href: string; rank: number; section: "page" | "go" }
     | null;
   /** `everywhere` is null when that section had not answered. */
   rows: { local: number; everywhere: number | null };
@@ -50,7 +51,6 @@ const count = (v: unknown): number | null => (typeof v === "number" && Number.is
 export function findLogLine(body: unknown, nowMs: number): FindLogLine | null {
   if (typeof body !== "object" || body === null) return null;
   const b = body as Record<string, unknown>;
-  const q = text(b.q, FIND_LOG_Q_MAX);
   const page = b.page === undefined ? undefined : address(b.page);
   // The reader always has a wiki; another page may have none.
   const wiki = b.wiki === "" && page && page !== READER_PATH ? "" : text(b.wiki, NAME_MAX);
@@ -58,7 +58,7 @@ export function findLogLine(body: unknown, nowMs: number): FindLogLine | null {
   const rows = (b.rows ?? {}) as Record<string, unknown>;
   const local = count(rows.local);
   const everywhere = rows.everywhere === null ? null : count(rows.everywhere);
-  if (page === null || q === null || wiki === null || session === null || local === null) return null;
+  if (page === null || wiki === null || session === null || local === null) return null;
   if (typeof b.shown !== "string" || b.shown.length > FIND_LOG_Q_MAX) return null;
   if (everywhere === null && rows.everywhere !== null) return null;
   let opened: FindLogLine["opened"] = null;
@@ -66,18 +66,20 @@ export function findLogLine(body: unknown, nowMs: number): FindLogLine | null {
     const o = b.opened as Record<string, unknown>;
     const rank = count(o.rank);
     if (rank === null) return null;
-    if (o.section === "page") {
+    if (o.section === "page" || o.section === "go") {
       const href = address(o.href);
       if (href === null) return null;
-      opened = { href, rank, section: "page" };
+      opened = { href, rank, section: o.section };
     } else {
       const oWiki = text(o.wiki, NAME_MAX);
       const relPath = text(o.relPath, NAME_MAX);
       if (oWiki === null || relPath === null) return null;
-      if (o.section !== "local" && o.section !== "everywhere") return null;
+      if (o.section !== "local" && o.section !== "everywhere" && o.section !== "last") return null;
       opened = { wiki: oWiki, relPath, rank, section: o.section };
     }
   }
+  const q = b.q === "" && opened && opened.section !== "local" && opened.section !== "everywhere" ? "" : text(b.q, FIND_LOG_Q_MAX);
+  if (q === null) return null;
   return { at: new Date(nowMs).toISOString(), wiki, ...(page === undefined ? {} : { page }), session, q, shown: b.shown, opened, rows: { local, everywhere } };
 }
 

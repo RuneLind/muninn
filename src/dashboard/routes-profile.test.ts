@@ -134,7 +134,7 @@ describe("MUNINN_PROFILE=nais route surface", () => {
   });
 
   test("the find box of the other pages is off the pod: its code and its names", async () => {
-    for (const path of ["/find-box.js", "/api/wiki/find-names"]) {
+    for (const path of ["/find-box.js", "/api/wiki/find-names", "/api/wiki/find-card"]) {
       expect([path, await status(build("nais"), path)]).toEqual([path, 404]);
       expect(registeredPaths(build("default")).has(path)).toBe(true);
     }

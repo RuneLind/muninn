@@ -7,7 +7,7 @@ import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki
 import { getWikiIndex } from "../../wiki/store.ts";
 import type { FindNamesResponse } from "../views/components/wiki-find.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
-import { FIND_NAMES_PATH, __setFindNamesRefresherForTest, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
+import { FIND_CARD_PATH, FIND_NAMES_PATH, __setFindNamesRefresherForTest, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
 
 afterEach(() => {
   __resetWikiRegistryForTest();
@@ -49,16 +49,18 @@ test("the names of all the wikis, each page with its wiki, the one opened last f
 });
 
 test("a row carries what the box draws and no more, and an old version the name of its next", async () => {
-  const w = await wiki("a", { "plans/harbour-old.md": "title: Harbour\nsummary: secret\nsuperseded_by: plans/harbour-new.md", "plans/harbour-new.md": "title: Harbour with cranes" });
+  const w = await wiki("a", { "plans/harbour-old.md": "title: Harbour\nsource_url: https://secret.example\nsuperseded_by: plans/harbour-new.md", "plans/harbour-new.md": "title: Harbour with cranes" });
   const { get } = serve([w]);
   const all = (await get("q=harbour")).groups.flatMap((g) => g.rows);
   expect(all).toHaveLength(2);
   for (const r of all) {
     expect(Object.keys(r).sort()).toEqual(["matched", "page", "partial", "terms"]);
-    for (const k of Object.keys(r.page)) expect(["title", "displayTitle", "type", "relPath", "parent", "parentTitle", "pairedBy", "culled", "wiki"]).toContain(k);
+    for (const k of Object.keys(r.page)) expect(["title", "displayTitle", "type", "relPath", "wiki", "about", "aliases", "tags", "status", "note", "day", "links", "series", "waits", "culled", "replacedBy"]).toContain(k);
   }
   const old = all.find((r) => r.page.relPath.includes("old"))!.page;
-  expect([old.pairedBy, old.parentTitle]).toEqual(["superseded", "Harbour with cranes"]);
+  expect(old.replacedBy).toBe("Harbour with cranes");
+  // The first line of its text, which no listing has.
+  expect(old.about).toBe("x");
 });
 
 test("how old the lists are is the oldest one's age, and only a new question starts the clock", async () => {
@@ -97,4 +99,25 @@ test("a wiki that is not read in time is named as loading, not as missing, and i
   await getWikiIndex({ root: slow.root });
   const later = await get("q=harbour&again=1");
   expect([rows(later).length > 5, later.lists.loading]).toEqual([true, []]);
+});
+
+test("a tab gets its own pages: the plans, or those that are none", async () => {
+  const a = await wiki("a", { "plans/crane.md": "title: Crane plan", "notes/crane.md": "title: Crane note" });
+  await writeFile(path.join(a.root, ".wiki-reader.json"), JSON.stringify({ typeMap: { plans: "plan" } }));
+  const { get } = serve([a]);
+  const at = async (tab: string) => rows(await get(`q=crane${tab}`)).sort();
+  expect([await at(""), await at("&tab=plans"), await at("&tab=pages"), await at("&tab=zq")]).toEqual([["a:notes/crane.md", "a:plans/crane.md"], ["a:plans/crane.md"], ["a:notes/crane.md"], ["a:notes/crane.md", "a:plans/crane.md"]]);
+});
+
+test("one page's card has its first line and how many link to it, and only from a list the server has already", async () => {
+  const a = await wiki("a", { "harbour.md": "title: Harbour" }), b = await wiki("b", { "x.md": "title: X" });
+  await writeFile(path.join(a.root, "crane.md"), "---\ntitle: Crane\n---\n\nSee [it](harbour.md).\n");
+  const { app } = serve([a, b]);
+  await getWikiIndex({ root: a.root });
+  const card = async (wiki: string, relPath: string) => { const r = await app.request(`${FIND_CARD_PATH}?${new URLSearchParams({ wiki, relPath })}`); return [r.status, ((await r.json()) as { page?: { about?: string; links?: number } }).page]; };
+  expect(await card("a", "harbour.md")).toMatchObject([200, { about: "x", links: 1, wiki: "a" }]);
+  expect(await card("a", "nope.md")).toEqual([404, undefined]);
+  expect(await card("nope", "harbour.md")).toEqual([404, undefined]);
+  // `b` has not been read, and this must not be what reads it.
+  expect(await card("b", "x.md")).toEqual([404, undefined]);
 });

@@ -213,7 +213,7 @@ test.afterAll(async () => {
 const palette = (page: Page) => page.locator("#wikiFind");
 const input = (page: Page) => page.locator("#wikiFindInput");
 const every = (page: Page) => page.locator("#wikiFindEvery");
-const localRows = (page: Page) => page.locator("#wikiFindList .wiki-find-row:not(.wiki-find-every-row)");
+const localRows = (page: Page) => page.locator(".wiki-find-names .wiki-find-row");
 const everyRows = (page: Page) => page.locator("#wikiFindEvery .wiki-find-every-row");
 const target = (page: Page) => everyRows(page).filter({ hasText: "Shared wiki for the team" });
 const quiet = (page: Page) => everyRows(page).filter({ hasText: "Quiet notes" });
@@ -231,21 +231,24 @@ async function find(page: Page, query: string): Promise<void> {
   await input(page).fill(query);
 }
 
-test("a page reached only through a matched session shows under Everywhere, with its session chip", async ({ page }) => {
+test("a page reached only through a matched session shows under Everywhere, and the panel says which session", async ({ page }) => {
   await openReader(page);
   await find(page, "felles kode");
 
   const row = target(page);
   await expect(row).toHaveCount(1);
   await expect(row.locator(".wiki-find-wiki")).toHaveText(OTHER);
-  const chip = row.locator(".wiki-find-reason.session");
-  await expect(chip).toHaveText("session 11111111 #2");
-  await expect(chip).toHaveAttribute("title", "Session: Find the felles page");
+  // A mouse chooses when it moves: the first place it is at tells nothing.
+  await input(page).hover();
+  await row.hover();
+  await expect(page.locator("#wikiFindSide")).toContainText("from the session «Find the felles page»");
   await expect(row.locator(".wiki-find-snippet mark")).toHaveText(["felles", "kode"]);
 
-  // The local row the same session wrote gets the chip too, in place.
+  // The panel says it of the local row the same session wrote, too.
   const local = localRows(page).filter({ hasText: "Felles bucket notes" });
-  await expect(local.locator(".wiki-find-reason.session")).toHaveText("session 11111111 #2");
+  await local.hover();
+  await expect(page.locator("#wikiFindSide h3")).toHaveText("Felles bucket notes");
+  await expect(page.locator("#wikiFindSide")).toContainText("from the session «Find the felles page»");
   // ...and is not repeated under Everywhere.
   await expect(everyRows(page).filter({ hasText: "Felles bucket notes" })).toHaveCount(0);
 

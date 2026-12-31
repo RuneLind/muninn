@@ -3007,7 +3007,8 @@ test in `wiki-find.test.ts` pins it): its full rows, plus at most
 `PARTIAL_BAND_MAX` of its partial rows when that series alone has fewer than
 `PARTIAL_BAND_MAX_FULL` full rows — the band rules run on the set the chip
 produces, so a chip can count more rows than the current list shows for its
-series. Chips sort by full rows first, then count;
+series. Chips sort by full rows first, then count. No row of chips is drawn: the
+panel's series is the one a click filters by, and its chip gives the count;
 `type:<prefix>`; `age:<N`/`age:>N` days on the worked-on axis, two bounds of
 one direction keeping the tighter; `#tag` a tag prefix but `#<digits>` a
 REQUIRED number word (a bare `12` stays a free word); `is:retired` admits culled pages; a known key with no value yet
@@ -3037,9 +3038,8 @@ query returns, where the threshold and the cap apply to that series alone
 (measured on mimir: under `wiki retire` the `wiki-provenance` chip counts 7
 while 2 of its rows are listed). A series group never
 spans two words-hit tiers, or a partial row would show inside a full group. A
-partial row carries a `partial m/n` pill whose title names the words it hit
-(the hit may sit in a field the row does not show) and marks only its own
-words. The footer for rows past `FIND_ROWS_MAX` says "N more — narrow the
+partial row says which words it is without, stands under «Not every word» when
+full rows stand above, and marks only its own words. The footer for rows past `FIND_ROWS_MAX` says "N more — narrow the
 query": the largest partial result (4 + 10) fits under that row cap, which is
 the palette's only limit, so only full rows are ever hidden, and another word
 can drop them. A digit word matches a whole number outside any ISO date, in
@@ -3050,7 +3050,8 @@ labels are the rail's (`seriesKeyOf`, `seriesCensusKey`, `seriesHead`). Score = 
 pool drops bookkeeping pages, attachment children and (unless `is:retired`)
 culled pages; a superseded page stays and names its successor. Rows group by
 series, groups ordered by their best row; a no-series row is a group of one,
-so the best match is always the first row. The highlighter is ONE pass with a
+so the best match is always the first row. The groups give the order only: no
+heading is drawn for them. The highlighter is ONE pass with a
 combined pattern — word-by-word replacement corrupts its own `<mark>` markup.
 
 ⚠️ **The dialog root owns every key pressed inside it**: its keydown handles
@@ -3076,7 +3077,7 @@ no key. Acceptance: `strength.test.ts`,
 `session-refs.test.ts`, `routes/wiki-near.test.ts`,
 `views/components/wiki-find.test.ts` and `e2e/wiki-find.spec.ts`.
 
-**The query log** (`find-log.ts`, `POST /api/wiki/find-log`). The palette appends one line per event to `~/.muninn/wiki-find/queries.jsonl` (`WIKI_FIND_LOG_DIR`), unjudged: a row opened (Enter, Space on a focused row, a click, a new-tab open, a Meta, Ctrl or Shift click, a middle click through `auxclick`) or a dismissal with `opened: null` (Escape, a scrim click, the toggle key). Each line carries `session` (one palette opening), `q` (the box, two characters or more), `shown` (the text the rows on screen were ranked for; it differs from `q` inside the 120 ms debounce and is empty before the first rank of typed text), the row (wiki, relPath, `rank` from 0 inside its `local` or `everywhere` section) and the row counts, with `rows.everywhere` a count only when the answer held is for the free text in the box, else null (a filter, under three characters, a pending or failed fetch, an open IME composition). `session` is 32 hex characters from `crypto.getRandomValues`, because `randomUUID` is missing on plain http off loopback. Nothing is deduped in the browser: a miss is a session with no opened line, e.g. `jq -s 'group_by(.session) | map(select(all(.opened == null))) | map(last.q)' queries.jsonl`. Not logged: an Alt click (a download), a Back press, a tab closed or reloaded with the palette open. The route is JSON-gated and in the `wiki` group, so a pod has none; the palette sends only where Everywhere is served.
+**The query log** (`find-log.ts`, `POST /api/wiki/find-log`). (A line can have an empty `q` when what was opened stood in the empty box: `section` `last`, `page` or `go`.) The palette appends one line per event to `~/.muninn/wiki-find/queries.jsonl` (`WIKI_FIND_LOG_DIR`), unjudged: a row opened (Enter, Space on a focused row, a click, a new-tab open, a Meta, Ctrl or Shift click, a middle click through `auxclick`) or a dismissal with `opened: null` (Escape, a scrim click, the toggle key). Each line carries `session` (one palette opening), `q` (the box, two characters or more), `shown` (the text the rows on screen were ranked for; it differs from `q` inside the 120 ms debounce and is empty before the first rank of typed text), the row (wiki, relPath, `rank` from 0 inside its `local` or `everywhere` section) and the row counts, with `rows.everywhere` a count only when the answer held is for the free text in the box, else null (a filter, under three characters, a pending or failed fetch, an open IME composition). `session` is 32 hex characters from `crypto.getRandomValues`, because `randomUUID` is missing on plain http off loopback. Nothing is deduped in the browser: a miss is a session with no opened line, e.g. `jq -s 'group_by(.session) | map(select(all(.opened == null))) | map(last.q)' queries.jsonl`. Not logged: an Alt click (a download), a Back press, a tab closed or reloaded with the palette open. The route is JSON-gated and in the `wiki` group, so a pod has none; the palette sends only where Everywhere is served.
 
 **Find everywhere** (`GET /api/wiki/find-everywhere?q=&limit=`, default 20,
 max 50; core `src/wiki/find-everywhere.ts`, route
@@ -3232,9 +3233,9 @@ the listing lands or fails, the selected row and a focused row follow their
 IDENTITY (wiki + relPath) to wherever the repaint put them, so focus never
 drops to `<body>` and Enter never opens a different row, and
 `aria-activedescendant` is re-synced on every paint. The section lists fused rows not
-already shown locally (wiki label, reason chips `text #n`, `huginn #n`,
-`session <8-char id> #n` with the session title as tooltip, `leg #1` on a
-head), and gives a LOCAL row the same chips in place. "This wiki" is the
+already shown locally. The route (not the core) adds `page` to a row, what the
+lists the server holds tell about it. Which leg found a row is not shown; the
+panel names the sessions that led to it, for a LOCAL row too. "This wiki" is the
 name the page injects as `__WIKI_FIND_ROWS__` (`findRowsWikiName`): the FIRST
 registry entry on the served root, the name the route's rows carry, so on
 aliased roots (`a=/w,b=/w`) `?wiki=b` dedupes against `a`; under the
@@ -3271,6 +3272,8 @@ a closed port, but the shared 3011 config server defaults to
 ⚠️ **Reading a wiki stops the whole server**, about two seconds for the largest, so it must not start while someone types. `src/wiki/list-refresh.ts` waits until the questions have stopped for `REFRESH_PAUSE_MS`, then reads the old lists that were asked about one at a time, and stops between two when a new question comes, also when nothing was old at that question and a list turns old in the pause. The page map asks the same refresher (`dashboard/routes/wiki-list-refresher.ts`), about its own wiki only; a second one with its own clock read a wiki while someone typed. While it reads, the box asks the same question again by itself (`again=1`, which starts no clock) at most `FIND_AGAIN_MAX` times. «Read them again» (`read=1`) reads every wiki now. A wiki never read since the start is waited for up to `INDEX_TIMEOUT_MS`, then named in `lists.loading`; an Enter is not kept then, since the right page may be in that one. The box's Everywhere request sends `lists=last` for the same reason.
 
 ⚠️ **A window that covers the page and has no `role="dialog"`** is not seen by `modalOpen`, and the box would open under it. Such windows stand in `WINDOWS_ABOVE`; a new one goes there too. Giving them the role instead stops `j` and `k` on Summaries.
+
+**What it draws** (`wiki-find-view.ts`, from `DrawnPage`). Rows and panel draw one shape, `drawnPage` in `wiki-find.ts`, made in the browser from the reader's listing and on the server by `routes/find-page-card.ts`. Rows, from the top: muninn's own pages, «Opened last» (empty box only, `localStorage` `muninn.find.last.v1`, without the page one is on), the names, Everywhere, and shortcuts («Go to» in an empty box, «Look further» under a search). One number walks them all (`rowAt`). A shortcut chosen only because nothing else had come gives way to the first real row, and Enter does not take it while something is still being looked for (`stillLooking`). The panel (`paintSide`) follows the chosen row, and moving the mouse chooses one. The reader's listing lacks a page's first line (`desc`), which most pages have for a summary, so there the panel asks `GET /api/wiki/find-card` for it, for the row the choice rests on. A row under «Opened last» is asked about on every page: the browser keeps only what lasts of it (title, type, address, first line), and the answer takes that row's place in the panel and in what is kept (`asTold`). A page that is gone stays a row there. **Tabs** (`FindTab`): Tab in the field goes to the next, past the last to the buttons, then round to the first. «Plans» is type `plan`, which a wiki gives its folder in `.wiki-reader.json`. The read slice has neither tabs nor shortcuts. The box's frame is in `findFrameStyles`, which every page's header carries; the rest comes with the code.
 
 **Muninn's own pages** (`ownPagesFor`) are the header menu's entries, found by the start of their name or, from the third letter, of another name (`also` in `MENU`). They stand above the wiki pages, open at once, and leave out the page one is on. The query log's line carries `page`, the address the box was opened on, and `opened.section: "page"` with `href` for one of these. Not for role `user`, and not where the `wiki` group is dropped. Acceptance: `src/wiki/list-refresh.test.ts`, `routes/wiki-find-names.test.ts`, `wiki-find.test.ts`, `site-nav.test.ts` and `e2e/find-box.spec.ts`.
 
