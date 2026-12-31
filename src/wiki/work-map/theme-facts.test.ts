@@ -310,8 +310,10 @@ describe("the slide beside a turn", () => {
     const root = frames(TWO as never);
     const full = Array.from({ length: 8 }, (_, i) => [`Harbour line ${i}`, 50, 100 + i * 50, 600, 40]);
     put(root, { [`youtube/${VIDEO}/text.json`]: JSON.stringify({ v: 1, slides: { 10: { bytes: 7, lines: full }, 40: { bytes: 7, lines: [] }, 90: { bytes: 7, lines: [] } } }) });
+    put(root, { [`youtube/${OTHER}/text.json`]: JSON.stringify({ v: 1, slides: { 5: { bytes: 7, lines: [] }, 60: { bytes: 7, lines: full.slice(0, 4) } } }) });
     const facts = await createSourceFacts({ savedDocs: async () => new Map(), document: async () => ({}) })({ name: "g", root, source: "extra" }, pages, root);
     const best = facts.sources.find((s) => s.relPath === "sources/wind.md")!.slides!.best;
+    expect(best).toBe(60); // not its first
     expect(await picked(root, turn("a", "Zebra", ["sources/words.md", "sources/wind.md", "sources/tails.md"]))).toEqual({ a: `sources/wind.md ${best}` });
   });
 
