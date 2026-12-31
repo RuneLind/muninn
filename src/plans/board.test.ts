@@ -130,8 +130,9 @@ describe("standing still", () => {
 
   test("the last merged day is the newest one, in Oslo", () => {
     // 23:30 UTC on 14 November is 15 November in Oslo; the ledger's order is not trusted.
-    expect(lastMerged(row([pr("2026-11-14T23:30:00.000Z"), pr("2026-10-01T10:00:00.000Z", { prNumber: 3 })])))
-      .toEqual({ day: "2026-11-15", number: 7, url: "https://example.test/7" });
+    const two = [pr("2026-11-14T23:30:00.000Z"), pr("2026-10-01T10:00:00.000Z", { prNumber: 3 })];
+    for (const prs of [two, two.toReversed()])
+      expect(lastMerged(row(prs))).toEqual({ day: "2026-11-15", number: 7, url: "https://example.test/7" });
     // Summer time: two hours.
     expect(lastMerged(row([pr("2026-07-01T22:30:00.000Z")]))?.day).toBe("2026-07-02");
   });
@@ -175,6 +176,8 @@ describe("standing still", () => {
       [{ ...built, refreshError: "boom", plans: LEDGER_ROWS }, "last rebuild failed"],
       [{ ...built, configured: false }, "no plans directory"],
       [{ ...built, refreshedAt: null }, "has not built anything yet"],
+      // Rows with no date of their own are still rows.
+      [{ ...built, refreshedAt: null, plans: LEDGER_ROWS }, null],
       [built, null],
     ];
     for (const [body, want] of cases) {
