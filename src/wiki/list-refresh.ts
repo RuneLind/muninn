@@ -1,16 +1,19 @@
 /**
  * When the wikis are read again for the box that finds pages from anywhere
- * (`GET /api/wiki/find-names`).
+ * (`GET /api/wiki/find-names`) and for the page map. The two share one
+ * (`src/dashboard/routes/wiki-list-refresher.ts`), so a question to either
+ * puts off the reading for both.
  *
  * Reading a wiki holds up the whole server in one piece, about two seconds for
  * the largest, so it must not happen while someone types. Each question starts
- * a clock over; when it runs out, the wikis with an old list are read one at a
- * time, and a question that comes between two of them stops the rest until the
- * clock runs out again. `readAll` is the reader's own wish: every wiki, at
+ * a clock over; when it runs out, the old lists that were asked about are read
+ * one at a time, and a question that comes between two of them stops the rest
+ * until the clock runs out again. `readAll` is the reader's own wish: every wiki, at
  * once, whatever its age.
  */
 
 export interface ListRefreshDeps {
+  /** Every wiki: what a question is about when it names none, and what `readAll` reads. */
   roots(): readonly string[];
   /** When the root's list was read, or null when it has none: its first read is the route's. */
   readAt(root: string): number | null;
@@ -30,8 +33,8 @@ export const REFRESH_PAUSE_MS = 3000;
 const REFRESH_GAP_MS = 50;
 
 export interface ListRefresher {
-  /** Someone asked: old lists are read when the questions stop. */
-  asked(): void;
+  /** Someone asked about these wikis, or all: the old lists are read when the questions stop. */
+  asked(roots?: readonly string[]): void;
   readAll(): void;
   /** A read is going on, or will when the clock runs out. */
   busy(): boolean;
@@ -42,25 +45,25 @@ export function createListRefresher(d: ListRefreshDeps): ListRefresher {
   let clock: ReturnType<typeof setTimeout> | null = null;
   let running = false;
   const wished = new Set<string>();
+  /** Asked about in this round. */
+  const wanted = new Set<string>();
 
-  const old = (): string[] =>
-    d.roots().filter((root) => {
-      const at = d.readAt(root);
-      return at !== null && now() - at >= d.staleMs;
-    });
+  const isOld = (root: string): boolean => {
+    const at = d.readAt(root);
+    return at !== null && now() - at >= d.staleMs;
+  };
 
   async function run(): Promise<void> {
     if (running) return;
     running = true;
-    // A wiki that cannot be read keeps its old list, and is tried once a run.
-    const tried = new Set<string>();
     try {
       for (;;) {
         const wish = wished.values().next().value;
-        const root = wish ?? (clock ? undefined : old().find((r) => !tried.has(r)));
+        const root = wish ?? (clock ? undefined : [...wanted].find(isOld));
         if (root === undefined) return;
         wished.delete(root);
-        tried.add(root);
+        // Before the read, so a wiki that cannot be read is tried once for each question.
+        wanted.delete(root);
         try {
           await d.read(root, wish !== undefined);
         } catch (err) {
@@ -74,10 +77,13 @@ export function createListRefresher(d: ListRefreshDeps): ListRefresher {
   }
 
   return {
-    asked() {
+    asked(roots = d.roots()) {
+      // Nobody waits any more for what an earlier round left.
+      if (!clock && !running) wanted.clear();
       if (clock) clearTimeout(clock);
       clock = null;
-      if (!old().length) return;
+      for (const root of roots) wanted.add(root);
+      if (![...wanted].some(isOld)) return;
       clock = setTimeout(() => {
         clock = null;
         void run();

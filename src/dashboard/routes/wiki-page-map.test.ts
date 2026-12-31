@@ -6,6 +6,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
+import { REFRESH_PAUSE_MS } from "../../wiki/list-refresh.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest, __setWikiIndexBuilderForTest, __wikiIndexBuildsStartedForTest as builds, getWikiIndex, lastWikiIndex, type WikiIndex, type WikiPageMeta } from "../../wiki/store.ts";
 import { readFileState } from "../../wiki/work-map/earlier.ts";
@@ -13,6 +14,7 @@ import { gardenMap } from "../../wiki/work-map/page-map-fixture.ts";
 import { appendPageMapOpened, pageMapOpenedPath, type PageMapOpenedLine } from "../../wiki/work-map/page-map-opened.ts";
 import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard } from "../../wiki/work-map/page-map-types.ts";
 import { PAGE_MAP_FILE, serializePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
+import { FIND_NAMES_PATH, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
 import { firstWikiHasMap, registerWikiPageMapRoutes, type PageMapRouteDeps } from "./wiki-page-map.ts";
 
 const HOUR = 3_600_000;
@@ -59,10 +61,11 @@ async function save(map: PageMap | string, ago = 0) {
   await utimes(file, at, at);
 }
 /** The index as it was read so long ago, and nothing counted yet. */
-async function lastRead(age: number, pages = disk.pages) {
+async function lastRead(age: number, pages = disk.pages, of = root) {
   const next = disk;
   disk = { pages, ms: 0, age, fail: false };
-  await getWikiIndex({ root });
+  const index = (await getWikiIndex({ root: of }))!;
+  index.startedAt! -= age;
   disk = next;
   events = [];
   read0 = builds();
@@ -85,6 +88,10 @@ function serve(deps: PageMapRouteDeps = {}) {
     return { status: res.status, body: (await res.json()) as PageMapCard & { error?: string } };
   };
   return { app, get, card, lines };
+}
+async function write(rel: string, text = "A page.\n") {
+  await mkdir(path.dirname(path.join(root, rel)), { recursive: true });
+  await writeFile(path.join(root, rel), text);
 }
 /** The garden's map with one page more, which came last night. */
 function withNew(gone?: string): PageMap {
@@ -137,6 +144,7 @@ describe("when the answer waits for the wiki to be read", () => {
     await lastRead(2 * HOUR);
     disk.pages = all(withNew());
     disk.ms = 40;
+    await write(NEW);
     const { get, card } = serve();
     const [one, two, first] = await Promise.all([get(), get(), card(NEW)]);
     expect([one.body.pages.length, two.body.pages.length, first.status, readings()]).toEqual([25, 25, 200, 1]);
@@ -148,6 +156,19 @@ describe("when the answer waits for the wiki to be read", () => {
     disk.pages = all(withNew());
     expect((await serve().get()).body.pages).toHaveLength(25);
     expect(readings()).toBe(1);
+  });
+
+  test("a page that came with a new map while the wiki was being read: it waits for a reading that starts now, once", async () => {
+    await save(gardenMap(), HOUR);
+    disk.ms = 60;
+    const reading = getWikiIndex({ root });
+    await Bun.sleep(20);
+    disk.pages = all(withNew());
+    await save(withNew());
+    await reading;
+    read0 = builds();
+    const { get } = serve();
+    for (let i = 0; i < 2; i++) expect([(await get()).body.pages.length, readings()]).toEqual([25, 1]);
   });
 
   test("a page with the mark of one that is gone is not waited for", async () => {
@@ -193,6 +214,60 @@ describe("when the answer waits for the wiki to be read", () => {
   });
 });
 
+describe("the map and the box that finds pages, on one server", () => {
+  const PAUSE = 400;
+  const real = globalThis.setTimeout;
+  let field: string;
+  beforeEach(async () => {
+    field = await testTempDir(path.join(tmpdir(), "page-map-field-"));
+    __setWikiRegistryForTest([{ name: "Garden", root, source: "extra" }, { name: "Field", root: field, source: "extra" }]);
+    globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => real(f, ms === REFRESH_PAUSE_MS ? PAUSE : ms, ...rest)) as typeof setTimeout;
+    await save(gardenMap(), 3 * HOUR);
+  });
+  afterEach(() => void (globalThis.setTimeout = real));
+  /** Both as the server registers them, so with what they share there. */
+  function both() {
+    const { app, get } = serve({ pauseMs: undefined });
+    registerWikiFindNamesRoute(app);
+    return { map: async () => expect((await get()).status).toBe(200), type: async () => expect((await app.request(`${FIND_NAMES_PATH}?q=`)).status).toBe(200) };
+  }
+  const isRead = (of: string) => Date.now() - lastWikiIndex(of)!.scannedAt < HOUR;
+
+  test("typing in the box puts off the reading the map asked for, and both wikis are read when it stops", async () => {
+    await lastRead(2 * HOUR, [], field);
+    await lastRead(2 * HOUR);
+    const { map, type } = both();
+    await map();
+    await Bun.sleep(250);
+    await type();
+    await Bun.sleep(250);
+    expect(readings()).toBe(0);
+    await Bun.sleep(400);
+    expect([readings(), isRead(root), isRead(field)]).toEqual([2, true, true]);
+  });
+
+  test("a click on the map puts off the reading the box asked for, also when the map's own wiki is new", async () => {
+    await lastRead(2 * HOUR, [], field);
+    await lastRead(1000);
+    const { map, type } = both();
+    await type();
+    await Bun.sleep(250);
+    await map();
+    await Bun.sleep(250);
+    expect(readings()).toBe(0);
+    await Bun.sleep(400);
+    expect([readings(), isRead(field)]).toEqual([1, true]);
+  });
+
+  test("the map alone asks for its own wiki, and no other", async () => {
+    await lastRead(2 * HOUR, [], field);
+    await lastRead(2 * HOUR);
+    await both().map();
+    await Bun.sleep(700);
+    expect([readings(), isRead(root), isRead(field)]).toEqual([1, true, false]);
+  });
+});
+
 describe("a reading of the wiki that does not end", () => {
   const BOUND = 200;
   const real = globalThis.setTimeout;
@@ -217,6 +292,7 @@ describe("a reading of the wiki that does not end", () => {
     await save(withNew(), HOUR);
     await lastRead(2 * HOUR);
     disk.pages = all(withNew());
+    await write("sources/trees-01.md");
     const { get, card } = serve();
     const pages = async () => {
       const got = await late(get());
@@ -412,10 +488,6 @@ describe("whether the menu has the map", () => {
 });
 
 describe("a page's card", () => {
-  const write = async (rel: string, text: string) => {
-    await mkdir(path.dirname(path.join(root, rel)), { recursive: true });
-    await writeFile(path.join(root, rel), text);
-  };
   const slides = async (id: string) => {
     const dir = path.join(frames, "youtube", id);
     await mkdir(dir, { recursive: true });
@@ -474,6 +546,15 @@ describe("a page's card", () => {
   test("404 for a page on the map that has since been taken out of the lists", async () => {
     disk.pages = disk.pages.map((p) => (p.relPath === "sources/trees-02.md" ? { ...p, culled: true } : p));
     expect((await serve().card("sources/trees-02.md")).status).toBe(404);
+  });
+
+  test("404 for a page the old list still has and the disk has not; an empty page is a card with no text", async () => {
+    const { card } = serve();
+    expect((await card("sources/trees-02.md")).status).toBe(200);
+    await rm(path.join(root, "sources/trees-02.md"));
+    expect(await card("sources/trees-02.md")).toEqual({ status: 404, body: { error: "No page with that path is on the map." } as never });
+    await write("sources/trees-02.md", "");
+    expect(await card("sources/trees-02.md")).toEqual({ status: 200, body: { path: "sources/trees-02.md", first: "" } });
   });
 
   test("404 for a page on the map that is gone from the wiki", async () => {
