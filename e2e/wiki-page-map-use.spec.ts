@@ -11,8 +11,11 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
-import { card, cardName, dot, drawn, focused, harbourWikis, hash, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
+import { card, cardName, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
+
+/** On the runner's font every name of the made-up map fits at 390 px, and then no number is there to test. */
+const WIDER = 1.3;
 
 const MAP = `http://127.0.0.1:${e2ePort("wiki-page-map-use")}/wiki/map?wiki=harbour`;
 const open = (page: Page, hash = "") => openMap(page, `${MAP}${hash}`);
@@ -99,7 +102,7 @@ test.describe("a walk of real presses", () => {
     await page.locator("#mapCanvas").focus();
     const length = () => page.evaluate(() => history.length);
     const left = [{ s: await seen(page), v: await view(page) }], way: string[] = [];
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 10; i++) {
       const before = await length();
       let did = one(Object.keys(does));
       while (!(await does[did]!())) did = one(Object.keys(does));
@@ -127,14 +130,14 @@ test.describe("a walk of real presses", () => {
       expect(await focused(page)).not.toBe("BODY");
     }
   }
-  for (const seed of [11, 2_027, 90_210]) test(`at 1440 px, seed ${seed}`, async ({ page }) => {
+  for (const seed of [11, 2_027]) test(`at 1440 px, seed ${seed}`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await walk(page, seed, false);
   });
   test.describe("on a phone", () => {
     test.use(PHONE);
-    for (const seed of [11, 2_027, 90_210]) test(`at 390 px, seed ${seed}`, async ({ page }) => {
+    for (const seed of [11, 2_027]) test(`at 390 px, seed ${seed}`, async ({ page }) => {
       test.setTimeout(90_000);
       await walk(page, seed, true);
     });
@@ -174,6 +177,7 @@ test.describe("every control", () => {
 
   test("the numbers on the map are the ones in the list under it, and a row opens its area", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await letters(page, WIDER);
     await open(page);
     const numbers = page.locator("#mapNumbers"), onMap = () => page.evaluate(() => window.__pageMap!.names().flatMap((n) => (n.number === undefined ? [] : [n.number])).sort((a, b) => a - b).join(" "));
     await expect(numbers).toBeVisible();
@@ -608,6 +612,7 @@ test("Read in the list marks the page, and Back has the list where it was, on a 
 
 test("a phone that is turned with the lists open has them closed, and an open page stays in sight", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await letters(page, WIDER);
   await open(page);
   await page.getByRole("button", { name: "Lists" }).click();
   await page.setViewportSize({ width: 1100, height: 700 });

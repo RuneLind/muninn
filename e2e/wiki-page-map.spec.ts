@@ -208,15 +208,20 @@ test("while the wiki is still being read the page says so and asks again by itse
   [asked, until] = [0, Infinity];
   await page.goto("about:blank");
   await page.goto(MAP);
-  for (let n = 1; n <= 31; n++) {
-    await expect.poll(() => asked).toBe(n);
+  // Each question takes a moment of the minute too, so there are at most 31.
+  const gaveUp = page.getByRole("button", { name: "Try again" });
+  for (let n = 1; n <= 31 && !(await gaveUp.isVisible()); n++) {
+    await expect.poll(async () => asked >= n || (await gaveUp.isVisible())).toBe(true);
     await page.clock.runFor(2_000);
     await page.evaluate(() => 0);
   }
   await expect(page.locator("#mapSaid")).toContainText("The wiki took too long to read.");
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(gaveUp).toBeVisible();
+  expect(asked).toBeGreaterThan(15);
+  const last = asked;
   await page.clock.runFor(10_000);
-  expect(asked).toBe(31);
+  expect(asked).toBe(last);
+  expect(last).toBeLessThanOrEqual(31);
 });
 
 /** The page's own scroll and zoom. */

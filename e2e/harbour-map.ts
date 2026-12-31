@@ -63,6 +63,11 @@ export const openMap = async (page: Page, url: string) => {
 };
 export const card = (page: Page) => page.locator("#mapCard");
 export const cardName = (page: Page) => card(page).locator("h2");
+/** Letters this much wider than the system's, before the page opens: whether an area has its name or its number is then no matter of the machine's font. */
+export const letters = (page: Page, times: number) => page.addInitScript((times) => {
+  const real = CanvasRenderingContext2D.prototype.measureText;
+  CanvasRenderingContext2D.prototype.measureText = function (text) { return { width: real.call(this, text).width * times } as TextMetrics; };
+}, times);
 export const view = (page: Page) => page.evaluate(() => window.__pageMap!.view());
 export const hash = (page: Page) => page.evaluate(() => new URLSearchParams(location.hash.slice(1)).toString());
 /** What has the focus, by the page's own name for it. */
