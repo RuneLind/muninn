@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { findFreeTokens, freeText, hasFindFilters, parseFindQuery, rankFind } from "./wiki-find.ts";
+import { findFreeTokens, freeText, hasFindFilters, parseFindQuery, drawnResult, rankFind } from "./wiki-find.ts";
 import {
   FIND_EVERY_FILTERED_NOTE,
   everywhereHref,
@@ -16,7 +16,7 @@ import {
   findDegradeNote,
   findEverywhereHtml,
   findListHtml,
-  findReasonChipsHtml,
+  findSideHtml,
   localReasons,
   markedSnippetHtml,
 } from "./wiki-find-view.ts";
@@ -44,26 +44,17 @@ function response(results: FindEverywhereResult[], over: Partial<FindEverywhereR
   };
 }
 
-describe("findReasonChipsHtml", () => {
-  test("one chip per leg, the session chip carrying its short id, rank and title", () => {
-    const html = findReasonChipsHtml(
-      row({
-        head: true,
-        legs: {
-          text: { rank: 3 },
-          huginn: { rank: 1, snippet: 'a "quoted" <b>' },
-          sessions: [{ id: SID, rank: 2, title: "Find <the> page", snippet: { text: "", marks: [] } }],
-        },
-      }),
-    );
-    expect(html).toContain(">leg #1<");
-    expect(html).toContain(">text #3<");
-    expect(html).toContain(">huginn #1<");
-    expect(html).toContain(">session abcdef12 #2<");
-    expect(html).toContain('title="Session: Find &lt;the&gt; page"');
-    expect(html).toContain("&quot;quoted&quot; &lt;b&gt;");
-    expect(html).not.toContain("<b>");
-  });
+test("the panel says in words which session led to the page, and no leg's name", () => {
+  const found = row({ head: true, legs: { text: { rank: 3 }, sessions: [{ id: SID, rank: 2, title: "Find <the> page", snippet: { text: "", marks: [] } }] } });
+  const html = findSideHtml({ page: { title: "A", type: "plan", relPath: "a.md" }, terms: [], found, inSeries: null });
+  expect(html).toContain("from the session «Find &lt;the&gt; page»");
+  expect(/leg|huginn|abcdef12|#\d/.test(html)).toBe(false);
+});
+
+test("an answer gives each tab its own pages", () => {
+  const data = response([row({ type: "plan", relPath: "p.md" }), row({ type: "concept", relPath: "c.md" })]);
+  const at = (tab: "all" | "pages" | "plans") => everywhereRows(data, new Set(), tab).map((r) => r.relPath);
+  expect([at("all"), at("pages"), at("plans")]).toEqual([["p.md", "c.md"], ["c.md"], ["p.md"]]);
 });
 
 describe("markedSnippetHtml", () => {
@@ -77,16 +68,16 @@ describe("markedSnippetHtml", () => {
 test("a page of another wiki has the built-in English word for its type on every wiki; this wiki's own rows have the wiki's word", () => {
   const page = globalThis as { __WIKI_LANGUAGE__?: string; __WIKI_TYPE_LABELS__?: Record<string, string> };
   const own = { relPath: "a.md", title: "A", name: "a", type: "concept", tags: [], aliases: [] } as unknown as WikiListing;
-  const types = (html: string) => [...html.matchAll(/wiki-find-type">([^<]*)</g)].map((m) => m[1]);
+  const types = (html: string) => [...html.matchAll(/wiki-find-type [a-z]+">([^<]*)</g)].map((m) => m[1]);
   const every = () => types(findEverywhereHtml({ kind: "done", data: response([]) }, [row({ type: "concept" }), row({ type: "report" }), row({ type: "zq" })], 0, 0));
-  const local = () => types(findListHtml(rankFind([own], "a", { now: 0 }), "a", 0, (p) => p.relPath, () => undefined));
+  const local = () => types(findListHtml(drawnResult(rankFind([own], "a", { now: 0 }), 0, () => ({})), "a", 0, (p) => p.relPath));
   try {
     page.__WIKI_LANGUAGE__ = "no";
-    expect([every(), local()]).toEqual([["concept", "report", "zq"], ["begrep"]]);
+    expect([every(), local()]).toEqual([["Concept", "Report", "Zq"], ["Begrep"]]);
     page.__WIKI_TYPE_LABELS__ = { concept: "Zqideer" };
-    expect([every(), local()]).toEqual([["concept", "report", "zq"], ["Zqideer"]]);
+    expect([every(), local()]).toEqual([["Concept", "Report", "Zq"], ["Zqideer"]]);
     page.__WIKI_LANGUAGE__ = "en";
-    expect([every(), local()]).toEqual([["concept", "report", "zq"], ["concept"]]);
+    expect([every(), local()]).toEqual([["Concept", "Report", "Zq"], ["Concept"]]);
   } finally {
     delete page.__WIKI_LANGUAGE__;
     delete page.__WIKI_TYPE_LABELS__;

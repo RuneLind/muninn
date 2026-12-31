@@ -148,8 +148,8 @@ test.afterAll(async () => {
 const palette = (page: Page) => page.locator("#wikiFind");
 const input = (page: Page) => page.locator("#wikiFindInput");
 // Local rows only: the Everywhere section below them is `wiki-find-everywhere.spec.ts`.
-const rows = (page: Page) => page.locator("#wikiFindList .wiki-find-row:not(.wiki-find-every-row)");
-/** Rows in the full band — every free word hit, no `partial m/n` pill. */
+const rows = (page: Page) => page.locator(".wiki-find-names .wiki-find-row");
+/** Rows in the full band — every free word hit, nothing it is without. */
 const fullRows = (page: Page) => rows(page).filter({ hasNot: page.locator(".wiki-find-partial") });
 
 /** "ledger notes": the two full matches, then `ledger-totals` as a partial row. */

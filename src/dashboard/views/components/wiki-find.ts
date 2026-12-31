@@ -378,6 +378,13 @@ export function findNeed(n: number): number {
 /** A page with the name of its wiki: only the server's list of all the wikis has it. */
 export type FindPage = WikiListing & { wiki?: string };
 
+/** Where the box looks: everywhere, in the pages that are no plans, in the plans, or in muninn's own pages. */
+export type FindTab = "all" | "pages" | "plans" | "own";
+export const FIND_TABS: readonly FindTab[] = ["all", "pages", "plans", "own"];
+export const inFindTab = (type: string, tab: FindTab = "all"): boolean => tab === "all" || (tab !== "own" && (type === "plan") === (tab === "plans"));
+
+const seriesToken = (match: string): string => (/\s/.test(match) ? `series:"${match}"` : `series:${match}`);
+
 export interface FindRow {
   page: FindPage;
   score: number;
@@ -438,6 +445,8 @@ export interface RankOptions {
   limit?: number;
   /** The wiki whose pages get {@link FIND_OPEN_WIKI_BONUS}, by `FindPage.wiki`. */
   openWiki?: string;
+  /** Only the pages of this tab. */
+  tab?: FindTab;
 }
 
 interface TextHit {
@@ -535,7 +544,7 @@ export function rankFind(pages: readonly FindPage[], raw: string, opts: RankOpti
   let pool = 0;
   const candidates: FindRow[] = [];
   for (const p of pages) {
-    if (!inFindPool(p, q.retired)) continue;
+    if (!inFindPool(p, q.retired) || !inFindTab(p.type, opts.tab)) continue;
     // Two instants (D22): the RANK reads the Worked-on sort instant — find what
     // you worked on — while `age:` reads the shown one, the page's literal age.
     const ms = workedSortMs(p, opts.now);
@@ -605,7 +614,7 @@ export function rankFind(pages: readonly FindPage[], raw: string, opts: RankOpti
       label: t.label,
       count: t.full + (t.full < PARTIAL_BAND_MAX_FULL ? Math.min(t.partial, PARTIAL_BAND_MAX) : 0),
       full: t.full,
-      token: /\s/.test(match) ? `series:"${match}"` : `series:${match}`,
+      token: seriesToken(match),
     });
   }
 
@@ -701,22 +710,105 @@ export function highlightFind(text: string, terms: readonly string[]): string {
   return out + escHtml(text.slice(at));
 }
 
-// ── The names from all the wikis (`GET /api/wiki/find-names`) ────────────
+// ── What the box draws ───────────────────────────────────────────────────
 
-/** What a row draws of its page. The whole listing row is several times as large. */
-export type DrawnPage = Pick<WikiListing, "title" | "displayTitle" | "type" | "relPath" | "parent" | "pairedBy" | "culled"> & {
+/** What a row and the panel beside the rows tell about a page. The whole listing row is several times as large. */
+export interface DrawnPage {
+  title: string;
+  displayTitle?: string;
+  type: string;
+  relPath: string;
   wiki?: string;
-  /** The title of the page that replaced this one: outside the reader the browser has no list to look it up in. */
-  parentTitle?: string;
-};
+  /** Its summary, or its first line, cut. */
+  about?: string;
+  aliases?: string[];
+  tags?: string[];
+  status?: string;
+  note?: string;
+  day?: { ms: number; kind: "saved" | "worked" | "updated" | "added" };
+  links?: number;
+  /** Its series by name, and the filter that keeps only that. */
+  series?: { label: string; token: string };
+  /** Steps on it that wait for the owner. */
+  waits?: number;
+  culled?: boolean;
+  /** The title of the page that replaced this one. */
+  replacedBy?: string;
+}
 export type DrawnRow = Pick<FindRow, "matched" | "terms" | "partial"> & { page: DrawnPage };
 /** What the box draws, from the reader's own ranking or from the server's. */
 export interface DrawnResult {
-  groups: { seriesKey: string; seriesLabel: string; rows: DrawnRow[] }[];
-  chips: FindChip[];
+  groups: { rows: DrawnRow[] }[];
+  chips: Pick<FindChip, "token" | "count">[];
   total: number;
   terms: string[];
 }
+
+export const FIND_ABOUT_MAX = 240;
+const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, "")}…`);
+
+/** `next` is the page that replaced this one, when the caller knows it. */
+export function drawnPage(p: FindPage & { desc?: string }, now: number, seriesLabel: string, next?: { title: string; displayTitle?: string }): DrawnPage {
+  const about = p.description || p.desc;
+  const saved = p.type === "source" ? pageDateSignal(p, "added", now) : null;
+  const day = saved ?? pageDateSignal(p, "worked", now);
+  const series = seriesKeyOf(p);
+  const old = p.pairedBy === "superseded" && p.parent;
+  // Many pages have their own title among their other names.
+  const name = foldText(displayTitleOf(p)), aliases = p.aliases.filter((a) => foldText(a) !== name);
+  return {
+    title: p.title,
+    displayTitle: p.displayTitle,
+    type: p.type,
+    relPath: p.relPath,
+    wiki: p.wiki,
+    about: about ? cut(about, FIND_ABOUT_MAX) : undefined,
+    aliases: aliases.length ? aliases.slice(0, 6) : undefined,
+    tags: p.tags.length ? p.tags : undefined,
+    status: p.plan_status,
+    note: p.status_note ? cut(p.status_note, FIND_ABOUT_MAX) : undefined,
+    day: day ? { ms: day.ms, kind: saved ? "saved" : day.kind } : undefined,
+    links: p.backlinkCount || undefined,
+    series: series ? { label: seriesLabel || series, token: seriesToken(seriesMatchKey(series)) } : undefined,
+    waits: p.movesYou || undefined,
+    culled: p.culled,
+    replacedBy: old ? (next ? displayTitleOf(next) : p.parent) : undefined,
+  };
+}
+
+/** A ranking as the box draws it. `more` adds what the ranked page lacks, and finds the page that replaced it. */
+export function drawnResult(r: FindResult, now: number, more: (p: FindPage) => { page?: Partial<FindPage> & { desc?: string }; next?: { title: string; displayTitle?: string } }): DrawnResult {
+  return {
+    groups: r.groups.map((g) => ({
+      rows: g.rows.map((row) => {
+        const { page, next } = more(row.page);
+        return { page: drawnPage(page ? { ...row.page, ...page } : row.page, now, row.seriesLabel, next), matched: row.matched, terms: row.terms, partial: row.partial };
+      }),
+    })),
+    chips: r.chips.map(({ token, count }) => ({ token, count })),
+    total: r.total,
+    terms: r.terms,
+  };
+}
+
+/** Does `text` hold the word, as the ranking reads it? */
+export function findSays(text: string | undefined, word: string): boolean {
+  if (!text) return false;
+  const t = foldText(text);
+  return /^\d+$/.test(word) ? hasWholeNumber(t, word) : t.includes(word);
+}
+
+/** The piece of a long text where the first of the words stands. */
+export function findPiece(text: string, words: readonly string[], max = 90): string {
+  let folded = "";
+  const from: number[] = [];
+  for (let i = 0; i < text.length; i++) for (const c of foldText(text[i]!)) { folded += c; from.push(i); }
+  const at = Math.min(...words.map((w) => folded.indexOf(w)).filter((n) => n >= 0).map((n) => from[n]!));
+  const start = Number.isFinite(at) && at > 30 ? at - 30 : 0;
+  return `${start ? "…" : ""}${text.slice(start, start + max)}${start + max < text.length ? "…" : ""}`;
+}
+
+// ── The names from all the wikis (`GET /api/wiki/find-names`) ────────────
 
 /** How new the server's lists of pages are. */
 export interface FindLists {
@@ -741,6 +833,8 @@ export interface OwnPage {
   href: string;
   label: string;
   also?: readonly string[];
+  /** What it is for, in a few words. */
+  what?: string;
 }
 
 /** How many of muninn's own pages stand above the wiki pages. */
@@ -748,12 +842,12 @@ export const OWN_PAGES_MAX = 4;
 
 /** The pages whose name begins with what is typed: by their names in the menu first. Another name counts from the
  *  third letter, or whole. */
-export function ownPagesFor(typed: string, pages: readonly OwnPage[]): OwnPage[] {
+export function ownPagesFor(typed: string, pages: readonly OwnPage[], max = OWN_PAGES_MAX): OwnPage[] {
   const q = foldText(typed.trim().replace(/\s+/g, " "));
   if (!q) return [];
   const named = pages.filter((p) => foldText(p.label).startsWith(q));
   const also = pages.filter((p) => !named.includes(p) && p.also?.map(foldText).some((n) => n === q || (q.length > 2 && n.startsWith(q))));
-  return [...named, ...also].slice(0, OWN_PAGES_MAX);
+  return [...named, ...also].slice(0, max);
 }
 
 /** The pages for a box opened at `pathname`: without the page one is on, and with «Wiki» going to the wiki opened last,
@@ -764,12 +858,41 @@ export function ownPagesOn(pages: readonly OwnPage[], pathname: string, lastWiki
     .map((p) => (p.href === READER_PATH && lastWiki ? { ...p, href: `${READER_PATH}?wiki=${encodeURIComponent(lastWiki)}` } : p));
 }
 
+// ── What was opened last from the box ─────────────────────────────────────
+
+/** The box's own memory, in this browser. */
+export const FIND_LAST_KEY = "muninn.find.last.v1";
+export const FIND_LAST_MAX = 7;
+export type FindLast = { page: DrawnPage & { wiki: string } } | { own: OwnPage };
+
+const lastKey = (x: FindLast): string => ("own" in x ? x.own.href : `${x.page.wiki}\u0000${x.page.relPath}`);
+
+/** What the browser kept, without anything that is not a row: another version may have written it. */
+export function parseFindLast(raw: string | null): FindLast[] {
+  let all: unknown;
+  try {
+    all = JSON.parse(raw ?? "[]");
+  } catch {
+    return [];
+  }
+  const text = (v: unknown): v is string => typeof v === "string" && v !== "";
+  return (Array.isArray(all) ? all : []).filter((x): x is FindLast => {
+    const { page, own } = (x ?? {}) as { page?: Record<string, unknown>; own?: Record<string, unknown> };
+    if (own) return text(own.label) && text(own.href) && /^\/(?!\/)/.test(own.href);
+    return !!page && text(page.title) && text(page.type) && text(page.relPath) && typeof page.wiki === "string";
+  }).slice(0, FIND_LAST_MAX);
+}
+
+export const withFindLast = (all: readonly FindLast[], x: FindLast): FindLast[] => [x, ...all.filter((o) => lastKey(o) !== lastKey(x))].slice(0, FIND_LAST_MAX);
+
 // ── The query log ────────────────────────────────────────────────────────
 
 /** What a palette session opened, as the query log names it: a wiki page, or one of muninn's own by its address. */
 export type FindLogOpened =
   | { section: "local" | "everywhere"; wiki: string; relPath: string; rank: number }
-  | { section: "page"; href: string; rank: number };
+  | { section: "last"; wiki: string; relPath: string; rank: number }
+  /** One of muninn's own pages, or a shortcut to a place on one. */
+  | { section: "page" | "go"; href: string; rank: number };
 
 export interface FindLogBody {
   wiki: string;
@@ -787,7 +910,7 @@ export const READER_PATH = "/wiki";
 
 /**
  * The body `POST /api/wiki/find-log` gets for one palette event, or `null`
- * when nothing is typed, or one letter and nothing opened. `typed` is the box,
+ * when nothing is opened and less than two letters are typed. `typed` is the box,
  * `shown` the text the rows on screen were ranked for. Outside the reader
  * `wiki` is the wiki opened last, and may be empty. Nothing is deduped or
  * judged here: the file's reader groups lines by `session`.
@@ -799,6 +922,6 @@ export function findLogBody(
   s: { wiki: string; page: string; session: string; local: number; everywhere: number | null },
 ): FindLogBody | null {
   const q = typed.trim().slice(0, 200);
-  if (q.length < (opened ? 1 : 2) || (!s.wiki && s.page === READER_PATH)) return null;
+  if ((!opened && q.length < 2) || (!s.wiki && s.page === READER_PATH)) return null;
   return { wiki: s.wiki, page: s.page, session: s.session, q, shown: shown.trim().slice(0, 200), opened, rows: { local: s.local, everywhere: s.everywhere } };
 }

@@ -35,8 +35,8 @@ const NAMES = "**/api/wiki/find-names?*";
 const md = (title: string, ...fm: string[]) => ["---", `title: ${title}`, SETTLED_CREATED_LINE, ...fm, "---", "", "x", ""].join("\n");
 /** «harbour» stands in both, at the same path: only the wiki tells the two apart. */
 const WIKIS: Record<string, [string, string][]> = {
-  "box-north": [["plans/harbour.mdx", md("Harbour plan of the north")], ["plans/2026-01-02-old-lantern.mdx", md("A light at night")], ["index.md", md("North")]],
-  "box-south": [["plans/harbour.mdx", md("Harbour plan of the south")], ["plans/orchard.mdx", md("Orchard count")], ["plans/meadow.mdx", md("Meadow notes")]],
+  "box-north": [[".wiki-reader.json", '{"typeMap":{"plans":"plan"}}'], ["plans/harbour.mdx", md("Harbour plan of the north")], ["plans/2026-01-02-old-lantern.mdx", md("A light at night")], ["index.md", md("North")], ["notes/meadow-gate.md", md("Meadow gate")]],
+  "box-south": [[".wiki-reader.json", '{"typeMap":{"plans":"plan"}}'], ["plans/harbour.mdx", md("Harbour plan of the south")], ["plans/orchard.mdx", md("Orchard count")], ["plans/meadow.mdx", md("Meadow notes")]],
 };
 const roots: Record<string, string> = {};
 const temp: string[] = [];
@@ -532,7 +532,7 @@ test("no answer: the box says so, an Enter is dropped, and muninn's own pages ar
   await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer");
   expect(page.url()).toBe(`${BASE}/traces`);
   await field(page).fill("slid");
-  await expect(rows(page)).toHaveText([/Slides/]);
+  await expect(rows(page)).toHaveText([/Slides/, /Search the texts for «slid»/]);
   await page.unroute("**/api/wiki/find-*");
   await field(page).fill("orchard");
   await expect(names(page)).toHaveCount(1);
@@ -622,31 +622,144 @@ test("while the server reads the wikis the box asks again by itself, keeps the c
   expect(asked).toEqual(["typed", ...Array(FIND_AGAIN_MAX).fill("again")]);
 });
 
-const inBox = (page: Page) => page.evaluate(() => { const n = document.activeElement!; return n.closest("#wikiFind") ? n.getAttribute("data-find-chip") ?? n.getAttribute("data-relpath") ?? n.id : n.tagName; });
+const inBox = (page: Page) => page.evaluate(() => { const n = document.activeElement!; return n.closest("#wikiFind") ? n.getAttribute("data-find-chip") ?? n.getAttribute("data-find-tab") ?? n.getAttribute("data-relpath") ?? n.id : n.tagName; });
 
-test("rows that come by themselves leave the focus on the filter it was on, and in the field when that is gone", async ({ page }) => {
+test("rows that come by themselves, and another chosen row, leave the focus on the panel's filter, and in the field when that is gone", async ({ page }) => {
   await page.clock.install();
   await open(page, "/traces");
-  let chips = ["a", "b", "c"].map((n) => ({ token: `series:${n}`, label: n, count: 2 }));
+  let series: string | undefined = "b";
   await page.route(NAMES, async (r) => {
     const body = (await (await r.fetch()).json()) as FindNamesResponse;
-    await r.fulfill({ json: { ...body, chips, lists: { ...body.lists, reading: true } } });
+    for (const row of body.groups.flatMap((g) => g.rows)) row.page.series = series ? { label: series, token: `series:${series}` } : undefined;
+    await r.fulfill({ json: { ...body, lists: { ...body.lists, reading: true } } });
   });
   const again = async (ms: number) => { const answer = page.waitForResponse(/again=1/); await page.clock.runFor(ms); await answer; };
   await press(page);
   await field(page).fill("harbour");
   await page.clock.runFor(200);
   await page.locator('[data-find-chip="series:b"]').focus();
-  chips = chips.slice(1);
   await again(FIND_AGAIN_FIRST_MS + 100);
-  await expect(page.locator("[data-find-chip]")).toHaveCount(2);
   expect(await inBox(page)).toBe("series:b");
-  chips = chips.slice(1);
+  const heading = page.locator("#wikiFindSide .wiki-find-side-top"), was = await heading.textContent();
+  await names(page).nth(0).hover();
+  await names(page).nth(1).hover();
+  await expect(heading).not.toHaveText(was!);
+  expect(await inBox(page)).toBe("series:b");
+  series = undefined;
   await again(FIND_AGAIN_MS + 100);
-  await expect(page.locator("[data-find-chip]")).toHaveCount(1);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(0);
   expect(await inBox(page)).toBe("wikiFindInput");
   await page.keyboard.press("Escape");
   await expect(box(page)).toHaveCount(0);
+});
+
+const tab = (page: Page) => page.locator('[data-find-tab][aria-pressed="true"]');
+const side = (page: Page) => page.locator("#wikiFindSide");
+
+test("Tab goes through the tabs, each with its own pages, then to the buttons, and back to the field at the first; Shift+Tab goes the other way", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  await field(page).fill("meadow");
+  await expect(names(page)).toHaveCount(2);
+  const at = async () => [await tab(page).textContent(), await inBox(page)];
+  const seen: unknown[] = [];
+  for (const count of [1, 1, 0]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(count);
+    seen.push(await at(), await names(page).locator(".wiki-find-title").allTextContents());
+  }
+  expect(seen).toEqual([["Wiki pages", "wikiFindInput"], ["Meadow gate"], ["Plans", "wikiFindInput"], ["Meadow notes"], ["Muninn", "wikiFindInput"], []]);
+  await page.keyboard.press("Tab");
+  expect(await at()).toEqual(["Muninn", "wikiFindRead"]);
+  await page.keyboard.press("Tab");
+  expect(await at()).toEqual(["All", "wikiFindInput"]);
+  await expect(names(page)).toHaveCount(2);
+  await page.keyboard.press("Shift+Tab");
+  expect(await at()).toEqual(["All", "wikiFindRead"]);
+  // A letter goes to the field from there.
+  await page.keyboard.type("x");
+  await expect(field(page)).toHaveValue("meadowx");
+  await page.keyboard.press("Backspace");
+  await page.locator('[data-find-tab="own"]').click();
+  expect(await at()).toEqual(["Muninn", "wikiFindInput"]);
+  await field(page).fill("");
+  await expect(rows(page).first()).toContainText("Dashboard");
+  expect(await rows(page).count()).toBeGreaterThan(10);
+  await page.keyboard.press("Shift+Tab");
+  expect(await at()).toEqual(["Plans", "wikiFindInput"]);
+});
+
+test("the panel tells about the chosen row, by the arrows and by the mouse, and a mouse that lies still chooses nothing", async ({ page }) => {
+  await open(page, "/traces", "box-south");
+  await page.mouse.move(500, 260);
+  await press(page);
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveCount(2);
+  await expect(side(page).locator("h3")).toHaveText("Harbour plan of the south");
+  await expect(side(page)).toContainText("box-south");
+  await expect(side(page).locator("p")).toHaveText("x");
+  await page.keyboard.press("ArrowDown");
+  await expect(side(page).locator("h3")).toHaveText("Harbour plan of the north");
+  await names(page).nth(1).hover();
+  await names(page).nth(0).hover();
+  await expect(side(page).locator("h3")).toHaveText("Harbour plan of the south");
+  await expect(names(page).nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(field(page)).toBeFocused();
+});
+
+test("an empty box shows what was opened last and where one can go; Enter goes back there, and the log has it", async ({ page }) => {
+  await open(page, "/traces", "box-south");
+  await press(page);
+  // This server's front page is the old dashboard, so there is no «Today so far».
+  const go = ["Drafts that wait for a yes or no", "What waits for you in box-south", "The latest chat"];
+  await expect(rows(page).locator(".wiki-find-title")).toHaveText(go);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toHaveText("Orchard count");
+  // The page one is on is not a place to go back to.
+  await press(page);
+  await expect(page.locator(".wiki-find-go-row").first()).toBeVisible();
+  await expect(rows(page).first()).toHaveClass(/wiki-find-go-row/);
+  await page.keyboard.press("Escape");
+  await page.goto(`${BASE}/graph`);
+  await press(page);
+  await expect(rows(page).first()).toContainText("Orchard count");
+  await expect(side(page).locator("h3")).toHaveText("Orchard count");
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toHaveText("Orchard count");
+  await expect.poll(async () => { const l = (await logged()).at(-1)!; return [l.q, l.page, l.opened]; }).toEqual(["", "/graph", { section: "last", wiki: "box-south", relPath: "plans/orchard.mdx", rank: 0 }]);
+});
+
+test("with no page of that name Enter searches the texts, but not while something is still being looked for", async ({ page }) => {
+  await open(page, "/traces");
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  await page.route("**/api/wiki/find-everywhere?*", async (r) => { await held; await r.continue().catch(() => {}); });
+  await press(page);
+  await field(page).fill("zqzq & co");
+  await expect(page.locator(".wiki-find-names")).toContainText("No ");
+  await expect(rows(page)).toHaveText([/Search the texts for «zqzq & co»/]);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  go();
+  await expect(page.locator("#wikiFindEvery")).not.toContainText("Searching");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${BASE}/search?q=zqzq%20%26%20co`);
+  await expect.poll(async () => (await logged()).at(-1)!.opened).toEqual({ section: "go", href: "/search", rank: 0 });
+});
+
+test("in the reader the panel gets the page's first line, which its list has not, and only for the row the choice rests on", async ({ page }) => {
+  const asked: (string | null)[] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname === "/api/wiki/find-card") asked.push(u.searchParams.get("relPath")); });
+  await open(page, "/wiki?wiki=box-south&relPath=plans%2Forchard.mdx");
+  await expect(title(page)).toHaveText("Orchard count");
+  await press(page);
+  await field(page).fill("harbour");
+  await expect(side(page).locator("p")).toHaveText("x");
+  expect(asked).toEqual(["plans/harbour.mdx"]);
 });
 
 test("the answer comes while a row for the letters before has the focus: the row keeps it, or the field gets it", async ({ page }) => {
@@ -832,6 +945,7 @@ test("on a phone the button opens a box that fills the screen, with a way out an
   await page.locator("#navFind").tap();
   await field(page).fill("harbour");
   await expect(names(page)).toHaveCount(2);
+  await expect(side(page)).toBeHidden();
   const m = await page.evaluate(() => {
     const r = (s: string) => document.querySelector(s)!.getBoundingClientRect(), b = r("#wikiFind");
     return { box: [b.left, b.top, b.width, b.height], letters: getComputedStyle(document.getElementById("wikiFindInput")!).fontSize, row: r(".wiki-find-names .wiki-find-row").height >= 44, close: [r(".wiki-find-close").width >= 44, r(".wiki-find-close").height >= 44], read: r("#wikiFindRead").height >= 44 };
