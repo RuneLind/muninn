@@ -731,10 +731,185 @@ test("back from muninn's own pages: names that failed are asked for again, and l
   await read;
   hold = new Promise((f) => (go = f));
   await to("all");
-  // The rows from before, faint until the answer comes; never «No pages match.» for a word that has two.
-  await expect(page.locator(".wiki-find-names.waiting .wiki-find-row")).toHaveCount(2);
-  go();
+  // The rows are those of the same word still, at once.
   await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+  go();
+});
+
+/** What the box asks the server for its names and lists, in order, with the lists as `lists` says and an answer that `held` or `fail` stops. */
+async function watchNames(page: Page) {
+  const w = { asked: [] as string[], lists: {} as Partial<FindNamesResponse["lists"]>, fail: false, held: null as Promise<void> | null };
+  await page.route(NAMES, async (r) => {
+    const q = new URL(r.request().url()).searchParams, { lists, fail, held } = w;
+    w.asked.push([q.get("tab") ?? "all", q.get("q"), q.has("read") ? "read" : q.has("again") ? "again" : ""].join("|"));
+    await held;
+    if (fail) return r.fulfill({ status: 500, body: "" }).catch(() => {});
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, lists: { ...body.lists, ...lists } } }).catch(() => {});
+  });
+  return w;
+}
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+const toTab = (page: Page, t: string) => page.locator(`[data-find-tab="${t}"]`).click();
+
+test("lists read again among muninn's own pages: the names one left stay, are asked for anew when the lists became newer, and stay when the read fails", async ({ page }) => {
+  const w = await watchNames(page);
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("meadow");
+  await expect(names(page)).toHaveCount(2);
+  const read = async () => { await toTab(page, "own"); w.asked.length = 0; await page.locator("#wikiFindRead").click(); await expect.poll(() => w.asked).toEqual(["own|meadow|read"]); };
+  w.fail = true;
+  await read();
+  await expect(page.locator("#wikiFindLists")).toContainText("Muninn does not answer.");
+  await toTab(page, "all");
+  await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+  await page.waitForTimeout(200);
+  expect(w.asked).toEqual(["own|meadow|read"]);
+  Object.assign(w, { fail: false, lists: { at: Date.now() + 60_000 } });
+  await read();
+  await expect(page.locator("#wikiFindLists")).not.toContainText("Muninn does not answer.");
+  await toTab(page, "all");
+  await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+  await expect.poll(() => w.asked).toEqual(["own|meadow|read", "all|meadow|again"]);
+});
+
+test("the same question again without an answer leaves the rows and what the foot says", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  w.lists = { reading: true };
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("meadow");
+  await expect(names(page)).toHaveCount(2);
+  w.fail = true;
+  w.asked.length = 0;
+  await page.locator("#wikiFindRead").click();
+  for (const count of [1, 2]) {
+    await expect.poll(() => w.asked.length).toBe(count);
+    await page.waitForTimeout(100);
+    await expect(page.locator("#wikiFindLists")).toContainText("Muninn does not answer.");
+    await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+    if (count === 1) await page.clock.runFor(FIND_AGAIN_MS + 100);
+  }
+});
+
+test("Enter on the search of the texts, alone in the list: not while a wiki is read, but when the box has stopped asking, and after an arrow when muninn does not answer", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  const texts = `${BASE}/search?q=zqzq`;
+  await page.route("**/search?q=*", (r) => r.fulfill({ contentType: "text/html", body: "the texts" }));
+  const start = async () => { await open(page, "/traces"); await press(page); await expect(page.locator("#wikiFindRead")).toBeVisible(); };
+  w.lists = { loading: ["box-north"] };
+  await start();
+  await field(page).fill("zqzq");
+  await page.clock.runFor(400);
+  await expect(page.locator(".wiki-find-names")).toContainText("No ");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  for (let i = 0; i < FIND_AGAIN_MAX + 1; i++) { await page.clock.runFor(FIND_AGAIN_FIRST_MS); await page.waitForTimeout(80); }
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(texts);
+  w.lists = {};
+  await start();
+  w.fail = true;
+  await field(page).fill("zqzq");
+  await page.clock.runFor(400);
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  // An arrow pressed for other words says nothing about these.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("q");
+  await page.clock.runFor(400);
+  await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("Muninn does not answer.");
+  await page.waitForTimeout(100);
+  const before = w.asked.length;
+  await page.keyboard.press("Enter");
+  await expect.poll(() => w.asked.length).toBe(before + 1);
+  await page.waitForTimeout(150);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(texts);
+});
+
+test("rows of other words say so in the log: words typed among muninn's own pages are not theirs", async ({ page }) => {
+  const w = await watchNames(page);
+  let log: { q: string; shown: string } | null = null;
+  await page.route("**/api/wiki/find-log", (r) => { log = r.request().postDataJSON(); return r.fulfill({ json: {} }); });
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("meadow");
+  await expect(names(page)).toHaveCount(2);
+  await toTab(page, "own");
+  await field(page).fill("harbour");
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => w.asked.at(-1)).toBe("own|harbour|read");
+  let go = () => {};
+  w.held = new Promise((f) => (go = f));
+  await toTab(page, "all");
+  await page.locator(".wiki-find-names.waiting .wiki-find-row").first().click({ modifiers: ["ControlOrMeta"] });
+  await expect.poll(() => log && [log.q, log.shown]).toEqual(["harbour", "meadow"]);
+  go();
+});
+
+test("a «Read them again» that a letter or a tab stops is asked about; no lists yet is one question for a run of letters; after a failure an empty box asks nothing", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  for (const stop of [async () => { await page.keyboard.press("x"); await page.keyboard.press("Backspace"); }, () => toTab(page, "plans"), () => toTab(page, "own"), () => page.keyboard.press("x")]) {
+    w.asked.length = 0;
+    w.held = new Promise(() => {});
+    await page.locator("#wikiFindRead").click();
+    await expect.poll(() => w.asked.length).toBe(1);
+    w.held = null;
+    await field(page).focus();
+    await stop();
+    await expect.poll(() => w.asked.at(-1), String(stop)).toMatch(/again$/);
+    await page.clock.runFor(1000);
+  }
+  // Failed for a word: an empty box and muninn's own pages have nothing to ask it again for.
+  await toTab(page, "all");
+  w.fail = true;
+  await field(page).fill("meadow");
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  w.asked.length = 0;
+  await toTab(page, "own");
+  await field(page).fill("");
+  await toTab(page, "all");
+  await page.clock.runFor(1000);
+  expect(w.asked).toEqual([]);
+  // A new box with no lists.
+  await page.keyboard.press("Escape");
+  await press(page);
+  await toTab(page, "own");
+  await expect.poll(() => w.asked.at(-1)).toBe("own||again");
+  w.asked.length = 0;
+  await page.keyboard.type("dashboard");
+  await page.clock.runFor(1000);
+  await expect.poll(() => w.asked.at(-1)).toBe("own|dashboard|again");
+  expect(w.asked.length).toBeLessThan(4);
+});
+
+test("after its rounds of asking while the lists are read, a tab starts them over", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  w.lists = { reading: true };
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindLists")).toContainText("reading them again");
+  const rounds = async () => { for (let i = 0; i < FIND_AGAIN_MAX + 2; i++) { await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100); await page.waitForTimeout(60); } };
+  await rounds();
+  const before = w.asked.length;
+  await rounds();
+  expect(w.asked.length).toBe(before);
+  await toTab(page, "own");
+  await rounds();
+  expect(w.asked.length).toBeGreaterThan(before);
 });
 
 test("in the reader another wiki's page has no button for its series, which would look in the open wiki", async ({ page }) => {
@@ -837,6 +1012,59 @@ test("outside the reader a page found by name is not asked about: its row came w
   await expect(side(page).locator("h3")).toHaveText("Orchard count");
   await page.waitForTimeout(FIND_ABOUT_DEBOUNCE_MS * 4);
   expect(asked).toEqual([]);
+});
+
+test("the panel's page is asked about again when the lists became newer, and when the choice left while it was on its way; one question at a time", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  let title = "First name", asked = 0, held: Promise<void> | null = null, known = true;
+  await page.route("**/api/wiki/find-card?*", async (r) => {
+    asked++;
+    const now = title, ok = known;
+    await held;
+    await r.fulfill(ok ? { json: { page: { title: now, type: "plan", relPath: "plans/orchard.mdx", wiki: "box-south" } } } : { status: 404, json: {} }).catch(() => {});
+  });
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ page: { title: "Kept name", type: "plan", relPath: "plans/orchard.mdx", wiki: "box-south" } }])]);
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  await page.clock.runFor(200);
+  await expect(side(page).locator("h3")).toHaveText("First name");
+  // Newer lists: the name known so far stands until the new one has come.
+  title = "Second name";
+  let go = () => {};
+  held = new Promise((f) => (go = f));
+  w.lists = { at: Date.now() + 60_000 };
+  let before = asked;
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => w.asked.at(-1)).toBe("all||read");
+  await page.clock.runFor(200);
+  await expect.poll(() => asked).toBe(before + 1);
+  await expect(side(page).locator("h3")).toHaveText("First name");
+  // Drawn again meanwhile: still the one question.
+  await page.locator("#wikiFindRead").click();
+  await page.waitForTimeout(150);
+  await page.clock.runFor(200);
+  expect(asked).toBe(before + 1);
+  go();
+  await expect(side(page).locator("h3")).toHaveText("Second name");
+  // The choice leaves while the server is asked, and comes back: asked anew. A page it does not know is no loop.
+  Object.assign(w, { lists: { at: Date.now() + 120_000 } });
+  held = new Promise(() => {});
+  known = false;
+  before = asked;
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(async () => (await page.clock.runFor(100), asked)).toBe(before + 1);
+  await field(page).focus();
+  await page.keyboard.press("ArrowDown");
+  held = null;
+  await page.keyboard.press("ArrowUp");
+  await page.clock.runFor(200);
+  await expect.poll(() => asked).toBe(before + 2);
+  await page.waitForTimeout(100);
+  await page.clock.runFor(3000);
+  expect(asked).toBe(before + 2);
+  await expect(side(page).locator("h3")).toHaveText("Second name");
 });
 
 test("a page opened last says how it stands now, not how it stood then", async ({ page }) => {

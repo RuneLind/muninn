@@ -816,8 +816,12 @@ export function findPiece(text: string, words: readonly string[], max = 90): str
   const from: number[] = [];
   for (let i = 0; i < text.length; i++) for (const c of foldText(text[i]!)) { folded += c; from.push(i); }
   const at = Math.min(...words.map((w) => wordAt(folded, w)).filter((n) => n >= 0).map((n) => from[n]!));
-  const start = Number.isFinite(at) && at > 30 ? at - 30 : 0;
-  return `${start ? "…" : ""}${text.slice(start, start + max)}${start + max < text.length ? "…" : ""}`;
+  let start = Number.isFinite(at) && at > 30 ? at - 30 : 0, end = start + max;
+  // Not inside a number or a date: what is left of it would look like another.
+  const inside = (i: number) => /[\d-]/.test(text[i - 1] ?? "") && /[\d-]/.test(text[i] ?? "");
+  while (start < at && inside(start)) start++;
+  while (end > start + 1 && inside(end)) end--;
+  return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
 
 // ── The names from all the wikis (`GET /api/wiki/find-names`) ────────────

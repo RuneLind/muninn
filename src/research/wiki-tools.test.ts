@@ -108,6 +108,63 @@ describe("ResearchMcpServer.servesWikiTools", () => {
   });
 });
 
+describe("a word that stands only in the page map", () => {
+  const NOTE = (how: string) => `\n(.page-map.json, each page's title and place on the map, was left out of this search. Pass ${how} ".page-map.json" to look there.)`;
+  const wiki = async (name: string, files: Record<string, string>) => {
+    await makeWiki(path.join(base, name), files);
+    return [{ name, root: path.join(base, name) }];
+  };
+  const MAP = { ".page-map.json": '{"title":"Lantern"}\n', "a.md": "Kai\n" };
+
+  test("wiki_grep over the whole wiki says that the file was left out, with a hit and without", async () => {
+    const w = await wiki("mapped-grep", MAP);
+    for (const glob of [undefined, "", ".", "./"]) {
+      const scope = glob ? ` (files matching ${glob})` : "";
+      expect(textOf(await wikiGrepTool(w, { pattern: "Lantern", glob }))).toBe(`No tracked file in "mapped-grep"${scope} has a line matching "Lantern".${NOTE("glob")}`);
+      expect(textOf(await wikiGrepTool(w, { pattern: "Kai", glob }))).toBe(`1 matching line(s) in 1 file(s) of "mapped-grep"${scope}:\na.md:1: Kai${NOTE("glob")}`);
+    }
+    // The way it names does reach the file, and nothing was left out then.
+    expect(textOf(await wikiGrepTool(w, { pattern: "Lantern", glob: ".page-map.json" }))).toBe('1 matching line(s) in 1 file(s) of "mapped-grep" (files matching .page-map.json):\n.page-map.json:1: {"title":"Lantern"}');
+    expect(textOf(await wikiGrepTool(w, { pattern: "Lantern", glob: "a.md" }))).toBe('No tracked file in "mapped-grep" (files matching a.md) has a line matching "Lantern".');
+  });
+
+  test("wiki_history without a path says it too", async () => {
+    const w = await wiki("mapped-history", MAP);
+    expect(textOf(await wikiHistoryTool(w, { term: "Lantern" }))).toBe(`No commit in "mapped-history" added or removed "Lantern".${NOTE("path")}`);
+    expect(textOf(await wikiHistoryTool(w, { term: "Kai" }))).toEndWith(`\n  files: a.md${NOTE("path")}`);
+    const there = textOf(await wikiHistoryTool(w, { term: "Lantern", path: ".page-map.json" }));
+    expect(there).toEndWith("\n  files: .page-map.json");
+    expect(textOf(await wikiHistoryTool(w, { term: "Lantern", path: "a.md" }))).toBe('No commit in "mapped-history" added or removed "Lantern".');
+    // Cut before one whole commit: an error, and the file was left out of that search as well.
+    const git: GitRun = async (cwd, args, opts) => (args.includes("log") ? { ok: true, stdout: "", capped: true } : realGit(cwd, args, opts));
+    expect(textOf(await wikiHistoryTool(w, { term: "Kai" }, { git }))).toEndWith(NOTE("path"));
+  });
+
+  test("a wiki with no such file at its root, or one git does not track, gets the words it got before", async () => {
+    const nested = await wiki("mapped-nested", { "sub/.page-map.json": '{"title":"Lantern"}\n' });
+    expect(textOf(await wikiGrepTool(nested, { pattern: "Lantern" }))).toBe('1 matching line(s) in 1 file(s) of "mapped-nested":\nsub/.page-map.json:1: {"title":"Lantern"}');
+    const untracked = await wiki("mapped-untracked", { "a.md": "Kai\n" });
+    await writeFile(path.join(base, "mapped-untracked", ".page-map.json"), MAP[".page-map.json"]);
+    expect(textOf(await wikiGrepTool(untracked, { pattern: "Lantern" }))).toBe('No tracked file in "mapped-untracked" has a line matching "Lantern".');
+    expect(textOf(await wikiHistoryTool(untracked, { term: "Lantern" }))).toBe('No commit in "mapped-untracked" added or removed "Lantern".');
+  });
+
+  test("when git does not say whether the file is tracked, the line is there", async () => {
+    const git: GitRun = async (cwd, args, opts) => (args.includes("ls-files") ? { ok: false, stdout: "", timedOut: true } : realGit(cwd, args, opts));
+    expect(textOf(await wikiGrepTool([{ name: "quay", root: two }], { pattern: "Lantern" }, { git }))).toEndWith(NOTE("glob"));
+  });
+
+  test("the descriptions say it", async () => {
+    const client = await connect("harbour");
+    try {
+      const { tools } = await client.listTools();
+      for (const name of ["wiki_grep", "wiki_history"]) expect(tools.find((t) => t.name === name)?.description).toContain(".page-map.json");
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 describe("over HTTP on /mcp/<bot>", () => {
   test("wiki_grep, then wiki_read on a returned non-ASCII path, then wiki_history", async () => {
     const client = await connect("harbour");

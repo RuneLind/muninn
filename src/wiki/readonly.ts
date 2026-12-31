@@ -17,9 +17,10 @@
  *   - `writePlanQueue` (`src/plans/write.ts` — `plans/queue.yaml`, which
  *     `writeWikiPage`'s `.md`/`.mdx` path confinement correctly cannot carry)
  *   - `writeWorkMapFile`, `writeEarlierFile`, `writePreviewFile`,
- *     `applyPreviewFile` and `writeThemeStoriesFile` (`src/wiki/work-map/write.ts`
- *     — `.work-map.json`, `.work-map-earlier.json`, `.work-map-preview.json` and
- *     `.theme-stories.json`, the same reason)
+ *     `applyPreviewFile`, `writeThemeStoriesFile` and `writePageMapFile`
+ *     (`src/wiki/work-map/write.ts` — `.work-map.json`, `.work-map-earlier.json`,
+ *     `.work-map-preview.json`, `.theme-stories.json` and `.page-map.json`, the
+ *     same reason)
  *
  * The `wiki-committer` watcher also calls `commitWikiChange` (it commits stray
  * dirty files and writes no page content) and stays unguarded too.

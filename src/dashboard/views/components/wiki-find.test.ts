@@ -973,6 +973,11 @@ describe("what a row and the panel tell about a page", () => {
     expect([piece.startsWith("…"), piece.includes("kranen står"), piece.endsWith("…"), piece.length < 95]).toEqual([true, true, true, true]);
     expect(find.findPiece("a crane", ["crane"])).toBe("a crane");
     expect(find.findPiece("no such word", ["zq"])).toBe("no such word");
+    // A longer number or a date is not cut so that a part of it stands alone.
+    for (const longer of ["2141", "2026-12-41"]) {
+      for (let gap = 20; gap < 32; gap++) expect(find.highlightFind(find.findPiece(`${"word ".repeat(12)}${longer} ${"a".repeat(gap)} 41 now`, ["41"]), ["41"]).split("<mark>")).toHaveLength(2);
+      for (let gap = 50; gap < 70; gap++) expect(find.highlightFind(find.findPiece(`${"word ".repeat(12)}41 ${"a".repeat(gap)} 41${longer} now`, ["41"]), ["41"]).split("<mark>")).toHaveLength(2);
+    }
   });
 
   test("a row says why it is there only when its title does not", async () => {
