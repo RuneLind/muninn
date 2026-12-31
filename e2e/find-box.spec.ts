@@ -794,6 +794,47 @@ test("the same question again without an answer leaves the rows and what the foo
   }
 });
 
+test("Enter on the search of the texts, alone in the list: not while a wiki is read, but when the box has stopped asking, and after an arrow when muninn does not answer", async ({ page }) => {
+  await page.clock.install();
+  const w = await watchNames(page);
+  const texts = `${BASE}/search?q=zqzq`;
+  await page.route("**/search?q=*", (r) => r.fulfill({ contentType: "text/html", body: "the texts" }));
+  const start = async () => { await open(page, "/traces"); await press(page); await expect(page.locator("#wikiFindRead")).toBeVisible(); };
+  w.lists = { loading: ["box-north"] };
+  await start();
+  await field(page).fill("zqzq");
+  await page.clock.runFor(400);
+  await expect(page.locator(".wiki-find-names")).toContainText("No ");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  for (let i = 0; i < FIND_AGAIN_MAX + 1; i++) { await page.clock.runFor(FIND_AGAIN_FIRST_MS); await page.waitForTimeout(80); }
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(texts);
+  w.lists = {};
+  await start();
+  w.fail = true;
+  await field(page).fill("zqzq");
+  await page.clock.runFor(400);
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  // An arrow pressed for other words says nothing about these.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("q");
+  await page.clock.runFor(400);
+  await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("Muninn does not answer.");
+  await page.waitForTimeout(100);
+  const before = w.asked.length;
+  await page.keyboard.press("Enter");
+  await expect.poll(() => w.asked.length).toBe(before + 1);
+  await page.waitForTimeout(150);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(texts);
+});
+
 test("rows of other words say so in the log: words typed among muninn's own pages are not theirs", async ({ page }) => {
   const w = await watchNames(page);
   let log: { q: string; shown: string } | null = null;

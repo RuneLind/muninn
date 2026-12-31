@@ -177,6 +177,8 @@ let go: OwnPage[] = [];
 let tab: FindTab = "all";
 /** Has the reader chosen the row? A shortcut that was only on top because nothing else had come gives way. */
 let chosen = false;
+/** Has an arrow been pressed, also on a row that stands alone, where there is nothing to choose? */
+let arrowed = false;
 /** Where the mouse was: a list that moves under a mouse that lies still chooses nothing. */
 let mouse = "";
 /** The selected row. While the names are on their way (`settled()`) arrows count on from here, also past the rows on
@@ -742,7 +744,7 @@ function scheduleRender(how: "typed" | "again" = "typed"): void {
 
 function toTop(): void {
   active = 0;
-  chosen = false;
+  chosen = arrowed = false;
 }
 
 /** One line to the query log (`POST /api/wiki/find-log`): the row opened, or
@@ -901,7 +903,7 @@ export function openFind(handed?: FindHandOver): void {
   active = handed?.down ?? 0;
   // With nothing typed the rows are here already.
   if (typed() === "") active = Math.min(active, Math.max(rowCount() - 1, 0));
-  chosen = active > 0;
+  chosen = arrowed = active > 0;
   syncActive();
   // With nothing typed: only how old the lists are, and no clock is started for reading them.
   if (typed() === "") return void askNames("again");
@@ -960,7 +962,7 @@ function onTabKey(e: KeyboardEvent, root: HTMLElement): void {
 
 /** May more rows come for what is typed? */
 const stillLooking = (): boolean =>
-  currentView()?.kind === "pending" || (tab !== "own" && (anywhere() ? !!server.lists?.loading.length : shownState === "loading"));
+  currentView()?.kind === "pending" || (tab !== "own" && (anywhere() ? !!server.lists?.loading.length && !!(server.ctrl || server.again) : shownState === "loading"));
 
 /** Enter in the field: the selected row — once the rows are those of what is typed. */
 function pressEnter(newTab: boolean): void {
@@ -968,7 +970,7 @@ function pressEnter(newTab: boolean): void {
   // Muninn's own pages stand on top and are known at once.
   if (settled() || active < own.length) {
     // The server did not answer this: once more, since Enter asks for it.
-    if (anywhere() && server.failed && asksNames() && !goStart() && !chosen && !newTab) return enterWaits();
+    if (anywhere() && server.failed && asksNames() && !goStart() && !arrowed && !newTab) return enterWaits();
     // The shortcut is on top only because nothing has been found so far.
     if (!chosen && active >= goStart() && typed() && stillLooking()) return;
     return openRow(active, newTab);
@@ -1000,7 +1002,7 @@ function onRootKeydown(e: KeyboardEvent): void {
     if (settled()) active = n ? (active + step + n) % n : 0;
     // An Enter that waits has chosen its row.
     else if (server.enterFor === null) active = Math.max(active + step, 0);
-    // On a row that stands alone there is nothing to choose.
+    arrowed = true;
     chosen ||= !settled() || n > 1;
     syncActive();
   } else if (inInput && e.key === "Enter") {
