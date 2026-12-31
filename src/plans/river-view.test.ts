@@ -139,10 +139,10 @@ describe("what is lit", () => {
   test("what six weeks leaves out", () => {
     expect([[0, 4], [1, 1], [1, 4], [3, 4], [4, 4]].map(([n, of]) => outsideLine(n!, of!))).toEqual([
       "",
-      "It was not worked on in these six weeks, so it is not in the picture.",
-      "1 of them was not worked on in these six weeks, so it is not in the picture.",
-      "3 of them were not worked on in these six weeks, so they are not in the picture.",
-      "None of them was worked on in these six weeks, so none is in the picture.",
+      "It is not in the picture: it is not running, and was not worked on in these six weeks.",
+      "1 of them is not in the picture: it is not running, and was not worked on in these six weeks.",
+      "3 of them are not in the picture: they are not running, and were not worked on in these six weeks.",
+      "None of them is in the picture: they are not running, and were not worked on in these six weeks.",
     ]);
   });
   test("under a stream: how many move, or how many were worked on then", () => {

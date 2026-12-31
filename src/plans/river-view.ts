@@ -193,12 +193,12 @@ export function hitsTitle(list: readonly RiverPlan[], choice: RiverChoice, strea
   return `${count(list.length, "plan")}${words ? ` with ${words}` : ""}${where}${when ? ` ${list.length === 1 ? "was" : "were"} worked on ${when}` : ""}${prs ? `, and ${count(prs, "pull request")} merged` : ""}`;
 }
 
-/** The sentence about the `outside` of `found` plans that the picture of six weeks leaves out: see `layoutRiver`. */
+/** The sentence about the `outside` of `found` plans that the picture of six weeks leaves out: see `layoutRiver`. A
+ *  running plan is always in it, worked on or not, so the sentence counts what is left out and nothing else. */
 export function outsideLine(outside: number, found: number): string {
   if (!outside) return "";
-  const who = found === 1 ? "It was" : outside === found ? "None of them was" : outside === 1 ? "1 of them was not" : `${outside} of them were not`;
-  const so = found === 1 || (outside === 1 && outside < found) ? "it is not" : outside === found ? "none is" : "they are not";
-  return `${who}${found === 1 ? " not" : ""} worked on in these six weeks, so ${so} in the picture.`;
+  const who = found === 1 ? "It is not" : outside === found ? "None of them is" : outside === 1 ? "1 of them is not" : `${outside} of them are not`;
+  return `${who} in the picture: ${outside === 1 ? "it is not running, and was" : "they are not running, and were"} not worked on in these six weeks.`;
 }
 
 /** What stands under a stream's name, on one line: when is said over the list. */

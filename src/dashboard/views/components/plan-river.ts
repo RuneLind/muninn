@@ -128,7 +128,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
   };
   const labelHtml = (b: RiverBand) => b.labels.map((l) => `<span class="rv-label" data-p="${escHtml(l.slug)}" style="left:${l.x}px;top:${l.y}px">${escHtml(l.text)}</span>`).join("");
 
-  let drawnWidth = 0, inPicture: RiverPlan[] = [], unfolded = kept?.open ?? [];
+  let drawnWidth = 0, drawing = false, inPicture: RiverPlan[] = [], unfolded = kept?.open ?? [];
   /** The open folds. The wide picture has none, and leaves them as they were. */
   const folds = () => (pic?.phone ? (unfolded = [...fig.querySelectorAll<HTMLElement>("details[open]")].map((e) => e.dataset.fold!)) : unfolded);
   function draw(): void {
@@ -161,7 +161,10 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     }
     for (const key of open) fig.querySelector<HTMLDetailsElement>(`details[data-fold="${CSS.escape(key)}"]`)?.setAttribute("open", "");
     light();
+    // The focus comes back to where it was, and that is no step of the reader's: it brings no card.
+    drawing = true;
     giveBack();
+    drawing = false;
   }
   /** Gives the focus back after the picture is drawn again: to the same plan, fold or stream in whichever shape it then
    *  has, else to the nearest thing that holds it. */
@@ -378,21 +381,25 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     at = line.plan.slug;
     const g = node(at)!;
     g.setAttribute("tabindex", "0");
+    const had = document.activeElement === g;
     g.focus({ preventScroll: true });
+    // At the first or the last plan the focus is there already, and a scroll may have taken its card.
+    if (had) cardAt(g);
     const r = g.getBoundingClientRect();
     if (r.top < 90 || r.bottom > innerHeight - 90) scrollBy(0, r.top - innerHeight / 2);
     keep();
   }
-  fig.addEventListener("focusin", (e) => {
-    const g = (e.target as Element).closest<HTMLElement>("a.rv-p");
-    if (!g || kind !== "key" || !pic) return;
-    const slug = g.dataset.p!;
-    // After the scroll that brings it into view.
+  /** The card of the plan that has the focus, after the scroll that brings it into view. */
+  function cardAt(g: HTMLElement | SVGElement): void {
     requestAnimationFrame(() => {
       if (document.activeElement !== g || !pic) return;
-      const l = pic.bands.flatMap((b) => b.lines).find((x) => x.plan.slug === slug), r = fig.getBoundingClientRect();
+      const l = pic.bands.flatMap((b) => b.lines).find((x) => x.plan.slug === g.dataset.p), r = fig.getBoundingClientRect();
       if (l) showCard(l.plan, r.left + Math.min(Math.max(l.x0, l.tail ? l.tail.from : l.x1), pic.x1), r.top + l.y, false);
     });
+  }
+  fig.addEventListener("focusin", (e) => {
+    const g = (e.target as Element).closest<HTMLElement>("a.rv-p");
+    if (g && kind === "key" && !drawing) cardAt(g);
   }, { signal });
   fig.addEventListener("focusout", () => { if (!pinned) hideCard(); }, { signal });
   fig.addEventListener("keydown", (e) => {

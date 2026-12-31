@@ -170,7 +170,7 @@ test("six weeks: the list says how many of its plans are not in the picture, and
   await open(page, "?zoom=six&q=warm");
   const all = PLANS.filter((p) => p.title.startsWith("Warm")).length, drawn = await page.locator(".rv-p.lit").count();
   expect(drawn).toBeLessThan(all);
-  await expect(page.locator(".rv-hits p")).toHaveText(`Running ones first, then the newest. ${all - drawn} of them were not worked on in these six weeks, so they are not in the picture.`);
+  await expect(page.locator(".rv-hits p")).toHaveText(`Running ones first, then the newest. ${all - drawn} of them are not in the picture: they are not running, and were not worked on in these six weeks.`);
   const counted = await page.locator(".rv-lane small").evaluateAll((els) => els.reduce((n, e) => n + parseInt(e.textContent!), 0));
   expect(counted).toBe(await page.locator(".rv-p").count());
 });
@@ -179,7 +179,7 @@ test("six weeks: a search that finds one plan says when it is not in the picture
   const old: RiverPlan = { ...PLANS[0]!, slug: "lonely", title: "A lonely buoy", url: "/wiki?wiki=harbour&relPath=plans%2Flonely.mdx", state: "waiting", stillDays: null, stillFrom: null, born: TODAY - 200, work: [[TODAY - 199, 40]], merged: [] };
   await open(page, "?zoom=six&q=lonely", { plans: [...PLANS, old] });
   await expect(page.locator(".rv-hits h2")).toContainText("1 plan with «lonely»");
-  await expect(page.locator(".rv-hits p")).toHaveText("It was not worked on in these six weeks, so it is not in the picture.");
+  await expect(page.locator(".rv-hits p")).toHaveText("It is not in the picture: it is not running, and was not worked on in these six weeks.");
   await page.locator("#rvAll").click();
   await expect(page.locator(".rv-p.lit")).toHaveCount(1);
   await expect(page.locator(".rv-hits p")).toHaveCount(0);
@@ -466,6 +466,31 @@ test("a key that scrolls takes the card away, and the arrows, which scroll to a 
   await page.keyboard.press("PageUp");
   await expect.poll(y).not.toBe(before);
   await expect(card).toHaveCount(0);
+  // Back to the plan that has the focus all the time.
+  await page.keyboard.press("End");
+  await expect.poll(y).toBe(before);
+  await expect(card.locator("h3")).toHaveText(await title());
+});
+
+test("a card that went with a scroll does not come back at another width", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await page.mouse.move(2, 300);
+  await page.locator("#rvFind").focus();
+  while (!(await page.evaluate(() => document.activeElement!.matches(".rv-p")))) await page.keyboard.press("Tab");
+  const card = page.locator(".rv-card"), slug = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.p ?? null);
+  await page.keyboard.press("End");
+  await expect(card).toHaveCount(1);
+  const at = await slug();
+  await page.mouse.wheel(0, -2000);
+  await expect(card).toHaveCount(0);
+  await widen(page, 1200, 500);
+  await page.waitForTimeout(100);
+  expect(await slug()).toBe(at);
+  await expect(card).toHaveCount(0);
+  // The next key brings it.
+  await page.keyboard.press("ArrowUp");
+  await expect(card).toHaveCount(1);
 });
 
 test.describe("a finger on a wide window", () => {
