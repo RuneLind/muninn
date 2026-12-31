@@ -824,7 +824,7 @@ export const spec = {
       get: {
         tags: ["Knowledge Search"],
         summary: "One video's slides",
-        description: "The slides kept from a video in order, each with its headline, what was said around it, the heading in the summary that shows it and the video at that second. What does not come in two seconds is left out.",
+        description: "The slides kept from a video in order, each with its headline or else what it was said to show, what was said around it, the heading in the summary that shows it and the video at that second. What does not come in two seconds is left out.",
         operationId: "getSlideVideo",
         parameters: [pathId("source", "`youtube` or `vimeo`"), pathId("id", "The video's id at its source")],
         responses: {

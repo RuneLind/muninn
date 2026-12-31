@@ -37,6 +37,8 @@ interface Tour {
   /** Second and headline. */
   slides: [number, string][];
   sections?: Record<number, string>;
+  /** What the model that chose the slides said of them. */
+  about?: Record<number, string>;
   length?: number;
 }
 
@@ -49,7 +51,14 @@ const HARBOUR: Tour = {
 };
 const WINCH: Tour = { id: "winchTour_2", title: "All about winches", slides: [[5, "Winch and rope"], [90, "Rope and winch"]] };
 const NASTY: Tour = { id: "nastyTour_3", title: HOSTILE, slides: [[7, "Nasty lines"]], sections: { 7: HOSTILE } };
-const TOURS = [HARBOUR, WINCH, NASTY];
+/** The first slide has no headline, and what was said of it is long. */
+const ROPES: Tour = {
+  id: "ropesTour_4",
+  title: "Every rope has a splice",
+  slides: [[30, "x9 zz"], [90, "Every rope has a splice"]],
+  about: { 30: "ropes for each crane at night, with the times the pilots gave for each winch and what each of them weighs today", 90: "not needed" },
+};
+const TOURS = [HARBOUR, WINCH, NASTY, ROPES];
 
 const watch = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const source = (id: string, body: string) => `---\ntitle: "Page ${id}"\ntype: source\nurl: ${watch(id)}\n---\n\n${body}`;
@@ -58,6 +67,7 @@ const PAGES: Record<string, string> = {
   "sources/winches.md": source(WINCH.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/shows-one.md": source(HARBOUR.id, `Text.\n\n![Slide](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\n## First section\n\nText.\n`),
   "concepts/quotes.md": `---\ntitle: Quotes\ntype: concept\n---\n\nLead.\n\n![The harbour crane](/api/frames/youtube/${HARBOUR.id}/60.jpg)\n\nAfter it.\n\n- One ![Slide at 00:33:19](/api/frames/youtube/${HARBOUR.id}/1999.jpg)\n\n![Elsewhere](https://pictures.example/a.jpg)\n\n## First section\n\nText.\n`,
+  "sources/ropes.md": source(ROPES.id, "The lead.\n\n## First section\n\nText.\n"),
   "sources/no-slides.md": source("nothingKept", "Text.\n\n## First section\n\nText.\n"),
   "concepts/hub.md": `---\ntitle: Hub\ntype: concept\nsources:\n  - ${watch(HARBOUR.id)}\n---\n\nSee ${watch(HARBOUR.id)}.\n\n## First section\n\nText.\n`,
 };
@@ -114,7 +124,7 @@ test.beforeAll(async ({ browser }) => {
     writeFileSync(path.join(wiki, file), text);
   }
   const page = await browser.newPage();
-  for (const { id, slides } of TOURS) {
+  for (const { id, slides, about } of TOURS) {
     const dir = path.join(scratch, "home", ".muninn", "frames", "youtube", id);
     mkdirSync(dir, { recursive: true });
     const read: Record<string, object> = {};
@@ -124,6 +134,7 @@ test.beforeAll(async ({ browser }) => {
       read[second] = { bytes: picture.length, lines: [line] };
     }
     writeFileSync(path.join(dir, "text.json"), JSON.stringify({ v: 1, slides: read }));
+    if (about) writeFileSync(path.join(dir, "about.json"), JSON.stringify({ v: 1, slides: Object.fromEntries(Object.entries(about).map(([second, about]) => [second, { kind: "chart", about }])) }));
   }
   await page.close();
   huginn = await startHuginn();
@@ -477,7 +488,7 @@ test.describe("the viewer", () => {
     test(`two steps back from an open viewer show the page's own step${older ? ", also in a browser without the Navigation API" : ""}`, async ({ page }) => {
       if (older) await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
       await page.goto(`${BASE}/search/slides`);
-      await expect(page.locator(".card")).toHaveCount(3);
+      await expect(page.locator(".card")).toHaveCount(TOURS.length);
       await page.waitForTimeout(100); // a search under way would write its address in the same step
       await page.locator("#chips button", { hasText: "Ships" }).click();
       await expect.poll(() => page.url()).toContain("cat=ships");
@@ -494,7 +505,7 @@ test.describe("the viewer", () => {
       if (older) await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
       await page.setViewportSize({ width: 1280, height: 420 });
       await page.goto(`${BASE}/search/slides`);
-      await expect(page.locator(".card")).toHaveCount(3);
+      await expect(page.locator(".card")).toHaveCount(TOURS.length);
       await page.waitForTimeout(100); // a search under way would write its address in the same step
       const ships = page.locator("#chips button", { hasText: "Ships" });
       await ships.click();
@@ -658,7 +669,7 @@ test("a card half under the search field shows nothing beside it", async ({ page
   await page.setViewportSize({ width: 375, height: 420 });
   await page.goto(`${BASE}/search/slides`);
   const shot = page.locator(".card .shot").first();
-  await expect(page.locator(".card")).toHaveCount(3);
+  await expect(page.locator(".card")).toHaveCount(TOURS.length);
   const { x, right, y } = await shot.evaluate((picture) => {
     const field = document.querySelector(".find")!;
     // Scrolled, the field stands at the top of the window.
@@ -1954,3 +1965,22 @@ test.describe("the row on a wiki page", () => {
     });
   }
 });
+
+for (const [width, height] of [[1280, 800], [375, 700], [320, 568]] as const) {
+  test(`${width}×${height}: a slide without a headline is called what it was said to show, cut when that is long`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(wikiPage("sources/ropes.md"));
+    const name = "Ropes for each crane at night, with the times the pilots gave for each winch and what each of them…";
+    await expect(rowOf(page).getByRole("button").first()).toHaveAccessibleName(`0:30 ${name}`);
+    await expect(rowOf(page).getByRole("button").nth(1)).toHaveAccessibleName("1:30 Every rope has a splice");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await rowOf(page).getByRole("button").first().click();
+    await expect(heading(page)).toHaveText(name);
+    await expect(current(page)).toHaveAccessibleName(`${name}, at 0:30`);
+    // The whole name is seen, on as many lines as it needs, and nothing is wider than the window.
+    await heading(page).scrollIntoViewIfNeeded();
+    expect(await heading(page).evaluate((h) => h.scrollHeight - h.clientHeight)).toBeLessThanOrEqual(1);
+    await expect(heading(page)).toBeInViewport({ ratio: 1 });
+    expect(await viewer(page).evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0);
+  });
+}

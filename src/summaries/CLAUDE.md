@@ -699,8 +699,8 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 
 `GET /api/slides/video/:source/:id` (`routes/slide-video-route.ts`) feeds the viewer (`views/components/slide-viewer.ts`) on `/search/slides` and on a wiki page.
 
-- `slide-video.ts` puts one video together. Its lookups share one wait of 2 s (for the title `slide-videos.ts` keeps it), and what is late or fails is left out: without the search's index the names; without huginn's document what was said, the headings, author, length and some names.
-- `slide-name.ts` is the headline. A broken name is worse than none, so in doubt there is none.
+- `slide-video.ts` puts one video together. Its lookups share one wait of 2 s (for the title `slide-videos.ts` keeps it), and what is late or fails is left out: without the search's index the headlines; without huginn's document what was said, the sections, author, length and some headlines.
+- `slide-name.ts` is the headline, else the words in `about.json`. A broken name is worse than none, so in doubt there is none.
 - The viewer is one step in the browser's history. `installSlideViewer()` must run before the page's own `popstate` listener: it stops the event for its own steps.
 - The row «Slides from the video» (`views/components/wiki-page-slides.ts`) is drawn by the reader and never written to the page's file. `/api/wiki/page` sends its seconds with the page (`pageSlides`), so its room is there from the start; the names come later. The HTML export removes it (`CHROME_SELECTORS`).
 - A slide a wiki page quotes, `![name](/api/frames/…)`, is drawn by the reader (`slide-picture-html.ts`) when it is kept here and the viewer is an admin where the tools are; else, and in the HTML export, its name stands. No other address becomes a picture, and web chat draws none.
