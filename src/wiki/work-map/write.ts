@@ -396,7 +396,8 @@ export async function writeThemeStoriesFile(
 /**
  * Change `.page-map.json`. `change` gets the map as it is inside the lock, or
  * null when there is none, and throws to refuse. One that is there and does not
- * read refuses the write: the drawing has no other source than git. No change
+ * read refuses the write: the drawing has no other source than git. So does a
+ * new map that would not read: every later night would stop at it. No change
  * writes nothing, but the commit still runs, as for the stories. `proceed` is
  * asked once more right before the rename: a run that was given up may wake here.
  */
@@ -408,6 +409,7 @@ export async function writePageMapFile(opts: WikiFileWriteOptions & { change: (m
     const stored = current.kind === "text" ? parsePageMap(current.text) : null;
     if (current.kind === "text" && !stored) throw new Error("the stored map does not parse");
     const bytes = serializePageMap(opts.change(stored));
+    if (!parsePageMap(bytes)) throw new Error("the new map would not be read again");
     if (stored && bytes === serializePageMap(stored)) return { outcome: { outcome: "noop" }, commit: [PAGE_MAP_FILE], commitUnchanged: true };
     await (opts.writeFile ? opts.writeFile(abs, bytes) : atomicWrite(abs, bytes, opts.proceed));
     return { outcome: { outcome: "written" }, commit: [PAGE_MAP_FILE] };

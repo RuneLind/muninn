@@ -8,7 +8,7 @@ import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type MapSpot, 
 import { withWikiParam } from "../components/wiki-param.ts";
 import type { Kept } from "./map-address.ts";
 import { askWhileReading } from "./map-ask.ts";
-import { openingCounts } from "./map-count.ts";
+import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
@@ -388,10 +388,7 @@ function run(map: MapModel, wiki: string): void {
   new MutationObserver(readInks).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readInks);
 
-  if (openingCounts({ driven: navigator.webdriver, search: location.search, tab: () => sessionStorage })) {
-    const body: PageMapOpened = { wiki };
-    void fetch(PAGE_MAP_OPENED_PATH, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
-  }
+  if (openingCounts()) sendOpening(PAGE_MAP_OPENED_PATH, { wiki } satisfies PageMapOpened);
 }
 
 void start();

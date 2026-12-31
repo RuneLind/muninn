@@ -39,12 +39,17 @@ export function missesPages(map: PageMap, index: Pick<WikiIndex, "pages">): bool
   return map.pages.some((l) => !l.gone && !known.has(coverageKey(l.path)));
 }
 
-/** The night stops at «Dr.», and must: another sentence would be other words to place a page by. A reader's does not, nor at an initial. */
+/** A single capital after a space, a bracket or a quote: «Ann B.», and not «R&D.». */
+const INITIAL_RE = /[ \p{Ps}\p{Pi}\p{Pf}"']\p{Lu}$/u;
+
+/** The night stops at «Dr.», and must: another sentence would be other words to place a page by. A reader's
+ *  goes on after an initial and the short forms of `isAbbreviation`, but still stops at «Prof.» and «J.R.R.». */
 function wholeSentence(text: string): string | undefined {
   for (const { 0: mark, index } of text.matchAll(/[.!?](?=\s|$)/g)) {
     if (index < 40) continue;
-    const word = mark === "." ? (/[\p{L}\p{N}.]+$/u.exec(text.slice(0, index))?.[0] ?? "") : "";
-    if (!/^\p{Lu}$/u.test(word) && !isAbbreviation(word, text.slice(index + 1))) return text.slice(0, index + 1);
+    const before = text.slice(0, index);
+    const word = /[\p{L}\p{N}.]+$/u.exec(before)?.[0] ?? "";
+    if (mark !== "." || !(INITIAL_RE.test(before) || isAbbreviation(word, text.slice(index + 1)))) return text.slice(0, index + 1);
   }
 }
 

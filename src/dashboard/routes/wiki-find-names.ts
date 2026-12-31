@@ -10,7 +10,11 @@
  * again is `src/wiki/list-refresh.ts`; `again=1` is the box asking the same
  * question once more and starts no clock, `read=1` reads every wiki now.
  *
- * In the `wiki` route group, so a nais pod has none. It asks neither huginn
+ * `GET /api/wiki/find-card?wiki=&relPath=` is what the panel tells about one page:
+ * the reader's own list has no first lines, which most pages have for a summary, and
+ * of a page opened last the browser keeps only what lasts, not how the page stands.
+ *
+ * In the `wiki` route group, so a nais pod has neither. It asks neither huginn
  * nor claude-usage.
  */
 
@@ -22,12 +26,13 @@ import { sameWikiRoot } from "../../wiki/readonly.ts";
 import { findWiki } from "../../wiki/registry.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { getWikiIndex, lastWikiIndex, type WikiIndex } from "../../wiki/store.ts";
-import { rankFind, type DrawnPage, type DrawnRow, type FindLists, type FindNamesResponse, type FindPage, type FindRow } from "../views/components/wiki-find.ts";
-import { displayTitleOf } from "../views/components/wiki-filter.ts";
+import { FIND_TABS, drawnResult, rankFind, type FindLists, type FindNamesResponse, type FindPage } from "../views/components/wiki-find.ts";
+import { drawnFrom, moreOf } from "./find-page-card.ts";
 import { uniqueWikiRoots } from "./wiki-find-everywhere.ts";
 import { wikiListRefresher } from "./wiki-list-refresher.ts";
 
 export const FIND_NAMES_PATH = "/api/wiki/find-names";
+export const FIND_CARD_PATH = "/api/wiki/find-card";
 /** The box asks with nothing typed as it opens, to say how old the lists are. Nobody waits for rows then. */
 const EMPTY_WAIT_MS = 100;
 
@@ -73,16 +78,6 @@ function mergedPages(loaded: Loaded[]): FindPage[] {
   return pages;
 }
 
-function drawn(r: FindRow, loaded: Loaded[]): DrawnRow {
-  const { title, displayTitle, type, relPath, parent, pairedBy, culled, wiki } = r.page;
-  const page: DrawnPage = { title, displayTitle, type, relPath, parent, pairedBy, culled, wiki };
-  if (pairedBy === "superseded" && parent) {
-    const next = loaded.find((l) => l.name === wiki)?.index.pages.find((p) => p.relPath.toLowerCase() === parent.toLowerCase());
-    if (next) page.parentTitle = displayTitleOf(next);
-  }
-  return { page, matched: r.matched, terms: r.terms, partial: r.partial };
-}
-
 /** The name the lists carry for the wiki asked for: the first one registered for its folder. */
 function openWikiName(asked: string | undefined): string | undefined {
   const registry = getWikiRegistry();
@@ -97,21 +92,24 @@ export function registerWikiFindNamesRoute(app: Hono): void {
     const { loaded, loading, missing } = await loadLists(q ? INDEX_TIMEOUT_MS : EMPTY_WAIT_MS);
     if (c.req.query("read") === "1") refresh.readAll();
     else if (c.req.query("again") !== "1") refresh.asked();
-    const r = rankFind(mergedPages(loaded), q, { now: Date.now(), openWiki: openWikiName(c.req.query("wiki")) });
+    const now = Date.now(), tab = FIND_TABS.find((t) => t === c.req.query("tab"));
+    const r = rankFind(mergedPages(loaded), q, { now, openWiki: openWikiName(c.req.query("wiki")), tab });
     const lists: FindLists = {
       at: loaded.length ? Math.min(...loaded.map((l) => l.index.scannedAt)) : null,
       reading: refresh.busy(),
       loading,
       missing,
     };
-    const body: FindNamesResponse = {
-      groups: r.groups.map((g) => ({ seriesKey: g.seriesKey, seriesLabel: g.seriesLabel, rows: g.rows.map((row) => drawn(row, loaded)) })),
-      chips: r.chips,
-      total: r.total,
-      terms: r.terms,
-      lists,
-    };
+    const of = new Map(loaded.map((l) => [l.name, l.index]));
+    const body: FindNamesResponse = { ...drawnResult(r, now, (p) => moreOf(of.get(p.wiki!)!, p)), lists };
     c.header("Cache-Control", "no-store");
     return c.json(body);
+  });
+
+  app.get(FIND_CARD_PATH, (c) => {
+    c.header("Cache-Control", "no-store");
+    const wiki = c.req.query("wiki"), entry = findWiki(getWikiRegistry(), wiki), index = entry && lastWikiIndex(entry.root);
+    const page = index && drawnFrom(index, wiki!, c.req.query("relPath") ?? "");
+    return page ? c.json({ page }) : c.json({ error: "no such page in the lists" }, 404);
   });
 }

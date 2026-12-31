@@ -190,6 +190,21 @@ describe("a card's first lines", () => {
     }
   });
 
+  test("a single capital is an initial after a space, a bracket or a quote, and the end of a sentence after anything else", () => {
+    const start = "This page is about the garden talk that was held on";
+    for (const next of ["Made by hand.", "made by hand.", "7 were there."]) {
+      for (const before of ["Ann ", "Ann\u00a0", "(", "[", '"', "'", "“", "‘", "«", "„", "»", "’"]) expect(firstLines(`${start} ${before}B. ${next} More here.`)).toBe(`${start} ${before}B. ${next}`.replace("\u00a0", " "));
+      for (const word of ["Q&A", "R&D", "AT&T", "M&A", "A/B", "plan-B", "A+B", "USB", "27B"]) expect(firstLines(`${start} ${word}. ${next} More here.`)).toBe(`${start} ${word}.`);
+    }
+    expect(firstLines(`${start} R&D.`)).toBe(`${start} R&D.`);
+    // After a closing bracket, a dash or a dot it is part of a word, and a small letter is no initial.
+    for (const end of ["(x)B", "[x]B", "–B", "—B", "J.B", "plan b"]) expect(firstLines(`${start} ${end}. More here.`)).toBe(`${start} ${end}.`);
+  });
+
+  test("a sentence of fewer than forty letters goes on into the next", () => {
+    for (const [letters, first] of [[39, `${"a".repeat(39)}. Then more.`], [40, `${"a".repeat(40)}.`]] as const) expect(firstLines(`${"a".repeat(letters)}. Then more. The end.`)).toBe(first);
+  });
+
   test("a long one is cut at a whole word, without the comma before it", () => {
     expect(firstLines(`${"The gardener waters, ".repeat(30)}.`)).toBe(`${"The gardener waters, ".repeat(12)}The…`);
     expect(firstLines(`${"a".repeat(255)}, ${"b".repeat(300)}`)).toBe(`${"a".repeat(255)}…`);

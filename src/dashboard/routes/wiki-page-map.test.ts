@@ -5,17 +5,18 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { appendOpened, openedLogPath } from "../../utils/opened-log.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
 import { REFRESH_PAUSE_MS } from "../../wiki/list-refresh.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest, __setWikiIndexBuilderForTest, __wikiIndexBuildsStartedForTest as builds, getWikiIndex, lastWikiIndex, type WikiIndex, type WikiPageMeta } from "../../wiki/store.ts";
 import { readFileState } from "../../wiki/work-map/earlier.ts";
 import { gardenMap } from "../../wiki/work-map/page-map-fixture.ts";
-import { appendPageMapOpened, pageMapOpenedPath, type PageMapOpenedLine } from "../../wiki/work-map/page-map-opened.ts";
-import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard } from "../../wiki/work-map/page-map-types.ts";
+import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard, type PageMapError, type PageMapOpened } from "../../wiki/work-map/page-map-types.ts";
 import { PAGE_MAP_FILE, serializePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { FIND_NAMES_PATH, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
-import { firstWikiHasMap, registerWikiPageMapRoutes, type PageMapRouteDeps } from "./wiki-page-map.ts";
+import { wikiListRefresher } from "./wiki-list-refresher.ts";
+import { firstWikiHasMap, registerWikiPageMapRoutes, WIKI_PAGE_MAP_LOG_DIR, type PageMapRouteDeps } from "./wiki-page-map.ts";
 
 const HOUR = 3_600_000;
 const NOON = Date.parse("2026-06-20T10:00:00Z");
@@ -75,11 +76,11 @@ const readings = () => builds() - read0;
 
 function serve(deps: PageMapRouteDeps = {}) {
   const app = new Hono();
-  const lines: PageMapOpenedLine[] = [];
-  registerWikiPageMapRoutes(app, { profile: "default" }, { framesRoot: frames, now: () => NOON, pauseMs: 60_000, append: async (l) => void lines.push(l), ...deps });
+  const lines: (PageMapOpened & { at: number })[] = [];
+  registerWikiPageMapRoutes(app, { profile: "default" }, { framesRoot: frames, now: () => NOON, pauseMs: 60_000, append: async (l, at) => void lines.push({ ...l, at }), ...deps });
   const get = async (query = "wiki=garden") => {
     const res = await app.request(`${PAGE_MAP_PATH}?${query}`);
-    const body = (await res.json()) as PageMapAnswer & { error?: string };
+    const body = (await res.json()) as PageMapAnswer & Partial<PageMapError>;
     events.push("answer");
     return { status: res.status, body };
   };
@@ -100,7 +101,50 @@ function withNew(gone?: string): PageMap {
   return map;
 }
 
+/** For a test that waits for work to be done: a busy machine is slow, and bun's own limit is five seconds. */
+const LONG = 60_000;
+async function until(done: () => boolean) {
+  const end = Date.now() + LONG / 2;
+  while (!done()) {
+    if (Date.now() > end) throw new Error(`waited too long for ${done}`);
+    await Bun.sleep(2);
+  }
+}
+
+/** The pause of the clock that the map and the find box share (`pauseMs: undefined`), held in each test of a group until `runOut`. */
+function holdPause() {
+  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  let begun = 0;
+  const held = new Map<unknown, () => void>();
+  beforeEach(() => {
+    begun = 0;
+    held.clear();
+    globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== REFRESH_PAUSE_MS) return real.set(f, ms, ...rest);
+      const timer = { unref() {} };
+      begun++;
+      held.set(timer, f);
+      return timer;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((timer: never) => void (held.delete(timer) || real.clear(timer))) as typeof clearTimeout;
+  });
+  afterEach(() => void Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear }));
+  return {
+    /** How often a pause was begun, how many are going on, and how many readings there were. */
+    state: () => ({ begun, going: held.size, readings: readings() }),
+    /** Let the pause run out, and wait for the end of all it starts. */
+    async runOut() {
+      const ends = [...held.values()];
+      held.clear();
+      for (const end of ends) end();
+      await until(() => !wikiListRefresher.busy());
+    },
+  };
+}
+
 describe("when the answer waits for the wiki to be read", () => {
+  const pause = holdPause();
+
   test("no index yet: it waits, and two questions at once are one reading", async () => {
     await save(gardenMap());
     disk.ms = 40;
@@ -115,22 +159,23 @@ describe("when the answer waits for the wiki to be read", () => {
     await lastRead(2 * HOUR);
     disk.pages = disk.pages.map((p) => ({ ...p, title: `${p.title}, today` }));
     disk.ms = 40;
-    const { get } = serve({ pauseMs: 60 });
+    const { get } = serve({ pauseMs: undefined });
     expect((await get()).body.pages[0]!.title).toBe("bread 01");
-    expect(readings()).toBe(0);
-    await Bun.sleep(250);
+    expect(pause.state()).toEqual({ begun: 1, going: 1, readings: 0 });
+    await pause.runOut();
     expect(events).toEqual(["answer", "reading"]);
     expect((await get()).body.pages[0]!.title).toBe("bread 01, today");
     expect(readings()).toBe(1);
-  });
+  }, LONG);
 
   test("a new index is not read again", async () => {
     await save(gardenMap(), HOUR);
     await lastRead(1000);
-    await serve({ pauseMs: 20 }).get();
-    await Bun.sleep(100);
+    await serve({ pauseMs: undefined }).get();
+    expect(pause.state()).toEqual({ begun: 1, going: 1, readings: 0 });
+    await pause.runOut();
     expect(readings()).toBe(0);
-  });
+  }, LONG);
 
   test("the morning after: the file is newer than the index, which knows every page in it. No waiting", async () => {
     await save(withNew(), HOUR);
@@ -171,6 +216,41 @@ describe("when the answer waits for the wiki to be read", () => {
     for (let i = 0; i < 2; i++) expect([(await get()).body.pages.length, readings()]).toEqual([25, 1]);
   });
 
+  test("no list, and a reading that began before the map was saved: its list lacks the page, so one more is waited for", async () => {
+    disk.ms = 60;
+    const reading = getWikiIndex({ root });
+    await Bun.sleep(20);
+    disk.pages = all(withNew());
+    await save(withNew());
+    const { get } = serve();
+    const answers = await Promise.all([get(), get()]);
+    expect([...answers.map((a) => a.body.pages.length), builds()]).toEqual([25, 25, 2]);
+    await reading;
+  });
+
+  test("no list, and a map with a page the wiki lacks: one reading, also when another began it or the file has a time that has not come", async () => {
+    for (const [running, ago] of [[false, 0], [true, HOUR], [false, -HOUR]] as const) {
+      __resetWikiCacheForTest();
+      await save(withNew(), ago);
+      disk.ms = 30;
+      read0 = builds();
+      if (running) void getWikiIndex({ root });
+      const { get } = serve();
+      for (let i = 0; i < 2; i++) expect([running, ago, (await get()).body.pages.length, readings()]).toEqual([running, ago, 24, 1]);
+    }
+  });
+
+  test("each version of the file gets a wait of its own", async () => {
+    await save(withNew(), HOUR);
+    await lastRead(2 * HOUR);
+    disk.fail = true;
+    const { get } = serve();
+    for (let i = 0; i < 2; i++) expect([(await get()).body.pages.length, readings()]).toEqual([24, 1]);
+    disk = { ...disk, fail: false, pages: all(withNew()) };
+    await save(withNew(), HOUR / 2);
+    expect([(await get()).body.pages.length, readings()]).toEqual([25, 2]);
+  });
+
   test("a page with the mark of one that is gone is not waited for", async () => {
     await save(withNew("2026-06-20"), HOUR);
     await lastRead(2 * HOUR);
@@ -191,7 +271,7 @@ describe("when the answer waits for the wiki to be read", () => {
     const { get } = serve();
     for (let i = 0; i < 3; i++) expect((await get()).body.pages).toHaveLength(24);
     expect(readings()).toBe(1);
-  });
+  }, LONG);
 
   test("a reading that fails: the old list answers", async () => {
     await save(withNew(), HOUR);
@@ -203,28 +283,23 @@ describe("when the answer waits for the wiki to be read", () => {
   test("a card is a question too: it moves the reading", async () => {
     await save(gardenMap(), 3 * HOUR);
     await lastRead(2 * HOUR);
-    const { get, card } = serve({ pauseMs: 400 });
+    const { get, card } = serve({ pauseMs: undefined });
     await get();
-    await Bun.sleep(250);
     await card("sources/trees-01.md");
-    await Bun.sleep(250);
-    expect(readings()).toBe(0);
-    await Bun.sleep(350);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 0 });
+    await pause.runOut();
     expect(readings()).toBe(1);
-  });
+  }, LONG);
 });
 
 describe("the map and the box that finds pages, on one server", () => {
-  const PAUSE = 400;
-  const real = globalThis.setTimeout;
+  const pause = holdPause();
   let field: string;
   beforeEach(async () => {
     field = await testTempDir(path.join(tmpdir(), "page-map-field-"));
     __setWikiRegistryForTest([{ name: "Garden", root, source: "extra" }, { name: "Field", root: field, source: "extra" }]);
-    globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => real(f, ms === REFRESH_PAUSE_MS ? PAUSE : ms, ...rest)) as typeof setTimeout;
     await save(gardenMap(), 3 * HOUR);
   });
-  afterEach(() => void (globalThis.setTimeout = real));
   /** Both as the server registers them, so with what they share there. */
   function both() {
     const { app, get } = serve({ pauseMs: undefined });
@@ -238,47 +313,65 @@ describe("the map and the box that finds pages, on one server", () => {
     await lastRead(2 * HOUR);
     const { map, type } = both();
     await map();
-    await Bun.sleep(250);
     await type();
-    await Bun.sleep(250);
-    expect(readings()).toBe(0);
-    await Bun.sleep(400);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 0 });
+    await pause.runOut();
     expect([readings(), isRead(root), isRead(field)]).toEqual([2, true, true]);
-  });
+  }, LONG);
 
   test("a click on the map puts off the reading the box asked for, also when the map's own wiki is new", async () => {
     await lastRead(2 * HOUR, [], field);
     await lastRead(1000);
     const { map, type } = both();
     await type();
-    await Bun.sleep(250);
     await map();
-    await Bun.sleep(250);
-    expect(readings()).toBe(0);
-    await Bun.sleep(400);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 0 });
+    await pause.runOut();
     expect([readings(), isRead(field)]).toEqual([1, true]);
-  });
+  }, LONG);
+
+  test("a question that waits for a reading puts off the others when it comes, not when it is answered", async () => {
+    await save(withNew(), HOUR);
+    await lastRead(2 * HOUR, [], field);
+    await lastRead(2 * HOUR);
+    const { map, type } = both();
+    await type();
+    let end = () => {};
+    disk = { ...disk, pages: all(withNew()), until: new Promise((r) => (end = r)) };
+    const answer = map();
+    await until(() => readings() > 0);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 1 });
+    end();
+    await answer;
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 1 });
+    expect(isRead(field)).toBe(false);
+    await pause.runOut();
+    expect([readings(), isRead(root), isRead(field)]).toEqual([2, true, true]);
+  }, LONG);
 
   test("the map alone asks for its own wiki, and no other", async () => {
     await lastRead(2 * HOUR, [], field);
     await lastRead(2 * HOUR);
     await both().map();
-    await Bun.sleep(700);
+    expect(pause.state()).toEqual({ begun: 1, going: 1, readings: 0 });
+    await pause.runOut();
     expect([readings(), isRead(root), isRead(field)]).toEqual([1, true, false]);
-  });
+  }, LONG);
 });
 
 describe("a reading of the wiki that does not end", () => {
-  const BOUND = 200;
+  /** The limits as they are here: with an old list, and with none. */
+  const BOUND = 200, FIRST_BOUND = 600;
+  const SHORT: Record<number, number> = { [INDEX_TIMEOUT_MS]: BOUND, 20_000: FIRST_BOUND };
   const real = globalThis.setTimeout;
   let end: () => void;
-  /** How many waits were begun. */
-  let waits: number;
+  /** The limit of each wait that was begun. */
+  let waits: number[];
   beforeEach(() => {
-    waits = 0;
+    waits = [];
     globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => {
-      if (ms === INDEX_TIMEOUT_MS) waits++;
-      return real(f, ms === INDEX_TIMEOUT_MS ? BOUND : ms, ...rest);
+      if (SHORT[ms!]) waits.push(ms!);
+      return real(f, SHORT[ms!] ?? ms, ...rest);
     }) as typeof setTimeout;
     disk.until = new Promise((r) => (end = r));
   });
@@ -301,27 +394,66 @@ describe("a reading of the wiki that does not end", () => {
     expect(await pages()).toEqual([200, 24]);
     expect(await late(card("sources/trees-01.md"))).toMatchObject({ status: 200 });
     expect(await pages()).toEqual([200, 24]);
-    expect([waits, readings()]).toEqual([1, 1]);
+    expect([waits, readings()]).toEqual([[INDEX_TIMEOUT_MS], 1]);
     end();
     await Bun.sleep(20);
     expect(await pages()).toEqual([200, 25]);
-    expect([waits, readings()]).toEqual([1, 1]);
+    expect([waits, readings()]).toEqual([[INDEX_TIMEOUT_MS], 1]);
   });
 
-  test("with no list it is 503 when the wait runs out, at once for the next question, and the map when the reading has ended", async () => {
+  test("with no list a reading that takes longer than the old list's limit is waited for", async () => {
     await save(gardenMap());
-    const { get } = serve();
-    const status = async () => {
-      const got = await late(get());
-      return got === "still waiting" ? got : got.status;
-    };
-    expect(await status()).toBe(503);
-    expect(await status()).toBe(503);
-    expect([waits, builds()]).toEqual([1, 1]);
+    real(end, BOUND * 2);
+    expect(await late(serve().get())).toMatchObject({ status: 200, body: { wiki: "Garden" } });
+    expect([waits, builds()]).toEqual([[20_000], 1]);
+  });
+
+  test("with no list it is 503 with `loading` when the wait runs out, at once for the next question, and the map when the reading has ended", async () => {
+    await save(gardenMap());
+    await write("sources/trees-01.md");
+    const { get, card } = serve();
+    const loading = { status: 503, body: { error: "The wiki is still being read.", loading: true } };
+    expect(await late(get())).toEqual(loading as never);
+    const next = Date.now();
+    expect(await late(get())).toEqual(loading as never);
+    expect(await late(card("sources/trees-01.md"))).toEqual(loading as never);
+    expect(Date.now() - next).toBeLessThan(FIRST_BOUND / 2);
+    expect([waits, builds()]).toEqual([[20_000], 1]);
     end();
     await Bun.sleep(20);
-    expect(await status()).toBe(200);
-    expect([waits, builds()]).toEqual([1, 1]);
+    expect(await late(get())).toMatchObject({ status: 200 });
+    expect([waits, builds()]).toEqual([[20_000], 1]);
+  });
+
+  test("a first reading that ends in an error is 503 without `loading`, also when the wait ran out before it, and the next question tries again", async () => {
+    await save(gardenMap());
+    disk.fail = true;
+    const { get } = serve();
+    const failed = { status: 503, body: { error: "The pages of this wiki cannot be read." } };
+    real(end, 20);
+    expect(await late(get())).toEqual(failed as never);
+    disk.until = new Promise((r) => (end = r));
+    expect(await late(get())).toMatchObject({ body: { loading: true } });
+    end();
+    await Bun.sleep(20);
+    expect(await late(get())).toEqual(failed as never);
+    disk.fail = false;
+    expect(await late(get())).toMatchObject({ status: 200 });
+    expect(builds()).toBe(4);
+  });
+
+  test("no list, and the second reading does not end: the first one's list answers", async () => {
+    const first = getWikiIndex({ root });
+    await Bun.sleep(20);
+    await save(withNew());
+    const answer = serve().get();
+    await Bun.sleep(20);
+    end();
+    disk.until = new Promise((r) => (end = r));
+    disk.pages = all(withNew());
+    const got = await late(answer);
+    expect(got === "still waiting" ? got : [got.status, got.body.pages.length, builds()]).toEqual([200, 24, 2]);
+    await first;
   });
 });
 
@@ -348,7 +480,7 @@ describe("the map's answer", () => {
     }
     expect(lists.filter((l) => l.deref()).length).toBeLessThan(4);
     for (const { get } of servers) expect((await get()).status).toBe(200);
-  });
+  }, LONG);
 
   test("is kept until the index, the file or the day changes", async () => {
     await save(gardenMap(), HOUR);
@@ -439,6 +571,19 @@ describe("the map's answer", () => {
     reads = 0;
     for (let i = 0; i < 2; i++) expect((await get()).status).toBe(503);
     expect(reads).toBe(1);
+  });
+
+  test("503 when a new version of the map cannot be read after a good one, and the new map at the next question", async () => {
+    await save(gardenMap(), HOUR);
+    await lastRead(1000, all(withNew()));
+    let fail = false;
+    const { get } = serve({ readMapFile: async (file) => (fail ? { kind: "error", reason: "too many open files" } : readFileState(file)) });
+    expect((await get()).body.pages).toHaveLength(24);
+    fail = true;
+    await save(withNew());
+    for (let i = 0; i < 2; i++) expect(await get()).toMatchObject({ status: 503, body: { error: "The map of this wiki cannot be read." } });
+    fail = false;
+    expect((await get()).body.pages).toHaveLength(25);
   });
 
   test("503 when the wiki itself cannot be read", async () => {
@@ -605,7 +750,7 @@ describe("the count of openings", () => {
   test("a line has the time and the wiki by its own name, and nothing else", async () => {
     const { app, lines } = serve();
     expect((await post(app, '{"wiki":"garden","page":"x"}')).status).toBe(204);
-    expect(lines).toEqual([{ at: "2026-06-20T10:00:00.000Z", wiki: "Garden" }]);
+    expect(lines).toEqual([{ at: NOON, wiki: "Garden" }]);
   });
 
   describe("without a name", () => {
@@ -624,8 +769,8 @@ describe("the count of openings", () => {
 
     test("counts under WIKI_DIR, whose one wiki has none: what the page sends is one line", async () => {
       process.env.WIKI_DIR = root;
-      const file = pageMapOpenedPath(path.join(frames, "one"));
-      const { app } = serve({ append: (l) => appendPageMapOpened(l, file) });
+      const dir = path.join(frames, "one"), file = openedLogPath(dir);
+      const { app } = serve({ append: (l, at) => appendOpened(dir, { ...l }, at) });
       const html = await (await app.request("/wiki/map")).text();
       const { wiki } = JSON.parse(html.match(/window\.__PAGE_MAP__ = (\{.*?\});/)![1]!) as { wiki: string };
       expect((await post(app, JSON.stringify({ wiki }))).status).toBe(204);
@@ -677,17 +822,19 @@ describe("the count of openings", () => {
     expect(lines).toEqual([]);
   });
 
-  test("the file is made with its folder, one line for each opening, and nothing under the home folder is touched", async () => {
-    const home = pageMapOpenedPath();
+  test("by itself it writes to the folder of its setting, one line for each opening, and nothing under the home folder", async () => {
+    const home = openedLogPath(path.join(homedir(), ".muninn", "page-map"));
     const state = () => (existsSync(home) ? statSync(home).size : null);
     const before = state();
-    const file = pageMapOpenedPath(path.join(frames, "a", "b"));
-    const { app } = serve({ append: (l) => appendPageMapOpened(l, file) });
-    await post(app, '{"wiki":"garden"}');
-    await post(app, '{"wiki":"garden"}');
-    expect(await readFile(file, "utf8")).toBe('{"at":"2026-06-20T10:00:00.000Z","wiki":"Garden"}\n'.repeat(2));
+    expect(WIKI_PAGE_MAP_LOG_DIR).toBe(process.env.WIKI_PAGE_MAP_LOG_DIR!);
+    try {
+      const { app } = serve({ append: undefined });
+      for (let i = 0; i < 2; i++) expect((await post(app, '{"wiki":"garden"}')).status).toBe(204);
+      expect(await readFile(openedLogPath(WIKI_PAGE_MAP_LOG_DIR), "utf8")).toBe('{"at":"2026-06-20T10:00:00.000Z","wiki":"Garden"}\n'.repeat(2));
+    } finally {
+      await rm(WIKI_PAGE_MAP_LOG_DIR, { recursive: true, force: true });
+    }
     expect(state()).toBe(before);
-    expect(home).toBe(path.join(process.env.WIKI_PAGE_MAP_LOG_DIR?.trim() || path.join(homedir(), ".muninn", "page-map"), "opened.jsonl"));
   });
 
   test("500 when the line cannot be written", async () => {

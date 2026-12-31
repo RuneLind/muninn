@@ -775,18 +775,20 @@ describe("fix round 1: required words, dedupe, the full-band threshold", () => {
   });
 });
 
+const drawn = (r: find.FindResult): find.DrawnResult => find.drawnResult(r, NOW, () => ({}));
+
 describe("the footer for rows past the cap", () => {
   test("only full rows are ever hidden, so the footer always says narrow the query", async () => {
     const { findMoreText } = await import("./wiki-find-view.ts");
     // The largest partial result fits under the row cap.
     expect(PARTIAL_BAND_MAX_FULL - 1 + PARTIAL_BAND_MAX).toBeLessThanOrEqual(FIND_ROWS_MAX);
     const fulls = Array.from({ length: 45 }, (_, i) => pg(`f${i}.md`, { title: `Ledger notes ${i}` }));
-    expect(findMoreText(rankFind(fulls, "ledger notes", { now: NOW }))).toBe("5 more — narrow the query");
-    expect(findMoreText(rankFind(fulls.slice(0, 3), "ledger notes", { now: NOW }))).toBe("");
+    expect(findMoreText(drawn(rankFind(fulls, "ledger notes", { now: NOW })))).toBe("5 more — narrow the query");
+    expect(findMoreText(drawn(rankFind(fulls.slice(0, 3), "ledger notes", { now: NOW })))).toBe("");
     const parts = Array.from({ length: 44 }, (_, i) => pg(`p${i}.md`, { title: `Ledger ${i}` }));
     const weak = rankFind([...fulls.slice(0, 4), ...parts], "ledger notes", { now: NOW });
     expect([weak.rows.length, weak.total, weak.partials]).toEqual([14, 14, 10]);
-    expect(findMoreText(weak)).toBe("");
+    expect(findMoreText(drawn(weak))).toBe("");
   });
 });
 
@@ -840,13 +842,13 @@ describe("fix round 2: the partial band is a bounded rescue", () => {
     }
   });
 
-  test("a `#<digits>` word does not count as a hit the page lacks: `fix rounds #500` on a page missing `rounds` is partial 2/3", async () => {
+  test("a `#<digits>` word does not count as a hit the page lacks: `fix rounds #500` on a page missing `rounds` says it is without «rounds»", async () => {
     const { findListHtml } = await import("./wiki-find-view.ts");
     const pages = [pg("fix.md", { title: "Fix widget #500" }), pg("other.md", { title: "Fix widget 400" })];
     const r = rankFind(pages, "fix rounds #500", { now: NOW });
     expect(r.rows.map((x) => [x.page.relPath, x.matched, x.partial])).toEqual([["fix.md", 2, true]]);
     expect(r.terms).toEqual(["fix", "rounds", "500"]);
-    expect(findListHtml(r, "fix rounds #500", 0, (p) => p.relPath, () => undefined)).toContain(">partial 2/3</span>");
+    expect(findListHtml(drawn(r), "fix rounds #500", 0, (p) => p.relPath)).toContain(">without «rounds»</span>");
   });
 
   test("the short-word cut-off is 3: a 2-character word (`12`, `ab`) is required", () => {
@@ -898,17 +900,21 @@ describe("the rarity pool: every filtered page, before word matching", () => {
 });
 
 describe("the palette row for a partial match", () => {
-  test("carries `partial m/n` and marks only the words it hit; a full row has no marker", async () => {
+  test("says which words it is without and marks only those it hit; a full row says nothing, and a heading parts the two", async () => {
     const { findListHtml } = await import("./wiki-find-view.ts");
     const pages = [pg("full.md", { title: "Alpha beta" }), pg("mybeta/x.md", { title: "Alpha gamma" })];
-    const html = findListHtml(rankFind(pages, "alpha beta", { now: NOW }), "alpha beta", 0, (p) => p.relPath, () => undefined);
+    const html = findListHtml(drawn(rankFind(pages, "alpha beta", { now: NOW })), "alpha beta", 0, (p) => p.relPath);
     const [full, part] = html.split('<a class="wiki-find-row').slice(1);
     expect(full).not.toContain("wiki-find-partial");
     expect(full).toContain("<mark>Alpha</mark> <mark>beta</mark>");
-    expect(part).toContain('<span class="wiki-find-partial" title="Matches alpha — 1 of 2 words">partial 1/2</span>');
+    expect(full).toContain('<div class="wiki-find-group" role="presentation">Not every word</div>');
+    expect(part).toContain('<span class="wiki-find-partial">without «beta»</span>');
     expect(part).toContain("<mark>Alpha</mark> gamma");
-    // `beta` sits inside a folder's name but scored nothing (not its start), so it is not marked.
-    expect(part).toContain('<span class="wiki-find-path">mybeta/x.md</span>');
+    // `beta` sits inside a folder's name but scored nothing (not its start), so the file is not said to be why.
+    expect(part).not.toContain("mybeta/x.md</span>");
+    // With no full row there is nothing to part from.
+    const alone = findListHtml(drawn(rankFind(pages.slice(1), "alpha beta", { now: NOW })), "alpha beta", 0, (p) => p.relPath);
+    expect([alone.includes("without «beta»"), alone.includes("Not every word")]).toEqual([true, false]);
   });
 });
 
@@ -935,4 +941,166 @@ describe("the box on another page: all the wikis in one list, and muninn's own p
     expect(find.ownPagesOn(menu, "/traces", "my wiki").map((x) => x.href)).toEqual(["/wiki?wiki=my%20wiki", "/search", "/search/slides", "/mcp-debug"]);
     expect(find.ownPagesOn(menu, "/chat", "")[0]!.href).toBe("/wiki");
   });
+});
+
+describe("what a row and the panel tell about a page", () => {
+  const draw = (p: Partial<find.FindPage> & { desc?: string }, next?: { title: string }) => find.drawnPage({ ...pg("notes/a.md", { title: "Harbour" }), ...p } as find.FindPage, NOW, "The harbour", next);
+
+  test("its summary or its first line, cut between words; other names but not its own title; how many link to it", () => {
+    expect(draw({ description: "Cranes.", desc: "First line." }).about).toBe("Cranes.");
+    expect(draw({ desc: "First line." }).about).toBe("First line.");
+    const long = draw({ description: "crane ".repeat(80) }).about!;
+    expect([long.length <= find.FIND_ABOUT_MAX + 1, long.endsWith("crane…")]).toEqual([true, true]);
+    expect(draw({ aliases: ["HARBOUR", "The port"] }).aliases).toEqual(["The port"]);
+    expect([draw({ backlinkCount: 3 }).links, draw({ backlinkCount: 0 }).links, draw({ aliases: ["harbour"] }).aliases]).toEqual([3, undefined, undefined]);
+  });
+
+  test("a series carries the filter that keeps only it, and a replaced page the title of the next", () => {
+    expect(draw({ series: "crane" }).series).toEqual({ label: "The harbour", token: "series:crane" });
+    const old = { pairedBy: "superseded", parent: "notes/b.md" } as const;
+    expect([draw(old, { title: "Harbour two" }).replacedBy, draw(old).replacedBy, draw({}).replacedBy]).toEqual(["Harbour two", "notes/b.md", undefined]);
+  });
+
+  test("a source was saved on the day it was made, another page has the day it was last worked on", () => {
+    const made = "2026-01-02";
+    expect(draw({ type: "source", created: made }).day?.kind).toBe("saved");
+    expect(draw({ type: "plan", created: made }).day?.kind).not.toBe("saved");
+  });
+
+  test("the piece of a text is where the word stands, also after letters that fold to two", () => {
+    const text = `${"æøå ".repeat(20)}kranen står her ${"og mer ".repeat(20)}`;
+    const piece = find.findPiece(text, ["kranen"]);
+    expect([piece.startsWith("…"), piece.includes("kranen står"), piece.endsWith("…"), piece.length < 95]).toEqual([true, true, true, true]);
+    expect(find.findPiece("a crane", ["crane"])).toBe("a crane");
+    expect(find.findPiece("no such word", ["zq"])).toBe("no such word");
+    // A longer number or a date is not cut so that a part of it stands alone.
+    for (const longer of ["2141", "2026-12-41"]) {
+      for (let gap = 20; gap < 32; gap++) expect(find.highlightFind(find.findPiece(`${"word ".repeat(12)}${longer} ${"a".repeat(gap)} 41 now`, ["41"]), ["41"]).split("<mark>")).toHaveLength(2);
+      for (let gap = 50; gap < 70; gap++) expect(find.highlightFind(find.findPiece(`${"word ".repeat(12)}41 ${"a".repeat(gap)} 41${longer} now`, ["41"]), ["41"]).split("<mark>")).toHaveLength(2);
+    }
+  });
+
+  test("a row says why it is there only when its title does not", async () => {
+    const { findListHtml } = await import("./wiki-find-view.ts");
+    const why = (over: Partial<find.FindPage>, q = "crane") => {
+      const html = findListHtml(drawn(rankFind([pg("notes/a.md", { title: "Harbour", ...over })], q, { now: NOW })), q, 0, (p) => p.relPath);
+      return html.match(/wiki-find-why">(.*?)<\/span><\/span>/)?.[1]?.replace(/<[^>]*>/g, "");
+    };
+    expect(why({ title: "Crane" })).toBeUndefined();
+    expect(why({ aliases: ["The crane"] })).toBe("also called The crane");
+    expect(why({ description: "About the crane." })).toBe("About the crane.");
+    expect(why({ tags: ["crane", "sea"] })).toBe("tagged crane");
+    expect(why({ relPath: "notes/crane.md", name: "crane" })).toBe("the file is notes/crane.md");
+    expect(why({ aliases: ["<crane>"] })).toBe("also called &lt;crane&gt;");
+    expect(why({ status_note: "The crane waits." })).toBe("The crane waits.");
+  });
+});
+
+describe("the tabs", () => {
+  const pages = [pg("plans/a.md", { title: "Crane plan", type: "plan" }), pg("n/b.md", { title: "Crane note", type: "concept" })];
+  const at = (tab?: find.FindTab) => rankFind(pages, "crane", { now: NOW, tab }).rows.map((r) => r.page.relPath).sort();
+
+  test("each looks in its own pages, and none in muninn's own finds a wiki page", () => {
+    expect([at(), at("all"), at("pages"), at("plans"), at("own")]).toEqual([["n/b.md", "plans/a.md"], ["n/b.md", "plans/a.md"], ["n/b.md"], ["plans/a.md"], []]);
+  });
+});
+
+test("a word far out in the summary or the note is the reason too, though the row carries only their beginning", async () => {
+  const { findListHtml } = await import("./wiki-find-view.ts");
+  const long = "Something else entirely. ".repeat(20);
+  const page = (more: object) => ({ relPath: "plans/a.md", title: "A", name: "a", type: "plan", tags: [], aliases: [], ...more }) as unknown as WikiListing;
+  const why = (more: object, q = "crane") => /wiki-find-why">(.*?)<\/span>/.exec(findListHtml(find.drawnResult(find.rankFind([page(more)], q, { now: 0 }), 0, () => ({})), q, -1, () => ""))?.[1] ?? "";
+  for (const more of [{ description: `${long}The harbour crane.` }, { description: long, status_note: `${long}The harbour crane.` }]) {
+    expect(why(more), JSON.stringify(Object.keys(more))).toMatch(/^….*The harbour <mark>crane<\/mark>\.$/);
+  }
+  // A number is found where it stands alone, not inside a longer one or a date, which may come first.
+  for (const first of ["Budget 1410 was set. ", "On 2026-12-41 it began. "]) for (const far of ["", long]) {
+    expect(why({ description: `${first}${long.slice(0, 100)}${far}See case 41 now.` }, "41"), first + far.length).toContain("case <mark>41</mark> now.");
+  }
+  // The title says one word: the reason is for the other. And what is sent is a piece, not the text.
+  const two = find.drawnResult(find.rankFind([page({ title: "Harbour", description: `The harbour. ${long}The crane. ${long}` })], "harbour crane", { now: 0 }), 0, () => ({})).groups[0]!.rows[0]!;
+  expect(two.piece).toContain("The crane.");
+  expect(two.piece!.length).toBeLessThan(100);
+  // One that stands where it is seen needs no more, and a word of the title no reason.
+  const near = find.drawnResult(find.rankFind([page({ description: `A crane. ${long}crane` })], "crane", { now: 0 }), 0, () => ({}));
+  expect(near.groups[0]!.rows[0]).not.toHaveProperty("piece");
+  expect(why({ title: "Crane", description: `${long}crane` })).toBe("");
+});
+
+describe("a box with nothing typed", () => {
+  const page = (wiki: string, relPath: string) => ({ page: { title: "T", type: "plan", relPath, wiki } }) as find.FindLast;
+  const own = (href: string) => ({ own: { href, label: "L" } }) as find.FindLast;
+
+  test("what was opened last stands first and once, and only so many are kept", () => {
+    const two = find.withFindLast(find.withFindLast([], page("a", "x.md")), page("b", "x.md"));
+    expect(find.withFindLast(two, page("a", "x.md"))).toEqual([page("a", "x.md"), page("b", "x.md")]);
+    expect(find.withFindLast([own("/chat")], own("/chat"))).toHaveLength(1);
+    const many = Array.from({ length: 20 }, (_, i) => page("a", `${i}.md`)).reduce(find.withFindLast, [] as find.FindLast[]);
+    expect(many.map((x) => "page" in x && x.page.relPath)).toEqual(["19.md", "18.md", "17.md", "16.md", "15.md", "14.md", "13.md"]);
+  });
+
+  test("what the browser kept is read with care: no list, no title, or an address of another server is no row", () => {
+    expect([find.parseFindLast(null), find.parseFindLast("{"), find.parseFindLast("5"), find.parseFindLast("[null,1,{}]")]).toEqual([[], [], [], []]);
+    for (const href of ["https://evil.example", "//evil.example", "javascript:1", ""]) expect(find.parseFindLast(JSON.stringify([own(href)]))).toEqual([]);
+    expect(find.parseFindLast(JSON.stringify([{ page: { title: "", type: "plan", relPath: "a", wiki: "a" } }]))).toEqual([]);
+    const good = [page("a", "x.md"), own("/chat")];
+    expect(find.parseFindLast(JSON.stringify(good))).toEqual(good);
+  });
+
+  test("of a page only what lasts is kept, so a row from another version draws, and says nothing about how the page stood", async () => {
+    const { findLastHtml, findSideHtml } = await import("./wiki-find-view.ts");
+    const lasts = { title: "T", type: "plan", relPath: "x.md", wiki: "a", displayTitle: "D", about: "S" };
+    const then = { status: "in-flight", note: "n", waits: 2, links: 3, day: { ms: 1, kind: "worked" }, series: { label: "L", token: "series:l" }, aliases: ["z"], tags: ["z"], culled: true, replacedBy: "R" };
+    const wrong = Object.fromEntries([...Object.keys(then), "displayTitle", "about"].map((k) => [k, k === "status" || k === "note" ? 5 : k === "aliases" || k === "tags" ? "x" : {}]));
+    expect(find.parseFindLast(JSON.stringify([{ page: { ...lasts, ...then } }]))).toEqual([{ page: lasts }]);
+    expect(find.withFindLast([], { page: { ...lasts, ...then } as never })).toEqual([{ page: lasts }]);
+    const [row] = find.parseFindLast(JSON.stringify([{ page: { ...lasts, ...wrong } }, { own: { href: "/chat", label: "L", what: {}, also: 5 } }]));
+    expect(row).toEqual({ page: { title: "T", type: "plan", relPath: "x.md", wiki: "a" } });
+    expect(findLastHtml([row!], 0, () => "/x", "")).toContain(">T<");
+    expect(findSideHtml({ page: (row as { page: find.DrawnPage }).page, terms: [], inSeries: null })).toContain(">T<");
+    expect(find.parseFindLast(JSON.stringify([{ own: { href: "/chat", label: "L", what: {}, also: 5 } }]))).toEqual([{ own: { href: "/chat", label: "L" } }]);
+  });
+
+  test("the shortcuts go only to pages that are served, and none stand on a read slice, which has no own pages", async () => {
+    const { findFurther, findGoPages } = await import("./wiki-find-view.ts");
+    const at = { wiki: "my wiki", bot: "bot & co", today: "2026-01-02" };
+    const all = [{ href: "/", label: "Today" }, { href: "/wiki/gardener", label: "Gardener" }, { href: "/chat", label: "Chat" }, { href: "/search", label: "Search" }];
+    const go = (own: find.OwnPage[], a = at) => findGoPages(own, a).map((p) => p.href);
+    expect(go(all)).toEqual(["/?day=2026-01-02", "/wiki/gardener", "/wiki?wiki=my%20wiki", "/chat?bot=bot%20%26%20co"]);
+    expect(go(all, { ...at, wiki: "", bot: "" })).toEqual(["/?day=2026-01-02", "/wiki/gardener", "/chat"]);
+    // Where `/` is the old dashboard there is no page for a day.
+    expect(go([{ href: "/", label: "Dashboard" }])).toEqual(["/wiki?wiki=my%20wiki"]);
+    expect(go([])).toEqual([]);
+    // The filters are the box's own: the search in the texts gets the words.
+    expect(findFurther(all, 'crane & hook type:plan').map((p) => p.href)).toEqual(["/search?q=crane%20%26%20hook"]);
+    expect([findFurther(all, "type:plan"), findFurther([], "crane")]).toEqual([[], []]);
+  });
+
+  test("something opened with nothing typed is logged, and a box that only closed is not", () => {
+    const s = { wiki: "a", page: "/chat", session: "s", local: 0, everywhere: null };
+    const go = { section: "go", href: "/wiki/gardener", rank: 1 } as const;
+    expect(find.findLogBody("", "", go, s)).toMatchObject({ q: "", opened: go });
+    expect([find.findLogBody("", "", null, s), find.findLogBody("a", "a", null, s)]).toEqual([null, null]);
+  });
+});
+
+test("a row and the panel say which page replaced it and that it is retired, and a row found by its series names that", async () => {
+  const { findListHtml, findSideHtml } = await import("./wiki-find-view.ts");
+  const page: find.DrawnPage = { title: "Harbour", type: "plan", relPath: "a.md", culled: true, replacedBy: "The <new> one", series: { label: "Crane & sea", token: "series:c" }, note: "Waits for spring." };
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const row = text(findListHtml({ groups: [{ rows: [{ page, matched: 1, terms: ["crane"], partial: false }] }], chips: [], total: 1, terms: ["crane"] }, "crane", 0, () => "/x"));
+  for (const part of ["replaced by The &lt;new&gt; one", "in the series Crane &amp; sea", "retired"]) expect(row).toContain(part);
+  const side = text(findSideHtml({ page, terms: ["crane"], inSeries: 1 }));
+  for (const part of ["replaced by The &lt;new&gt; one", "retired"]) expect(side).toContain(part);
+  // The only page in its series has no button for keeping the series alone.
+  expect(side).not.toContain("Only the pages in this series");
+});
+
+test("the panel: the page's kind, wiki, state, summary and facts, with nothing of it taken for markup", async () => {
+  const { findSideHtml } = await import("./wiki-find-view.ts");
+  const html = findSideHtml({ page: { title: "<b>Crane</b>", type: "plan", relPath: "a.md", wiki: "north", about: "On <i>cranes</i>", status: "in-flight", links: 1, waits: 2, series: { label: "Sea & land", token: 'series:"sea land"' }, day: { ms: NOW, kind: "worked" } }, terms: ["crane"], inSeries: 4 });
+  for (const part of ["&lt;b&gt;", "On &lt;i&gt;", ">Plan</span>", "<span>north</span>", ">in flight</span>", "1 page links here", "2 steps wait for you", "series Sea &amp; land", 'data-find-chip="series:&quot;sea land&quot;"', "Only the pages in this series (4)", "worked on "]) expect(html).toContain(part);
+  expect(/<[bi]>/.test(html)).toBe(false);
+  expect(findSideHtml(null)).toBe("");
+  expect(findSideHtml({ own: { href: "/traces", label: "Traces", what: "every run" }, go: false })).toContain("<p>Every run</p>");
 });

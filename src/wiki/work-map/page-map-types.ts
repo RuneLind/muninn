@@ -71,7 +71,7 @@ export interface PageMapAnswer {
   newSince: string;
   /** How many of the pages are new. */
   newCount: number;
-  /** Pages in the wiki with no place yet. They get one the next night that places pages, on a machine that does. */
+  /** Pages in the wiki with no place yet. A night gives them one, on a machine that places pages; one the model gives nothing for keeps waiting. */
   waiting: number;
   /** The newest day among the pages in the map's file, also those gone from the wiki; null when the file has none. */
   lastPlaced: string | null;
@@ -81,6 +81,13 @@ export interface PageMapAnswer {
   areas: PageMapArea[];
   places: PageMapPlace[];
   pages: PageMapPage[];
+}
+
+/** What the two GETs say with a status that is not 200. */
+export interface PageMapError {
+  error: string;
+  /** With 503: the wiki is still being read for the first time, so the same question can soon be answered. */
+  loading?: true;
 }
 
 export interface PageMapCard {

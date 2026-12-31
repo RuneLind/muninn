@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PageMapAnswer, PageMapPage } from "../../../wiki/work-map/page-map-types.ts";
 import { HUB, LONE, NORWEGIAN, TWINS } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
-import { openingCounts } from "./map-count.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { findOnMap, HITS_FIRST, isSearch, mostIn, newByDay } from "./map-find.ts";
 import { areaCardHtml, areaListHtml, areaPagesHtml, dayText, hitsHtml, hitsText, lateHtml, lostText, madeText, newListHtml, numbersHtml, pageCardHtml, waitingText, whereHtml } from "./map-lists.ts";
@@ -195,14 +194,4 @@ test("the lines about the map itself", () => {
   expect([waitingText(0), waitingText(1), waitingText(3)]).toEqual(["", "1 new page has no place on the map yet.", "3 new pages have no place on the map yet."]);
   expect([lostText("page"), lostText("area")]).toEqual(["The page in this link is no longer on the map.", "The area in this link is no longer on the map."]);
   expect([dayText("2026-06-01", "2026-06-07"), dayText("2025-12-30", "2026-06-07"), dayText("2025-06-01", "2026-06-07")]).toEqual(["1 June", "30 December", "1 June 2025"]);
-});
-
-test("an opening counts, but not a driven browser's or a tester's, also when the tester comes back", () => {
-  const kept = new Map<string, string>(), tab = () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
-  expect(openingCounts({ driven: false, search: "?wiki=harbour", tab })).toBe(true);
-  expect(openingCounts({ driven: true, search: "", tab })).toBe(false);
-  expect(openingCounts({ driven: false, search: "?wiki=harbour&count=off", tab })).toBe(false);
-  expect(openingCounts({ driven: false, search: "?wiki=harbour", tab })).toBe(false);
-  const refused = () => { throw new Error("no storage"); };
-  expect([openingCounts({ driven: false, search: "", tab: refused }), openingCounts({ driven: false, search: "?count=off", tab: refused })]).toEqual([true, false]);
 });

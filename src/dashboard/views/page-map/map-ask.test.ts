@@ -2,11 +2,13 @@ import { expect, test } from "bun:test";
 import { askWhileReading, NOT_COME } from "./map-ask.ts";
 
 const reading = () => Response.json({ error: "The wiki is being read.", loading: true }, { status: 503 });
-/** What the page gets when the server gives these answers one after the other, the last of them for ever. */
-async function ask(...answers: (() => Response)[]) {
+/** What the page gets when the server gives these answers one after the other, the last of them for ever, each after `takes` ms. */
+const ask = (...answers: (() => Response)[]) => slow(0, ...answers);
+async function slow(takes: number, ...answers: (() => Response)[]) {
   let asked = 1, told = 0;
   const waits: number[] = [];
-  const got = await askWhileReading<{ pages: number }>(Promise.resolve(answers[0]!()), async () => answers[Math.min(asked++, answers.length - 1)]!(), () => told++, async (ms) => void waits.push(ms)).catch((e: Error) => e.message);
+  let clock = 0;
+  const got = await askWhileReading<{ pages: number }>(Promise.resolve(answers[0]!()), async () => (clock += takes, answers[Math.min(asked++, answers.length - 1)]!()), () => told++, async (ms) => { waits.push(ms); clock += ms; }, () => clock).catch((e: Error) => e.message);
   return { got, asked, told, waited: waits.reduce((a, b) => a + b, 0) };
 }
 
@@ -15,6 +17,8 @@ test("while the wiki is read it is asked again every two seconds, until the map 
 });
 test("after a minute it gives up with what the server said", async () => {
   expect(await ask(reading)).toEqual({ got: "The wiki is being read.", asked: 31, told: 30, waited: 60_000 });
+  // The server says it only after twenty seconds, and those are part of the minute.
+  expect(await slow(20_000, reading)).toMatchObject({ asked: 4, told: 3 });
 });
 test("any other refusal is not asked again", async () => {
   const no = (status: number, body: object) => () => Response.json(body, { status });

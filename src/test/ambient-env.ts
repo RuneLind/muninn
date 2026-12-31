@@ -228,8 +228,13 @@ const DECISION_TRIAGE_FLAGS = ["DECISION_TRIAGE_REPO_ROOTS", "DECISION_TRIAGE_DI
 /** Where the find palette's query log is appended (`src/wiki/find-log.ts`). */
 const WIKI_FIND_LOG_FLAGS = ["WIKI_FIND_LOG_DIR"];
 
-/** Where the openings of the page map are counted (`src/wiki/work-map/page-map-opened.ts`). */
+/** Where openings of the page map are counted (`wiki-page-map.ts`), set as the plan board's below. */
 const WIKI_PAGE_MAP_LOG_FLAGS = ["WIKI_PAGE_MAP_LOG_DIR"];
+
+/** Where openings of the plan board are counted (`plans-routes.ts`). The preload
+ *  and `e2eEnv()` set it to a temp dir after clearing this list: a test's line
+ *  among the real ones would be a wrong count. */
+const PLAN_BOARD_LOG_FLAGS = ["PLAN_BOARD_LOG_DIR"];
 
 /** The work map's nightly organize (`src/wiki/work-map/`): `WORK_MAP_WIKIS`
  *  would start a background Opus loop in every spawned server on that machine
@@ -281,6 +286,7 @@ export const AMBIENT_INSTANCE_ENV: readonly string[] = [
   ...DECISION_TRIAGE_FLAGS,
   ...WIKI_FIND_LOG_FLAGS,
   ...WIKI_PAGE_MAP_LOG_FLAGS,
+  ...PLAN_BOARD_LOG_FLAGS,
   // `MUNINN_PROFILE` — the instance-profile flag by definition: its whole job
   // is to say WHICH DEPLOYMENT this process is. An ambient `nais` drops
   // fourteen route groups and turns every Claude-CLI spawn into a throw, so the

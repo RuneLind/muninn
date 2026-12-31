@@ -15,6 +15,8 @@
  * (`src/wiki/find-log.ts`): what was typed and which row was opened, if any.
  */
 
+import type { FoundPage } from "../views/components/wiki-find-view.ts";
+import { drawnFrom } from "./find-page-card.ts";
 import type { Hono } from "hono";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
@@ -242,7 +244,12 @@ export function registerWikiFindEverywhereRoute(app: Hono, config: Config): void
     });
     logLegFailures(body, { huginn: hostOf(config.knowledgeApiUrl), sessions: hostOf(config.claudeUsageUrl) });
     c.header("Cache-Control", "no-store");
-    return c.json(body);
+    const roots = new Map(deps.wikis().map((w) => [w.name, w.root]));
+    const results: FoundPage[] = body.results.map((r) => {
+      const root = roots.get(r.wiki), index = root && lastWikiIndex(root);
+      return { ...r, page: (index && drawnFrom(index, r.wiki, r.relPath)) || undefined };
+    });
+    return c.json({ ...body, results });
   });
 
   app.post(FIND_LOG_PATH, async (c) => {

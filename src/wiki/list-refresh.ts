@@ -7,8 +7,8 @@
  * Reading a wiki holds up the whole server in one piece, about two seconds for
  * the largest, so it must not happen while someone types. Each question starts
  * a clock over; when it runs out, the old lists that were asked about are read
- * one at a time, and a question that comes between two of them stops the rest
- * until the clock runs out again. `readAll` is the reader's own wish: every wiki, at
+ * one at a time, and a question that comes meanwhile stops the rest until the
+ * clock runs out again. `readAll` is the reader's own wish: every wiki, at
  * once, whatever its age.
  */
 
@@ -42,7 +42,10 @@ export interface ListRefresher {
 
 export function createListRefresher(d: ListRefreshDeps): ListRefresher {
   const now = d.now ?? Date.now;
+  /** Runs from each question until the pause is over, also when nothing is old. */
   let clock: ReturnType<typeof setTimeout> | null = null;
+  /** The old lists are read when the clock runs out. */
+  let due = false;
   let running = false;
   const wished = new Set<string>();
   /** Asked about in this round. */
@@ -56,14 +59,19 @@ export function createListRefresher(d: ListRefreshDeps): ListRefresher {
   async function run(): Promise<void> {
     if (running) return;
     running = true;
+    // A wiki that cannot be read keeps its old list, and is tried once a run.
+    const tried = new Set<string>();
     try {
       for (;;) {
         const wish = wished.values().next().value;
-        const root = wish ?? (clock ? undefined : [...wanted].find(isOld));
+        const root = wish ?? [...wanted].find((r) => isOld(r) && !tried.has(r));
         if (root === undefined) return;
-        wished.delete(root);
-        // Before the read, so a wiki that cannot be read is tried once for each question.
-        wanted.delete(root);
+        // It can have turned old after the last question, which then left nothing to do.
+        if (wish === undefined && clock) return void (due = true);
+        // Before the read, so one that cannot be read is not tried again for the same question.
+        if (wish === undefined) wanted.delete(root);
+        else wished.delete(root);
+        tried.add(root);
         try {
           await d.read(root, wish !== undefined);
         } catch (err) {
@@ -79,13 +87,18 @@ export function createListRefresher(d: ListRefreshDeps): ListRefresher {
   return {
     asked(roots = d.roots()) {
       // Nobody waits any more for what an earlier round left.
-      if (!clock && !running) wanted.clear();
+      if (!due && !running) wanted.clear();
       if (clock) clearTimeout(clock);
-      clock = null;
-      for (const root of roots) wanted.add(root);
-      if (![...wanted].some(isOld)) return;
+      // Taken out first, so the order is that of the last question.
+      for (const root of roots) {
+        wanted.delete(root);
+        wanted.add(root);
+      }
+      due = [...wanted].some(isOld);
       clock = setTimeout(() => {
         clock = null;
+        if (!due) return;
+        due = false;
         void run();
       }, d.pauseMs ?? REFRESH_PAUSE_MS);
       clock.unref?.();
@@ -94,6 +107,6 @@ export function createListRefresher(d: ListRefreshDeps): ListRefresher {
       for (const root of d.roots()) wished.add(root);
       void run();
     },
-    busy: () => running || clock !== null,
+    busy: () => running || due,
   };
 }

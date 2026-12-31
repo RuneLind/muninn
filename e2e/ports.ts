@@ -563,6 +563,9 @@ export const E2E_PORTS = {
   "wiki-page-map-use": 3524,
   // The header where the first wiki has a map.
   "site-nav/map": 3523,
+  // The plans that stand still on the plan board, and a made-up ledger that answers in each of its states.
+  "plans-still": 3530,
+  "plans-still/ledger": 8815,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;
