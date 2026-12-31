@@ -86,7 +86,7 @@ import {
   type FindEverywhereView,
 } from "./wiki-find-view.ts";
 import type { FindEverywhereResponse, FindEverywhereResult } from "../../../wiki/find-everywhere.ts";
-import { modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./wiki-panes.ts";
+import { closeNavMenu, modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./wiki-panes.ts";
 
 /** Where the names come from. */
 export type FindNames =
@@ -146,6 +146,8 @@ let result: DrawnResult | null = null;
 /** The same in one row, and muninn's own pages above them. */
 let localRows: DrawnRow[] = [];
 let own: OwnPage[] = [];
+/** The selected row. While the names are on their way (`settled()`) arrows count on from here, also past the rows on
+ *  screen, and the answer brings it back to its last name (`askNames`). */
 let active = 0;
 /** The listing state the open palette last painted. */
 let shownState: FindListingState = "loading";
@@ -255,6 +257,8 @@ function refocus(was: Focused): void {
 
 /** After a repaint: the same row stays selected. */
 function reselect(was: string | null): void {
+  // The number is a place among names that have not come.
+  if (!settled()) return syncActive(false);
   const a = indexOfIdentity(was);
   active = a >= 0 ? a : active < rowCount() ? active : 0;
   syncActive(false);
@@ -499,6 +503,7 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   server.ctrl = null;
   // One more letter stops the question before it, but the letters of a composition come without one.
   if (q !== typed()) return;
+  const waited = !settled();
   if (answer) {
     result = answer;
     server.lists = answer.lists;
@@ -512,15 +517,16 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   // Until muninn answers again.
   if (answer) server.unread = false;
   else if (how === "read") server.unread = true;
-  if (how === "typed") {
-    active = 0;
+  if (how === "typed" || waited) {
+    const names = result?.groups.reduce((n, g) => n + g.rows.length, 0) ?? 0;
+    active = waited ? Math.min(active, Math.max(own.length + names - 1, 0)) : 0;
     render();
   } else render(true);
   // An Enter waits for the first answer to come, also when that is to another question than its own.
   const enter = server.enterFor === q;
   server.enterFor = null;
   // With a wiki that has not been read yet the right page may be in that one.
-  if (enter && localRows.length && !answer?.lists.loading.length) return openRow(own.length, false);
+  if (enter && localRows.length && !answer?.lists.loading.length) return openRow(active, false);
   askAgainLater(how === "read");
 }
 
@@ -643,9 +649,10 @@ function onInput(e: Event): void {
 }
 
 /** What the header's small piece hands over with the box it has drawn: where the focus was, and if Enter was pressed
- *  for the text that stands in it. */
+ *  for the text that stands in it, and how far down the arrows had gone. */
 export interface FindHandOver {
   opener: HTMLElement | null;
+  down: number;
   enter: boolean;
 }
 
@@ -692,6 +699,8 @@ export function openFind(handed?: FindHandOver): void {
   if (!anywhere()) return;
   // With nothing typed: only how old the lists are, and no clock is started for reading them.
   if (typed() === "") return void askNames("again");
+  active = handed?.down ?? 0;
+  syncActive();
   updateEverywhere();
   if (handed?.enter) pressEnter(false);
   else void askNames("typed");
@@ -757,6 +766,9 @@ function onRootKeydown(e: KeyboardEvent): void {
   // 229: Safari's keydown during a composition reports `isComposing` false.
   if (e.isComposing || e.keyCode === 229) {
     // the composition's key, not the palette's
+  } else if (e.key === "Enter" && e.repeat) {
+    // Held down: once is enough, on a button too.
+    e.preventDefault();
   } else if (e.key === "Escape" || isFindToggleKey(e, mac)) {
     e.preventDefault();
     closeFind(true);
@@ -765,11 +777,11 @@ function onRootKeydown(e: KeyboardEvent): void {
   } else if (inInput && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     flushPending();
-    const n = settled() ? rowCount() : 0;
-    if (n) {
-      active = e.key === "ArrowDown" ? (active + 1) % n : (active - 1 + n) % n;
-      syncActive();
-    }
+    const n = rowCount(), step = e.key === "ArrowDown" ? 1 : -1;
+    if (settled()) active = n ? (active + step + n) % n : 0;
+    // An Enter that waits has chosen its row.
+    else if (server.enterFor === null) active = Math.max(active + step, 0);
+    syncActive();
   } else if (inInput && e.key === "Enter") {
     e.preventDefault();
     pressEnter(e.shiftKey);
@@ -833,18 +845,19 @@ function onRootAuxclick(e: MouseEvent): void {
  * The opening listener, on the document in the bubble phase. `/` opens from
  * the page but types into a text field; ⌘K (Ctrl-K off a Mac) opens from
  * anywhere, a text field included. Both are refused while another dialog or
- * menu is open — the header's menu included, which `modalOpen` cannot
- * see. Keys pressed inside the palette never reach here: its root stops them.
+ * menu is open. The header's menu, which `modalOpen` cannot see, refuses `/`
+ * and is closed by ⌘K, as by a click on the button. Keys pressed inside the palette never reach here: its root stops them.
  */
 function onDocumentKeydown(e: KeyboardEvent): void {
-  if (isFindOpen() || navMenuOpen(document)) return;
+  if (isFindOpen()) return;
   if (isFindToggleKey(e, mac)) {
     if (modalOpen(document)) return;
     e.preventDefault();
+    closeNavMenu(document);
     openFind();
     return;
   }
-  if (e.key !== "/" || readerKeyRefused(readerKeyEventOf(e))) return;
+  if (e.key !== "/" || navMenuOpen(document) || readerKeyRefused(readerKeyEventOf(e))) return;
   e.preventDefault();
   openFind();
 }
