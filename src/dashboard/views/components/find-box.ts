@@ -96,9 +96,15 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
         else if (e.key === 'Enter' && e.target === field()) { e.preventDefault(); enter = !e.shiftKey && !!field().value.trim(); load(); }
         e.stopPropagation();
       });
+      // A letter, or going to a link, takes an Enter back. Safari gives a link no focus at a click.
       scrim.addEventListener('input', function() { enter = false; });
+      scrim.addEventListener('focusin', function(e) { if (e.target !== field()) enter = false; });
       scrim.addEventListener('mousedown', function(e) { if (!F.code && e.target === scrim) { e.preventDefault(); close(true); } });
-      scrim.addEventListener('click', function(e) { if (!F.code && e.target.closest('[data-find-close]')) close(true); });
+      scrim.addEventListener('click', function(e) {
+        if (F.code) return;
+        if (e.target.closest('a')) enter = false;
+        if (e.target.closest('[data-find-close]')) close(true);
+      });
       document.body.appendChild(scrim);
       field().focus();
       load();
@@ -118,7 +124,8 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
       script.remove();
       script = null;
       var list = document.getElementById(${JSON.stringify(FIND_LIST_ID)}), say = document.createElement('div');
-      if (!list) return;
+      // Drawn once: a new try that fails must not take the link that has the focus.
+      if (!list || list.querySelector('a')) return;
       say.className = 'wiki-find-empty';
       say.textContent = ${JSON.stringify(FIND_BOX_LOST)};
       F.own.forEach(function(p) {

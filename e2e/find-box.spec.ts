@@ -238,6 +238,51 @@ test("code that does not come: the box says so, a key comes to muninn's own page
   await expect(title(page)).toHaveText("Orchard count");
 });
 
+test("trying again without luck leaves the focus on the link it was on, and Escape closes the box", async ({ page }) => {
+  await open(page, "/traces");
+  let tries = 0, drop = () => {};
+  await page.route("**/find-box.js", async (r) => { if (tries++) await new Promise<void>((go) => (drop = go)); await r.abort(); });
+  await press(page);
+  const link = page.locator("#wikiFindList a").first();
+  await expect(link).toBeVisible();
+  await page.keyboard.type("orchard");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => tries).toBe(2);
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/find-box.js"));
+  drop();
+  await failed;
+  await page.waitForTimeout(100);
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+});
+
+for (const how of ["a key", "a click"]) {
+  test(`the Enter that tries again is off when one goes to a link with ${how} instead`, async ({ page }) => {
+    await open(page, "/traces");
+    let tries = 0, come = () => {}, slides = 0;
+    await page.route("**/find-box.js", async (r) => { if (!tries++) return r.abort(); await new Promise<void>((go) => (come = go)); await r.continue().catch(() => {}); });
+    // The page the link goes to is slow: the box's code comes first.
+    await page.route("**/search/slides", async (r) => { slides++; await new Promise((go) => setTimeout(go, 1500)); await r.continue(); });
+    await press(page);
+    const link = page.locator("#wikiFindList a", { hasText: "Slides" });
+    await expect(link).toBeVisible();
+    await page.keyboard.type("orchard");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => tries).toBe(2);
+    if (how === "a key") { await link.focus(); await page.keyboard.press("Enter"); }
+    // Safari gives a link no focus at a click.
+    else await link.evaluate((n: HTMLElement) => { n.addEventListener("mousedown", (e) => e.preventDefault()); const r = n.getBoundingClientRect(); return [r.left + 5, r.top + 5]; }).then(([x, y]) => page.mouse.click(x!, y!));
+    await expect.poll(() => slides).toBe(1);
+    come();
+    await expect(page).toHaveURL(`${BASE}/search/slides`);
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(`${BASE}/search/slides`);
+  });
+}
+
 test("an Enter that waits is taken back by a letter, also when that letter goes again, and by Escape", async ({ page }) => {
   await open(page, "/traces");
   await press(page);
