@@ -6,8 +6,9 @@
  * organize time. A body from that route is never painted as a full map, and a
  * slim GET whose listing times are gone paints nothing over what the newer
  * listing painted. When that leaves the panes on loading, the newer GET ends
- * it: its body, or the error with Retry when it fails (fix round 2). The same
- * sequences without the flag (the laptop) are pinned as they were. Synthetic
+ * it: its body, or the error with Retry when it fails (fix round 2). Without
+ * the flag (the laptop) the old GET may still end its own loading state, and
+ * paints nothing after that either. Synthetic
  * wiki, efforts and pages only.
  *
  * Own process: it installs happy-dom's globals and mocks the rail controller
@@ -172,11 +173,20 @@ test("slim: a GET that lands while its times still hold paints the slim body, wi
   for (const text of MADE_UP) expect(pane()).not.toContain(text);
 });
 
-test("laptop, the same sequence without the flag: the late body paints as it did at 682b34a9", async () => {
+test("laptop, the same sequence without the flag: the late body paints nothing over «no work map» either", async () => {
   await lateAfterMarkerCleared(false, RUN + 4);
-  expect(wrap().textContent).not.toContain(NO_MAP);
-  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
-  expect(pane()).toContain("From the work map organized");
+  expect(wrap().textContent).toContain(NO_MAP);
+  expect(wrap().textContent).not.toContain("Harbour work");
+});
+
+test("laptop, the same publish without the flag: the old GET that fails after the newer body landed paints no error over it", async () => {
+  publishWhileLoading(false, RUN + 61);
+  gets[1]!.answer(json(moved));
+  await settle();
+  gets[0]!.answer(fail());
+  await settle();
+  expect(status()).toBeNull();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour moved");
 });
 
 /** Open the effort page with its map GET in flight; then a publish moves only
@@ -361,8 +371,9 @@ for (const [from, to] of [[true, false], [false, true], [true, true], [false, fa
           }
           expect(status()).not.toBe("loading");
           expect(pane()).not.toContain("Loading");
-          // An older GET is the newest's only on the laptop, where it is never
-          // dropped; anywhere a slim marker is involved the newer GET decides.
+          // Only on the laptop can the older GET end the loading state, and it is
+          // dropped there too once the newer one has painted; anywhere a slim
+          // marker is involved the newer GET decides.
           if (from || to) {
             if (newer === "ok") expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
             else expect(status()).toBe("error");

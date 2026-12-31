@@ -97,7 +97,7 @@ describe("the sources, with what is known beside the map", () => {
   const row = (html: string, n: string) => html.split("<li ").find((li) => li.includes(`data-relpath="${rel(n)}"`))!;
 
   test("the slide is a button with the video's slides, and no link to the page", () => {
-    const button = shotHtml({ relPath: rel("new"), title: "Kite <new>" }, { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 });
+    const button = shotHtml({ key: rel("new"), title: "Kite <new>" }, { src: "youtube", id: "aaaaaaaaaaa", seconds: [5, 60], best: 60 });
     for (const part of ['data-src="youtube"', 'data-id="aaaaaaaaaaa"', 'data-second="60"', 'data-seconds="5,60"', 'aria-label="Slides from Kite &lt;new&gt;"', `data-focus-key="a:button.wiki-tf-shot|${rel("new")}"`, 'aria-haspopup="dialog"', 'data-title="Kite &lt;new&gt;"']) expect(button).toContain(part);
     expect(button).not.toContain("data-relpath");
   });
@@ -174,5 +174,30 @@ describe("the sources, with what is known beside the map", () => {
     expect(shown(recent)).toEqual(["new"]);
     expect(section({}, { pages: [PAGES[1]!, PAGES[3]!] })).toContain("data-tf-weeks");
     expect(section({ weeks: 1 }, { pages: [PAGES[1]!, PAGES[3]!] })).toContain("1 source without a date not shown.");
+  });
+});
+
+describe("where the story turned", () => {
+  const turn = { id: "t1", day: "2026-10-20", head: "Tails fall out of favour", text: "They drag.", sources: ["sources/kite-mid.mdx", "sources/kite-gone.mdx"], addedAt: NOW };
+  const story = { turns: [turn], at: NOW, model: "m" };
+
+  test("right after In short, and all else in its order as without it", () => {
+    const { article } = themeView(input({ story }));
+    expect(Object.keys(parts(article))).toEqual(["Where the story turned", "Worth a look", "Read first 1", "Where the sources disagree", "Hubs 2", "Sources 4", "Sources per week"]);
+    expect(article).toContain('</section><section class="wiki-ef-section wiki-tt">');
+    const from = article.indexOf('<section class="wiki-ef-section wiki-tt">');
+    expect(article.slice(0, from) + article.slice(article.indexOf("</section>", from) + 10)).toBe(themeView(input()).article);
+  });
+
+  test("a source is named by its title and opens in the reader; one that is gone is named without a link", () => {
+    const part = themeView(input({ story })).article.split('class="wiki-tt-from">')[1]!.split("</p>")[0]!;
+    // Only the tags gone: what stands between the words is in the markup, for a paragraph and for copied text.
+    expect(part.replace(/<[^>]+>/g, "")).toBe("Kite mid · kite-gone no longer in the wiki");
+    expect(part.match(/<a /g)).toHaveLength(1);
+    expect(part).toContain('href="/wiki?relPath=sources%2Fkite-mid.mdx" data-relpath="sources/kite-mid.mdx"');
+  });
+
+  test("a theme without a story has nothing of it", () => {
+    expect(themeView(input()).article).not.toContain("wiki-tt");
   });
 });

@@ -28,6 +28,9 @@
  *     (the focus, the page's end, the first titles), and a press or a selection
  *     that has begun outlives it. The slide's button too, when a second answer
  *     brings another slide or takes it away, also with the viewer open.
+ *  9. «Where the story turned» (`.theme-stories.json`) stands before the facts,
+ *     and nothing moves when its slides come. A story saved while the page is
+ *     open, New at the next visit, the older turns' fold, and a phone.
  *
  * One muninn on its own port over one temp wiki whose `.wiki-reader.json`
  * declares `workMap: {"kind": "themes"}` and whose map is seeded, not run.
@@ -74,6 +77,8 @@ const SOURCES: Record<string, [string, string]> = {
   "sources/kite-mid.mdx": ["Kite source mid", "2026-10-20"],
   "sources/wind-one.mdx": ["Wind source one", "2026-10-22"],
   "life/sources/walk-one.mdx": ["Walk source one", "2026-10-18"],
+  "sources/row-one.mdx": ["Rowing source one", "2026-10-09"],
+  "sources/row-two.mdx": ["Rowing source two", "2026-10-08"],
   "sources/retired-one.mdx": ["Retired source one", "2026-10-08"],
   ...Object.fromEntries(FLOCK.map((rel, i) => [rel, [`Gull source ${i + 1}`, `2026-10-${String(14 - i).padStart(2, "0")}`]])),
   ...Object.fromEntries(OTHERS.map((t, i) => [`sources/${t}-one.mdx`, [`Source of ${t}`, `2026-10-${String(10 + i).padStart(2, "0")}`]])),
@@ -86,6 +91,22 @@ const FOUND: Record<string, string> = {
   "sources/kite-mid.mdx": "Every tail in the test slowed its kite down. The six metre ones did it by about a third on the harbour wall.",
   ...Object.fromEntries(FLOCK.map((rel, i) => [rel, `Gull number ${i + 1} came back to the same post on the pier on every one of the forty mornings that we counted. It left when the first boat came in and the wind made no difference to that, but on the days without a boat it stayed until noon.`])),
 };
+
+/** The rowers' story: one more turn than stands open, one that was overtaken, and one with a source that is gone. */
+const ROWERS = ["sources/row-one.mdx", "sources/row-two.mdx"];
+const turnOf = (n: number, head: string, text: string, source: string, extra: Record<string, unknown> = {}) => ({ id: `turn-${n}`, day: `2026-10-${String(n).padStart(2, "0")}`, head, text, sources: [source], addedAt: RUN_AT, ...extra });
+const TURNS = [
+  turnOf(1, "The harbour race returns", "After nine years the harbour race was rowed again, and forty crews came to the start. Nobody had expected more than ten of them that morning.", ROWERS[0]!),
+  turnOf(2, "Wooden oars lose", "A crew with light oars won every heat by four lengths. The club that rows with wooden ones said it was the wind and asked for a new race in the spring.", ROWERS[1]!, { overtaken: { why: "The light oars were banned a week later.", sources: [ROWERS[0]!], at: RUN_AT } }),
+  turnOf(3, "Crews train on land", "Two clubs moved half of their training to the hall. Their times on the water fell by a second in each of the first three weeks.", "sources/row-gone.mdx"),
+  turnOf(5, "A rower measures the tide", "Measured against the tide, half of the gain was gone.", ROWERS[1]!),
+  turnOf(6, "The slide shows ninety strokes", "Ninety strokes in a minute is what the winning crew kept up.", ROWERS[1]!),
+  turnOf(7, "The old course is too short", "A new measure of the old course found it eleven metres short.", ROWERS[0]!),
+  turnOf(8, "The spring race is called off", "The club withdrew its question.", ROWERS[0]!),
+];
+const storyFile = (turns: unknown[], others: Record<string, unknown> = {}) =>
+  JSON.stringify({ version: 1, stories: { rowers: { turns, read: ROWERS, at: RUN_AT, model: "test-model" }, ...others } });
+const CALM = { turns: [], none: "The two sources say the same.", read: [], at: RUN_AT, model: "test-model" };
 
 const week = (w: string, start: string, count: number, partial = false) => ({ week: w, start, count, ...(partial ? { partial } : {}) });
 /** Ten weeks, W35–W44: more than the card's eight. */
@@ -118,7 +139,7 @@ const MAP = {
   needsYou: [
     { title: "Hub Kite is behind", kind: "drift", why: "Nine sources arrived since its update.", action: "Refresh Hub Kite.", pages: ["sources/kite-new.mdx"], effort: "kites", hubs: [HUBS[0], HUBS[1]], count: 9 },
   ],
-  themes: [{ name: "AI & tech", efforts: ["kites", "winds", ...OTHERS] }, { name: "Life", efforts: ["walks"] }, { name: "Coast", efforts: ["gulls"] }],
+  themes: [{ name: "AI & tech", efforts: ["kites", "winds", ...OTHERS] }, { name: "Life", efforts: ["walks"] }, { name: "Coast", efforts: ["gulls", "rowers"] }],
   efforts: [
     theme("kites", "Rising kites", "rising", ["sources/kite-old.mdx", "sources/kite-new.mdx", "sources/kite-mid.mdx"], {
       readFirst: ["sources/kite-mid.mdx"],
@@ -131,6 +152,7 @@ const MAP = {
     theme("winds", "Steady winds", "steady", ["sources/wind-one.mdx"], { related: [{ id: "kites", why: "The other end." }], weekly: WEEKLY.slice(-5) }),
     ...OTHERS.map((t) => theme(t, `Theme ${t}`, "steady", [`sources/${t}-one.mdx`], { related: [{ id: "kites", why: `${t} and kites.` }] })),
     theme("gulls", "Gulls on the pier", "steady", FLOCK, { readFirst: [] }),
+    theme("rowers", "Rowers in the harbour", "steady", ROWERS, { readFirst: [] }),
     theme("walks", "Morning walks", "steady", ["life/sources/walk-one.mdx"], { domain: "life", weekly: WEEKLY.slice(-1) }),
   ],
   retired: [{ id: "old-tides", name: "Old tides", lastActive: Date.parse("2026-10-08T00:00:00Z"), weekly: WEEKLY.slice(0, 6), members: ["sources/retired-one.mdx"] }],
@@ -150,17 +172,19 @@ test.beforeAll(async ({ browser }) => {
     await slide.setContent(`<body style="background:#123;color:#fff;font:80px sans-serif">Kite slide at ${second}</body>`);
     await slide.screenshot({ path: path.join(frames, `${second}.jpg`), type: "jpeg" });
   }
+  await writeFile(path.join(frames, "text.json"), JSON.stringify({ v: 1, slides: { 30: { bytes: 1, lines: [["Oars and the wind", 10, 10, 600, 40]] }, 90: { bytes: 1, lines: [["Ninety strokes", 10, 10, 600, 40]] } } }));
   await slide.close();
   root = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${WIKI}-`));
   await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "themes" } }), "utf8");
   const write = async (rel: string, title: string, type: string, created: string) => {
     const abs = path.join(root, rel);
     await mkdir(path.dirname(abs), { recursive: true });
-    await writeFile(abs, ["---", `title: ${title}`, `type: ${type}`, `created: ${created}`, ...(rel === "sources/kite-new.mdx" ? [`url: https://www.youtube.com/watch?v=${VIDEO}`] : []), "---", "", `Body of ${title}.`, "", ...(FOUND[rel] ? ["<Verdict>", FOUND[rel], "</Verdict>", ""] : [])].join("\n"), "utf8");
+    await writeFile(abs, ["---", `title: ${title}`, `type: ${type}`, `created: ${created}`, ...(rel === "sources/kite-new.mdx" || rel === ROWERS[1] ? [`url: https://www.youtube.com/watch?v=${VIDEO}`] : []), "---", "", `Body of ${title}.`, "", ...(FOUND[rel] ? ["<Verdict>", FOUND[rel], "</Verdict>", ""] : [])].join("\n"), "utf8");
   };
   for (const [rel, [title, created]] of Object.entries(SOURCES)) await write(rel, title, "source", created);
   for (const rel of HUBS) await write(rel, path.basename(rel, ".md"), "concept", "2026-01-01");
   await writeFile(path.join(root, ".work-map.json"), JSON.stringify(MAP), "utf8");
+  await writeFile(path.join(root, ".theme-stories.json"), storyFile(TURNS, { walks: CALM }), "utf8");
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -645,4 +669,203 @@ test("a press on a slide that began before another one landed opens the viewer",
   await next(90);
   await page.mouse.up();
   await expect(page.getByRole("dialog").locator(".sv-stage img")).toHaveAttribute("src", /\/90\.jpg$/);
+});
+
+const story = (page: Page) => page.locator("#wikiEffortPage .wiki-tt");
+const turns = (page: Page) => story(page).locator(".wiki-tt-turn:visible");
+const slideOfTurn = (page: Page, head: string) => story(page).locator(".wiki-tt-turn", { hasText: head }).locator(".wiki-tf-shot");
+/** Where each part of the page down to the Sources heading stands, and where each line of the story's text does. The sources' own words come with the facts. */
+const places = (page: Page) =>
+  page.locator("#wikiEffortPage").evaluate((el) =>
+    [...el.querySelectorAll(".wiki-tt, .wiki-tt *:not(.wiki-tf-shot, .wiki-tf-shot *), .wiki-ef-tldr, .wiki-tf .wiki-ef-h")].map((part) => {
+      const lines = document.createRange();
+      lines.selectNodeContents(part);
+      const at = [part.getBoundingClientRect(), ...(part.matches("p, h3") ? lines.getClientRects() : [])];
+      return `${part.className} ${at.map((r) => [r.x, r.y, r.width, r.height].map(Math.round).join(" ")).join(" | ")}`;
+    }),
+  );
+/** What of the story ends past the In short box, and how far anything reaches past the pane. */
+const storyEdges = (page: Page) =>
+  page.locator("#articleWrap").evaluate((wrap) => {
+    const right = (el: Element) => el.getBoundingClientRect().right;
+    const edge = right(wrap.querySelector(".wiki-ef-tldr")!);
+    const all = [...wrap.querySelectorAll(".wiki-tt, .wiki-tt *")].filter((el) => el.checkVisibility());
+    return {
+      past: all.filter((el) => right(el) > edge + 1).map((el) => el.className),
+      short: all.filter((el) => el.matches(".wiki-tt-turn, .wiki-tt-pic, .wiki-tf-shot") && right(el) < edge - 1).map((el) => el.className),
+      sideways: [wrap.scrollWidth - wrap.clientWidth, document.documentElement.scrollWidth - innerWidth],
+    };
+  });
+/** How much the air between the fold's words and the line of text above them differs from that down to what stands below: a turn's line, the reason, or the next section's heading. */
+const unevenAir = (page: Page) =>
+  story(page).evaluate((el) => {
+    const wordsOf = (part: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      return [...range.getClientRects()];
+    };
+    const fold = el.querySelector(".wiki-tt-fold")!;
+    const words = wordsOf(fold).at(-1)!;
+    const next = el.querySelector(".wiki-tt-turn:not([hidden]), #wiki-tt-why:not([hidden])") ?? el.nextElementSibling!.querySelector("h2")!;
+    const below = next.matches(".wiki-tt-turn") ? next.getBoundingClientRect().top : wordsOf(next)[0]!.top;
+    const air = [words.top - wordsOf(fold.previousElementSibling!).at(-1)!.bottom, below - words.bottom];
+    return Math.abs(air[0]! - air[1]!);
+  });
+/** The run saves these turns, and the tab comes to the front again half a minute later. */
+async function saveStory(page: Page, list: unknown[]) {
+  await writeFile(path.join(root, ".theme-stories.json"), storyFile(list, { walks: CALM }), "utf8");
+  const listed = page.waitForResponse((r) => r.url().includes("/api/wiki/pages"));
+  await page.clock.setFixedTime(IN_RUN_WEEK.getTime() + 31_000);
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await listed;
+}
+
+test.describe("where the story turned", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(IN_RUN_WEEK);
+    await writeFile(path.join(root, ".theme-stories.json"), storyFile(TURNS, { walks: CALM }), "utf8");
+  });
+
+  for (const width of [1400, 390]) {
+    test(`at ${width} wide it stands before the facts, and nothing moves when its slides come`, async ({ page }) => {
+      const errors = trackErrors(page);
+      let come = () => {};
+      const held = new Promise<void>((done) => (come = done));
+      await page.route("**/api/wiki/theme-facts**", async (route) => (await held, route.continue()));
+      await openTheme(page, "rowers");
+      await page.setViewportSize({ width, height: 900 });
+      await expect(turns(page).locator("h3")).toHaveText(TURNS.slice(1).map((turn) => turn.head));
+      await expect(turns(page).first()).toContainText("2 October");
+      await expect(turns(page).first().locator(".wiki-tt-later")).toContainText("Later: The light oars were banned a week later.");
+      await expect(turns(page).nth(1).locator(".wiki-tt-from")).toHaveText("row-gone no longer in the wiki");
+      const before = await places(page);
+      come();
+      await expect(slideOfTurn(page, "Ninety strokes").locator("img")).toHaveJSProperty("naturalWidth", 1280);
+      expect(await places(page)).toEqual(before);
+      expect(await storyEdges(page)).toEqual({ past: [], short: [], sideways: [0, 0] });
+      expect((await slideOfTurn(page, "Ninety strokes").boundingBox())!.width).toBe(width === 390 ? 96 : 176);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("a slide opens the viewer where it is, a source opens its page", async ({ page }) => {
+    await openTheme(page, "rowers");
+    await expect(slideOfTurn(page, "Wooden oars lose").locator("img")).toHaveAttribute("src", /\/30\.jpg$/);
+    const slide = slideOfTurn(page, "Ninety strokes");
+    await slide.click();
+    const viewer = page.getByRole("dialog");
+    await expect(viewer.locator(".sv-stage img")).toHaveAttribute("src", /\/90\.jpg$/);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(slide).toBeFocused();
+    await turns(page).first().getByRole("link", { name: "Rowing source two" }).click();
+    await expect(page.locator("#articleWrap")).toContainText("Body of Rowing source two.");
+  });
+
+  test("a turn that is saved while the page is open comes without a reload, and what the reader looks at stays", async ({ page }) => {
+    await openTheme(page, "rowers");
+    await expect(story(page).locator(".wiki-tf-shot:visible")).not.toHaveCount(0);
+    await page.setViewportSize({ width: 1400, height: 500 });
+    const later = page.locator("#wikiEffortPage .wiki-ef-sources a[data-relpath]").first();
+    await later.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    const before = await top(later);
+    await saveStory(page, [...TURNS, turnOf(9, "A bridge closes the course", "The new bridge stands in the middle of it.", ROWERS[0]!)]);
+    await expect(turns(page).locator("h3").last()).toHaveText("A bridge closes the course New");
+    await expect(story(page).locator("h2")).toHaveText("Where the story turned 1 new");
+    expect(Math.abs((await top(later)) - before)).toBeLessThan(1.01);
+    // The first one that stood open still does.
+    await expect(turns(page).first().locator("h3")).toHaveText("Wooden oars lose");
+  });
+
+  test("a turn's slide that is taken away while the viewer is open leaves the focus on the turn's source", async ({ page }) => {
+    await openTheme(page, "rowers");
+    await slideOfTurn(page, "Ninety strokes").click();
+    const viewer = page.getByRole("dialog");
+    await expect(viewer).toBeVisible();
+    await page.route("**/api/wiki/theme-facts**", (route) => route.fulfill({ json: { sources: [], standIns: 0 } }));
+    await saveStory(page, [...TURNS, turnOf(9, "A bridge closes the course", "It stands.", ROWERS[0]!)]);
+    await expect(story(page).locator(".wiki-tf-shot")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(turns(page).filter({ hasText: "Ninety strokes" }).getByRole("link")).toBeFocused();
+  });
+
+  test("New marks what was not there at the last visit, and nothing at the first", async ({ page, context }) => {
+    await openTheme(page, "rowers");
+    await expect(turns(page)).toHaveCount(6);
+    await expect(story(page).locator(".wiki-tf-new")).toHaveCount(0);
+    const sold = { overtaken: { why: "The club closed the hall.", sources: [], at: RUN_AT } };
+    await writeFile(path.join(root, ".theme-stories.json"), storyFile([...TURNS.map((turn) => (turn.id === "turn-1" ? { ...turn, ...sold } : turn)), turnOf(9, "A bridge closes the course", "It stands.", ROWERS[0]!)]), "utf8");
+    const next = await context.newPage();
+    await stubBootLine(next);
+    await openTheme(next, "rowers");
+    await expect(story(next).locator("h2 .wiki-tf-new")).toHaveText("2 new");
+    // The older turns with something new are not folded away, so none is.
+    await expect(story(next).locator("li .wiki-tf-new")).toHaveCount(2);
+    await expect(turns(next).first().locator(".wiki-tt-later")).toHaveText("Later: The club closed the hall. New");
+    await expect(turns(next)).toHaveCount(8);
+    await next.reload();
+    await expect(story(next).locator("li .wiki-tf-new")).toHaveCount(2);
+  });
+
+  test("the fold opens with the keyboard and holds the rest of one list", async ({ page }) => {
+    await openTheme(page, "rowers");
+    const fold = story(page).getByRole("button", { name: "1 earlier turn" });
+    await fold.focus();
+    await page.keyboard.press("Enter");
+    await expect(turns(page)).toHaveCount(7);
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(fold).toBeFocused();
+    await expect(story(page).getByRole("list")).toHaveCount(1);
+    await expect(story(page).getByRole("listitem")).toHaveCount(7);
+  });
+
+  for (const width of [1400, 390]) {
+    test(`at ${width} wide a fold has as much air above its words as below them, and stays where it is when it is pressed`, async ({ page }) => {
+      for (const id of ["rowers", "walks"]) {
+        await openTheme(page, id);
+        await page.setViewportSize({ width, height: 900 });
+        const fold = story(page).locator(".wiki-tt-fold");
+        const before = await top(fold);
+        expect(await unevenAir(page)).toBeLessThan(3);
+        await fold.click();
+        await expect(fold).toHaveAttribute("aria-expanded", "true");
+        expect(await unevenAir(page)).toBeLessThan(3);
+        expect(await top(fold)).toBe(before);
+      }
+    });
+  }
+
+  test("a theme that did not turn says so, with the reason in a fold, and one without a story says nothing", async ({ page }) => {
+    await openTheme(page, "walks");
+    await expect(story(page)).toContainText("No turning points found in the sources read so far.");
+    await expect(story(page).getByText(CALM.none)).toBeHidden();
+    await story(page).getByRole("button", { name: "Why, in the model’s words" }).click();
+    await expect(story(page).getByText(CALM.none)).toBeVisible();
+    await openTheme(page, "winds");
+    await expect(page.locator("#wikiEffortPage .wiki-ef-sources")).toBeVisible();
+    await expect(story(page)).toHaveCount(0);
+  });
+
+  test("on a phone the text is as wide as the page under heading and slide, and every theme reads", async ({ page }) => {
+    await page.addInitScript((wiki) => {
+      sessionStorage.setItem(`muninn.wiki.themeTurnsBefore.v1\n${wiki}\nrowers`, JSON.stringify(["turn-1", "turn-2"]));
+    }, WIKI);
+    await openTheme(page, "rowers");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const first = turns(page).nth(1);
+    const [head, slide, text, box] = await Promise.all([first.locator("h3"), first.locator(".wiki-tt-pic"), first.locator(".wiki-tt-text"), page.locator(".wiki-ef-tldr")].map((part) => part.boundingBox()));
+    expect(slide!.x).toBeGreaterThan(head!.x + head!.width);
+    expect(text!.y).toBeGreaterThanOrEqual(Math.max(head!.y + head!.height, slide!.y + slide!.height));
+    expect(Math.abs(text!.width - box!.width)).toBeLessThan(1.01);
+    for (const { label, stored, scheme } of THEMES) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.evaluate((v) => (v === null ? localStorage.removeItem("muninn-theme") : localStorage.setItem("muninn-theme", v)), stored);
+      await page.reload();
+      await expect(turns(page)).toHaveCount(6);
+      const { low, classes } = await sweep(page, "#wikiEffortPage .wiki-tt", label);
+      expect(low).toEqual([]);
+      expect(classes).toEqual(expect.arrayContaining(["wiki-tt-by", "wiki-tt-fold", "wiki-tf-new", "wiki-tt-later", "wiki-ef-conn-gone"]));
+    }
+  });
 });

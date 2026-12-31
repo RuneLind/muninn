@@ -3,6 +3,7 @@ import { slideViewerStyles } from "./components/slide-viewer-styles.ts";
 import { pageSlidesStyles } from "./components/wiki-page-slides.ts";
 import { themeCardStyles } from "./components/wiki-theme-card-styles.ts";
 import { themeSourcesStyles } from "./components/wiki-theme-sources.ts";
+import { themeStoryStyles } from "./components/wiki-theme-story.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
@@ -4383,6 +4384,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${slideViewerStyles()}
     ${pageSlidesStyles()}
     ${themeSourcesStyles()}
+    ${themeStoryStyles()}
     ${themeCardStyles()}
     ${walkthroughStyles()}
     ${stepDoneStyles()}

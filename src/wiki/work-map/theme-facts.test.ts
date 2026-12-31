@@ -6,7 +6,7 @@ import { KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
 import * as proposalsDb from "../../db/wiki-proposals.ts";
 import { loggedOn } from "../../test/logged.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
-import { createSourceFacts, sourceFactsDeps, type SourceFactsDeps } from "./theme-facts.ts";
+import { createSourceFacts, sourceFactsDeps, turnSlides, type SourceFactsDeps } from "./theme-facts.ts";
 
 const VIDEO = "aaaaaaaaaaa";
 const SAID = "The harbour kites need a steady wind more than they need a tail.";
@@ -255,5 +255,78 @@ describe("the slides beside it", () => {
     expect(await slidesOf(null)).toBeUndefined();
     expect(await slidesOf(frames(true), "https://www.youtube.com/watch?v=bbbbbbbbbbb")).toBeUndefined();
     expect(await slidesOf(frames(true), "https://pages.example/a")).toBeUndefined();
+  });
+});
+
+describe("the slide beside a turn", () => {
+  const OTHER = "bbbbbbbbbbb";
+  const pages = [
+    { relPath: "sources/tails.md", url: `https://www.youtube.com/watch?v=${VIDEO}` },
+    { relPath: "sources/wind.md", url: `https://www.youtube.com/watch?v=${OTHER}` },
+    { relPath: "sources/words.md" },
+  ];
+  /** The slides of each video: their second, the words on them, and what was said of them. */
+  function frames(videos: Record<string, Record<number, [said: string, note?: string]>>) {
+    const root = testTempDirSync(join(tmpdir(), "turn-slides-"));
+    for (const [id, slides] of Object.entries(videos)) {
+      const dir = `youtube/${id}`;
+      const all = Object.entries(slides);
+      put(root, {
+        ...Object.fromEntries(all.map(([second]) => [`${dir}/${second}.jpg`, "picture"])),
+        [`${dir}/text.json`]: JSON.stringify({ v: 1, slides: Object.fromEntries(all.map(([second, [said]]) => [second, { bytes: 7, lines: said ? [[said, 10, 10, 600, 40]] : [] }])) }),
+        [`${dir}/about.json`]: JSON.stringify({ v: 1, slides: Object.fromEntries(all.flatMap(([second, [, note]]) => (note ? [[second, { kind: "chart", about: note }]] : []))) }),
+      });
+    }
+    return root;
+  }
+  const turn = (id: string, head: string, sources: string[], text = "") => ({ id, head, text, sources });
+  const picked = async (root: string, ...turns: ReturnType<typeof turn>[]) =>
+    Object.fromEntries(Object.entries(await turnSlides(turns, pages, root)).map(([id, s]) => [id, `${s.relPath} ${s.best}`]));
+
+  const TWO = { [VIDEO]: { 10: ["The harbour in general"], 40: ["Long tails drag"], 90: ["A long pier"] }, [OTHER]: { 5: ["Wind over the bay"], 60: ["Tails and wind"] } } as const;
+
+  test("the one whose words share most with the turn, of all its sources, in its heading or its text", async () => {
+    const root = frames(TWO as never);
+    expect(await picked(root, turn("a", "Tails drag", ["sources/tails.md", "sources/wind.md"]))).toEqual({ a: "sources/tails.md 40" });
+    expect(await picked(root, turn("a", "It was measured", ["sources/tails.md", "sources/wind.md"], "Over the bay it held."))).toEqual({ a: "sources/wind.md 5" });
+  });
+
+  test("with the slides of its source, for the viewer", async () => {
+    expect(await turnSlides([turn("a", "Tails drag", ["sources/tails.md"])], pages, frames(TWO as never))).toEqual({ a: { src: "youtube", id: VIDEO, seconds: [10, 40, 90], best: 40, relPath: "sources/tails.md" } });
+  });
+
+  test("what was said of a slide counts as its words", async () => {
+    const root = frames({ [VIDEO]: { 10: ["Long and general heading on the slide"], 40: ["12", "A chart of accidents at the harbour"] } });
+    expect(await picked(root, turn("a", "Accidents fell", ["sources/tails.md"]))).toEqual({ a: "sources/tails.md 40" });
+  });
+
+  test("words like «the» and «of» are not shared words, and a page of small text does not win by its length", async () => {
+    const small = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
+    expect(await picked(frames({ [VIDEO]: { 10: ["The pier at the end of the harbour"], 40: ["Drag"] } }), turn("a", "The rise of drag", ["sources/tails.md"], "It is of the and at."))).toEqual({ a: "sources/tails.md 40" });
+    expect(await picked(frames({ [VIDEO]: { 10: [`${small} tails drag`], 40: ["Tails cost speed"], 90: ["Pier"] } }), turn("a", "Tails drag", ["sources/tails.md"]))).toEqual({ a: "sources/tails.md 40" });
+  });
+
+  test("with no word in common, the best slide of the first source that has any, though a later source has a fuller one", async () => {
+    const root = frames(TWO as never);
+    const full = Array.from({ length: 8 }, (_, i) => [`Harbour line ${i}`, 50, 100 + i * 50, 600, 40]);
+    put(root, { [`youtube/${VIDEO}/text.json`]: JSON.stringify({ v: 1, slides: { 10: { bytes: 7, lines: full }, 40: { bytes: 7, lines: [] }, 90: { bytes: 7, lines: [] } } }) });
+    put(root, { [`youtube/${OTHER}/text.json`]: JSON.stringify({ v: 1, slides: { 5: { bytes: 7, lines: [] }, 60: { bytes: 7, lines: full.slice(0, 4) } } }) });
+    const facts = await createSourceFacts({ savedDocs: async () => new Map(), document: async () => ({}) })({ name: "g", root, source: "extra" }, pages, root);
+    const best = facts.sources.find((s) => s.relPath === "sources/wind.md")!.slides!.best;
+    expect(best).toBe(60); // not its first
+    expect(await picked(root, turn("a", "Zebra", ["sources/words.md", "sources/wind.md", "sources/tails.md"]))).toEqual({ a: `sources/wind.md ${best}` });
+  });
+
+  test("two turns in a row show two slides when there is another, and the same when there is not", async () => {
+    const tails = ["sources/tails.md"];
+    const root = frames(TWO as never);
+    const three = await picked(root, turn("a", "Tails drag", tails), turn("b", "Long tails drag", tails), turn("c", "Tails drag", tails));
+    expect([three.a, three.c]).toEqual(["sources/tails.md 40", "sources/tails.md 40"]);
+    expect(three.b).toBe("sources/tails.md 90");
+    expect(await picked(frames({ [VIDEO]: { 10: ["Tails"] } }), turn("a", "Tails", tails), turn("b", "Tails", tails))).toEqual({ a: "sources/tails.md 10", b: "sources/tails.md 10" });
+  });
+
+  test("a turn whose sources have no slides, or are gone from the wiki, has none", async () => {
+    expect(await picked(frames(TWO as never), turn("a", "Tails", ["sources/words.md", "sources/gone.md"]))).toEqual({});
   });
 });
