@@ -21,7 +21,7 @@ import type { EffortsListingPage } from "./efforts-file.ts";
 export const WORK_MAP_TIMEOUT_MS = 300_000;
 
 /** The call's own timeout, also when some of the answer had arrived first. */
-const timedOut = (err: unknown): boolean => err instanceof ModelTimeoutError || (err instanceof Error && err.cause instanceof ModelTimeoutError);
+export const timedOut = (err: unknown): boolean => err instanceof ModelTimeoutError || (err instanceof Error && err.cause instanceof ModelTimeoutError);
 
 /** What a kind's builder hands the shared write tail. */
 export interface BuiltMap {
