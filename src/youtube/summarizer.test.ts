@@ -1479,6 +1479,8 @@ describe("the dense scan path", () => {
     const job = getJob(jobId)!;
     expect(job.status).toBe("error");
     expect(job.error).toContain("refusing to start it");
+    // No reader of slides here, so no time was added for one.
+    expect(job.error).toContain(`this capture's ${whole}ms budget`);
     // The root this job opened is finished ERROR, exactly once.
     expect(finishCalls.map((c) => c.status)).toEqual(["error"]);
     expect(existsSync(workDirFor(jobId))).toBe(false);

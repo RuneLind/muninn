@@ -37,6 +37,7 @@ describe("laterSeconds", () => {
     ["four looks, two seconds apart", [10], 100, [[12, 14, 16, 18]]],
     ["none once the next slide has begun", [10, 14, 30], 100, [[12], [16, 18, 20, 22], [32, 34, 36, 38]]],
     ["none in the last two seconds", [10], 16, [[12, 14]]],
+    ["nor one second before the end", [10], 15, [[12]]],
     ["none at all", [10, 12], 13, [[], []]],
   ])("%s", (_, picked, duration, expected) => expect(laterSeconds(picked, duration)).toEqual(expected));
 });
@@ -66,13 +67,16 @@ describe("hasMoreText", () => {
 describe("looksTheSame", () => {
   /** A grey picture, `ground` all over, with the first `rows` of its 18 rows in `top`. */
   const picture = (ground: number, rows = 0, top = 0) => new Uint8Array(SCAN_SIGNATURE_BYTES).fill(ground).fill(top, 0, rows * 32);
+  /** `picture(100)` with the first `n` of its 48 blocks changed, each 4 points wide and 3 high. */
+  const changed = (n: number) => picture(100).map((point, i) => (Math.floor(i / 96) * 8 + Math.floor((i % 32) / 4) < n ? 200 : point));
   test.each<[string, Uint8Array, Uint8Array, boolean]>([
     ["nothing changed", picture(100), picture(100), true],
-    ["half of it changed", picture(100), picture(100, 9, 200), true],
-    ["two thirds of it changed", picture(100), picture(100, 12, 200), false],
+    ["just under six tenths of it changed", picture(100), changed(28), true],
+    ["just over six tenths of it changed", picture(100), changed(29), false],
     ["all of it a little darker", picture(100), picture(90), true],
     ["a fade", picture(100), picture(89), false],
     ["text that fades while its dark ground gets lighter", picture(10, 1, 250), picture(14, 1, 200), false],
+    ["a slide of which one bright point is left", picture(0, 1, 250), picture(0, 1, 200).fill(255, 0, 1), false],
     ["a dark ground with its text", picture(0, 1, 250), picture(0, 2, 250), true],
   ])("%s", (_, first, later, expected) => expect(looksTheSame(first, later)).toBe(expected));
 });
@@ -198,25 +202,24 @@ describe("takeFinishedSlides", () => {
 
   test("each step is given only the time that is left", async () => {
     const given: number[] = [];
-    const { run } = talk([100], { 100: START, 104: `${WHOLE} here` }, {
+    const late = async <T>(ms: number, answer: T): Promise<T> => {
+      given.push(ms);
+      await Bun.sleep(20);
+      return answer;
+    };
+    const { run } = talk([100, 200], { 100: START, 104: `${WHOLE} here` }, {
       timeoutMs: 5000,
-      grabFrame: async (_file, sec, out, _height, ms) => {
-        given.push(ms!);
-        writeFileSync(out, String(sec));
-        await Bun.sleep(20);
-      },
-      greyPicture: async (_path, _out, ms) => {
-        given.push(ms);
-        await Bun.sleep(20);
-        return new Uint8Array(SCAN_SIGNATURE_BYTES).fill(100);
-      },
+      grabFrame: (_file, sec, out, _height, ms) => late(ms!, writeFileSync(out, String(sec))),
+      read: (paths, ms) => late(ms!, paths.map((path) => [line(basename(path) === "104.jpg" ? `${WHOLE} here` : START)])),
+      greyPicture: (_path, _out, ms) => late(ms, new Uint8Array(SCAN_SIGNATURE_BYTES).fill(100)),
     });
-    expect((await run()).report).toBe("1 checked, 100>104");
-    // Four pictures at once, then two to compare.
-    expect(given).toHaveLength(6);
-    for (const ms of given.slice(0, 4)) expect(ms).toBeWithin(4000, 5001);
-    expect(given[4]!).toBeWithin(3000, 4981);
-    expect(given[5]!).toBeWithin(3000, given[4]! - 15);
+    expect((await run()).report).toBe("2 checked, 100>104");
+    // Four pictures at once and then four more, the reading, and two to compare.
+    expect(given).toHaveLength(11);
+    const turns = [given.slice(0, 4), given.slice(4, 8), ...given.slice(8).map((ms) => [ms])];
+    expect(Math.max(...turns[0]!)).toBeLessThanOrEqual(5000);
+    // Whatever begins has waited for something in the turn before it.
+    for (let i = 1; i < turns.length; i++) expect(Math.max(...turns[i]!)).toBeLessThan(Math.max(...turns[i - 1]!) - 10);
   });
 
   test("no more pictures are taken once the time is up", async () => {
