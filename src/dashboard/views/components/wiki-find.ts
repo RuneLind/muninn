@@ -735,7 +735,8 @@ export interface DrawnPage {
   /** The title of the page that replaced this one. */
   replacedBy?: string;
 }
-export type DrawnRow = Pick<FindRow, "matched" | "terms" | "partial"> & { page: DrawnPage };
+/** `piece`: what the summary or the note says around a word that stands further out than the row carries. */
+export type DrawnRow = Pick<FindRow, "matched" | "terms" | "partial"> & { page: DrawnPage; piece?: string };
 /** What the box draws, from the reader's own ranking or from the server's. */
 export interface DrawnResult {
   groups: { rows: DrawnRow[] }[];
@@ -782,13 +783,21 @@ export function drawnResult(r: FindResult, now: number, more: (p: FindPage) => {
     groups: r.groups.map((g) => ({
       rows: g.rows.map((row) => {
         const { page, next } = more(row.page);
-        return { page: drawnPage(page ? { ...row.page, ...page } : row.page, now, row.seriesLabel, next), matched: row.matched, terms: row.terms, partial: row.partial };
+        const p = page ? { ...row.page, ...page } : row.page, drawn = drawnPage(p, now, row.seriesLabel, next), piece = pieceFurtherOut(p, drawn, row.terms);
+        return { page: drawn, matched: row.matched, terms: row.terms, partial: row.partial, ...(piece && { piece }) };
       }),
     })),
     chips: r.chips.map(({ token, count }) => ({ token, count })),
     total: r.total,
     terms: r.terms,
   };
+}
+
+function pieceFurtherOut(p: FindPage & { desc?: string }, drawn: DrawnPage, terms: readonly string[]): string | undefined {
+  const says = (text: string | undefined) => (t: string) => findSays(text, t), rest = terms.filter((t) => !says(displayTitleOf(p))(t));
+  if (rest.some((t) => says(drawn.about)(t) || says(drawn.note)(t))) return undefined;
+  const text = [p.description || p.desc, p.status_note].find((x) => rest.some(says(x)));
+  return text && findPiece(text, rest);
 }
 
 /** Does `text` hold the word, as the ranking reads it? */

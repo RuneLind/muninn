@@ -999,6 +999,20 @@ describe("the tabs", () => {
   });
 });
 
+test("a word far out in the summary or the note is the reason too, though the row carries only their beginning", async () => {
+  const { findListHtml } = await import("./wiki-find-view.ts");
+  const long = "Something else entirely. ".repeat(20);
+  const page = (more: object) => ({ relPath: "plans/a.md", title: "A", name: "a", type: "plan", tags: [], aliases: [], ...more }) as unknown as WikiListing;
+  const why = (more: object, q = "crane") => /wiki-find-why">(.*?)<\/span>/.exec(findListHtml(find.drawnResult(find.rankFind([page(more)], q, { now: 0 }), 0, () => ({})), q, -1, () => ""))?.[1] ?? "";
+  for (const more of [{ description: `${long}The harbour crane.` }, { description: long, status_note: `${long}The harbour crane.` }]) {
+    expect(why(more), JSON.stringify(Object.keys(more))).toMatch(/^….*The harbour <mark>crane<\/mark>\.$/);
+  }
+  // One that stands where it is seen needs no more, and a word of the title no reason.
+  const near = find.drawnResult(find.rankFind([page({ description: `A crane. ${long}crane` })], "crane", { now: 0 }), 0, () => ({}));
+  expect(near.groups[0]!.rows[0]).not.toHaveProperty("piece");
+  expect(why({ title: "Crane", description: `${long}crane` })).toBe("");
+});
+
 describe("a box with nothing typed", () => {
   const page = (wiki: string, relPath: string) => ({ page: { title: "T", type: "plan", relPath, wiki } }) as find.FindLast;
   const own = (href: string) => ({ own: { href, label: "L" } }) as find.FindLast;

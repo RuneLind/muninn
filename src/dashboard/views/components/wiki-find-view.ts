@@ -209,29 +209,29 @@ export function findMoreText(result: Pick<DrawnResult, "groups" | "total">): str
 const quoted = (words: readonly string[]): string => words.map((w) => `«${esc(w)}»`).join(", ");
 
 function findRowHtml(r: DrawnRow, words: readonly string[], i: number, active: boolean, href: string, self: string): string {
-  return pageRowHtml(r.page, r.terms, words.filter((w) => !r.terms.includes(w)), i, active, href, self);
+  return pageRowHtml(r.page, r.terms, words.filter((w) => !r.terms.includes(w)), i, active, href, self, { piece: r.piece });
 }
 
 /** Where the words stand that the title does not hold: the first of its other names, its series, what it is about, its
  *  tags and its file that holds one. */
-function whyHtml(p: DrawnPage, terms: readonly string[]): string {
+function whyHtml(p: DrawnPage, terms: readonly string[], piece?: string): string {
   const w = frameWords(), rest = terms.filter((t) => !findSays(displayTitleOf(p), t));
   if (!rest.length) return "";
   const holds = (x: string | undefined) => rest.some((t) => findSays(x, t)), mark = (x: string) => highlightFind(x, terms);
   const alias = p.aliases?.find(holds);
   if (alias) return w.findAlias(mark(alias));
   if (holds(p.series?.label)) return w.findSeries(mark(p.series!.label));
-  for (const text of [p.about, p.note]) if (holds(text)) return mark(findPiece(text!, rest));
+  for (const text of [p.about, p.note, piece]) if (holds(text)) return mark(findPiece(text!, rest));
   const tags = p.tags?.filter(holds).slice(0, 3) ?? [];
   if (tags.length) return w.findTagged(mark(tags.join(", ")));
   return holds(p.relPath) ? w.findFile(mark(p.relPath)) : "";
 }
 
-function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly string[], i: number, active: boolean, href: string, self: string, more: { cls?: string; why?: string; foreign?: boolean } = {}): string {
+function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly string[], i: number, active: boolean, href: string, self: string, more: { cls?: string; why?: string; piece?: string; foreign?: boolean } = {}): string {
   const why = [
     missing.length ? `<span class="wiki-find-partial">${frameWords().findPartial(quoted(missing))}</span>` : "",
     p.replacedBy ? `<span class="wiki-find-note">${esc(frameWords().findSuperseded(p.replacedBy))}</span>` : "",
-    more.why ?? whyHtml(p, terms),
+    more.why ?? whyHtml(p, terms, more.piece),
   ].filter(Boolean).join(" · ");
   const meta =
     stateHtml(p) +
@@ -508,6 +508,7 @@ export function findRowStyles(): string {
       background: none; color: inherit; font-weight: 700;
       text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px;
     }
+    .wiki-find-wiki { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
     .wiki-find-meta { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
     .wiki-find-day { min-width: 46px; text-align: right; }
     .wiki-find-state.warning { color: var(--ink-warning); }
