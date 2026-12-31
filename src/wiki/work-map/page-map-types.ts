@@ -83,6 +83,13 @@ export interface PageMapAnswer {
   pages: PageMapPage[];
 }
 
+/** What the two GETs say with a status that is not 200. */
+export interface PageMapError {
+  error: string;
+  /** With 503: the wiki is still being read for the first time, so the same question can soon be answered. */
+  loading?: true;
+}
+
 export interface PageMapCard {
   path: string;
   /** The page's first sentence, at most 260 letters; empty when it has none. */
