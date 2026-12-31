@@ -385,6 +385,7 @@ export type FindTab = "all" | "pages" | "plans" | "slides" | "own";
 export const FIND_TABS: readonly FindTab[] = ["all", "pages", "plans", "slides", "own"];
 /** Is it a tab with wiki pages? */
 export const hasNames = (tab: FindTab): boolean => tab !== "slides" && tab !== "own";
+export const hasSlides = (tab: FindTab): boolean => tab === "slides" || tab === "all";
 export const inFindTab = (type: string, tab: FindTab = "all"): boolean => tab === "all" || (hasNames(tab) && (type === "plan") === (tab === "plans"));
 
 const seriesToken = (match: string): string => (/\s/.test(match) ? `series:"${match}"` : `series:${match}`);

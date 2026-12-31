@@ -54,6 +54,7 @@ import {
   findLogBody,
   freeText,
   hasNames,
+  hasSlides,
   inFindTab,
   ownPagesFor,
   parseFindLast,
@@ -214,6 +215,8 @@ let everyTimer: ReturnType<typeof setTimeout> | null = null;
 let everyCtrl: AbortController | null = null;
 /** The latest look on the slides. */
 let slides: FindSlidesState | null = null;
+/** The slides on screen. */
+let slidesShown: DrawnSlide[] = [];
 let slidesTimer: ReturnType<typeof setTimeout> | null = null;
 let slidesCtrl: AbortController | null = null;
 /** Enter was pressed while the slides were on their way and nothing else was found. */
@@ -293,9 +296,9 @@ function rowAt(i: number): FindLogOpened | null {
   const local = localRows[n];
   if (local) return { section: "local", wiki: wikiOf(local), relPath: local.page.relPath, rank: n };
   n -= localRows.length;
-  const s = slidesShown()[n];
+  const s = slidesShown[n];
   if (s) return slideOf(s, n);
-  n -= slidesShown().length;
+  n -= slidesShown.length;
   const r = everyShown[n];
   if (r) return { section: "everywhere", wiki: r.wiki, relPath: r.relPath, rank: n };
   n -= everyShown.length;
@@ -306,12 +309,11 @@ function rowAt(i: number): FindLogOpened | null {
 const pathOf = (section: "page" | "go", p: OwnPage, rank: number): FindLogOpened => ({ section, href: new URL(p.href, location.origin).pathname, rank });
 
 const slideOf = (s: DrawnSlide, rank: number): FindLogOpened => ({ section: "slide", slide: slideKey(s), rank });
-const slidesShown = (): DrawnSlide[] => shownSlides(slides, tab);
 
 /** The slide at row `i`. */
 function slideAt(i: number): DrawnSlide | null {
   const l = last[i - own.length];
-  return l ? ("slide" in l ? l.slide : null) : slidesShown()[i - slidesStart()] ?? null;
+  return l ? ("slide" in l ? l.slide : null) : slidesShown[i - slidesStart()] ?? null;
 }
 
 /** One of muninn's own pages or a shortcut, at row `i`. */
@@ -412,6 +414,7 @@ function render(keep = false): void {
   const hadFocus = focused();
   const selected = keep ? rowIdentity(active) : null;
   const query = box.value, empty = !query.trim(), names = port.names;
+  slidesShown = shownSlides(slides, tab);
   if (empty) startRows();
   else {
     last = [];
@@ -462,7 +465,7 @@ function listHtml(r: DrawnResult, query: string): string {
 }
 
 /** Where to look on for what is typed: the slides that there was no room for come first. */
-const further = (): OwnPage[] => (tab === "own" ? [] : findFurther(port!.ownPages(), input()?.value ?? "", slides?.status === "done" && slides.videos > slidesShown().length));
+const further = (): OwnPage[] => (tab === "own" ? [] : findFurther(port!.ownPages(), input()?.value ?? "", slidesShown.length > 0 && slides?.status === "done" && slides.videos > slidesShown.length));
 
 /** Without the chosen row, which `syncActive` marks: so the markup is the same while the choice moves. */
 const slidesHtml = (): string => (tab === "slides" && !typed() && last.length ? "" : findSlidesHtml(slides, tab, input()?.value ?? "", slidesStart(), -1));
@@ -484,7 +487,7 @@ function shownRows(view: FindEverywhereView | null): FoundPage[] {
 }
 
 const slidesStart = (): number => own.length + last.length + localRows.length;
-const everyStart = (): number => slidesStart() + slidesShown().length;
+const everyStart = (): number => slidesStart() + slidesShown.length;
 const goStart = (): number => everyStart() + everyShown.length;
 
 /** Every row: what the arrow keys walk. */
@@ -564,6 +567,7 @@ function paintBelow(): void {
   const hadFocus = focused();
   const selected = rowIdentity(active);
   const view = currentView();
+  slidesShown = shownSlides(slides, tab);
   everyShown = shownRows(view);
   if (typed()) go = further();
   const html = slidesHtml();
@@ -635,8 +639,8 @@ function updateSlides(): void {
   slidesEnter = false;
   const key = port?.everywhere() ? slidesPlan(input()?.value ?? "", tab) : null;
   if (key !== null && slides?.key === key && slides.status !== "failed") return;
-  // A tab without slides shows none, and the answer is there for the way back.
-  if (key === null && tab !== "slides" && tab !== "all") return;
+  // The answer is there for the way back to a tab with slides.
+  if (!hasSlides(tab)) return;
   cancelSlides();
   slides = key === null ? null : { key, status: "pending" };
   if (key !== null) slidesTimer = setTimeout(() => {
@@ -664,7 +668,8 @@ async function fetchSlides(key: string): Promise<void> {
   paintBelow();
   const enter = slidesEnter;
   slidesEnter = false;
-  if (enter && slideAt(active)) openRow(active, false);
+  // The first row found by the words: a page whose name came meanwhile stands over the slides.
+  if (enter && slidesShown.length) openRow(own.length, false);
 }
 
 /** Both of what is looked for below the names, painted once. */
@@ -905,6 +910,7 @@ function openRow(i: number, newTab: boolean): void {
 
 /** What is typed has changed. */
 function onTyped(): void {
+  slidesEnter = false;
   if (!anywhere()) return scheduleRender();
   stopAsking();
   if (debounce) clearTimeout(debounce);
@@ -1071,11 +1077,11 @@ function onTabKey(e: KeyboardEvent, root: HTMLElement): void {
   if (to === input() && root.querySelector("[data-find-tab]")) setTab(step > 0 ? FIND_TABS[0]! : FIND_TABS.at(-1)!);
 }
 
-const slidesComing = (): boolean => slides?.status === "pending" && (tab === "all" || tab === "slides");
+const slidesComing = (): boolean => slides?.status === "pending" && hasSlides(tab);
 
-/** May more rows come for what is typed? */
+/** May more rows come for what is typed, besides the slides? */
 const stillLooking = (): boolean =>
-  currentView()?.kind === "pending" || slidesComing() || (hasNames(tab) && (anywhere() ? !!server.lists?.loading.length && !!(server.ctrl || server.again) : shownState === "loading"));
+  currentView()?.kind === "pending" || (hasNames(tab) && (anywhere() ? !!server.lists?.loading.length && !!(server.ctrl || server.again) : shownState === "loading"));
 
 /** Enter in the field: the selected row — once the rows are those of what is typed. */
 function pressEnter(newTab: boolean): void {

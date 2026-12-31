@@ -9,7 +9,7 @@ import { frameWords } from "./wiki-frame-words.ts";
 import { articleUrl, displayTitleOf } from "./wiki-filter.ts";
 import { clock, slideAddress } from "./slide-picture.ts";
 import type { SlideSearchAnswer } from "./slide-search-answer.ts";
-import { FIND_SLIDES_IN_ALL, FIND_TABS, SLIDE_PARAM, findPiece, slideSearchHref, inFindTab, findSays, freeText, hasFindFilters, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type DrawnSlide, type FindLast, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
+import { FIND_SLIDES_IN_ALL, FIND_TABS, SLIDE_PARAM, findPiece, slideSearchHref, inFindTab, findSays, freeText, hasFindFilters, hasSlides, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type DrawnSlide, type FindLast, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
 import type {
   FindEverywhereResponse,
   FindEverywhereResult,
@@ -285,7 +285,7 @@ export type FindSlidesState = { key: string; status: "pending" | "failed" } | { 
 
 /** What the slides are asked for, or null. A filter is about pages, so only the Slides tab looks past one. */
 export function slidesPlan(query: string, tab: FindTab): string | null {
-  if (tab !== "slides" && (tab !== "all" || hasFindFilters(query))) return null;
+  if (!hasSlides(tab) || (tab === "all" && hasFindFilters(query))) return null;
   const words = freeText(query);
   return Array.from(words).length >= FIND_EVERY_MIN_CHARS ? words : null;
 }
@@ -299,7 +299,7 @@ export function drawnSlides({ hits }: SlideSearchAnswer, words: string): DrawnSl
 }
 
 /** Those on screen. */
-export const shownSlides = (s: FindSlidesState | null, tab: FindTab): DrawnSlide[] => (s?.status === "done" ? s.slides.slice(0, tab === "slides" ? undefined : FIND_SLIDES_IN_ALL) : []);
+export const shownSlides = (s: FindSlidesState | null, tab: FindTab): DrawnSlide[] => (hasSlides(tab) && s?.status === "done" ? s.slides.slice(0, tab === "slides" ? undefined : FIND_SLIDES_IN_ALL) : []);
 
 const slideLabel = (): string => `<span class="wiki-find-type slide">${esc(frameWords().findSlide)}</span>`;
 
@@ -311,6 +311,7 @@ function slideRowHtml(s: DrawnSlide, words: readonly string[], i: number, active
 /** The slides, numbered from `start`. All says nothing when there are none. */
 export function findSlidesHtml(state: FindSlidesState | null, tab: FindTab, query: string, start: number, active: number): string {
   const w = frameWords(), note = (text: string) => `<div class="wiki-find-empty">${esc(text)}</div>`;
+  if (!hasSlides(tab)) return "";
   if (!state) return tab === "slides" ? note(w.findSlidesEmpty) : "";
   if (state.status !== "done") {
     const text = state.status === "pending" ? w.findSlidesReading : w.findSlidesFailed;

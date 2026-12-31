@@ -2003,7 +2003,7 @@ test.describe("in the find box", () => {
     await find(page, "/traces", "winch");
     await expect(page.locator("#wikiFindSlides")).toContainText("On the slides · 2 videos");
     await expect(slides(page)).toHaveCount(2);
-    expect(await page.locator("#wikiFindList [data-find-row]").evaluateAll((rows) => rows.map((r) => Number(r.getAttribute("data-find-row"))))).toEqual(expect.arrayContaining([0, 1, 2]));
+    expect(await page.locator("#wikiFindList [data-find-row]").evaluateAll((rows) => rows.every((r, i) => Number(r.getAttribute("data-find-row")) === i) && rows.length > 2)).toBe(true);
     await page.keyboard.type(" rope");
     await tab(page, "slides").click();
     await expect(slides(page)).toHaveCount(1);
@@ -2060,6 +2060,120 @@ test.describe("in the find box", () => {
       await expect(viewer(page)).toBeHidden();
       await stepIsGone(page);
     }
+  });
+
+  /** Holds what `glob` asks for until the returned function is called. */
+  async function held(page: Page, glob: string): Promise<() => void> {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    await page.route(glob, async (r) => { await wait; await r.fallback().catch(() => {}); });
+    return go;
+  }
+  /** «Everywhere» has one page, whatever is typed. */
+  const onePage = (page: Page) => page.route("**/api/wiki/find-everywhere?*", async (r) => {
+    const body = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...body, results: [{ wiki: "slidebot", relPath: "sources/ropes.md", title: "Found in the texts", type: "source", score: 1, head: true, legs: { text: { rank: 1 } } }] } });
+  });
+  const everywhere = (page: Page) => page.locator(".wiki-find-every-row");
+
+  test("a tab without slides shows none, also when the words change there or the slides come while one is in it", async ({ page }) => {
+    await find(page, "/traces", "winch");
+    await expect(slides(page)).toHaveCount(2);
+    for (const name of ["pages", "plans", "own"]) {
+      await tab(page, name).click();
+      await expect(page.locator("#wikiFindSlides"), name).toBeEmpty();
+      await expect(page.locator("#wikiFindGo"), name).not.toContainText("All slides");
+    }
+    await tab(page, "pages").click();
+    await field(page).fill("zzzqq");
+    await expect(page.locator("#wikiFindList [data-find-row]")).toHaveText([/Search the texts for «zzzqq»/]);
+    await page.waitForTimeout(300);
+    await expect(page.locator("#wikiFindSlides")).toBeEmpty();
+    await tab(page, "all").click();
+    const go = await held(page, SEARCH);
+    await field(page).fill("winch rope");
+    await tab(page, "own").click();
+    const came = page.waitForResponse(SEARCH);
+    go();
+    await came;
+    await page.waitForTimeout(100);
+    await expect(page.locator("#wikiFindSlides")).toBeEmpty();
+    await tab(page, "all").click();
+    await expect(slides(page)).toHaveCount(1);
+  });
+
+  test("slides that come leave the choice and the focus on their row", async ({ page }) => {
+    await onePage(page);
+    const go = await held(page, SEARCH);
+    await find(page, "/traces", "winch");
+    await expect(everywhere(page)).toHaveCount(1);
+    while (!(await everywhere(page).getAttribute("class"))!.includes("active")) await page.keyboard.press("ArrowDown");
+    await everywhere(page).focus();
+    go();
+    await expect(slides(page)).toHaveCount(2);
+    await expect(everywhere(page)).toHaveClass(/active/);
+    await expect(everywhere(page)).toBeFocused();
+    await expect(slides(page).and(page.locator(".active"))).toHaveCount(0);
+    await field(page).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("sources/ropes.md");
+  });
+
+  test("Enter in All before the slides have come, with no page of that name: the first slide opens, also when «Everywhere» came before it; an arrow takes the Enter back", async ({ page }) => {
+    for (const how of ["the names first", "the names last", "an arrow"]) {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await onePage(page);
+      const go = await held(page, SEARCH), names = how === "the names last" ? await held(page, "**/api/wiki/find-names?*") : null;
+      await page.goto("about:blank");
+      await find(page, "/traces", "crane");
+      if (!names) await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No pages match.");
+      await page.keyboard.press("Enter");
+      names?.();
+      await expect(everywhere(page), how).toHaveCount(1);
+      if (how === "an arrow") {
+        await page.keyboard.press("ArrowDown");
+        go();
+        await expect(slides(page).first()).toBeVisible();
+        await page.waitForTimeout(150);
+        expect(page.url()).toBe(`${BASE}/traces`);
+      } else {
+        await page.waitForTimeout(100);
+        expect(page.url(), how).toBe(`${BASE}/traces`);
+        go();
+        await expect(heading(page), how).toContainText("crane");
+        expect(new URL(page.url()).searchParams.get("relPath"), how).toBe("sources/harbour.md");
+      }
+    }
+  });
+
+  test("letters of a composition take an Enter back that waits for the slides", async ({ page }) => {
+    const go = await held(page, SEARCH);
+    await find(page, "/traces", "");
+    await tab(page, "slides").click();
+    const asked = page.waitForRequest(SEARCH);
+    await page.keyboard.type("winch rope");
+    await page.keyboard.press("Enter");
+    await asked;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "é", selectionStart: 1, selectionEnd: 1 });
+    await expect(field(page)).toHaveValue("winch ropeé");
+    const came = page.waitForResponse(SEARCH);
+    go();
+    await came;
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(`${BASE}/traces`);
+    await expect(field(page)).toBeVisible();
+  });
+
+  test("a slide that is on the screen is not drawn anew when more comes below it", async ({ page }) => {
+    await onePage(page);
+    const go = await held(page, "**/api/wiki/find-everywhere?*");
+    await find(page, "/traces", "winch");
+    await expect(slides(page)).toHaveCount(2);
+    await slides(page).first().evaluate((el) => void ((el as { __same?: number }).__same = 1));
+    go();
+    await expect(everywhere(page)).toHaveCount(1);
+    expect(await slides(page).first().evaluate((el) => (el as { __same?: number }).__same)).toBe(1);
   });
 
   test("a slide from a video with no page opens the slide search, and its title is not markup", async ({ page }) => {
