@@ -31,31 +31,8 @@ describe("what a page found", () => {
     expect(findingWithout(page("This page is about kites."), null)?.text).toBe("This page is about kites.");
   });
 
-  test("a line with the address it came from is no opening", () => {
+  test("a paragraph that only gives an address is no opening, as on the front page", () => {
     expect(findingWithout(page("**Source:** Video, 2026-10-01 — https://video.example/a\n\nThe string breaks long before the frame of the kite does."), null)?.text).toBe("The string breaks long before the frame of the kite does.");
-  });
-
-  const next = "The string breaks long before the frame of the kite does.";
-  test.each([
-    'Site, 2026-10-01 — "A title" by Someone (https://x.example/a).',
-    'Site, 2026-10-01 — *"Do kites swim?"* by Someone (https://x.example/a).',
-    'Source: "Do kites swim?" by Dr. Someone (https://x.example/a).',
-    "Source: `someone/kites` (https://x.example/a), read on 2026-10-01. Docs: https://x.example/b. License: MIT.",
-    "Source: notes from the kite club, 2025-09-25",
-    "Site, 2026-10-01 — https://x.example/a",
-    "URL: https://x.example/a. Read on 2026-10-01.",
-    "Primary URL: the page of the kite club",
-  ])("nor is %s", (line) => expect(findingWithout(page(`${line}\n\n${next}`), null)?.text).toBe(next));
-
-  test.each([
-    "Source: the talk argues that a long tail steadies a small kite in a rough wind.",
-    "Source: [the talk](https://x.example/a) argues that a long tail steadies a small kite.",
-  ])("a sentence that begins with the word stands: %s", (said) => {
-    expect(findingWithout(page(said), null)?.text).toBe(said.replace(/\[(.*?)\]\(.*?\)/, "$1"));
-  });
-
-  test("a paragraph with an address and a dated title in its middle stands", () => {
-    expect(findingWithout(page('The club flew all day in a steady wind along the coast by the pier. Its notes, 2026-10-01 — "Long tails" — are at https://x.example/a now.'), null)?.text).toStartWith("The club flew all day");
   });
 
   test("the sentence about the page stays when the next one leans on it, however long that is", () => {

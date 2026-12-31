@@ -40,41 +40,9 @@ export function opening(blocks: readonly Block[]): string {
   return "";
 }
 
-const SOURCE_LABEL = /^\W*(?:Sources?|(?:Primary )?URLs?)\W*:/;
-const LINK = /\[([^[\]]*)\]\(https?:(?:[^\s()]|\([^\s()]*\))*\)/g;
-const ADDRESS = /https?:(?:[^\s<>()]|\([^\s<>()]*\))+/g;
-const TITLE = /(?<![*\w])\*([^*]+)\*(?!\*)|(?<!\w)_([^_]+)_(?!\w)|"([^"]*)"|“([^“”]*)”|«([^«»]*)»/g;
-/** «Site, 2026-01-10 — …», or nothing after the date. */
-const NAME_AND_DATE = /^([^\n]*?), \d{4}-\d{2}-\d{2}(?: \/ \d{4}-\d{2}-\d{2})?(?: [—–-]\s|\W*$)/;
-
-/** Three words with a small letter between two marks: a name, «by Someone» and «read on» have fewer, a sentence seldom has. */
-const says = (text: string): boolean =>
-  text.split(/[,;:.!?()—–\n]| - /).some((part) => (part.match(/(?<![\p{L}\p{N}@/_-])\p{Ll}[\p{L}'’-]*/gu)?.length ?? 0) >= 3);
-
-/**
- * Whether a paragraph only tells where the page comes from. It does when it has
- * a source label, an address, or a name and a date in front, and no sentence of
- * it says anything once addresses, titles and code are taken away. After a name,
- * a date and an address the rest is about the source too, so all of it goes.
- */
-function isSourceLine(paragraph: string): boolean {
-  const name = NAME_AND_DATE.exec(paragraph)?.[1];
-  const dated = name !== undefined && !says(name);
-  const address = /https?:/.test(paragraph);
-  if (dated && address) return true;
-  if (!dated && !address && !SOURCE_LABEL.test(paragraph)) return false;
-  // What begins with a small letter is a part of the sentence and no title.
-  const unlessTitle = (all: string, text: string) => (/^[^\p{L}\p{N}]*\p{Ll}/u.test(text) ? all : "");
-  const rest = paragraph
-    .replace(/`[^`]*`/g, ",")
-    .replace(LINK, (_, text: string) => unlessTitle(text, text))
-    .replace(ADDRESS, (found) => /[.,;:!?'"*_»”]{0,5}$/.exec(found)![0])
-    .replace(TITLE, (all, ...texts: (string | undefined)[]) => unlessTitle(all, texts.find((t) => t !== undefined) ?? ""));
-  const ended = /[.!?]["'”’)»*_]*\s*$/.test(rest) ? rest.length : (sentenceEnds(rest).at(-1) ?? 0);
-  return !says(rest.slice(0, ended));
-}
-
-export const withoutSourceLines = (body: string): string => body.split(/\n\s*\n/).filter((p) => !isSourceLine(p)).join("\n\n");
+/** Some older pages begin with a paragraph that only says where they come from: an address, and no sentence. */
+export const withoutSourceLines = (body: string): string =>
+  body.split(/\n\s*\n/).filter((p) => !/https?:/.test(p) || /[.!?]["')»*_]*(?:\s|$)/.test(p.replace(/https?:\S+/g, ""))).join("\n\n");
 
 /** A single capital with a full stop, up to the next word: far more often an initial or a part of «U.S.» than an end. */
 const INITIALS = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*/gu;

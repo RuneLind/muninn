@@ -636,7 +636,6 @@ describe("the page from the shelf", () => {
     ["[A talk](https://example.com/a) says that the tide turns.", "A talk says that the tide turns."],
     ["The tide turns at https://example.com/a. It does.", "The tide turns at https://example.com/a. It does."],
     ["A list without a full stop", "A list without a full stop"],
-    ["**Source:** Video — *Do cranes swim? A long look* (2026-01-10, [v=a](https://video.example/a))", "The tide turns."],
   ])("a first paragraph that only says where it is from is no first sentence: %s", async (first, shown) => {
     expect((await from({ rows: [saved("Cranes")], pages: { ...page("Cranes"), ...page("Old", `${first}\n\nThe tide turns.`) } })).shelf!.text).toBe(shown);
   });

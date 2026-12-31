@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { formatTelegramHtml, stripHtml, visibleLength } from "../bot/telegram-format.ts";
-import { captionVideoKey, firstSentences, saveCaption, withoutSourceLines } from "./caption.ts";
+import { captionVideoKey, firstSentences, saveCaption } from "./caption.ts";
 import { savedVideo } from "./saves.ts";
 
 const video = savedVideo("https://youtu.be/harbour_-01")!;
@@ -99,63 +99,4 @@ test("signs in a title are kept", () => expect(read("A.", "Cranes & 5 < 6 * 7")[
 test("never more than Telegram's 1,024 characters", () => {
   const html = formatTelegramHtml(caption(`${"& < ".repeat(400)}`, "Crane ".repeat(300)));
   expect(visibleLength(html)).toBeLessThan(560);
-});
-
-describe("a first paragraph that only says where the page comes from", () => {
-  const at = "https://x.example/a";
-  test.each([
-    // A site and a date, with an address: also what follows goes.
-    `Site, 2026-10-01 — *A title* (${at}). More.`,
-    `Site, 2026-10-01 — *A title* (${at}). A small kite flies in any wind there is.`,
-    `Site (Dr. Khan), 2026-10-01 — "A title" (${at}).`,
-    `Site, 2026-10-01 — a look at the long tails of small kites (${at}).`,
-    `Site, 2026-09-30 / 2026-10-01 — **two notes on the same kite** by Someone (${at}). Both are here.`,
-    `Site, 2026-10-01 — ${at}`,
-    // Without an address, when nothing follows.
-    'Site, 2026-10-01 — "A title".',
-    "Site (a talk), 2026-10-01 — *What do the long tails do to a small kite?*",
-    // An address or a label, with names round it.
-    `[A long look at small kites](${at}).`,
-    `*What do the long tails do?* by Dr. Someone (${at}).`,
-    `"Østlige vinder og små drager" (${at}).`,
-    `Source: "Do kites swim? A long look at it" by Dr. Someone (${at}).`,
-    `Source: \`someone/kites\` repository (${at}), inspected at \`~/kites\` on 2026-10-01. License: MIT.`,
-    `URL: ${at}\nDate: 2026-10-01 (a talk about the kites of the club)`,
-    "**Source:** Site, 2026-10-01.",
-    // An address, and no sentence that ends.
-    `Two talks that say the same thing about kites:\n- 2026-10-01 — one by Someone (${at})\n- 2026-10-02 — one more (${at})`,
-  ])("goes: %s", (line) => expect(withoutSourceLines(line)).toBe(""));
-
-  test.each([
-    // A sentence that ends in its link or address.
-    `A long tail steadies a small kite in a rough wind, says [the talk](${at}).`,
-    `A long tail steadies a small kite (${at}).`,
-    `In a rough wind the string breaks first: ${at}.`,
-    `The string breaks first (${at}_(kite)).`,
-    `Someone shows that [long tails steady small kites](${at}).`,
-    `Source: a long tail steadies a small kite, says [the talk](${at}).`,
-    // With a label.
-    `Source: [The talk](${at}) argues that a long tail steadies a small kite.`,
-    "Source: the club flew nine kites from the pier on 2026-10-01.",
-    `URL: ${at}. The page argues that a long tail steadies a small kite.`,
-    // With a date.
-    `On 2026-10-01 a strong wind broke nine kites by the pier (${at}).`,
-    `The long tails of the small kites broke on 2026-10-01 — [the log](${at}) has them all.`,
-    `The club flew all day in a steady wind, and its notes, 2026-10-01 — "Long tails" — are at ${at}.`,
-    'Site, 2026-10-01 — "A title". A long tail steadies a small kite in a rough wind.',
-    // With a title in the middle, and with more links than one.
-    `The talk "Long Tails" shows how a small kite holds in a rough wind (${at}).`,
-    `Both [Someone](${at}) and [the club](${at}) say that the string breaks first.`,
-    // No label, no address and no dated name.
-    "Kites *Really* fly.",
-    "A list without a full stop",
-  ])("stands: %s", (said) => expect(withoutSourceLines(said)).toBe(said));
-
-  test("one of 100 KB takes no longer than its length", () => {
-    for (const part of [`A kite (${at}). `, `[a](${at}`, '"A *b _c [d](', "Site, 2026-10-01 ", "\u201cA («b "]) {
-      const began = performance.now();
-      withoutSourceLines(`Source: ${part.repeat(100_000 / part.length)} ${at}`);
-      expect(performance.now() - began).toBeLessThan(1_000);
-    }
-  });
 });

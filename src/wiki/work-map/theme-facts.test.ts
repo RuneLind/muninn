@@ -153,72 +153,30 @@ describe("what each source found", () => {
       expect((await ask()).map((f) => f.found)).toEqual([SAID, takeaway]);
       expect(asked).toEqual(["b.md", "b.md"]);
     });
+  });
 
-    test("when huginn hangs it is left alone for 30 seconds, and what is known still stands", async () => {
-      let hangs = false;
-      let asked = 0;
-      let lookedUp = 0;
-      const { ask, answer } = setup({ "a.md": PLAIN, "b.md": PLAIN }, { now, waitMs: 300, savedDocs: async () => (lookedUp++, new Map(["a.md", "b.md"].map((docId) => [docId, { collection: "talks", docId }]))), document: async () => (asked++, hangs ? new Promise((resolve) => hung.push(() => resolve({}))) : saved(TOLD)) });
-      await ask(["a.md"]);
-      hangs = true;
-      const from = async () => (await ask()).map((f) => f.from);
-      expect(await from()).toEqual(["takeaway", "opening"]);
-      expect(asked).toBe(2);
-      expect((await answer()).standIns).toBe(1); // also while it is left alone
-      hangs = false;
-      clock += 30_000 - 1;
-      expect(await from()).toEqual(["takeaway", "opening"]);
-      expect([asked, lookedUp]).toEqual([2, 2]);
-      clock += 1;
-      expect(await from()).toEqual(["takeaway", "takeaway"]);
-    });
-
-    const hang = () => new Promise<never>((_, reject) => hung.push(() => reject(new Error("the test is over"))));
-    const TWENTY = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`p${i}.md`, PLAIN]));
-    const docsAfter = (files: Record<string, string>, ms: number) => async () => (await Bun.sleep(ms), new Map(Object.keys(files).map((docId) => [docId, { collection: "talks", docId }])));
-    /** `nth` counts what was asked: which page comes first hangs on how fast its file was read. */
-    test.each<[string, number, (nth: number) => Promise<{ text: string }>]>([
-      ["one of twenty documents is late", 0, async (nth) => (nth === 3 ? hang() : saved(TOLD))],
-      ["the time ends with documents still in the queue", 0, async () => (await Bun.sleep(130), saved(TOLD))],
-      ["one is refused at once and the others are late", 0, async (nth) => { if (nth === 3) throw new KnowledgeApiError("API returned 500", 502, 500); return hang(); }],
-      ["the lookup of the saved documents took most of the time", 220, hang],
-    ])("huginn is asked again at once when %s", async (_, lookup, document) => {
-      const asked: string[] = [];
-      const { ask, answer } = setup(TWENTY, { now, waitMs: 300, savedDocs: docsAfter(TWENTY, lookup), document: ({ docId }) => document(asked.push(docId)) });
-      const log = await loggedOn("default", async () => expect((await answer()).standIns).toBeGreaterThan(0));
-      expect(log).toContain("saved summaries of garden did not come");
-      asked.length = 0;
-      await ask();
-      expect(asked).not.toEqual([]);
-    });
-
-    test("one line in the log tells that huginn is left alone, and no document is asked for after the time is out", async () => {
-      let asked = 0;
-      const { ask } = setup(TWENTY, { now, waitMs: 300, document: () => (asked++, hang()) });
-      const log = await loggedOn("default", async () => { await ask(); await ask(); });
-      expect(log.split("\n").filter((line) => line.includes("of garden"))).toEqual([expect.stringContaining("None of the 20 saved summaries of garden came in time, so huginn is not asked again for 30 seconds")]);
-      expect(asked).toBe(6);
-    });
-
-    test("an error that comes at once is no reason to wait", async () => {
-      let asked = 0;
-      const { ask } = setup({ "b.md": PLAIN }, { now, document: async () => { asked++; throw new KnowledgeApiError("Knowledge API unreachable", 503); } });
-      await ask();
-      await ask();
-      expect(asked).toBe(2);
-    });
+  test("a huginn that hung is asked again at the next opening, and what is known still stands", async () => {
+    let hangs = false;
+    const docs = new Map(["a.md", "b.md"].map((docId) => [docId, { collection: "talks", docId }]));
+    const { ask, answer } = setup({ "a.md": PLAIN, "b.md": PLAIN }, { savedDocs: async () => docs, document: async () => (hangs ? new Promise((resolve) => hung.push(() => resolve({}))) : saved(TOLD)) });
+    await ask(["a.md"]);
+    hangs = true;
+    const { standIns, sources } = await answer();
+    expect([standIns, sources.map((s) => s.from)]).toEqual([1, ["takeaway", "opening"]]);
+    hangs = false;
+    expect((await ask()).map((s) => s.from)).toEqual(["takeaway", "takeaway"]);
   });
 
   test("one limit for all of them, however many hang, and never more than six at once", async () => {
     const files = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`p${i}.md`, PLAIN]));
-    let open = 0;
-    let most = 0;
-    const { ask } = setup(files, { document: () => (most = Math.max(most, ++open), new Promise((resolve) => hung.push(() => resolve({})))) });
+    let asked = 0;
+    const { answer } = setup(files, { document: () => (asked++, new Promise((resolve) => hung.push(() => resolve({})))) });
     const began = performance.now();
-    const got = await ask();
+    const { standIns, sources } = await answer();
     expect(performance.now() - began).toBeLessThan(1_000);
-    expect(got.map(({ from }) => from)).toEqual(Array(20).fill("opening"));
-    expect(most).toBe(6);
+    expect(sources.map(({ from }) => from)).toEqual(Array(20).fill("opening"));
+    expect(standIns).toBe(20);
+    expect(asked).toBe(6); // none of those that wait is asked for once the time is out
   });
 });
 

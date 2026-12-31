@@ -13,7 +13,7 @@ import { localStore, sessionStore } from "./wiki-local-store.ts";
 import { openedSources, type ThemeOpened } from "./wiki-theme-seen.ts";
 import { notCameText, shotHtml, type SourcesState, type WeeksBack } from "./wiki-theme-sources.ts";
 
-/** The server leaves huginn alone for 30 seconds after a late answer. */
+/** Long enough for a busy huginn to be free again, and once is all: the next opening asks anyway. */
 const ASK_AGAIN_MS = 35_000;
 
 interface Opening {

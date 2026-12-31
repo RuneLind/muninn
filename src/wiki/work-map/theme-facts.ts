@@ -27,9 +27,6 @@ const log = getLog("wiki", "theme-facts");
 const WAIT_MS = 1_500;
 const AT_ONCE = 6;
 const TAKEAWAY_KEPT_MS = 10 * 60_000;
-const PAUSE_MS = 30_000;
-/** The part of the wait that must have been left for the documents before silence says anything: a second of the second and a half. */
-const ENOUGH = 2 / 3;
 
 export interface SourceFact {
   relPath: string;
@@ -77,16 +74,11 @@ type Page = Pick<WikiPageMeta, "relPath" | "url">;
  * null for a viewer who may not see slides.
  *
  * Kept in memory for the page as it is now: a verdict, and for ten minutes a
- * takeaway. An opening is never kept. When huginn had a second and answered for
- * no document at all, it is not asked again for 30 seconds, and what is known
- * answers. An error is an answer, unless it says that the time is out.
+ * takeaway. An opening is never kept.
  */
 export function createSourceFacts(deps: SourceFactsDeps) {
   const now = deps.now ?? Date.now;
   const known = new Map<string, { mtimeMs: number; until: number; finding: Finding }>();
-  /** The last lookup of each wiki's saved documents: while huginn is left alone, it tells which pages miss theirs. */
-  const lookedUp = new Map<string, ReadonlyMap<string, SavedDoc>>();
-  let pausedUntil = -Infinity;
 
   return async (wiki: Pick<WikiRegistryEntry, "name" | "root" | "source">, pages: readonly Page[], framesRoot: string | null): Promise<SourceFacts> => {
     const waiting: { path: string; mtimeMs: number; text: string; relPath: string }[] = [];
@@ -104,46 +96,32 @@ export function createSourceFacts(deps: SourceFactsDeps) {
       else waiting.push({ path, mtimeMs, text, relPath });
     };
 
-    const paused = () => now() < pausedUntil;
     let missed = 0;
     const askSaved = async () => {
       // Only a bot's own wiki has pages written from saved documents.
       if (waiting.length === 0 || wiki.source !== "bot") return;
-      const waitMs = deps.waitMs ?? WAIT_MS;
-      const until = performance.now() + waitMs;
-      const left = () => Math.max(1, until - performance.now());
-      const docs = (paused() && lookedUp.get(wiki.name)) || (await inTime(deps.savedDocs(wiki.name), left()));
-      lookedUp.set(wiki.name, docs);
-      const enough = left() >= waitMs * ENOUGH;
-      let answered = false;
-      let timeOut = false;
+      const until = performance.now() + (deps.waitMs ?? WAIT_MS);
+      const left = () => until - performance.now();
+      const docs = await inTime(deps.savedDocs(wiki.name), left());
       let why: unknown;
       await mapPool(waiting, AT_ONCE, async ({ path, mtimeMs, text, relPath }) => {
         const doc = docs.get(relPath);
         if (!doc) return;
-        if (paused() || timeOut) return void missed++;
+        if (left() <= 0) return void missed++;
         try {
           const saved = await inTime(deps.document(doc, left()), left());
-          answered = true;
           const takeaway = typeof saved?.text === "string" ? splitClosingTakeaway(saved.text)?.takeaway : null;
           const finding = takeaway ? findingWithout(text, takeaway) : null;
           if (finding?.from !== "takeaway") return;
           findings.set(relPath, finding);
           known.set(path, { mtimeMs, until: now() + TAKEAWAY_KEPT_MS, finding });
         } catch (err) {
-          // One late answer means that the time for all of them is gone.
-          if ((err as { code?: unknown }).code === "late") timeOut = true;
-          else answered = true;
           if (isGone(err)) return;
           missed++;
           why ??= err;
         }
       });
-      if (why === undefined) return;
-      if (enough && !answered && !paused()) {
-        pausedUntil = now() + PAUSE_MS;
-        log.warn("None of the {count} saved summaries of {wiki} came in time, so huginn is not asked again for 30 seconds and the pages' openings stand in", { count: missed, wiki: wiki.name });
-      } else log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: loggedError(why) });
+      if (missed) log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: why === undefined ? "no time was left" : loggedError(why) });
     };
 
     const [slides] = await Promise.all([
