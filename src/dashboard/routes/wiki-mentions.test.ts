@@ -465,8 +465,13 @@ describe("GET /api/wiki/mentions: bounds, totals, the log and long lines", () =>
     await bput("plans/long.md", `# Long\n\nLONG-1 ${filler} then api #12 settles it.\n`);
     // A ref past character 4,000, and one at the end of a line longer than 25,000 (mimir's dashboard.md has one of 25,804).
     await bput("plans/wide.md", `# Wide\n\nWIDE-1 ${"y".repeat(4_100)} then api #14.\n\nWIDE-1 ${"z".repeat(26_000)} then api #15.\n`);
+    // The page map sorts first, with each page's title on a line of its own.
+    await bput(".page-map.json", Array.from({ length: MENTIONS_MAX_LINES + 100 }, (_, i) => `{"title":"MAP-1 ${i}"}`).join("\n") + "\n");
+    await bput("plans/mapped.md", "# Mapped\n\nMAP-1 stands here.\n");
     await bgit("add", "-A");
     await bgit("commit", "-q", "-m", "busy and long");
+    await bput(".page-map.json", '{"title":"MAP-1"}\n');
+    await bgit("commit", "-q", "-am", "a night on the map");
     // EXACT-1 changes in exactly MENTIONS_MAX_COMMITS commits, MORE-1 in one more.
     let counter = "";
     for (let i = 0; i < MENTIONS_MAX_COMMITS + 1; i++) {
@@ -506,6 +511,15 @@ describe("GET /api/wiki/mentions: bounds, totals, the log and long lines", () =>
     expect([b.totalLines, b.totalFiles, b.totalsAtLeast, b.truncated]).toEqual([MENTIONS_MAX_LINES + 102, 2, false, true]);
   });
 
+  test("the page map is not searched: its lines use up nothing, and neither it nor its nights are listed", async () => {
+    for (const key of ["MAP-1", "MAP-1 "]) {
+      const b = (await (await get(busyApp(), `wiki=${BUSY_WIKI}&key=${encodeURIComponent(key)}`)).json()) as MentionsBody;
+      expect(b.files.map((f) => f.relPath)).toEqual(["plans/mapped.md"]);
+      expect([b.totalLines, b.totalFiles, b.truncated]).toEqual([1, 1, false]);
+      expect(b.commits.map((c) => [c.subject, c.files])).toEqual([["busy and long", ["plans/mapped.md"]]]);
+    }
+  });
+
   test("log.md is searched on its own budget: files earlier in git's order cannot use it up", async () => {
     const b = await body(busyApp(), "BUSY-1");
     expect(b.files.map((f) => f.relPath)).toEqual(["archive/old.md"]);
@@ -520,7 +534,7 @@ describe("GET /api/wiki/mentions: bounds, totals, the log and long lines", () =>
   test("a whole-wiki search stopped at its scan bound makes the totals lower bounds", async () => {
     const capped: GitRun = async (cwd, args, opts) => {
       const res = await realGit(cwd, args, opts);
-      return args.includes("grep") && args.at(-1) === "." ? { ...res, capped: true } : res;
+      return args.includes("grep") && args.includes(".") ? { ...res, capped: true } : res;
     };
     const b = await body(busyApp(capped), "BUSY-1");
     expect([b.totalsAtLeast, b.truncated]).toEqual([true, true]);

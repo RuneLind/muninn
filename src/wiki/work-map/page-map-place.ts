@@ -126,19 +126,24 @@ function heaviest(rows: readonly { key: string; w: number }[]): string {
 
 const round = (v: number) => Math.round(v * 10_000) / 10_000;
 
-/** The nearest free spot to `x`, `y`, looked for outwards in a spiral. */
-function freeSpot(x: number, y: number, taken: readonly (readonly [number, number])[]): [number, number] {
-  for (let k = 0; ; k++) {
+/**
+ * The nearest free spot to `x`, `y`, looked for outwards in a spiral; null when
+ * there is none. One taken spot hides at most 16 steps of the spiral (measured), so 40 for each is far enough.
+ */
+function freeSpot(x: number, y: number, taken: readonly (readonly [number, number])[]): [number, number] | null {
+  for (let k = 0; k < 40 * (taken.length + 1); k++) {
     const r = 0.0045 * Math.sqrt(k);
     const at: [number, number] = [round(x + r * Math.cos(k * 2.39996)), round(y + r * Math.sin(k * 2.39996))];
-    if (taken.every((t) => Math.hypot(t[0] - at[0], t[1] - at[1]) >= SPOT_GAP)) return at;
+    if (at.every(Number.isFinite) && taken.every((t) => Math.hypot(t[0] - at[0], t[1] - at[1]) >= SPOT_GAP)) return at;
   }
+  return null;
 }
 
 /**
  * Give each fresh page an area, a place and a spot by the eight pages most like
  * it, in words and in links. `vectors` and `links` are by `coverageKey`. A page
  * with no vector is left out, on both sides: links alone are too weak a guide.
+ * So is one that no spot is found for.
  */
 export function placePages(
   map: PageMap,
@@ -190,10 +195,12 @@ export function placePages(
     const there = near.filter(({ line }) => line.area === area);
     const sum = there.reduce((s, { w }) => s + w, 0);
     const mid = (i: 0 | 1) => there.reduce((s, { line, w }) => s + line.at[i] * w, 0) / sum;
+    const at = freeSpot(mid(0), mid(1), taken);
+    if (!at) continue;
     const line: PageMapLine = {
       path: page.path,
       title: page.title,
-      at: freeSpot(mid(0), mid(1), taken),
+      at,
       area,
       place: heaviest(there.map(({ line: l, w }) => ({ key: l.place, w }))),
       day: page.day,

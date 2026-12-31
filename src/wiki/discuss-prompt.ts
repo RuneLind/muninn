@@ -10,7 +10,7 @@
 import { HANDOFF_QUESTION_MAX } from "./discuss-bounds.ts";
 import { buildContextPack, type ContextPack, type PackInput } from "./discuss-pack.ts";
 import { MENTIONS_MAX_COMMITS, MENTIONS_MAX_LINES } from "./mentions.ts";
-import { ereEscape, GREP_LOCALE, HISTORY_WHOLE_KEY_SCAN, NO_USER_CONFIG, PINNED_CONFIG } from "./tracked-files.ts";
+import { ereEscape, GREP_LOCALE, HISTORY_WHOLE_KEY_SCAN, NO_USER_CONFIG, PINNED_CONFIG, WHOLE_WIKI, WHOLE_WIKI_FLAG } from "./tracked-files.ts";
 
 export { HANDOFF_QUESTION_MAX };
 /** The whole prompt's bound, as the chat seeds' (`ASK_CHAT_SEED_MAX`). */
@@ -178,7 +178,7 @@ const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  */
 function payloadGit(root: string, locale: string, args: readonly string[]): string {
   const env = ["env -i", 'PATH="$PATH"', 'HOME="$HOME"', `LC_ALL=${locale}`, ...Object.entries(NO_USER_CONFIG).map(([k, v]) => `${k}=${v}`)];
-  return [...env, "git --no-pager --literal-pathspecs -C", shellQuote(root), ...PINNED_CONFIG, ...args].join(" ");
+  return [...env, "git --no-pager --literal-pathspecs -C", shellQuote(root), ...PINNED_CONFIG, WHOLE_WIKI_FLAG, ...args, "--", WHOLE_WIKI[0], shellQuote(WHOLE_WIKI[1])].join(" ");
 }
 
 /** Lines as a fenced code block whose fence no run of backticks in them can close. */
@@ -201,7 +201,7 @@ const GIT_LOCALE = "C";
  * git's pickaxe takes no PCRE (`-S --pickaxe-regex` undercounts two copies one
  * character apart). So the commands are supersets: an ERE grep under the C
  * locale, and the payload's own candidate step, `log -G` with its ERE. Every
- * command is scoped to the wiki (`-- .` from its root), and the grep skips
+ * command has the payload's scope (`WHOLE_WIKI`, from the root), and the grep skips
  * binary files (`-I`) as the payload does.
  */
 function traceWhereLines(trace: ContinueTrace): string[] {
@@ -212,8 +212,8 @@ function traceWhereLines(trace: ContinueTrace): string[] {
     return [
       `Where it is mentioned: the first command below lists the tracked files and lines that hold it, the second the commits that changed how often it occurs, as the answer of ${trace.mentionsUrl} does; that answer adds its log.md lines and the state of the PRs they name, and lists at most ${caps}, so for a busy key the commands list more.`,
       fenced([
-        payloadGit(trace.root, GREP_LOCALE.LC_ALL, [...grep, "-F", "-e", shellQuote(trace.key), "--", "."]),
-        payloadGit(trace.root, GIT_LOCALE, [...log, "--relative", "--oneline", shellQuote(`-S${trace.key}`), "--", "."]),
+        payloadGit(trace.root, GREP_LOCALE.LC_ALL, [...grep, "-F", "-e", shellQuote(trace.key)]),
+        payloadGit(trace.root, GIT_LOCALE, [...log, "--relative", "--oneline", shellQuote(`-S${trace.key}`)]),
       ]),
     ];
   }
@@ -222,8 +222,8 @@ function traceWhereLines(trace: ContinueTrace): string[] {
     `Where it is mentioned: ${trace.mentionsUrl} returns the exact answer: the tracked files and lines that hold the key whole (no Unicode letter or digit right before or after it), the commits that changed how often it occurs, its log.md lines and the state of the PRs they name. ` +
       "To look yourself, the first command below lists candidate lines and the second candidate commits:",
     fenced([
-      payloadGit(trace.root, GIT_LOCALE, [...grep, "-E", "-e", shellQuote(ere), "--", "."]),
-      payloadGit(trace.root, GIT_LOCALE, [...log, "--no-ext-diff", "--no-textconv", "--relative", "--oneline", shellQuote(`-G${ere}`), "--", "."]),
+      payloadGit(trace.root, GIT_LOCALE, [...grep, "-E", "-e", shellQuote(ere)]),
+      payloadGit(trace.root, GIT_LOCALE, [...log, "--no-ext-diff", "--no-textconv", "--relative", "--oneline", shellQuote(`-G${ere}`)]),
     ]),
     "Both can list more than that answer: they read bytes, so a non-ASCII letter or digit right next to the key does not stop a match, and the log names every commit that edits a line holding the key, not only those that change how often it occurs. " +
       `The answer also lists at most ${caps} and checks at most ${HISTORY_WHOLE_KEY_SCAN} candidate commits, so for a busy key they list more for that reason too.`,

@@ -14,6 +14,7 @@ function night(map: PageMap, pages: MapPage[], today: string) {
 /** All that must never change in a line, by path. */
 const spots = (map: PageMap) => new Map(map.pages.map(({ path, at, area, place, day }) => [path, { at, area, place, day }]));
 const names = (map: PageMap) => ({ areas: map.areas, places: map.places });
+const NEW: MapPage = { path: "sources/trees-03b.md", title: "trees 03b", day: "2026-06-01" };
 const page = (path: string, title = path, day = "2026-06-01"): MapPage => ({ path, title, day });
 
 describe("nights in a row", () => {
@@ -237,6 +238,30 @@ describe("the placing", () => {
 });
 
 describe("the words and the pages", () => {
+  test("a spot that cannot be worked out, or that is never free, leaves the page out", () => {
+    const start = gardenMap();
+    const vectors = vectorsOf(start.pages, [NEW]);
+    const place = (map: PageMap, v: Map<string, number[]>) => placePages(map, [NEW], v, new Map()).placed;
+    expect(place(start, vectors)).toHaveLength(1);
+    expect(place(start, new Map(vectors).set(coverageKey(NEW.path), [NaN, 0, 0, 0]))).toEqual([]);
+    expect(place(start, new Map(vectors).set(coverageKey(start.pages[0]!.path), [Infinity, 0, 0, 0]))).toEqual([]);
+    const never = { ...start, pages: start.pages.map((p) => (p.area === "bread" ? { ...p, at: [NaN, NaN] as [number, number] } : p)) };
+    expect(place(never, vectors)).toEqual([]);
+    // Rounding takes this one past the largest number, and the file would then hold null.
+    const past = { ...start, pages: start.pages.map((p) => ({ ...p, at: [1e305, 1e305] as [number, number] })) };
+    expect(place(past, vectors)).toEqual([]);
+  });
+
+  test("a spot is found outside a crowd with no gap in it", () => {
+    const start = gardenMap();
+    // The widest grid whose holes are all too small.
+    const step = SPOT_GAP * 1.4;
+    const crowd = Array.from({ length: 900 }, (_, i) => ({ ...start.pages[0]!, path: `sources/crowd-${i}.md`, at: [0.05 + ((i % 30) - 15) * step, 0.02 + (Math.floor(i / 30) - 15) * step] as [number, number] }));
+    const map = { ...start, pages: [...start.pages, ...crowd] };
+    const [line] = placePages(map, [NEW], vectorsOf(start.pages, [NEW]), new Map()).placed;
+    for (const { at } of map.pages) expect(Math.hypot(at[0] - line!.at[0], at[1] - line!.at[1])).toBeGreaterThanOrEqual(SPOT_GAP);
+  });
+
   test("title, tags, first sentence and six headings, cleaned, at most 1,100 letters", () => {
     const body = [
       "---\ntitle: Rye\n---\n# Rye",
