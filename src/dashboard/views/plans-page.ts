@@ -5,6 +5,7 @@ import { planBoardClientScript } from "./components/plan-board-client.ts";
 import { buildHashMetaTag, getDashboardBuildHash } from "../dashboard-build-hash.ts";
 import { writeCapability, writeModeSentence } from "../../plans/board-writes.ts";
 import type { BoardPayload } from "../../plans/board.ts";
+import { PLANS_RIVER_PAGE } from "../../plans/constants.ts";
 
 /**
  * `/plans` — the plan board page.
@@ -72,6 +73,7 @@ export async function renderPlansPage(payload: BoardPayload): Promise<string> {
           ),
         )}</span>
       </p>
+      <p class="pb-sub"><a href="${PLANS_RIVER_PAGE}">The river of work</a>: all plans over time, and what was worked on when.</p>
     </div>
 
     ${renderBanners(payload)}
@@ -239,6 +241,7 @@ const PLAN_BOARD_STYLES = `
     :where(.pb) button { font: inherit; color: inherit; cursor: pointer; }
     .pb h1 { ${PAGE_TITLE} }
 
+    .pb-sub a { color: var(--accent-light); text-underline-offset: 2px; }
     .pb-mast .pb-sub { color: var(--pb-muted); font-size: 12.5px; max-width: 96ch; margin-top: 6px; line-height: 1.5; }
 
     /* ---- banners -------------------------------------------------------- */

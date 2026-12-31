@@ -13,12 +13,17 @@
  * the base URL it tried. A 500 here would take out the board for a plan file
  * with a broken frontmatter fence.
  *
+ * `GET /plans/river` is the shell of the river picture and holds no data; the
+ * page fetches `GET /api/plans/river`, which is built from the same assembly plus
+ * the wiki's git history and `plans/streams.yaml` (`src/plans/river.ts`). The
+ * rule above holds for both.
+ *
  * The base URL idiom is `claude-usage-routes.ts`'s, on purpose: `config` reports
  * only whether the operator set `CLAUDE_USAGE_URL` (null ⇒ unset), and the
  * default is applied at this layer, where `urlConfigured` is derived from that
  * one fact.
  *
- * The two GETs never write. The two POSTs (PR 4) do, and both go through the
+ * The GETs never write. The two POSTs (PR 4) do, and both go through the
  * shared wiki write machinery rather than around it:
  *
  *   - `POST /api/plans/priority` edits one plan's frontmatter through
@@ -106,6 +111,7 @@ import {
 } from "../../plans/ledger.ts";
 import {
   loadPlanSource,
+  resolvePlansRoot,
   PLANS_WIKI_NAME,
   PLAN_PRIORITIES,
   PLAN_STATUSES,
@@ -123,6 +129,10 @@ import {
   type QueueColumn,
   type QueueOrder,
 } from "../../plans/queue.ts";
+import { buildRiverPayload } from "../../plans/river.ts";
+import { planDaysNotKnown, readPlanDays, type PlanDaysResult } from "../../plans/river-days.ts";
+import type { RiverPayload } from "../../plans/river-types.ts";
+import { loadStreams, STREAMS_REL_PATH, type StreamFile } from "../../plans/streams.ts";
 import { PLANS_OPENED_PATH, PLANS_PAGE } from "../../plans/constants.ts";
 import { appendOpened, openedLogDir } from "../../utils/opened-log.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
@@ -130,6 +140,7 @@ import { sha256, todayOslo } from "../../gardener/util.ts";
 import { readonlyRefusal } from "./route-utils.ts";
 import { isJsonRequest } from "./json-request.ts";
 import { renderPlansPage } from "../views/plans-page.ts";
+import { renderPlansRiverPage } from "../views/plans-river-page.ts";
 
 const log = getLog("dashboard", "plans");
 
@@ -152,6 +163,10 @@ export interface PlanBoardDeps {
   lockWaitMs?: number;
   /** Counts one opening. Production passes nothing: a line in `PLAN_BOARD_LOG_DIR`. */
   countOpening?: () => Promise<void>;
+  /** The river's own two reads and its shell. Production passes nothing. */
+  loadHistory?: () => Promise<PlanDaysResult>;
+  loadStreams?: () => Promise<StreamFile>;
+  renderRiverPage?: () => Promise<string>;
 }
 
 export function defaultPlanBoardDeps(config: Config): PlanBoardDeps {
@@ -223,6 +238,15 @@ export async function assemblePlanBoard(
   deps: PlanBoardDeps,
   now: number = Date.now(),
 ): Promise<BoardPayload> {
+  return (await readPlanBoard(deps, now)).board;
+}
+
+/** The board with the ledger's rows beside it, for the river: a card does not have
+ *  them all, and the ledger is not asked twice. */
+async function readPlanBoard(
+  deps: PlanBoardDeps,
+  now: number,
+): Promise<{ board: BoardPayload; ledger: PlanLedgerResult }> {
   const [source, ledger] = await Promise.allSettled([
     deps.loadSource(),
     fetchPlanLedger(deps.ledger, now) as Promise<PlanLedgerResult>,
@@ -244,7 +268,41 @@ export async function assemblePlanBoard(
     ledgerResult = failedLedger(deps, now, ledger.reason);
   }
 
-  return buildBoardPayload({ source: sourceResult, ledger: ledgerResult, now });
+  return {
+    board: buildBoardPayload({ source: sourceResult, ledger: ledgerResult, now }),
+    ledger: ledgerResult,
+  };
+}
+
+async function loadHistory(): Promise<PlanDaysResult> {
+  const root = resolvePlansRoot();
+  return root ? readPlanDays(root) : planDaysNotKnown("The wiki with the plans is not on this machine.");
+}
+
+/** The three reads go side by side, and each may fail without the others. */
+async function assembleRiver(deps: PlanBoardDeps, now: number): Promise<RiverPayload> {
+  const [read, history, streams] = await Promise.allSettled([
+    readPlanBoard(deps, now),
+    (async () => (deps.loadHistory ?? loadHistory)())(),
+    (async () => (deps.loadStreams ?? (() => loadStreams(resolvePlansRoot())))())(),
+  ]);
+  if (read.status === "rejected") throw read.reason;
+  const failed = (what: string, err: unknown): string => {
+    log.error("plan river: reading {what} failed: {error}", { what, error: errText(err) });
+    return errText(err);
+  };
+  return buildRiverPayload({
+    board: read.value.board,
+    ledger: read.value.ledger.plans,
+    history:
+      history.status === "fulfilled"
+        ? history.value
+        : planDaysNotKnown(`The wiki's history could not be read: ${failed("the history", history.reason)}.`),
+    streams:
+      streams.status === "fulfilled"
+        ? streams.value
+        : { rules: [], warnings: [`${STREAMS_REL_PATH} could not be read (${failed("the streams", streams.reason)}).`] },
+  });
 }
 
 /**
@@ -285,6 +343,32 @@ export function registerPlansRoutes(
     } catch (err) {
       log.error("plan board: rendering /plans failed: {error}", { error: errText(err) });
       return c.html(renderPlansFallback(errText(err)), 200);
+    }
+  });
+
+  app.get("/plans/river", async (c) => {
+    try {
+      return c.html(await (deps.renderRiverPage ?? renderPlansRiverPage)());
+    } catch (err) {
+      log.error("plan river: rendering /plans/river failed: {error}", { error: errText(err) });
+      return c.html(renderPlansFallback(errText(err), RIVER_FALLBACK), 200);
+    }
+  });
+
+  app.get("/api/plans/river", async (c) => {
+    const now = Date.now();
+    try {
+      return c.json(await assembleRiver(deps, now));
+    } catch (err) {
+      log.error("plan river: assembling the payload failed: {error}", { error: errText(err) });
+      return c.json(
+        buildRiverPayload({
+          board: failedPayload(deps, now, err),
+          ledger: [],
+          history: planDaysNotKnown("The plans could not be read, so their history was not either."),
+          streams: { rules: [], warnings: [] },
+        }),
+      );
     }
   });
 
@@ -763,16 +847,19 @@ function parseOrderBody(
   return { order, columns };
 }
 
+const BOARD_FALLBACK = { title: "Plans", heading: "Plan board", what: "board", api: "/api/plans/board" };
+const RIVER_FALLBACK = { title: "River of work", heading: "River of work", what: "picture", api: "/api/plans/river" };
+
 /** The page the page degrades to: no styling, no bundle, one sentence naming
  *  the failure and the endpoint that still works. */
-function renderPlansFallback(message: string): string {
+function renderPlansFallback(message: string, page = BOARD_FALLBACK): string {
   const esc = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><title>Muninn - Plans</title></head>
+<html lang="en"><head><meta charset="UTF-8"><title>Muninn - ${page.title}</title></head>
 <body>
-  <h1>Plan board</h1>
-  <p>The board could not be rendered: <code>${esc(message)}</code></p>
-  <p>The payload itself is still served by <code>GET /api/plans/board</code>.</p>
+  <h1>${page.heading}</h1>
+  <p>The ${page.what} could not be rendered: <code>${esc(message)}</code></p>
+  <p>The payload itself is still served by <code>GET ${page.api}</code>.</p>
 </body></html>`;
 }

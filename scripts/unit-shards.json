@@ -199,6 +199,7 @@
       "src/dashboard/routes/wiki-live-facts-routes.test.ts",
       "src/dashboard/routes/wiki-work-routes.test.ts",
       "src/dashboard/routes/claude-usage-routes.test.ts",
+      "src/dashboard/routes/plans-river-routes.test.ts",
       "src/dashboard/routes/plans-routes.test.ts",
       "src/dashboard/routes-profile.test.ts",
       "src/dashboard/routes/write-route-json-gate.test.ts",
