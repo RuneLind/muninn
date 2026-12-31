@@ -1072,9 +1072,9 @@ describe("the slides", () => {
     }
   });
 
-  test("the signs around a word are not part of it, unless little is left without them", async () => {
+  test("the signs around a word are not part of it, but those of c++, C# and 5% are", async () => {
     const { slideWords } = await import("./wiki-find-view.ts");
-    expect([slideWords("prompt, (model) – don't"), slideWords("c++ 5%"), slideWords("type:plan")]).toEqual([["prompt", "model", "don't"], ["c++", "5%"], []]);
+    expect([slideWords("prompt, (model) – don't"), slideWords("c++, (C#) 5% #12 5, å."), slideWords("type:plan – + «»")]).toEqual([["prompt", "model", "don't"], ["c++", "c#", "5%", "12", "5", "a"], []]);
   });
 
   test("while they are looked for, without an answer and with none: said in their own tab, and All has no heading over nothing", async () => {

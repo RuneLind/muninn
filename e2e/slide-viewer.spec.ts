@@ -2338,6 +2338,34 @@ test.describe("in the find box", () => {
     }
   });
 
+  test("an address with a slide whose page an answer came before opens it neither then nor from the answer's link", async ({ page }) => {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    await page.route("**/api/wiki/pages?*", async (r) => { await wait; await r.continue().catch(() => {}); });
+    await page.route("**/api/wiki/ask?*", (r) => r.fulfill({ contentType: "text/event-stream", body: ([
+      ["sources", { citations: [{ n: 1, title: "Harbour", pageName: "harbour", pageRelPath: "sources/harbour.md" }] }],
+      ["delta", { text: "At quay 1 [1]." }], ["done", { answer: "At quay 1 [1].", cited: [1] }], ["end", {}],
+    ] as const).map(([e, d]) => `event: ${e}
+data: ${JSON.stringify(d)}
+
+`).join("") }));
+    await page.goto(`${wikiPage("sources/harbour.md")}&slide=60`);
+    await page.locator('[data-conntab="ask"]').click();
+    await page.locator("#wikiAskInput").fill("Where is the crane?");
+    await page.locator("#wikiAskBtn").click();
+    const link = page.locator('#articleWrap [data-relpath="sources/harbour.md"]').first();
+    await expect(link).toBeVisible();
+    const came = page.waitForResponse("**/api/wiki/pages?*");
+    go();
+    await (await came).finished();
+    await page.waitForTimeout(100);
+    await expect(viewer(page)).toHaveCount(0);
+    await link.click();
+    await expect(rowOf(page)).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
   test("an address with a slide and no page opens it on none", async ({ page }) => {
     await page.goto(`${BASE}/wiki?wiki=slidebot&slide=60`);
     await page.locator('[data-relpath="sources/harbour.md"]').first().click();

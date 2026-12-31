@@ -428,8 +428,8 @@ const LENS_PARAM = "lens";
  *  with `replaceState`, so a reload shows the stored choice. It never changes
  *  the stored choice. */
 let pendingUrlLens!: string | null;
-/** The slide to open with the page at `relPath`: `?slide=<second>`, or one chosen in the find box. For the next page fetch alone. */
-let pendingSlide: { relPath: string; second: number } | null = null;
+/** `?slide=<second>` from the URL the reader was opened with, for the load of that URL's page alone. */
+let urlSlide: number | undefined;
 /** The lens of the view an in-place reload replaces ({@link reloadPageInPlace}),
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
@@ -1575,8 +1575,8 @@ function loadPage(name: string, push: boolean, revealHash = true): void {
  *  `data-relpath`). The by-`name` route resolves first-stem-match, which on a wiki
  *  with same-stem pages opens the wrong page entirely. The relPath rides into the
  *  pushed history entry so Back/reload/share re-resolve the SAME page;
- *  `push=false` on popstate/boot replays without re-pushing; `anchor` becomes its `#fragment`. */
-function loadPageByRelPath(relPath: string, push = true, revealHash = true, anchor?: string): void {
+ *  `push=false` on popstate/boot replays without re-pushing; `anchor` becomes its `#fragment`, and `slide` is the second of the slide it opens with. */
+function loadPageByRelPath(relPath: string, push = true, revealHash = true, anchor?: string, slide?: number): void {
   flushReadingPlace(); // before the in-flight flag, as in loadPage
   closeRailPanel();
   navInFlight = true; // same in-flight window as loadPage
@@ -1593,20 +1593,18 @@ function loadPageByRelPath(relPath: string, push = true, revealHash = true, anch
     loadExplainer(listing, push);
     return;
   }
-  fetchAndRenderPage(withWiki("/api/wiki/page?relPath=" + encodeURIComponent(relPath)), relPath, push, revealHash, anchor ? `#${encodeURIComponent(anchor)}` : undefined);
+  fetchAndRenderPage(withWiki("/api/wiki/page?relPath=" + encodeURIComponent(relPath)), relPath, push, revealHash, anchor ? `#${encodeURIComponent(anchor)}` : undefined, slide);
 }
 
 /** Shared fetch + article render for both by-name and by-relPath navigation.
  *  History is pushed as `?relPath=<relPath>` off the RESOLVED page (see below), so
  *  the round-trip survives Back/reload/share even where stems collide; a response
  *  carrying no relPath at all falls back to the name-based `?page=<name>` URL. */
-function fetchAndRenderPage(url: string, target: string | null, push: boolean, revealHash: boolean, hash?: string): void {
+function fetchAndRenderPage(url: string, target: string | null, push: boolean, revealHash: boolean, hash?: string, slide?: number): void {
   // Taken now, so a load that fails cannot leave it for the next one.
   const inPlace = inPlaceLens;
   const place = pendingReadingPlace;
   pendingReadingPlace = null;
-  const slide = pendingSlide;
-  pendingSlide = null;
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry(target);
@@ -1816,7 +1814,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       loadStale(data.meta.relPath);
       setRevealOnRender(true);
       renderList();
-      if (slide && slide.relPath === data.meta.relPath) openPageSlide(document.getElementById("articleWrap")!, data.slides, data.meta.title, slide.second);
+      if (slide !== undefined) openPageSlide(document.getElementById("articleWrap")!, data.slides, data.meta.title, slide);
     })
     .catch((err: Error) => {
       if (entry.superseded()) return;
@@ -2443,7 +2441,7 @@ function bootRender(applied: PendingPages): void {
   if (relPath) {
     // Back from another dashboard page boots the reader again: the entry's place applies.
     if (documentCameBack()) pendingReadingPlace = readingPlaceIn(history.state);
-    loadPageByRelPath(relPath, false);
+    loadPageByRelPath(relPath, false, true, undefined, urlSlide);
   } else {
     const page = params.get("page");
     const effort = page ? null : effortFromUrl(params);
@@ -2874,7 +2872,7 @@ export function boot(): { dispose(): void } {
   let mirrorTimer: ReturnType<typeof setInterval> | undefined;
   const asked = new URLSearchParams(location.search), slide = asked.get(SLIDE_PARAM) ?? "";
   pendingUrlLens = asked.get(LENS_PARAM);
-  if (/^\d+$/.test(slide)) pendingSlide = { relPath: asked.get("relPath") ?? "", second: Number(slide) };
+  if (/^\d+$/.test(slide)) urlSlide = Number(slide);
   // Taken out at once: Back to this address, or a reload under the open slide, would open it again.
   if (asked.has(SLIDE_PARAM)) {
     const u = new URL(location.href);
@@ -3462,10 +3460,7 @@ export function boot(): { dispose(): void } {
       getScannedAt: () => scannedAtMs,
     },
     // Every row it opens in place is of the open wiki.
-    openPage: (_wiki, relPath, slide) => {
-      pendingSlide = slide === undefined ? null : { relPath, second: slide };
-      loadPageByRelPath(relPath);
-    },
+    openPage: (_wiki, relPath, slide) => loadPageByRelPath(relPath, true, true, undefined, slide),
     hrefFor: (_wiki, relPath) => pageUrlByRelPath(relPath),
     onOpen: () => hideRefPeek(),
     // Everywhere rows name a root by its FIRST registry entry; on aliased roots
@@ -3580,7 +3575,7 @@ export function boot(): { dispose(): void } {
       if (opensFirstPage()) renderStart();
     }
     const beside = wikiPanelFlag() && new URLSearchParams(location.search).get("relPath");
-    if (beside) loadPageByRelPath(beside, false);
+    if (beside) loadPageByRelPath(beside, false, true, undefined, urlSlide);
   }
 
   return {
