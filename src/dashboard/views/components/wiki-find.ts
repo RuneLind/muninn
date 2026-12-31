@@ -863,27 +863,33 @@ export function ownPagesOn(pages: readonly OwnPage[], pathname: string, lastWiki
 /** The box's own memory, in this browser. */
 export const FIND_LAST_KEY = "muninn.find.last.v1";
 export const FIND_LAST_MAX = 7;
-export type FindLast = { page: DrawnPage & { wiki: string } } | { own: OwnPage };
+/** Of a page only what lasts: how it stands is asked for when the panel tells about it. */
+export type FindLast = { page: Pick<DrawnPage, "title" | "displayTitle" | "type" | "relPath" | "about"> & { wiki: string } } | { own: OwnPage };
 
 const lastKey = (x: FindLast): string => ("own" in x ? x.own.href : `${x.page.wiki}\u0000${x.page.relPath}`);
 
-/** What the browser kept, without anything that is not a row: another version may have written it. */
+/** A row to keep, or null when it is none: another version may have written it. */
+function lasting(x: unknown): FindLast | null {
+  const { page: p, own } = (x ?? {}) as { page?: Record<string, unknown>; own?: Record<string, unknown> };
+  const text = (v: unknown): v is string => typeof v === "string" && v !== "";
+  if (own) return text(own.label) && text(own.href) && /^\/(?!\/)/.test(own.href) ? { own: { href: own.href, label: own.label } } : null;
+  if (!p || !text(p.title) || !text(p.type) || !text(p.relPath) || typeof p.wiki !== "string") return null;
+  return { page: { title: p.title, type: p.type, relPath: p.relPath, wiki: p.wiki, ...(text(p.displayTitle) && { displayTitle: p.displayTitle }), ...(text(p.about) && { about: p.about }) } };
+}
+
+const lastingOf = (all: readonly unknown[]): FindLast[] => all.map(lasting).filter((x) => x !== null).slice(0, FIND_LAST_MAX);
+
+/** What the browser kept. */
 export function parseFindLast(raw: string | null): FindLast[] {
-  let all: unknown;
   try {
-    all = JSON.parse(raw ?? "[]");
+    const all: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(all) ? lastingOf(all) : [];
   } catch {
     return [];
   }
-  const text = (v: unknown): v is string => typeof v === "string" && v !== "";
-  return (Array.isArray(all) ? all : []).filter((x): x is FindLast => {
-    const { page, own } = (x ?? {}) as { page?: Record<string, unknown>; own?: Record<string, unknown> };
-    if (own) return text(own.label) && text(own.href) && /^\/(?!\/)/.test(own.href);
-    return !!page && text(page.title) && text(page.type) && text(page.relPath) && typeof page.wiki === "string";
-  }).slice(0, FIND_LAST_MAX);
 }
 
-export const withFindLast = (all: readonly FindLast[], x: FindLast): FindLast[] => [x, ...all.filter((o) => lastKey(o) !== lastKey(x))].slice(0, FIND_LAST_MAX);
+export const withFindLast = (all: readonly FindLast[], x: FindLast): FindLast[] => lastingOf([x, ...all.filter((o) => lastKey(o) !== lastKey(x))]);
 
 // ── The query log ────────────────────────────────────────────────────────
 

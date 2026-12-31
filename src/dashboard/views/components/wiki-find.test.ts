@@ -1019,6 +1019,20 @@ describe("a box with nothing typed", () => {
     expect(find.parseFindLast(JSON.stringify(good))).toEqual(good);
   });
 
+  test("of a page only what lasts is kept, so a row from another version draws, and says nothing about how the page stood", async () => {
+    const { findLastHtml, findSideHtml } = await import("./wiki-find-view.ts");
+    const lasts = { title: "T", type: "plan", relPath: "x.md", wiki: "a", displayTitle: "D", about: "S" };
+    const then = { status: "in-flight", note: "n", waits: 2, links: 3, day: { ms: 1, kind: "worked" }, series: { label: "L", token: "series:l" }, aliases: ["z"], tags: ["z"], culled: true, replacedBy: "R" };
+    const wrong = Object.fromEntries([...Object.keys(then), "displayTitle", "about"].map((k) => [k, k === "status" || k === "note" ? 5 : k === "aliases" || k === "tags" ? "x" : {}]));
+    expect(find.parseFindLast(JSON.stringify([{ page: { ...lasts, ...then } }]))).toEqual([{ page: lasts }]);
+    expect(find.withFindLast([], { page: { ...lasts, ...then } as never })).toEqual([{ page: lasts }]);
+    const [row] = find.parseFindLast(JSON.stringify([{ page: { ...lasts, ...wrong } }, { own: { href: "/chat", label: "L", what: {}, also: 5 } }]));
+    expect(row).toEqual({ page: { title: "T", type: "plan", relPath: "x.md", wiki: "a" } });
+    expect(findLastHtml([row!], 0, () => "/x", "")).toContain(">T<");
+    expect(findSideHtml({ page: (row as { page: find.DrawnPage }).page, terms: [], inSeries: null })).toContain(">T<");
+    expect(find.parseFindLast(JSON.stringify([{ own: { href: "/chat", label: "L", what: {}, also: 5 } }]))).toEqual([{ own: { href: "/chat", label: "L" } }]);
+  });
+
   test("the shortcuts go only to pages that are served, and none stand on a read slice, which has no own pages", async () => {
     const { findFurther, findGoPages } = await import("./wiki-find-view.ts");
     const at = { wiki: "my wiki", bot: "bot & co", today: "2026-01-02" };

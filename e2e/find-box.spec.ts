@@ -711,13 +711,41 @@ test("the names are there again after a look among muninn's own pages, and the b
 });
 
 test("in the reader another wiki's page has no button for its series, which would look in the open wiki", async ({ page }) => {
-  const kept = [{ page: { title: "Lamp", type: "plan", relPath: "plans/lamp.mdx", wiki: "box-north", series: { label: "Lamps", token: "series:lamps" } } }];
+  const lamp = { title: "Lamp", type: "plan", relPath: "plans/lamp.mdx", wiki: "box-north", series: { label: "Lamps", token: "series:lamps" } };
+  const kept = [{ page: lamp }];
+  await page.route("**/api/wiki/find-card?*", (r) => r.fulfill({ json: { page: lamp } }));
   await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify(kept)]);
   await open(page, "/wiki?wiki=box-south");
   await expect(page.locator("#wikiList")).toContainText("Orchard count");
   await press(page);
   await expect(side(page).locator("li")).toHaveText(["series Lamps"]);
   await expect(page.locator("[data-find-chip]")).toHaveCount(0);
+});
+
+test("a page opened last says how it stands now, not how it stood then", async ({ page }) => {
+  await page.route("**/api/wiki/find-card?*", async (r) => {
+    const body = (await (await r.fetch()).json()) as { page: Record<string, unknown> };
+    await r.fulfill({ json: { page: { ...body.page, status: "shipped" } } });
+  });
+  const kept = [{ page: { title: "Orchard count", type: "plan", relPath: "plans/orchard.mdx", wiki: "box-south", status: "in-flight", waits: 2 } }];
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify(kept)]);
+  await open(page, "/traces");
+  await press(page);
+  await expect(rows(page).first()).toContainText("Orchard count");
+  await expect(side(page).locator(".wiki-find-side-top")).toContainText("shipped");
+  await expect(box(page)).not.toContainText(/in.flight/i);
+});
+
+test("Tab in an empty box before the first answer still brings how old the lists are", async ({ page }) => {
+  await open(page, "/traces");
+  let held = true;
+  await page.route(NAMES, async (r) => { if (held) await new Promise((f) => setTimeout(f, 600)); held = false; await r.continue().catch(() => {}); });
+  await press(page);
+  await expect(page.locator(".wiki-find-go-row").first()).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(tab(page)).toHaveText("Wiki pages");
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  await expect(page.locator("#wikiFindLists")).toHaveText(/^Lists from/);
 });
 
 test("the panel tells about the chosen row, by the arrows and by the mouse, and a mouse that lies still chooses nothing", async ({ page }) => {

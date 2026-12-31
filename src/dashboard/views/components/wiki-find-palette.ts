@@ -197,9 +197,9 @@ let everyCtrl: AbortController | null = null;
 /** The text the rows on screen were ranked for; the query log records it
  *  beside the box's text, since the two differ inside the re-rank debounce. */
 let shownQ = "";
-/** First lines the reader's list does not have, by page, and the clock for asking about the chosen one. */
-const abouts = new Map<string, string | null>();
-let aboutTimer: ReturnType<typeof setTimeout> | null = null;
+/** What the server told about a page whose row does not say all; null while it is asked. */
+const cards = new Map<string, DrawnPage | null>();
+let cardTimer: ReturnType<typeof setTimeout> | null = null;
 /** This palette opening, for the query log. */
 let findSession = "";
 /** What the server was asked last, and what it answered (`names.from` "server"). */
@@ -245,7 +245,7 @@ const wikiOf = (r: DrawnRow): string => r.page.wiki ?? port?.selfWiki() ?? "";
 function moreOf(p: WikiListing): { page: { wiki: string; desc?: string }; next?: WikiListing } {
   const wiki = port?.selfWiki() ?? "", key = p.parent?.toLowerCase();
   const next = p.pairedBy === "superseded" && port?.names.from === "listing" ? port.names.getPages().find((x) => x.relPath.toLowerCase() === key) : undefined;
-  return { page: { wiki, desc: abouts.get(findPageKey(wiki, p.relPath)) ?? undefined }, next };
+  return { page: { wiki, desc: cards.get(findPageKey(wiki, p.relPath))?.about }, next };
 }
 
 /** Row `i` as the query log names it; null when there is no such row. */
@@ -346,6 +346,7 @@ function startRows(): void {
   const pages = port!.ownPages();
   own = tab === "own" ? [...pages] : [];
   last = tab === "own" ? [] : parseFindLast(stored(FIND_LAST_KEY)).filter((l) => ("own" in l ? tab === "all" && pages.some((p) => p.href === l.own.href) : tab === "all" || (l.page.type === "plan") === (tab === "plans")));
+  last = last.map((l) => ("own" in l ? { own: pages.find((p) => p.href === l.own.href)! } : l));
   // Not the page one is on: Enter in an empty box goes back to the one before.
   const at = new URLSearchParams(location.search);
   last = last.filter((l) => !("page" in l) || location.pathname !== "/wiki" || l.page.wiki !== port!.selfWiki() || l.page.relPath !== at.get("relPath"));
@@ -438,15 +439,18 @@ function rowCount(): number {
 function paintSide(): void {
   const side = document.getElementById(FIND_SIDE_ID);
   if (!side || !port) return;
+  if (cardTimer) clearTimeout(cardTimer);
+  cardTimer = null;
   const on = shownActive(), page = on < 0 ? null : pageAt(on), place = on < 0 || page ? null : ownAt(on);
   let what: FindSide | null = null;
   if (page) {
     const wiki = page.wiki ?? port.selfWiki(), key = findPageKey(wiki, page.relPath), view = currentView();
-    const about = page.about ?? abouts.get(key) ?? undefined;
+    // A row under «Opened last» is from when the page was opened. The reader's list lacks a page's first line.
+    const card = cards.get(key), opened = on < own.length + last.length, about = (opened ? card?.about : undefined) ?? page.about ?? card?.about;
     const elsewhere = !anywhere() && wiki !== port.selfWiki();
-    const chip = result?.chips.find((c) => c.token === page.series?.token);
-    what = { page: { ...page, about }, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null, foreign: elsewhere || on >= everyStart(), elsewhere };
-    if (!about) askAbout(wiki, page.relPath, key);
+    const chip = result?.chips.find((c) => c.token === (opened ? card : page)?.series?.token);
+    what = { page: { ...page, ...(opened && card), about }, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null, foreign: elsewhere || on >= everyStart(), elsewhere };
+    if (opened || (!about && !anywhere())) askCard(wiki, page.relPath, key);
   } else if (place) what = { own: place, go: on >= goStart() };
   const html = findSideHtml(what);
   // The same again would take a scrolled panel back to its top.
@@ -456,21 +460,19 @@ function paintSide(): void {
   refocus(was);
 }
 
-/** The first line of a page the reader's list has none for: when the choice has rested on it. Elsewhere the rows have it. */
-function askAbout(wiki: string, relPath: string, key: string): void {
-  if (aboutTimer) clearTimeout(aboutTimer);
-  aboutTimer = null;
-  if (anywhere() || !wiki || !port?.everywhere() || abouts.has(key)) return;
-  aboutTimer = setTimeout(() => {
-    abouts.set(key, null);
+/** What the row of a page does not say, when the choice has rested on it. */
+function askCard(wiki: string, relPath: string, key: string): void {
+  if (!wiki || !port?.everywhere() || cards.has(key)) return;
+  cardTimer = setTimeout(() => {
+    cards.set(key, null);
     void fetch(`/api/wiki/find-card?${new URLSearchParams({ wiki, relPath })}`)
-      .then(async (res) => (res.ok ? ((await res.json()) as { page: DrawnPage }).page.about : undefined))
-      .then((about) => {
-        if (!about) return;
-        abouts.set(key, about);
+      .then(async (res) => (res.ok ? ((await res.json()) as { page: DrawnPage }).page : null))
+      .then((page) => {
+        if (!page) return;
+        cards.set(key, page);
         if (isFindOpen()) paintSide();
       })
-      .catch(() => abouts.delete(key));
+      .catch(() => cards.delete(key));
   }, FIND_ABOUT_DEBOUNCE_MS);
 }
 
@@ -741,7 +743,7 @@ function remember(i: number): void {
   const page = pageAt(i), place = page || i >= goStart() ? null : ownAt(i);
   if (!page && !place) return;
   const wiki = page?.wiki ?? port!.selfWiki();
-  const x: FindLast = page ? { page: { ...page, wiki, about: page.about ?? abouts.get(findPageKey(wiki, page.relPath)) ?? undefined } } : { own: place! };
+  const x: FindLast = page ? { page: { ...page, wiki, about: page.about ?? cards.get(findPageKey(wiki, page.relPath))?.about } } : { own: place! };
   try {
     localStorage.setItem(FIND_LAST_KEY, JSON.stringify(withFindLast(parseFindLast(stored(FIND_LAST_KEY)), x)));
   } catch {
@@ -794,11 +796,14 @@ function setTab(t: FindTab): void {
   server.enterFor = null;
   toTop();
   render();
-  if (anywhere() && typed() !== "" && tab !== "own") {
-    if (settled()) {
+  if (anywhere()) {
+    if (!settled()) void askNames("typed");
+    // With nothing typed too: how old the lists are.
+    else if (!server.lists) void askNames("again");
+    else {
       server.agains = 0;
       askAgainLater(false);
-    } else void askNames("typed");
+    }
   }
   updateEverywhere();
 }
@@ -823,7 +828,7 @@ export function openFind(handed?: FindHandOver): void {
   // Not `randomUUID`: it is missing on plain http off loopback, and would throw here.
   findSession = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   shownQ = "";
-  abouts.clear();
+  cards.clear();
   port.onOpen();
   const focused = document.activeElement;
   opener = handed ? handed.opener : focused instanceof HTMLElement && focused !== document.body ? focused : null;
@@ -892,8 +897,8 @@ export function closeFind(returnFocus = true): void {
   everySettled = null;
   everyShown = [];
   document.getElementById(FIND_SCRIM_ID)?.remove();
-  if (aboutTimer) clearTimeout(aboutTimer);
-  aboutTimer = null;
+  if (cardTimer) clearTimeout(cardTimer);
+  cardTimer = null;
   result = null;
   localRows = [];
   own = [];
