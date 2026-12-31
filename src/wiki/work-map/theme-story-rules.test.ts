@@ -126,9 +126,38 @@ describe("the writer's answer against the rules", () => {
     for (const [page, text] of [["1 200 seconds", "1,200 seconds"], ["1\u00a0200 seconds", "1200 seconds"], ["1200 seconds", "1\u202f200 seconds"], ["12,345,678 kites", "12 345 678 kites"], ["on 2026-10-07", "On 7 October 2026"]] as const) {
       expect([page, text, why(page, text)]).toEqual([page, text, []]);
     }
-    for (const [page, text] of [["1 200 seconds", "200 seconds"], ["on 7 October 2026", "on 2026-10-08"], ["on 2026-10-07", "on 8 October"], ["12\n\n300 kites", "12300 kites"]] as const) {
+    for (const [page, text] of [["on 7 October 2026", "on 2026-10-08"], ["on 2026-10-07", "on 8 October"], ["12\n\n300 kites", "12300 kites"]] as const) {
       expect([page, text, why(page, text)]).toEqual([page, text, ["a number that is not in its sources"]]);
     }
+  });
+
+  test("digits with a space between them are one number or two: a page gives both, and a text is read one way or the other", () => {
+    const why = (page: string, text: string) => whyOn(`The new box kite flew for a while. ${page}`, { text, proof: [{ src: "S1", quote: "The new box kite flew for" }] });
+    for (const [page, text] of [
+      ["Kite EX-X2 128 GB", "It has 128 GB."],
+      ["Kite EX-X2 with 128 GB", "The EX-X2 128 GB flew."],
+      ["Model 5 200K feet", "It flew 200K feet."],
+      ["1 200 people", "It had 1,200 people."],
+      ["1 200 people", "It had 1 200 people."],
+      // Wrong, but the signs are those of «5 100 people»: only the checker, which reads the words, can tell.
+      ["the top 5 100-metre runs", "It had 5,100 people."],
+      ["1 200 people", "It had 200 people."],
+    ] as const) expect([page, text, why(page, text)]).toEqual([page, text, []]);
+    for (const [page, text] of [["Kite EX-X2 128 GB", "It has 28 GB."], ["1 200 people", "It had 1 300 people."], ["2 kites", "The EX-X2 128 GB flew."]] as const) expect([page, text, why(page, text)]).toEqual([page, text, ["a number that is not in its sources"]]);
+  });
+
+  test("both readings also hold for the original after a fix, and for the turn an outdated line is about", () => {
+    const original = sourceWords([source("S1", { original: `${SOURCES[0]!.original} The EX-X2 128 GB flew over 1 300 people.` }), SOURCES[1]!]);
+    const one = read({ turns: [turn()] })!.items;
+    const fixed = (text: string) => applyVerdicts({ items: [{ id: "T1", verdict: "fix", text, evidence: { src: "S1", quote: "We flew the box kite for" } }] }, one, [], original)!.out;
+    const outdated = (why: string) => read({ turns: [], outdated: [{ turn: 1, why, src: ["S2"] }] }, [stored(1, { text: "The EX-X2 128 GB flew over 1 300 people." })])!.out;
+    for (const text of ["It had 128 GB.", "It flew over 1,300 people."]) expect([text, fixed(text), outdated(text)]).toEqual([text, [], []]);
+    for (const text of ["It had 129 GB.", "It flew over 1,301 people."]) expect([text, fixed(text).length, outdated(text).length]).toEqual([text, 1, 1]);
+  });
+
+  test("a number may stand in the page's title alone", () => {
+    const named = sourceWords([source("S1", { title: "77 kites in one day" })]);
+    expect(read({ turns: [turn({ text: "It was one of 77." }), other(1, { text: "It was one of 78." })] }, [], named)?.out).toEqual([{ id: "T2", why: ["a number that is not in its sources"] }]);
   });
 
   test("the first six turns count, and on a later night the first two", () => {
@@ -171,6 +200,8 @@ describe("the writer's answer against the rules", () => {
       { id: "O7", why: ["a part is missing"] },
       { id: "O8", why: ["too many words"] },
     ]);
+    const inHead = [stored(1, { head: "88 metres up", text: "It flew." })];
+    expect(read({ turns: [], outdated: [line({ why: "It is not 88 metres any more." })] }, inHead)?.out).toEqual([]);
     // On a first night there is no story it could be about.
     expect(read({ turns: [], outdated: [line({})] })).toEqual({ items: [], out: [], none: "" });
   });
@@ -255,13 +286,48 @@ describe("the checker's verdicts", () => {
 
   test("a day the checker moved must be written in a source, in one of the ways people write dates", () => {
     const moved = (words: string, day = "2026-02-24") => all([fix({ day })], sourceWords([source("S1", { original: `${SOURCES[0]!.original} ${words}` }), SOURCES[1]!])).out.flatMap((o) => o.why);
-    for (const good of ["2026-02-24", "February 24th", "24 Feb", "Feb. 24, 2026", "the 24th of February 2026", "[a note](https://kites.example/2026/02/24/up)", "https://kites.example/2026-02-24-up"]) expect([good, moved(good)]).toEqual([good, []]);
-    for (const bad of ["", "February 2", "February 240", "124 Feb", "24 February 2025", "24 March", "2025-02-24", "2026-02-241", "24 febrile kites"]) expect([bad, moved(bad)]).toEqual([bad, ["after the fix: a day its sources do not give"]]);
+    for (const good of ["2026-02-24", "February 24th", "24 Feb", "Feb. 24, 2026", "the 24th of February 2026", "[a note](https://kites.example/2026/02/24/up)", "https://kites.example/2026-02-24-up", "20260224", "https://kites.example/20260224.html"]) expect([good, moved(good)]).toEqual([good, []]);
+    for (const bad of ["", "February 2", "February 240", "124 Feb", "24 February 2025", "24 March", "2025-02-24", "2026-02-241", "202602240", "24 febrile kites"]) expect([bad, moved(bad)]).toEqual([bad, ["after the fix: a day its sources do not give"]]);
     expect(moved("May 5", "2026-05-05")).toEqual([]);
     // The day it was published, which `source` says, and one after it was saved.
     expect(moved("", "2026-10-05")).toEqual([]);
     expect(all([fix({ day: "2026-09-30" })], sourceWords([source("S1", { published: "2026-09-30" }), SOURCES[1]!])).changed).toEqual(["T2"]);
-    expect(moved("October 6", "2026-10-06")).toEqual(["after the fix: a day after its pages were saved"]);
+    expect(moved("October 6, 2026", "2026-10-06")).toEqual(["after the fix: a day after its pages were saved"]);
+  });
+
+  test("a day the checker moved may stand on the page alone", () => {
+    const onPage = sourceWords([source("S1", { page: `${SOURCES[0]!.page} It flew first on February 24th.` }), SOURCES[1]!]);
+    expect(all([fix({ day: "2026-02-24" })], onPage).changed).toEqual(["T2"]);
+  });
+
+  test("a date with no year is the last such day before its own source was saved", () => {
+    const why = (words: string, saved: string, day: string) =>
+      all([fix({ day, evidence: { src: "S1", quote: "We flew the box kite for" } })], sourceWords([source("S1", { saved, original: `${SOURCES[0]!.original} ${words}` }), SOURCES[1]!])).out.flatMap((o) => o.why);
+    const notGiven = "after the fix: a day its sources do not give";
+    const cases = [
+      ["November 25", "2026-12-10", "2026-11-25", true],
+      ["November 25", "2026-12-10", "2025-11-25", false],
+      ["November 25", "2026-12-10", "2019-11-25", false],
+      ["the 25th of November", "2026-12-10", "2025-11-25", false],
+      ["December 30", "2027-01-03", "2026-12-30", true],
+      ["December 30", "2027-01-03", "2027-12-30", false],
+      ["December 11", "2026-12-10", "2025-12-11", true],
+      ["December 10", "2026-12-10", "2025-12-10", false],
+      ["November 25, 2019", "2026-12-10", "2019-11-25", true],
+      ["2019-11-25", "2026-12-10", "2019-11-25", true],
+    ] as const;
+    for (const [words, saved, day, given] of cases) expect([words, saved, day, !why(words, saved, day).includes(notGiven)]).toEqual([words, saved, day, given]);
+    // The date stands in S1, saved in 2026; that S2 was saved a year later does not move it.
+    const later = sourceWords([source("S1", { saved: "2026-12-10", original: `${SOURCES[0]!.original} November 25` }), { ...SOURCES[1]!, saved: "2027-12-10" }]);
+    const both = (day: string) => all([fix({ day, evidence: { src: "S2", quote: "the pier is closed to all" } })], later).out.flatMap((o) => o.why);
+    expect([both("2026-11-25"), both("2027-11-25")]).toEqual([[], [notGiven]]);
+  });
+
+  test("a turn the checker made into one that is stored is said already", () => {
+    const old = stored(1, { head: "The pier closed", text: "The pier closed to kites." });
+    const again = (over: Record<string, unknown>) => applyVerdicts({ items: [fix({ ...over })] }, [items[1]!], [old], WORDS)!.out;
+    expect(again({ text: old.text })).toEqual([{ id: "T2", why: ["after the fix: said already"] }]);
+    expect(again({ text: "The pier shut." })).toEqual([]);
   });
 
   test("a fixed outdated line changes its text alone, and its numbers are held against its sources", () => {

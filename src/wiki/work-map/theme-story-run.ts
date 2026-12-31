@@ -169,11 +169,13 @@ class StoryRun {
       { wiki: entry.name, tried: this.tried, ...this.count, failures: this.failed.size, waiting, cost: this.cost.toFixed(2), ended },
     );
 
-    // The one commit, also of a file an earlier run left. After a stop `proceed` makes it a no-op.
+    // Nothing waits for a write that begins after the stop.
+    if (this.signal.aborted) return;
+    // The one commit, also of a file an earlier run left.
     const inMap = new Set(map.efforts.map((t) => t.id));
     const commitMessage = `work-map: stories for ${entry.name}${this.saved.size > 0 ? ` (${this.saved.size} themes)` : ""}`;
     const wrote = await this.write((file) => withMapThemes(file, inMap, osloDay(deps.now())), { commitMessage });
-    if ("reason" in wrote) log.warn("The theme stories of {wiki} were not committed: {reason}", { wiki: entry.name, reason: wrote.reason });
+    if ("reason" in wrote && !this.signal.aborted) log.warn("The theme stories of {wiki} were not committed: {reason}", { wiki: entry.name, reason: wrote.reason });
   }
 
   /** Tries the themes in turn; answers with what ended the run. */
@@ -422,7 +424,8 @@ class StoryRun {
       },
       { commitMessage: "", commit: null },
     );
-    if (this.signal.aborted && wrote.outcome === "noop") return { end: "stopped" };
+    // Also «locked»: the stop can come while the write waits for the lock.
+    if (this.signal.aborted && wrote.outcome !== "written") return { end: "stopped" };
     if ("reason" in wrote) return { end: "write", why: `it was not written: ${wrote.reason}` };
     // What is in the file: the limit of twelve can leave a new turn out.
     this.count.turns += news.turns.filter((t) => story?.turns.includes(t)).length;

@@ -8,6 +8,7 @@ import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import { KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { runGit } from "../commit.ts";
+import { takeWikiWriteLock } from "../lockfile.ts";
 import type { WikiIndex, WikiPageMeta } from "../store.ts";
 import { memoryStateStore } from "./dry-run.ts";
 import { readFileState, type FileRead } from "./earlier.ts";
@@ -657,6 +658,41 @@ describe("a model that fails", () => {
     const x = wiki({ box: ["a"] });
     await x.run({ tries: { ...x.deps.tries, write: async (...args) => (await x.deps.tries.write(...args), x.abort.abort()) } });
     expect([x.calls.length, (await x.tries())?.tries]).toEqual([0, 1]);
+  });
+});
+
+describe("a stop and the writes", () => {
+  test("one that comes while a write waits for the wiki's lock is a stop: no failed theme, no warning and no other write", async () => {
+    // The first write is the theme's story, the second the run's last.
+    for (const [nth, waiting] of [[1, 1], [2, 0]] as const) {
+      const records = await logged();
+      const w = wiki({ box: ["a"] });
+      let writes = 0;
+      let release = () => {};
+      await w.run({
+        write: async (opts) => {
+          if (++writes !== nth) return w.deps.write!(opts);
+          const held = await takeWikiWriteLock(w.root, { op: "test" });
+          release = () => void (held.ok && held.lock?.release());
+          setTimeout(() => w.abort.abort(), 20);
+          return w.deps.write!({ ...opts, lockWaitMs: 100 });
+        },
+      });
+      release();
+      expect([nth, w.abort.signal.aborted, writes, await w.failed(), records.filter((r) => r.level === "warning").map(words)]).toEqual([nth, true, nth, [], []]);
+      expect(records.map(words).at(-1)).toEndWith(` 0 failed, ${waiting} waiting, $0.50 — ${nth === 1 ? "stopped" : "done"}`);
+    }
+  });
+
+  test("after one during a call the run ends with its closing line and writes nothing", async () => {
+    for (const job of ["writer", "checker"] as const) {
+      const records = await logged();
+      const w = wiki({ box: ["a"] }, { [job]: () => (w.abort.abort(), { turns: [] }) });
+      let writes = 0;
+      await w.run({ write: async (opts) => (writes++, w.deps.write!(opts)) });
+      expect([job, writes]).toEqual([job, 0]);
+      expect(records.map(words).at(-1)).toEndWith(" — stopped");
+    }
   });
 });
 

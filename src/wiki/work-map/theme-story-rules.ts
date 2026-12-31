@@ -70,24 +70,30 @@ function standsIn(quote: string, text: string | undefined): boolean {
   });
 }
 
-/** The numbers of a text, one way of writing for each: `1 200` and `1,200` are 1200, `2026-10-07` is 2026, 10 and 7. */
+/** The numbers of a text, one way of writing for each: `1,200` is 1200, `2026-10-07` is 2026, 10 and 7. */
 function numbersIn(text: string): string[] {
-  const joined = text.replace(/(?<![\d.,:-])\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+(?!\d)/g, (n) => n.replace(/\D/g, ""));
-  const plain = norm(joined).replace(/(?<!\d)(\d{4})-(\d\d)-(\d\d)(?!\d)/g, (_, y, m, d) => ` ${y} ${Number(m)} ${Number(d)} `);
+  const plain = norm(text).replace(/(?<!\d)(\d{4})-(\d\d)-(\d\d)(?!\d)/g, (_, y, m, d) => ` ${y} ${Number(m)} ${Number(d)} `);
   return (plain.match(/\d[\d.,]*\d|\d/g) ?? []).map((n) => n.replace(/,(?=\d{3}(?!\d))/g, ""));
 }
 
+/** The two ways to read digits with a space between them: `1 200` is 1200, and «the X2 128 GB» is 2 and 128. Nothing in the signs tells which. */
+const numberReadings = (text: string): [joined: string[], apart: string[]] => [
+  numbersIn(text.replace(/(?<![\d.,:-])\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+(?!\d)/g, (n) => n.replace(/\D/g, ""))),
+  numbersIn(text),
+];
+
 const MONTHS = ["january|jan", "february|feb", "march|mar", "april|apr", "may", "june|jun", "july|jul", "august|aug", "september|sept|sep", "october|oct", "november|nov", "december|dec"];
 
-/** Is `day` written in `text` (in lower case) as a date: `2026-02-24` (or with `/`, as in an address), «February 24th», «24 Feb»? A year beside it must be the day's. */
-function namesDay(text: string, day: string): boolean {
+/** Is `day` written in `text` (in lower case) as a date: `2026-02-24` (or with `/`, as in an address), «February 24th», «24 Feb»? A year beside it must be the day's; with none it is the last such day up to `saved`, when the text was saved. */
+function namesDay(text: string, day: string, saved: string): boolean {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   const month = `(?:${MONTHS[m - 1]})\\.?`;
   const nth = `0?${d}(?:st|nd|rd|th)?`;
   const year = `(?:,?\\s+((?:19|20)\\d\\d))?(?!\\d)`;
   if (new RegExp(`(?<!\\d)${y}(?:([-/.])0?${m}\\1(?:0?${d})|${day.slice(5).replace("-", "")})(?!\\d)`).test(text)) return true;
+  const isLast = day <= saved && saved < `${y + 1}${day.slice(4)}`;
   return [`(?<![a-z])${month}\\s+${nth}${year}`, `(?<!\\d)${nth}\\.?\\s+(?:of\\s+)?${month}(?![a-z])${year}`].some((p) =>
-    [...text.matchAll(new RegExp(p, "g"))].some((found) => found[1] === undefined || Number(found[1]) === y),
+    [...text.matchAll(new RegExp(p, "g"))].some((found) => found[1] === undefined ? isLast : Number(found[1]) === y),
   );
 }
 
@@ -112,8 +118,8 @@ export function sourceWords(sources: readonly StorySource[]): ReadonlyMap<string
         published: s.published,
         page: norm(s.page),
         original: norm(s.original),
-        pageNumbers: new Set([...numbersIn(s.page), ...numbersIn(s.title)]),
-        originalNumbers: new Set(numbersIn(s.original)),
+        pageNumbers: new Set([s.page, s.title].flatMap(numberReadings).flat()),
+        originalNumbers: new Set(numberReadings(s.original).flat()),
         raw: `${s.page}\n${s.original}`.toLowerCase(),
       },
     ]),
@@ -158,9 +164,9 @@ function faultsOf(item: StoryItem, sources: Words, before: readonly TurnWords[],
   const why: string[] = [];
   const cited = item.src.map((id) => sources.get(id));
   if (cited.includes(undefined)) why.push("a source it was not given");
-  const known = new Set(item.kind === "overtaken" ? numbersIn(`${item.earlier.head} ${item.earlier.text}`) : []);
+  const known = new Set(item.kind === "overtaken" ? numberReadings(`${item.earlier.head} ${item.earlier.text}`).flat() : []);
   const stands = (n: string) => known.has(n) || cited.some((s) => s && (s.pageNumbers.has(n) || (originalToo && s.originalNumbers.has(n))));
-  if (!numbersIn(item.kind === "turn" ? `${item.text}\n${item.head}` : item.text).every(stands)) why.push("a number that is not in its sources");
+  if (!numberReadings(item.kind === "turn" ? `${item.text}\n${item.head}` : item.text).some((numbers) => numbers.every(stands))) why.push("a number that is not in its sources");
   if (item.kind === "overtaken") {
     if (wordsOf(item.text) > OVERTAKEN_WORDS_MAX) why.push("too many words");
     return why;
@@ -231,7 +237,7 @@ function fixFaults(item: StoryItem, fixed: StoryItem, sources: Words): string[] 
   if (JSON.stringify(item) === JSON.stringify(fixed)) why.push("nothing was changed");
   if (item.kind === "turn" && fixed.kind === "turn" && item.day !== fixed.day && isDay(fixed.day)) {
     const cited = fixed.src.flatMap((id) => sources.get(id) ?? []);
-    if (!cited.some((s) => s.published === fixed.day || s.saved === fixed.day || namesDay(s.raw, fixed.day))) why.push("a day its sources do not give");
+    if (!cited.some((s) => s.published === fixed.day || s.saved === fixed.day || namesDay(s.raw, fixed.day, s.saved))) why.push("a day its sources do not give");
   }
   return why;
 }
