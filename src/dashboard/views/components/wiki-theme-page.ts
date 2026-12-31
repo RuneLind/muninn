@@ -66,7 +66,7 @@ function pageRowLink(rel: string, byKey: ReadonlyMap<string, CardPage>, hrefFor:
   const page = byKey.get(normalizeRelPath(rel));
   return page
     ? `<a class="wiki-ef-plink" href="${esc(hrefFor(page.relPath))}" data-relpath="${esc(page.relPath)}"${key === undefined ? "" : ` data-fk="${esc(key)}"`}>${esc(pageTitle(page))}</a>`
-    : `<span class="wiki-ef-conn-gone">${esc(stemOf(rel))}</span><span class="wiki-ef-meta">no longer in the wiki</span>`;
+    : `<span class="wiki-ef-conn-gone">${esc(stemOf(rel))}</span> <span class="wiki-ef-meta">no longer in the wiki</span>`;
 }
 
 /** Hub chips, every one of them (the card shows four). */

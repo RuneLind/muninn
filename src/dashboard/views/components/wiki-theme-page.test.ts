@@ -191,7 +191,8 @@ describe("where the story turned", () => {
 
   test("a source is named by its title and opens in the reader; one that is gone is named without a link", () => {
     const part = themeView(input({ story })).article.split('class="wiki-tt-from">')[1]!.split("</p>")[0]!;
-    expect(words(part)).toBe("Kite mid · kite-gone no longer in the wiki");
+    // Only the tags gone: what stands between the words is in the markup, for a paragraph and for copied text.
+    expect(part.replace(/<[^>]+>/g, "")).toBe("Kite mid · kite-gone no longer in the wiki");
     expect(part.match(/<a /g)).toHaveLength(1);
     expect(part).toContain('href="/wiki?relPath=sources%2Fkite-mid.mdx" data-relpath="sources/kite-mid.mdx"');
   });

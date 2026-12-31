@@ -28,9 +28,9 @@ describe("the section", () => {
     expect(words(html({ turns: [turn(1, { day: "2027-99-99" })] }))).toContain("2027-99-99 Head 1");
   });
 
-  test("one line says who wrote it, when they last read, and that no person has read it", () => {
+  test("one line says that a model wrote it and no person has read it, and names the model only for the last source read", () => {
     // The day is Oslo's: half past midnight on the 9th.
-    expect(words(html())).toStartWith("Where the story turned Written by test-model, which last read a source on 9 January. A second reading by the same model checked each text against what was said in the videos, and no person has read it. 1 January");
+    expect(words(html())).toStartWith("Where the story turned A model wrote these texts, and a second reading by the same model checked each one against what was said in the videos. No person has read them. Last source read on 9 January, by test-model. 1 January");
   });
 
   test("every text of the model's is shown as text", () => {
@@ -52,9 +52,9 @@ describe("the section", () => {
   });
 
   test("without turns it says so, with the model's reason behind a fold when there is one", () => {
-    expect(words(html({ turns: [] }))).toBe("Where the story turned No turning points found in these sources.");
+    expect(words(html({ turns: [] }))).toBe("Where the story turned No turning points found in the sources read so far.");
     const made = html({ turns: [], none: "They all agree." });
-    expect(words(made)).toBe("Where the story turned No turning points found in these sources. Why, in the model’s words They all agree.");
+    expect(words(made)).toBe("Where the story turned No turning points found in the sources read so far. Why, in the model’s words They all agree.");
     expect(made).toContain('id="wiki-tt-why" hidden>They all agree.');
     expect(made).toContain('aria-expanded="false" aria-controls="wiki-tt-why"');
   });
@@ -65,7 +65,7 @@ describe("what is new", () => {
   test("a new turn says so by its heading, a new line about an old one by the line, and the heading counts turns", () => {
     const made = html({ turns: [turn(1, { overtaken: sold }), turn(2, { overtaken: sold }), turn(3)] }, ["t1 later", "t2", "t2 later"]);
     expect(items(made).map((item) => words(item).replace(/ sources\S+/g, ""))).toEqual(["1 January Head 1 Text 1. Later: It was sold. New", "2 January Head 2 New Text 2. Later: It was sold.", "3 January Head 3 Text 3."]);
-    expect(words(made)).toStartWith("Where the story turned 2 new Written");
+    expect(words(made)).toStartWith("Where the story turned 2 new A model wrote");
   });
 
   test("the keys: one for each turn and one for a line under it", () => {

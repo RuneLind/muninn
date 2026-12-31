@@ -52,11 +52,11 @@ export function storySectionHtml(story: ShownStory, now: number, { fresh, folded
   const head = `<section class="wiki-ef-section wiki-tt"><h2 class="wiki-ef-h">Where the story turned${news ? ` <span class="wiki-tf-new">${news} new</span>` : ""}</h2>`;
   if (!turns.length) {
     const why = none ? `${foldHtml("wiki-tt-why", "Why, in the model’s words")}<p class="wiki-tt-by" id="wiki-tt-why" hidden>${esc(none)}</p>` : "";
-    return `${head}<p class="wiki-tt-by">No turning points found in these sources.</p>${why}</section>`;
+    return `${head}<p class="wiki-tt-by">No turning points found in the sources read so far.</p>${why}</section>`;
   }
   return (
     head +
-    `<p class="wiki-tt-by">Written by ${esc(modelLabel(story.model))}, which last read a source on ${esc(dayWords(osloDay(story.at), now))}. A second reading by the same model checked each text against what was said in the videos, and no person has read it.</p>` +
+    `<p class="wiki-tt-by">A model wrote these texts, and a second reading by the same model checked each one against what was said in the videos. No person has read them. Last source read on ${esc(dayWords(osloDay(story.at), now))}, by ${esc(modelLabel(story.model))}.</p>` +
     (folded ? foldHtml("wiki-tt-turns", `${folded} earlier ${folded === 1 ? "turn" : "turns"}`) : "") +
     `<ol class="wiki-tt-turns" id="wiki-tt-turns" role="list">${turns.map((turn, i) => turnHtml(turn, now, fresh, i < folded, sourceHtml)).join("")}</ol></section>`
   );
@@ -92,6 +92,10 @@ export function themeStoryStyles(): string {
     .wiki-tt-fold:hover { text-decoration: underline; }
     .wiki-tt-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
     .wiki-tt-turns { list-style: none; margin: 0; padding: 0; }
+    /* As much air under the button's words as over them: down to the line of a turn, to the reason, or, with the reason closed, to the next section. */
+    .wiki-tt-fold { margin-bottom: -8px; }
+    .wiki-tt-fold + .wiki-tt-turns { margin-top: 20px; }
+    .wiki-tt-fold + .wiki-tt-by { margin-top: 18px; }
     /* The slide's column and its height are kept from the start, so nothing moves when it comes. */
     .wiki-tt-turn { display: grid; grid-template: auto 1fr / minmax(0, 1fr) 176px; gap: 4px 24px; padding: 16px 0; border-top: 1px solid var(--border-primary); }
     .wiki-tt-turn[hidden] { display: none; }

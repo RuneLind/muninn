@@ -696,6 +696,21 @@ const storyEdges = (page: Page) =>
       sideways: [wrap.scrollWidth - wrap.clientWidth, document.documentElement.scrollWidth - innerWidth],
     };
   });
+/** How much the air between the fold's words and the line of text above them differs from that down to what stands below: a turn's line, the reason, or the next section's heading. */
+const unevenAir = (page: Page) =>
+  story(page).evaluate((el) => {
+    const wordsOf = (part: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      return [...range.getClientRects()];
+    };
+    const fold = el.querySelector(".wiki-tt-fold")!;
+    const words = wordsOf(fold).at(-1)!;
+    const next = el.querySelector(".wiki-tt-turn:not([hidden]), #wiki-tt-why:not([hidden])") ?? el.nextElementSibling!.querySelector("h2")!;
+    const below = next.matches(".wiki-tt-turn") ? next.getBoundingClientRect().top : wordsOf(next)[0]!.top;
+    const air = [words.top - wordsOf(fold.previousElementSibling!).at(-1)!.bottom, below - words.bottom];
+    return Math.abs(air[0]! - air[1]!);
+  });
 /** The run saves these turns, and the tab comes to the front again half a minute later. */
 async function saveStory(page: Page, list: unknown[]) {
   await writeFile(path.join(root, ".theme-stories.json"), storyFile(list, { walks: CALM }), "utf8");
@@ -722,7 +737,7 @@ test.describe("where the story turned", () => {
       await expect(turns(page).locator("h3")).toHaveText(TURNS.slice(1).map((turn) => turn.head));
       await expect(turns(page).first()).toContainText("2 October");
       await expect(turns(page).first().locator(".wiki-tt-later")).toContainText("Later: The light oars were banned a week later.");
-      await expect(turns(page).nth(1).locator(".wiki-tt-from")).toHaveText("row-gone" + "no longer in the wiki");
+      await expect(turns(page).nth(1).locator(".wiki-tt-from")).toHaveText("row-gone no longer in the wiki");
       const before = await places(page);
       come();
       await expect(slideOfTurn(page, "Ninety strokes").locator("img")).toHaveJSProperty("naturalWidth", 1280);
@@ -805,9 +820,25 @@ test.describe("where the story turned", () => {
     await expect(story(page).getByRole("listitem")).toHaveCount(7);
   });
 
+  for (const width of [1400, 390]) {
+    test(`at ${width} wide a fold has as much air above its words as below them, and stays where it is when it is pressed`, async ({ page }) => {
+      for (const id of ["rowers", "walks"]) {
+        await openTheme(page, id);
+        await page.setViewportSize({ width, height: 900 });
+        const fold = story(page).locator(".wiki-tt-fold");
+        const before = await top(fold);
+        expect(await unevenAir(page)).toBeLessThan(3);
+        await fold.click();
+        await expect(fold).toHaveAttribute("aria-expanded", "true");
+        expect(await unevenAir(page)).toBeLessThan(3);
+        expect(await top(fold)).toBe(before);
+      }
+    });
+  }
+
   test("a theme that did not turn says so, with the reason in a fold, and one without a story says nothing", async ({ page }) => {
     await openTheme(page, "walks");
-    await expect(story(page)).toContainText("No turning points found in these sources.");
+    await expect(story(page)).toContainText("No turning points found in the sources read so far.");
     await expect(story(page).getByText(CALM.none)).toBeHidden();
     await story(page).getByRole("button", { name: "Why, in the model’s words" }).click();
     await expect(story(page).getByText(CALM.none)).toBeVisible();
