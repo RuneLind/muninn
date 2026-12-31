@@ -219,7 +219,7 @@ describe("the descriptions of the kept slides", () => {
   async function run(root: string, quoted: number[], notes: Record<number, string>) {
     const { frames: fs } = frames([30, 60]);
     return finishYouTubeSummary({
-      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${quoted.map(quote).join("\n\n")}`,
+      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${["Cranes.", ...quoted.map(quote)].join("\n\n")}`,
       jobId: "jn",
       videoId: VIDEO_ID,
       frames: fs.map((f) => ({ ...f, note: notes[f.tSeconds] ?? "" })),
