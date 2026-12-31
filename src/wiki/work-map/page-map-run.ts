@@ -4,6 +4,7 @@
  * local embedding model. The rule is pure, in `page-map-place.ts`.
  */
 import path from "node:path";
+import { isCalendarDay } from "../../format/calendar-day.ts";
 import { getLog } from "../../logging.ts";
 import { coverageKey } from "../index-coverage.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
@@ -12,13 +13,14 @@ import type { FileRead } from "./earlier.ts";
 import { osloDay } from "./ids.ts";
 import { PAGE_MAP_FILE, parsePageMap, type PageMap } from "./page-map.ts";
 import { comeAndGone, isMapPage, mapWords, placePages, type MapPage } from "./page-map-place.ts";
-import { createdDayOf } from "./theme-digest.ts";
 import { writePageMapFile } from "./write.ts";
 
 const log = getLog("wiki", "page-map");
 
 /** More old pages than this without a vector: too few to place by, and a place given now would stay. */
 const NO_VECTOR_MAX = 20;
+/** So many new pages in a row without an answer: an old one is asked before the next. */
+const SILENT_ROW_MAX = 5;
 
 export interface PageMapDeps {
   now: () => number;
@@ -50,10 +52,18 @@ export async function pageVector(root: string, page: WikiPageMeta, deps: Pick<Pa
   return v?.every(Number.isFinite) ? v : null;
 }
 
+/** The day a new page came: its `created` day, else that of its first commit, else today, and never later. The map does not read with a day the calendar has not, so such a day is none. */
+function writtenDay(p: Pick<WikiPageMeta, "created" | "gitCreatedMs">, today: string): string {
+  const created = p.created?.slice(0, 10) ?? "";
+  const commit = new Date(p.gitCreatedMs || NaN).getTime();
+  const day = isCalendarDay(created) ? created : Number.isNaN(commit) ? today : osloDay(commit);
+  return isCalendarDay(day) && day < today ? day : today;
+}
+
 /**
  * Vectors for the new pages and the old ones; a reason when they are too few to
- * place by. An old page comes first: a model that answers for none is down, and
- * a new page without a vector is then that page's own trouble.
+ * place by. Old pages tell whether the model is down: one must answer first, and
+ * again after a row of silent new ones. A new page without a vector is then its own trouble.
  */
 async function vectorsFor(
   root: string,
@@ -63,11 +73,16 @@ async function vectorsFor(
   signal: AbortSignal,
 ): Promise<{ vectors: Map<string, number[]>; unread: number } | { why: string } | null> {
   const vectors = new Map<string, number[]>();
-  const take = async (page: WikiPageMeta, missing: { unread: number; silent: number }) => {
+  const take = async (page: WikiPageMeta, missing: { unread: number; silent: number }): Promise<"vector" | "unread" | "silent"> => {
     let text: string | null = null;
     const v = await pageVector(root, page, { embed: deps.embed, readText: async (abs) => (text = await deps.readText(abs)) });
-    if (v) vectors.set(coverageKey(page.relPath), v);
-    else missing[text === null ? "unread" : "silent"]++;
+    if (v) {
+      vectors.set(coverageKey(page.relPath), v);
+      return "vector";
+    }
+    const why = text === null ? "unread" : "silent";
+    missing[why]++;
+    return why;
   };
   const oldMissing = { unread: 0, silent: 0 };
   const why = () =>
@@ -79,13 +94,33 @@ async function vectorsFor(
     if (oldMissing.silent > NO_VECTOR_MAX) return { why: why() };
   }
   if (vectors.size === 0) return { why: oldMissing.silent ? why() : "no page with a place could be read" };
-  const answered = vectors.size;
+  const first = old[next - 1]!;
+  /** Does the model still answer? The next old pages say, and with none left the first that did. */
+  const stillAnswers = async (): Promise<boolean> => {
+    while (!signal.aborted && oldMissing.silent <= NO_VECTOR_MAX) {
+      const page = old[next];
+      if (page) next++;
+      if ((await take(page ?? first, oldMissing)) === "vector") return true;
+      if (!page) return false;
+    }
+    return false;
+  };
   const freshMissing = { unread: 0, silent: 0 };
+  let got = 0;
+  let row = 0;
   for (const page of fresh) {
     if (signal.aborted) return null;
-    await take(page, freshMissing);
+    const gave = await take(page, freshMissing);
+    if (gave === "vector") [got, row] = [got + 1, 0];
+    else if (gave === "silent" && ++row === SILENT_ROW_MAX) {
+      if (!(await stillAnswers())) return signal.aborted ? null : { why: why() };
+      row = 0;
+    }
   }
-  if (vectors.size === answered) return { vectors, unread: freshMissing.unread };
+  if (got === 0) {
+    if (row > 0 && !(await stillAnswers())) return signal.aborted ? null : { why: why() };
+    return { vectors, unread: freshMissing.unread };
+  }
   for (; oldMissing.silent + oldMissing.unread <= NO_VECTOR_MAX; next++) {
     if (next === old.length) return { vectors, unread: freshMissing.unread };
     if (signal.aborted) return null;
@@ -107,10 +142,7 @@ export async function runPageMap(entry: Pick<WikiRegistryEntry, "name" | "root">
 
   const today = osloDay(deps.now());
   const metas = mapPagesOf(index.pages);
-  const pages = [...metas.values()].map((p): MapPage => {
-    const written = createdDayOf(p);
-    return { path: p.relPath.normalize("NFC"), title: p.title.normalize("NFC"), day: written && written < today ? written : today };
-  });
+  const pages = [...metas.values()].map((p): MapPage => ({ path: p.relPath.normalize("NFC"), title: p.title.normalize("NFC"), day: writtenDay(p, today) }));
   const before = comeAndGone(stored, pages, today);
   let vectors = new Map<string, number[]>();
   let unread = 0;

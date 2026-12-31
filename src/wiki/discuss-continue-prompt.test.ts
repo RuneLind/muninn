@@ -43,9 +43,11 @@ describe("renderContinuePrompt", () => {
     expect(sub).toContain(" -n -I -F -e 'it'\\''s' -- .");
     expect(sub).toContain(" --relative --oneline '-Sit'\\''s' -- .");
     expect(sub).toContain("lists at most 500 lines and 50 commits, so for a busy key the commands list more.");
+    expect(sub).toContain("leave out the root's `.page-map.json`");
     const whole = renderContinuePrompt({ path: null, trace: { wiki: "kode", root: "/w/kode", key: "R.1'(x)", mentionsUrl: "u", wholeKey: true }, turns: [turn(1, { selection: null })] });
     expect(whole).toContain(" -n -I -E -e '(^|[^[:alnum:]])R\\.1'\\''\\(x\\)([^[:alnum:]]|$)' -- .");
     expect(whole).toContain(" --oneline '-G(^|[^[:alnum:]])R\\.1'\\''\\(x\\)([^[:alnum:]]|$)' -- .");
+    expect(whole).toContain("leave out the root's `.page-map.json`");
   });
 });
 

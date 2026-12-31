@@ -191,6 +191,9 @@ function fenced(lines: readonly string[]): string {
 /** realGit's locale (`decision-triage/git.ts`): `git log` runs under it. */
 const GIT_LOCALE = "C";
 
+/** What {@link WHOLE_WIKI} leaves out, for a reader of the commands. */
+const MAP_LEFT_OUT = "The answer and the commands leave out the root's `.page-map.json`, which has each page's title.";
+
 /**
  * The «where it is mentioned» part of a trace's Continue prompt, its commands
  * in a fenced block (a key may hold a backtick, which would end a code span).
@@ -210,7 +213,7 @@ function traceWhereLines(trace: ContinueTrace): string[] {
   const caps = `${MENTIONS_MAX_LINES} lines and ${MENTIONS_MAX_COMMITS} commits`;
   if (!trace.wholeKey) {
     return [
-      `Where it is mentioned: the first command below lists the tracked files and lines that hold it, the second the commits that changed how often it occurs, as the answer of ${trace.mentionsUrl} does; that answer adds its log.md lines and the state of the PRs they name, and lists at most ${caps}, so for a busy key the commands list more.`,
+      `Where it is mentioned: the first command below lists the tracked files and lines that hold it, the second the commits that changed how often it occurs, as the answer of ${trace.mentionsUrl} does; that answer adds its log.md lines and the state of the PRs they name, and lists at most ${caps}, so for a busy key the commands list more. ${MAP_LEFT_OUT}`,
       fenced([
         payloadGit(trace.root, GREP_LOCALE.LC_ALL, [...grep, "-F", "-e", shellQuote(trace.key)]),
         payloadGit(trace.root, GIT_LOCALE, [...log, "--relative", "--oneline", shellQuote(`-S${trace.key}`)]),
@@ -226,7 +229,7 @@ function traceWhereLines(trace: ContinueTrace): string[] {
       payloadGit(trace.root, GIT_LOCALE, [...log, "--no-ext-diff", "--no-textconv", "--relative", "--oneline", shellQuote(`-G${ere}`)]),
     ]),
     "Both can list more than that answer: they read bytes, so a non-ASCII letter or digit right next to the key does not stop a match, and the log names every commit that edits a line holding the key, not only those that change how often it occurs. " +
-      `The answer also lists at most ${caps} and checks at most ${HISTORY_WHOLE_KEY_SCAN} candidate commits, so for a busy key they list more for that reason too.`,
+      `The answer also lists at most ${caps} and checks at most ${HISTORY_WHOLE_KEY_SCAN} candidate commits, so for a busy key they list more for that reason too. ${MAP_LEFT_OUT}`,
   ];
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import path from "node:path";
 import { coverageKey } from "../index-coverage.ts";
 import { gardenMap, gardenVector, pagesOf, vectorOf } from "./page-map-fixture.ts";
 import { parsePageMap, serializePageMap, type PageMap } from "./page-map.ts";
@@ -94,6 +95,38 @@ describe("nights in a row", () => {
     expect(spotOf(two, "life/concepts/x.mdx")).toEqual([6, 5]);
     const three = night(from("concepts/a.md", "concepts/b.md"), [...pagesOf(start), page("sources/c.md", "Twin"), page("sources/d.md", "Twin")], "2026-06-01").map;
     expect([spotOf(three, "sources/c.md"), spotOf(three, "sources/d.md")]).toEqual([[5, 5], [6, 5]]);
+  });
+
+  test("a page that only changes its extension takes its line along, and the looking ends", () => {
+    // In a process of its own: a loop that never ends could not be stopped here.
+    const code = `
+      const { comeAndGone } = await import(${JSON.stringify(path.join(import.meta.dir, "page-map-place.ts"))});
+      const { gardenMap } = await import(${JSON.stringify(path.join(import.meta.dir, "page-map-fixture.ts"))});
+      const map = gardenMap();
+      map.pages[0].path = "sources/x.md";
+      const pages = map.pages.map((p, i) => (i ? p : { ...p, path: "sources/x.mdx" }));
+      const seen = comeAndGone(map, pages, "2026-06-01");
+      console.log(JSON.stringify([seen.fresh.length, seen.goneToday, seen.map.pages.find((p) => p.path === "sources/x.mdx")?.at]));`;
+    const r = Bun.spawnSync([process.execPath, "-e", code], { timeout: 4_000, stdout: "pipe", stderr: "pipe" });
+    expect([r.signalCode ?? null, r.stdout.toString().trim()]).toEqual([null, JSON.stringify([0, 0, gardenMap().pages[0]!.at])]);
+  });
+
+  test("a move together with a change of capital letters takes the page's own line, not that of one with the same title", () => {
+    const start = gardenMap();
+    const twins = ["concepts/other rye.md", "sources/Rye.md"].map((path, i) => ({ ...start.pages[0]!, path, title: "Twin", at: [5 + i, 5] as [number, number] }));
+    const { map } = night({ ...start, pages: [...start.pages, ...twins] }, [...pagesOf(start), page("life/SOURCES/rYe.md", "Twin")], "2026-06-01");
+    expect(map.pages.find((p) => p.path === "life/SOURCES/rYe.md")?.at).toEqual([6, 5]);
+    expect(map.pages.find((p) => p.path === "concepts/other rye.md")?.gone).toBe("2026-06-01");
+  });
+
+  test("a page that moves and changes only capital letters in its title takes its line, with the new title", () => {
+    const start = gardenMap();
+    const [first, ...rest] = pagesOf(start);
+    const title = first!.title.toUpperCase();
+    expect(title).not.toBe(first!.title);
+    const { map, placed } = night(start, [...rest, page("concepts/elsewhere.md", title)], "2026-06-01");
+    expect(placed).toEqual([]);
+    expect(map.pages.find((p) => p.path === "concepts/elsewhere.md")).toEqual({ ...start.pages[0]!, path: "concepts/elsewhere.md", title });
   });
 
   test("more than 20 gone in one day: marked, nothing placed, the same on a second run that day, and on it goes the next day", () => {

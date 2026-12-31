@@ -180,6 +180,42 @@ describe("historyFor", () => {
   });
 });
 
+describe("the page map and a search", () => {
+  let mapped = "";
+  beforeAll(async () => {
+    mapped = path.join(path.dirname(repo), "mapped", "wiki");
+    const files = { ".page-map.json": '{"title":"KEY-1"}\n', "sub/.page-map.json": '{"title":"KEY-1"}\n', "a.md": "KEY-1\n" };
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(mapped, rel)), { recursive: true });
+      await writeFile(path.join(mapped, rel), text);
+    }
+    await git(path.dirname(mapped), "init", "-q", "-b", "main");
+    await git(path.dirname(mapped), "add", "-A");
+    await git(path.dirname(mapped), "commit", "-q", "-m", "all");
+  });
+  const found = async (glob?: string) => {
+    const res = await grepTracked(mapped, "KEY-1", { glob });
+    return res.ok ? res.hits.map((h) => h.relPath) : res.error;
+  };
+  const touched = async (opts: { path?: string; wholeKey?: boolean }) => {
+    const res = await historyFor(mapped, "KEY-1", opts);
+    return res.ok ? res.commits.map((c) => c.files) : res.error;
+  };
+
+  test("without a glob or a path only the file at the wiki's root is left out", async () => {
+    for (const glob of [undefined, "", ".", "./"]) expect(await found(glob)).toEqual(["a.md", "sub/.page-map.json"]);
+    for (const wholeKey of [false, true]) expect(await touched({ wholeKey })).toEqual([["a.md", "sub/.page-map.json"]]);
+  });
+
+  test("a glob or a path reaches it", async () => {
+    for (const glob of [".page-map.json", "./.page-map.json", ".page*"]) expect(await found(glob)).toContain(".page-map.json");
+    for (const wholeKey of [false, true]) {
+      expect(await touched({ path: ".page-map.json", wholeKey })).toEqual([[".page-map.json"]]);
+      expect(await touched({ path: ".", wholeKey })).toEqual([[".page-map.json", "a.md", "sub/.page-map.json"]]);
+    }
+  });
+});
+
 describe("readTracked", () => {
   test("refuses untracked, ignored, artifact, symlink-out, ../, .git and absolute paths", async () => {
     for (const p of ["draft.md", "ignored.md", WIKI_LOCK_BASENAME, "link-out.md", "../README.md", "../wiki/a.md", ".git/config", "../.git/config", path.join(wiki, "a.md"), "nope.md"]) {
