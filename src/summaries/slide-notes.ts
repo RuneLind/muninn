@@ -85,7 +85,8 @@ export async function loadSlideNotes(
 /**
  * Put these notes with the ones a video has, for the slides on disk. A new note
  * replaces an old one, unless `onlyMissing`. Returns how many were stored.
- * Throws, and writes nothing, when it cannot see what stands there.
+ * Throws, and writes nothing, when it cannot see what stands there. Two at once
+ * for one video can still lose a note.
  */
 export async function storeSlideNotes(
   source: FrameSource,
@@ -94,6 +95,7 @@ export async function storeSlideNotes(
   root: string = framesRootDir(),
   { onlyMissing = false }: { onlyMissing?: boolean } = {},
 ): Promise<number> {
+  if (notes.size === 0) return 0;
   const dir = frameDirFor(source, id, root);
   const known = await readSlideNotes(source, id, root);
   const slides: Record<number, SlideNote> = {};

@@ -176,7 +176,7 @@ drag the YouTube route graph into this module.
 frame that is NOT in the list it is handed, so an incomplete listing silently
 narrows what the re-summary may show. `listKeptFrames` therefore lists the WHOLE
 kept-frames directory (`~/.muninn/frames/<source>/<id>/`, seconds from the file
-names, `note: ""` — no selection notes survive a capture), and that same list
+names, `note: ""` — the notes in `about.json` are not used), and that same list
 goes to the user-prompt builder and to the tail. The write is UNION-ONLY: nothing
 in this path prunes or overwrites that directory, since `removeKeptFrames` is
 document-delete's. A re-run with kept frames is refused before a job exists

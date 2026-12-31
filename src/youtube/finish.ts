@@ -198,16 +198,15 @@ export async function finishYouTubeSummary(
 
   // What the selection pass said each kept slide shows, for the names in the
   // slide viewer. A re-run's frames have no notes, so it leaves the file alone.
-  if (kept.length > 0) {
-    try {
-      await storeSlideNotes(YOUTUBE_FRAME_SOURCE, videoId, slideNotes(frames), input.framesRoot);
-    } catch (err) {
-      log.warn("YouTube capture {jobId}: the descriptions of the slides were not kept: {error}", {
-        jobId,
-        videoId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+  try {
+    const notes = slideNotes(frames.filter((frame) => kept.includes(frame.tSeconds)));
+    await storeSlideNotes(YOUTUBE_FRAME_SOURCE, videoId, notes, input.framesRoot);
+  } catch (err) {
+    log.warn("YouTube capture {jobId}: the descriptions of the slides were not kept: {error}", {
+      jobId,
+      videoId,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // The copy is the last thing between a reference and a served file, so whatever

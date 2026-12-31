@@ -238,6 +238,15 @@ describe("the descriptions of the kept slides", () => {
     expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes in each harbour" } });
   });
 
+  test("a slide of an earlier capture that this one looked at and did not keep has what it had", async () => {
+    const root = tmpRoot("yt-finish-root-");
+    await run(root, [60], { 60: "chart: ropes" });
+    await run(root, [30], { 30: "chart: cranes", 60: "code: a loop" });
+    expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes" }, 60: { kind: "chart", about: "ropes" } });
+    await run(root, [], { 30: "code: a loop", 60: "code: a loop" });
+    expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes" }, 60: { kind: "chart", about: "ropes" } });
+  });
+
   test("a write that fails costs only the descriptions, with one warning that does not quote them", async () => {
     const root = tmpRoot("yt-finish-root-");
     mkdirSync(aboutFile(root), { recursive: true });

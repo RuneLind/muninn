@@ -46,7 +46,7 @@ export async function hasSlides(root: string): Promise<boolean> {
 }
 
 interface Known {
-  /** Changes when a slide comes or goes and when `text.json` is written. Empty when it must be read again. */
+  /** Changes when a slide comes or goes and when a file beside them is written. Empty when it must be read again. */
   stamp: string;
   /** Null when `text.json` holds nothing that counts. */
   video: IndexedVideo | null;

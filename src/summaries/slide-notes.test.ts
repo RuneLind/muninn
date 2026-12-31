@@ -70,6 +70,10 @@ describe("storeSlideNotes", () => {
     expect(existsSync(join(none.dir, "about.json"))).toBe(false);
   });
 
+  test("with no notes nothing is looked at, not even whether the id is one", async () => {
+    expect(await storeSlideNotes(S, "../x", new Map(), "/nowhere")).toBe(0);
+  });
+
   test("a folder that is gone does not come back", async () => {
     const { root, dir } = video([5]);
     rmSync(dir, { recursive: true });
