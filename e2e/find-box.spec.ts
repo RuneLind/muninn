@@ -362,6 +362,129 @@ test("Enter before the answer opens the top row for what is typed; one more lett
   await expect(title(page)).toHaveText("Orchard count");
 });
 
+test("arrows pressed before the answer choose among the rows that come, never past the last name, and a letter takes them back", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const { letGo, asked } = await holdNames(page);
+  const chosen = () => names(page).evaluateAll((all) => all.map((n) => n.getAttribute("aria-selected") === "true"));
+  const D = "ArrowDown", U = "ArrowUp";
+  for (const [keys, at] of [[[D], 1], [[D, D, D, D], 1], [[U, D], 1], [[D, U], 0], [[U], 0]] as const) {
+    await field(page).fill("");
+    const before = asked.length;
+    await field(page).fill("harbour");
+    for (const k of keys) await page.keyboard.press(k);
+    await expect.poll(() => asked.length).toBe(before + 1);
+    letGo();
+    await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+    expect([keys, await chosen()]).toEqual([keys, [at === 0, at === 1]]);
+  }
+  await field(page).fill("harbou");
+  await page.keyboard.press(D);
+  await page.keyboard.type("r");
+  await expect.poll(() => asked.at(-1)).toBe("harbour");
+  letGo();
+  await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+  expect(await chosen()).toEqual([true, false]);
+});
+
+for (const [keys, at] of [["ArrowDown Enter", 1], ["Enter ArrowDown", 0], ["ArrowDown s Backspace Enter", 0]] as const) {
+  for (const late of ["the answer", "the code"]) {
+    test(`${keys} before ${late} has come opens row ${at + 1}`, async ({ page }) => {
+      await open(page, "/traces");
+      const second = (await (await page.request.get(`${BASE}/api/wiki/find-names?q=harbour&again=1`)).json()) as FindNamesResponse;
+      const want = second.groups.flatMap((g) => g.rows)[at]!.page.title;
+      let go = () => {};
+      const held = new Promise<void>((r) => (go = r));
+      await page.route(late === "the code" ? "**/find-box.js" : NAMES, async (r) => { await held; await r.continue().catch(() => {}); });
+      await press(page);
+      if (late === "the answer") await expect.poll(() => page.evaluate(() => !!window.__find?.code)).toBe(true);
+      await page.keyboard.type("harbour");
+      for (const k of keys.split(" ")) await page.keyboard.press(k);
+      go();
+      await expect(title(page)).toHaveText(want);
+    });
+  }
+}
+
+test("arrows before the answer go from muninn's own page on top to the first name", async ({ page }) => {
+  await page.route(NAMES, async (r) => {
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    const other = (await (await page.request.get(`${BASE}/api/wiki/find-names?q=harbour&again=1`)).json()) as FindNamesResponse;
+    await new Promise((go) => setTimeout(go, 400));
+    await r.fulfill({ json: { ...body, groups: other.groups } }).catch(() => {});
+  });
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  await field(page).fill("slides");
+  await expect(rows(page).first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(rows(page).first()).toHaveAttribute("aria-selected", "false");
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toHaveText(/^Harbour plan/);
+});
+
+test("a held Enter counts once: on the header's button, in the field and on «Read them again»", async ({ page }) => {
+  await open(page, "/traces");
+  let codes = 0, reads = 0;
+  await page.route("**/find-box.js", (r) => { codes++; return r.abort(); });
+  const hold = async () => { for (let i = 0; i < 5; i++) await page.keyboard.down("Enter"); await page.keyboard.up("Enter"); };
+  await page.locator("#navFind").focus();
+  await hold();
+  await expect(page.locator("#wikiFindList")).toContainText("did not come");
+  expect(codes).toBe(1);
+  await page.keyboard.type("harbour");
+  await hold();
+  await expect.poll(() => codes).toBe(2);
+  await page.waitForTimeout(100);
+  expect(codes).toBe(2);
+  await page.unroute("**/find-box.js");
+  await page.keyboard.press("Escape");
+  await press(page);
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveCount(2);
+  page.on("request", (r) => { if (/read=1/.test(r.url())) reads++; });
+  await page.locator("#wikiFindRead").focus();
+  await hold();
+  await page.waitForTimeout(200);
+  expect([reads, page.url()]).toEqual([1, `${BASE}/traces`]);
+});
+
+test("a click on an empty spot in the box leaves an Enter that waits for the code", async ({ page }) => {
+  await open(page, "/traces");
+  let come = () => {};
+  const held = new Promise<void>((r) => (come = r));
+  await page.route("**/find-box.js", async (r) => { await held; await r.continue(); });
+  await press(page);
+  await page.keyboard.type("orchard");
+  await page.keyboard.press("Enter");
+  const foot = (await box(page).boundingBox())!;
+  await page.mouse.click(foot.x + 6, foot.y + foot.height - 6);
+  await expect(field(page)).not.toBeFocused();
+  come();
+  await expect(title(page)).toHaveText("Orchard count");
+});
+
+for (const [where, width] of [["/traces", 1280], ["/traces", 390], ["/wiki?wiki=box-south", 1280]] as const) {
+  test(`with the header's menu open the key closes it and opens the box, and Escape gives the menu's button the focus: ${where} at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, where);
+    const menu = page.locator(width > 900 ? "details.nav-more" : "details.nav-menu"), button = menu.locator("> summary");
+    for (const inside of [false, true]) {
+      await button.click();
+      await expect(menu).toHaveAttribute("open", "");
+      if (inside) await menu.locator(".nav-item").first().focus();
+      await press(page);
+      await expect(field(page)).toBeFocused();
+      await expect(menu).not.toHaveAttribute("open", "");
+      await page.keyboard.press("Escape");
+      await expect(box(page)).toHaveCount(0);
+      await expect(button).toBeFocused();
+    }
+  });
+}
+
 test("no answer: the box says so, an Enter is dropped, and muninn's own pages are still found", async ({ page }) => {
   await open(page, "/traces");
   await press(page);

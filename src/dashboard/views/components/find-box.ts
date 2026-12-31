@@ -15,7 +15,7 @@
  */
 import type { OwnPage } from "./wiki-find.ts";
 import { FIND_BOX_LOST, FIND_INPUT_ID, FIND_LIST_ID, FIND_SCRIM_ID, NAV_FIND_ID, findFrameStyles, findPaletteHtml, isFindToggleKey, isMacPlatform } from "./wiki-find-view.ts";
-import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./wiki-panes.ts";
+import { MODAL_SELECTOR, closeNavMenu, modalOpen } from "./wiki-panes.ts";
 
 export const FIND_BOX_PATH = "/find-box.js";
 
@@ -35,7 +35,7 @@ export interface FindBoxShared {
   /** The rest, once it has come. */
   code: { open(): void; close(): void } | null;
   /** The box as it was drawn, when it is open. */
-  handOver?(): { opener: HTMLElement | null; enter: boolean } | null;
+  handOver?(): { opener: HTMLElement | null; enter: boolean; down: number } | null;
 }
 
 const GLASS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>';
@@ -63,9 +63,9 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
   <script>(function() {
     if (window.__find) return;
     ${shared}
-    var MODAL_SELECTOR = ${JSON.stringify(MODAL_SELECTOR)}, modalOpen = ${modalOpen.toString()}, navMenuOpen = ${navMenuOpen.toString()};
+    var MODAL_SELECTOR = ${JSON.stringify(MODAL_SELECTOR)}, modalOpen = ${modalOpen.toString()}, closeNavMenu = ${closeNavMenu.toString()};
     var isFindToggleKey = ${isFindToggleKey.toString()}, isMacPlatform = ${isMacPlatform.toString()};
-    var mac = isMacPlatform(navigator.platform || navigator.userAgent || ''), opener = null, enter = false, script = null;
+    var mac = isMacPlatform(navigator.platform || navigator.userAgent || ''), opener = null, enter = false, down = 0, script = null;
     var box = function() { return document.getElementById(${JSON.stringify(FIND_SCRIM_ID)}); };
     var field = function() { return document.getElementById(${JSON.stringify(FIND_INPUT_ID)}); };
     function close(back) {
@@ -79,6 +79,7 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
       var at = document.activeElement, scrim = document.createElement('div');
       opener = at instanceof HTMLElement && at !== document.body ? at : null;
       enter = false;
+      down = 0;
       scrim.className = 'wiki-find-scrim';
       scrim.id = ${JSON.stringify(FIND_SCRIM_ID)};
       scrim.innerHTML = ${inScript(findPaletteHtml(true))};
@@ -93,12 +94,18 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
           var all = [field()].concat(Array.from(scrim.querySelectorAll('a'))), n = all.length;
           all[(Math.max(all.indexOf(document.activeElement), 0) + (e.shiftKey ? n - 1 : 1)) % n].focus();
         }
+        else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target === field()) {
+          e.preventDefault();
+          // An Enter that waits has chosen its row.
+          if (!enter) down = Math.max(down + (e.key === 'ArrowDown' ? 1 : -1), 0);
+        }
         else if (e.key === 'Enter' && e.target === field()) { e.preventDefault(); enter = !e.shiftKey && !!field().value.trim(); load(); }
         e.stopPropagation();
       });
       // A letter, or going to a link, takes an Enter back. Safari gives a link no focus at a click.
-      scrim.addEventListener('input', function() { enter = false; });
-      scrim.addEventListener('focusin', function(e) { if (e.target !== field()) enter = false; });
+      scrim.addEventListener('input', function() { enter = false; down = 0; });
+      scrim.addEventListener('focusin', function(e) { if (e.target.closest('a')) enter = false; });
       scrim.addEventListener('mousedown', function(e) { if (!F.code && e.target === scrim) { e.preventDefault(); close(true); } });
       scrim.addEventListener('click', function(e) {
         if (F.code) return;
@@ -109,7 +116,7 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
       field().focus();
       load();
     }
-    F.handOver = function() { return box() ? { opener: opener, enter: enter } : null; };
+    F.handOver = function() { return box() ? { opener: opener, enter: enter, down: down } : null; };
     function load() {
       if (script) return;
       script = document.createElement('script');
@@ -137,8 +144,9 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
       list.replaceChildren(say);
     }
     document.addEventListener('keydown', function(e) {
-      if (!isFindToggleKey(e, mac) || box() || navMenuOpen(document) || modalOpen(document) || document.querySelector(${JSON.stringify(WINDOWS_ABOVE)})) return;
+      if (!isFindToggleKey(e, mac) || box() || modalOpen(document) || document.querySelector(${JSON.stringify(WINDOWS_ABOVE)})) return;
       e.preventDefault();
+      closeNavMenu(document);
       open();
     });
     document.addEventListener('click', function(e) { if (e.target instanceof Element && e.target.closest('#${NAV_FIND_ID}')) open(); });

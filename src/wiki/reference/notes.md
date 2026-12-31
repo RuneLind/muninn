@@ -3050,8 +3050,9 @@ fires from inside the palette. Capture-phase listeners still run first: the
 graph card's Escape stands aside under `modalOpen`, and the ref-link peek's has
 nothing to close, since opening hides any peek (`hideRefPeek`). Closing REMOVES
 the node and returns focus to the opener. Opening is refused while another
-dialog or menu is open — the header's menu included, which `modalOpen`
-does not see (`navMenuOpen`). A palette opened before the listing arrives says
+dialog or menu is open. The header's menu, which `modalOpen` does not see,
+refuses `/` (`navMenuOpen`) and is closed by ⌘K (`closeNavMenu`). A held Enter
+counts once. A palette opened before the listing arrives says
 "Loading pages…" and ranks when it lands, or says "Couldn't load pages." when
 the boot request fails. Once it shows rows, a background adoption (focus
 refetch, heartbeat) does NOT repaint it, which would move the rows under the
@@ -3253,8 +3254,8 @@ a closed port, but the shared 3011 config server defaults to
 
 **The box on every other page** (`views/components/find-box.ts`, `find-box-browser.ts`; `GET /api/wiki/find-names?q=&wiki=`, `dashboard/routes/wiki-find-names.ts`). ⌘K, Ctrl+K and the button in the header open the same palette everywhere; `/` stays the reader's own. Three pieces:
 
-- **The small piece** is in every header (`renderNav`): the key, the button and muninn's own pages. It draws the empty box and moves the focus at once, then loads the rest from `/find-box.js`. Until that has come it keeps the keys, closes on Escape and remembers one Enter. In the reader (`renderNav(…, { reader: true })`) only the button and the list of pages are drawn: two pieces that both answer ⌘K would close what the other opened.
-- **The palette** (`wiki-find-palette.ts`) has two sources, `port.names`: the reader's listing, ranked in the browser, or the server. With the server the rows on screen can belong to the letters before; then they are dimmed, none is chosen, the arrows do nothing and Enter waits for the answer to exactly what is typed (`settled()`). One more letter, Escape or an answer without rows drops that Enter.
+- **The small piece** is in every header (`renderNav`): the key, the button and muninn's own pages. It draws the empty box and moves the focus at once, then loads the rest from `/find-box.js`. Until that has come it keeps the keys, closes on Escape and remembers one Enter and how far down the arrows went. In the reader (`renderNav(…, { reader: true })`) only the button and the list of pages are drawn: two pieces that both answer ⌘K would close what the other opened.
+- **The palette** (`wiki-find-palette.ts`) has two sources, `port.names`: the reader's listing, ranked in the browser, or the server. With the server the rows on screen can belong to the letters before; then they are dimmed, none is chosen, the arrows are counted for the rows that come (never past the last name) and Enter waits for the answer to exactly what is typed (`settled()`). One more letter, Escape or an answer without rows drops that Enter.
 - **The route** ranks the pages of all wikis in one list with `rankFind`, with `FIND_OPEN_WIKI_BONUS` for the wiki the browser opened last. It answers from the lists as last read and says how old the oldest is.
 
 ⚠️ **Reading a wiki stops the whole server**, about two seconds for the largest, so it must not start while someone types. `src/wiki/list-refresh.ts` waits until the questions have stopped for `REFRESH_PAUSE_MS`, then reads the old lists one at a time, and stops between two when a new question comes. While it reads, the box asks the same question again by itself (`again=1`, which starts no clock) at most `FIND_AGAIN_MAX` times. «Read them again» (`read=1`) reads every wiki now. A wiki never read since the start is waited for up to `INDEX_TIMEOUT_MS`, then named in `lists.loading`; an Enter is not kept then, since the right page may be in that one. The box's Everywhere request sends `lists=last` for the same reason.
