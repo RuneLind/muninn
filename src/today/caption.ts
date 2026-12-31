@@ -40,14 +40,27 @@ export function opening(blocks: readonly Block[]): string {
   return "";
 }
 
-/** A single capital with a full stop: far more often an initial or a part of «U.S.» than an end. */
-const INITIAL = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*$/u;
+/** Some older pages begin with a paragraph that only says where they come from: an address, and no sentence. */
+export const withoutSourceLines = (body: string): string =>
+  body.split(/\n\s*\n/).filter((p) => !/https?:/.test(p) || /[.!?]["')»*_]*(?:\s|$)/.test(p.replace(/https?:\S+/g, ""))).join("\n\n");
+
+/** A single capital with a full stop, up to the next word: far more often an initial or a part of «U.S.» than an end. */
+const INITIALS = /(?<![\p{L}\p{N}])\p{Lu}\.[^\p{L}\p{N}]*/gu;
+
+/** Where a sentence ends in plain text and another follows. Reads the text once, so a long one is no trouble. */
+export function sentenceEnds(text: string): number[] {
+  const initials = text.matchAll(INITIALS);
+  let initial = initials.next().value;
+  return sentenceBreaks(text).filter((at) => {
+    while (initial && initial.index + initial[0].length < at) initial = initials.next().value;
+    return !(initial && initial.index < at) && !(/\bNo\.$/.test(text.slice(Math.max(0, at - 4), at)) && /^\s*\d/.test(text.slice(at)));
+  });
+}
 
 /** As many whole sentences as there is room for; a first one that is longer is cut. */
 export function firstSentences(text: string, max = MAX_OPENING): string {
   if (text.length <= max) return text;
-  const isEnd = (at: number) => !INITIAL.test(text.slice(0, at)) && !(/\bNo\.$/.test(text.slice(0, at)) && /^\s*\d/.test(text.slice(at)));
-  const end = sentenceBreaks(text).findLast((at) => at <= max && isEnd(at));
+  const end = sentenceEnds(text).findLast((at) => at <= max);
   return end === undefined ? atWord(text, max) : text.slice(0, end);
 }
 

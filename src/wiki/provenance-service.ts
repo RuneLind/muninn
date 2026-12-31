@@ -70,6 +70,7 @@ import {
 import { stampableFor, stampConfigFromEnv } from "./stamp-roots.ts";
 import { bareId, dedupeSessionRefs } from "./session-refs.ts";
 import { loadJiraKeyIndex } from "../jira/verify-keys.ts";
+import { mapPool } from "../utils/map-pool.ts";
 
 /**
  * The WHOLE enrichment's budget, ledger batches and huginn together.
@@ -561,18 +562,6 @@ async function priceIssue(row: IssueRow, ctx: ProvenanceContext, signal?: AbortS
   } catch {
     return { state: "unpriced", reason: signal?.aborted ? "deadline" : "unreachable" };
   }
-}
-
-/** Run `fn` over `items` with at most `limit` in flight. */
-async function mapPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next++]!;
-      await fn(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
 /** `stampable` for a page in this wiki, through the context's seam — the same

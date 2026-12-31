@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { formatTelegramHtml, stripHtml, visibleLength } from "../bot/telegram-format.ts";
-import { captionVideoKey, saveCaption } from "./caption.ts";
+import { captionVideoKey, firstSentences, saveCaption } from "./caption.ts";
 import { savedVideo } from "./saves.ts";
 
 const video = savedVideo("https://youtu.be/harbour_-01")!;
@@ -61,6 +61,13 @@ describe("the opening", () => {
     const cut = read(`A film ${name} ${rest}`)[1]!;
     expect(cut).toStartWith(`A film ${name} ${next} crane`);
     expect(cut).toEndWith("crane…");
+  });
+  test("a text of 200 KB takes no longer than its length", () => {
+    for (const text of ["The crane lifts it now. ".repeat(9_000), "The tide turns at A. ".repeat(9_000), "Up. ! ! ! ".repeat(20_000)]) {
+      const began = performance.now();
+      firstSentences(text);
+      expect(performance.now() - began).toBeLessThan(1_000);
+    }
   });
   test.each(["The crew says No.", "The crane is called NASA.", "It has 5 m.", "This is the model 5B."])("«%s» is an end", (first) => {
     expect(read(`${first} Then ${"crane ".repeat(60)}end.`)[1]).toBe(first);

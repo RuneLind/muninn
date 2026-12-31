@@ -18,6 +18,8 @@ import { applyPreviewFile } from "../../wiki/work-map/write.ts";
 import type { PreviewEffort } from "../../wiki/work-map/earlier-preview.ts";
 import { FILES, fresh, garden, gets, type Garden } from "../../test/rest-garden.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { fixtureTheme, fixtureThemeMap } from "../../test/theme-map-fixture.ts";
+import { loggedOn } from "../../test/logged.ts";
 import path from "node:path";
 import { registerWikiAreasRoute, registerWikiEffortsRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
 
@@ -409,5 +411,74 @@ describe("GET /api/wiki/efforts (rail tabs slice 5)", () => {
     expect((await get(app(files), "wiki=nope")).status).toBe(404);
     expect((await get(app(files, true, () => false))).status).toBe(404);
     expect((await get(app(files, true, () => true))).status).toBe(200);
+  });
+});
+
+describe("GET /api/wiki/theme-facts", () => {
+  const VIDEO = "aaaaaaaaaaa";
+  const SAID = "Harbour kites need a steady wind more than they need a long tail.";
+  /** A wiki whose map holds the theme `kites` and a retired one; one of the pages has a video with slides. */
+  function themes(role?: string, map: unknown = fixtureThemeMap({
+    efforts: [fixtureTheme("kites", { pages: ["one", "two", "gone"].map((n) => ({ id: `sources/${n}.md`, role: "source" as const })) }), fixtureTheme("calm", { pages: [{ id: "sources/declares.md", role: "source" }] })],
+    retired: [{ id: "old", name: "Old", lastActive: NOW, weekly: [], members: [] }],
+  })) {
+    const root = testTempDirSync(path.join(tmpdir(), "theme-route-"));
+    const page = (more: string) => `---\ntitle: T\ntype: source\ncreated: 2026-10-01\n${more}---\n\nText.\n\n<Verdict>\n${SAID}\n</Verdict>\n`;
+    mkdirSync(path.join(root, "sources"));
+    writeFileSync(path.join(root, "sources/one.md"), page(`url: https://www.youtube.com/watch?v=${VIDEO}\n`));
+    writeFileSync(path.join(root, "sources/two.md"), page(""));
+    writeFileSync(path.join(root, "sources/declares.md"), page("effort: kites\n"));
+    writeFileSync(path.join(root, ".work-map.json"), JSON.stringify(map));
+    const framesRoot = testTempDirSync(path.join(tmpdir(), "theme-route-frames-"));
+    mkdirSync(path.join(framesRoot, "youtube", VIDEO), { recursive: true });
+    for (const second of [7, 30]) writeFileSync(path.join(framesRoot, "youtube", VIDEO, `${second}.jpg`), "picture");
+    const app = new Hono<{ Variables: { role: string } }>();
+    if (role) app.use(async (c, next) => (c.set("role", role), next()));
+    const deps = { now: () => NOW, registry: () => [{ name: "garden", root, source: "extra" }], readText: (abs: string) => Bun.file(abs).text().catch(() => null) } as unknown as WorkMapRunDeps;
+    registerWikiWorkMapRoutes(app as unknown as Hono, { profile: "default" } as Config, () => deps, {
+      framesRoot,
+      facts: { savedDocs: async () => new Map(), document: async () => ({}) },
+    });
+    return (query: string) => app.request(`/api/wiki/theme-facts?${query}`);
+  }
+
+  test("each source the theme has in the wiki, also a page that names the theme itself while the map has it in another, with its video's slides", async () => {
+    const res = await themes()("wiki=garden&id=kites");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      sources: [
+        { relPath: "sources/declares.md", found: SAID, from: "verdict" },
+        { relPath: "sources/one.md", found: SAID, from: "verdict", slides: { src: "youtube", id: VIDEO, seconds: [7, 30], best: 7 } },
+        { relPath: "sources/two.md", found: SAID, from: "verdict" },
+      ],
+      standIns: 0,
+    });
+  });
+
+  test("the slides only for the role whose page shows them", async () => {
+    const slides = async (role: string) => ((await (await themes(role)("wiki=garden&id=kites")).json()) as { sources: { slides?: unknown }[] }).sources.filter((s) => s.slides).length;
+    expect(await slides("admin")).toBe(1);
+    expect(await slides("user")).toBe(0);
+  });
+
+  test("400 without a wiki or an id; 404 for an unknown wiki, theme, retired theme or another kind of map", async () => {
+    const ask = themes();
+    const status = async (query: string) => (await ask(query)).status;
+    expect([await status("id=kites"), await status("wiki=garden"), await status("wiki=garden&id=")]).toEqual([400, 400, 400]);
+    expect([await status("wiki=nowhere&id=kites"), await status("wiki=garden&id=sails"), await status("wiki=garden&id=old")]).toEqual([404, 404, 404]);
+    expect((await themes(undefined, { version: 1 })("wiki=garden&id=kites")).status).toBe(404);
+  });
+
+  test("one log line for an opening with the wiki and the theme, none for the same page asking again", async () => {
+    const ask = themes("admin");
+    const logged = await loggedOn("default", async () => {
+      await ask("wiki=garden&id=kites");
+      await ask("wiki=garden&id=kites&again=1");
+      await ask("wiki=garden&id=sails");
+    });
+    const lines = logged.split("\n").filter((l) => l.startsWith("The page of theme"));
+    expect(lines).toEqual(["The page of theme kites in garden was opened {"]);
+    expect(logged).toContain('wiki: "garden"');
+    expect(logged).not.toContain("role");
   });
 });

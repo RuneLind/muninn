@@ -331,7 +331,7 @@ describe("the wiki read slice in the user zone", () => {
     const routes = wikiRouteTable("tools");
     // The ones the campaign's acceptance names, so an empty table cannot pass.
     // The work map's own routes stay here when the areas GET moved out (P6a).
-    for (const must of ["/api/wiki/explain", "/api/wiki/ask", "/api/wiki/provenance/stamp", "/api/wiki/series", "/api/wiki/work-map", "/api/wiki/work-map/refresh", "/api/wiki/work-map/checks"]) {
+    for (const must of ["/api/wiki/explain", "/api/wiki/ask", "/api/wiki/provenance/stamp", "/api/wiki/series", "/api/wiki/work-map", "/api/wiki/work-map/refresh", "/api/wiki/work-map/checks", "/api/wiki/theme-facts"]) {
       expect(routes.some((r) => r.path === must), must).toBe(true);
     }
     expect(routes.some((r) => r.path === "/api/wiki/areas")).toBe(false);
