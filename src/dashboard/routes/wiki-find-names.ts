@@ -11,7 +11,8 @@
  * question once more and starts no clock, `read=1` reads every wiki now.
  *
  * `GET /api/wiki/find-card?wiki=&relPath=` is what the panel tells about one page:
- * the reader's own list has no first lines, which most pages have for a summary.
+ * the reader's own list has no first lines, which most pages have for a summary, and
+ * of a page opened last the browser keeps only what lasts, not how the page stands.
  *
  * In the `wiki` route group, so a nais pod has neither. It asks neither huginn
  * nor claude-usage.

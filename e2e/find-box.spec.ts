@@ -794,6 +794,25 @@ test("letters typed and deleted again, or typed among muninn's own pages, before
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+test("what the server says of a page opened last takes the place of what was kept, also when its wiki was not read at first", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/api/wiki/find-card?*", (r) => (asked++ ? r.continue() : r.fulfill({ status: 404, json: { error: "not read" } })));
+  const kept = [{ page: { title: "Old count", displayTitle: "KEY-1 · Old count", about: "What it was about.", type: "plan", relPath: "plans/orchard.mdx", wiki: "box-south" } }];
+  await page.addInitScript(([k, v]) => localStorage.getItem(k!) ?? localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify(kept)]);
+  await open(page, "/traces");
+  await press(page);
+  await expect.poll(() => asked).toBe(1);
+  await expect(side(page).locator("h3")).toHaveText("KEY-1 · Old count");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await expect(side(page).locator("h3")).toHaveText("Orchard count");
+  await expect(side(page)).not.toContainText("What it was about.");
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/orchard/);
+  const now = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!)[0].page, FIND_LAST_KEY);
+  expect([now.title, now.displayTitle, now.about]).toEqual(["Orchard count", undefined, "x"]);
+});
+
 test("a page opened last says how it stands now, not how it stood then", async ({ page }) => {
   await page.route("**/api/wiki/find-card?*", async (r) => {
     const body = (await (await r.fetch()).json()) as { page: Record<string, unknown> };

@@ -153,7 +153,7 @@ export type FindListingState = "loading" | "ready" | "failed";
 export const FIND_DEBOUNCE_MS = 120;
 /** Debounce between a keystroke and the Everywhere fetch. */
 export const FIND_EVERY_DEBOUNCE_MS = 250;
-/** How long the choice rests on a row before the reader asks for the page's first line. */
+/** How long the choice rests on a row before the server is asked about its page. */
 export const FIND_ABOUT_DEBOUNCE_MS = 80;
 /** How soon the box asks the same question again while the server reads the wikis: after the pause and one read
  *  (`REFRESH_PAUSE_MS`), sooner when some have never been read, and then at this pace. */
@@ -197,7 +197,7 @@ let everyCtrl: AbortController | null = null;
 /** The text the rows on screen were ranked for; the query log records it
  *  beside the box's text, since the two differ inside the re-rank debounce. */
 let shownQ = "";
-/** What the server told about a page whose row does not say all; null while it is asked. */
+/** What the server told about a page whose row does not say all; null while it is asked, and nothing when it did not know. */
 const cards = new Map<string, DrawnPage | null>();
 let cardTimer: ReturnType<typeof setTimeout> | null = null;
 /** This palette opening, for the query log. */
@@ -445,12 +445,11 @@ function paintSide(): void {
   let what: FindSide | null = null;
   if (page) {
     const wiki = page.wiki ?? port.selfWiki(), key = findPageKey(wiki, page.relPath), view = currentView();
-    // A row under «Opened last» is from when the page was opened. The reader's list lacks a page's first line.
-    const card = cards.get(key), opened = on < own.length + last.length, about = (opened ? card?.about : undefined) ?? page.about ?? card?.about;
+    const opened = on < own.length + last.length, told = asTold(on, page, key);
     const elsewhere = !anywhere() && wiki !== port.selfWiki();
-    const chip = result?.chips.find((c) => c.token === (opened ? card : page)?.series?.token);
-    what = { page: { ...page, ...(opened && card), about }, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null, foreign: elsewhere || on >= everyStart(), elsewhere };
-    if (opened || (!about && !anywhere())) askCard(wiki, page.relPath, key);
+    const chip = result?.chips.find((c) => c.token === page.series?.token);
+    what = { page: told, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null, foreign: elsewhere || on >= everyStart(), elsewhere };
+    if (opened || (!told.about && !anywhere())) askCard(wiki, page.relPath, key);
   } else if (place) what = { own: place, go: on >= goStart() };
   const html = findSideHtml(what);
   // The same again would take a scrolled panel back to its top.
@@ -458,6 +457,14 @@ function paintSide(): void {
   const was = side.contains(document.activeElement) ? focused() : null;
   side.innerHTML = html;
   refocus(was);
+}
+
+/** The page of row `on` with what the server has told about it. A row under «Opened last» is from when the page was opened, so
+ *  there the server's word takes its place; of any other row only the first line is missing, in the reader's list. */
+function asTold(on: number, page: DrawnPage, key: string): DrawnPage {
+  const card = cards.get(key);
+  if (!card) return page;
+  return on < own.length + last.length ? { ...card, wiki: page.wiki } : { ...page, about: page.about ?? card.about };
 }
 
 /** What the row of a page does not say, when the choice has rested on it. */
@@ -468,7 +475,8 @@ function askCard(wiki: string, relPath: string, key: string): void {
     void fetch(`/api/wiki/find-card?${new URLSearchParams({ wiki, relPath })}`)
       .then(async (res) => (res.ok ? ((await res.json()) as { page: DrawnPage }).page : null))
       .then((page) => {
-        if (!page) return;
+        // Not read yet, or gone: asked again the next time the choice rests here.
+        if (!page) return void cards.delete(key);
         cards.set(key, page);
         if (isFindOpen()) paintSide();
       })
@@ -746,7 +754,7 @@ function remember(i: number): void {
   const page = pageAt(i), place = page || i >= goStart() ? null : ownAt(i);
   if (!page && !place) return;
   const wiki = page?.wiki ?? port!.selfWiki();
-  const x: FindLast = page ? { page: { ...page, wiki, about: page.about ?? cards.get(findPageKey(wiki, page.relPath))?.about } } : { own: place! };
+  const x: FindLast = page ? { page: { ...asTold(i, page, findPageKey(wiki, page.relPath)), wiki } } : { own: place! };
   try {
     localStorage.setItem(FIND_LAST_KEY, JSON.stringify(withFindLast(parseFindLast(stored(FIND_LAST_KEY)), x)));
   } catch {
