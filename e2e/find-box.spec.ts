@@ -857,12 +857,25 @@ test("an arrow pressed before an empty answer has chosen nothing: the first page
   await expect(page.locator(".wiki-find-names")).toContainText("No ");
   await expect(page.locator(".wiki-find-every-row")).toHaveCount(1);
   await expect(page.locator(".wiki-find-row.active")).toContainText("Meadow gate");
+  // The reader ranks its own list, so there the arrow finds the shortcut alone in the list: that is no choice either, at once or once it is drawn.
+  for (const drawn of [false, true]) {
+    await open(page, "/wiki?wiki=box-north&relPath=index.md");
+    await expect(page.locator("#wikiList .wiki-list-item").first()).toBeVisible();
+    await press(page);
+    await field(page).fill("zqzq");
+    if (drawn) await expect(page.locator(".wiki-find-go-row")).toHaveCount(1);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".wiki-find-every-row")).toHaveCount(1);
+    await expect(page.locator(".wiki-find-row.active"), String(drawn)).toContainText("Meadow gate");
+  }
 });
 
 test("arrows in an empty box before its code has come walk the rows that come, and stop at the last", async ({ page }) => {
-  let go = () => {};
-  await page.route("**/find-box.js*", async (r) => { await new Promise<void>((f) => (go = f)); await r.continue(); });
+  let held = Promise.resolve(), go = () => {};
+  await page.route("**/find-box.js*", async (r) => { await held; await r.continue(); });
   for (const [times, want] of [[1, "1"], [40, "last"]] as const) {
+    held = new Promise((f) => (go = f));
     await open(page, "/traces", "box-south");
     await press(page);
     await expect(field(page)).toBeFocused();
@@ -877,9 +890,11 @@ test("arrows in an empty box before its code has come walk the rows that come, a
 test("a page the choice has left again is not asked about", async ({ page }) => {
   const asked: (string | null)[] = [];
   page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname === "/api/wiki/find-card") asked.push(u.searchParams.get("relPath")); });
-  await page.clock.install();
+  await page.clock.install({ time: new Date("2026-01-02T08:00:00") });
   await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ page: { title: "Orchard count", type: "plan", relPath: "plans/orchard.mdx", wiki: "box-south" } }])]);
   await open(page, "/traces");
+  // Stands still, or a slow machine would let the choice rest on the first row.
+  await page.clock.pauseAt(new Date("2026-01-02T09:00:00"));
   await press(page);
   await expect(rows(page).first()).toContainText("Orchard count");
   await page.keyboard.press("ArrowDown");

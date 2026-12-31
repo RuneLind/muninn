@@ -984,7 +984,8 @@ function onRootKeydown(e: KeyboardEvent): void {
     if (settled()) active = n ? (active + step + n) % n : 0;
     // An Enter that waits has chosen its row.
     else if (server.enterFor === null) active = Math.max(active + step, 0);
-    chosen = true;
+    // On a row that stands alone there is nothing to choose.
+    chosen ||= !settled() || n > 1;
     syncActive();
   } else if (inInput && e.key === "Enter") {
     e.preventDefault();
