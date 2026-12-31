@@ -28,6 +28,8 @@ const WAIT_MS = 1_500;
 const AT_ONCE = 6;
 const TAKEAWAY_KEPT_MS = 10 * 60_000;
 const PAUSE_MS = 30_000;
+/** The part of the wait that must have been left for the documents before silence says anything: a second of the second and a half. */
+const ENOUGH = 2 / 3;
 
 export interface SourceFact {
   relPath: string;
@@ -75,8 +77,9 @@ type Page = Pick<WikiPageMeta, "relPath" | "url">;
  * null for a viewer who may not see slides.
  *
  * Kept in memory for the page as it is now: a verdict, and for ten minutes a
- * takeaway. An opening is never kept. When huginn does not answer in time, it
- * is not asked again for 30 seconds, and what is known answers.
+ * takeaway. An opening is never kept. When huginn had a second and answered for
+ * no document at all, it is not asked again for 30 seconds, and what is known
+ * answers. An error is an answer, unless it says that the time is out.
  */
 export function createSourceFacts(deps: SourceFactsDeps) {
   const now = deps.now ?? Date.now;
@@ -106,31 +109,41 @@ export function createSourceFacts(deps: SourceFactsDeps) {
     const askSaved = async () => {
       // Only a bot's own wiki has pages written from saved documents.
       if (waiting.length === 0 || wiki.source !== "bot") return;
-      const until = performance.now() + (deps.waitMs ?? WAIT_MS);
+      const waitMs = deps.waitMs ?? WAIT_MS;
+      const until = performance.now() + waitMs;
       const left = () => Math.max(1, until - performance.now());
       const docs = (paused() && lookedUp.get(wiki.name)) || (await inTime(deps.savedDocs(wiki.name), left()));
       lookedUp.set(wiki.name, docs);
+      const enough = left() >= waitMs * ENOUGH;
+      let answered = false;
+      let timeOut = false;
       let why: unknown;
       await mapPool(waiting, AT_ONCE, async ({ path, mtimeMs, text, relPath }) => {
         const doc = docs.get(relPath);
         if (!doc) return;
-        if (paused()) return void missed++;
+        if (paused() || timeOut) return void missed++;
         try {
           const saved = await inTime(deps.document(doc, left()), left());
+          answered = true;
           const takeaway = typeof saved?.text === "string" ? splitClosingTakeaway(saved.text)?.takeaway : null;
           const finding = takeaway ? findingWithout(text, takeaway) : null;
           if (finding?.from !== "takeaway") return;
           findings.set(relPath, finding);
           known.set(path, { mtimeMs, until: now() + TAKEAWAY_KEPT_MS, finding });
         } catch (err) {
+          // One late answer means that the time for all of them is gone.
+          if ((err as { code?: unknown }).code === "late") timeOut = true;
+          else answered = true;
           if (isGone(err)) return;
           missed++;
           why ??= err;
-          // One late answer means that the time for all of them is gone.
-          if ((err as { code?: unknown }).code === "late") pausedUntil = now() + PAUSE_MS;
         }
       });
-      if (why !== undefined) log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: loggedError(why) });
+      if (why === undefined) return;
+      if (enough && !answered && !paused()) {
+        pausedUntil = now() + PAUSE_MS;
+        log.warn("None of the {count} saved summaries of {wiki} came in time, so huginn is not asked again for 30 seconds and the pages' openings stand in", { count: missed, wiki: wiki.name });
+      } else log.warn("{count} saved summaries of {wiki} did not come, so the pages' openings stand in: {error}", { count: missed, wiki: wiki.name, error: loggedError(why) });
     };
 
     const [slides] = await Promise.all([
