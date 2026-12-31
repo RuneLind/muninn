@@ -328,13 +328,15 @@ function insideSpan(spans: ReadonlyArray<[number, number]>, start: number, end: 
 
 const wholeNumberSource = (digits: string): string => `(?<!\\d)${digits}(?!\\d)`;
 
-function hasWholeNumber(text: string, digits: string): boolean {
+/** Where the number stands alone in the text, or -1. */
+function wholeNumberAt(text: string, digits: string): number {
   const spans = isoDateSpans(text);
   for (const m of text.matchAll(new RegExp(wholeNumberSource(digits), "g"))) {
-    if (!insideSpan(spans, m.index, m.index + m[0].length)) return true;
+    if (!insideSpan(spans, m.index, m.index + m[0].length)) return m.index;
   }
-  return false;
+  return -1;
 }
+const hasWholeNumber = (text: string, digits: string): boolean => wholeNumberAt(text, digits) >= 0;
 
 const labelMemo = new WeakMap<readonly WikiListing[], Map<string, string>>();
 
@@ -801,18 +803,17 @@ function pieceFurtherOut(p: FindPage & { desc?: string }, drawn: DrawnPage, term
 }
 
 /** Does `text` hold the word, as the ranking reads it? */
-export function findSays(text: string | undefined, word: string): boolean {
-  if (!text) return false;
-  const t = foldText(text);
-  return /^\d+$/.test(word) ? hasWholeNumber(t, word) : t.includes(word);
-}
+export const findSays = (text: string | undefined, word: string): boolean => !!text && wordAt(foldText(text), word) >= 0;
+
+/** Where a folded text holds the word, or -1. */
+const wordAt = (folded: string, word: string): number => (/^\d+$/.test(word) ? wholeNumberAt(folded, word) : folded.indexOf(word));
 
 /** The piece of a long text where the first of the words stands. */
 export function findPiece(text: string, words: readonly string[], max = 90): string {
   let folded = "";
   const from: number[] = [];
   for (let i = 0; i < text.length; i++) for (const c of foldText(text[i]!)) { folded += c; from.push(i); }
-  const at = Math.min(...words.map((w) => folded.indexOf(w)).filter((n) => n >= 0).map((n) => from[n]!));
+  const at = Math.min(...words.map((w) => wordAt(folded, w)).filter((n) => n >= 0).map((n) => from[n]!));
   const start = Number.isFinite(at) && at > 30 ? at - 30 : 0;
   return `${start ? "…" : ""}${text.slice(start, start + max)}${start + max < text.length ? "…" : ""}`;
 }

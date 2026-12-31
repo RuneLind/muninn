@@ -1008,6 +1008,14 @@ test("a word far out in the summary or the note is the reason too, though the ro
   for (const more of [{ description: `${long}The harbour crane.` }, { description: long, status_note: `${long}The harbour crane.` }]) {
     expect(why(more), JSON.stringify(Object.keys(more))).toMatch(/^….*The harbour <mark>crane<\/mark>\.$/);
   }
+  // A number is found where it stands alone, not inside a longer one or a date, which may come first.
+  for (const first of ["Budget 1410 was set. ", "On 2026-12-41 it began. "]) for (const far of ["", long]) {
+    expect(why({ description: `${first}${long.slice(0, 100)}${far}See case 41 now.` }, "41"), first + far.length).toContain("case <mark>41</mark> now.");
+  }
+  // The title says one word: the reason is for the other. And what is sent is a piece, not the text.
+  const two = find.drawnResult(find.rankFind([page({ title: "Harbour", description: `The harbour. ${long}The crane. ${long}` })], "harbour crane", { now: 0 }), 0, () => ({})).groups[0]!.rows[0]!;
+  expect(two.piece).toContain("The crane.");
+  expect(two.piece!.length).toBeLessThan(100);
   // One that stands where it is seen needs no more, and a word of the title no reason.
   const near = find.drawnResult(find.rankFind([page({ description: `A crane. ${long}crane` })], "crane", { now: 0 }), 0, () => ({}));
   expect(near.groups[0]!.rows[0]).not.toHaveProperty("piece");
