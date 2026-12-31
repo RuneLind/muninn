@@ -100,7 +100,7 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
           // An Enter that waits has chosen its row.
           if (!enter) down = Math.max(down + (e.key === 'ArrowDown' ? 1 : -1), 0);
         }
-        else if (e.key === 'Enter' && e.target === field()) { e.preventDefault(); enter = !e.shiftKey && !!field().value.trim(); load(); }
+        else if (e.key === 'Enter' && e.target === field()) { e.preventDefault(); enter = !e.shiftKey && !e.metaKey && !e.ctrlKey && !!field().value.trim(); load(); }
         e.stopPropagation();
       });
       // A letter, or going to a link, takes an Enter back. Safari gives a link no focus at a click.
@@ -112,6 +112,7 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
         if (e.target.closest('a')) enter = false;
         if (e.target.closest('[data-find-close]')) close(true);
       });
+      if (!mac) scrim.querySelectorAll('kbd').forEach(function(k) { if (k.textContent === '⌘') k.textContent = 'Ctrl'; });
       document.body.appendChild(scrim);
       field().focus();
       load();

@@ -15,21 +15,21 @@ import { LAST_WIKI_KEY } from "./wiki-home.ts";
 export type NavPage = "today" | "dashboard" | "traces" | "search" | "slides" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "discover" | "prompts" | "serena" | "wiki" | "gardener" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks" | "usage";
 /** `group` is the route group that serves the page: a profile without it has no such page, and so no link. Null is served
  *  everywhere. `what` is the small line in the panel, `also` the names the find box knows the page by too. */
-type NavEntry = { page: NavPage; href: string; label: string; group: RouteGroup | null; what?: string; also?: readonly string[] };
+type NavEntry = { page: NavPage; href: string; label: string; group: RouteGroup | null; what?: string; also?: readonly string[]; /** Its `what` in the find box alone: the menu shows the daily pages by name. */ tells?: string };
 type NavGroup = { title: string; entries: NavEntry[] };
 
 type Menu = { daily: NavEntry[]; more: NavGroup[] };
 
 const MENU: Menu = {
   daily: [
-    { page: "today", href: "/", also: ["front page", "home", "forside", "hjem", "i dag"], label: "Today", group: null },
-    { page: "wiki", href: "/wiki", also: ["reader", "leser"], label: "Wiki", group: "wiki-read" },
-    { page: "chat", href: "/chat", also: ["samtale", "melding", "prat"], label: "Chat", group: null },
-    { page: "summaries", href: "/summaries", also: ["inbox", "innboks", "shelf", "hylle", "sammendrag", "oppsummeringer", "candidates", "kandidater"], label: "Summaries", group: "summaries" },
-    { page: "slides", href: "/search/slides", also: ["lysbilder", "bilder"], label: "Slides", group: "summaries" },
-    { page: "research", href: "/research", also: ["undersøk", "spør"], label: "Research", group: "research" },
-    { page: "search", href: "/search", also: ["søk"], label: "Search", group: "search" },
-    { page: "plans", href: "/plans", also: ["plan board", "planer"], label: "Plans", group: "plans" },
+    { page: "today", href: "/", also: ["front page", "home", "forside", "hjem", "i dag"], label: "Today", group: null, tells: "what was saved, what is new and what waits" },
+    { page: "wiki", href: "/wiki", also: ["reader", "leser"], label: "Wiki", group: "wiki-read", tells: "every wiki, with its plans, sources and notes" },
+    { page: "chat", href: "/chat", also: ["samtale", "melding", "prat"], label: "Chat", group: null, tells: "talk with a bot" },
+    { page: "summaries", href: "/summaries", also: ["inbox", "innboks", "shelf", "hylle", "sammendrag", "oppsummeringer", "candidates", "kandidater"], label: "Summaries", group: "summaries", tells: "videos, articles and posts, in short" },
+    { page: "slides", href: "/search/slides", also: ["lysbilder", "bilder"], label: "Slides", group: "summaries", tells: "find a picture by what stands on it" },
+    { page: "research", href: "/research", also: ["undersøk", "spør"], label: "Research", group: "research", tells: "a question answered from what is saved" },
+    { page: "search", href: "/search", also: ["søk"], label: "Search", group: "search", tells: "find by meaning, in everything saved" },
+    { page: "plans", href: "/plans", also: ["plan board", "planer"], label: "Plans", group: "plans", tells: "what is being built, and how far it has come" },
   ],
   more: [
     { title: "Is it working?", entries: [
@@ -65,14 +65,14 @@ export function menuFor(profile: MuninnProfile, dropped = droppedRouteGroups(pro
   const day = homeShowsDay();
   const served = (entries: NavEntry[]) => entries
     .filter((e) => (e.group === null || !dropped.has(e.group)) && (day || e.href !== "/status"))
-    .map((e): NavEntry => (e.page === "today" && !day ? { ...e, page: "dashboard", label: "Dashboard" } : e.page === "answer-checks" ? { ...e, label: answerChecksLabel(profile) } : e));
+    .map((e): NavEntry => (e.page === "today" && !day ? { ...e, page: "dashboard", label: "Dashboard", tells: "what needs attention, and what just happened" } : e.page === "answer-checks" ? { ...e, label: answerChecksLabel(profile) } : e));
   return { daily: served(MENU.daily), more: MENU.more.map((g) => ({ ...g, entries: served(g.entries) })).filter((g) => g.entries.length > 0) };
 }
 
 /** Muninn's own pages for the find box: the menu's, so a page that is not served is never offered. */
 export function ownPages(profile: MuninnProfile): OwnPage[] {
   const { daily, more } = menuFor(profile);
-  return [...daily, ...more.flatMap((g) => g.entries)].map(({ href, label, also }) => ({ href, label, ...(also ? { also } : {}) }));
+  return [...daily, ...more.flatMap((g) => g.entries)].map(({ href, label, also, what, tells }) => ({ href, label, ...(also ? { also } : {}), ...(what || tells ? { what: what ?? tells } : {}) }));
 }
 
 /** Where the find box is, with its button and key: where the server ranks the names of all the wikis, and not for role

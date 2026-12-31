@@ -180,9 +180,9 @@ const STATES: State[] = [
   ["options no efforts", async (p, l) => { await p.goto(url(`zqwork-${l}`)); await settle(p); await p.click("#wikiOptionsBtn"); await p.uncheck("#wikiGroupEfforts"); }, "Aktivitet"],
   ["focus", async (p, l) => { await p.goto(url(`zqareas-${l}`, "&relPath=concepts%2FZqalfa.md")); await settle(p); await p.keyboard.press("f"); }, "Avslutt fokus"],
   ["right hidden", async (p, l) => { await p.goto(url(`zqareas-${l}`, "&relPath=concepts%2FZqalfa.md")); await settle(p); await p.keyboard.press("]"); }, "Vis koblinger (])"],
-  ["find", async (p, l) => { await p.goto(url(`zqareas-${l}`)); await settle(p); await p.keyboard.press("ControlOrMeta+k"); await settle(p); }, "Skriv for å finne sider i denne wikien."],
+  ["find", async (p, l) => { await p.goto(url(`zqareas-${l}`)); await settle(p); await p.keyboard.press("ControlOrMeta+k"); await settle(p); }, "Hvor vil du?"],
   ["find hits", async (p, l) => { await p.goto(url(`zqareas-${l}`)); await settle(p); await p.keyboard.press("ControlOrMeta+k"); await settle(p); await p.keyboard.type("zqalf"); }, "Treff"],
-  ["find none", async (p, l) => { await p.goto(url(`zqareas-${l}`)); await settle(p); await p.keyboard.press("ControlOrMeta+k"); await settle(p); await p.keyboard.type("zqzqzq"); }, "↑↓ flytt · ↵ åpne · ⇧↵ ny fane · esc lukk"],
+  ["find none", async (p, l) => { await p.goto(url(`zqareas-${l}`)); await settle(p); await p.keyboard.press("ControlOrMeta+k"); await settle(p); await p.keyboard.type("zqzqzq"); }, "ny fane"],
   ["selection", async (p, l) => { await p.goto(url(`zqareas-${l}`, "&relPath=concepts%2FZqalfa.md&lens=all")); await settle(p); await p.locator("#articleWrap").getByText("Zqword").first().click({ clickCount: 3 }); }, "Koblinger"],
   ["right click", async (p, l) => { await p.goto(url(`zqareas-${l}`, "&relPath=concepts%2FZqalfa.md&lens=all")); await settle(p); await p.locator("#articleWrap").getByText("Zqword").first().click({ clickCount: 3 }); await p.locator("#articleWrap").getByText("Zqword").first().click({ button: "right" }); }, "Koblinger"],
   ["work start", async (p, l) => void (await p.goto(url(`zqwork-${l}`))), "Innsatser"],
@@ -242,7 +242,7 @@ const STATES: State[] = [
 /** What is the same in both languages, and should be: names of folders and files, and words that are the same word. */
 const SAME = [
   "concepts", "concepts/", "a.md", "concepts 3", "entities 1", "life 1", "sources", "sources 1", "plans", "plans 7", "ts", "const", "hold", "archive", "archive 3", "index", "log",
-  "Wiki", "Wiki — Muninn", "Esc", "Ctrl K", "Jira", "Jira (1)", "0 epics", "Epics", "plan", "plan: Zqplan", "0f0e2c1a", "claude-code",
+  "Wiki", "Wiki — Muninn", "Esc", "Enter", "Ctrl", "Ctrl K", "Jira", "Jira (1)", "0 epics", "Epics", "plan", "plan: Zqplan", "0f0e2c1a", "claude-code",
 ];
 
 /** One view in one language: its texts, once it says `says`. */
@@ -421,7 +421,7 @@ test("a wiki's own word for a type stands wherever the type is named; without on
   });
   expect(await named("en")).toEqual({
     hubs: ["Top concepts by connections", "Top sources by connections", "Top report by connections"], icons: ["concept", "report", "source"], filter: ["Concepts", "Sources", "Report"],
-    find: ["concept"], badge: ["concept"], links: ["Concepts", "Report", "Sources"], graph: ["concept", "report", "source"],
+    find: ["Concept"], badge: ["concept"], links: ["Concepts", "Report", "Sources"], graph: ["concept", "report", "source"],
   });
 });
 
@@ -586,7 +586,7 @@ for (const width of [390, 768, 1280]) {
     await page.goto(url("zqwork-no", "&relPath=plans%2Fzqplan.mdx&lens=all&display=graph"));
     await look("graph", "Kolonner");
     await page.keyboard.press("ControlOrMeta+k");
-    await look("find", "Skriv for å finne sider i denne wikien.");
+    await look("find", "Hvor vil du?");
     expect(found).toEqual([]);
   });
 }
