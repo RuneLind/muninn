@@ -300,10 +300,21 @@ describe("the checker's verdicts", () => {
     expect(all([fix({ day: "2026-02-24" })], onPage).changed).toEqual(["T2"]);
   });
 
+  const notGiven = "after the fix: a day its sources do not give";
+  const why = (words: string, saved: string, day: string) =>
+    all([fix({ day, evidence: { src: "S1", quote: "We flew the box kite for" } })], sourceWords([source("S1", { saved, original: `${SOURCES[0]!.original} ${words}` }), SOURCES[1]!])).out.flatMap((o) => o.why);
+
+  test("a year a few signs or an «of» after the date is the date's year", () => {
+    const years = (words: string) => ["2019", "2026"].filter((y) => !why(words, "2026-12-10", `${y}-11-25`).includes(notGiven));
+    const apart = (date: string) => [`${date},2019`, `**${date}**, 2019`, `**${date}**, **2019**`, `${date} (2019)`, `${date} of 2019`, `${date},        2019`];
+    for (const words of [...apart("November 25"), ...apart("25 November"), ...apart("the 25th of November")]) expect([words, years(words)]).toEqual([words, ["2019"]]);
+    // Nothing tells a number of people from a year here.
+    expect(years("November 25. 2019 people came.")).toEqual(["2019"]);
+    // Too far away, or with a word or a number between.
+    for (const words of ["November 25.\n\n---\n\n2019 people came.", "November 25 saw 2019 kites", "November 25 и 2019", "November 25 (3) 2019", "November 25 and December 3, 2019", "November 25, [music] 2019"]) expect([words, years(words)]).toEqual([words, ["2026"]]);
+  });
+
   test("a date with no year is the last such day before its own source was saved", () => {
-    const why = (words: string, saved: string, day: string) =>
-      all([fix({ day, evidence: { src: "S1", quote: "We flew the box kite for" } })], sourceWords([source("S1", { saved, original: `${SOURCES[0]!.original} ${words}` }), SOURCES[1]!])).out.flatMap((o) => o.why);
-    const notGiven = "after the fix: a day its sources do not give";
     const cases = [
       ["November 25", "2026-12-10", "2026-11-25", true],
       ["November 25", "2026-12-10", "2025-11-25", false],

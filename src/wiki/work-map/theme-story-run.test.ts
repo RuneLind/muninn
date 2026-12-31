@@ -7,7 +7,7 @@ import path from "node:path";
 import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import { KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
-import { runGit } from "../commit.ts";
+import { commitWikiChange, gitToplevel, listWikiSubtreeDirty, runGit } from "../commit.ts";
 import { takeWikiWriteLock } from "../lockfile.ts";
 import type { WikiIndex, WikiPageMeta } from "../store.ts";
 import { memoryStateStore } from "./dry-run.ts";
@@ -244,6 +244,17 @@ describe("a night", () => {
   });
 });
 
+/** Makes `root` a git repository with its sources in one commit. */
+async function startGit(root: string): Promise<(...args: string[]) => Promise<string>> {
+  const git = async (...args: string[]) => (await runGit(root, args)).stdout.trim();
+  await git("init", "-q", "-b", "main");
+  await git("config", "user.email", "t@example.com");
+  await git("config", "user.name", "T");
+  await git("add", "sources");
+  await git("commit", "-qm", "start");
+  return git;
+}
+
 describe("the file it finds", () => {
   test("one that does not read, or of another version, is left as it is and nothing is paid for", async () => {
     for (const text of ["{ half a fi", '{"version":2,"stories":{}}']) {
@@ -277,7 +288,7 @@ describe("the file it finds", () => {
     await w.run();
     expect([w.jobs(), existsSync(w.file), w.commits.length]).toEqual([["writer: box", "checker: box"], false, 1]);
     expect(records.filter((r) => r.level === "warning").map(words)).toEqual([
-      `No theme stories for kites: ${THEME_STORIES_FILE} is gone, and is not made again without its stories. Put it back from git, or delete ${w.triesFile} to start again from nothing`,
+      `No theme stories for kites: ${THEME_STORIES_FILE} is gone, and is not made again without its stories. Take it from the last commit that had it, which \`git log -1 --diff-filter=d -- ${THEME_STORIES_FILE}\` in the wiki's folder names, or delete ${w.triesFile} to start again from nothing`,
     ]);
     // The second way on.
     unlinkSync(w.triesFile);
@@ -344,14 +355,34 @@ describe("the file it finds", () => {
     expect(w.stories()).toMatchObject({ delta: theirs, box: { none: "x" } });
   });
 
+  test("in a real git repository: the warning about a lost file leads to it, also when its deletion was committed", async () => {
+    for (const committed of [false, true]) {
+      const w = wiki({ box: ["a"] }, { writer: () => ({ turns: [], none: "x" }) });
+      await startGit(w.root);
+      const write: ThemeStoryDeps["write"] = (opts) => writeThemeStoriesFile({ isReadonly: () => false, isReadonlyRoot: () => false, ...opts });
+      await w.run({ write });
+      const before = readFileSync(w.file, "utf8");
+      unlinkSync(w.file);
+      if (committed) {
+        // What the daily committer does with a wiki's changes.
+        const { dirty, deletions } = await listWikiSubtreeDirty((await gitToplevel(w.root))!, w.root);
+        expect(deletions).toEqual([THEME_STORIES_FILE]);
+        expect(await commitWikiChange(w.root, dirty, "sweep", { push: false, deletions })).toMatchObject({ committed: true });
+      }
+      const records = await logged();
+      await w.run({ write });
+      const named = /`git ([^`]*)`/.exec(records.filter((r) => r.level === "warning").map(words).join())?.[1];
+      const commit = named ? /^commit (\w+)/.exec((await runGit(w.root, named.split(" "))).stdout)?.[1] : undefined;
+      const back = await runGit(w.root, ["checkout", ...(commit ? [commit] : []), "--", THEME_STORIES_FILE]);
+      expect([committed, back.code, existsSync(w.file) && readFileSync(w.file, "utf8")]).toEqual([committed, 0, before]);
+      await w.run({ write });
+      expect(w.jobs()).toEqual(["writer: box"]);
+    }
+  });
+
   test("in a real git repository: one commit for a night, none for a quiet one, and a file a stopped night left goes along with the next", async () => {
     const w = wiki({ box: ["a"], delta: ["b"] }, { writer: () => ({ turns: [], none: "x" }) });
-    const git = async (...args: string[]) => (await runGit(w.root, args)).stdout.trim();
-    await git("init", "-q", "-b", "main");
-    await git("config", "user.email", "t@example.com");
-    await git("config", "user.name", "T");
-    await git("add", "sources");
-    await git("commit", "-qm", "start");
+    const git = await startGit(w.root);
     const write: ThemeStoryDeps["write"] = (opts) => writeThemeStoriesFile({ isReadonly: () => false, isReadonlyRoot: () => false, ...opts });
     const state = async () => [await git("log", "--format=%s"), await git("status", "--porcelain")];
 
@@ -586,6 +617,31 @@ describe("the day's tries", () => {
     expect(await w.failed()).toEqual([]);
   });
 
+  test("a theme with one or two failures keeps them while it is away from the map", async () => {
+    for (const times of [1, 2]) {
+      const w = wiki({ box: ["a"], delta: ["b"] }, { writer: (theme) => (theme === "box" ? "not JSON" : nothing()) });
+      for (let i = 0; i < times; i++) await w.run({}, w.map({ box: ["a"] }));
+      w.at.now = NOW + DAY;
+      await w.run({}, w.map({ delta: ["b"] }));
+      expect([w.jobs().at(-1), await w.failed()]).toEqual(["writer: delta", [`box ${times}`]]);
+    }
+  });
+
+  test("a theme rests seven days in Oslo, from the Oslo day of its last failure", async () => {
+    // 23:30 on the 20th in Oslo, and 00:30 the same day, which is the 19th in UTC.
+    for (const at of ["2026-10-20T21:30:00Z", "2026-10-19T22:30:00Z"]) {
+      const w = wiki({ box: ["a"] }, { writer: nothing });
+      writeFileSync(w.triesFile, JSON.stringify({ day: "2026-10-20", tries: 1, failed: { box: { at: Date.parse(at), times: 3 } } }));
+      const calls: number[] = [];
+      for (const day of ["26", "27"]) {
+        w.at.now = Date.parse(`2026-10-${day}T04:00:00Z`);
+        await w.run();
+        calls.push(w.calls.length);
+      }
+      expect([at, calls]).toEqual([at, [0, 1]]);
+    }
+  });
+
   test("a theme that was saved has no failures in the file, and one of the map keeps them however old", async () => {
     const w = wiki({ box: ["a"], delta: ["b"], sled: [] }, { writer: nothing });
     const old = { at: NOW - 30 * DAY, times: 1 };
@@ -682,6 +738,23 @@ describe("a stop and the writes", () => {
       expect([nth, w.abort.signal.aborted, writes, await w.failed(), records.filter((r) => r.level === "warning").map(words)]).toEqual([nth, true, nth, [], []]);
       expect(records.map(words).at(-1)).toEndWith(` 0 failed, ${waiting} waiting, $0.50 — ${nth === 1 ? "stopped" : "done"}`);
     }
+  });
+
+  test("a story's write that ends in an error after one is a stop too: no failed theme and no warning", async () => {
+    const records = await logged();
+    const w = wiki({ box: ["a"] });
+    await w.run({ write: async () => (w.abort.abort(), { outcome: "error", reason: "disk full" }) });
+    expect([await w.failed(), records.filter((r) => r.level === "warning")]).toEqual([[], []]);
+    expect(records.map(words).at(-1)).toEndWith(" 0 failed, 1 waiting, $0.50 — stopped");
+  });
+
+  test("a story that landed in the file when one came is counted as saved and leaves its mark", async () => {
+    const records = await logged();
+    const w = wiki({ box: ["a"] });
+    await w.run({ write: async (opts) => { const wrote = await w.deps.write!(opts); w.abort.abort(); return wrote; } });
+    expect(w.stories().box!.turns).toHaveLength(1);
+    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 1, failed: {}, saved: true });
+    expect(records.map(words).at(-1)).toMatch(/1 theme\(s\) tried, 1 turn\(s\) .* 0 failed, 0 waiting, \$0\.50 — stopped$/);
   });
 
   test("after one during a call the run ends with its closing line and writes nothing", async () => {

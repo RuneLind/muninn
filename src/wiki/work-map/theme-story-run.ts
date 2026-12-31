@@ -272,7 +272,7 @@ class StoryRun {
     if (!file) {
       const what =
         stored.kind === "missing"
-          ? `is gone, and is not made again without its stories. Put it back from git, or delete ${this.deps.tries.file(this.entry.name)} to start again from nothing`
+          ? `is gone, and is not made again without its stories. Take it from the last commit that had it, which \`git log -1 --diff-filter=d -- ${THEME_STORIES_FILE}\` in the wiki's folder names, or delete ${this.deps.tries.file(this.entry.name)} to start again from nothing`
           : "is there and cannot be read, so it is left as it is";
       log.warn("No theme stories for {wiki}: {file} {what}", { wiki: this.entry.name, file: THEME_STORIES_FILE, what });
     }

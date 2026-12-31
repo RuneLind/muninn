@@ -84,16 +84,17 @@ const numberReadings = (text: string): [joined: string[], apart: string[]] => [
 
 const MONTHS = ["january|jan", "february|feb", "march|mar", "april|apr", "may", "june|jun", "july|jul", "august|aug", "september|sept|sep", "october|oct", "november|nov", "december|dec"];
 
-/** Is `day` written in `text` (in lower case) as a date: `2026-02-24` (or with `/`, as in an address), «February 24th», «24 Feb»? A year beside it must be the day's; with none it is the last such day up to `saved`, when the text was saved. */
+/** Is `day` written in `text` (in lower case) as a date: `2026-02-24` (or with `/`, as in an address), «February 24th», «24 Feb»? A year after it must be the day's; with none, the day must be less than a year before `saved`, when the text was saved. */
 function namesDay(text: string, day: string, saved: string): boolean {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   const month = `(?:${MONTHS[m - 1]})\\.?`;
   const nth = `0?${d}(?:st|nd|rd|th)?`;
-  const year = `(?:,?\\s+((?:19|20)\\d\\d))?(?!\\d)`;
+  // «25,2019», «**25**, 2019», «25 (2019)», «25 of 2019».
+  const year = `(?:(?:[^\\p{L}\\d]{1,6}|,?\\s+(?:of\\s+)?)((?:19|20)\\d\\d))?(?!\\d)`;
   if (new RegExp(`(?<!\\d)${y}(?:([-/.])0?${m}\\1(?:0?${d})|${day.slice(5).replace("-", "")})(?!\\d)`).test(text)) return true;
   const isLast = day <= saved && saved < `${y + 1}${day.slice(4)}`;
   return [`(?<![a-z])${month}\\s+${nth}${year}`, `(?<!\\d)${nth}\\.?\\s+(?:of\\s+)?${month}(?![a-z])${year}`].some((p) =>
-    [...text.matchAll(new RegExp(p, "g"))].some((found) => found[1] === undefined ? isLast : Number(found[1]) === y),
+    [...text.matchAll(new RegExp(p, "gu"))].some((found) => found[1] === undefined ? isLast : Number(found[1]) === y),
   );
 }
 
