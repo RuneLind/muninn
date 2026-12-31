@@ -17,7 +17,7 @@ import { writePageMapFile } from "./write.ts";
 
 const log = getLog("wiki", "page-map");
 
-/** More old pages than this without a vector: the model is down, and a place given now would stay. */
+/** More old pages than this without a vector: too few to place by, and a place given now would stay. */
 const NO_VECTOR_MAX = 20;
 
 export interface PageMapDeps {
@@ -31,7 +31,7 @@ export interface PageMapDeps {
 }
 
 export type PageMapResult =
-  /** `noVector`: new pages the model gave nothing for; the next night tries them again. `held`: too many pages are gone. */
+  /** `noVector`: new pages that could not be read or got no vector; the next night tries them again. `held`: too many pages are gone. */
   | { outcome: "ok"; placed: number; noVector: number; vectors: number; goneToday: number; held: boolean; written: boolean }
   | { outcome: "failed"; reason: string }
   | { outcome: "aborted" };
@@ -48,32 +48,48 @@ export async function pageVector(root: string, page: WikiPageMeta, deps: Pick<Pa
   return text === null ? null : deps.embed(mapWords({ title: page.title.normalize("NFC"), tags: page.tags }, text));
 }
 
-/** Vectors for the new pages, then for the old ones; a reason when they are too few to place by. */
+/**
+ * Vectors for the new pages and the old ones; a reason when they are too few to
+ * place by. An old page comes first: a model that answers for none is down, and
+ * a new page without a vector is then that page's own trouble.
+ */
 async function vectorsFor(
   root: string,
   fresh: readonly WikiPageMeta[],
   old: readonly WikiPageMeta[],
   deps: PageMapDeps,
   signal: AbortSignal,
-): Promise<{ vectors: Map<string, number[]> } | { why: string } | null> {
+): Promise<{ vectors: Map<string, number[]>; unread: number } | { why: string } | null> {
   const vectors = new Map<string, number[]>();
-  const take = async (page: WikiPageMeta) => {
-    const v = await pageVector(root, page, deps);
+  const take = async (page: WikiPageMeta, missing: { unread: number; silent: number }) => {
+    let text: string | null = null;
+    const v = await pageVector(root, page, { embed: deps.embed, readText: async (abs) => (text = await deps.readText(abs)) });
     if (v) vectors.set(coverageKey(page.relPath), v);
-    return v !== null;
+    else missing[text === null ? "unread" : "silent"]++;
   };
+  const oldMissing = { unread: 0, silent: 0 };
+  const why = () =>
+    [oldMissing.silent && "the embedding model gave no vectors", oldMissing.unread && `${oldMissing.unread} pages with a place could not be read`].filter(Boolean).join(", and ");
+  let next = 0;
+  for (; next < old.length && vectors.size === 0; next++) {
+    if (signal.aborted) return null;
+    await take(old[next]!, oldMissing);
+    if (oldMissing.silent > NO_VECTOR_MAX) return { why: why() };
+  }
+  if (vectors.size === 0) return { why: oldMissing.silent ? why() : "no page with a place could be read" };
+  const answered = vectors.size;
+  const freshMissing = { unread: 0, silent: 0 };
   for (const page of fresh) {
     if (signal.aborted) return null;
-    await take(page);
+    await take(page, freshMissing);
   }
-  const why = "the embedding model gave no vectors";
-  if (vectors.size === 0) return { why };
-  let missing = 0;
-  for (const page of old) {
+  if (vectors.size === answered) return { vectors, unread: freshMissing.unread };
+  for (; oldMissing.silent + oldMissing.unread <= NO_VECTOR_MAX; next++) {
+    if (next === old.length) return { vectors, unread: freshMissing.unread };
     if (signal.aborted) return null;
-    if (!(await take(page)) && ++missing > NO_VECTOR_MAX) return { why };
+    await take(old[next]!, oldMissing);
   }
-  return missing === old.length ? { why } : { vectors };
+  return { why: why() };
 }
 
 /** Tonight's places for one wiki. Nothing is written unless the stored map was read. */
@@ -95,13 +111,14 @@ export async function runPageMap(entry: Pick<WikiRegistryEntry, "name" | "root">
   });
   const before = comeAndGone(stored, pages, today);
   let vectors = new Map<string, number[]>();
+  let unread = 0;
   if (!before.held && before.fresh.length > 0) {
     const fresh = new Set(before.fresh.map((p) => coverageKey(p.path)));
     const of = (isFresh: boolean) => [...metas].filter(([key]) => fresh.has(key) === isFresh).map(([, p]) => p);
     const got = await vectorsFor(entry.root, of(true), of(false), deps, signal);
     if (!got) return { outcome: "aborted" };
     if ("why" in got) return failed(got.why);
-    vectors = got.vectors;
+    ({ vectors, unread } = got);
   }
   const links = mapLinksOf(index.outgoing);
 
@@ -126,7 +143,7 @@ export async function runPageMap(entry: Pick<WikiRegistryEntry, "name" | "root">
   const { held, goneToday } = night;
   const noVector = held ? 0 : night.fresh.length - placed;
   if (held) log.warn("Page map of {wiki}: {goneToday} pages are gone since yesterday, so no page is placed today", { wiki: entry.name, goneToday });
-  if (noVector > 0) log.warn("Page map of {wiki}: {noVector} new page(s) got no vector and wait for the next night", { wiki: entry.name, noVector });
+  if (noVector > 0) log.warn("Page map of {wiki}: {noVector} new page(s) got no vector ({unread} could not be read) and wait for the next night", { wiki: entry.name, noVector, unread });
   log.info("Page map of {wiki}: {placed} placed, {goneToday} gone today", { wiki: entry.name, placed, goneToday });
   return { outcome: "ok", placed, noVector, vectors: vectors.size, goneToday, held, written: wrote.outcome === "written" };
 }
