@@ -133,6 +133,31 @@ describe("the days over the picture", () => {
     expect(labels("2026-12-31", 240, 366)).toEqual(["Jun", "Jul", "Aug", expect.stringMatching(/^Sept?$/), "Oct", "Nov"]);
     expect(labels("2026-12-31", 240, 366, "six").slice(0, 2)).toEqual(["23 Nov", "30 Nov"]);
   });
+  test("a phone just after New Year: every month still, and no year where it would push one out", () => {
+    expect(labels("2027-01-01", 241, 366)).toEqual(["Jun", "Jul", "Aug", expect.stringMatching(/^Sept?$/), "Oct", "Nov"]);
+  });
+  test("every second month: the newest that has room is one of them", () => {
+    expect(labels("2027-06-20", 411, 980)).toEqual(["July 2026", "September", "November", "January", "March", "May"]);
+  });
+  test("where not every name has room, they stand at one and the same step", () => {
+    let thinned = 0;
+    for (const today of ["2026-12-31", "2027-01-01", "2027-03-15", "2027-08-02"]) for (const back of [60, 200, 241, 330, 430, 800, 1500]) for (let width = 320; width <= 1700; width += 60) {
+      const t = dayNumber(today)!, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, names: new Map(), measure });
+      const words = tickWords(p, t, "all", measure), at = words.flatMap((w, i) => (w.text ? [i] : [])), steps = new Set(at.slice(1).map((v, i) => v - at[i]!)), what = `${today}, ${back} days, ${width} px: ${words.map((w) => w.text || "·").join(" ")}`;
+      expect(steps.size, what).toBeLessThanOrEqual(1);
+      const step = [...steps][0] ?? words.length;
+      expect(at[0] ?? 0, what).toBeLessThan(step);
+      if (step > 1) thinned++;
+      // With more than a year of months a name alone could be two of them: one that is not this year's has its year, or follows one that has.
+      let said = today.slice(0, 4);
+      if (words.length > 12) for (const i of at) {
+        const year = new Date(p.ticks[i]!.day * 86_400_000).toISOString().slice(0, 4);
+        said = /\d{4}$/.exec(words[i]!.text)?.[0] ?? (year === today.slice(0, 4) ? year : said);
+        expect(said, what).toBe(year);
+      }
+    }
+    expect(thinned).toBeGreaterThan(30);
+  });
   test("no two lie on each other, however long the time is", () => {
     for (const back of [30, 300, 900, 2000]) for (const width of [320, 900, 1680]) {
       const t = TODAY, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, names: new Map(), measure });

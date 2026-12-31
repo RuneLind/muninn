@@ -142,6 +142,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     const six = choice.zoom === "six";
     inPicture = p.bands.flatMap((b) => b.lines.map((l) => l.plan));
     fig.classList.toggle("is-phone", p.phone);
+    fig.setAttribute("aria-label", `All plans over time, one stream for each kind of work. ${p.phone ? "The plans are links under each stream." : "Tab once to reach the plans, then use the arrows. Enter opens one."}`);
     const days = `<div class="rv-days" aria-hidden="true">${tickWords(p, today, choice.zoom, measure).map((w) => (w.text ? `<span style="left:${w.x}px">${escHtml(w.text)}</span>` : "")).join("")}${p.phone ? `<b style="right:0">Today</b>` : `<b style="left:${p.x1 + 16}px">Today, ${dayText(today, today)}</b>`}</div>`;
     if (p.phone) {
       fig.innerHTML = `${days}${p.bands.map((b) =>

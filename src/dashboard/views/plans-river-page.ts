@@ -51,7 +51,7 @@ export async function renderPlansRiverPage(): Promise<string> {
       </div>
       <div class="rv-when" id="rvWhen" role="group" aria-label="Show what was worked on in"></div>
       <section class="rv-hits" id="rvHits" aria-live="polite" hidden></section>
-      <figure class="rv-fig" id="rvFig" aria-label="All plans over time, one stream for each kind of work. Tab once to reach the plans, then use the arrows. Enter opens one."></figure>
+      <figure class="rv-fig" id="rvFig" aria-label="All plans over time, one stream for each kind of work."></figure>
     </div>
   </main>
   <script>${helpers}</script>
@@ -145,8 +145,8 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     .rv-lane:hover, .rv-lane[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 14%, transparent); }
     .rv .rv-name { position: absolute; transform: translateY(-50%); display: flex; gap: 6px; align-items: baseline; padding: 0 2px 0 6px; font-size: 12px; line-height: 15px; color: var(--text-primary); text-decoration: none; white-space: nowrap; border-radius: 3px; }
     .rv-name b { font-weight: 600; }
-    /* Only the wide picture cuts: a plan's whole name is in its card, a stream's is the button's title. The script says how many lines its stream has room for. */
-    @media (min-width: 909px) {
+    /* 908 px is where the script goes over to the wide picture: PHONE_UNDER and the padding of the page. Only the wide picture cuts: a plan's whole name is in its card, a stream's is the button's title. The script says how many lines its stream has room for. */
+    @media (min-width: 908px) {
       .rv-name b { overflow: hidden; text-overflow: ellipsis; }
       .rv-lane > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
       .rv-lane small { white-space: nowrap; }
@@ -170,7 +170,7 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     .rv-card.is-pinned { pointer-events: auto; left: 12px; width: min(480px, calc(100vw - 24px)); bottom: calc(16px + env(safe-area-inset-bottom)); max-height: calc(50vh - 24px); overflow-y: auto; }
     .rv-card.is-high { bottom: auto; top: calc(var(--header-h) + 8px); max-height: calc(50vh - var(--header-h) - 16px); }
 
-    @media (max-width: 908px) {
+    @media (max-width: 907px) {
       .rv-key { margin-left: 0; }
       .rv-find { flex: 1; min-width: 160px; min-height: 40px; }
       .rv-seg button { min-height: 38px; }

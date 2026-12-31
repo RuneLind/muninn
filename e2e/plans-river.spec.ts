@@ -341,6 +341,30 @@ test("small streams keep their names apart when a stretch of time is chosen", as
   expect((await crossings(page)).faults).toEqual([]);
 });
 
+for (const width of [907, 908, 909]) {
+  test(`where the two layouts meet, at ${width} px, names stay in the picture and the script and the styles agree`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, "", { plans: PLANS.map((p) => ({ ...p, title: `${p.title.split(":")[0]} beside the new crane and the old lighthouse, where the ferries lie in winter` })) });
+    const over = await page.evaluate(() => { const right = document.getElementById("rvFig")!.getBoundingClientRect().right; return [...document.querySelectorAll(".rv-name i, .rv-name b")].filter((e) => e.getBoundingClientRect().right > right + 1).length; });
+    expect(over).toBe(0);
+    await expect(page.locator("#rvFig")).toHaveClass(width < 908 ? /is-phone/ : /^(?!.*is-phone)/);
+    // Large buttons go with the narrow layout.
+    expect(await page.locator("#rvAll").evaluate((e) => e.getBoundingClientRect().height >= 38)).toBe(width < 908);
+  });
+}
+
+test("the picture says how its plans are reached in the layout it has", async ({ page }) => {
+  const fig = page.locator("#rvFig");
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await open(page);
+  await expect(fig).toHaveAttribute("aria-label", /Tab once to reach the plans, then use the arrows/);
+  await widen(page, 700, 700);
+  await expect(fig).toHaveAttribute("aria-label", /^All plans over time.*links under/);
+  await expect(fig).not.toHaveAttribute("aria-label", /arrows/);
+  await widen(page, 1200, 700);
+  await expect(fig).toHaveAttribute("aria-label", /then use the arrows/);
+});
+
 test("a tester's ?count=off holds for the tab", async ({ page }) => {
   await open(page, "?count=off");
   expect(await page.evaluate(() => sessionStorage.getItem("muninn.count.off"))).toBe("1");

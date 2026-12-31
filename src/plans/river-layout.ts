@@ -97,20 +97,35 @@ export function fit(name: string, room: number, measure: (t: string) => number):
   return "";
 }
 
-/** What stands at each tick, or "" where it would run into the one before or past today. On a phone «Today» stands
- *  inside the picture, at its edge. A year that is not today's
- *  stands once, at the first of its months. */
+/** What stands at each tick, or "" where nothing does: a name at every tick, or at every second, third …, so that none
+ *  runs into the next or past today. On a phone «Today» stands inside the picture, at its edge. A year that is not
+ *  today's stands once, at the first of its months; with a year or less in the picture it gives way before a month does. */
 export function tickWords(pic: Pick<RiverPicture, "phone" | "x1" | "ticks">, today: number, zoom: RiverZoom, measure: (t: string) => number): Array<{ x: number; text: string }> {
   const end = pic.phone ? pic.x1 - measure("Today") - 8 : pic.x1;
-  let free = -1, year = "";
-  return pic.ticks.map((t) => {
-    const x = t.x + 4, y = /\d{4}$/.exec(monthText(t.day, today))?.[0] ?? "";
-    const text = zoom === "six" ? shortDay(t.day) : `${pic.phone ? shortMonth(t.day) : monthText(t.day, t.day)}${y && y !== year ? ` ${y}` : ""}`;
-    if (x < free || x + measure(text) > end) return { x, text: "" };
-    free = x + measure(text) + 8;
-    year = y;
-    return { x, text };
-  });
+  const ticks = pic.ticks.map((t) => ({
+    x: t.x + 4,
+    name: zoom === "six" ? shortDay(t.day) : pic.phone ? shortMonth(t.day) : monthText(t.day, t.day),
+    year: zoom === "six" ? "" : /\d{4}$/.exec(monthText(t.day, today))?.[0] ?? "",
+  }));
+  /** The words at every `step`th tick from `from`, or null where two of them meet. */
+  const words = (step: number, from: number, years: boolean) => {
+    let free = -1, year = "", meet = false;
+    const all = ticks.map(({ x, name, year: y }, i) => {
+      if (i % step !== from) return { x, text: "" };
+      const text = years && y && y !== year ? `${name} ${y}` : name, to = x + measure(text);
+      if (to > end) return { x, text: "" };
+      meet ||= x < free;
+      free = to + 8;
+      year = y;
+      return { x, text };
+    });
+    return meet ? null : all;
+  };
+  for (let step = 1; ; step++) for (const years of ticks.length > 12 ? [true] : [true, false]) {
+    const fits = Array.from({ length: step }, (_, from) => words(step, from, years)).filter((w) => w !== null);
+    // The one that comes nearest to today.
+    if (fits.length) return fits.reduce((a, b) => (b.findLastIndex((w) => w.text) > a.findLastIndex((w) => w.text) ? b : a));
+  }
 }
 
 /** A line while it is being placed. */
