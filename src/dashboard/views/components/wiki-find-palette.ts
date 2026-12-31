@@ -226,7 +226,7 @@ let slidesPainted = "";
 /** The text the rows on screen were ranked for; the query log records it
  *  beside the box's text, since the two differ inside the re-rank debounce. */
 let shownQ = "";
-/** What the server told about a page whose row does not say all, and how new its lists were then. */
+/** What the server told about a page whose row does not say all, and how new the lists were that the box knew of when it asked. */
 const cards = new Map<string, DrawnPage & { age: string }>();
 /** The page that is asked about now: the one the choice rests on. */
 let asking: { key: string; stop: AbortController } | null = null;
@@ -530,15 +530,18 @@ function asTold(on: number, page: DrawnPage, key: string): DrawnPage {
 /** What the row of a page does not say, when the choice has rested on it. One page at a time: another choice, or none, lets go of the
  *  question. A page the server does not know is asked about again the next time the panel is drawn for it. */
 function askCard(page: { wiki: string; relPath: string; key: string } | null): void {
-  const key = page?.key, age = server.lists ? listsAge(server.lists) : "";
+  const key = page?.key, age = (): string => (server.lists ? listsAge(server.lists) : "");
   if (asking && asking.key === key) return;
   asking?.stop.abort();
   asking = null;
-  if (!page || !page.wiki || !port?.everywhere() || cards.get(page.key)?.age === age) return;
+  if (!page || !page.wiki || !port?.everywhere() || cards.get(page.key)?.age === age()) return;
   const mine = (asking = { key: page.key, stop: new AbortController() }), { signal } = mine.stop;
   setTimeout(async () => {
+    // In a box just opened the first answer tells how new the lists are, and draws the panel again.
+    if (asking === mine && !server.lists && server.ctrl) asking = null;
+    if (asking !== mine) return;
+    const known = age();
     let card: DrawnPage | null = null;
-    // A question let go of before this never leaves the browser.
     try {
       const res = await fetch(`/api/wiki/find-card?${new URLSearchParams({ wiki: page.wiki, relPath: page.relPath })}`, { signal });
       if (res.ok) card = ((await res.json()) as { page: DrawnPage }).page;
@@ -549,7 +552,7 @@ function askCard(page: { wiki: string; relPath: string; key: string } | null): v
     if (asking !== mine) return;
     asking = null;
     if (!card) return;
-    cards.set(page.key, { ...card, age });
+    cards.set(page.key, { ...card, age: known });
     paintSide();
   }, FIND_ABOUT_DEBOUNCE_MS);
 }
@@ -926,8 +929,7 @@ function onTyped(): void {
 /** After `stopAsking`, with the text and the tab that are there now: ask for what is not known yet, or go on waiting for the lists. */
 function keepAsking(ask: (how: "typed" | "again") => void): void {
   server.agains = 0;
-  // A new question, as `again` starts no clock on the server.
-  if (!settled() || (server.failed && asksNames())) return ask("typed");
+  if (!settled()) return ask("typed");
   if (!server.lists || server.readSent || (asksNames() && server.namesAge !== listsAge(server.lists))) return ask("again");
   askAgainLater(false);
 }
@@ -1082,7 +1084,7 @@ const slidesComing = (): boolean => slides?.status === "pending" && hasSlides(ta
 
 /** May more rows come for what is typed, besides the slides? */
 const stillLooking = (): boolean =>
-  currentView()?.kind === "pending" || (hasNames(tab) && (anywhere() ? !!server.lists?.loading.length && !!(server.ctrl || server.again) : shownState === "loading"));
+  currentView()?.kind === "pending" || (hasNames(tab) && (anywhere() ? !!server.lists?.loading.length && !!(server.ctrl || server.again || debounce) : shownState === "loading"));
 
 /** Enter in the field: the selected row — once the rows are those of what is typed. */
 function pressEnter(newTab: boolean): void {

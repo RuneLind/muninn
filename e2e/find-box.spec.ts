@@ -753,7 +753,7 @@ async function watchNames(page: Page) {
   });
   return w;
 }
-/** Lets the clock run until the box has asked as many times as it does by itself: every answer is waited for, however slow the machine is. */
+/** Lets the clock run until the box has asked as many times as it does by itself. An answer on its way is waited for. */
 async function rounds(page: Page, w: { open: number }) {
   for (let i = 0; i < FIND_AGAIN_MAX + 2; i++) {
     await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100);
@@ -822,6 +822,27 @@ test("Enter on the search of the texts, alone in the list: not while a wiki is r
   await page.keyboard.press("Enter");
   await page.waitForTimeout(150);
   expect(page.url()).toBe(`${BASE}/traces`);
+  const stays = async () => { await page.keyboard.press("Enter"); await page.waitForTimeout(150); expect(page.url()).toBe(`${BASE}/traces`); };
+  // A «Read them again» that a letter stopped is about to be asked about, and then it is.
+  // Not in All, where the slides are waited for too.
+  await toTab(page, "pages");
+  await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("No ");
+  await page.locator("#wikiFindRead").click();
+  await field(page).focus();
+  // The clock stands still, or the letter's own delay may be over before Enter.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await page.keyboard.press("x");
+  await page.keyboard.press("Backspace");
+  await stays();
+  await page.clock.resume();
+  let go = () => {};
+  w.held = new Promise((f) => (go = f));
+  const before = w.asked.length;
+  await page.clock.runFor(200);
+  await expect.poll(() => w.asked.length).toBe(before + 1);
+  await stays();
+  w.held = null;
+  go();
   await rounds(page, w);
   await expect(page.locator("#wikiFind")).not.toContainText("Looking on the slides");
   await page.keyboard.press("Enter");
@@ -839,14 +860,26 @@ test("Enter on the search of the texts, alone in the list: not while a wiki is r
   await page.clock.runFor(400);
   await expect(page.locator(".wiki-find-names:not(.waiting)")).toContainText("Muninn does not answer.");
   await page.waitForTimeout(100);
-  const before = w.asked.length;
+  const failed = w.asked.length;
   await page.keyboard.press("Enter");
-  await expect.poll(() => w.asked.length).toBe(before + 1);
+  await expect.poll(() => w.asked.length).toBe(failed + 1);
   await page.waitForTimeout(150);
   expect(page.url()).toBe(`${BASE}/traces`);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(texts);
+});
+
+test("an empty box asks once about the page opened last", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/api/wiki/find-card?*", (r) => { asked++; return r.continue(); });
+  await page.route(NAMES, async (r) => { await new Promise((f) => setTimeout(f, 300)); await r.continue().catch(() => {}); });
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ page: { title: "Kept name", type: "note", relPath: "notes/meadow-gate.md", wiki: "box-north" } }])]);
+  await open(page, "/traces");
+  await press(page);
+  await expect(side(page).locator("h3")).not.toHaveText("Kept name");
+  await page.waitForTimeout(600);
+  expect(asked).toBe(1);
 });
 
 test("rows of other words say so in the log: words typed among muninn's own pages are not theirs", async ({ page }) => {
@@ -936,23 +969,42 @@ test("after its rounds of asking while the lists are read, a tab starts them ove
   expect(w.asked.length).toBeGreaterThan(2);
 });
 
-test("a question about names that failed is asked as a new one, a «Read them again» that got no answer says so, and one that fails while names are waited for ends the wait", async ({ page }) => {
+test("names that failed are asked for again and leave the row chosen meanwhile", async ({ page }) => {
+  const w = await watchNames(page);
+  w.fail = true;
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("p");
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  const chosen = page.locator('#wikiFind [aria-selected="true"]');
+  await expect(chosen).toHaveAttribute("href", "/plans");
+  let go = () => {};
+  Object.assign(w, { fail: false, held: new Promise<void>((f) => (go = f)) });
+  const asked = w.asked.length;
+  await page.keyboard.press("x");
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => w.asked.length).toBe(asked + 1);
+  await page.keyboard.press("ArrowDown");
+  await expect(chosen).toHaveAttribute("href", "/search?q=p");
+  go();
+  await expect(page.locator(".wiki-find-names")).not.toContainText("Muninn does not answer.");
+  await expect(chosen).toHaveAttribute("href", "/search?q=p");
+});
+
+test("a «Read them again» that got no answer says so, and one that fails while names are waited for ends the wait", async ({ page }) => {
   await page.clock.install();
   const w = await watchNames(page);
   await open(page, "/traces");
   await press(page);
   await expect(page.locator("#wikiFindRead")).toBeVisible();
   const again = async () => { await field(page).focus(); await page.keyboard.press("x"); await page.keyboard.press("Backspace"); await page.clock.runFor(200); };
-  // Without `again`, which starts no clock on the server.
   w.fail = true;
   await field(page).fill("meadow");
   await page.clock.runFor(200);
   await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
   w.fail = false;
-  w.asked.length = 0;
   await again();
   await expect(names(page)).toHaveCount(2);
-  expect(w.asked).toEqual(["all|meadow|"]);
   // The read is stopped by the letter, and what is asked after it fails.
   w.held = new Promise(() => {});
   await page.locator("#wikiFindRead").click();
