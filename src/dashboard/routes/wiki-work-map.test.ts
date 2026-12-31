@@ -523,7 +523,8 @@ describe("GET /api/wiki/theme-facts", () => {
     type Body = { map: unknown; stories?: unknown; storiesAt?: number };
     const mapOf = async (ask: ReturnType<typeof themes>) => (await (await ask.map()).json()) as Body;
 
-    test("come with the map for each theme in it, to every role: the turns or the reason, when they were written and by whom", async () => {
+    // With sign-in only an admin reaches the route (`decideZone`); this is what the handler answers when it is asked.
+    test("come with the map for each theme in it, the same whether the route is asked as admin or as user: the turns or the reason, when they were written and by whom", async () => {
       for (const role of ["admin", "user"]) {
         const { stories, storiesAt } = await mapOf(withStories(role));
         expect(stories).toEqual({ kites: { turns: [turn], at: NOW, model: "m" }, calm: { turns: [], none: "All agree.", at: NOW, model: "m" } });

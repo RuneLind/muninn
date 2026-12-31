@@ -371,8 +371,9 @@ for (const [from, to] of [[true, false], [false, true], [true, true], [false, fa
           }
           expect(status()).not.toBe("loading");
           expect(pane()).not.toContain("Loading");
-          // An older GET is the newest's only on the laptop, where it is never
-          // dropped; anywhere a slim marker is involved the newer GET decides.
+          // Only on the laptop can the older GET end the loading state, and it is
+          // dropped there too once the newer one has painted; anywhere a slim
+          // marker is involved the newer GET decides.
           if (from || to) {
             if (newer === "ok") expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
             else expect(status()).toBe("error");

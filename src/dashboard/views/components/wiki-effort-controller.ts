@@ -104,8 +104,8 @@ let effortLoadingOwner: () => boolean = () => false;
  *  the scroll as it is at paint time and focus on the same control, or on the
  *  heading of a theme's sources or story when a control there is gone, or on the
  *  page's title when that part is. `dress` puts a theme's facts into its rows,
- *  which changes their height, so the control with the focus, else the first in
- *  sight that is still there, is put back where it stood (`keepingPlace`). */
+ *  which changes their height, so the control with the focus, else the first
+ *  from the pane's edge down that still stands, is put back where it was (`keepingPlace`). */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
   const conn = document.getElementById("connBody");
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
@@ -247,19 +247,20 @@ function paintEffort(id: string, background: boolean): void {
     })
     .catch((err: Error) => {
       if (!current()) return;
-      // A background re-join that fails keeps the effort being read; the next
-      // adopt or a navigation tries again. When the panes still say loading and
-      // the navigation's GET can no longer paint, it shows the error with Retry,
-      // as a failed first load does.
+      // A background re-join that fails keeps the effort being read; every
+      // listing answer that is not stale tries again, and so does a navigation.
+      // When the panes still say loading and the navigation's GET can no longer
+      // paint, it shows the error with Retry, as a failed first load does.
       if (background && !(effortLoadingShown && !effortLoadingOwner())) return;
       writeEffortPanes(wrap, effortStatusHtml(head(), "error", err.message), conn("error"), false);
     });
 }
 
-/** A listing adopted, or a facet changed, while the effort page is open:
- *  re-join it (a page may have been renamed, a new run landed, or the hrefs
- *  carry another facet). Paint only: no navigation side effects, and nothing
- *  written when the markup is unchanged. */
+/** A listing answered, also an unchanged one, or a facet changed, while the
+ *  effort page is open: re-join it (a page may have been renamed, a new run
+ *  landed, a map that failed is asked for again, or the hrefs carry another
+ *  facet). Paint only: no navigation side effects, and nothing written when the
+ *  markup is unchanged. */
 export function refreshEffortFromListing(): void {
   const id = shownEffort();
   if (id !== null) paintEffort(id, true);

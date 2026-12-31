@@ -630,6 +630,26 @@ test("a story saved while the page is open shows, its turns are new, and its sli
   expect([shot(1) === slide, document.activeElement === slide]).toEqual([true, true]);
 });
 
+test("a theme with a story and no listed source asks for its slides, and one without either asks for nothing", async () => {
+  await newMap();
+  await open("kites");
+  expect(asked).toHaveLength(0);
+  await storySaved(turns(1));
+  expect(titles()).toEqual([]);
+  expect(asked).toHaveLength(1);
+  asked[0]!.answer(withTurns({ t1: {} }));
+  await settle();
+  expect(shot(1)?.dataset.second).toBe("60");
+});
+
+test("the slide of a turn with two sources is named after the one it is from", async () => {
+  tell([turn(1, { sources: ["sources/kite-a.md", "sources/kite-b.md"] })]);
+  await open("kites", "kite-a", "kite-b");
+  asked[0]!.answer(withTurns({ t1: { relPath: "sources/kite-b.md" } }));
+  await settle();
+  expect([shot(1)?.dataset.title, shot(1)?.getAttribute("aria-label")]).toEqual(["Kite B", "Slides from Kite B"]);
+});
+
 test("a fold the reader opened is open after a redraw, and the turns that stood open are not folded away", async () => {
   tell(turns(8));
   await open("kites", "kite-a");
@@ -704,6 +724,17 @@ test("a repaint keeps the control with the focus in place, and not the first one
     await refresh("kite-a", "kite-d", "kite-b"); // and one between them
     expect(titles()).toEqual(["Kite A", "Kite D", "Kite B"]);
     expect([topOf("Kite B"), topOf("Kite A")]).toEqual([150, -50]);
+  }));
+
+test("a control that has the focus above the pane's edge is not held: the first one in sight is", () =>
+  laidOut(async () => {
+    await open("kites", "kite-a", "kite-b");
+    source("Kite A").focus();
+    scrollTo("Kite B");
+    expect(topOf("Kite A")).toBe(-50);
+    await refresh("kite-a", "kite-d", "kite-b"); // one between them
+    expect(document.activeElement === source("Kite A")).toBe(true);
+    expect(topOf("Kite B")).toBe(50);
   }));
 
 test("when the control with the focus is gone, a repaint keeps the first one that was in sight and still stands", () =>
