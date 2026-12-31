@@ -118,8 +118,8 @@ describe("matching", () => {
     expect(order(pages, "#500")).toEqual(["a.md"]);
   });
 
-  test("the relPath matches only at a segment start", () => {
-    const pages = [pg("archive/x.md", { title: "X" }), pg("notes/myarchive.md", { title: "Y" })];
+  test("a folder matches only from its start", () => {
+    const pages = [pg("archive/x.md", { title: "X" }), pg("myarchive/y.md", { title: "Y" })];
     expect(order(pages, "archive")).toEqual(["archive/x.md"]);
   });
 
@@ -131,6 +131,40 @@ describe("matching", () => {
 
   test("an empty query answers nothing", () => {
     expect(rankFind([pg("a.md")], "   ", { now: NOW }).rows).toEqual([]);
+  });
+});
+
+describe("the file name", () => {
+  test("a page is found by any part of its file name, typed with its hyphens or without", () => {
+    const pages = [pg("plans/2026-10-01-harbour-team-rollout.mdx", { title: "Everyone gets it" }), pg("plans/other.mdx", { title: "Other" })];
+    for (const q of ["team-rollout", "rollout", "rollout team", "ROLLOUT"]) expect([q, order(pages, q)]).toEqual([q, [pages[0]!.relPath]]);
+    expect(order([pg("a/Om-Kjøring.mdx", { title: "X" })], "kjoring")).toEqual(["a/Om-Kjøring.mdx"]);
+  });
+
+  test("a number in the name is found as a word of its own, whole, and never in the date", () => {
+    const page = pg("plans/2026-10-04-review-round-22.mdx", { title: "What the audit said" });
+    for (const q of ["round 22", "22", "#22", "round-22"]) expect([q, order([page], q)]).toEqual([q, [page.relPath]]);
+    for (const q of ["2", "#2", "10", "2026", "#4"]) expect([q, order([page], q)]).toEqual([q, []]);
+    // Like the rest of the name: a tag's weight, below a number in the title.
+    expect(order([page, pg("b.mdx", { title: "Round 22" })], "22")).toEqual(["b.mdx", page.relPath]);
+    const score = (p: WikiListing, q: string) => rankFind([p], q, { now: NOW }).rows[0]!.score;
+    expect(score(page, "22")).toBe(score(page, "audit") - find.FIND_WEIGHTS.title + find.FIND_WEIGHTS.tag);
+    expect(order([pg("22/x.mdx", { title: "X" })], "22")).toEqual([]);
+  });
+
+  test("its date, its ending and its folders are not part of the name", () => {
+    const pages = [pg("deep/inner-folder/2026-10-01-harbour.mdx", { title: "Everyone gets it" })];
+    for (const q of ["10-01", "mdx", "folder"]) expect([q, order(pages, q)]).toEqual([q, []]);
+  });
+
+  test("it shares the tag weight: a name that repeats a tag adds nothing, and a title hit still wins", () => {
+    const score = (p: WikiListing) => rankFind([p], "harbour", { now: NOW }).rows[0]!.score;
+    const tagged = pg("plans/a.mdx", { title: "T", tags: ["harbour"] });
+    const both = pg("plans/the-harbour.mdx", { title: "T", tags: ["harbour"] });
+    const named = pg("plans/the-harbour.mdx", { title: "T" });
+    expect(score(both)).toBe(score(tagged));
+    expect(score(named)).toBe(score(tagged));
+    expect(order([named, pg("plans/b.mdx", { title: "Harbour" })], "harbour")).toEqual(["plans/b.mdx", named.relPath]);
   });
 });
 
@@ -766,11 +800,11 @@ describe("fix round 2: the partial band is a bounded rescue", () => {
       ...Array.from({ length: 8 }, (_, i) =>
         pg(`w${i}.md`, { title: `Wiki page ${i}`, tags: ["wiki"], description: "wiki" }),
       ),
-      pg("felles.md", { title: "Felles bucket" }),
+      pg("bucket.md", { title: "Felles bucket" }),
     ];
     const r = rankFind(pages, "felles wiki", { now: NOW });
     expect(r.rows.every((x) => x.partial)).toBe(true);
-    expect(r.rows[0]!.page.relPath).toBe("felles.md");
+    expect(r.rows[0]!.page.relPath).toBe("bucket.md");
     // The wiki-only pages outscore it; rarity, not score, put it first.
     expect(r.rows[1]!.score).toBeGreaterThan(r.rows[0]!.score);
   });
@@ -866,14 +900,14 @@ describe("the rarity pool: every filtered page, before word matching", () => {
 describe("the palette row for a partial match", () => {
   test("carries `partial m/n` and marks only the words it hit; a full row has no marker", async () => {
     const { findListHtml } = await import("./wiki-find-view.ts");
-    const pages = [pg("full.md", { title: "Alpha beta" }), pg("x/mybeta.md", { title: "Alpha gamma" })];
+    const pages = [pg("full.md", { title: "Alpha beta" }), pg("mybeta/x.md", { title: "Alpha gamma" })];
     const html = findListHtml(rankFind(pages, "alpha beta", { now: NOW }), "alpha beta", 0, (r) => r, () => undefined);
     const [full, part] = html.split('<a class="wiki-find-row').slice(1);
     expect(full).not.toContain("wiki-find-partial");
     expect(full).toContain("<mark>Alpha</mark> <mark>beta</mark>");
     expect(part).toContain('<span class="wiki-find-partial" title="Matches alpha — 1 of 2 words">partial 1/2</span>');
     expect(part).toContain("<mark>Alpha</mark> gamma");
-    // `beta` sits inside the path but scored nothing (not a segment start), so it is not marked.
-    expect(part).toContain('<span class="wiki-find-path">x/mybeta.md</span>');
+    // `beta` sits inside a folder's name but scored nothing (not its start), so it is not marked.
+    expect(part).toContain('<span class="wiki-find-path">mybeta/x.md</span>');
   });
 });

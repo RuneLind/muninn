@@ -30,10 +30,13 @@
  * `PARTIAL_BAND_MAX_FULL` full rows.
  *
  * Score, per page: each word SUMS the weights of the fields it hits (title 3,
- * series 2, tags/aliases 1.5, description 1, status_note 1, relPath 1).
+ * series 2, tags/aliases/file name 1.5, description 1, status_note 1, relPath 1).
+ * The file name is read without its date and ending, hyphens kept, so
+ * `team-rollout` and `rollout` both find `x-team-rollout.mdx`.
  * Total = text × (1 + 0.8 × near) + 0.6 × e^(−age/30). A pure-digit word
  * matches a WHOLE number outside any ISO date in the title (weight 4, so `9`
- * does not hit `2026-09-…`), the description or the status_note (1).
+ * does not hit `2026-09-…`), the description or the status_note (1), or the
+ * file name (1.5).
  *
  * Soft AND — filters stay hard, long free words do not. Every page listed
  * hits every REQUIRED word: a `#<digits>` word, and any free word shorter than
@@ -434,6 +437,12 @@ interface TextHit {
   hit: string[];
 }
 
+/** A page's file name without its date and ending. The path itself matches
+ *  only from the start of a folder or a file name (`relPathMatchesQuery`). */
+function fileNameOf(relPath: string): string {
+  return relPath.slice(relPath.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "").replace(/^\d{4}-\d{2}-\d{2}-/, "");
+}
+
 /** The text score of one page: the summed weights of the words that hit. */
 function textScore(
   p: WikiListing,
@@ -445,7 +454,8 @@ function textScore(
   const raw = seriesKeyOf(p);
   const key = foldText(raw);
   const label = foldText(seriesLabelFor(p, labels));
-  const tags = [...p.tags, ...p.aliases].map(foldText);
+  const file = foldText(fileNameOf(p.relPath));
+  const tags = [...[...p.tags, ...p.aliases].map(foldText), file];
   const desc = foldText(p.description ?? "");
   const note = foldText(p.status_note ?? "");
   const rel = foldText(p.relPath);
@@ -457,6 +467,7 @@ function textScore(
       if (titles.some((t) => hasWholeNumber(t, w))) s += FIND_WEIGHTS.titleNumber;
       if (desc && hasWholeNumber(desc, w)) s += FIND_WEIGHTS.description;
       if (note && hasWholeNumber(note, w)) s += FIND_WEIGHTS.statusNote;
+      if (hasWholeNumber(file, w)) s += FIND_WEIGHTS.tag;
     } else {
       if (titles.some((t) => t.includes(w))) s += FIND_WEIGHTS.title;
       if (key && (key.includes(w) || label.includes(w))) s += FIND_WEIGHTS.series;

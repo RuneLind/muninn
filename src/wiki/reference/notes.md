@@ -2995,7 +2995,9 @@ one direction keeping the tighter; `#tag` a tag prefix but `#<digits>` a
 REQUIRED number word (a bare `12` stays a free word); `is:retired` admits culled pages; a known key with no value yet
 (`in:`, `type:`, `#`, `age:<`) is ignored, and `<`/`>` alone counts as no value only after `age:` (a series
 keyed `<` is a real value); any other `key:` is a free word. A free word
-scores the fields it hits: title 3, series key/label 2, tags/aliases 1.5,
+scores the fields it hits: title 3, series key/label 2, tags/aliases/file name 1.5
+(the name without its date and ending, hyphens kept, so `team-rollout` and
+`rollout` both find `x-team-rollout.mdx`),
 description 1, `status_note` 1, relPath segment start 1. **Soft AND:** filters
 stay hard; long free words do not. Every listed page hits every REQUIRED word —
 a `#<digits>` word and any free word shorter than `FIND_SHORT_WORD` (3) folded
@@ -3024,8 +3026,8 @@ query": the largest partial result (4 + 10) fits under that row cap, which is
 the palette's only limit, so only full rows are ever hidden, and another word
 can drop them. A digit word matches a whole number outside any ISO date, in
 the scorer and the highlighter alike, so `9` does not hit `2026-09-…`; it
-scores in the title (4), the description and the `status_note` (1) only, never
-in tags, series or the relPath. Series groups, keys and
+scores in the title (4), the file name (1.5), the description and the
+`status_note` (1) only, never in tags, series or the folders of the relPath. Series groups, keys and
 labels are the rail's (`seriesKeyOf`, `seriesCensusKey`, `seriesHead`). Score = text × (1 + 0.8 × near) + 0.6 × e^(−age/30). The
 pool drops bookkeeping pages, attachment children and (unless `is:retired`)
 culled pages; a superseded page stays and names its successor. Rows group by
