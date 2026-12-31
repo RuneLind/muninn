@@ -334,6 +334,188 @@ test("All keeps its letters and its width, and so does the chat's source panel",
   expect(await as(p.frame({ name: "panel" })!)).toEqual(["14px", "22px", 0]);
 });
 
+/** At places from the top of the page to its end: how far a letter near the pane's top moves when the lens is switched, how far
+ *  the pane is from where it was after the way back, and where ten switches with a pixel's scroll between end. Folds are open,
+ *  and one part has a bar that stays at the top. */
+const switches = (p: Page) =>
+  p.evaluate(async () => {
+    const pane = document.getElementById("articleWrap")!;
+    for (const d of document.querySelectorAll<HTMLDetailsElement>(".wiki-article details.fold")) d.open = true;
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("beforebegin", `<div id="stays"><div style="position:sticky;top:0;text-align:center">A bar that stays</div>${"<div>A line under the bar that stays.</div>".repeat(40)}</div>`);
+    // The last screen is text alone, which is shorter in All: there the pane can't go as far down.
+    document.querySelector(".wiki-article")!.insertAdjacentHTML("beforeend", `<div>${"The path ends at the old mill by the river. ".repeat(120)}</div>`);
+    const settled = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+    const press = async () => (document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true })), settled());
+    const below = (r: Range) => r.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    const letter = () => {
+      const { top, left, width } = pane.getBoundingClientRect();
+      for (let y = top + 6; y < top + 90; y += 6) {
+        const r = document.caretRangeFromPoint(left + width / 2 - 100, y);
+        const node = r?.startContainer;
+        if (!r || node?.nodeType !== 3 || !node.parentElement!.closest(".wiki-article") || node.nodeValue === "A bar that stays" || r.startOffset >= node.nodeValue!.length) continue;
+        r.setEnd(node, r.startOffset + 1);
+        if (r.getBoundingClientRect().height && below(r) > -30 && below(r) < 100) return r;
+      }
+      return null;
+    };
+    const places: { at: number; moved: number; back: number }[] = [];
+    const max = pane.scrollHeight - pane.clientHeight;
+    for (let i = 1; i <= 40; i++) {
+      pane.scrollTop = Math.round((max * i) / 40);
+      await settled();
+      const at = pane.scrollTop;
+      const held = letter();
+      const before = held && below(held);
+      await press();
+      const end = pane.scrollTop >= pane.scrollHeight - pane.clientHeight - 1;
+      const moved = held && !end && held.getBoundingClientRect().height ? Math.round(below(held) - before!) : null;
+      await press();
+      if (moved !== null) places.push({ at, moved, back: Math.round(pane.scrollTop - at) });
+      else places.push({ at, moved: 0, back: Math.round(pane.scrollTop - at) });
+    }
+    pane.scrollTop = Math.round(max / 2);
+    const start = pane.scrollTop;
+    for (let i = 0; i < 10; i++) {
+      await press();
+      pane.scrollTop += i % 2 ? 1 : -1;
+      await settled();
+    }
+    const drift = Math.round(pane.scrollTop - start);
+    pane.scrollTop = 0;
+    await settled();
+    await press();
+    return { far: places.filter((x) => Math.abs(x.moved) > 32), notBack: places.filter((x) => Math.abs(x.back) > 1), drift, top: pane.scrollTop };
+  });
+
+for (const width of [1440, 390]) {
+  // The lines break elsewhere, so a letter can end up one line off.
+  test(`a switch of lens keeps the text you read where it is, and back again, at ${width} px`, async ({ browser }) => {
+    const p = await browser.newPage();
+    await open(p, "plans/path.mdx", width);
+    expect(await switches(p)).toEqual({ far: [], notBack: [], drift: 0, top: 0 });
+    await p.close();
+  });
+}
+
+/** A part only All shows, `lines` tall, and a text after it that both lenses show. Its first line is at the pane's top. */
+const hiddenPart = (p: Page, lines: number) =>
+  p.evaluate((lines) => {
+    const pane = document.getElementById("articleWrap")!;
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("afterend", `<div class="code-ref-group" style="display:block">${"<div>A line reference.</div>".repeat(lines)}</div><div id="next">The text after it.</div>`);
+    pane.scrollTop += document.querySelector(".code-ref-group")!.getBoundingClientRect().top - pane.getBoundingClientRect().top + 2;
+  }, lines);
+
+const press = (p: Page) => p.evaluate(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true })));
+
+for (const lines of [4, 22]) {
+  test(`when the lens hides ${lines} lines at the top, the next text on the screen stays where it is`, async ({ browser }) => {
+    const p = await browser.newPage();
+    await open(p, "plans/path.mdx", 1440, "all");
+    await hiddenPart(p, lines);
+    const next = () => p.locator("#next").evaluate((e) => e.getBoundingClientRect().top - document.getElementById("articleWrap")!.getBoundingClientRect().top);
+    const before = await next();
+    expect(before).toBeLessThan(700);
+    await press(p);
+    await expect(p.locator(".code-ref-group").first()).toBeHidden();
+    expect(Math.abs((await next()) - before)).toBeLessThanOrEqual(1);
+    // And back again, also when the reader scrolled a little in between.
+    for (const by of [1, -1, 1]) {
+      await p.locator("#articleWrap").evaluate((e, by) => void (e.scrollTop += by), by);
+      await press(p);
+    }
+    expect(Math.abs((await next()) - before)).toBeLessThanOrEqual(3);
+    await p.close();
+  });
+}
+
+test("when the lens hides all that is on the screen, the way back finds the place", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 1440, "all");
+  await hiddenPart(p, 80);
+  const place = () => p.locator("#articleWrap").evaluate((e) => e.scrollTop);
+  const before = await place();
+  await press(p);
+  await expect(p.locator(".code-ref-group").first()).toBeHidden();
+  await press(p);
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
+  await p.close();
+});
+
+test("a switch of lens in a long code block does not look at every letter", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 1440);
+  const looks = await p.evaluate(() => {
+    const pane = document.getElementById("articleWrap")!;
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("beforebegin", `<pre id="long">${"a line of forty letters, no more, no less\n".repeat(500)}</pre>`);
+    const pre = document.getElementById("long")!.getBoundingClientRect();
+    pane.scrollTop += pre.top + pre.height * 0.8;
+    let looks = 0;
+    const real = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = function () {
+      looks++;
+      return real.call(this);
+    };
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    Range.prototype.getBoundingClientRect = real;
+    return looks;
+  });
+  expect(looks).toBeGreaterThan(0);
+  expect(looks).toBeLessThan(1200);
+  await p.close();
+});
+
+test("a switch of lens holds what is at the top now, after many small scrolls", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 390);
+  const moved = await p.evaluate(async () => {
+    const pane = document.getElementById("articleWrap")!;
+    const long = "A long text that breaks its lines in other places when the letters are larger. ".repeat(12);
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("beforebegin", `<div id="long">${`<div>${long}</div>`.repeat(6)}</div>`);
+    const text = document.getElementById("long")!;
+    const press = () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    const below = (r: Range) => r.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    pane.scrollTop += text.getBoundingClientRect().top - pane.getBoundingClientRect().top + 20;
+    for (let i = 0; i < 40; i++) {
+      press();
+      pane.scrollTop += 40;
+    }
+    const { top, left, width } = pane.getBoundingClientRect();
+    const r = document.caretRangeFromPoint(left + width / 2, top + 12)!;
+    r.setEnd(r.startContainer, r.startOffset + 1);
+    const before = below(r);
+    press();
+    return Math.abs(Math.round(below(r) - before));
+  });
+  expect(moved).toBeLessThanOrEqual(62);
+  await p.close();
+});
+
+test("a switch of lens on the way to the top does not stop it there", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 1440);
+  const pane = p.locator("#articleWrap");
+  await pane.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect(p.locator(".wiki-bc-cur")).toHaveAttribute("role", "button");
+  await p.evaluate(async () => {
+    document.querySelector<HTMLElement>(".wiki-bc-cur")!.click();
+    await new Promise((done) => setTimeout(done, 120));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+  });
+  await expect.poll(() => pane.evaluate((e) => e.scrollTop)).toBe(0);
+  await p.close();
+});
+
+test("a press on the lens that is on the screen does not lose the way back", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 1440);
+  const pane = p.locator("#articleWrap");
+  await pane.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  const end = await pane.evaluate((e) => e.scrollTop);
+  for (const lens of ["all", "all", "overview"]) await p.locator(`.wiki-lens-switch button[data-lens="${lens}"]`).click();
+  expect(Math.abs((await pane.evaluate((e) => e.scrollTop)) - end)).toBeLessThanOrEqual(1);
+  await p.close();
+});
+
 const exported = (out: string, lens: string) =>
   new Promise<number | null>((done) => {
     spawn("bun", ["scripts/wiki-export-html.ts", WIKI, "plans/path.mdx", out, "--base", BASE, "--lens", lens], { cwd: REPO_ROOT, stdio: "ignore" }).on("exit", done);

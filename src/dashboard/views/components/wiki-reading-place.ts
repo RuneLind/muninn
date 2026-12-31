@@ -72,6 +72,105 @@ export function keepingText(wrap: HTMLElement, paint: () => void): void {
   if (by && performance.now() > goingUntil) wrap.scrollTop += by;
 }
 
+/** Something drawn in the article, and how far below the pane's top it stands. */
+interface Held {
+  part: Element | Range;
+  at: number;
+  /** `at` when it was first held. */
+  first: number;
+}
+
+/** What the last switch of lens held, and where it left the pane. */
+let lastHeld: (Held & { article: Element; scroll: number }) | null = null;
+
+function drawn(part: Element | Range): boolean {
+  const { width, height } = part.getBoundingClientRect();
+  return width > 0 || height > 0;
+}
+
+/** The first letter of `el`'s own text on the line at `y`. */
+function letterAt(el: Element, y: number): Range | null {
+  const range = el.ownerDocument.createRange();
+  const reaches = () => {
+    const { top, bottom } = range.getBoundingClientRect();
+    return top <= y && bottom > y;
+  };
+  for (const node of el.childNodes) {
+    if (node.nodeType !== 3) continue;
+    range.selectNodeContents(node);
+    if (!reaches()) continue;
+    // By halves: a code block can be one text of 20,000 letters.
+    let from = 0;
+    let to = node.nodeValue!.length - 1;
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      range.setStart(node, from);
+      range.setEnd(node, mid + 1);
+      if (range.getBoundingClientRect().bottom > y) to = mid;
+      else from = mid + 1;
+    }
+    range.setStart(node, from);
+    range.setEnd(node, from + 1);
+    if (reaches()) return range;
+  }
+  return null;
+}
+
+/** Whether `el` stays put when the pane scrolls. */
+function staysPut(el: Element, article: Element): boolean {
+  for (let at: Element | null = el; at && at !== article; at = at.parentElement) {
+    if (/sticky|fixed/.test(getComputedStyle(at).position)) return true;
+  }
+  return false;
+}
+
+/** The letters and pictures on the screen from the pane's top and down: the other lens may hide the first. */
+function partsOnScreen(wrap: HTMLElement, article: Element): Held[] {
+  const pane = wrap.getBoundingClientRect();
+  const x = pane.left + pane.width / 2;
+  const parts: Held[] = [];
+  for (let y = pane.top + 4; y < pane.bottom; y += 12) {
+    // Also under a menu or the list of pages, which can lie over the text.
+    const el = article.ownerDocument.elementsFromPoint(x, y).find((e) => article.contains(e));
+    if (!el || staysPut(el, article)) continue;
+    const part = letterAt(el, y) ?? (el.childElementCount || el.textContent?.trim() ? null : el);
+    if (!part) continue;
+    const at = part.getBoundingClientRect().top - pane.top;
+    parts.push({ part, at, first: at });
+  }
+  return parts;
+}
+
+/** Run `paint`, which shows the page in another lens, and keep what stands at the
+ *  pane's top where it is. The lenses differ in width and in the size of the letters,
+ *  so no browser does. A switch back holds the same letter, so the place never drifts. */
+export function switchingLens(wrap: HTMLElement, paint: () => void): void {
+  const article = articleIn(wrap);
+  const last = lastHeld && lastHeld.article === article ? lastHeld : null;
+  const unmoved = last !== null && wrap.scrollTop === last.scroll;
+  if (!article || (wrap.scrollTop === 0 && !unmoved)) {
+    lastHeld = null;
+    paint();
+    return;
+  }
+  const parts = partsOnScreen(wrap, article);
+  const below = (part: Element | Range) => part.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
+  if (last) {
+    // From where it was meant to stand: the pane rounds to whole pixels, which adds up,
+    // and at the page's end it could not go far enough.
+    const at = last.at - (wrap.scrollTop - last.scroll);
+    const near = drawn(last.part) && Math.abs(at - last.first) < 60 && Math.abs(below(last.part) - at) < 2;
+    if (unmoved || near) parts.unshift({ ...last, at });
+  }
+  paint();
+  const held = parts.find(({ part }) => drawn(part));
+  const by = held ? below(held.part) - held.at : 0;
+  if (by && performance.now() > goingUntil) wrap.scrollTop += by;
+  // With nothing in common on the screen, the way back still finds the place.
+  const keep = held ?? parts[0];
+  lastHeld = keep ? { ...keep, article, scroll: wrap.scrollTop } : null;
+}
+
 /** The place on the page shown in `wrap`; null when it shows no article
  *  (an explainer, an Ask answer, the start page). */
 export function snapshotReadingPlace(wrap: Element, relPath: string, hash: string | null): ReadingPlace | null {
