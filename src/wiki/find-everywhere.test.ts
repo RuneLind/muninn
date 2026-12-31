@@ -12,7 +12,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { buildWikiIndex, type WikiIndex } from "./store.ts";
+import { buildWikiIndex, getWikiIndex, type WikiIndex } from "./store.ts";
 import {
   FIND_EVERYWHERE_LIMIT_DEFAULT,
   FIND_EVERYWHERE_LIMIT_MAX,
@@ -501,6 +501,19 @@ describe("GET /api/wiki/find-everywhere", () => {
     expect(body.results.map((r) => `${r.wiki}:${r.relPath}`)).toEqual(["w:p.md"]);
     const short = (await (await app.request("/api/wiki/find-everywhere?q=p")).json()) as { results: unknown[] };
     expect(short.results).toEqual([]);
+  });
+
+  test("`lists=last` takes a wiki's list as it was last read, and reads only one that has none", async () => {
+    const a = await wiki({ "p.md": page("Palette") }), b = await wiki({ "q.md": page("Palette two") });
+    await getWikiIndex({ root: a.root });
+    const read: string[] = [];
+    const base = deps([{ name: "a", root: a.root, index: a.index }, { name: "b", root: b.root, index: b.index }], { sessions: null });
+    __setFindEverywhereDepsForTest({ ...base, index: async (root) => { read.push(root === a.root ? "a" : "b"); return base.index(root); } });
+    const app = new Hono();
+    registerWikiFindEverywhereRoute(app, config);
+    const found = async (query: string) => ((await (await app.request(`/api/wiki/find-everywhere?q=palette${query}`)).json()) as { results: { wiki: string }[] }).results.map((r) => r.wiki).sort();
+    expect([await found("&lists=last"), read.splice(0)]).toEqual([["a", "b"], ["b"]]);
+    expect([await found(""), read.sort()]).toEqual([["a", "b"], ["a", "b"]]);
   });
 
   for (const mode of ["off", "authenticating"] as const) {

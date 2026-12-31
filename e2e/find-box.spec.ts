@@ -188,6 +188,34 @@ test("Escape before the code has come gives the focus and the text back, and the
   await expect(field(page)).toHaveValue("");
 });
 
+/** A key of a composition: Safari says 229 and no `isComposing`. */
+const composed = (page: Page, key: string) => page.evaluate((key) => {
+  const n = document.getElementById("wikiFindInput")!;
+  n.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true }));
+  n.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode: 229, bubbles: true, cancelable: true } as KeyboardEventInit));
+}, key);
+
+test("before the code has come: one more letter takes an Enter back, and a composition's Enter and Escape are not the box's", async ({ page }) => {
+  await open(page, "/traces");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/find-box.js", async (r) => { await held; await r.continue(); });
+  await press(page);
+  await page.keyboard.type("orc");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("h");
+  await composed(page, "Enter");
+  await composed(page, "Escape");
+  await expect(field(page)).toHaveValue("orch");
+  release();
+  await expect(names(page)).toHaveCount(1);
+  // The box's own half of the same.
+  await composed(page, "Enter");
+  await composed(page, "Escape");
+  await expect(names(page)).toHaveCount(1);
+  expect(page.url()).toBe(`${BASE}/traces`);
+});
+
 test("code that does not come: the box says so, a key comes to muninn's own pages, and Enter tries again with what is typed", async ({ page }) => {
   await open(page, "/traces");
   await page.route("**/find-box.js", (r) => r.abort());
@@ -208,6 +236,31 @@ test("code that does not come: the box says so, a key comes to muninn's own page
   await page.unroute("**/find-box.js");
   await page.keyboard.press("Enter");
   await expect(title(page)).toHaveText("Orchard count");
+});
+
+test("an Enter that waits is taken back by a letter, also when that letter goes again, and by Escape", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const { letGo, asked } = await holdNames(page);
+  await field(page).fill("orchard");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("s");
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => asked.length).toBeGreaterThan(1);
+  await expect.poll(() => asked.at(-1)).toBe("orchard");
+  letGo();
+  await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(1);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  await field(page).fill("meadow");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => asked.at(-1)).toBe("meadow");
+  await page.keyboard.press("Escape");
+  letGo();
+  await expect(box(page)).toHaveCount(0);
+  await press(page);
+  await expect(field(page)).toHaveValue("");
+  expect(page.url()).toBe(`${BASE}/traces`);
 });
 
 /** Holds back each answer about names until `letGo`. */
@@ -266,6 +319,8 @@ test("one of muninn's own pages opens at once, also by its Norwegian name, and i
   await open(page, "/chat", "box-south");
   const { asked } = await holdNames(page);
   await press(page);
+  // Before the code has come, what is typed is asked for as the box is handed over.
+  await expect.poll(() => page.evaluate(() => !!window.__find?.code)).toBe(true);
   await field(page).fill("lysb");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${BASE}/search/slides`);
@@ -467,6 +522,23 @@ test("it stays shut while a window without a role lies above it, and Graph's sid
   await page.evaluate(() => document.querySelector(".detail-panel")?.classList.add("open"));
   await press(page);
   await expect(field(page)).toBeFocused();
+});
+
+test("a page that is left takes the box with it, before the code has come and after", async ({ page }) => {
+  // Chromium does not keep a page here, so the test says what the browser says to one it keeps.
+  const leave = () => page.evaluate(() => void window.dispatchEvent(new Event("pagehide")));
+  await open(page, "/plans");
+  await page.route("**/find-box.js", (r) => r.abort());
+  await press(page);
+  await expect(field(page)).toBeFocused();
+  await leave();
+  await expect(box(page)).toHaveCount(0);
+  await page.unroute("**/find-box.js");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  await leave();
+  await expect(box(page)).toHaveCount(0);
 });
 
 test("Back comes to the page without the box", async ({ page }) => {

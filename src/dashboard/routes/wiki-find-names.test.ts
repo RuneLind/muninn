@@ -6,6 +6,7 @@ import { testTempDir } from "../../test/temp-dir.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { getWikiIndex } from "../../wiki/store.ts";
 import type { FindNamesResponse } from "../views/components/wiki-find.ts";
+import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
 import { FIND_NAMES_PATH, __setFindNamesRefresherForTest, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
 
 afterEach(() => {
@@ -79,4 +80,21 @@ test("a wiki whose folder is gone is named, and the others answer; an answer is 
   expect([rows(r).length > 5, r.lists.missing, r.lists.loading]).toEqual([true, ["gone"], []]);
   const res = await app.request(`${FIND_NAMES_PATH}?q=harbour`, { headers: { "Accept-Encoding": "gzip" } });
   expect([res.headers.get("Cache-Control"), res.headers.get("Content-Encoding")]).toEqual(["no-store", "gzip"]);
+});
+
+test("a wiki that is not read in time is named as loading, not as missing, and its pages come in a later answer", async () => {
+  const slow = await wiki("slow", Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`p/harbour-${i}.md`, `title: Harbour number ${i}`])));
+  const { get } = serve([slow]);
+  const real = globalThis.setTimeout;
+  // The bound runs out at once.
+  globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => real(f, ms === INDEX_TIMEOUT_MS ? 0 : ms, ...rest)) as typeof setTimeout;
+  try {
+    const first = await get("q=harbour");
+    expect([rows(first), first.lists]).toEqual([[], { at: null, reading: false, loading: ["slow"], missing: [] }]);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  await getWikiIndex({ root: slow.root });
+  const later = await get("q=harbour&again=1");
+  expect([rows(later).length > 5, later.lists.loading]).toEqual([true, []]);
 });

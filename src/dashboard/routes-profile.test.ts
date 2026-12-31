@@ -132,6 +132,13 @@ describe("MUNINN_PROFILE=nais route surface", () => {
     expect(registeredPaths(build("default")).has(path)).toBe(true);
   });
 
+  test("the find box of the other pages is off the pod: its code and its names", async () => {
+    for (const path of ["/find-box.js", "/api/wiki/find-names"]) {
+      expect([path, await status(build("nais"), path)]).toEqual([path, 404]);
+      expect(registeredPaths(build("default")).has(path)).toBe(true);
+    }
+  });
+
   test("the same paths are REGISTERED on the default profile", () => {
     // The other half of the pin: a 404 above has to mean "dropped", not "that
     // path never existed" — a typo'd path would make the whole suite vacuous.
