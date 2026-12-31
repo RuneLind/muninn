@@ -559,6 +559,8 @@ export const E2E_PORTS = {
   // The map of a wiki's pages, and an instance whose first wiki has none.
   "wiki-page-map": 3521,
   "wiki-page-map/bare": 3522,
+  // The header where the first wiki has a map.
+  "site-nav/map": 3523,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;
