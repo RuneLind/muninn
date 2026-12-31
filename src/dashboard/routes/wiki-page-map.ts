@@ -13,7 +13,8 @@
  * both GETs answer from the index as it was last read, however old, and it is
  * read again when the questions have stopped (`src/wiki/list-refresh.ts`). They
  * wait for a reading only when there is no index, or once for each version of
- * the file when the index is older and lacks a page the map has.
+ * the file when the index is older and lacks a page the map has, and never
+ * longer than `INDEX_TIMEOUT_MS`.
  *
  * In the `wiki` route group, so a nais pod has none.
  */
@@ -27,6 +28,7 @@ import { getLog } from "../../logging.ts";
 import { loggedError } from "../../observability/logged-error.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
 import { savedVideo } from "../../today/saves.ts";
+import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
 import { createListRefresher, type ListRefresher } from "../../wiki/list-refresh.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -65,19 +67,22 @@ export interface PageMapRouteDeps {
   /** How long the questions must have stopped before a wiki is read again. */
   pauseMs?: number;
   append?: (line: PageMapOpenedLine) => Promise<void>;
+  readMapFile?: typeof readFileState;
 }
 
 /** A TEST MUST pass `framesRoot` and `append`: the defaults are under the home folder. */
 export function registerWikiPageMapRoutes(
   app: Hono,
   config: Pick<Config, "profile">,
-  { framesRoot = framesRootDir(), now = Date.now, pauseMs, append = appendPageMapOpened }: PageMapRouteDeps = {},
+  { framesRoot = framesRootDir(), now = Date.now, pauseMs, append = appendPageMapOpened, readMapFile = readFileState }: PageMapRouteDeps = {},
 ): void {
   const tools = wikiToolsRegistered(config.profile ?? resolveServingProfile());
   const stored = new Map<string, StoredMap>();
   const kept = new Map<string, KeptAnswer>();
-  /** The one reading each version of a file may ask for. */
-  const readings = new Map<string, { version: string; done: Promise<unknown> }>();
+  /** The one wait each version of a file may ask for. */
+  const waits = new Map<string, { version: string; done: Promise<void> }>();
+  /** The wait for a wiki with no index, until its reading has ended. */
+  const firstWaits = new Map<string, Promise<void>>();
   const refreshers = new Map<string, ListRefresher>();
 
   const wikiOf = (wiki: string | undefined) => {
@@ -101,7 +106,7 @@ export function registerWikiPageMapRoutes(
     refresher.asked();
   };
 
-  /** The map of a wiki; null without a file. A file that did not change is not read again. */
+  /** The map of a wiki; null without a file. A file that was read and did not change is not read again. */
   const readMap = async (root: string): Promise<StoredMap | null> => {
     const file = path.join(root, PAGE_MAP_FILE);
     // The stat goes first, so a file that changes in between is read again next time.
@@ -111,26 +116,44 @@ export function registerWikiPageMapRoutes(
     const version = [st.mtimeMs, st.ctimeMs, st.size, st.ino].join(" ");
     const last = stored.get(root);
     if (last?.version === version) return last;
-    const read = await readFileState(file);
+    const read = await readMapFile(file);
     if (read.kind === "missing") return null;
     const map = read.kind === "text" ? parsePageMap(read.text) : null;
     if (!map) log.warn("The page map at {path} cannot be read", { path: file });
     const found = { version, mtimeMs: st.mtimeMs, map };
-    stored.set(root, found);
+    if (read.kind === "text") stored.set(root, found);
     return found;
   };
 
+  /** Reads a wiki. Ends when that has ended, or when the time is out. It gives no
+   *  index, since the promise is kept and would hold the whole list in memory. */
+  const readAndWait = (root: string, refresh: boolean, ended?: () => void): Promise<void> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, INDEX_TIMEOUT_MS);
+      void getWikiIndex({ root, refresh })
+        .catch((err) => log.warn(refresh ? "The wiki at {path} could not be read again, and its old list is kept: {error}" : "The wiki at {path} could not be read: {error}", { path: root, error: loggedError(err) }))
+        .then(() => {
+          clearTimeout(timer);
+          ended?.();
+          resolve();
+        });
+    });
+
   const indexFor = async (root: string, { version, mtimeMs }: StoredMap, map: PageMap): Promise<WikiIndex | null> => {
     const last = lastWikiIndex(root);
-    if (!last) return getWikiIndex({ root });
-    let reading = readings.get(root);
-    if (reading?.version !== version) {
-      if (last.scannedAt >= mtimeMs || !missesPages(map, last)) return last;
-      const done = getWikiIndex({ root, refresh: true }).catch((err) => log.warn("The wiki at {path} could not be read again, and its old list is kept: {error}", { path: root, error: loggedError(err) }));
-      reading = { version, done };
-      readings.set(root, reading);
+    if (!last) {
+      const first = firstWaits.get(root) ?? readAndWait(root, false, () => firstWaits.delete(root));
+      firstWaits.set(root, first);
+      await first;
+      return lastWikiIndex(root);
     }
-    await reading.done;
+    let wait = waits.get(root);
+    if (wait?.version !== version) {
+      if (last.scannedAt >= mtimeMs || !missesPages(map, last)) return last;
+      wait = { version, done: readAndWait(root, true) };
+      waits.set(root, wait);
+    }
+    await wait.done;
     return lastWikiIndex(root) ?? last;
   };
 
@@ -142,7 +165,7 @@ export function registerWikiPageMapRoutes(
     if (!file) return c.json({ error: "This wiki has no map." }, 404);
     if (!file.map) return c.json({ error: "The map of this wiki cannot be read." }, 503);
     asked(wiki.root);
-    const index = await indexFor(wiki.root, file, file.map).catch((err) => void log.warn("The wiki at {path} could not be read: {error}", { path: wiki.root, error: loggedError(err) }));
+    const index = await indexFor(wiki.root, file, file.map);
     if (!index) return c.json({ error: "The pages of this wiki cannot be read." }, 503);
     return { ...wiki, map: file.map, version: file.version, index };
   };
