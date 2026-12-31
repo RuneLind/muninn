@@ -76,6 +76,8 @@ export function keepingText(wrap: HTMLElement, paint: () => void): void {
 interface Held {
   part: Element | Range;
   at: number;
+  /** `at` when it was first held. */
+  first: number;
 }
 
 /** What the last switch of lens held, and where it left the pane. */
@@ -133,9 +135,8 @@ function partsOnScreen(wrap: HTMLElement, article: Element): Held[] {
     if (!el || staysPut(el, article)) continue;
     const part = letterAt(el, y) ?? (el.childElementCount || el.textContent?.trim() ? null : el);
     if (!part) continue;
-    const { top, bottom } = part.getBoundingClientRect();
-    parts.push({ part, at: top - pane.top });
-    y = Math.max(y, bottom - 12);
+    const at = part.getBoundingClientRect().top - pane.top;
+    parts.push({ part, at, first: at });
   }
   return parts;
 }
@@ -158,8 +159,8 @@ export function switchingLens(wrap: HTMLElement, paint: () => void): void {
     // From where it was meant to stand: the pane rounds to whole pixels, which adds up,
     // and at the page's end it could not go far enough.
     const at = last.at - (wrap.scrollTop - last.scroll);
-    const near = drawn(last.part) && Math.abs(at) < 60 && Math.abs(below(last.part) - at) < 2;
-    if (unmoved || near) parts.unshift({ part: last.part, at });
+    const near = drawn(last.part) && Math.abs(at - last.first) < 60 && Math.abs(below(last.part) - at) < 2;
+    if (unmoved || near) parts.unshift({ ...last, at });
   }
   paint();
   const held = parts.find(({ part }) => drawn(part));

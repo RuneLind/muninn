@@ -418,6 +418,12 @@ for (const lines of [4, 22]) {
     await press(p);
     await expect(p.locator(".code-ref-group").first()).toBeHidden();
     expect(Math.abs((await next()) - before)).toBeLessThanOrEqual(1);
+    // And back again, also when the reader scrolled a little in between.
+    for (const by of [1, -1, 1]) {
+      await p.locator("#articleWrap").evaluate((e, by) => void (e.scrollTop += by), by);
+      await press(p);
+    }
+    expect(Math.abs((await next()) - before)).toBeLessThanOrEqual(3);
     await p.close();
   });
 }
@@ -454,7 +460,33 @@ test("a switch of lens in a long code block does not look at every letter", asyn
     return looks;
   });
   expect(looks).toBeGreaterThan(0);
-  expect(looks).toBeLessThan(1500);
+  expect(looks).toBeLessThan(1200);
+  await p.close();
+});
+
+test("a switch of lens holds what is at the top now, after many small scrolls", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 390);
+  const moved = await p.evaluate(async () => {
+    const pane = document.getElementById("articleWrap")!;
+    const long = "A long text that breaks its lines in other places when the letters are larger. ".repeat(12);
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("beforebegin", `<div id="long">${`<div>${long}</div>`.repeat(6)}</div>`);
+    const text = document.getElementById("long")!;
+    const press = () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    const below = (r: Range) => r.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    pane.scrollTop += text.getBoundingClientRect().top - pane.getBoundingClientRect().top + 20;
+    for (let i = 0; i < 40; i++) {
+      press();
+      pane.scrollTop += 40;
+    }
+    const { top, left, width } = pane.getBoundingClientRect();
+    const r = document.caretRangeFromPoint(left + width / 2, top + 12)!;
+    r.setEnd(r.startContainer, r.startOffset + 1);
+    const before = below(r);
+    press();
+    return Math.abs(Math.round(below(r) - before));
+  });
+  expect(moved).toBeLessThanOrEqual(62);
   await p.close();
 });
 
