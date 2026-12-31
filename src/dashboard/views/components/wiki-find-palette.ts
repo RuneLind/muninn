@@ -229,23 +229,32 @@ function indexOfIdentity(id: string | null): number {
   return -1;
 }
 
-/** The selected row's identity, and the focused row's, before a repaint. */
-function captureRows(): { active: string | null; focused: string | null } {
-  const f = document.activeElement as HTMLElement | null;
-  const focusedIdx = f?.closest?.(`#${FIND_LIST_ID}`) && f.hasAttribute("data-find-row") ? Number(f.getAttribute("data-find-row")) : -1;
-  return { active: rowIdentity(active), focused: focusedIdx >= 0 ? rowIdentity(focusedIdx) : null };
+/** What has the focus before a repaint, when that is a row or a series chip: a repaint makes both anew. */
+type Focused = { row: string | null } | { chip: string } | null;
+
+function focused(): Focused {
+  const f = document.activeElement;
+  if (!f?.closest(`#${FIND_ID}`)) return null;
+  const chip = f.getAttribute("data-find-chip");
+  if (chip !== null) return { chip };
+  return f.hasAttribute("data-find-row") ? { row: rowIdentity(Number(f.getAttribute("data-find-row"))) } : null;
 }
 
-/** After a repaint: the same row stays selected, and a row that had focus
- *  gets it back — or the input does, never `<body>`. */
-function restoreRows(kept: { active: string | null; focused: string | null }, hadRowFocus: boolean): void {
-  const a = indexOfIdentity(kept.active);
+/** After a repaint: the same row or chip has the focus again, or the field has, never `<body>`: no key
+ *  pressed there comes to the palette, so neither Escape nor ⌘K would close it. */
+function refocus(was: Focused): void {
+  if (!was) return;
+  const el = "chip" in was
+    ? [...document.querySelectorAll<HTMLElement>(`#${FIND_CHIPS_ID} [data-find-chip]`)].find((c) => c.getAttribute("data-find-chip") === was.chip)
+    : document.getElementById(findRowId(indexOfIdentity(was.row)));
+  (el ?? input())?.focus({ preventScroll: true });
+}
+
+/** After a repaint: the same row stays selected. */
+function reselect(was: string | null): void {
+  const a = indexOfIdentity(was);
   active = a >= 0 ? a : active < rowCount() ? active : 0;
   syncActive(false);
-  if (!hadRowFocus) return;
-  const f = indexOfIdentity(kept.focused);
-  const el = f >= 0 ? document.getElementById(findRowId(f)) : null;
-  (el ?? input())?.focus({ preventScroll: true });
 }
 
 function render(keep = false): void {
@@ -254,8 +263,8 @@ function render(keep = false): void {
   const list = document.getElementById(FIND_LIST_ID);
   const chips = document.getElementById(FIND_CHIPS_ID);
   if (!box || !list || !chips) return;
-  const kept = keep ? captureRows() : null;
-  const hadRowFocus = !!kept && kept.focused !== null;
+  const hadFocus = focused();
+  const selected = keep ? rowIdentity(active) : null;
   const query = box.value;
   own = ownPagesFor(query, port.ownPages());
   const href = (p: DrawnRow["page"]) => port!.hrefFor(p.wiki ?? port!.selfWiki(), p.relPath);
@@ -299,8 +308,9 @@ function render(keep = false): void {
     `<div class="wiki-find-names${settled() ? "" : " waiting"}">${localHtml}</div>` +
     `<div id="${FIND_EVERY_ID}" lang="en">${everyHtml(view)}</div>`;
   addLocalReasons(view);
-  if (kept) restoreRows(kept, hadRowFocus);
+  if (keep) reselect(selected);
   else syncActive();
+  refocus(hadFocus);
 }
 
 function everyHtml(view: FindEverywhereView | null): string {
@@ -347,15 +357,16 @@ function addLocalReasons(view: FindEverywhereView | null): void {
 function paintEverywhere(): void {
   const box = document.getElementById(FIND_EVERY_ID);
   if (!port || !box) return;
-  const kept = captureRows();
-  const hadRowFocus = kept.focused !== null;
+  const hadFocus = focused();
+  const selected = rowIdentity(active);
   const view = currentView();
   everyShown = shownRows(view);
   box.innerHTML = everyHtml(view);
   addLocalReasons(view);
   // The selection follows its row, aria-activedescendant follows the
   // selection, and a focused row keeps focus — no scroll on the way.
-  restoreRows(kept, hadRowFocus);
+  reselect(selected);
+  refocus(hadFocus);
 }
 
 function cancelEverywhere(): void {
@@ -781,7 +792,10 @@ function onRootClick(e: MouseEvent): void {
     return;
   }
   if (t.closest("[data-find-close]")) return closeFind(true);
-  if (t.closest(`#${FIND_READ_ID}`)) return void askNames("read");
+  if (t.closest(`#${FIND_READ_ID}`)) {
+    input()?.focus();
+    return void askNames("read");
+  }
   const row = t.closest<HTMLElement>("[data-find-row]");
   if (row) {
     // A modifier click is the link's own; a plain one opens in place without

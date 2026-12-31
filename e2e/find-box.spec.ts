@@ -336,6 +336,61 @@ test("while the server reads the wikis the box asks again by itself, keeps the c
   expect(asked).toEqual(["typed", ...Array(FIND_AGAIN_MAX).fill("again")]);
 });
 
+const inBox = (page: Page) => page.evaluate(() => { const n = document.activeElement!; return n.closest("#wikiFind") ? n.getAttribute("data-find-chip") ?? n.getAttribute("data-relpath") ?? n.id : n.tagName; });
+
+test("rows that come by themselves leave the focus on the filter it was on, and in the field when that is gone", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "/traces");
+  let chips = [{ token: "series:a", label: "A", count: 2 }, { token: "series:b", label: "B", count: 2 }];
+  await page.route(NAMES, async (r) => {
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, chips, lists: { ...body.lists, reading: true } } });
+  });
+  const again = async (ms: number) => { const answer = page.waitForResponse(/again=1/); await page.clock.runFor(ms); await answer; };
+  await press(page);
+  await field(page).fill("harbour");
+  await page.clock.runFor(200);
+  await page.locator('[data-find-chip="series:b"]').focus();
+  chips = chips.slice(1);
+  await again(FIND_AGAIN_FIRST_MS + 100);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(1);
+  expect(await inBox(page)).toBe("series:b");
+  chips = [];
+  await again(FIND_AGAIN_MS + 100);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(0);
+  expect(await inBox(page)).toBe("wikiFindInput");
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+});
+
+test("the answer comes while a row for the letters before has the focus: the row keeps it, or the field gets it", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveCount(2);
+  const { letGo, asked } = await holdNames(page);
+  for (const [text, count, at] of [["harbou", 2, "plans/harbour.mdx"], ["orchard", 1, "wikiFindInput"]] as const) {
+    await field(page).fill(text);
+    await names(page).first().focus();
+    await expect.poll(() => asked.at(-1)).toBe(text);
+    letGo();
+    await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(count);
+    expect([text, await inBox(page)]).toEqual([text, at]);
+  }
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+});
+
+test("after a click on «Read them again» one can go on typing", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orc");
+  await expect(names(page)).toHaveCount(1);
+  await page.locator("#wikiFindRead").click();
+  await page.keyboard.type("h");
+  await expect(field(page)).toHaveValue("orch");
+});
+
 test("a wiki that is read for the first time: the box says so, drops an Enter, and the rows come by themselves", async ({ page }) => {
   await open(page, "/traces");
   let loading = true;
