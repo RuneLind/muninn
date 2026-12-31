@@ -1387,10 +1387,9 @@ const chatScript = (plain: boolean) => `
       else returnToBox(send);
       return;
     }
-    // The server said no, before it stored anything.
-    var refused = !!sendRes && !sendRes.ok && (sendRes.status < 500 || (sendRes.status === 503 && !!errBody && !!errBody.error));
     // An ordinary message: back in the box of its own thread, unless the server has it.
     if (!(send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
+      var refused = sendRes && (sendRes.status < 500 || (sendRes.status === 503 && errBody && errBody.error));
       var arrived = refused ? false : await hasArrived(send);
       if (arrived) {
         if (activeThreadId === send.threadId) catchUpThread();
@@ -1398,7 +1397,7 @@ const chatScript = (plain: boolean) => `
       }
       var said = errBody && errBody.error && refused ? notSentBecause(errBody)
         : refused || (arrived === false && sendRes && sendRes.status === 500) ? ${say("notSent")} : ${say("perhapsNotSent")};
-      if (activeThreadId === send.threadId) sayUnsent(send, said, refused);
+      if (activeThreadId === send.threadId) sayUnsent(send, said);
       else {
         send.error = said;
         send.errorLang = document.documentElement.lang;
@@ -1431,7 +1430,7 @@ const chatScript = (plain: boolean) => `
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
-      if (activeThreadId === send.threadId) sayUnsent(send, refusal, refused);
+      if (activeThreadId === send.threadId) sayUnsent(send, refusal);
     }
   }
 
@@ -1636,12 +1635,13 @@ const chatScript = (plain: boolean) => `
   var noticedSends = [];
   /**
    * A Discuss message, and a \`> …\` to a peer, is stored under another id than the page gave it: nothing tells
-   * the page that such a one has come. Unless the server refused it, it is said once and not kept.
+   * the page that such a one has come, so it is said once and not kept. Nor is a refusal kept there: a browser
+   * can send a request twice by itself, and the second can be refused after the first was stored.
    */
-  function sayUnsent(send, said, refused) {
+  function sayUnsent(send, said) {
     var thread = findThread(send.threadId);
     var toPeer = thread && thread.name && thread.name.indexOf('peer:') === 0 && send.text.trim().charAt(0) === '>';
-    if (!refused && (send.wiki || toPeer)) { showChatTransientError(said); return; }
+    if (send.wiki || toPeer) { showChatTransientError(said); return; }
     noticedSends.push({ messageId: send.messageId, threadId: send.threadId, said: said });
     showUnsentNotice();
   }

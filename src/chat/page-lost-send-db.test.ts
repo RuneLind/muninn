@@ -463,9 +463,9 @@ describe("the notice that the thread could not be read takes the place of an uns
 });
 
 describe("which notice is kept when the thread is selected again", () => {
+  const chatThread = () => plainThread("here");
   const peerThread = () => plainThread("peer:lab/ada");
-  const busy = () => Response.json({ error: "A turn is running." }, { status: 409 });
-  const noPeer = () => Response.json({ error: "no such peer" }, { status: 503 });
+  const no = (status: number, error: string) => () => Response.json({ error }, { status });
   async function lost(thread: () => Promise<{ id: string }>, text: string, answer: () => Response, notice: string) {
     const t = await thread();
     const page = await openThread(t.id, { ...SKIP, answer: (c) => (isSend(c) ? answer() : undefined) });
@@ -482,12 +482,11 @@ describe("which notice is kept when the thread is selected again", () => {
     return state(page).notice;
   }
 
-  // The server refused it, so it is unsent; or the page knows its id, and sees it come.
+  // The message has the id the page gave it: the page sees it when it comes.
   for (const [what, thread, text, answer, notice] of [
-    ["a page's Discuss thread refused it", wikiThread, "Hello?", busy, "A turn is running."],
-    ["a message to a peer was refused", peerThread, "> ada Hello?", noPeer, "The message was not sent: no such peer."],
-    ["no answer to another message in a peer's thread", peerThread, "Hello?", cut, PERHAPS],
-    ["no answer to a quote in a chat thread", () => plainThread("here"), "> Hello?", cut, PERHAPS],
+    ["a message in a chat thread was refused", chatThread, "Hello?", no(404, "no such bot"), NO_BOT],
+    ["no answer to a quote in a chat thread", chatThread, "> Hello?", cut, PERHAPS],
+    ["no answer to a message to the bot in a peer's thread", peerThread, "Hello?", cut, PERHAPS],
   ] as const) {
     test(`${what}: kept`, async () => {
       const { t, page } = await lost(thread, text, answer, notice);
@@ -495,17 +494,27 @@ describe("which notice is kept when the thread is selected again", () => {
     });
   }
 
-  // Its row has another id than the page gave it, so nothing tells the page that it has come.
-  test("no answer in a page's Discuss thread, which had it: not kept", async () => {
-    const { t, page } = await lost(wikiThread, "Hello?", cut, "The message was not sent: the server did not answer.");
-    await (await startTurn("wiki", t.id, "Hello?")).end("The answer.");
-    await until("live", () => page.bubbles().length === 2);
-    expect(await selectAgain(page, t.id)).toBe("");
-  });
+  // The server stored it under another id, and nothing tells the page. A refusal is no proof: a browser can send a
+  // request twice by itself, and the second can be refused after the first was stored.
+  for (const [what, answer, notice] of [
+    ["no answer", cut, "The message was not sent: the server did not answer."],
+    ["a refusal", no(409, "A turn is running."), "A turn is running."],
+  ] as const) {
+    test(`${what} in a page's Discuss thread, which had the message: not kept`, async () => {
+      const { t, page } = await lost(wikiThread, "Hello?", answer, notice);
+      await (await startTurn("wiki", t.id, "Hello?")).end("The answer.");
+      await until("live", () => page.bubbles().length === 2);
+      expect(await selectAgain(page, t.id)).toBe("");
+    });
+  }
 
-  for (const text of ["> ada Hello?", "  > ada Hello?"]) {
-    test(`no answer to «${text}» to a peer, which had it: not kept`, async () => {
-      const { t, page } = await lost(peerThread, text, cut, PERHAPS);
+  for (const [what, text, answer, notice] of [
+    ["no answer", "> ada Hello?", cut, PERHAPS],
+    ["no answer, with a space first", "  > ada Hello?", cut, PERHAPS],
+    ["a refusal", "> ada Hello?", no(503, "no such peer"), "The message was not sent: no such peer."],
+  ] as const) {
+    test(`${what} to a message to a peer, which had it: not kept`, async () => {
+      const { t, page } = await lost(peerThread, text, answer, notice);
       const id = await saveMessage({ userId: USER, botName: BOT, username: "ada", role: "user", content: "Hello?", platform: "web", threadId: t.id });
       chatState.addMessage((await chatState.botConversationId(USER, BOT))!, { id, timestamp: Date.now(), sender: "user", text: "Hello?", threadId: t.id });
       await until("live", () => page.bubbles().length === 1);
@@ -514,7 +523,7 @@ describe("which notice is kept when the thread is selected again", () => {
   }
 
   test("a page's Discuss thread refused it, and is closed elsewhere: the read-only thread does not say why", async () => {
-    const { t, page } = await lost(wikiThread, "Hello?", busy, "A turn is running.");
+    const { t, page } = await lost(wikiThread, "Hello?", no(409, "A turn is running."), "A turn is running.");
     chatState.publishTransientError((await chatState.botConversationId(USER, BOT))!, "Closed.", t.id, "closed");
     await until("read-only", () => page.box().disabled);
     await sleep(60);
