@@ -106,8 +106,8 @@ const CASES: Case[] = [
   { url: "/research", kinds: 17, rows: ".source-row", margin: [24, ".page-content > *"], then: answer },
   { url: "/plans", kinds: 35, rows: ".pb-card", margin: [24, ".pb h1"] },
   // A phone has no words in the picture: a line says what it is when one touches it, and the running plans are links under it.
-  { url: "/plans/river", kinds: 18, rows: ".rv-name", margin: [24, ".rv-back", ".rv h1", ".rv-note", ".rv-tools", ".rv-lane"], elsewhere: { box: ".rv-label, .rv-fig text" } },
-  { url: "/plans/river?q=crane", kinds: 18, rows: ".rv-hits li", margin: [24, ".rv-hits"], elsewhere: { box: ".rv-label, .rv-fig text" } },
+  { url: "/plans/river", kinds: 18, rows: ".rv-name", margin: [24, ".rv-back", ".rv h1", ".rv-note", ".rv-tools", ".rv-lane"], elsewhere: { box: ".rv-label, .rv-fig text, .rv-days span" } },
+  { url: "/plans/river?q=crane", kinds: 18, rows: ".rv-hits li", margin: [24, ".rv-hits"], elsewhere: { box: ".rv-label, .rv-fig text, .rv-days span" } },
   { url: "/answer-checks", kinds: 14, rows: ".ac-red", margin: [20, ".ac-page > *"] },
   { url: "/serena", kinds: 17, rows: ".instance-card", margin: [24, ".page-header"] },
   { url: "/wiki/gardener", kinds: 47, rows: ".gard-card", margin: [24, ".gard-head", ".gard-sub"], then: head },

@@ -10,7 +10,7 @@
  */
 
 import type { RiverPlan, RiverStream } from "./river-types.ts";
-import { amount, isRunning, lastWork, SIX_WEEKS, type RiverZoom } from "./river-view.ts";
+import { amount, isRunning, lastWork, monthText, shortDay, shortMonth, SIX_WEEKS, type RiverZoom } from "./river-view.ts";
 
 /** Under this width of the picture there is no room for the two columns of names. */
 export const PHONE_UNDER = 860;
@@ -95,6 +95,22 @@ export function fit(name: string, room: number, measure: (t: string) => number):
     if (measure(t) <= room) return t.length > 9 ? t : "";
   }
   return "";
+}
+
+/** What stands at each tick, or "" where it would run into the one before or past today. On a phone «Today» stands
+ *  inside the picture, at its edge. A year that is not today's
+ *  stands once, at the first of its months. */
+export function tickWords(pic: Pick<RiverPicture, "phone" | "x1" | "ticks">, today: number, zoom: RiverZoom, measure: (t: string) => number): Array<{ x: number; text: string }> {
+  const end = pic.phone ? pic.x1 - measure("Today") - 8 : pic.x1;
+  let free = -1, year = "";
+  return pic.ticks.map((t) => {
+    const x = t.x + 4, y = /\d{4}$/.exec(monthText(t.day, today))?.[0] ?? "";
+    const text = zoom === "six" ? shortDay(t.day) : `${pic.phone ? shortMonth(t.day) : monthText(t.day, t.day)}${y && y !== year ? ` ${y}` : ""}`;
+    if (x < free || x + measure(text) > end) return { x, text: "" };
+    free = x + measure(text) + 8;
+    year = y;
+    return { x, text };
+  });
 }
 
 /** A line while it is being placed. */

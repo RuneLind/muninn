@@ -2,6 +2,7 @@ import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { helpersClientScript } from "./components/helpers-client.ts";
 import { planRiverClientScript } from "./components/plan-river-client.ts";
 import { buildHashMetaTag, getDashboardBuildHash } from "../dashboard-build-hash.ts";
+import { STILL_DAYS } from "../../plans/board-client-pure.ts";
 import { PLANS_PAGE } from "../../plans/constants.ts";
 import { RIVER_COLORS, type RiverColor } from "../../plans/river-types.ts";
 
@@ -40,11 +41,12 @@ export async function renderPlansRiverPage(): Promise<string> {
         <span class="rv-seg" role="group" aria-label="How much time"><button type="button" id="rvAll" aria-pressed="true"></button><button type="button" id="rvSix" aria-pressed="false">Last six weeks</button></span>
         <input class="rv-find" id="rvFind" type="search" placeholder="Find a plan" aria-label="Find a plan" autocomplete="off">
         <span class="rv-key">
-          <span><svg aria-hidden="true"><path d="M0 6 Q5 2 9 2 T18 5 T30 6 T18 7 T9 10 T0 6" fill="currentColor"/></svg>worked on</span>
+          <span><svg aria-hidden="true"><path d="M0 6C5 5 7 2 12 2S20 5 30 6C20 7 17 10 12 10S5 7 0 6Z" fill="currentColor"/></svg>worked on</span>
           <span><svg class="rv-key-s" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="currentColor"/></svg>shipped</span>
           <span><svg class="rv-key-s" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6"/></svg>dropped</span>
-          <span><svg class="rv-key-s" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>not started, or stopped</span>
-          <span><svg aria-hidden="true"><path d="M1 6H30" stroke="currentColor" stroke-width="1.6" stroke-dasharray="1.5 4" stroke-linecap="round"/></svg>stands still</span>
+          <span><svg class="rv-key-s" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>not under way</span>
+          <span><svg aria-hidden="true"><path d="M1 6H30" stroke="currentColor" stroke-width="1.6" stroke-dasharray="1.5 4" stroke-linecap="round"/></svg>nothing merged for ${STILL_DAYS / 7} weeks</span>
+          <span><b class="rv-you" aria-hidden="true">◆</b>waits for you</span>
         </span>
       </div>
       <div class="rv-when" id="rvWhen" role="group" aria-label="Show what was worked on in"></div>
@@ -112,7 +114,12 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     .rv-fig { position: relative; margin: 0; overflow-anchor: none; overflow-x: clip; }
     .rv-fig svg { display: block; width: 100%; overflow: visible; }
     .rv-fig text { font: 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; fill: var(--text-muted); }
-    .rv-fig text.rv-today { fill: var(--text-primary); font-weight: 600; }
+    .rv-fig text.rv-end { text-anchor: end; }
+    /* The days stay in view however far down one reads. The page's own bar scrolls away. */
+    .rv-days { position: sticky; top: 0; z-index: 3; height: 18px; margin-bottom: -18px; background: var(--bg-page); font: 12px/18px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: var(--text-muted); white-space: nowrap; }
+    .rv-days > * { position: absolute; top: 0; }
+    .rv-days b { font-weight: 600; color: var(--text-primary); }
+    .rv-you { flex: none; font-size: 9px; font-style: normal; text-decoration: none; color: var(--accent-light); }
     .rv-bed { fill: var(--c); opacity: .11; }
     .rv-run, .rv-dot { fill: var(--c); }
     .rv-dot { stroke: var(--bg-page); stroke-width: 1; }
@@ -137,7 +144,12 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     .rv-lane small { display: block; font-weight: 400; font-size: 12px; color: var(--text-muted); }
     .rv-lane:hover, .rv-lane[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 14%, transparent); }
     .rv .rv-name { position: absolute; transform: translateY(-50%); display: flex; gap: 6px; align-items: baseline; padding: 0 2px 0 6px; font-size: 12px; line-height: 15px; color: var(--text-primary); text-decoration: none; white-space: nowrap; border-radius: 3px; }
-    .rv-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+    .rv-name b { font-weight: 600; }
+    /* Only the wide picture cuts: a plan's whole name is in its card, a stream's is the button's title. The script says how many lines its stream has room for. */
+    @media (min-width: 909px) {
+      .rv-name b { overflow: hidden; text-overflow: ellipsis; }
+      .rv-lane > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
+    }
     .rv-name i { font-style: normal; margin-left: auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .rv-name.is-still b, .rv-name.is-unknown b { font-weight: 400; color: var(--text-secondary); }
     .rv-name:hover b { text-decoration: underline; text-underline-offset: 2px; }
@@ -145,12 +157,14 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     .rv-label { position: absolute; transform: translateY(-50%); font: 12px/14px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: var(--text-primary); white-space: nowrap; pointer-events: none; text-shadow: 0 0 2px var(--bg-page), 0 0 3px var(--bg-page), 0 0 3px var(--bg-page), 0 0 5px var(--bg-page); }
     .rv-fig[data-lit] :is(.rv-p, .rv-name, .rv-label, .rv-down, .rv-bend):not(.lit) { opacity: .1; }
     .rv-fig[data-lit] .rv-bed:not(.lit) { opacity: .03; }
+    .rv-fig[data-lit] :is(.rv-p, .rv-name):not(.lit) { pointer-events: none; }
 
     .rv-card { position: fixed; z-index: 50; width: min(380px, calc(100vw - 24px)); padding: 13px 16px; border-radius: 10px; background: var(--bg-panel); border: 1px solid var(--border-secondary); box-shadow: 0 10px 34px rgba(0, 0, 0, .3); font-size: 13.5px; line-height: 1.45; pointer-events: none; overflow-wrap: break-word; }
     .rv-card h3 { font-size: 15px; font-weight: 650; line-height: 1.3; color: var(--text-primary); }
     .rv-card p { margin-top: 6px; }
     .rv-card b { color: var(--text-primary); }
     .rv-card .rv-state { margin-top: 3px; padding-left: 9px; border-left: 3px solid var(--c); font-weight: 600; color: var(--text-primary); }
+    .rv-card .rv-do { display: flex; justify-content: space-between; align-items: center; }
     .rv-card .rv-facts { color: var(--text-muted); font-size: 12.5px; }
     .rv-card.is-pinned { pointer-events: auto; left: 12px; width: min(480px, calc(100vw - 24px)); bottom: calc(16px + env(safe-area-inset-bottom)); max-height: calc(50vh - 24px); overflow-y: auto; }
     .rv-card.is-high { bottom: auto; top: calc(var(--header-h) + 8px); max-height: calc(50vh - var(--header-h) - 16px); }
@@ -161,13 +175,17 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
       .rv-seg button { min-height: 38px; }
       .rv-btn { min-height: 38px; }
     }
-    .is-phone .rv-ends { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-muted); }
+    .is-phone .rv-days { margin-bottom: 0; height: 22px; line-height: 22px; }
+    .is-phone .rv-lane > span { display: inline; }
     .is-phone .rv-lane { position: static; transform: none; width: 100%; margin-top: 22px; padding: 4px 10px; min-height: 44px; }
     .is-phone .rv-lane small { display: inline; margin-left: 6px; }
     .rv .is-phone .rv-name { position: static; transform: none; min-height: 40px; padding: 6px 2px; align-items: center; font-size: 14px; line-height: 1.3; border-top: 1px solid var(--border-primary); white-space: normal; }
     .is-phone .rv-name b { overflow-wrap: anywhere; }
     .is-phone .rv-name i { flex: none; padding-left: 10px; }
-    .rv-fig.is-phone[data-lit] .rv-name:not(.lit) { display: none; }
+    .rv-fig.is-phone[data-lit] :is(.rv-name:not(.lit), .rv-others) { display: none; }
+    .rv-others summary { min-height: 40px; padding: 10px 2px; font-size: 13px; color: var(--text-secondary); border-top: 1px solid var(--border-primary); cursor: pointer; }
+    .rv .rv-others a { display: block; padding: 8px 2px; font-size: 14px; line-height: 1.3; color: var(--text-primary); text-decoration: none; border-top: 1px solid var(--border-primary); overflow-wrap: anywhere; }
+    .rv-others small { display: block; font-size: 12px; color: var(--text-muted); }
 
     @media (prefers-reduced-motion: reduce) { .rv-p { transition: none; } }
     /* Where colours are the reader's own, a chosen button and a dimmed line must still be told apart. */

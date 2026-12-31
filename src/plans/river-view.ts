@@ -19,7 +19,10 @@ export interface RiverChoice {
 }
 
 export const isRunning = (p: Pick<RiverPlan, "state">): boolean => p.state === "moving" || p.state === "still" || p.state === "unknown";
-export const lastWork = (p: RiverPlan): number => p.work.at(-1)?.[0] ?? p.born;
+/** The last day with work, or null when there is none: then no sentence may name a day. */
+export const workedOn = (p: Pick<RiverPlan, "work">): number | null => p.work.at(-1)?.[0] ?? null;
+/** Where a plan ends in the picture. With no work that is where it began, which may be a guess. */
+export const lastWork = (p: RiverPlan): number => workedOn(p) ?? p.born;
 export const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // ---- days in words ---------------------------------------------------------
@@ -34,6 +37,7 @@ export const dayText = (day: number, today: number): string =>
 /** «November», with the year when it is not today's. */
 export const monthText = (day: number, today: number): string =>
   format(day, { month: "long", ...(yearOf(day) === yearOf(today) ? {} : { year: "numeric" }) });
+export const shortMonth = (day: number): string => format(day, { month: "short" });
 export const shortDay = (day: number): string => format(day, { day: "numeric", month: "short" });
 
 /** The first day there is anything to draw for. */
@@ -85,7 +89,8 @@ function shorten(title: string): string {
 /** A page with no title of its own has its file name as title. */
 const isSlug = (t: string) => /^[a-z0-9]+(?:-[a-z0-9]+){2,}$/.test(t);
 
-/** The name each plan goes by in the picture. Two with the same short name get the date in their file name too. */
+/** The name each plan goes by in the picture. Two with the same short name get the date in their file name too, or
+ *  their whole titles. */
 export function shortNames(plans: readonly RiverPlan[]): Map<string, string> {
   const names = new Map<string, string>(), seen = new Map<string, number>();
   for (const p of plans) {
@@ -95,9 +100,10 @@ export function shortNames(plans: readonly RiverPlan[]): Map<string, string> {
   }
   for (const p of plans) {
     const n = names.get(p.slug)!, d = /(\d{4}-\d\d)(-\d\d)?$/.exec(p.slug);
-    if (seen.get(n)! < 2 || !d) continue;
-    const day = dayNumber(`${d[1]}${d[2] ?? "-01"}`);
-    if (day !== null) names.set(p.slug, `${n}, ${format(day, { month: "long", ...(d[2] ? { day: "numeric" } : {}) })}`);
+    if (seen.get(n)! < 2) continue;
+    const day = d && dayNumber(`${d[1]}${d[2] ?? "-01"}`);
+    if (day === null) names.set(p.slug, p.title);
+    else names.set(p.slug, `${n}, ${format(day, { month: "long", ...(d![2] ? { day: "numeric" } : {}) })}`);
   }
   return names;
 }
@@ -106,19 +112,21 @@ export function shortNames(plans: readonly RiverPlan[]): Map<string, string> {
 
 /** One sentence on where the plan stands, with the day behind it. */
 export function stateLine(p: RiverPlan, today: number): string {
-  const last = dayText(lastWork(p), today);
+  const day = workedOn(p), last = day === null ? "" : ` Last worked on ${dayText(day, today)}.`;
   switch (p.state) {
-    case "moving": return `Running. Last worked on ${last}.`;
+    case "moving": return `Running.${last}`;
     case "still": {
       if (p.stillDays === null) return "Running, and nothing merged for three weeks.";
-      const since = dayText(today - p.stillDays, today);
-      return p.merged.length ? `No pull request merged since ${since}, ${p.stillDays} days ago.` : `No pull request found. Its status is from ${since}, ${p.stillDays} days ago.`;
+      const from = today - p.stillDays, since = dayText(from, today);
+      // The line in the picture goes on to the last work, so a later day of it is said here too.
+      const after = day !== null && day > from ? ` The page was worked on until ${dayText(day, today)}.` : "";
+      return p.stillFrom === "merged" ? `No pull request merged since ${since}, ${p.stillDays} days ago.${after}` : `No pull request found. Its status is from ${since}, ${p.stillDays} days ago.${after}`;
     }
     case "unknown": return `Running. It is not known when a pull request was last merged.`;
-    case "waiting": return `Written, not started. Last changed ${last}.`;
-    case "blocked": return `Blocked. Last worked on ${last}.`;
-    case "shipped": return `Shipped. Last worked on ${last}.`;
-    case "dropped": return `Dropped. Last worked on ${last}.`;
+    case "waiting": return `Written, not under way.${last}`;
+    case "blocked": return `Blocked.${last}`;
+    case "shipped": return `Shipped.${last}`;
+    case "dropped": return `Dropped.${last}`;
   }
 }
 
@@ -126,21 +134,21 @@ export function stateLine(p: RiverPlan, today: number): string {
 export function stateShort(p: RiverPlan): string {
   switch (p.state) {
     case "moving": return "running";
-    case "still": return p.stillDays === null ? "stands still" : `stands still, ${p.stillDays} days`;
+    case "still": return p.stillDays === null ? "stands still" : `nothing merged for ${p.stillDays} days`;
     case "unknown": return "running";
-    case "waiting": return "not started";
+    case "waiting": return "not under way";
     default: return p.state;
   }
 }
 
 /** The page's title and the line under it. The counts are the plan board's own. */
-export function headline(data: Pick<RiverPayload, "plans" | "standstill">): { title: string; running: number; still: number; waits: number; unknown: number } {
+export function headline(data: Pick<RiverPayload, "plans" | "standstill">): { title: string; running: number; still: number; waits: number; unknown: number; longest: RiverPlan | null } {
   const running = data.plans.filter(isRunning), still = running.filter((p) => p.state === "still");
   const unknown = running.filter((p) => p.state === "unknown").length;
   const title = !data.standstill.known || !running.length
     ? `${count(running.length, "plan")} ${running.length === 1 ? "is" : "are"} running`
     : `${running.length - still.length - unknown} of ${count(running.length, "running plan")} ${running.length - still.length - unknown === 1 ? "is" : "are"} moving`;
-  return { title, running: running.length, still: still.length, waits: still.filter((p) => p.steps > 0).length, unknown };
+  return { title, running: running.length, still: still.length, waits: still.filter((p) => p.steps > 0).length, unknown, longest: still.reduce<RiverPlan | null>((a, p) => ((p.stillDays ?? -1) > (a?.stillDays ?? -1) ? p : a), null) };
 }
 
 export const STILL_WEEKS = STILL_DAYS / 7;
@@ -192,8 +200,8 @@ export function streamLine(plans: readonly RiverPlan[], span: RiverChoice["span"
     return `${plans.filter((p) => workIn(p, ...span).length).length} worked on ${phrase.startsWith("from ") ? "then" : phrase}`;
   }
   const running = plans.filter(isRunning);
-  if (!running.length) return count(plans.length, "plan");
-  return `${count(plans.length, "plan")}, ${known ? `${running.filter((p) => p.state === "moving").length} moving` : `${running.length} running`}`;
+  const n = known && running.length ? running.filter((p) => p.state === "moving").length : running.length;
+  return `${count(plans.length, "plan")}, ${n || "none"} ${known && running.length ? "moving" : "running"}`;
 }
 
 // ---- the address -----------------------------------------------------------

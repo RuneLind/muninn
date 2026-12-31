@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { dayNumber, type RiverPlan, type RiverState } from "./river-types.ts";
-import { fit, layoutRiver, mergedBars, nearestLine, nextLine, type RiverPicture } from "./river-layout.ts";
+import { fit, layoutRiver, mergedBars, nearestLine, nextLine, tickWords, type RiverPicture } from "./river-layout.ts";
 import { shortNames, type RiverZoom } from "./river-view.ts";
 
 const TODAY = dayNumber("2026-12-31")!, FIRST = TODAY - 240;
@@ -19,7 +19,7 @@ function crowd(n: number, seed: number): RiverPlan[] {
   return Array.from({ length: n }, (_, i): RiverPlan => {
     const born = FIRST + d(238), days = [...new Set(Array.from({ length: d(7) }, () => Math.min(TODAY, born + d(40))))].sort((a, b) => a - b);
     return {
-      slug: `p-${i}`, title: `Boat ${"with a long mast ".repeat(d(5))}number ${i}`, url: "/x", state: STATES[d(STATES.length)]!, stream: d(3) ? "boats" : "yard", born, stillDays: 30,
+      slug: `p-${i}`, title: `Boat ${"with a long mast ".repeat(d(5))}number ${i}`, url: "/x", state: STATES[d(STATES.length)]!, stream: d(3) ? "boats" : "yard", born, stillDays: 30, stillFrom: "merged",
       work: days.map((x) => [x, 1 + d(220)]), merged: days.filter(() => d(2)).map((x) => [x, `boats#${d(90)}`]), tags: [], note: null, steps: 0, firstStep: null, costUSD: null,
     };
   });
@@ -116,6 +116,30 @@ describe("on a phone", () => {
     expect(nearestLine([l], l.x0 - 5, l.y)).toBe(l);
     expect(nearestLine([l], l.x0, l.y + 40)).toBeNull();
     expect(nearestLine(b.lines, l.x0 + 1, l.y)?.y).toBe(l.y);
+  });
+});
+
+describe("the days over the picture", () => {
+  const labels = (today: string, back: number, width: number, zoom: RiverZoom = "all") => {
+    const t = dayNumber(today)!, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom, width, names: new Map(), measure });
+    return tickWords(p, t, zoom, measure).map((w) => w.text).filter(Boolean);
+  };
+  test("months by name, each of them, also when the year has just changed: a year stands once", () => {
+    expect(labels("2026-12-31", 240, 1392)).toEqual(["June", "July", "August", "September", "October", "November", "December"]);
+    expect(labels("2027-01-01", 185, 1024)).toEqual(["July 2026", "August", "September", "October", "November", "December"]);
+    expect(labels("2027-02-10", 120, 1392)).toEqual(["November 2026", "December", "January", "February"]);
+  });
+  test("a phone has short ones, and room for «Today» at its edge", () => {
+    expect(labels("2026-12-31", 240, 366)).toEqual(["Jun", "Jul", "Aug", expect.stringMatching(/^Sept?$/), "Oct", "Nov"]);
+    expect(labels("2026-12-31", 240, 366, "six").slice(0, 2)).toEqual(["23 Nov", "30 Nov"]);
+  });
+  test("no two lie on each other, however long the time is", () => {
+    for (const back of [30, 300, 900, 2000]) for (const width of [320, 900, 1680]) {
+      const t = TODAY, p = layoutRiver({ plans: crowd(3, 1).map((x) => ({ ...x, born: t - back })), streams: STREAMS, today: t, first: t - back, zoom: "all", width, names: new Map(), measure });
+      const shown = tickWords(p, t, "all", measure).filter((w) => w.text);
+      expect(shown.at(-1)!.x + measure(shown.at(-1)!.text)).toBeLessThanOrEqual(p.phone ? p.x1 - measure("Today") : p.x1);
+      for (const [i, w] of shown.entries()) if (i) expect(w.x).toBeGreaterThanOrEqual(shown[i - 1]!.x + measure(shown[i - 1]!.text));
+    }
   });
 });
 

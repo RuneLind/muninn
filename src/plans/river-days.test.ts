@@ -68,6 +68,10 @@ describe("parsePlanLog", () => {
       expect(worked(...each((n) => `kites: the tail of ${n}`))).toEqual(["a", "b", "c", "d"]);
       expect(worked(...each((n) => `Plan: ${n}`))).toEqual(["a", "b", "c", "d"]);
     });
+    test("what a program always writes, marked with a tag in front, is no errand", () => {
+      expect(worked(...each(() => "[sync] 1 file(s) from my-host"))).toEqual(["a", "b", "c", "d"]);
+      expect(worked(...each((n) => `[sweep] daily pass: ${n}`))).toEqual(["a", "b", "c", "d"]);
+    });
     test("small changes and a commit on many pages do not make one", () => {
       expect(worked(...each((n) => `Kite ${n}: more string`, ["a", "b", "c"]), said("Kite d: more string", DAY, [2, 0, "plans/d.md"]), said("All kites: more string", DAY, ...["e", "f", "g", "h"].map((n): [number, number, string] => [9, 0, `plans/${n}.md`])))).toEqual(["a", "b", "c"]);
     });
@@ -93,6 +97,14 @@ describe("parsePlanLog", () => {
       old: { first: day("2026-03-05"), lines: [[day("2026-03-05"), 7]] },
       new: { first: day("2026-03-02"), lines: [[day("2026-03-02"), 8]] },
     });
+  });
+
+  test("a page that was a draft in a folder under plans/ keeps its days from there, and other files there are no pages", () => {
+    const got = read(
+      commit("2026-03-11T10:00:00Z", [0, 0, "plans/draft/kite.md", "plans/kite.md"]),
+      commit("2026-03-01T10:00:00Z", [90, 0, "plans/draft/kite.md"], [90, 0, "plans/draft/notes.md"]),
+    );
+    expect(got).toEqual({ kite: { first: day("2026-03-01"), lines: [[day("2026-03-01"), 90]] } });
   });
 
   test("two pages that swap names in one commit keep their own history", () => {

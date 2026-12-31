@@ -7,7 +7,7 @@ import {
 const D = (iso: string) => dayNumber(iso)!;
 const TODAY = D("2026-12-31"); // a Thursday
 const plan = (slug: string, o: Partial<RiverPlan> = {}): RiverPlan => ({
-  slug, title: slug, url: `/wiki?relPath=plans/${slug}.mdx`, state: "shipped", stream: "boats", born: D("2026-08-01"), work: [], merged: [], stillDays: null, tags: [], note: null, steps: 0, firstStep: null, costUSD: null, ...o,
+  slug, title: slug, url: `/wiki?relPath=plans/${slug}.mdx`, state: "shipped", stream: "boats", born: D("2026-08-01"), work: [], merged: [], stillDays: null, stillFrom: null, tags: [], note: null, steps: 0, firstStep: null, costUSD: null, ...o,
 });
 const NONE: RiverChoice = { zoom: "all", stream: null, q: "", span: null };
 
@@ -62,6 +62,10 @@ describe("short names", () => {
     const n = shortNames([plan("yard-check-2026-10-19", { title: "Yard check" }), plan("yard-check-2026-12", { title: "Yard check" }), plan("shed", { title: "Shed" })]);
     expect([...n.values()]).toEqual(["Yard check, 19 October", "Yard check, December", "Shed"]);
   });
+  test("two with the same name and no date have their whole title", () => {
+    const n = shortNames([plan("a", { title: "Harbour drafter — for every boat" }), plan("b", { title: "Harbour drafter — one page a crane" }), plan("c", { title: "Harbour drafter lamp" })]);
+    expect([...n.values()]).toEqual(["Harbour drafter — for every boat", "Harbour drafter — one page a crane", "Harbour drafter lamp"]);
+  });
   test("a title that is nothing but a prefix keeps its words", () => {
     expect(shortNames([plan("x", { title: "Plan: " })]).get("x")).toBe("Plan: ");
   });
@@ -69,14 +73,31 @@ describe("short names", () => {
 
 describe("states", () => {
   test("a plan that stands still says the fact and the day, not that it is dead", () => {
-    const p = plan("a", { state: "still", stillDays: 47, merged: [[TODAY - 47, "boats#1"]] });
+    const p = plan("a", { state: "still", stillDays: 47, stillFrom: "merged" });
     expect(stateLine(p, TODAY)).toBe("No pull request merged since 14 November, 47 days ago.");
-    expect(stateLine({ ...p, merged: [] }, TODAY)).toBe("No pull request found. Its status is from 14 November, 47 days ago.");
-    expect(stateShort(p)).toBe("stands still, 47 days");
+    expect(stateLine({ ...p, stillFrom: "status" }, TODAY)).toBe("No pull request found. Its status is from 14 November, 47 days ago.");
+    expect(stateShort(p)).toBe("nothing merged for 47 days");
+  });
+  test("work on the page after the last merge is said, so the two days do not seem to disagree", () => {
+    const p = plan("a", { state: "still", stillDays: 47, stillFrom: "merged", work: [[TODAY - 47, 25], [TODAY - 3, 9]] });
+    expect(stateLine(p, TODAY)).toBe("No pull request merged since 14 November, 47 days ago. The page was worked on until 28 December.");
+    expect(stateLine({ ...p, work: [[TODAY - 47, 25]] }, TODAY)).toBe("No pull request merged since 14 November, 47 days ago.");
+  });
+  test("a day is only said when there was work on it", () => {
+    const states = ["moving", "waiting", "blocked", "shipped", "dropped"] as const, work: [number, number][] = [[TODAY - 47, 9]];
+    expect(states.map((state) => stateLine(plan("a", { state, work }), TODAY))).toEqual([
+      "Running. Last worked on 14 November.", "Written, not under way. Last worked on 14 November.", "Blocked. Last worked on 14 November.", "Shipped. Last worked on 14 November.", "Dropped. Last worked on 14 November.",
+    ]);
+    expect(states.map((state) => stateLine(plan("a", { state }), TODAY))).toEqual(["Running.", "Written, not under way.", "Blocked.", "Shipped.", "Dropped."]);
   });
   test("the title counts as the board does", () => {
     const all = [plan("a", { state: "moving" }), plan("b", { state: "moving" }), plan("c", { state: "still", steps: 2 }), plan("d", { state: "still" }), plan("e", { state: "waiting", steps: 1 }), plan("f", { state: "unknown" })];
-    expect(headline({ plans: all, standstill: { known: true, reason: null } })).toEqual({ title: "2 of 5 running plans are moving", running: 5, still: 2, waits: 1, unknown: 1 });
+    expect(headline({ plans: all, standstill: { known: true, reason: null } })).toMatchObject({ title: "2 of 5 running plans are moving", running: 5, still: 2, waits: 1, unknown: 1 });
+  });
+  test("the one that has stood still the longest is named", () => {
+    const still = (slug: string, stillDays: number | null) => plan(slug, { state: "still", stillDays });
+    expect(headline({ plans: [still("a", 30), still("b", null), still("c", 90), still("d", 50)], standstill: { known: true, reason: null } }).longest?.slug).toBe("c");
+    expect(headline({ plans: [plan("a", { state: "moving" })], standstill: { known: true, reason: null } }).longest).toBeNull();
   });
   test("a ledger that cannot tell: no number of moving plans", () => {
     expect(headline({ plans: [plan("a", { state: "unknown" })], standstill: { known: false, reason: "x" } }).title).toBe("1 plan is running");
@@ -107,6 +128,9 @@ describe("what is lit", () => {
     expect(hitsTitle([lamp, shed], c, null, all, TODAY)).toBe("2 plans were worked on in August, and 2 pull requests merged");
     expect(hitsTitle([lamp], { ...c, q: "lamp" }, "Boats", all, TODAY)).toBe("1 plan with «lamp» in Boats was worked on in August, and 1 pull request merged");
   });
+  test("a stream alone is a list too", () => {
+    expect(hitsTitle([lamp], { ...NONE, stream: "boats" }, "Boats", all, TODAY)).toBe("1 plan in Boats");
+  });
   test("nothing found is a sentence", () => {
     expect(hitsTitle([], { ...NONE, q: "zz" }, null, all, TODAY)).toBe("No plan has «zz»");
     expect(hitsTitle([], { ...NONE, q: "zz", span: august }, "Boats", all, TODAY)).toBe("No plan has «zz» in Boats and was worked on in August");
@@ -114,7 +138,8 @@ describe("what is lit", () => {
   });
   test("under a stream: how many move, or how many were worked on then", () => {
     expect(streamLine([shed, lamp], null, all, TODAY, true)).toBe("2 plans, 1 moving");
-    expect(streamLine([lamp], null, all, TODAY, true)).toBe("1 plan");
+    expect(streamLine([lamp], null, all, TODAY, true)).toBe("1 plan, none running");
+    expect(streamLine([lamp, plan("x", { state: "still" })], null, all, TODAY, true)).toBe("2 plans, none moving");
     expect(streamLine([shed, lamp], august, all, TODAY, true)).toBe("2 worked on in August");
     expect(streamLine([shed, lamp], [D("2026-09-01"), D("2026-09-09")], all, TODAY, true)).toBe("1 worked on then");
   });

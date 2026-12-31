@@ -57,6 +57,14 @@ function river({ plans, rows = [], ledger, source, history = pages({}), streams 
 }
 const only = (g: Given) => river(g).payload.plans[0]!;
 
+describe("where the days of standing still are counted from", () => {
+  test("a merged pull request with no number is one all the same, and the status date is not a pull request", () => {
+    const bare = only({ plans: [rec("kite", { statusDate: "2026-03-01" })], rows: [{ slug: "kite", prs: [pr(6, "2026-07-01T10:00:00Z", { prNumber: null, url: null })] } as LedgerPlan] });
+    expect(bare).toMatchObject({ state: "still", stillDays: 47, stillFrom: "merged", merged: [] });
+    expect(only({ plans: [rec("kite", { statusDate: "2026-07-01" })] })).toMatchObject({ state: "still", stillDays: 47, stillFrom: "status" });
+  });
+});
+
 describe("a plan's days", () => {
   test("a day has the lines of the page and the weight of each pull request, oldest first", () => {
     const got = only({
@@ -151,6 +159,7 @@ describe("state", () => {
     expect(payload.plans.map((p) => p.state)).toEqual(
       ["moving", "still", "unknown", "waiting", "waiting", "waiting", "blocked", "shipped", "dropped", "dropped"]);
     expect(payload.plans.map((p) => p.stillDays)).toEqual([7, 47, null, null, null, null, null, null, null, null]);
+    expect(payload.plans.map((p) => p.stillFrom).slice(0, 3)).toEqual(["merged", "merged", null]);
     expect(stillLine(board.cards[1]!, board.standstill)).toContain("47 days");
     expect(payload.standstill).toEqual({ known: true, reason: null });
   });

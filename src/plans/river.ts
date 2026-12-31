@@ -90,7 +90,7 @@ function buildPlan(card: BoardCard, stream: string, row: LedgerPlan | undefined,
   const work = [...weights].sort((a, b) => a[0] - b[0]);
   const born = page?.first ?? merged[0]?.[0] ?? dayNumber(card.statusDate) ?? today;
   // A step left in a plan that was dropped waits for nobody, as on the board.
-  const waits = waitsOnYou(card);
+  const waits = waitsOnYou(card), stillDays = daysStill(card, standstill);
   return {
     slug: card.slug,
     title: card.title,
@@ -100,7 +100,8 @@ function buildPlan(card: BoardCard, stream: string, row: LedgerPlan | undefined,
     born: Math.min(born, work[0]?.[0] ?? today, today),
     work,
     merged,
-    stillDays: daysStill(card, standstill),
+    stillDays,
+    stillFrom: stillDays === null ? null : card.lastMerged ? "merged" : "status",
     tags: card.tags,
     note: shortNote(card.statusNote),
     steps: waits ? card.movesYou : 0,

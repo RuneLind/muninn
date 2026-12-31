@@ -33,8 +33,10 @@ export const SWEEP_PAGES = 4;
 
 /** What a commit's subject may name its errand with: all of it, or either side of
  *  the first colon («<plan>: <errand>», «<errand>: <plan>»). One word is the name of
- *  a repo or of a kind of change, and says nothing about the errand. */
+ *  a repo or of a kind of change, and says nothing about the errand. A tag in front
+ *  (`[sync] 1 file(s) …`) is a program that carries other work home. */
 function errands(subject: string): string[] {
+  if (subject.startsWith("[")) return [];
   const s = subject.toLowerCase().replace(/\s+/g, " ").trim(), i = s.indexOf(": ");
   return (i < 0 ? [s] : [s.slice(0, i), s.slice(i + 2)]).filter((e) => e.includes(" "));
 }
@@ -100,7 +102,7 @@ export function parsePlanLog(stdout: string): PlanDays {
     const changed = new Map<string, number>();
     for (const f of files) {
       const own = slugOf(f.path);
-      const slug = own !== null && heirs.has(f.path) ? heirs.get(f.path)! : own;
+      const slug = heirs.has(f.path) ? heirs.get(f.path)! : own;
       // A page without an heir still counts as a page this commit changed.
       const key = slug ?? (own === null ? null : `\0${f.path}`);
       if (key !== null) changed.set(key, (changed.get(key) ?? 0) + f.lines);

@@ -31,6 +31,8 @@ export interface RiverPlan {
   /** Days since the last merged pull request, or since the status date when there
    *  is none: the number the board shows. Null when it is not a running plan or is not known. */
   stillDays: number | null;
+  /** What they are counted from. The pull request may be missing from `merged`: the ledger does not name each of them. */
+  stillFrom: "merged" | "status" | null;
   tags: string[];
   note: string | null;
   /** Open steps that wait for the owner, and the first of them in words. */

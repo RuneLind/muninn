@@ -22,7 +22,7 @@ const PLANS: RiverPlan[] = Array.from({ length: 120 }, (_, i) => {
   const born = TODAY - 232 + dice(230), state = STATES[i % STATES.length]!, days = [...new Set([born, ...Array.from({ length: dice(5) }, () => Math.min(TODAY, born + dice(30)))])].sort((a, b) => a - b);
   return {
     slug: `plan-${i}`, title: `${["Warm", "Mild", "Worn"][i % 3]} ${["mooring lamps", "crane", "quay with a long name for everyone", "WWW MMM"][i % 4]} ${i}: what comes after`, url: `/wiki?wiki=harbour&relPath=plans%2Fplan-${i}.mdx`,
-    state, stream: STREAMS[i % 7 < 4 ? 0 : i % 7 < 6 ? 1 : 2]![0], born, work: days.map((d): [number, number] => [d, 5 + dice(200)]), merged: i % 2 ? [[days.at(-1)!, `boats#${i}`] as [number, string]] : [], stillDays: state === "still" ? TODAY - days.at(-1)! : null,
+    state, stream: STREAMS[i % 7 < 4 ? 0 : i % 7 < 6 ? 1 : 2]![0], born, work: days.map((d): [number, number] => [d, 5 + dice(200)]), merged: i % 2 ? [[days.at(-1)!, `boats#${i}`] as [number, string]] : [], stillDays: state === "still" ? TODAY - days.at(-1)! : null, stillFrom: state === "still" ? "merged" : null,
     tags: i % 10 ? [] : ["lighthouse"], note: null, steps: i % 9 ? 0 : 2, firstStep: i % 9 ? null : i % 2 ? "Choose the colour of the lamp." : "Choose the colour of the lamp", costUSD: null,
   };
 });
@@ -39,8 +39,8 @@ async function open(page: Page, search = "", data: Partial<RiverPayload> = {}): 
 }
 /** Names in the picture whose letters lie on each other's, or outside the page. */
 const crossings = (page: Page) => page.evaluate(() => {
-  const box = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); const q = r.getBoundingClientRect(); return { what: e.textContent!, l: q.left, r: Math.min(q.right, e.getBoundingClientRect().right), t: q.top + 1, b: q.bottom - 1 }; };
-  const all = [...document.querySelectorAll(".rv-name b, .rv-name i, .rv-label, .rv-lane, .rv-fig text")].map(box).filter((q) => q.r > q.l);
+  const box = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); const q = r.getBoundingClientRect(); return { what: e.textContent!, l: q.left, r: Math.min(q.right, e.getBoundingClientRect().right), t: q.top + 1, b: Math.min(q.bottom, e.getBoundingClientRect().bottom) - 1 }; };
+  const all = [...document.querySelectorAll(".rv-name b, .rv-name i, .rv-label, .rv-lane, .rv-days > *, .rv-fig text")].map(box).filter((q) => q.r > q.l);
   return { names: all.length, faults: [
     ...all.flatMap((a, i) => all.slice(i + 1).filter((b) => a.l < b.r - .5 && b.l < a.r - .5 && a.t < b.b && b.t < a.b).map((b) => `${a.what} × ${b.what}`)),
     ...all.filter((a) => a.r > innerWidth || a.l < 0).map((a) => `${a.what} leaves the page`),
@@ -88,6 +88,7 @@ test("a month: the list is what is lit, and the address keeps it", async ({ page
   await expect(page).toHaveURL(/\?from=2026-08-01&to=2026-08-31$/);
   await page.reload();
   await expect(page.locator(".rv-hits h2")).toContainText("in August");
+  await page.locator('[data-lane="yard"]').click();
   await page.locator("#rvClear").click();
   await expect(page.locator(".rv-hits")).toBeHidden();
   await expect(page).toHaveURL(/\/plans\/river$/);
@@ -126,15 +127,130 @@ test("Back from a plan gives the same choice at the same place", async ({ page }
   expect(new URL(page.url()).searchParams.get("count")).toBe("off");
 });
 
-test("a pressed stream stays under the finger when the list over it comes and goes", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  await open(page, "?q=warm");
-  const lane = page.locator('[data-lane="rest"]');
-  await lane.scrollIntoViewIfNeeded();
-  const top = () => lane.evaluate((e) => Math.round(e.getBoundingClientRect().top)), before = await top();
+test("a stream is a list, and stays under the finger when that comes and goes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  const lane = page.locator('[data-lane="yard"]'), top = () => lane.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  await lane.evaluate((e) => scrollTo(0, scrollY + e.getBoundingClientRect().top - 200));
+  const before = await top();
   await lane.click();
-  expect(await page.locator(".rv-hits li").count()).toBeLessThan(12);
+  await expect(page.locator(".rv-hits h2")).toContainText(`${PLANS.filter((p) => p.stream === "yard").length} plans in The yard`);
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  await lane.click();
+  await expect(page.locator(".rv-hits")).toBeHidden();
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+});
+
+test("what is not lit does not answer: no card, no link, and the arrows pass it by", async ({ page }) => {
+  await open(page, "?q=lighthouse");
+  await still(page);
+  const want = await lit(page), dim = page.locator(".rv-name:not(.lit)").first();
+  await dim.scrollIntoViewIfNeeded();
+  const box = (await dim.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 7);
+  await page.mouse.click(box.x + 20, box.y + 7);
+  await expect(page.locator(".rv-card")).toHaveCount(0);
+  await expect(page).toHaveURL(/q=lighthouse$/);
+  await page.locator('.rv-p[tabindex="0"]').focus();
+  await page.keyboard.press("Home");
+  const seen = new Set<string>();
+  for (let i = 0; i < want.length + 3; i++) {
+    seen.add(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.p!));
+    await page.keyboard.press("ArrowRight");
+  }
+  expect([...seen].sort()).toEqual(want);
+});
+
+test("six weeks: the list says how many of its plans are not in the picture, and a stream counts those that are", async ({ page }) => {
+  await open(page, "?zoom=six&q=warm");
+  const all = PLANS.filter((p) => p.title.startsWith("Warm")).length, drawn = await page.locator(".rv-p.lit").count();
+  expect(drawn).toBeLessThan(all);
+  await expect(page.locator(".rv-hits")).toContainText(`${all - drawn} of them ended before these six weeks, and are not in the picture.`);
+  const counted = await page.locator(".rv-lane small").evaluateAll((els) => els.reduce((n, e) => n + parseInt(e.textContent!), 0));
+  expect(counted).toBe(await page.locator(".rv-p").count());
+});
+
+test("six weeks with an older month in the address shows the whole time", async ({ page }) => {
+  await open(page, "?zoom=six&from=2026-08-01&to=2026-08-31");
+  await expect(page.locator("#rvAll")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".rv-span")).toHaveCount(1);
+});
+
+test("a plan that waits for the reader has a mark, and the lead names the one that has stood still the longest", async ({ page }) => {
+  await open(page);
+  expect(await page.locator(".rv-name:has(.rv-you)").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.p).sort())).toEqual(PLANS.filter((p) => p.steps && ["moving", "still"].includes(p.state)).map((p) => p.slug).sort());
+  const longest = PLANS.filter((p) => p.state === "still").sort((a, b) => b.stillDays! - a.stillDays!)[0]!;
+  await expect(page.locator(".rv-lead")).toContainText(`${longest.stillDays} days.`);
+  await expect(page.locator(".rv-lead a").last()).toHaveAttribute("href", longest.url);
+});
+
+test("the days stay in view at the top of the window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await open(page);
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  const month = page.locator(".rv-days span", { hasText: "October" });
+  expect((await month.boundingBox())!.y).toBe(0);
+  expect(await month.evaluate((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.y + 9) === e; })).toBe(true);
+});
+
+test("a scrollbar that takes room: the picture is as wide as what is left", async ({ page }) => {
+  // Playwright hides scrollbars. This takes the room one would, at the moment it would: when the picture makes the page long.
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => { const s = document.createElement("style"); s.textContent = "html:has(.rv-fig svg) { padding-right: 15px; }"; document.head.append(s); }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  expect(await page.evaluate(() => document.getElementById("rvFig")!.clientWidth)).toBe(1440 - 48 - 15);
+  await expect.poll(() => page.evaluate(() => document.querySelector<SVGSVGElement>("#rvFig svg")!.viewBox.baseVal.width - document.getElementById("rvFig")!.clientWidth)).toBe(0);
+  expect((await crossings(page)).faults).toEqual([]);
+});
+
+test("another width: the stream one looks at stays, and so does the plan with the focus", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 440 });
+  await open(page);
+  const lane = page.locator('[data-lane="yard"]'), top = () => lane.evaluate((e) => e.getBoundingClientRect().top), at = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.p ?? null);
+  await lane.evaluate((e) => scrollTo(0, scrollY + e.getBoundingClientRect().top - 200));
+  await page.locator('.rv-p[tabindex="0"]').evaluate((e) => (e as unknown as HTMLElement).focus({ preventScroll: true }));
+  expect(await page.locator("#rvFig").evaluate((e) => e.getBoundingClientRect().top)).toBeLessThan(0);
+  const slug = await at();
+  expect(slug).not.toBeNull();
+  for (const width of [1100, 700, 1300]) {
+    const before = await top();
+    await page.setViewportSize({ width, height: 440 });
+    await expect(page.locator("#rvFig")).toHaveClass(width < 908 ? /is-phone/ : /^((?!is-phone).)*$/);
+    await expect.poll(async () => Math.abs((await top()) - before), `at ${width}`).toBeLessThan(3);
+    expect(await at(), `at ${width}`).toBe(slug);
+  }
+});
+
+test("a narrow window without a finger: Tab reaches every plan", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 800 });
+  const few = PLANS.slice(0, 16);
+  await open(page, "", { plans: few });
+  await page.locator("#rvFind").focus();
+  const seen = new Set<string>();
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press("Tab");
+    const e = await page.evaluate(() => { const a = document.activeElement!; return { href: a.getAttribute("href"), fold: a.matches("summary") && !(a.parentNode as HTMLDetailsElement).open }; });
+    if (e.fold) await page.keyboard.press("Enter");
+    if (e.href) seen.add(e.href);
+  }
+  expect(few.filter((p) => !seen.has(p.url)).map((p) => p.slug)).toEqual([]);
+});
+
+test("a long stream name does not lie on the next one", async ({ page }) => {
+  const long = STREAMS.map(([key, , color], i) => ({ key, color, name: `${["Cranes", "Lamps", "Ferries"][i]} of the whole harbour and of every quay that lies along it` }));
+  await open(page, "", { streams: long, plans: STREAMS.map(([key]) => PLANS.find((p) => p.stream === key)!) });
+  expect((await crossings(page)).faults).toEqual([]);
+  await expect(page.locator(".rv-lane").first()).toHaveAttribute("title", long[0]!.name);
+  // Where a stream is high enough, its name is whole.
+  await page.unrouteAll();
+  await open(page, "", { streams: long });
+  expect(await page.locator(".rv-lane > span").evaluateAll((els) => els.filter((e) => e.scrollHeight > e.clientHeight + 1).length)).toBe(0);
+  expect((await crossings(page)).faults).toEqual([]);
+});
+
+test("a tester's ?count=off holds for the tab", async ({ page }) => {
+  await open(page, "?count=off");
+  expect(await page.evaluate(() => sessionStorage.getItem("muninn.count.off"))).toBe("1");
 });
 
 test("the keyboard: one stop for the plans, the arrows inside, a card for where one is, Enter opens", async ({ page }) => {
@@ -176,10 +292,41 @@ test("a mouse: the card says what the line is and does not lie on its name", asy
   }
 });
 
+test("a mouse after the keys: the card goes when the page scrolls away under it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await open(page);
+  await page.locator("#rvFind").press("a");
+  await page.locator("#rvFind").press("Backspace");
+  await page.locator(".rv-name").nth(3).hover();
+  const was = (await page.locator(".rv-card h3").textContent())!, card = page.locator(".rv-card", { hasText: was });
+  await page.mouse.wheel(0, 220);
+  await expect(card).toHaveCount(0);
+  // And so does one that the keys opened.
+  await page.mouse.move(2, 300);
+  await page.locator("#rvFind").focus();
+  while (!(await page.evaluate(() => document.activeElement!.matches(".rv-p")))) await page.keyboard.press("Tab");
+  await expect(page.locator(".rv-card")).toHaveCount(1);
+  await page.mouse.wheel(0, -120);
+  await expect(page.locator(".rv-card")).toHaveCount(0);
+});
+
+test.describe("a finger on a wide window", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  test("asks what a line is, and does not follow it", async ({ page }) => {
+    await open(page);
+    const hit = page.locator(".rv-p .rv-hit").nth(20), slug = await hit.evaluate((e) => (e.parentNode as HTMLElement).dataset.p!);
+    await hit.scrollIntoViewIfNeeded();
+    await hit.tap();
+    await expect(page.locator(".rv-card.is-pinned h3")).toHaveText(PLANS.find((p) => p.slug === slug)!.title);
+    await expect(page).toHaveURL(/\/plans\/river$/);
+  });
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test("the running plans are links, and a finger near a line opens a card with the way to the plan", async ({ page }) => {
-    await open(page);
+    // A long note, so the card fills its half and would lie on the finger in the other.
+    await open(page, "", { plans: PLANS.map((p) => ({ ...p, note: "The crane by the quay is painted in May, and the lamps after it. ".repeat(6) })) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     expect((await crossings(page)).faults).toEqual([]);
     expect(await page.locator(".rv-name").count()).toBe(PLANS.filter((p) => ["moving", "still"].includes(p.state)).length);
@@ -200,16 +347,22 @@ test.describe("on a phone", () => {
       expect(over.y).toBeGreaterThan(48);
     }
     await expect(card.getByRole("link", { name: "Open the plan" })).toHaveAttribute("href", PLANS.find((p) => p.slug === slug)!.url);
-    await page.locator(".rv h1").evaluate((e) => e.scrollIntoView());
-    await page.locator(".rv h1").tap();
+    await card.getByRole("button", { name: "Close" }).tap();
     await expect(card).toHaveCount(0);
   });
-  test("a turned phone keeps the stream one looks at", async ({ page }) => {
+  test("the plans that do not run are in a fold, and Back finds it open at the same place", async ({ page }) => {
     await open(page);
-    const lane = page.locator('[data-lane="yard"]'), top = () => lane.evaluate((e) => e.getBoundingClientRect().top);
-    await lane.evaluate((e) => scrollTo(0, scrollY + e.getBoundingClientRect().top - 80));
-    await page.setViewportSize({ width: 844, height: 390 });
-    await expect.poll(async () => Math.abs((await top()) - 80)).toBeLessThan(3);
+    const fold = page.locator(".rv-others").first(), link = fold.locator("a").nth(12);
+    await expect(link).toBeHidden();
+    await fold.locator("summary").tap();
+    await link.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(100);
+    const y = await page.evaluate(() => scrollY);
+    await link.tap();
+    await expect(page).toHaveTitle("The plan");
+    await page.goBack();
+    await expect(link).toBeVisible();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(y);
   });
 });
 
@@ -230,6 +383,20 @@ test("no answer: it says so, and Try again draws", async ({ page }) => {
   await page.locator("#rvAgain").click();
   await expect(page.locator(".rv-p")).toHaveCount(PLANS.length);
   await expect(page.locator("#rvSay")).toBeHidden();
+});
+
+test("an answer that cannot be drawn says so too, and a second try answers once", async ({ page }) => {
+  let odd = true;
+  await page.route("**/api/plans/river", (r) => r.fulfill({ json: odd ? { ...DATA, plans: [{ ...PLANS[0], work: null }, ...PLANS.slice(1)] } : DATA }));
+  await page.goto("/plans/river");
+  await expect(page.locator("#rvAgain")).toBeVisible();
+  await expect(page.locator("#rvBody")).toBeHidden();
+  odd = false;
+  await page.locator("#rvAgain").click();
+  await expect(page.locator(".rv-p")).toHaveCount(PLANS.length);
+  // What the first try had set up would make a card of its own.
+  await page.locator(".rv-name").nth(3).hover();
+  await expect(page.locator(".rv-card")).toHaveCount(1);
 });
 
 test("no plans at all is a sentence", async ({ page }) => {
