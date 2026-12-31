@@ -103,19 +103,23 @@ export function createSourceFacts(deps: SourceFactsDeps) {
       const until = performance.now() + (deps.waitMs ?? WAIT_MS);
       const left = () => until - performance.now();
       const docs = await inTime(deps.savedDocs(wiki.name), left());
+      let timeOut = false;
       let why: unknown;
       await mapPool(waiting, AT_ONCE, async ({ path, mtimeMs, text, relPath }) => {
         const doc = docs.get(relPath);
         if (!doc) return;
-        if (left() <= 0) return void missed++;
+        const ms = left();
+        if (timeOut || ms <= 0) return void missed++;
         try {
-          const saved = await inTime(deps.document(doc, left()), left());
+          const saved = await inTime(deps.document(doc, ms), ms);
           const takeaway = typeof saved?.text === "string" ? splitClosingTakeaway(saved.text)?.takeaway : null;
           const finding = takeaway ? findingWithout(text, takeaway) : null;
           if (finding?.from !== "takeaway") return;
           findings.set(relPath, finding);
           known.set(path, { mtimeMs, until: now() + TAKEAWAY_KEPT_MS, finding });
         } catch (err) {
+          // One late answer means that the time for all of them is gone. A timer can end a moment before the clock says so.
+          if ((err as { code?: unknown }).code === "late") timeOut = true;
           if (isGone(err)) return;
           missed++;
           why ??= err;
