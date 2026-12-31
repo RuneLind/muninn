@@ -3,6 +3,7 @@ import { normalizeRelPath, type WikiIndex, type WikiPageMeta } from "../store.ts
 import { firstLines, missesPages, pageMapAnswer, pageOnMap } from "./page-map-answer.ts";
 import { gardenMap } from "./page-map-fixture.ts";
 import { insideRings } from "./page-map-land.ts";
+import { mapWords } from "./page-map-place.ts";
 import type { PageMap } from "./page-map.ts";
 
 const TODAY = "2026-06-20";
@@ -71,6 +72,28 @@ describe("the join", () => {
     expect([(await answer()).waiting, pageOf(await answer(), apart)?.title]).toEqual([0, "Thread"]);
     expect([pageOnMap(map, index, composed)?.relPath, pageOnMap(map, index, apart)?.relPath]).toEqual([apart, apart]);
     expect(missesPages(map, index)).toBe(false);
+  });
+
+  test("the page a name comes from is on the map today and has the wiki's spelling, else it is left out", async () => {
+    const map = gardenMap();
+    const [composed, apart] = ["sources/tr\u00e5d.md", "sources/Tra\u030ad.md"];
+    map.pages[0]!.path = composed;
+    const refs = ["sources/trees-02.md", "sources/trees-03.md", "sources/trees-20.md", composed];
+    map.places.forEach((p, i) => (p.ref = refs[i]!));
+    Object.assign(map.areas[0]!, { by: "page", ref: "sources/TR\u00e5d.md" });
+    Object.assign(map.areas[1]!, { by: "theme", ref: "a-theme" });
+    // One is gone, one is hidden, one has no spot yet, and one is spelled another way.
+    const answer = await garden({ "sources/trees-02.md": null, "sources/trees-03.md": { culled: true }, "sources/trees-20.md": {}, [composed]: null, [apart]: {} }, [], map).answer();
+    expect(answer.places.map((p) => p.ref)).toEqual([undefined, undefined, undefined, apart]);
+    expect(answer.areas.map((a) => [a.by, a.ref])).toEqual([["page", apart], ["theme", undefined]]);
+    expect(answer.pages.some((p) => p.path === apart)).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain('"ref":null');
+  });
+
+  test("the same answer whatever order the wiki lists its pages in", async () => {
+    const { map, index, answer } = garden();
+    const turned = { ...index, pages: [...index.pages].reverse() };
+    expect(JSON.stringify(await pageMapAnswer("garden", map, turned, TODAY))).toBe(JSON.stringify(await answer()));
   });
 
   test("an area and a place with no page left are not in the answer, and their names are not counted", async () => {
@@ -151,6 +174,20 @@ describe("a card's first lines", () => {
   test("the first sentence, without the frontmatter and the heading", () => {
     expect(firstLines("---\ntitle: X\n---\n\n# Oaks\n\nAn [[oak|oak tree]] gives shade to the whole of a small garden. More here.\n")).toBe("An oak tree gives shade to the whole of a small garden.");
     expect(firstLines("# Oaks\n")).toBe("");
+  });
+
+  test("they do not end at a title, a short form or an initial; the words a page is placed by still do", () => {
+    const rest = "Oakley, who grows apples on a north wall. More here.";
+    for (const start of ["This page is about the garden talk that was held by Dr.", "A long comparison of two ways to water a garden: rain vs.", "Tools that a gardener makes at home and then keeps (e.g.", "This page is about the garden talk that was held by Ann B."]) {
+      expect(firstLines(`${start} ${rest}`)).toBe(`${start} Oakley, who grows apples on a north wall.`);
+      expect(mapWords({ title: "T", tags: [] }, `${start} ${rest}`)).toBe(`T. . ${start} `);
+    }
+  });
+
+  test("they do end at a number with a letter, a question, a call, and at the end of the text", () => {
+    for (const first of ["The garden was sold to its neighbours for only $20K.", "The seeds of this year come in two sizes, 27B and 35B.", "Is the north wall of the garden too cold for vitamin C?", "The garden talk of the year was held by the great Dr."]) {
+      expect(firstLines(first.endsWith("Dr.") ? first : `${first} More words follow here.`)).toBe(first);
+    }
   });
 
   test("a long one is cut at a whole word, without the comma before it", () => {
