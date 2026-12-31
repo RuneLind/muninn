@@ -218,7 +218,6 @@ describe("the checker's verdicts", () => {
     [noEvidence, [ok("T2", { evidence: { src: "S1", quote: "nobody flew a kite that day" } })]],
     // It stands on the page, but nobody said it.
     [noEvidence, [ok("T2", { evidence: { src: "S1", quote: QUOTE } })]],
-    [noEvidence, [ok("T2", { evidence: { src: "S2", quote: "the pier is closed to all" } })]],
     ["after the fix: nothing was changed", [fix({})]],
     ["after the fix: nothing was changed", [fix({ head: items[1]!.kind === "turn" ? items[1]!.head : "", day: "2026-10-01", text: items[1]!.text })]],
     ["after the fix: a number that is not in its sources", [fix({ text: "15 people watched it." })]],
@@ -233,6 +232,26 @@ describe("the checker's verdicts", () => {
       expect(res.items.map((i) => i.id)).toEqual(["T1", "O1"]);
     });
   }
+
+  test("evidence may stand in another original the checker was given: the item then has that source too", () => {
+    const fromS2 = { evidence: { src: "S2", quote: "the pier is closed to all" } };
+    const withS2 = (over: object = {}) => ({ ...items[1]!, src: ["S1", "S2"], ...over }) as StoryItem;
+    expect(all([ok("T2", fromS2)])).toEqual({ items: [items[0]!, withS2(), items[2]!], changed: [], out: [] });
+    // The new source also holds the fix: 7 stands in S2 alone, and S1 was saved before the 7th.
+    const moved = { day: "2026-10-07", text: "The pier closed on 7 October." };
+    expect(all([fix({ ...fromS2, ...moved })])).toEqual({ items: [items[0]!, withS2(moved), items[2]!], changed: ["T2"], out: [] });
+    // A new source is no change of the text, and one is not enough for a quote that is not there.
+    expect(all([fix(fromS2)]).out).toEqual([{ id: "T2", why: ["after the fix: nothing was changed"] }]);
+    expect(all([ok("T2", { evidence: { ...evidence, src: "S2" } })]).out).toEqual([{ id: "T2", why: [noEvidence] }]);
+    const overtaken = applyVerdicts({ items: [ok("T1"), ok("T2"), ok("O1", { evidence })] }, items, [stored(1)], WORDS)!;
+    expect(overtaken.items[2]).toEqual({ ...items[2]!, src: ["S2", "S1"] });
+  });
+
+  test("evidence from a source the checker was not given takes the item out, wherever it stands", () => {
+    // No item cites S2 here, so its original was not in the call.
+    const res = applyVerdicts({ items: [ok("T1"), ok("T2", { evidence: { src: "S2", quote: "the pier is closed to all" } })] }, items.slice(0, 2), [stored(1)], WORDS)!;
+    expect(res).toEqual({ items: [items[0]!], changed: [], out: [{ id: "T2", why: [noEvidence] }] });
+  });
 
   test("a day the checker moved must be written in a source, in one of the ways people write dates", () => {
     const moved = (words: string, day = "2026-02-24") => all([fix({ day })], sourceWords([source("S1", { original: `${SOURCES[0]!.original} ${words}` }), SOURCES[1]!])).out.flatMap((o) => o.why);
@@ -277,6 +296,16 @@ describe("what the models are given", () => {
     expect(prompt).toContain("14 people watched");
     expect(prompt).not.toContain("proof");
     expect(systemPrompt).toContain('"earlier" is that text');
+  });
+
+  test("both models are told about he and she and about a source's own reservation, and the checker where its evidence may stand", () => {
+    const checker = checkerRequest(theme, [], []).systemPrompt;
+    for (const words of [STORY_WRITER_PROMPT, checker]) {
+      expect(words).toContain("«he» or «she»");
+      expect(words).toContain("matters less than it sounds");
+    }
+    expect(checker).toContain("Judge head and text together");
+    expect(checker).toContain('from a source in the item\'s own "src"; if what decides it stands in another original you were given, use that one');
   });
 
   test("no page, title or stored text can close a tag or an attribute early", () => {

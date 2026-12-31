@@ -135,13 +135,13 @@ async function fileIsIgnored(wikiDir: string, file: string): Promise<boolean> {
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** The readonly refusals, before anything is opened; null when the write may go on. */
-function refusal(opts: WikiFileWriteOptions): { outcome: "forbidden"; reason: string } | null {
+function refusal(opts: WikiFileWriteOptions, name: string): { outcome: "forbidden"; reason: string } | null {
   if ((opts.isReadonly ?? isWikiReadonly)()) {
-    log.warn("Work map write refused — instance is wiki-readonly: {root}", { root: opts.wikiDir });
+    log.warn("{name} write refused — instance is wiki-readonly: {root}", { name, root: opts.wikiDir });
     return { outcome: "forbidden", reason: WIKI_READONLY_REASON };
   }
   if ((opts.isReadonlyRoot ?? isReadonlyWikiRoot)(opts.wikiDir)) {
-    log.warn("Work map write refused — wiki root is registered read-only: {root}", { root: opts.wikiDir });
+    log.warn("{name} write refused — wiki root is registered read-only: {root}", { name, root: opts.wikiDir });
     return { outcome: "forbidden", reason: wikiReadonlyRootReason(opts.wikiDir) };
   }
   return null;
@@ -156,7 +156,8 @@ type Section = {
 
 /** The queue, then the file lock, around `body`, and the commit tail outside both. */
 async function underWriteLock(opts: WikiFileWriteOptions, what: string, body: () => Promise<Section>): Promise<WorkMapWriteOutcome> {
-  const refused = refusal(opts);
+  const name = what === THEME_STORIES_FILE ? "Theme stories" : "Work map";
+  const refused = refusal(opts, name);
   if (refused) return refused;
   const { outcome: section, commit: files, commitUnchanged } = await runWikiWriteExclusive(opts.wikiDir, async (): Promise<Section> => {
     const lock = await takeWikiWriteLock(opts.wikiDir, { waitMs: opts.lockWaitMs, op: "work-map" });
@@ -173,20 +174,21 @@ async function underWriteLock(opts: WikiFileWriteOptions, what: string, body: ()
   if (section.outcome !== "written" && !(section.outcome === "noop" && commitUnchanged)) return section;
   const commit = opts.commit === undefined ? commitWikiChange : opts.commit;
   if (!commit) return section;
+  const done = section.outcome === "written" ? "written" : "unchanged, nothing written";
   if (opts.proceed && !opts.proceed()) {
-    log.info("Work map for {root} written; commit skipped — the stop signal fired", { root: opts.wikiDir });
+    log.info("{name} for {root} {done}; commit skipped — the stop signal fired", { name, root: opts.wikiDir, done });
     return section;
   }
   try {
     const paths: string[] = [];
     for (const file of files) {
       if (!(await (opts.isIgnored ?? fileIsIgnored)(opts.wikiDir, file))) paths.push(file);
-      else log.info("Work map for {root} written; commit skipped — git ignores {file}", { root: opts.wikiDir, file });
+      else log.info("{name} for {root} {done}; commit skipped — git ignores {file}", { name, root: opts.wikiDir, done, file });
     }
     if (!paths.length) return section;
     return { ...section, commit: await commit(opts.wikiDir, paths, opts.commitMessage) };
   } catch (err) {
-    log.warn("Work map commit failed for {root}: {error}", { root: opts.wikiDir, error: errMsg(err) });
+    log.warn("{name} commit failed for {root}: {error}", { name, root: opts.wikiDir, error: errMsg(err) });
     return section;
   }
 }

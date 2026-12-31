@@ -146,8 +146,15 @@ const isDay = (day: string): boolean => {
   return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === day;
 };
 
-/** The rules an item breaks. `before`: the turns it may not say again. After a fix, a number may also be from the original (`originalToo`). */
-function faultsOf(item: StoryItem, sources: Words, before: readonly TurnWords[], originalToo = false): string[] {
+/** The sources the items cite: the ones whose originals the checker is given. */
+export const citedBy = (items: readonly StoryItem[]): ReadonlySet<string> => new Set(items.flatMap((i) => i.src));
+
+/**
+ * The rules an item breaks. `before`: the turns it may not say again. After the
+ * checker, `evidenceFrom` needs no proof from its page, and in a fix a number
+ * may also be from the original (`originalToo`).
+ */
+function faultsOf(item: StoryItem, sources: Words, before: readonly TurnWords[], { originalToo = false, evidenceFrom = "" } = {}): string[] {
   const why: string[] = [];
   const cited = item.src.map((id) => sources.get(id));
   if (cited.includes(undefined)) why.push("a source it was not given");
@@ -159,7 +166,7 @@ function faultsOf(item: StoryItem, sources: Words, before: readonly TurnWords[],
     return why;
   }
   if (item.proof.some((p) => !item.src.includes(p.src))) why.push("a proof from a source it does not cite");
-  if (!item.src.every((id) => item.proof.some((p) => p.src === id))) why.push("a source with no proof");
+  if (!item.src.every((id) => id === evidenceFrom || item.proof.some((p) => p.src === id))) why.push("a source with no proof");
   if (item.proof.some((p) => !standsIn(p.quote, sources.get(p.src)?.page))) why.push("a proof that does not stand on its page");
   if (wordsOf(item.text) > TURN_WORDS_MAX || wordsOf(item.head) > HEAD_WORDS_MAX) why.push("too many words");
   if (!isDay(item.day)) why.push("not a day");
@@ -239,6 +246,7 @@ export function applyVerdicts(
   const answer = z.object({ items: z.array(z.unknown()) }).safeParse(raw);
   if (!answer.success) return null;
   const verdicts = answer.data.items.flatMap((v) => verdict.safeParse(v).data ?? []);
+  const given = citedBy(items);
   const kept: StoryItem[] = [];
   const changed: string[] = [];
   const out: TakenOut[] = [];
@@ -254,13 +262,16 @@ export function applyVerdicts(
       drop(v.verdict === "drop" ? "the checker dropped it" : "no such verdict");
       continue;
     }
-    if (!v.evidence || !item.src.includes(v.evidence.src) || !standsIn(v.evidence.quote, sources.get(v.evidence.src)?.original)) {
+    if (!v.evidence || !given.has(v.evidence.src) || !standsIn(v.evidence.quote, sources.get(v.evidence.src)?.original)) {
       drop("its evidence does not stand in the original");
       continue;
     }
     const fix = v.verdict === "fix";
-    const left = fix ? fixedItem(item, v) : item;
-    const why = [...(fix ? fixFaults(item, left, sources) : []), ...faultsOf(left, sources, [...stored, ...turnsOf(kept)], fix)];
+    const evidenceFrom = v.evidence.src;
+    // A reader's link has to lead to where the evidence stands.
+    const cited = item.src.includes(evidenceFrom) ? item : { ...item, src: [...item.src, evidenceFrom] };
+    const left = fix ? fixedItem(cited, v) : cited;
+    const why = [...(fix ? fixFaults(cited, left, sources) : []), ...faultsOf(left, sources, [...stored, ...turnsOf(kept)], { originalToo: fix, evidenceFrom })];
     if (why.length > 0) {
       drop(...why.map((w) => (fix ? `after the fix: ${w}` : w)));
       continue;

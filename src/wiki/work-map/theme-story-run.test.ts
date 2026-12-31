@@ -211,6 +211,8 @@ describe("a night", () => {
       return Object.entries(w.stories()).map(([id, s]) => `${id} ${s.left ?? "here"}`);
     };
     expect(await night(1, ["box"])).toEqual(["box here", "delta 2026-10-21", "sled 2026-10-21"]);
+    // That night saved no story, so its commit names no number.
+    expect(w.commits.map(([, message]) => message)).toEqual(["work-map: stories for kites (3 themes)", "work-map: stories for kites"]);
     expect(await night(2, ["box", "sled"])).toEqual(["box here", "delta 2026-10-21", "sled here"]);
     expect(await night(28, ["box", "sled"])).toEqual(["box here", "delta 2026-10-21", "sled here"]);
     expect(await night(29, ["box", "sled"])).toEqual(["box here", "sled here"]);
@@ -361,7 +363,7 @@ describe("the file it finds", () => {
     await w.run({ write, onTry: async () => w.abort.abort() });
     expect(await state()).toEqual([one, `M ${THEME_STORIES_FILE}`]);
     await startThemeStories({ name: "kites", root: w.root, source: "bot" } as never, w.map(), { ...w.deps, write }, new AbortController().signal, (x) => x);
-    expect(await state()).toEqual([`work-map: stories for kites (0 themes)\n${one}`, ""]);
+    expect(await state()).toEqual([`work-map: stories for kites\n${one}`, ""]);
     expect(w.jobs()).toEqual(["writer: box", "writer: delta"]);
   });
 });

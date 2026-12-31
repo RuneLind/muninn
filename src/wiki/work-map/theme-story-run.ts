@@ -171,7 +171,8 @@ class StoryRun {
 
     // The one commit, also of a file an earlier run left. After a stop `proceed` makes it a no-op.
     const inMap = new Set(map.efforts.map((t) => t.id));
-    const wrote = await this.write((file) => withMapThemes(file, inMap, osloDay(deps.now())), { commitMessage: `work-map: stories for ${entry.name} (${this.saved.size} themes)` });
+    const commitMessage = `work-map: stories for ${entry.name}${this.saved.size > 0 ? ` (${this.saved.size} themes)` : ""}`;
+    const wrote = await this.write((file) => withMapThemes(file, inMap, osloDay(deps.now())), { commitMessage });
     if ("reason" in wrote) log.warn("The theme stories of {wiki} were not committed: {reason}", { wiki: entry.name, reason: wrote.reason });
   }
 

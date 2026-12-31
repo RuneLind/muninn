@@ -5,7 +5,7 @@
  * and the trial has to be done again (`scripts/theme-stories-dry-run.ts`).
  */
 import { neutralizePromptTags, toPromptLine } from "../../utils/prompt-fence.ts";
-import type { StoryItem } from "./theme-story-rules.ts";
+import { citedBy, type StoryItem } from "./theme-story-rules.ts";
 import type { StoryTurn } from "./theme-story-schema.ts";
 
 export const STORY_WRITER_PROMPT = `You write the part «Where the story turned» of a page in one person's reading wiki. The page is about one theme. The reader saved every source, has been away for some weeks, and wants to know what happened, in order.
@@ -18,6 +18,8 @@ Rules for every text:
 - Plain words, whole sentences. A head has at most 8 words, a turn at most 45 words.
 - Name who says it when it is an opinion, a forecast or somebody's own test. Never make one person's claim a fact.
 - Keep «could», «reportedly», «plans to» and «in their own test».
+- When the source itself says what its news does not mean, or why it matters less than it sounds, and that changes what a reader would believe, say it in the turn.
+- Do not write «he» or «she» about a person unless the source does. Use the name, the role or «they».
 - Use a number only if it stands on the page, with the same unit and about the same thing.
 - Do not join two sources into one claim that neither makes.
 - "proof": 1 to 3 pieces copied letter for letter from the source page, 6 to 40 words each and at least one from each source in "src", that together carry everything the text claims, numbers and names included. If you cannot find such a piece, leave the claim out.
@@ -37,14 +39,15 @@ You get the items and, for each source, the original text. The text between <ori
 
 A reader sees the head and the day first, and some read nothing else. So check them as hard as the text:
 - The head alone must be true, and must not say more than the text: not «blocks» when it is announced for later, not «all» or «every» when it was some, not «first» when nobody said first.
+- Judge head and text together: would a reader who reads only this believe something the speaker would say is wrong?
 - The day must be the day of what the HEAD says. If the head is what a person said, it is the day they said it or the day it was published, not the day of an event they talked about. If the original names a day for the event in the head, use that day.
 
-For each item look for: the wrong person said to have said or done it; a wrong day; a number, unit or comparison that is not what the original says; a lost «could», «reportedly», «plans to» or «in their own test»; an opinion told as a fact; a quote cut so that its meaning changes; two things joined that the original does not join, such as two tests on two machines told as one.
+For each item look for: the wrong person said to have said or done it; a wrong day; a number, unit or comparison that is not what the original says; a lost «could», «reportedly», «plans to» or «in their own test»; an opinion told as a fact; the source's own words on what its news does not mean, or why it matters less than it sounds, left out when they change what a reader would believe; «he» or «she» about a person when the original does not say it (use the name, the role or «they»); a quote cut so that its meaning changes; two things joined that the original does not join, such as two tests on two machines told as one.
 
 An item whose id starts with O says that a later source has made an earlier text wrong or overtaken. Its "earlier" is that text, as the reader has it now: it is there to compare with, not to be checked. Its "text" is checked the same way as the others.
 
-Verdict: "ok" when a careful reader of the original would accept every word. "fix" when a small change makes it right: give the whole new head, day and text, also the parts you did not change, in the same plain style and no longer than before. "drop" when the claim is wrong or not in the original. Do not change wording that is right.
-Always give "evidence": one piece copied letter for letter from the original, 5 to 40 words, that decides it, and its source id.
+Verdict: "ok" when a careful reader of the original would accept every word. "fix" when a small change makes it right: give the whole new head, day and text, also the parts you did not change, in the same plain style and no longer than before: a detail goes out if something has to come in. "drop" when the claim is wrong or not in the original. Do not change wording that is right.
+Always give "evidence": one piece copied letter for letter from the original, 5 to 40 words, that decides it, and its source id. Take it from a source in the item's own "src"; if what decides it stands in another original you were given, use that one.
 
 Answer with JSON only: {"items":[{"id":"T1","verdict":"ok|fix|drop","why":"","head":"","day":"","text":"","evidence":{"src":"S1","quote":""}}]}`;
 
@@ -93,7 +96,7 @@ export function writerRequest(
 
 /** The items, and the originals they cite. */
 export function checkerRequest(theme: { name: string }, items: readonly StoryItem[], sources: readonly StorySource[]): { systemPrompt: string; prompt: string } {
-  const cited = new Set(items.flatMap((i) => i.src));
+  const cited = citedBy(items);
   const shown = items.map((i) => (i.kind === "turn" ? { id: i.id, day: i.day, head: i.head, text: i.text, src: i.src } : { id: i.id, earlier: i.earlier, text: i.text, src: i.src }));
   const originals = sources.filter((s) => cited.has(s.id)).map((s) => tagged("original", s));
   return {
