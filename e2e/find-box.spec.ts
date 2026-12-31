@@ -711,6 +711,32 @@ test("the names are there again after a look among muninn's own pages, and the b
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+test("back from muninn's own pages: names that failed are asked for again, and lists read again there do not empty the tab one left", async ({ page }) => {
+  let fail = false, hold: Promise<void> | null = null, go = () => {};
+  await open(page, "/traces");
+  await page.route(NAMES, async (r) => { await hold; return fail ? r.fulfill({ status: 500, body: "" }) : r.continue(); });
+  const to = (t: string) => page.locator(`[data-find-tab="${t}"]`).click();
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  fail = true;
+  await field(page).fill("meadow");
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+  fail = false;
+  await to("own");
+  await to("all");
+  await expect(names(page)).toHaveCount(2);
+  await to("own");
+  const read = page.waitForResponse(/read=1/);
+  await page.locator("#wikiFindRead").click();
+  await read;
+  hold = new Promise((f) => (go = f));
+  await to("all");
+  // The rows from before, faint until the answer comes; never «No pages match.» for a word that has two.
+  await expect(page.locator(".wiki-find-names.waiting .wiki-find-row")).toHaveCount(2);
+  go();
+  await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(2);
+});
+
 test("in the reader another wiki's page has no button for its series, which would look in the open wiki", async ({ page }) => {
   const lamp = { title: "Lamp", type: "plan", relPath: "plans/lamp.mdx", wiki: "box-north", series: { label: "Lamps", token: "series:lamps" } };
   const kept = [{ page: lamp }];
@@ -738,6 +764,34 @@ test("a very long wiki name leaves room for the title, and nothing runs out of t
     const { title, over } = await names(page).first().evaluate((r) => ({ title: r.querySelector(".wiki-find-title")!.getBoundingClientRect().width, over: r.scrollWidth - r.clientWidth }));
     expect([width, title > 150, over]).toEqual([width, true, 0]);
   }
+});
+
+test("letters typed and deleted again, or typed among muninn's own pages, before the first answer: how old the lists are still comes, and the box still asks again", async ({ page }) => {
+  await page.clock.install();
+  let held = true;
+  await page.route(NAMES, async (r) => {
+    if (held) return;
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, lists: { ...body.lists, reading: true } } });
+  });
+  for (const t of ["all", "own"]) {
+    held = true;
+    await open(page, "/traces");
+    await press(page);
+    await expect(rows(page).first()).toBeVisible();
+    await page.locator(`[data-find-tab="${t}"]`).click();
+    held = false;
+    await page.keyboard.press("m");
+    if (t === "all") await page.keyboard.press("Backspace");
+    await expect(page.locator("#wikiFindRead"), t).toBeVisible();
+    // The lists are being read now: a letter more and it still looks for the new ones.
+    await page.keyboard.press("x");
+    await page.keyboard.press("Backspace");
+    const again = page.waitForRequest(/again=1/, { timeout: 5000 });
+    await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100);
+    await again;
+  }
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("a page opened last says how it stands now, not how it stood then", async ({ page }) => {

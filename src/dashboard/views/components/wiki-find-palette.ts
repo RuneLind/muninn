@@ -631,7 +631,8 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   if (asked !== question()) return;
   const waited = !settled();
   if (answer) {
-    result = answer;
+    // Among muninn's own pages the answer has no names: those of the tab one left are kept.
+    if (tab !== "own") result = answer;
     server.lists = answer.lists;
     server.failed = false;
     server.answered = asked;
@@ -781,9 +782,14 @@ function onTyped(): void {
   if (typed() === "") server.answered = null;
   // Muninn's own pages at once: the browser has those.
   render();
-  if (typed() === "" || tab === "own") return;
-  if (!settled() || server.failed) return scheduleRender();
-  // Back at the text the rows are for.
+  keepAsking(scheduleRender);
+}
+
+/** What `stopAsking` stopped, for what is typed now in the tab that shows now. */
+function keepAsking(ask: () => void): void {
+  if (!settled() || (server.failed && typed() && tab !== "own")) return ask();
+  // Where no names are asked for: how old the lists are.
+  if (!server.lists) return void askNames("again");
   server.agains = 0;
   askAgainLater(false);
 }
@@ -798,15 +804,7 @@ function setTab(t: FindTab): void {
   server.enterFor = null;
   toTop();
   render();
-  if (anywhere()) {
-    if (!settled()) void askNames("typed");
-    // With nothing typed too: how old the lists are.
-    else if (!server.lists) void askNames("again");
-    else {
-      server.agains = 0;
-      askAgainLater(false);
-    }
-  }
+  if (anywhere()) keepAsking(() => void askNames("typed"));
   updateEverywhere();
 }
 
