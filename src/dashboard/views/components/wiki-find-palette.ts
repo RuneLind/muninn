@@ -197,19 +197,24 @@ let everyCtrl: AbortController | null = null;
 /** The text the rows on screen were ranked for; the query log records it
  *  beside the box's text, since the two differ inside the re-rank debounce. */
 let shownQ = "";
-/** What the server told about a page whose row does not say all; null while it is asked, and nothing when it did not know. */
-const cards = new Map<string, DrawnPage | null>();
-let cardTimer: ReturnType<typeof setTimeout> | null = null;
+/** What the server told about a page whose row does not say all, and how new its lists were then. */
+const cards = new Map<string, DrawnPage & { age: string }>();
+/** The page that is asked about now: the one the choice rests on. */
+let asking: { key: string; stop: AbortController } | null = null;
 /** This palette opening, for the query log. */
 let findSession = "";
 /** What the server was asked last, and what it answered (`names.from` "server"). */
 const server = {
   ctrl: null as AbortController | null,
-  /** The question `result` is the answer to, or that got no answer: the tab and the text. */
+  /** The question `result` is the answer to, or that got no answer: the tab and the text. Only one for names (`asksNames`). */
   answered: null as string | null,
+  /** How new the lists were that `result` was found in ({@link listsAge}); empty when there was no answer. */
+  namesAge: "",
   failed: false,
   /** «Read them again» got no answer. */
   unread: false,
+  /** «Read them again» has had no answer yet, also when its request was stopped. */
+  readSent: false,
   lists: null as FindLists | null,
   /** The question Enter was pressed for before its answer had come. */
   enterFor: null as string | null,
@@ -231,9 +236,13 @@ const anywhere = (): boolean => port?.names.from === "server";
 /** What the server is asked: the same letters in another tab are another question. */
 const question = (): string => `${tab}\n${typed()}`;
 
+/** Are there names to ask for? With nothing typed, and among muninn's own pages, the server only says how old the lists are. */
+const asksNames = (): boolean => typed() !== "" && tab !== "own";
+const listsAge = (l: FindLists): string => `${l.at} ${l.loading}`;
+
 /** Do the names on screen belong to what is typed? In the reader a key ranks them on the spot (`flushPending`). */
 function settled(): boolean {
-  return !anywhere() || typed() === "" || tab === "own" || server.answered === question();
+  return !anywhere() || !asksNames() || server.answered === question();
 }
 
 /** The selected row, or -1 while the rows below muninn's own belong to the letters before. */
@@ -439,18 +448,17 @@ function rowCount(): number {
 function paintSide(): void {
   const side = document.getElementById(FIND_SIDE_ID);
   if (!side || !port) return;
-  if (cardTimer) clearTimeout(cardTimer);
-  cardTimer = null;
   const on = shownActive(), page = on < 0 ? null : pageAt(on), place = on < 0 || page ? null : ownAt(on);
-  let what: FindSide | null = null;
+  let what: FindSide | null = null, about: { wiki: string; relPath: string; key: string } | null = null;
   if (page) {
     const wiki = page.wiki ?? port.selfWiki(), key = findPageKey(wiki, page.relPath), view = currentView();
     const opened = on < own.length + last.length, told = asTold(on, page, key);
     const elsewhere = !anywhere() && wiki !== port.selfWiki();
     const chip = result?.chips.find((c) => c.token === page.series?.token);
     what = { page: told, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null, foreign: elsewhere || on >= everyStart(), elsewhere };
-    if (opened || (!told.about && !anywhere())) askCard(wiki, page.relPath, key);
+    if (opened || (!told.about && !anywhere())) about = { wiki, relPath: page.relPath, key };
   } else if (place) what = { own: place, go: on >= goStart() };
+  askCard(about);
   const html = findSideHtml(what);
   // The same again would take a scrolled panel back to its top.
   if (side.innerHTML === html) return;
@@ -467,20 +475,30 @@ function asTold(on: number, page: DrawnPage, key: string): DrawnPage {
   return on < own.length + last.length ? { ...card, wiki: page.wiki } : { ...page, about: page.about ?? card.about };
 }
 
-/** What the row of a page does not say, when the choice has rested on it. */
-function askCard(wiki: string, relPath: string, key: string): void {
-  if (!wiki || !port?.everywhere() || cards.has(key)) return;
-  cardTimer = setTimeout(() => {
-    cards.set(key, null);
-    void fetch(`/api/wiki/find-card?${new URLSearchParams({ wiki, relPath })}`)
-      .then(async (res) => (res.ok ? ((await res.json()) as { page: DrawnPage }).page : null))
-      .then((page) => {
-        // Not read yet, or gone: asked again the next time the choice rests here.
-        if (!page) return void cards.delete(key);
-        cards.set(key, page);
-        if (isFindOpen()) paintSide();
-      })
-      .catch(() => cards.delete(key));
+/** What the row of a page does not say, when the choice has rested on it. One page at a time: another choice, or none, lets go of the
+ *  question. A page the server does not know is asked about again the next time the panel is drawn for it. */
+function askCard(page: { wiki: string; relPath: string; key: string } | null): void {
+  const key = page?.key, age = server.lists ? listsAge(server.lists) : "";
+  if (asking && asking.key === key) return;
+  asking?.stop.abort();
+  asking = null;
+  if (!page || !page.wiki || !port?.everywhere() || cards.get(page.key)?.age === age) return;
+  const mine = (asking = { key: page.key, stop: new AbortController() }), { signal } = mine.stop;
+  setTimeout(async () => {
+    let card: DrawnPage | null = null;
+    // A question let go of before this never leaves the browser.
+    try {
+      const res = await fetch(`/api/wiki/find-card?${new URLSearchParams({ wiki: page.wiki, relPath: page.relPath })}`, { signal });
+      if (res.ok) card = ((await res.json()) as { page: DrawnPage }).page;
+    } catch {
+      /* the row says what it says */
+    }
+    // Another page's question may be on its way by now.
+    if (asking !== mine) return;
+    asking = null;
+    if (!card) return;
+    cards.set(page.key, { ...card, age });
+    paintSide();
   }, FIND_ABOUT_DEBOUNCE_MS);
 }
 
@@ -621,7 +639,10 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   server.ctrl = ctrl;
   if (how !== "again") server.agains = 0;
   // The reader's choice since the Enter.
-  if (how === "read") server.enterFor = null;
+  if (how === "read") {
+    server.enterFor = null;
+    server.readSent = true;
+  }
   const params = new URLSearchParams({ q, wiki: port.selfWiki() });
   if (tab !== "all") params.set("tab", tab);
   if (how !== "typed") params.set(how, "1");
@@ -638,20 +659,17 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   // One more letter stops the question before it, but the letters of a composition come without one.
   if (asked !== question()) return;
   const waited = !settled();
-  if (answer) {
-    // Among muninn's own pages the answer has no names: those of the tab one left are kept.
-    if (tab !== "own") result = answer;
-    server.lists = answer.lists;
-    server.failed = false;
+  server.readSent = false;
+  // «Read them again» without an answer is said until muninn answers again.
+  server.unread = !answer && (how === "read" || server.unread);
+  if (answer) server.lists = answer.lists;
+  // Without names to ask for, those of the tab one left are kept with the words they are for.
+  if (asksNames() && (answer || how === "typed" || waited)) {
+    result = answer;
+    server.failed = !answer;
     server.answered = asked;
-  } else if (how === "typed" || (q && server.answered !== asked)) {
-    result = null;
-    server.failed = true;
-    server.answered = asked;
+    server.namesAge = answer ? listsAge(answer.lists) : "";
   }
-  // Until muninn answers again.
-  if (answer) server.unread = false;
-  else if (how === "read") server.unread = true;
   if (how === "typed" || waited) {
     const names = result?.groups.reduce((n, g) => n + g.rows.length, 0) ?? 0;
     active = waited ? Math.min(active, Math.max(own.length + names - 1, 0)) : 0;
@@ -712,11 +730,11 @@ export function refreshFind(): void {
   if (isFindOpen() && shownState !== "ready") render(true);
 }
 
-function scheduleRender(): void {
+function scheduleRender(how: "typed" | "again" = "typed"): void {
   if (debounce) clearTimeout(debounce);
   debounce = setTimeout(() => {
     debounce = null;
-    if (anywhere()) return void askNames("typed");
+    if (anywhere()) return void askNames(how);
     toTop();
     render();
   }, FIND_DEBOUNCE_MS);
@@ -793,11 +811,10 @@ function onTyped(): void {
   keepAsking(scheduleRender);
 }
 
-/** What `stopAsking` stopped, for what is typed now in the tab that shows now. */
-function keepAsking(ask: () => void): void {
-  if (!settled() || (server.failed && typed() && tab !== "own")) return ask();
-  // Where no names are asked for: how old the lists are.
-  if (!server.lists) return void askNames("again");
+/** After `stopAsking`, with the text and the tab that are there now: ask for what is not known yet, or go on waiting for the lists. */
+function keepAsking(ask: (how: "typed" | "again") => void): void {
+  if (!settled()) return ask("typed");
+  if (!server.lists || server.readSent || (asksNames() && server.namesAge !== listsAge(server.lists))) return ask("again");
   server.agains = 0;
   askAgainLater(false);
 }
@@ -812,7 +829,7 @@ function setTab(t: FindTab): void {
   server.enterFor = null;
   toTop();
   render();
-  if (anywhere()) keepAsking(() => void askNames("typed"));
+  if (anywhere()) keepAsking((how) => void askNames(how));
   updateEverywhere();
 }
 
@@ -876,7 +893,7 @@ export function openFind(handed?: FindHandOver): void {
   every = null;
   everySettled = null;
   everyShown = [];
-  Object.assign(server, { answered: null, failed: false, unread: false, lists: null, enterFor: null, agains: 0 });
+  Object.assign(server, { answered: null, failed: false, unread: false, readSent: false, lists: null, enterFor: null, agains: 0 });
   render();
   // The focus is in the field already when the box was handed over, and an iPhone's keyboard with it.
   if (document.activeElement !== input()) input()!.focus();
@@ -907,8 +924,7 @@ export function closeFind(returnFocus = true): void {
   everySettled = null;
   everyShown = [];
   document.getElementById(FIND_SCRIM_ID)?.remove();
-  if (cardTimer) clearTimeout(cardTimer);
-  cardTimer = null;
+  askCard(null);
   result = null;
   localRows = [];
   own = [];
@@ -952,7 +968,7 @@ function pressEnter(newTab: boolean): void {
   // Muninn's own pages stand on top and are known at once.
   if (settled() || active < own.length) {
     // The server did not answer this: once more, since Enter asks for it.
-    if (anywhere() && server.failed && typed() && !goStart() && !chosen && !newTab) return enterWaits();
+    if (anywhere() && server.failed && asksNames() && !goStart() && !chosen && !newTab) return enterWaits();
     // The shortcut is on top only because nothing has been found so far.
     if (!chosen && active >= goStart() && typed() && stillLooking()) return;
     return openRow(active, newTab);
