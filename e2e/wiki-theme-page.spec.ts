@@ -26,7 +26,8 @@
  *     failed answer.
  *  8. While it fills in, what the reader uses stays in its place on the screen
  *     (the focus, the page's end, the first titles), and a press or a selection
- *     that has begun outlives it.
+ *     that has begun outlives it. The slide's button too, when a second answer
+ *     brings another slide or takes it away, also with the viewer open.
  *
  * One muninn on its own port over one temp wiki whose `.wiki-reader.json`
  * declares `workMap: {"kind": "themes"}` and whose map is seeded, not run.
@@ -570,4 +571,78 @@ test("a press on a title that began before the facts landed opens its page", asy
   await land();
   await page.mouse.up();
   await expect(page).toHaveURL(/gull-9\.mdx/);
+});
+
+/** The gulls with a slide each from the first answer; `next` lets the second one land, with another slide or with none. */
+async function openWithSlides(page: Page): Promise<{ next: (best?: number) => Promise<void> }> {
+  await page.clock.install({ time: IN_RUN_WEEK });
+  let nth = 0;
+  let best: number | undefined = 30;
+  await page.route("**/api/wiki/theme-facts**", async (route) => {
+    const slides = best && { src: "youtube", id: VIDEO, seconds: [30, 90], best };
+    await route.fulfill({ json: { sources: FLOCK.map((relPath) => ({ relPath, found: "Gulls stay.", from: "verdict", ...(slides ? { slides } : {}) })), standIns: nth++ ? 0 : 1 } });
+  });
+  await openTheme(page, "gulls");
+  const shots = sources(page).locator(".wiki-tf-shot");
+  await expect(shots).toHaveCount(FLOCK.length);
+  return {
+    next: async (second) => {
+      best = second;
+      await page.clock.runFor(36_000);
+      await expect(sources(page).getByText("did not answer")).toHaveCount(0);
+      await expect(sources(page).locator(`.wiki-tf-shot[data-second="${second}"]`)).toHaveCount(second ? FLOCK.length : 0);
+    },
+  };
+}
+const slideOf = (page: Page, n: number) => sources(page).getByRole("button", { name: `Slides from Gull source ${n}`, exact: true });
+const spaceLeft = (page: Page) =>
+  page.locator("#wikiEffortPage").evaluate((el) => [el, el.querySelector(".wiki-tf")!].flatMap((part) => [(part as HTMLElement).style.paddingTop, (part as HTMLElement).style.paddingBottom]));
+
+test("another slide for the row whose slide has the focus leaves the row in place and the focus on it", async ({ page }) => {
+  const { next } = await openWithSlides(page);
+  await slideOf(page, 5).focus();
+  const before = await top(gull(page, 5));
+  await next(90);
+  await expect(slideOf(page, 5)).toBeFocused();
+  expect(Math.abs((await top(gull(page, 5))) - before)).toBeLessThan(1.01);
+  expect(await spaceLeft(page)).toEqual(["", "", "", ""]);
+  await expect(slideOf(page, 5).locator("img")).toHaveAttribute("src", /\/90\.jpg$/);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog").locator(".sv-stage img")).toHaveAttribute("src", /\/90\.jpg$/);
+});
+
+test("a slide that is taken away under the focus leaves its row in place, with the focus on the title", async ({ page }) => {
+  const { next } = await openWithSlides(page);
+  await slideOf(page, 5).focus();
+  const before = await top(gull(page, 5));
+  await next();
+  await expect(gull(page, 5)).toBeFocused();
+  expect(Math.abs((await top(gull(page, 5))) - before)).toBeLessThan(1.01);
+});
+
+test("another slide that lands while the viewer is open leaves the focus on the row's slide when it closes, or on the title without one", async ({ page }) => {
+  for (const second of [90, undefined]) {
+    const { next } = await openWithSlides(page);
+    await slideOf(page, 5).focus();
+    await page.keyboard.press("Enter");
+    const viewer = page.getByRole("dialog");
+    await expect(viewer).toBeVisible();
+    await next(second);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(second ? slideOf(page, 5) : gull(page, 5)).toBeFocused();
+    await page.unroute("**/api/wiki/theme-facts**");
+  }
+});
+
+test("a press on a slide that began before another one landed opens the viewer", async ({ page }) => {
+  const { next } = await openWithSlides(page);
+  // As in Safari, where a press gives a button no focus.
+  await page.evaluate(() => addEventListener("mousedown", (e) => e.preventDefault()));
+  await slideOf(page, 5).scrollIntoViewIfNeeded();
+  await slideOf(page, 5).hover();
+  await page.mouse.down();
+  await next(90);
+  await page.mouse.up();
+  await expect(page.getByRole("dialog").locator(".sv-stage img")).toHaveAttribute("src", /\/90\.jpg$/);
 });

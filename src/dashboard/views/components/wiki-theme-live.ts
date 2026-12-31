@@ -13,7 +13,7 @@ import { localStore, sessionStore } from "./wiki-local-store.ts";
 import { openedSources, type ThemeOpened } from "./wiki-theme-seen.ts";
 import { notCameText, shotHtml, type SourcesState, type WeeksBack } from "./wiki-theme-sources.ts";
 
-/** Long enough for a busy huginn to be free again, and once is all: the next opening asks anyway. */
+/** Long enough for a busy huginn to be free again. */
 const ASK_AGAIN_MS = 35_000;
 
 interface Opening {
@@ -25,19 +25,24 @@ interface Opening {
   standIns: number;
   /** The run and the sources the facts were asked for; "" before the first time. */
   askedFor: string;
+  /** Those that have had their one more ask, and the timer to the next. */
+  askedAgain: Set<string>;
+  again?: ReturnType<typeof setTimeout>;
   /** Questions sent, how many of them are out, and which one the facts are from. */
   asked: number;
   out: number;
   landed: number;
-  /** The slides' buttons by their markup. A repaint puts the same ones back, so no picture loads again and the viewer finds the one it was opened from. */
+  /** The slides' buttons by their source. A repaint puts the same ones back, so no picture loads again and the viewer finds the one it was opened from. */
   shots: Map<string, HTMLElement>;
-  /** What a screen reader has been told: the stretch, and the line about facts that did not come. */
+  /** What was on the page when a screen reader was last told of it: the stretch, and the line about facts that did not come. */
   toldWeeks: WeeksBack;
   toldNote: string;
 }
 
 let opening: Opening | null = null;
 
+/** The line about facts that did not come. */
+const NOT_CAME = ".wiki-tf-note:not(.wiki-tf-hidden)";
 const said = () => document.querySelector(".wiki-tf-said");
 
 export function leaveTheme(): void {
@@ -47,7 +52,7 @@ export function leaveTheme(): void {
 }
 
 const current = (): Opening =>
-  (opening ??= { weeks: null, before: null, facts: new Map(), standIns: 0, askedFor: "", asked: 0, out: 0, landed: 0, shots: new Map(), toldWeeks: null, toldNote: "" });
+  (opening ??= { weeks: null, before: null, facts: new Map(), standIns: 0, askedFor: "", askedAgain: new Set(), asked: 0, out: 0, landed: 0, shots: new Map(), toldWeeks: null, toldNote: "" });
 
 export function sourcesStateOf(opened: ThemeOpened): SourcesState {
   const mine = current();
@@ -65,11 +70,16 @@ export function askThemeFacts(url: string, askedFor: string, wrap: HTMLElement, 
   const mine = current();
   if (mine.askedFor === askedFor) return;
   mine.askedFor = askedFor;
-  void ask(mine, url, wrap, () => opening === mine && isShown(), true);
+  void ask(mine, url, wrap, () => opening === mine && isShown());
 }
 
-/** An answer counts until one that was asked for later lands. When summaries did not answer the server, it asks once more. */
-async function ask(mine: Opening, url: string, wrap: HTMLElement, isOpen: () => boolean, once: boolean): Promise<void> {
+/**
+ * An answer counts until one that was asked for later lands. When the facts that
+ * stand have stand-ins and no question is out, it asks again after a while, once
+ * for each run and list of sources.
+ */
+async function ask(mine: Opening, url: string, wrap: HTMLElement, isOpen: () => boolean): Promise<void> {
+  clearTimeout(mine.again);
   const nth = ++mine.asked;
   mine.out++;
   const answer = await fetch(nth > 1 ? `${url}&again=1` : url)
@@ -80,9 +90,15 @@ async function ask(mine: Opening, url: string, wrap: HTMLElement, isOpen: () => 
     mine.landed = nth;
     mine.facts = new Map(answer.sources.map((fact) => [fact.relPath, fact]));
     mine.standIns = answer.standIns ?? 0;
-    if (mine.standIns && once) setTimeout(() => void (isOpen() && nth === mine.asked && ask(mine, url, wrap, isOpen, false)), ASK_AGAIN_MS);
   }
-  if (isOpen()) fillHolding(wrap);
+  if (!isOpen()) return;
+  fillHolding(wrap);
+  if (!mine.standIns || mine.out || mine.askedAgain.has(mine.askedFor)) return;
+  mine.again = setTimeout(() => {
+    if (!isOpen()) return;
+    mine.askedAgain.add(mine.askedFor);
+    void ask(mine, url, wrap, isOpen);
+  }, ASK_AGAIN_MS);
 }
 
 /** The status line after the pane, which no redraw replaces: a screen reader tells only of a change in a line that it knows. */
@@ -91,9 +107,9 @@ function saidLine(wrap: HTMLElement): Element {
   return said()!;
 }
 
-/** The Sources heading takes the focus when what had it is gone from the section. */
+/** The Sources heading takes the focus when what had it is gone from the section, and the page's title when the section is gone. */
 export function focusSources(wrap: HTMLElement): void {
-  const heading = wrap.querySelector<HTMLElement>(".wiki-ef-sources .wiki-ef-h");
+  const heading = wrap.querySelector<HTMLElement>(".wiki-tf .wiki-ef-h") ?? wrap.querySelector<HTMLElement>("h1");
   if (!heading) return;
   heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
@@ -102,7 +118,6 @@ export function focusSources(wrap: HTMLElement): void {
 /** After the markup is written: the choice of weeks gets its clicks, and the rows the facts that are here. */
 export function dressTheme(wrap: HTMLElement, repaint: () => void): void {
   const mine = current();
-  const line = saidLine(wrap);
   for (const button of wrap.querySelectorAll<HTMLElement>("[data-tf-weeks]")) {
     button.addEventListener("click", () => {
       mine.weeks = (Number(button.dataset.tfWeeks) || null) as WeeksBack;
@@ -110,19 +125,28 @@ export function dressTheme(wrap: HTMLElement, repaint: () => void): void {
     });
   }
   fill(wrap);
-  if (mine.toldWeeks === mine.weeks) return;
+}
+
+/** Tells of a stretch that was chosen and of facts that did not come. What is no longer on the page is taken back, which is not read out. */
+function tell(wrap: HTMLElement, mine: Opening): void {
+  const line = saidLine(wrap);
+  const shown = (...parts: string[]) => parts.flatMap((part) => wrap.querySelector(`.wiki-tf ${part}`)?.textContent ?? []).join(". ");
+  const stretch = shown('[aria-pressed="true"]', ".wiki-ef-h", ".wiki-tf-hidden");
+  const note = shown(NOT_CAME);
+  if (mine.toldWeeks !== mine.weeks) line.textContent = stretch;
+  else if (note && note !== mine.toldNote) line.textContent = note;
+  else if (line.textContent !== stretch && line.textContent !== note) line.textContent = "";
   mine.toldWeeks = mine.weeks;
-  line.textContent = ['[aria-pressed="true"]', ".wiki-ef-h", ".wiki-tf-hidden"].flatMap((part) => wrap.querySelector(`.wiki-tf ${part}`)?.textContent ?? []).join(". ");
+  mine.toldNote = note;
 }
 
 /** Puts what is known into the rows that stand, and changes only what differs. A row whose facts are on their way keeps room for them. */
 function fill(wrap: HTMLElement): void {
   const mine = current();
   const text = notCameText({ failed: mine.landed === 0 && mine.asked > 0 && mine.out === 0, standIns: mine.standIns });
-  const note = wrap.querySelector(".wiki-tf-note:not(.wiki-tf-hidden)");
+  const note = wrap.querySelector(NOT_CAME);
   if (note && note.textContent !== text) note.remove();
   if (text && !note?.isConnected) wrap.querySelector(".wiki-tf-head")?.insertAdjacentHTML("afterend", `<p class="wiki-tf-note">${text}</p>`);
-  if (text !== mine.toldNote) saidLine(wrap).textContent = mine.toldNote = text;
   for (const row of wrap.querySelectorAll<HTMLElement>(".wiki-tf-row")) {
     const link = row.querySelector<HTMLElement>("a[data-relpath]")!;
     const relPath = link.dataset.relpath!;
@@ -141,41 +165,53 @@ function fill(wrap: HTMLElement): void {
     }
 
     const had = row.querySelector<HTMLElement>(".wiki-tf-shot");
-    const shot = fact?.slides ? shotOf(mine, shotHtml({ relPath, title: link.textContent }, fact.slides)) : null;
-    if (shot === had) continue;
-    const focused = had === document.activeElement;
-    had?.remove();
-    if (shot) row.append(shot);
-    if (had && focused) (shot ?? link).focus({ preventScroll: true });
+    if (fact?.slides) {
+      const shot = shotOf(mine, relPath, shotHtml({ relPath, title: link.textContent }, fact.slides));
+      if (!had) row.append(shot);
+    } else if (had) {
+      if (had === document.activeElement) link.focus({ preventScroll: true });
+      had.remove();
+    }
   }
+  tell(wrap, mine);
 }
 
-function shotOf(mine: Opening, html: string): HTMLElement {
-  let button = mine.shots.get(html);
-  if (!button) {
-    const made = document.createElement("template");
-    made.innerHTML = html;
-    button = made.content.firstElementChild as HTMLElement;
-    mine.shots.set(html, button);
-    fillShot(button);
+/** The source's own button. Another slide goes into it, since it may be pressed, have the focus or have the viewer open. */
+function shotOf(mine: Opening, relPath: string, html: string): HTMLElement {
+  const made = document.createElement("template");
+  made.innerHTML = html;
+  const next = made.content.firstElementChild as HTMLElement;
+  const button = mine.shots.get(relPath);
+  if (button?.cloneNode(false).isEqualNode(next)) return button;
+  const picture = slidePicture(slideIn(next), "");
+  if (button) {
+    for (const { name, value } of next.attributes) button.setAttribute(name, value);
+    // The picture's own element too: a press begins on it.
+    const [img, other] = [button, picture].map((el) => el.querySelector("img")!) as [HTMLImageElement, HTMLImageElement];
+    if (img.src !== other.src) img.src = other.src;
+    return button;
   }
-  return button;
+  next.append(picture);
+  next.addEventListener("click", () => {
+    openSlides(slideIn(next), next, next.dataset.seconds!.split(",").map(Number));
+    // When the slide was taken away meanwhile, its source gets the focus that the viewer cannot give back.
+    const toSource = () => next.isConnected || document.querySelector<HTMLElement>(`.wiki-tf a[data-relpath="${CSS.escape(relPath)}"]`)?.focus({ preventScroll: true });
+    document.querySelector(".slide-viewer")!.addEventListener("close", toSource, { once: true });
+  });
+  mine.shots.set(relPath, next);
+  return next;
 }
 
-function fillShot(button: HTMLElement): void {
-  const { src = "", id = "", second = "", seconds = "", title = "" } = button.dataset;
-  const slide = { src, id, second: Number(second), title };
-  button.append(slidePicture(slide, ""));
-  button.addEventListener("click", () => openSlides(slide, button, seconds.split(",").map(Number)));
-}
+const slideIn = ({ dataset: { src = "", id = "", second = "", title = "" } }: HTMLElement) => ({ src, id, second: Number(second), title });
 
-/** What the reader is most likely looking at: what is pressed or has the focus, else the page's end when the pane is scrolled to it,
+/** What the reader is most likely looking at: the row or control that is pressed or has the focus, else the page's end when the pane is scrolled to it,
  *  else the first title or section that is not above the pane's edge. */
 function lookedAt(wrap: HTMLElement): Element | null {
   const { top, bottom } = wrap.getBoundingClientRect();
   const inView = (el: Element) => el.getBoundingClientRect().bottom > top && el.getBoundingClientRect().top < bottom;
   const used = [wrap.querySelector("[data-focus-key]:active"), document.activeElement].find((el) => el && el !== wrap && wrap.contains(el) && inView(el));
-  if (used) return used;
+  // The row and not its slide, which the facts may take away.
+  if (used) return used.closest(".wiki-tf-row") ?? used;
   const parts = [...wrap.querySelectorAll(".wiki-theme > :not(.wiki-tf), .wiki-tf-head, .wiki-tf-name")];
   const atEnd = wrap.scrollTop > 0 && wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1;
   return (atEnd ? parts.at(-1) : parts.find(inView)) ?? null;

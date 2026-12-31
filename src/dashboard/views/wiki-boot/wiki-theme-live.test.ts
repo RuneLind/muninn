@@ -20,6 +20,7 @@ const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis
 const saved = new Map<string, PropertyDescriptor | undefined>();
 const realFetch = globalThis.fetch;
 const bunSetTimeout = globalThis.setTimeout;
+const bunClearTimeout = globalThis.clearTimeout;
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => bunSetTimeout(r, 0));
 };
@@ -100,6 +101,7 @@ beforeAll(async () => {
 afterAll(() => {
   globalThis.fetch = realFetch;
   globalThis.setTimeout = bunSetTimeout;
+  globalThis.clearTimeout = bunClearTimeout;
   state.setWorkMapRunAt(null);
   for (const [key, desc] of saved) {
     if (desc) Object.defineProperty(globalThis, key, desc);
@@ -109,13 +111,22 @@ afterAll(() => {
 
 /** The page's timers of 35 seconds, for the test to end. */
 let late: (() => void)[] = [];
+const over = () => {};
+/** How many of them run. */
+const running = () => late.filter((end) => end !== over).length;
 let run = NOW - DAY;
 let wikis = 0;
 beforeEach(() => {
   asked = [];
   late = [];
   pages = PAGES;
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === 35_000 ? late.push(fn) : bunSetTimeout(fn, ms))) as unknown as typeof setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    if (ms !== 35_000) return bunSetTimeout(fn, ms);
+    const nth = late.length;
+    late.push(() => ((late[nth] = over), fn()));
+    return { nth };
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((timer?: { nth?: number }) => (timer?.nth === undefined ? bunClearTimeout(timer as never) : (late[timer.nth] = over))) as unknown as typeof clearTimeout;
   wiki = `demo-${wikis++}`; // its own storage and its own map
   document.body.innerHTML = '<div id="articleWrap"></div><div id="connBody"></div>';
 });
@@ -133,6 +144,20 @@ async function open(id: string, ...kites: string[]) {
 }
 async function refresh(...kites: string[]) {
   await newMap(...kites);
+  ctl.refreshEffortFromListing();
+  await settle();
+}
+/** The night's map lands without the kites. */
+async function kitesLeave() {
+  run += 60_000;
+  map = { ...fixtureThemeMap({ efforts: [themeOf("sails", "sail-a")] }), runAtMs: run };
+  state.setWorkMapRunAt(run);
+  ctl.refreshEffortFromListing();
+  await settle();
+}
+/** The listing names other pages, on the same map. */
+async function listing(...names: string[]) {
+  pages = PAGES.filter(({ name }) => names.includes(name));
   ctl.refreshEffortFromListing();
   await settle();
 }
@@ -304,7 +329,10 @@ test("summaries that did not answer are told of, and asked for once more while t
   late[1]!();
   asked[3]!.answer(json({ sources: factsOf(["kite-a", "kite-b"]).map((fact) => ({ ...fact, slides: { ...slides, best: 5 } })), standIns: 0 }));
   await settle();
-  expect(document.activeElement === wrap().querySelector('.wiki-tf-shot[data-second="5"]')).toBe(true); // another slide, in the same place
+  // Another slide, in the button that stood.
+  expect(shot.isConnected && document.activeElement === shot).toBe(true);
+  expect(shot.dataset.second).toBe("5");
+  expect([...shot.querySelectorAll("img")].map((img) => new URL(img.src).pathname)).toEqual(["/api/frames/youtube/aaaaaaaaaaa/5.jpg"]);
   expect(note()).toBe("");
   expect(words()).toEqual(["Found in kite-a.", "Found in kite-b."]);
 });
@@ -352,8 +380,12 @@ test("a chosen stretch is told in one line that stood before the choice and outl
   expect(heard()).toBe("2 weeks. Sources 1. 1 older source not shown.");
   weeks("3 weeks").click(); // the same sources, and still an answer to the press
   expect(heard()).toBe("3 weeks. Sources 1. 1 older source not shown.");
+  pages = PAGES.map((page) => ({ ...page, title: `${page.title}!` }));
+  ctl.refreshEffortFromListing();
+  expect(titles()).toEqual(["Kite A!"]);
+  expect(heard()).toBe("3 weeks. Sources 1. 1 older source not shown."); // still what is drawn
   await refresh("kite-a", "kite-b", "kite-c");
-  expect(heard()).toBe("3 weeks. Sources 1. 1 older source not shown."); // a new map is no choice
+  expect(heard()).toBe(""); // two sources now, and a new map is no choice
   weeks("All").click();
   expect(heard()).toBe("All. Sources 3");
   await open("sails");
@@ -430,4 +462,123 @@ test("a sentence that comes again unchanged is not written again, so a selection
   await settle();
   expect(words()).toEqual(["Found in kite-a.", "Another word of kite-b."]);
   expect(texts().map((node, i) => node === before[i])).toEqual([true, false]);
+});
+
+test("another title and another slide go into the slide's own button, and one that is taken away leaves the focus on its source", async () => {
+  await open("kites", "kite-a", "kite-b");
+  asked[0]!.answer(found("kite-a", "kite-b"));
+  await settle();
+  const shot = wrap().querySelector<HTMLElement>(".wiki-tf-shot")!;
+  shot.focus();
+  pages = PAGES.map((page) => ({ ...page, title: `${page.title}!` }));
+  ctl.refreshEffortFromListing();
+  expect(shot.isConnected && document.activeElement === shot).toBe(true);
+  expect([shot.dataset.title, shot.getAttribute("aria-label")]).toEqual(["Kite A!", "Slides from Kite A!"]);
+  await refresh("kite-a", "kite-b");
+  asked[1]!.answer(json({ sources: factsOf(["kite-a", "kite-b"]).map(({ slides: _, ...fact }) => fact), standIns: 0 }));
+  await settle();
+  expect(wrap().querySelector(".wiki-tf-shot")).toBeNull();
+  expect(document.activeElement === rows()[0]!.querySelector("a")).toBe(true);
+});
+
+const withStandIns = (...names: string[]) => json({ sources: factsOf(names), standIns: 1 });
+
+test("stand-ins that a newer question left standing when it failed are asked for once more", async () => {
+  await open("kites", "kite-a");
+  asked[0]!.answer(withStandIns("kite-a"));
+  await settle();
+  await refresh("kite-a", "kite-c");
+  asked[1]!.answer(json({}, 500));
+  await settle();
+  expect(note()).toContain("did not answer");
+  late.at(-1)!();
+  expect(asked).toHaveLength(3);
+  asked[2]!.answer(found("kite-a", "kite-c"));
+  await settle();
+  expect(note()).toBe("");
+  expect(running()).toBe(0);
+});
+
+test("one timer for all answers, started when the last question is answered, and one more ask for each run and list", async () => {
+  await open("kites", "kite-a", "kite-b");
+  await listing("kite-a");
+  asked[1]!.answer(json({}, 500));
+  await settle();
+  expect(running()).toBe(0); // no facts yet, and one question is out
+  asked[0]!.answer(withStandIns("kite-a", "kite-b"));
+  await settle();
+  expect(running()).toBe(1);
+  late.at(-1)!();
+  expect(asked).toHaveLength(3);
+  asked[2]!.answer(withStandIns("kite-a"));
+  await settle();
+  expect(running()).toBe(0); // the one more is used
+  await listing("kite-a", "kite-b");
+  asked[3]!.answer(withStandIns("kite-a", "kite-b"));
+  await settle();
+  expect(running()).toBe(1); // another list
+  await listing("kite-a");
+  expect(running()).toBe(0); // a newer question is out
+  asked[4]!.answer(withStandIns("kite-a"));
+  await settle();
+  expect(asked).toHaveLength(5);
+  expect(running()).toBe(0); // the list that has had its one
+  await refresh("kite-a");
+  await refresh("kite-a");
+  asked[5]!.answer(withStandIns("kite-a"));
+  await settle();
+  expect(running()).toBe(0); // the last question is out
+  asked[6]!.answer(json({}, 500));
+  await settle();
+  expect(running()).toBe(1);
+});
+
+test("what was told of a theme is taken back when the theme leaves the map", async () => {
+  await open("kites", "kite-a", "kite-b");
+  weeks("2 weeks").click();
+  expect(heard()).toStartWith("2 weeks.");
+  await kitesLeave();
+  expect(heard()).toBe("");
+  await open("kites", "kite-a", "kite-b");
+  asked.at(-1)!.answer(withStandIns("kite-a", "kite-b"));
+  await settle();
+  expect(heard()).toContain("did not answer");
+  await kitesLeave();
+  expect(heard()).toBe("");
+});
+
+test("focus goes to the page's title when a redraw takes the whole section away, and back to its heading when it returns", async () => {
+  const at = () => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`;
+  await open("kites", "kite-a", "kite-b");
+  rows()[0]!.querySelector("a")!.focus();
+  await kitesLeave();
+  expect(at()).toBe("H1 kites");
+  await refresh("kite-a");
+  expect(at()).toBe("H2 Sources 1");
+});
+
+test("a redraw gives the Sources heading the focus without a scroll, and takes it from nothing outside the section", async () => {
+  const given: [string, unknown][] = [];
+  const focus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+    given.push([this.tagName, options]);
+    focus.call(this, options);
+  };
+  try {
+    await open("kites", "kite-a", "kite-b");
+    await refresh("kite-a", "kite-c"); // nothing has the focus
+    expect(document.activeElement === document.body).toBe(true);
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    elsewhere.focus();
+    given.length = 0;
+    await refresh("kite-a", "kite-b");
+    expect(document.activeElement === elsewhere).toBe(true);
+    expect(given).toEqual([]);
+    rows()[1]!.querySelector("a")!.focus();
+    given.length = 0;
+    await refresh("kite-a");
+    expect(given).toEqual([["H2", { preventScroll: true }]]);
+  } finally {
+    HTMLElement.prototype.focus = focus;
+  }
 });

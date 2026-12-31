@@ -102,16 +102,18 @@ let effortLoadingOwner: () => boolean = () => false;
  *  top. A background re-join (`background`) skips the write when the markup is
  *  unchanged (a swap drops focus and wipes a selection), and otherwise keeps
  *  the scroll as it is at paint time and focus on the same control, or on the
- *  heading of a theme's sources when a control there is gone. `dress` puts
- *  a theme's facts into its rows, which changes their height, so the first
- *  control in sight is put back where it stood. */
+ *  heading of a theme's sources when a control there is gone, or on the page's
+ *  title when the sources are. `dress` puts a theme's facts into its rows,
+ *  which changes their height, so the first control in sight is put back where
+ *  it stood. */
 function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, background: boolean, loading = false, dress?: () => void): void {
   const conn = document.getElementById("connBody");
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
   const active = document.activeElement;
   const holder = background && active ? (wrap.contains(active) ? wrap : conn?.contains(active) ? conn : null) : null;
   const key = holder ? focusKeySelector(active) : null;
-  const inSources = holder === wrap && !!active?.closest(".wiki-tf");
+  // The title has the focus only when it was given it for the sources.
+  const inSources = holder === wrap && !!active?.closest(".wiki-tf, h1");
   const scroll = background ? wrap.scrollTop : 0;
   const putBack = background && dress ? keepingPlace(wrap) : null;
   wrap.innerHTML = article;
