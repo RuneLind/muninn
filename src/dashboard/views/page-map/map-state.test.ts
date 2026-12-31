@@ -1,0 +1,270 @@
+import { describe, expect, test } from "bun:test";
+import { HUB, LONE, TWINS } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
+import { readAddress, writeAddress } from "./map-address.ts";
+import { harbourAnswer } from "./map-fixture.ts";
+import { focusAfter } from "./map-focus.ts";
+import { layoutOf, middleOf } from "./map-layout.ts";
+import { mapModel } from "./map-model.ts";
+import { cardShown, foundIn, next, same, START, type MapEvent, type MapState } from "./map-state.ts";
+import { project, UNIT } from "./map-view.ts";
+import { fakeBrowser } from "./map-walk-fixture.ts";
+
+const map = mapModel(await harbourAnswer());
+const wide = layoutOf(1440, 851), phone = layoutOf(390, 795, true);
+
+/** The kinds of state there are, each with what is open and the search. */
+const KINDS: Record<string, MapState> = {
+  nothing: START,
+  page: { ...START, open: { page: LONE }, from: "new:x" },
+  area: { ...START, open: { area: "a3" }, from: "areas:a3", fold: true },
+  search: { ...START, find: "lantern", all: true },
+  "search and card": { ...START, find: "lantern", open: { page: LONE }, from: "hits:x" },
+  "phone with lists": { ...START, lists: true },
+};
+const EVENTS: Record<string, MapEvent> = {
+  page: { do: "page", path: HUB, from: "map", quiet: true },
+  area: { do: "area", id: "a5", from: "map", quiet: true },
+  place: { do: "place", id: "a0-1" },
+  nearer: { do: "nearer", spot: [0, 0], at: [100, 100] },
+  close: { do: "close" },
+  escape: { do: "escape" },
+  type: { do: "type", text: "quay" },
+  clear: { do: "type", text: "" },
+  lists: { do: "lists" },
+  list: { do: "list", list: "areas" },
+  all: { do: "all" },
+  whole: { do: "whole" },
+  stands: { do: "stands", at: { x: 0, y: 0, k: 800 } },
+  size: { do: "size" },
+};
+/** What follows, in a word: what is open and searched, `step` for Back, and where the map goes. */
+const told = (kind: string, event: string) => {
+  const folded = kind.startsWith("phone"), was = KINDS[kind]!, o = next(map, folded, was, EVENTS[event]!), s = o.state;
+  return [
+    s.open ? ("page" in s.open ? (s.open.page === LONE ? "card" : "new card") : s.open.area === "a3" ? "card" : "new card") : "",
+    s.find && (s.find === was.find ? "search" : "new search"), s.lists ? "lists" : "", s.list === "areas" ? "areas" : "",
+    o.step && !same(was, { ...s, at: o.aim ? { x: 9, y: 9, k: 9 } : s.at }) ? "step" : "", o.aim ? `to ${o.aim.to}` : "", o.later ? "waits" : "",
+  ].filter(Boolean).join(", ");
+};
+
+test("each thing one can do, in each kind of state", () => {
+  const rows = Object.keys(EVENTS).map((e) => [e, ...Object.keys(KINDS).map((k) => told(k, e))]);
+  expect(rows).toEqual([
+    //          nothing                     page                              area                              search                              search and card                     phone with lists
+    ["page",    "new card, step, to page",  "new card, step, to page",        "new card, step, to page",        "new card, search, step, to page",  "new card, search, step, to page",  "new card, step, to page"],
+    ["area",    "new card, step, to box",   "new card, step, to box",         "new card, step, to box",         "new card, step, to box",           "new card, step, to box",           "new card, step, to box"],
+    ["place",   "step, to box",             "card, step, to box",             "card, step, to box",             "search, step, to box",             "card, search, step, to box",       "lists, step, to box"],
+    ["nearer",  "step, to spot",            "card, step, to spot",            "card, step, to spot",            "search, step, to spot",            "card, search, step, to spot",      "lists, step, to spot"],
+    ["close",   "",                         "step",                           "step",                           "search",                           "search, step",                     "lists"],
+    ["escape",  "",                         "step",                           "step",                           "step",                             "search, step",                     "step"],
+    ["type",    "new search, step, waits",  "new search, step, waits",        "new search, step, waits",        "new search, waits",                "new search, step, waits",          "new search, step, waits"],
+    ["clear",   "",                         "card",                           "card",                           "step",                             "card, step",                       "lists"],
+    ["lists",   "",                         "card",                           "card",                           "search",                           "card, search",                     "step"],
+    ["list",    "areas",                    "card, areas",                    "card, areas",                    "search, areas",                    "card, search, areas",              "lists, areas"],
+    ["all",     "",                         "card",                           "card",                           "search",                           "card, search",                     "lists"],
+    ["whole",   "step, to whole",           "card, step, to whole",           "card, step, to whole",           "search, step, to whole",           "card, search, step, to whole",     "lists, step, to whole"],
+    ["stands",  "",                         "card",                           "card",                           "search",                           "card, search",                     "lists"],
+    ["size",    "",                         "card",                           "card",                           "search",                           "card, search",                     "lists"],
+  ]);
+});
+
+test("what is not on the map changes nothing", () => {
+  for (const e of [{ do: "page", path: "gone.md", from: "map" }, { do: "area", id: "gone", from: "map" }, { do: "place", id: "gone" }] as MapEvent[]) expect(next(map, false, KINDS.page!, e)).toMatchObject({ state: KINDS.page!, step: false, aim: null });
+});
+
+test("an area's own row and number close it again, and a press on its name does not", () => {
+  for (const [from, open] of [["areas:a3", null], ["numbers:a3", null], ["map", { area: "a3" }]] as const) expect(next(map, false, KINDS.area!, { do: "area", id: "a3", from }).state.open).toEqual(open);
+});
+
+test("on a phone the lists take the place of what was found, and what is found that of the lists", () => {
+  expect(next(map, true, KINDS.search!, { do: "lists" }).state).toMatchObject({ lists: true, find: "", all: false });
+  expect(next(map, true, { ...KINDS.page!, lists: true }, { do: "type", text: "quay" }).state).toMatchObject({ lists: false, open: null });
+  // The card is under the open lists, and there again when they close.
+  const over = next(map, true, KINDS.page!, { do: "lists" }).state;
+  expect([cardShown(over, true), cardShown(next(map, true, over, { do: "escape" }).state, true)]).toEqual([false, true]);
+  // A wide window has no such lists.
+  expect(next(map, false, { ...START, lists: true }, { do: "size" }).state.lists).toBe(false);
+});
+
+test("a card opened from a card remembers what opened the first", () => {
+  const s = next(map, false, KINDS.page!, { do: "page", path: HUB, from: `card:${HUB}` });
+  expect(s.state.from).toBe("new:x");
+  expect(next(map, false, s.state, { do: "close" }).back).toBe("new:x");
+});
+
+describe("the keeper", () => {
+  test("a card on the whole map is there after a reload and after Back, and the map has not moved", () => {
+    const b = fakeBrowser(map, wide), page = map.pages.find((p) => p.inArea.id === "a0")!;
+    b.act({ do: "page", path: page.path, from: "map", quiet: true });
+    b.wait(2000);
+    expect(b.keeper.camera.place()).toBe("whole");
+    expect(b.steps[b.at]!.address).toContain("at=whole");
+    b.reload();
+    expect([b.page()?.path, b.keeper.camera.view()]).toEqual([page.path, b.keeper.camera.whole()]);
+    b.act({ do: "area", id: "a3", from: "map" });
+    b.wait(2000);
+    b.go(-1);
+    expect([b.page()?.path, b.keeper.camera.place()]).toEqual([page.path, "whole"]);
+  });
+
+  test("a link with no place flies close, also for an area and a search", () => {
+    for (const [address, least] of [[`#page=${encodeURIComponent(LONE)}`, 2.99], ["#area=a4", 1.5], ["#find=lone+buoy", 3.3]] as const) {
+      const b = fakeBrowser(map, wide, { address, kept: null });
+      expect(b.keeper.camera.moving()).toBe(true);
+      b.wait(2000);
+      expect(b.keeper.camera.view().k / UNIT).toBeGreaterThan(least);
+      expect(b.steps[0]!.address).toContain("at=");
+      expect(b.steps).toHaveLength(1);
+    }
+  });
+
+  test("what is gone from the map is said once and taken out of the address", () => {
+    for (const [address, lost] of [["#page=gone.md", "page"], ["#at=0.1%2C0.1%2C2&area=gone", "area"]] as const) {
+      const b = fakeBrowser(map, wide, { address, kept: null });
+      expect(b.keeper.state()).toMatchObject({ open: null, lost });
+      expect(b.steps[0]!.address).not.toContain("gone");
+      b.keeper.drag(5, 5);
+      expect(b.keeper.state().lost).toBe(lost);
+      b.act({ do: "list", list: "areas" });
+      expect(b.keeper.state().lost).toBeNull();
+    }
+  });
+
+  test("the map goes to the hits when the typing rests, and not when one does something else first", () => {
+    const typed = () => { const b = fakeBrowser(map, wide); b.act({ do: "type", text: "lantern" }); b.wait(100); return b; };
+    const b = typed();
+    b.wait(200);
+    expect(b.keeper.camera.moving()).toBe(false);
+    b.wait(100);
+    expect(b.keeper.camera.moving()).toBe(true);
+    const others: Record<string, (b: ReturnType<typeof typed>) => void> = {
+      press: (b) => { b.keeper.press(); b.keeper.release(); }, wheel: (b) => b.keeper.zoom(1.1, [700, 400]), page: (b) => b.act({ do: "page", path: map.pages[3]!.path, from: "map", quiet: true }),
+      list: (b) => b.act({ do: "list", list: "areas" }), back: (b) => void b.go(-1),
+    };
+    for (const [name, other] of Object.entries(others)) {
+      const b = typed();
+      other(b);
+      const at = b.keeper.camera.place();
+      b.wait(2000);
+      expect({ name, at: b.keeper.camera.place() }).toEqual({ name, at });
+    }
+  });
+
+  test("nothing flies under a finger", () => {
+    const b = fakeBrowser(map, wide);
+    b.keeper.press();
+    b.act({ do: "page", path: LONE, from: "new:x", near: true });
+    b.keeper.zoomTo(1.6);
+    b.keeper.drag(10, 0);
+    expect(b.keeper.camera.moving()).toBe(false);
+    const { x } = b.keeper.camera.view();
+    b.wait(1000);
+    expect(b.keeper.camera.view().x).toBe(x);
+    expect(b.page()?.path).toBe(LONE);
+  });
+
+  test("a flight that is stopped writes where it stopped, and a zoom button during one goes on from its goal", () => {
+    const b = fakeBrowser(map, wide);
+    b.act({ do: "page", path: LONE, from: "new:x", near: true });
+    b.wait(300);
+    b.keeper.press();
+    b.keeper.release();
+    b.wait(300);
+    const stopped = b.keeper.camera.view();
+    b.reload();
+    const again = b.keeper.camera.view();
+    expect(Math.hypot(again.x - stopped.x, again.y - stopped.y) * stopped.k).toBeLessThan(0.2);
+
+    const c = fakeBrowser(map, wide);
+    c.act({ do: "page", path: LONE, from: "new:x", near: true });
+    c.wait(300);
+    c.keeper.zoomTo(1.6);
+    c.wait(2000);
+    const at = project(c.keeper.camera.view(), wide.rest), [x, y] = middleOf(c.keeper.room()), lone = map.byPath.get(LONE)!.at;
+    expect([at.x(lone) - x, at.y(lone) - y].map(Math.round).map(Math.abs)).toEqual([0, 0]);
+    expect(at.zoom).toBeCloseTo(4.8, 2);
+  });
+
+  test("the whole map with a card or a search is in the room that is left, and else the one it came with", () => {
+    for (const layout of [wide, phone]) for (const open of [{ do: "page", path: HUB, from: "map" }, { do: "type", text: "lantern" }] as MapEvent[]) {
+      const b = fakeBrowser(map, layout);
+      b.act(open);
+      b.wait(2000);
+      b.act({ do: "whole" });
+      b.wait(2000);
+      const at = project(b.keeper.camera.view(), layout.rest), r = b.keeper.room(), [l, bottom, right, top] = map.reach;
+      expect(at.x([l, 0])).toBeGreaterThanOrEqual(r.left - 1);
+      expect(at.x([right, 0])).toBeLessThanOrEqual(r.w - r.right + 1);
+      expect(at.y([0, top])).toBeGreaterThanOrEqual(r.top - 1);
+      expect(at.y([0, bottom])).toBeLessThanOrEqual(r.h - r.bottom + 1);
+      b.act({ do: "escape" });
+      b.act({ do: "whole" });
+      b.wait(2000);
+      expect(b.keeper.camera.view()).toEqual(b.keeper.camera.whole());
+    }
+  });
+
+  test("turning the phone keeps the open page in sight, and the lists close", () => {
+    const b = fakeBrowser(map, phone);
+    b.act({ do: "page", path: LONE, from: "new:x", near: true });
+    b.wait(2000);
+    for (const layout of [layoutOf(844, 341, true), wide, phone]) {
+      b.resize(layout);
+      b.wait(2000);
+      expect(b.keeper.camera.sees(map.byPath.get(LONE)!.at, b.keeper.room())).toBe(true);
+    }
+    b.act({ do: "lists" });
+    b.resize(wide);
+    b.resize(phone);
+    expect(b.keeper.state().lists).toBe(false);
+  });
+
+  test("a step remembers the scroll and the focus of the lists", () => {
+    const b = fakeBrowser(map, phone), row = `new:${LONE}`;
+    b.act({ do: "lists" });
+    b.focus = row;
+    b.scroll({ new: 420 });
+    b.act({ do: "page", path: LONE, from: row, near: true });
+    expect(b.focus).toBe("card");
+    b.scroll({ new: 0 });
+    b.go(-1);
+    expect([b.keeper.state().lists, b.focus, b.steps[b.at]!.kept!.scrolls]).toEqual([true, row, { new: 420 }]);
+    b.focus = `read:${LONE}`;
+    b.reload();
+    expect([b.keeper.state().lists, b.focus]).toEqual([true, `read:${LONE}`]);
+  });
+});
+
+test("the focus stays, else goes back to what opened it, else to what stands in", () => {
+  const seen = (...keys: string[]) => (k: string) => keys.includes(k);
+  const none = { go: null, back: null };
+  expect(focusAfter({ ...none, had: "box", seen: seen("box", "map") })).toBe("box");
+  expect(focusAfter({ ...none, go: "card", had: "box", seen: seen("box", "card") })).toBe("card");
+  expect(focusAfter({ had: "card:close", go: null, back: "new:x", seen: seen("new:x", "box", "map") })).toBe("new:x");
+  expect(focusAfter({ had: "card:close", go: null, back: "new:x", seen: seen("lists", "box", "map") })).toBe("lists");
+  expect(focusAfter({ had: "hits:x", go: null, back: null, seen: seen("box", "map") })).toBe("box");
+  expect(focusAfter({ had: "numbers:a", go: null, back: null, seen: seen("box", "map") })).toBe("map");
+  expect(focusAfter({ had: "card:x", go: null, back: null, seen: seen("card", "box", "map") })).toBe("card");
+  // Nothing on the map had it: it is left where it is.
+  expect(focusAfter({ ...none, had: null, back: "map", seen: seen("map") })).toBeNull();
+});
+
+describe("the address", () => {
+  const back = (s: MapState) => readAddress(map, writeAddress(s), null).state;
+  test("there and back, as exact as one can see", () => {
+    for (const s of [START, { ...START, at: { x: 0.12345, y: -1.5, k: 2.5 * UNIT }, open: { page: TWINS[0] } }, { ...START, open: { area: "a3" }, list: "areas" }, { ...START, find: "løk & såing #2 100%", at: "whole" }] as MapState[]) expect(back(s)).toEqual(s);
+    expect(writeAddress(START)).toBe("");
+    // At the closest zoom a thousandth of the map is ten pixels.
+    expect(back({ ...START, at: { x: 0.00004, y: 0, k: 26 * UNIT } }).at).toEqual({ x: 0.00004, y: 0, k: 26 * UNIT });
+  });
+  test("a broken one is the whole map, and a page wins over an area", () => {
+    for (const hash of ["#at=1,2", "#at=,,", "#at=1,2,0", "#at=a,b,c", "#at=1,2,-3", "#%E0%A4%A"]) expect(readAddress(map, hash, null).state.at).toBe("whole");
+    expect(readAddress(map, `#page=${LONE}&area=a1`, null).state.open).toEqual({ page: LONE });
+  });
+  test("a path written with letters in two signs is the same page", () => {
+    const path = map.pages.find((p) => p.title.includes("øya"))!.path, odd = mapModel({ ...map.answer, pages: map.answer.pages.map((p) => (p.path === path ? { ...p, path: "sources/r\u00e5.md" } : p)) });
+    expect(readAddress(odd, `#page=${encodeURIComponent("sources/ra\u030a.md")}`, null).state.open).toEqual({ page: "sources/r\u00e5.md" });
+  });
+});
+
+test("one letter is no search", () => expect([foundIn(map, { find: "a" }), foundIn(map, { find: " - - " }), foundIn(map, { find: "bo" }) !== null]).toEqual([null, null, true]));

@@ -1,97 +1,79 @@
 /**
- * The map's page in the browser (`/wiki/map`): it draws on the canvas, listens,
- * and keeps the address. What it shows and where is worked out in the files
- * beside it, which need no browser.
+ * The map's page in the browser (`/wiki/map`): it asks for the map, joins the
+ * parts beside it, and turns what one does into events. What is looked at is in
+ * `map-state.ts`, where the map stands in `map-camera.ts`, and `map-keeper.ts`
+ * is the only place where they change.
  */
 import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type MapSpot, type PageMapAnswer, type PageMapCard, type PageMapOpened } from "../../../wiki/work-map/page-map-types.ts";
 import { withWikiParam } from "../components/wiki-param.ts";
-import { isWhole, readAddress, writeAddress, type Looking } from "./map-address.ts";
+import type { Kept } from "./map-address.ts";
 import { askWhileReading } from "./map-ask.ts";
 import { openingCounts } from "./map-count.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
-import { findPages, isSearch } from "./map-find.ts";
-import * as html from "./map-lists.ts";
-import { boxOfSpots, mapModel, pathKey, type Box, type MapArea, type MapPage, type MapPlace } from "./map-model.ts";
-import { namesOf, type DrawnName } from "./map-names.ts";
-import { between, cardBelow, fit, hold, isPhone, limitZoom, middleOf, nearest, pad, project, restingFrame, tapped, UNIT, viewWith, wholeMap, zoomAt, type Frame, type View } from "./map-view.ts";
+import { listenToHands } from "./map-fingers.ts";
+import { createKeeper, type Keeper } from "./map-keeper.ts";
+import { layoutOf, middleOf, numbersRoom, type Frame, type Layout } from "./map-layout.ts";
+import { madeText, pagesText, waitingText } from "./map-lists.ts";
+import { mapModel, type Box, type MapModel, type MapPage } from "./map-model.ts";
+import { isClose, namesOf, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
+import { el, mapPanels, searchInside } from "./map-panels.ts";
+import { readPages } from "./map-read.ts";
+import { areaOf, cardShown, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
+import { nearest, project, tapped, UNIT, type View } from "./map-view.ts";
 
 declare global {
   interface Window {
     /** The page asks for the map before this script has come. */
     __PAGE_MAP__?: { wiki: string; asked: Promise<Response> };
     /** For the page's tests: what is drawn, and a way to stand anywhere. */
-    __pageMap?: { names(): DrawnName[]; view(): View; frame(): Frame; look(view: View): void; whole(): View; ms: number[]; map: ReturnType<typeof mapModel> };
+    __pageMap?: { names(): DrawnName[]; view(): View; frame(): Frame; room(): Frame; state(): MapState; moving(): boolean; look(view: View): void; whole(): View; ms: number[]; map: MapModel };
   }
 }
 
-const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
-
-/** A click or a tap moves less than this. */
-const STILL = { mouse: 4, touch: 10 };
-/** The card waits this long for its first lines and picture, so that they do not push it down later. */
-const CARD_WAITS_MS = 150;
-/** The map moves to the hits when the typing rests, and the address is written when the map does. */
-const TYPING_RESTS_MS = 350, ADDRESS_RESTS_MS = 250;
-const CLOSE_LOOK = 3 * UNIT;
+/** Instead of the map: why not, and a button. */
+function sayWhyNot(text: string): void {
+  const said = el("mapSaid"), again = document.createElement("button");
+  el("map").classList.remove("pm-ready");
+  said.hidden = false;
+  said.textContent = `${text} `;
+  again.className = "pm-btn";
+  again.textContent = "Try again";
+  again.onclick = () => location.reload();
+  said.append(again);
+}
 
 async function start(): Promise<void> {
   const { wiki, asked } = window.__PAGE_MAP__!;
-  const said = el("mapSaid");
   let answer: PageMapAnswer;
   try {
-    answer = await askWhileReading<PageMapAnswer>(asked, () => fetch(withWikiParam(PAGE_MAP_PATH, wiki)), () => (said.textContent = "The wiki is being read. The map comes by itself in a moment."));
+    answer = await askWhileReading<PageMapAnswer>(asked, () => fetch(withWikiParam(PAGE_MAP_PATH, wiki)), () => (el("mapSaid").textContent = "The wiki is being read. The map comes by itself in a moment."));
   } catch (err) {
-    said.textContent = `${(err instanceof Error && err.message) || "The map did not come."} `;
-    const again = document.createElement("button");
-    again.className = "pm-btn";
-    again.textContent = "Try again";
-    again.onclick = () => location.reload();
-    said.append(again);
-    return;
+    return sayWhyNot((err as Error).message);
   }
-  said.remove();
-  run(mapModel(answer), wiki);
+  try {
+    run(mapModel(answer), wiki);
+  } catch (err) {
+    failed(err);
+  }
+}
+function failed(err: unknown): void {
+  sayWhyNot("The map could not be drawn.");
+  reportError(err);
 }
 
-function run(map: ReturnType<typeof mapModel>, wiki: string): void {
-  const root = el("map"), canvas = el<HTMLCanvasElement>("mapCanvas"), cx = canvas.getContext("2d")!;
-  const side = el("mapSide"), card = el("mapCard"), box = el<HTMLInputElement>("mapFind"), hitList = el("mapHits"), list = el("mapList"), listsButton = el("mapLists"), numbers = el("mapNumbers"), where = el("mapWhere");
-  const calm = matchMedia("(prefers-reduced-motion: reduce)");
-  const paths = mapPaths(map);
-
-  // What one looks at. All that is shown comes from these.
-  let view: View = { x: 0, y: 0, k: 1 };
-  let page: MapPage | null = null, area: MapArea | null = null, find = "", hits: MapPage[] | null = null;
-  let tab: Looking["list"] = "new", listsOpen = false, allHits = false;
-  let hover: MapPage | null = null, keys = false;
-
-  let frame: Frame = restingFrame(1, 1), whole: View = view, dense = 1, inks: MapInks;
-  let names: DrawnName[] = [], panels: Box[] = [];
-  const ms: number[] = [];
+function run(map: MapModel, wiki: string): void {
+  const root = el("map"), canvas = el<HTMLCanvasElement>("mapCanvas"), cx = canvas.getContext("2d")!, box = el<HTMLInputElement>("mapFind"), hitList = el("mapHits");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)"), coarse = matchMedia("(pointer: coarse)");
+  const paths = mapPaths(map), read = readPages(wiki, () => localStorage), panels = mapPanels(map, root, canvas, read.paths);
 
   // ── The size and the colours ──
-  const phone = () => isPhone(frame.w);
-  function measureSize(): void {
-    const r = canvas.getBoundingClientRect(), wasWhole = isWhole(view, whole);
-    if (!r.width || !r.height) return;
-    frame = restingFrame(r.width, r.height);
+  let dense = 1, inks: MapInks, covered: Box[] = [];
+  function measure(): Layout {
+    const r = canvas.getBoundingClientRect();
     dense = Math.min(2.5, devicePixelRatio || 1);
     canvas.width = Math.round(r.width * dense);
     canvas.height = Math.round(r.height * dense);
-    whole = wholeMap(map.reach, frame);
-    if (wasWhole) view = whole;
-    measurePanels();
-  }
-  /** What lies over the map, so that no name runs in under it. */
-  function measurePanels(): void {
-    const o = canvas.getBoundingClientRect();
-    panels = [...root.querySelectorAll<HTMLElement>("[data-over]")].flatMap((e): Box[] => {
-      const r = e.getBoundingClientRect();
-      return r.width && r.height ? [[r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]] : [];
-    });
-    // The line that says where one is changes its length with every step, so it has a fixed place.
-    const [x, y] = phone() ? [8, frame.top] : [frame.left, 16];
-    if (view.k > PLACE_LINE_FROM && !cardOpen()) panels.push([x, y, Math.min(frame.w - 8, x + 340), y + 32]);
+    return layoutOf(r.width, r.height, coarse.matches);
   }
   function readInks(): void {
     const own = getComputedStyle(document.documentElement), body = getComputedStyle(document.body);
@@ -105,15 +87,76 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
     };
     root.style.setProperty("--pm-new", inks.fresh);
     root.style.setProperty("--pm-glow", inks.glow);
+    root.style.setProperty("--pm-page", inks.page);
     el("mapInks").textContent = inks.areas.map((a, i) => `.pm-area-${i}{background:${a.mark}}`).join("");
     draw();
   }
 
+  // ── What the server knows of a page ──
+  const cards = new Map<MapPage, Promise<PageMapCard | null>>();
+  let asked: MapPage | null = null;
+  function askFor(page: MapPage | null): void {
+    if (page === asked) return;
+    asked = page;
+    if (!page) return;
+    const ask = () => fetch(withWikiParam(`${PAGE_MAP_CARD_PATH}?relPath=${encodeURIComponent(page.path)}`, wiki));
+    const more = cards.get(page) ?? askWhileReading<PageMapCard>(ask(), ask).catch(() => null);
+    cards.set(page, more);
+    void more.then((card) => {
+      if (!card) cards.delete(page);
+      else if (asked === page) {
+        panels.late(page, card);
+        cover();
+      }
+    });
+  }
+
+  // ── The state ──
+  const keeper: Keeper = createKeeper(map, measure(), {
+    now: () => performance.now(),
+    calm: () => calm.matches || document.hidden,
+    show() {
+      const s = keeper.state();
+      panels.show(s, keeper.layout());
+      askFor(pageOf(map, s));
+      // What came or went makes room for other names: none is held back for having been there a moment ago.
+      if (memory) memory = { ...memory, lost: new Map() };
+      cover();
+    },
+    sideHigh: () => el("mapSide").offsetHeight,
+    focused: panels.focused,
+    focus: panels.focus,
+    scrolls: panels.scrolls,
+    scrollTo: panels.scrollTo,
+    push: (address, kept) => history.pushState(kept, "", address || location.pathname + location.search),
+    replace: (address, kept) => history.replaceState(kept, "", address || location.pathname + location.search),
+  });
+  const { camera } = keeper;
+  const act = (e: MapEvent) => {
+    keeper.act(e);
+    draw();
+  };
+
   // ── One picture ──
-  let asked = 0;
-  const draw = () => void (asked ||= requestAnimationFrame(paint));
+  let names: DrawnName[] = [], memory: NamesMemory | null = null, hover: MapPage | null = null, keys = false, close = false, frame = 0, stale = true;
+  const ms: number[] = [];
+  function draw(): void {
+    stale = true;
+    wake();
+  }
+  const wake = () => void (frame ||= requestAnimationFrame(step));
+  function step(): void {
+    frame = 0;
+    try {
+      const flies = camera.moving(), more = keeper.tick(performance.now());
+      if (stale || flies || camera.moving()) paint();
+      if (more) wake();
+    } catch (err) {
+      failed(err);
+    }
+  }
   const widths = new Map<string, number>();
-  const measure = (font: string, text: string) => {
+  const wide = (font: string, text: string) => {
     const key = `${font}\n${text}`;
     let w = widths.get(key);
     if (w === undefined) {
@@ -122,385 +165,102 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
     }
     return w;
   };
-  let wasClose = false;
+  /** What lies over the map, so that no name runs in under it. */
+  function cover(): void {
+    const { where, rest } = keeper.layout();
+    covered = panels.covered();
+    // The line that says where one is changes its length with every step, so it has a fixed place.
+    if (close && !keeper.state().open) covered.push([where[0], where[1], Math.min(rest.w - 8, where[0] + 340), where[1] + 32]);
+    draw();
+  }
   function paint(): void {
-    cancelAnimationFrame(asked);
-    asked = 0;
-    const from = performance.now(), close = view.k > PLACE_LINE_FROM;
-    if (close !== wasClose) {
-      wasClose = close;
-      measurePanels();
+    stale = false;
+    const from = performance.now(), s = keeper.state(), layout = keeper.layout(), view = camera.view(), found = foundIn(map, s), hits = found?.pages ?? null, open = cardShown(s, layout.folded), lists = listsShown(s, layout.folded);
+    const now = isClose(view.k / UNIT, close);
+    if (now !== close) {
+      close = now;
+      cover();
+      stale = false;
     }
-    names = namesOf({ map, view, frame, measure, covered: panels, chosen: page, hits, cardOpen: cardOpen(), before: new Map(names.map((n) => [n.key, n])) });
-    drawMap(cx, { map, paths, inks, view, frame, dense, names, chosen: page, area, hits: hits && new Set(hits), hover, cross: keys });
-    sayNumbers();
-    sayWhere();
+    const room = lists ? null : numbersRoom(layout, { card: open, searching: found !== null });
+    const asked: NamesAsked = { map, view, frame: layout.rest, measure: wide, covered, chosen: pageOf(map, s), hits, numbers: room, memory };
+    // The whole map with nothing open always has the names it came with, and on the way there they go to their spots.
+    if (s.at === "whole" && !open && !found) {
+      if (camera.moving()) {
+        const there = namesOf({ ...asked, view: camera.whole(), memory: null }).memory.names;
+        asked.memory = memory && { ...memory, names: new Map([...memory.names, ...there]) };
+      } else asked.memory = null;
+    }
+    ({ names, memory } = namesOf(asked));
+    drawMap(cx, { map, paths, inks, view, frame: layout.rest, dense, names, chosen: asked.chosen, area: areaOf(map, s), hits: hits && new Set(hits), hover, cross: keys ? middleOf(keeper.room()) : null });
+    panels.numbers(names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area] : [])), room, lists);
+    panels.where(close && !open && !lists && !(layout.folded && found) ? (nearest(map.pages, project(view, layout.rest), ...middleOf(layout.rest), 0.06 * view.k)?.page ?? null) : null);
     ms.push(performance.now() - from);
     if (ms.length > 600) ms.shift();
   }
-  const put = (e: HTMLElement, text: string) => {
-    if (e.dataset.html !== text) {
-      e.dataset.html = text;
-      e.innerHTML = text;
-    }
-  };
-  function sayNumbers(): void {
-    const some = names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [{ area: n.of.area, number: n.number }] : []));
-    put(numbers, html.numbersHtml(some));
-    numbers.hidden = !some.length || listsOpen;
-  }
-  function sayWhere(): void {
-    where.hidden = view.k <= PLACE_LINE_FROM || cardOpen() || listsOpen || (phone() && hits !== null);
-    if (where.hidden) return;
-    const near = nearest(map.pages, project(view, frame), ...middleOf(frame), 0.06 * view.k)?.page;
-    where.hidden = !near;
-    if (near) put(where, html.whereHtml(near.inArea, near.inPlace, false));
-  }
 
-  // ── Moving ──
-  let flying = 0, goal: View | null = null;
-  const halt = () => {
-    cancelAnimationFrame(flying);
-    goal = null;
-  };
-  function move(to: View): void {
-    view = hold(to, map.reach);
-    draw();
-    keepAddress();
-  }
-  function fly(wanted: View, time = 700): void {
-    halt();
-    const to = { ...wanted, k: limitZoom(wanted.k, whole) };
-    if (calm.matches || document.hidden) return move(to);
-    const from = view, began = performance.now();
-    goal = to;
-    keepAddress();
-    const step = (now: number) => {
-      const u = Math.min(1, Math.max(0, now - began) / time);
-      view = between(from, to, u, frame.w);
-      paint();
-      if (u < 1) flying = requestAnimationFrame(step);
-      else goal = null;
-    };
-    flying = requestAnimationFrame(step);
-  }
-  const zoom = (factor: number, at: MapSpot = middleOf(frame)) => {
-    halt();
-    move(zoomAt(view, frame, factor, at, map.reach, whole));
-  };
-
-  /** What is left of the map beside the open card, or under the search on a phone. */
-  function room(): Frame {
-    const cardHigh = cardOpen() ? card.offsetHeight + 24 : 0;
-    if (phone()) return { ...frame, top: Math.min(frame.h * 0.55, side.offsetHeight + 24), bottom: Math.max(72, cardHigh) };
-    return cardHigh ? (cardBelow(frame.w) ? { ...frame, bottom: cardHigh } : { ...frame, right: card.offsetWidth + 36 }) : frame;
-  }
-
-  // ── What one chooses. Each choice is a step that Back takes away ──
-  const cardOpen = () => (page !== null || area !== null) && !(phone() && listsOpen);
-  /** What the card tells of now: until it has the new page's text it is away, or it would show the last one's. */
-  let answered: PageMapCard | null = null, filled: MapPage | MapArea | null = null, from: HTMLElement | null = null;
-
-  /** Bring lists, card and map in line with what is looked at. */
-  function show(): void {
-    const searching = hits !== null, open = cardOpen();
-    side.classList.toggle("pm-open", listsOpen);
-    listsButton.setAttribute("aria-expanded", String(listsOpen));
-    listsButton.textContent = listsOpen ? "Close" : "Lists";
-    el("mapHitsSaid").hidden = !searching;
-    if (hits) {
-      el("mapHitsSaid").textContent = html.hitsText(hits);
-      put(hitList, html.hitsHtml(hits, allHits));
-    }
-    hitList.hidden = !hits?.length || (phone() && open);
-    el("mapMore").hidden = !!hits?.length;
-    for (const b of root.querySelectorAll<HTMLElement>("[data-tab]")) b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
-    put(list, tab === "new" ? html.newListHtml(map) : html.areaListHtml(map, null));
-    for (const b of list.querySelectorAll<HTMLElement>("button[data-area]")) b.setAttribute("aria-pressed", String(b.dataset.area === area?.id));
-    card.hidden = !open || filled !== (page ?? area);
-    measurePanels();
-    draw();
-  }
-  function fillCard(): void {
-    filled = page ?? area;
-    card.innerHTML = page ? html.pageCardHtml(map, page, answered) : area ? html.areaCardHtml(map, area) : "";
-    card.setAttribute("aria-label", page ? "The page" : "The area");
-  }
-
-  async function openPage(to: MapPage, o: { focus?: boolean; near?: boolean; still?: boolean } = {}): Promise<void> {
-    page = to;
-    area = null;
-    answered = null;
-    listsOpen = false;
-    const ask = () => fetch(withWikiParam(`${PAGE_MAP_CARD_PATH}?relPath=${encodeURIComponent(to.path)}`, wiki));
-    const more = askWhileReading<PageMapCard>(ask(), ask).catch(() => null);
-    draw();
-    answered = await Promise.race([more, new Promise<null>((r) => setTimeout(r, CARD_WAITS_MS, null))]);
-    if (page !== to) return;
-    fillCard();
-    card.scrollTop = 0;
-    show();
-    if (!o.still) bringInSight(to, o.near === true);
-    if (o.focus) card.querySelector("h2")!.focus({ preventScroll: true });
-    if (answered) return;
-    const late = await more;
-    // A card one already reads or uses is not drawn again under the hand.
-    if (late && page === to && !card.contains(document.activeElement) && !card.scrollTop) {
-      answered = late;
-      fillCard();
-      measurePanels();
-    }
-  }
-  function bringInSight(to: MapPage, near: boolean): void {
-    const r = room(), at = project(view, frame), [x, y] = [at.x(to.at), at.y(to.at)];
-    const seen = x > r.left + 20 && x < r.w - r.right - 40 && y > r.top + 10 && y < r.h - r.bottom - 20;
-    if (near ? view.k < CLOSE_LOOK || !seen : !seen) fly(viewWith(to.at, middleOf(r), near ? Math.max(view.k, CLOSE_LOOK) : view.k, frame), near ? 700 : 450);
-  }
-  function openArea(to: MapArea, o: { focus?: boolean; still?: boolean } = {}): void {
-    area = to;
-    page = null;
-    listsOpen = false;
-    if (hits) setFind("");
-    fillCard();
-    card.scrollTop = 0;
-    show();
-    if (!o.still) fly(fit(pad(to.reach, 0.02), frame, room(), 3));
-    if (o.focus) card.querySelector("h2")!.focus({ preventScroll: true });
-  }
-  function openPlace(to: MapPlace): void {
-    choose();
-    fly(fit(pad(boxOfSpots(to.pages.map((p) => p.at)), 0.02), frame, room(), 4));
-  }
-  function close(): void {
-    const back = from?.isConnected ? from : canvas, had = card.contains(document.activeElement);
-    page = area = null;
-    show();
-    keepAddress();
-    if (had) back.focus({ preventScroll: true });
-  }
-  function setFind(text: string): void {
-    find = isSearch(text) ? text.trim() : "";
-    allHits = false;
-    hits = find ? findPages(map, find) : null;
-    if (box.value.trim() !== text.trim()) box.value = text;
-  }
-  const pageOf = (path: string | null | undefined) => (path ? (map.byPath.get(pathKey(path)) ?? null) : null);
-  const areaOf = (id: string | null | undefined) => map.areas.find((a) => a.id === id) ?? null;
-
-  /** A press on a page or an area in one of the lists, the card or the numbers. */
-  function pressed(e: Event, near: boolean): void {
-    const b = (e.target as Element).closest<HTMLElement>("button");
-    if (!b) return;
-    const p = pageOf(b.dataset.page), a = areaOf(b.dataset.area);
-    if (!p && !a) return;
-    if (!card.contains(b)) from = b;
-    clearTimeout(typing);
-    choose();
-    if (p) void openPage(p, { focus: true, near });
-    else if (a === area) close();
-    else openArea(a!, { focus: true });
-  }
-
-  // ── The address ──
-  let resting: ReturnType<typeof setTimeout> | undefined, fresh = false;
-  const address = () => {
-    const v = goal ?? view;
-    return writeAddress({ view: isWhole(v, whole) ? null : v, page: page?.path ?? null, area: area?.id ?? null, find, list: tab });
-  };
-  function writeNow(): void {
-    clearTimeout(resting);
-    resting = undefined;
-    const now = address(), step = fresh;
-    fresh = false;
-    if (now !== location.hash) history[step ? "pushState" : "replaceState"](null, "", now || location.pathname + location.search);
-  }
-  function keepAddress(): void {
-    clearTimeout(resting);
-    resting = setTimeout(writeNow, ADDRESS_RESTS_MS);
-  }
-  /** What is on the screen is kept as it is, and what comes next gets a step of its own. */
-  function choose(): void {
-    writeNow();
-    fresh = true;
-    // Written when the press is done with, or a quick Back would take away the step before it too.
-    queueMicrotask(writeNow);
-  }
-  function readNow(): void {
-    halt();
-    clearTimeout(resting);
-    clearTimeout(typing);
-    fresh = false;
-    const l = readAddress(location.hash), p = pageOf(l.page), a = areaOf(l.area);
-    page = area = null;
-    listsOpen = false;
-    tab = l.list;
-    box.value = "";
-    setFind(l.find);
-    view = l.view ? hold({ ...l.view, k: limitZoom(l.view.k, whole) }, map.reach) : whole;
-    if (p) {
-      if (!l.view) view = viewWith(p.at, middleOf(frame), CLOSE_LOOK, frame);
-      void openPage(p, { still: l.view !== null });
-    } else if (a) openArea(a, { still: l.view !== null });
-    show();
-  }
-  addEventListener("popstate", readNow);
-  addEventListener("pagehide", () => resting !== undefined && writeNow());
-
-  // ── The pointer and the fingers ──
-  const fingers = new Map<number, MapSpot>();
-  let moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
-  const pointOf = (e: { clientX: number; clientY: number }): MapSpot => {
-    const r = canvas.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
-  };
-  const nameAt = ([x, y]: MapSpot) => names.find(({ box: b }) => x >= b[0] - 2 && x <= b[2] + 2 && y >= b[1] - 2 && y <= b[3] + 2);
-  const drag = (dx: number, dy: number) => move({ x: view.x - dx / view.k, y: view.y + dy / view.k, k: view.k });
-
-  /** How far apart two fingers are, and what is between them. */
-  const grip = () => {
-    if (fingers.size !== 2) return null;
-    const [a, b] = [...fingers.values()] as [MapSpot, MapSpot];
-    return { apart: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as MapSpot };
-  };
-
-  canvas.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    halt();
-    canvas.setPointerCapture(e.pointerId);
-    fingers.set(e.pointerId, pointOf(e));
-    moved = fingers.size > 1 ? Infinity : 0;
-    pinch = grip();
-    speed = [0, 0];
-    keys = false;
-    canvas.classList.add("pm-drag");
+  // ── The map under the hand ──
+  const spots = () => project(camera.view(), keeper.layout().rest);
+  const nameAt = ([x, y]: MapSpot, by: "mouse" | "finger") => names.find(({ box: b, number }) => {
+    const more = number !== undefined && by === "finger" ? 13 : 2;
+    return x >= b[0] - more && x <= b[2] + more && y >= b[1] - more && y <= b[3] + more;
   });
-  canvas.addEventListener("pointermove", (e) => {
-    const to = pointOf(e), was = fingers.get(e.pointerId);
-    if (!was) {
-      if (e.pointerType === "mouse") point(to);
-      return;
-    }
-    fingers.set(e.pointerId, to);
-    if (fingers.size === 1) {
-      const dx = to[0] - was[0], dy = to[1] - was[1], now = performance.now(), time = Math.max(8, now - last);
-      moved += Math.hypot(dx, dy);
-      speed = [dx / time, dy / time];
-      last = now;
-      drag(dx, dy);
-    } else {
-      const next = grip();
-      if (pinch && next) {
-        drag(next.middle[0] - pinch.middle[0], next.middle[1] - pinch.middle[1]);
-        zoom(next.apart / pinch.apart, next.middle);
-      }
-      pinch = next;
-    }
-  });
-  const lift = (e: PointerEvent) => {
-    const at = fingers.get(e.pointerId);
-    if (!fingers.delete(e.pointerId)) return;
-    pinch = grip();
-    if (fingers.size) return;
-    canvas.classList.remove("pm-drag");
-    if (!at || e.type === "pointercancel") return;
-    const by = e.pointerType === "mouse" ? "mouse" : "finger";
-    if (moved < STILL[by === "mouse" ? "mouse" : "touch"]) return press(at, by);
-    if (moved !== Infinity && performance.now() - last < 60 && !calm.matches && Math.hypot(...speed) > 0.15) glide();
-  };
-  canvas.addEventListener("pointerup", lift);
-  canvas.addEventListener("pointercancel", lift);
-  canvas.addEventListener("pointerleave", () => point(null));
-  /** After a quick push it goes on a little by itself. */
-  function glide(): void {
-    let then = performance.now();
-    const step = (now: number) => {
-      const time = Math.min(40, now - then);
-      then = now;
-      view = hold({ x: view.x - (speed[0] * time) / view.k, y: view.y + (speed[1] * time) / view.k, k: view.k }, map.reach);
-      speed = [speed[0] * 0.994 ** time, speed[1] * 0.994 ** time];
-      paint();
-      if (Math.hypot(...speed) > 0.02) flying = requestAnimationFrame(step);
-      keepAddress();
-    };
-    flying = requestAnimationFrame(step);
-  }
-  function point(at: MapSpot | null): void {
-    const name = at && nameAt(at);
-    const over = name ? ("page" in name.of ? name.of.page : null) : ((at && nearest(map.pages, project(view, frame), ...at, 7)?.page) ?? null);
-    canvas.classList.toggle("pm-over", !!(name || over));
-    if (over !== hover) {
-      hover = over;
-      draw();
-    }
-  }
-  function press(at: MapSpot, by: "mouse" | "finger"): void {
-    const name = nameAt(at)?.of, now = project(view, frame), hit = tapped(map.pages, now, ...at, by);
-    const near = hit && hit !== "nearer" ? hit : null;
-    from = canvas;
+  function tap(at: MapSpot, by: "mouse" | "finger"): void {
+    const name = nameAt(at, by)?.of, now = spots(), hit = tapped(map.pages, now, ...at, by), near = hit && hit !== "nearer" ? hit : null;
     const openName = () => {
       if (!name) return false;
-      if ("place" in name) return openPlace(name.place), true;
-      choose();
-      if ("page" in name) void openPage(name.page);
-      else openArea(name.area);
+      if ("place" in name) act({ do: "place", id: name.place.id });
+      else if ("page" in name) act({ do: "page", path: name.page.path, from: "map", quiet: true });
+      else act({ do: "area", id: name.area.id, from: "map", quiet: true });
       return true;
     };
     // Far out the names of areas come first, close by the pages.
-    if (name && !("page" in name) && view.k < 1.6 * UNIT) return void openName();
+    if (name && !("page" in name) && now.zoom < 1.6) return void openName();
     if (name && "page" in name && !(near && near.off < (by === "mouse" ? 5 : 10))) return void openName();
-    if (hit === "nearer") {
-      choose();
-      return fly(viewWith(now.spot(...at), at, view.k * 2.6, frame), 350);
-    }
-    if (near) {
-      choose();
-      return void openPage(near.page);
-    }
-    if (openName() || !cardOpen()) return;
-    choose();
-    close();
+    if (hit === "nearer") return act({ do: "nearer", spot: now.spot(...at), at });
+    if (near) return act({ do: "page", path: near.page.path, from: "map", quiet: true });
+    if (!openName() && keeper.state().open) act({ do: "close" });
   }
-  canvas.addEventListener("wheel", (e) => {
-    e.preventDefault();
-    zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : e.deltaMode ? 0.05 : 0.0022)), pointOf(e));
-  }, { passive: false });
-  canvas.addEventListener("dblclick", (e) => {
-    const at = pointOf(e);
-    if (nameAt(at) || nearest(map.pages, project(view, frame), ...at, 8)) return;
-    fly(viewWith(project(view, frame).spot(...at), at, view.k * 2, frame), 300);
+  function point(at: MapSpot | null): void {
+    const name = at && nameAt(at, "mouse"), over = name ? ("page" in name.of ? name.of.page : null) : ((at && nearest(map.pages, spots(), ...at, 7)?.page) ?? null);
+    canvas.classList.toggle("pm-over", !!(name || over));
+    if (over === hover) return;
+    hover = over;
+    draw();
+  }
+  /** Moved by hand. */
+  const moves = <A extends unknown[]>(move: (...a: A) => void) => (...a: A) => {
+    move(...a);
+    draw();
+  };
+  const byHand = { press: moves(keeper.press), release: moves(keeper.release), drag: moves(keeper.drag), zoom: moves(keeper.zoom), push: moves(keeper.push), zoomTo: moves(keeper.zoomTo) };
+  listenToHands(canvas, root, {
+    ...byHand, tap, point,
+    press() {
+      keys = false;
+      byHand.press();
+    },
+    twice(at) {
+      if (nameAt(at, "mouse") || nearest(map.pages, spots(), ...at, 8)) return;
+      byHand.zoomTo(2, at);
+    },
   });
-  // Safari sends a pinch on a trackpad as events of its own, and else it zooms the whole page. With fingers on the glass the pointers have it.
-  let scale = 1;
-  for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
-    root.addEventListener(type, (e) => {
-      e.preventDefault();
-      const g = e as unknown as { scale: number; clientX: number; clientY: number };
-      if (type === "gesturechange" && !fingers.size) zoom(g.scale / scale, pointOf(g));
-      scale = type === "gesturechange" ? g.scale : 1;
-    });
-  }
 
   // ── The keys ──
   const ARROWS: Record<string, MapSpot> = { ArrowLeft: [90, 0], ArrowRight: [-90, 0], ArrowUp: [0, 90], ArrowDown: [0, -90] };
   canvas.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const arrow = ARROWS[e.key];
+    const arrow = ARROWS[e.key], was = keys;
     keys = true;
-    if (arrow) {
-      halt();
-      drag(...arrow);
-    } else if (e.key === "+" || e.key === "=") zoom(1.4);
-    else if (e.key === "-") zoom(1 / 1.4);
-    else if (e.key === "0") showWhole();
+    if (arrow) byHand.drag(...arrow);
+    else if (e.key === "+" || e.key === "=") byHand.zoomTo(1.4);
+    else if (e.key === "-") byHand.zoomTo(1 / 1.4);
+    else if (e.key === "0") act({ do: "whole" });
     else if (e.key === "Enter") {
-      const near = nearest(map.pages, project(view, frame), ...middleOf(frame), 400);
-      if (near) {
-        from = canvas;
-        choose();
-        void openPage(near.page, { focus: true });
-      }
+      const near = nearest(map.pages, spots(), ...middleOf(keeper.room()), 400);
+      if (near) act({ do: "page", path: near.page.path, from: "map" });
     } else {
-      keys = false;
+      keys = was;
       return;
     }
     e.preventDefault();
@@ -511,42 +271,21 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
   });
   root.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
-    if (cardOpen()) {
-      choose();
-      close();
-    } else if (find) {
-      choose();
-      setFind("");
-      show();
-    } else if (listsOpen) {
-      listsOpen = false;
-      show();
-      listsButton.focus();
-    } else return;
+    const s = keeper.state();
+    if (!s.open && !s.find && !listsShown(s, keeper.layout().folded)) return;
+    act({ do: "escape" });
     e.preventDefault();
   });
 
   // ── The search, the lists and the buttons ──
-  let typing: ReturnType<typeof setTimeout> | undefined;
-  box.addEventListener("input", () => {
-    clearTimeout(typing);
-    // The first letters are one step for Back, and the rest of the word goes with them.
-    if (!find && isSearch(box.value)) choose();
-    setFind(box.value);
-    page = area = null;
-    show();
-    keepAddress();
-    if (hits?.length) typing = setTimeout(() => hits?.length && fly(fit(pad(boxOfSpots(hits.map((p) => p.at)), 0.03), frame, room(), 3.4), 600), TYPING_RESTS_MS);
-  });
+  box.addEventListener("input", () => act({ do: "type", text: box.value }));
   box.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
+    const found = foundIn(map, keeper.state()), area = found?.areas[0], page = found?.pages[0];
     if (e.key === "ArrowDown" && !hitList.hidden) hitList.querySelector("button")?.focus();
-    else if (e.key === "Enter" && hits?.[0]) {
-      from = box;
-      clearTimeout(typing);
-      choose();
-      void openPage(hits[0], { focus: true, near: true });
-    } else return;
+    else if (e.key === "Enter" && area) act({ do: "area", id: area.id, from: "box" });
+    else if (e.key === "Enter" && page) act({ do: "page", path: page.path, from: "box", near: true });
+    else return;
     e.preventDefault();
   });
   hitList.addEventListener("keydown", (e) => {
@@ -555,79 +294,97 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
     ((down ? row.nextElementSibling : row.previousElementSibling)?.querySelector("button") ?? (down ? null : box))?.focus();
     e.preventDefault();
   });
-  hitList.addEventListener("click", (e) => {
-    if (!(e.target as Element).closest("[data-all]")) return pressed(e, true);
-    const at = hitList.children.length - 1;
-    allHits = true;
-    show();
-    hitList.children[at]?.querySelector("button")?.focus();
+  root.addEventListener("click", (e) => {
+    const b = (e.target as Element).closest<HTMLElement>("button, a[data-read]");
+    if (!b) return;
+    const { page, area, key = "", tab, zoom } = b.dataset, place = key.split(":")[0];
+    if (b.dataset.read) return opensInReader(b.dataset.read);
+    if (page) act({ do: "page", path: page, from: key, near: place === "new" || place === "hits" });
+    else if (area) act({ do: "area", id: area, from: key });
+    else if (tab === "new" || tab === "areas") act({ do: "list", list: tab });
+    else if (zoom) zoom === "0" ? act({ do: "whole" }) : byHand.zoomTo(Number(zoom));
+    else if (key === "lists") act({ do: "lists" });
+    else if (b.hasAttribute("data-close")) act({ do: "close" });
+    else if (b.hasAttribute("data-all")) act({ do: "all" });
+    else if (b.id === "mapInside") searchInside(keeper.state().find.trim());
   });
-  list.addEventListener("click", (e) => pressed(e, true));
-  numbers.addEventListener("click", (e) => pressed(e, false));
-  card.addEventListener("click", (e) => {
-    if ((e.target as Element).closest("[data-close]")) {
-      choose();
-      close();
-    } else pressed(e, false);
+  root.addEventListener("auxclick", (e) => {
+    const path = (e.target as Element).closest<HTMLElement>("a[data-read]")?.dataset.read;
+    if (path && e.button === 1) opensInReader(path);
   });
-  card.addEventListener("toggle", (e) => {
-    const all = e.target as HTMLDetailsElement, rows = all.querySelector("ul");
-    if (all.open && area && rows && !rows.childElementCount) rows.innerHTML = html.areaPagesHtml(map, area);
+  function opensInReader(path: string): void {
+    read.add(path);
+    keeper.flush();
+    // After the press: a link that is drawn again under it leads nowhere.
+    setTimeout(redraw);
+  }
+  /** What one has read may have changed. */
+  function redraw(): void {
+    const had = panels.focused();
+    panels.show(keeper.state(), keeper.layout());
+    panels.focus({ had, go: null, back: null });
+  }
+  root.addEventListener("toggle", (e) => {
+    const { open } = e.target as HTMLDetailsElement;
+    if (open === keeper.state().fold) return;
+    act({ do: "fold", open });
   }, true);
   // A slide that is gone leaves no hole.
-  card.addEventListener("error", (e) => (e.target as Element).tagName === "IMG" && (e.target as Element).remove(), true);
-  root.querySelector(".pm-tabs")!.addEventListener("click", (e) => {
-    const to = (e.target as Element).closest<HTMLElement>("[data-tab]")?.dataset.tab;
-    if (to !== "new" && to !== "areas") return;
-    tab = to;
-    show();
-    list.scrollTop = 0;
-    keepAddress();
-  });
-  listsButton.addEventListener("click", () => {
-    // The lists take the place of what was found.
-    if (!listsOpen && hits) {
-      choose();
-      setFind("");
-    }
-    listsOpen = !listsOpen;
-    show();
-  });
-  function showWhole(): void {
-    choose();
-    page = area = null;
-    show();
-    fly(whole);
-  }
-  root.querySelector(".pm-zoom")!.addEventListener("click", (e) => {
-    const by = (e.target as Element).closest<HTMLElement>("[data-zoom]")?.dataset.zoom;
-    if (by === "0") showWhole();
-    else if (by) fly({ ...view, k: (goal ?? view).k * Number(by) }, 260);
-  });
+  root.addEventListener("error", (e) => {
+    if ((e.target as Element).tagName !== "IMG") return;
+    (e.target as Element).remove();
+    cover();
+  }, true);
+  root.addEventListener("scroll", () => {
+    keeper.touched();
+    wake();
+  }, true);
 
   // ── The start ──
-  el("mapLead").textContent = `${html.pagesText(map.pages.length)} in ${wiki ? `the ${wiki} wiki` : "this wiki"}, ${map.answer.newCount.toLocaleString("en")} of them new.`;
-  el("mapWaiting").textContent = html.waitingText(map.answer.waiting);
-  el("mapMade").textContent = html.madeText(map);
-  measureSize();
-  view = whole;
-  readInks();
-  readNow();
+  const kept = () => history.state as Partial<Kept> | null;
+  el("mapLead").textContent = `${pagesText(map.pages.length)} in ${wiki ? `the ${wiki} wiki` : "this wiki"}, ${map.answer.newCount.toLocaleString("en")} of them new.`;
+  el("mapWaiting").textContent = waitingText(map.answer.waiting);
+  el("mapMade").textContent = madeText(map);
   root.classList.add("pm-ready");
+  el("mapSaid").hidden = true;
+  readInks();
+  keeper.start(location.hash, kept());
+  paint();
   window.__pageMap = {
-    names: () => names, view: () => view, frame: () => frame, whole: () => whole, ms, map,
+    names: () => names, view: camera.view, frame: () => keeper.layout().rest, room: keeper.room, state: keeper.state, moving: camera.moving, whole: camera.whole, ms, map,
     look: (v) => {
-      halt();
-      view = v;
+      camera.stand(v);
+      keeper.drag(0, 0);
       paint();
+      wake();
     },
   };
-  paint();
-  new ResizeObserver(() => {
-    measureSize();
-    show();
+  addEventListener("popstate", () => {
+    keeper.back(location.hash, kept());
+    draw();
+  });
+  addEventListener("pagehide", keeper.flush);
+  addEventListener("pageshow", (e) => (e as PageTransitionEvent).persisted && redraw());
+
+  let sized = `${canvas.clientWidth} ${canvas.clientHeight}`;
+  const resize = (always = false) => {
+    const now = `${canvas.clientWidth} ${canvas.clientHeight}`;
+    if (!canvas.clientWidth || !canvas.clientHeight || (!always && now === sized)) return;
+    sized = now;
+    keeper.size(measure());
+    // At once: a canvas with a new size is empty.
     paint();
-  }).observe(canvas);
+    wake();
+  };
+  new ResizeObserver(() => resize()).observe(canvas);
+  coarse.addEventListener("change", () => resize(true));
+  // Another screen, or the browser's own zoom, with the window as large as before.
+  (function watchPixels() {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => {
+      resize(true);
+      watchPixels();
+    }, { once: true });
+  })();
   new MutationObserver(readInks).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readInks);
 
@@ -636,8 +393,5 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
     void fetch(PAGE_MAP_OPENED_PATH, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
   }
 }
-
-/** Close enough that the names of the areas are gone: then a line says where one is. */
-const PLACE_LINE_FROM = 2.7 * UNIT;
 
 void start();

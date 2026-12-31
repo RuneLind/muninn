@@ -1,5 +1,5 @@
 /** One picture of the map on a canvas: the land, the pages' marks and the names. It reads no element but the canvas it is given. */
-import type { MapRing } from "../../../wiki/work-map/page-map-types.ts";
+import type { MapRing, MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import type { MapArea, MapModel, MapPage } from "./map-model.ts";
 import { SANS, wrap, type DrawnName } from "./map-names.ts";
 import { middleOf, project, radiusOf, type Frame, type View } from "./map-view.ts";
@@ -51,8 +51,8 @@ export interface Picture {
   area: MapArea | null;
   hits: ReadonlySet<MapPage> | null;
   hover: MapPage | null;
-  /** The map is moved with the keys: then a cross shows its middle. */
-  cross: boolean;
+  /** The map is moved with the keys: then a cross shows the middle of what is free, where Enter opens the nearest page. */
+  cross: MapSpot | null;
 }
 
 export function drawMap(cx: CanvasRenderingContext2D, p: Picture): void {
@@ -123,10 +123,11 @@ export function drawMap(cx: CanvasRenderingContext2D, p: Picture): void {
     cx.strokeStyle = inks.text;
     cx.lineWidth = 1.5;
     cx.beginPath();
-    cx.moveTo(mx - 9, my);
-    cx.lineTo(mx + 9, my);
-    cx.moveTo(mx, my - 9);
-    cx.lineTo(mx, my + 9);
+    const [x, y] = p.cross;
+    cx.moveTo(x - 9, y);
+    cx.lineTo(x + 9, y);
+    cx.moveTo(x, y - 9);
+    cx.lineTo(x, y + 9);
     cx.stroke();
   }
 }
@@ -174,6 +175,7 @@ function drawName(cx: CanvasRenderingContext2D, n: DrawnName, inks: MapInks): vo
   cx.textBaseline = "middle";
   cx.textAlign = n.centred ? "center" : "left";
   cx.lineJoin = "round";
+  if (n.number !== undefined) return drawNumber(cx, n, inks);
   n.lines.forEach((text, i) => {
     const x = n.centred ? middle : n.box[0], y = n.box[1] + (i + 0.5) * n.line;
     cx.globalAlpha = 0.8;
@@ -184,12 +186,20 @@ function drawName(cx: CanvasRenderingContext2D, n: DrawnName, inks: MapInks): vo
     cx.fillStyle = ink;
     cx.fillText(text, x, y);
   });
-  if (n.number === undefined) return;
-  cx.lineWidth = 1.2;
-  cx.strokeStyle = ink;
+}
+
+/** An area's number: the same round mark as in the lists (`.pm-no`). */
+function drawNumber(cx: CanvasRenderingContext2D, n: DrawnName, inks: MapInks): void {
+  const x = (n.box[0] + n.box[2]) / 2, y = (n.box[1] + n.box[3]) / 2;
   cx.beginPath();
-  cx.arc(middle, (n.box[1] + n.box[3]) / 2, 8.5, 0, 7);
+  cx.arc(x, y, (n.box[2] - n.box[0]) / 2, 0, 7);
+  cx.fillStyle = inks.areas[n.ink!.index]!.mark;
+  cx.fill();
+  cx.lineWidth = 1.5;
+  cx.strokeStyle = inks.page;
   cx.stroke();
+  cx.fillStyle = inks.page;
+  cx.fillText(n.lines[0]!, x, y + 0.5);
 }
 
 /** The title of the page under the pointer, on a sign over the map, so the names around it stay where they are. */

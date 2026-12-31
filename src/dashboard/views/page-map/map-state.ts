@@ -1,0 +1,158 @@
+/**
+ * What one looks at on the map, in one value, and what each thing one does
+ * makes of it. The handlers only name what was done (`MapEvent`); the lists,
+ * the card and the map are drawn from the state alone. No DOM.
+ */
+import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
+import type { Key } from "./map-focus.ts";
+import { findOnMap, HITS_FIRST, isSearch, type Found } from "./map-find.ts";
+import { boxOfSpots, pathKey, type Box, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
+import type { View } from "./map-view.ts";
+
+/** Where the map stands. `whole` follows the window's size. */
+export type Place = "whole" | View;
+
+export interface MapState {
+  /** The path of the open page, or the id of the open area. */
+  open: { page: string } | { area: string } | null;
+  /** What stands in the search box. */
+  find: string;
+  list: "new" | "areas";
+  at: Place;
+  /** The lists behind «Lists» are open. Only on a phone. */
+  lists: boolean;
+  /** All hits are shown, and all pages of the open area. */
+  all: boolean;
+  fold: boolean;
+  /** What opened the card. */
+  from: Key | null;
+  /** The link one came by asked for something that is no longer on the map. */
+  lost: "page" | "area" | null;
+}
+export const START: MapState = { open: null, find: "", list: "new", at: "whole", lists: false, all: false, fold: false, from: null, lost: null };
+
+/** Where the map should go. What it means on the screen depends on the room that is left (`map-camera.ts`). */
+export type Aim =
+  | { to: "whole" }
+  /** `near`: close enough to see what stands around it. Else the map moves only when the page is out of sight. */
+  | { to: "page"; page: MapPage; near: boolean }
+  | { to: "box"; box: Box; most: number; room: number }
+  /** Go nearer, with the spot staying at its point of the screen. */
+  | { to: "spot"; spot: MapSpot; at: MapSpot; factor: number };
+
+export type MapEvent =
+  | { do: "page"; path: string; near?: boolean; from: Key; quiet?: boolean }
+  | { do: "area"; id: string; from: Key; quiet?: boolean }
+  | { do: "place"; id: string }
+  | { do: "nearer"; spot: MapSpot; at: MapSpot }
+  | { do: "close" }
+  | { do: "escape" }
+  | { do: "type"; text: string }
+  | { do: "lists" }
+  | { do: "list"; list: MapState["list"] }
+  | { do: "all" }
+  | { do: "fold"; open: boolean }
+  | { do: "whole" }
+  /** Moved by hand: dragged, zoomed, or stopped on its way. */
+  | { do: "stands"; at: Place }
+  | { do: "size" };
+
+export interface Outcome {
+  state: MapState;
+  /** Back takes it away. */
+  step: boolean;
+  aim: Aim | null;
+  /** The map goes there when the typing rests. */
+  later: Aim | null;
+  /** The focus goes here (`go`), or here when what had it is gone (`back`). */
+  go: Key | null;
+  back: Key | null;
+}
+
+let last: { map: MapModel; find: string; found: Found | null } | null = null;
+/** What the search has found; null when there is none. */
+export function foundIn(map: MapModel, { find }: Pick<MapState, "find">): Found | null {
+  if (last?.map !== map || last.find !== find) last = { map, find, found: isSearch(find) ? findOnMap(map, find) : null };
+  return last.found;
+}
+export const pageOf = (map: MapModel, s: Pick<MapState, "open">): MapPage | null => (s.open && "page" in s.open ? (map.byPath.get(pathKey(s.open.page)) ?? null) : null);
+export const areaOf = (map: MapModel, s: Pick<MapState, "open">): MapArea | null => {
+  const { open } = s;
+  return open && "area" in open ? (map.areas.find((a) => a.id === open.area) ?? null) : null;
+};
+/** On a phone the open lists lie over the card. */
+export const listsShown = (s: MapState, folded: boolean): boolean => folded && s.lists;
+export const cardShown = (s: MapState, folded: boolean): boolean => s.open !== null && !listsShown(s, folded);
+
+const PLACE_PAD = 0.02;
+export const areaAim = (area: MapArea): Aim => ({ to: "box", box: area.reach, most: 3, room: PLACE_PAD });
+const hitsAim = (f: Found | null): Aim | null => {
+  const spots = [...(f?.pages.map((p) => p.at) ?? []), ...(f?.pages.length ? [] : (f?.areas.map((a) => a.at) ?? []))];
+  return spots.length ? { to: "box", box: boxOfSpots(spots), most: 3.4, room: 0.03 } : null;
+};
+
+const has = (text: string) => text.trim() !== "";
+/** The same picture for who looks at it. */
+export function same(a: MapState, b: MapState): boolean {
+  const of = ({ open, find, list, at, lists, all, fold }: MapState) => JSON.stringify([open, has(find) ? find : "", list, at, lists, all, fold]);
+  return of(a) === of(b);
+}
+
+/** `folded`: the lists are behind a button (`Layout.folded`). An event that means nothing here gives the same state. */
+export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent): Outcome {
+  const s: MapState = was.lost && e.do !== "stands" && e.do !== "size" ? { ...was, lost: null } : was;
+  const out = (state: Partial<MapState>, more: Partial<Outcome> = {}): Outcome => ({ state: { ...s, ...state }, step: false, aim: null, later: null, go: null, back: null, ...more });
+  // A page opened from the card keeps what opened the card first: that is still there when it closes.
+  const opener = (from: Key) => (from.startsWith("card") && s.open ? s.from : from);
+  switch (e.do) {
+    case "page": {
+      const page = map.byPath.get(pathKey(e.path));
+      if (!page) return out({});
+      return out({ open: { page: page.path }, lists: false, fold: false, from: opener(e.from) }, { step: true, aim: { to: "page", page, near: e.near === true }, go: e.quiet ? null : "card" });
+    }
+    case "area": {
+      const area = map.areas.find((a) => a.id === e.id);
+      if (!area) return out({});
+      // Its own row and number are switches.
+      if (areaOf(map, s) === area && !listsShown(s, folded) && /^(areas|numbers):/.test(e.from)) return next(map, folded, s, { do: "close" });
+      // The search greys out the area's other pages, so it gives way.
+      return out({ open: { area: area.id }, lists: false, fold: false, find: "", all: false, from: opener(e.from) }, { step: true, aim: areaAim(area), go: e.quiet ? null : "card" });
+    }
+    case "place": {
+      const place = map.places.find((p) => p.id === e.id);
+      return place ? out({}, { step: true, aim: { to: "box", box: boxOfSpots(place.pages.map((p) => p.at)), most: 4, room: PLACE_PAD } }) : out({});
+    }
+    case "nearer":
+      return out({}, { step: true, aim: { to: "spot", spot: e.spot, at: e.at, factor: 2.6 } });
+    case "close":
+      return s.open ? out({ open: null, fold: false, from: null }, { step: true, back: s.from }) : out({});
+    case "escape":
+      if (cardShown(s, folded)) return next(map, folded, s, { do: "close" });
+      if (has(s.find)) return next(map, folded, s, { do: "type", text: "" });
+      return listsShown(s, folded) ? next(map, folded, s, { do: "lists" }) : out({});
+    case "type": {
+      if (!has(e.text)) return out({ find: "", all: false }, { step: has(s.find), back: "box" });
+      // The first letters are a step, and the rest of the word goes with them.
+      const step = !has(s.find) || s.open !== null || listsShown(s, folded);
+      return out({ find: e.text, open: null, from: null, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find: e.text })) });
+    }
+    case "lists":
+      if (!folded) return out({});
+      // The lists take the place of what was found.
+      return s.lists ? out({ lists: false }, { step: true, back: "lists" }) : out({ lists: true, find: "", all: false }, { step: true, back: "lists" });
+    case "list":
+      return out({ list: e.list });
+    case "all": {
+      const found = foundIn(map, s), hit = found?.pages[HITS_FIRST - found.areas.length];
+      return hit ? out({ all: true }, { go: `hits:${hit.path}` }) : out({});
+    }
+    case "fold":
+      return out({ fold: areaOf(map, s) !== null && e.open });
+    case "whole":
+      return out({}, { step: true, aim: { to: "whole" } });
+    case "stands":
+      return out({ at: e.at });
+    case "size":
+      return out({ lists: folded && s.lists });
+  }
+}

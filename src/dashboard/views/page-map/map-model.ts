@@ -1,6 +1,7 @@
 /** The server's answer, ready to draw: pages, areas and places that know each other. No DOM. */
 import type { MapRing, MapSpot, PageMapAnswer, PageMapArea, PageMapPage, PageMapPlace } from "../../../wiki/work-map/page-map-types.ts";
 import { foldText as fold } from "../components/wiki-find.ts";
+import { groundOf, type Ground } from "./map-ground.ts";
 
 /** Left, top, right and bottom: on the screen in pixels, on the map in its units. */
 export type Box = [number, number, number, number];
@@ -23,6 +24,10 @@ interface Named {
 }
 export interface MapArea extends PageMapArea, Named {
   index: number;
+  /** Its number, always the same: its place in the answer's list. */
+  number: number;
+  /** The words of its name and its short one. */
+  words: ReadonlySet<string>;
   /** The box around its land. */
   reach: Box;
   /** It has one place only, and so a name for that would say nothing more. */
@@ -41,6 +46,7 @@ export interface MapModel {
   byPath: ReadonlyMap<string, MapPage>;
   /** The box around the coast. */
   reach: Box;
+  ground: Ground;
 }
 
 /** The words of a text, without capitals and accents: «Søvn» is «sovn». */
@@ -67,7 +73,7 @@ function grow(box: Box, [x, y]: MapSpot): void {
 }
 
 export function mapModel(answer: PageMapAnswer): MapModel {
-  const areas = answer.areas.map((a, index): MapArea => ({ ...a, index, reach: boxAround(a.land[0]), single: answer.places.filter((p) => p.area === a.id).length < 2, pages: [], namesake: null }));
+  const areas = answer.areas.map((a, index): MapArea => ({ ...a, index, number: index + 1, words: new Set([...wordsOf(a.name), ...wordsOf(a.short ?? "")]), reach: boxAround(a.land[0]), single: answer.places.filter((p) => p.area === a.id).length < 2, pages: [], namesake: null }));
   const areaOf = new Map(areas.map((a) => [a.id, a]));
   const places = answer.places.map((p, index): MapPlace => ({ ...p, index, inArea: areaOf.get(p.area)!, pages: [], namesake: null }));
   const placeOf = new Map(places.map((p) => [p.id, p]));
@@ -91,5 +97,6 @@ export function mapModel(answer: PageMapAnswer): MapModel {
     const page = named.by === "page" && named.ref ? byPath.get(pathKey(named.ref)) : undefined;
     if (page && fold(page.title) === fold(named.name)) named.namesake = page;
   }
-  return { answer, pages, areas, places, byPath, reach: answer.coast.length ? boxAround(answer.coast) : pages.length ? boxOfSpots(pages.map((p) => p.at)) : [0, 0, 1, 1] };
+  const reach: Box = answer.coast.length ? boxAround(answer.coast) : pages.length ? boxOfSpots(pages.map((p) => p.at)) : [0, 0, 1, 1];
+  return { answer, pages, areas, places, byPath, reach, ground: groundOf(areas.map((a) => a.land[0]), reach) };
 }

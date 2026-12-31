@@ -1,0 +1,100 @@
+/** The mouse, the fingers and the wheel on the map: what they mean, and nothing of what comes of it. */
+import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
+
+/** A click or a tap moves less than this. */
+const STILL = { mouse: 4, finger: 10 };
+
+export interface Hand {
+  press(): void;
+  release(): void;
+  drag(dx: number, dy: number): void;
+  zoom(factor: number, at: MapSpot): void;
+  /** Let go in a quick push, in pixels for each millisecond. */
+  push(speed: MapSpot): void;
+  tap(at: MapSpot, by: "mouse" | "finger"): void;
+  twice(at: MapSpot): void;
+  /** The mouse is over the map with no button down; null when it left, or a button went down. */
+  point(at: MapSpot | null): void;
+}
+
+export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand): void {
+  const fingers = new Map<number, MapSpot>();
+  let moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
+  const pointOf = (e: { clientX: number; clientY: number }): MapSpot => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  /** How far apart two fingers are, and what is between them. */
+  const grip = () => {
+    if (fingers.size !== 2) return null;
+    const [a, b] = [...fingers.values()] as [MapSpot, MapSpot];
+    return { apart: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as MapSpot };
+  };
+  const lift = (id: number): MapSpot | null => {
+    const at = fingers.get(id);
+    if (!at) return null;
+    fingers.delete(id);
+    pinch = grip();
+    if (fingers.size) return null;
+    canvas.classList.remove("pm-drag");
+    hand.release();
+    return at;
+  };
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    hand.point(null);
+    canvas.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, pointOf(e));
+    moved = fingers.size > 1 ? Infinity : 0;
+    pinch = grip();
+    speed = [0, 0];
+    canvas.classList.add("pm-drag");
+    hand.press();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const to = pointOf(e), mouse = e.pointerType === "mouse";
+    // The browser kept the letting go to itself, as with the menu of a right click.
+    if (mouse && !e.buttons) lift(e.pointerId);
+    const was = fingers.get(e.pointerId);
+    if (!was) return void (mouse && hand.point(to));
+    fingers.set(e.pointerId, to);
+    if (fingers.size === 1) {
+      const dx = to[0] - was[0], dy = to[1] - was[1], now = performance.now(), time = Math.max(8, now - last);
+      moved += Math.hypot(dx, dy);
+      speed = [dx / time, dy / time];
+      last = now;
+      hand.drag(dx, dy);
+    } else {
+      const next = grip();
+      if (pinch && next) {
+        hand.drag(next.middle[0] - pinch.middle[0], next.middle[1] - pinch.middle[1]);
+        hand.zoom(next.apart / pinch.apart, next.middle);
+      }
+      pinch = next;
+    }
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    const at = lift(e.pointerId), by = e.pointerType === "mouse" ? "mouse" : "finger";
+    if (!at) return;
+    if (moved < STILL[by]) hand.tap(at, by);
+    else if (moved !== Infinity && performance.now() - last < 60) hand.push(speed);
+  });
+  for (const type of ["pointercancel", "lostpointercapture"] as const) canvas.addEventListener(type, (e) => lift(e.pointerId));
+  canvas.addEventListener("pointerleave", () => hand.point(null));
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    hand.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : e.deltaMode ? 0.05 : 0.0022)), pointOf(e));
+  }, { passive: false });
+  canvas.addEventListener("dblclick", (e) => hand.twice(pointOf(e)));
+  // Safari sends a pinch on a trackpad as events of its own, and else it zooms the whole page. With fingers on the glass the pointers have it.
+  let scale = 1;
+  for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+    root.addEventListener(type, (e) => {
+      e.preventDefault();
+      const g = e as unknown as { scale: number; clientX: number; clientY: number };
+      if (type === "gesturechange" && !fingers.size) hand.zoom(g.scale / scale, pointOf(g));
+      scale = type === "gesturechange" ? g.scale : 1;
+    });
+  }
+}

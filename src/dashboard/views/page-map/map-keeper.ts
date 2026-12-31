@@ -1,0 +1,184 @@
+/**
+ * Joins the state, the map's view, the steps for Back and the focus: the only
+ * place where they change. The browser hands it what was done and a few things
+ * to ask it for (`KeeperPorts`), so all of it runs in a test too. No DOM.
+ */
+import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
+import { keptOf, readAddress, writeAddress, type Kept, type Scrolls } from "./map-address.ts";
+import { createCamera, type Camera } from "./map-camera.ts";
+import type { Key } from "./map-focus.ts";
+import { middleOf, roomOf, type Frame, type Layout } from "./map-layout.ts";
+import type { MapModel } from "./map-model.ts";
+import { cardShown, foundIn, next, pageOf, same, START, type Aim, type MapEvent, type MapState } from "./map-state.ts";
+
+export interface KeeperPorts {
+  now(): number;
+  /** Less motion is asked for, or nobody looks: then the map goes there at once. */
+  calm(): boolean;
+  /** Draw the lists and the card from the state. */
+  show(): void;
+  /** The height of the panel with the search. */
+  sideHigh(): number;
+  /** What has the focus. */
+  focused(): Key | null;
+  /** Put the focus by the rule in `map-focus.ts`; `had` is what had it before the change. */
+  focus(asked: { had: Key | null; go: Key | null; back: Key | null }): void;
+  scrolls(): Scrolls;
+  scrollTo(to: Scrolls): void;
+  push(address: string, kept: Kept): void;
+  replace(address: string, kept: Kept): void;
+}
+
+/** The map goes to the hits when the typing has rested this long, and the address is written when the map has. */
+export const TYPING_RESTS_MS = 350, ADDRESS_RESTS_MS = 250;
+
+export interface Keeper {
+  camera: Camera;
+  state(): MapState;
+  layout(): Layout;
+  /** What the open card and the search leave free. */
+  room(): Frame;
+  act(e: MapEvent): void;
+  /** A finger or the button goes down, and up. */
+  press(): void;
+  release(): void;
+  drag(dx: number, dy: number): void;
+  zoom(factor: number, at: MapSpot): void;
+  /** The zoom buttons and keys, about the middle of the room, and a double click about its point. */
+  zoomTo(factor: number, about?: MapSpot): void;
+  push(speed: MapSpot): void;
+  start(address: string, kept: Partial<Kept> | null): void;
+  /** Back and Forward. */
+  back(address: string, kept: Partial<Kept> | null): void;
+  size(layout: Layout): void;
+  /** Write the address now: before the page is left. */
+  flush(): void;
+  /** Something the step remembers has changed: write it when all is quiet. */
+  touched(): void;
+  /** A moment has gone. True while there is more to come. */
+  tick(now: number): boolean;
+}
+
+export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): Keeper {
+  const camera = createCamera(map.reach, first);
+  let layout = first, state = START;
+  /** The flight to the hits, which any other thing one does takes away. */
+  let later: { aim: Aim; due: number } | null = null;
+  let write: number | null = null;
+
+  const room = () => roomOf(layout, { card: cardShown(state, layout.folded), searching: foundIn(map, state) !== null, sideHigh: ports.sideHigh() });
+  const stands = () => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place() }).state);
+  const kept = () => keptOf(state, ports.focused(), ports.scrolls());
+  const flush = () => {
+    write = null;
+    ports.replace(writeAddress(state), kept());
+  };
+  const rests = () => (write = ports.now() + ADDRESS_RESTS_MS);
+  const moved = () => {
+    later = null;
+    stands();
+    rests();
+  };
+  const go = (aim: Aim) => {
+    const to = camera.goal(aim, room());
+    if (to) camera.fly(ports.calm() ? { ...to, ms: 0 } : to, ports.now());
+    stands();
+  };
+
+  function read(address: string, was: Partial<Kept> | null): void {
+    later = write = null;
+    const { state: read, aim } = readAddress(map, address, was);
+    state = { ...read, lists: layout.folded && read.lists };
+    camera.stand(state.at);
+    stands();
+    ports.show();
+    ports.scrollTo(was?.scrolls ?? {});
+    if (aim) go(aim);
+    // What is gone from the map goes from the address, a link from outside gets its place, and another window's place is brought within this one's limits.
+    if (writeAddress(state) !== address) flush();
+  }
+
+  return {
+    camera,
+    room,
+    flush,
+    touched: () => void rests(),
+    state: () => state,
+    layout: () => layout,
+    act(e) {
+      later = null;
+      const was = state, had = ports.focused(), o = next(map, layout.folded, was, e);
+      if (o.step) flush();
+      state = o.state;
+      ports.show();
+      if (o.aim) go(o.aim);
+      const step = o.step && !same(was, state);
+      if (step) {
+        write = null;
+        ports.push(writeAddress(state), kept());
+      } else rests();
+      if (o.later) later = { aim: o.later, due: ports.now() + TYPING_RESTS_MS };
+      ports.focus({ had, go: o.go, back: o.back });
+    },
+    press() {
+      const flew = camera.moving();
+      camera.press();
+      later = null;
+      if (flew) moved();
+    },
+    release: () => camera.release(),
+    drag(dx, dy) {
+      camera.drag(dx, dy);
+      moved();
+    },
+    zoom(factor, at) {
+      camera.zoom(factor, at);
+      moved();
+    },
+    zoomTo(factor, about = middleOf(room())) {
+      const to = camera.zoomTo(factor, about);
+      camera.fly(ports.calm() ? { ...to, ms: 0 } : to, ports.now());
+      moved();
+    },
+    push(speed) {
+      if (!ports.calm()) camera.push(speed, ports.now());
+    },
+    start(address, was) {
+      read(address, was);
+      // The search box would bring up a phone's keyboard, so only a row gets the focus back.
+      if (was?.focus?.includes(":")) ports.focus({ had: null, go: was.focus, back: null });
+    },
+    back(address, was) {
+      const had = ports.focused();
+      read(address, was);
+      ports.focus({ had, go: null, back: was?.focus ?? null });
+    },
+    size(l) {
+      const page = pageOf(map, state), seen = page !== null && cardShown(state, layout.folded) && camera.sees(page.at, room());
+      const had = ports.focused();
+      layout = l;
+      state = next(map, l.folded, state, { do: "size" }).state;
+      camera.size(l);
+      stands();
+      ports.show();
+      if (page && seen) go({ to: "page", page, near: false });
+      rests();
+      ports.focus({ had, go: null, back: null });
+    },
+    tick(now) {
+      if (later && now >= later.due && !camera.held()) {
+        const { aim } = later;
+        later = null;
+        go(aim);
+        rests();
+      }
+      const { at } = state;
+      camera.tick(now);
+      stands();
+      // It glides on after the last writing.
+      if (state.at !== at && write === null) rests();
+      if (write !== null && now >= write && !camera.held()) flush();
+      return camera.moving() || later !== null || write !== null;
+    },
+  };
+}

@@ -1,39 +1,23 @@
-/** What is where on the screen: the view, its zoom, and the page nearest to a tap. No DOM. */
+/** What is where on the screen: the view, its zoom and its limits, and the page nearest to a tap. No DOM. */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
+import { layoutOf, middleOf, roomsOf, type Frame, type Layout } from "./map-layout.ts";
 import type { Box, MapPage } from "./map-model.ts";
+
+export { middleOf, type Frame };
 
 /** Pixels for one map unit at zoom 1, where the whole map fills a laptop's screen. */
 export const UNIT = 390;
-const ZOOM_MAX = 26;
+export const ZOOM_MAX = 26;
 
-/** The spot in the middle, and pixels for one map unit. */
+/** The spot in the middle of what is free with nothing open, and pixels for one map unit. */
 export interface View {
   x: number;
   y: number;
   k: number;
 }
 
-/** The drawing's size, and how much of each side the page's own panels take. */
-export interface Frame {
-  w: number;
-  h: number;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-export const isPhone = (w: number): boolean => w <= 700;
-/** A narrow tablet has its card below the map, not beside it. */
-export const cardBelow = (w: number): boolean => w <= 1000;
-
-/** The sides with nothing open. They follow only the size, so an opened card never moves the map. */
-export function restingFrame(w: number, h: number): Frame {
-  if (isPhone(w)) return { w, h, left: 8, right: 8, top: 72, bottom: 190 };
-  return { w, h, left: w > 1100 ? 336 : 292, right: 24, top: 24, bottom: 66 };
-}
-
-export const middleOf = (f: Frame): MapSpot => [(f.left + f.w - f.right) / 2, (f.top + f.h - f.bottom) / 2];
+/** The sides with nothing open. */
+export const restingFrame = (w: number, h: number, coarse = false): Frame => layoutOf(w, h, coarse).rest;
 
 export interface Projection {
   x(spot: MapSpot): number;
@@ -65,17 +49,39 @@ export function viewWith(spot: MapSpot, [px, py]: MapSpot, k: number, rest: Fram
 }
 
 export const pad = (b: Box, by: number): Box => [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
-export const wholeMap = (reach: Box, rest: Frame): View => fit(pad(reach, 0.02), rest);
+export const wholeMap = (reach: Box, rest: Frame, room: Frame = rest): View => fit(pad(reach, 0.02), rest, room);
 
-/** The zoom kept between a little further out than the whole map and close enough to tell two pages apart. */
-export const limitZoom = (k: number, whole: View): number => Math.max(whole.k * 0.8, Math.min(k, ZOOM_MAX * UNIT));
-/** The middle never leaves the map. */
-export const hold = (v: View, reach: Box): View => ({ k: v.k, x: Math.max(reach[0], Math.min(reach[2], v.x)), y: Math.max(reach[1], Math.min(reach[3], v.y)) });
+/** How far one can zoom and move the map on this screen. */
+export interface Limits {
+  reach: Box;
+  least: number;
+  most: number;
+  /** How far the middle of a room can be from the middle with nothing open, in pixels: a page at the map's edge can stand there too. */
+  slack: MapSpot;
+}
+export function limitsOf(reach: Box, l: Layout): Limits {
+  const rooms = roomsOf(l), [mx, my] = middleOf(l.rest), off = rooms.map(middleOf);
+  return {
+    reach,
+    least: Math.min(0.8 * wholeMap(reach, l.rest).k, ...rooms.map((r) => wholeMap(reach, l.rest, r).k)),
+    most: ZOOM_MAX * UNIT,
+    slack: [Math.max(...off.map(([x]) => Math.abs(x - mx))), Math.max(...off.map(([, y]) => Math.abs(y - my)))],
+  };
+}
+
+export const limitZoom = (k: number, l: Limits): number => Math.max(l.least, Math.min(k, l.most));
+/** The view within its limits. Nothing moves the map but through here. */
+export function hold(v: View, l: Limits): View {
+  const k = limitZoom(v.k, l), [sx, sy] = [l.slack[0] / k, l.slack[1] / k], { reach } = l;
+  return { k, x: Math.max(reach[0] - sx, Math.min(reach[2] + sx, v.x)), y: Math.max(reach[1] - sy, Math.min(reach[3] + sy, v.y)) };
+}
+/** As exact as the address has it: less than a tenth of a pixel at the closest. */
+export const rounded = (v: View): View => ({ x: +v.x.toFixed(5), y: +v.y.toFixed(5), k: +(v.k / UNIT).toFixed(4) * UNIT });
+/** Where the map may come to rest. Twice, since the sides' limits hang on the rounded zoom. */
+export const settled = (v: View, l: Limits): View => rounded(hold(rounded(hold(v, l)), l));
 
 /** Zoom by a factor, with what is under the point staying there. */
-export function zoomAt(v: View, f: Frame, factor: number, at: MapSpot, reach: Box, whole: View): View {
-  return hold(viewWith(project(v, f).spot(...at), at, limitZoom(v.k * factor, whole), f), reach);
-}
+export const zoomAt = (v: View, f: Frame, factor: number, at: MapSpot, l: Limits): View => hold(viewWith(project(v, f).spot(...at), at, limitZoom(v.k * factor, l), f), l);
 
 /** Far apart it goes out a little first and then in, so one sees where the trip leads. `u` runs from 0 to 1. */
 export function between(from: View, to: View, u: number, w: number): View {

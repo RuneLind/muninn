@@ -1,40 +1,67 @@
-/** What one looks at, kept after the `#` in the address, so Back, a reload and a sent link show the same. No DOM. */
-import { UNIT, type View } from "./map-view.ts";
+/**
+ * The state in the address and in the step's own memory, there and back. After
+ * the `#` stands enough for a reload and a sent link to show the same picture;
+ * what only this browser needs is in `history.state`. No DOM.
+ */
+import type { Key } from "./map-focus.ts";
+import type { MapModel } from "./map-model.ts";
+import { areaAim, foundIn, pageOf, START, type Aim, type MapState } from "./map-state.ts";
+import { boxOfSpots, pathKey } from "./map-model.ts";
+import { UNIT } from "./map-view.ts";
 
-export interface Looking {
-  /** Null for the whole map. */
-  view: View | null;
-  /** The path of the open page, or the id of the open area. */
-  page: string | null;
-  area: string | null;
-  find: string;
-  list: "new" | "areas";
+/** How far each list and the card are scrolled, by name. */
+export type Scrolls = Record<string, number>;
+
+/** What a step remembers beside its address. */
+export interface Kept {
+  lists: boolean;
+  all: boolean;
+  fold: boolean;
+  from: Key | null;
+  focus: Key | null;
+  scrolls: Scrolls;
 }
 
-export function writeAddress(l: Looking): string {
-  const q = new URLSearchParams();
-  if (l.view) q.set("at", [l.view.x.toFixed(3), l.view.y.toFixed(3), (l.view.k / UNIT).toFixed(2)].join(","));
-  if (l.page) q.set("page", l.page);
-  if (l.area) q.set("area", l.area);
-  if (l.find) q.set("find", l.find);
-  if (l.list === "areas") q.set("list", "areas");
+export const keptOf = ({ lists, all, fold, from }: MapState, focus: Key | null, scrolls: Scrolls): Kept => ({ lists, all, fold, from, focus, scrolls });
+
+export function writeAddress(s: MapState): string {
+  const q = new URLSearchParams(), find = s.find.trim() ? s.find : "";
+  // With nothing open the whole map needs no word. Else it does, for a link with no place flies to what it opens.
+  if (s.at !== "whole") q.set("at", [s.at.x.toFixed(5), s.at.y.toFixed(5), (s.at.k / UNIT).toFixed(4)].map((n) => String(Number(n))).join(","));
+  else if (s.open || find) q.set("at", "whole");
+  if (s.open) "page" in s.open ? q.set("page", s.open.page) : q.set("area", s.open.area);
+  if (find) q.set("find", find);
+  if (s.list === "areas") q.set("list", "areas");
   const text = q.toString();
   return text && `#${text}`;
 }
 
-export function readAddress(hash: string): Looking {
-  const q = new URLSearchParams(hash.replace(/^#/, ""));
-  const at = (q.get("at") ?? "").split(",").map((n) => (n.trim() ? Number(n) : NaN));
-  const [x, y, zoom] = at as [number, number, number];
-  const page = q.get("page");
-  return {
-    view: at.length === 3 && at.every(Number.isFinite) && zoom > 0 ? { x, y, k: zoom * UNIT } : null,
-    page,
-    area: page ? null : q.get("area"),
+const placeOf = (text: string | null): MapState["at"] | null => {
+  if (text === "whole") return text;
+  const at = (text ?? "").split(",").map((n) => (n.trim() ? Number(n) : NaN)), [x, y, zoom] = at as [number, number, number];
+  return at.length === 3 && at.every(Number.isFinite) && zoom > 0 ? { x, y, k: zoom * UNIT } : null;
+};
+
+/** The state in an address, and where the map should fly when the address does not say where it stands: a link from outside. */
+export function readAddress(map: MapModel, hash: string, kept: Partial<Kept> | null): { state: MapState; aim: Aim | null } {
+  const q = new URLSearchParams(hash.replace(/^#/, "")), path = q.get("page"), id = q.get("area"), at = placeOf(q.get("at"));
+  const page = path ? map.byPath.get(pathKey(path)) : undefined, area = path || !id ? undefined : map.areas.find((a) => a.id === id);
+  const open: MapState["open"] = page ? { page: page.path } : area ? { area: area.id } : null;
+  const state: MapState = {
+    ...START,
+    open,
     find: q.get("find") ?? "",
     list: q.get("list") === "areas" ? "areas" : "new",
+    at: at ?? "whole",
+    lists: kept?.lists === true,
+    all: kept?.all === true,
+    fold: kept?.fold === true && area !== undefined,
+    from: open && typeof kept?.from === "string" ? kept.from : null,
+    lost: path && !page ? "page" : id && !path && !area ? "area" : null,
   };
+  if (at) return { state, aim: null };
+  if (page) return { state, aim: { to: "page", page: pageOf(map, state)!, near: true } };
+  if (area) return { state, aim: areaAim(area) };
+  const hits = foundIn(map, state)?.pages;
+  return { state, aim: hits?.length ? { to: "box", box: boxOfSpots(hits.map((p) => p.at)), most: 3.4, room: 0.03 } : null };
 }
-
-/** Is it the whole map, but for less than one sees? */
-export const isWhole = (v: View, whole: View): boolean => Math.abs(v.k / whole.k - 1) < 0.02 && Math.hypot(v.x - whole.x, v.y - whole.y) < 0.01;

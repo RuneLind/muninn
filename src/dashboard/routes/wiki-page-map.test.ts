@@ -467,6 +467,19 @@ describe("the page", () => {
     }
   });
 
+  test("says which wiki it is, to the tab and to the header's link, and an unknown one is none", async () => {
+    const named = `window.__WIKI_NAME__ = "Garden"; window.__WIKI_ROOT__ = "";`;
+    // With no map too: the way back is to that wiki.
+    expect((await page()).html).toContain(named);
+    await save(gardenMap());
+    const { html } = await page();
+    expect(html).toContain("<title>Map — Garden — Muninn</title>");
+    expect(html).toContain(named);
+    const odd = (await page("?wiki=%3C%2Fscript%3E%22")).html;
+    expect(odd).not.toContain(`window.__WIKI_NAME__ = "`);
+    expect(odd).toContain("<h1>The map of &lt;/script&gt;&quot;</h1>");
+  });
+
   test("one with no map, one that cannot be read and one that is not there have a way back and no map", async () => {
     const said = async (query?: string) => {
       const { status, html } = await page(query);
@@ -477,7 +490,7 @@ describe("the page", () => {
     expect(await said()).toEqual([404, ["This wiki has no map.", "/wiki?wiki=Garden"]]);
     await save("{");
     expect(await said()).toEqual([503, ["The map of this wiki cannot be read.", "/wiki?wiki=Garden"]]);
-    expect(await said("?wiki=%22%3E%3Cb%3E")).toEqual([404, ["No wiki is configured for that name.", "/wiki?wiki=%22%3E%3Cb%3E"]]);
+    expect(await said("?wiki=%22%3E%3Cb%3E")).toEqual([404, ["No wiki is configured for that name.", "/wiki"]]);
   });
 });
 

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { HUB, LONE, TWINS } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { mapModel } from "./map-model.ts";
-import { between, fit, hold, limitZoom, middleOf, nearest, neighbours, project, restingFrame, tapped, UNIT, viewWith, wholeMap, zoomAt } from "./map-view.ts";
+import { layoutOf, numbersRoom, roomOf } from "./map-layout.ts";
+import { between, fit, hold, limitsOf, limitZoom, middleOf, nearest, neighbours, project, radiusOf, restingFrame, settled, tapped, UNIT, viewWith, wholeMap, zoomAt } from "./map-view.ts";
 
 const map = mapModel(await harbourAnswer());
 const page = (path: string) => map.byPath.get(path)!;
@@ -32,13 +33,48 @@ test("what is beside an open card is seen beside it", () => {
 });
 
 test("the spot under the fingers stays there while the map zooms, and the zoom has an end", () => {
-  const whole = wholeMap(map.reach, phone), v = { x: 0.1, y: 0.1, k: 2 * UNIT }, at: [number, number] = [120, 300], spot = project(v, phone).spot(...at);
-  const next = zoomAt(v, phone, 1.7, at, map.reach, whole);
+  const limits = limitsOf(map.reach, layoutOf(390, 796)), v = { x: 0.1, y: 0.1, k: 2 * UNIT }, at: [number, number] = [120, 300], spot = project(v, phone).spot(...at);
+  const next = zoomAt(v, phone, 1.7, at, limits);
   expect(near(next.k, 3.4 * UNIT)).toBe(true);
   expect(near(project(next, phone).x(spot), at[0]) && near(project(next, phone).y(spot), at[1])).toBe(true);
-  expect(limitZoom(1e9, whole)).toBe(26 * UNIT);
-  expect(limitZoom(1, whole)).toBe(whole.k * 0.8);
-  expect(hold({ x: 99, y: -99, k: 1 }, map.reach)).toEqual({ x: map.reach[2], y: map.reach[1], k: 1 });
+  expect(limitZoom(1e9, limits)).toBe(26 * UNIT);
+  expect(limitZoom(1, limits)).toBeLessThanOrEqual(wholeMap(map.reach, phone).k * 0.8);
+});
+
+const SIZES = [[1440, 851], [1000, 651], [820, 1051], [390, 795], [375, 551], [844, 341], [667, 326], [640, 350], [568, 270]] as const;
+
+test("a page at the map's edge can stand in the middle of what the card or the search leaves free, and a small move then changes nothing", () => {
+  const edges = [0, 1].flatMap((d) => [map.pages.reduce((a, b) => (b.at[d]! < a.at[d]! ? b : a)), map.pages.reduce((a, b) => (b.at[d]! > a.at[d]! ? b : a))]);
+  for (const [w, h] of SIZES) {
+    const layout = layoutOf(w, h, w < 900), limits = limitsOf(map.reach, layout);
+    for (const taken of [{ card: true, searching: false }, { card: false, searching: true, sideHigh: 400 }]) for (const p of edges) for (const zoom of [1, 3, 26]) {
+      const middle = middleOf(roomOf(layout, taken)), goal = settled(viewWith(p.at, middle, zoom * UNIT, layout.rest), limits), at = project(goal, layout.rest);
+      expect({ w, h, off: Math.hypot(at.x(p.at) - middle[0], at.y(p.at) - middle[1]) < 0.2 }).toEqual({ w, h, off: true });
+      expect(settled(goal, limits)).toEqual(goal);
+    }
+    // Further than that it does not go.
+    expect(hold({ x: 99, y: -99, k: UNIT }, limits).x).toBeLessThan(map.reach[2] + 1);
+  }
+});
+
+test("on a low window the whole map fills at least half of the height, and on any it is not under the panels", () => {
+  for (const [w, h] of SIZES) {
+    const layout = layoutOf(w, h, true), v = wholeMap(map.reach, layout.rest), at = project(v, layout.rest), [l, b, r, t] = map.reach;
+    if (h < 480) expect({ w, h, half: at.y([0, b]) - at.y([0, t]) > h / 2 }).toEqual({ w, h, half: true });
+    expect(at.x([l, 0])).toBeGreaterThanOrEqual(layout.rest.left);
+    expect(at.y([0, b])).toBeLessThanOrEqual(numbersRoom(layout, { card: false, searching: false })!.box[1] < h / 2 ? h : numbersRoom(layout, { card: false, searching: false })!.box[1]);
+    expect(at.x([r, 0])).toBeLessThanOrEqual(w);
+  }
+});
+
+test("the card, the search and the numbers have room of their own at each size", () => {
+  for (const [w, h] of SIZES) for (const coarse of [false, true]) {
+    const l = layoutOf(w, h, coarse), room = numbersRoom(l, { card: false, searching: false })!;
+    expect({ w, h, rows: room.rows > 0, cell: !coarse || room.cell >= 44, inside: room.box[0] >= 0 && room.box[2] <= w && room.box[3] <= h - 8 }).toEqual({ w, h, rows: true, cell: true, inside: true });
+    expect(l.card.left + l.card.w).toBeLessThanOrEqual(w - 8);
+    expect(l.card.top + l.card.high).toBeLessThanOrEqual(h - 8);
+  }
+  expect(SIZES.map(([w, h]) => layoutOf(w, h).name)).toEqual(["wide", "below", "below", "phone", "phone", "low", "low", "low", "low"]);
 });
 
 test("a tap six pixels beside a lone page opens it", () => {
@@ -61,6 +97,15 @@ test("a tap in a crowd goes nearer and never opens the wrong page", () => {
   expect(opened).toBeGreaterThan(400);
   const twins = project({ x: page(TWINS[0]).at[0], y: page(TWINS[0]).at[1], k: 4 * UNIT }, phone);
   expect(tapped(map.pages, twins, middleOf(phone)[0] + 2, middleOf(phone)[1], "finger")).toBe("nearer");
+});
+
+test("two pages on one spot can still be opened by a finger at the closest", () => {
+  const [a] = TWINS.map(page), twin = { ...a!, at: [a!.at[0] + 1e-5, a!.at[1]] as [number, number] }, both = [a!, twin];
+  const at = (zoom: number) => project({ x: a!.at[0], y: a!.at[1], k: zoom * UNIT }, phone), [x, y] = middleOf(phone);
+  expect(tapped(both, at(12), x, y, "finger")).toBe("nearer");
+  expect(tapped(both, at(26), x, y, "finger")).toMatchObject({ page: { path: TWINS[0] } });
+  // A large mark is hit anywhere on it.
+  expect(nearest([page(HUB)], project({ x: page(HUB).at[0], y: page(HUB).at[1], k: 12 * UNIT }, phone), x + radiusOf(page(HUB), 12) + 3, y, 1)).not.toBeNull();
 });
 
 test("the nearest pages of a card are the nearest", () => {
