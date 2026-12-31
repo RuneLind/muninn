@@ -12,8 +12,9 @@
  * and not the time, which a copy of the folder changes.
  *
  * Reading happens only after {@link startSlideTextReader}, which `src/index.ts`
- * calls on a Mac, or from `scripts/read-slides.ts`. So a test that runs a whole
- * capture never starts the Mac's reader.
+ * calls on a Mac, or from `scripts/read-slides.ts` and
+ * `scripts/replay-youtube.ts`. So a test that runs a whole capture never starts
+ * the Mac's reader.
  */
 
 import { randomUUID } from "node:crypto";

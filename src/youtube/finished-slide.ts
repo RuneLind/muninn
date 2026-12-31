@@ -110,7 +110,7 @@ export interface TakeFinishedSlidesInput {
 export interface TakeFinishedSlidesResult {
   /** The slides, a moved one with its new second and picture, and its old note. */
   frames: CaptureFrame[];
-  /** For the capture's log line: `16 checked, 410>416`, and what went wrong, such as `reader late`. */
+  /** For the capture's log line: `16 checked, 410>416, comparison late`, or only what went wrong, such as `reader late`. */
   report: string;
 }
 
@@ -133,7 +133,7 @@ export async function takeFinishedSlides(input: TakeFinishedSlidesInput): Promis
 
   let stage = "pictures";
   const problems: string[] = [];
-  /** One warning for a capture: the first thing that goes wrong is the one to know. */
+  /** The first thing that goes wrong is the one to know, so only that is logged and reported. */
   const failed = (err: unknown): string => {
     const problem = `${stage} ${Date.now() >= deadline ? "late" : "failed"}`;
     if (problems.length === 0) {

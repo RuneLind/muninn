@@ -306,7 +306,7 @@ the note already had for a reasonless entry.
 - A moved slide gets its own second as file name, address and label, and keeps its note, so the notes go on first.
 - It never throws: an error there would throw away the re-grab for cadence frames. A slide in doubt stays.
 - The reader is asked for once in each capture (`slideTextReader`), never at import: `src/index.ts` starts it later. No reader (a pod, CI, every test that passes none): no pictures, no extra budget.
-- `finishedSlides` on the `capture_complete` line: `16 checked, 410>416`, `no reader`, `not run`, or the stage that was `late` or `failed`.
+- `finishedSlides` on the `capture_complete` line: `no reader`, `not run`, or `16 checked, 410>416`, with the first stage that was `late` or `failed`.
 
 **The deadline is arithmetic, not machinery.** Nothing can abort an in-flight
 connector call: `executeOneShot` takes a `timeoutMs` and no signal. So the job
@@ -891,7 +891,7 @@ was asked for, and which one ran), `scanSamples` / `candidatesAfterDedup` /
 `candidatesAfterCap` / `sheetCount`, the parsed `selectionManifest`,
 `selectionPass` and `synthesisPass` as separate spend blocks beside the
 accumulated totals, `scanWallMs` / `sheetWallMs` / `regrabWallMs` /
-`cadenceWallMs`, `ffmpegWallMs` and `selectionWallMs` (the extraction wall split
+`cadenceWallMs`, `finishWallMs` (reads text too), `ffmpegWallMs` and `selectionWallMs` (the extraction wall split
 at the model call, which is what makes the ffmpeg half comparable between runs),
 `regrabParity` (every candidate's sheet thumbnail against an `-ss t` seek of the
 same file, through the scan's own comparator — `matches` short of

@@ -76,7 +76,8 @@
  *
  * Per run it writes `<out>/<kind>-<visual-detail>-<n>/`: `summary.md` (the
  * stored body), `ingest.json` (the body posted to the stub), `kept/` (the frames
- * the summary quoted) and `run.json` (requested vs observed model, thinking
+ * the summary quoted), `offered/` (the slides the model was given, when the
+ * step that looks for finished ones ran) and `run.json` (requested vs observed model, thinking
  * budget, connector, tokens, cost, elapsed, the four frame counts —
  * extracted / selected / referenced / retained — the seconds the stored text
  * quotes, and whether a `## Visual reference` appendix landed before
@@ -87,7 +88,9 @@
  * selection manifest — the two passes' spend SEPARATELY beside the accumulated
  * total, each stage's wall time (with `ffmpegWallMs` and `selectionWallMs` kept
  * apart, since a single extraction number mixes ffmpeg with a model turn that
- * varies by minutes), `regrabParity`, and the peak DISK the two temp roots took
+ * varies by minutes, and `finishWallMs` beside them, since the step for
+ * finished slides also reads text), what that step did (`finishedSlides`),
+ * `regrabParity`, and the peak DISK the two temp roots took
  * (sampled while the job runs, because both are removed in its `finally`).
  *
  * `regrabParity` is the one measurement that is not about cost: for every
@@ -655,8 +658,13 @@ for (let run = 1; run <= args.runs; run++) {
         const result = await takeFinishedSlides(input);
         finishWallMs = Date.now() - t0;
         extractionEndedAt = Date.now();
-        await mkdir(offeredDir, { recursive: true });
-        for (const frame of result.frames) await copyFile(frame.path, join(offeredDir, basename(frame.path)));
+        // An error here would make the capture drop its slides for cadence frames.
+        try {
+          await mkdir(offeredDir, { recursive: true });
+          for (const frame of result.frames) await copyFile(frame.path, join(offeredDir, basename(frame.path)));
+        } catch (err) {
+          console.error(`replay-youtube: not every offered picture was copied: ${err}`);
+        }
         return result;
       },
       framesRoot,
@@ -793,7 +801,7 @@ for (let run = 1; run <= args.runs; run++) {
      * that varies by minutes, so it compares nothing between runs.
      */
     ffmpegWallMs:
-      (scanWallMs ?? 0) + (sheetWallMs ?? 0) + (regrabWallMs ?? 0) + (finishWallMs ?? 0) + (cadenceWallMs ?? 0) || null,
+      (scanWallMs ?? 0) + (sheetWallMs ?? 0) + (regrabWallMs ?? 0) + (cadenceWallMs ?? 0) || null,
     selectionWallMs: (selected?.elapsedMs as number | undefined) ?? null,
     extractionWallMs: extractionEndedAt > 0 ? extractionEndedAt - extractionStartedAt : null,
     /**
