@@ -556,6 +556,9 @@ export const E2E_PORTS = {
   "chat-ordinary-user/fake": 3513,
   // A proxy in front of the first, which resets and cuts connections.
   "chat-ordinary-user/proxy": 3514,
+  // The map of a wiki's pages, and an instance whose first wiki has none.
+  "wiki-page-map": 3521,
+  "wiki-page-map/bare": 3522,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

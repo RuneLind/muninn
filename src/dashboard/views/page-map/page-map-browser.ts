@@ -356,13 +356,20 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
   const nameAt = ([x, y]: MapSpot) => names.find(({ box: b }) => x >= b[0] - 2 && x <= b[2] + 2 && y >= b[1] - 2 && y <= b[3] + 2);
   const drag = (dx: number, dy: number) => move({ x: view.x - dx / view.k, y: view.y + dy / view.k, k: view.k });
 
+  /** How far apart two fingers are, and what is between them. */
+  const grip = () => {
+    if (fingers.size !== 2) return null;
+    const [a, b] = [...fingers.values()] as [MapSpot, MapSpot];
+    return { apart: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as MapSpot };
+  };
+
   canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     halt();
     canvas.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, pointOf(e));
     moved = fingers.size > 1 ? Infinity : 0;
-    pinch = null;
+    pinch = grip();
     speed = [0, 0];
     keys = false;
     canvas.classList.add("pm-drag");
@@ -380,10 +387,9 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
       speed = [dx / time, dy / time];
       last = now;
       drag(dx, dy);
-    } else if (fingers.size === 2) {
-      const [a, b] = [...fingers.values()] as [MapSpot, MapSpot];
-      const next = { apart: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as MapSpot };
-      if (pinch) {
+    } else {
+      const next = grip();
+      if (pinch && next) {
         drag(next.middle[0] - pinch.middle[0], next.middle[1] - pinch.middle[1]);
         zoom(next.apart / pinch.apart, next.middle);
       }
@@ -393,7 +399,7 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
   const lift = (e: PointerEvent) => {
     const at = fingers.get(e.pointerId);
     if (!fingers.delete(e.pointerId)) return;
-    pinch = null;
+    pinch = grip();
     if (fingers.size) return;
     canvas.classList.remove("pm-drag");
     if (!at || e.type === "pointercancel") return;
@@ -579,6 +585,11 @@ function run(map: ReturnType<typeof mapModel>, wiki: string): void {
     keepAddress();
   });
   listsButton.addEventListener("click", () => {
+    // The lists take the place of what was found.
+    if (!listsOpen && hits) {
+      choose();
+      setFind("");
+    }
     listsOpen = !listsOpen;
     show();
   });

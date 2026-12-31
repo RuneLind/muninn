@@ -177,12 +177,11 @@ const STYLES = `
       .pm-side.pm-open { z-index: 2; }
       .pm-open h1 { display: none; }
       .pm-open > .pm-lead { order: 1; margin-top: 10px; }
-      .pm-open > :is(.pm-note, .pm-list, .pm-more, .pm-foot) { order: 2; }
+      .pm-open > :is(.pm-more, .pm-foot) { order: 2; }
       .pm-row { margin: 0; }
       .pm-row input, #mapLists { height: 44px; }
       #mapLists { display: block; }
       #mapHits { max-height: 34dvh; }
-      .pm-open > #mapHits { max-height: none; }
       .pm-list button, .pm-new a { padding: 11px 8px; }
       .pm-chip { margin-top: 16px; }
       .pm-where { left: 8px; top: 74px; max-width: calc(100% - 16px); }
