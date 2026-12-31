@@ -3,7 +3,8 @@ import { themeLabStubScript } from "./components/theme-lab.ts";
 import { paletteTokenStyles } from "./components/palettes.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
-import { SITE_NAV_STYLES, siteHeaderHtml, siteNavScript, type NavPage } from "./components/site-nav.ts";
+import { findBoxServed, ownPages, SITE_NAV_STYLES, siteHeaderHtml, siteNavScript, type NavPage } from "./components/site-nav.ts";
+import { findBoxHtml } from "./components/find-box.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
 import type { AuthRole } from "../../auth/role.ts";
 
@@ -659,6 +660,9 @@ export function renderNav(
     /** Where the fag quiz is (`quizNavHref`), shown to role `user` only; null
      *  or absent when no served wiki has one. */
     quizHref?: string | null;
+    /** The page is the wiki reader: its own palette answers the find box's key and button. The board is under «Wiki» in
+     *  the menu too, so the page's name cannot say it. */
+    reader?: boolean;
   },
 ): string {
   // Read at CALL time when the caller does not say, like `isWikiReadonly()`:
@@ -728,7 +732,7 @@ export function renderNav(
   </script>`;
   return `
   <script>${themeInitScript()}</script>
-  <script>${themeLabStubScript()}</script>${navToggle}
+  <script>${themeLabStubScript()}</script>${navToggle}${findBoxServed(profile, role) ? findBoxHtml(ownPages(profile), options?.reader === true) : ""}
   <script>
     if (!window.__fullscreenNav) {
       window.__fullscreenNav = true;

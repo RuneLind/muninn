@@ -3250,6 +3250,18 @@ a closed port, but the shared 3011 config server defaults to
 `e2e/wiki-find-everywhere.spec.ts` and the nais case in
 `e2e/wiki-nais-read.spec.ts`.
 
+**The box on every other page** (`views/components/find-box.ts`, `find-box-browser.ts`; `GET /api/wiki/find-names?q=&wiki=`, `dashboard/routes/wiki-find-names.ts`). ⌘K, Ctrl+K and the button in the header open the same palette everywhere; `/` stays the reader's own. Three pieces:
+
+- **The small piece** is in every header (`renderNav`): the key, the button and muninn's own pages. It draws the empty box and moves the focus at once, then loads the rest from `/find-box.js`. Until that has come it keeps the keys, closes on Escape and remembers one Enter. In the reader (`renderNav(…, { reader: true })`) only the button and the list of pages are drawn: two pieces that both answer ⌘K would close what the other opened.
+- **The palette** (`wiki-find-palette.ts`) has two sources, `port.names`: the reader's listing, ranked in the browser, or the server. With the server the rows on screen can belong to the letters before; then they are dimmed, none is chosen, the arrows do nothing and Enter waits for the answer to exactly what is typed (`settled()`). One more letter, Escape or an answer without rows drops that Enter.
+- **The route** ranks the pages of all wikis in one list with `rankFind`, with `FIND_OPEN_WIKI_BONUS` for the wiki the browser opened last. It answers from the lists as last read and says how old the oldest is.
+
+⚠️ **Reading a wiki stops the whole server**, about two seconds for the largest, so it must not start while someone types. `src/wiki/list-refresh.ts` waits until the questions have stopped for `REFRESH_PAUSE_MS`, then reads the old lists one at a time, and stops between two when a new question comes. While it reads, the box asks the same question again by itself (`again=1`, which starts no clock) at most `FIND_AGAIN_MAX` times. «Read them again» (`read=1`) reads every wiki now. A wiki never read since the start is waited for up to `INDEX_TIMEOUT_MS`, then named in `lists.loading`; an Enter is not kept then, since the right page may be in that one. The box's Everywhere request sends `lists=last` for the same reason.
+
+⚠️ **A window that covers the page and has no `role="dialog"`** is not seen by `modalOpen`, and the box would open under it. Such windows stand in `WINDOWS_ABOVE`; a new one goes there too. Giving them the role instead stops `j` and `k` on Summaries.
+
+**Muninn's own pages** (`ownPagesFor`) are the header menu's entries, found by the start of their name or, from the third letter, of another name (`also` in `MENU`). They stand above the wiki pages, open at once, and leave out the page one is on. The query log's line carries `page`, the address the box was opened on, and `opened.section: "page"` with `href` for one of these. Not for role `user`, and not where the `wiki` group is dropped. Acceptance: `src/wiki/list-refresh.test.ts`, `routes/wiki-find-names.test.ts`, `wiki-find.test.ts`, `site-nav.test.ts` and `e2e/find-box.spec.ts`.
+
 ## Share (`POST /api/wiki/share`, `GET /api/wiki/share/presets`)
 
 Turns one wiki page into a pasteable post — the reader's **📤 Share** breadcrumb action, beside 💬 Discuss. One fenced one-shot on the wiki's synthesis bot (`resolveWikiSynthesisBot`, same routing as Ask), streamed as markdown, and on completion three server-rendered strings. Prompt/preset/body-prep layers live in `src/share/` (see the Share row in the repo `CLAUDE.md`); the SSE runner is `dashboard/routes/share-sse.ts`, the dialog `dashboard/views/components/share-dialog.ts` (+ its pure half `wiki-share-dialog.ts`).

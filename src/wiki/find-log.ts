@@ -22,19 +22,28 @@ const NAME_MAX = 512;
 
 export interface FindLogLine {
   at: string;
-  /** The wiki the palette was open on. */
+  /** The wiki the palette was open on. On a page outside the reader the one opened last there, or "". */
   wiki: string;
+  /** The address of the page the palette was opened on. Older lines have none: they are the reader's. */
+  page?: string;
   /** One palette opening. */
   session: string;
   q: string;
   shown: string;
-  /** `rank` counts from 0 inside its section. */
-  opened: { wiki: string; relPath: string; rank: number; section: "local" | "everywhere" } | null;
+  /** `rank` counts from 0 inside its section. A `page` is one of muninn's own, by its address. */
+  opened:
+    | { wiki: string; relPath: string; rank: number; section: "local" | "everywhere" }
+    | { href: string; rank: number; section: "page" }
+    | null;
   /** `everywhere` is null when that section had not answered. */
   rows: { local: number; everywhere: number | null };
 }
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() !== "" && v.length <= max ? v : null);
+/** The path of one of muninn's own pages. */
+const address = (v: unknown): string | null => (text(v, NAME_MAX) as string | null)?.match(/^\/(?!\/)\S*$/)?.[0] ?? null;
+/** The reader's own address (`READER_PATH` in wiki-find.ts). */
+const READER_PATH = "/wiki";
 const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 10_000 ? v : null);
 
 /** The line a POST body becomes, or `null` when it is not one. */
@@ -42,25 +51,34 @@ export function findLogLine(body: unknown, nowMs: number): FindLogLine | null {
   if (typeof body !== "object" || body === null) return null;
   const b = body as Record<string, unknown>;
   const q = text(b.q, FIND_LOG_Q_MAX);
-  const wiki = text(b.wiki, NAME_MAX);
+  const page = b.page === undefined ? undefined : address(b.page);
+  // The reader always has a wiki; another page may have none.
+  const wiki = b.wiki === "" && page && page !== READER_PATH ? "" : text(b.wiki, NAME_MAX);
   const session = text(b.session, 64);
   const rows = (b.rows ?? {}) as Record<string, unknown>;
   const local = count(rows.local);
   const everywhere = rows.everywhere === null ? null : count(rows.everywhere);
-  if (q === null || wiki === null || session === null || local === null) return null;
+  if (page === null || q === null || wiki === null || session === null || local === null) return null;
   if (typeof b.shown !== "string" || b.shown.length > FIND_LOG_Q_MAX) return null;
   if (everywhere === null && rows.everywhere !== null) return null;
   let opened: FindLogLine["opened"] = null;
   if (b.opened !== null && b.opened !== undefined) {
     const o = b.opened as Record<string, unknown>;
-    const oWiki = text(o.wiki, NAME_MAX);
-    const relPath = text(o.relPath, NAME_MAX);
     const rank = count(o.rank);
-    if (oWiki === null || relPath === null || rank === null) return null;
-    if (o.section !== "local" && o.section !== "everywhere") return null;
-    opened = { wiki: oWiki, relPath, rank, section: o.section };
+    if (rank === null) return null;
+    if (o.section === "page") {
+      const href = address(o.href);
+      if (href === null) return null;
+      opened = { href, rank, section: "page" };
+    } else {
+      const oWiki = text(o.wiki, NAME_MAX);
+      const relPath = text(o.relPath, NAME_MAX);
+      if (oWiki === null || relPath === null) return null;
+      if (o.section !== "local" && o.section !== "everywhere") return null;
+      opened = { wiki: oWiki, relPath, rank, section: o.section };
+    }
   }
-  return { at: new Date(nowMs).toISOString(), wiki, session, q, shown: b.shown, opened, rows: { local, everywhere } };
+  return { at: new Date(nowMs).toISOString(), wiki, ...(page === undefined ? {} : { page }), session, q, shown: b.shown, opened, rows: { local, everywhere } };
 }
 
 export async function appendFindLog(line: FindLogLine, file = findLogPath()): Promise<void> {

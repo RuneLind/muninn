@@ -307,7 +307,7 @@ test("forced colours take grounds and shadows, and one still sees the connection
 test("Tab goes through the header in the order of the eye, and each stop can be seen", async ({ page }) => {
   const user: Made = { profile: "nais", role: "user" };
   for (const [options, width, stops] of [
-    [{}, 390, "◐ Menu All Bots Harbour"], [{}, 1000, "Today Wiki Chat Summaries Slides Research Search Plans More ◐ All Bots Harbour"], [{}, 1440, "Today Wiki Chat Summaries Slides Research Search Plans Traces More All Bots Harbour ◐"],
+    [{}, 390, "Find a page ◐ Menu All Bots Harbour"], [{}, 1000, "Today Wiki Chat Summaries Slides Research Search Plans More Find a page ◐ All Bots Harbour"], [{}, 1440, "Today Wiki Chat Summaries Slides Research Search Plans Traces More All Bots Harbour Find a page ◐"],
     [user, 600, "Wiki Chat ◐ All Bots Harbour"], [user, 1000, "Wiki Chat All Bots Harbour ◐"],
   ] as const) {
     await made(page, { bots: 2, ...options });
@@ -320,7 +320,7 @@ test("Tab goes through the header in the order of the eye, and each stop can be 
       await page.keyboard.press("Tab");
       const at = await page.evaluate(() => {
         const n = document.activeElement!, r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return n.id === "below" ? null : `${n.textContent!.trim()}${n.contains(hit) && getComputedStyle(n).outlineWidth === "2px" ? "" : " (not seen)"}`;
+        return n.id === "below" ? null : `${n.textContent!.trim() || n.getAttribute("aria-label")}${n.contains(hit) && getComputedStyle(n).outlineWidth === "2px" ? "" : " (not seen)"}`;
       });
       if (at === null) break;
       seen.push(at);
@@ -336,9 +336,9 @@ test("Tab out of an open menu closes it, so the focus is not under it; a focus()
   // Where the focus is, and what lies there.
   const at = () => page.evaluate(() => {
     const n = document.activeElement!, r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return `${n.textContent!.trim()}${n.contains(hit) ? "" : " (not seen)"}`;
+    return `${n.textContent!.trim() || n.getAttribute("aria-label")}${n.contains(hit) ? "" : " (not seen)"}`;
   });
-  for (const [width, after, before] of [[390, "All Bots", "◐"], [1000, "◐", "Plans"]] as const) {
+  for (const [width, after, before] of [[390, "All Bots", "◐"], [1000, "Find a page", "Plans"]] as const) {
     await resize(page, width);
     const links = openMenus(page).locator(".nav-item");
     await button(page).press("Enter");

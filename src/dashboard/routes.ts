@@ -12,6 +12,8 @@ import { readiness } from "./health.ts";
 import { selfCheck } from "./self-check.ts";
 import { renderDashboardPage } from "./views/page.ts";
 import { FAVICON_SVG, FAVICON_HEADERS } from "./views/favicon.ts";
+import { FIND_BOX_PATH } from "./views/components/find-box.ts";
+import { findBoxFile } from "./views/components/find-box-file.ts";
 import { getDashboardBuildHash } from "./dashboard-build-hash.ts";
 import { assembleAttention, isWatcherStale } from "./home-attention.ts";
 import { dayBots } from "./day-bot.ts";
@@ -170,6 +172,18 @@ export function createDashboardRoutes(config: Config): Hono {
     if (c.req.header("If-None-Match") === themeLabEtag) return c.body(null, 304, { ETag: themeLabEtag });
     return c.body(themeLabScript(), 200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", ETag: themeLabEtag });
   });
+
+  // The find box, but for the small piece in every header (find-box.ts), which loads this at the first press. Not where
+  // its routes are not. It is in no zone list, so role `user`, which has no box, is refused it.
+  if (!dropped.has("wiki")) {
+    app.get(FIND_BOX_PATH, async (c) => {
+      const file = await findBoxFile();
+      const headers = { "Cache-Control": "no-cache", ETag: file.etag, Vary: "Accept-Encoding" };
+      if (c.req.header("If-None-Match") === file.etag) return c.body(null, 304, headers);
+      const gzip = acceptsGzip(c.req.header("Accept-Encoding"));
+      return c.body(gzip ? file.gzip : file.body, 200, { ...headers, "Content-Type": "text/javascript; charset=utf-8", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
+    });
+  }
 
   // marked for the pages that draw markdown in the browser (marked-script.ts). The
   // version names the bytes, so a hit is kept for a year; `private` as in wiki-routes.ts.

@@ -424,6 +424,7 @@ const WORDS = {
   findPartialTitle: t((words: string, hit: number, all: number) => `Matches ${words} — ${hit} of ${all} words`, (words, hit, all) => `Treff på ${words}: ${hit} av ${all} ord`),
   findSuperseded: t((title: string) => `superseded by ${title}`, (title) => `erstattet av ${title}`),
   findRetired: t("retired", "utgått"),
+  findOwn: t("Page in muninn", "Side i muninn"),
 
   // ── Issues ──
   issues: t("Issues", "Saker"),

@@ -37,6 +37,7 @@
     "search-slides.spec.ts": 20.7,
     "session-expiry.spec.ts": 21.4,
     "shared-event-stream.spec.ts": 1.6,
+    "find-box.spec.ts": 14.5,
     "site-nav.spec.ts": 20.1,
     "slide-viewer.spec.ts": 69.2,
     "summaries-delete.spec.ts": 8.5,

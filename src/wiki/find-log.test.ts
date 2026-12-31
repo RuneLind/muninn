@@ -18,6 +18,20 @@ test("a body becomes a line with the server's time; opened and the Everywhere co
   expect(findLogLine({ ...ok, shown: "", rows: { local: 0, everywhere: null } }, NOW)).toMatchObject({ shown: "", rows: { local: 0, everywhere: null } });
 });
 
+test("a line from another page names it; the wiki may be unknown there, and what opened may be one of muninn's own pages", () => {
+  const page = { section: "page" as const, href: "/search/slides", rank: 0 };
+  expect(findLogLine({ ...ok, wiki: "", page: "/chat", opened: page }, NOW)).toMatchObject({ wiki: "", page: "/chat", opened: page });
+  for (const bad of [
+    { ...ok, wiki: "" },
+    { ...ok, wiki: "", page: "/wiki" },
+    { ...ok, page: "chat" },
+    { ...ok, page: 5 },
+    { ...ok, page: "/chat", opened: { ...page, href: "https://evil.example" } },
+    { ...ok, page: "/chat", opened: { ...page, href: undefined } },
+    { ...ok, page: "/chat", opened: { ...page, rank: -1 } },
+  ]) expect(findLogLine(bad, NOW), JSON.stringify(bad)).toBeNull();
+});
+
 test("a body that is not a line is refused", () => {
   for (const bad of [
     null,
@@ -59,7 +73,7 @@ test("the route appends a valid line and answers 204; a non-JSON POST is 415, a 
     const post = (body: string, type = "application/json") => app.request(FIND_LOG_PATH, { method: "POST", headers: { "content-type": type }, body });
     const body = JSON.stringify({ ...ok, opened: open });
     expect((await post(body)).status).toBe(204);
-    expect(got.map((l) => [l.q, l.session, l.opened?.relPath])).toEqual([["felles wiki", "s-1", "plans/a.mdx"]]);
+    expect(got.map((l) => [l.q, l.session, l.opened && "relPath" in l.opened && l.opened.relPath])).toEqual([["felles wiki", "s-1", "plans/a.mdx"]]);
     expect((await post(body, "text/plain")).status).toBe(415);
     expect((await post("{")).status).toBe(400);
     expect((await post(JSON.stringify({ q: "abc" }))).status).toBe(400);

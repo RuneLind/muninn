@@ -120,6 +120,9 @@ export const SIDE_EFFECTING_GETS: readonly string[] = [
   // huginn's search and to claude-usage's (two calls, a third for titles). An
   // amplifier like the two above; the palette's same-origin fetch passes.
   "/api/wiki/find-everywhere",
+  // The same typed text ranked over every wiki's pages, and with `read=1` every
+  // wiki read again, which holds up the whole server for seconds.
+  "/api/wiki/find-names",
   // The Agent lens SPAWNS a plan-card child per request (up to 20 s, and it
   // calls back into this instance and into claude-usage), so an `<img>` on any
   // page must not be able to start one. The reader's same-origin fetch passes.

@@ -1,5 +1,5 @@
 /**
- * `GET /api/wiki/find-everywhere?q=<text>&limit=<n>` — the find palette's
+ * `GET /api/wiki/find-everywhere?q=<text>&limit=<n>&lists=last` — the find palette's
  * Everywhere section: every registered wiki through three legs (text, huginn,
  * claude-usage sessions), fused. The logic is `src/wiki/find-everywhere.ts`.
  *
@@ -7,7 +7,9 @@
  * (it reads every registered wiki on this machine). Never a 5xx: a failing or
  * unconfigured leg is reported in `sources`. The request's own abort signal
  * reaches every upstream call, so a palette fetch the reader abandoned stops
- * the huginn and claude-usage reads behind it.
+ * the huginn and claude-usage reads behind it. `lists=last` takes each wiki's
+ * list as it was last read, however old: the palette outside the reader sends
+ * it, so that its typing never starts a read (`src/wiki/list-refresh.ts` does).
  *
  * `POST /api/wiki/find-log` appends one line to the palette's query log
  * (`src/wiki/find-log.ts`): what was typed and which row was opened, if any.
@@ -20,7 +22,7 @@ import { BoundedReadCapError, readBounded } from "../../utils/bounded-fetch.ts";
 import { ClaudeUsageHttpError, ClaudeUsageReadError, claudeUsageJson } from "../../utils/claude-usage-fetch.ts";
 import { sameWikiRoot } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
-import { getWikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex, lastWikiIndex } from "../../wiki/store.ts";
 import { appendFindLog, findLogLine, type FindLogLine } from "../../wiki/find-log.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import {
@@ -232,8 +234,10 @@ export function registerWikiFindEverywhereRoute(app: Hono, config: Config): void
     const limit = parseFindEverywhereLimit(c.req.query("limit"));
     const signal = c.req.raw.signal;
     const deps = depsOverride ? depsOverride(signal) : defaultFindEverywhereDeps(config, signal);
+    const last = c.req.query("lists") === "last";
     const body = await findEverywhere(q, limit, {
       ...deps,
+      index: last ? async (root) => lastWikiIndex(root) ?? deps.index(root) : deps.index,
       wikis: (): FindEverywhereWiki[] => uniqueWikiRoots(deps.wikis()),
     });
     logLegFailures(body, { huginn: hostOf(config.knowledgeApiUrl), sessions: hostOf(config.claudeUsageUrl) });

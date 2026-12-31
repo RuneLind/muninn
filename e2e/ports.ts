@@ -546,6 +546,10 @@ export const E2E_PORTS = {
   // `/usage` as the shared instance serves it, for an admin and a teammate, and its login service.
   "usage-page": 3500,
   "usage-page/texas": 3501,
+  // The find box on every page but the reader, over two wikis.
+  "find-box": 3520,
+  "find-box/dead-huginn": 8811,
+  "find-box/dead-ledger": 8812,
   // The chat with no login and in English, then for a teammate on the shared instance, and the model service.
   "chat-ordinary-user": 3511,
   "chat-ordinary-user/nais": 3512,

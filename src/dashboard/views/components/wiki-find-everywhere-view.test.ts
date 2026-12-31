@@ -79,7 +79,7 @@ test("a page of another wiki has the built-in English word for its type on every
   const own = { relPath: "a.md", title: "A", name: "a", type: "concept", tags: [], aliases: [] } as unknown as WikiListing;
   const types = (html: string) => [...html.matchAll(/wiki-find-type">([^<]*)</g)].map((m) => m[1]);
   const every = () => types(findEverywhereHtml({ kind: "done", data: response([]) }, [row({ type: "concept" }), row({ type: "report" }), row({ type: "zq" })], 0, 0));
-  const local = () => types(findListHtml(rankFind([own], "a", { now: 0 }), "a", 0, (r) => r, () => undefined));
+  const local = () => types(findListHtml(rankFind([own], "a", { now: 0 }), "a", 0, (p) => p.relPath, () => undefined));
   try {
     page.__WIKI_LANGUAGE__ = "no";
     expect([every(), local()]).toEqual([["concept", "report", "zq"], ["begrep"]]);

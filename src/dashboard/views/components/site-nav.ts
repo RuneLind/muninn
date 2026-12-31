@@ -8,49 +8,51 @@ import type { MuninnProfile } from "../../../config.ts";
 import { escHtml } from "../../../utils/escape-html.ts";
 import { homeShowsDay } from "../../home-day.ts";
 import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "../../route-groups.ts";
+import { findButtonHtml } from "./find-box.ts";
+import type { OwnPage } from "./wiki-find.ts";
 import { LAST_WIKI_KEY } from "./wiki-home.ts";
 
 export type NavPage = "today" | "dashboard" | "traces" | "search" | "slides" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "discover" | "prompts" | "serena" | "wiki" | "gardener" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "answer-checks" | "usage";
 /** `group` is the route group that serves the page: a profile without it has no such page, and so no link. Null is served
- *  everywhere. `what` is the small line in the panel. */
-type NavEntry = { page: NavPage; href: string; label: string; group: RouteGroup | null; what?: string };
+ *  everywhere. `what` is the small line in the panel, `also` the names the find box knows the page by too. */
+type NavEntry = { page: NavPage; href: string; label: string; group: RouteGroup | null; what?: string; also?: readonly string[] };
 type NavGroup = { title: string; entries: NavEntry[] };
 
 type Menu = { daily: NavEntry[]; more: NavGroup[] };
 
 const MENU: Menu = {
   daily: [
-    { page: "today", href: "/", label: "Today", group: null },
-    { page: "wiki", href: "/wiki", label: "Wiki", group: "wiki-read" },
-    { page: "chat", href: "/chat", label: "Chat", group: null },
-    { page: "summaries", href: "/summaries", label: "Summaries", group: "summaries" },
-    { page: "slides", href: "/search/slides", label: "Slides", group: "summaries" },
-    { page: "research", href: "/research", label: "Research", group: "research" },
-    { page: "search", href: "/search", label: "Search", group: "search" },
-    { page: "plans", href: "/plans", label: "Plans", group: "plans" },
+    { page: "today", href: "/", also: ["front page", "home", "forside", "hjem", "i dag"], label: "Today", group: null },
+    { page: "wiki", href: "/wiki", also: ["reader", "leser"], label: "Wiki", group: "wiki-read" },
+    { page: "chat", href: "/chat", also: ["samtale", "melding", "prat"], label: "Chat", group: null },
+    { page: "summaries", href: "/summaries", also: ["inbox", "innboks", "shelf", "hylle", "sammendrag", "oppsummeringer", "candidates", "kandidater"], label: "Summaries", group: "summaries" },
+    { page: "slides", href: "/search/slides", also: ["lysbilder", "bilder"], label: "Slides", group: "summaries" },
+    { page: "research", href: "/research", also: ["undersøk", "spør"], label: "Research", group: "research" },
+    { page: "search", href: "/search", also: ["søk"], label: "Search", group: "search" },
+    { page: "plans", href: "/plans", also: ["plan board", "planer"], label: "Plans", group: "plans" },
   ],
   more: [
     { title: "Is it working?", entries: [
-      { page: "dashboard", href: "/status", label: "Status", group: null, what: "what needs attention, and what just happened" },
-      { page: "agents", href: "/agents", label: "Agents", group: "agents", what: "running, next and finished" },
-      { page: "traces", href: "/traces", label: "Traces", group: "traces", what: "every run, step by step" },
-      { page: "logs", href: "/logs", label: "Logs", group: "logs" },
-      { page: "usage", href: "/usage", label: "Usage", group: "usage", what: "how many use it, and what fails" },
+      { page: "dashboard", href: "/status", also: ["tilstand", "helse", "overview", "oversikt"], label: "Status", group: null, what: "what needs attention, and what just happened" },
+      { page: "agents", href: "/agents", also: ["watchers", "jobs", "jobber", "agenter"], label: "Agents", group: "agents", what: "running, next and finished" },
+      { page: "traces", href: "/traces", also: ["spor", "runs", "kjøringer", "waterfall"], label: "Traces", group: "traces", what: "every run, step by step" },
+      { page: "logs", href: "/logs", also: ["logg", "logger", "errors", "feil"], label: "Logs", group: "logs" },
+      { page: "usage", href: "/usage", also: ["cost", "kostnader", "forbruk", "bruk", "tokens"], label: "Usage", group: "usage", what: "how many use it, and what fails" },
     ] },
     { title: "Knowledge", entries: [
-      { page: "gardener", href: "/wiki/gardener", label: "Gardener", group: "wiki-gardener", what: "drafts that wait for you" },
-      { page: "discover", href: "/summaries/discover", label: "Discover", group: "summaries", what: "videos worth saving" },
-      { page: "graph", href: "/graph", label: "Graph", group: "graph" },
-      { page: "answer-checks", href: "/answer-checks", label: "Answer checks", group: "data" },
+      { page: "gardener", href: "/wiki/gardener", also: ["drafts", "utkast", "proposals", "forslag", "gartner"], label: "Gardener", group: "wiki-gardener", what: "drafts that wait for you" },
+      { page: "discover", href: "/summaries/discover", also: ["suggestions", "oppdag", "videoforslag"], label: "Discover", group: "summaries", what: "videos worth saving" },
+      { page: "graph", href: "/graph", also: ["map", "kart", "graf"], label: "Graph", group: "graph" },
+      { page: "answer-checks", href: "/answer-checks", also: ["sjekk av svar"], label: "Answer checks", group: "data" },
     ] },
     { title: "Setup and tools", entries: [
-      { page: "models", href: "/models", label: "Models", group: "models" },
-      { page: "indexing", href: "/indexing", label: "Indexing", group: "indexing" },
-      { page: "prompts", href: "/summaries/prompts", label: "Capture prompts", group: "summaries" },
+      { page: "models", href: "/models", also: ["modeller", "connectors", "repo sync"], label: "Models", group: "models" },
+      { page: "indexing", href: "/indexing", also: ["indeksering", "collections", "samlinger"], label: "Indexing", group: "indexing" },
+      { page: "prompts", href: "/summaries/prompts", also: ["prompts", "ledetekster"], label: "Capture prompts", group: "summaries" },
       { page: "jira", href: "/jira", label: "Jira", group: "jira" },
       { page: "serena", href: "/serena", label: "Serena", group: "tools" },
-      { page: "mcp-debug", href: "/mcp-debug", label: "MCP Debug", group: "tools" },
-      { page: "benchmark", href: "/benchmark", label: "Benchmark", group: "benchmark" },
+      { page: "mcp-debug", href: "/mcp-debug", also: ["tools", "verktøy"], label: "MCP Debug", group: "tools" },
+      { page: "benchmark", href: "/benchmark", also: ["målinger"], label: "Benchmark", group: "benchmark" },
     ] },
   ],
 };
@@ -66,6 +68,16 @@ export function menuFor(profile: MuninnProfile, dropped = droppedRouteGroups(pro
     .map((e): NavEntry => (e.page === "today" && !day ? { ...e, page: "dashboard", label: "Dashboard" } : e.page === "answer-checks" ? { ...e, label: answerChecksLabel(profile) } : e));
   return { daily: served(MENU.daily), more: MENU.more.map((g) => ({ ...g, entries: served(g.entries) })).filter((g) => g.entries.length > 0) };
 }
+
+/** Muninn's own pages for the find box: the menu's, so a page that is not served is never offered. */
+export function ownPages(profile: MuninnProfile): OwnPage[] {
+  const { daily, more } = menuFor(profile);
+  return [...daily, ...more.flatMap((g) => g.entries)].map(({ href, label, also }) => ({ href, label, ...(also ? { also } : {}) }));
+}
+
+/** Where the find box is, with its button and key: where the server ranks the names of all the wikis, and not for role
+ *  `user`, which that route refuses. The pod's reader keeps the box it has. */
+export const findBoxServed = (profile: MuninnProfile, role?: AuthRole | null): boolean => role !== "user" && !droppedRouteGroups(profile).has("wiki");
 
 export type SiteHeaderOptions = {
   active: NavPage; profile: MuninnProfile; role?: AuthRole | null; quizHref?: string | null;
@@ -91,7 +103,7 @@ export function siteHeaderHtml({ active, profile, role, quizHref, extra, theme, 
   const panel = groups && `<details class="nav-dropdown nav-more${current ? " has-current" : ""}"><summary class="nav-link">More <span class="nav-caret" aria-hidden="true"></span></summary><div class="nav-more-panel">${groups}</div></details>`;
   return `<header>${title}
     <nav class="nav-row" aria-label="Main">${daily.map(link).join("")}${current ? link(current) : ""}${panel}</nav>
-    <span class="nav-here">${here?.label ?? ""}</span>${extra}${theme}
+    <span class="nav-here">${here?.label ?? ""}</span>${extra}${findBoxServed(profile, role) ? findButtonHtml() : ""}${theme}
     <details class="nav-dropdown nav-menu"><summary><span class="nav-bars" aria-hidden="true"></span>Menu</summary><nav class="nav-sheet" aria-label="Main"><div class="nav-group nav-daily">${daily.map(item).join("")}</div>${groups}</nav></details>
   </header>`;
 }
@@ -147,6 +159,10 @@ export const SITE_NAV_STYLES = `
     .nav-item:hover { color: var(--text-primary); background: var(--bg-hover); }
     .nav-item.active { color: var(--text-primary); font-weight: 600; background: var(--bg-surface); }
     body > header > :is(.nav-here, .nav-menu) { display: none; }
+    .nav-find { width: 32px; justify-content: center; padding: 0; border: none; background: none; color: var(--text-muted); cursor: pointer; }
+    body > header > .nav-find { height: 32px; margin: 8px -6px 0 0; border-radius: 8px; }
+    .nav-find:hover { color: var(--text-primary); background: var(--bg-hover); }
+    .nav-find svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 
     /* A row too short for its bots is pushed sideways. The chosen one stops at the edge it would go out over, so it is
        always in sight and no script has to know what changes the row. Others pass under it: its ground must not be
@@ -169,7 +185,8 @@ export const SITE_NAV_STYLES = `
       body > header > .status > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     }
     @media ${SHEET_BELOW} {
-      body > header .theme-toggle { width: 44px; height: 44px; }
+      body > header :is(.theme-toggle, .nav-find) { width: 44px; height: 44px; }
+      body > header > .nav-find { margin: 2px 0 0; }
       .nav-few .nav-link:not(.active) { height: 44px; }
       body > header:not(.nav-few) { gap: 0; padding: 0 6px 0 16px; }
       body > header:not(.nav-few) > .nav-row { display: none; }
@@ -225,7 +242,7 @@ export function siteNavScript(role: AuthRole | null | undefined, profile: Muninn
         const rows = window.matchMedia('${below}'), place = function() {
           // A move takes the focus away and sets the row back to its start.
           const at = bots.contains(document.activeElement) && document.activeElement, pushed = bots.scrollLeft;
-          header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .theme-picker'));
+          header.insertBefore(bots, rows.matches ? null : header.querySelector('.status, .nav-find, .theme-picker'));
           bots.scrollLeft = pushed;
           if (at) at.focus({ preventScroll: true });
         };
