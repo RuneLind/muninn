@@ -234,7 +234,7 @@ const WIKI_FIND_LOG_FLAGS = ["WIKI_FIND_LOG_DIR"];
  *  config explicitly. `WORK_MAP_GH_CHECK` turns the card's GitHub check off;
  *  `e2eEnv()` sets it to `off` after blanking this list, since blank means on.
  *  `WIKI_JIRA_SNAPSHOT_DIR` is what an `areas` run reads Jira from. */
-const WORK_MAP_FLAGS = ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT", "WORK_MAP_GH_CHECK", "WIKI_JIRA_SNAPSHOT_DIR", "WIKI_THEME_STORIES"];
+const WORK_MAP_FLAGS = ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT", "WORK_MAP_GH_CHECK", "WIKI_JIRA_SNAPSHOT_DIR", "WIKI_THEME_STORIES", "WIKI_PAGE_MAPS"];
 
 /** The status run (`src/wiki/status-sweep/`): both set would start a daily
  *  sweep loop, with GitHub calls and a facts-file write, in every spawned

@@ -1,0 +1,359 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
+import { testTempDir } from "../../test/temp-dir.ts";
+import { isWikiWriteArtifact } from "../lockfile.ts";
+import { readFileState } from "./earlier.ts";
+import { startWorkMapLoop, stopWorkMapLoop, PAGE_MAP_TRIES_PER_DAY, WORK_MAP_TICK_MS, type WorkMapLoopDeps } from "./loop.ts";
+import { gardenMap, gardenVector, indexOf, pagesOf } from "./page-map-fixture.ts";
+import { PAGE_MAP_FILE, parsePageMap, serializePageMap } from "./page-map.ts";
+import type { MapPage } from "./page-map-place.ts";
+import { runPageMap, type PageMapDeps, type PageMapResult } from "./page-map-run.ts";
+import { __resetWorkMapRunsForTest } from "./run.ts";
+import { tmpPrefixOf, writePageMapFile } from "./write.ts";
+
+const HOUR = 3_600_000;
+/** 07:00 in Oslo, past the default hour. */
+const MORNING = Date.parse("2026-06-01T05:00:00Z");
+const NEW: MapPage = { path: "sources/trees-03b.md", title: "trees 03b", day: "2026-06-01" };
+
+let records: LogRecord[] = [];
+const listen = () => configure({ reset: true, sinks: { mem: (r) => void records.push(r) }, loggers: [{ category: "muninn", lowestLevel: "info", sinks: ["mem"] }, { category: ["logtape", "meta"], lowestLevel: "fatal", sinks: [] }] });
+const said = (part: string) => records.map((r) => r.message.join("")).filter((m) => m.includes(part));
+
+afterEach(async () => {
+  await stopWorkMapLoop(10);
+  __resetWorkMapRunsForTest();
+  records = [];
+  await reset();
+});
+
+/** A wiki on disk with a map, and the run's deps with a stub model that counts. */
+async function garden(pages: MapPage[] = [...pagesOf(gardenMap()), NEW]) {
+  const root = await testTempDir(path.join(tmpdir(), "page-map-"));
+  await mkdir(path.join(root, "sources"), { recursive: true });
+  const file = path.join(root, PAGE_MAP_FILE);
+  await writeFile(file, serializePageMap(gardenMap()));
+  const asked: string[] = [];
+  const commits: string[][] = [];
+  const w: { pages: MapPage[] } = { pages };
+  const deps: PageMapDeps = {
+    now: () => MORNING,
+    index: async () => indexOf(w.pages),
+    readText: async (abs) => `# ${path.basename(abs)}`,
+    readStored: readFileState,
+    embed: async (text) => (asked.push(text), gardenVector(text)),
+    write: (opts) => writePageMapFile({ ...opts, isReadonly: () => false, isReadonlyRoot: () => false, commit: async (_dir, paths) => (commits.push(paths), { committed: true }) }),
+  };
+  const run = (over: Partial<PageMapDeps> = {}, signal = new AbortController().signal) => runPageMap({ name: "garden", root }, { ...deps, ...over }, signal);
+  const read = () => readFile(file, "utf8");
+  return { root, file, w, deps, asked, commits, run, read };
+}
+
+describe("a night", () => {
+  test("a new page is placed and committed; the next run makes no vectors and writes nothing, but commits what was left", async () => {
+    const g = await garden();
+    expect(await g.run()).toMatchObject({ outcome: "ok", placed: 1, vectors: 25, written: true });
+    const map = parsePageMap(await g.read())!;
+    expect(map.pages.find((p) => p.path === NEW.path)).toMatchObject({ area: "trees", place: "trees-1", day: "2026-06-01" });
+    expect(map.pages.filter((p) => p.path !== NEW.path)).toEqual(gardenMap().pages);
+    g.asked.length = 0;
+    const text = await g.read();
+    expect(await g.run()).toMatchObject({ outcome: "ok", placed: 0, vectors: 0, written: false });
+    expect(g.asked).toEqual([]);
+    expect(await g.read()).toBe(text);
+    expect(g.commits).toEqual([[PAGE_MAP_FILE], [PAGE_MAP_FILE]]);
+    expect(readdirSync(g.root).sort()).toEqual([PAGE_MAP_FILE, "sources"]);
+  });
+
+  test("a day later than today, or none, is today", async () => {
+    const g = await garden([...pagesOf(gardenMap()), { ...NEW, day: "2062-06-01" }, { ...NEW, path: "sources/trees-04b.md", title: "b", day: "" }]);
+    await g.run();
+    expect(parsePageMap(await g.read())!.pages.filter((p) => p.day === "2026-06-01")).toHaveLength(2);
+  });
+
+  test("more than 20 pages gone: marked, saved, no vectors, said", async () => {
+    await listen();
+    const g = await garden([...pagesOf(gardenMap()).slice(0, 3), NEW]);
+    expect(await g.run()).toMatchObject({ outcome: "ok", held: true, goneToday: 21, placed: 0, vectors: 0, written: true });
+    expect(await g.run()).toMatchObject({ outcome: "ok", held: true, written: false });
+    expect(g.asked).toEqual([]);
+    expect(said("21 pages are gone")).toHaveLength(2);
+  });
+
+  test("the page came while the vectors were made: another machine's line is kept", async () => {
+    const g = await garden();
+    const theirs = gardenMap();
+    theirs.pages.push({ ...theirs.pages[0]!, path: NEW.path, title: NEW.title, at: [9, 9] });
+    const out = await g.run({ embed: async (text) => (await writeFile(g.file, serializePageMap(theirs)), gardenVector(text)) });
+    expect(out).toMatchObject({ outcome: "ok", placed: 0, written: false });
+    expect(parsePageMap(await g.read())!.pages.find((p) => p.path === NEW.path)!.at).toEqual([9, 9]);
+    // Nor is anything placed when theirs holds too many pages that are not here.
+    const h = await garden();
+    const more = gardenMap();
+    for (let i = 0; i < 21; i++) more.pages.push({ ...more.pages[0]!, path: `concepts/theirs-${i}.md`, title: `Theirs ${i}` });
+    expect(await h.run({ embed: async (text) => (await writeFile(h.file, serializePageMap(more)), gardenVector(text)) })).toMatchObject({ outcome: "ok", placed: 0, held: true });
+    expect(parsePageMap(await h.read())!.pages).toHaveLength(45);
+  });
+});
+
+describe("nothing is written", () => {
+  const links: [string, string[]][] = [[NEW.path, ["sources/bread-01.md"]]];
+
+  test("the model gives null for every page, for every new page, or for more than 20 old ones", async () => {
+    for (const embed of [async () => null, async (t: string) => (t.includes("03b") ? null : gardenVector(t)), async (t: string) => (/03b|trees 0[1-3]/.test(t) ? gardenVector(t) : null), async (t: string) => (t.includes("03b") ? gardenVector(t) : null)]) {
+      const g = await garden();
+      const before = await g.read();
+      expect(await g.run({ embed, index: async () => indexOf(g.w.pages, links) })).toEqual({ outcome: "failed", reason: "the embedding model gave no vectors" });
+      expect(await g.read()).toBe(before);
+      expect(g.commits).toEqual([]);
+    }
+  });
+
+  test("null for one new page: the others are placed and it waits; null for one old page is no hindrance", async () => {
+    await listen();
+    const other = { ...NEW, path: "sources/bread-05b.md", title: "bread 05b" };
+    const g = await garden([...pagesOf(gardenMap()), NEW, other]);
+    const embed = async (t: string) => (t.includes("03b") || t.startsWith("trees 09") ? null : gardenVector(t));
+    expect(await g.run({ embed, index: async () => indexOf(g.w.pages, links) })).toMatchObject({ outcome: "ok", placed: 1, noVector: 1 });
+    const paths = parsePageMap(await g.read())!.pages.map((p) => p.path);
+    expect(paths).toContain(other.path);
+    expect(paths).not.toContain(NEW.path);
+    expect(said("got no vector")).toHaveLength(1);
+  });
+
+  test("the file does not parse, cannot be read or is missing: it stays as it was, also when that happens during the run", async () => {
+    for (const text of ["{", "{}", serializePageMap(gardenMap()).replace('"version": 1', '"version": 2')]) {
+      const g = await garden();
+      await writeFile(g.file, text);
+      expect(await g.run()).toMatchObject({ outcome: "failed" });
+      expect(await g.read()).toBe(text);
+      const late = await garden();
+      expect(await late.run({ embed: async (t) => (await writeFile(late.file, text), gardenVector(t)) })).toMatchObject({ outcome: "failed" });
+      expect(await late.read()).toBe(text);
+    }
+    const g = await garden();
+    const before = await g.read();
+    expect(await g.run({ readStored: async () => ({ kind: "error", reason: "EACCES" }) as never })).toMatchObject({ outcome: "failed" });
+    expect(await g.run({ write: (opts) => g.deps.write!({ ...opts, readFile: async () => ({ kind: "error", reason: "EACCES" }) as never }) })).toMatchObject({ outcome: "failed" });
+    expect(await g.read()).toBe(before);
+    await Bun.file(g.file).delete();
+    expect(await g.run()).toEqual({ outcome: "failed", reason: `there is no ${PAGE_MAP_FILE}` });
+    expect(existsSync(g.file)).toBe(false);
+    const late = await garden();
+    expect(await late.run({ embed: async (t) => (await Bun.file(late.file).delete().catch(() => {}), gardenVector(t)) })).toMatchObject({ outcome: "failed" });
+    expect(existsSync(late.file)).toBe(false);
+    expect([...g.commits, ...late.commits]).toEqual([]);
+  });
+
+  test("the writer itself refuses a file that is there and does not read, whatever the change wants", async () => {
+    const g = await garden();
+    let asked = 0;
+    const write = (over: object) => writePageMapFile({ wikiDir: g.root, commitMessage: "m", isReadonly: () => false, isReadonlyRoot: () => false, commit: null, change: () => (asked++, gardenMap()), ...over });
+    await writeFile(g.file, "{");
+    expect(await write({})).toMatchObject({ outcome: "error" });
+    expect(await write({ readFile: async () => ({ kind: "error", reason: "EACCES" }) })).toMatchObject({ outcome: "error" });
+    expect(asked).toBe(0);
+    expect(await g.read()).toBe("{");
+  });
+
+  test("a read-only wiki, a read-only instance and a wiki with no index", async () => {
+    const g = await garden();
+    const before = await g.read();
+    const refused = (over: object) => g.run({ write: (o) => writePageMapFile({ ...o, isReadonly: () => false, isReadonlyRoot: () => false, commit: null, ...over }) });
+    expect(await refused({ isReadonlyRoot: () => true })).toMatchObject({ outcome: "failed" });
+    expect(await refused({ isReadonly: () => true })).toMatchObject({ outcome: "failed" });
+    expect(await g.run({ index: async () => null })).toMatchObject({ outcome: "failed" });
+    expect(await g.read()).toBe(before);
+  });
+
+  test("a stop halfway through the vectors, and one right before the write", async () => {
+    for (const stopAt of [1, 10, 25]) {
+      const g = await garden();
+      const before = await g.read();
+      const ac = new AbortController();
+      let n = 0;
+      expect(await g.run({ embed: async (t) => (++n === stopAt && ac.abort(), gardenVector(t)) }, ac.signal)).toEqual({ outcome: "aborted" });
+      expect(n).toBe(stopAt);
+      expect(await g.read()).toBe(before);
+      expect(g.commits).toEqual([]);
+      expect(readdirSync(g.root).filter(isWikiWriteArtifact)).toEqual([]);
+    }
+  });
+
+  test("the temporary file has the page map's own name, and a sweep of the wiki skips it", () => {
+    expect(tmpPrefixOf(PAGE_MAP_FILE)).toBe(`${PAGE_MAP_FILE}.`);
+    expect(isWikiWriteArtifact(`${tmpPrefixOf(PAGE_MAP_FILE)}1.x.tmp`)).toBe(true);
+  });
+
+  test("a write that fails leaves the old file and no temporary one", async () => {
+    const g = await garden();
+    const before = await g.read();
+    expect(await g.run({ write: (o) => g.deps.write!({ ...o, writeFile: async () => Promise.reject(new Error("full")) }) })).toMatchObject({ outcome: "failed" });
+    expect(await g.read()).toBe(before);
+  });
+});
+
+/** The loop on a clock of its own; `real` waits for work that reads files. */
+function clock(root: string, pageMaps: WorkMapLoopDeps["pageMaps"], run: WorkMapLoopDeps["run"] = async () => ({ outcome: "ok", map: {} as never, written: true }), start = MORNING) {
+  let now = start;
+  let timers: { at: number; fn: () => void; id: number }[] = [];
+  let id = 0;
+  const maps: number[] = [];
+  const deps: WorkMapLoopDeps = {
+    now: () => now,
+    setTimer: (fn, ms) => (timers.push({ at: now + ms, fn, id: ++id }), id),
+    clearTimer: (h) => void (timers = timers.filter((t) => t.id !== h)),
+    awakeFor: () => Infinity,
+    readText: async () => null,
+    readState: async () => null,
+    run: (wiki, signal) => (maps.push(now), run(wiki, signal)),
+    registry: () => [{ name: "garden", root, source: "bot" } as never, { name: "locked", root: "/w/locked", source: "bot" } as never, { name: "bare", root: "/w/bare", source: "bot" } as never],
+    isReadonly: () => false,
+    isReadonlyRoot: (r) => r === "/w/locked",
+    pageMaps,
+  };
+  const advance = async (ms: number) => {
+    const until = now + ms;
+    for (;;) {
+      const t = timers.sort((a, b) => a.at - b.at)[0];
+      if (!t || t.at > until) break;
+      timers.shift();
+      now = t.at;
+      t.fn();
+      await Bun.sleep(0);
+    }
+    now = until;
+  };
+  return { deps, maps, advance, now: () => now };
+}
+const config = { schedulerEnabled: true, workMapWikis: ["garden"], workMapHour: 5, profile: "default" as const, pageMapWikis: ["garden"] };
+const until = async (is: () => Promise<boolean> | boolean) => {
+  for (let i = 0; i < 400 && !(await is()); i++) await Bun.sleep(5);
+};
+const OK: PageMapResult = { outcome: "ok", placed: 0, noVector: 0, vectors: 0, goneToday: 0, held: false, written: false };
+
+describe("in the loop", () => {
+  test("the theme map fails, or throws, with no stories set: the page is placed", async () => {
+    for (const themeMap of [async () => ({ outcome: "failed", reason: "x" }) as const, async () => Promise.reject(new Error("boom"))]) {
+      const g = await garden();
+      const h = clock(g.root, { wikis: ["Garden"], run: (_w, signal) => g.run({}, signal) }, themeMap);
+      startWorkMapLoop(config, { deps: h.deps });
+      await h.advance(WORK_MAP_TICK_MS);
+      await until(async () => (await g.read()).includes(NEW.path));
+      expect(h.maps).toHaveLength(1);
+      expect(parsePageMap(await g.read())!.pages).toHaveLength(25);
+      await stopWorkMapLoop(1_000);
+    }
+  });
+
+  test("the placing throws or never ends: the theme map runs as before; three failures and no more that day", async () => {
+    await listen();
+    let tries = 0;
+    const h = clock("/w/garden", { wikis: ["garden"], run: async () => (tries++, Promise.reject(new Error("no model"))) });
+    startWorkMapLoop(config, { deps: h.deps });
+    await h.advance(12 * HOUR);
+    expect(tries).toBe(PAGE_MAP_TRIES_PER_DAY);
+    expect(said("nothing was placed: no model")).toHaveLength(3);
+    const maps = h.maps.length;
+    // The next day, but not before its hour.
+    await h.advance(9 * HOUR);
+    expect(tries).toBe(PAGE_MAP_TRIES_PER_DAY);
+    await h.advance(3 * HOUR);
+    expect(tries).toBeGreaterThan(PAGE_MAP_TRIES_PER_DAY);
+    await stopWorkMapLoop(10);
+
+    const stuck = clock("/w/garden", { wikis: ["garden"], run: () => (tries++, new Promise(() => {})) });
+    tries = 0;
+    startWorkMapLoop(config, { deps: stuck.deps });
+    await stuck.advance(12 * HOUR);
+    expect(stuck.maps).toHaveLength(maps);
+    expect(tries).toBe(1);
+  });
+
+  test("once a day when it went well, after a failure at the next hourly check, and never for a wiki it does not name", async () => {
+    const at: number[] = [];
+    const outcomes: PageMapResult[] = [{ outcome: "failed", reason: "locked" }];
+    // 03:59 in Oslo.
+    const h = clock("/w/garden", { wikis: ["garden"], run: async () => (at.push(h.now()), outcomes.shift() ?? OK) }, undefined, MORNING - 3 * HOUR - 60_000);
+    startWorkMapLoop(config, { deps: h.deps });
+    await h.advance(20 * HOUR);
+    expect(at).toEqual([MORNING - 2 * HOUR, MORNING - HOUR]);
+    await h.advance(24 * HOUR);
+    expect(at).toHaveLength(3);
+    await stopWorkMapLoop(10);
+    const other = clock("/w/garden", { wikis: ["bare"], run: async () => (at.push(0), OK) });
+    startWorkMapLoop(config, { deps: other.deps });
+    await other.advance(3 * HOUR);
+    expect(at).toHaveLength(3);
+  });
+
+  test("the stop waits for a write that has begun, and nothing is written after it", async () => {
+    const g = await garden();
+    let inside = false;
+    const slow = (o: Parameters<typeof writePageMapFile>[0]) =>
+      g.deps.write!({
+        ...o,
+        writeFile: async (abs, content) => {
+          inside = true;
+          await Bun.sleep(50);
+          await writeFile(abs, content);
+        },
+      });
+    const h = clock(g.root, { wikis: ["garden"], run: (_w, signal) => g.run({ write: slow }, signal) });
+    startWorkMapLoop(config, { deps: h.deps });
+    await h.advance(WORK_MAP_TICK_MS);
+    await until(() => inside);
+    await stopWorkMapLoop(5_000);
+    expect(parsePageMap(await g.read())!.pages).toHaveLength(25);
+    expect(g.commits).toEqual([]);
+
+    const early = await garden();
+    const before = await early.read();
+    let asked = 0;
+    const e = clock(early.root, { wikis: ["garden"], run: (_w, signal) => early.run({ embed: async (t) => (asked++, await Bun.sleep(1), gardenVector(t)) }, signal) });
+    startWorkMapLoop(config, { deps: e.deps });
+    await e.advance(WORK_MAP_TICK_MS);
+    await until(() => asked > 3);
+    await stopWorkMapLoop(5_000);
+    const then = asked;
+    expect(then).toBeLessThan(25);
+    await Bun.sleep(30);
+    expect(asked).toBe(then);
+    expect(await early.read()).toBe(before);
+  });
+});
+
+test("the boot warning: one line for each wiki that can never get its pages placed, with the reason", async () => {
+  await listen();
+  const g = await garden();
+  const { deps } = clock(g.root, undefined);
+  const boot = async (over: object) => {
+    records = [];
+    startWorkMapLoop({ ...config, ...over }, { deps });
+    await Bun.sleep(20);
+    await stopWorkMapLoop(10);
+    return said("WIKI_PAGE_MAPS");
+  };
+  expect(await boot({})).toEqual([]);
+  expect(await boot({ pageMapWikis: [], schedulerEnabled: false })).toEqual([]);
+  const cases: [object, string][] = [
+    [{ workMapWikis: [] }, "loop is off (WORK_MAP_WIKIS is not set)"],
+    [{ schedulerEnabled: false }, "loop is off (SCHEDULER_ENABLED is off)"],
+    [{ profile: "nais" }, "loop is off (the profile is nais)"],
+    [{ workMapWikis: ["bare"] }, "WORK_MAP_WIKIS does not list"],
+    [{ pageMapWikis: ["nobody", "Nobody"] }, "is not a registered wiki"],
+    [{ workMapWikis: ["locked"], pageMapWikis: ["locked"] }, "is read-only"],
+    [{ workMapWikis: ["bare"], pageMapWikis: ["bare"] }, `has no ${PAGE_MAP_FILE}`],
+  ];
+  for (const [over, reason] of cases) {
+    const lines = await boot(over);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(reason);
+  }
+  await writeFile(g.file, "{");
+  expect(await boot({})).toEqual([expect.stringContaining("cannot be read")]);
+});
