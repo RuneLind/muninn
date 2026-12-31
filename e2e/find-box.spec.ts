@@ -22,7 +22,7 @@ import path from "node:path";
 import postgres from "postgres";
 import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
 import { FIND_AGAIN_FIRST_MS, FIND_AGAIN_MAX, FIND_AGAIN_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
-import type { FindNamesResponse } from "../src/dashboard/views/components/wiki-find.ts";
+import { FIND_LAST_KEY, type FindNamesResponse } from "../src/dashboard/views/components/wiki-find.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
@@ -688,6 +688,36 @@ test("Tab goes through the tabs, each with its own pages, then to the buttons, a
   expect(await rows(page).count()).toBeGreaterThan(10);
   await page.keyboard.press("Shift+Tab");
   expect(await at()).toEqual(["Plans", "wikiFindInput"]);
+});
+
+test("the names are there again after a look among muninn's own pages, and the box still asks again while the wikis are read", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "/traces");
+  await page.route(NAMES, async (r) => {
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, lists: { ...body.lists, reading: true } } });
+  });
+  await press(page);
+  await field(page).fill("meadow");
+  await page.clock.runFor(200);
+  await expect(names(page)).toHaveCount(2);
+  for (const [t, count] of [["all", 2], ["plans", 1]] as const) {
+    for (const to of [t, "own", t]) await page.locator(`[data-find-tab="${to}"]`).click();
+    await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row"), t).toHaveCount(count);
+    const again = page.waitForRequest(/again=1/, { timeout: 5000 });
+    await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100);
+    await again;
+  }
+});
+
+test("in the reader another wiki's page has no button for its series, which would look in the open wiki", async ({ page }) => {
+  const kept = [{ page: { title: "Lamp", type: "plan", relPath: "plans/lamp.mdx", wiki: "box-north", series: { label: "Lamps", token: "series:lamps" } } }];
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify(kept)]);
+  await open(page, "/wiki?wiki=box-south");
+  await expect(page.locator("#wikiList")).toContainText("Orchard count");
+  await press(page);
+  await expect(side(page).locator("li")).toHaveText(["series Lamps"]);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(0);
 });
 
 test("the panel tells about the chosen row, by the arrows and by the mouse, and a mouse that lies still chooses nothing", async ({ page }) => {

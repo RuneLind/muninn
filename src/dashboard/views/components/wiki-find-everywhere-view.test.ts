@@ -68,16 +68,16 @@ describe("markedSnippetHtml", () => {
 test("a page of another wiki has the built-in English word for its type on every wiki; this wiki's own rows have the wiki's word", () => {
   const page = globalThis as { __WIKI_LANGUAGE__?: string; __WIKI_TYPE_LABELS__?: Record<string, string> };
   const own = { relPath: "a.md", title: "A", name: "a", type: "concept", tags: [], aliases: [] } as unknown as WikiListing;
-  const types = (html: string) => [...html.matchAll(/wiki-find-type [a-z]+">([^<]*)</g)].map((m) => m[1]);
+  const types = (html: string) => [...html.matchAll(/wiki-find-type [a-z]+"( lang="en")?>([^<]*)</g)].map((m) => `${m[2]}${m[1] ? " (en)" : ""}`);
   const every = () => types(findEverywhereHtml({ kind: "done", data: response([]) }, [row({ type: "concept" }), row({ type: "report" }), row({ type: "zq" })], 0, 0));
   const local = () => types(findListHtml(drawnResult(rankFind([own], "a", { now: 0 }), 0, () => ({})), "a", 0, (p) => p.relPath));
   try {
     page.__WIKI_LANGUAGE__ = "no";
-    expect([every(), local()]).toEqual([["Concept", "Report", "Zq"], ["Begrep"]]);
+    expect([every(), local()]).toEqual([["Concept (en)", "Report (en)", "Zq (en)"], ["Begrep"]]);
     page.__WIKI_TYPE_LABELS__ = { concept: "Zqideer" };
-    expect([every(), local()]).toEqual([["Concept", "Report", "Zq"], ["Zqideer"]]);
+    expect([every(), local()]).toEqual([["Concept (en)", "Report (en)", "Zq (en)"], ["Zqideer"]]);
     page.__WIKI_LANGUAGE__ = "en";
-    expect([every(), local()]).toEqual([["Concept", "Report", "Zq"], ["Concept"]]);
+    expect([every(), local()]).toEqual([["Concept (en)", "Report (en)", "Zq (en)"], ["Concept"]]);
   } finally {
     delete page.__WIKI_LANGUAGE__;
     delete page.__WIKI_TYPE_LABELS__;

@@ -371,7 +371,8 @@ function render(keep = false): void {
   if (names.from === "listing") shownState = names.listingState();
   let localHtml = "";
   if (empty || tab === "own") {
-    result = null;
+    // Among muninn's own pages the names are kept: they are still the answer when one goes back to their tab.
+    if (empty) result = null;
     shownQ = query;
     if (!empty && !own.length) localHtml = `<div class="wiki-find-empty">${frameWords().findNoOwn}</div>`;
     // Nothing to find yet: the listing may be why.
@@ -388,7 +389,7 @@ function render(keep = false): void {
     localHtml = result ? listHtml(result, query) : shownState === "failed" ? findFailedHtml() : findLoadingHtml();
   }
   if (anywhere()) paintLists();
-  localRows = result?.groups.flatMap((g) => g.rows) ?? [];
+  localRows = tab === "own" ? [] : (result?.groups.flatMap((g) => g.rows) ?? []);
   const view = currentView();
   everyShown = shownRows(view);
   if (active >= rowCount()) active = 0;
@@ -396,7 +397,7 @@ function render(keep = false): void {
     findOwnHtml(own, query, active) +
     findLastHtml(last, active, hrefOf, unnamed()) +
     `<div class="wiki-find-names${settled() ? "" : " waiting"}">${localHtml}</div>` +
-    `<div id="${FIND_EVERY_ID}" lang="en">${everyHtml(view)}</div>` +
+    `<div id="${FIND_EVERY_ID}">${everyHtml(view)}</div>` +
     `<div id="${FIND_GO_ID}">${goHtml()}</div>` +
     (empty && tab !== "own" ? `<div class="wiki-find-more">${esc(frameWords().findFilters)}</div>` : "");
   if (keep) reselect(selected);
@@ -442,8 +443,9 @@ function paintSide(): void {
   if (page) {
     const wiki = page.wiki ?? port.selfWiki(), key = findPageKey(wiki, page.relPath), view = currentView();
     const about = page.about ?? abouts.get(key) ?? undefined;
+    const elsewhere = !anywhere() && wiki !== port.selfWiki();
     const chip = result?.chips.find((c) => c.token === page.series?.token);
-    what = { page: { ...page, about }, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null };
+    what = { page: { ...page, about }, terms: result?.terms ?? [], found: view?.kind === "done" ? localReasons(view.data).get(key) : undefined, inSeries: chip?.count ?? null, foreign: elsewhere || on >= everyStart(), elsewhere };
     if (!about) askAbout(wiki, page.relPath, key);
   } else if (place) what = { own: place, go: on >= goStart() };
   const html = findSideHtml(what);
@@ -792,7 +794,12 @@ function setTab(t: FindTab): void {
   server.enterFor = null;
   toTop();
   render();
-  if (anywhere() && typed() !== "" && !settled()) void askNames("typed");
+  if (anywhere() && typed() !== "" && tab !== "own") {
+    if (settled()) {
+      server.agains = 0;
+      askAgainLater(false);
+    } else void askNames("typed");
+  }
   updateEverywhere();
 }
 

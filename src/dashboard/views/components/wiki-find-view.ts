@@ -90,8 +90,10 @@ export function findListsText(l: FindLists, now: number): string {
 const TONES: Readonly<Record<string, string>> = { source: "info", plan: "warning", entity: "cyan", concept: "accent", flow: "accent", integration: "accent", subsystem: "accent", repo: "accent" };
 /** A page's kind as a coloured label; the kinds that report something share one colour. */
 const REPORTS: ReadonlySet<string> = new Set(["analysis", "archive", "blog", "explainer", "handover", "report", "review"]);
-const kindHtml = (type: string, word: string): string =>
-  `<span class="wiki-find-type ${TONES[type] ?? (REPORTS.has(type) ? "success" : "plain")}">${esc(word.charAt(0).toUpperCase() + word.slice(1))}</span>`;
+const kindHtml = (type: string, word: string, lang = ""): string =>
+  `<span class="wiki-find-type ${TONES[type] ?? (REPORTS.has(type) ? "success" : "plain")}"${lang}>${esc(word.charAt(0).toUpperCase() + word.slice(1))}</span>`;
+/** Another wiki's page has the built-in word, in English: this wiki may have words of its own for its kinds. */
+const pageKindHtml = (type: string, foreign: boolean): string => (foreign ? kindHtml(type, type, ' lang="en"') : kindHtml(type, frameWords().type(type)));
 const placeHtml = (word: string): string => `<span class="wiki-find-type place">${esc(word)}</span>`;
 
 const STATE_TONES: Readonly<Record<string, string>> = { "in-flight": "warning", ready: "warning", shipped: "success", blocked: "error", proposed: "info" };
@@ -225,7 +227,7 @@ function whyHtml(p: DrawnPage, terms: readonly string[]): string {
   return holds(p.relPath) ? w.findFile(mark(p.relPath)) : "";
 }
 
-function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly string[], i: number, active: boolean, href: string, self: string, more: { cls?: string; type?: string; why?: string } = {}): string {
+function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly string[], i: number, active: boolean, href: string, self: string, more: { cls?: string; why?: string; foreign?: boolean } = {}): string {
   const why = [
     missing.length ? `<span class="wiki-find-partial">${frameWords().findPartial(quoted(missing))}</span>` : "",
     p.replacedBy ? `<span class="wiki-find-note">${esc(frameWords().findSuperseded(p.replacedBy))}</span>` : "",
@@ -235,11 +237,11 @@ function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly s
     stateHtml(p) +
     (p.wiki && p.wiki !== self ? `<span class="wiki-find-wiki">${esc(p.wiki)}</span>` : "") +
     (p.day ? `<span class="wiki-find-day">${dayText(p.day.ms, false)}</span>` : "");
-  return rowHtml(i, active, more.cls ?? "", `${p.wiki ? `data-wiki="${esc(p.wiki)}" ` : ""}data-relpath="${esc(p.relPath)}" `, href, kindHtml(p.type, more.type ?? frameWords().type(p.type)), highlightFind(displayTitleOf(p), terms), why, meta);
+  return rowHtml(i, active, more.cls ?? "", `${p.wiki ? `data-wiki="${esc(p.wiki)}" ` : ""}data-relpath="${esc(p.relPath)}" `, href, pageKindHtml(p.type, more.foreign ?? (!!self && !!p.wiki && p.wiki !== self)), highlightFind(displayTitleOf(p), terms), why, meta);
 }
 
-/** What the panel tells: about a page, or one of muninn's own or a shortcut. */
-export type FindSide = { page: DrawnPage; terms: readonly string[]; found?: FindEverywhereResult; inSeries: number | null } | { own: OwnPage; go: boolean };
+/** What the panel tells: about a page (`elsewhere`: of a wiki the box's filters do not look in), or one of muninn's own or a shortcut. */
+export type FindSide = { page: DrawnPage; terms: readonly string[]; found?: FindEverywhereResult; inSeries: number | null; foreign?: boolean; elsewhere?: boolean } | { own: OwnPage; go: boolean };
 
 export function findSideHtml(s: FindSide | null): string {
   if (!s) return "";
@@ -249,14 +251,14 @@ export function findSideHtml(s: FindSide | null): string {
   const facts = [
     p.day ? esc(w.findDay(p.day.kind, dayText(p.day.ms, true))) : "",
     p.links ? esc(w.findLinks(p.links)) : "",
-    p.series ? `<button type="button" class="wiki-find-chip" data-find-chip="${esc(p.series.token)}" title="${esc(w.findChip(s.inSeries))}">${esc(w.findInSeries(p.series.label))}</button>` : "",
+    p.series && s.elsewhere ? esc(w.findInSeries(p.series.label)) : p.series ? `<button type="button" class="wiki-find-chip" data-find-chip="${esc(p.series.token)}" title="${esc(w.findChip(s.inSeries))}">${esc(w.findInSeries(p.series.label))}</button>` : "",
     p.waits ? esc(w.findWaiting(p.waits)) : "",
     p.replacedBy ? esc(w.findSuperseded(p.replacedBy)) : "",
     // In English, as the section they come from.
     ...(found?.legs.sessions ?? []).slice(0, 2).map((x) => `<span lang="en">${esc(x.title ? `from the session «${x.title}»` : "from a session about this")}</span>`),
   ].filter(Boolean);
   return (
-    `<div class="wiki-find-side-top">${kindHtml(p.type, w.type(p.type))}${p.wiki ? `<span>${esc(p.wiki)}</span>` : ""}${stateHtml(p)}</div>` +
+    `<div class="wiki-find-side-top">${pageKindHtml(p.type, !!s.foreign)}${p.wiki ? `<span>${esc(p.wiki)}</span>` : ""}${stateHtml(p)}</div>` +
     `<h3>${highlightFind(displayTitleOf(p), [])}</h3>` +
     (p.about ? `<p>${highlightFind(p.about, terms)}</p>` : "") +
     (p.aliases?.length ? `<p class="wiki-find-side-also">${w.findAlias(highlightFind(p.aliases.slice(0, 4).join(", "), terms)).replace(/^./, (c) => c.toUpperCase())}</p>` : "") +
@@ -387,15 +389,17 @@ export function findEverywhereHtml(
   filteredNote = FIND_EVERY_FILTERED_NOTE,
 ): string {
   if (!view) return "";
-  const head = `<div class="wiki-find-group wiki-find-every-head" role="presentation">Everywhere</div>`;
-  if (view.kind === "filtered") return head + `<div class="wiki-find-every-note" data-find-filtered>${esc(filteredNote)}</div>`;
-  if (view.kind === "pending") return head + `<div class="wiki-find-every-note">Searching everywhere…</div>`;
-  if (view.kind === "failed") return head + `<div class="wiki-find-every-note">Couldn't search everywhere.</div>`;
+  // The section's own words are in English. Its rows are in the wiki's language, as all rows.
+  const head = `<div class="wiki-find-group wiki-find-every-head" role="presentation" lang="en">Everywhere</div>`;
+  const noteLine = (text: string, attr = "") => `<div class="wiki-find-every-note" lang="en"${attr}>${esc(text)}</div>`;
+  if (view.kind === "filtered") return head + noteLine(filteredNote, " data-find-filtered");
+  if (view.kind === "pending") return head + noteLine("Searching everywhere…");
+  if (view.kind === "failed") return head + noteLine("Couldn't search everywhere.");
   const note = findDegradeNote(view.data);
-  const noteHtml = note ? `<div class="wiki-find-every-note" data-find-degrade>${esc(note)}</div>` : "";
+  const noteHtml = note ? noteLine(note, " data-find-degrade") : "";
   // Under rows found by name an empty section says nothing.
   if (!rows.length && start > 0) return note ? head + noteHtml : "";
-  if (!rows.length) return head + noteHtml + `<div class="wiki-find-every-note">Nothing more in other wikis or sessions.</div>`;
+  if (!rows.length) return head + noteHtml + noteLine("Nothing more in other wikis or sessions.");
   let html = head;
   rows.forEach((r, j) => {
     const i = start + j;
@@ -405,8 +409,7 @@ export function findEverywhereHtml(
       : r.legs.huginn?.snippet
         ? esc(r.legs.huginn.snippet)
         : "";
-    // English, as the section: also for this wiki's own pages in it.
-    html += pageRowHtml(pageFound(r), [], [], i, on, everywhereHref(r.wiki, r.relPath), self, { cls: " wiki-find-every-row", type: r.type, why: snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "" });
+    html += pageRowHtml(pageFound(r), [], [], i, on, everywhereHref(r.wiki, r.relPath), self, { cls: " wiki-find-every-row", foreign: true, why: snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "" });
   });
   return html + noteHtml;
 }
