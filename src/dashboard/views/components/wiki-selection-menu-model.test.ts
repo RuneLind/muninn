@@ -25,6 +25,7 @@ import {
   whereElseHtml,
   type SelMenuInput,
 } from "./wiki-selection-menu-model.ts";
+import { renderWikiHtml } from "../../../wiki/render.ts";
 import type { MentionsBody } from "../../../wiki/mentions.ts";
 
 const input = (over: Partial<SelMenuInput>): SelMenuInput => ({ text: "The pier opens at six.", explainer: false, mentions: true, follow: false, keys: [], ...over });
@@ -68,6 +69,56 @@ describe("Discuss v3 P1: the handoff item, Explain's tooltip and the who box", (
 // #948 deleted the only test that held this card's escapes (architecture
 // review 2026-12-07, F2). Commit subjects, log.md lines and the key are
 // repository and wiki text; the card reaches the DOM by `innerHTML`.
+const PIERS = "| Pier | Before | After |\n|---|---|---|\n| North | 6 | 7 |";
+test.each([
+  ["a plain table", PIERS, "table-box"],
+  ["a table after a list", `- one\n\n${PIERS}`, "table-box"],
+  ["<ComparisonTable>", `<ComparisonTable>\n\n${PIERS}\n\n</ComparisonTable>`, "tablewrap"],
+  ["<Figure>", `<Figure caption="Piers">\n\n${PIERS}\n\n</Figure>`, "figure-body"],
+  ["<DeltaTable>", `<DeltaTable>\n\n${PIERS}\n\n</DeltaTable>`, "dt-wrap"],
+  ["a <ComparisonTable> in a <Fold>", `<Fold title="F">\n\n<ComparisonTable>\n\n${PIERS}\n\n</ComparisonTable>\n\n</Fold>`, "tablewrap"],
+])("a card about text in %s goes under the box it slides in, not into it", (_name, md, box) => {
+  const { document } = new Window();
+  document.body.innerHTML = `<div class="wiki-article">${renderWikiHtml(md + "\n\nThe text after.", () => undefined, { readerShapes: true, views: true })}</div>`;
+  const range = document.createRange();
+  range.selectNodeContents(document.querySelector("td")!);
+  const at = inlineCardAnchor(range as never, document.querySelector(".wiki-article") as never);
+  expect((at.parent as Element).closest(".table-box, .tablewrap, .figure-body, .dt-wrap") === null).toBe(true);
+  const before = (at.before ? at.before.previousSibling : at.parent.lastChild) as Element | null;
+  expect(before?.className).toBe(box);
+});
+
+/** Boxes in each other round one table, and where its card stands: outside every box that slides, inside the part that hides with the table. */
+const part = (cls: string, inner: string) => (cls === "details" ? `<details open><summary>F</summary><div class="fold-body">${inner}</div></details>` : `<div class="${cls}">${inner}</div>`);
+test.each([
+  [["figure-body", "vc-table tablewrap", "table-box"], "vc-table tablewrap"],
+  [["tablewrap", "vc-table tablewrap", "table-box"], "vc-table tablewrap"],
+  [["details", "vc-table tablewrap", "table-box"], "vc-table tablewrap"],
+  [["figure-body", "details", "table-box"], "fold-body"],
+  [["figure-body", "details", "tablewrap", "table-box"], "fold-body"],
+  [["details", "figure-body", "table-box"], "fold-body"],
+  [["details", "figure-body", "tablewrap", "table-box"], "fold-body"],
+  [["figure-body", "tablewrap", "table-box"], "wiki-article"],
+  [["dt-wrap"], "wiki-article"],
+])("a card about a table in %j stands in %s", (boxes, parent) => {
+  const { document } = new Window();
+  document.body.innerHTML = `<div class="wiki-article">${boxes.reduceRight((inner, cls) => part(cls, inner), "<table><tr><td>one</td></tr></table>")}</div>`;
+  const range = document.createRange();
+  range.selectNodeContents(document.querySelector("td")!);
+  expect((inlineCardAnchor(range as never, document.querySelector(".wiki-article") as never).parent as Element).className).toBe(parent);
+});
+
+test("a card about a query's result goes under its box, and one about a chart's table stays in the part that hides with it", () => {
+  const { document } = new Window();
+  document.body.innerHTML = `<div class="wiki-article"><div class="query-table-wrap"><table><tr><td>one</td></tr></table></div><section class="vc"><div class="vc-plot"></div><div class="vc-table tablewrap"><div class="table-box"><table><tr><td>two</td></tr></table></div></div></section></div>`;
+  const parents = [...document.querySelectorAll("td")].map((td) => {
+    const range = document.createRange();
+    range.selectNodeContents(td);
+    return (inlineCardAnchor(range as never, document.querySelector(".wiki-article") as never).parent as Element).className;
+  });
+  expect(parents).toEqual(["wiki-article", "vc-table tablewrap"]);
+});
+
 describe("the History card escapes what the repository and the wiki wrote", () => {
   const hostile = body({
     key: "<img src=x onerror=alert(1)>",

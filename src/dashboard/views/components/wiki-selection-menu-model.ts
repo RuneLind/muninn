@@ -338,10 +338,15 @@ export function selectionEndNode(range: Range, within: Node): Node {
   return c;
 }
 
+/** The boxes a wide table slides in: a plain table's, and those of the components that hold one. */
+const SLIDING_BOX_SEL = ".table-box, .tablewrap, .figure-body, .dt-wrap, .query-table-wrap";
+/** What can hide a table: a fold, and the table part of a chart or a story. A card stays in it, to hide with the table. */
+const HIDING_PART_SEL = "details, .vc-table";
+
 /**
  * Where a card about `range` goes: right under the paragraph that holds its
  * last character ({@link selectionEndNode}). A list item takes it inside,
- * before any nested list; a table, a heading or another block takes it after
+ * before any nested list; a table (its box), a heading or another block takes it after
  * itself. A bare paragraph (the reader's markdown has no `<p>`: paragraphs
  * are text runs split by `<br><br>`) takes it at the run's end: after its
  * `<br><br>`, or before the block that ends it.
@@ -352,7 +357,10 @@ export function inlineCardAnchor(range: Range, article: Element): { parent: Node
   const block = start?.closest(BLOCK_SEL);
   if (block && article.contains(block) && block !== article) {
     const table = block.closest("table");
-    const target = table && article.contains(table) ? table : block;
+    let target: Element = table && article.contains(table) ? table : block;
+    // A wide table slides in its box, and a card in there would slide with it. The boxes can stand in each other.
+    for (let el = target === table ? table.parentElement : null; el && el !== article && !el.matches(HIDING_PART_SEL); el = el.parentElement)
+      if (el.matches(SLIDING_BOX_SEL)) target = el;
     if (target.tagName === "LI") {
       const nested = Array.from(target.children).find((c) => c.tagName === "UL" || c.tagName === "OL") ?? null;
       return { parent: target, before: nested };

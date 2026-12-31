@@ -79,6 +79,7 @@ import {
   wikiReadonlyInputPlaceholder,
 } from "./components/wiki-readonly-client.ts";
 import { isWikiReadonly } from "../../wiki/readonly.ts";
+import { wikiReadingStyles } from "./components/wiki-reading-styles.ts";
 import { WIKI_PANEL_CLASS, wikiPanelScript, wikiPanelStyles } from "./components/wiki-panel-mode.ts";
 import { WIKI_READ_SLICE_CLASS, wikiReadSliceStyles } from "./components/wiki-read-slice.ts";
 import { STALE_TAB_TITLE, wikiStaleTabStyles } from "./components/wiki-stale-tab.ts";
@@ -2891,6 +2892,11 @@ function buildWikiPageCss(): string {
     .wiki-article strong, .wiki-article b { color: oklch(from currentColor calc(l + var(--strong-lift) * clamp(-1, (l - var(--strong-pivot)) * 1000, 1)) c h); font-weight: var(--strong-weight); }
     .wiki-article pre { background: var(--bg-inset); padding: 12px; border-radius: 8px; overflow-x: auto; margin: 10px 0; }
     .wiki-article table { border-collapse: collapse; margin: 12px 0; width: 100%; font-size: 13px; }
+    /* The box has the table's margins, so a fold's first and last block still loses its own.
+       In a component that has a sliding box itself it is no box. */
+    .wiki-article .table-box:where(:not(:is(.tablewrap, .figure-body) *)) { margin: 12px 0; }
+    .wiki-article .table-box:where(:not(:is(.tablewrap, .figure-body) *)) > table { margin: 0; }
+    .wiki-article :is(.tablewrap, .figure-body) .table-box { display: contents; }
     .wiki-article th, .wiki-article td { border: 1px solid var(--border-secondary); padding: 6px 10px; text-align: left; }
     .wiki-article th { background: var(--bg-surface); color: var(--text-primary); }
     .wiki-article hr { border: none; border-top: 1px solid var(--border-primary); margin: 16px 0; }
@@ -4396,6 +4402,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${quizStyles()}
     ${startBoxStyles()}
     ${startSideStyles()}
+    ${wikiReadingStyles()}
 `;
 }
 

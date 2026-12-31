@@ -2688,6 +2688,14 @@ function readerTableHtml(headers: string[], rows: string[][]): string {
   return `<table>${thead}${tbody}</table>`;
 }
 
+/** In the reader's article a table stands in a box of its own, so that one
+ *  wider than the text can slide there (`wiki-reading-styles.ts`).
+ *  `display: block` on the table itself would do the same, but Safari has
+ *  read such a table without its headers. */
+function tableBox(table: string): string {
+  return currentShapes ? `<div class="table-box">${table}</div>` : table;
+}
+
 /** A top-level list whose every item opens with a bold label (D3), on the
  *  reader: the label in one column, the text and anything under the item in
  *  the other. The label's `:`/`.` and the `:`/`—`/`–` after the bold stay in the
@@ -2768,12 +2776,12 @@ const webRenderer: BlockRenderer = {
     items.map((i, k) => `<li${liValue(nest.values, k)}>${itemWithQuotesHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("") +
     `</ol>`,
   table(headers, rows) {
-    if (readerShapesOn()) return readerTableHtml(headers, rows);
+    if (readerShapesOn()) return tableBox(readerTableHtml(headers, rows));
     const thead = "<thead><tr>" + headers.map((h) => `<th>${renderInline(h)}</th>`).join("") + "</tr></thead>";
     const tbody = "<tbody>" + rows.map((row) =>
       "<tr>" + row.map((cell) => `<td>${renderInline(cell)}</td>`).join("") + "</tr>"
     ).join("") + "</tbody>";
-    return `<table>${thead}${tbody}</table>`;
+    return tableBox(`<table>${thead}${tbody}</table>`);
   },
   inComponent(name, render) {
     currentComponents.push(name);

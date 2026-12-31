@@ -506,7 +506,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   // bare table scrolls in its own box instead.
   box.querySelectorAll("table").forEach((t) => {
     const parent = t.parentElement;
-    if (!parent || parent.matches(".tablewrap, .dt-wrap, .query-table-wrap") || parent.closest("table")) return;
+    if (!parent || parent.matches(".tablewrap, .dt-wrap, .query-table-wrap, .table-box") || parent.closest("table")) return;
     const scroll = t.ownerDocument.createElement("div");
     scroll.className = "export-scroll";
     parent.insertBefore(scroll, t);
@@ -658,9 +658,11 @@ html, body { margin: 0; }
 body { background: var(--bg-page); }
 .export-shell { max-width: 1000px; margin: 24px auto 64px; background: var(--bg-panel);
   border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; }
-.export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; }
+.export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; container: reading / inline-size; }
 /* The table's own 12px margin (reader rule .wiki-article table) moves to its scroll box. */
 .export-scroll { overflow-x: auto; margin: 12px 0; }
+/* The reader slides these in Overview alone; in All its pane slides, and here nothing would. */
+.table-box { overflow-x: auto; }
 .export-scroll > table { margin: 0 !important; }
 .diagram:fullscreen { background: var(--bg-panel); overflow: auto; padding: 24px; }
 @media (max-width: 720px) {

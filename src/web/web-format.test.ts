@@ -284,6 +284,11 @@ describe("post-passes (architecture review 2026-11-16, A2)", () => {
 
 describe("post-passes, fix round 1 batch 2 (A2)", () => {
   const opts = { reader: true, readerShapes: true };
+  test("a table stands in a box it can slide in, in the reader alone", () => {
+    const table = "| A | B |\n|---|---|\n| 1 | two |";
+    expect(formatWebHtml(table, opts)).toMatch(/^<div class="table-box"><table>.*<\/table><\/div>$/s);
+    expect(formatWebHtml(table)).toMatch(/^<table>/);
+  });
   test("F53: an angle-bracket link whose URL holds a code span shows what was written, never [url](url)", () => {
     expect(formatWebHtml("<https://e.com/`c`>")).toBe("&lt;https://e.com/<code>c</code>&gt;");
     expect(formatWebHtml("<https://e.com/x#`a_b`|l>")).toBe("&lt;https://e.com/x#<code>a_b</code>|l&gt;");
