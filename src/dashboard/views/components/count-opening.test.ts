@@ -19,7 +19,7 @@ const PERSON = { webdriver: false, userAgent: UA };
 test("an opening counts, but not in a browser a program drives", () => {
   expect(openingCounts("?repo=muninn", PERSON, store())).toBe(true);
   expect(openingCounts("", { ...PERSON, webdriver: true }, store())).toBe(false);
-  // `playwright-cli` hides `webdriver`, and has no window.
+  // `playwright-cli` with no options.
   expect(openingCounts("", { ...PERSON, userAgent: UA.replace("Chrome/", "HeadlessChrome/") }, store())).toBe(false);
 });
 

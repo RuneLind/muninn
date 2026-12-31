@@ -78,6 +78,7 @@ export interface LedgerPlan {
   /** PRs the ledger knows LANDED — the divisor for $/PR. */
   landed?: number | null;
   findings?: number | null;
+  /** Null when the row had no list, or one that could not be read. */
   prs?: LedgerPr[] | null;
 }
 
@@ -165,6 +166,12 @@ function isLedgerPlan(v: unknown): v is LedgerPlan {
   );
 }
 
+/** Whether every reader can take the row's `prs`: each of them loops over it and
+ *  reads fields off its entries, so one broken list would empty the whole board. */
+function hasReadablePrs({ prs }: LedgerPlan): boolean {
+  return prs == null || (Array.isArray(prs) && prs.every((pr) => typeof pr === "object" && pr !== null));
+}
+
 /** Marker after which a message is upstream's own words plus our timestamp tail
  *  — everything past it is normalized, see {@link ledgerWarnKey}. */
 const REBUILD_FAILED = "rebuild failed:";
@@ -234,6 +241,11 @@ export async function fetchPlanLedger(
       plans = payload.plans.filter(isLedgerPlan);
       const dropped = payload.plans.length - plans.length;
       if (dropped > 0) errors.push(`claude-usage plans: ${dropped} row(s) carried no slug — dropped`);
+      const unreadable = plans.filter((p) => !hasReadablePrs(p)).length;
+      if (unreadable > 0) {
+        plans = plans.map((p) => (hasReadablePrs(p) ? p : { ...p, prs: null }));
+        errors.push(`claude-usage plans: ${unreadable} row(s) had an unreadable list of pull requests — read as none given`);
+      }
     } else {
       errors.push(`claude-usage plans: payload carried no \`plans\` array (${deps.baseUrl})`);
       // A payload we cannot read the plans out of is not a reachable ledger —

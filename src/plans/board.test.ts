@@ -146,9 +146,20 @@ describe("standing still", () => {
     expect(lastMerged(null)).toBeNull();
   });
 
-  test("a row whose list is missing or broken is not known, never «no pull request»", () => {
-    for (const broken of [undefined, null, { length: 2 }, [null], [pr("2026-11-14T10:00:00Z"), null]])
-      expect(lastMerged(row(broken))).toEqual({ day: null, number: null, url: null });
+  test("a row whose list is missing or broken is not known, and the rest of the board stands", async () => {
+    const good = pr("2026-08-01T10:00:00Z");
+    const broken = [{ length: 2 }, {}, 3, "7", [null], [good, null], [good, "7"]];
+    for (const prs of [undefined, null, ...broken]) {
+      const read = await fetchPlanLedger({ baseUrl: "http://ledger.test", urlConfigured: true, fetchPlans: async () =>
+        ({ configured: true, refreshedAt: "2026-08-17T10:00:00Z", plans: [...LEDGER_ROWS, row(prs)] }) }, NOW);
+      const p = build(source(), read);
+      expect(p.money.available).toBe(true);
+      expect(p.cards).toHaveLength(PLANS.length);
+      expect(p.cards.find((c) => c.slug === "board-c")!.lastMerged).toEqual({ day: null, number: null, url: null });
+      expect(p.standstill.known).toBe(true);
+      // An older ledger may leave the list out; a broken one is said.
+      expect(read.errors ?? []).toEqual(prs == null ? [] : ["claude-usage plans: 1 row(s) had an unreadable list of pull requests — read as none given"]);
+    }
   });
 
   test("the card has the day while the board shows no money", () => {
