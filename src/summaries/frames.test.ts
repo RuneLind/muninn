@@ -1057,6 +1057,9 @@ describe("the one-time frames-root rename", () => {
 });
 
 describe("ffmpegGrabFrame", () => {
+  test.skipIf(!Bun.which("ffmpeg"))("an ffmpeg that fails is an error with what it said", async () => {
+    await expect(ffmpegGrabFrame("/nowhere.mp4", 0, "/nowhere/0.jpg", 720)).rejects.toThrow(/failed \(exit \d+\): .*nowhere/s);
+  });
   test.skipIf(!Bun.which("ffmpeg")).each([[1, 1], [60_000, 15_000], [undefined, 15_000]])(
     "given %p ms it is ended after %p",
     async (given, ms) => {

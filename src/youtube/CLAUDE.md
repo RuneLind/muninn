@@ -306,7 +306,7 @@ the note already had for a reasonless entry.
 - A moved slide gets its own second as file name, address and label, and keeps its note, so the notes go on first.
 - It never throws: an error there would throw away the re-grab for cadence frames. A slide in doubt stays.
 - The reader is asked for once in each capture (`slideTextReader`), never at import: `src/index.ts` starts it later. No reader (a pod, CI, every test that passes none): no pictures, no extra budget.
-- `finishedSlides` on the `capture_complete` line: `no reader`, `not run`, or `16 checked, 410>416`, with the first stage that was `late` or `failed`.
+- `finishedSlides` on the `capture_complete` line: `no reader`, `not run`, `pictures late`, `reader failed`, or `16 checked, 410>416, comparison late`.
 
 **The deadline is arithmetic, not machinery.** Nothing can abort an in-flight
 connector call: `executeOneShot` takes a `timeoutMs` and no signal. So the job

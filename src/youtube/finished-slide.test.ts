@@ -67,6 +67,7 @@ describe("hasMoreText", () => {
 describe("looksTheSame", () => {
   /** A grey picture, `ground` all over, with the first `rows` of its 18 rows in `top`. */
   const picture = (ground: number, rows = 0, top = 0) => new Uint8Array(SCAN_SIGNATURE_BYTES).fill(ground).fill(top, 0, rows * 32);
+  const bright = (n: number, light: number) => picture(0).fill(light, 0, n);
   /** `picture(100)` with the first `n` of its 48 blocks changed, each 4 points wide and 3 high. */
   const changed = (n: number) => picture(100).map((point, i) => (Math.floor(i / 96) * 8 + Math.floor((i % 32) / 4) < n ? 200 : point));
   test.each<[string, Uint8Array, Uint8Array, boolean]>([
@@ -76,7 +77,8 @@ describe("looksTheSame", () => {
     ["all of it a little darker", picture(100), picture(90), true],
     ["a fade", picture(100), picture(89), false],
     ["text that fades while its dark ground gets lighter", picture(10, 1, 250), picture(14, 1, 200), false],
-    ["a slide of which one bright point is left", picture(0, 1, 250), picture(0, 1, 200).fill(255, 0, 1), false],
+    ["the 28 brightest points hold, the next is gone", bright(29, 250), bright(28, 226), true],
+    ["one of the 28 brightest is gone", bright(28, 250), bright(27, 226), false],
     ["a dark ground with its text", picture(0, 1, 250), picture(0, 2, 250), true],
   ])("%s", (_, first, later, expected) => expect(looksTheSame(first, later)).toBe(expected));
 });
@@ -163,8 +165,8 @@ describe("takeFinishedSlides", () => {
 
   test.each<[string, Partial<TakeFinishedSlidesInput>]>([
     ["reader failed", { read: () => Promise.reject(new Error("broken")) }],
-    ["reader late", { timeoutMs: 30, read: (_paths, ms) => Bun.sleep(ms! + 5).then(() => Promise.reject(new Error("timed out"))) }],
-    ["pictures late", { timeoutMs: 20, grabFrame: () => Bun.sleep(30) }],
+    ["reader late", { timeoutMs: 300, read: (_paths, ms) => Bun.sleep(ms! + 5).then(() => Promise.reject(new Error("timed out"))) }],
+    ["pictures late", { timeoutMs: 300, grabFrame: (_file, _sec, _out, _height, ms) => Bun.sleep(ms! + 5) }],
   ])("%s: every slide stays, with one warning that does not quote them", async (report, change) => {
     const { run, folder, frames } = talk([410, 600], { 410: START, 416: `${WHOLE} here`, 600: START, 604: `${WHOLE} here` }, change);
     expect(await run()).toEqual({ frames, report });
@@ -217,14 +219,14 @@ describe("takeFinishedSlides", () => {
     // Four pictures at once and then four more, the reading, and two to compare.
     expect(given).toHaveLength(11);
     const turns = [given.slice(0, 4), given.slice(4, 8), ...given.slice(8).map((ms) => [ms])];
-    expect(Math.max(...turns[0]!)).toBeLessThanOrEqual(5000);
+    expect(Math.max(...turns[0]!)).toBeWithin(4000, 5001);
     // Whatever begins has waited for something in the turn before it.
     for (let i = 1; i < turns.length; i++) expect(Math.max(...turns[i]!)).toBeLessThan(Math.max(...turns[i - 1]!) - 10);
   });
 
   test("no more pictures are taken once the time is up", async () => {
     let taken = 0;
-    const { run } = talk([100, 200, 300], {}, { timeoutMs: 20, grabFrame: () => (taken++, Bun.sleep(30)) });
+    const { run } = talk([100, 200, 300], {}, { timeoutMs: 300, grabFrame: (_file, _sec, _out, _height, ms) => (taken++, Bun.sleep(ms! + 5)) });
     expect((await run()).report).toBe("pictures late");
     expect(taken).toBe(4);
   });

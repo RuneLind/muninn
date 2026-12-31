@@ -787,7 +787,7 @@ for (let run = 1; run <= args.runs; run++) {
     selectionManifest: summarized?.selectionManifest
       ? (JSON.parse(String(summarized.selectionManifest)) as unknown[])
       : [],
-    /** The slides that got a later picture, `410>416`, or why none was looked for. */
+    /** What the step for finished slides says: `16 checked, 410>416`, or why it did not look. */
     finishedSlides: (summarized?.finishedSlides as string | undefined) ?? null,
     // ── what it cost in wall time and disk ───────────────────────────────────
     scanWallMs,
