@@ -14,7 +14,7 @@ import { openingCounts } from "./count-opening.ts";
 import type { RiverPayload, RiverPlan } from "../../../plans/river-types.ts";
 import { layoutRiver, mergedBars, nearestLine, nextLine, tickWords, type RiverBand, type RiverLine, type RiverPicture } from "../../../plans/river-layout.ts";
 import {
-  count, dayText, firstDay, headline, hits, hitsTitle, isLit, matches, mergedIn, monthText, readChoice, sameSpan, shortNames, SIX_WEEKS,
+  count, dayText, firstDay, headline, hits, hitsTitle, isLit, matches, mergedIn, monthText, outsideLine, readChoice, sameSpan, shortNames, SIX_WEEKS,
   stateLine, stateShort, STILL_WEEKS, streamLine, stretches, workedOn, workIn, writeChoice, type RiverChoice,
 } from "../../../plans/river-view.ts";
 
@@ -194,7 +194,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     for (const e of fig.querySelectorAll<HTMLElement>("[data-bed]")) e.classList.toggle("lit", !choice.stream || e.dataset.bed === choice.stream);
     for (const e of fig.querySelectorAll<HTMLElement>("[data-lane]")) {
       e.setAttribute("aria-pressed", String(e.dataset.lane === choice.stream));
-      e.querySelector("small")!.textContent = streamLine(inPicture.filter((p) => p.stream === e.dataset.lane), choice.span, spans, today, data.standstill.known);
+      e.querySelector("small")!.textContent = streamLine(inPicture.filter((p) => p.stream === e.dataset.lane), choice.span, data.standstill.known);
     }
     for (const b of when.querySelectorAll<HTMLElement>("[data-span]")) b.setAttribute("aria-pressed", String(sameSpan(spans[Number(b.dataset.span)]!, choice.span)));
     el("rvAll").setAttribute("aria-pressed", String(choice.zoom === "all"));
@@ -208,7 +208,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     list.hidden = !isLit(choice);
     if (list.hidden) return void (list.innerHTML = "");
     const found = hits(plans, choice, names), max = pic?.phone ? LIST_PHONE : LIST_WIDE, shown = all ? found : found.slice(0, max);
-    const outside = found.filter((p) => !inPicture.includes(p)).length;
+    const about = [...(found.length > 1 ? [choice.span ? "Most work first." : "Running ones first, then the newest."] : []), outsideLine(found.filter((p) => !inPicture.includes(p)).length, found.length)].filter(Boolean).join(" ");
     const row = (p: RiverPlan) => {
       const span = choice.span, prs = span ? mergedIn(p, ...span).length : 0, day = workedOn(p);
       const small = [
@@ -217,7 +217,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
       ];
       return `<li data-c="${colourOf(p)}"><a href="${escHtml(p.url)}">${escHtml(nameOf(p))}</a><small>${escHtml(small.join(" · "))}</small></li>`;
     };
-    list.innerHTML = `<h2>${escHtml(hitsTitle(found, choice, streamName(choice.stream), spans, today))} <button type="button" class="rv-btn" id="rvClear">Clear</button></h2>${found.length > 1 ? `<p>${choice.span ? "Most work first." : "Running ones first, then the newest."}${outside ? ` ${outside} of them ended before these six weeks, and ${outside === 1 ? "is" : "are"} not in the picture.` : ""}</p>` : ""}${
+    list.innerHTML = `<h2>${escHtml(hitsTitle(found, choice, streamName(choice.stream), spans, today))} <button type="button" class="rv-btn" id="rvClear">Clear</button></h2>${about ? `<p>${about}</p>` : ""}${
       found.length ? `<ul>${shown.map(row).join("")}</ul>${shown.length < found.length ? `<button type="button" class="rv-more" id="rvMore">Show ${found.length - shown.length} more</button>` : ""}`
       : choice.q.trim() ? `<p>Each word is looked for in the plan's name, its file name and its tags, not in the text of the page.</p>` : ""}`;
   }

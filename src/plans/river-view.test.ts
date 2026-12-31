@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { dayIso, dayNumber, type RiverPlan } from "./river-types.ts";
 import {
-  dayText, headline, hits, hitsTitle, matches, monthText, readChoice, shortNames, stateLine, stateShort, streamLine, stretches, writeChoice, type RiverChoice,
+  dayText, headline, hits, hitsTitle, matches, monthText, outsideLine, readChoice, shortNames, stateLine, stateShort, streamLine, stretches, writeChoice, type RiverChoice,
 } from "./river-view.ts";
 
 const D = (iso: string) => dayNumber(iso)!;
@@ -101,7 +101,7 @@ describe("states", () => {
   });
   test("a ledger that cannot tell: no number of moving plans", () => {
     expect(headline({ plans: [plan("a", { state: "unknown" })], standstill: { known: false, reason: "x" } }).title).toBe("1 plan is running");
-    expect(streamLine([plan("a", { state: "unknown" }), plan("b")], null, [], TODAY, false)).toBe("2 plans, 1 running");
+    expect(streamLine([plan("a", { state: "unknown" }), plan("b")], null, false)).toBe("2 plans, 1 running");
   });
 });
 
@@ -136,12 +136,22 @@ describe("what is lit", () => {
     expect(hitsTitle([], { ...NONE, q: "zz", span: august }, "Boats", all, TODAY)).toBe("No plan has «zz» in Boats and was worked on in August");
     expect(hitsTitle([], { ...NONE, span: august }, "Boats", all, TODAY)).toBe("No plan in Boats was worked on in August");
   });
+  test("what six weeks leaves out", () => {
+    expect([[0, 4], [1, 1], [1, 4], [3, 4], [4, 4]].map(([n, of]) => outsideLine(n!, of!))).toEqual([
+      "",
+      "It was not worked on in these six weeks, so it is not in the picture.",
+      "1 of them was not worked on in these six weeks, so it is not in the picture.",
+      "3 of them were not worked on in these six weeks, so they are not in the picture.",
+      "None of them was worked on in these six weeks, so none is in the picture.",
+    ]);
+  });
   test("under a stream: how many move, or how many were worked on then", () => {
-    expect(streamLine([shed, lamp], null, all, TODAY, true)).toBe("2 plans, 1 moving");
-    expect(streamLine([lamp], null, all, TODAY, true)).toBe("1 plan, none running");
-    expect(streamLine([lamp, plan("x", { state: "still" })], null, all, TODAY, true)).toBe("2 plans, none moving");
-    expect(streamLine([shed, lamp], august, all, TODAY, true)).toBe("2 worked on in August");
-    expect(streamLine([shed, lamp], [D("2026-09-01"), D("2026-09-09")], all, TODAY, true)).toBe("1 worked on then");
+    expect(streamLine([shed, lamp], null, true)).toBe("2 plans, 1 moving");
+    expect(streamLine([lamp], null, true)).toBe("1 plan, none running");
+    expect(streamLine([lamp, plan("x", { state: "still" })], null, true)).toBe("2 plans, none moving");
+    expect(streamLine([shed, lamp], august, true)).toBe("2 worked on");
+    expect(streamLine([shed, lamp], [D("2026-09-01"), D("2026-09-09")], true)).toBe("1 worked on");
+    expect(streamLine([shed], [D("2026-09-01"), D("2026-09-09")], true)).toBe("none worked on");
   });
 });
 

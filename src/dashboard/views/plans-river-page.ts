@@ -149,6 +149,7 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     @media (min-width: 909px) {
       .rv-name b { overflow: hidden; text-overflow: ellipsis; }
       .rv-lane > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
+      .rv-lane small { white-space: nowrap; }
     }
     .rv-name i { font-style: normal; margin-left: auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .rv-name.is-still b, .rv-name.is-unknown b { font-weight: 400; color: var(--text-secondary); }

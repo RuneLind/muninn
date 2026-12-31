@@ -193,12 +193,17 @@ export function hitsTitle(list: readonly RiverPlan[], choice: RiverChoice, strea
   return `${count(list.length, "plan")}${words ? ` with ${words}` : ""}${where}${when ? ` ${list.length === 1 ? "was" : "were"} worked on ${when}` : ""}${prs ? `, and ${count(prs, "pull request")} merged` : ""}`;
 }
 
-/** What stands under a stream's name. */
-export function streamLine(plans: readonly RiverPlan[], span: RiverChoice["span"], all: readonly Stretch[], today: number, known: boolean): string {
-  if (span) {
-    const phrase = spanPhrase(span, all, today);
-    return `${plans.filter((p) => workIn(p, ...span).length).length} worked on ${phrase.startsWith("from ") ? "then" : phrase}`;
-  }
+/** The sentence about the `outside` of `found` plans that the picture of six weeks leaves out: see `layoutRiver`. */
+export function outsideLine(outside: number, found: number): string {
+  if (!outside) return "";
+  const who = found === 1 ? "It was" : outside === found ? "None of them was" : outside === 1 ? "1 of them was not" : `${outside} of them were not`;
+  const so = found === 1 || (outside === 1 && outside < found) ? "it is not" : outside === found ? "none is" : "they are not";
+  return `${who}${found === 1 ? " not" : ""} worked on in these six weeks, so ${so} in the picture.`;
+}
+
+/** What stands under a stream's name, on one line: when is said over the list. */
+export function streamLine(plans: readonly RiverPlan[], span: RiverChoice["span"], known: boolean): string {
+  if (span) return `${plans.filter((p) => workIn(p, ...span).length).length || "none"} worked on`;
   const running = plans.filter(isRunning);
   const n = known && running.length ? running.filter((p) => p.state === "moving").length : running.length;
   return `${count(plans.length, "plan")}, ${n || "none"} ${known && running.length ? "moving" : "running"}`;

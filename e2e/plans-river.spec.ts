@@ -170,9 +170,19 @@ test("six weeks: the list says how many of its plans are not in the picture, and
   await open(page, "?zoom=six&q=warm");
   const all = PLANS.filter((p) => p.title.startsWith("Warm")).length, drawn = await page.locator(".rv-p.lit").count();
   expect(drawn).toBeLessThan(all);
-  await expect(page.locator(".rv-hits")).toContainText(`${all - drawn} of them ended before these six weeks, and are not in the picture.`);
+  await expect(page.locator(".rv-hits p")).toHaveText(`Running ones first, then the newest. ${all - drawn} of them were not worked on in these six weeks, so they are not in the picture.`);
   const counted = await page.locator(".rv-lane small").evaluateAll((els) => els.reduce((n, e) => n + parseInt(e.textContent!), 0));
   expect(counted).toBe(await page.locator(".rv-p").count());
+});
+
+test("six weeks: a search that finds one plan says when it is not in the picture", async ({ page }) => {
+  const old: RiverPlan = { ...PLANS[0]!, slug: "lonely", title: "A lonely buoy", url: "/wiki?wiki=harbour&relPath=plans%2Flonely.mdx", state: "waiting", stillDays: null, stillFrom: null, born: TODAY - 200, work: [[TODAY - 199, 40]], merged: [] };
+  await open(page, "?zoom=six&q=lonely", { plans: [...PLANS, old] });
+  await expect(page.locator(".rv-hits h2")).toContainText("1 plan with «lonely»");
+  await expect(page.locator(".rv-hits p")).toHaveText("It was not worked on in these six weeks, so it is not in the picture.");
+  await page.locator("#rvAll").click();
+  await expect(page.locator(".rv-p.lit")).toHaveCount(1);
+  await expect(page.locator(".rv-hits p")).toHaveCount(0);
 });
 
 test("six weeks with an older month in the address shows the whole time", async ({ page }) => {
@@ -312,6 +322,22 @@ test("a long stream name does not lie on the next one", async ({ page }) => {
   await page.unrouteAll();
   await open(page, "", { streams: long });
   expect(await page.locator(".rv-lane > span").evaluateAll((els) => els.filter((e) => e.scrollHeight > e.clientHeight + 1).length)).toBe(0);
+  expect((await crossings(page)).faults).toEqual([]);
+});
+
+test("small streams keep their names apart when a stretch of time is chosen", async ({ page }) => {
+  const small = STREAMS.map(([key, , color], i) => ({ key, color, name: ["Boats, cranes and lamps", "The yard and the quays", "The rest of the harbour"][i]! }));
+  await open(page, "", { streams: small, plans: STREAMS.map(([key]) => PLANS.find((p) => p.stream === key)!) });
+  const when = page.locator("#rvWhen button"), n = await when.count();
+  expect(n).toBeGreaterThan(5);
+  for (let i = 0; i < n; i++) {
+    await when.nth(i).click();
+    expect((await crossings(page)).faults, await when.nth(i).innerText()).toEqual([]);
+  }
+  // Letters as wide as another machine may have them: the line under a name is still one line.
+  await page.locator("#rvClear").click();
+  await page.addStyleTag({ content: ".rv-lane small { letter-spacing: 1.5px; }" });
+  expect(await page.locator(".rv-lane small").evaluateAll((els) => els.map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; }))).toEqual([1, 1, 1]);
   expect((await crossings(page)).faults).toEqual([]);
 });
 
