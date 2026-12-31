@@ -2,17 +2,17 @@
 /**
  * The browser half of the count of openings (`src/utils/opened-log.ts`): one
  * POST per opening of a page. It leaves out a tab that asked not to be counted
- * with `?count=off`, and the two kinds of program that show themselves: a
- * Playwright spec, and `playwright-cli` as it starts with no options. Any other
- * (`playwright-cli` with `--headed`, `--mobile` or `--device`, an extension in
- * someone's own Chrome) looks like a person, so a program always says `?count=off`.
+ * with `?count=off`, and a browser with `navigator.webdriver` (a Playwright spec)
+ * or `Headless` in its user agent (`playwright-cli` by default). That does not
+ * find every program: `playwright-cli` with `--headed`, `--mobile` or `--device`
+ * has neither sign. So a program always says `?count=off`.
  */
 
 import { sessionStore } from "./wiki-local-store.ts";
 
 const OFF_KEY = "muninn.count.off";
 
-/** `playwright-cli` hides `webdriver`; with no options its user agent says `HeadlessChrome`. */
+/** `playwright-cli` hides `webdriver`; by default its user agent says `HeadlessChrome`. */
 const drivenByProgram = (nav: Pick<Navigator, "webdriver" | "userAgent">) => nav.webdriver === true || nav.userAgent.includes("Headless");
 
 /**

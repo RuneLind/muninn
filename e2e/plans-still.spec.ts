@@ -231,7 +231,7 @@ test("the filter joins «Waiting on you», keeps the scope, and the arrows still
   await saysWhichStandStill(page, false);
 });
 
-/** `playwright-cli` with no options, as far as the page can see: no `webdriver`, but `Headless`. */
+/** `playwright-cli` by default, as far as the page can see: no `webdriver`, but `Headless`. */
 const asExplorer = (page: Page) => page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false }));
 /** A browser no program drives, as far as the page can see. */
 const asPerson = async (page: Page) => {

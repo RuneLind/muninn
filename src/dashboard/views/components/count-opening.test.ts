@@ -16,11 +16,13 @@ afterEach(() => spy?.mockRestore());
 const UA = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const PERSON = { webdriver: false, userAgent: UA };
 
-test("an opening counts, but not in a browser a program drives", () => {
-  expect(openingCounts("?repo=muninn", PERSON, store())).toBe(true);
-  expect(openingCounts("", { ...PERSON, webdriver: true }, store())).toBe(false);
-  // `playwright-cli` with no options.
-  expect(openingCounts("", { ...PERSON, userAgent: UA.replace("Chrome/", "HeadlessChrome/") }, store())).toBe(false);
+test("an opening counts only with none of the three signs", () => {
+  for (const off of [false, true])
+    for (const webdriver of [false, true])
+      for (const headless of [false, true]) {
+        const nav = { webdriver, userAgent: headless ? UA.replace("Chrome/", "HeadlessChrome/") : UA };
+        expect(openingCounts(off ? "?count=off" : "?repo=muninn", nav, store())).toBe(!off && !webdriver && !headless);
+      }
 });
 
 test("count=off is kept for the tab, and for that tab only; another value is not it", () => {

@@ -230,6 +230,8 @@ export async function fetchPlanLedger(
   }
 
   let plans: LedgerPlan[] = [];
+  /** Errors about single rows. They go last: only the first error is logged. */
+  const rowErrors: string[] = [];
   let generatedAt: string | null = null;
   let refreshedAt: string | null = null;
   let ledgerConfigured: boolean | null = null;
@@ -240,11 +242,11 @@ export async function fetchPlanLedger(
     if (Array.isArray(payload.plans)) {
       plans = payload.plans.filter(isLedgerPlan);
       const dropped = payload.plans.length - plans.length;
-      if (dropped > 0) errors.push(`claude-usage plans: ${dropped} row(s) carried no slug — dropped`);
+      if (dropped > 0) rowErrors.push(`claude-usage plans: ${dropped} row(s) carried no slug — dropped`);
       const unreadable = plans.filter((p) => !hasReadablePrs(p)).length;
       if (unreadable > 0) {
         plans = plans.map((p) => (hasReadablePrs(p) ? p : { ...p, prs: null }));
-        errors.push(`claude-usage plans: ${unreadable} row(s) had an unreadable list of pull requests — read as none given`);
+        rowErrors.push(`claude-usage plans: ${unreadable} row(s) had an unreadable list of pull requests — read as none given`);
       }
     } else {
       errors.push(`claude-usage plans: payload carried no \`plans\` array (${deps.baseUrl})`);
@@ -275,6 +277,7 @@ export async function fetchPlanLedger(
       errors.push(`claude-usage plans: claude-usage has no plans directory (${deps.baseUrl})`);
     }
   }
+  errors.push(...rowErrors);
 
   // Warn-once through the shared registry (`utils/claude-usage-fetch.ts`), keyed
   // per (base URL, `ledgerWarnKey`) — this caller keeps its OWN key derivation,

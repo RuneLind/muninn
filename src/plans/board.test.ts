@@ -156,6 +156,8 @@ describe("standing still", () => {
       expect(p.money.available).toBe(true);
       expect(p.cards).toHaveLength(PLANS.length);
       expect(p.cards.find((c) => c.slug === "board-c")!.lastMerged).toEqual({ day: null, number: null, url: null });
+      // Every other row keeps its list.
+      expect(read.plans.slice(0, -1)).toEqual(LEDGER_ROWS);
       expect(p.standstill.known).toBe(true);
       // An older ledger may leave the list out; a broken one is said.
       expect(read.errors ?? []).toEqual(prs == null ? [] : ["claude-usage plans: 1 row(s) had an unreadable list of pull requests — read as none given"]);
