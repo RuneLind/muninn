@@ -173,10 +173,7 @@ export function initStartCards(d: StartCardsDeps): void {
         const t = e.target as HTMLElement | null;
         const summary = t && typeof t.closest === "function" ? t.closest("#wikiWorkCard details[data-wm-lane] > summary") : null;
         const lane = summary?.parentElement as HTMLDetailsElement | null | undefined;
-        if (!lane) return;
-        laneOpen.set(lane.getAttribute("data-wm-lane") ?? "", !lane.open);
-        // In Safari a press gives the heading no focus, and what had it goes out of sight.
-        if (lane.open && lane.closest(".wiki-th") && lane.contains(document.activeElement)) (summary as HTMLElement).focus({ preventScroll: true });
+        if (lane) laneOpen.set(lane.getAttribute("data-wm-lane") ?? "", !lane.open);
       },
       true,
     );
@@ -1308,7 +1305,8 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   pendingFocus = null;
   const caret = caretIn(el);
   keepInboxStrip();
-  sizeThemeCard(el);
+  // Its last form, not a measured one: a layout read before the card is full throws the reader up the page.
+  el.classList.toggle("wiki-th-wide", themes && themeCardWide);
   const stood = themes ? picturesOn(el) : [];
   el.innerHTML = html;
   if (themes) keepPictures(el, stood);
@@ -1329,6 +1327,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     });
   }
   applySlot();
+  sizeThemeCard(el);
   refreshSources("tick");
   // Before focus: a why control hidden here must not be the focus target.
   syncWhyControls(el);
@@ -1343,10 +1342,15 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   caret?.();
 }
 
+/** The form the themes card last had. */
+let themeCardWide = false;
 /** A themes card has a desktop's layout for the themes that move most from 440px inside it (`wiki-theme-card-styles.ts`). */
 function sizeThemeCard(el: HTMLElement): void {
-  const inside = () => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight);
-  el.classList.toggle("wiki-th-wide", !!workBody && isThemeMap(workBody.map) && inside() >= 440);
+  // A card that left the page is told of its size too: none.
+  if (!workBody || !isThemeMap(workBody.map) || !el.clientWidth) return;
+  const { paddingLeft, paddingRight } = getComputedStyle(el);
+  themeCardWide = el.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) >= 440;
+  el.classList.toggle("wiki-th-wide", themeCardWide);
 }
 
 const picturesOn = (el: HTMLElement) => [...el.querySelectorAll<HTMLImageElement>(".wiki-th-pic > img")];

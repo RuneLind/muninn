@@ -20,8 +20,8 @@
  *     and View options says «group by theme», also with the fold turned off.
  *  6. The themes' pictures: where they stand at a desktop's width and a
  *     phone's, that nothing reaches past the card at four widths, that nothing
- *     on the card moves after it is drawn, and that a repaint and a newer map
- *     leave the reader's place and focus alone.
+ *     on the card moves after it is drawn, and that a repaint, a newer map and
+ *     a press on a tab under the card leave the reader's place and focus alone.
  *
  * One muninn on its own port over two temp wikis whose `.wiki-reader.json`
  * declares `workMap: {"kind": "themes"}` and whose map is seeded, not run.
@@ -339,6 +339,19 @@ test("the first theme that moves has a large picture beside its text, the next t
   await expect(page.locator('#wikiEffortPage[data-effort="k2"]')).toBeVisible();
 });
 
+test("a picture's box keeps its size when its file does not load", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await openPictured(page);
+  const sizes = () => Promise.all([1, 2, 6].map((n) => themeOf(page, n).locator(".wiki-th-pic").evaluate((box) => [box.getBoundingClientRect().width, box.getBoundingClientRect().height])));
+  // One far down is asked for when the reader comes near it.
+  for (const n of [1, 2, 6]) { await themeOf(page, n).scrollIntoViewIfNeeded(); await loaded(page, n); }
+  const full = await sizes();
+  await page.route("**/api/frames/**", (route) => route.fulfill({ status: 404, body: "" }));
+  await page.reload();
+  for (const n of [1, 2, 6]) { await themeOf(page, n).scrollIntoViewIfNeeded(); await expect(themeOf(page, n).locator("img")).toHaveCount(0); }
+  expect(await sizes()).toEqual(full);
+});
+
 test("nothing on the card reaches past its edge or scrolls sideways, with every fold open", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await openPictured(page);
@@ -422,6 +435,43 @@ for (const width of [1400, 390]) {
     await expect(cardOf(page).locator("img")).toHaveCount(7);
     for (const n of [1, 2, 3]) await loaded(page, n);
     expect(await placesSeen(page)).toHaveLength(1);
+  });
+}
+
+test("the card has its right form at once when its room changed while the reader was elsewhere", async ({ page }) => {
+  await watchPlaces(page);
+  await page.setViewportSize({ width: 1400, height: 700 });
+  await openPictured(page);
+  for (const [width, wide] of [[390, 0], [1400, 1]] as const) {
+    await nameOf(page, 2).click();
+    await expect(page.locator('#wikiEffortPage[data-effort="k2"]')).toBeVisible();
+    await page.setViewportSize({ width, height: 700 });
+    await page.evaluate(() => ((window as unknown as { places: string[] }).places.length = 0));
+    await page.goBack();
+    await expect(cardOf(page).locator("img")).toHaveCount(7);
+    expect(await placesSeen(page)).toHaveLength(1);
+    await expect(page.locator("#wikiWorkCard.wiki-th-wide")).toHaveCount(wide);
+  }
+});
+
+for (const width of [1440, 390]) {
+  test(`a press on a tab under the card leaves the tab where it is, at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openPictured(page);
+    // Low in the pane, so a tab with less under it cannot move the page by itself.
+    await page.locator(".wiki-tabs").evaluate((tabs) => tabs.scrollIntoView({ block: "end" }));
+    expect(await page.locator("#articleWrap").evaluate((wrap) => wrap.scrollTop)).toBeGreaterThan(300);
+    for (const name of ["timeline", "hubs"]) {
+      const tab = page.locator(`.wiki-tab[data-tab="${name}"]`);
+      const top = () => tab.evaluate(async (el) => {
+        for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+        return el.getBoundingClientRect().top;
+      });
+      const was = await top();
+      await tab.click();
+      await expect(tab).toHaveClass(/active/);
+      expect(Math.abs((await top()) - was), `${name}, from ${was}`).toBeLessThanOrEqual(2);
+    }
   });
 }
 

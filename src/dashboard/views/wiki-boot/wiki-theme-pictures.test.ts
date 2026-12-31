@@ -185,6 +185,44 @@ test("the desktop's form begins at exactly 440px inside the card", async () => {
   expect(card().classList.contains("wiki-th-wide")).toBe(false);
 });
 
+test("a card that left the page, whose size is then none, does not set the form of the next one", async () => {
+  const real = g.ResizeObserver;
+  const told: (() => void)[] = [];
+  g.ResizeObserver = class { constructor(tell: () => void) { told.push(tell); } observe() {} };
+  try {
+    await open();
+    let width = 900;
+    Object.defineProperty(card(), "clientWidth", { get: () => width });
+    card().style.padding = "0 16px";
+    repaint();
+    expect(card().classList.contains("wiki-th-wide")).toBe(true);
+    document.body.innerHTML = "";
+    width = 0;
+    told.at(-1)!();
+    await open();
+    // Not laid out yet: it has the last form.
+    expect(card().classList.contains("wiki-th-wide")).toBe(true);
+  } finally {
+    g.ResizeObserver = real;
+  }
+});
+
+test("a work map's card never gets the desktop's form, also not after a themes card that had it", async () => {
+  const wide = async () => {
+    await open();
+    Object.defineProperty(card(), "clientWidth", { value: 900 });
+    card().style.padding = "0 16px";
+    await newMap();
+    return card().classList.contains("wiki-th-wide");
+  };
+  expect(await wide()).toBe(true);
+  run = 0;
+  await open();
+  run = Date.now() - 3_600_000;
+  workMap = true;
+  expect([await wide(), card().querySelector(".wiki-wn-title")?.textContent]).toEqual([false, "Your work"]);
+});
+
 test("an item that is open stays open through a repaint, and its button keeps the focus", async () => {
   await open();
   const button = () => card().querySelector<HTMLElement>(".wiki-th-open")!;
@@ -199,7 +237,7 @@ test("an item that is open stays open through a repaint, and its button keeps th
   expect([button().getAttribute("aria-expanded"), rest().hidden, document.activeElement === button()]).toEqual(["false", true, true]);
 });
 
-test("a fold with sources stays open through a repaint, and a fold that closes takes the focus from what was in it", async () => {
+test("a fold with sources stays open or closed through a repaint, as the reader left it", async () => {
   await open();
   const fold = () => theme("kites").querySelector<HTMLDetailsElement>("details")!;
   // The click, then the browser's own toggle; happy-dom's `click()` does them the other way round.
@@ -210,12 +248,7 @@ test("a fold with sources stays open through a repaint, and a fold that closes t
   press();
   repaint();
   expect(fold().open).toBe(true);
-  fold().querySelector("a")!.focus();
-  const heading = fold().querySelector("summary")!;
-  const how: unknown[] = [];
-  heading.focus = (options) => (how.push(options), HTMLElement.prototype.focus.call(heading));
   press();
-  expect([document.activeElement === heading, how]).toEqual([true, [{ preventScroll: true }]]);
   repaint();
   expect(fold().open).toBe(false);
 });
