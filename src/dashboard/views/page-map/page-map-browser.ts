@@ -104,7 +104,7 @@ function run(map: MapModel, wiki: string): void {
     cards.set(page, more);
     void more.then((card) => {
       if (!card) cards.delete(page);
-      else if (asked === page) {
+      else {
         panels.late(page, card);
         cover();
       }

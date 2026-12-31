@@ -192,6 +192,15 @@ test.describe("every control", () => {
     await page.getByRole("button", { name: "Whole map" }).click();
     await still(page);
     expect(await page.evaluate(() => JSON.stringify(window.__pageMap!.names().map((n) => [n.key, n.box])))).toBe(first);
+    // Without a flight between, also from where other names are written.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const zoom of [0.6, 0.8, 1.1, 1.6]) for (const rel of [HUB, LONE]) {
+      await standAt(page, rel, zoom);
+      await still(page);
+      await page.getByRole("button", { name: "Whole map" }).click();
+      await still(page);
+      expect(await page.evaluate(() => JSON.stringify(window.__pageMap!.names().map((n) => [n.key, n.box]))), `${rel} at ${zoom}`).toBe(first);
+    }
   });
 
   for (const [width, height] of [[375, 600], [390, 844], [844, 390], [1000, 700], [1440, 900]] as const) test(`no name is under the list of numbers, and each number on the map is in it, at ${width} × ${height}`, async ({ page }) => {
@@ -383,6 +392,9 @@ test.describe("every control", () => {
     await expect.poll(() => page.evaluate(() => (document.getElementById("mapCanvas") as HTMLCanvasElement).clientWidth)).toBe(900);
     await expect.poll(size).toEqual([1, 1]);
     await expect.poll(() => zoomOf(page)).toBeLessThan(wide * 0.8);
+    // And with the ratio as it was, so nothing but the new size can say it.
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await expect.poll(size).toEqual([1, 1]);
     // The whole map is still the whole map.
     expect(await hash(page)).toBe("");
   });
@@ -416,7 +428,8 @@ test.describe("the card", () => {
     await page.route("**/api/wiki/page-map/card?*", async (r) => {
       const lone = r.request().url().includes(encodeURIComponent(LONE));
       if (lone && asked++ === 0) return r.fulfill({ status: 500, body: "" });
-      if (lone) await new Promise((done) => setTimeout(done, 500));
+      // The one that is left answers first, while the next still waits for its own.
+      await new Promise((done) => setTimeout(done, lone ? 400 : 1800));
       await r.continue().catch(() => {});
     });
     await open(page, link(LONE));
@@ -427,9 +440,9 @@ test.describe("the card", () => {
     await expect(cardName(page)).toHaveText("The lone buoy");
     await card(page).locator(".pm-list [data-page]").first().click();
     const other = await cardName(page).innerText();
-    await expect(card(page).locator("[data-late]")).toContainText(other);
     await page.waitForTimeout(700);
-    await expect(card(page).locator("[data-late]")).not.toContainText("The lone buoy is");
+    expect(await card(page).locator("[data-late]").innerText()).toBe("");
+    await expect(card(page).locator("[data-late]")).toContainText(other);
     expect(asked).toBe(2);
   });
 
