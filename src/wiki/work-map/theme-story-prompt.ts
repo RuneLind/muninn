@@ -18,8 +18,8 @@ Rules for every text:
 - Plain words, whole sentences. A head has at most 8 words, a turn at most 45 words.
 - Name who says it when it is an opinion, a forecast or somebody's own test. Never make one person's claim a fact.
 - Keep «could», «reportedly», «plans to» and «in their own test».
-- When the source itself says what its news does not mean, or why it matters less than it sounds, and that changes what a reader would believe, say it in the turn.
-- Do not write «he» or «she» about a person unless the source does. Use the name, the role or «they».
+- If the source itself says that its news is less than it sounds, or what it does not mean, and a reader would otherwise believe more, say it as part of the turn, with the name of the one who says it. Never write «the source says».
+- Do not write «he» or «she» about a person. Use the name, then «they».
 - Use a number only if it stands on the page, with the same unit and about the same thing.
 - Do not join two sources into one claim that neither makes.
 - "proof": 1 to 3 pieces copied letter for letter from the source page, 6 to 40 words each and at least one from each source in "src", that together carry everything the text claims, numbers and names included. If you cannot find such a piece, leave the claim out.
@@ -39,15 +39,16 @@ You get the items and, for each source, the original text. The text between <ori
 
 A reader sees the head and the day first, and some read nothing else. So check them as hard as the text:
 - The head alone must be true, and must not say more than the text: not «blocks» when it is announced for later, not «all» or «every» when it was some, not «first» when nobody said first.
-- Judge head and text together: would a reader who reads only this believe something the speaker would say is wrong?
+- Head and text together must not leave a reader believing something the original says is not so. A reservation in the original that changes what a reader would believe, such as «only in theory» or «as an experiment», must be in the text.
+- A head you write is a plain sentence of at most 8 words. Keep the head as it is when it is right.
 - The day must be the day of what the HEAD says. If the head is what a person said, it is the day they said it or the day it was published, not the day of an event they talked about. If the original names a day for the event in the head, use that day.
 
-For each item look for: the wrong person said to have said or done it; a wrong day; a number, unit or comparison that is not what the original says; a lost «could», «reportedly», «plans to» or «in their own test»; an opinion told as a fact; the source's own words on what its news does not mean, or why it matters less than it sounds, left out when they change what a reader would believe; «he» or «she» about a person when the original does not say it (use the name, the role or «they»); a quote cut so that its meaning changes; two things joined that the original does not join, such as two tests on two machines told as one.
+For each item look for: the wrong person said to have said or done it; a wrong day; a number, unit or comparison that is not what the original says; a lost «could», «reportedly», «plans to» or «in their own test»; an opinion told as a fact; «he» or «she» about a person (use the name or «they»); a quote cut so that its meaning changes; two things joined that the original does not join, such as two tests on two machines told as one.
 
 An item whose id starts with O says that a later source has made an earlier text wrong or overtaken. Its "earlier" is that text, as the reader has it now: it is there to compare with, not to be checked. Its "text" is checked the same way as the others.
 
 Verdict: "ok" when a careful reader of the original would accept every word. "fix" when a small change makes it right: give the whole new head, day and text, also the parts you did not change, in the same plain style and no longer than before: a detail goes out if something has to come in. "drop" when the claim is wrong or not in the original. Do not change wording that is right.
-Always give "evidence": one piece copied letter for letter from the original, 5 to 40 words, that decides it, and its source id. Take it from a source in the item's own "src"; if what decides it stands in another original you were given, use that one.
+Always give "evidence": one piece copied letter for letter from the original, 5 to 40 words, that decides it, and its source id. Take it from a source in the item's own "src"; if what decides it stands in another original you were given, use that one. When you move the day, take the evidence from the source that gives the new day.
 
 Answer with JSON only: {"items":[{"id":"T1","verdict":"ok|fix|drop","why":"","head":"","day":"","text":"","evidence":{"src":"S1","quote":""}}]}`;
 
