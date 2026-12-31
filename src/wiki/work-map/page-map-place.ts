@@ -35,15 +35,17 @@ const plain = (t: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+const toFirstStop = (text: string): string | undefined => /^.{40,420}?[.!?](?=\s|$)/.exec(text)?.[0];
+
 /** The first sentence of the first paragraph with 40 letters after its links; a paragraph is read to 4,000. */
-function firstSentence(body: string): string {
+export function firstSentence(body: string, sentenceOf = toFirstStop): string {
   for (const raw of body.split(/\n{2,}/)) {
     const para = raw.trim();
     if (!para || /^[#<|>!`-]/.test(para)) continue;
     const s = plain(para.slice(0, 4000));
     const at = s.slice(0, 320).lastIndexOf("http");
     const rest = at < 0 ? s : s.slice(at).replace(/^\S+\s*/, "");
-    if (rest.length >= 40) return (/^.{40,420}?[.!?](?=\s|$)/.exec(rest)?.[0] ?? rest.slice(0, 300)).trim();
+    if (rest.length >= 40) return (sentenceOf(rest) ?? rest.slice(0, 300)).trim();
   }
   return "";
 }

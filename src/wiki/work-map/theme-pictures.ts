@@ -28,7 +28,8 @@ interface Slide {
   picture: ThemePicture;
 }
 
-async function bestSlideOf(video: SavedVideo, root: string): Promise<Slide | null> {
+/** The slide that says the most of one video; null when it has none with text. */
+export async function bestSlideOf(video: SavedVideo, root: string): Promise<Slide | null> {
   // A folder that is a link holds none, as for the frames route.
   if (!(await lstat(frameDirFor(video.source, video.id, root)).catch(() => null))?.isDirectory()) return null;
   const slides = await loadSlideText(video.source, video.id, root);

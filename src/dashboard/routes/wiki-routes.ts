@@ -89,6 +89,7 @@ import { realTriageStatusDeps, registerWikiDecisionTriageStatusRoutes } from "./
 import { realTriageRunDeps, registerWikiDecisionTriageRunRoute } from "./wiki-decision-triage-run.ts";
 import { findRowsWikiName, findSelfWikiName, registerWikiFindEverywhereRoute } from "./wiki-find-everywhere.ts";
 import { registerWikiFindNamesRoute } from "./wiki-find-names.ts";
+import { registerWikiPageMapRoutes } from "./wiki-page-map.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
 import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport, type LinkingPage } from "../../wiki/stale.ts";
 import { staleChange, type StaleChange } from "../../wiki/stale-change.ts";
@@ -2290,6 +2291,8 @@ export function registerWikiToolRoutes(
   // The work map's read and its ↻ (`src/wiki/work-map/`): bound to a wiki
   // root on this machine and to a model call, so dropped on nais.
   registerWikiWorkMapRoutes(app, config);
+  // The page map's data, card and count of openings: the wiki's files on this machine.
+  registerWikiPageMapRoutes(app, config);
   // The status run (`src/wiki/status-sweep/`): its stored sweep and Run now,
   // bound to a script and a wiki root on this machine, so dropped on nais.
   registerWikiStatusSweepRoutes(app, config);

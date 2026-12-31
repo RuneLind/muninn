@@ -20,19 +20,16 @@
 
 import type { Hono } from "hono";
 import { compress } from "hono/compress";
-import { getLog } from "../../logging.ts";
-import { loggedError } from "../../observability/logged-error.ts";
 import { INDEX_TIMEOUT_MS, QUERY_MAX_CHARS } from "../../wiki/find-everywhere.ts";
-import { createListRefresher, type ListRefresher } from "../../wiki/list-refresh.ts";
+import type { ListRefresher } from "../../wiki/list-refresh.ts";
 import { sameWikiRoot } from "../../wiki/readonly.ts";
 import { findWiki } from "../../wiki/registry.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
-import { CACHE_TTL_MS, getWikiIndex, lastWikiIndex, type WikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex, lastWikiIndex, type WikiIndex } from "../../wiki/store.ts";
 import { FIND_TABS, drawnResult, rankFind, type FindLists, type FindNamesResponse, type FindPage } from "../views/components/wiki-find.ts";
 import { drawnFrom, moreOf } from "./find-page-card.ts";
 import { uniqueWikiRoots } from "./wiki-find-everywhere.ts";
-
-const log = getLog("dashboard", "find-names");
+import { wikiListRefresher } from "./wiki-list-refresher.ts";
 
 export const FIND_NAMES_PATH = "/api/wiki/find-names";
 export const FIND_CARD_PATH = "/api/wiki/find-card";
@@ -44,13 +41,6 @@ interface Loaded {
   index: WikiIndex;
 }
 
-const refresher: ListRefresher = createListRefresher({
-  roots: () => uniqueWikiRoots(getWikiRegistry()).map((w) => w.root),
-  readAt: (root) => lastWikiIndex(root)?.scannedAt ?? null,
-  read: (root, fresh) => getWikiIndex({ root, refresh: fresh }),
-  failed: (root, err) => log.warn("The wiki at {path} could not be read again, and its old list is kept: {error}", { path: root, error: loggedError(err) }),
-  staleMs: CACHE_TTL_MS,
-});
 let testRefresher: ListRefresher | null = null;
 
 /** Test seam: what reads the wikis again. No argument restores the server's own. */
@@ -98,7 +88,7 @@ function openWikiName(asked: string | undefined): string | undefined {
 export function registerWikiFindNamesRoute(app: Hono): void {
   app.get(FIND_NAMES_PATH, compress({ encoding: "gzip" }), async (c) => {
     const q = Array.from((c.req.query("q") ?? "").trim()).slice(0, QUERY_MAX_CHARS).join("");
-    const refresh = testRefresher ?? refresher;
+    const refresh = testRefresher ?? wikiListRefresher;
     const { loaded, loading, missing } = await loadLists(q ? INDEX_TIMEOUT_MS : EMPTY_WAIT_MS);
     if (c.req.query("read") === "1") refresh.readAll();
     else if (c.req.query("again") !== "1") refresh.asked();
