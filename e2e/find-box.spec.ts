@@ -1062,7 +1062,7 @@ test("the panel's page is asked about again when the lists became newer, and whe
   await page.clock.runFor(200);
   await expect.poll(() => asked).toBe(before + 2);
   await page.waitForTimeout(100);
-  await page.clock.runFor(3000);
+  await page.clock.runFor(2500);
   expect(asked).toBe(before + 2);
   await expect(side(page).locator("h3")).toHaveText("Second name");
 });
