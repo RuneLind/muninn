@@ -1,6 +1,7 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { slideViewerStyles } from "./components/slide-viewer-styles.ts";
 import { pageSlidesStyles } from "./components/wiki-page-slides.ts";
+import { themeCardStyles } from "./components/wiki-theme-card-styles.ts";
 import { themeSourcesStyles } from "./components/wiki-theme-sources.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
@@ -3504,7 +3505,6 @@ function buildWikiPageCss(): string {
     .wiki-wm-conn { padding: 3px 0; line-height: 1.5; overflow-wrap: anywhere; }
     .wiki-wm-conn-arrow { color: var(--text-soft); }
     .wiki-wm-conn-why { color: var(--text-secondary); }
-    .wiki-wm-life { margin-top: 12px; }
     .wiki-wm-warnings { margin: 4px 0 0 18px; padding: 0; font-size: 11.5px; color: var(--tone-warn); }
     /* A linked effort name reads as a link at rest (WCAG 1.4.1), as .wiki-wm-link does. */
     a.wiki-wm-effort-name {
@@ -4377,6 +4377,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${slideViewerStyles()}
     ${pageSlidesStyles()}
     ${themeSourcesStyles()}
+    ${themeCardStyles()}
     ${walkthroughStyles()}
     ${stepDoneStyles()}
     ${discussHandoffStyles()}

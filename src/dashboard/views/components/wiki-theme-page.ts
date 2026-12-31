@@ -10,7 +10,7 @@
 
 import { joinWorkMap, type JoinedTheme, type JoinedThemeMap } from "../../../wiki/work-map/join.ts";
 import { declaredEffortOf, osloDay } from "../../../wiki/work-map/ids.ts";
-import { createdDayOf } from "../../../wiki/work-map/theme-digest.ts";
+import { sourcesNewestFirst } from "../../../wiki/work-map/theme-order.ts";
 import type { ThemeMap, ThemeMapRetired, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { escHtml as esc } from "./escape.ts";
@@ -68,13 +68,6 @@ function pageRowLink(rel: string, byKey: ReadonlyMap<string, CardPage>, hrefFor:
 function hubChipsHtml(rels: readonly string[], byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string): string {
   if (!rels.length) return "";
   return `<div class="wiki-wm-hubs wiki-ef-hubs">${rels.map((r) => `<span class="wiki-wm-hub">${pageRowLink(r, byKey, hrefFor)}</span>`).join("")}</div>`;
-}
-
-/** The theme's sources, newest `created` day first (the run's `createdDayOf`); undated sources last, map order within a day. */
-export function sourcesNewestFirst<P extends ThemePageListing>(pages: readonly { id: string; page: P }[]): { id: string; page: P; day: string | undefined }[] {
-  return pages
-    .map((p) => ({ ...p, day: createdDayOf(p.page) }))
-    .sort((a, b) => (a.day === b.day ? 0 : a.day === undefined ? 1 : b.day === undefined ? -1 : b.day.localeCompare(a.day)));
 }
 
 /** The domain group naming theme `id`, else the theme's domain in words. */

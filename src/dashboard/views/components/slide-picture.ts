@@ -19,7 +19,9 @@ export interface SlideAt {
   second: number;
 }
 
-export function slidePicture({ src, id, second }: SlideAt, alt: string, marks: readonly Mark[] = []): HTMLElement {
+export const slideAddress = ({ src, id, second }: SlideAt): string => `/api/frames/${encodeURIComponent(src)}/${encodeURIComponent(id)}/${second}.jpg`;
+
+export function slidePicture(slide: SlideAt, alt: string, marks: readonly Mark[] = []): HTMLElement {
   const shot = el("div", "shot");
   const inner = el("div");
   const img = el("img");
@@ -35,7 +37,7 @@ export function slidePicture({ src, id, second }: SlideAt, alt: string, marks: r
   img.addEventListener("error", () => {
     for (const mark of inner.querySelectorAll("mark")) mark.remove();
   });
-  img.src = `/api/frames/${encodeURIComponent(src)}/${encodeURIComponent(id)}/${second}.jpg`;
+  img.src = slideAddress(slide);
   inner.append(img);
   for (const [left, top, width, height] of marks) {
     const mark = el("mark");

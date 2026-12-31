@@ -857,11 +857,13 @@ let workLoadGen: number | null = null;
 /** Lanes the reader opened or closed, by lane id; for the page's life. */
 const laneOpen = new Map<string, boolean>();
 let laneListening = false;
-/** Needs-you items whose why the reader opened, by `needKey`; for the page's life. */
+/** Needs-you items whose why the reader opened, or a themes card's open items, by `needKey`; for the page's life. */
 const whyOpen = new Set<string>();
 /** The strip's open cell and list: held here, so a repaint keeps them. */
 let stripView: StripView = { open: null, expanded: false };
-/** Cards whose resize re-checks which whys are clamped. */
+/** The route was told that this page load showed a themes card. */
+let openingSaid = false;
+/** Cards whose resize re-checks which whys are clamped, and a themes card's form. */
 const whyObserved = new WeakSet<HTMLElement>();
 
 /** A card control to re-focus after a repaint, by what survives one. */
@@ -1074,7 +1076,7 @@ function focusCandidates(el: HTMLElement, key: FocusKey): (HTMLElement | null | 
     return [btn, btn?.parentElement?.querySelector<HTMLElement>(".wiki-wm-why-text"), heading];
   }
   // A control in a shut board column takes no focus: the column's head does.
-  // A themes lane is not one: there focus parks on the heading and the next paint retries.
+  // A themes card's fold is not one: there focus parks on the heading and the next paint retries.
   const orFold = (t: HTMLElement | null | undefined) => [t, t?.closest(".wiki-wm-col")?.querySelector<HTMLElement>(":scope > summary"), heading];
   if ("picture" in key) {
     const drawn = el.querySelector(`[data-wi-key="${CSS.escape(key.card)}"] .wiki-wi-detail section.qp`);
@@ -1096,7 +1098,7 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
   const whyKey = active.getAttribute("data-wm-why") ?? (active.classList.contains("wiki-wm-why-text") ? active.parentElement?.querySelector("[data-wm-why]")?.getAttribute("data-wm-why") : null);
   if (whyKey != null) return { why: whyKey };
   // An effort id matches EFFORT_ID_RE, so it needs no escaping in a selector.
-  // A themes card names a theme in its lane and in 0..N Connected rows: the
+  // A themes card names a theme in its place and in 0..N Connected rows: the
   // key picks the same copy, a Connected one by its row's pair.
   const effort = active.getAttribute("data-effort-link");
   if (effort !== null) {
@@ -1303,7 +1305,15 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   pendingFocus = null;
   const caret = caretIn(el);
   keepInboxStrip();
+  // Its last form, not a measured one: a layout read before the card is full throws the reader up the page.
+  el.classList.toggle("wiki-th-wide", themes && themeCardWide);
+  const stood = themes ? picturesOn(el) : [];
   el.innerHTML = html;
+  if (themes) keepPictures(el, stood);
+  if (themes && !openingSaid) {
+    openingSaid = true;
+    fetch(withWiki("/api/wiki/theme-facts")).catch(() => {});
+  }
   paintedCardHtml = html;
   paintInboxPicture(true);
   // Outside `html`: the line's own landing places it, so it never repaints the card under a press or a selection.
@@ -1317,15 +1327,42 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     });
   }
   applySlot();
+  sizeThemeCard(el);
   refreshSources("tick");
   // Before focus: a why control hidden here must not be the focus target.
   syncWhyControls(el);
   if (typeof ResizeObserver !== "undefined" && !whyObserved.has(el)) {
     whyObserved.add(el);
-    new ResizeObserver(() => syncWhyControls(el)).observe(el);
+    new ResizeObserver(() => {
+      syncWhyControls(el);
+      sizeThemeCard(el);
+    }).observe(el);
   }
   if (refocus) resolveFocus(el, refocus);
   caret?.();
+}
+
+/** The form the themes card last had. */
+let themeCardWide = false;
+/** A themes card has a desktop's layout for the themes that move most from 440px inside it (`wiki-theme-card-styles.ts`). */
+function sizeThemeCard(el: HTMLElement): void {
+  // A card that left the page is told of its size too: none.
+  if (!workBody || !isThemeMap(workBody.map) || !el.clientWidth) return;
+  const { paddingLeft, paddingRight } = getComputedStyle(el);
+  themeCardWide = el.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) >= 440;
+  el.classList.toggle("wiki-th-wide", themeCardWide);
+}
+
+const picturesOn = (el: HTMLElement) => [...el.querySelectorAll<HTMLImageElement>(".wiki-th-pic > img")];
+
+/** Puts the elements of the pictures that stood on the card back into it, so a repaint loads none again. */
+function keepPictures(el: HTMLElement, stood: HTMLImageElement[]): void {
+  for (const img of picturesOn(el)) {
+    const same = stood.find((was) => was.getAttribute("src") === img.getAttribute("src"));
+    if (same) img.replaceWith(same);
+    // Its box stays, in its own ground colour; the next repaint tries the file again.
+    else img.addEventListener("error", () => img.remove());
+  }
 }
 
 /** Where the reader is in a text field of the card, as a step that puts the field drawn after it back there.
