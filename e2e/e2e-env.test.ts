@@ -27,6 +27,14 @@ test("a spawned e2e muninn counts no opening of the page map among the developer
   expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
 });
 
+test("no test counts as an opening of the plan board: PLAN_BOARD_LOG_DIR is set and not under the home dir, here and for a spawned e2e muninn", () => {
+  for (const dir of [process.env.PLAN_BOARD_LOG_DIR ?? "", e2eEnv().PLAN_BOARD_LOG_DIR ?? ""]) {
+    expect(dir).not.toBe("");
+    expect(path.isAbsolute(dir)).toBe(true);
+    expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
+  }
+});
+
 test("no test asks a real model: the `claude` found here and by a spawned e2e muninn is a stand-in that fails, and the rest of PATH is kept", () => {
   for (const PATH of [process.env.PATH ?? "", e2eEnv().PATH ?? ""]) {
     const found = execFileSync("/bin/sh", ["-c", "command -v claude"], { env: { PATH }, encoding: "utf8" }).trim();

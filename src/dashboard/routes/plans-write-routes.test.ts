@@ -12,7 +12,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { registerPlansRoutes, type PlanBoardDeps } from "./plans-routes.ts";
+import { PLAN_BOARD_LOG_DIR, registerPlansRoutes, type PlanBoardDeps } from "./plans-routes.ts";
+import { openedLogPath } from "../../utils/opened-log.ts";
 import type { Config } from "../../config.ts";
 import { loadPlanSource, QUEUE_REL_PATH } from "../../plans/source.ts";
 import { serializeQueue } from "../../plans/queue.ts";
@@ -804,5 +805,40 @@ describe("the three plan write routes take application/json only", () => {
       expect([ct, ord.status]).toEqual([ct, 200]);
       expect(await Bun.file(queueFile(root)).text()).toBe("ready:\n  - alpha-plan\n");
     }
+  });
+});
+
+describe("POST /api/plans/opened", () => {
+  const URL = "/api/plans/opened";
+
+  test("counts a body that names the page, on a readonly instance too; nothing else leaves a line", async () => {
+    let lines = 0;
+    const a = app(null, { countOpening: async () => void lines++ });
+    expect((await post(a, URL, { page: "/plans" })).status).toBe(204);
+    __setWikiReadonlyForTest(true);
+    expect((await post(a, URL, { page: "/plans" })).status).toBe(204);
+    expect(lines).toBe(2);
+    for (const bad of [null, [], "x", {}, { page: "" }, { page: "/wiki" }, { page: ["/plans"] }])
+      expect([JSON.stringify(bad), (await post(a, URL, bad)).status]).toEqual([JSON.stringify(bad), 400]);
+    const raw = (body: string, type: string) => a.request(URL, { method: "POST", headers: { "content-type": type }, body });
+    expect((await raw("{", "application/json")).status).toBe(400);
+    expect((await raw(JSON.stringify({ page: "/plans" }), "text/plain")).status).toBe(415);
+    expect(lines).toBe(2);
+  });
+
+  test("a failed append is a 500 in JSON", async () => {
+    const res = await post(app(null, { countOpening: async () => { throw new Error("disk full"); } }), URL, { page: "/plans" });
+    expect([res.status, await res.json()]).toEqual([500, { error: "the opening could not be counted" }]);
+  });
+
+  test("with nothing injected it appends the time to the file in PLAN_BOARD_LOG_DIR, which no test points at the real one", async () => {
+    expect(PLAN_BOARD_LOG_DIR).toBe(process.env.PLAN_BOARD_LOG_DIR!);
+    await rm(PLAN_BOARD_LOG_DIR, { recursive: true, force: true });
+    expect((await post(app(null), URL, { page: "/plans" })).status).toBe(204);
+    const lines = (await Bun.file(openedLogPath(PLAN_BOARD_LOG_DIR)).text()).trimEnd().split("\n").map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(1);
+    expect(Object.keys(lines[0])).toEqual(["at"]);
+    expect(Math.abs(Date.parse(lines[0].at) - Date.now())).toBeLessThan(60_000);
+    await rm(PLAN_BOARD_LOG_DIR, { recursive: true, force: true });
   });
 });

@@ -20,6 +20,7 @@ import {
   pageReposAsked,
   readWikiAgentRules,
   renderAgentSystemPrompt,
+  readSection,
   renderAgentTurnPrompt,
   reposInReach,
   rulesForMode,
@@ -113,6 +114,10 @@ describe("the prompt", () => {
     expect(p).toContain("(3 earlier turns left out)");
     expect(p).not.toContain("Question: q2");
     expect(p).toContain("Question: q3");
+  });
+  test("what it says of wiki_grep names the file a search leaves out", () => {
+    const reach = { kind: "mcpTools" as const, tools: { research: ["wiki_grep"] }, wikiToolsWiki: "w" };
+    for (const key of [null, { key: "K-1", complete: true }]) expect(readSection(reach, pack, "page", key).join("\n")).toContain("but looks in .page-map.json only when glob names it");
   });
 });
 

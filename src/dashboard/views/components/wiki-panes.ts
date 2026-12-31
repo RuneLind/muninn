@@ -83,6 +83,14 @@ export function navMenuOpen(root: Pick<ParentNode, "querySelector">): boolean {
   return !!root.querySelector("details.nav-dropdown[open]");
 }
 
+/** Close it. A focus inside goes to its button, which is still there to have it back. */
+export function closeNavMenu(root: Pick<Document, "querySelectorAll" | "activeElement">): void {
+  root.querySelectorAll<HTMLDetailsElement>("details.nav-dropdown[open]").forEach((d) => {
+    if (d.contains(root.activeElement)) d.querySelector("summary")!.focus();
+    d.open = false;
+  });
+}
+
 /**
  * The {@link ReaderKeyEvent} of a real keydown, shared by the graph-card keys,
  * the find palette's `/`, the /summaries rail and the page for a day. `targetInDialog` is a dialog

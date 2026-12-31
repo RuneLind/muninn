@@ -130,7 +130,7 @@ const round = (v: number) => Math.round(v * 10_000) / 10_000;
 
 /**
  * The nearest free spot to `x`, `y`, looked for outwards in a spiral; null when
- * there is none. One taken spot hides at most 16 steps of the spiral (measured), so 40 for each is far enough.
+ * there is none. One taken spot hides fewer than 20 steps of the spiral (measured), so 40 for each is far enough.
  */
 function freeSpot(x: number, y: number, taken: readonly (readonly [number, number])[]): [number, number] | null {
   for (let k = 0; k < 40 * (taken.length + 1); k++) {

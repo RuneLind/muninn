@@ -51,6 +51,7 @@ import { PLAN_PRIORITIES, PLAN_STATUSES, isValidSlug, type PlanPriority, type Pl
 import {
   ACTIVE_COLUMN_KEYS,
   BOARD_COLUMNS,
+  STANDSTILL_NOT_KNOWN,
   ageInDays,
   columnForStatus,
   type BoardCard,
@@ -58,6 +59,8 @@ import {
   type BoardColumnMeta,
   type BoardOrder,
   type BoardOverlay,
+  type LastMerged,
+  type Standstill,
 } from "./board-client-pure.ts";
 
 // ---------------------------------------------------------------- copy
@@ -743,6 +746,7 @@ export interface BoardRefresh {
   queue: { order: BoardOrder; hash: string | null };
   columns: BoardColumnMeta[];
   money: { available: boolean; reason: string | null };
+  standstill: Standstill;
 }
 
 const COLUMN_KEYS: ReadonlySet<string> = new Set(BOARD_COLUMNS.map((c) => c.key));
@@ -756,6 +760,29 @@ function priorityOrNull(raw: unknown): PlanPriority | null | undefined {
   return typeof raw === "string" && (PLAN_PRIORITIES as readonly string[]).includes(raw)
     ? (raw as PlanPriority)
     : undefined;
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A field that is missing or malformed reads as «not known», never as «no pull
+ *  request»: the second is a fact the board would print on the card. */
+function parseLastMerged(raw: unknown): LastMerged | null {
+  if (raw === null) return null;
+  const m = record(raw);
+  const day = str(m?.day);
+  return {
+    day: day !== null && DAY_RE.test(day) ? day : null,
+    number: typeof m?.number === "number" ? m.number : null,
+    url: str(m?.url),
+  };
+}
+
+/** The same rule for the board: an answer that is not whole is «not known». */
+function parseStandstill(raw: unknown): Standstill {
+  const s = record(raw);
+  const today = str(s?.today);
+  if (!s || typeof s.known !== "boolean" || today === null || !DAY_RE.test(today)) return STANDSTILL_NOT_KNOWN;
+  return { known: s.known, reason: str(s.reason), today };
 }
 
 function parseCard(raw: unknown): BoardCard | null {
@@ -810,6 +837,7 @@ function parseCard(raw: unknown): BoardCard | null {
     // Display-only leaves — see the interface doc.
     estimate: (record(c.estimate) ?? null) as BoardCard["estimate"],
     ledger: (record(c.ledger) ?? null) as BoardCard["ledger"],
+    lastMerged: parseLastMerged(c.lastMerged),
   };
 }
 
@@ -875,5 +903,6 @@ export function parseBoardRefresh(raw: unknown): BoardRefresh | null {
     queue: { order, hash },
     columns,
     money: { available: money.available, reason },
+    standstill: parseStandstill(body.standstill),
   };
 }

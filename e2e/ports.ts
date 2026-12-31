@@ -556,6 +556,9 @@ export const E2E_PORTS = {
   "chat-ordinary-user/fake": 3513,
   // A proxy in front of the first, which resets and cuts connections.
   "chat-ordinary-user/proxy": 3514,
+  // The plans that stand still on the plan board, and a made-up ledger that answers in each of its states.
+  "plans-still": 3530,
+  "plans-still/ledger": 8815,
 } as const;
 
 export type E2ePortName = keyof typeof E2E_PORTS;

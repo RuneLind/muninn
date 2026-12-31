@@ -251,7 +251,7 @@ export function workMapRunDepsFor(config: Config): WorkMapRunDeps {
   return runDepsMemo.deps;
 }
 
-function realLoopDeps(config: Config): WorkMapLoopDeps {
+export function realLoopDeps(config: Config): WorkMapLoopDeps {
   const runDeps = workMapRunDepsFor(config);
   return {
     now: Date.now,

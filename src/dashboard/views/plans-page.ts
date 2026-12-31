@@ -378,7 +378,14 @@ const PLAN_BOARD_STYLES = `
     .pb-steps { margin: 5px 0 0; padding-left: 18px; font-size: 11.5px; color: var(--pb-ink-2); text-align: left; }
     .pb-steps li { margin: 1px 0; }
     .pb-steps .pb-steps-more { list-style: none; margin-left: -18px; color: var(--pb-muted); }
-    .pb-chip.pb-waiting-toggle .pb-c { color: inherit; }
+    .pb-chip.pb-waiting-toggle .pb-c, .pb-chip.pb-still-toggle .pb-c { color: inherit; }
+    /* A running plan that stands still: the line on its card, and the reason
+       beside the toggle when the ledger cannot tell. */
+    .pb-still { font-size: 11.5px; color: var(--pb-inflight-ink); }
+    .pb-still-ctl { flex-wrap: wrap; min-width: 0; }
+    .pb-still-toggle:disabled { cursor: default; border-style: dashed; color: var(--pb-muted); }
+    .pb-still-toggle:disabled:hover { border-color: var(--pb-line); }
+    .pb-still-why { font-size: 12px; color: var(--pb-muted); overflow-wrap: anywhere; }
     .pb-scope-note { font-size: 11px; color: var(--pb-ink-2); }
     .pb-est { font-family: var(--pb-mono); font-size: 11.5px; color: var(--pb-ink-2); }
     .pb-est-guess, .pb-prs-guess { color: var(--pb-muted); font-style: italic; }

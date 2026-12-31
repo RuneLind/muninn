@@ -6,13 +6,14 @@
  * Pure: the shape, the parser and the text, a line for each page.
  */
 import { z } from "zod";
+import { isCalendarDay } from "../../format/calendar-day.ts";
 import { coverageKey } from "../index-coverage.ts";
 
 /** A dot file, so the index never lists it. */
 export const PAGE_MAP_FILE = ".page-map.json";
 export const PAGE_MAP_VERSION = 1;
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const day = z.string().refine(isCalendarDay);
 const spot = z.tuple([z.number(), z.number()]);
 const name = {
   id: z.string().min(1),

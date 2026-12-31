@@ -54,6 +54,14 @@ export interface TrackedOpts {
   git?: GitRun;
 }
 
+/** Did a search with this glob or path leave the page map out? True when it was over the {@link WHOLE_WIKI} and git tracks the file at the root. A git that does not answer counts as tracking it: better a line too many than a word called nowhere. */
+export async function leftPageMapOut(root: string, opts: TrackedOpts & { glob?: string; path?: string } = {}): Promise<boolean> {
+  const glob = normalizeGlob(opts.glob ?? "");
+  if (opts.path !== undefined || !glob.ok || glob.kind !== "all") return false;
+  const res = await pinned(opts.git ?? realGit)(root, ["ls-files", "-z", "--", PAGE_MAP_FILE]);
+  return !res.ok || res.stdout !== "";
+}
+
 export type TrackedFilesResult = { ok: true; files: string[] } | { ok: false; error: string };
 
 function gitError(res: GitResult, what: string): string {
