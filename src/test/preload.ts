@@ -19,6 +19,8 @@
  */
 
 import { afterAll } from "bun:test";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { AMBIENT_INSTANCE_ENV, AMBIENT_INSTANCE_ENV_PREFIXES } from "./ambient-env.ts";
 import { pathWithoutClaude } from "./no-claude.ts";
 import { removeTestTempDirs } from "./temp-dir.ts";
@@ -34,6 +36,9 @@ for (const name of Object.keys(process.env)) {
     delete process.env[name];
   }
 }
+
+// Unset means `~/.muninn/plan-board`, the count of real openings.
+process.env.PLAN_BOARD_LOG_DIR = path.join(tmpdir(), `muninn-test-plan-board-log-${process.pid}`);
 
 // No test asks a real model through the `claude` program.
 process.env.PATH = pathWithoutClaude();

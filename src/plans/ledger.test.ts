@@ -54,6 +54,22 @@ describe("fetchPlanLedger", () => {
     expect(res.errors!.join()).toContain("last rebuild failed");
     expect(res.errors!.join()).toContain("ENOENT reading plandir");
   });
+
+  test("an error about the whole ledger stands before one about single rows: only the first is logged", async () => {
+    const said = [
+      ["last rebuild failed", { refreshError: "boom" }],
+      ["no plans directory", { configured: false }],
+      ["carried no slug", { title: "no name" }],
+      ["unreadable list", { slug: "b", prs: 3 }],
+    ] as const;
+    for (let state = 0; state < 16; state++) {
+      const on = said.filter((_, i) => state & (1 << i));
+      const wide = on.filter(([, o]) => "refreshError" in o || "configured" in o);
+      const rows = on.filter((o) => !wide.includes(o));
+      const res = await fetchPlanLedger(deps(async () => Object.assign({ configured: true, plans: [{ slug: "a", prs: [] }, ...rows.map(([, r]) => r)] }, ...wide.map(([, o]) => o))));
+      expect((res.errors ?? []).map((e) => said.find(([text]) => e.includes(text))?.[0])).toEqual([...wide, ...rows].map(([text]) => text));
+    }
+  });
 });
 
 describe("defaultPlanLedgerDeps", () => {

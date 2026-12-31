@@ -123,6 +123,8 @@ import {
   type QueueColumn,
   type QueueOrder,
 } from "../../plans/queue.ts";
+import { PLANS_OPENED_PATH, PLANS_PAGE } from "../../plans/constants.ts";
+import { appendOpened, openedLogDir } from "../../utils/opened-log.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
 import { sha256, todayOslo } from "../../gardener/util.ts";
 import { readonlyRefusal } from "./route-utils.ts";
@@ -130,6 +132,10 @@ import { isJsonRequest } from "./json-request.ts";
 import { renderPlansPage } from "../views/plans-page.ts";
 
 const log = getLog("dashboard", "plans");
+
+/** Where openings of the board are counted; read once at load. `e2eEnv()` and
+ *  the `bun test` preload point it at a temp dir. */
+export const PLAN_BOARD_LOG_DIR = openedLogDir(process.env.PLAN_BOARD_LOG_DIR, "plan-board");
 
 /** Injectable seam: the tests drive the whole route without a mimir checkout
  *  and without a live claude-usage. `renderPage` is a seam too, so the "a page
@@ -144,6 +150,8 @@ export interface PlanBoardDeps {
    *  `locked` refusal costs milliseconds rather than the two seconds a human
    *  click may. */
   lockWaitMs?: number;
+  /** Counts one opening. Production passes nothing: a line in `PLAN_BOARD_LOG_DIR`. */
+  countOpening?: () => Promise<void>;
 }
 
 export function defaultPlanBoardDeps(config: Config): PlanBoardDeps {
@@ -287,6 +295,22 @@ export function registerPlansRoutes(
       log.error("plan board: assembling the board payload failed: {error}", { error: errText(err) });
       const payload = failedPayload(deps, Date.now(), err);
       return c.json({ ...payload, errors: payload.warnings });
+    }
+  });
+
+  // The count of how often the board is opened. No wiki write, so a readonly
+  // instance counts too. The body has to name the page, so that a broken one
+  // leaves no line.
+  app.post(PLANS_OPENED_PATH, async (c) => {
+    try {
+      const read = await readJsonBody(c);
+      if ("error" in read) return c.json({ error: read.error }, read.status);
+      if (read.body.page !== PLANS_PAGE) return c.json({ error: `page must be "${PLANS_PAGE}"` }, 400);
+      await (deps.countOpening ?? (() => appendOpened(PLAN_BOARD_LOG_DIR)))();
+      return c.body(null, 204);
+    } catch (err) {
+      log.warn("plan board: counting an opening failed: {error}", { error: errText(err) });
+      return c.json({ error: "the opening could not be counted" }, 500);
     }
   });
 

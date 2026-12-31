@@ -320,6 +320,23 @@ describe("parseBoardRefresh", () => {
     expect(parseBoardRefresh({ ...payload, queue: { order: {}, hash: null } })?.queue.hash).toBeNull();
   });
 
+  test("what a Reload brings of who stands still: whole, or not known", () => {
+    const standstill = { known: true, reason: null, today: "2026-12-31" };
+    const last = { day: "2026-11-14", number: 7, url: "https://example.test/7" };
+    const parse = (s: unknown, l: unknown) => {
+      const b = parseBoardRefresh({ ...payload, standstill: s, cards: [{ ...card, lastMerged: l }] })!;
+      return [b.standstill, b.cards[0]!.lastMerged] as const;
+    };
+    expect(parse(standstill, last)).toEqual([standstill, last]);
+    expect(parse({ ...standstill, known: false, reason: "why" }, null)).toEqual([{ ...standstill, known: false, reason: "why" }, null]);
+    for (const bad of [undefined, null, {}, { ...standstill, known: "yes" }, { ...standstill, today: undefined }, { ...standstill, today: "soon" }])
+      expect(parse(bad, null)[0].known).toBe(false);
+    // Null is «no pull request found», a sentence on the card, so a field that
+    // is missing or broken must not become it.
+    for (const bad of [undefined, 7, {}, { day: "soon" }, { day: 5 }]) expect(parse(standstill, bad)[1]?.day).toBeNull();
+    expect(parse(standstill, undefined)[1]).not.toBeNull();
+  });
+
   // ALL of it or NONE of it: the caller commits the parsed board wholesale, so
   // a body that goes wrong halfway must leave the previous board standing
   // rather than a half-adopted one whose cards and CAS bases disagree.
