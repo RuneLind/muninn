@@ -39,7 +39,7 @@ const SMALL_FIRST = /^\p{Ll}(?=[^\s\p{Lu}\d_./()]*(?:\s|$))/u;
 
 /** A slide's description as its name: with a capital first, and cut after a word when it is long. */
 export function describedName(about: string): string {
-  const text = about.trim().replace(SMALL_FIRST, (letter) => letter.toUpperCase());
+  const text = about.replace(SMALL_FIRST, (letter) => letter.toUpperCase());
   if (text.length <= MAX_NAME) return text;
   const cut = text.slice(0, MAX_NAME - 1);
   return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : undefined).replace(/[\s,;:.–—-]+$/, "")}…`;
