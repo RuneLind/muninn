@@ -10,17 +10,31 @@ import { FRAME_SOURCES, framesRootDir } from "../../summaries/frames.ts";
 import { createSlideIndex } from "../../summaries/slide-index.ts";
 import { MAX_CARDS, searchSlides, type IndexedVideo } from "../../summaries/slide-search.ts";
 import { createSlideVideos, slideVideosDeps, type SlideVideos, type SlideVideosDeps } from "../../summaries/slide-videos.ts";
+import type { SlideLine } from "../../summaries/slide-text.ts";
 import { getSummarySource } from "../../summaries/sources.ts";
 import { SLIDE_KINDS } from "../../today/best-slide.ts";
 import { videoOf, watchUrl } from "../../today/saves.ts";
+import { displayTitleOf } from "../views/components/wiki-filter.ts";
+import type { DrawnPage } from "../views/components/wiki-find.ts";
+import { listedVideoPages } from "./slide-video-route.ts";
 import type { SlideCard, SlideSearchAnswer } from "../views/components/slide-search-answer.ts";
 
 const CARDS = 48;
+const AROUND = 260;
+const AROUND_BEFORE = 40;
 
 export interface SlideSearchRouteOptions {
   /** A TEST MUST pass one, as for the frames route. */
   framesRoot?: string;
   videos?: SlideVideosDeps;
+  /** The page about a video, for the find box. */
+  pages?: () => (key: string) => DrawnPage | undefined;
+}
+
+/** The words on the slide from a little before the line that answers: a word alone says little about a slide. */
+function wordsAround(lines: readonly SlideLine[], line: string): string {
+  const all = lines.map(([text]) => text).join(" · "), start = Math.max(all.indexOf(line) - AROUND_BEFORE, 0);
+  return `${start ? "…" : ""}${all.slice(start, start + AROUND)}${start + AROUND < all.length ? "…" : ""}`;
 }
 
 const keyOf = ({ source, id }: IndexedVideo) => `${source}/${id}`;
@@ -42,7 +56,9 @@ export function registerSlideSearchRoutes(app: Hono, config: Config, opts: Slide
     const n = Number.parseInt(c.req.query("n") ?? "", 10);
     const category = c.req.query("cat") ?? "";
     // The counts alone need no titles.
-    const known: SlideVideos = n === 0 && !category ? new Map() : await slideVideos(index.videos.map(keyOf), asked);
+    const forBox = c.req.query("for") === "box", keys = () => index.videos.map(keyOf);
+    // The box asks while one types: it waits for nobody, and reads no wiki.
+    const known: SlideVideos = forBox ? slideVideos.known(keys()) : n === 0 && !category ? new Map() : await slideVideos(keys(), asked);
     const started = performance.now();
     const { hits, ...found } = searchSlides(
       index,
@@ -54,20 +70,23 @@ export function registerSlideSearchRoutes(app: Hono, config: Config, opts: Slide
       },
       (video) => known.get(keyOf(video)),
     );
+    const pageOf = forBox ? (opts.pages ?? listedVideoPages)() : () => undefined;
     const cards = hits.map(({ video, second, line, marks, more }): SlideCard => {
-      const facts = known.get(keyOf(video));
+      const facts = known.get(keyOf(video)), page = pageOf(keyOf(video));
       const ofId = videoOf(FRAME_SOURCES.find(({ name }) => name === video.source)!, video.id);
       return {
         src: video.source,
         id: video.id,
         second,
-        title: facts?.title ?? `Video from ${getSummarySource(video.source)?.label ?? video.source}`,
+        title: (page && displayTitleOf(page)) ?? facts?.title ?? `Video from ${getSummarySource(video.source)?.label ?? video.source}`,
         author: facts?.author ?? null,
         date: facts?.date ?? null,
         url: watchUrl({ ...ofId, ...(facts && { url: facts.url }) }, second),
         line,
         marks,
         more,
+        ...(page && { page }),
+        ...(forBox && { around: wordsAround(index.slides.find((s) => s.video === video && s.slide.second === second)?.slide.lines ?? [], line) }),
       };
     });
     return c.json({

@@ -43,6 +43,13 @@ export function placePageSlides(wrap: HTMLElement, slides: PageSlides | undefine
   void nameSlides(slides, shots);
 }
 
+/** Opens the page with one of its video's slides. A page that shows a slide in its own text has no row, but its picture says which video. */
+export function openPageSlide(wrap: HTMLElement, slides: PageSlides | undefined, title: string, second: number): void {
+  if (slides) return void wrap.querySelectorAll<HTMLElement>(".page-slides button")[slides.seconds.indexOf(second)]?.click();
+  const [, src, id] = /\/api\/frames\/(\w+)\/([\w-]+)\/\d+\.jpg/.exec(wrap.querySelector<HTMLImageElement>('.wiki-article img[src*="/api/frames/"]')?.src ?? "") ?? [];
+  if (src && id) openSlides({ src, id, second, title }, wrap);
+}
+
 /** The browser leaves a focused slide where a part of it is seen. Only the row scrolls, and only for a slide with the ring, not for a click. */
 function showWhole(shot: HTMLElement, shots: HTMLElement): void {
   if (!shot.matches(":focus-visible")) return;

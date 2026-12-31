@@ -19,6 +19,7 @@ import { loadSlideNotes } from "./slide-notes.ts";
 import { buildSlideIndex, type SlideIndex } from "./slide-search.ts";
 import { slideSeconds } from "./slide-text.ts";
 import type { SlideVideos } from "./slide-videos.ts";
+import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
 import { mapProseLines, splitTranscript } from "./transcript-split.ts";
 import { VISUAL_REFERENCE_HEADING_RE } from "./visual-detail.ts";
 
@@ -203,8 +204,17 @@ export function sectionsOf(summary: string, source: FrameSource, id: string): Re
   return sections;
 }
 
-/** Whether this address is that of the video with this key. */
-export const isAbout = (url: string | undefined, key: string): boolean => {
-  const video = savedVideo(url ?? "");
-  return video !== null && videoKey(video) === key;
-};
+const pagesOf = new WeakMap<WikiIndex, Map<string, WikiPageMeta>>();
+
+/** The first page of the wiki about the video with this key (`<source>/<id>`). */
+export function pageAbout(index: WikiIndex, key: string): WikiPageMeta | undefined {
+  let pages = pagesOf.get(index);
+  if (!pages) {
+    pagesOf.set(index, (pages = new Map()));
+    for (const page of index.pages) {
+      const video = savedVideo(page.url ?? ""), of = video && videoKey(video);
+      if (of && !pages.has(of)) pages.set(of, page);
+    }
+  }
+  return pages.get(key);
+}

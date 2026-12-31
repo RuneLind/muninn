@@ -14,8 +14,8 @@
  *
  * The rows, from the top: muninn's own pages (`ownPagesFor`), which the browser
  * has in both cases; what was opened last, while nothing is typed; the names;
- * Everywhere; and shortcuts (`go`), to places on muninn's own pages or to the
- * search in the texts. One number walks them all (`rowAt`). The panel beside
+ * the slides from videos (`GET /api/slides/search`); Everywhere; and shortcuts
+ * (`go`), to places on muninn's own pages or to the search in the texts. One number walks them all (`rowAt`). The panel beside
  * them (`paintSide`) tells about the chosen one, and the tabs (`tab`) say where
  * to look. In the field Tab goes from one tab to the next, and past the last to
  * the buttons.
@@ -46,18 +46,24 @@ import { escHtml as esc } from "./escape.ts";
 import { frameWords } from "./wiki-frame-words.ts";
 import {
   FIND_LAST_KEY,
+  FIND_SLIDES_MAX,
   FIND_TABS,
   applySeriesChip,
   drawnResult,
   everywhereRequestQuery,
   findLogBody,
+  freeText,
+  hasNames,
+  inFindTab,
   ownPagesFor,
   parseFindLast,
   rankFind,
+  slideKey,
   withFindLast,
   type DrawnPage,
   type DrawnResult,
   type DrawnRow,
+  type DrawnSlide,
   type FindLast,
   type FindLists,
   type FindLogOpened,
@@ -78,7 +84,9 @@ import {
   FIND_READ_ID,
   FIND_SCRIM_ID,
   FIND_SIDE_ID,
+  FIND_SLIDES_ID,
   NAV_FIND_ID,
+  drawnSlides,
   everywhereHref,
   everywherePlan,
   everywhereRows,
@@ -97,16 +105,21 @@ import {
   findPaletteHtml,
   findRowId,
   findSideHtml,
+  findSlidesHtml,
   isFindToggleKey,
   isMacPlatform,
   localReasons,
   pageFound,
+  shownSlides,
+  slidesPlan,
   type FindEverywhereState,
   type FindEverywhereView,
   type FindSide,
+  type FindSlidesState,
   type FoundPage,
 } from "./wiki-find-view.ts";
 import type { FindEverywhereResponse } from "../../../wiki/find-everywhere.ts";
+import type { SlideSearchAnswer } from "./slide-search-answer.ts";
 import { closeNavMenu, modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./wiki-panes.ts";
 
 /** Where the names come from. */
@@ -129,8 +142,9 @@ export type FindNames =
 /** What the palette needs from the page it is on. */
 export interface FindPalettePort {
   names: FindNames;
-  /** Open a page in this tab. */
-  openPage(wiki: string, relPath: string): void;
+  /** The reader opens its wiki's pages in place, with one of the slides open when there is a `slide` (its second).
+   *  Elsewhere every row loads its own address. */
+  openPage?(wiki: string, relPath: string, slide?: number): void;
   /** The page's shareable URL (new-tab opens). */
   hrefFor(wiki: string, relPath: string): string;
   /** Called as the palette opens — hides any hover peek. */
@@ -153,6 +167,8 @@ export type FindListingState = "loading" | "ready" | "failed";
 export const FIND_DEBOUNCE_MS = 120;
 /** Debounce between a keystroke and the Everywhere fetch. */
 export const FIND_EVERY_DEBOUNCE_MS = 250;
+/** Debounce between a keystroke and the look on the slides, which takes muninn a few milliseconds. */
+export const FIND_SLIDES_DEBOUNCE_MS = 120;
 /** How long the choice rests on a row before the server is asked about its page. */
 export const FIND_ABOUT_DEBOUNCE_MS = 80;
 /** How soon the box asks the same question again while the server reads the wikis: after the pause and one read
@@ -194,6 +210,14 @@ let everySettled: FindEverywhereState | null = null;
 let everyShown: FoundPage[] = [];
 let everyTimer: ReturnType<typeof setTimeout> | null = null;
 let everyCtrl: AbortController | null = null;
+/** The latest look on the slides. */
+let slides: FindSlidesState | null = null;
+let slidesTimer: ReturnType<typeof setTimeout> | null = null;
+let slidesCtrl: AbortController | null = null;
+/** Enter was pressed while the slides were on their way and nothing else was found. */
+let slidesEnter = false;
+/** The slides' markup on screen: the same again would load every picture anew. */
+let slidesPainted = "";
 /** The text the rows on screen were ranked for; the query log records it
  *  beside the box's text, since the two differ inside the re-rank debounce. */
 let shownQ = "";
@@ -233,7 +257,7 @@ const question = (): string => `${tab}\n${typed()}`;
 
 /** Do the names on screen belong to what is typed? In the reader a key ranks them on the spot (`flushPending`). */
 function settled(): boolean {
-  return !anywhere() || typed() === "" || tab === "own" || server.answered === question();
+  return !anywhere() || typed() === "" || !hasNames(tab) || server.answered === question();
 }
 
 /** The selected row, or -1 while the rows below muninn's own belong to the letters before. */
@@ -253,11 +277,14 @@ function rowAt(i: number): FindLogOpened | null {
   if (i < own.length) return own[i] ? pathOf("page", own[i]!, i) : null;
   let n = i - own.length;
   const l = last[n];
-  if (l) return "own" in l ? pathOf("page", l.own, n) : { section: "last", wiki: l.page.wiki, relPath: l.page.relPath, rank: n };
+  if (l) return "own" in l ? pathOf("page", l.own, n) : "slide" in l ? slideOf(l.slide, n) : { section: "last", wiki: l.page.wiki, relPath: l.page.relPath, rank: n };
   n -= last.length;
   const local = localRows[n];
   if (local) return { section: "local", wiki: wikiOf(local), relPath: local.page.relPath, rank: n };
   n -= localRows.length;
+  const s = slidesShown()[n];
+  if (s) return slideOf(s, n);
+  n -= slidesShown().length;
   const r = everyShown[n];
   if (r) return { section: "everywhere", wiki: r.wiki, relPath: r.relPath, rank: n };
   n -= everyShown.length;
@@ -266,6 +293,15 @@ function rowAt(i: number): FindLogOpened | null {
 
 /** The log gets the path alone: what is searched for stands in the line already. */
 const pathOf = (section: "page" | "go", p: OwnPage, rank: number): FindLogOpened => ({ section, href: new URL(p.href, location.origin).pathname, rank });
+
+const slideOf = (s: DrawnSlide, rank: number): FindLogOpened => ({ section: "slide", slide: slideKey(s), rank });
+const slidesShown = (): DrawnSlide[] => shownSlides(slides, tab);
+
+/** The slide at row `i`. */
+function slideAt(i: number): DrawnSlide | null {
+  const l = last[i - own.length];
+  return l ? ("slide" in l ? l.slide : null) : slidesShown()[i - slidesStart()] ?? null;
+}
 
 /** One of muninn's own pages or a shortcut, at row `i`. */
 function ownAt(i: number): OwnPage | null {
@@ -277,7 +313,7 @@ function ownAt(i: number): OwnPage | null {
 function pageAt(i: number): DrawnPage | null {
   const l = last[i - own.length], n = i - own.length - last.length;
   if (l) return "page" in l ? l.page : null;
-  const found = everyShown[n - localRows.length];
+  const found = everyShown[i - everyStart()];
   return localRows[n]?.page ?? (found ? pageFound(found) : null);
 }
 
@@ -286,7 +322,7 @@ function pageAt(i: number): DrawnPage | null {
  *  is deduped into the names. */
 function rowIdentity(i: number): string | null {
   const r = rowAt(i);
-  return r && ("href" in r ? `${r.section} ${ownAt(i)!.href}` : findPageKey(r.wiki, r.relPath));
+  return r && ("href" in r ? `${r.section} ${ownAt(i)!.href}` : "slide" in r ? r.slide : findPageKey(r.wiki, r.relPath));
 }
 
 function indexOfIdentity(id: string | null): number {
@@ -345,7 +381,9 @@ function stored(key: string): string | null {
 function startRows(): void {
   const pages = port!.ownPages();
   own = tab === "own" ? [...pages] : [];
-  last = tab === "own" ? [] : parseFindLast(stored(FIND_LAST_KEY)).filter((l) => ("own" in l ? tab === "all" && pages.some((p) => p.href === l.own.href) : tab === "all" || (l.page.type === "plan") === (tab === "plans")));
+  last = parseFindLast(stored(FIND_LAST_KEY)).filter((l) =>
+    "own" in l ? tab === "all" && pages.some((p) => p.href === l.own.href) : "slide" in l ? tab === "all" || tab === "slides" : inFindTab(l.page.type, tab),
+  );
   last = last.map((l) => ("own" in l ? { own: pages.find((p) => p.href === l.own.href)! } : l));
   // Not the page one is on: Enter in an empty box goes back to the one before.
   const at = new URLSearchParams(location.search);
@@ -367,17 +405,17 @@ function render(keep = false): void {
   else {
     last = [];
     own = tab === "all" || tab === "own" ? ownPagesFor(query, port.ownPages(), tab === "own" ? Infinity : undefined) : [];
-    go = tab === "own" ? [] : findFurther(port.ownPages(), query);
+    go = further();
   }
   if (names.from === "listing") shownState = names.listingState();
   let localHtml = "";
-  if (empty || tab === "own") {
-    // Among muninn's own pages the names are kept: they are still the answer when one goes back to their tab.
+  if (empty || !hasNames(tab)) {
+    // Among the slides and muninn's own pages the names are kept for when one goes back to their tab.
     if (empty) result = null;
     shownQ = query;
-    if (!empty && !own.length) localHtml = `<div class="wiki-find-empty">${frameWords().findNoOwn}</div>`;
+    if (!empty && tab === "own" && !own.length) localHtml = `<div class="wiki-find-empty">${frameWords().findNoOwn}</div>`;
     // Nothing to find yet: the listing may be why.
-    else if (empty && tab !== "own" && names.from === "listing" && shownState !== "ready") localHtml = shownState === "failed" ? findFailedHtml() : findLoadingHtml();
+    else if (empty && hasNames(tab) && names.from === "listing" && shownState !== "ready") localHtml = shownState === "failed" ? findFailedHtml() : findLoadingHtml();
   } else if (names.from === "server") {
     // The rows of the letters before stay, dimmed, until the answer comes.
     shownQ = settled() ? query : (server.answered?.split("\n")[1] ?? "");
@@ -390,7 +428,7 @@ function render(keep = false): void {
     localHtml = result ? listHtml(result, query) : shownState === "failed" ? findFailedHtml() : findLoadingHtml();
   }
   if (anywhere()) paintLists();
-  localRows = tab === "own" ? [] : (result?.groups.flatMap((g) => g.rows) ?? []);
+  localRows = !hasNames(tab) ? [] : (result?.groups.flatMap((g) => g.rows) ?? []);
   const view = currentView();
   everyShown = shownRows(view);
   if (active >= rowCount()) active = 0;
@@ -398,9 +436,10 @@ function render(keep = false): void {
     findOwnHtml(own, query, active) +
     findLastHtml(last, active, hrefOf, unnamed()) +
     `<div class="wiki-find-names${settled() ? "" : " waiting"}">${localHtml}</div>` +
+    `<div id="${FIND_SLIDES_ID}">${(slidesPainted = slidesHtml())}</div>` +
     `<div id="${FIND_EVERY_ID}">${everyHtml(view)}</div>` +
     `<div id="${FIND_GO_ID}">${goHtml()}</div>` +
-    (empty && tab !== "own" ? `<div class="wiki-find-more">${esc(frameWords().findFilters)}</div>` : "");
+    (empty && hasNames(tab) ? `<div class="wiki-find-more">${esc(frameWords().findFilters)}</div>` : "");
   if (keep) reselect(selected);
   else syncActive();
   refocus(hadFocus);
@@ -411,6 +450,12 @@ function listHtml(r: DrawnResult, query: string): string {
   return own.length && !r.groups.length ? "" : findListHtml(r, query, shownActive(), hrefOf, own.length, unnamed());
 }
 
+/** Where to look on for what is typed: the slides that there was no room for come first. */
+const further = (): OwnPage[] => (tab === "own" ? [] : findFurther(port!.ownPages(), input()?.value ?? "", slides?.status === "done" && slides.videos > slidesShown().length));
+
+/** Without the chosen row, which `syncActive` marks: so the markup is the same while the choice moves. */
+const slidesHtml = (): string => (tab === "slides" && !typed() && last.length ? "" : findSlidesHtml(slides, tab, input()?.value ?? "", slidesStart(), -1));
+
 const goHtml = (): string => findGoHtml(go, shownActive(), goStart(), typed() !== "");
 
 function everyHtml(view: FindEverywhereView | null): string {
@@ -419,7 +464,7 @@ function everyHtml(view: FindEverywhereView | null): string {
 
 /** The section's view for the query in the box. */
 function currentView(): FindEverywhereView | null {
-  return tab === "own" ? null : everywhereView(everywherePlan(input()?.value ?? "", !!port?.everywhere()), every);
+  return !hasNames(tab) ? null : everywhereView(everywherePlan(input()?.value ?? "", !!port?.everywhere()), every);
 }
 
 /** The Everywhere rows on screen: fused rows not shown as a local row. */
@@ -427,7 +472,8 @@ function shownRows(view: FindEverywhereView | null): FoundPage[] {
   return view?.kind === "done" ? everywhereRows(view.data, new Set(localRows.map((r) => findPageKey(wikiOf(r), r.page.relPath))), tab) : [];
 }
 
-const everyStart = (): number => own.length + last.length + localRows.length;
+const slidesStart = (): number => own.length + last.length + localRows.length;
+const everyStart = (): number => slidesStart() + slidesShown().length;
 const goStart = (): number => everyStart() + everyShown.length;
 
 /** Every row: what the arrow keys walk. */
@@ -441,9 +487,10 @@ function paintSide(): void {
   if (!side || !port) return;
   if (cardTimer) clearTimeout(cardTimer);
   cardTimer = null;
-  const on = shownActive(), page = on < 0 ? null : pageAt(on), place = on < 0 || page ? null : ownAt(on);
+  const on = shownActive(), slide = on < 0 ? null : slideAt(on), page = on < 0 ? null : pageAt(on), place = on < 0 || page ? null : ownAt(on);
   let what: FindSide | null = null;
-  if (page) {
+  if (slide) what = { slide, words: typed() ? freeText(typed()).toLowerCase().split(" ") : [] };
+  else if (page) {
     const wiki = page.wiki ?? port.selfWiki(), key = findPageKey(wiki, page.relPath), view = currentView();
     const opened = on < own.length + last.length, told = asTold(on, page, key);
     const elsewhere = !anywhere() && wiki !== port.selfWiki();
@@ -485,19 +532,22 @@ function askCard(wiki: string, relPath: string, key: string): void {
 }
 
 /**
- * Paint the Everywhere section alone, when its response lands. The local rows
- * stay in place, and the shortcuts below get new numbers. The section's rows are new
+ * Paint what is below the names, when the slides or Everywhere have come. The local rows
+ * stay in place, and the rows further down get new numbers. These rows are new
  * nodes, so the selection moves to its row by identity (wiki + relPath), and a
  * focused row's focus is restored by identity — never dropped to `<body>` (a
  * whole-list repaint under a Tab-focused row did that, the #639 finding).
  */
-function paintEverywhere(): void {
-  const box = document.getElementById(FIND_EVERY_ID);
-  if (!port || !box) return;
+function paintBelow(): void {
+  const box = document.getElementById(FIND_EVERY_ID), shots = document.getElementById(FIND_SLIDES_ID);
+  if (!port || !box || !shots) return;
   const hadFocus = focused();
   const selected = rowIdentity(active);
   const view = currentView();
   everyShown = shownRows(view);
+  if (typed()) go = further();
+  const html = slidesHtml();
+  if (html !== slidesPainted) shots.innerHTML = slidesPainted = html;
   box.innerHTML = everyHtml(view);
   document.getElementById(FIND_GO_ID)!.innerHTML = goHtml();
   // The selection follows its row, aria-activedescendant follows the
@@ -524,7 +574,8 @@ function cancelEverywhere(): void {
  */
 function updateEverywhere(): void {
   const query = input()?.value ?? "";
-  const plan = everywherePlan(query, !!port?.everywhere());
+  // On the slides and among muninn's own pages it is not shown, so it is not asked.
+  const plan = everywherePlan(query, !!port?.everywhere() && hasNames(tab));
   if (plan.kind === "fetch" && every?.key !== plan.key && everySettled?.key === plan.key && everySettled.status === "done") {
     // Back to the free text of the last answer (`felles t…` → `felles type:`):
     // reuse it rather than ask again. A failed answer is asked again.
@@ -549,7 +600,57 @@ function updateEverywhere(): void {
     cancelEverywhere();
     every = null;
   }
-  paintEverywhere();
+  paintBelow();
+}
+
+function cancelSlides(): void {
+  if (slidesTimer) clearTimeout(slidesTimer);
+  slidesTimer = null;
+  slidesCtrl?.abort();
+  slidesCtrl = null;
+}
+
+/** On a query change, or in another tab. The same words keep the answer they have, unless it failed. */
+function updateSlides(): void {
+  slidesEnter = false;
+  const key = port?.everywhere() ? slidesPlan(input()?.value ?? "", tab) : null;
+  if (key !== null && slides?.key === key && slides.status !== "failed") return;
+  // A tab without slides shows none, and the answer is there for the way back.
+  if (key === null && tab !== "slides" && tab !== "all") return;
+  cancelSlides();
+  slides = key === null ? null : { key, status: "pending" };
+  if (key !== null) slidesTimer = setTimeout(() => {
+    slidesTimer = null;
+    void fetchSlides(key);
+  }, FIND_SLIDES_DEBOUNCE_MS);
+}
+
+async function fetchSlides(key: string): Promise<void> {
+  const ctrl = new AbortController();
+  slidesCtrl = ctrl;
+  let next: FindSlidesState = { key, status: "failed" };
+  try {
+    const res = await fetch(`/api/slides/search?${new URLSearchParams({ for: "box", n: String(FIND_SLIDES_MAX), q: key })}`, { signal: ctrl.signal });
+    if (res.ok) {
+      const answer = (await res.json()) as SlideSearchAnswer;
+      next = { key, status: "done", slides: drawnSlides(answer, key), videos: answer.videos };
+    }
+  } catch {
+    /* said in the box */
+  }
+  if (ctrl.signal.aborted || slidesCtrl !== ctrl) return;
+  slidesCtrl = null;
+  slides = next;
+  paintBelow();
+  const enter = slidesEnter;
+  slidesEnter = false;
+  if (enter && slideAt(active)) openRow(active, false);
+}
+
+/** Both of what is looked for below the names, painted once. */
+function updateBelow(): void {
+  updateSlides();
+  updateEverywhere();
 }
 
 async function fetchEverywhere(key: string, q: string): Promise<void> {
@@ -569,7 +670,7 @@ async function fetchEverywhere(key: string, q: string): Promise<void> {
   everyCtrl = null;
   every = next;
   everySettled = next;
-  paintEverywhere();
+  paintBelow();
 }
 
 function syncActive(scroll = true): void {
@@ -639,8 +740,8 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   if (asked !== question()) return;
   const waited = !settled();
   if (answer) {
-    // Among muninn's own pages the answer has no names: those of the tab one left are kept.
-    if (tab !== "own") result = answer;
+    // Among the slides and muninn's own pages the answer has no names: those of the tab one left are kept.
+    if (hasNames(tab)) result = answer;
     server.lists = answer.lists;
     server.failed = false;
     server.answered = asked;
@@ -663,7 +764,10 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   const enter = server.enterFor === asked;
   server.enterFor = null;
   // With a wiki that has not been read yet the right page may be in that one.
-  if (enter && localRows.length && !answer?.lists.loading.length) return openRow(active, false);
+  if (enter && !answer?.lists.loading.length) {
+    if (localRows.length || slideAt(active)) return openRow(active, false);
+    slidesEnter = slides?.status === "pending";
+  }
   askAgainLater(how === "read");
 }
 
@@ -751,10 +855,10 @@ function logFind(opened: FindLogOpened | null): void {
 
 /** What an empty box shows the next time. A shortcut is there already. */
 function remember(i: number): void {
-  const page = pageAt(i), place = page || i >= goStart() ? null : ownAt(i);
-  if (!page && !place) return;
+  const slide = slideAt(i), page = pageAt(i), place = page || i >= goStart() ? null : ownAt(i);
+  if (!slide && !page && !place) return;
   const wiki = page?.wiki ?? port!.selfWiki();
-  const x: FindLast = page ? { page: { ...asTold(i, page, findPageKey(wiki, page.relPath)), wiki } } : { own: place! };
+  const x: FindLast = slide ? { slide } : page ? { page: { ...asTold(i, page, findPageKey(wiki, page.relPath)), wiki } } : { own: place! };
   try {
     localStorage.setItem(FIND_LAST_KEY, JSON.stringify(withFindLast(parseFindLast(stored(FIND_LAST_KEY)), x)));
   } catch {
@@ -767,15 +871,15 @@ function openRow(i: number, newTab: boolean): void {
   if (!port || !row) return;
   logFind(row);
   remember(i);
-  const place = ownAt(i), href = place ? place.href : hrefOf(pageAt(i)!);
+  const slide = slideAt(i), place = ownAt(i), href = slide?.href ?? (place ? place.href : hrefOf(pageAt(i)!));
   if (newTab) {
     window.open(href, "_blank", "noopener");
     return;
   }
   // This wiki's page opens in place, another wiki's loads.
-  const page = "href" in row ? null : row, inPlace = page && (page.section === "local" || page.wiki === port.selfWiki());
+  const page = slide ? slide.page : "relPath" in row ? row : null, inPlace = page && (row.section === "local" || page.wiki === port.selfWiki());
   closeFind(false);
-  if (inPlace) port.openPage(page.wiki, page.relPath);
+  if (inPlace && port.openPage) port.openPage(page.wiki, page.relPath, slide?.second);
   else window.location.assign(href);
 }
 
@@ -795,7 +899,7 @@ function onTyped(): void {
 
 /** What `stopAsking` stopped, for what is typed now in the tab that shows now. */
 function keepAsking(ask: () => void): void {
-  if (!settled() || (server.failed && typed() && tab !== "own")) return ask();
+  if (!settled() || (server.failed && typed() && hasNames(tab))) return ask();
   // Where no names are asked for: how old the lists are.
   if (!server.lists) return void askNames("again");
   server.agains = 0;
@@ -811,6 +915,7 @@ function setTab(t: FindTab): void {
   stopAsking();
   server.enterFor = null;
   toTop();
+  updateSlides();
   render();
   if (anywhere()) keepAsking(() => void askNames("typed"));
   updateEverywhere();
@@ -820,7 +925,7 @@ function onInput(e: Event): void {
   onTyped();
   // An IME composition is mid-word: fetch on compositionend instead.
   if ((e as InputEvent).isComposing) return;
-  updateEverywhere();
+  updateBelow();
 }
 
 /** What the header's small piece hands over with the box it has drawn: where the focus was, and if Enter was pressed
@@ -853,6 +958,8 @@ export function openFind(handed?: FindHandOver): void {
   root.addEventListener("click", onRootClick);
   root.addEventListener("auxclick", onRootAuxclick);
   root.addEventListener("mousemove", onRootMousemove);
+  // A slide that is gone leaves an empty place, not the browser's sign for a broken picture.
+  root.addEventListener("error", (e) => (e.target as HTMLElement).style?.setProperty("visibility", "hidden"), true);
   // The field keeps the focus, and what is typed next lands in it.
   root.addEventListener("mousedown", (e) => {
     if ((e.target as Element).closest("[data-find-tab], [data-find-row]") && e.button === 0) e.preventDefault();
@@ -860,7 +967,7 @@ export function openFind(handed?: FindHandOver): void {
   if (!mac) for (const k of root.querySelectorAll(".wiki-find-keys kbd")) if (k.textContent === "⌘") k.textContent = "Ctrl";
   const box = root.querySelector(`#${FIND_INPUT_ID}`)!;
   box.addEventListener("input", onInput);
-  box.addEventListener("compositionend", () => updateEverywhere());
+  box.addEventListener("compositionend", () => updateBelow());
   // Outside click: a press on the scrim itself, not on anything inside the dialog.
   scrim.addEventListener("mousedown", (e) => {
     if (e.target === scrim) {
@@ -876,6 +983,7 @@ export function openFind(handed?: FindHandOver): void {
   every = null;
   everySettled = null;
   everyShown = [];
+  slides = null;
   Object.assign(server, { answered: null, failed: false, unread: false, lists: null, enterFor: null, agains: 0 });
   render();
   // The focus is in the field already when the box was handed over, and an iPhone's keyboard with it.
@@ -888,7 +996,7 @@ export function openFind(handed?: FindHandOver): void {
   syncActive();
   // With nothing typed: only how old the lists are, and no clock is started for reading them.
   if (typed() === "") return void askNames("again");
-  updateEverywhere();
+  updateBelow();
   if (handed?.enter) pressEnter(false);
   else void askNames("typed");
 }
@@ -902,6 +1010,9 @@ export function closeFind(returnFocus = true): void {
     debounce = null;
   }
   cancelEverywhere();
+  cancelSlides();
+  slidesEnter = false;
+  slides = null;
   stopAsking();
   every = null;
   everySettled = null;
@@ -942,13 +1053,21 @@ function onTabKey(e: KeyboardEvent, root: HTMLElement): void {
   if (to === input() && root.querySelector("[data-find-tab]")) setTab(step > 0 ? FIND_TABS[0]! : FIND_TABS.at(-1)!);
 }
 
+const slidesComing = (): boolean => slides?.status === "pending" && (tab === "all" || tab === "slides");
+
 /** May more rows come for what is typed? */
 const stillLooking = (): boolean =>
-  currentView()?.kind === "pending" || (tab !== "own" && (anywhere() ? !!server.lists?.loading.length : shownState === "loading"));
+  currentView()?.kind === "pending" || slidesComing() || (hasNames(tab) && (anywhere() ? !!server.lists?.loading.length : shownState === "loading"));
 
 /** Enter in the field: the selected row — once the rows are those of what is typed. */
 function pressEnter(newTab: boolean): void {
   flushPending();
+  // The key comes before the slides do, and nothing else is there.
+  if (settled() && slidesComing() && !chosen && active >= goStart()) {
+    // A browser may refuse a new tab that comes long after the key.
+    slidesEnter = !newTab;
+    return;
+  }
   // Muninn's own pages stand on top and are known at once.
   if (settled() || active < own.length) {
     // The server did not answer this: once more, since Enter asks for it.
@@ -986,6 +1105,7 @@ function onRootKeydown(e: KeyboardEvent): void {
     else if (server.enterFor === null) active = Math.max(active + step, 0);
     // On a row that stands alone there is nothing to choose.
     chosen ||= !settled() || n > 1;
+    slidesEnter = false;
     syncActive();
   } else if (inInput && e.key === "Enter") {
     e.preventDefault();
@@ -1033,7 +1153,7 @@ function onRootClick(e: MouseEvent): void {
       toTop();
       render();
     }
-    updateEverywhere();
+    updateBelow();
     box.focus();
     return;
   }

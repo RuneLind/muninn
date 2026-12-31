@@ -31,10 +31,12 @@ export interface FindLogLine {
   q: string;
   shown: string;
   /** `rank` counts from 0 inside its section. A `page` is one of muninn's own, by its address, and a `go` a shortcut
-   *  to a place on one. `last` is what was opened last. Those three can be opened with nothing typed. */
+   *  to a place on one. `last` is what was opened last. A `slide` is `<source>/<video>/<second>`. Those four can be
+   *  opened with nothing typed. */
   opened:
     | { wiki: string; relPath: string; rank: number; section: "local" | "everywhere" | "last" }
     | { href: string; rank: number; section: "page" | "go" }
+    | { slide: string; rank: number; section: "slide" }
     | null;
   /** `everywhere` is null when that section had not answered. */
   rows: { local: number; everywhere: number | null };
@@ -70,6 +72,10 @@ export function findLogLine(body: unknown, nowMs: number): FindLogLine | null {
       const href = address(o.href);
       if (href === null) return null;
       opened = { href, rank, section: o.section };
+    } else if (o.section === "slide") {
+      const slide = text(o.slide, NAME_MAX);
+      if (slide === null || !/^\w+\/[\w-]+\/\d+$/.test(slide)) return null;
+      opened = { slide, rank, section: o.section };
     } else {
       const oWiki = text(o.wiki, NAME_MAX);
       const relPath = text(o.relPath, NAME_MAX);

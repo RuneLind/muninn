@@ -1,5 +1,6 @@
 /** The answer of `GET /api/slides/search`, as the route sends it and the page reads it. */
 import type { Mark } from "../../../summaries/slide-search.ts";
+import type { DrawnPage } from "./wiki-find.ts";
 import type { SlideKind } from "../../../today/best-slide.ts";
 
 export interface SlideCard {
@@ -17,6 +18,10 @@ export interface SlideCard {
   marks: Mark[];
   /** How many more slides of the video match. */
   more: number;
+  /** The wiki page about the video, when the find box asks (`for=box`) and there is one. */
+  page?: DrawnPage;
+  /** What stands on the slide around the line; also only for the box. */
+  around?: string;
 }
 
 export interface SlideSearchAnswer {

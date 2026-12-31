@@ -1022,6 +1022,61 @@ test("a word far out in the summary or the note is the reason too, though the ro
   expect(why({ title: "Crane", description: `${long}crane` })).toBe("");
 });
 
+describe("the slides", () => {
+  const hit = (i: number, more: object = {}) => ({ src: "youtube", id: `v${i}`, second: 65 + i, title: `Video ${i}`, author: null, date: null, url: "https://evil.example", line: "A crane", marks: [], more: 0, ...more });
+  const answer = (hits: object[]) => ({ hits, videos: hits.length }) as unknown as Parameters<typeof import("./wiki-find-view.ts")["drawnSlides"]>[0];
+
+  test("they are asked for from the third letter, in All and in their own tab; a filter is about pages, so only their own tab looks past one", async () => {
+    const { slidesPlan } = await import("./wiki-find-view.ts");
+    expect(find.FIND_TABS.map((t) => slidesPlan("crane", t))).toEqual(["crane", null, null, "crane", null]);
+    expect([slidesPlan("cr", "slides"), slidesPlan(" ", "all"), slidesPlan("crane type:plan", "all"), slidesPlan("crane type:plan", "slides")]).toEqual([null, null, null, "crane"]);
+  });
+
+  test("a slide opens on the page about its video, and in the slide search when there is none", async () => {
+    const { drawnSlides } = await import("./wiki-find-view.ts");
+    const page = { title: "P", type: "source", relPath: "a b/ø.md", wiki: "box & co" };
+    const [a, b] = drawnSlides(answer([hit(1, { page, around: "…by the crane" }), hit(2)]), "crane & hook");
+    expect(a).toEqual({ src: "youtube", id: "v1", second: 66, title: "Video 1", says: "…by the crane", href: "/wiki?wiki=box%20%26%20co&relPath=a%20b%2F%C3%B8.md&slide=66", page: { wiki: "box & co", relPath: "a b/ø.md" } });
+    expect([b!.href, b!.says, b!.page]).toEqual(["/search/slides?q=crane%20%26%20hook", "A crane", undefined]);
+  });
+
+  test("All shows four and the way to the rest, their own tab all, with the words marked and nothing taken for markup", async () => {
+    const { drawnSlides, findFurther, findSideHtml, findSlidesHtml } = await import("./wiki-find-view.ts");
+    const evil = `<img src=x onerror="1">`;
+    const slides = drawnSlides(answer([hit(1, { title: evil, line: `${evil} crane` }), ...[2, 3, 4, 5, 6].map((i) => hit(i))]), "crane");
+    const done = { key: "crane", status: "done" as const, slides, videos: 6 };
+    const rows = (html: string) => [...html.matchAll(/data-find-row="(\d+)"/g)].map((m) => Number(m[1]));
+    const all = findSlidesHtml(done, "all", "crane", 3, 4);
+    expect([rows(all), rows(findSlidesHtml(done, "slides", "crane", 0, 0))]).toEqual([[3, 4, 5, 6], [0, 1, 2, 3, 4, 5]]);
+    expect(all).toContain("On the slides · 6 videos");
+    expect(all).toContain("1:06 · ");
+    expect(all).toContain("<mark>crane</mark>");
+    expect(all).toContain('src="/api/frames/youtube/v1/66.jpg"');
+    const panel = findSideHtml({ slide: slides[0]!, words: ["crane"] });
+    expect(panel).toContain("at 1:06 in the video");
+    expect(all + panel).not.toContain("<img src=x");
+    const own = [{ href: "/search", label: "Search" }];
+    expect(findFurther(own, "crane", true).map((p) => p.href)).toEqual(["/search/slides?q=crane", "/search?q=crane"]);
+  });
+
+  test("while they are looked for, without an answer and with none: said in their own tab, and All has no heading over nothing", async () => {
+    const { findSlidesHtml } = await import("./wiki-find-view.ts");
+    const none = { key: "crane", status: "done" as const, slides: [], videos: 0 };
+    const say = (s: Parameters<typeof findSlidesHtml>[0], tab: find.FindTab) => findSlidesHtml(s, tab, "crane", 0, 0).replace(/<[^>]*>/g, "");
+    expect((["slides", "all"] as const).map((t) => [say(null, t), say({ key: "crane", status: "pending" }, t), say({ key: "crane", status: "failed" }, t), say(none, t)])).toEqual([
+      ["Type a word that stood on a slide.", "Looking on the slides…", "Could not look on the slides.", "No slide says that."],
+      ["", "Looking on the slides…", "Could not look on the slides.", ""],
+    ]);
+  });
+
+  test("a slide opened last is kept once, and one from another version only when it is whole", () => {
+    const slide = { src: "youtube", id: "v1", second: 66, title: "T", says: "s", href: "/wiki?a", page: { wiki: "a", relPath: "x.md" } };
+    const kept = find.withFindLast(find.withFindLast([], { slide }), { slide });
+    expect(find.parseFindLast(JSON.stringify(kept))).toEqual([{ slide }]);
+    for (const bad of [{ href: "//evil.example" }, { href: 5 }, { second: "66" }, { second: 1.5 }, { title: "" }, { src: {} }, { id: null }, { says: 5 }]) expect(find.parseFindLast(JSON.stringify([{ slide: { ...slide, ...bad } }])), JSON.stringify(bad)).toEqual([]);
+  });
+});
+
 describe("a box with nothing typed", () => {
   const page = (wiki: string, relPath: string) => ({ page: { title: "T", type: "plan", relPath, wiki } }) as find.FindLast;
   const own = (href: string) => ({ own: { href, label: "L" } }) as find.FindLast;

@@ -18,6 +18,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
+import { FIND_LAST_KEY } from "../src/dashboard/views/components/wiki-find.ts";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { contrastOf, paintedContrast } from "./contrast.ts";
 import { e2eEnv } from "./e2e-env.ts";
@@ -1984,3 +1985,146 @@ for (const [width, height] of [[1280, 800], [375, 700], [320, 568]] as const) {
     expect(await viewer(page).evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0);
   });
 }
+
+test.describe("in the find box", () => {
+  const field = (page: Page) => page.locator("#wikiFindInput");
+  const slides = (page: Page) => page.locator(".wiki-find-slide-row");
+  const side = (page: Page) => page.locator("#wikiFindSide");
+  const tab = (page: Page, name: string) => page.locator(`[data-find-tab="${name}"]`);
+  const SEARCH = "**/api/slides/search?*";
+  async function find(page: Page, where: string, words: string): Promise<void> {
+    await page.goto(BASE + where);
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(field(page)).toBeFocused();
+    if (words) await page.keyboard.type(words);
+  }
+
+  test("the slides stand under the pages, with their picture and minute, and Enter opens the page with that slide; Back closes it, and then goes back", async ({ page }) => {
+    await find(page, "/traces", "winch");
+    await expect(page.locator("#wikiFindSlides")).toContainText("On the slides · 2 videos");
+    await expect(slides(page)).toHaveCount(2);
+    expect(await page.locator("#wikiFindList [data-find-row]").evaluateAll((rows) => rows.map((r) => Number(r.getAttribute("data-find-row"))))).toEqual(expect.arrayContaining([0, 1, 2]));
+    await page.keyboard.type(" rope");
+    await tab(page, "slides").click();
+    await expect(slides(page)).toHaveCount(1);
+    await expect(slides(page).first()).toHaveClass(/active/);
+    await expect(slides(page).first().locator("img")).toHaveJSProperty("naturalWidth", 1280);
+    await expect(side(page).locator("img")).toHaveJSProperty("naturalWidth", 1280);
+    await expect(slides(page).first()).toContainText(`Page ${WINCH.id}`);
+    await expect(side(page)).toContainText("at 0:05 in the video");
+    await expect(side(page).locator("mark").first()).toHaveText("Winch");
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Winch and rope");
+    await expect(firstSection(page)).toBeAttached();
+    expect(new URL(page.url()).searchParams.get("relPath")).toBe("sources/winches.md");
+    expect(page.url()).not.toContain("slide=");
+    await page.goBack();
+    await expect(viewer(page)).toBeHidden();
+    await expect(firstSection(page)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(`${BASE}/traces`);
+  });
+
+  test("a slide opened last is the first thing in an empty box, and opens again", async ({ page }) => {
+    await find(page, "/traces", "winch rope");
+    await tab(page, "slides").click();
+    await expect(slides(page)).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Winch and rope");
+    await find(page, "/graph", "");
+    await expect(slides(page)).toHaveCount(1);
+    await expect(slides(page)).toHaveClass(/active/);
+    await expect(side(page).locator("img")).toHaveJSProperty("naturalWidth", 1280);
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Winch and rope");
+  });
+
+  test("a slide that is gone leaves an empty place in the row and the panel", async ({ page }) => {
+    await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ slide: { src: "youtube", id: WINCH.id, second: 99, title: "Gone", says: "s", href: "/wiki" } }])]);
+    await find(page, "/traces", "");
+    for (const img of [slides(page).locator("img"), side(page).locator("img")]) await expect(img).toHaveCSS("visibility", "hidden");
+  });
+
+  test("in the reader the page is opened in place, also when it is the page one is on", async ({ page }) => {
+    await page.goto(wikiPage("concepts/hub.md"));
+    await expect(firstSection(page)).toBeVisible();
+    await page.evaluate(() => void ((window as { __same?: number }).__same = 1));
+    for (const time of ["the page is another", "the page is this one"]) {
+      await page.keyboard.press("ControlOrMeta+k");
+      await field(page).fill("winch rope");
+      await slides(page).filter({ hasText: `Page ${WINCH.id}` }).click();
+      await expect(heading(page), time).toHaveText("Winch and rope");
+      expect(await page.evaluate(() => (window as { __same?: number }).__same), time).toBe(1);
+      expect(new URL(page.url()).searchParams.get("relPath")).toBe("sources/winches.md");
+      await page.keyboard.press("Escape");
+      await expect(viewer(page)).toBeHidden();
+      await stepIsGone(page);
+    }
+  });
+
+  test("a slide from a video with no page opens the slide search, and its title is not markup", async ({ page }) => {
+    await find(page, "/traces", "nasty");
+    await expect(slides(page)).toHaveCount(1);
+    await expect(slides(page)).toContainText(HOSTILE);
+    await tab(page, "slides").click();
+    await expect(side(page).locator("h3")).toHaveText(HOSTILE);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${BASE}/search/slides?q=nasty`);
+    expect(await page.evaluate(() => (window as { __ran?: number }).__ran)).toBeUndefined();
+  });
+
+  test("Enter before the slides have come opens the first one when it comes, and one more letter takes it back", async ({ page }) => {
+    let go = () => {};
+    let held = new Promise<void>((r) => (go = r));
+    const asked: string[] = [];
+    await page.route(SEARCH, async (r) => { asked.push(new URL(r.request().url()).searchParams.get("q")!); await held; await r.continue().catch(() => {}); });
+    await find(page, "/traces", "");
+    await tab(page, "slides").click();
+    await page.keyboard.type("winch");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(" rope");
+    await expect.poll(() => asked.at(-1)).toBe("winch rope");
+    go();
+    await expect(slides(page)).toHaveCount(1);
+    expect(page.url()).toBe(`${BASE}/traces`);
+    held = new Promise<void>((r) => (go = r));
+    await field(page).fill("rope winch");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(`${BASE}/traces`);
+    go();
+    await expect(heading(page)).toHaveText("Winch and rope");
+  });
+
+  test("an address with a slide opens it on a page with a row and on one that shows a slide itself; a slide that is not there opens nothing", async ({ page }) => {
+    for (const file of ["sources/harbour.md", "sources/shows-one.md"]) {
+      await page.goto(`${wikiPage(file)}&slide=1260`);
+      await expect(heading(page), file).toHaveText("The crane at quay 1");
+      expect(page.url()).not.toContain("slide=");
+      await page.goto("about:blank");
+    }
+    for (const where of [`${wikiPage("sources/harbour.md")}&slide=61`, `${wikiPage("sources/harbour.md")}&slide=x`, `${wikiPage("sources/no-slides.md")}&slide=60`]) {
+      await page.goto(where);
+      await expect(firstSection(page)).toBeVisible();
+      await page.waitForTimeout(200);
+      await expect(viewer(page), where).toHaveCount(0);
+    }
+  });
+
+  test("on a phone a slide has its picture beside the words, and nothing runs out of the box", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await find(page, "/traces", "winch quay");
+    await tab(page, "slides").click();
+    await expect(slides(page)).toHaveCount(1);
+    await expect(side(page)).toBeHidden();
+    const img = (await slides(page).first().locator("img").boundingBox())!, title = (await slides(page).first().locator(".wiki-find-title").boundingBox())!;
+    expect(img.x + img.width).toBeLessThanOrEqual(title.x);
+    // The words found are seen, not cut off: the last «quay» stands at the end of a line that is too long for the room.
+    const mark = (await slides(page).filter({ hasText: "quay 5" }).locator("mark").last().boundingBox())!, row = (await slides(page).filter({ hasText: "quay 5" }).locator(".wiki-find-why").boundingBox())!;
+    expect(mark.x + mark.width).toBeLessThanOrEqual(row.x + row.width);
+    expect(mark.y + mark.height).toBeLessThanOrEqual(row.y + row.height + 1);
+    expect(await page.locator("#wikiFind").evaluate((b) => [...b.querySelectorAll("*")].filter((e) => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1)).map((e) => e.className))).toEqual([]);
+    await context.close();
+  });
+});

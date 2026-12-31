@@ -664,12 +664,12 @@ test("Tab goes through the tabs, each with its own pages, then to the buttons, a
   await expect(names(page)).toHaveCount(2);
   const at = async () => [await tab(page).textContent(), await inBox(page)];
   const seen: unknown[] = [];
-  for (const count of [1, 1, 0]) {
+  for (const count of [1, 1, 0, 0]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(count);
     seen.push(await at(), await names(page).locator(".wiki-find-title").allTextContents());
   }
-  expect(seen).toEqual([["Wiki pages", "wikiFindInput"], ["Meadow gate"], ["Plans", "wikiFindInput"], ["Meadow notes"], ["Muninn", "wikiFindInput"], []]);
+  expect(seen).toEqual([["Wiki pages", "wikiFindInput"], ["Meadow gate"], ["Plans", "wikiFindInput"], ["Meadow notes"], ["Slides", "wikiFindInput"], [], ["Muninn", "wikiFindInput"], []]);
   await page.keyboard.press("Tab");
   expect(await at()).toEqual(["Muninn", "wikiFindRead"]);
   await page.keyboard.press("Tab");
@@ -687,7 +687,7 @@ test("Tab goes through the tabs, each with its own pages, then to the buttons, a
   await expect(rows(page).first()).toContainText("Dashboard");
   expect(await rows(page).count()).toBeGreaterThan(10);
   await page.keyboard.press("Shift+Tab");
-  expect(await at()).toEqual(["Plans", "wikiFindInput"]);
+  expect(await at()).toEqual(["Slides", "wikiFindInput"]);
 });
 
 test("the names are there again after a look among muninn's own pages, and the box still asks again while the wikis are read", async ({ page }) => {

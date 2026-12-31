@@ -128,7 +128,7 @@ import { bindLaneProgress, enhanceReportBlocks, laneOpenState, type LaneOpenStat
 import { enhanceQueryTables } from "./wiki-query-table.ts";
 import { enhanceQueryExplorer } from "./wiki-query-explorer.ts";
 import { enhanceRefLinks, hideRefPeek } from "./wiki-ref-links.ts";
-import { ownPagesOn } from "./wiki-find.ts";
+import { SLIDE_PARAM, ownPagesOn } from "./wiki-find.ts";
 import { closeFind, initFindPalette, isFindOpen, refreshFind } from "./wiki-find-palette.ts";
 import { revealHashTarget } from "./wiki-hash-target.ts";
 import {
@@ -141,7 +141,7 @@ import {
   toggleLens,
 } from "./wiki-lens.ts";
 import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
-import { placePageSlides } from "./wiki-page-slides.ts";
+import { openPageSlide, placePageSlides } from "./wiki-page-slides.ts";
 import { documentCameBack, keepingText, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, switchingLens, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
@@ -428,6 +428,8 @@ const LENS_PARAM = "lens";
  *  with `replaceState`, so a reload shows the stored choice. It never changes
  *  the stored choice. */
 let pendingUrlLens!: string | null;
+/** The slide to open with the page at `relPath`, until a page has come (`takePendingSlide`). */
+let pendingSlide: { relPath: string; second: number } | null = null;
 /** The lens of the view an in-place reload replaces ({@link reloadPageInPlace}),
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
@@ -1629,6 +1631,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // A `?lens=` is for the first page this view renders; a failed one
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
+        takePendingSlide(null);
         document.getElementById("articleWrap")!.innerHTML = pageErrorHtml(status, data.error);
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
@@ -1812,6 +1815,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       loadStale(data.meta.relPath);
       setRevealOnRender(true);
       renderList();
+      takePendingSlide(data.meta, data.slides);
     })
     .catch((err: Error) => {
       if (entry.superseded()) return;
@@ -1820,6 +1824,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       navInFlight = false;
       removeGraph();
       consumeUrlLens();
+      takePendingSlide(null);
       document.getElementById("articleWrap")!.innerHTML = pageErrorHtml(status, "", err.message);
       dropLensSwitch();
       setDiscussHandoffEnabled(false);
@@ -2120,6 +2125,20 @@ function consumeUrlLens(): void {
   if (!u.searchParams.has(LENS_PARAM)) return;
   u.searchParams.delete(LENS_PARAM);
   history.replaceState(history.state, "", u);
+}
+
+// ── The slide a page opens with: `?slide=<second>`, or one chosen in the find box. For the first page that comes ──
+function takePendingSlide(meta: WikiPageDetail["meta"] | null, slides?: WikiPageDetail["slides"]): void {
+  const asked = pendingSlide;
+  if (!asked) return;
+  pendingSlide = null;
+  const u = new URL(location.href);
+  // Taken out before the slide opens: the slide's own step in the history has the page's address, and a reload has that step.
+  if (u.searchParams.has(SLIDE_PARAM)) {
+    u.searchParams.delete(SLIDE_PARAM);
+    history.replaceState(history.state, "", u);
+  }
+  if (meta && meta.relPath === asked.relPath) openPageSlide(document.getElementById("articleWrap")!, slides, meta.title, asked.second);
 }
 
 // ── In-place reload ──────────────────────────────────────────────────
@@ -2867,7 +2886,9 @@ export function boot(): { dispose(): void } {
   if (booted) throw new Error("boot() called twice: the reader is already wired");
   booted = true;
   let mirrorTimer: ReturnType<typeof setInterval> | undefined;
-  pendingUrlLens = new URLSearchParams(location.search).get(LENS_PARAM);
+  const asked = new URLSearchParams(location.search), slide = asked.get(SLIDE_PARAM) ?? "";
+  pendingUrlLens = asked.get(LENS_PARAM);
+  if (/^\d+$/.test(slide)) pendingSlide = { relPath: asked.get("relPath") ?? "", second: Number(slide) };
   WIKI = readActiveWikiName();
   WIKI_ROOT = readActiveWikiRoot();
   FIND_SELF_WIKI = readFindSelfWiki();
@@ -3449,7 +3470,10 @@ export function boot(): { dispose(): void } {
       getScannedAt: () => scannedAtMs,
     },
     // Every row it opens in place is of the open wiki.
-    openPage: (_wiki, relPath) => loadPageByRelPath(relPath),
+    openPage: (_wiki, relPath, slide) => {
+      pendingSlide = slide === undefined ? null : { relPath, second: slide };
+      loadPageByRelPath(relPath);
+    },
     hrefFor: (_wiki, relPath) => pageUrlByRelPath(relPath),
     onOpen: () => hideRefPeek(),
     // Everywhere rows name a root by its FIRST registry entry; on aliased roots
