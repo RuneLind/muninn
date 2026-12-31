@@ -767,9 +767,9 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   // One more letter stops the question before it, but the letters of a composition come without one.
   if (asked !== question()) return;
   const waited = !settled();
-  server.readSent = false;
   // «Read them again» without an answer is said until muninn answers again.
-  server.unread = !answer && (how === "read" || server.unread);
+  server.unread = !answer && (server.readSent || server.unread);
+  server.readSent = false;
   if (answer) server.lists = answer.lists;
   // Without names to ask for, those of the tab one left are kept with the words they are for.
   if (asksNames() && (answer || how === "typed" || waited)) {
@@ -925,9 +925,10 @@ function onTyped(): void {
 
 /** After `stopAsking`, with the text and the tab that are there now: ask for what is not known yet, or go on waiting for the lists. */
 function keepAsking(ask: (how: "typed" | "again") => void): void {
-  if (!settled()) return ask("typed");
-  if (!server.lists || server.readSent || (asksNames() && server.namesAge !== listsAge(server.lists))) return ask("again");
   server.agains = 0;
+  // A new question, as `again` starts no clock on the server.
+  if (!settled() || (server.failed && asksNames())) return ask("typed");
+  if (!server.lists || server.readSent || (asksNames() && server.namesAge !== listsAge(server.lists))) return ask("again");
   askAgainLater(false);
 }
 
