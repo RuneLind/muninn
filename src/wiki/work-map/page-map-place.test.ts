@@ -295,4 +295,8 @@ test("the file: a line for each page, sorted; another version, an unknown key or
     expect(parsePageMap(JSON.stringify(bad))).toBeNull();
   }
   expect(parsePageMap(text.slice(0, -20))).toBeNull();
+  const dated = (over: object) => parsePageMap(JSON.stringify({ ...map, pages: [{ ...map.pages[0]!, ...over }] }));
+  expect(dated({ day: "2028-02-29", gone: "2028-03-01" })).not.toBeNull();
+  const read = ["2026-99-99", "2026-02-30", "2026-02-29", "2026-00-10"].flatMap((day) => [{ day }, { gone: day }]).filter((over) => dated(over));
+  expect(read).toEqual([]);
 });

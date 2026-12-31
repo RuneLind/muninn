@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
+import type { Config } from "../../config.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
-import { isWikiWriteArtifact } from "../lockfile.ts";
+import { isWikiWriteArtifact, takeWikiWriteLock } from "../lockfile.ts";
 import { readFileState } from "./earlier.ts";
-import { startWorkMapLoop, stopWorkMapLoop, PAGE_MAP_BOUND_MS, PAGE_MAP_TRIES_PER_DAY, WORK_MAP_TICK_MS, type WorkMapLoopDeps } from "./loop.ts";
+import { realLoopDeps, startWorkMapLoop, stopWorkMapLoop, PAGE_MAP_BOUND_MS, PAGE_MAP_TRIES_PER_DAY, WORK_MAP_TICK_MS, type WorkMapLoopDeps } from "./loop.ts";
 import { gardenMap, gardenVector, indexOf, pagesOf } from "./page-map-fixture.ts";
 import { PAGE_MAP_FILE, parsePageMap, serializePageMap } from "./page-map.ts";
 import type { MapPage } from "./page-map-place.ts";
@@ -117,6 +118,34 @@ describe("a night", () => {
     for (let i = 0; i < 21; i++) more.pages.push({ ...more.pages[0]!, path: `concepts/theirs-${i}.md`, title: `Theirs ${i}` });
     expect(await h.run({ embed: async (text) => (await writeFile(h.file, serializePageMap(more)), gardenVector(text)) })).toMatchObject({ outcome: "ok", placed: 0, held: true });
     expect(parsePageMap(await h.read())!.pages).toHaveLength(45);
+  });
+
+  test("a change made while the write waits for the lock is kept", async () => {
+    const g = await garden();
+    const held = await takeWikiWriteLock(g.root);
+    if (!held.ok || !held.lock) throw new Error("the lock was not free");
+    let waits = false;
+    const night = g.run({ write: (o) => ((waits = true), g.deps.write!(o)) });
+    await until(() => waits);
+    // Long enough for a read that does not wait.
+    await Bun.sleep(100);
+    const theirs = gardenMap();
+    theirs.pages[0] = { ...theirs.pages[0]!, at: [9, 9] };
+    await writeFile(g.file, serializePageMap(theirs));
+    held.lock.release();
+    expect(await night).toMatchObject({ outcome: "ok", placed: 1, written: true });
+    expect(parsePageMap(await g.read())!.pages.find((p) => p.path === theirs.pages[0]!.path)!.at).toEqual([9, 9]);
+  });
+
+  test("the map is replaced by a rename, never written over", async () => {
+    const g = await garden();
+    const before = await g.read();
+    // A second name for the old file: a write into the file itself would show in it.
+    const old = path.join(g.root, "old.txt");
+    await link(g.file, old);
+    expect(await g.run()).toMatchObject({ placed: 1, written: true });
+    expect(await g.read()).not.toBe(before);
+    expect(await readFile(old, "utf8")).toBe(before);
   });
 });
 
@@ -408,6 +437,54 @@ describe("in the loop", () => {
     expect(at).toHaveLength(3);
   });
 
+  test("the wikis are those of WIKI_PAGE_MAPS", () => {
+    const real = realLoopDeps({ ...config, pageMapWikis: ["garden"], themeStoryWikis: ["stories"], workMapWikis: ["work"] } as unknown as Config);
+    expect(real.pageMaps!.wikis).toEqual(["garden"]);
+  });
+
+  test("while the theme map hangs, the placing is started and tried again", async () => {
+    const at: number[] = [];
+    const h = clock("/w/garden", { wikis: ["garden"], run: async () => (at.push(h.now() - MORNING), { outcome: "failed", reason: "x" }) }, () => new Promise(() => {}));
+    startWorkMapLoop(config, { deps: h.deps });
+    await h.advance(HOUR + WORK_MAP_TICK_MS);
+    expect(h.maps).toHaveLength(1);
+    expect(at).toEqual([WORK_MAP_TICK_MS, HOUR + WORK_MAP_TICK_MS]);
+  });
+
+  test("not before the machine has been awake for two minutes, at the start and after a sleep", async () => {
+    const at: number[] = [];
+    let woke = MORNING;
+    const h = clock("/w/garden", { wikis: ["garden"], run: async () => (at.push(h.now() - woke), { outcome: "failed", reason: "x" }) });
+    h.deps.awakeFor = () => h.now() - woke;
+    startWorkMapLoop(config, { deps: h.deps });
+    await h.advance(HOUR);
+    expect(at).toEqual([2 * 60_000]);
+    woke = h.now() + 90_000;
+    await h.advance(10 * 60_000);
+    expect(at).toEqual([2 * 60_000, 150_000]);
+  });
+
+  test("a run that ends after midnight counts for the day it began: the next morning has its own", async () => {
+    const at: number[] = [];
+    let end = () => {};
+    // The first check is at 23:55 in Oslo.
+    const start = Date.parse("2026-06-01T21:54:00Z");
+    const h = clock("/w/garden", { wikis: ["garden"], run: () => (at.push(h.now() - start) > 1 ? Promise.resolve(OK) : new Promise((r) => (end = () => r(OK)))) }, undefined, start);
+    startWorkMapLoop(config, { deps: h.deps });
+    await h.advance(11 * 60_000);
+    end();
+    await h.advance(8 * HOUR);
+    expect(at).toEqual([WORK_MAP_TICK_MS, 6 * HOUR + WORK_MAP_TICK_MS]);
+  });
+
+  test("the first of two wikis is done for the day: the second still gets its next try", async () => {
+    const ran: string[] = [];
+    const h = clock("/w/garden", { wikis: ["garden", "bare"], run: async (wiki) => (ran.push(wiki), wiki === "bare" ? { outcome: "failed", reason: "x" } : OK) });
+    startWorkMapLoop({ ...config, workMapWikis: ["garden", "bare"] }, { deps: h.deps });
+    await h.advance(HOUR + WORK_MAP_TICK_MS);
+    expect(ran).toEqual(["garden", "bare", "bare"]);
+  });
+
   test("the stop waits for a write that has begun, and nothing is written after it", async () => {
     const g = await garden();
     let inside = false;
@@ -471,6 +548,8 @@ test("the boot warning: one line for each wiki that can never get its pages plac
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(reason);
   }
-  await writeFile(g.file, "{");
-  expect(await boot({})).toEqual([expect.stringContaining("cannot be read")]);
+  for (const text of ["{", serializePageMap(gardenMap()).replace('"day":"2026-05-01"', '"day":"2026-05-01","gone":"2026-99-99"')]) {
+    await writeFile(g.file, text);
+    expect(await boot({})).toEqual([expect.stringContaining("cannot be read")]);
+  }
 });
