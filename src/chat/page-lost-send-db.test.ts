@@ -7,9 +7,10 @@
  */
 import { describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
+import { saveMessage } from "../db/messages.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
-import { BOT, USER, bot, modelTurns, openThread, plainThread, setupChatPage, sleep, stored, until, type Call, type Page } from "../test/chat-page.ts";
+import { BOT, USER, bot, modelTurns, openThread, plainThread, setupChatPage, sleep, startTurn, stored, until, wikiThread, type Call, type Page } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -17,6 +18,7 @@ setupChatPage();
 
 const PERHAPS = "The server did not answer, so the message may not have been sent. Look for it in the thread before you send it again.";
 const NOT = "The message was not sent.";
+const NO_BOT = "The message was not sent: no such bot.";
 const SKIP = { storage: { "muninn-skip-extractions": "1" } };
 const isSend = (c: Call) => c.method === "POST" && c.url.endsWith("/messages");
 const isRead = (c: Call) => c.method === "GET" && c.url.includes("/messages?thread=");
@@ -74,7 +76,7 @@ describe("the server never got it", () => {
       const before = page.reads().length;
       page.send("Hello?");
       await back(page);
-      expect([page.reads().length - before, state(page)]).toEqual([0, { ...kept, notice: "The message was not sent: no such bot." }]);
+      expect([page.reads().length - before, state(page)]).toEqual([0, { ...kept, notice: NO_BOT }]);
     });
   }
 });
@@ -297,21 +299,43 @@ describe("the message shows up after the page has given it back", () => {
     expect(state(page)).toEqual({ box: "", notice: "Something else.", said: ["Hello?"] });
   });
 
-  test("two came back and one shows up: the other stays, with its notice", async () => {
-    const page = await openThread((await plainThread()).id, SKIP);
-    let down = true;
-    // Only this test's own two: the turn of the test before can still publish here.
-    page.holdFrame = (e) => down && ["First?", "Second?"].includes(e.message?.text ?? "");
-    page.instead = (c) => (down && (isSend(c) || isRead(c)) ? cut() : undefined);
-    page.send("First?");
-    await until("the server has the first", () => page.heldFrames.length > 0);
-    const first = page.heldFrames[0]!;
-    page.send("Second?");
-    await until("both are back", () => page.box().value === "First?\nSecond?");
-    down = false;
-    first();
-    await sleep(20);
-    expect(state(page)).toEqual({ box: "Second?", notice: PERHAPS, said: ["First?"] });
+  for (const last of ["First?", "Second?"]) {
+    test(`two come back, «${last}» last, and the first shows up: the other stays, with what was said of it`, async () => {
+      const page = await openThread((await plainThread()).id, SKIP);
+      let down = true;
+      // Only this test's own two: the turn of the test before can still publish here.
+      page.holdFrame = (e) => down && ["First?", "Second?"].includes(e.message?.text ?? "");
+      page.holdAnswer = isSend;
+      page.instead = (c) => (!down ? undefined : isRead(c) ? cut() : !isSend(c) ? undefined
+        : c.body!.text === "First?" ? new Response("<html>", { status: 502 }) : Response.json({ error: "no such bot" }, { status: 404 }));
+      page.send("First?");
+      await until("the first is on its way", () => page.heldAnswers.length === 1 && page.heldFrames.length > 0);
+      const first = page.heldFrames[0]!;
+      page.send("Second?");
+      await until("both are on their way", () => page.heldAnswers.length === 2);
+      for (const text of last === "First?" ? ["Second?", "First?"] : ["First?", "Second?"]) {
+        page.heldAnswers[text === "First?" ? 0 : 1]!();
+        await until(`${text} is back`, () => page.box().value.includes(text));
+      }
+      expect(state(page)).toEqual({ box: "First?\nSecond?", notice: last === "First?" ? PERHAPS : NO_BOT, said: [] });
+      down = false;
+      first();
+      await sleep(20);
+      expect(state(page)).toEqual({ box: "Second?", notice: NO_BOT, said: ["First?"] });
+    });
+  }
+
+  test("two come back and a read has both: nothing is left to say", async () => {
+    const { page, up } = await givenBack();
+    page.box().value = "";
+    page.send("Once more?");
+    await until("that one is back too", () => page.box().value.includes("Once more?"));
+    page.heldFrames.length = 0;
+    up();
+    page.drop();
+    await page.reconnected(2);
+    await until("both are shown", () => page.bubbles().length === 2);
+    expect(state(page)).toEqual({ box: "", notice: "", said: ["Hello?", "Once more?"] });
   });
 
   describe("the reader has gone to another thread, and writes there", () => {
@@ -346,5 +370,163 @@ describe("the message shows up after the page has given it back", () => {
       await sleep(40);
       expect(state(page)).toEqual({ box: "Hello?\nhalf a thought", notice: "", said: ["Hello?"] });
     });
+  });
+});
+
+describe("the notice that the thread could not be read takes the place of an unsent message's", () => {
+  /** The server never got «Hello?», and then four reads failed; so will `more`. */
+  async function outage(more = 0) {
+    let failing = 0, sendsFail = true;
+    const [t, other] = [await plainThread("here"), await plainThread("other")];
+    const page = await openThread(t.id, { ...SKIP, answer: (c) => (sendsFail && isSend(c) ? cut() : failing > 0 && isRead(c) ? (failing--, new Response("no", { status: 502 })) : undefined) });
+    page.send("Hello?");
+    await back(page);
+    const readsFail = async () => {
+      failing = 4 + more;
+      page.drop();
+      await until("the notice of the reads", () => state(page).notice.startsWith("What came while the connection was down"));
+    };
+    await readsFail();
+    return { t, other, page, readsFail, sendsWork: () => { sendsFail = false; } };
+  }
+
+  for (const [how, read] of [["the page catches up", (page: Page) => page.drop()], ["the reader selects the thread again", (page: Page, id: string) => page.pickThread(id)]] as const) {
+    test(`${how}: the message's own is back`, async () => {
+      const { t, page } = await outage();
+      const landed = page.landed;
+      read(page, t.id);
+      await until("a read", () => page.landed > landed);
+      await sleep(30);
+      expect(state(page)).toEqual({ ...kept, notice: PERHAPS });
+    });
+  }
+
+  test("the reader selects the thread again while nothing can be read: the message's own is there, and stays when it can", async () => {
+    const { t, page } = await outage(1);
+    page.pickThread(t.id);
+    await until("the read has failed", () => page.$("#chatMessages .empty-state")?.textContent === "Failed to load messages");
+    expect(state(page)).toEqual({ ...kept, notice: PERHAPS });
+    const landed = page.landed;
+    page.pickThread(t.id);
+    await until("a read", () => page.landed > landed);
+    await sleep(30);
+    expect(state(page)).toEqual({ ...kept, notice: PERHAPS });
+    expect(page.$("#chatMessages .empty-state")?.textContent ?? "").not.toBe("Failed to load messages");
+  });
+
+  test("a later notice stands: it is not pushed away", async () => {
+    const { t, page } = await outage();
+    chatState.publishTransientError((await chatState.botConversationId(USER, BOT))!, "Something else.", t.id);
+    await until("it is said", () => state(page).notice === "Something else.");
+    const landed = page.landed;
+    page.drop();
+    await until("a read", () => page.landed > landed);
+    await (await startTurn("chat", t.id, "From another window")).end("An answer.");
+    await until("live", () => page.bubbles().length === 2);
+    expect(state(page).notice).toBe("Something else.");
+  });
+
+  test("the thread is deleted: a message elsewhere does not bring it back", async () => {
+    const { t, other, page } = await outage();
+    page.$(`.thread-item-delete[data-delete-id="${t.id}"]`)!.click();
+    await until("no thread is open", () => page.$(".chat-title")!.textContent === "Select a thread");
+    await startTurn("chat", other.id, "From another window");
+    await until("live", () => page.bubbles().length > 0);
+    expect(!!page.$("#chatTransientError")).toBe(false);
+  });
+
+  test("the message has been sent since: it stays away", async () => {
+    const { page, readsFail, sendsWork } = await outage();
+    sendsWork();
+    page.send("Hello?");
+    await until("the message is shown", () => page.bubbles().length > 0);
+    await readsFail();
+    const landed = page.landed;
+    page.drop();
+    await until("a read", () => page.landed > landed);
+    await sleep(30);
+    expect(state(page).notice).toBe("");
+  });
+
+  test("the reader has been in another thread: it stays away, as every notice does", async () => {
+    const { t, other, page } = await outage();
+    page.drop();
+    await until("the message's own is back", () => state(page).notice === PERHAPS);
+    for (const id of [other.id, t.id]) {
+      const landed = page.landed;
+      page.pickThread(id);
+      await until("a read", () => page.landed > landed);
+      await sleep(30);
+      expect(state(page).notice).toBe("");
+    }
+  });
+});
+
+describe("which notice is kept when the thread is selected again", () => {
+  const chatThread = () => plainThread("here");
+  const peerThread = () => plainThread("peer:lab/ada");
+  const no = (status: number, error: string) => () => Response.json({ error }, { status });
+  async function lost(thread: () => Promise<{ id: string }>, text: string, answer: () => Response, notice: string) {
+    const t = await thread();
+    const page = await openThread(t.id, { ...SKIP, answer: (c) => (isSend(c) ? answer() : undefined) });
+    page.send(text);
+    await back(page);
+    await until("it is said", () => state(page).notice === notice);
+    return { t, page };
+  }
+  async function selectAgain(page: Page, id: string) {
+    const landed = page.landed;
+    page.pickThread(id);
+    await until("a read", () => page.landed > landed);
+    await sleep(30);
+    return state(page).notice;
+  }
+
+  // The message has the id the page gave it: the page sees it when it comes.
+  for (const [what, thread, text, answer, notice] of [
+    ["a message in a chat thread was refused", chatThread, "Hello?", no(404, "no such bot"), NO_BOT],
+    ["no answer to a quote in a chat thread", chatThread, "> Hello?", cut, PERHAPS],
+    ["no answer to a message to the bot in a peer's thread", peerThread, "Hello?", cut, PERHAPS],
+  ] as const) {
+    test(`${what}: kept`, async () => {
+      const { t, page } = await lost(thread, text, answer, notice);
+      expect(await selectAgain(page, t.id)).toBe(notice);
+    });
+  }
+
+  // The server stored it under another id, and nothing tells the page. A refusal is no proof: a browser can send a
+  // request twice by itself, and the second can be refused after the first was stored.
+  for (const [what, answer, notice] of [
+    ["no answer", cut, "The message was not sent: the server did not answer."],
+    ["a refusal", no(409, "A turn is running."), "A turn is running."],
+  ] as const) {
+    test(`${what} in a page's Discuss thread, which had the message: not kept`, async () => {
+      const { t, page } = await lost(wikiThread, "Hello?", answer, notice);
+      await (await startTurn("wiki", t.id, "Hello?")).end("The answer.");
+      await until("live", () => page.bubbles().length === 2);
+      expect(await selectAgain(page, t.id)).toBe("");
+    });
+  }
+
+  for (const [what, text, answer, notice] of [
+    ["no answer", "> ada Hello?", cut, PERHAPS],
+    ["no answer, with a space first", "  > ada Hello?", cut, PERHAPS],
+    ["a refusal", "> ada Hello?", no(503, "no such peer"), "The message was not sent: no such peer."],
+  ] as const) {
+    test(`${what} to a message to a peer, which had it: not kept`, async () => {
+      const { t, page } = await lost(peerThread, text, answer, notice);
+      const id = await saveMessage({ userId: USER, botName: BOT, username: "ada", role: "user", content: "Hello?", platform: "web", threadId: t.id });
+      chatState.addMessage((await chatState.botConversationId(USER, BOT))!, { id, timestamp: Date.now(), sender: "user", text: "Hello?", threadId: t.id });
+      await until("live", () => page.bubbles().length === 1);
+      expect(await selectAgain(page, t.id)).toBe("");
+    });
+  }
+
+  test("a page's Discuss thread refused it, and is closed elsewhere: the read-only thread does not say why", async () => {
+    const { t, page } = await lost(wikiThread, "Hello?", no(409, "A turn is running."), "A turn is running.");
+    chatState.publishTransientError((await chatState.botConversationId(USER, BOT))!, "Closed.", t.id, "closed");
+    await until("read-only", () => page.box().disabled);
+    await sleep(60);
+    expect(state(page).notice).toBe("");
   });
 });

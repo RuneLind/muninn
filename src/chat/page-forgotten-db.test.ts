@@ -128,7 +128,15 @@ describe("a server that restarted and no longer knows the conversation", () => {
     down = true;
     page.send("Are you there?");
     await until("the text is back", () => page.box().value === "Are you there?");
-    expect(page.$("#chatTransientError")!.textContent).toBe("The message was not sent: the server restarted, and the conversation could not be opened again.");
+    const reason = "The message was not sent: the server restarted, and the conversation could not be opened again.";
+    expect(page.$("#chatTransientError")!.textContent).toBe(reason);
+    // It stands for as long as the message is unsent.
+    down = false;
+    const landed = page.landed;
+    page.pickThread(t.id);
+    await until("a read", () => page.landed > landed);
+    await sleep(30);
+    expect(page.$("#chatTransientError")?.textContent).toBe(reason);
   });
 });
 

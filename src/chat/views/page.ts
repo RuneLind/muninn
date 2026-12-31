@@ -1016,6 +1016,7 @@ const chatScript = (plain: boolean) => `
               endTurnView(event.message.turnId || '');
             }
             if (!fromRead) appendMessage(event.message, conv.type, true);
+            keepUnsentNotice();
             // A wiki answer: Continue's turn and any chip come from the read.
             if (event.message.sender === 'bot' && isWikiThread(activeThreadId)) refreshWikiTurns(activeThreadId);
           }
@@ -1326,6 +1327,7 @@ const chatScript = (plain: boolean) => `
     var researchActions = chatMessages.querySelector('.research-actions');
     if (researchActions) researchActions.remove();
     clearChatTransientError();
+    noticedSends = [];
 
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
@@ -1395,10 +1397,8 @@ const chatScript = (plain: boolean) => `
       }
       var said = errBody && errBody.error && refused ? notSentBecause(errBody)
         : refused || (arrived === false && sendRes && sendRes.status === 500) ? ${say("notSent")} : ${say("perhapsNotSent")};
-      if (activeThreadId === send.threadId) {
-        showChatTransientError(said);
-        document.getElementById('chatTransientError').dataset.message = send.messageId;
-      } else {
+      if (activeThreadId === send.threadId) sayUnsent(send, said);
+      else {
         send.error = said;
         send.errorLang = document.documentElement.lang;
       }
@@ -1430,7 +1430,7 @@ const chatScript = (plain: boolean) => `
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
-      if (activeThreadId === send.threadId) showChatTransientError(refusal);
+      if (activeThreadId === send.threadId) sayUnsent(send, refusal);
     }
   }
 
@@ -1485,6 +1485,7 @@ const chatScript = (plain: boolean) => `
     dropKeptSends(ids);
     function isHere(send) { return ids.includes(send.messageId); }
     unsentMessages = unsentMessages.filter(function(send) { return !isHere(send); });
+    noticedSends = noticedSends.filter(function(send) { return !isHere(send); });
     var notice = document.getElementById('chatTransientError');
     if (notice && ids.includes(notice.dataset.message)) clearChatTransientError();
     if (!refusedSends.some(isHere)) return;
@@ -1605,7 +1606,8 @@ const chatScript = (plain: boolean) => `
 
   // The one notice a refused send (or a turn that failed) leaves in the active
   // thread: a transient_error event, or the send's own refusal. Never stored;
-  // the next send or a thread switch clears it.
+  // the next send or a thread switch clears it. When it goes for another reason,
+  // the last of \`noticedSends\` takes the place.
   var catchUpErrorShown = false;  // it speaks of a failed catch-up, so the next good one removes it
   function showChatTransientError(message) {
     var el = document.getElementById('chatTransientError');
@@ -1627,6 +1629,33 @@ const chatScript = (plain: boolean) => `
   function clearChatTransientError() {
     var el = document.getElementById('chatTransientError');
     if (el && el.parentNode) el.parentNode.removeChild(el);
+  }
+
+  // The messages given back in the open thread that have not shown up, each with what the notice says of it.
+  var noticedSends = [];
+  /**
+   * A Discuss message, and a \`> …\` to a peer, is stored under another id than the page gave it: nothing tells
+   * the page that such a one has come, so it is said once and not kept. Nor is a refusal kept there: a browser
+   * can send a request twice by itself, and the second can be refused after the first was stored.
+   */
+  function sayUnsent(send, said) {
+    var thread = findThread(send.threadId);
+    var toPeer = thread && thread.name && thread.name.indexOf('peer:') === 0 && send.text.trim().charAt(0) === '>';
+    if (send.wiki || toPeer) { showChatTransientError(said); return; }
+    noticedSends.push({ messageId: send.messageId, threadId: send.threadId, said: said });
+    showUnsentNotice();
+  }
+
+  function showUnsentNotice() {
+    var last = noticedSends[noticedSends.length - 1];
+    if (!last || last.threadId !== activeThreadId) return;
+    showChatTransientError(last.said);
+    document.getElementById('chatTransientError').dataset.message = last.messageId;
+  }
+
+  /** A notice can have gone: is a message still unsent, it says so again. */
+  function keepUnsentNotice() {
+    if (!document.getElementById('chatTransientError')) showUnsentNotice();
   }
 
   // Load messages filtered by thread from DB
@@ -1835,6 +1864,7 @@ const chatScript = (plain: boolean) => `
         // A live message since the read was sent: its turn is not in these rows.
         if (readStamp !== wikiLiveStamp(threadId)) refreshWikiTurns(threadId);
       }
+      keepUnsentNotice();
     }
 
     messagesArrived(msgs.map(function(m) { return m.id; }));
@@ -1947,6 +1977,7 @@ const chatScript = (plain: boolean) => `
       note.dataset.stale = '1';  // the next read replaces it
       note.textContent = ${say("messagesUnread")};
       chatMessages.insertBefore(note, chatMessages.firstChild);
+      keepUnsentNotice();
       return;
     }
     // A catch-up: the thread stays as it is, with the server's status.
