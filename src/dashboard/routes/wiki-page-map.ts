@@ -1,0 +1,203 @@
+/**
+ * What the page map's page asks (`src/wiki/work-map/page-map-types.ts` has the
+ * addresses and the answers). It needs only the file `.page-map.json`, not
+ * `WIKI_PAGE_MAPS`, so a machine that never places a page answers the same.
+ *
+ *  - `GET /api/wiki/page-map?wiki=`: 404 when the wiki has no map, 503 when the
+ *    map cannot be read. Kept until the file, the index or the day changes.
+ *  - `GET /api/wiki/page-map/card?wiki=&relPath=`: a page that is on the map, and
+ *    no other. The picture only for a viewer who may see slides.
+ *  - `POST /api/wiki/page-map/opened`: one line in the count of openings.
+ *
+ * Reading a wiki again holds up the whole server for more than a second, so
+ * both GETs answer from the index as it was last read, however old, and it is
+ * read again when the questions have stopped (`src/wiki/list-refresh.ts`). They
+ * wait for a reading only when there is no index, or once for each version of
+ * the file when the index is older and lacks a page the map has.
+ *
+ * In the `wiki` route group, so a nais pod has none.
+ */
+
+import type { Context, Hono } from "hono";
+import { compress } from "hono/compress";
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import { resolveServingProfile, type Config } from "../../config.ts";
+import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
+import { framesRootDir } from "../../summaries/frames.ts";
+import { savedVideo } from "../../today/saves.ts";
+import { createListRefresher, type ListRefresher } from "../../wiki/list-refresh.ts";
+import { resolveWikiRequest } from "../../wiki/registry.ts";
+import { getWikiRegistry } from "../../wiki/registry-memo.ts";
+import { CACHE_TTL_MS, getWikiIndex, lastWikiIndex, readWikiPage, resolveWikiRoot, type WikiIndex } from "../../wiki/store.ts";
+import { readFileState } from "../../wiki/work-map/earlier.ts";
+import { osloDay } from "../../wiki/work-map/ids.ts";
+import { firstLines, missesPages, pageMapAnswer, pageOnMap } from "../../wiki/work-map/page-map-answer.ts";
+import { appendPageMapOpened, type PageMapOpenedLine } from "../../wiki/work-map/page-map-opened.ts";
+import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapCard } from "../../wiki/work-map/page-map-types.ts";
+import { PAGE_MAP_FILE, parsePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
+import { bestSlideOf } from "../../wiki/work-map/theme-pictures.ts";
+import { wikiToolsRegistered } from "../route-groups.ts";
+import { requireJsonRequest } from "./json-request.ts";
+import { slidesShown } from "./slides-shown.ts";
+
+const log = getLog("dashboard", "page-map");
+
+/** The map as one version of the file has it; null when that cannot be read. */
+interface StoredMap {
+  version: string;
+  mtimeMs: number;
+  map: PageMap | null;
+}
+
+interface KeptAnswer {
+  version: string;
+  /** Weak, so that a reading that is over can be freed. */
+  index: WeakRef<WikiIndex>;
+  day: string;
+  body: Promise<string>;
+}
+
+export interface PageMapRouteDeps {
+  framesRoot?: string;
+  now?: () => number;
+  /** How long the questions must have stopped before a wiki is read again. */
+  pauseMs?: number;
+  append?: (line: PageMapOpenedLine) => Promise<void>;
+}
+
+/** A TEST MUST pass `framesRoot` and `append`: the defaults are under the home folder. */
+export function registerWikiPageMapRoutes(
+  app: Hono,
+  config: Pick<Config, "profile">,
+  { framesRoot = framesRootDir(), now = Date.now, pauseMs, append = appendPageMapOpened }: PageMapRouteDeps = {},
+): void {
+  const tools = wikiToolsRegistered(config.profile ?? resolveServingProfile());
+  const stored = new Map<string, StoredMap>();
+  const kept = new Map<string, KeptAnswer>();
+  /** The one reading each version of a file may ask for. */
+  const readings = new Map<string, { version: string; done: Promise<unknown> }>();
+  const refreshers = new Map<string, ListRefresher>();
+
+  const wikiOf = (wiki: string | undefined) => {
+    const { wiki: name, entry, unknownWiki } = resolveWikiRequest(getWikiRegistry(), wiki, undefined, process.env.WIKI_DIR);
+    return unknownWiki ? null : { name, root: resolveWikiRoot(entry?.root) };
+  };
+
+  const asked = (root: string) => {
+    let refresher = refreshers.get(root);
+    if (!refresher) {
+      refresher = createListRefresher({
+        roots: () => [root],
+        readAt: (r) => lastWikiIndex(r)?.scannedAt ?? null,
+        read: (r, fresh) => getWikiIndex({ root: r, refresh: fresh }),
+        failed: (r, err) => log.warn("The wiki at {path} could not be read again, and its old list is kept: {error}", { path: r, error: loggedError(err) }),
+        staleMs: CACHE_TTL_MS,
+        pauseMs,
+      });
+      refreshers.set(root, refresher);
+    }
+    refresher.asked();
+  };
+
+  /** The map of a wiki; null without a file. A file that did not change is not read again. */
+  const readMap = async (root: string): Promise<StoredMap | null> => {
+    const file = path.join(root, PAGE_MAP_FILE);
+    // The stat goes first, so a file that changes in between is read again next time.
+    const st = await stat(file).catch((err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? null : err));
+    if (st === null) return null;
+    if (st instanceof Error) return { version: "", mtimeMs: 0, map: null };
+    const version = [st.mtimeMs, st.ctimeMs, st.size, st.ino].join(" ");
+    const last = stored.get(root);
+    if (last?.version === version) return last;
+    const read = await readFileState(file);
+    if (read.kind === "missing") return null;
+    const map = read.kind === "text" ? parsePageMap(read.text) : null;
+    if (!map) log.warn("The page map at {path} cannot be read", { path: file });
+    const found = { version, mtimeMs: st.mtimeMs, map };
+    stored.set(root, found);
+    return found;
+  };
+
+  const indexFor = async (root: string, { version, mtimeMs }: StoredMap, map: PageMap): Promise<WikiIndex | null> => {
+    const last = lastWikiIndex(root);
+    if (!last) return getWikiIndex({ root });
+    let reading = readings.get(root);
+    if (reading?.version !== version) {
+      if (last.scannedAt >= mtimeMs || !missesPages(map, last)) return last;
+      const done = getWikiIndex({ root, refresh: true }).catch((err) => log.warn("The wiki at {path} could not be read again, and its old list is kept: {error}", { path: root, error: loggedError(err) }));
+      reading = { version, done };
+      readings.set(root, reading);
+    }
+    await reading.done;
+    return lastWikiIndex(root) ?? last;
+  };
+
+  /** The wiki a GET asks about with its map and index, or the answer that says why not. */
+  const open = async (c: Context) => {
+    const wiki = wikiOf(c.req.query("wiki"));
+    if (!wiki) return c.json({ error: "No wiki is configured for that name." }, 404);
+    const file = await readMap(wiki.root);
+    if (!file) return c.json({ error: "This wiki has no map." }, 404);
+    if (!file.map) return c.json({ error: "The map of this wiki cannot be read." }, 503);
+    asked(wiki.root);
+    const index = await indexFor(wiki.root, file, file.map).catch((err) => void log.warn("The wiki at {path} could not be read: {error}", { path: wiki.root, error: loggedError(err) }));
+    if (!index) return c.json({ error: "The pages of this wiki cannot be read." }, 503);
+    return { ...wiki, map: file.map, version: file.version, index };
+  };
+
+  app.get(PAGE_MAP_PATH, compress({ encoding: "gzip" }), async (c) => {
+    const got = await open(c);
+    if (got instanceof Response) return got;
+    const { name, root, map, version, index } = got;
+    const day = osloDay(now());
+    const key = `${name}\n${root}`;
+    let answer = kept.get(key);
+    if (answer?.version !== version || answer.index.deref() !== index || answer.day !== day) {
+      answer = { version, index: new WeakRef(index), day, body: pageMapAnswer(name, map, index, day).then((a) => JSON.stringify(a)) };
+      kept.set(key, answer);
+    }
+    try {
+      const body = await answer.body;
+      return c.body(body, 200, { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" });
+    } catch (err) {
+      if (kept.get(key) === answer) kept.delete(key);
+      log.warn("The page map of {wiki} could not be drawn: {error}", { wiki: name, error: loggedError(err) });
+      return c.json({ error: "The map could not be drawn." }, 500);
+    }
+  });
+
+  app.get(PAGE_MAP_CARD_PATH, async (c) => {
+    const relPath = c.req.query("relPath")?.trim();
+    if (!relPath) return c.json({ error: "relPath is required" }, 400);
+    const got = await open(c);
+    if (got instanceof Response) return got;
+    const { name, root, map, index } = got;
+    const page = pageOnMap(map, index, relPath);
+    if (!page) return c.json({ error: "No page with that path is on the map." }, 404);
+    const video = slidesShown(c, tools) ? savedVideo(page.url ?? "") : null;
+    const [text, slide] = await Promise.all([
+      readWikiPage(index, page),
+      video && bestSlideOf(video, framesRoot).catch((err) => void log.warn("The picture for a page on the map of {wiki} could not be picked: {error}", { wiki: name, error: loggedError(err) })),
+    ]);
+    const card: PageMapCard = { path: page.relPath, first: firstLines(text ?? ""), ...(slide ? { picture: slide.picture } : {}) };
+    return c.json(card);
+  });
+
+  app.post(PAGE_MAP_OPENED_PATH, async (c) => {
+    const notJson = requireJsonRequest(c);
+    if (notJson) return notJson;
+    const body: unknown = await c.req.json().catch(() => null);
+    const named = body && typeof body === "object" && "wiki" in body && typeof body.wiki === "string" ? body.wiki : null;
+    const wiki = named === null ? null : wikiOf(named);
+    if (!wiki) return c.json({ error: "The body must name a wiki." }, 400);
+    try {
+      await append({ at: new Date(now()).toISOString(), wiki: wiki.name });
+      return c.body(null, 204);
+    } catch (err) {
+      log.warn("An opening of the page map could not be counted: {error}", { error: loggedError(err) });
+      return c.json({ error: "The opening could not be counted." }, 500);
+    }
+  });
+}

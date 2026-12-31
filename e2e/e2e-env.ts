@@ -77,7 +77,8 @@ export function e2eEnv(): Record<string, string> {
   // `DECISION_TRIAGE_DIR`: blank means `~/.muninn/decision-triage`, the developer's
   // real log; a dir nothing writes reads as no log. A spec seeding one sets its own.
   // `WIKI_FIND_LOG_DIR`: blank means `~/.muninn/wiki-find`, where a spec's palette
-  // queries would land among the developer's own.
+  // queries would land among the developer's own. `WIKI_PAGE_MAP_LOG_DIR`: the same,
+  // for the count of openings of the page map in `~/.muninn/page-map`.
   return {
     ...blankBotTokens(),
     ...blankInstanceProfile(),
@@ -87,6 +88,7 @@ export function e2eEnv(): Record<string, string> {
     SELF_CHECK_AT_BOOT: "0",
     DECISION_TRIAGE_DIR: path.join(tmpdir(), "muninn-e2e-no-triage-log"),
     WIKI_FIND_LOG_DIR: path.join(tmpdir(), "muninn-e2e-find-log"),
+    WIKI_PAGE_MAP_LOG_DIR: path.join(tmpdir(), "muninn-e2e-page-map-log"),
   };
 }
 

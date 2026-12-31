@@ -36,7 +36,7 @@ const plain = (t: string): string =>
     .trim();
 
 /** The first sentence of the first paragraph with 40 letters after its links; a paragraph is read to 4,000. */
-function firstSentence(body: string): string {
+export function firstSentence(body: string): string {
   for (const raw of body.split(/\n{2,}/)) {
     const para = raw.trim();
     if (!para || /^[#<|>!`-]/.test(para)) continue;

@@ -20,6 +20,13 @@ test("a spawned e2e muninn appends no palette query to the developer's log: WIKI
   expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
 });
 
+test("a spawned e2e muninn counts no opening of the page map among the developer's own: WIKI_PAGE_MAP_LOG_DIR is set, absolute, and not under the home dir", () => {
+  const dir = e2eEnv().WIKI_PAGE_MAP_LOG_DIR ?? "";
+  expect(dir).not.toBe("");
+  expect(path.isAbsolute(dir)).toBe(true);
+  expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
+});
+
 test("no test asks a real model: the `claude` found here and by a spawned e2e muninn is a stand-in that fails, and the rest of PATH is kept", () => {
   for (const PATH of [process.env.PATH ?? "", e2eEnv().PATH ?? ""]) {
     const found = execFileSync("/bin/sh", ["-c", "command -v claude"], { env: { PATH }, encoding: "utf8" }).trim();
