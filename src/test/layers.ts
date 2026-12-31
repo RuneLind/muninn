@@ -45,6 +45,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/wiki/work-map/gh-check.ts", "wiki-core"],
   ["src/wiki/work-map/ids.ts", "wiki-core"],
   ["src/wiki/work-map/kind.ts", "wiki-core"],
+  ["src/wiki/work-map/page-map.ts", "wiki-core"],
   ["src/wiki/work-map/schema.ts", "wiki-core"],
 
   // The model-calling wiki agents (review 2026-11, F43): connector, Haiku or fenced one-shot

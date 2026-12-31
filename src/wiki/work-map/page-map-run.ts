@@ -42,10 +42,12 @@ export const mapPagesOf = (pages: readonly WikiPageMeta[]): Map<string, WikiPage
 /** The links between the pages of the map, as `placePages` reads them. */
 export const mapLinksOf = (outgoing: WikiIndex["outgoing"]): Map<string, string[]> => new Map([...outgoing].map(([from, to]) => [coverageKey(from), to.map(coverageKey)]));
 
-/** One page's vector; null when the page is gone or the model gave none. */
+/** One page's vector; null when the page is gone, or when the model gave none or one with NaN in it. Every vector comes in here. */
 export async function pageVector(root: string, page: WikiPageMeta, deps: Pick<PageMapDeps, "readText" | "embed">): Promise<number[] | null> {
   const text = await deps.readText(path.join(root, page.relPath));
-  return text === null ? null : deps.embed(mapWords({ title: page.title.normalize("NFC"), tags: page.tags }, text));
+  if (text === null) return null;
+  const v = await deps.embed(mapWords({ title: page.title.normalize("NFC"), tags: page.tags }, text));
+  return v?.every(Number.isFinite) ? v : null;
 }
 
 /**

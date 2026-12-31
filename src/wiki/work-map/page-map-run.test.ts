@@ -7,7 +7,7 @@ import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { isWikiWriteArtifact } from "../lockfile.ts";
 import { readFileState } from "./earlier.ts";
-import { startWorkMapLoop, stopWorkMapLoop, PAGE_MAP_TRIES_PER_DAY, WORK_MAP_TICK_MS, type WorkMapLoopDeps } from "./loop.ts";
+import { startWorkMapLoop, stopWorkMapLoop, PAGE_MAP_BOUND_MS, PAGE_MAP_TRIES_PER_DAY, WORK_MAP_TICK_MS, type WorkMapLoopDeps } from "./loop.ts";
 import { gardenMap, gardenVector, indexOf, pagesOf } from "./page-map-fixture.ts";
 import { PAGE_MAP_FILE, parsePageMap, serializePageMap } from "./page-map.ts";
 import type { MapPage } from "./page-map-place.ts";
@@ -174,6 +174,31 @@ describe("nothing is written", () => {
     expect(said("got no vector")).toHaveLength(1);
   });
 
+  test("a vector with a number that is none counts as no vector, for new pages and old", async () => {
+    for (const bad of [NaN, Infinity]) {
+      const broken = (is: RegExp) => async (t: string) => (is.test(t) ? [bad, 0, 0, 0] : gardenVector(t));
+      const g = await garden([...pagesOf(gardenMap()), NEW, { ...NEW, path: "sources/bread-05b.md", title: "bread 05b" }]);
+      expect(await g.run({ embed: broken(/03b/) })).toMatchObject({ outcome: "ok", placed: 1, noVector: 1, vectors: 25 });
+      const h = await garden();
+      expect(await h.run({ embed: broken(/^trees 09/) })).toMatchObject({ outcome: "ok", placed: 1, vectors: 24 });
+      const k = await garden();
+      const before = await k.read();
+      expect(await k.run({ embed: broken(/./) })).toEqual({ outcome: "failed", reason: "the embedding model gave no vectors" });
+      expect(await k.read()).toBe(before);
+    }
+  });
+
+  test("a stop while the file is read inside the lock: nothing is written, and no temporary file is left", async () => {
+    const g = await garden();
+    const before = await g.read();
+    const ac = new AbortController();
+    const readFile = async (abs: string) => (ac.abort(), readFileState(abs));
+    await g.run({ write: (o) => g.deps.write!({ ...o, readFile }) }, ac.signal);
+    expect(await g.read()).toBe(before);
+    expect(readdirSync(g.root).filter(isWikiWriteArtifact)).toEqual([]);
+    expect(g.commits).toEqual([]);
+  });
+
   test("the file does not parse, cannot be read or is missing: it stays as it was, also when that happens during the run", async () => {
     for (const text of ["{", "{}", serializePageMap(gardenMap()).replace('"version": 1', '"version": 2')]) {
       const g = await garden();
@@ -299,7 +324,7 @@ describe("in the loop", () => {
     }
   });
 
-  test("the placing throws or never ends: the theme map runs as before; three failures and no more that day", async () => {
+  test("the placing throws: the theme map runs as before; three failures and no more that day", async () => {
     await listen();
     let tries = 0;
     const h = clock("/w/garden", { wikis: ["garden"], run: async () => (tries++, Promise.reject(new Error("no model"))) });
@@ -307,20 +332,63 @@ describe("in the loop", () => {
     await h.advance(12 * HOUR);
     expect(tries).toBe(PAGE_MAP_TRIES_PER_DAY);
     expect(said("nothing was placed: no model")).toHaveLength(3);
-    const maps = h.maps.length;
+    expect(h.maps).toHaveLength(12);
     // The next day, but not before its hour.
     await h.advance(9 * HOUR);
     expect(tries).toBe(PAGE_MAP_TRIES_PER_DAY);
     await h.advance(3 * HOUR);
     expect(tries).toBeGreaterThan(PAGE_MAP_TRIES_PER_DAY);
-    await stopWorkMapLoop(10);
+  });
 
-    const stuck = clock("/w/garden", { wikis: ["garden"], run: () => (tries++, new Promise(() => {})) });
-    tries = 0;
-    startWorkMapLoop(config, { deps: stuck.deps });
-    await stuck.advance(12 * HOUR);
-    expect(stuck.maps).toHaveLength(maps);
-    expect(tries).toBe(1);
+  test("a placing that never ends is given up after its bound, said, and tried again at the next checks, three times that day", async () => {
+    await listen();
+    const signals: AbortSignal[] = [];
+    let bare = 0;
+    const h = clock("/w/garden", { wikis: ["garden", "bare"], run: (wiki, signal) => (wiki === "bare" ? (bare++, Promise.resolve(OK)) : (signals.push(signal), new Promise(() => {}))) });
+    startWorkMapLoop({ ...config, workMapWikis: ["garden", "bare"] }, { deps: h.deps });
+    const gaveUp = () => said("Page map of garden: nothing was placed: it was given up after 15 minutes");
+    await h.advance(WORK_MAP_TICK_MS + PAGE_MAP_BOUND_MS - 1);
+    expect([gaveUp().length, signals.map((s) => s.aborted), bare]).toEqual([0, [false], 0]);
+    await h.advance(1);
+    expect([gaveUp().length, signals.map((s) => s.aborted), bare]).toEqual([1, [true], 1]);
+    await h.advance(12 * HOUR);
+    expect(signals).toHaveLength(PAGE_MAP_TRIES_PER_DAY);
+    expect(gaveUp()).toHaveLength(PAGE_MAP_TRIES_PER_DAY);
+    expect(h.maps).toHaveLength(26);
+    await stopWorkMapLoop(10);
+    // A stop ends the wait: nothing is said about it afterwards.
+    records = [];
+    const stopped = clock("/w/garden", { wikis: ["garden"], run: () => new Promise(() => {}) });
+    startWorkMapLoop(config, { deps: stopped.deps });
+    await stopped.advance(WORK_MAP_TICK_MS);
+    await stopWorkMapLoop(10);
+    await stopped.advance(PAGE_MAP_BOUND_MS);
+    expect(gaveUp()).toEqual([]);
+  });
+
+  test("a run that was given up and wakes later writes nothing, at the model or inside the lock", async () => {
+    for (const where of ["model", "lock"]) {
+      const g = await garden();
+      const before = await g.read();
+      let wake = () => {};
+      let asleep = false;
+      const sleep = () => new Promise<void>((r) => ((asleep = true), (wake = r)));
+      let done: Promise<PageMapResult> | null = null;
+      const over: Partial<PageMapDeps> =
+        where === "model"
+          ? { embed: async (t) => (t.includes("03b") && (await sleep()), gardenVector(t)) }
+          : { write: (o) => g.deps.write!({ ...o, readFile: async (abs) => (await sleep(), readFileState(abs)) }) };
+      const h = clock(g.root, { wikis: ["garden"], run: (_w, signal) => (done ??= g.run(over, signal)) });
+      startWorkMapLoop(config, { deps: h.deps });
+      await h.advance(WORK_MAP_TICK_MS);
+      await until(() => asleep);
+      await h.advance(PAGE_MAP_BOUND_MS);
+      wake();
+      await done;
+      expect(await g.read()).toBe(before);
+      expect(g.commits).toEqual([]);
+      await stopWorkMapLoop(1_000);
+    }
   });
 
   test("once a day when it went well, after a failure at the next hourly check, and never for a wiki it does not name", async () => {

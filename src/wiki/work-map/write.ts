@@ -116,11 +116,12 @@ export function workMapTmpPath(wikiDir: string, prefix = WORK_MAP_TMP_PREFIX): s
 export const tmpPrefixOf = (base: string) =>
   base === WORK_MAP_FILE ? WORK_MAP_TMP_PREFIX : base === EFFORTS_FILE ? EFFORTS_TMP_PREFIX : base === THEME_STORIES_FILE ? THEME_STORIES_TMP_PREFIX : base === PAGE_MAP_FILE ? PAGE_MAP_TMP_PREFIX : WORK_MAP_EARLIER_TMP_PREFIX;
 
-/** Write the temp file, then rename it over `absPath`. */
-async function atomicWrite(absPath: string, content: string | Uint8Array): Promise<void> {
+/** Write the temp file, then rename it over `absPath`; not when `proceed` says no by then. */
+async function atomicWrite(absPath: string, content: string | Uint8Array, proceed?: () => boolean): Promise<void> {
   const tmp = workMapTmpPath(path.dirname(absPath), tmpPrefixOf(path.basename(absPath)));
   try {
     await writeFile(tmp, content);
+    if (proceed && !proceed()) throw new Error("the run was stopped");
     await rename(tmp, absPath);
   } catch (err) {
     await unlink(tmp).catch(() => {});
@@ -396,7 +397,8 @@ export async function writeThemeStoriesFile(
  * Change `.page-map.json`. `change` gets the map as it is inside the lock, or
  * null when there is none, and throws to refuse. One that is there and does not
  * read refuses the write: the drawing has no other source than git. No change
- * writes nothing, but the commit still runs, as for the stories.
+ * writes nothing, but the commit still runs, as for the stories. `proceed` is
+ * asked once more right before the rename: a run that was given up may wake here.
  */
 export async function writePageMapFile(opts: WikiFileWriteOptions & { change: (map: PageMap | null) => PageMap }): Promise<WorkMapWriteOutcome> {
   return underWriteLock(opts, PAGE_MAP_FILE, async () => {
@@ -407,7 +409,7 @@ export async function writePageMapFile(opts: WikiFileWriteOptions & { change: (m
     if (current.kind === "text" && !stored) throw new Error("the stored map does not parse");
     const bytes = serializePageMap(opts.change(stored));
     if (stored && bytes === serializePageMap(stored)) return { outcome: { outcome: "noop" }, commit: [PAGE_MAP_FILE], commitUnchanged: true };
-    await (opts.writeFile ?? atomicWrite)(abs, bytes);
+    await (opts.writeFile ? opts.writeFile(abs, bytes) : atomicWrite(abs, bytes, opts.proceed));
     return { outcome: { outcome: "written" }, commit: [PAGE_MAP_FILE] };
   });
 }

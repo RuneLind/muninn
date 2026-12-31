@@ -94,6 +94,7 @@ describe("a trace's commands against the mentions payload (wiki in a subdirector
     await put("wiki/a.md", "MEL-1 open.\nMEL-1_notes stay.\nSee MEL-10 only.\n");
     await put("wiki/b.md", "Not XMEL-1 nor MEL-1\u00e5.\n");
     await put("wiki/d.md", "Case R.1 here.\nNot Rx1.\n");
+    await put("wiki/.page-map.json", '{"title":"MEL-1 and R.1"}\n');
     await put("wiki/blob.bin", new Uint8Array([0, 1, 2, ...new TextEncoder().encode(" MEL-1 "), 0, 3]));
     commit("base");
     await put("top.md", "MEL-1 outside the wiki.\n");
@@ -109,6 +110,8 @@ describe("a trace's commands against the mentions payload (wiki in a subdirector
     commit("non-ASCII letter before MEL-1");
     await put("wiki/e.md", "see MEL-1/MEL-1 x\n");
     commit("two copies one character apart");
+    await put("wiki/.page-map.json", '{"title":"MEL-1, once MEL-1"}\n');
+    commit("a night on the page map");
   });
 
   const run = (key: string, wholeKey: boolean) => {
