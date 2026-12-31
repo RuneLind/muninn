@@ -727,41 +727,62 @@ function oneLetterApart(a: string, b: string): boolean {
   return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
 }
 
+/** Runs of letters and digits: what a typed word and a title are compared by. */
+const WORD_RUN = /[\p{L}\p{M}\p{N}]+/gu;
+
 /**
- * For a query with no rows: the same query with each word that is found in no
- * page replaced by the word one letter away in a title or a file name, or null. An OFFER the
- * reader takes, never applied by `rankFind`: Everywhere ranks one wiki at a
- * time, and a right word that only another wiki holds would be "corrected".
+ * For a query with no rows: the same query with each unknown word replaced by
+ * the word one letter away in a title or a file name, or null. Looked up: runs
+ * of `FIND_OFFER_MIN` letters or more, no digit, the first letter kept, among
+ * the pages the query's own filters leave. An OFFER the reader takes, never
+ * applied by `rankFind`: Everywhere ranks one wiki at a time, and a right word
+ * that only another wiki holds would be "corrected". Walks the list a fixed
+ * number of times, since a long question with no rows comes here at each pause.
  */
 export function findOffer(pages: readonly WikiListing[], raw: string, now: number): { words: string; query: string } | null {
-  const lost = (tok: string): boolean => {
-    const t = classifyToken(tok);
-    if (t.kind !== "word" || t.raw !== tok || /\d/.test(tok) || foldText(tok).length < FIND_OFFER_MIN) return false;
-    return !rankFind(pages, tok, { now, limit: 1 }).rows.length;
-  };
   const tokens = tokenize(raw);
-  const missing = new Set(tokens.filter(lost));
-  if (!missing.size) return null;
+  const lost = new Set<string>();
+  for (const tok of tokens) {
+    if (classifyToken(tok).kind !== "word") continue;
+    for (const run of tok.match(WORD_RUN) ?? []) {
+      const w = foldText(run);
+      if (w.length >= FIND_OFFER_MIN && !/\d/.test(w)) lost.add(w);
+    }
+  }
+  if (!lost.size) return null;
+  const filters = tokens.filter(isFindFilterToken).join(" ");
+  const pool = filters
+    ? rankFind(pages, filters, { now, limit: Infinity }).rows.map((r) => r.page)
+    : pages.filter((p) => inFindPool(p, false));
   // Folded word → its spelling and how many pages have it in the title or the file name.
   const known = new Map<string, { word: string; n: number }>();
-  for (const p of pages) {
-    if (!inFindPool(p, false)) continue;
-    for (const [key, word] of new Map(`${fileNameOf(p.relPath)} ${displayTitleOf(p)}`.split(/[^\p{L}\p{M}\p{N}]+/u).map((w) => [foldText(w), w]))) {
+  const labels = seriesLabels(pages);
+  for (const p of pool) {
+    for (const w of textScore(p, [...lost], labels).hit) lost.delete(w);
+    if (!lost.size) return null;
+    for (const [key, word] of new Map((`${fileNameOf(p.relPath)} ${displayTitleOf(p)}`.match(WORD_RUN) ?? []).map((w) => [foldText(w), w]))) {
       const seen = known.get(key);
       if (seen) seen.n++;
       else known.set(key, { word, n: 1 });
     }
   }
-  const words: string[] = [];
-  const next = tokens.map((tok) => {
-    if (!missing.has(tok)) return tok;
-    const w = foldText(tok);
+  const fixed = new Map<string, string>();
+  for (const w of lost) {
     let best: { word: string; n: number } | undefined;
     for (const [key, k] of known) if (key[0] === w[0] && oneLetterApart(w, key) && (!best || k.n > best.n)) best = k;
-    if (!best) return tok;
-    words.push(best.word);
-    return best.word;
-  });
-  const query = next.join(" ");
+    if (best) fixed.set(w, best.word);
+  }
+  const words: string[] = [];
+  const query = tokens
+    .map((tok) => {
+      if (classifyToken(tok).kind !== "word") return tok;
+      const next = tok.replace(WORD_RUN, (run) => fixed.get(foldText(run)) ?? run);
+      if (next === tok) return tok;
+      // `tamagochi?`: the ranking reads the mark as part of the word.
+      const bare = next.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
+      words.push(bare);
+      return bare;
+    })
+    .join(" ");
   return words.length && rankFind(pages, query, { now, limit: 1 }).rows.length ? { words: words.join(" "), query } : null;
 }

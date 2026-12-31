@@ -188,6 +188,44 @@ describe("findOffer: a word one letter away, when nothing is found", () => {
     expect(offer("rollut", [...pages, named])).toEqual({ words: "rollout", query: "rollout" });
   });
 
+  test("the list is walked a fixed number of times, however many words are unknown", () => {
+    const words = Array.from({ length: 30 }, (_, i) => `unknown${String.fromCharCode(97 + i % 26)}${"x".repeat(i)}`);
+    const reads = (q: string) => {
+      let n = 0;
+      const p = pg("a.md", { title: "Harbour" });
+      Object.defineProperty(p, "tags", { get: () => (n++, []) });
+      expect(findOffer([p], q, NOW)).toBeNull();
+      return n;
+    };
+    expect(reads(words[0]!)).toBeGreaterThan(0);
+    expect(reads(words.join(" "))).toBe(reads(words[0]!));
+  });
+
+  test("one wrong letter inside a name with hyphens, or beside a comma or a question mark", () => {
+    const named = [...pages, pg("plans/2026-10-01-harbour-team-rollout.mdx", { title: "Everyone gets it" })];
+    expect(offer("team-rollot", named)).toEqual({ words: "team-rollout", query: "team-rollout" });
+    expect(offer("harbour-team-rolout", named)?.query).toBe("harbour-team-rollout");
+    for (const q of ["tamagochi,", "tamagochi?", "(tamagochi)"]) expect([q, offer(q)?.query]).toEqual([q, "Tamagotchi"]);
+  });
+
+  test("the word comes from the pages the filters keep: another type's commoner word, and a retired page", () => {
+    const mixed = [
+      ...pages,
+      pg("f.md", { title: "Stone garden", type: "blog" }),
+      pg("h.md", { title: "Stony path" }),
+      pg("g.md", { title: "Zeppelins", culled: true }),
+    ];
+    expect(offer("stona type:blog", mixed)).toEqual({ words: "Stone", query: "Stone type:blog" });
+    expect(offer("zepelins is:retired", mixed)?.query).toBe("Zeppelins is:retired");
+    expect(offer("zepelins", mixed)).toBeNull();
+  });
+
+  test("a word of three letters gets no offer, one of four does", () => {
+    const short = [pg("a.md", { title: "Cat" }), pg("b.md", { title: "Boat" })];
+    expect(offer("cbt", short)).toBeNull();
+    expect(offer("bost", short)?.query).toBe("Boat");
+  });
+
   test("the word most pages have wins", () => {
     expect(offer("stona")?.words).toBe("Stony");
   });
