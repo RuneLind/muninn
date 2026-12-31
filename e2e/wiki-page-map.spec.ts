@@ -321,14 +321,18 @@ test.describe("on a phone", () => {
 
 test("an opening is counted once, and a tester's not, also when the tester has been away", async ({ browser }) => {
   const lines = async () => (await readFile(path.join(harbour.logDir, "opened.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { wiki: string }).wiki);
-  /** A tab, as a person's or as a driven browser's, and what it sends. */
-  const tab = async (driven: boolean) => {
+  /** A tab as a person's, or as that of a browser that says one of the two signs of a program, and what it sends. */
+  const tab = async (sign?: "webdriver" | "Headless") => {
     const context = await browser.newContext(), page = await context.newPage(), sent: string[] = [];
-    if (!driven) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false }));
+    const ua = (await page.evaluate(() => navigator.userAgent)).replace("Headless", sign === "Headless" ? "Headless" : "");
+    await page.addInitScript(([ua, driven]) => {
+      Object.defineProperty(Navigator.prototype, "userAgent", { get: () => ua });
+      Object.defineProperty(Navigator.prototype, "webdriver", { get: () => driven });
+    }, [ua, sign === "webdriver"] as const);
     page.on("request", (r) => { if (r.url().endsWith("/page-map/opened")) sent.push(r.postData() ?? ""); });
     return { page, sent, end: () => context.close() };
   };
-  const person = await tab(false), counted = person.page.waitForResponse((r) => r.url().endsWith("/page-map/opened"));
+  const person = await tab(), counted = person.page.waitForResponse((r) => r.url().endsWith("/page-map/opened"));
   await open(person.page);
   expect((await counted).status()).toBe(204);
   await person.page.locator('[data-tab="areas"]').click();
@@ -338,7 +342,7 @@ test("an opening is counted once, and a tester's not, also when the tester has b
   expect(await lines()).toEqual(["harbour"]);
   await person.end();
 
-  const tester = await tab(false);
+  const tester = await tab();
   await open(tester.page, `${MAP}&count=off`);
   await tester.page.goto(`${BASE}/plans`);
   await tester.page.locator(".nav-more > summary").click();
@@ -346,12 +350,15 @@ test("an opening is counted once, and a tester's not, also when the tester has b
   await expect(tester.page).toHaveURL(/\/wiki\/map(?!.*count)/);
   await drawn(tester.page);
   await tester.page.waitForTimeout(300);
-  const driven = await tab(true);
-  await open(driven.page);
-  await driven.page.waitForTimeout(300);
-  expect([tester.sent, driven.sent, await lines()]).toEqual([[], [], ["harbour"]]);
+  for (const sign of ["webdriver", "Headless"] as const) {
+    const driven = await tab(sign);
+    await open(driven.page);
+    await driven.page.waitForTimeout(300);
+    expect([sign, driven.sent]).toEqual([sign, []]);
+    await driven.end();
+  }
+  expect([tester.sent, await lines()]).toEqual([[], ["harbour"]]);
   await tester.end();
-  await driven.end();
 });
 
 test("the menu, the find box and the wiki's start view lead to the map where the wiki has one, and only there", async ({ page }) => {
