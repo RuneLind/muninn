@@ -26,6 +26,7 @@
 /chat | user-zone |
 /favicon.svg | open |
 /marked.min.js | open |    # the markdown renderer, ?v=<installed version>
+/find-box.js | admin-zone |    # the find box; role `user` gets neither its button nor its key
 /theme-lab.js | open |    # the theme lab, loaded by every page's stub only when opened
 
 ## the chat sub-app — one prefix, one carve-out

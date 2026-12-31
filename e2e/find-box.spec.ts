@@ -1,0 +1,706 @@
+/**
+ * The FIND BOX on every page but the reader (`find-box.ts`, `find-box-browser.ts`, `GET /api/wiki/find-names`).
+ *
+ * What the unit tests cannot reach, and the reason this file exists:
+ *
+ *  1. **The first letters.** The box is drawn before its code has come, so letters typed at once land in it and not in the
+ *     chat's message, and an Enter pressed that early still opens the right page.
+ *  2. **Keys pressed while the server is asked.** Enter opens the top row for what is typed, never for the letters before.
+ *  3. **The page around it.** The box opens on every page with the header, keeps the page's own keys out, stays shut while
+ *     a window lies above it, gives the focus back, and is gone when Back brings the page out of the browser's memory.
+ *  4. **Lists that lack a page.** A page written from outside muninn comes when the wikis are read again.
+ *  5. **The reader keeps its own.** There the button opens the reader's palette, and `find-names` is never asked.
+ *
+ * Fixture: two temp wikis through `WIKI_EXTRA`, one bot without a wiki, huginn and claude-usage at closed ports, and the
+ * query log in a folder of its own. No model calls; nothing leaves the process.
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import postgres from "postgres";
+import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
+import { FIND_AGAIN_FIRST_MS, FIND_AGAIN_MAX, FIND_AGAIN_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
+import type { FindNamesResponse } from "../src/dashboard/views/components/wiki-find.ts";
+import { e2eEnv } from "./e2e-env.ts";
+import { e2ePort } from "./ports.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { SETTLED_CREATED_LINE, settleWikiMtimes } from "./settled-wiki.ts";
+
+const PORT = e2ePort("find-box");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const NAMES = "**/api/wiki/find-names?*";
+const md = (title: string, ...fm: string[]) => ["---", `title: ${title}`, SETTLED_CREATED_LINE, ...fm, "---", "", "x", ""].join("\n");
+/** «harbour» stands in both, at the same path: only the wiki tells the two apart. */
+const WIKIS: Record<string, [string, string][]> = {
+  "box-north": [["plans/harbour.mdx", md("Harbour plan of the north")], ["plans/2026-01-02-old-lantern.mdx", md("A light at night")], ["index.md", md("North")]],
+  "box-south": [["plans/harbour.mdx", md("Harbour plan of the south")], ["plans/orchard.mdx", md("Orchard count")], ["plans/meadow.mdx", md("Meadow notes")]],
+};
+const roots: Record<string, string> = {};
+const temp: string[] = [];
+const BOT = "e2e-box-bot", USER = "e2e-box-user";
+let logDir = "";
+let chat = "";
+let server: ChildProcess | undefined;
+let sql: ReturnType<typeof postgres> | undefined;
+async function clean(): Promise<void> {
+  await sql!`DELETE FROM threads WHERE user_id = ${USER}`;
+  await sql!`DELETE FROM users WHERE id = ${USER}`;
+}
+
+test.beforeAll(async () => {
+  sql = postgres(TEST_DB, { max: 2 });
+  const dir = async (name: string) => { const d = await mkdtemp(path.join(tmpdir(), `muninn-e2e-box-${name}-`)); temp.push(d); return d; };
+  for (const [name, pages] of Object.entries(WIKIS)) {
+    const root = (roots[name] = await dir(name));
+    for (const [rel, body] of pages) {
+      await mkdir(path.join(root, path.dirname(rel)), { recursive: true });
+      await writeFile(path.join(root, rel), body, "utf8");
+    }
+    await settleWikiMtimes(root);
+  }
+  const bots = await dir("bots");
+  await mkdir(path.join(bots, BOT));
+  await writeFile(path.join(bots, BOT, "CLAUDE.md"), "# throwaway e2e bot, no wiki\n", "utf8");
+  logDir = await dir("log");
+  server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env, ...e2eEnv(),
+      DATABASE_URL: TEST_DB, DASHBOARD_PORT: String(PORT), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false",
+      WIKI_EXTRA: Object.entries(roots).map(([n, r]) => `${n}=${r}`).join(","),
+      WIKI_FIND_LOG_DIR: logDir, MUNINN_BOTS_DIR: bots,
+      KNOWLEDGE_API_URL: `http://127.0.0.1:${e2ePort("find-box/dead-huginn")}`, CLAUDE_USAGE_URL: `http://127.0.0.1:${e2ePort("find-box/dead-ledger")}`,
+    },
+    stdio: "ignore",
+  });
+  // The message field is locked until a conversation is open.
+  await clean();
+  await sql!`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'Box', 'Box', 'web')`;
+  const [thread] = await sql!<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, 'main') RETURNING id`;
+  chat = `/chat?bot=${BOT}&user=${USER}&thread=${thread!.id}`;
+  await expect(async () => {
+    const res = await fetch(`${BASE}/api/wiki/find-names?q=harbour&again=1`);
+    const body = (await res.json()) as FindNamesResponse;
+    expect(body.lists.loading).toEqual([]);
+    expect(body.groups).toHaveLength(2);
+  }).toPass({ timeout: 25_000 });
+});
+
+test.afterAll(async () => {
+  server?.kill("SIGTERM");
+  if (sql) await clean();
+  await sql?.end();
+  await Promise.all(temp.map((d) => rm(d, { recursive: true, force: true })));
+});
+
+const box = (page: Page) => page.locator("#wikiFind");
+const field = (page: Page) => page.locator("#wikiFindInput");
+const rows = (page: Page) => page.locator("#wikiFindList .wiki-find-row");
+const names = (page: Page) => page.locator(".wiki-find-names .wiki-find-row");
+const title = (page: Page) => page.locator(".wiki-article-head h1");
+const press = (page: Page) => page.keyboard.press("ControlOrMeta+k");
+/** A page with nothing from another server: Chat has fonts and more that a test must not wait for. */
+async function open(page: Page, where: string, lastWiki = ""): Promise<void> {
+  await page.route((url) => url.hostname !== "127.0.0.1", (r) => r.abort());
+  if (lastWiki) await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [LAST_WIKI_KEY, lastWiki]);
+  await page.goto(BASE + where);
+}
+const logged = async () => (await readFile(path.join(logDir, "queries.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+/** Every page with the header but the reader. Not `/benchmark`: it reads a table `db/init.sql` does not make. */
+const PAGES = ["/", "/chat", "/summaries", "/search/slides", "/research", "/search", "/plans", "/agents", "/traces", "/logs", "/usage",
+  "/wiki/gardener", "/wiki/issues", "/summaries/discover", "/graph", "/answer-checks", "/models", "/indexing", "/summaries/prompts", "/jira", "/serena", "/mcp-debug"];
+
+for (let at = 0; at < PAGES.length; at += 8) {
+  const some = PAGES.slice(at, at + 8);
+  test(`the key and the button open it, and the page's own keys stay out: ${some.join(" ")}`, async ({ context }) => {
+    const bad = await Promise.all(some.map(async (where) => {
+      const page = await context.newPage(), errors: string[] = [];
+      // A page may say that huginn, which is not there, did not answer.
+      page.on("pageerror", (e) => { if (!/^HTTP 5\d\d$/.test(e.message)) errors.push(e.message); });
+      await open(page, where);
+      const before = errors.length;
+      await press(page);
+      await expect(field(page), where).toBeFocused();
+      // ⇧M hides the header, `t` changes the theme and `f` fills the screen.
+      const state = () => page.evaluate(() => [document.documentElement.className, document.documentElement.dataset.theme, !!document.fullscreenElement].join());
+      const was = await state();
+      await page.keyboard.type("Mtf");
+      await expect(field(page), where).toHaveValue("Mtf");
+      expect([where, await state()]).toEqual([where, was]);
+      await field(page).fill("harbour");
+      await expect(names(page), where).toHaveCount(2);
+      await page.keyboard.press("Escape");
+      await expect(box(page), where).toHaveCount(0);
+      await page.locator("#navFind").click();
+      await expect(field(page), where).toBeFocused();
+      await press(page);
+      await expect(box(page), where).toHaveCount(0);
+      const out = errors.slice(before).map((e) => `${where}: ${e}`);
+      await page.close();
+      return out;
+    }));
+    expect(bad.flat()).toEqual([]);
+  });
+}
+
+test("on Chat, with the box's code held back, every letter lands in the box, and Enter opens the page once it has come", async ({ page }) => {
+  await open(page, chat);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/find-box.js", async (r) => { await held; await r.continue(); });
+  await page.locator("#chatInput").fill("half a message ");
+  await page.locator("#chatInput").focus();
+  await press(page);
+  await page.keyboard.type("orchard");
+  await expect(field(page)).toHaveValue("orchard");
+  await expect(page.locator("#chatInput")).toHaveValue("half a message ");
+  // The empty box is whole: the ground covers the page, and the field lies on top.
+  expect(await page.evaluate(() => {
+    const s = document.getElementById("wikiFindScrim")!, f = document.getElementById("wikiFindInput")!.getBoundingClientRect();
+    return [getComputedStyle(s).position, document.elementFromPoint(f.left + 40, f.top + f.height / 2)?.id, f.width > 300];
+  })).toEqual(["fixed", "wikiFindInput", true]);
+  await page.keyboard.press("Enter");
+  release();
+  await expect(title(page)).toHaveText("Orchard count");
+});
+
+test("Escape before the code has come gives the focus and the text back, and the box does not come up afterwards", async ({ page }) => {
+  await open(page, chat);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/find-box.js", async (r) => { await held; await r.continue(); });
+  await page.locator("#chatInput").fill("half a message");
+  await press(page);
+  await page.keyboard.type("orc");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#chatInput")).toBeFocused();
+  await expect(page.locator("#chatInput")).toHaveValue("half a message");
+  release();
+  await expect.poll(() => page.evaluate(() => !!window.__find?.code)).toBe(true);
+  await expect(box(page)).toHaveCount(0);
+  await press(page);
+  await expect(field(page)).toHaveValue("");
+});
+
+/** A key of a composition: Safari says 229 and no `isComposing`. */
+const composed = (page: Page, key: string) => page.evaluate((key) => {
+  const n = document.getElementById("wikiFindInput")!;
+  n.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true }));
+  n.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode: 229, bubbles: true, cancelable: true } as KeyboardEventInit));
+}, key);
+
+test("before the code has come: one more letter takes an Enter back, and a composition's Enter and Escape are not the box's", async ({ page }) => {
+  await open(page, "/traces");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/find-box.js", async (r) => { await held; await r.continue(); });
+  await press(page);
+  await page.keyboard.type("orc");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("h");
+  await composed(page, "Enter");
+  await composed(page, "Escape");
+  await expect(field(page)).toHaveValue("orch");
+  release();
+  await expect(names(page)).toHaveCount(1);
+  // The box's own half of the same.
+  await composed(page, "Enter");
+  await composed(page, "Escape");
+  await expect(names(page)).toHaveCount(1);
+  expect(page.url()).toBe(`${BASE}/traces`);
+});
+
+test("code that does not come: the box says so, a key comes to muninn's own pages, and Enter tries again with what is typed", async ({ page }) => {
+  await open(page, "/traces");
+  await page.route("**/find-box.js", (r) => r.abort());
+  await press(page);
+  await expect(page.locator("#wikiFindList")).toContainText("did not come");
+  const link = page.locator("#wikiFindList a");
+  await expect(link.filter({ hasText: "Slides" })).toHaveAttribute("href", "/search/slides");
+  // Tab goes round inside the box.
+  await page.keyboard.press("Tab");
+  await expect(link.first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(link.last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type("orchard");
+  await page.unroute("**/find-box.js");
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toHaveText("Orchard count");
+});
+
+test("trying again without luck leaves the focus on the link it was on, and Escape closes the box", async ({ page }) => {
+  await open(page, "/traces");
+  let tries = 0, drop = () => {};
+  await page.route("**/find-box.js", async (r) => { if (tries++) await new Promise<void>((go) => (drop = go)); await r.abort(); });
+  await press(page);
+  const link = page.locator("#wikiFindList a").first();
+  await expect(link).toBeVisible();
+  await page.keyboard.type("orchard");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => tries).toBe(2);
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/find-box.js"));
+  drop();
+  await failed;
+  await page.waitForTimeout(100);
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+});
+
+for (const how of ["a key", "a click"]) {
+  test(`the Enter that tries again is off when one goes to a link with ${how} instead`, async ({ page }) => {
+    await open(page, "/traces");
+    let tries = 0, come = () => {}, slides = 0;
+    await page.route("**/find-box.js", async (r) => { if (!tries++) return r.abort(); await new Promise<void>((go) => (come = go)); await r.continue().catch(() => {}); });
+    // The page the link goes to is slow: the box's code comes first.
+    await page.route("**/search/slides", async (r) => { slides++; await new Promise((go) => setTimeout(go, 1500)); await r.continue(); });
+    await press(page);
+    const link = page.locator("#wikiFindList a", { hasText: "Slides" });
+    await expect(link).toBeVisible();
+    await page.keyboard.type("orchard");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => tries).toBe(2);
+    if (how === "a key") { await link.focus(); await page.keyboard.press("Enter"); }
+    // Safari gives a link no focus at a click.
+    else await link.evaluate((n: HTMLElement) => { n.addEventListener("mousedown", (e) => e.preventDefault()); const r = n.getBoundingClientRect(); return [r.left + 5, r.top + 5]; }).then(([x, y]) => page.mouse.click(x!, y!));
+    await expect.poll(() => slides).toBe(1);
+    come();
+    await expect(page).toHaveURL(`${BASE}/search/slides`);
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(`${BASE}/search/slides`);
+  });
+}
+
+test("the Enter that tries again is off when Tab has moved on to a link", async ({ page }) => {
+  await open(page, "/traces");
+  let tries = 0, come = () => {};
+  await page.route("**/find-box.js", async (r) => { if (!tries++) return r.abort(); await new Promise<void>((go) => (come = go)); await r.continue(); });
+  await press(page);
+  await expect(page.locator("#wikiFindList a").first()).toBeVisible();
+  await page.keyboard.type("orchard");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => tries).toBe(2);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#wikiFindList a").first()).toBeFocused();
+  come();
+  await expect(names(page)).toHaveCount(1);
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(`${BASE}/traces`);
+});
+
+test("an Enter that waits is taken back by a letter, also when that letter goes again, and by Escape", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const { letGo, asked } = await holdNames(page);
+  await field(page).fill("orchard");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("s");
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => asked.length).toBeGreaterThan(1);
+  await expect.poll(() => asked.at(-1)).toBe("orchard");
+  letGo();
+  await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(1);
+  expect(page.url()).toBe(`${BASE}/traces`);
+  await field(page).fill("meadow");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => asked.at(-1)).toBe("meadow");
+  await page.keyboard.press("Escape");
+  letGo();
+  await expect(box(page)).toHaveCount(0);
+  await press(page);
+  await expect(field(page)).toHaveValue("");
+  expect(page.url()).toBe(`${BASE}/traces`);
+});
+
+/** Holds back each answer about names until `letGo`. */
+async function holdNames(page: Page) {
+  const waiting: (() => void)[] = [], asked: string[] = [];
+  await page.route(NAMES, async (r) => {
+    asked.push(new URL(r.request().url()).searchParams.get("q")!);
+    await new Promise<void>((go) => waiting.push(go));
+    await r.continue().catch(() => {});
+  });
+  return { asked, letGo: () => waiting.splice(0).forEach((go) => go()) };
+}
+
+test("Enter before the answer opens the top row for what is typed; one more letter or Escape takes it back", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveCount(2);
+  const { letGo, asked } = await holdNames(page);
+  // The rows of the letters before are still there, and none is chosen.
+  await field(page).fill("meadow");
+  await expect(page.locator(".wiki-find-names.waiting .wiki-find-row")).toHaveCount(2);
+  await expect(page.locator(".wiki-find-row.active")).toHaveCount(0);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("s");
+  await expect.poll(() => asked.at(-1)).toBe("meadows");
+  letGo();
+  await expect(page.locator(".wiki-find-names")).toContainText("No ");
+  expect(page.url()).toBe(`${BASE}/traces`);
+  await field(page).fill("orchard");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => asked.at(-1)).toBe("orchard");
+  expect(page.context().pages()).toHaveLength(1);
+  letGo();
+  await expect(title(page)).toHaveText("Orchard count");
+});
+
+test("no answer: the box says so, an Enter is dropped, and muninn's own pages are still found", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await page.route("**/api/wiki/find-*", (r) => r.abort());
+  await field(page).fill("orchard");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer");
+  expect(page.url()).toBe(`${BASE}/traces`);
+  await field(page).fill("slid");
+  await expect(rows(page)).toHaveText([/Slides/]);
+  await page.unroute("**/api/wiki/find-*");
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+});
+
+test("one of muninn's own pages opens at once, also by its Norwegian name, and is logged with the page the box was on", async ({ page }) => {
+  await open(page, "/chat", "box-south");
+  const { asked } = await holdNames(page);
+  await press(page);
+  // Before the code has come, what is typed is asked for as the box is handed over.
+  await expect.poll(() => page.evaluate(() => !!window.__find?.code)).toBe(true);
+  await field(page).fill("lysb");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${BASE}/search/slides`);
+  expect(asked.filter(Boolean)).toEqual([]);
+  await page.unroute(NAMES);
+  // One letter is enough for a log line when something was opened. «Wiki» goes to the wiki opened last.
+  await press(page);
+  await field(page).fill("w");
+  await expect(rows(page).first()).toContainText("Wiki");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/wiki\?wiki=box-south/);
+  await expect.poll(async () => (await logged()).slice(-2).map((l) => [l.page, l.wiki, l.q, l.opened])).toEqual([
+    ["/chat", "box-south", "lysb", { section: "page", href: "/search/slides", rank: 0 }],
+    ["/search/slides", "box-south", "w", { section: "page", href: "/wiki", rank: 0 }],
+  ]);
+});
+
+test("the wiki opened last comes first, each row says its wiki, and the right one of two at one path opens", async ({ page }) => {
+  for (const [last, other] of [["box-south", "box-north"], ["box-north", "box-south"]] as const) {
+    await open(page, "/graph");
+    await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [LAST_WIKI_KEY, last]);
+    await press(page);
+    await field(page).fill("harbour");
+    await expect(names(page).locator(".wiki-find-wiki")).toHaveText([last, other]);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(title(page)).toHaveText(`Harbour plan of the ${other.slice(4)}`);
+    const line = (await logged()).at(-1)!;
+    expect([line.page, line.wiki, line.opened]).toEqual(["/graph", last, { section: "local", wiki: other, relPath: "plans/harbour.mdx", rank: 1 }]);
+  }
+});
+
+test("a page written from outside is not in the lists until the wikis are read again, and then comes without another letter", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindLists")).toHaveText(/^Lists from \d\d:\d\d$/);
+  await writeFile(path.join(roots["box-south"]!, "plans/quarry.mdx"), md("Quarry survey"), "utf8");
+  await field(page).fill("quarry");
+  await expect(page.locator(".wiki-find-names")).toContainText("No ");
+  await page.locator("#wikiFindRead").click();
+  await expect(page.locator("#wikiFindLists")).toContainText("reading them again");
+  await expect(names(page)).toHaveText([/Quarry survey/], { timeout: 10_000 });
+  await expect(page.locator("#wikiFindLists")).not.toContainText("reading");
+});
+
+test("while the server reads the wikis the box asks again by itself, keeps the chosen row, and stops after five", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "/traces");
+  const asked: string[] = [];
+  let first = true;
+  await page.route(NAMES, async (r) => {
+    const u = new URL(r.request().url());
+    if (u.searchParams.get("q")) asked.push(u.searchParams.has("again") ? "again" : "typed");
+    const res = await r.fetch(), body = (await res.json()) as FindNamesResponse;
+    body.lists = { ...body.lists, reading: true };
+    // One row less at first: the one that comes later stands above the chosen one.
+    if (first && u.searchParams.get("q")) body.groups = body.groups.slice(1);
+    await r.fulfill({ json: body });
+  });
+  await press(page);
+  await page.clock.runFor(500);
+  await field(page).fill("harbour");
+  await page.clock.runFor(200);
+  await expect(names(page)).toHaveCount(1);
+  const chosen = await page.locator(".wiki-find-row.active .wiki-find-wiki").textContent();
+  first = false;
+  await page.clock.runFor(FIND_AGAIN_FIRST_MS + 100);
+  await expect(names(page)).toHaveCount(2);
+  await expect(page.locator(".wiki-find-row.active .wiki-find-wiki")).toHaveText(chosen!);
+  for (let i = 0; i < 8; i++) {
+    const n = asked.length;
+    await page.clock.runFor(FIND_AGAIN_MS + 100);
+    await page.waitForTimeout(80);
+    if (asked.length === n && i > 5) break;
+  }
+  expect(asked).toEqual(["typed", ...Array(FIND_AGAIN_MAX).fill("again")]);
+});
+
+const inBox = (page: Page) => page.evaluate(() => { const n = document.activeElement!; return n.closest("#wikiFind") ? n.getAttribute("data-find-chip") ?? n.getAttribute("data-relpath") ?? n.id : n.tagName; });
+
+test("rows that come by themselves leave the focus on the filter it was on, and in the field when that is gone", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "/traces");
+  let chips = ["a", "b", "c"].map((n) => ({ token: `series:${n}`, label: n, count: 2 }));
+  await page.route(NAMES, async (r) => {
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, chips, lists: { ...body.lists, reading: true } } });
+  });
+  const again = async (ms: number) => { const answer = page.waitForResponse(/again=1/); await page.clock.runFor(ms); await answer; };
+  await press(page);
+  await field(page).fill("harbour");
+  await page.clock.runFor(200);
+  await page.locator('[data-find-chip="series:b"]').focus();
+  chips = chips.slice(1);
+  await again(FIND_AGAIN_FIRST_MS + 100);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(2);
+  expect(await inBox(page)).toBe("series:b");
+  chips = chips.slice(1);
+  await again(FIND_AGAIN_MS + 100);
+  await expect(page.locator("[data-find-chip]")).toHaveCount(1);
+  expect(await inBox(page)).toBe("wikiFindInput");
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+});
+
+test("the answer comes while a row for the letters before has the focus: the row keeps it, or the field gets it", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveCount(2);
+  const { letGo, asked } = await holdNames(page);
+  for (const [text, count, at] of [["harbou", 2, "plans/harbour.mdx"], ["orchard", 1, "wikiFindInput"]] as const) {
+    await field(page).fill(text);
+    await names(page).first().focus();
+    await expect.poll(() => asked.at(-1)).toBe(text);
+    letGo();
+    await expect(page.locator(".wiki-find-names:not(.waiting) .wiki-find-row")).toHaveCount(count);
+    expect([text, await inBox(page)]).toEqual([text, at]);
+  }
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+});
+
+test("after a click on «Read them again» one can go on typing", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orc");
+  await expect(names(page)).toHaveCount(1);
+  await page.locator("#wikiFindRead").click();
+  await page.keyboard.type("h");
+  await expect(field(page)).toHaveValue("orch");
+});
+
+test("Enter twice on «Read them again» reads twice and opens nothing, and the focus stays there when the rows come", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  const answers: string[] = [];
+  page.on("response", (r) => { if (/read=1/.test(r.url())) answers.push(r.url()); });
+  await page.locator("#wikiFindRead").focus();
+  for (const n of [1, 2]) {
+    await page.keyboard.press("Enter");
+    await expect.poll(() => answers.length).toBe(n);
+  }
+  await expect(names(page)).toHaveCount(1);
+  expect([page.url(), await inBox(page)]).toEqual([`${BASE}/traces`, "wikiFindRead"]);
+});
+
+test("the words that muninn does not answer stay while it does not, and are not said for a search that failed", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "/traces");
+  let up = true;
+  await page.route(NAMES, async (r) => {
+    if (!up) return r.abort();
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    await r.fulfill({ json: { ...body, lists: { ...body.lists, reading: true } } });
+  });
+  const foot = page.locator("#wikiFindLists"), silent = /^Muninn does not answer/;
+  await press(page);
+  await field(page).fill("orchard");
+  await page.clock.runFor(200);
+  await expect(names(page)).toHaveCount(1);
+  up = false;
+  await page.locator("#wikiFindRead").click();
+  await expect(foot).toHaveText(silent);
+  const again = page.waitForEvent("requestfailed", (r) => /again=1/.test(r.url()));
+  await page.clock.runFor(FIND_AGAIN_MS + 100);
+  await again;
+  await page.waitForTimeout(100);
+  await expect(foot).toHaveText(silent);
+  up = true;
+  await page.clock.runFor(FIND_AGAIN_MS + 100);
+  await expect(foot).toHaveText(/^Lists from/);
+  up = false;
+  await field(page).fill("meadow");
+  await page.clock.runFor(200);
+  await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer");
+  await expect(foot).toHaveText(/^Lists from/);
+});
+
+test("Enter while «Read them again» is on its way opens the top row for what is typed", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const { letGo, asked } = await holdNames(page);
+  await field(page).fill("orchard");
+  await expect.poll(() => asked).toEqual(["orchard"]);
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => asked).toEqual(["orchard", "orchard"]);
+  await page.keyboard.press("Enter");
+  letGo();
+  await expect(title(page)).toHaveText("Orchard count");
+});
+
+test("«Read them again» without an answer says so, keeps the rows, and the next answer takes the words away", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  await page.route(NAMES, (r) => r.abort());
+  await page.locator("#wikiFindRead").click();
+  await expect(page.locator("#wikiFindLists")).toHaveText(/^Muninn does not answer\. Lists from \d\d:\d\d$/);
+  await expect(names(page)).toHaveCount(1);
+  await page.unroute(NAMES);
+  await field(page).fill("meadow");
+  await expect(page.locator("#wikiFindLists")).toHaveText(/^Lists from /);
+});
+
+test("a wiki that is read for the first time: the box says so, drops an Enter, and the rows come by themselves", async ({ page }) => {
+  await open(page, "/traces");
+  let loading = true;
+  await page.route(NAMES, async (r) => {
+    const res = await r.fetch(), body = (await res.json()) as FindNamesResponse;
+    if (loading) Object.assign(body, { groups: body.groups.slice(1), lists: { ...body.lists, reading: false, loading: ["box-north"] } });
+    await r.fulfill({ json: body });
+  });
+  await press(page);
+  await field(page).fill("harbour");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#wikiFindLists")).toContainText("reading box-north for the first time");
+  await expect(names(page)).toHaveCount(1);
+  loading = false;
+  await expect(names(page)).toHaveCount(2);
+  expect(page.url()).toBe(`${BASE}/traces`);
+});
+
+test("it stays shut while a window without a role lies above it, and Graph's side panel does not stop it", async ({ page }) => {
+  for (const [where, what, cls] of [["/chat", "#docOverlay", "visible"], ["/search", "#docOverlay", "visible"], ["/research", "#docOverlay", "visible"], ["/summaries", "#docOverlay", "visible"],
+    ["/chat", ".thread-modal-backdrop", "visible"], ["/traces", ".prompt-modal-backdrop", "visible"], ["/models", ".connector-modal-backdrop", "visible"], ["/status", "#detailOverlay", "open"]] as const) {
+    await open(page, where);
+    // All at once: Traces closes its own window when it has loaded. Some of them are made at the first use.
+    const opened = await page.evaluate(([what, cls]) => {
+      let n = document.querySelector(what!);
+      if (!n) { n = document.createElement("div"); if (what![0] === "#") n.id = what!.slice(1); else n.className = what!.slice(1); document.body.append(n); }
+      n.classList.add(cls!);
+      const mac = /mac/i.test(navigator.platform);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+      n.classList.remove(cls!);
+      return !!document.getElementById("wikiFind");
+    }, [what, cls]);
+    expect([where, what, opened]).toEqual([where, what, false]);
+    await press(page);
+    await expect(field(page), `${where} ${what}`).toBeFocused();
+  }
+  await open(page, "/graph");
+  await page.evaluate(() => document.querySelector(".detail-panel")?.classList.add("open"));
+  await press(page);
+  await expect(field(page)).toBeFocused();
+});
+
+test("a page that is left takes the box with it, before the code has come and after", async ({ page }) => {
+  // Chromium does not keep a page here, so the test says what the browser says to one it keeps.
+  const leave = () => page.evaluate(() => void window.dispatchEvent(new Event("pagehide")));
+  await open(page, "/plans");
+  await page.route("**/find-box.js", (r) => r.abort());
+  await press(page);
+  await expect(field(page)).toBeFocused();
+  await leave();
+  await expect(box(page)).toHaveCount(0);
+  await page.unroute("**/find-box.js");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  await leave();
+  await expect(box(page)).toHaveCount(0);
+});
+
+test("Back comes to the page without the box", async ({ page }) => {
+  await open(page, "/plans");
+  await press(page);
+  await field(page).fill("orchard");
+  await expect(names(page)).toHaveCount(1);
+  await page.goto(`${BASE}/search`);
+  await page.goBack();
+  await expect(page).toHaveURL(`${BASE}/plans`);
+  await expect(box(page)).toHaveCount(0);
+  await press(page);
+  await expect(field(page)).toBeFocused();
+});
+
+test("on a phone the button opens a box that fills the screen, with a way out and rows a thumb can hit", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await open(page, "/chat");
+  await page.locator("#navFind").tap();
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveCount(2);
+  const m = await page.evaluate(() => {
+    const r = (s: string) => document.querySelector(s)!.getBoundingClientRect(), b = r("#wikiFind");
+    return { box: [b.left, b.top, b.width, b.height], letters: getComputedStyle(document.getElementById("wikiFindInput")!).fontSize, row: r(".wiki-find-names .wiki-find-row").height >= 44, close: [r(".wiki-find-close").width >= 44, r(".wiki-find-close").height >= 44], read: r("#wikiFindRead").height >= 44 };
+  });
+  expect(m).toEqual({ box: [0, 0, 390, 844], letters: "16px", row: true, close: [true, true], read: true });
+  await page.locator(".wiki-find-close").tap();
+  await expect(box(page)).toHaveCount(0);
+  await context.close();
+});
+
+test("in the reader the button opens the reader's own box: `/` works, muninn's pages are in it, and find-names is not asked", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => { if (/find-(names|box)/.test(r.url())) asked.push(r.url()); });
+  await open(page, "/wiki?wiki=box-south&relPath=plans%2Forchard.mdx");
+  await expect(title(page)).toHaveText("Orchard count");
+  await page.locator("#navFind").click();
+  await field(page).fill("harbour");
+  await expect(names(page)).toHaveText([/Harbour plan of the south/]);
+  await expect(page.locator(".wiki-find-wiki")).toHaveCount(0);
+  await press(page);
+  await expect(box(page)).toHaveCount(0);
+  await page.keyboard.press("/");
+  // The page one is on is not offered.
+  await field(page).fill("wiki");
+  await expect(names(page).or(page.locator(".wiki-find-empty")).first()).toBeVisible();
+  await expect(page.locator(".wiki-find-own-row")).toHaveCount(0);
+  await field(page).fill("trac");
+  await expect(page.locator(".wiki-find-own-row")).toHaveText([/Traces/]);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${BASE}/traces`);
+  await expect.poll(async () => (await logged()).at(-1)).toMatchObject({ page: "/wiki", wiki: "box-south", opened: { section: "page", href: "/traces", rank: 0 } });
+  expect(asked).toEqual([]);
+});

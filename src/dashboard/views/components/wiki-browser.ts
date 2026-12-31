@@ -128,6 +128,7 @@ import { bindLaneProgress, enhanceReportBlocks, laneOpenState, type LaneOpenStat
 import { enhanceQueryTables } from "./wiki-query-table.ts";
 import { enhanceQueryExplorer } from "./wiki-query-explorer.ts";
 import { enhanceRefLinks, hideRefPeek } from "./wiki-ref-links.ts";
+import { ownPagesOn } from "./wiki-find.ts";
 import { closeFind, initFindPalette, isFindOpen, refreshFind } from "./wiki-find-palette.ts";
 import { revealHashTarget } from "./wiki-hash-target.ts";
 import {
@@ -3440,18 +3441,23 @@ export function boot(): { dispose(): void } {
   // open page's `near` map. It owns every key pressed inside it; its opening
   // listener is document-level, bubble phase. See `wiki-find-palette.ts`.
   initFindPalette({
-    getPages: () => allPages,
-    listingState: () => (pagesLoaded ? "ready" : pagesError !== null ? "failed" : "loading"),
-    getNear: () => (currentNear && currentNear.relPath === currentRelPath ? currentNear.near : {}),
-    getScannedAt: () => scannedAtMs,
-    openPage: (relPath) => loadPageByRelPath(relPath),
-    hrefFor: (relPath) => pageUrlByRelPath(relPath),
+    names: {
+      from: "listing",
+      getPages: () => allPages,
+      listingState: () => (pagesLoaded ? "ready" : pagesError !== null ? "failed" : "loading"),
+      getNear: () => (currentNear && currentNear.relPath === currentRelPath ? currentNear.near : {}),
+      getScannedAt: () => scannedAtMs,
+    },
+    // Every row it opens in place is of the open wiki.
+    openPage: (_wiki, relPath) => loadPageByRelPath(relPath),
+    hrefFor: (_wiki, relPath) => pageUrlByRelPath(relPath),
     onOpen: () => hideRefPeek(),
     // Everywhere rows name a root by its FIRST registry entry; on aliased roots
     // that is not the requested name, and under the WIKI_DIR override `WIKI` is "".
     selfWiki: () => FIND_ROWS_WIKI,
     // The read slice (nais) does not register the Everywhere route.
     everywhere: () => wikiToolsFlag(),
+    ownPages: () => (wikiToolsFlag() ? ownPagesOn(window.__find?.own ?? [], location.pathname, "") : []),
   });
   initChatOptions({
     getShownTurn: getAskShownTurn,

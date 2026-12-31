@@ -386,6 +386,7 @@ const CUT_ON_A_PHONE: Record<string, string[]> = {
   "the opened menu names the page, and Agents what goes on": ["body > header > .nav-here", "body > header > .agent-status", "body > header > .agent-status > *"],
   "the question stands whole in the chat, the page is whole behind its link": [".src-head p.src-for", ".chat-explain-chip", ".chat-wiki-page"],
   "the chat's head has three lines for it when one opens it": [".thread-item-name"],
+  "the box's list scrolls inside it": [".wiki-find"],
   "nowhere on a phone: the chat's list, head and side panel are left as they were": [".agt-peer", ".chat-description", ".chat-header-pill > span", ".chat-status", ".chat-title", ".ins-tool-name", ".sim-chat .rp-header span", ".sim-chat .rp-phase", ".sim-chat .rp-user", ".thread-item-desc"],
 };
 /**

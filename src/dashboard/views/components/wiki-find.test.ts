@@ -846,7 +846,7 @@ describe("fix round 2: the partial band is a bounded rescue", () => {
     const r = rankFind(pages, "fix rounds #500", { now: NOW });
     expect(r.rows.map((x) => [x.page.relPath, x.matched, x.partial])).toEqual([["fix.md", 2, true]]);
     expect(r.terms).toEqual(["fix", "rounds", "500"]);
-    expect(findListHtml(r, "fix rounds #500", 0, (x) => x, () => undefined)).toContain(">partial 2/3</span>");
+    expect(findListHtml(r, "fix rounds #500", 0, (p) => p.relPath, () => undefined)).toContain(">partial 2/3</span>");
   });
 
   test("the short-word cut-off is 3: a 2-character word (`12`, `ab`) is required", () => {
@@ -901,7 +901,7 @@ describe("the palette row for a partial match", () => {
   test("carries `partial m/n` and marks only the words it hit; a full row has no marker", async () => {
     const { findListHtml } = await import("./wiki-find-view.ts");
     const pages = [pg("full.md", { title: "Alpha beta" }), pg("mybeta/x.md", { title: "Alpha gamma" })];
-    const html = findListHtml(rankFind(pages, "alpha beta", { now: NOW }), "alpha beta", 0, (r) => r, () => undefined);
+    const html = findListHtml(rankFind(pages, "alpha beta", { now: NOW }), "alpha beta", 0, (p) => p.relPath, () => undefined);
     const [full, part] = html.split('<a class="wiki-find-row').slice(1);
     expect(full).not.toContain("wiki-find-partial");
     expect(full).toContain("<mark>Alpha</mark> <mark>beta</mark>");
@@ -909,5 +909,30 @@ describe("the palette row for a partial match", () => {
     expect(part).toContain("<mark>Alpha</mark> gamma");
     // `beta` sits inside a folder's name but scored nothing (not its start), so it is not marked.
     expect(part).toContain('<span class="wiki-find-path">mybeta/x.md</span>');
+  });
+});
+
+describe("the box on another page: all the wikis in one list, and muninn's own pages", () => {
+  const p = (wiki: string, relPath: string, title: string) => ({ relPath, title, name: relPath, tags: [], aliases: [], wiki }) as unknown as find.FindPage;
+  const pages = [p("north", "plans/harbour.md", "Harbour"), p("south", "plans/harbour.md", "Harbour"), { ...p("north", "plans/a-b.md", "Loading"), tags: ["crane"] }, p("south", "plans/crane.md", "Crane")];
+  const top = (q: string, openWiki?: string) => find.rankFind(pages, q, { now: 0, openWiki }).groups.flatMap((g) => g.rows).map((r) => `${r.page.wiki}:${r.page.title}`);
+
+  test("the wiki opened last wins between equals, and the better name wins over it", () => {
+    expect(top("harbour", "south")[0]).toBe("south:Harbour");
+    expect(top("harbour", "north")[0]).toBe("north:Harbour");
+    expect(top("crane", "north")).toEqual(["south:Crane", "north:Loading"]);
+  });
+
+  const menu: find.OwnPage[] = [{ href: "/wiki", label: "Wiki" }, { href: "/search", label: "Search", also: ["søk"] }, { href: "/search/slides", label: "Slides", also: ["lysbilder"] }, { href: "/traces", label: "Traces", also: ["spor"] }, { href: "/mcp-debug", label: "MCP Debug" }];
+  const own = (q: string) => find.ownPagesFor(q, menu).map((x) => x.label);
+
+  test("one of muninn's own pages is found by the start of its name, by another name from the third letter, or whole", () => {
+    expect([own("s"), own("sl"), own("mcp  d"), own("SØK"), own("sø"), own("spo"), own("lys"), own(""), own("ebug"), own("slides plan")]).toEqual(
+      [["Search", "Slides"], ["Slides"], ["MCP Debug"], ["Search"], [], ["Traces"], ["Slides"], [], [], []]);
+  });
+
+  test("the page one is on is left out, and «Wiki» goes to the wiki opened last", () => {
+    expect(find.ownPagesOn(menu, "/traces", "my wiki").map((x) => x.href)).toEqual(["/wiki?wiki=my%20wiki", "/search", "/search/slides", "/mcp-debug"]);
+    expect(find.ownPagesOn(menu, "/chat", "")[0]!.href).toBe("/wiki");
   });
 });

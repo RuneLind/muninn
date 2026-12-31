@@ -1345,7 +1345,8 @@ export function firstDanglingWikilinkOpen(line: string): number {
     from = close + 2;
   }
 }
-const CACHE_TTL_MS = 5 * 60 * 1000;
+/** An index older than this is built again by the next {@link getWikiIndex}. */
+export const CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_REL_PATH = "../huginn/huginn-jarvis/data/wiki";
 
 /**

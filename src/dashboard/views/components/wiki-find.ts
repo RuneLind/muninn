@@ -90,6 +90,10 @@ export const FIND_NEAR_BOOST = 0.8;
 /** The recency term's weight and decay (days). */
 export const FIND_RECENCY_WEIGHT = 0.6;
 export const FIND_RECENCY_DAYS = 30;
+/** What a page of the open wiki gets on top of its score when the pages of all
+ *  wikis are ranked in one list ({@link RankOptions.openWiki}). Measured on 86
+ *  real searches: the right page on top 51 times with it, 33 without. */
+export const FIND_OPEN_WIKI_BONUS = 3;
 
 const DAY_MS = 86_400_000;
 
@@ -371,8 +375,11 @@ export function findNeed(n: number): number {
   return n <= 2 ? Math.min(n, 1) : Math.ceil(n / 2);
 }
 
+/** A page with the name of its wiki: only the server's list of all the wikis has it. */
+export type FindPage = WikiListing & { wiki?: string };
+
 export interface FindRow {
-  page: WikiListing;
+  page: FindPage;
   score: number;
   /** How many of the query's words (`FindResult.terms`) the page hits. */
   matched: number;
@@ -429,6 +436,8 @@ export interface RankOptions {
   /** One `now` per query (`anchorNow`). */
   now: number;
   limit?: number;
+  /** The wiki whose pages get {@link FIND_OPEN_WIKI_BONUS}, by `FindPage.wiki`. */
+  openWiki?: string;
 }
 
 interface TextHit {
@@ -512,7 +521,7 @@ function passesFilters(
  * words admit every page that passes them at text score 1, so closeness and
  * recency still order them.
  */
-export function rankFind(pages: readonly WikiListing[], raw: string, opts: RankOptions): FindResult {
+export function rankFind(pages: readonly FindPage[], raw: string, opts: RankOptions): FindResult {
   const q = parseFindQuery(raw);
   const terms = [...q.words, ...q.numbers];
   const empty: FindResult = { rows: [], groups: [], chips: [], total: 0, partials: 0, terms };
@@ -548,7 +557,7 @@ export function rankFind(pages: readonly WikiListing[], raw: string, opts: RankO
     const key = raw ? seriesCensusKey(raw) : "";
     candidates.push({
       page: p,
-      score: text.score * (1 + FIND_NEAR_BOOST * n) + recency,
+      score: text.score * (1 + FIND_NEAR_BOOST * n) + recency + (opts.openWiki && p.wiki === opts.openWiki ? FIND_OPEN_WIKI_BONUS : 0),
       matched: text.hit.length,
       terms: text.hit,
       partial: text.hit.length < terms.length,
@@ -692,27 +701,104 @@ export function highlightFind(text: string, terms: readonly string[]): string {
   return out + escHtml(text.slice(at));
 }
 
-/** The row a palette session opened, as the query log names it. */
-export interface FindLogOpened {
-  wiki: string;
-  relPath: string;
-  rank: number;
-  section: "local" | "everywhere";
+// ── The names from all the wikis (`GET /api/wiki/find-names`) ────────────
+
+/** What a row draws of its page. The whole listing row is several times as large. */
+export type DrawnPage = Pick<WikiListing, "title" | "displayTitle" | "type" | "relPath" | "parent" | "pairedBy" | "culled"> & {
+  wiki?: string;
+  /** The title of the page that replaced this one: outside the reader the browser has no list to look it up in. */
+  parentTitle?: string;
+};
+export type DrawnRow = Pick<FindRow, "matched" | "terms" | "partial"> & { page: DrawnPage };
+/** What the box draws, from the reader's own ranking or from the server's. */
+export interface DrawnResult {
+  groups: { seriesKey: string; seriesLabel: string; rows: DrawnRow[] }[];
+  chips: FindChip[];
+  total: number;
+  terms: string[];
 }
+
+/** How new the server's lists of pages are. */
+export interface FindLists {
+  /** When the oldest of them was read, epoch ms; null when there is none yet. */
+  at: number | null;
+  /** They are being read again, or will be when the questions stop. */
+  reading: boolean;
+  /** Wikis that are being read for the first time since muninn started. */
+  loading: string[];
+  /** Wikis that cannot be read. */
+  missing: string[];
+}
+
+export interface FindNamesResponse extends DrawnResult {
+  lists: FindLists;
+}
+
+// ── Muninn's own pages ───────────────────────────────────────────────────
+
+/** One of muninn's own pages. `also` are its other names, in both languages. */
+export interface OwnPage {
+  href: string;
+  label: string;
+  also?: readonly string[];
+}
+
+/** How many of muninn's own pages stand above the wiki pages. */
+export const OWN_PAGES_MAX = 4;
+
+/** The pages whose name begins with what is typed: by their names in the menu first. Another name counts from the
+ *  third letter, or whole. */
+export function ownPagesFor(typed: string, pages: readonly OwnPage[]): OwnPage[] {
+  const q = foldText(typed.trim().replace(/\s+/g, " "));
+  if (!q) return [];
+  const named = pages.filter((p) => foldText(p.label).startsWith(q));
+  const also = pages.filter((p) => !named.includes(p) && p.also?.map(foldText).some((n) => n === q || (q.length > 2 && n.startsWith(q))));
+  return [...named, ...also].slice(0, OWN_PAGES_MAX);
+}
+
+/** The pages for a box opened at `pathname`: without the page one is on, and with «Wiki» going to the wiki opened last,
+ *  as the header's link does. */
+export function ownPagesOn(pages: readonly OwnPage[], pathname: string, lastWiki: string): OwnPage[] {
+  return pages
+    .filter((p) => p.href !== pathname)
+    .map((p) => (p.href === READER_PATH && lastWiki ? { ...p, href: `${READER_PATH}?wiki=${encodeURIComponent(lastWiki)}` } : p));
+}
+
+// ── The query log ────────────────────────────────────────────────────────
+
+/** What a palette session opened, as the query log names it: a wiki page, or one of muninn's own by its address. */
+export type FindLogOpened =
+  | { section: "local" | "everywhere"; wiki: string; relPath: string; rank: number }
+  | { section: "page"; href: string; rank: number };
+
+export interface FindLogBody {
+  wiki: string;
+  /** The address of the page the box was opened on. */
+  page: string;
+  session: string;
+  q: string;
+  shown: string;
+  opened: FindLogOpened | null;
+  rows: { local: number; everywhere: number | null };
+}
+
+/** The reader's address: the one page where the box always has an open wiki. */
+export const READER_PATH = "/wiki";
 
 /**
  * The body `POST /api/wiki/find-log` gets for one palette event, or `null`
- * when the box holds under two characters. `typed` is the box, `shown` the
- * text the rows on screen were ranked for. Nothing is deduped or judged here:
- * the file's reader groups lines by `session`.
+ * when nothing is typed, or one letter and nothing opened. `typed` is the box,
+ * `shown` the text the rows on screen were ranked for. Outside the reader
+ * `wiki` is the wiki opened last, and may be empty. Nothing is deduped or
+ * judged here: the file's reader groups lines by `session`.
  */
 export function findLogBody(
   typed: string,
   shown: string,
   opened: FindLogOpened | null,
-  s: { wiki: string; session: string; local: number; everywhere: number | null },
-): { wiki: string; session: string; q: string; shown: string; opened: FindLogOpened | null; rows: { local: number; everywhere: number | null } } | null {
+  s: { wiki: string; page: string; session: string; local: number; everywhere: number | null },
+): FindLogBody | null {
   const q = typed.trim().slice(0, 200);
-  if (q.length < 2 || !s.wiki) return null;
-  return { wiki: s.wiki, session: s.session, q, shown: shown.trim().slice(0, 200), opened, rows: { local: s.local, everywhere: s.everywhere } };
+  if (q.length < (opened ? 1 : 2) || (!s.wiki && s.page === READER_PATH)) return null;
+  return { wiki: s.wiki, page: s.page, session: s.session, q, shown: shown.trim().slice(0, 200), opened, rows: { local: s.local, everywhere: s.everywhere } };
 }

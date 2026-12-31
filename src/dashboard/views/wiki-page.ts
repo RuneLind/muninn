@@ -254,7 +254,7 @@ export async function renderWikiPage(opts?: {
   const w = frameWords(opts?.language ?? "en");
   // The common header is English on every page; everything else, what a script adds to `body` too, is in the language of the wiki.
   const norwegian = opts?.language === "no";
-  const nav = renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref });
+  const nav = renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref, reader: true });
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

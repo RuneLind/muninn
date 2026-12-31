@@ -1,8 +1,18 @@
 /**
- * The find palette's DOM half: open on `/` or ⌘K (Ctrl-K off a Mac), rank as
- * the reader types, open a row. Ranking is `wiki-find.ts`; markup and key
- * predicates are `wiki-find-view.ts`. The shell wires it with ONE call,
- * `initFindPalette(port)`.
+ * The find palette's DOM half: rank as one types, open a row. Ranking is
+ * `wiki-find.ts`; markup and key predicates are `wiki-find-view.ts`.
+ *
+ * It has two sources (`FindPalettePort.names`). In the reader it opens on `/`
+ * or ⌘K (Ctrl-K off a Mac) and ranks the open wiki's list on the spot; the
+ * shell wires it with one call, `initFindPalette(port)`. On every other page
+ * the header's small piece (`find-box.ts`) has the key and draws the empty
+ * box, and `find-box-browser.ts` brings this; the names come from
+ * `GET /api/wiki/find-names`, so there the rows on screen can be those of the
+ * letters before. `settled()` says if they are, and no key acts on a wiki page
+ * until it is true: Enter waits for the answer, the arrows do nothing.
+ *
+ * Above the wiki pages stand muninn's own (`ownPagesFor`), which the browser
+ * has in both cases.
  *
  * **The dialog root owns every key pressed inside it.** Its keydown handles the
  * palette's own keys and then stops propagation on EVERY keydown it receives,
@@ -26,14 +36,34 @@
  */
 
 import { anchorNow, displayTitleOf, type WikiListing } from "./wiki-filter.ts";
-import { applySeriesChip, everywhereRequestQuery, findLogBody, rankFind, type FindLogOpened, type FindResult } from "./wiki-find.ts";
 import {
+  applySeriesChip,
+  everywhereRequestQuery,
+  findLogBody,
+  ownPagesFor,
+  rankFind,
+  type DrawnResult,
+  type DrawnRow,
+  type FindLists,
+  type FindLogOpened,
+  type FindNamesResponse,
+  type OwnPage,
+} from "./wiki-find.ts";
+import {
+  FIND_ANYWHERE_EMPTY,
+  FIND_ANYWHERE_FAILED,
+  FIND_ANYWHERE_FILTERED_NOTE,
+  FIND_ANYWHERE_UNREAD,
   FIND_CHIPS_ID,
   FIND_EVERY_ID,
   FIND_ID,
   FIND_INPUT_ID,
+  FIND_EVERY_FILTERED_NOTE,
   FIND_LIST_ID,
+  FIND_LISTS_ID,
+  FIND_READ_ID,
   FIND_SCRIM_ID,
+  NAV_FIND_ID,
   everywhereHref,
   everywherePlan,
   everywhereRows,
@@ -43,7 +73,10 @@ import {
   findFailedHtml,
   findReasonChipsHtml,
   findListHtml,
+  findListsText,
   findLoadingHtml,
+  findOwnHtml,
+  findPageKey,
   findPaletteHtml,
   findRowId,
   isFindToggleKey,
@@ -55,28 +88,42 @@ import {
 import type { FindEverywhereResponse, FindEverywhereResult } from "../../../wiki/find-everywhere.ts";
 import { modalOpen, navMenuOpen, readerKeyEventOf, readerKeyRefused } from "./wiki-panes.ts";
 
-/** What the palette needs from the shell. */
+/** Where the names come from. */
+export type FindNames =
+  | {
+      /** The reader: the open wiki's list, ranked here. */
+      from: "listing";
+      /** The listing the rail holds. */
+      getPages(): readonly WikiListing[];
+      /** Has the first listing arrived — or did the boot request for it fail? */
+      listingState(): FindListingState;
+      /** The open page's `near` map, `{}` when no page is open. */
+      getNear(): Record<string, number>;
+      /** The listing's scan instant, for `anchorNow`. */
+      getScannedAt(): number | null;
+    }
+  /** Any other page: `GET /api/wiki/find-names`, over all the wikis. */
+  | { from: "server" };
+
+/** What the palette needs from the page it is on. */
 export interface FindPalettePort {
-  /** The listing the rail holds. */
-  getPages(): readonly WikiListing[];
-  /** Has the first listing arrived — or did the boot request for it fail? */
-  listingState(): FindListingState;
-  /** The open page's `near` map, `{}` when no page is open. */
-  getNear(): Record<string, number>;
-  /** The listing's scan instant, for `anchorNow`. */
-  getScannedAt(): number | null;
+  names: FindNames;
   /** Open a page in this tab. */
-  openPage(relPath: string): void;
+  openPage(wiki: string, relPath: string): void;
   /** The page's shareable URL (new-tab opens). */
-  hrefFor(relPath: string): string;
+  hrefFor(wiki: string, relPath: string): string;
   /** Called as the palette opens — hides any hover peek. */
   onOpen(): void;
-  /** The name Everywhere rows carry for this ROOT (`__WIKI_FIND_ROWS__`, which
-   *  differs from the registry name `__WIKI_FIND_SELF__` on aliased roots) —
-   *  rows carrying it are deduped against the local rows and open in place. */
+  /** In the reader the name Everywhere rows carry for this ROOT
+   *  (`__WIKI_FIND_ROWS__`, which differs from the registry name
+   *  `__WIKI_FIND_SELF__` on aliased roots): rows carrying it are deduped
+   *  against the local rows and open in place. On another page the wiki the
+   *  browser opened last, or "". */
   selfWiki(): string;
   /** Is `GET /api/wiki/find-everywhere` served here? False on the read slice. */
   everywhere(): boolean;
+  /** Muninn's own pages, without the one this is. None on the read slice. */
+  ownPages(): readonly OwnPage[];
 }
 
 export type FindListingState = "loading" | "ready" | "failed";
@@ -85,10 +132,20 @@ export type FindListingState = "loading" | "ready" | "failed";
 export const FIND_DEBOUNCE_MS = 120;
 /** Debounce between a keystroke and the Everywhere fetch. */
 export const FIND_EVERY_DEBOUNCE_MS = 250;
+/** How soon the box asks the same question again while the server reads the wikis: after the pause and one read
+ *  (`REFRESH_PAUSE_MS`), sooner when some have never been read, and then at this pace. */
+export const FIND_AGAIN_FIRST_MS = 6000;
+export const FIND_AGAIN_LOADING_MS = 1000;
+export const FIND_AGAIN_MS = 3000;
+export const FIND_AGAIN_MAX = 5;
 
 let port: FindPalettePort | null = null;
 let opener: HTMLElement | null = null;
-let result: FindResult | null = null;
+/** The names on screen. */
+let result: DrawnResult | null = null;
+/** The same in one row, and muninn's own pages above them. */
+let localRows: DrawnRow[] = [];
+let own: OwnPage[] = [];
 let active = 0;
 /** The listing state the open palette last painted. */
 let shownState: FindListingState = "loading";
@@ -107,6 +164,20 @@ let everyCtrl: AbortController | null = null;
 let shownQ = "";
 /** This palette opening, for the query log. */
 let findSession = "";
+/** What the server was asked last, and what it answered (`names.from` "server"). */
+const server = {
+  ctrl: null as AbortController | null,
+  /** The text `result` is the answer to, or that got no answer. */
+  answered: null as string | null,
+  failed: false,
+  /** «Read them again» got no answer. */
+  unread: false,
+  lists: null as FindLists | null,
+  /** The text Enter was pressed for before its answer had come. */
+  enterFor: null as string | null,
+  again: null as ReturnType<typeof setTimeout> | null,
+  agains: 0,
+};
 const mac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform || navigator.userAgent || "");
 
 export function isFindOpen(): boolean {
@@ -117,20 +188,42 @@ function input(): HTMLInputElement | null {
   return document.getElementById(FIND_INPUT_ID) as HTMLInputElement | null;
 }
 
-function titleOf(relPath: string): string | undefined {
-  const key = relPath.toLowerCase();
-  const p = port?.getPages().find((x) => x.relPath.toLowerCase() === key);
+const typed = (): string => (input()?.value ?? "").trim();
+const anywhere = (): boolean => port?.names.from === "server";
+
+/** Do the names on screen belong to what is typed? In the reader a key ranks them on the spot (`flushPending`). */
+function settled(): boolean {
+  return !anywhere() || typed() === "" || server.answered === typed();
+}
+
+/** The selected row, or -1 while the rows below muninn's own belong to the letters before. */
+const shownActive = (): number => (settled() || active < own.length ? active : -1);
+
+const wikiOf = (r: DrawnRow): string => r.page.wiki ?? port?.selfWiki() ?? "";
+
+function titleOf(page: DrawnRow["page"]): string | undefined {
+  if (port?.names.from !== "listing") return page.parentTitle;
+  const key = page.parent?.toLowerCase();
+  const p = port.names.getPages().find((x) => x.relPath.toLowerCase() === key);
   return p ? displayTitleOf(p) : undefined;
 }
 
-/** A row's identity across repaints: its wiki and relPath. Its index moves
- *  when local rows arrive ahead of it or a row is deduped into the local list. */
+/** Row `i` as the query log names it; null when there is no such row. */
+function rowAt(i: number): FindLogOpened | null {
+  if (i < own.length) return own[i] ? { section: "page", href: new URL(own[i]!.href, location.origin).pathname, rank: i } : null;
+  const n = i - own.length;
+  const local = localRows[n];
+  if (local) return { section: "local", wiki: wikiOf(local), relPath: local.page.relPath, rank: n };
+  const r = everyShown[n - localRows.length];
+  return r ? { section: "everywhere", wiki: r.wiki, relPath: r.relPath, rank: n - localRows.length } : null;
+}
+
+/** A row's identity across repaints: its wiki and relPath, or the address of
+ *  one of muninn's own. Its index moves when rows arrive ahead of it or a row
+ *  is deduped into the names. */
 function rowIdentity(i: number): string | null {
-  if (!port) return null;
-  const local = result?.rows[i];
-  if (local) return `${port.selfWiki()}\u0000${local.page.relPath}`;
-  const every = everyShown[i - localCount()];
-  return every ? `${every.wiki}\u0000${every.relPath}` : null;
+  const r = rowAt(i);
+  return r && (r.section === "page" ? r.href : findPageKey(r.wiki, r.relPath));
 }
 
 function indexOfIdentity(id: string | null): number {
@@ -139,23 +232,32 @@ function indexOfIdentity(id: string | null): number {
   return -1;
 }
 
-/** The selected row's identity, and the focused row's, before a repaint. */
-function captureRows(): { active: string | null; focused: string | null } {
-  const f = document.activeElement as HTMLElement | null;
-  const focusedIdx = f?.closest?.(`#${FIND_LIST_ID}`) && f.hasAttribute("data-find-row") ? Number(f.getAttribute("data-find-row")) : -1;
-  return { active: rowIdentity(active), focused: focusedIdx >= 0 ? rowIdentity(focusedIdx) : null };
+/** What has the focus before a repaint, when that is a row or a series chip: a repaint makes both anew. */
+type Focused = { row: string | null } | { chip: string } | null;
+
+function focused(): Focused {
+  const f = document.activeElement;
+  if (!f?.closest(`#${FIND_ID}`)) return null;
+  const chip = f.getAttribute("data-find-chip");
+  if (chip !== null) return { chip };
+  return f.hasAttribute("data-find-row") ? { row: rowIdentity(Number(f.getAttribute("data-find-row"))) } : null;
 }
 
-/** After a repaint: the same row stays selected, and a row that had focus
- *  gets it back — or the input does, never `<body>`. */
-function restoreRows(kept: { active: string | null; focused: string | null }, hadRowFocus: boolean): void {
-  const a = indexOfIdentity(kept.active);
+/** After a repaint: the same row or chip has the focus again, or the field has, never `<body>`: no key
+ *  pressed there comes to the palette, so neither Escape nor ⌘K would close it. */
+function refocus(was: Focused): void {
+  if (!was) return;
+  const el = "chip" in was
+    ? [...document.querySelectorAll<HTMLElement>(`#${FIND_CHIPS_ID} [data-find-chip]`)].find((c) => c.getAttribute("data-find-chip") === was.chip)
+    : document.getElementById(findRowId(indexOfIdentity(was.row)));
+  (el ?? input())?.focus({ preventScroll: true });
+}
+
+/** After a repaint: the same row stays selected. */
+function reselect(was: string | null): void {
+  const a = indexOfIdentity(was);
   active = a >= 0 ? a : active < rowCount() ? active : 0;
   syncActive(false);
-  if (!hadRowFocus) return;
-  const f = indexOfIdentity(kept.focused);
-  const el = f >= 0 ? document.getElementById(findRowId(f)) : null;
-  (el ?? input())?.focus({ preventScroll: true });
 }
 
 function render(keep = false): void {
@@ -164,35 +266,58 @@ function render(keep = false): void {
   const list = document.getElementById(FIND_LIST_ID);
   const chips = document.getElementById(FIND_CHIPS_ID);
   if (!box || !list || !chips) return;
-  const kept = keep ? captureRows() : null;
-  const hadRowFocus = !!kept && kept.focused !== null;
+  const hadFocus = focused();
+  const selected = keep ? rowIdentity(active) : null;
   const query = box.value;
-  shownQ = query;
-  shownState = port.listingState();
-  if (shownState !== "ready") {
-    // No listing yet (or it failed): Everywhere is the fallback list.
-    result = null;
-    chips.innerHTML = "";
+  own = ownPagesFor(query, port.ownPages());
+  const href = (p: DrawnRow["page"]) => port!.hrefFor(p.wiki ?? port!.selfWiki(), p.relPath);
+  let localHtml: string;
+  if (port.names.from === "server") {
+    // The rows of the letters before stay, dimmed, until the answer comes.
+    if (!query.trim()) result = null;
+    shownQ = settled() ? query : (server.answered ?? "");
+    localHtml = !query.trim()
+      ? `<div class="wiki-find-empty">${FIND_ANYWHERE_EMPTY}</div>`
+      : settled() && server.failed
+        ? `<div class="wiki-find-empty">${FIND_ANYWHERE_FAILED}</div>`
+        : result
+          ? findListHtml(result, query, shownActive(), href, titleOf, own.length)
+          : findLoadingHtml();
+    paintLists();
   } else {
-    result = rankFind(port.getPages(), query, {
-      near: port.getNear(),
-      now: anchorNow(Date.now(), port.getScannedAt()),
-    });
-    chips.innerHTML = query.trim() ? findChipsHtml(result) : "";
+    shownQ = query;
+    shownState = port.names.listingState();
+    // No listing yet (or it failed): Everywhere is the fallback list.
+    result =
+      shownState === "ready"
+        ? rankFind(port.names.getPages(), query, {
+            near: port.names.getNear(),
+            now: anchorNow(Date.now(), port.names.getScannedAt()),
+          })
+        : null;
+    localHtml = result
+      ? findListHtml(result, query, active, href, titleOf, own.length)
+      : shownState === "failed"
+        ? findFailedHtml()
+        : findLoadingHtml();
   }
+  localRows = result?.groups.flatMap((g) => g.rows) ?? [];
+  chips.innerHTML = result && query.trim() ? findChipsHtml(result) : "";
   const view = currentView();
   everyShown = shownRows(view);
   if (active >= rowCount()) active = 0;
-  const localHtml = result
-    ? findListHtml(result, query, active, port.hrefFor, titleOf)
-    : shownState === "failed"
-      ? findFailedHtml()
-      : findLoadingHtml();
   list.innerHTML =
-    localHtml + `<div id="${FIND_EVERY_ID}" lang="en">${findEverywhereHtml(view, everyShown, localCount(), active)}</div>`;
+    findOwnHtml(own, query, active) +
+    `<div class="wiki-find-names${settled() ? "" : " waiting"}">${localHtml}</div>` +
+    `<div id="${FIND_EVERY_ID}" lang="en">${everyHtml(view)}</div>`;
   addLocalReasons(view);
-  if (kept) restoreRows(kept, hadRowFocus);
+  if (keep) reselect(selected);
   else syncActive();
+  refocus(hadFocus);
+}
+
+function everyHtml(view: FindEverywhereView | null): string {
+  return findEverywhereHtml(view, everyShown, everyStart(), shownActive(), anywhere() ? FIND_ANYWHERE_FILTERED_NOTE : FIND_EVERY_FILTERED_NOTE);
 }
 
 /** The section's view for the query in the box. */
@@ -202,28 +327,23 @@ function currentView(): FindEverywhereView | null {
 
 /** The Everywhere rows on screen: fused rows not shown as a local row. */
 function shownRows(view: FindEverywhereView | null): FindEverywhereResult[] {
-  return view?.kind === "done" && port ? everywhereRows(view.data, port.selfWiki(), localRelPaths()) : [];
+  return view?.kind === "done" ? everywhereRows(view.data, new Set(localRows.map((r) => findPageKey(wikiOf(r), r.page.relPath)))) : [];
 }
 
-function localRelPaths(): Set<string> {
-  return new Set(result?.rows.map((r) => r.page.relPath) ?? []);
-}
+const everyStart = (): number => own.length + localRows.length;
 
-function localCount(): number {
-  return result?.rows.length ?? 0;
-}
-
-/** Local rows plus Everywhere rows — what the arrow keys walk. */
+/** Muninn's own pages, the names and the Everywhere rows — what the arrow keys walk. */
 function rowCount(): number {
-  return localCount() + everyShown.length;
+  return everyStart() + everyShown.length;
 }
 
 /** Give each local row the fused response's reasons for it, in place. */
 function addLocalReasons(view: FindEverywhereView | null): void {
   if (!port || view?.kind !== "done") return;
-  const reasons = localReasons(view.data, port.selfWiki());
-  document.querySelectorAll<HTMLElement>(`#${FIND_LIST_ID} .wiki-find-row:not(.wiki-find-every-row)`).forEach((el) => {
-    const r = reasons.get(el.getAttribute("data-relpath") ?? "");
+  const self = port.selfWiki();
+  const reasons = localReasons(view.data);
+  document.querySelectorAll<HTMLElement>(`#${FIND_LIST_ID} .wiki-find-names .wiki-find-row`).forEach((el) => {
+    const r = reasons.get(findPageKey(el.getAttribute("data-wiki") ?? self, el.getAttribute("data-relpath") ?? ""));
     const meta = el.querySelector(".wiki-find-meta");
     if (!r || !meta || meta.querySelector(".wiki-find-reasons")) return;
     meta.insertAdjacentHTML("beforeend", findReasonChipsHtml(r));
@@ -240,15 +360,16 @@ function addLocalReasons(view: FindEverywhereView | null): void {
 function paintEverywhere(): void {
   const box = document.getElementById(FIND_EVERY_ID);
   if (!port || !box) return;
-  const kept = captureRows();
-  const hadRowFocus = kept.focused !== null;
+  const hadFocus = focused();
+  const selected = rowIdentity(active);
   const view = currentView();
   everyShown = shownRows(view);
-  box.innerHTML = findEverywhereHtml(view, everyShown, localCount(), active);
+  box.innerHTML = everyHtml(view);
   addLocalReasons(view);
   // The selection follows its row, aria-activedescendant follows the
   // selection, and a focused row keeps focus — no scroll on the way.
-  restoreRows(kept, hadRowFocus);
+  reselect(selected);
+  refocus(hadFocus);
 }
 
 function cancelEverywhere(): void {
@@ -302,7 +423,7 @@ async function fetchEverywhere(key: string, q: string): Promise<void> {
   everyCtrl = ctrl;
   let next: FindEverywhereState;
   try {
-    const res = await fetch(`/api/wiki/find-everywhere?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
+    const res = await fetch(`/api/wiki/find-everywhere?q=${encodeURIComponent(q)}${anywhere() ? "&lists=last" : ""}`, { signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     next = { key, status: "done", data: (await res.json()) as FindEverywhereResponse };
   } catch {
@@ -320,23 +441,114 @@ async function fetchEverywhere(key: string, q: string): Promise<void> {
 function syncActive(scroll = true): void {
   const box = input();
   if (!box) return;
-  if (!rowCount()) {
-    box.removeAttribute("aria-activedescendant");
-    return;
-  }
-  box.setAttribute("aria-activedescendant", findRowId(active));
+  const on = shownActive();
+  if (!rowCount() || on < 0) box.removeAttribute("aria-activedescendant");
+  else box.setAttribute("aria-activedescendant", findRowId(on));
   document.querySelectorAll<HTMLElement>(`#${FIND_LIST_ID} .wiki-find-row`).forEach((el) => {
-    const on = Number(el.getAttribute("data-find-row")) === active;
-    el.classList.toggle("active", on);
-    el.setAttribute("aria-selected", String(on));
-    if (on && scroll) el.scrollIntoView({ block: "nearest" });
+    const chosen = Number(el.getAttribute("data-find-row")) === on;
+    el.classList.toggle("active", chosen);
+    el.setAttribute("aria-selected", String(chosen));
+    if (chosen && scroll) el.scrollIntoView({ block: "nearest" });
   });
+}
+
+// ── The names from the server ─────────────────────────────────────────────
+
+function paintLists(): void {
+  const line = document.getElementById(FIND_LISTS_ID);
+  const read = document.getElementById(FIND_READ_ID);
+  if (!line || !read) return;
+  const text = server.lists ? (server.unread ? FIND_ANYWHERE_UNREAD : "") + findListsText(server.lists, Date.now()) : "";
+  // The same words again would be read out again.
+  if (line.textContent !== text) line.textContent = text;
+  read.hidden = !server.lists;
+}
+
+function stopAsking(): void {
+  server.ctrl?.abort();
+  server.ctrl = null;
+  if (server.again) clearTimeout(server.again);
+  server.again = null;
+}
+
+/**
+ * Ask for the names of what is typed. `again` is the same question once more,
+ * while the server reads the wikis: its rows come in under the choice made,
+ * and it opens nothing but for an Enter that waits. `read` also asks for that read.
+ */
+async function askNames(how: "typed" | "again" | "read"): Promise<void> {
+  if (!port) return;
+  stopAsking();
+  const q = typed();
+  const ctrl = new AbortController();
+  server.ctrl = ctrl;
+  if (how !== "again") server.agains = 0;
+  // The reader's choice since the Enter.
+  if (how === "read") server.enterFor = null;
+  const params = new URLSearchParams({ q, wiki: port.selfWiki() });
+  if (how !== "typed") params.set(how, "1");
+  let answer: FindNamesResponse | null = null;
+  try {
+    const res = await fetch(`/api/wiki/find-names?${params}`, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    answer = (await res.json()) as FindNamesResponse;
+  } catch {
+    /* said in the box */
+  }
+  if (server.ctrl !== ctrl || !isFindOpen()) return;
+  server.ctrl = null;
+  // One more letter stops the question before it, but the letters of a composition come without one.
+  if (q !== typed()) return;
+  if (answer) {
+    result = answer;
+    server.lists = answer.lists;
+    server.failed = false;
+    server.answered = q;
+  } else if (how === "typed" || (q && server.answered !== q)) {
+    result = null;
+    server.failed = true;
+    server.answered = q;
+  }
+  // Until muninn answers again.
+  if (answer) server.unread = false;
+  else if (how === "read") server.unread = true;
+  if (how === "typed") {
+    active = 0;
+    render();
+  } else render(true);
+  // An Enter waits for the first answer to come, also when that is to another question than its own.
+  const enter = server.enterFor === q;
+  server.enterFor = null;
+  // With a wiki that has not been read yet the right page may be in that one.
+  if (enter && localRows.length && !answer?.lists.loading.length) return openRow(own.length, false);
+  askAgainLater(how === "read");
+}
+
+/** While the server reads the wikis, the same question once more. */
+function askAgainLater(reading: boolean): void {
+  const l = server.lists;
+  if (!l || (!l.reading && !l.loading.length) || server.agains >= FIND_AGAIN_MAX) return;
+  const first = l.loading.length ? FIND_AGAIN_LOADING_MS : reading ? FIND_AGAIN_MS : FIND_AGAIN_FIRST_MS;
+  server.again = setTimeout(() => {
+    server.again = null;
+    server.agains++;
+    void askNames("again");
+  }, server.agains ? FIND_AGAIN_MS : first);
+}
+
+/** Enter outside the reader, before the rows belong to what is typed: it waits for the answer to exactly that. */
+function enterWaits(): void {
+  server.enterFor = typed();
+  if (!debounce && server.ctrl) return;
+  if (debounce) clearTimeout(debounce);
+  debounce = null;
+  void askNames("typed");
 }
 
 /** Rank a query change the debounce still holds, NOW, from the top row —
  *  so a key pressed inside the debounce acts on the fresh results. */
 function flushPending(): void {
-  if (!debounce) return;
+  if (!debounce || anywhere()) return;
   clearTimeout(debounce);
   debounce = null;
   active = 0;
@@ -347,11 +559,11 @@ function flushPending(): void {
  * Repaint an open palette that is still showing "Loading" or the failure line
  * — the shell calls it whenever the listing arrives or its boot request fails.
  * A palette already showing rows is left alone: a background adoption (focus
- * refetch, heartbeat) would otherwise replace the rows and chips under a
- * Tab-focused one, dropping focus to `<body>`, where reader keys fire behind
- * the open dialog. Its rows re-rank over the new listing on the next keystroke.
+ * refetch, heartbeat) would otherwise move the rows under the reader's eyes.
+ * Its rows re-rank over the new listing on the next keystroke.
  */
 export function refreshFind(): void {
+  if (anywhere()) return;
   // `keep`: the rows arrive ahead of the Everywhere rows the reader may have
   // selected or focused; both follow their row by identity.
   if (isFindOpen() && shownState !== "ready") render(true);
@@ -361,6 +573,7 @@ function scheduleRender(): void {
   if (debounce) clearTimeout(debounce);
   debounce = setTimeout(() => {
     debounce = null;
+    if (anywhere()) return void askNames("typed");
     active = 0;
     render();
   }, FIND_DEBOUNCE_MS);
@@ -371,86 +584,87 @@ function scheduleRender(): void {
  *  page load a cross-wiki open starts. */
 function logFind(opened: FindLogOpened | null): void {
   if (!port || !port.everywhere()) return;
-  const typed = input()?.value ?? "";
+  const text = input()?.value ?? "";
   // A count only for an answer to this text. `every` can hold an older one:
   // under a filter (no fetch plan), and during an IME composition, when
   // `onInput` returns before `updateEverywhere` (the key match; no test pins it).
-  const plan = everywherePlan(typed, true);
+  const plan = everywherePlan(text, true);
   const answered = plan.kind === "fetch" && every?.key === plan.key && every.status === "done";
-  const body = findLogBody(typed, shownQ, opened, {
+  const body = findLogBody(text, shownQ, opened, {
     wiki: port.selfWiki(),
+    page: location.pathname,
     session: findSession,
-    local: localCount(),
+    local: localRows.length,
     everywhere: answered ? everyShown.length : null,
   });
   if (!body) return;
   void fetch("/api/wiki/find-log", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
 }
 
-/** Row `i` as the query log names it; null when there is no such row. */
-function loggedRow(i: number): FindLogOpened | null {
-  if (!port) return null;
-  if (i < localCount()) {
-    const row = result?.rows[i];
-    return row ? { wiki: port.selfWiki(), relPath: row.page.relPath, rank: i, section: "local" } : null;
-  }
-  const r = everyShown[i - localCount()];
-  return r ? { wiki: r.wiki, relPath: r.relPath, rank: i - localCount(), section: "everywhere" } : null;
-}
-
 function openRow(i: number, newTab: boolean): void {
-  if (!port) return;
-  const logged = loggedRow(i);
-  if (logged) logFind(logged);
-  if (i >= localCount()) {
-    openEverywhereRow(everyShown[i - localCount()], newTab);
-    return;
-  }
-  const row = result?.rows[i];
-  if (!row) return;
-  if (newTab) {
-    window.open(port.hrefFor(row.page.relPath), "_blank", "noopener");
-    return;
-  }
-  const rel = row.page.relPath;
-  closeFind(false);
-  port.openPage(rel);
-}
-
-/** An Everywhere row: this wiki's page opens in place, another wiki's loads. */
-function openEverywhereRow(r: FindEverywhereResult | undefined, newTab: boolean): void {
-  if (!r || !port) return;
-  const href = everywhereHref(r.wiki, r.relPath);
+  const row = rowAt(i);
+  if (!port || !row) return;
+  logFind(row);
+  const href = row.section === "page" ? own[i]!.href : row.section === "local" ? port.hrefFor(row.wiki, row.relPath) : everywhereHref(row.wiki, row.relPath);
   if (newTab) {
     window.open(href, "_blank", "noopener");
     return;
   }
-  const same = r.wiki === port.selfWiki();
+  // This wiki's page opens in place, another wiki's loads.
+  const inPlace = row.section !== "page" && (row.section === "local" || row.wiki === port.selfWiki());
   closeFind(false);
-  if (same) port.openPage(r.relPath);
+  if (inPlace) port.openPage(row.wiki, row.relPath);
   else window.location.assign(href);
 }
 
+/** What is typed has changed. */
+function onTyped(): void {
+  if (!anywhere()) return scheduleRender();
+  stopAsking();
+  if (debounce) clearTimeout(debounce);
+  debounce = null;
+  server.enterFor = null;
+  active = 0;
+  if (typed() === "") server.answered = null;
+  // Muninn's own pages at once: the browser has those.
+  render();
+  if (typed() === "") return;
+  if (!settled() || server.failed) return scheduleRender();
+  // Back at the text the rows are for.
+  server.agains = 0;
+  askAgainLater(false);
+}
+
 function onInput(e: Event): void {
-  scheduleRender();
+  onTyped();
   // An IME composition is mid-word: fetch on compositionend instead.
   if ((e as InputEvent).isComposing) return;
   updateEverywhere();
 }
 
-export function openFind(): void {
-  if (!port || isFindOpen()) return;
+/** What the header's small piece hands over with the box it has drawn: where the focus was, and if Enter was pressed
+ *  for the text that stands in it. */
+export interface FindHandOver {
+  opener: HTMLElement | null;
+  enter: boolean;
+}
+
+export function openFind(handed?: FindHandOver): void {
+  if (!port || (isFindOpen() && !handed)) return;
   // Not `randomUUID`: it is missing on plain http off loopback, and would throw here.
   findSession = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   shownQ = "";
   port.onOpen();
   const focused = document.activeElement;
-  opener = focused instanceof HTMLElement && focused !== document.body ? focused : null;
-  const scrim = document.createElement("div");
-  scrim.className = "wiki-find-scrim";
-  scrim.id = FIND_SCRIM_ID;
-  scrim.innerHTML = findPaletteHtml();
-  document.body.appendChild(scrim);
+  opener = handed ? handed.opener : focused instanceof HTMLElement && focused !== document.body ? focused : null;
+  let scrim = document.getElementById(FIND_SCRIM_ID);
+  if (!scrim) {
+    scrim = document.createElement("div");
+    scrim.className = "wiki-find-scrim";
+    scrim.id = FIND_SCRIM_ID;
+    scrim.innerHTML = findPaletteHtml(anywhere());
+    document.body.appendChild(scrim);
+  }
   const root = document.getElementById(FIND_ID)!;
   root.addEventListener("keydown", onRootKeydown);
   root.addEventListener("click", onRootClick);
@@ -467,11 +681,20 @@ export function openFind(): void {
   });
   active = 0;
   result = null;
+  localRows = [];
   every = null;
   everySettled = null;
   everyShown = [];
+  Object.assign(server, { answered: null, failed: false, unread: false, lists: null, enterFor: null, agains: 0 });
   render();
-  input()!.focus();
+  // The focus is in the field already when the box was handed over, and an iPhone's keyboard with it.
+  if (document.activeElement !== input()) input()!.focus();
+  if (!anywhere()) return;
+  // With nothing typed: only how old the lists are, and no clock is started for reading them.
+  if (typed() === "") return void askNames("again");
+  updateEverywhere();
+  if (handed?.enter) pressEnter(false);
+  else void askNames("typed");
 }
 
 /** Close and, unless a row is being opened, give focus back to the opener. */
@@ -483,11 +706,14 @@ export function closeFind(returnFocus = true): void {
     debounce = null;
   }
   cancelEverywhere();
+  stopAsking();
   every = null;
   everySettled = null;
   everyShown = [];
   document.getElementById(FIND_SCRIM_ID)?.remove();
   result = null;
+  localRows = [];
+  own = [];
   const back = opener;
   opener = null;
   if (returnFocus && back && back.isConnected) back.focus();
@@ -495,8 +721,8 @@ export function closeFind(returnFocus = true): void {
 
 function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(
-    root.querySelectorAll<HTMLElement>(`#${FIND_INPUT_ID}, .wiki-find-chip, .wiki-find-row`),
-  );
+    root.querySelectorAll<HTMLElement>(`#${FIND_INPUT_ID}, .wiki-find-close, .wiki-find-chip, .wiki-find-row, .wiki-find-read`),
+  ).filter((el) => el.getClientRects().length > 0);
 }
 
 function trapTab(e: KeyboardEvent, root: HTMLElement): void {
@@ -508,6 +734,19 @@ function trapTab(e: KeyboardEvent, root: HTMLElement): void {
     ? at <= 0 ? items.length - 1 : at - 1
     : at === -1 || at === items.length - 1 ? 0 : at + 1;
   items[next]!.focus();
+}
+
+/** Enter in the field: the selected row — once the rows are those of what is typed. */
+function pressEnter(newTab: boolean): void {
+  flushPending();
+  // Muninn's own pages stand on top and are known at once.
+  if (settled() || active < own.length) {
+    // The server did not answer this: once more, since Enter asks for it.
+    if (anywhere() && server.failed && !rowCount() && !newTab) return enterWaits();
+    return openRow(active, newTab);
+  }
+  // A browser may refuse a new tab that comes long after the key.
+  if (!newTab) enterWaits();
 }
 
 /** The dialog root's one keydown: the palette's keys, then stop EVERY key. */
@@ -526,15 +765,14 @@ function onRootKeydown(e: KeyboardEvent): void {
   } else if (inInput && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     flushPending();
-    const n = rowCount();
+    const n = settled() ? rowCount() : 0;
     if (n) {
       active = e.key === "ArrowDown" ? (active + 1) % n : (active - 1 + n) % n;
       syncActive();
     }
   } else if (inInput && e.key === "Enter") {
     e.preventDefault();
-    flushPending();
-    openRow(active, e.shiftKey);
+    pressEnter(e.shiftKey);
   } else if (e.key === " " && target?.hasAttribute("data-find-row")) {
     // A link does not activate on Space; a row is an option, which does.
     e.preventDefault();
@@ -550,11 +788,20 @@ function onRootClick(e: MouseEvent): void {
     const box = input();
     if (!box) return;
     box.value = applySeriesChip(box.value, chip.getAttribute("data-find-chip") ?? "");
-    active = 0;
-    render();
+    if (anywhere()) onTyped();
+    else {
+      active = 0;
+      render();
+    }
     updateEverywhere();
     box.focus();
     return;
+  }
+  if (t.closest("[data-find-close]")) return closeFind(true);
+  if (t.closest(`#${FIND_READ_ID}`)) {
+    // A key on the button is a click with no count. There the focus stays: the next Enter would open a page.
+    if (e.detail) input()?.focus();
+    return void askNames("read");
   }
   const row = t.closest<HTMLElement>("[data-find-row]");
   if (row) {
@@ -572,7 +819,7 @@ function onRootClick(e: MouseEvent): void {
 
 /** The query-log line for a row the link itself opens. */
 function logClicked(row: HTMLElement): void {
-  const logged = loggedRow(Number(row.getAttribute("data-find-row")));
+  const logged = rowAt(Number(row.getAttribute("data-find-row")));
   if (logged) logFind(logged);
 }
 
@@ -602,7 +849,14 @@ function onDocumentKeydown(e: KeyboardEvent): void {
   openFind();
 }
 
+/** The reader's: its keys, and the button in the header. */
 export function initFindPalette(p: FindPalettePort): void {
   port = p;
   document.addEventListener("keydown", onDocumentKeydown);
+  document.getElementById(NAV_FIND_ID)?.addEventListener("click", () => openFind());
+}
+
+/** Any other page's: the key and the button are the header's own (`find-box.ts`). */
+export function setFindPort(p: FindPalettePort): void {
+  port = p;
 }

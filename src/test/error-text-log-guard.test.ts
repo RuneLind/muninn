@@ -65,6 +65,7 @@ const ROUTES = "src/dashboard/routes.ts";
 const NOT_ROUTES: readonly string[] = [
   "src/config.ts", "src/logging.ts", "src/auth/guard.ts", "src/auth/zones.ts", "src/dashboard/dashboard-build-hash.ts", "src/dashboard/home-attention.ts",
   "src/dashboard/route-groups.ts", "src/dashboard/views/components/marked-script.ts", "src/dashboard/views/components/theme-lab.ts",
+  "src/dashboard/views/components/find-box.ts", "src/dashboard/views/components/find-box-file.ts",
   "src/dashboard/views/favicon.ts", "src/dashboard/views/page.ts", "src/dashboard/views/day-page.ts", "src/dashboard/day-bot.ts", "src/dashboard/home-day.ts",
 ];
 const WHERE_TO_ADD = `${ROUTES} uses these files in a group the nais profile serves, or outside the groups. Add each to ROUTE_PATHS in src/test/error-text-log-scan.ts.

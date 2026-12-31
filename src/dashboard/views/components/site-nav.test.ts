@@ -123,3 +123,26 @@ test("the pages that stood under a neighbour's name mark themselves", async () =
     expect(new Set([...part(html, "<header>", "</header>").matchAll(/aria-current="page">([^<]*)/g)].map((m) => m[1]))).toEqual(new Set([label]));
   }
 });
+
+describe("the find box", () => {
+  const box = (html: string) => [html.includes('id="navFind"'), html.includes("/find-box.js"), html.includes("window.__find")];
+
+  test("every page has its button and its small piece; the reader has the button and the pages, and its own keys", () => {
+    expect(box(renderNav("chat"))).toEqual([true, true, true]);
+    expect(box(renderNav("wiki"))).toEqual([true, true, true]);
+    expect(box(renderNav("wiki", { reader: true }))).toEqual([true, false, true]);
+  });
+
+  test("neither for role user nor where the wiki tools are not served", () => {
+    expect(box(renderNav("chat", { role: "user" }))).toEqual([false, false, false]);
+    expect(box(renderNav("chat", { profile: "nais" }))).toEqual([false, false, false]);
+    expect(box(renderNav("wiki", { profile: "nais", reader: true }))).toEqual([false, false, false]);
+  });
+
+  test("it knows the menu's pages and no other, and the script is one a browser can read", () => {
+    const html = renderNav("chat"), menu = menuFor("default");
+    const own = JSON.parse(html.match(/window\.__find = \{ own: (\[.*?\]), code: null \}/)![1]!) as { href: string; label: string }[];
+    expect(own.map((p) => `${p.href} ${p.label}`)).toEqual([...menu.daily, ...menu.more.flatMap((g) => g.entries)].map((e) => `${e.href} ${e.label}`));
+    for (const [, js] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new Function(js!)).not.toThrow();
+  });
+});

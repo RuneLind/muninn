@@ -777,6 +777,9 @@ test("the find palette ranks locally and never asks for the Everywhere section",
   // now. The request listener above is the assertion; the wait only bounds it.
   await page.waitForTimeout(FIND_EVERY_DEBOUNCE_MS * 3);
   expect(paths).not.toContain("/api/wiki/find-everywhere");
+  // Nor is there the header's button, or anything of the box on the other pages.
+  await expect(page.locator("#navFind")).toHaveCount(0);
+  expect(paths.filter((p) => /find-names|find-box/.test(p))).toEqual([]);
   await expect(page.locator("#wikiFindEvery")).toBeEmpty();
   expect(seen.failed).toEqual([]);
   expect(seen.errors).toEqual([]);

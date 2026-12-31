@@ -88,6 +88,7 @@ import { registerChecksBootLineRoute } from "./checks-boot-line.ts";
 import { realTriageStatusDeps, registerWikiDecisionTriageStatusRoutes } from "./wiki-decision-triage-status.ts";
 import { realTriageRunDeps, registerWikiDecisionTriageRunRoute } from "./wiki-decision-triage-run.ts";
 import { findRowsWikiName, findSelfWikiName, registerWikiFindEverywhereRoute } from "./wiki-find-everywhere.ts";
+import { registerWikiFindNamesRoute } from "./wiki-find-names.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
 import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport, type LinkingPage } from "../../wiki/stale.ts";
 import { staleChange, type StaleChange } from "../../wiki/stale-change.ts";
@@ -2323,6 +2324,7 @@ export function registerWikiToolRoutes(
   // The find palette's Everywhere section: every registered wiki through three
   // legs. Same group: it reads every wiki's index on this machine.
   registerWikiFindEverywhereRoute(app, config);
+  registerWikiFindNamesRoute(app);
 
   // Atlas tab data: the hybrid Types/Months graph view + curated trails. A PURE
   // projection (`projectAtlas`) over the TTL-cached index — no per-request reads of
