@@ -510,34 +510,34 @@ test("facts shorter than their room leave the focused row in place too, at the p
   }
 });
 
-test("with nothing scrolled the rows have room for their facts, and selected words stay selected", async ({ page }) => {
+/** Lets the facts land, and tells how many lines of them a waiting row had room for. What the row grew by is taken away again, so how the words wrap does not matter. */
+async function linesOfRoom(page: Page, land: () => Promise<void>): Promise<number> {
+  const height = async () => (await sources(page).locator(".wiki-tf-row").nth(1).boundingBox())!.height;
+  const waiting = await height();
+  await land();
+  const words = await found(page).nth(1).evaluate((p) => ({ height: p.getBoundingClientRect().height, line: parseFloat(getComputedStyle(p).lineHeight) }));
+  return (waiting - ((await height()) - words.height)) / words.line;
+}
+
+test("with nothing scrolled a waiting row has room for three lines, and selected words stay selected", async ({ page }) => {
   const { land } = await openBeforeFacts(page);
   const selected = () => page.evaluate(() => getSelection()!.toString());
   await page.locator("#wikiEffortPage .wiki-ef-oneline").selectText();
   expect(await selected()).toBe("About Gulls on the pier.");
-  const tops = () => Promise.all([1, 2, 3, 4].map((n) => top(gull(page, n))));
-  const before = await tops();
-  await land();
-  const moved = (await tops()).map((y, i) => Math.abs(y - before[i]!));
-  // The words take three lines, as most do. Less than one line of difference, over all of them.
-  expect(Math.max(...moved)).toBeLessThan(21);
+  expect(await linesOfRoom(page, land)).toBeCloseTo(3, 1);
   expect(await selected()).toBe("About Gulls on the pier.");
 });
 
-test("on a phone a waiting row has room for the five lines that most sources take there", async ({ page }) => {
+test("on a phone a waiting row has room for five lines", async ({ page }) => {
   const { land } = await openBeforeFacts(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  const height = async (n: number) => (await sources(page).locator(".wiki-tf-row").nth(n).boundingBox())!.height;
-  const before = await height(1);
-  await land();
-  const lines = await found(page).nth(1).evaluate((p) => Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)));
-  expect(lines).toBe(5);
-  expect(Math.abs((await height(1)) - before)).toBeLessThan(2);
+  expect(await linesOfRoom(page, land)).toBeCloseTo(5, 1);
 });
 
 test("space that short facts left goes away when longer ones take their place", async ({ page }) => {
   await page.clock.install({ time: IN_RUN_WEEK });
-  const answers = [{ words: "Gulls stay.", standIns: 1 }, { words: FOUND[FLOCK[0]!]!, standIns: 0 }];
+  // The second is far over the room of three lines, in any font.
+  const answers = [{ words: "Gulls stay.", standIns: 1 }, { words: `${FOUND[FLOCK[0]!]} ${FOUND[FLOCK[1]!]}`, standIns: 0 }];
   const came = answers.map(() => Promise.withResolvers<void>());
   let nth = 0;
   await page.route("**/api/wiki/theme-facts**", async (route) => {
