@@ -84,6 +84,26 @@ describe("a night", () => {
     expect(said("21 pages are gone")).toHaveLength(2);
   });
 
+  test("the only new page cannot be read, or gets no vector: it waits, and the rest of the night is saved", async () => {
+    await listen();
+    for (const over of [{ readText: async (abs: string) => (abs.includes("03b") ? null : "text") }, { embed: async (t: string) => (t.includes("03b") ? null : gardenVector(t)) }]) {
+      const [first, second, ...rest] = pagesOf(gardenMap());
+      const moved = { ...first!, path: `life/${first!.path}` };
+      const g = await garden([moved, ...rest, NEW]);
+      const line = async (p: string) => parsePageMap(await g.read())!.pages.find((l) => l.path === p);
+      expect(await g.run(over)).toMatchObject({ outcome: "ok", placed: 0, noVector: 1, vectors: 1, goneToday: 1, written: true });
+      expect(g.commits).toEqual([[PAGE_MAP_FILE]]);
+      expect((await line(second!.path))!.gone).toBe("2026-06-01");
+      expect(await line(NEW.path)).toBeUndefined();
+      // The day after, the page that moved has a new title too, and stands where it stood.
+      g.w.pages = [{ ...moved, title: "Another title" }, ...rest, NEW];
+      expect(await g.run(over)).toMatchObject({ outcome: "ok" });
+      expect(await line(moved.path)).toEqual({ ...gardenMap().pages[0]!, path: moved.path, title: "Another title" });
+    }
+    expect(said("(1 could not be read)")).toHaveLength(2);
+    expect(said("(0 could not be read)")).toHaveLength(2);
+  });
+
   test("the page came while the vectors were made: another machine's line is kept", async () => {
     const g = await garden();
     const theirs = gardenMap();
@@ -103,14 +123,43 @@ describe("a night", () => {
 describe("nothing is written", () => {
   const links: [string, string[]][] = [[NEW.path, ["sources/bread-01.md"]]];
 
-  test("the model gives null for every page, for every new page, or for more than 20 old ones", async () => {
-    for (const embed of [async () => null, async (t: string) => (t.includes("03b") ? null : gardenVector(t)), async (t: string) => (/03b|trees 0[1-3]/.test(t) ? gardenVector(t) : null), async (t: string) => (t.includes("03b") ? gardenVector(t) : null)]) {
+  test("the model gives null for every page, or for more than 20 old ones", async () => {
+    for (const embed of [async () => null, async (t: string) => (/03b|trees 0[1-3]/.test(t) ? gardenVector(t) : null), async (t: string) => (t.includes("03b") ? gardenVector(t) : null)]) {
       const g = await garden();
       const before = await g.read();
       expect(await g.run({ embed, index: async () => indexOf(g.w.pages, links) })).toEqual({ outcome: "failed", reason: "the embedding model gave no vectors" });
       expect(await g.read()).toBe(before);
       expect(g.commits).toEqual([]);
     }
+  });
+
+  test("a dead model is asked 21 times, not once for each new page, also when a new page cannot be read", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...NEW, path: `sources/trees-new-${i}.md`, title: `new ${i}` }));
+    const g = await garden([...pagesOf(gardenMap()), ...many]);
+    let asked = 0;
+    const failed = { outcome: "failed", reason: "the embedding model gave no vectors" } as const;
+    expect(await g.run({ embed: async () => (asked++, null) })).toEqual(failed);
+    expect(asked).toBe(21);
+    const h = await garden();
+    const before = await h.read();
+    expect(await h.run({ embed: async () => null, readText: async (abs) => (abs.includes("03b") ? null : "text") })).toEqual(failed);
+    expect(await h.read()).toBe(before);
+  });
+
+  test("old page files that cannot be read are not put on the model", async () => {
+    for (const [isBad, reason] of [
+      [(abs: string) => !abs.includes("03b"), "no page with a place could be read"],
+      [(abs: string) => /bread|trees-0[1-9]\./.test(abs), "21 pages with a place could not be read"],
+    ] as const) {
+      const g = await garden();
+      const before = await g.read();
+      expect(await g.run({ readText: async (abs) => (isBad(abs) ? null : `# ${path.basename(abs)}`) })).toEqual({ outcome: "failed", reason });
+      expect(await g.read()).toBe(before);
+    }
+    // Both at once: each is named.
+    const g = await garden();
+    const embed = async (t: string) => (t.startsWith("bread") ? null : gardenVector(t));
+    expect(await g.run({ embed, readText: async (abs) => (/trees-0[1-9]\./.test(abs) ? null : "text") })).toEqual({ outcome: "failed", reason: "the embedding model gave no vectors, and 9 pages with a place could not be read" });
   });
 
   test("null for one new page: the others are placed and it waits; null for one old page is no hindrance", async () => {

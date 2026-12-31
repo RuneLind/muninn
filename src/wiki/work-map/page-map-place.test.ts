@@ -70,6 +70,31 @@ describe("nights in a row", () => {
     expect(a!.path).not.toBe(b!.path);
   });
 
+  test("a page that moves tonight takes its own line, not that of a page that went long ago", () => {
+    const start = gardenMap();
+    // The older line comes first by path, and in the second round it has the file name too.
+    for (const to of ["life/sources/new-name.md", `life/${start.pages[0]!.path}`]) {
+      const twin = { ...start, pages: start.pages.map((p, i) => (i < 2 ? { ...p, title: "Twin", ...(i === 0 ? { gone: "2026-06-01" } : {}) } : p)) };
+      const [, , ...rest] = pagesOf(twin);
+      const { map } = night(twin, [...rest, page(to, "Twin")], "2026-06-20");
+      expect(map.pages.find((p) => p.path === to)).toEqual({ ...twin.pages[1]!, path: to });
+      expect(map.pages.find((p) => p.path === twin.pages[0]!.path)).toEqual(twin.pages[0]!);
+    }
+  });
+
+  test("lines with one title and one file name: the longest common end of the path decides, then the order of the paths", () => {
+    const start = gardenMap();
+    const from = (...paths: string[]) => ({ ...start, pages: [...start.pages, ...paths.map((path, i) => ({ ...start.pages[0]!, path, title: "Twin", at: [5 + i, 5] as [number, number] }))] });
+    const spotOf = (map: PageMap, path: string) => map.pages.find((p) => p.path === path)?.at;
+    const one = night(from("concepts/x.md", "sources/x.md"), [...pagesOf(start), page("life/sources/x.md", "Twin")], "2026-06-01").map;
+    expect(spotOf(one, "life/sources/x.md")).toEqual([6, 5]);
+    // The file name goes before the end of the path, and another extension is the same name.
+    const two = night(from("concepts/my-x.md", "entities/x.md"), [...pagesOf(start), page("life/concepts/x.mdx", "Twin")], "2026-06-01").map;
+    expect(spotOf(two, "life/concepts/x.mdx")).toEqual([6, 5]);
+    const three = night(from("concepts/a.md", "concepts/b.md"), [...pagesOf(start), page("sources/c.md", "Twin"), page("sources/d.md", "Twin")], "2026-06-01").map;
+    expect([spotOf(three, "sources/c.md"), spotOf(three, "sources/d.md")]).toEqual([[5, 5], [6, 5]]);
+  });
+
   test("more than 20 gone in one day: marked, nothing placed, the same on a second run that day, and on it goes the next day", () => {
     const start = gardenMap();
     const left = pagesOf(start).slice(0, 24 - GONE_A_DAY_MAX - 1);
@@ -93,6 +118,29 @@ describe("nights in a row", () => {
     const marked = night(start, rest, "2026-06-01").map;
     expect(night(marked, rest, "2026-07-31").map.pages).toHaveLength(24);
     expect(night(marked, rest, "2026-08-01").map.pages).toHaveLength(23);
+  });
+
+  test("a rename that only changes capital letters gives the line today's path, and nothing else", () => {
+    const start = gardenMap();
+    const [first, ...rest] = pagesOf(start);
+    const path = first!.path.replace("sources/b", "sources/B");
+    expect(path).not.toBe(first!.path);
+    const { map, placed } = night(start, [{ ...first!, path }, ...rest], "2026-06-01");
+    expect(placed).toEqual([]);
+    expect(map.pages).toEqual([{ ...start.pages[0]!, path }, ...start.pages.slice(1)]);
+  });
+
+  test("«å» is kept in one code point, whichever way a machine lists it, so two machines write the same line", () => {
+    const start = gardenMap();
+    const nfc = "sources/Åker å 01.md".normalize("NFC");
+    const old = { ...start, pages: [...start.pages, { ...start.pages[0]!, path: "sources/åker å 01.md".normalize("NFD"), title: "Field", at: [2, 2] as [number, number] }] };
+    const texts = (["NFC", "NFD"] as const).map((form) => serializePageMap(night(old, [...pagesOf(start), page(nfc.normalize(form), "Field")], "2026-06-01").map));
+    expect(texts[0]).toBe(texts[1]!);
+    expect(texts[0]).toContain(`"${nfc}"`);
+    // A new page and one that moved, too.
+    const seen = comeAndGone(old, [...pagesOf(start), page(`life/${nfc}`.normalize("NFD"), "Field"), page("sources/blå.md".normalize("NFD"))], "2026-06-01");
+    expect(seen.map.pages.some((p) => p.path === `life/${nfc}`)).toBe(true);
+    expect(seen.fresh.map((p) => p.path)).toEqual(["sources/blå.md".normalize("NFC")]);
   });
 
   test("a name with «å» in two spellings is one page, also twice in one listing", () => {

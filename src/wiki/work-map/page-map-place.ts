@@ -1,7 +1,7 @@
 /**
  * How a night changes the page map (`page-map.ts`). Pure: no file, clock or
  * model. An old line never moves; only its title and its mark may change, and
- * its path when the page itself has moved.
+ * its path when the page itself has moved or is spelled another way.
  */
 import { isMetaStem, pageStemOf } from "../core/wiki-filter.ts";
 import { coverageKey } from "../index-coverage.ts";
@@ -74,32 +74,41 @@ export interface ComeAndGone {
   held: boolean;
 }
 
+/** How many letters two texts have in common at their end. */
+function commonEnd(a: string, b: string): number {
+  let n = 0;
+  while (n < a.length && n < b.length && a.at(-1 - n) === b.at(-1 - n)) n++;
+  return n;
+}
+
 const titleKey = (t: string) => t.normalize("NFC").trim().toLowerCase();
 
-/** The lines after today's look at the wiki, and the pages that have none. */
+/** The lines after today's look at the wiki, and the pages that have none. Paths are kept in NFC, since a machine may list «å» in either form. */
 export function comeAndGone(map: PageMap, pages: readonly MapPage[], today: string): ComeAndGone {
-  const waiting = new Map([...pages].sort(byPath).map((p) => [coverageKey(p.path), p]));
+  const waiting = new Map([...pages].sort(byPath).map((p) => [coverageKey(p.path), { ...p, path: p.path.normalize("NFC") }]));
   const lines: PageMapLine[] = [];
   let left: PageMapLine[] = [];
   for (const { gone, ...line } of [...map.pages].sort(byPath)) {
     const page = waiting.get(coverageKey(line.path));
-    if (page) lines.push({ ...line, title: page.title });
+    if (page) lines.push({ ...line, path: page.path, title: page.title });
     else left.push({ ...line, ...(gone ? { gone } : {}) });
     waiting.delete(coverageKey(line.path));
   }
-  // A page that moved takes its line along; the same file name goes before another with the title.
+  // A page that moved takes its line along: one that went missing tonight before one marked
+  // earlier, then the longest common end of the path. The same file name is always the longest: its «/» counts.
   const titled = Map.groupBy(waiting.values(), (p) => titleKey(p.title));
-  const stem = (p: { path: string }) => coverageKey(pageStemOf(p.path));
-  for (const sameFile of [true, false]) {
-    left = left.filter((line) => {
-      const page = titled.get(titleKey(line.title))?.find((p) => waiting.has(coverageKey(p.path)) && (!sameFile || stem(p) === stem(line)));
-      if (!page) return true;
-      const { gone: _back, ...kept } = line;
-      lines.push({ ...kept, path: page.path, title: page.title });
-      waiting.delete(coverageKey(page.path));
-      return false;
-    });
+  const bare = (p: { path: string }) => coverageKey(p.path).replace(/\.mdx?$/, "");
+  const pairs = left
+    .flatMap((line) => (titled.get(titleKey(line.title)) ?? []).map((page) => ({ line, page, marked: line.gone ? 1 : 0, end: commonEnd(bare(page), bare(line)) })))
+    .sort((a, b) => a.marked - b.marked || b.end - a.end);
+  const taken = new Set<PageMapLine>();
+  for (const { line, page } of pairs) {
+    if (taken.has(line) || !waiting.delete(coverageKey(page.path))) continue;
+    taken.add(line);
+    const { gone: _back, ...kept } = line;
+    lines.push({ ...kept, path: page.path, title: page.title });
   }
+  left = left.filter((line) => !taken.has(line));
   for (const line of left) {
     const gone = line.gone ?? today;
     if (addDays(gone, GONE_KEPT_DAYS) >= today) lines.push({ ...line, gone });
