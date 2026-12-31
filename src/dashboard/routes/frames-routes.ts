@@ -3,9 +3,10 @@
  * `~/.muninn/frames/<source>/<id>/<sec>.jpg`. Its slides have two writers, both in
  * `src/summaries/frames.ts`: the one-time `migrateLegacyVimeoFramesRoot` at
  * startup, and a capture's `keepReferencedFrames` from then on. The slides'
- * text (`text.json`, `src/summaries/slide-text.ts`) lies in the same folders and
- * is not served here; the slide search (`slide-search-routes.ts`) answers with
- * the line that matched.
+ * text (`text.json`, `src/summaries/slide-text.ts`) and descriptions
+ * (`about.json`, `slide-notes.ts`) lie in the same folders and are not served
+ * here; the slide search (`slide-search-routes.ts`) answers with the line that
+ * matched.
  *
  * `GET /api/frames/:source/:id/:file` is the shape every vertical uses.
  * `GET /api/vimeo/frames/:videoId/:file` is an ALIAS over the same root, kept

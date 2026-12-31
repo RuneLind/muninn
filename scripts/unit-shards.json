@@ -2,6 +2,7 @@
   "groups": {
     "unit-1": [
       "e2e/e2e-env.test.ts",
+      "scripts/backfill-slide-notes.test.ts",
       "scripts/quiz-lint.test.ts",
       "scripts/read-slides.test.ts",
       "scripts/wiki-writing-count.test.ts",

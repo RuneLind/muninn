@@ -723,7 +723,7 @@ export function sumArticleLibraryScript(): string {
         pop.appendChild(rerunMenuNote('This summary stored no transcript. Re-running needs one; a full re-fetch is a follow-up.'));
       } else {
         pop.appendChild(rerunMenuNote(opts.framesKept > 0
-          ? 'No media is re-fetched: only the ' + opts.framesKept + ' frame(s) the previous summary quoted are available, and the selection pass’s notes about them are not — the result can differ for those reasons alone.'
+          ? 'No media is re-fetched: only the ' + opts.framesKept + ' frame(s) the previous summary quoted are available, and the selection pass’s notes about them are not used — the result can differ for those reasons alone.'
           : 'No media is re-fetched: this runs on the stored transcript alone, so the result can differ for that reason alone.'));
         if (opts.truncated) {
           pop.appendChild(rerunMenuNote('The transcript was truncated at capture, so the tail of the talk is not in the document and cannot be summarized from it.'));

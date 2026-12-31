@@ -10,7 +10,7 @@
 
 import { test, expect, describe, beforeEach, afterAll } from "bun:test";
 import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finishYouTubeSummary } from "./finish.ts";
@@ -211,6 +211,51 @@ describe("finishYouTubeSummary", () => {
         (r) => r.level === "error" && String(r.message).includes("keeping quoted frames failed"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("the descriptions of the kept slides", () => {
+  /** Runs the tail over slides 30 and 60, quoting `quoted`, with `notes` on the frames. */
+  async function run(root: string, quoted: number[], notes: Record<number, string>) {
+    const { frames: fs } = frames([30, 60]);
+    return finishYouTubeSummary({
+      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${["Cranes.", ...quoted.map(quote)].join("\n\n")}`,
+      jobId: "jn",
+      videoId: VIDEO_ID,
+      frames: fs.map((f) => ({ ...f, note: notes[f.tSeconds] ?? "" })),
+      visualDetail: "selected",
+      framesRoot: root,
+    });
+  }
+  const aboutFile = (root: string) => join(root, "youtube", VIDEO_ID, "about.json");
+  const about = (root: string) => JSON.parse(readFileSync(aboutFile(root), "utf8")).slides;
+
+  test("are written for the slides that were kept, and a re-run without notes leaves them", async () => {
+    const root = tmpRoot("yt-finish-root-");
+    await run(root, [30], { 30: "chart: cranes in each harbour", 60: "code: a loop" });
+    expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes in each harbour" } });
+    await run(root, [30, 60], {});
+    expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes in each harbour" } });
+  });
+
+  test("a slide of an earlier capture that this one looked at and did not keep has what it had", async () => {
+    const root = tmpRoot("yt-finish-root-");
+    await run(root, [60], { 60: "chart: ropes" });
+    await run(root, [30], { 30: "chart: cranes", 60: "code: a loop" });
+    expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes" }, 60: { kind: "chart", about: "ropes" } });
+    await run(root, [], { 30: "code: a loop", 60: "code: a loop" });
+    expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes" }, 60: { kind: "chart", about: "ropes" } });
+  });
+
+  test("a write that fails costs only the descriptions, with one warning that does not quote them", async () => {
+    const root = tmpRoot("yt-finish-root-");
+    mkdirSync(aboutFile(root), { recursive: true });
+    const out = await run(root, [30], { 30: "chart: cranes in each harbour" });
+    expect(out.kept).toEqual([30]);
+    expect(out.summary).toContain(`/${VIDEO_ID}/30.jpg`);
+    const warnings = tailLogs().filter((r) => r.level === "warning");
+    expect(warnings).toHaveLength(1);
+    expect(JSON.stringify(warnings[0]!.properties)).not.toContain("cranes");
   });
 });
 

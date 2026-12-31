@@ -55,8 +55,9 @@
  * route's containment guarantee: {@link migrateLegacyVimeoFramesRoot}, which
  * moves an arbitrary pre-existing tree in ONCE at startup (and refuses a
  * SYMLINKED legacy root for exactly that reason), and `keepReferencedFrames`
- * from then on, which writes plain files it copied itself. Beside the slides
- * `slide-text.ts` writes their text, `text.json`, which the route does not serve.
+ * from then on, which writes plain files it copied itself. Beside the slides lie
+ * their text, `text.json` (`slide-text.ts`), and what each one shows,
+ * `about.json` (`slide-notes.ts`). The route serves neither.
  */
 
 import { randomUUID } from "node:crypto";

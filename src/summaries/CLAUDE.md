@@ -176,7 +176,7 @@ drag the YouTube route graph into this module.
 frame that is NOT in the list it is handed, so an incomplete listing silently
 narrows what the re-summary may show. `listKeptFrames` therefore lists the WHOLE
 kept-frames directory (`~/.muninn/frames/<source>/<id>/`, seconds from the file
-names, `note: ""` — no selection notes survive a capture), and that same list
+names, `note: ""` — the notes in `about.json` are not used), and that same list
 goes to the user-prompt builder and to the tail. The write is UNION-ONLY: nothing
 in this path prunes or overwrites that directory, since `removeKeptFrames` is
 document-delete's. A re-run with kept frames is refused before a job exists
@@ -683,6 +683,8 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 - Old slides, and what a failure left out: `bun scripts/read-slides.ts` (`--dry-run`, `--root <copy>`).
 - The write never makes the folder, and `removeKeptFrames` moves it aside before it empties it, so a reading under way cannot bring a deleted video back.
 - What is on the slides never goes to the log.
+
+`slide-notes.ts` keeps what the selection pass said each kept slide shows, in `about.json` beside them. Only YouTube has such notes. `finishYouTubeSummary` writes them; a re-run's frames have none, so it leaves the file alone. Old slides: `bun scripts/backfill-slide-notes.ts` (`--dry-run`), from the prompts in the database, which are deleted after 90 days.
 
 ## Searching the slides
 
