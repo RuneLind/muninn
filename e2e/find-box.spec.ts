@@ -358,16 +358,17 @@ test("it stays shut while a window without a role lies above it, and Graph's sid
   for (const [where, what, cls] of [["/chat", "#docOverlay", "visible"], ["/search", "#docOverlay", "visible"], ["/research", "#docOverlay", "visible"], ["/summaries", "#docOverlay", "visible"],
     ["/chat", ".thread-modal-backdrop", "visible"], ["/traces", ".prompt-modal-backdrop", "visible"], ["/models", ".connector-modal-backdrop", "visible"], ["/status", "#detailOverlay", "open"]] as const) {
     await open(page, where);
-    // Some of them are made at the first use.
-    await page.evaluate(([what, cls]) => {
+    // All at once: Traces closes its own window when it has loaded. Some of them are made at the first use.
+    const opened = await page.evaluate(([what, cls]) => {
       let n = document.querySelector(what!);
       if (!n) { n = document.createElement("div"); if (what![0] === "#") n.id = what!.slice(1); else n.className = what!.slice(1); document.body.append(n); }
       n.classList.add(cls!);
+      const mac = /mac/i.test(navigator.platform);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+      n.classList.remove(cls!);
+      return !!document.getElementById("wikiFind");
     }, [what, cls]);
-    await press(page);
-    await page.waitForTimeout(50);
-    expect([where, what, await box(page).count()]).toEqual([where, what, 0]);
-    await page.evaluate(([what, cls]) => document.querySelector(what!)!.classList.remove(cls!), [what, cls]);
+    expect([where, what, opened]).toEqual([where, what, false]);
     await press(page);
     await expect(field(page), `${where} ${what}`).toBeFocused();
   }

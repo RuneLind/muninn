@@ -191,6 +191,11 @@ describe("decideOrigin — the pure rule", () => {
     ).toBe(false);
   });
 
+  test("find-names is listed — another site's page must not make this server read all the wikis", () => {
+    for (const method of ["GET", "HEAD"]) expect(isSideEffectingRequest(method, "/api/wiki/find-names")).toBe(true);
+    expect(decideOrigin({ ...base, method: "GET", path: "/api/wiki/find-names", secFetchSite: "cross-site" }).allowed).toBe(false);
+  });
+
   test("the Agent lens route is listed — one GET spawns a plan-card child", () => {
     expect(SIDE_EFFECTING_GETS).toContain("/api/wiki/plan-card");
     expect(isSideEffectingRequest("GET", "/api/wiki/plan-card")).toBe(true);

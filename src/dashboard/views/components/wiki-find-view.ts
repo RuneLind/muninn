@@ -453,6 +453,9 @@ export function findRowStyles(): string {
     @media (max-width: 600.98px) {
       .wiki-find-row { min-height: 44px; justify-content: center; }
       .wiki-find-chip, .wiki-find-read { min-height: 44px; }
+      /* On one line one pushes sideways: the keyboard leaves half the screen for the rows. */
+      .wiki-find-chips { flex: none; flex-wrap: nowrap; overflow-x: auto; }
+      .wiki-find-chip { flex: none; }
       .wiki-find-keys { display: none; }
       .wiki-find-lists { margin-left: 0; margin-right: auto; }
     }
