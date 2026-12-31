@@ -18,7 +18,7 @@ import {
   __resetForTest,
 } from "./commit.ts";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
-import { isWikiWriteArtifact, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
+import { isWikiWriteArtifact, THEME_STORIES_TMP_PREFIX, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { beforeGit, CONFLICT_KINDS, openConflict, openConflictLater, unmerged } from "../test/git-conflict.ts";
@@ -908,6 +908,8 @@ describe("the wiki write lock is never swept, staged or counted", () => {
     expect(isWikiWriteArtifact(path.basename(workMapTmpPath(wikiDir, WORK_MAP_EARLIER_TMP_PREFIX)))).toBe(true);
     expect(isWikiWriteArtifact(".work-map-earlier.json")).toBe(false);
     expect(isWikiWriteArtifact(".work-map-earlier.copy.json")).toBe(false);
+    expect(isWikiWriteArtifact(path.basename(workMapTmpPath(wikiDir, THEME_STORIES_TMP_PREFIX)))).toBe(true);
+    expect(isWikiWriteArtifact(".theme-stories.json")).toBe(false);
   });
 
   test("wikiDirtyStat does not count a two-second lock as an uncommitted change", async () => {

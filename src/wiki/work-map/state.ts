@@ -70,6 +70,14 @@ function fileFor(dir: string, wiki: string): string {
   return path.join(dir, `${wiki.toLowerCase().replace(/[^a-z0-9._-]/g, "_")}.json`);
 }
 
+/** A temp file and a rename, so a reader never sees half a file. */
+async function writeStateFile(file: string, state: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(state, null, 1));
+  await rename(tmp, file);
+}
+
 /**
  * The state store over `dir` (tests pass their own). Writes go through a temp
  * file and a rename. The store also keeps each wiki's last recorded state in
@@ -105,16 +113,40 @@ export function fileStateStore(dir: string = WORK_MAP_STATE_DIR): WorkMapStateSt
           attempts: keptAttempts([a, ...prev.attempts]),
         };
         memory.set(key, { state: next, dirty: true });
-        await mkdir(dir, { recursive: true });
-        const file = fileFor(dir, wiki);
-        const tmp = `${file}.${process.pid}.tmp`;
-        await writeFile(tmp, JSON.stringify(next, null, 1));
-        await rename(tmp, file);
+        await writeStateFile(fileFor(dir, wiki), next);
         memory.set(key, { state: next, dirty: false });
         return next;
       });
       chains.set(key, run.catch(() => undefined));
       return run;
     },
+  };
+}
+
+const storyTries = z.object({
+  /** The Oslo day `tries` counts. */
+  day: z.string(),
+  tries: z.number().int().nonnegative(),
+  /** The themes whose last try failed: they come after the others. */
+  failed: z.array(z.string()),
+});
+export type StoryTries = z.infer<typeof storyTries>;
+
+export interface StoryTriesStore {
+  read(wiki: string): Promise<StoryTries | null>;
+  write(wiki: string, tries: StoryTries): Promise<void>;
+}
+
+/** The story run's tries, a file per wiki in a folder of its own: a wiki's name cannot be another file's. */
+export function fileStoryTries(dir: string = path.join(WORK_MAP_STATE_DIR, "theme-stories")): StoryTriesStore {
+  return {
+    async read(wiki) {
+      try {
+        return storyTries.safeParse(JSON.parse(await readFile(fileFor(dir, wiki), "utf8"))).data ?? null;
+      } catch {
+        return null;
+      }
+    },
+    write: (wiki, tries) => writeStateFile(fileFor(dir, wiki), tries),
   };
 }

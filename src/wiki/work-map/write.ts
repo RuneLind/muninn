@@ -27,6 +27,7 @@
  * write that fails puts the old list back and leaves the copy; a crash between
  * the two leaves the old map, and the next run takes the same step again.
  * `writeEarlierFile` is a script's write, of the list alone.
+ * `writeThemeStoriesFile` writes the themes' stories, a file of their own.
  * `writePreviewFile` and `applyPreviewFile` write, and apply and delete, the
  * preview of the run over the rest (`earlier-preview.ts`), under the same lock.
  * `writeEffortsFile` writes the pod's slim effort file (`efforts-file.ts`)
@@ -40,7 +41,7 @@ import { copyFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getLog } from "../../logging.ts";
 import { commitWikiChange, runGit, type CommitWikiResult } from "../commit.ts";
-import { EFFORTS_TMP_PREFIX, takeWikiWriteLock, WORK_MAP_EARLIER_TMP_PREFIX, WORK_MAP_TMP_PREFIX } from "../lockfile.ts";
+import { EFFORTS_TMP_PREFIX, takeWikiWriteLock, THEME_STORIES_TMP_PREFIX, WORK_MAP_EARLIER_TMP_PREFIX, WORK_MAP_TMP_PREFIX } from "../lockfile.ts";
 import { runWikiWriteExclusive } from "../queue.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, WIKI_READONLY_REASON, wikiReadonlyRootReason } from "../readonly.ts";
 import {
@@ -61,6 +62,7 @@ import { EARLIER_PREVIEW_FILE, previewAdditions, readPreview, withPreview, type 
 import { readMapFile } from "./map-file.ts";
 import { placeNightly, type PlacingIndex } from "./placing.ts";
 import type { WorkMap } from "./schema.ts";
+import { emptyThemeStories, parseThemeStories, THEME_STORIES_FILE, type ThemeStories } from "./theme-story-schema.ts";
 
 const log = getLog("wiki", "work-map");
 
@@ -109,7 +111,8 @@ export function workMapTmpPath(wikiDir: string, prefix = WORK_MAP_TMP_PREFIX): s
 }
 
 /** The temp-file prefix for each file this module writes. */
-const tmpPrefixOf = (base: string) => (base === WORK_MAP_FILE ? WORK_MAP_TMP_PREFIX : base === EFFORTS_FILE ? EFFORTS_TMP_PREFIX : WORK_MAP_EARLIER_TMP_PREFIX);
+const tmpPrefixOf = (base: string) =>
+  base === WORK_MAP_FILE ? WORK_MAP_TMP_PREFIX : base === EFFORTS_FILE ? EFFORTS_TMP_PREFIX : base === THEME_STORIES_FILE ? THEME_STORIES_TMP_PREFIX : WORK_MAP_EARLIER_TMP_PREFIX;
 
 /** Write the temp file, then rename it over `absPath`. */
 async function atomicWrite(absPath: string, content: string | Uint8Array): Promise<void> {
@@ -350,6 +353,28 @@ export async function applyPreviewFile(opts: WikiFileWriteOptions): Promise<{ wr
     },
   });
   return { wrote, ...(additions ? { additions } : {}), ...(left !== undefined ? { left } : {}) };
+}
+
+/**
+ * Change `.theme-stories.json`. `change` gets the file as it is inside the
+ * lock; one that is there and does not read as stories refuses the write. The
+ * commit tail runs for unchanged bytes too: a run that was stopped left its
+ * file uncommitted, and the next night takes it along. A wiki with no story
+ * gets no file.
+ */
+export async function writeThemeStoriesFile(opts: WikiFileWriteOptions & { change: (file: ThemeStories) => ThemeStories }): Promise<WorkMapWriteOutcome> {
+  return underWriteLock(opts, THEME_STORIES_FILE, async () => {
+    const abs = path.join(opts.wikiDir, THEME_STORIES_FILE);
+    const current = await (opts.readFile ?? readFileState)(abs);
+    if (current.kind === "error") throw new Error("the stored stories could not be read");
+    const stored = current.kind === "text" ? parseThemeStories(current.text) : emptyThemeStories();
+    if (!stored) throw new Error("the stored stories do not parse");
+    const next = opts.change(stored);
+    if (current.kind === "missing" && Object.keys(next.stories).length === 0) return { outcome: { outcome: "noop" }, commit: [] };
+    const bytes = `${JSON.stringify(next, null, 1)}\n`;
+    if (current.kind !== "text" || current.text !== bytes) await (opts.writeFile ?? atomicWrite)(abs, bytes);
+    return { outcome: { outcome: "written" }, commit: [THEME_STORIES_FILE] };
+  });
 }
 
 export type EffortsWriteOutcome = WorkMapWriteOutcome | { outcome: "removed" };

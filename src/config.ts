@@ -926,8 +926,10 @@ export const WORK_MAP_DEFAULT_HOUR = 5;
 /**
  * `WORK_MAP_WIKIS` (comma-separated wiki names), `WORK_MAP_HOUR` (0–23, the
  * Europe/Oslo hour from which a day's run may start, whatever the host's time
- * zone; default 5), `WORK_MAP_MODEL` (default {@link WORK_MAP_DEFAULT_MODEL}) and
- * `WORK_MAP_EFFORT` (unset ⇒ the CLI's own default). `loadConfig` parses these on
+ * zone; default 5), `WORK_MAP_MODEL` (default {@link WORK_MAP_DEFAULT_MODEL}),
+ * `WORK_MAP_EFFORT` (unset ⇒ the CLI's own default), and `WIKI_THEME_STORIES`,
+ * the comma-separated wikis whose themes get their stories after the map
+ * (unset ⇒ none). `loadConfig` parses these on
  * every instance, so a bad hour or an unknown effort warns once and falls back
  * (hour 5, no effort) instead of failing boot.
  */
@@ -936,13 +938,15 @@ export function workMapEnv(env: Record<string, string | undefined> = process.env
   workMapHour: number;
   workMapModel: string;
   workMapEffort: WorkMapEffort | undefined;
+  themeStoryWikis: string[];
 } {
   const warnOnce = (name: string, raw: string, fallback: string) => {
     if (warnedEnvFlagValues.has(`${name}=${raw}`)) return;
     warnedEnvFlagValues.add(`${name}=${raw}`);
     log.warn("Invalid {name}: \"{value}\" — using {fallback}", { name, value: raw, fallback });
   };
-  const wikis = (env.WORK_MAP_WIKIS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const names = (raw = "") => raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const wikis = names(env.WORK_MAP_WIKIS);
   const rawHour = (env.WORK_MAP_HOUR ?? "").trim();
   let hour = WORK_MAP_DEFAULT_HOUR;
   if (rawHour !== "") {
@@ -959,6 +963,7 @@ export function workMapEnv(env: Record<string, string | undefined> = process.env
     workMapHour: hour,
     workMapModel: (env.WORK_MAP_MODEL ?? "").trim() || WORK_MAP_DEFAULT_MODEL,
     workMapEffort: rawEffort === "" ? undefined : (rawEffort as WorkMapEffort),
+    themeStoryWikis: names(env.WIKI_THEME_STORIES),
   };
 }
 

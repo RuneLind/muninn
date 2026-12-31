@@ -139,6 +139,7 @@ describe("objectRelPath", () => {
     ["plans/.work-map.json", "", /hidden/],
     ["p/sub/.work-map.json", "p/", /hidden/],
     [".work-map.json.bak", "", /hidden/],
+    [".theme-stories.json", "", /hidden/],
     [".work-map.state.json", "", /hidden/],
     ["plans/.efforts.json", "", /hidden/],
     [".efforts.json.123.abc.tmp", "", /hidden/],

@@ -35,12 +35,15 @@
  * failure (`countsAsTry`). An areas wiki also runs when its work wiki has a newer
  * map than the one its own was built from (`areasMapBehind`; no model call).
  *
+ * A themes map is followed by its story run (`theme-story-run.ts`), which no check waits for.
+ *
  * The decision triage's nightly pass is started by the same tick and awaited by
  * nothing in it: its own in-flight guard (shared with Run now), hourly check, state and failure count, so
  * neither loop's stall, retry or refusal reaches the other. A refused pass waits
  * for its next hourly check; it has no wake retries.
  */
 
+import path from "node:path";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { awakeNeededMs, awakeWaitMs, watchAwake } from "../../utils/slept.ts";
@@ -48,6 +51,7 @@ import { triageLoopDepsFor, tryHoldTriagePass, type TriageLoopDeps } from "../de
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
+import { getWikiIndex } from "../store.ts";
 import { areasMapBehind } from "./areas-run.ts";
 import { readFileState } from "./earlier.ts";
 import { realGhCheckDeps } from "./gh-check.ts";
@@ -57,10 +61,13 @@ import {
   armWorkMapRuns,
   realWorkMapModel,
   startWorkMapRun,
+  WIKI_READER_FILE,
   type WorkMapRunDeps,
   type WorkMapRunResult,
 } from "./run.ts";
-import { countsAsTry, fileStateStore, WORK_MAP_MODEL_FAILURES_PER_DAY, type WorkMapState } from "./state.ts";
+import { sourceFactsDeps } from "./theme-facts.ts";
+import { warnThemeStoryWikis } from "./theme-story-run.ts";
+import { countsAsTry, fileStateStore, fileStoryTries, WORK_MAP_MODEL_FAILURES_PER_DAY, type WorkMapState } from "./state.ts";
 
 const log = getLog("wiki", "work-map");
 
@@ -209,6 +216,17 @@ export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
     model: realWorkMapModel(config),
     state,
     ghCheck: realGhCheckDeps(),
+    stories: {
+      wikis: config.themeStoryWikis,
+      model: config.workMapModel,
+      callModel: realWorkMapModel(config),
+      now: Date.now,
+      pages: async (root) => (await getWikiIndex({ root }))?.pages ?? null,
+      readText: readTextOrNull,
+      readStored: readFileState,
+      docs: sourceFactsDeps(config.knowledgeApiUrl),
+      tries: fileStoryTries(),
+    },
   };
 }
 
@@ -264,15 +282,22 @@ export function startWorkMapLoop(
   let made: WorkMapLoopDeps | null = null;
   // Built only past the nais gate, as before: the real deps log the triage's own state.
   const depsNow = () => (made ??= opts.deps ?? realLoopDeps(config as Config));
+  const checkStoryWikis = () =>
+    void warnThemeStoryWikis(config.themeStoryWikis ?? [], config.workMapWikis, async (wiki) => {
+      const entry = depsNow().registry().find((e) => e.name.toLowerCase() === wiki);
+      return entry ? (depsNow().readText ?? readTextOrNull)(path.join(entry.root, WIKI_READER_FILE)) : null;
+    }).catch((err) => log.warn("WIKI_THEME_STORIES could not be checked: {error}", { error: err instanceof Error ? err.message : String(err) }));
   const gate = workMapLoopOff(config, () => (depsNow().isReadonly ?? isWikiReadonly)());
   if (gate) {
     if (gate.kind === "nais") log.warn("Work map loop off: MUNINN_PROFILE=nais (WORK_MAP_WIKIS={wikis})", { wikis: listed });
-    else if (gate.kind !== "unset") log.info("Work map loop off: {why} (WORK_MAP_WIKIS={wikis})", { why: gate.why, wikis: listed });
+    else if (gate.kind === "unset") checkStoryWikis();
+    else log.info("Work map loop off: {why} (WORK_MAP_WIKIS={wikis})", { why: gate.why, wikis: listed });
     return off(gate.why);
   }
   const deps = depsNow();
   const coverage = workMapCoverage(config.workMapWikis, deps.registry(), deps.isReadonlyRoot ?? isReadonlyWikiRoot);
   for (const { wiki, reason } of coverage.skipped) log.warn("Work map: {wiki}: {reason} — skipped", { wiki, reason });
+  checkStoryWikis();
   const wikis = coverage.covered;
   if (wikis.length === 0) return off("WORK_MAP_WIKIS names no wiki the work map can cover");
 

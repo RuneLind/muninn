@@ -20,6 +20,7 @@ import type { BotConfig } from "../../bots/config.ts";
 import type { Config, MuninnProfile, WorkMapEffort } from "../../config.ts";
 import { runFencedOneShot } from "../../core/fenced-one-shot.ts";
 import { getLog } from "../../logging.ts";
+import type { AgentPhase } from "../../observability/agent-status.ts";
 import type { Clocks } from "../../utils/slept.ts";
 import { pageAddedMs } from "../core/wiki-filter.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
@@ -34,6 +35,7 @@ import { workMapKindFromReaderText } from "./kind.ts";
 import { previousMapOf, readMapFile } from "./map-file.ts";
 import type { ThemeMap } from "./theme-schema.ts";
 import { buildThemeMap } from "./theme-run.ts";
+import { startThemeStories, type ThemeStoryDeps } from "./theme-story-run.ts";
 import type { AreasMap } from "./areas-schema.ts";
 import { buildAreasKindMap } from "./areas-run.ts";
 import type { GhCheckDeps } from "./gh-check.ts";
@@ -94,6 +96,8 @@ export interface ModelRequest {
   systemPrompt: string;
   model: string;
   effort?: WorkMapEffort;
+  /** What the call is called in traces and on `/agents`, when it is not the organize call. */
+  job?: { traceName: string; runName: string; phase: AgentPhase };
 }
 
 export interface ModelReply {
@@ -113,13 +117,13 @@ export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof r
   return async (req: ModelRequest): Promise<ModelReply> => {
     const botConfig = workMapBotConfig({ model: req.model, effort: req.effort, dir: resolveFencedAgentCwd(), timeoutMs });
     const result = await runFencedOneShot({
-      traceName: "work-map",
+      traceName: req.job?.traceName ?? "work-map",
       platform: "wiki",
       kind: "work_map",
-      phase: "organizing",
-      runName: `Work map: ${req.wiki}`,
+      phase: req.job?.phase ?? "organizing",
+      runName: req.job?.runName ?? `Work map: ${req.wiki}`,
       sourcePage: `/wiki?wiki=${encodeURIComponent(req.wiki)}`,
-      source: "work-map",
+      source: req.job?.traceName ?? "work-map",
       prompt: req.prompt,
       systemPrompt: req.systemPrompt,
       config,
@@ -178,6 +182,8 @@ export interface WorkMapRunDeps {
   /** The GitHub check's seam (`GET /api/wiki/work-map/checks`); absent, the
    *  check is off and nothing spawns `gh`. */
   ghCheck?: GhCheckDeps;
+  /** The run that follows a saved themes map (`theme-story-run.ts`); absent, there is none. */
+  stories?: ThemeStoryDeps;
 }
 
 /** `deps.readStored`, or the same answer from `readText` and `exists`. */
@@ -224,6 +230,15 @@ export type WorkMapRunResult =
 
 const inFlight = new Map<string, { startedAt: number; promise: Promise<WorkMapRunResult> }>();
 const pendingWrites = new Set<Promise<unknown>>();
+/** Has the stop hook wait for a write that is in its section. */
+async function trackWrite<T>(write: Promise<T>): Promise<T> {
+  pendingWrites.add(write);
+  try {
+    return await write;
+  } finally {
+    pendingWrites.delete(write);
+  }
+}
 /** Fired by the stop hook: every run in flight, the POST's included, writes and
  *  commits nothing after it. */
 let shutdown = new AbortController();
@@ -263,6 +278,13 @@ export function startWorkMapRun(
       if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
     });
   inFlight.set(key, { startedAt, promise });
+  // On its own: whoever waits for the map does not wait for its stories.
+  void promise.then((res) => {
+    const entry = deps.registry().find((e) => e.name.toLowerCase() === key);
+    if (deps.stories && entry && res.outcome === "ok" && "kind" in res.map && res.map.kind === "themes") {
+      void startThemeStories(entry, res.map, deps.stories, stop, trackWrite);
+    }
+  }).catch((err) => log.warn("The theme stories of {wiki} did not start: {error}", { wiki, error: err instanceof Error ? err.message : String(err) }));
   return { joined: false, startedAt, promise };
 }
 
@@ -485,7 +507,7 @@ async function writeMap(
 ): Promise<WorkMapRunResult> {
   const { map } = built;
   if (signal?.aborted) return { outcome: "aborted" };
-  const writing = (deps.write ?? writeWorkMapFile)({
+  const wrote = await trackWrite((deps.write ?? writeWorkMapFile)({
     wikiDir: entry.root,
     content: `${JSON.stringify(map, null, 1)}\n`,
     commitMessage: built.commitMessage,
@@ -495,14 +517,7 @@ async function writeMap(
     ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
     ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
     ...(deps.commit !== undefined ? { commit: deps.commit } : {}),
-  });
-  pendingWrites.add(writing);
-  let wrote: WorkMapWriteOutcome;
-  try {
-    wrote = await writing;
-  } finally {
-    pendingWrites.delete(writing);
-  }
+  }));
   if (signal?.aborted && wrote.outcome === "noop") return { outcome: "aborted" };
   if (wrote.outcome === "forbidden" || wrote.outcome === "locked" || wrote.outcome === "error") {
     return (built.modelFree ? refuse : fail)(`the map was not written: ${wrote.reason}`);
@@ -511,20 +526,14 @@ async function writeMap(
   built.logDone();
   // The pod's effort file follows the map; it logs its own failure and stops nothing.
   if (!signal?.aborted) {
-    const efforts = (deps.writeEfforts ?? writeEffortsFile)({
+    await trackWrite((deps.writeEfforts ?? writeEffortsFile)({
       wikiDir: entry.root,
       pages: built.effortsPages ?? [],
       worked: built.effortsPages !== undefined,
       proceed: () => !signal?.aborted,
       ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
       ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
-    });
-    pendingWrites.add(efforts);
-    try {
-      await efforts;
-    } finally {
-      pendingWrites.delete(efforts);
-    }
+    }));
   }
   return { outcome: "ok", map, written: wrote.outcome === "written" };
 }

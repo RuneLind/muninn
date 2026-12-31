@@ -143,7 +143,7 @@ export function createSourceFacts(deps: SourceFactsDeps) {
 }
 
 /** huginn does not have the document. Its other 404 is for a collection that is not loaded. */
-const isGone = (err: unknown): boolean =>
+export const isGone = (err: unknown): boolean =>
   err instanceof KnowledgeApiError && err.upstreamStatus === 404 && err.upstreamDetail?.startsWith("Document ") === true;
 
 /** Every kept slide of the page's video. Without text on any, the first stands for the best. */

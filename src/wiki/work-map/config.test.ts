@@ -5,16 +5,17 @@ import { __resetEnvFlagWarningsForTest, WORK_MAP_DEFAULT_MODEL, WORK_MAP_EFFORT_
 import { AMBIENT_INSTANCE_ENV } from "../../test/ambient-env.ts";
 
 test("WORK_MAP_* defaults: off, 05:00, Opus 5.5, no effort", () => {
-  expect(workMapEnv({})).toEqual({ workMapWikis: [], workMapHour: 5, workMapModel: WORK_MAP_DEFAULT_MODEL, workMapEffort: undefined });
+  expect(workMapEnv({})).toEqual({ workMapWikis: [], workMapHour: 5, workMapModel: WORK_MAP_DEFAULT_MODEL, workMapEffort: undefined, themeStoryWikis: [] });
   expect(WORK_MAP_DEFAULT_MODEL).toBe("claude-opus-5-6");
 });
 
 test("WORK_MAP_* parse: names trimmed, hour 0–23, a known effort", () => {
-  expect(workMapEnv({ WORK_MAP_WIKIS: " mimir, melosys-kode-wiki ,", WORK_MAP_HOUR: "0", WORK_MAP_MODEL: "claude-sonnet-5", WORK_MAP_EFFORT: "high" })).toEqual({
+  expect(workMapEnv({ WORK_MAP_WIKIS: " mimir, melosys-kode-wiki ,", WORK_MAP_HOUR: "0", WORK_MAP_MODEL: "claude-sonnet-5", WORK_MAP_EFFORT: "high", WIKI_THEME_STORIES: "kites, ,bread" })).toEqual({
     workMapWikis: ["mimir", "melosys-kode-wiki"],
     workMapHour: 0,
     workMapModel: "claude-sonnet-5",
     workMapEffort: "high",
+    themeStoryWikis: ["kites", "bread"],
   });
 });
 
@@ -49,7 +50,7 @@ test("a bad WORK_MAP_HOUR or WORK_MAP_EFFORT warns once per value", async () => 
   expect(warned).toEqual(["WORK_MAP_HOUR=24", "WORK_MAP_EFFORT=turbo", "WORK_MAP_HOUR=25"]);
 });
 
-test("the effort list is the bots' list, and the four names are ambient-blanked", () => {
+test("the effort list is the bots' list, and the names are ambient-blanked", () => {
   expect([...WORK_MAP_EFFORT_VALUES]).toEqual([...EFFORT_VALUES]);
-  for (const name of ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT"]) expect(AMBIENT_INSTANCE_ENV).toContain(name);
+  for (const name of ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT", "WIKI_THEME_STORIES"]) expect(AMBIENT_INSTANCE_ENV).toContain(name);
 });

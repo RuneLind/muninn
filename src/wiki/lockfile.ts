@@ -90,9 +90,13 @@ export const WORK_MAP_EARLIER_TMP_PREFIX = ".work-map-earlier.";
 /** The same writer's temp file for the pod's effort file (`.efforts.json`). */
 export const EFFORTS_TMP_PREFIX = ".efforts.json.";
 
+/** The same writer's temp file for the themes' stories (`.theme-stories.json`). */
+export const THEME_STORIES_TMP_PREFIX = ".theme-stories.json.";
+
 /**
  * Is this basename one of the transient files the wiki writers leave in a wiki
- * (the lockfile and the stamper's, the work map's and the effort file's temp files)?
+ * (the lockfile and the stamper's, the work map's, the effort file's and the
+ * themes' stories' temp files)?
  *
  * Both are transient by construction and neither is content, so nothing that
  * enumerates a wiki's dirty files may treat them as work: the daily
@@ -115,7 +119,8 @@ export function isWikiWriteArtifact(basename: string): boolean {
     (basename.startsWith(WIKI_STAMP_TMP_PREFIX) && basename.endsWith(".tmp")) ||
     (basename.startsWith(WORK_MAP_TMP_PREFIX) && basename.endsWith(".tmp")) ||
     (basename.startsWith(WORK_MAP_EARLIER_TMP_PREFIX) && basename.endsWith(".tmp")) ||
-    (basename.startsWith(EFFORTS_TMP_PREFIX) && basename.endsWith(".tmp"))
+    (basename.startsWith(EFFORTS_TMP_PREFIX) && basename.endsWith(".tmp")) ||
+    (basename.startsWith(THEME_STORIES_TMP_PREFIX) && basename.endsWith(".tmp"))
   );
 }
 
