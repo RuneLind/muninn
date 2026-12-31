@@ -11,7 +11,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
-import { card, cardName, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
+import { card, cardName, countSteps, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
 
 /** On the runner's font every name of the made-up map fits at 390 px, and then no number is there to test. */
@@ -281,7 +281,7 @@ test.describe("every control", () => {
     const stopped = await view(page);
     await page.waitForTimeout(700);
     expect(await view(page)).toEqual(stopped);
-    await page.mouse.move(702, 80);
+    await page.mouse.move(715, 80, { steps: 3 });
     await page.mouse.up();
     await still(page);
     const here = await view(page);
@@ -290,6 +290,58 @@ test.describe("every control", () => {
     const again = await view(page);
     expect(Math.hypot(again.x - here.x, again.y - here.y) * here.k).toBeLessThan(1);
     expect(again.k / here.k).toBeCloseTo(1, 3);
+  });
+
+  test("a double click on a name or a page is one step for Back, and the map ends where one would have taken it", async ({ page }) => {
+    await open(page);
+    for (const of of ["area", "place", "page"] as const) {
+      const at = async () => {
+        await page.evaluate((zoom) => { const m = window.__pageMap!, v = m.whole(); m.look({ ...v, k: v.k * zoom }); }, of === "area" ? 1 : 1.6);
+        const key = await page.evaluate((of) => window.__pageMap!.names().find((n) => of in n.of && n.number === undefined)?.key, of);
+        return of === "page" ? standAt(page, LONE, 1.5) : (await nameAt(page, key!))!;
+      };
+      const one = await at();
+      await page.mouse.click(one.x, one.y);
+      await still(page);
+      const goal = await view(page);
+      await page.goBack();
+      await still(page);
+      const two = await at(), steps = await countSteps(page);
+      await page.mouse.click(two.x, two.y, { clickCount: 2, delay: 60 });
+      await still(page);
+      const now = await view(page);
+      expect({ of, near: Math.hypot(now.x - goal.x, now.y - goal.y) * goal.k < 2 && Math.abs(now.k / goal.k - 1) < 0.01 }).toEqual({ of, near: true });
+      expect({ of, steps: await steps() }).toEqual({ of, steps: 1 });
+      await page.goBack();
+      await still(page);
+      await expect(card(page)).toBeHidden();
+    }
+  });
+
+  test("a sideways swipe leaves the whole map whole and a flight on its way, and + + + with an arrow at once gives all four", async ({ page }) => {
+    await open(page);
+    const whole = await view(page);
+    await page.mouse.move(900, 300);
+    await page.mouse.wheel(120, 0);
+    await page.waitForTimeout(600);
+    expect(await hash(page)).toBe("");
+    await page.locator(`#mapNew [data-page="${LONE}"]`).first().click();
+    await page.mouse.move(700, 80);
+    await page.mouse.wheel(120, 0);
+    await still(page);
+    expect(await zoomOf(page)).toBeCloseTo(3, 1);
+
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Whole map" }).click();
+    await still(page);
+    await page.locator("#mapCanvas").focus();
+    for (const key of ["+", "+", "+", "ArrowRight"]) await page.keyboard.press(key);
+    await still(page);
+    const now = await view(page);
+    expect(now.k / whole.k).toBeCloseTo(1.4 ** 3, 2);
+    const plain = await page.evaluate(() => { const m = window.__pageMap!, w = m.whole(), f = m.frame(), r = m.room(); return { same: (f.left - f.right) === (r.left - r.right), x: w.x }; });
+    expect(plain.same).toBe(true);
+    expect((now.x - plain.x) * now.k).toBeCloseTo(90, 0);
   });
 
   test("typing waits before the map goes to the hits, and what one does first wins", async ({ page }) => {
@@ -352,6 +404,33 @@ test.describe("every control", () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     expect(await said()).toBe(false);
     await page.mouse.up();
+  });
+
+  test("the sign beside a page and the hand say what a press there opens", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { said: string[] }, fill = CanvasRenderingContext2D.prototype.fillText;
+      w.said = [];
+      CanvasRenderingContext2D.prototype.fillText = function (...a: Parameters<typeof fill>) { w.said.push(a[0]); return fill.apply(this, a); };
+    });
+    await open(page);
+    let opened = 0;
+    for (const [rel, zoom] of [[LONE, 1.3], [LONE, 3], [HUB, 2.2]] as const) for (const dx of [0, 7.5, 12, 16]) {
+      const at = await standAt(page, rel, zoom);
+      await page.mouse.move(at.x + dx + 60, at.y + 40);
+      await page.mouse.move(at.x + dx, at.y);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const hand = await page.locator("#mapCanvas").evaluate((c) => c.classList.contains("pm-over"));
+      const steps = await countSteps(page);
+      await page.mouse.down();
+      await page.mouse.up();
+      const does = (await steps()) > 0;
+      expect({ rel, zoom, dx, hand }).toEqual({ rel, zoom, dx, hand: does });
+      if (!does) continue;
+      opened++;
+      await page.goBack();
+      await expect(card(page)).toBeHidden();
+    }
+    expect(opened).toBeGreaterThan(4);
   });
 
   test("a drag ends when the browser takes the pointer, and when the button is up without a word", async ({ page }) => {
@@ -685,6 +764,49 @@ test("a lost line, a broken answer and a drawing that throws are said in the pag
   await page.mouse.wheel(0, -100);
   await expect(said).toHaveText("The map could not be drawn. Try again");
   await expect(again).toBeVisible();
+});
+
+for (const [name, broken, what] of [
+  ["a change of size", "fillRect", (page: Page) => page.setViewportSize({ width: 1100, height: 800 })],
+  ["Back", "setAttribute", (page: Page) => page.goBack()],
+  ["a press", "setAttribute", (page: Page) => page.locator('[data-tab="areas"]').click()],
+] as const) test(`a drawing that throws after ${name} is said in the page's own words`, async ({ page }) => {
+  expected = /broken/;
+  await open(page);
+  await page.locator(`#mapNew [data-page="${LONE}"]`).first().click();
+  await still(page);
+  await page.evaluate((broken) => {
+    if (broken === "fillRect") CanvasRenderingContext2D.prototype.fillRect = () => { throw new Error("broken"); };
+    else Element.prototype.setAttribute = () => { throw new Error("broken"); };
+  }, broken);
+  await what(page);
+  await expect(page.locator("#mapSaid")).toHaveText("The map could not be drawn. Try again");
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("when the browser refuses to write the address the page goes on, and writes it when it can", async ({ page }) => {
+  await open(page);
+  // As Safari does after 100 times in ten seconds.
+  await page.evaluate(() => {
+    const w = window as unknown as { full: boolean };
+    w.full = true;
+    for (const name of ["pushState", "replaceState"] as const) {
+      const real = history[name];
+      history[name] = function (...a: Parameters<typeof real>) { if (w.full) throw new DOMException("too many", "SecurityError"); return real.apply(this, a); };
+    }
+  });
+  await page.locator(`#mapNew [data-page="${LONE}"]`).first().click();
+  await expect(cardName(page)).toHaveText("The lone buoy");
+  await page.mouse.move(700, 80);
+  await page.mouse.wheel(0, -100);
+  await page.waitForTimeout(600);
+  await expect(page.locator("#mapSaid")).toBeHidden();
+  expect(await hash(page)).toBe("");
+  await page.evaluate(() => void ((window as unknown as { full: boolean }).full = false));
+  await expect.poll(() => hash(page), { timeout: 10_000 }).toContain("page=");
+  await page.goBack();
+  await expect(card(page)).toBeHidden();
+  expect(await hash(page)).toBe("");
 });
 
 test("the header's Wiki leads to the wiki of the map", async ({ page }) => {

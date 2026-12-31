@@ -2,7 +2,8 @@
  * The one owner of where the map stands: the view, the flight to a goal and the
  * glide after a push. The time is passed in. Every goal goes through the same
  * limits before the flight starts, so where it ends the next small move changes
- * nothing, and nothing flies while a finger or the button is down. No DOM.
+ * nothing. Nothing flies while a finger or the button is down: a flight waits,
+ * and only what moves the map ends it. No DOM.
  */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import { middleOf, type Frame, type Layout } from "./map-layout.ts";
@@ -29,12 +30,14 @@ export interface Camera {
   goal(aim: Aim, room: Frame): { at: Place; ms: number } | null;
   /** Off it goes, or at once with `ms` 0. Refused while it is held. */
   fly(to: { at: Place; ms: number }, now: number): void;
-  press(): void;
-  release(): void;
-  stop(): void;
-  drag(dx: number, dy: number): void;
-  /** At once, about a point of the screen: the wheel and two fingers. */
-  zoom(factor: number, at: MapSpot): void;
+  press(now: number): void;
+  release(now: number): void;
+  /** By hand, at once. False when the map stays where it is: then a flight goes on too. */
+  drag(dx: number, dy: number): boolean;
+  /** About a point of the screen: the wheel and two fingers. */
+  zoom(factor: number, at: MapSpot): boolean;
+  /** The arrow keys: as `drag`, but during a flight its goal moves. */
+  nudge(dx: number, dy: number): boolean;
   /** The zoom buttons and a double click: from where it was going. */
   zoomTo(factor: number, about: MapSpot): { at: Place; ms: number };
   /** Let go in a quick push, in pixels for each millisecond. */
@@ -43,9 +46,12 @@ export interface Camera {
   sees(spot: MapSpot, room: Frame): boolean;
 }
 
+/** Less than one can see: a zoom by 1 comes back with the last digit changed. */
+const alike = (a: View, b: View) => Math.hypot(a.x - b.x, a.y - b.y) * b.k < 1e-6 && Math.abs(a.k / b.k - 1) < 1e-9;
+
 export function createCamera(reach: Box, first: Layout): Camera {
   let layout = first, whole = wholeMap(reach, layout.rest), limits = limitsOf(reach, layout);
-  let view = whole, stands: Place = "whole", held = false;
+  let view = whole, stands: Place = "whole", held: number | null = null;
   let flight: { from: View; to: View; began: number; ms: number } | null = null;
   let glide: { speed: MapSpot; then: number } | null = null;
 
@@ -60,11 +66,15 @@ export function createCamera(reach: Box, first: Layout): Camera {
     }
     flight = glide = null;
   };
-  const move = (to: View) => {
+  const move = (asked: View) => {
+    const to = hold(asked, limits);
+    if (alike(to, view)) return false;
     stop();
-    view = hold(to, limits);
+    view = to;
     stands = settled(view, limits);
+    return true;
   };
+  const dragged = (v: View, dx: number, dy: number): View => ({ x: v.x - dx / v.k, y: v.y + dy / v.k, k: v.k });
   const sees = (spot: MapSpot, r: Frame, v = view) => {
     const at = project(v, layout.rest), x = at.x(spot), y = at.y(spot);
     return x > r.left + 20 && x < r.w - r.right - 40 && y > r.top + 10 && y < r.h - r.bottom - 20;
@@ -75,8 +85,8 @@ export function createCamera(reach: Box, first: Layout): Camera {
     place: () => stands,
     whole: () => whole,
     limits: () => limits,
-    moving: () => flight !== null || glide !== null,
-    held: () => held,
+    moving: () => held === null && (flight !== null || glide !== null),
+    held: () => held !== null,
     size(l) {
       layout = l;
       whole = wholeMap(reach, l.rest);
@@ -105,30 +115,35 @@ export function createCamera(reach: Box, first: Layout): Camera {
       }
     },
     fly({ at, ms }, now) {
-      if (held) return;
+      if (held !== null) return stop();
       const to = viewOf(kept(at));
       glide = null;
       stands = kept(at);
       flight = ms > 0 ? { from: view, to, began: now, ms } : null;
       if (!flight) view = to;
     },
-    press() {
-      stop();
-      held = true;
+    press(now) {
+      glide = null;
+      held ??= now;
     },
-    release() {
-      held = false;
+    release(now) {
+      // The time under the finger is not a part of the flight.
+      if (flight && held !== null) flight.began += now - held;
+      held = null;
     },
-    stop,
-    drag(dx, dy) {
-      if (dx || dy) move({ x: view.x - dx / view.k, y: view.y + dy / view.k, k: view.k });
+    drag: (dx, dy) => move(dragged(view, dx, dy)),
+    nudge(dx, dy) {
+      if (!flight) return move(dragged(view, dx, dy));
+      stands = flight.to = settled(dragged(viewOf(stands), dx, dy), limits);
+      return true;
     },
     zoom: (factor, at) => move(zoomAt(view, layout.rest, factor, at, limits)),
     zoomTo: (factor, about) => ({ at: zoomAt(viewOf(stands), layout.rest, factor, about, limits), ms: TIMES.zoom }),
     push(speed, now) {
-      if (!held && Math.hypot(...speed) > 0.15) glide = { speed, then: now };
+      if (held === null && Math.hypot(...speed) > 0.15) glide = { speed, then: now };
     },
     tick(now) {
+      if (held !== null) return false;
       if (flight) {
         const u = Math.min(1, Math.max(0, now - flight.began) / flight.ms);
         view = between(flight.from, flight.to, u, layout.rest.w);

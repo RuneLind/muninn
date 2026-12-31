@@ -16,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { HUB, LONE, TWINS } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
-import { card, dot, drawn, harbourWikis, map, openMap, pages, standAt, still, view, type Harbour } from "./harbour-map.ts";
+import { card, countSteps, dot, drawn, harbourWikis, map, openMap, pages, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
 
 const BASE = `http://127.0.0.1:${e2ePort("wiki-page-map")}`, BARE = `http://127.0.0.1:${e2ePort("wiki-page-map/bare")}`;
@@ -271,6 +271,26 @@ test.describe("on a phone", () => {
     await page.touchscreen.tap(32, 181);
     await still(page);
     expect((await view(page)).k / k).toBeCloseTo(2, 1);
+  });
+
+  test("a double tap beside a page opens it and does not zoom, and one in a crowd is one step", async ({ page }) => {
+    await open(page);
+    const twice = async (x: number, y: number) => { await page.touchscreen.tap(x, y); await page.touchscreen.tap(x + 1, y); await still(page); };
+    for (const beside of [0, 12, 16]) {
+      // In the upper half and to the left, where neither the card nor the page's title comes under the second tap.
+      const at = await standAt(page, LONE, 3, -0.08), steps = await countSteps(page);
+      await twice(at.x - beside, at.y);
+      await expect(card(page).locator("h2")).toHaveText("The lone buoy");
+      expect({ beside, zoom: Math.round((await view(page)).k / 39) / 10 }).toEqual({ beside, zoom: 3 });
+      expect({ beside, steps: await steps() }).toEqual({ beside, steps: 1 });
+      await page.goBack();
+      await expect(card(page)).toBeHidden();
+    }
+    const twin = await standAt(page, TWINS[0], 1.5), steps = await countSteps(page);
+    await twice(twin.x + 3, twin.y);
+    expect(await steps()).toBe(1);
+    await expect(card(page)).toBeHidden();
+    expect((await view(page)).k / 390).toBeCloseTo(1.5 * 2.6, 1);
   });
 
   test("a tap beside a lone page opens it, one between two goes nearer, and with one hand one finds, opens and goes back", async ({ page }) => {

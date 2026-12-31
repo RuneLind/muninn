@@ -93,3 +93,12 @@ export const nameAt = (page: Page, key: string) => page.evaluate((key) => {
   const r = document.getElementById("mapCanvas")!.getBoundingClientRect(), b = window.__pageMap!.names().find((n) => n.key === key)?.box;
   return b ? { x: r.left + (b[0] + b[2]) / 2, y: r.top + (b[1] + b[3]) / 2 } : null;
 }, key);
+/** Counts the steps for Back from here on. The history's length does not say it: a step after Back takes the place of the one ahead. */
+export const countSteps = async (page: Page) => {
+  await page.evaluate(() => {
+    const w = window as unknown as { steps?: number }, real = history.pushState;
+    if (w.steps === undefined) history.pushState = function (...a: Parameters<typeof real>) { w.steps!++; return real.apply(this, a); };
+    w.steps = 0;
+  });
+  return () => page.evaluate(() => (window as unknown as { steps: number }).steps);
+};

@@ -31,6 +31,15 @@ export interface KeeperPorts {
 
 /** The map goes to the hits when the typing has rested this long, and the address is written when the map has. */
 export const TYPING_RESTS_MS = 350, ADDRESS_RESTS_MS = 250;
+/** The browser did not take the address (Safari, more than 100 times in ten seconds): ask again after this long. */
+const AGAIN_MS = 1000;
+
+interface Write {
+  /** A step for Back, or the one that stands there written again. */
+  step: boolean;
+  address: string;
+  kept: Kept;
+}
 
 export interface Keeper {
   camera: Camera;
@@ -44,6 +53,8 @@ export interface Keeper {
   release(): void;
   drag(dx: number, dy: number): void;
   zoom(factor: number, at: MapSpot): void;
+  /** The arrow keys. */
+  nudge(dx: number, dy: number): void;
   /** The zoom buttons and keys, about the middle of the room, and a double click about its point. */
   zoomTo(factor: number, about?: MapSpot): void;
   push(speed: MapSpot): void;
@@ -65,14 +76,28 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
   /** The flight to the hits, which any other thing one does takes away. */
   let later: { aim: Aim; due: number } | null = null;
   let write: number | null = null;
+  /** What the history has not got yet, the oldest first: most often nothing. */
+  let unsent: Write[] = [];
 
   const room = () => roomOf(layout, { card: cardShown(state, layout.folded), searching: foundIn(map, state) !== null, sideHigh: ports.sideHigh() });
   const stands = () => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place() }).state);
   const kept = () => keptOf(state, ports.focused(), ports.scrolls());
-  const flush = () => {
+  const written = (step: boolean): Write => ({ step, address: writeAddress(state), kept: kept() });
+  const send = (one: Write) => {
     write = null;
-    ports.replace(writeAddress(state), kept());
+    const last = unsent.at(-1);
+    if (last && !one.step) unsent[unsent.length - 1] = { ...one, step: last.step };
+    else unsent.push(one);
+    try {
+      for (let w = unsent[0]; w; w = unsent[0]) {
+        (w.step ? ports.push : ports.replace)(w.address, w.kept);
+        unsent.shift();
+      }
+    } catch {
+      write = ports.now() + AGAIN_MS;
+    }
   };
+  const flush = () => send(written(false));
   const rests = () => (write = ports.now() + ADDRESS_RESTS_MS);
   const moved = () => {
     later = null;
@@ -87,6 +112,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
 
   function read(address: string, was: Partial<Kept> | null, focus: () => void): void {
     later = write = null;
+    unsent = [];
     const { state: read, aim } = readAddress(map, address, was);
     state = { ...read, lists: layout.folded && read.lists };
     camera.stand(state.at);
@@ -109,34 +135,31 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     layout: () => layout,
     act(e) {
       later = null;
-      const was = state, had = ports.focused(), o = next(map, layout.folded, was, e);
-      if (o.step) flush();
+      const was = state, had = ports.focused(), o = next(map, layout.folded, was, e), before = o.step ? written(false) : null;
       state = o.state;
       ports.show();
       if (o.aim) go(o.aim);
       // Before the step is written, for it remembers what has the focus.
       ports.focus({ had, go: o.go, back: o.back });
-      const step = o.step && !same(was, state);
-      if (step) {
-        write = null;
-        ports.push(writeAddress(state), kept());
+      if (before && !same(was, state)) {
+        send(before);
+        send(written(true));
       } else rests();
       if (o.later) later = { aim: o.later, due: ports.now() + TYPING_RESTS_MS };
     },
     press() {
-      const flew = camera.moving();
-      camera.press();
+      camera.press(ports.now());
       later = null;
-      if (flew) moved();
     },
-    release: () => camera.release(),
+    release: () => camera.release(ports.now()),
     drag(dx, dy) {
-      camera.drag(dx, dy);
-      moved();
+      if (camera.drag(dx, dy)) moved();
     },
     zoom(factor, at) {
-      camera.zoom(factor, at);
-      moved();
+      if (camera.zoom(factor, at)) moved();
+    },
+    nudge(dx, dy) {
+      if (camera.nudge(dx, dy)) moved();
     },
     zoomTo(factor, about = middleOf(room())) {
       const to = camera.zoomTo(factor, about);

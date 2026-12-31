@@ -168,6 +168,7 @@ describe("the keeper", () => {
     b.act({ do: "page", path: LONE, from: "new:x", near: true });
     b.wait(300);
     b.keeper.press();
+    b.keeper.drag(5, 0);
     b.keeper.release();
     b.wait(300);
     const stopped = b.keeper.camera.view();

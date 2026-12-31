@@ -11,6 +11,7 @@ import { askWhileReading } from "./map-ask.ts";
 import { openingCounts, sendOpening } from "../components/count-opening.ts";
 import { areaInks, drawMap, freshInks, mapPaths, type MapInks } from "./map-draw.ts";
 import { listenToHands } from "./map-fingers.ts";
+import { underHand, type By } from "./map-hand.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
 import { layoutOf, middleOf, numbersRoom, type Frame, type Layout } from "./map-layout.ts";
 import { madeText, pagesText, waitingText } from "./map-lists.ts";
@@ -19,7 +20,7 @@ import { isClose, namesOf, type DrawnName, type NamesAsked, type NamesMemory } f
 import { el, mapPanels, searchInside } from "./map-panels.ts";
 import { readPages } from "./map-read.ts";
 import { areaOf, cardShown, foundIn, listsShown, pageOf, type MapEvent, type MapState } from "./map-state.ts";
-import { nearest, project, tapped, UNIT, type View } from "./map-view.ts";
+import { nearest, project, UNIT, type View } from "./map-view.ts";
 
 declare global {
   interface Window {
@@ -60,6 +61,15 @@ function failed(err: unknown): void {
   sayWhyNot("The map could not be drawn.");
   reportError(err);
 }
+
+/** Whatever throws, the page says so in its own words. */
+const said = <A extends unknown[]>(does: (...a: A) => void) => (...a: A): void => {
+  try {
+    does(...a);
+  } catch (err) {
+    failed(err);
+  }
+};
 
 function run(map: MapModel, wiki: string): void {
   const root = el("map"), canvas = el<HTMLCanvasElement>("mapCanvas"), cx = canvas.getContext("2d")!, box = el<HTMLInputElement>("mapFind"), hitList = el("mapHits");
@@ -132,10 +142,10 @@ function run(map: MapModel, wiki: string): void {
     replace: (address, kept) => history.replaceState(kept, "", address || location.pathname + location.search),
   });
   const { camera } = keeper;
-  const act = (e: MapEvent) => {
+  const act = said((e: MapEvent) => {
     keeper.act(e);
     draw();
-  };
+  });
 
   // ── One picture ──
   let names: DrawnName[] = [], memory: NamesMemory | null = null, hover: MapPage | null = null, keys = false, close = false, frame = 0, stale = true;
@@ -145,16 +155,12 @@ function run(map: MapModel, wiki: string): void {
     wake();
   }
   const wake = () => void (frame ||= requestAnimationFrame(step));
-  function step(): void {
+  const step = said(() => {
     frame = 0;
-    try {
-      const flies = camera.moving(), more = keeper.tick(performance.now());
-      if (stale || flies || camera.moving()) paint();
-      if (more) wake();
-    } catch (err) {
-      failed(err);
-    }
-  }
+    const flies = camera.moving(), more = keeper.tick(performance.now());
+    if (stale || flies || camera.moving()) paint();
+    if (more) wake();
+  });
   const widths = new Map<string, number>();
   const wide = (font: string, text: string) => {
     const key = `${font}\n${text}`;
@@ -201,49 +207,36 @@ function run(map: MapModel, wiki: string): void {
 
   // ── The map under the hand ──
   const spots = () => project(camera.view(), keeper.layout().rest);
-  const nameAt = ([x, y]: MapSpot, by: "mouse" | "finger") => names.find(({ box: b, number }) => {
-    const more = number !== undefined && by === "finger" ? 13 : 2;
-    return x >= b[0] - more && x <= b[2] + more && y >= b[1] - more && y <= b[3] + more;
-  });
-  function tap(at: MapSpot, by: "mouse" | "finger"): void {
-    const name = nameAt(at, by)?.of, now = spots(), hit = tapped(map.pages, now, ...at, by), near = hit && hit !== "nearer" ? hit : null;
-    const openName = () => {
-      if (!name) return false;
-      if ("place" in name) act({ do: "place", id: name.place.id });
-      else if ("page" in name) act({ do: "page", path: name.page.path, from: "map", quiet: true });
-      else act({ do: "area", id: name.area.id, from: "map", quiet: true });
-      return true;
-    };
-    // Far out the names of areas come first, close by the pages.
-    if (name && !("page" in name) && now.zoom < 1.6) return void openName();
-    if (name && "page" in name && !(near && near.off < (by === "mouse" ? 5 : 10))) return void openName();
-    if (hit === "nearer") return act({ do: "nearer", spot: now.spot(...at), at });
-    if (near) return act({ do: "page", path: near.page.path, from: "map", quiet: true });
-    if (!openName() && keeper.state().open) act({ do: "close" });
+  const under = (at: MapSpot, by: By) => underHand(map.pages, names, spots(), at, by);
+  function tap(at: MapSpot, by: By): boolean {
+    const what = under(at, by);
+    if (what === "nearer") act({ do: "nearer", spot: spots().spot(...at), at });
+    else if (!what) keeper.state().open && act({ do: "close" });
+    else if ("page" in what) act({ do: "page", path: what.page.path, from: "map", quiet: true });
+    else if ("place" in what) act({ do: "place", id: what.place.id });
+    else act({ do: "area", id: what.area.id, from: "map", quiet: true });
+    return what !== null;
   }
   function point(at: MapSpot | null): void {
-    const name = at && nameAt(at, "mouse"), over = name ? ("page" in name.of ? name.of.page : null) : ((at && nearest(map.pages, spots(), ...at, 7)?.page) ?? null);
-    canvas.classList.toggle("pm-over", !!(name || over));
+    const what = at && under(at, "mouse"), over = what && what !== "nearer" && "page" in what ? what.page : null;
+    canvas.classList.toggle("pm-over", !!what);
     if (over === hover) return;
     hover = over;
     draw();
   }
   /** Moved by hand. */
-  const moves = <A extends unknown[]>(move: (...a: A) => void) => (...a: A) => {
+  const moves = <A extends unknown[]>(move: (...a: A) => void) => said((...a: A) => {
     move(...a);
     draw();
-  };
-  const byHand = { press: moves(keeper.press), release: moves(keeper.release), drag: moves(keeper.drag), zoom: moves(keeper.zoom), push: moves(keeper.push), zoomTo: moves(keeper.zoomTo) };
+  });
+  const byHand = { press: moves(keeper.press), release: moves(keeper.release), drag: moves(keeper.drag), zoom: moves(keeper.zoom), nudge: moves(keeper.nudge), push: moves(keeper.push), zoomTo: moves(keeper.zoomTo) };
   listenToHands(canvas, root, {
     ...byHand, tap, point,
     press() {
       keys = false;
       byHand.press();
     },
-    twice(at) {
-      if (nameAt(at, "mouse") || nearest(map.pages, spots(), ...at, 8)) return;
-      byHand.zoomTo(2, at);
-    },
+    twice: (at) => byHand.zoomTo(2, at),
   });
 
   // ── The keys ──
@@ -252,7 +245,7 @@ function run(map: MapModel, wiki: string): void {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const arrow = ARROWS[e.key], was = keys;
     keys = true;
-    if (arrow) byHand.drag(...arrow);
+    if (arrow) byHand.nudge(...arrow);
     else if (e.key === "+" || e.key === "=") byHand.zoomTo(1.4);
     else if (e.key === "-") byHand.zoomTo(1 / 1.4);
     else if (e.key === "0") act({ do: "whole" });
@@ -319,11 +312,11 @@ function run(map: MapModel, wiki: string): void {
     setTimeout(redraw);
   }
   /** What one has read may have changed. */
-  function redraw(): void {
+  const redraw = said(() => {
     const had = panels.focused();
     panels.show(keeper.state(), keeper.layout());
     panels.focus({ had, go: null, back: null });
-  }
+  });
   root.addEventListener("toggle", (e) => {
     const { open } = e.target as HTMLDetailsElement;
     if (open === keeper.state().fold) return;
@@ -353,21 +346,23 @@ function run(map: MapModel, wiki: string): void {
   window.__pageMap = {
     names: () => names, view: camera.view, frame: () => keeper.layout().rest, room: keeper.room, state: keeper.state, moving: camera.moving, whole: camera.whole, ms, map,
     look: (v) => {
+      keeper.press();
       camera.stand(v);
-      keeper.drag(0, 0);
+      keeper.release();
+      keeper.tick(performance.now());
       paint();
       wake();
     },
   };
-  addEventListener("popstate", () => {
+  addEventListener("popstate", said(() => {
     keeper.back(location.hash, kept());
     draw();
-  });
+  }));
   addEventListener("pagehide", keeper.flush);
   addEventListener("pageshow", (e) => (e as PageTransitionEvent).persisted && redraw());
 
   let sized = `${canvas.clientWidth} ${canvas.clientHeight}`;
-  const resize = (always = false) => {
+  const resize = said((always: boolean) => {
     const now = `${canvas.clientWidth} ${canvas.clientHeight}`;
     if (!canvas.clientWidth || !canvas.clientHeight || (!always && now === sized)) return;
     sized = now;
@@ -375,8 +370,8 @@ function run(map: MapModel, wiki: string): void {
     // At once: a canvas with a new size is empty.
     paint();
     wake();
-  };
-  new ResizeObserver(() => resize()).observe(canvas);
+  });
+  new ResizeObserver(() => resize(false)).observe(canvas);
   coarse.addEventListener("change", () => resize(true));
   // Another screen, or the browser's own zoom, with the window as large as before.
   (function watchPixels() {

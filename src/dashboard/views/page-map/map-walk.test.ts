@@ -47,6 +47,9 @@ function doOne(b: FakeBrowser, { rnd, one }: ReturnType<typeof dice>, resize: bo
     () => press("zoom:whole", { do: "whole" }),
     () => (b.focus = "zoom:in", b.keeper.zoomTo(one([1.6, 0.625])), "zoom button"),
     () => (b.keeper.zoom(one([1.3, 0.7, 3, 0.2]), [rnd() * 390, rnd() * 340]), "wheel"),
+    () => (b.keeper.zoom(1, [rnd() * 390, rnd() * 340]), "sideways"),
+    () => (b.focus = "map", b.keeper.nudge(...one<[number, number]>([[90, 0], [0, -90]])), "arrow"),
+    () => (b.focus = "map", b.keeper.press(), b.wait(one([16, 200])), b.keeper.release(), "press"),
     () => {
       b.focus = "map";
       b.keeper.press();

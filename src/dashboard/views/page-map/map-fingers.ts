@@ -1,5 +1,6 @@
 /** The mouse, the fingers and the wheel on the map: what they mean, and nothing of what comes of it. */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
+import type { By } from "./map-hand.ts";
 
 /** Two taps so near each other in time and place are one double tap. */
 const TWICE = { ms: 300, px: 30 };
@@ -13,7 +14,9 @@ export interface Hand {
   zoom(factor: number, at: MapSpot): void;
   /** Let go in a quick push, in pixels for each millisecond. */
   push(speed: MapSpot): void;
-  tap(at: MapSpot, by: "mouse" | "finger"): void;
+  /** True when there was something to open. */
+  tap(at: MapSpot, by: By): boolean;
+  /** A double press on nothing. */
   twice(at: MapSpot): void;
   /** The mouse is over the map with no button down; null when it left, or a button went down. */
   point(at: MapSpot | null): void;
@@ -21,7 +24,7 @@ export interface Hand {
 
 export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand): void {
   const fingers = new Map<number, MapSpot>();
-  let tapped: { at: MapSpot; then: number } | null = null, moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
+  let tapped: { at: MapSpot; then: number; opened: boolean } | null = null, clicks = 1, from: MapSpot = [0, 0], moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
   const pointOf = (e: { clientX: number; clientY: number }): MapSpot => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
@@ -48,15 +51,21 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     hand.point(null);
     if (e.pointerType !== "mouse") canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    fingers.set(e.pointerId, pointOf(e));
+    fingers.set(e.pointerId, (from = pointOf(e)));
     moved = fingers.size > 1 ? Infinity : 0;
     pinch = grip();
     speed = [0, 0];
     canvas.classList.add("pm-drag");
     hand.press();
   });
+  // On the card or a list: what comes after it on the map is no second press.
+  root.addEventListener("pointerdown", (e) => {
+    if (e.target !== canvas) tapped = null;
+  });
+  // The browser knows how quick a double click is on this machine.
+  canvas.addEventListener("mousedown", (e) => void (clicks = e.detail));
   canvas.addEventListener("pointermove", (e) => {
-    const to = pointOf(e), mouse = e.pointerType === "mouse";
+    const to = pointOf(e), mouse = e.pointerType === "mouse", least = STILL[mouse ? "mouse" : "finger"];
     // The browser kept the letting go to itself, as with the menu of a right click.
     if (mouse && !e.buttons) lift(e.pointerId);
     const was = fingers.get(e.pointerId);
@@ -64,10 +73,13 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     fingers.set(e.pointerId, to);
     if (fingers.size === 1) {
       const dx = to[0] - was[0], dy = to[1] - was[1], now = performance.now(), time = Math.max(8, now - last);
+      const still = moved < least;
       moved += Math.hypot(dx, dy);
       speed = [dx / time, dy / time];
       last = now;
-      hand.drag(dx, dy);
+      // A press that shakes is no drag. When it becomes one, it has all of its way.
+      if (still && moved >= least) hand.drag(to[0] - from[0], to[1] - from[1]);
+      else if (!still) hand.drag(dx, dy);
     } else {
       const next = grip();
       if (pinch && next) {
@@ -81,12 +93,15 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     const at = lift(e.pointerId), by = e.pointerType === "mouse" ? "mouse" : "finger";
     if (!at) return;
     if (moved < STILL[by]) {
-      const now = performance.now(), again = by === "finger" && tapped !== null && now - tapped.then < TWICE.ms && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE.px;
-      tapped = again ? null : { at, then: now };
-      hand.tap(at, by);
-      if (again) hand.twice(at);
+      const now = performance.now(), again = tapped !== null && (by === "mouse" ? clicks > 1 : now - tapped.then < TWICE.ms && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE.px);
+      // What the first press opened has moved the map, so the second would hit something else.
+      const opened = (again && tapped!.opened) || hand.tap(at, by);
+      if (again && !opened) hand.twice(at);
+      tapped = again && !opened ? null : { at, then: now, opened };
+      return;
     }
-    else if (moved !== Infinity && performance.now() - last < 60) hand.push(speed);
+    tapped = null;
+    if (moved !== Infinity && performance.now() - last < 60) hand.push(speed);
   });
   for (const type of ["pointercancel", "lostpointercapture"] as const) canvas.addEventListener(type, (e) => lift(e.pointerId));
   canvas.addEventListener("pointerleave", () => hand.point(null));
@@ -96,7 +111,6 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
   }, { passive: false });
   // Else the browser sends a click after the tap, to what the tap has just opened under the finger.
   canvas.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
-  canvas.addEventListener("dblclick", (e) => hand.twice(pointOf(e)));
   // Safari sends a pinch on a trackpad as events of its own, and else it zooms the whole page. With fingers on the glass the pointers have it.
   let scale = 1;
   for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
