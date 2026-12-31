@@ -41,6 +41,11 @@
  * nothing in it: its own in-flight guard (shared with Run now), hourly check, state and failure count, so
  * neither loop's stall, retry or refusal reaches the other. A refused pass waits
  * for its next hourly check; it has no wake retries.
+ *
+ * The page map's placing (`page-map-run.ts`) is started the same way, once a day
+ * for each wiki of `WIKI_PAGE_MAPS`. One that never ends is given up after
+ * `PAGE_MAP_BOUND_MS`, a failed try. What it has done today is kept in memory: a
+ * second run the same day changes nothing.
  */
 
 import path from "node:path";
@@ -66,6 +71,7 @@ import {
   type WorkMapRunResult,
 } from "./run.ts";
 import { sourceFactsDeps } from "./theme-facts.ts";
+import { runPageMap, warnPageMapWikis, type PageMapResult } from "./page-map-run.ts";
 import { warnThemeStoryWikis } from "./theme-story-run.ts";
 import { countsAsTry, fileStateStore, fileStoryTries, WORK_MAP_MODEL_FAILURES_PER_DAY, type WorkMapState } from "./state.ts";
 
@@ -81,6 +87,10 @@ export const WORK_MAP_CHECK_INTERVAL_MS = 60 * 60_000;
 export const WORK_MAP_WAKE_GAP_MS = 5 * 60_000;
 export const WORK_MAP_WAKE_RETRY_MS = 5 * 60_000;
 export const WORK_MAP_WAKE_RETRIES = 3;
+/** Failed tries of the page map's placing before it waits for tomorrow. */
+export const PAGE_MAP_TRIES_PER_DAY = 3;
+/** One placing's wall clock: a night of 15 new pages took 10 seconds. */
+export const PAGE_MAP_BOUND_MS = 15 * 60_000;
 /** A success this recent means the wiki is done for the day. */
 export const WORK_MAP_FRESH_MS = 20 * 60 * 60_000;
 
@@ -185,6 +195,8 @@ export interface WorkMapLoopDeps {
   isReadonlyRoot?: (root: string) => boolean;
   /** The decision triage's half of a check; absent, it stays off. */
   triage?: TriageLoopDeps;
+  /** The page map's placing for the wikis it names; absent, it stays off. */
+  pageMaps?: { wikis: readonly string[]; run: (wiki: string, signal: AbortSignal) => Promise<PageMapResult> };
 }
 
 const readTextOrNull = async (abs: string): Promise<string | null> => {
@@ -239,7 +251,7 @@ export function workMapRunDepsFor(config: Config): WorkMapRunDeps {
   return runDepsMemo.deps;
 }
 
-function realLoopDeps(config: Config): WorkMapLoopDeps {
+export function realLoopDeps(config: Config): WorkMapLoopDeps {
   const runDeps = workMapRunDepsFor(config);
   return {
     now: Date.now,
@@ -253,6 +265,25 @@ function realLoopDeps(config: Config): WorkMapLoopDeps {
     run: (wiki, signal) => startWorkMapRun(wiki, runDeps, signal).promise,
     registry: getWikiRegistry,
     triage: triageLoopDepsFor(config) ?? undefined,
+    pageMaps: {
+      wikis: config.pageMapWikis,
+      run: async (wiki, signal) => {
+        const entry = getWikiRegistry().find((e) => e.name === wiki);
+        if (!entry) return { outcome: "failed", reason: "not a registered wiki" };
+        return runPageMap(
+          entry,
+          {
+            now: Date.now,
+            index: (root) => getWikiIndex({ root }),
+            readText: readTextOrNull,
+            readStored: readFileState,
+            // Loaded at the first new page: the routes that import this file need no model library.
+            embed: async (text) => (await import("../../ai/embeddings.ts")).generateEmbedding(text),
+          },
+          signal,
+        );
+      },
+    },
   };
 }
 
@@ -263,6 +294,7 @@ let loopAbort: AbortController | null = null;
 let checking: Promise<void> | null = null;
 let activeDeps: WorkMapLoopDeps | null = null;
 let triageWork: Promise<void> | null = null;
+let pageMapWork: Promise<void> | null = null;
 
 /**
  * Start the loop; returns the covered wikis, or [] when it did not start. A
@@ -286,6 +318,13 @@ export function startWorkMapLoop(
   const checkStoryWikis = () =>
     void warnThemeStoryWikis(config.themeStoryWikis ?? [], config.workMapWikis, () => depsNow().registry(), (root) => readFileState(path.join(root, WIKI_READER_FILE))).catch((err) => log.warn("WIKI_THEME_STORIES could not be checked: {error}", { error: err instanceof Error ? err.message : String(err) }));
   const gate = workMapLoopOff(config, () => (depsNow().isReadonly ?? isWikiReadonly)());
+  const checkPageMapWikis = () =>
+    void warnPageMapWikis(config.pageMapWikis ?? [], gate?.why ?? null, config.workMapWikis, {
+      registry: () => depsNow().registry(),
+      isReadonlyRoot: (root) => (depsNow().isReadonlyRoot ?? isReadonlyWikiRoot)(root),
+      readStored: readFileState,
+    }).catch((err) => log.warn("WIKI_PAGE_MAPS could not be checked: {error}", { error: err instanceof Error ? err.message : String(err) }));
+  checkPageMapWikis();
   if (gate) {
     if (gate.kind === "nais") log.warn("Work map loop off: MUNINN_PROFILE=nais (WORK_MAP_WIKIS={wikis})", { wikis: listed });
     else if (gate.kind === "unset") checkStoryWikis();
@@ -373,6 +412,50 @@ export function startWorkMapLoop(
       if (!timedOut) deps.clearTimer(expiry);
     });
   };
+  let lastPageMapCheck: number | null = null;
+  /** Tries each wiki's placing has left on a day: none once it has run. */
+  const pageMapTries = new Map<string, { day: string; left: number }>();
+  /** The page map's hourly check, started and not awaited. The stop waits for it. A placing past
+   *  its bound counts as a failed try and holds nothing back; its aborted signal keeps it from writing. */
+  const startPageMaps = () => {
+    const maps = deps.pageMaps;
+    const started = deps.now();
+    if (!maps || pageMapWork || (lastPageMapCheck !== null && started - lastPageMapCheck < WORK_MAP_CHECK_INTERVAL_MS)) return;
+    lastPageMapCheck = started;
+    const named = new Set(maps.wikis.map((w) => w.toLowerCase()));
+    const work = (async () => {
+      for (const wiki of wikis.filter((w) => named.has(w.toLowerCase()))) {
+        if (ac.signal.aborted) return;
+        if (todaysHourMs(deps.now(), hour) === null) return;
+        const day = osloWall(deps.now()).date;
+        const seen = pageMapTries.get(wiki);
+        const left = seen?.day === day ? seen.left : PAGE_MAP_TRIES_PER_DAY;
+        if (left === 0) continue;
+        let res: PageMapResult;
+        const bound = new AbortController();
+        const late = Promise.withResolvers<PageMapResult>();
+        const expiry = deps.setTimer(() => {
+          late.resolve({ outcome: "failed", reason: `it was given up after ${PAGE_MAP_BOUND_MS / 60_000} minutes` });
+          bound.abort();
+        }, PAGE_MAP_BOUND_MS);
+        const clear = () => deps.clearTimer(expiry);
+        ac.signal.addEventListener("abort", clear, { once: true });
+        try {
+          res = await Promise.race([maps.run(wiki, AbortSignal.any([ac.signal, bound.signal])), late.promise]);
+        } catch (err) {
+          res = { outcome: "failed", reason: err instanceof Error ? err.message : String(err) };
+        } finally {
+          clear();
+        }
+        if (res.outcome === "failed") log.warn("Page map of {wiki}: nothing was placed: {reason}", { wiki, reason: res.reason });
+        pageMapTries.set(wiki, { day, left: res.outcome === "ok" ? 0 : left - 1 });
+      }
+    })();
+    pageMapWork = work;
+    void work.finally(() => {
+      if (pageMapWork === work) pageMapWork = null;
+    });
+  };
   const check = async (reason: "boot" | "wake" | "hourly" | "wake-retry" | "waited") => {
     if (reason !== "waited") lastCheck = deps.now();
     if (reason === "wake") wakeRetriesLeft = WORK_MAP_WAKE_RETRIES;
@@ -420,6 +503,7 @@ export function startWorkMapLoop(
       return schedule();
     }
     startTriage();
+    startPageMaps();
     if (checking) {
       pendingWake = woke;
       return schedule();
@@ -463,6 +547,8 @@ export async function stopWorkMapLoop(waitMs = 5_000): Promise<void> {
   const writes = abortWorkMapRuns();
   if (triageWork) writes.push(triageWork);
   triageWork = null;
+  if (pageMapWork) writes.push(pageMapWork);
+  pageMapWork = null;
   if (writes.length === 0) return;
   let t: ReturnType<typeof setTimeout> | undefined;
   const timedOut = await Promise.race([
@@ -470,5 +556,5 @@ export async function stopWorkMapLoop(waitMs = 5_000): Promise<void> {
     new Promise<boolean>((r) => (t = setTimeout(() => r(true), waitMs))),
   ]);
   clearTimeout(t);
-  if (timedOut) log.warn("Shutdown: timed out waiting for the work map write or the decision triage");
+  if (timedOut) log.warn("Shutdown: timed out waiting for the work map write, the decision triage or the page map");
 }

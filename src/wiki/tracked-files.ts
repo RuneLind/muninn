@@ -19,6 +19,7 @@ import path from "node:path";
 import { cutLine, realGit, type GitResult, type GitRun } from "./decision-triage/git.ts";
 import { keyCharBefore } from "./key-kinds.ts";
 import { isWikiWriteArtifact } from "./lockfile.ts";
+import { PAGE_MAP_FILE } from "./work-map/page-map.ts";
 
 /** `-c` beats every config file. fallbackToNoIndex would grep untracked files
  *  outside a repo, submodule.recurse text a read refuses, column and fullName
@@ -40,8 +41,25 @@ function pinned(git: GitRun): GitRun {
   return (cwd, args, opts = {}) => git(cwd, [...PINNED_CONFIG, ...args], { ...opts, env: { ...opts.env, ...NO_USER_CONFIG } });
 }
 
+/**
+ * The scope of a search over the whole wiki: every tracked file but the page
+ * map, which holds each page's title and path on a line of its own and sorts
+ * first. `realGit` reads pathspecs literally, so git needs {@link WHOLE_WIKI_FLAG} too.
+ */
+export const WHOLE_WIKI = [".", `:(exclude,literal)${PAGE_MAP_FILE}`] as const;
+export const WHOLE_WIKI_FLAG = "--no-literal-pathspecs";
+const forWholeWiki = (git: GitRun): GitRun => (cwd, args, opts) => git(cwd, [WHOLE_WIKI_FLAG, ...args], opts);
+
 export interface TrackedOpts {
   git?: GitRun;
+}
+
+/** Did a search with this glob or path leave the page map out? True when it was over the {@link WHOLE_WIKI} and git tracks the file at the root. A git that does not answer counts as tracking it: better a line too many than a word called nowhere. */
+export async function leftPageMapOut(root: string, opts: TrackedOpts & { glob?: string; path?: string } = {}): Promise<boolean> {
+  const glob = normalizeGlob(opts.glob ?? "");
+  if (opts.path !== undefined || !glob.ok || glob.kind !== "all") return false;
+  const res = await pinned(opts.git ?? realGit)(root, ["ls-files", "-z", "--", PAGE_MAP_FILE]);
+  return !res.ok || res.stdout !== "";
 }
 
 export type TrackedFilesResult = { ok: true; files: string[] } | { ok: false; error: string };
@@ -224,13 +242,13 @@ export async function grepTracked(root: string, pattern: string, opts: GrepOpts 
   if (refused) return refused;
   if (opts.regex && opts.wholeKey) return { ok: false, error: "wholeKey takes a fixed string, not a regex" };
   const rawGit = opts.git ?? realGit;
-  const git = pinned(rawGit);
+  let git = pinned(rawGit);
   const max = Math.min(Math.max(1, Math.floor(opts.max ?? GREP_DEFAULT_MAX)), GREP_MAX_RESULTS);
   const engine: Engine = opts.regex ? "pcre" : undefined;
   let pathspecs: string[][];
   const glob = opts.glob ? normalizeGlob(opts.glob) : undefined;
   if (glob && !glob.ok) return glob;
-  // The whole wiki is the no-glob search.
+  // The whole wiki is the no-glob search, and the only one that leaves the page map out.
   if (glob && glob.kind !== "all") {
     const listed = await trackedFiles(root, { git: rawGit });
     if (!listed.ok) return listed;
@@ -240,7 +258,10 @@ export async function grepTracked(root: string, pattern: string, opts: GrepOpts 
       return { ok: false, error: `glob ${JSON.stringify(opts.glob)} selects no tracked file (globs match wiki-root-relative paths, case-sensitively, from the root: plans or plans/** is the top-level folder plans, a nested one needs its path or **/name/**)` };
     }
     pathspecs = chunkPaths(selected);
-  } else pathspecs = [["."]];
+  } else {
+    pathspecs = [[...WHOLE_WIKI]];
+    git = forWholeWiki(git);
+  }
 
   return counted(await grepChunks(root, git, pattern, engine, pathspecs, GREP_SCAN_LINES, opts.fullText === true, wholeKeyFilter(pattern, opts.wholeKey)), max);
 }
@@ -391,19 +412,20 @@ export const HISTORY_WHOLE_KEY_SCAN = 300;
 /** The part of {@link HISTORY_TIMEOUT_MS} a whole-key history keeps for its names run: the listing and patch runs stop that much before the deadline, so a timeout among them leaves the names run time to describe what was counted. That run reads `--name-only` for at most `limit` commits; on melosys-kode-wiki (2026-11-26) it took 72–76 ms for MEL-409394's 40 commits and 142–152 ms for MEL-545776's 86. */
 export const HISTORY_NAMES_RESERVE_MS = 3_000;
 
-/** The commits whose diff changes how often `term` occurs (`git log -S`), newest first. With `wholeKey`, how often it occurs as a whole key ({@link wholeKeyCount}): see {@link wholeKeyHistory}. */
+/** The commits whose diff changes how often `term` occurs (`git log -S`), newest first. With `wholeKey`, how often it occurs as a whole key ({@link wholeKeyCount}): see {@link wholeKeyHistory}. Without a `path`, the page map is left out ({@link WHOLE_WIKI}). */
 export async function historyFor(root: string, term: string, opts: TrackedOpts & { path?: string; limit?: number; wholeKey?: boolean } = {}): Promise<HistoryResult> {
   if (term === "") return { ok: false, error: "the term is empty" };
   if (term.includes("\0")) return { ok: false, error: "the term may not hold a NUL" };
   if (opts.path !== undefined && !isSafeRelPath(opts.path)) return { ok: false, error: "the path must be relative to the wiki root, without `..`" };
   // git reads the path literally (`--literal-pathspecs`): a glob would find no commit and read as «never added».
   if (opts.path !== undefined && /[*?[]/.test(opts.path)) return { ok: false, error: "path takes a file or folder path relative to the wiki root, not a glob (no *, ? or [)" };
-  const git = pinned(opts.git ?? realGit);
+  const literal = pinned(opts.git ?? realGit);
+  const [git, scope] = opts.path === undefined ? [forWholeWiki(literal), WHOLE_WIKI] : [literal, [opts.path]];
   const limit = Math.min(Math.max(1, Math.floor(opts.limit ?? HISTORY_DEFAULT_LIMIT)), HISTORY_MAX_LIMIT);
-  if (opts.wholeKey) return wholeKeyHistory(root, git, term, opts.path ?? ".", limit);
+  if (opts.wholeKey) return wholeKeyHistory(root, git, term, scope, limit);
   const res = await git(
     root,
-    ["log", "--no-show-signature", "--no-color", "--relative", "-z", `-S${term}`, `--max-count=${limit}`, "--format=%x1e%H%x1f%aI%x1f%an%x1f%s", "--name-only", "--", opts.path ?? "."],
+    ["log", "--no-show-signature", "--no-color", "--relative", "-z", `-S${term}`, `--max-count=${limit}`, "--format=%x1e%H%x1f%aI%x1f%an%x1f%s", "--name-only", "--", ...scope],
     { timeoutMs: HISTORY_TIMEOUT_MS },
   );
   if (!res.ok) return { ok: false, error: gitError(res, "git log") };
@@ -461,12 +483,12 @@ export const ereEscape = (s: string): string => s.replace(/[.[\]()*+?{}|^$\\]/g,
  * failure at any step, are errors (class check, Discuss v2 PR 6: the table is
  * in `tracked-files-whole-key.test.ts`).
  */
-async function wholeKeyHistory(root: string, git: GitRun, key: string, pathspec: string, limit: number): Promise<HistoryResult> {
+async function wholeKeyHistory(root: string, git: GitRun, key: string, scope: readonly string[], limit: number): Promise<HistoryResult> {
   const deadline = Date.now() + HISTORY_TIMEOUT_MS;
   /** Time left for the listing and the patch runs; 0 or less is none. */
   const scanLeft = () => deadline - HISTORY_NAMES_RESERVE_MS - Date.now();
   const pickaxe = ["--no-show-signature", "--no-color", "--no-ext-diff", "--no-textconv", "--relative", `-G(^|[^[:alnum:]])${ereEscape(key)}([^[:alnum:]]|$)`];
-  const listed = await git(root, ["log", ...pickaxe, `--max-count=${HISTORY_WHOLE_KEY_SCAN}`, "--format=%H", "--", pathspec], { timeoutMs: Math.max(1, scanLeft()) });
+  const listed = await git(root, ["log", ...pickaxe, `--max-count=${HISTORY_WHOLE_KEY_SCAN}`, "--format=%H", "--", ...scope], { timeoutMs: Math.max(1, scanLeft()) });
   if (!listed.ok) return { ok: false, error: gitError(listed, "git log") };
   // Never cut: no line bound is set, and 300 `%H` lines are at most 300 × 65
   // bytes, far under realGit's 4 MB byte bound.
@@ -484,7 +506,7 @@ async function wholeKeyHistory(root: string, git: GitRun, key: string, pathspec:
     const run: GitResult =
       budget <= 0
         ? { ok: false, stdout: "", timedOut: true }
-        : await git(root, ["log", "--no-walk=unsorted", "--stdin", ...pickaxe, "-p", "--unified=0", "--format=%x1e%H", "--", pathspec], {
+        : await git(root, ["log", "--no-walk=unsorted", "--stdin", ...pickaxe, "-p", "--unified=0", "--format=%x1e%H", "--", ...scope], {
             timeoutMs: budget,
             stdin: `${batch.join("\n")}\n`,
           });
@@ -520,7 +542,7 @@ async function wholeKeyHistory(root: string, git: GitRun, key: string, pathspec:
   });
   const kept = changed.slice(0, limit);
   if (kept.length === 0) return out([], false);
-  const names = await git(root, ["log", "--no-walk=unsorted", "--stdin", ...pickaxe, "-z", "--format=%x1e%H%x1f%aI%x1f%an%x1f%s", "--name-only", "--", pathspec], {
+  const names = await git(root, ["log", "--no-walk=unsorted", "--stdin", ...pickaxe, "-z", "--format=%x1e%H%x1f%aI%x1f%an%x1f%s", "--name-only", "--", ...scope], {
     timeoutMs: Math.max(HISTORY_NAMES_RESERVE_MS, deadline - Date.now()),
     stdin: `${kept.join("\n")}\n`,
   });

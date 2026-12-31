@@ -67,12 +67,15 @@ import {
   filterCards,
   formatAge,
   formatUsd,
+  inFlightNote,
   isTerminalColumn,
   nudgeRanked,
   rankOf,
   sanitizeOverlay,
   showRankUi,
   sortCards,
+  stillCardCount,
+  stillLine,
   viewStateFromQuery,
   viewStateToQuery,
   visibleColumns,
@@ -85,6 +88,7 @@ import {
   type BoardSort,
   type BoardViewState,
   type EffectiveCard,
+  type Standstill,
 } from "../../../plans/board-client-pure.ts";
 import {
   admitPriorityEdit,
@@ -120,9 +124,10 @@ import {
   type WriteCapability,
 } from "../../../plans/board-writes.ts";
 import { getJson } from "./client-runtime.ts";
+import { openingCounts, sendOpening } from "./count-opening.ts";
 import { COPIED_MS, copyText, flashCopyResult, wikiPagePath } from "./copy-path.ts";
 import type { BoardPayload } from "../../../plans/board.ts";
-import type { PlanPriority, PlanStatus } from "../../../plans/constants.ts";
+import { PLANS_OPENED_PATH, PLANS_PAGE, type PlanPriority, type PlanStatus } from "../../../plans/constants.ts";
 
 const OVERLAY_KEY = "muninn.planboard.draft.v1";
 
@@ -230,6 +235,8 @@ function clearOverlay(): void {
 // ---------------------------------------------------------------- mount
 
 export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
+  // Before the first `render()`, which writes the board's own address over it.
+  const counts = openingCounts();
   // The URL is the view's home: a board someone filtered down to "huginn, p0,
   // by cost" is worth linking to, and a reload that silently threw the filter
   // away read as the board losing the plans it was just showing.
@@ -238,6 +245,11 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
   // number nothing renders; the Cost button is disabled in that state, so the
   // URL must land where the button would.
   if (!payload.money.available && view.sort === "cost") view.sort = "rank";
+
+  let standstill: Standstill = payload.standstill;
+  // The same for `?still=1`: with the toggle disabled, the filter would leave an
+  // empty board that cannot be cleared.
+  dropStillFilter();
 
   const metersBox = root.querySelector<HTMLElement>("#pbMeters")!;
   const controlsBox = root.querySelector<HTMLElement>("#pbControls")!;
@@ -298,6 +310,10 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
   let orderWarningsAt = 0;
   let reloading = false;
   let reloadStartedAt = 0;
+
+  function dropStillFilter(): void {
+    if (!standstill.known && view.filters.still) view.filters = { ...view.filters, still: false };
+  }
 
   function stamp(text: string, reload: boolean): WriteMessage {
     return { text, reload, at: Date.now() };
@@ -383,7 +399,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
         : null;
 
     const { cards: effective, order, draftCols, diskCols } = merged();
-    const shown = filterCards(effective, view.filters);
+    const shown = filterCards(effective, view.filters, standstill);
     renderMode();
     renderNotice();
     renderMeters(shown);
@@ -745,6 +761,8 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
     columnMeta = new Map(fresh.columns.map((c) => [c.key, c]));
     money = fresh.money;
     if (!money.available && view.sort === "cost") view.sort = "rank";
+    standstill = fresh.standstill;
+    dropStillFilter();
     saveOverlay();
     // Every card's hash was just replaced, so no card is known-stale any more.
     staleCards.clear();
@@ -882,7 +900,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
    *
    *   - **Active plans** — active cards visible now, of all cards visible now.
    *   - **In flight** — visible cards in the in-flight column (an active
-   *     column, so it is in every scope).
+   *     column, so it is in every scope), and how many of them stand still.
    *   - **Backlog, priced** — visible active cards carrying an estimate.
    *   - **Spent to date** — deliberately CORPUS-WIDE (over the filtered cards,
    *     every scope): it is the context the estimates are read against, not a
@@ -910,7 +928,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
       {
         k: "In flight",
         v: String(m.inFlightCount),
-        note: m.inFlightCount ? "running right now" : "nothing running",
+        note: inFlightNote(inScope, standstill),
       },
       {
         k: "Backlog, priced",
@@ -1049,6 +1067,30 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
     waitBox.append(wait);
     controlsBox.append(waitBox);
 
+    // Disabled, not hidden, while the ledger cannot tell: no number, and the
+    // reason in words beside it, since a tooltip is not there on a phone.
+    const stillBox = el("div", "pb-ctl pb-still-ctl");
+    const still = el("button", "pb-chip pb-still-toggle", "Nothing merged for 3 weeks") as HTMLButtonElement;
+    still.type = "button";
+    still.dataset.key = "still";
+    still.setAttribute("aria-pressed", String(view.filters.still));
+    still.title = "Running plans with no pull request merged for 21 days or more";
+    stillBox.append(still);
+    if (standstill.known) {
+      still.append(el("span", "pb-c", String(stillCardCount(cards, standstill))));
+      still.onclick = () => {
+        view.filters = { ...view.filters, still: !view.filters.still };
+        render();
+      };
+    } else {
+      still.disabled = true;
+      const why = el("span", "pb-still-why", `Not known: ${standstill.reason ?? "the ledger cannot tell"}`);
+      why.id = "pbStillWhy";
+      still.setAttribute("aria-describedby", why.id);
+      stillBox.append(why);
+    }
+    controlsBox.append(stillBox);
+
     const sorts: Array<[BoardSort, string]> = [
       ["rank", "My order"],
       ["age", "Age"],
@@ -1088,7 +1130,7 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
     search.oninput = () => {
       view.filters = { ...view.filters, query: search.value };
       const { cards: all, order, draftCols, diskCols } = merged();
-      const shown = filterCards(all, view.filters);
+      const shown = filterCards(all, view.filters, standstill);
       renderMeters(shown);
       renderBoard(shown, order, draftCols, diskCols);
       syncUrl();
@@ -1260,6 +1302,9 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
       if (more > 0) steps.append(el("li", "pb-steps-more", `+${more} more`));
       button.append(steps);
     }
+
+    const stillText = stillLine(card, standstill);
+    if (stillText) button.append(el("div", "pb-still", stillText));
 
     const r2 = el("div", "pb-r2");
     if (money.available) {
@@ -2045,4 +2090,5 @@ export function mountPlanBoard(payload: BoardPayload, root: HTMLElement): void {
   }
 
   render();
+  if (counts) sendOpening(PLANS_OPENED_PATH, PLANS_PAGE);
 }

@@ -230,6 +230,7 @@
       "scripts/who-says-what-start.test.ts",
       "scripts/who-says-what.test.ts",
       "scripts/discuss-apply-scratch.test.ts",
+      "scripts/page-map-import.test.ts",
       "scripts/docker-entrypoint.test.ts",
       "src/answer-sources/",
       "src/plans/",
