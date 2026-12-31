@@ -71,7 +71,7 @@ export interface PageMapAnswer {
   newSince: string;
   /** How many of the pages are new. */
   newCount: number;
-  /** Pages in the wiki with no place yet. They get one the next night that places pages, on a machine that does. */
+  /** Pages in the wiki with no place yet. A night gives them one, on a machine that places pages; one the model gives nothing for keeps waiting. */
   waiting: number;
   /** The newest day among the pages in the map's file, also those gone from the wiki; null when the file has none. */
   lastPlaced: string | null;

@@ -36,8 +36,17 @@ test("the old wikis are read one at a time when the questions have stopped, and 
   }
   await wait(PAUSE * 3);
   expect([w.reads, w.most(), w.r.busy()]).toEqual([["old1", "old2"], 1, false]);
-  // Nothing is old now: a question starts no clock.
+  // Nothing is old now, so no read will come of a question.
   w.r.asked();
+  expect(w.r.busy()).toBe(false);
+});
+
+test("a wiki that is read elsewhere before the pause is over is not waited for after the next question", () => {
+  const w = world();
+  w.r.asked(["old1"]);
+  expect(w.r.busy()).toBe(true);
+  w.at.old1 = 1000;
+  w.r.asked(["old1"]);
   expect(w.r.busy()).toBe(false);
 });
 

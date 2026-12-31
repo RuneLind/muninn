@@ -15,6 +15,7 @@ import { gardenMap } from "../../wiki/work-map/page-map-fixture.ts";
 import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard, type PageMapError, type PageMapOpened } from "../../wiki/work-map/page-map-types.ts";
 import { PAGE_MAP_FILE, serializePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { FIND_NAMES_PATH, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
+import { wikiListRefresher } from "./wiki-list-refresher.ts";
 import { registerWikiPageMapRoutes, WIKI_PAGE_MAP_LOG_DIR, type PageMapRouteDeps } from "./wiki-page-map.ts";
 
 const HOUR = 3_600_000;
@@ -100,7 +101,50 @@ function withNew(gone?: string): PageMap {
   return map;
 }
 
+/** For a test that waits for work to be done: a busy machine is slow, and bun's own limit is five seconds. */
+const LONG = 60_000;
+async function until(done: () => boolean) {
+  const end = Date.now() + LONG / 2;
+  while (!done()) {
+    if (Date.now() > end) throw new Error(`waited too long for ${done}`);
+    await Bun.sleep(2);
+  }
+}
+
+/** The pause of the clock that the map and the find box share (`pauseMs: undefined`), held in each test of a group until `runOut`. */
+function holdPause() {
+  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  let begun = 0;
+  const held = new Map<unknown, () => void>();
+  beforeEach(() => {
+    begun = 0;
+    held.clear();
+    globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== REFRESH_PAUSE_MS) return real.set(f, ms, ...rest);
+      const timer = { unref() {} };
+      begun++;
+      held.set(timer, f);
+      return timer;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((timer: never) => void (held.delete(timer) || real.clear(timer))) as typeof clearTimeout;
+  });
+  afterEach(() => void Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear }));
+  return {
+    /** How often a pause was begun, how many are going on, and how many readings there were. */
+    state: () => ({ begun, going: held.size, readings: readings() }),
+    /** Let the pause run out, and wait for the end of all it starts. */
+    async runOut() {
+      const ends = [...held.values()];
+      held.clear();
+      for (const end of ends) end();
+      await until(() => !wikiListRefresher.busy());
+    },
+  };
+}
+
 describe("when the answer waits for the wiki to be read", () => {
+  const pause = holdPause();
+
   test("no index yet: it waits, and two questions at once are one reading", async () => {
     await save(gardenMap());
     disk.ms = 40;
@@ -115,22 +159,23 @@ describe("when the answer waits for the wiki to be read", () => {
     await lastRead(2 * HOUR);
     disk.pages = disk.pages.map((p) => ({ ...p, title: `${p.title}, today` }));
     disk.ms = 40;
-    const { get } = serve({ pauseMs: 60 });
+    const { get } = serve({ pauseMs: undefined });
     expect((await get()).body.pages[0]!.title).toBe("bread 01");
-    expect(readings()).toBe(0);
-    await Bun.sleep(250);
+    expect(pause.state()).toEqual({ begun: 1, going: 1, readings: 0 });
+    await pause.runOut();
     expect(events).toEqual(["answer", "reading"]);
     expect((await get()).body.pages[0]!.title).toBe("bread 01, today");
     expect(readings()).toBe(1);
-  });
+  }, LONG);
 
   test("a new index is not read again", async () => {
     await save(gardenMap(), HOUR);
     await lastRead(1000);
-    await serve({ pauseMs: 20 }).get();
-    await Bun.sleep(100);
+    await serve({ pauseMs: undefined }).get();
+    expect(pause.state()).toEqual({ begun: 1, going: 1, readings: 0 });
+    await pause.runOut();
     expect(readings()).toBe(0);
-  });
+  }, LONG);
 
   test("the morning after: the file is newer than the index, which knows every page in it. No waiting", async () => {
     await save(withNew(), HOUR);
@@ -226,7 +271,7 @@ describe("when the answer waits for the wiki to be read", () => {
     const { get } = serve();
     for (let i = 0; i < 3; i++) expect((await get()).body.pages).toHaveLength(24);
     expect(readings()).toBe(1);
-  });
+  }, LONG);
 
   test("a reading that fails: the old list answers", async () => {
     await save(withNew(), HOUR);
@@ -238,28 +283,23 @@ describe("when the answer waits for the wiki to be read", () => {
   test("a card is a question too: it moves the reading", async () => {
     await save(gardenMap(), 3 * HOUR);
     await lastRead(2 * HOUR);
-    const { get, card } = serve({ pauseMs: 400 });
+    const { get, card } = serve({ pauseMs: undefined });
     await get();
-    await Bun.sleep(250);
     await card("sources/trees-01.md");
-    await Bun.sleep(250);
-    expect(readings()).toBe(0);
-    await Bun.sleep(350);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 0 });
+    await pause.runOut();
     expect(readings()).toBe(1);
-  });
+  }, LONG);
 });
 
 describe("the map and the box that finds pages, on one server", () => {
-  const PAUSE = 400;
-  const real = globalThis.setTimeout;
+  const pause = holdPause();
   let field: string;
   beforeEach(async () => {
     field = await testTempDir(path.join(tmpdir(), "page-map-field-"));
     __setWikiRegistryForTest([{ name: "Garden", root, source: "extra" }, { name: "Field", root: field, source: "extra" }]);
-    globalThis.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => real(f, ms === REFRESH_PAUSE_MS ? PAUSE : ms, ...rest)) as typeof setTimeout;
     await save(gardenMap(), 3 * HOUR);
   });
-  afterEach(() => void (globalThis.setTimeout = real));
   /** Both as the server registers them, so with what they share there. */
   function both() {
     const { app, get } = serve({ pauseMs: undefined });
@@ -273,26 +313,22 @@ describe("the map and the box that finds pages, on one server", () => {
     await lastRead(2 * HOUR);
     const { map, type } = both();
     await map();
-    await Bun.sleep(250);
     await type();
-    await Bun.sleep(250);
-    expect(readings()).toBe(0);
-    await Bun.sleep(400);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 0 });
+    await pause.runOut();
     expect([readings(), isRead(root), isRead(field)]).toEqual([2, true, true]);
-  });
+  }, LONG);
 
   test("a click on the map puts off the reading the box asked for, also when the map's own wiki is new", async () => {
     await lastRead(2 * HOUR, [], field);
     await lastRead(1000);
     const { map, type } = both();
     await type();
-    await Bun.sleep(250);
     await map();
-    await Bun.sleep(250);
-    expect(readings()).toBe(0);
-    await Bun.sleep(400);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 0 });
+    await pause.runOut();
     expect([readings(), isRead(field)]).toEqual([1, true]);
-  });
+  }, LONG);
 
   test("a question that waits for a reading puts off the others when it comes, not when it is answered", async () => {
     await save(withNew(), HOUR);
@@ -300,23 +336,26 @@ describe("the map and the box that finds pages, on one server", () => {
     await lastRead(2 * HOUR);
     const { map, type } = both();
     await type();
-    await Bun.sleep(250);
-    disk = { ...disk, pages: all(withNew()), ms: 350 };
+    let end = () => {};
+    disk = { ...disk, pages: all(withNew()), until: new Promise((r) => (end = r)) };
     const answer = map();
-    await Bun.sleep(280);
-    expect([readings(), isRead(field)]).toEqual([1, false]);
+    await until(() => readings() > 0);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 1 });
+    end();
     await answer;
-    await Bun.sleep(700);
+    expect(pause.state()).toEqual({ begun: 2, going: 1, readings: 1 });
+    expect(isRead(field)).toBe(false);
+    await pause.runOut();
     expect([readings(), isRead(root), isRead(field)]).toEqual([2, true, true]);
-  });
+  }, LONG);
 
   test("the map alone asks for its own wiki, and no other", async () => {
     await lastRead(2 * HOUR, [], field);
     await lastRead(2 * HOUR);
     await both().map();
-    await Bun.sleep(700);
+    await pause.runOut();
     expect([readings(), isRead(root), isRead(field)]).toEqual([1, true, false]);
-  });
+  }, LONG);
 });
 
 describe("a reading of the wiki that does not end", () => {
@@ -440,7 +479,7 @@ describe("the map's answer", () => {
     }
     expect(lists.filter((l) => l.deref()).length).toBeLessThan(4);
     for (const { get } of servers) expect((await get()).status).toBe(200);
-  });
+  }, LONG);
 
   test("is kept until the index, the file or the day changes", async () => {
     await save(gardenMap(), HOUR);

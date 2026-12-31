@@ -307,6 +307,17 @@ describe("the words and the pages", () => {
     expect(mapWords({ title: "x".repeat(2000), tags: [] }, body)).toHaveLength(1100);
   });
 
+  test("the first sentence ends at a stop after 40 to 420 letters, or else at 300; a paragraph under 40 letters is passed over", () => {
+    const words = (body: string) => mapWords({ title: "T", tags: [] }, body).slice("T. . ".length, -1);
+    const letters = (n: number) => "a".repeat(n);
+    expect(words(`${letters(39)}. ${letters(20)}. More.`)).toBe(`${letters(39)}. ${letters(20)}.`);
+    expect(words(`${letters(40)}. ${letters(20)}. More.`)).toBe(`${letters(40)}.`);
+    expect(words(`${letters(420)}. More.`)).toBe(`${letters(420)}.`);
+    expect(words(`${letters(421)}. More.`)).toBe(letters(300));
+    expect(words(`${letters(39)}\n\n${letters(50)}`)).toBe(letters(50));
+    expect(words(`${letters(40)}\n\n${letters(50)}`)).toBe(letters(40));
+  });
+
   test("which pages have a place", () => {
     const is = (relPath: string, over = {}) => isMapPage({ relPath, type: "source", ...over } as never);
     for (const yes of ["sources/a.md", "concepts/a.mdx", "life/entities/a.md", "analyses/a.md"]) expect(is(yes)).toBe(true);

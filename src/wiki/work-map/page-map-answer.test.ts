@@ -190,6 +190,15 @@ describe("a card's first lines", () => {
     }
   });
 
+  test("a single capital is an initial after a space, a bracket or a quote, and the end of a sentence after anything else", () => {
+    const start = "This page is about the garden talk that was held on";
+    for (const next of ["Made by hand.", "made by hand.", "7 were there."]) {
+      for (const before of ["Ann ", "Ann\u00a0", "(", "[", '"', "'", "“", "‘", "«", "„", "»", "’"]) expect(firstLines(`${start} ${before}B. ${next} More here.`)).toBe(`${start} ${before}B. ${next}`.replace("\u00a0", " "));
+      for (const word of ["Q&A", "R&D", "AT&T", "M&A", "A/B", "plan-B", "A+B", "USB", "27B"]) expect(firstLines(`${start} ${word}. ${next} More here.`)).toBe(`${start} ${word}.`);
+    }
+    expect(firstLines(`${start} R&D.`)).toBe(`${start} R&D.`);
+  });
+
   test("a long one is cut at a whole word, without the comma before it", () => {
     expect(firstLines(`${"The gardener waters, ".repeat(30)}.`)).toBe(`${"The gardener waters, ".repeat(12)}The…`);
     expect(firstLines(`${"a".repeat(255)}, ${"b".repeat(300)}`)).toBe(`${"a".repeat(255)}…`);
