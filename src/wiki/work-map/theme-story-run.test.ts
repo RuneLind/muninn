@@ -123,7 +123,7 @@ describe("a night", () => {
       model: "m",
     });
     expect(w.commits).toEqual([[[THEME_STORIES_FILE], "work-map: stories for kites (2 themes)"]]);
-    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 2, failed: {} });
+    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 2, failed: {}, saved: true });
     expect(readdirSync(w.root).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
@@ -265,6 +265,49 @@ describe("the file it finds", () => {
     }
   });
 
+  test("one that is gone when the night starts is not made again on a machine that has saved a story: no call, and one warning with the ways on", async () => {
+    const w = wiki({ box: ["a"] });
+    await w.run();
+    unlinkSync(w.file);
+    const records = await logged();
+    w.at.now = NOW + DAY;
+    await w.run();
+    expect([w.jobs(), existsSync(w.file), w.commits.length]).toEqual([["writer: box", "checker: box"], false, 1]);
+    expect(records.filter((r) => r.level === "warning").map(words)).toEqual([
+      `No theme stories for kites: ${THEME_STORIES_FILE} is gone, and is not made again without its stories. Put it back from git, or delete ${w.triesFile} to start again from nothing`,
+    ]);
+    // The second way on.
+    unlinkSync(w.triesFile);
+    await w.run();
+    expect([w.jobs().length, existsSync(w.file)]).toEqual([4, true]);
+  });
+
+  test("that a story was saved is remembered over a new day, a failed try and the cleaning of old failures", async () => {
+    const w = wiki({ box: ["a"], delta: ["b"], sled: ["c"] }, { writer: (theme) => (theme === "box" ? { turns: [], none: "x" } : "not JSON") });
+    await w.run({}, w.map({ box: ["a"] }));
+    w.at.now = NOW + DAY;
+    await w.run({}, w.map({ delta: ["b"] }));
+    w.at.now = NOW + 10 * DAY;
+    await w.run({}, w.map({ sled: ["c"] }));
+    expect(await w.failed()).toEqual(["sled 1"]);
+    unlinkSync(w.file);
+    await w.run();
+    expect([w.jobs(), existsSync(w.file)]).toEqual([["writer: box", "writer: delta", "writer: sled"], false]);
+  });
+
+  test("a missing file is a first run where no story was saved: after a stop, a failed try, or with a tries file that does not say", async () => {
+    let answer: () => unknown = () => "not JSON";
+    const w = wiki({ box: ["a"] }, { writer: () => answer() });
+    writeFileSync(w.triesFile, JSON.stringify({ day: "2026-10-19", tries: 6, failed: {} }));
+    await w.run();
+    answer = () => (w.abort.abort(), { turns: [], none: "x" });
+    await w.run();
+    expect([w.jobs().length, existsSync(w.file)]).toEqual([2, false]);
+    answer = () => ({ turns: [], none: "x" });
+    await startThemeStories({ name: "kites", root: w.root, source: "bot" } as never, w.map(), w.deps, new AbortController().signal, (x) => x);
+    expect([w.jobs().length, existsSync(w.file)]).toEqual([3, true]);
+  });
+
   test("one that breaks between two themes stops the run before the next is paid for", async () => {
     const w = wiki({ box: ["a", "b"], delta: ["c"] }, { writer: () => ({ turns: [], none: "x" }) });
     await w.run({ onTry: async () => writeFileSync(w.file, "{ mine") });
@@ -374,7 +417,7 @@ describe("the originals come first", () => {
     expect(w.jobs()).toEqual(["writer: box", "checker: box"]);
     expect(w.calls[0]!.prompt.match(/<page id/g)).toHaveLength(1);
     expect(w.stories().box!.read).toEqual(["sources/a.md"]);
-    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 1, failed: {} });
+    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 1, failed: {}, saved: true });
     // box is saved, stunt has no document to wait for; delta, sled and rokkaku wait.
     expect(records.map(words).find((l) => l.startsWith("Theme stories for"))).toContain(" 0 failed, 3 waiting, ");
   });
@@ -467,8 +510,9 @@ describe("the day's tries", () => {
 
   test("a try that cannot be counted is not made, and what was saved before is committed", async () => {
     const w = wiki({ box: ["a", "b"], delta: ["c"] }, { writer: nothing });
+    // box takes two: its try, and that a story was saved.
     let writes = 0;
-    await w.run({ tries: { ...w.deps.tries, write: async (...args) => (++writes === 2 ? Promise.reject(new Error("disk full")) : w.deps.tries.write(...args)) } });
+    await w.run({ tries: { ...w.deps.tries, write: async (...args) => (++writes === 3 ? Promise.reject(new Error("disk full")) : w.deps.tries.write(...args)) } });
     expect(w.jobs()).toEqual(["writer: box"]);
     expect(w.commits).toHaveLength(1);
   });
@@ -521,12 +565,30 @@ describe("the day's tries", () => {
     expect(await w.failed()).toEqual(["box 5"]);
   });
 
-  test("the file holds failures only for themes of the map, and none for one that was saved", async () => {
-    const w = wiki({ box: ["a"], delta: ["b"] }, { writer: nothing });
-    const at = { at: NOW - DAY, times: 1 };
-    writeFileSync(w.triesFile, JSON.stringify({ day: "2026-10-19", tries: 6, failed: { box: at, flown: at } }));
+  test("a theme that is away from the map keeps its failures for seven days, so it still rests when it comes back", async () => {
+    const w = wiki({ box: ["a"], delta: ["b", "c", "d"] }, { writer: (theme) => (theme === "box" ? "not JSON" : nothing()) });
+    const night = async (days: number, themes: Record<string, string[]>) => {
+      const from = w.jobs().length;
+      w.at.now = NOW + days * DAY;
+      await w.run({}, w.map(themes));
+      return w.jobs().slice(from);
+    };
+    for (const day of [0, 1, 2]) await night(day, { box: ["a"] });
+    expect(await night(3, { delta: ["b"] })).toEqual(["writer: delta"]);
+    expect(await night(4, { box: ["a"] })).toEqual([]);
+    // The last try was on day 2: day 8 is inside its seven days, day 9 is not.
+    expect(await night(8, { delta: ["b", "c"] })).toEqual(["writer: delta"]);
+    expect(await w.failed()).toEqual(["box 3"]);
+    expect(await night(9, { delta: ["b", "c", "d"] })).toEqual(["writer: delta"]);
+    expect(await w.failed()).toEqual([]);
+  });
+
+  test("a theme that was saved has no failures in the file, and one of the map keeps them however old", async () => {
+    const w = wiki({ box: ["a"], delta: ["b"], sled: [] }, { writer: nothing });
+    const old = { at: NOW - 30 * DAY, times: 1 };
+    writeFileSync(w.triesFile, JSON.stringify({ day: "2026-10-19", tries: 6, failed: { box: old, sled: old } }));
     await w.run();
-    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 2, failed: {} });
+    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 2, failed: { sled: old }, saved: true });
   });
 });
 
@@ -570,6 +632,17 @@ describe("a model that fails", () => {
       expect((await w.tries())!.tries).toBe(tries);
       expect(await w.failed()).toEqual([...failed]);
     }
+  });
+
+  test("when the machine sleeps in the checker's call the writer is paid: the try stays counted, the theme has failed, and the run ends", async () => {
+    const records = await logged();
+    const clock = { wall: 0, awake: 0 };
+    const w = wiki({ box: ["a", "b"], delta: ["c"] }, { checker: () => ((clock.wall += 300_000), (clock.awake += 20_000), new ModelTimeoutError(300_000)) });
+    await w.run({ clocks: { wallMs: () => clock.wall, awakeMs: () => clock.awake } });
+    expect(w.jobs()).toEqual(["writer: box", "checker: box"]);
+    expect(await w.tries()).toEqual({ day: "2026-10-20", tries: 1, failed: { box: { at: NOW, times: 1 } } });
+    expect(records.filter((r) => r.level === "warning").map(words)).toEqual(["No story for theme box of kites: the machine slept: awake 20 s of the 300 s limit"]);
+    expect(records.map(words).at(-1)).toEndWith(" 1 failed, 1 waiting, $0.25 — the machine slept");
   });
 
   test("a stop during a theme's calls uses the try up, but the theme has not failed; one right after the count makes no call", async () => {

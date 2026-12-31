@@ -90,7 +90,7 @@ try {
       ...workMapRunDepsFor(config).stories!,
       wikis: [entry.name],
       readStored: async () => ({ kind: "text", text: JSON.stringify(stories) }),
-      tries: { read: async () => tries, write: async (_wiki, next) => void (tries = next) },
+      tries: { file: () => "(in memory)", read: async () => tries, write: async (_wiki, next) => void (tries = next) },
       triesPerDay: limit,
       write: async ({ change }) => {
         stories = change(stories);

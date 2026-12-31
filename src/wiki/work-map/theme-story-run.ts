@@ -8,7 +8,9 @@
  * its first call, a try is counted in the state file before it is paid for, and
  * a night that found nothing is saved too, or its sources would be paid for
  * again. Both files are read again for every theme, since a run can last an
- * hour, and the run ends where one of them cannot be read or written.
+ * hour. The run ends where one of them cannot be read, a story cannot be saved
+ * or a try cannot be counted; what is written to the tries file after a try can
+ * fail without ending it.
  */
 import path from "node:path";
 import { getLog } from "../../logging.ts";
@@ -232,7 +234,8 @@ class StoryRun {
       if (res.end === "stopped") return "stopped";
       if ("why" in res) tried.failed = res.why;
       await deps.onTry?.(tried);
-      if (res.end === "slept") {
+      // A second call is made only after the first was answered, and so paid for.
+      if (res.end === "slept" && tried.calls.length === 1) {
         log.info("The theme stories of {wiki} stop at {theme}, and its try is given back: {why}", { wiki: entry.name, theme: theme.id, why: res.why });
         await this.changeTries((t) => ({ ...t, tries: t.day === now.day ? Math.max(0, t.tries - 1) : t.tries }));
         return "the machine slept";
@@ -240,12 +243,13 @@ class StoryRun {
       if (res.end === "saved") {
         this.saved.add(theme.id);
         modelFailuresInRow = 0;
-        if (now.failed[theme.id]) await this.changeTries(({ failed: { [theme.id]: _, ...failed }, ...t }) => ({ ...t, failed }));
+        if (!now.saved || now.failed[theme.id]) await this.changeTries(({ failed: { [theme.id]: _, ...failed }, ...t }) => ({ ...t, failed, saved: true }));
         continue;
       }
       this.failed.add(theme.id);
       log.warn("No story for theme {theme} of {wiki}: {why}", { wiki: entry.name, theme: theme.id, why: res.why });
       await this.changeTries((t) => ({ ...t, failed: { ...t.failed, [theme.id]: { at: deps.now(), times: (t.failed[theme.id]?.times ?? 0) + 1 } } }));
+      if (res.end === "slept") return "the machine slept";
       if (res.end === "write") return "a story could not be saved";
       if (++modelFailuresInRow === MODEL_FAILURES_MAX) return "two themes in a row failed at the model";
     }
@@ -256,17 +260,26 @@ class StoryRun {
     return "the knowledge API does not answer";
   }
 
-  /** The stories on disk now; null, with a warning, when a file is or was there and cannot be read. */
+  /** The stories on disk now; null, with a warning, when a file is there and cannot be read, or was there in this run or an earlier one and is gone. */
   private async stories(): Promise<ThemeStories | null> {
     const stored = await this.deps.readStored(path.join(this.entry.root, THEME_STORIES_FILE));
-    if (stored.kind === "missing" && !this.seenFile) return emptyThemeStories();
+    if (stored.kind === "missing" && !this.seenFile && !(await this.savedBefore())) return emptyThemeStories();
     this.seenFile = true;
     const file = stored.kind === "text" ? parseThemeStories(stored.text) : null;
     if (!file) {
-      const what = stored.kind === "missing" ? "is gone, and is not made again without its stories" : "is there and cannot be read, so it is left as it is";
+      const what =
+        stored.kind === "missing"
+          ? `is gone, and is not made again without its stories. Put it back from git, or delete ${this.deps.tries.file(this.entry.name)} to start again from nothing`
+          : "is there and cannot be read, so it is left as it is";
       log.warn("No theme stories for {wiki}: {file} {what}", { wiki: this.entry.name, file: THEME_STORIES_FILE, what });
     }
     return file;
+  }
+
+  /** Has this machine saved a story of the wiki? False when its tries cannot be read: `triesToday` stops the run on that before anything is paid for. */
+  private async savedBefore(): Promise<boolean> {
+    const tries = await this.deps.tries.read(this.entry.name).catch(() => null);
+    return tries?.saved === true;
   }
 
   private async write(change: (file: ThemeStories) => ThemeStories, over: { commitMessage: string; commit?: null }): Promise<WorkMapWriteOutcome> {
@@ -282,7 +295,7 @@ class StoryRun {
     try {
       const stored = await this.deps.tries.read(this.entry.name);
       const day = osloDay(this.deps.now());
-      return { day, tries: stored?.day === day ? stored.tries : 0, failed: stored?.failed ?? {} };
+      return { day, tries: stored?.day === day ? stored.tries : 0, failed: stored?.failed ?? {}, ...(stored?.saved ? { saved: true } : {}) };
     } catch (err) {
       log.warn("The theme stories of {wiki} stop: the file with the day's tries is there and cannot be read: {error}", { wiki: this.entry.name, error: loggedFacts(err) });
       return null;
@@ -291,9 +304,9 @@ class StoryRun {
 
   private usedUp = (tries: StoryTries): boolean => tries.tries >= (this.deps.triesPerDay ?? STORY_TRIES_PER_DAY);
 
-  /** False, with a warning, when it was not written. A theme that left the map takes its failures along. */
+  /** False, with a warning, when it was not written. A theme that is not in the map keeps its failures for the days it would rest. */
   private async saveTries(next: StoryTries): Promise<boolean> {
-    const failed = Object.fromEntries(Object.entries(next.failed).filter(([id]) => this.map.efforts.some((t) => t.id === id)));
+    const failed = Object.fromEntries(Object.entries(next.failed).filter(([id, last]) => this.map.efforts.some((t) => t.id === id) || restDaysLeft(last.at, next.day)));
     try {
       await this.deps.tries.write(this.entry.name, { ...next, failed });
       return true;
@@ -303,7 +316,7 @@ class StoryRun {
     }
   }
 
-  /** After a try. The money is counted already, so a failure here costs the order of the themes at most. */
+  /** After a try. A failure here can lose a theme's place in the order, a step towards its rest, a try to give back, or the mark that a story was saved. */
   private async changeTries(change: (tries: StoryTries) => StoryTries): Promise<void> {
     const now = await this.triesToday();
     if (now) await this.saveTries(change(now));
@@ -321,7 +334,7 @@ class StoryRun {
 
   private rests(theme: ThemeMapTheme, { day, failed }: StoryTries): boolean {
     const last = failed[theme.id];
-    return last !== undefined && last.times >= FAILED_TRIES_BEFORE_REST && addDays(osloDay(last.at), REST_DAYS) > day;
+    return last !== undefined && last.times >= FAILED_TRIES_BEFORE_REST && restDaysLeft(last.at, day);
   }
 
   /**
@@ -452,6 +465,9 @@ class StoryRun {
     }
   }
 }
+
+/** Is `day` less than `REST_DAYS` after the day of `at`? */
+const restDaysLeft = (at: number, day: string): boolean => addDays(osloDay(at), REST_DAYS) > day;
 
 /** `extractJson`'s own error quotes the answer, so it is not let out. */
 function jsonOf(text: string): unknown {

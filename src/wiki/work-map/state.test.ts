@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { workMapDue } from "./loop.ts";
-import { fileStateStore } from "./state.ts";
+import { fileStateStore, fileStoryTries } from "./state.ts";
 
 const HOUR = 3_600_000;
 /** 2026-10-20 07:00 Europe/Oslo — past the default 05:00. */
@@ -71,5 +71,16 @@ describe("fileStateStore", () => {
     } finally {
       chmodSync(dir, 0o700);
     }
+  });
+});
+
+describe("fileStoryTries", () => {
+  test("a file from before `saved` reads without it, and the mark is kept once written", async () => {
+    const tries = fileStoryTries(testTempDirSync(path.join(tmpdir(), "story-tries-")));
+    const old = { day: "2026-10-20", tries: 1, failed: {} };
+    await tries.write("w", old);
+    expect(await tries.read("w")).toEqual(old);
+    await tries.write("w", { ...old, saved: true });
+    expect(await tries.read("w")).toEqual({ ...old, saved: true });
   });
 });

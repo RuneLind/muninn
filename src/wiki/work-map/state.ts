@@ -129,10 +129,14 @@ const storyTries = z.object({
   tries: z.number().int().nonnegative(),
   /** By theme: when its last try was, ms, and how many in a row have failed. Only themes whose last try failed. */
   failed: z.record(z.string(), z.object({ at: z.number(), times: z.number().int().positive() })),
+  /** This machine has saved a story of the wiki, so a missing stories file is gone and not new. */
+  saved: z.literal(true).optional(),
 });
 export type StoryTries = z.infer<typeof storyTries>;
 
 export interface StoryTriesStore {
+  /** Where the wiki's tries are, for a person who has to delete them. */
+  file(wiki: string): string;
   /** Null only when there is no file. Throws when one is there and cannot be read: the day's count is then not known. */
   read(wiki: string): Promise<StoryTries | null>;
   write(wiki: string, tries: StoryTries): Promise<void>;
@@ -141,6 +145,7 @@ export interface StoryTriesStore {
 /** The story run's tries, a file per wiki in a folder of its own: a wiki's name cannot be another file's. */
 export function fileStoryTries(dir: string = path.join(WORK_MAP_STATE_DIR, "theme-stories")): StoryTriesStore {
   return {
+    file: (wiki) => fileFor(dir, wiki),
     async read(wiki) {
       let text: string;
       try {
