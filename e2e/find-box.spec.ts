@@ -283,6 +283,23 @@ for (const how of ["a key", "a click"]) {
   });
 }
 
+test("the Enter that tries again is off when Tab has moved on to a link", async ({ page }) => {
+  await open(page, "/traces");
+  let tries = 0, come = () => {};
+  await page.route("**/find-box.js", async (r) => { if (!tries++) return r.abort(); await new Promise<void>((go) => (come = go)); await r.continue(); });
+  await press(page);
+  await expect(page.locator("#wikiFindList a").first()).toBeVisible();
+  await page.keyboard.type("orchard");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => tries).toBe(2);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#wikiFindList a").first()).toBeFocused();
+  come();
+  await expect(names(page)).toHaveCount(1);
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(`${BASE}/traces`);
+});
+
 test("an Enter that waits is taken back by a letter, also when that letter goes again, and by Escape", async ({ page }) => {
   await open(page, "/traces");
   await press(page);
