@@ -30,6 +30,7 @@ import {
   enforceVisualReferences,
   type VisualDetail,
 } from "../summaries/visual-detail.ts";
+import { slideNotes, storeSlideNotes } from "../summaries/slide-notes.ts";
 import {
   appendLinksSection,
   prepareLinksAnswer,
@@ -190,6 +191,20 @@ export async function finishYouTubeSummary(
       copyFailed = true;
       log.error("YouTube capture {jobId}: keeping quoted frames failed: {error}", {
         jobId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // What the selection pass said each kept slide shows, for the names in the
+  // slide viewer. A re-run's frames have no notes, so it leaves the file alone.
+  if (kept.length > 0) {
+    try {
+      await storeSlideNotes(YOUTUBE_FRAME_SOURCE, videoId, slideNotes(frames), input.framesRoot);
+    } catch (err) {
+      log.warn("YouTube capture {jobId}: the descriptions of the slides were not kept: {error}", {
+        jobId,
+        videoId,
         error: err instanceof Error ? err.message : String(err),
       });
     }

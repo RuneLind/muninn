@@ -68,7 +68,7 @@ export function slideLines(read: readonly ReadLine[]): SlideLine[] {
 }
 
 /** The second a slide's file name stands for, or null for any other file. */
-function slideSecond(name: string): number | null {
+export function slideSecond(name: string): number | null {
   if (!FRAME_FILE_RE.test(name)) return null;
   const sec = Number(name.slice(0, -".jpg".length));
   return `${sec}.jpg` === name ? sec : null;
@@ -81,13 +81,30 @@ export async function slideSeconds(dir: string): Promise<number[]> {
 }
 
 /** What a missing file gives instead of an error. Any other error says nothing about the file. */
-const orIfMissing = <T>(value: T) => (err: NodeJS.ErrnoException): T => {
+export const orIfMissing = <T>(value: T) => (err: NodeJS.ErrnoException): T => {
   if (err.code === "ENOENT") return value;
   throw err;
 };
 
 /** A slide's size in bytes, or null when it is not there. */
 const slideBytes = (path: string): Promise<number | null> => stat(path).then((s) => s.size, orIfMissing(null));
+
+/**
+ * Put `value` in `file`, a JSON file in a video's folder, whole or not at all.
+ * False when the folder is gone. It is never made here: a delete removes it, and
+ * this may run after.
+ */
+export async function replaceJson(file: string, value: unknown): Promise<boolean> {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify(value));
+    await rename(tmp, file);
+    return true;
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    return orIfMissing(false)(err as NodeJS.ErrnoException);
+  }
+}
 
 /** What `text.json` holds for one slide. */
 interface SlideEntry {
@@ -204,9 +221,7 @@ export async function slidesWithoutText(source: FrameSource, id: string, root: s
  * meanwhile. A slide that is gone is in neither number.
  *
  * Throws, and writes nothing, when it cannot see which entries still count.
- *
- * The folder is never made here. A delete removes it, and this may run after:
- * a folder that is gone gets no file.
+ * A folder that is gone gets no file.
  */
 export async function storeSlideText(
   source: FrameSource,
@@ -229,17 +244,8 @@ export async function storeSlideText(
   if (stored === 0) return { stored, unread };
   // Two processes that write at once can still lose an entry; the next run reads it again.
   const entries = Object.fromEntries([...read, ...known]);
-  const file = join(frameDirFor(source, id, root), TEXT_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  try {
-    await writeFile(tmp, JSON.stringify({ v: VERSION, slides: entries }));
-    await rename(tmp, file);
-  } catch (err) {
-    await rm(tmp, { force: true }).catch(() => {});
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { stored: 0, unread: 0 };
-    throw err;
-  }
-  return { stored, unread };
+  const written = await replaceJson(join(frameDirFor(source, id, root), TEXT_FILE), { v: VERSION, slides: entries });
+  return written ? { stored, unread } : { stored: 0, unread: 0 };
 }
 
 const READER_SCRIPT = join(import.meta.dir, "slide-text-reader.js");

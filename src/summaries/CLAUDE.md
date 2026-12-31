@@ -684,6 +684,8 @@ Shared seam for the capture verticals — youtube / vimeo / tiktok / x-video (th
 - The write never makes the folder, and `removeKeptFrames` moves it aside before it empties it, so a reading under way cannot bring a deleted video back.
 - What is on the slides never goes to the log.
 
+`slide-notes.ts` keeps what the selection pass said each kept slide shows, in `about.json` beside them. Only YouTube has such notes. `finishYouTubeSummary` writes them; a re-run's frames have none, so it leaves the file alone. Old slides: `bun scripts/backfill-slide-notes.ts` (`--dry-run`), from the prompts in the database, which are deleted after 90 days.
+
 ## Searching the slides
 
 `/search/slides` and `GET /api/slides/search` (`routes/slide-search-routes.ts`, registered beside the frames route: same group, same zone).

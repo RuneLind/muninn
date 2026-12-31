@@ -508,7 +508,7 @@ function verticalFor(sourceId: string): RerunVertical | undefined {
  * name this accepted and the route does not would put an address in the prompt
  * that 404s for the reader.
  *
- * There are no selection notes to recover, so every frame carries `note: ""`.
+ * The selection pass's notes are not used, so every frame carries `note: ""`.
  * Ascending by second, so the prompt's list reads in talk order.
  */
 export async function listKeptFrames(
