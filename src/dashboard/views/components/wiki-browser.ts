@@ -1174,6 +1174,16 @@ function refreshStartStats(): void {
   if (el && getCurrentName() === null) el.innerHTML = startStatsHtml();
 }
 
+/** The start view's way to the map: a link and not a tab, since it leaves the reader for a page of its own. */
+const mapLinkHtml = () => (wikiToolsFlag() && pageMapListed ? `<a class="wiki-tab" href="${esc(withWiki("/wiki/map"))}" lang="en">Map</a>` : "");
+
+/** The link follows a new listing alone: the tabs beside it, and a focus on one, stay. */
+function refreshMapLink(): void {
+  const tabs = document.querySelector(".wiki-start .wiki-tabs"), link = tabs?.querySelector("a"), html = mapLinkHtml();
+  if (link && !html) link.remove();
+  else if (!link && html) tabs?.insertAdjacentHTML("beforeend", html);
+}
+
 /** Re-render the hubs/timeline area in place when filters change on the start view.
  *  The Atlas tab isn't filter-driven (it reads its own `/api/wiki/atlas`
  *  projection), so a filter change must NOT wipe its built canvas + selection.
@@ -1269,8 +1279,7 @@ function drawStart(): void {
     `<button class="wiki-tab${startTab === "timeline" ? " active" : ""}" data-tab="timeline">${frameWords().timeline}</button>` +
     (wikiToolsFlag() ? `<button class="wiki-tab${startTab === "atlas" ? " active" : ""}" data-tab="atlas" lang="en">Atlas</button>` : "") +
     (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale" lang="en">Stale</button>` : "") +
-    // A link and not a tab: it leaves the reader for a page of its own.
-    (wikiToolsFlag() && pageMapListed ? `<a class="wiki-tab" href="${esc(withWiki("/wiki/map"))}" lang="en">Map</a>` : "") +
+    mapLinkHtml() +
     "</div>" +
     `<div id="startBody"${startTab === "atlas" || startTab === "stale" ? ' lang="en"' : ""}>${startBodyHtml()}</div></div>`;
   const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
@@ -2368,6 +2377,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
 function adoptPagesAndRender(applied: PendingPages): void {
   adoptPagesDataAndFacets(applied);
   renderList();
+  refreshMapLink();
   refreshStartBody();
   // A run that finished since the last listing shows at once. Only the Your
   // work card: What's new and the Index card are not re-mounted on an adopt.

@@ -1,22 +1,58 @@
 /**
  * The header and its menu (`src/dashboard/views/components/site-nav.ts`) as a browser lays it out: its height at every width
  * on every page, that nothing in it is cut or covered, and that each link in the open menu can be pressed. The pages come
- * from the config's own server; headers no page of its has (nine bots, role `user`, a long text of what goes on) are made
+ * from the config's own server, and the map from one whose first wiki has one; headers no page of its has (nine bots, role `user`, a long text of what goes on) are made
  * up here. Which links there are: `site-nav.test.ts`.
  */
 import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { agentStatusHtml, agentStatusStyles } from "../src/dashboard/views/components/agent-status-ui.ts";
 import { botSelectorHtml, botSelectorStyles } from "../src/dashboard/views/components/bot-selector.ts";
 import { connectionStatusHtml, connectionStyles } from "../src/dashboard/views/components/connection.ts";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { LAST_WIKI_KEY } from "../src/dashboard/views/components/wiki-home.ts";
 import { SHARED_STYLES, renderNav } from "../src/dashboard/views/shared-styles.ts";
+import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
+import { e2eEnv } from "./e2e-env.ts";
+import { writeGardenWiki } from "./garden-wiki.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { e2ePort } from "./ports.ts";
+
+const MAP = "/wiki/map", MAP_SERVER = `http://localhost:${e2ePort("site-nav/map")}`;
+/** The shared server has the wikis of the machine it is on, so whether it has a map is not known. */
+const addressOf = (page: string) => (page === MAP ? MAP_SERVER + MAP : page);
+let server: ChildProcess | undefined, temp = "";
+test.beforeAll(async () => {
+  temp = await mkdtemp(path.join(tmpdir(), "muninn-e2e-nav-"));
+  const garden = path.join(temp, "garden"), bots = path.join(temp, "bots"), port = e2ePort("site-nav/map");
+  await writeGardenWiki(garden);
+  await mkdir(path.join(bots, "e2e-nav-bot"), { recursive: true });
+  await writeFile(path.join(bots, "e2e-nav-bot", "CLAUDE.md"), "# throwaway e2e bot, no wiki\n");
+  await assertPortFree(port);
+  server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: path.resolve(new URL(".", import.meta.url).pathname, ".."),
+    env: {
+      ...process.env, ...e2eEnv(),
+      DATABASE_URL: TEST_DATABASE_URL, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false",
+      WIKI_DIR: "", WIKI_EXTRA: `garden=${garden}`, MUNINN_BOTS_DIR: bots,
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(server, `http://127.0.0.1:${port}/api/live`);
+});
+test.afterAll(async () => {
+  server?.kill("SIGTERM");
+  if (temp) await rm(temp, { recursive: true, force: true });
+});
 
 const WIDTHS = [320, 360, 390, 900, 901, 1099, 1100, 1399, 1400, 1440];
 /** Letters are wider on some machines. */
 const SPACINGS = [0, 0.6];
 /** These fill the screen, and scroll inside. */
-const FULL = ["/wiki", "/chat", "/graph", "/mcp-debug"];
+const FULL = ["/wiki", "/chat", "/graph", "/mcp-debug", MAP];
 const button = (page: Page) => page.locator("body > header details.nav-dropdown > summary").filter({ visible: true });
 const openMenus = (page: Page) => page.locator("details.nav-dropdown[open]");
 /** The page hears of a new width with the next frame, and closes an open menu then. */
@@ -96,12 +132,16 @@ const menuFaults = (page: Page, width: number) => button(page).evaluate((b, widt
 /** Every page of the menu, and `/status`, which this instance has under `/`. Not `/benchmark`: it reads a table that
  *  `db/init.sql` does not make, so on a new database it is an error without a header. */
 const PAGES = ["/", "/status", "/wiki", "/chat", "/summaries", "/search/slides", "/research", "/search", "/plans", "/agents", "/traces", "/logs", "/usage",
-  "/wiki/gardener", "/summaries/discover", "/graph", "/answer-checks", "/models", "/indexing", "/summaries/prompts", "/jira", "/serena", "/mcp-debug"];
+  "/wiki/gardener", "/summaries/discover", MAP, "/graph", "/answer-checks", "/models", "/indexing", "/summaries/prompts", "/jira", "/serena", "/mcp-debug"];
 
 test("the pages below are the menu's own", async ({ page }) => {
-  await page.goto("/plans");
-  const listed = await page.locator(".nav-sheet a").evaluateAll((all) => all.map((a) => a.getAttribute("href")!.split("?")[0]));
-  expect([...new Set([...listed, "/status"])].toSorted()).toEqual([...PAGES, "/benchmark"].toSorted());
+  const listed = async (address: string) => {
+    await page.goto(address);
+    return page.locator(".nav-sheet a").evaluateAll((all) => all.map((a) => a.getAttribute("href")!.split("?")[0]!));
+  };
+  const all = [...PAGES, "/benchmark"].toSorted();
+  expect([...new Set([...await listed(`${MAP_SERVER}/plans`), "/status"])].toSorted()).toEqual(all);
+  expect([...new Set([...await listed("/plans"), "/status", MAP])].toSorted()).toEqual(all);
 });
 
 for (let at = 0; at < PAGES.length; at += 6) {
@@ -111,7 +151,7 @@ for (let at = 0; at < PAGES.length; at += 6) {
     await context.route((url) => url.hostname !== "localhost", (r) => r.abort());
     const found = await Promise.all(some.map(async (path) => {
       const page = await context.newPage();
-      await page.goto(path, { waitUntil: "domcontentloaded" });
+      await page.goto(addressOf(path), { waitUntil: "domcontentloaded" });
       await spaced(page);
       const bad = await everywhere(page);
       await space(page, 0.6);
@@ -129,9 +169,9 @@ for (let at = 0; at < PAGES.length; at += 6) {
 
 test("a page that fills the screen ends where the screen does, with a header of 49 px, of 89 and with none", async ({ page }) => {
   await page.route((url) => url.hostname !== "localhost", (r) => r.abort());
-  for (const [path, what, headers] of [["/status#users", ".md-layout", [49, 89, 0]], ["/plans", ".pb-col", [49, 49, 0]], ["/wiki", ".wiki-layout", [49, 49, 0]], ["/graph", ".graph-container", [49, 49, 0]], ["/mcp-debug", ".mcp-layout", [49, 49, 0]]] as const) {
+  for (const [path, what, headers] of [["/status#users", ".md-layout", [49, 89, 0]], ["/plans", ".pb-col", [49, 49, 0]], ["/wiki", ".wiki-layout", [49, 49, 0]], ["/graph", ".graph-container", [49, 49, 0]], ["/mcp-debug", ".mcp-layout", [49, 49, 0]], [MAP, "body > main", [49, 49, 0]]] as const) {
     await resize(page, 1440);
-    await page.goto(path, { waitUntil: "domcontentloaded" });
+    await page.goto(addressOf(path), { waitUntil: "domcontentloaded" });
     // A column of the plans is as high as its cards, up to the screen's end.
     await page.addStyleTag({ content: '.pb-col::after { content: ""; flex: none; height: 2000px; }' });
     const box = page.locator(what).filter({ visible: true }).first();

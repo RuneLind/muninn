@@ -63,12 +63,12 @@ const MENU: Menu = {
 export const answerChecksLabel = (profile: MuninnProfile): string => (profile === "nais" ? "Sjekk av svar" : "Answer checks");
 
 /** The menu as this instance serves it. Where `/` is not the page for a day it is the old dashboard, which is `/status` too.
- *  The map has a row where the wiki that `/wiki` opens has one. */
+ *  The map has a row where the wiki that `/wiki` opens has one; elsewhere its names find the graph. */
 export function menuFor(profile: MuninnProfile, dropped = droppedRouteGroups(profile)): Menu {
-  const day = homeShowsDay(), map = pageMapShown();
+  const day = homeShowsDay(), map = pageMapShown() && !dropped.has("wiki");
   const served = (entries: NavEntry[]) => entries
     .filter((e) => (e.group === null || !dropped.has(e.group)) && (day || e.href !== "/status") && (map || e.page !== "map"))
-    .map((e): NavEntry => (e.page === "today" && !day ? { ...e, page: "dashboard", label: "Dashboard" } : e.page === "answer-checks" ? { ...e, label: answerChecksLabel(profile) } : e));
+    .map((e): NavEntry => (e.page === "today" && !day ? { ...e, page: "dashboard", label: "Dashboard" } : e.page === "answer-checks" ? { ...e, label: answerChecksLabel(profile) } : e.page === "graph" && !map ? { ...e, also: ["map", "kart", ...(e.also ?? [])] } : e));
   return { daily: served(MENU.daily), more: MENU.more.map((g) => ({ ...g, entries: served(g.entries) })).filter((g) => g.entries.length > 0) };
 }
 

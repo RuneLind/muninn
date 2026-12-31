@@ -59,6 +59,9 @@ const PAGES: Record<string, string> = {
 /** The page written AFTER the reader has loaded — the whole point of the feature. */
 const LATE_PAGE = { file: "delta.md", name: "delta", body: wikiPage("Delta", "concept") };
 
+/** With this file a wiki has a map. The listing looks only whether it is there. */
+const MAP_FILE = ".page-map.json";
+
 let server: ChildProcess | undefined;
 let root = "";
 
@@ -67,6 +70,7 @@ let root = "";
  *  boot load starts from the truth on disk. */
 async function resetWiki(): Promise<void> {
   await rm(path.join(root, LATE_PAGE.file), { force: true });
+  await rm(path.join(root, MAP_FILE), { force: true });
   await fetch(`${BASE}/api/wiki/pages?wiki=${WIKI}&refresh=1`);
 }
 
@@ -146,5 +150,45 @@ test.describe("Wiki reader: listing refresh", () => {
     expect(listingRequests.some((u) => u.includes("refresh=1"))).toBe(true);
     // The boot load is deliberately NOT a refresh — it has nothing stale to beat.
     expect(listingRequests[0]).not.toContain("refresh=1");
+  });
+
+  test("the start view's «Map» link comes and goes with the listing; the tab, its scroll and the focus stay", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 320 });
+    await page.clock.install();
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    const link = page.locator('.wiki-start a[href^="/wiki/map"]'), timeline = page.locator('.wiki-tab[data-tab="timeline"]');
+    await timeline.click();
+    await expect(timeline).toHaveClass(/active/);
+    await expect(link).toHaveCount(0);
+    await timeline.focus();
+    await page.evaluate(() => {
+      let box = document.getElementById("startBody")!;
+      while (box.parentElement && !(box.scrollHeight > box.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      box.scrollTop = 30;
+      document.querySelectorAll<HTMLElement>(".wiki-tabs > *").forEach((n) => (n.dataset.before = "1"));
+      Object.assign(window, { scrolled: box });
+    });
+    /** How far the view is scrolled, what has the focus, and how many of the row's tabs are the ones that were there. */
+    const kept = () => page.evaluate(() => {
+      const tabs = [...document.querySelectorAll<HTMLElement>(".wiki-tabs > button")];
+      return [(window as unknown as { scrolled: Element }).scrolled.scrollTop, (document.activeElement as HTMLElement).dataset.tab, tabs.length - tabs.filter((n) => n.dataset.before).length];
+    });
+    const back = async () => {
+      await page.clock.fastForward(WIKI_REFETCH_MIN_INTERVAL_MS + 1_000);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    };
+    expect(await kept()).toEqual([30, "timeline", 0]);
+
+    await writeFile(path.join(root, MAP_FILE), "{}", "utf8");
+    await back();
+    await expect(link).toHaveText("Map");
+    await expect(link).toHaveAttribute("href", `/wiki/map?wiki=${WIKI}`);
+    await expect(page.locator(".wiki-tabs > *").last()).toHaveText("Map");
+    expect(await kept()).toEqual([30, "timeline", 0]);
+
+    await rm(path.join(root, MAP_FILE));
+    await back();
+    await expect(link).toHaveCount(0);
+    expect(await kept()).toEqual([30, "timeline", 0]);
   });
 });

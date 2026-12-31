@@ -495,17 +495,15 @@ describe("the page", () => {
 });
 
 describe("whether the menu has the map", () => {
-  test("is asked of the disk once, and again beside a later question", async () => {
-    const kept = firstWikiHasMap(60_000), short = firstWikiHasMap(0);
+  test("is from memory while that is new, and the first question after a long wait is asked of the disk", async () => {
+    const kept = firstWikiHasMap(60_000), short = firstWikiHasMap(20);
     expect([kept(), short()]).toEqual([false, false]);
     await save(gardenMap());
-    expect(kept()).toBe(false);
-    short();
-    await Bun.sleep(50);
+    await Bun.sleep(100);
     expect([kept(), short()]).toEqual([false, true]);
     await rm(path.join(root, PAGE_MAP_FILE));
-    short();
-    await Bun.sleep(50);
+    expect(kept()).toBe(false);
+    await Bun.sleep(100);
     expect(short()).toBe(false);
   });
 
@@ -610,20 +608,34 @@ describe("the count of openings", () => {
     expect(lines).toEqual([{ at: "2026-06-20T10:00:00.000Z", wiki: "Garden" }]);
   });
 
-  test("an empty or a blank name is 400 and not counted, also on a server with WIKI_DIR", async () => {
-    const { app, lines } = serve();
+  describe("without a name", () => {
     const was = process.env.WIKI_DIR;
-    try {
-      for (const dir of [undefined, root]) {
-        if (dir) process.env.WIKI_DIR = dir;
-        else delete process.env.WIKI_DIR;
-        for (const name of ["", " \t"]) expect([dir, name, (await post(app, JSON.stringify({ wiki: name }))).status]).toEqual([dir, name, 400]);
-      }
-    } finally {
+    beforeEach(() => void delete process.env.WIKI_DIR);
+    afterEach(() => {
       if (was === undefined) delete process.env.WIKI_DIR;
       else process.env.WIKI_DIR = was;
-    }
-    expect(lines).toEqual([]);
+    });
+
+    test("is 400 and not counted where the wikis have names", async () => {
+      const { app, lines } = serve();
+      for (const name of ["", " \t"]) expect([name, (await post(app, JSON.stringify({ wiki: name }))).status]).toEqual([name, 400]);
+      expect(lines).toEqual([]);
+    });
+
+    test("counts under WIKI_DIR, whose one wiki has none: what the page sends is one line", async () => {
+      process.env.WIKI_DIR = root;
+      const file = pageMapOpenedPath(path.join(frames, "one"));
+      const { app } = serve({ append: (l) => appendPageMapOpened(l, file) });
+      const html = await (await app.request("/wiki/map")).text();
+      const { wiki } = JSON.parse(html.match(/window\.__PAGE_MAP__ = (\{.*?\});/)![1]!) as { wiki: string };
+      expect((await post(app, JSON.stringify({ wiki }))).status).toBe(204);
+      expect(await readFile(file, "utf8")).toBe('{"at":"2026-06-20T10:00:00.000Z","wiki":""}\n');
+      // Still a body that must say it, and a wiki that is there.
+      for (const bad of ["{}", '{"wiki":3}', '{"wiki":"nobody"}']) expect([bad, (await post(app, bad)).status]).toEqual([bad, 400]);
+      await rm(path.join(root, PAGE_MAP_FILE));
+      expect((await post(app, JSON.stringify({ wiki }))).status).toBe(404);
+      expect((await readFile(file, "utf8")).split("\n")).toHaveLength(2);
+    });
   });
 
   test("a wiki with no map is 404 and one whose map cannot be read 503, and neither is counted", async () => {
