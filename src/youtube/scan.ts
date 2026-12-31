@@ -813,12 +813,14 @@ export function selectionTimeoutFor(sheetCount: number): number {
  * The re-grab is IN the number rather than beside it: it is bounded work this
  * job does between the two calls (`framesTimeoutFor`, the same budget the
  * cadence extractor runs under), and a budget that announced only the two model
- * calls would be a number the job cannot honour.
+ * calls would be a number the job cannot honour. So is `finishMs`, the look for
+ * finished slides after it, where the capture has one.
  */
-export function twoPassBudgetFor(sheetCount: number, maxFrames: number, floorMs: number): number {
+export function twoPassBudgetFor(sheetCount: number, maxFrames: number, floorMs: number, finishMs = 0): number {
   return (
     selectionTimeoutFor(sheetCount) +
     framesTimeoutFor(maxFrames) +
+    finishMs +
     summarizeTimeoutFor(maxFrames, floorMs)
   );
 }
@@ -829,7 +831,7 @@ export interface TwoPassSplit {
   readonly launch: boolean;
   /** Its timeout, when it may. */
   readonly synthesisTimeoutMs: number;
-  /** What was left of the whole budget when the gate ran. */
+  /** What was left of the whole budget for the second pass when the gate ran. */
   readonly remainingMs: number;
 }
 
@@ -853,14 +855,18 @@ export interface TwoPassSplit {
  *
  * `synthesisTimeoutMs` is only meaningful when `launch` is true; the caller
  * throws otherwise.
+ *
+ * `finishMs` is what the look for finished slides may still take: it comes
+ * between this gate and the call, so it is not there for the call to use.
  */
 export function splitTwoPassBudget(input: {
   wholeMs: number;
   selectionElapsedMs: number;
   frameCount: number;
   floorMs: number;
+  finishMs?: number;
 }): TwoPassSplit {
-  const remainingMs = Math.max(0, input.wholeMs - Math.max(0, input.selectionElapsedMs));
+  const remainingMs = Math.max(0, input.wholeMs - Math.max(0, input.selectionElapsedMs) - (input.finishMs ?? 0));
   const floor = summarizeTimeoutFor(input.frameCount, input.floorMs);
   return {
     launch: remainingMs >= floor,

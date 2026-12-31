@@ -216,8 +216,8 @@ describe("finishYouTubeSummary", () => {
 
 describe("the descriptions of the kept slides", () => {
   /** Runs the tail over slides 30 and 60, quoting `quoted`, with `notes` on the frames. */
-  async function run(root: string, quoted: number[], notes: Record<number, string>) {
-    const { frames: fs } = frames([30, 60]);
+  async function run(root: string, quoted: number[], notes: Record<number, string>, missing: number[] = []) {
+    const { frames: fs } = frames([30, 60], missing);
     return finishYouTubeSummary({
       raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${["Cranes.", ...quoted.map(quote)].join("\n\n")}`,
       jobId: "jn",
@@ -244,6 +244,8 @@ describe("the descriptions of the kept slides", () => {
     await run(root, [30], { 30: "chart: cranes", 60: "code: a loop" });
     expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes" }, 60: { kind: "chart", about: "ropes" } });
     await run(root, [], { 30: "code: a loop", 60: "code: a loop" });
+    // Quoted, but its picture could not be copied: the old one stands.
+    await run(root, [60], { 60: "code: a loop" }, [60]);
     expect(about(root)).toEqual({ 30: { kind: "chart", about: "cranes" }, 60: { kind: "chart", about: "ropes" } });
   });
 

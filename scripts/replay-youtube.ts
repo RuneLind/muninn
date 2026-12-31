@@ -76,7 +76,8 @@
  *
  * Per run it writes `<out>/<kind>-<visual-detail>-<n>/`: `summary.md` (the
  * stored body), `ingest.json` (the body posted to the stub), `kept/` (the frames
- * the summary quoted) and `run.json` (requested vs observed model, thinking
+ * the summary quoted), `offered/` (the slides the model was given, when the
+ * step that looks for finished ones ran) and `run.json` (requested vs observed model, thinking
  * budget, connector, tokens, cost, elapsed, the four frame counts —
  * extracted / selected / referenced / retained — the seconds the stored text
  * quotes, and whether a `## Visual reference` appendix landed before
@@ -87,7 +88,9 @@
  * selection manifest — the two passes' spend SEPARATELY beside the accumulated
  * total, each stage's wall time (with `ffmpegWallMs` and `selectionWallMs` kept
  * apart, since a single extraction number mixes ffmpeg with a model turn that
- * varies by minutes), `regrabParity`, and the peak DISK the two temp roots took
+ * varies by minutes, and `finishWallMs` beside them, since the step for
+ * finished slides also reads text), what that step did (`finishedSlides`),
+ * `regrabParity`, and the peak DISK the two temp roots took
  * (sampled while the job runs, because both are removed in its `finally`).
  *
  * `regrabParity` is the one measurement that is not about cost: for every
@@ -149,6 +152,8 @@ import {
   regrabFrames,
   runDenseScan,
 } from "../src/youtube/scan-run.ts";
+import { takeFinishedSlides } from "../src/youtube/finished-slide.ts";
+import { readWithMac } from "../src/summaries/slide-text.ts";
 import { summarizeVideo } from "../src/youtube/summarizer.ts";
 import { createJob, getJob } from "../src/youtube/state.ts";
 import type { DownloadResult } from "../src/video/media.ts";
@@ -538,6 +543,7 @@ for (let run = 1; run <= args.runs; run++) {
   let scanWallMs: number | null = null;
   let sheetWallMs: number | null = null;
   let regrabWallMs: number | null = null;
+  let finishWallMs: number | null = null;
   let cadenceWallMs: number | null = null;
   let scannedSamples: number | null = null;
   let afterDedup: number | null = null;
@@ -545,6 +551,7 @@ for (let run = 1; run <= args.runs; run++) {
   let sheetCount: number | null = null;
   let candidateSeconds: number[] = [];
   const scanThumbDir = join(runDir, "scan-thumbs");
+  const offeredDir = join(runDir, "offered");
   let peakScratchDiskBytes = 0;
   /** The last `du` sample in flight — awaited before `run.json` is written. */
   let scratchSample: Promise<unknown> = Promise.resolve();
@@ -642,6 +649,23 @@ for (let run = 1; run <= args.runs; run++) {
           regrabWallMs = Date.now() - t0;
           extractionEndedAt = Date.now();
         }
+      },
+      slideTextReader: () => (process.platform === "darwin" ? readWithMac : null),
+      // The pictures the summary is offered, copied out for the same reason as
+      // the thumbnails: a slide it does not quote is gone after the job.
+      takeFinishedSlides: async (input) => {
+        const t0 = Date.now();
+        const result = await takeFinishedSlides(input);
+        finishWallMs = Date.now() - t0;
+        extractionEndedAt = Date.now();
+        // An error here would make the capture drop its slides for cadence frames.
+        try {
+          await mkdir(offeredDir, { recursive: true });
+          for (const frame of result.frames) await copyFile(frame.path, join(offeredDir, basename(frame.path)));
+        } catch (err) {
+          console.error(`replay-youtube: not every offered picture was copied: ${err}`);
+        }
+        return result;
       },
       framesRoot,
     },
@@ -763,10 +787,13 @@ for (let run = 1; run <= args.runs; run++) {
     selectionManifest: summarized?.selectionManifest
       ? (JSON.parse(String(summarized.selectionManifest)) as unknown[])
       : [],
+    /** What the step for finished slides says: `16 checked, 410>416`, or why it did not look. */
+    finishedSlides: (summarized?.finishedSlides as string | undefined) ?? null,
     // ── what it cost in wall time and disk ───────────────────────────────────
     scanWallMs,
     sheetWallMs,
     regrabWallMs,
+    finishWallMs,
     cadenceWallMs,
     /**
      * Download start to the last frame-producing pass returning, SPLIT at the

@@ -16,9 +16,9 @@
  */
 import { test, expect, describe, beforeEach, beforeAll, afterAll, mock } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { CaptureFrame } from "../summaries/frames.ts";
@@ -26,6 +26,8 @@ import type { VisualDetail } from "../summaries/visual-detail.ts";
 import { summarizeTimeoutFor } from "../video/media.ts";
 import type { DownloadOptions, DownloadResult } from "../video/media.ts";
 import type { YouTubeProbe } from "./probe.ts";
+import { startSlideTextReader, type ReadPictures } from "../summaries/slide-text.ts";
+import { FINISHED_SLIDE_TIMEOUT_MS, type TakeFinishedSlidesInput, type TakeFinishedSlidesResult } from "./finished-slide.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 
 const VIDEO_ID = "dQw4w9WgXcQ";
@@ -314,8 +316,27 @@ let lastVideoPath = "";
 let repoLineAnswer: string | null = null;
 let repoLineCalls: string[] = [];
 
+/** What reads slides in this capture. Undefined: the capture asks for the started one itself. */
+let slideReader: ReadPictures | null | undefined;
+let finishInputs: TakeFinishedSlidesInput[] = [];
+/** The slides that are finished later: the picked second and the one that is taken. */
+let finishedAt: Record<number, number> = {};
+
 function deps() {
   return {
+    ...(slideReader === undefined ? {} : { slideTextReader: () => slideReader! }),
+    takeFinishedSlides: async (input: TakeFinishedSlidesInput): Promise<TakeFinishedSlidesResult> => {
+      finishInputs.push(input);
+      expect(existsSync(input.file)).toBe(true);
+      const frames = input.frames.map((frame) => {
+        const sec = finishedAt[frame.tSeconds];
+        if (sec === undefined) return frame;
+        const path = join(dirname(frame.path), `${sec}.jpg`);
+        renameSync(frame.path, path);
+        return { ...frame, path, tSeconds: sec };
+      });
+      return { frames, report: "looked" };
+    },
     repoLine: async (url: string): Promise<string | null> => {
       repoLineCalls.push(url);
       return repoLineAnswer;
@@ -496,6 +517,9 @@ beforeEach(() => {
   regrabCalls = [];
   regrabThrows = null;
   regrabPartial = 0;
+  slideReader = null;
+  finishInputs = [];
+  finishedAt = {};
   oneShotCalls = [];
   selectionAnswer = "[]";
   selectionThrows = null;
@@ -1256,6 +1280,71 @@ describe("the dense scan path", () => {
     expect(lastTimeoutMs).toBeLessThan(whole - 10_000);
   });
 
+  describe("finished slides", () => {
+    const noText: ReadPictures = async (paths) => paths.map(() => []);
+    const completion = () => logs.find((r) => r.properties.event === "capture_complete")!.properties;
+
+    test("a moved slide has its new second in the prompt, on disk and in `about.json`, and its old note", async () => {
+      slideReader = noText;
+      finishedAt = { 10: 14 };
+      claudeResult = `CATEGORY: ai/rag\n\nSUMMARY:\nA point.\n\n![Slide at 00:00:14](/api/frames/youtube/${VIDEO_ID}/14.jpg)`;
+      const jobId = await run({ frames: true });
+
+      expect(finishInputs).toHaveLength(1);
+      expect(finishInputs[0]).toMatchObject({ durationSec: 1200, height: 720, read: noText, scratchDir: join(mediaDirFor(jobId), "later") });
+      expect(lastPrompt).toContain(`t=00:00:14 ${join(workDirFor(jobId), "frames", "14.jpg")} — chart: a chart\n`);
+      expect(lastPrompt).not.toContain("t=00:00:10");
+      const kept = join(framesRoot, "youtube", VIDEO_ID);
+      expect(readdirSync(kept).sort()).toEqual(["14.jpg", "about.json"]);
+      expect(JSON.parse(readFileSync(join(kept, "about.json"), "utf8")).slides).toEqual({ 14: { kind: "chart", about: "a chart" } });
+      expect(completion()).toMatchObject({ finishedSlides: "looked", selectedSeconds: "14" });
+      expect(JSON.parse(String(completion().selectionManifest)).map((e: { tSeconds: number }) => e.tSeconds)).toEqual([10, 35]);
+    });
+
+    test("a reader that is started after this module was loaded is found by the capture", async () => {
+      slideReader = undefined;
+      let paths: string[] = [];
+      const stop = startSlideTextReader(async (p) => (paths = p).map(() => null));
+      try {
+        await run({ frames: true });
+        await finishInputs[0]!.read(["/x/1.jpg"]);
+        expect(paths).toEqual(["/x/1.jpg"]);
+      } finally {
+        stop();
+      }
+    });
+
+    test.each<[string, string, () => void]>([
+      ["no reader", "dense", () => {}],
+      ["not run", "dense", () => ((slideReader = noText), (selectionAnswer = "[]"))],
+      ["not run", "dense", () => ((slideReader = noText), (regrabThrows = new Error("ffmpeg seek failed")))],
+      ["not run", "cadence", () => (slideReader = noText)],
+    ])("%s, on a %s capture", async (report, mode, given) => {
+      process.env.YOUTUBE_FRAME_SCAN = mode;
+      given();
+      await run({ frames: true });
+      expect(finishInputs).toEqual([]);
+      expect(completion().finishedSlides).toBe(report);
+    });
+
+    test.each([
+      [0, true],
+      [1, false],
+    ])("the launch gate, %p ms past what the summary needs after the look: starts it %p", async (over, starts) => {
+      slideReader = noText;
+      const whole = twoPassBudgetFor(2, 16, 600_000) + FINISHED_SLIDE_TIMEOUT_MS;
+      const elapsed = whole - FINISHED_SLIDE_TIMEOUT_MS - summarizeTimeoutFor(2, 600_000) + over;
+      const [spy, started] = [Date.now, Date.now()];
+      Date.now = () => (oneShotCalls.some((c) => c.pass === "select") ? started + elapsed : started);
+      try {
+        await run({ frames: true });
+      } finally {
+        Date.now = spy;
+      }
+      expect(oneShotCalls.map((c) => c.pass)).toEqual(starts ? ["select", "summary"] : ["select"]);
+    });
+  });
+
   test("a RE-GRAB failure puts the cadence summary back on the cadence budget", async () => {
     regrabThrows = new Error("ffmpeg seek failed");
     // Past the 30-frame floor, so the cadence budget and the two-pass split are
@@ -1390,6 +1479,8 @@ describe("the dense scan path", () => {
     const job = getJob(jobId)!;
     expect(job.status).toBe("error");
     expect(job.error).toContain("refusing to start it");
+    // No reader of slides here, so no time was added for one.
+    expect(job.error).toContain(`this capture's ${whole}ms budget`);
     // The root this job opened is finished ERROR, exactly once.
     expect(finishCalls.map((c) => c.status)).toEqual(["error"]);
     expect(existsSync(workDirFor(jobId))).toBe(false);

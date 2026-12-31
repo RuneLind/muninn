@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
 import {
   chmodSync,
@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FRAME_BUDGET_MAX, frameBudgetFor } from "../video/media.ts";
 import {
+  ffmpegGrabFrame,
   FRAME_FILE_RE,
   FRAME_MAX_DURATION_SEC,
   FrameIdError,
@@ -1053,4 +1054,24 @@ describe("the one-time frames-root rename", () => {
     expect(existsSync(join(legacy, "111"))).toBe(true);
     expect(existsSync(framesRoot)).toBe(false);
   });
+});
+
+describe("ffmpegGrabFrame", () => {
+  test.skipIf(!Bun.which("ffmpeg"))("an ffmpeg that fails is an error with what it said", async () => {
+    await expect(ffmpegGrabFrame("/nowhere.mp4", 0, "/nowhere/0.jpg", 720)).rejects.toThrow(/failed \(exit \d+\): .*nowhere/s);
+  });
+  test.skipIf(!Bun.which("ffmpeg")).each([[1, 1], [60_000, 15_000], [undefined, 15_000]])(
+    "given %p ms it is ended after %p",
+    async (given, ms) => {
+      jest.useFakeTimers();
+      try {
+        const grab = ffmpegGrabFrame("/nowhere.mp4", 0, "/nowhere/0.jpg", 720, given);
+        // The clock is moved before ffmpeg can have answered.
+        jest.advanceTimersByTime(ms);
+        await expect(grab).rejects.toThrow(`timed out after ${ms}ms`);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 });

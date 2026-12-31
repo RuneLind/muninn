@@ -301,11 +301,18 @@ two words), trims, and cuts past `SELECTION_REASON_MAX_CHARS` (160) back to the
 last word boundary. A non-string is no reason at all, which is the bare category
 the note already had for a reasonless entry.
 
+**A picked slide is often not finished yet** (`finished-slide.ts`). The scan keeps the first picture of a slide, up to five seconds after its first part came. So right after the re-grab, in the same queue section, `takeFinishedSlides` takes four more pictures of each, 2 to 8 seconds later, and lets the Mac's reader say which show the same slide with clearly more text. The limits are measured (its header); try a change on whole videos that were not used to set them.
+
+- A moved slide gets its own second as file name, address and label, and keeps its note, so the notes go on first.
+- It never throws: an error there would throw away the re-grab for cadence frames. A slide in doubt stays.
+- The reader is asked for once in each capture (`slideTextReader`), never at import: `src/index.ts` starts it later. No reader (a pod, CI, every test that passes none): no pictures, no extra budget.
+- `finishedSlides` on the `capture_complete` line: `no reader`, `not run`, `pictures late`, `reader failed`, or `16 checked, 410>416, comparison late`.
+
 **The deadline is arithmetic, not machinery.** Nothing can abort an in-flight
 connector call: `executeOneShot` takes a `timeoutMs` and no signal. So the job
 states ONE budget up front (`twoPassBudgetFor` — the selection call's own
-timeout, the re-grab's `framesTimeoutFor`, and a full summary call at the
-policy's frame cap), and gives each stage its own bound out of it. Two rules
+timeout, the re-grab's `framesTimeoutFor`, 150 s for the finished slides where
+there is a reader, and a full summary call at the policy's frame cap), and gives each stage its own bound out of it. Two rules
 that are easy to get backwards:
 
 - **The summary call gets `summarizeTimeoutFor` and never the remainder.** It is
@@ -884,7 +891,7 @@ was asked for, and which one ran), `scanSamples` / `candidatesAfterDedup` /
 `candidatesAfterCap` / `sheetCount`, the parsed `selectionManifest`,
 `selectionPass` and `synthesisPass` as separate spend blocks beside the
 accumulated totals, `scanWallMs` / `sheetWallMs` / `regrabWallMs` /
-`cadenceWallMs`, `ffmpegWallMs` and `selectionWallMs` (the extraction wall split
+`cadenceWallMs`, `finishWallMs` (reads text too), `ffmpegWallMs` and `selectionWallMs` (the extraction wall split
 at the model call, which is what makes the ffmpeg half comparable between runs),
 `regrabParity` (every candidate's sheet thumbnail against an `-ss t` seek of the
 same file, through the scan's own comparator — `matches` short of
