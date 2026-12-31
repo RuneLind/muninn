@@ -417,6 +417,7 @@ const WORDS = {
   findEmpty: t("Type to find pages in this wiki.", "Skriv for å finne sider i denne wikien."),
   findLoading: t("Loading pages…", LOADING_PAGES_NO),
   findFailed: t("Couldn't load pages.", NO_PAGES_CAME_NO),
+  findOffer: t((words: string) => `Look for “${words}”?`, (words) => `Søk etter «${words}»?`),
   findChip: t((token: string) => `Only this series (${token})`, (token) => `Bare denne serien (${token})`),
   findKeys: t("↑↓ move · ↵ open · ⇧↵ new tab · esc close", "↑↓ flytt · ↵ åpne · ⇧↵ ny fane · esc lukk"),
   findMore: t((n: number) => `${n} more — narrow the query`, (n) => `${n} til. Skriv flere ord for å få færre treff`),

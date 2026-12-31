@@ -67,6 +67,12 @@ export function findChipsHtml(result: FindResult): string {
     .join("");
 }
 
+/** The chip row of a query with no rows: the same query, one letter changed. */
+export function findOfferHtml(offer: { words: string; query: string } | null): string {
+  if (!offer) return "";
+  return `<button type="button" class="wiki-find-chip" data-find-offer="${esc(offer.query)}">${esc(frameWords().findOffer(offer.words))}</button>`;
+}
+
 export const findRowId = (i: number): string => `wikiFindRow-${i}`;
 
 /** The list before the reader's listing has arrived. */

@@ -222,3 +222,26 @@ async function keysNow(page: Page, steps: Array<{ value?: string; key?: string; 
     }
   }, steps);
 }
+
+test("a word one letter wrong is offered above an empty list: by mouse, and by Tab and Enter", async ({ page }) => {
+  await openReader(page);
+  const offer = page.locator("#wikiFindChips [data-find-offer]");
+  for (const how of ["mouse", "keyboard"]) {
+    await page.locator("body").press("/");
+    await input(page).fill("glosary");
+    await expect(offer).toHaveText("Look for “glossary”?");
+    await expect(rows(page)).toHaveCount(0);
+    if (how === "mouse") await offer.click();
+    else {
+      await input(page).press("Tab");
+      await expect(offer).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
+    await expect(input(page)).toHaveValue("glossary");
+    await expect(input(page)).toBeFocused();
+    await expect(rows(page).first()).toHaveAttribute("data-relpath", "plans/wiki-glossary.mdx");
+    await expect(offer).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(palette(page)).toHaveCount(0);
+  }
+});

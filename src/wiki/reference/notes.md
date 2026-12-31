@@ -2995,7 +2995,9 @@ one direction keeping the tighter; `#tag` a tag prefix but `#<digits>` a
 REQUIRED number word (a bare `12` stays a free word); `is:retired` admits culled pages; a known key with no value yet
 (`in:`, `type:`, `#`, `age:<`) is ignored, and `<`/`>` alone counts as no value only after `age:` (a series
 keyed `<` is a real value); any other `key:` is a free word. A free word
-scores the fields it hits: title 3, series key/label 2, tags/aliases 1.5,
+scores the fields it hits: title 3, series key/label 2, tags/aliases/file name 1.5
+(the name without its date and ending, hyphens kept, so `team-rollout` and
+`rollout` both find `x-team-rollout.mdx`),
 description 1, `status_note` 1, relPath segment start 1. **Soft AND:** filters
 stay hard; long free words do not. Every listed page hits every REQUIRED word —
 a `#<digits>` word and any free word shorter than `FIND_SHORT_WORD` (3) folded
@@ -3030,7 +3032,10 @@ labels are the rail's (`seriesKeyOf`, `seriesCensusKey`, `seriesHead`). Score = 
 pool drops bookkeeping pages, attachment children and (unless `is:retired`)
 culled pages; a superseded page stays and names its successor. Rows group by
 series, groups ordered by their best row; a no-series row is a group of one,
-so the best match is always the first row. The highlighter is ONE pass with a
+so the best match is always the first row. A query with no rows gets an offer in
+the chip row (`findOffer`): each word no page holds, replaced by the word
+one letter away in a title or a file name. It is offered, never applied by `rankFind`, because Everywhere
+ranks one wiki at a time and would "correct" a word only another wiki holds. The highlighter is ONE pass with a
 combined pattern — word-by-word replacement corrupts its own `<mark>` markup.
 
 ⚠️ **The dialog root owns every key pressed inside it**: its keydown handles

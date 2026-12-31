@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   applySeriesChip,
+  findOffer,
   findNeed,
   FIND_ROWS_MAX,
   foldText,
@@ -118,8 +119,8 @@ describe("matching", () => {
     expect(order(pages, "#500")).toEqual(["a.md"]);
   });
 
-  test("the relPath matches only at a segment start", () => {
-    const pages = [pg("archive/x.md", { title: "X" }), pg("notes/myarchive.md", { title: "Y" })];
+  test("a folder matches only from its start", () => {
+    const pages = [pg("archive/x.md", { title: "X" }), pg("myarchive/y.md", { title: "Y" })];
     expect(order(pages, "archive")).toEqual(["archive/x.md"]);
   });
 
@@ -131,6 +132,74 @@ describe("matching", () => {
 
   test("an empty query answers nothing", () => {
     expect(rankFind([pg("a.md")], "   ", { now: NOW }).rows).toEqual([]);
+  });
+});
+
+describe("the file name", () => {
+  test("a page is found by any part of its file name, typed with its hyphens or without", () => {
+    const pages = [pg("plans/2026-10-01-harbour-team-rollout.mdx", { title: "Everyone gets it" }), pg("plans/other.mdx", { title: "Other" })];
+    for (const q of ["team-rollout", "rollout", "rollout team", "ROLLOUT"]) expect([q, order(pages, q)]).toEqual([q, [pages[0]!.relPath]]);
+  });
+
+  test("its date, its ending and its folders are not part of the name", () => {
+    const pages = [pg("deep/inner-folder/2026-10-01-harbour.mdx", { title: "Everyone gets it" })];
+    for (const q of ["10-01", "mdx", "folder"]) expect([q, order(pages, q)]).toEqual([q, []]);
+  });
+
+  test("it shares the tag weight: a name that repeats a tag adds nothing, and a title hit still wins", () => {
+    const score = (p: WikiListing) => rankFind([p], "harbour", { now: NOW }).rows[0]!.score;
+    const tagged = pg("plans/a.mdx", { title: "T", tags: ["harbour"] });
+    const both = pg("plans/the-harbour.mdx", { title: "T", tags: ["harbour"] });
+    const named = pg("plans/the-harbour.mdx", { title: "T" });
+    expect(score(both)).toBe(score(tagged));
+    expect(score(named)).toBe(score(tagged));
+    expect(order([named, pg("plans/b.mdx", { title: "Harbour" })], "harbour")).toEqual(["plans/b.mdx", named.relPath]);
+  });
+});
+
+describe("findOffer: a word one letter away, when nothing is found", () => {
+  const pages = [
+    pg("a.md", { title: "The Tamagotchi rule" }),
+    pg("b.md", { title: "Kjøring på havna" }),
+    pg("c.md", { title: "Stone walls" }),
+    pg("d.md", { title: "Stony walls" }),
+    pg("e.md", { title: "Stony ground" }),
+    pg("log.md", { title: "Lantern" }),
+  ];
+  const offer = (q: string, list = pages) => findOffer(list, q, NOW);
+
+  test("a letter missing, extra or wrong, and two swapped, each give the title's own spelling", () => {
+    for (const q of ["tamagochi", "tamagottchi", "tamagotchy", "tamagothci"]) {
+      expect([q, offer(q)]).toEqual([q, { words: "Tamagotchi", query: "Tamagotchi" }]);
+    }
+    expect(offer("kjorimg")).toEqual({ words: "Kjøring", query: "Kjøring" });
+  });
+
+  test("the offered query has rows, and filters are kept", () => {
+    const o = offer("tamagochi type:plan")!;
+    expect(o.query).toBe("Tamagotchi type:plan");
+    expect(rankFind(pages, o.query, { now: NOW }).rows.length).toBe(1);
+    // The word exists, but not among blogs: an offer that leads nowhere is none.
+    expect(offer("tamagochi type:blog")).toBeNull();
+  });
+
+  test("a word only a file name has is offered too", () => {
+    const named = pg("plans/harbour-rollout.mdx", { title: "Everyone gets it" });
+    expect(offer("rollut", [...pages, named])).toEqual({ words: "rollout", query: "rollout" });
+  });
+
+  test("the word most pages have wins", () => {
+    expect(offer("stona")?.words).toBe("Stony");
+  });
+
+  test("no offer: a word some page has, a short word, a number, two letters off, another first letter, a page outside the pool", () => {
+    for (const q of ["tamagotchi", "walls", "wal", "ston3", "tamagoshy", "yamagotchi", "lanterm", "", "type:plam"]) {
+      expect([q, offer(q)]).toEqual([q, null]);
+    }
+  });
+
+  test("a word another wiki holds is never changed by the ranking itself", () => {
+    expect(rankFind(pages, "tamagochi", { now: NOW }).rows).toEqual([]);
   });
 });
 
@@ -766,11 +835,11 @@ describe("fix round 2: the partial band is a bounded rescue", () => {
       ...Array.from({ length: 8 }, (_, i) =>
         pg(`w${i}.md`, { title: `Wiki page ${i}`, tags: ["wiki"], description: "wiki" }),
       ),
-      pg("felles.md", { title: "Felles bucket" }),
+      pg("bucket.md", { title: "Felles bucket" }),
     ];
     const r = rankFind(pages, "felles wiki", { now: NOW });
     expect(r.rows.every((x) => x.partial)).toBe(true);
-    expect(r.rows[0]!.page.relPath).toBe("felles.md");
+    expect(r.rows[0]!.page.relPath).toBe("bucket.md");
     // The wiki-only pages outscore it; rarity, not score, put it first.
     expect(r.rows[1]!.score).toBeGreaterThan(r.rows[0]!.score);
   });
@@ -863,17 +932,27 @@ describe("the rarity pool: every filtered page, before word matching", () => {
   });
 });
 
+describe("the offer's button", () => {
+  test("carries the whole query, escaped, and says the word; no offer is no button", async () => {
+    const { findOfferHtml } = await import("./wiki-find-view.ts");
+    const html = findOfferHtml({ words: "Rock&roll", query: 'Rock&roll in:"a b"' });
+    expect(html).toContain('data-find-offer="Rock&amp;roll in:&quot;a b&quot;"');
+    expect(html).toContain("Look for “Rock&amp;roll”?");
+    expect(findOfferHtml(null)).toBe("");
+  });
+});
+
 describe("the palette row for a partial match", () => {
   test("carries `partial m/n` and marks only the words it hit; a full row has no marker", async () => {
     const { findListHtml } = await import("./wiki-find-view.ts");
-    const pages = [pg("full.md", { title: "Alpha beta" }), pg("x/mybeta.md", { title: "Alpha gamma" })];
+    const pages = [pg("full.md", { title: "Alpha beta" }), pg("mybeta/x.md", { title: "Alpha gamma" })];
     const html = findListHtml(rankFind(pages, "alpha beta", { now: NOW }), "alpha beta", 0, (r) => r, () => undefined);
     const [full, part] = html.split('<a class="wiki-find-row').slice(1);
     expect(full).not.toContain("wiki-find-partial");
     expect(full).toContain("<mark>Alpha</mark> <mark>beta</mark>");
     expect(part).toContain('<span class="wiki-find-partial" title="Matches alpha — 1 of 2 words">partial 1/2</span>');
     expect(part).toContain("<mark>Alpha</mark> gamma");
-    // `beta` sits inside the path but scored nothing (not a segment start), so it is not marked.
-    expect(part).toContain('<span class="wiki-find-path">x/mybeta.md</span>');
+    // `beta` sits inside a folder's name but scored nothing (not its start), so it is not marked.
+    expect(part).toContain('<span class="wiki-find-path">mybeta/x.md</span>');
   });
 });

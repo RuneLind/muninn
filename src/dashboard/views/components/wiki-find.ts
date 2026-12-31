@@ -30,7 +30,9 @@
  * `PARTIAL_BAND_MAX_FULL` full rows.
  *
  * Score, per page: each word SUMS the weights of the fields it hits (title 3,
- * series 2, tags/aliases 1.5, description 1, status_note 1, relPath 1).
+ * series 2, tags/aliases/file name 1.5, description 1, status_note 1, relPath 1).
+ * The file name is read without its date and ending, hyphens kept, so
+ * `team-rollout` and `rollout` both find `x-team-rollout.mdx`.
  * Total = text × (1 + 0.8 × near) + 0.6 × e^(−age/30). A pure-digit word
  * matches a WHOLE number outside any ISO date in the title (weight 4, so `9`
  * does not hit `2026-09-…`), the description or the status_note (1).
@@ -434,6 +436,12 @@ interface TextHit {
   hit: string[];
 }
 
+/** A page's file name without its date and ending. The path itself matches
+ *  only from the start of a folder or a file name (`relPathMatchesQuery`). */
+function fileNameOf(relPath: string): string {
+  return relPath.slice(relPath.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "").replace(/^\d{4}-\d{2}-\d{2}-/, "");
+}
+
 /** The text score of one page: the summed weights of the words that hit. */
 function textScore(
   p: WikiListing,
@@ -445,7 +453,7 @@ function textScore(
   const raw = seriesKeyOf(p);
   const key = foldText(raw);
   const label = foldText(seriesLabelFor(p, labels));
-  const tags = [...p.tags, ...p.aliases].map(foldText);
+  const tags = [...p.tags, ...p.aliases, fileNameOf(p.relPath)].map(foldText);
   const desc = foldText(p.description ?? "");
   const note = foldText(p.status_note ?? "");
   const rel = foldText(p.relPath);
@@ -704,4 +712,56 @@ export function findLogBody(
   const q = typed.trim().slice(0, 200);
   if (q.length < 2 || !s.wiki) return null;
   return { wiki: s.wiki, session: s.session, q, shown: shown.trim().slice(0, 200), opened, rows: { local: s.local, everywhere: s.everywhere } };
+}
+
+/** A word shorter than this (folded) gets no spelling offer. */
+export const FIND_OFFER_MIN = 4;
+
+/** One letter wrong, missing or extra, or two neighbours swapped. */
+function oneLetterApart(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
+  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
+  return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
+/**
+ * For a query with no rows: the same query with each word that is found in no
+ * page replaced by the word one letter away in a title or a file name, or null. An OFFER the
+ * reader takes, never applied by `rankFind`: Everywhere ranks one wiki at a
+ * time, and a right word that only another wiki holds would be "corrected".
+ */
+export function findOffer(pages: readonly WikiListing[], raw: string, now: number): { words: string; query: string } | null {
+  const lost = (tok: string): boolean => {
+    const t = classifyToken(tok);
+    if (t.kind !== "word" || t.raw !== tok || /\d/.test(tok) || foldText(tok).length < FIND_OFFER_MIN) return false;
+    return !rankFind(pages, tok, { now, limit: 1 }).rows.length;
+  };
+  const tokens = tokenize(raw);
+  const missing = new Set(tokens.filter(lost));
+  if (!missing.size) return null;
+  // Folded word → its spelling and how many pages have it in the title or the file name.
+  const known = new Map<string, { word: string; n: number }>();
+  for (const p of pages) {
+    if (!inFindPool(p, false)) continue;
+    for (const [key, word] of new Map(`${fileNameOf(p.relPath)} ${displayTitleOf(p)}`.split(/[^\p{L}\p{M}\p{N}]+/u).map((w) => [foldText(w), w]))) {
+      const seen = known.get(key);
+      if (seen) seen.n++;
+      else known.set(key, { word, n: 1 });
+    }
+  }
+  const words: string[] = [];
+  const next = tokens.map((tok) => {
+    if (!missing.has(tok)) return tok;
+    const w = foldText(tok);
+    let best: { word: string; n: number } | undefined;
+    for (const [key, k] of known) if (key[0] === w[0] && oneLetterApart(w, key) && (!best || k.n > best.n)) best = k;
+    if (!best) return tok;
+    words.push(best.word);
+    return best.word;
+  });
+  const query = next.join(" ");
+  return words.length && rankFind(pages, query, { now, limit: 1 }).rows.length ? { words: words.join(" "), query } : null;
 }
