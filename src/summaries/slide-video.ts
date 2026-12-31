@@ -13,7 +13,8 @@ import { loggedError } from "../observability/logged-error.ts";
 import { savedVideo, videoKey } from "../today/saves.ts";
 import { frameAddressRegExp, frameDirFor, parseFrameAddress, referencedFrameSeconds, type FrameSource, type FrameSourceName } from "./frames.ts";
 import { readerDurationSec } from "./reader-article.ts";
-import { commonOn, slideName, wordsOf } from "./slide-name.ts";
+import { commonOn, describedName, slideName, wordsOf } from "./slide-name.ts";
+import { loadSlideNotes } from "./slide-notes.ts";
 import { buildSlideIndex, type SlideIndex } from "./slide-search.ts";
 import { slideSeconds } from "./slide-text.ts";
 import type { SlideVideos } from "./slide-videos.ts";
@@ -32,7 +33,7 @@ const SAID_AFTER = 420;
 
 export interface VideoSlide {
   second: number;
-  /** "" when it has no headline that reads as one. */
+  /** "" when it has no headline that reads as one, and nobody said what it shows. */
   name: string;
   said: string | null;
   section: string | null;
@@ -104,7 +105,12 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
     const doc = docId ? await inTime("the saved document", () => deps.document(source, docId, Math.max(1, left())), null) : null;
     return { facts, doc };
   });
-  const [{ facts, doc }, page, index] = await Promise.all([saved, inTime("the wiki page", () => deps.pageOf(key), null), inTime("the names", deps.slideIndex, NO_INDEX)]);
+  const [{ facts, doc }, page, index, notes] = await Promise.all([
+    saved,
+    inTime("the wiki page", () => deps.pageOf(key), null),
+    inTime("the names", deps.slideIndex, NO_INDEX),
+    loadSlideNotes(source, id, deps.framesRoot),
+  ]);
 
   const text = typeof doc?.text === "string" ? doc.text : "";
   const { body, transcript } = splitTranscript(text);
@@ -124,7 +130,7 @@ export async function loadSlideVideo(source: FrameSource, id: string, deps: Slid
     url: facts?.url,
     slides: seconds.map((second) => ({
       second,
-      name: slideName(lines.get(second) ?? [], (word) => words.has(word) || own.has(word), labels),
+      name: slideName(lines.get(second) ?? [], (word) => words.has(word) || own.has(word), labels) || describedName(notes.get(second)?.about ?? ""),
       said: said(second),
       section: sections.get(second) ?? null,
     })),

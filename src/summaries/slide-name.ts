@@ -1,7 +1,8 @@
 /**
  * What a slide is called: its headline, when it has one that reads as a
- * headline. A wrong or broken name is worse than none, so in doubt there is
- * none, and the slide goes by its number and time. Pure.
+ * headline, else what the model that chose it said it shows. A wrong or broken
+ * name is worse than none, so in doubt there is none, and the slide goes by its
+ * number and time. Pure.
  */
 import { isTurned, type IndexedVideo, type SlideIndex } from "./slide-search.ts";
 import type { SlideLine } from "./slide-text.ts";
@@ -32,6 +33,17 @@ const WORD = /\p{L}[\p{L}\p{M}'’‘ʼ´`′‛]*/gu;
 /** Each word as the index has it, without apostrophes, and what stands before its apostrophe: «video's» is also «video». */
 const wordsIn = (text: string) => (text.match(WORD) ?? []).map((word) => [fold(word).text, fold(word.replace(/['’‘ʼ´`′‛].*/u, "")).text] as const);
 const count = (text: string, sign: RegExp) => text.match(sign)?.length ?? 0;
+
+/** A small first letter in a word of prose: not in «iPhone», «main.ts» or «snake_case». */
+const SMALL_FIRST = /^\p{Ll}(?=[^\s\p{Lu}\d_./()]*(?:\s|$))/u;
+
+/** A slide's description as its name: with a capital first, and cut after a word when it is long. */
+export function describedName(about: string): string {
+  const text = about.trim().replace(SMALL_FIRST, (letter) => letter.toUpperCase());
+  if (text.length <= MAX_NAME) return text;
+  const cut = text.slice(0, MAX_NAME - 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : undefined).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
 
 /** The words of a saved document, each as {@link slideName} looks it up. */
 export const wordsOf = (text: string): ReadonlySet<string> => new Set(wordsIn(text).flat());
