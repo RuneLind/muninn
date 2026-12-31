@@ -392,13 +392,18 @@ async function holdPictures(page: Page): Promise<{ land: () => Promise<void> }> 
   return { land: async () => (come(), void (await page.waitForResponse("**/api/wiki/theme-facts**"))) };
 }
 const cardOf = (page: Page) => page.locator("#wikiWorkCard");
-/** Every place the parts of the card have been in since it was drawn, seen once a frame. */
-const placesSeen = (page: Page) => page.evaluate(() => (window as unknown as { places: string[] }).places);
+/** Every place the parts of the card have been in since it was drawn, seen once a frame, the last one drawn too. */
+const placesSeen = (page: Page) => page.evaluate(async () => {
+  for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+  return (window as unknown as { places: string[] }).places;
+});
 const watchPlaces = (page: Page) =>
   page.addInitScript(() => {
     const places = ((window as unknown as { places: string[] }).places = []) as string[];
     const look = () => {
-      const now = [...document.querySelectorAll("#wikiWorkCard .wiki-th, #wikiWorkCard .wiki-th *")].map((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return el.tagName === "IMG" ? "" : [left, top, width, height].join(); }).join(" ");
+      // Where in the pane, not in the window: a focus or a return scrolls, and nothing has moved.
+      const down = scrollY + (document.getElementById("articleWrap")?.scrollTop ?? 0);
+      const now = [...document.querySelectorAll("#wikiWorkCard .wiki-th, #wikiWorkCard .wiki-th *")].map((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return el.tagName === "IMG" || !(width || height) ? "" : [left, Math.round((top + down) * 10) / 10, width, height].join(); }).join(" ");
       if (now && places.at(-1) !== now) places.push(now);
       requestAnimationFrame(look);
     };
@@ -409,7 +414,8 @@ const loaded = (page: Page, n: number) => expect.poll(() => nameOf(page, n).loca
 for (const width of [1400, 390]) {
   test(`nothing moves after the card is drawn, with its pictures or without, at ${width}`, async ({ page }) => {
     await watchPlaces(page);
-    await page.setViewportSize({ width, height: 900 });
+    // So low that the focus below scrolls the pane on a phone.
+    await page.setViewportSize({ width, height: 700 });
     const { land } = await holdPictures(page);
     await page.goto(`${BASE}/wiki?wiki=${PICTURED}`);
     // The wait for the pictures runs out.
