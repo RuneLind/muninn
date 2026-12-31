@@ -6,7 +6,8 @@
 //
 // Relies on IIFE-scoped variables declared elsewhere:
 //   State:   threads, activeThreadId, selectedBot, selectedUserId,
-//            sessionUser, selectedUsername, selectedConnectorId, connectors, activeConvId
+//            sessionUser, selectedUsername, selectedConnectorId, connectors, activeConvId,
+//            noticedSends
 //   DOM:     threadList, chatInput, chatSend, chatHeader, chatMessages
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
@@ -477,7 +478,7 @@ export function threadManagerScript(): string {
     // Only a pick that changes the thread outdates a pending «Earlier
     // discussions» look-up: a redraw of the thread shown (wikiThreadClosedHere,
     // a read that finds it closed) is no pick (fix round 2, finding 3).
-    if (threadId !== activeThreadId) { threadPickGen++; unsentSends = []; }
+    if (threadId !== activeThreadId) { threadPickGen++; noticedSends = []; }
     // With no thread open (a bot switch under way) it landed since, with its text.
     if (activeThreadId && threadId !== activeThreadId) clearInputRefusal();
     activeThreadId = threadId;

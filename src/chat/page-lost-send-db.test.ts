@@ -374,15 +374,15 @@ describe("the message shows up after the page has given it back", () => {
 });
 
 describe("the notice that the thread could not be read takes the place of an unsent message's", () => {
-  /** The server never got «Hello?», and then four reads failed. */
-  async function outage() {
+  /** The server never got «Hello?», and then four reads failed; so will `more`. */
+  async function outage(more = 0) {
     let failing = 0, sendsFail = true;
     const [t, other] = [await plainThread("here"), await plainThread("other")];
     const page = await openThread(t.id, { ...SKIP, answer: (c) => (sendsFail && isSend(c) ? cut() : failing > 0 && isRead(c) ? (failing--, new Response("no", { status: 502 })) : undefined) });
     page.send("Hello?");
     await back(page);
     const readsFail = async () => {
-      failing = 4;
+      failing = 4 + more;
       page.drop();
       await until("the notice of the reads", () => state(page).notice.startsWith("What came while the connection was down"));
     };
@@ -400,6 +400,19 @@ describe("the notice that the thread could not be read takes the place of an uns
       expect(state(page)).toEqual({ ...kept, notice: PERHAPS });
     });
   }
+
+  test("the reader selects the thread again while nothing can be read: the message's own is there, and stays when it can", async () => {
+    const { t, page } = await outage(1);
+    page.pickThread(t.id);
+    await until("the read has failed", () => page.$("#chatMessages .empty-state")?.textContent === "Failed to load messages");
+    expect(state(page)).toEqual({ ...kept, notice: PERHAPS });
+    const landed = page.landed;
+    page.pickThread(t.id);
+    await until("a read", () => page.landed > landed);
+    await sleep(30);
+    expect(state(page)).toEqual({ ...kept, notice: PERHAPS });
+    expect(page.$("#chatMessages .empty-state")?.textContent ?? "").not.toBe("Failed to load messages");
+  });
 
   test("a later notice stands: it is not pushed away", async () => {
     const { t, page } = await outage();
