@@ -1,7 +1,7 @@
 /**
  * The one work-map cache the Your work card, the rail and the effort page
- * share, keyed on the listing's run time, the earlier list's time and a
- * preview's (any one moving fetches again), and the rail's effort index (P4) built from it.
+ * share, keyed on the listing's run time, the earlier list's time, a preview's
+ * and the themes' stories' (any one moving fetches again), and the rail's effort index (P4) built from it.
  * DOM-free, and it imports neither the rail nor the effort controller: the rail reads it directly instead of through `RailDeps`, and
  * a repaint arrives as a callback (mimir plan muninn-wiki-browser-split,
  * follow-up). This module is the cache's only writer.
@@ -11,18 +11,18 @@ import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { railEarlierOf, railEffortIndex, railPreviewOf, type RailEarlier, type RailEffort, type RailPreview } from "./wiki-effort-rail.ts";
 import { effortUrl } from "./wiki-effort-page.ts";
 import { urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
-import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, getWorkMapSlim, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, getWorkMapSlim, getWorkMapStoriesAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
 
 export type WorkMapGet = { ok: boolean; status: number; body: WorkMapGetBody | null };
-/** A map's identity: its run, its earlier list's file time and a preview's,
- *  and whether it is the slim effort file's (another GET, another body). */
-type MapTimes = { runAt: number; earlierAt: number | null; previewAt: number | null; slim: boolean };
+/** A map's identity: its run, the file times of its earlier list, of a preview
+ *  and of its themes' stories, and whether it is the slim effort file's (another GET, another body). */
+type MapTimes = { runAt: number; earlierAt: number | null; previewAt: number | null; storiesAt: number | null; slim: boolean };
 type CachedMap = MapTimes & { body: WorkMapGetBody & { map: AnyWorkMap } };
 
 /** The times the listing holds now, for the run `runAt`. */
-const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt(), previewAt: getWorkMapPreviewAt(), slim: getWorkMapSlim() });
+const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt(), previewAt: getWorkMapPreviewAt(), storiesAt: getWorkMapStoriesAt(), slim: getWorkMapSlim() });
 const sameTimes = (a: MapTimes | null, b: MapTimes | null) =>
-  a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt && a.previewAt === b.previewAt && a.slim === b.slim;
+  a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt && a.previewAt === b.previewAt && a.storiesAt === b.storiesAt && a.slim === b.slim;
 /** Does the listing still hold these times? */
 const isCurrent = (t: MapTimes) => sameTimes(t, timesAt(getWorkMapRunAt()!));
 
@@ -137,10 +137,11 @@ export function adoptIfNewer(body: WorkMapGetBody): boolean {
   if (!body.map || runAt === null || body.map.runAtMs <= runAt) return false;
   const earlierAt = body.earlierAt ?? null;
   const previewAt = body.previewAt ?? null;
+  const storiesAt = body.storiesAt ?? null;
   // The body came from the GET the current flag chose, so the flag stays.
   const slim = getWorkMapSlim();
-  setWorkMapRunAt(body.map.runAtMs, earlierAt, previewAt, slim);
-  workMapCache = { runAt: body.map.runAtMs, earlierAt, previewAt, slim, body: body as CachedMap["body"] };
+  setWorkMapRunAt(body.map.runAtMs, earlierAt, previewAt, slim, storiesAt);
+  workMapCache = { runAt: body.map.runAtMs, earlierAt, previewAt, storiesAt, slim, body: body as CachedMap["body"] };
   return true;
 }
 

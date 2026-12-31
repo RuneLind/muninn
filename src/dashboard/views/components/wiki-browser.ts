@@ -2295,7 +2295,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   const timeOf = (v: unknown) => (typeof v === "number" ? v : null);
   // `slim`: the read slice's `.efforts.json` marker (rail tabs slice 5); the
   // map then comes from `GET /api/wiki/efforts` (`getWorkMap`).
-  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), timeOf(data.workMap?.earlierAt), timeOf(data.workMap?.previewAt), data.workMap?.slim === true);
+  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), timeOf(data.workMap?.earlierAt), timeOf(data.workMap?.previewAt), data.workMap?.slim === true, timeOf(data.workMap?.storiesAt));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.
@@ -2578,8 +2578,12 @@ function handlePagesResponse(
   const wrap = document.getElementById("articleWrap");
   if (wrap && (wikiPanelFlag() || wrap.scrollTop > 0)) keepingText(wrap, take);
   else take();
-  // Also for an unchanged listing, which repaints nothing.
-  if (outcome !== "stale") retryFailedMap(withWiki, renderList);
+  // Also for an unchanged listing, which repaints nothing. The open effort or
+  // theme page waits on the rail's GET, or asks itself when the rail does not.
+  if (outcome !== "stale") {
+    retryFailedMap(withWiki, renderList);
+    refreshEffortFromListing();
+  }
   // Returned for the ONE caller that must know: a write's own refetch, where
   // `defer`/`empty`/`stale`/`unchanged` all mean the screen still shows the
   // listing from before the write.

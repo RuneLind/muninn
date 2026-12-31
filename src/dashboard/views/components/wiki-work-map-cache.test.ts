@@ -8,7 +8,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEarlierNow, railEffortsIndex, railPreviewNow, retryFailedMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, getWorkMapSlim, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapStoriesAt, getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, getWorkMapSlim, setWorkMapRunAt } from "./wiki-shell-state.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 
@@ -400,6 +400,19 @@ describe("wiki-work-map-cache", () => {
       await s.answer(1, Response.json(body(2800, "three")));
       s.ask();
       expect([drawn(), s.repaints()]).toEqual([["three"], 1]);
+    });
+
+    test("stories that were saved fetch the map again on the same run", async () => {
+      const s = await onScreen(3100);
+      setWorkMapRunAt(3100, 5, 1, false, 40);
+      s.ask();
+      expect(gets).toHaveLength(1);
+      await s.answer(0, Response.json(body(3100, "told")));
+      s.ask();
+      expect([drawn(), gets.length, s.repaints()]).toEqual([["told"], 1, 1]);
+      // A map from the card's ↻ brings its own time.
+      expect(adoptIfNewer({ ...body(3101, "adopted"), storiesAt: 41 } as unknown as WorkMapGetBody)).toBe(true);
+      expect(getWorkMapStoriesAt()).toBe(41);
     });
 
     test("a moved run draws nothing of the old one, and a map from the card's ↻ wins over a GET still out", async () => {

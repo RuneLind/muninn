@@ -235,12 +235,20 @@ test("Run now starts the status run, the row updates from what it kept, and the 
   // Off rows: the one not set up here says so.
   await expect(card(page).locator('[data-src="repo-sync"]')).toContainText("not set up on this machine: SYNC_REPOS does not cover this wiki");
 
+  // A run this short can end before the first look at the row, which takes «Started» away: the card's next read waits until it is seen.
+  let seen = () => {};
+  const started = new Promise<void>((resolve) => (seen = resolve));
+  await page.route("**/api/wiki/sources?*", async (route) => {
+    await started;
+    await route.continue();
+  });
   const posted = page.waitForRequest((r) => r.url().includes("/api/wiki/status-sweep/run") && r.method() === "POST");
   await sweep.getByRole("button", { name: "Run now" }).click();
   const req = await posted;
   expect(req.headers()["content-type"]).toBe("application/json");
   expect(new URL(req.url()).searchParams.get("wiki")).toBe(A);
   await expect(sweep.locator(".wiki-src-msg")).toContainText(/Started|joined/);
+  seen();
 
   await expect(sweep).toHaveClass(/\bgood\b/, { timeout: 30_000 });
   await expect(sweep).toContainText("1 open plan");

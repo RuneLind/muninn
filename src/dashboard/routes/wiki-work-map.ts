@@ -15,7 +15,9 @@
  *    add to this list and map, `previewAdditions`) or `earlierPreviewError`, with
  *    the file's time (`previewAt`). A themes map carries `pictures`, a slide
  *    for each theme that has one (`work-map/theme-pictures.ts`), when the
- *    viewer may see slides. A local read: no model call, no spawn.
+ *    viewer may see slides, and `stories`, for each theme that has one its story
+ *    from `.theme-stories.json`, with the file's time (`storiesAt`). A local
+ *    read: no model call, no spawn.
  *  - `POST /api/wiki/work-map/refresh?wiki=[&force=1]` starts a run, or joins
  *    the one in flight, and answers 202 at once — a run can outlast Bun's 255 s
  *    `idleTimeout`, so the card polls the GET. It refuses with 403, before any
@@ -29,6 +31,8 @@
  *  - `GET /api/wiki/theme-facts?wiki=&id=[&again=1]` tells what each source of
  *    a theme found, with the slides kept of its video (`work-map/theme-facts.ts`),
  *    and how many show their opening because the saved summary did not come.
+ *    `turns` has the slide beside each turn of the theme's story. A viewer who
+ *    may see no slides gets neither.
  *    A page that is open and asks again says `again=1`, so that one opening is
  *    one log line. Reads only.
  *    Without `id` it logs that the start page of a themes wiki was opened, and
@@ -61,16 +65,17 @@ import { startWorkMapRun, storedReader, WIKI_READER_FILE, workMapOrganizable, wo
 import { jiraBrowseUrlFromReaderText } from "../../wiki/work-map/areas-config.ts";
 import { readEarlierList, type EarlierList } from "../../wiki/work-map/earlier.ts";
 import { previewAdditions, readPreview } from "../../wiki/work-map/earlier-preview.ts";
-import { earlierTimeOf, effortsTimeOf, previewTimeOf } from "../../wiki/work-map/listing.ts";
+import { earlierTimeOf, effortsTimeOf, previewTimeOf, storiesTimeOf } from "../../wiki/work-map/listing.ts";
 import { EFFORTS_FILE, effortsGetBody, parseEffortsFile } from "../../wiki/work-map/efforts-file.ts";
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
 import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
 import { joinWorkMap } from "../../wiki/work-map/join.ts";
-import { createSourceFacts, sourceFactsDeps, type SourceFactsDeps } from "../../wiki/work-map/theme-facts.ts";
+import { createSourceFacts, sourceFactsDeps, turnSlides, type SourceFactsDeps } from "../../wiki/work-map/theme-facts.ts";
 import { themesInOrder } from "../../wiki/work-map/theme-order.ts";
 import { themePictures, type ThemePictures } from "../../wiki/work-map/theme-pictures.ts";
 import type { ThemeMap } from "../../wiki/work-map/theme-schema.ts";
+import { parseThemeStories, shownStory, THEME_STORIES_FILE, type ShownStory } from "../../wiki/work-map/theme-story-schema.ts";
 import { WORK_MAP_FILE } from "../../wiki/work-map/write.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
 import { getWikiIndex, lastWikiIndex } from "../../wiki/store.ts";
@@ -119,6 +124,25 @@ export function registerWikiWorkMapRoutes(
     }
   };
 
+  /** The files that could not be read, so that each is told of once and not at every page. */
+  const told = new Set<string>();
+
+  /** The story of each theme in the map that has one, by its id, and the file's time. The time is read first: a file read here is at most newer. */
+  const storiesOf = async ({ name, root }: { name: string; root: string }, map: ThemeMap, readText: WorkMapRunDeps["readText"]): Promise<{ stories?: Record<string, ShownStory>; storiesAt?: number }> => {
+    const storiesAt = await storiesTimeOf(root);
+    if (storiesAt === null) return {};
+    const text = await readText(path.join(root, THEME_STORIES_FILE));
+    const file = text === null ? null : parseThemeStories(text);
+    if (!file) {
+      const version = `${root}\n${storiesAt}`;
+      if (!told.has(version)) log.warn("The themes of {wiki} are shown without their stories: {file} could not be read", { wiki: name, file: THEME_STORIES_FILE });
+      told.add(version);
+      return { storiesAt };
+    }
+    const inMap = new Set(map.efforts.map(({ id }) => id));
+    return { storiesAt, stories: Object.fromEntries(Object.entries(file.stories).flatMap(([id, story]) => (inMap.has(id) ? [[id, shownStory(story)]] : []))) };
+  };
+
   app.get("/api/wiki/theme-facts", async (c) => {
     const deps = depsFor();
     const id = c.req.query("id")?.trim();
@@ -137,7 +161,15 @@ export function registerWikiWorkMapRoutes(
     const theme = index && stored?.kind === "themes" ? joinWorkMap(stored.map, index.pages, deps.now()).efforts.find((e) => e.id === id) : null;
     if (!theme) return c.json({ error: "no such theme in this wiki" }, 404);
     if (c.req.query("again") !== "1") log.info("The page of theme {theme} in {wiki} was opened", { wiki: entry.name, theme: id });
-    return c.json(await sourceFacts(entry, theme.pages.map((p) => p.page), slidesShown(c, tools) ? framesRoot : null));
+    const slidesFrom = slidesShown(c, tools) ? framesRoot : null;
+    const turnsOf = async () => {
+      const { stories } = slidesFrom === null || stored?.kind !== "themes" ? {} : await storiesOf(entry, stored.map, deps.readText);
+      const turns = new Map(Object.entries(stories ?? {})).get(id)?.turns;
+      // From all the wiki's pages: a source can have left the map and still be in the wiki.
+      return turns?.length ? { turns: await turnSlides(turns, index!.pages, slidesFrom!) } : {};
+    };
+    const [facts, turns] = await Promise.all([sourceFacts(entry, theme.pages.map((p) => p.page), slidesFrom), turnsOf()]);
+    return c.json({ ...facts, ...turns });
   });
 
   app.get("/api/wiki/work-map", async (c) => {
@@ -171,6 +203,7 @@ export function registerWikiWorkMapRoutes(
           }
         : {}),
       ...(pictures ? { pictures } : {}),
+      ...(stored?.kind === "themes" ? await storiesOf(entry, stored.map, deps.readText) : {}),
       organizable: org.ok,
     };
     if (!org.ok) body.organizableReason = org.reason;

@@ -511,6 +511,54 @@ describe("GET /api/wiki/theme-facts", () => {
     });
   });
 
+  describe("the themes' stories", () => {
+    const turn = { id: "t1", day: "2026-10-01", head: "Tails lose", text: "A steady wind won.", sources: ["sources/moves.md"], addedAt: NOW };
+    const story = (over: object = {}) => ({ turns: [turn], read: ["sources/one.md"], at: NOW, model: "m", ...over });
+    const FILE = { version: 1, stories: { kites: story(), calm: story({ turns: [], none: "All agree." }), sails: story({ left: "2026-10-01" }) } };
+    const withStories = (role?: string, text = JSON.stringify(FILE), map?: unknown) => {
+      const ask = themes(role, map);
+      writeFileSync(path.join(ask.root, ".theme-stories.json"), text);
+      return ask;
+    };
+    type Body = { map: unknown; stories?: unknown; storiesAt?: number };
+    const mapOf = async (ask: ReturnType<typeof themes>) => (await (await ask.map()).json()) as Body;
+
+    // With sign-in only an admin reaches the route (`decideZone`); this is what the handler answers when it is asked.
+    test("come with the map for each theme in it, the same whether the route is asked as admin or as user: the turns or the reason, when they were written and by whom", async () => {
+      for (const role of ["admin", "user"]) {
+        const { stories, storiesAt } = await mapOf(withStories(role));
+        expect(stories).toEqual({ kites: { turns: [turn], at: NOW, model: "m" }, calm: { turns: [], none: "All agree.", at: NOW, model: "m" } });
+        expect(storiesAt).toBeGreaterThan(0);
+      }
+    });
+
+    test("no file, or another kind of map: no field", async () => {
+      for (const ask of [themes(), withStories(undefined, undefined, EFFORTS)]) {
+        const body = await mapOf(ask);
+        expect([body.map !== null, "stories" in body, "storiesAt" in body]).toEqual([true, false, false]);
+      }
+    });
+
+    test("a file that cannot be read: the map without them, and one warning for that file", async () => {
+      const ask = withStories(undefined, "{ not json");
+      let body: Body | undefined;
+      const logged = await loggedOn("default", async () => {
+        await ask.map();
+        body = await mapOf(ask);
+        expect((await ask("wiki=garden&id=kites")).status).toBe(200);
+      });
+      expect([body!.map !== null, "stories" in body!, body!.storiesAt! > 0]).toEqual([true, false, true]);
+      expect(logged.split("\n").filter((l) => l.includes("without their stories"))).toEqual(["The themes of garden are shown without their stories: .theme-stories.json could not be read {"]);
+    });
+
+    test("the slide of each turn comes with the facts, also from a source outside the theme, and only for the role whose page shows slides", async () => {
+      const turnsOf = async (role: string, id = "kites") => ((await (await withStories(role)(`wiki=garden&id=${id}`)).json()) as { turns?: unknown }).turns;
+      expect(await turnsOf("admin")).toEqual({ t1: { src: "youtube", id: VIDEO, seconds: [7, 30], best: 30, relPath: "sources/moves.md" } });
+      expect(await turnsOf("user")).toBeUndefined();
+      expect(await turnsOf("admin", "calm")).toBeUndefined();
+    });
+  });
+
   test("400 without a wiki or with an empty id; 404 for an unknown wiki, theme, retired theme or another kind of map", async () => {
     const ask = themes();
     const status = async (query: string) => (await ask(query)).status;

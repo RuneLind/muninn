@@ -156,6 +156,10 @@ const AREAS = {
   withoutMe: null,
 };
 
+/** The listing's mark of a work map, and what the map's GET answers; no map without them. */
+let workMark: { runAt: number; kind: string; storiesAt: number } | undefined;
+let workMapAnswer: { status: number; body: unknown } | null = null;
+
 /** A stub `/api/wiki/*` that answers the listing, one page (or the error
  *  `pageAnswer` names), the areas map and index coverage; `{}` otherwise.
  *  The `Response` is happy-dom's — the one the page code sees after install. */
@@ -167,7 +171,8 @@ async function stubFetch(input: unknown): Promise<unknown> {
   if (url.pathname === "/api/wiki/page" && pageAnswer === "network") throw new TypeError("Network down");
   if (url.pathname === "/api/wiki/page" && pageAnswer === "error") body = { error: "Page not found" };
   else if (url.pathname === "/api/wiki/areas") body = AREAS;
-  else if (url.pathname === "/api/wiki/pages") body = LISTING;
+  else if (url.pathname === "/api/wiki/pages") body = { ...LISTING, workMap: workMark };
+  else if (url.pathname === "/api/wiki/work-map" && workMapAnswer) body = workMapAnswer.body;
   else if (url.pathname === "/api/wiki/index-coverage") body = { totalMd: 3, indexed: 2, missing: ["entities/gamma.md"] };
   else if (url.pathname === "/api/wiki/page") {
     body = {
@@ -178,7 +183,8 @@ async function stubFetch(input: unknown): Promise<unknown> {
     };
   }
   const R = g.Response as typeof Response;
-  return new R(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  const status = url.pathname === "/api/wiki/work-map" && workMapAnswer ? workMapAnswer.status : 200;
+  return new R(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
 /** The prototype on `node`'s chain that owns `addEventListener`. */
@@ -530,6 +536,92 @@ describe("?area= then a page that fails to load (fix round 1, batch 3)", () => {
       }
     });
   }
+});
+
+describe("an open theme page whose map GET failed", () => {
+  const doc = () => g.document as Document;
+  const heads = () => [...doc().querySelectorAll("#articleWrap .wiki-tt-turn h3")].map((h) => h.textContent);
+  const status = () => doc().querySelector("#articleWrap [data-effort-status]")?.getAttribute("data-effort-status") ?? null;
+  const mapGets = () => fetched.filter((url) => url.startsWith("/api/wiki/work-map?")).length;
+  const go = (url: string) => {
+    (g.history as History).pushState({}, "", url);
+    (g.window as Window).dispatchEvent(new (g.PopStateEvent as typeof PopStateEvent)("popstate", { state: {} }));
+  };
+  const search = (words: string) => {
+    const box = doc().getElementById("wikiSearch") as HTMLInputElement;
+    box.value = words;
+    box.dispatchEvent(new (g.Event as typeof Event)("input", { bubbles: true }));
+  };
+  const realNow = Date.now;
+  let ahead = 0;
+  /** The reader comes back to the tab: the listing is asked for again. Returns how many map GETs that led to. */
+  async function comeBack(): Promise<number> {
+    const [lists, maps] = [fetched.length, mapGets()];
+    ahead += 31_000;
+    (g.window as Window).dispatchEvent(new (g.Event as typeof Event)("focus"));
+    await until(() => fetched.slice(lists).some((url) => url.startsWith("/api/wiki/pages")), "the listing to be asked for");
+    for (let i = 0; i < 20; i++) await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 0));
+    return mapGets() - maps;
+  }
+  const failing = { status: 500, body: { error: "down" } };
+  /** The kites' story with `count` turns, saved at `storiesAt`. */
+  async function saved(count: number, storiesAt: number) {
+    const { fixtureTheme, fixtureThemeMap } = await import("../../../test/theme-map-fixture.ts");
+    const map = { ...fixtureThemeMap({ efforts: [fixtureTheme("kites", { pages: [{ id: "concepts/alpha.md", role: "source" }] })] }), runAtMs: AREA_RUN };
+    const turns = Array.from({ length: count }, (_, i) => ({ id: `t${i}`, day: "2023-11-01", head: `Head ${i}`, text: "Text.", sources: ["concepts/alpha.md"], addedAt: AREA_RUN }));
+    workMark = { runAt: AREA_RUN, kind: "themes", storiesAt };
+    return { status: 200, body: { wiki: "w", map, stories: { kites: { turns, at: AREA_RUN, model: "m" } }, storiesAt } };
+  }
+
+  beforeAll(() => {
+    Date.now = () => realNow() + ahead;
+  });
+  afterAll(async () => {
+    workMark = undefined;
+    workMapAnswer = null;
+    search("");
+    await comeBack();
+    Date.now = realNow;
+  });
+
+  // The rail asks for no map while it is searched in, so it has no failure of its own to retry then.
+  for (const [where, words, at] of [["", "", 10], [", while the rail is searched in", "alph", 20]] as const) {
+    test(`gets the newer story at the next look at an unchanged listing${where}`, async () => {
+      go("/wiki?wiki=w");
+      workMapAnswer = await saved(1, at);
+      await comeBack();
+      search(words);
+      go("/wiki?wiki=w&effort=kites");
+      await until(() => heads().length === 1, "the first story");
+      const newer = await saved(2, at + 1);
+      workMapAnswer = failing;
+      expect(await comeBack()).toBe(1);
+      expect(heads()).toHaveLength(1);
+      expect(await comeBack()).toBe(1); // still down: one more ask for each look, and the page stays
+      expect(heads()).toHaveLength(1);
+      workMapAnswer = newer;
+      expect(await comeBack()).toBe(1);
+      expect(heads()).toHaveLength(2);
+      const stands = doc().querySelector("#articleWrap .wiki-tt")!;
+      expect(await comeBack()).toBe(0);
+      expect(stands.isConnected).toBe(true); // nothing is written again
+    });
+  }
+
+  test("an opening that failed shows its error until the map comes, and then the page", async () => {
+    go("/wiki?wiki=w");
+    search("");
+    const theme = await saved(1, 30);
+    workMapAnswer = failing;
+    await comeBack();
+    go("/wiki?wiki=w&effort=kites");
+    await until(() => status() === "error", "the error");
+    await comeBack();
+    expect(status()).toBe("error");
+    workMapAnswer = theme;
+    await comeBack();
+    expect([status(), heads().length]).toEqual([null, 1]);
+  });
 });
 
 describe("wiki-browser.ts — dispose", () => {

@@ -12,6 +12,7 @@ import { joinWorkMap, type JoinedTheme, type JoinedThemeMap } from "../../../wik
 import { declaredEffortOf, osloDay } from "../../../wiki/work-map/ids.ts";
 import { sourcesNewestFirst } from "../../../wiki/work-map/theme-order.ts";
 import type { ThemeMap, ThemeMapRetired, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
+import type { ShownStory } from "../../../wiki/work-map/theme-story-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { escHtml as esc } from "./escape.ts";
 import {
@@ -26,6 +27,7 @@ import {
   type EffortView,
 } from "./wiki-effort-page.ts";
 import { sourcesSectionHtml, type SourcesState } from "./wiki-theme-sources.ts";
+import { storySectionHtml, turnsToFold, type StoryState } from "./wiki-theme-story.ts";
 import { effortNeedItems, lastActiveDays, needCountHtml, openNeeds, proseHtml, themeActiveLabel, weeklyStripHtml, type CardPage } from "./wiki-work-card.ts";
 
 /** The listing fields the theme page reads: a source's `created:` dates it. */
@@ -47,6 +49,9 @@ export interface ThemeViewInput<P extends ThemePageListing> {
   now: number;
   /** What the page knows of these sources beside the map; asked only for a theme the map holds. */
   sources?(relPaths: string[]): SourcesState;
+  /** The theme's story, when it has one, and what the page knows of it. */
+  story?: ShownStory;
+  storyState?: StoryState;
 }
 
 /** The crumb for a theme no domain group names. */
@@ -56,12 +61,12 @@ function stemOf(rel: string): string {
   return (rel.split("/").pop() || rel).replace(/\.[^.]+$/, "");
 }
 
-/** A page link, or the stem as plain text with a note when the listing no longer holds it. */
-function pageRowLink(rel: string, byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string): string {
+/** A page link, or the stem as plain text with a note when the listing no longer holds it. `key` is for its focus, where the page alone is not enough. */
+function pageRowLink(rel: string, byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string, key?: string): string {
   const page = byKey.get(normalizeRelPath(rel));
   return page
-    ? `<a class="wiki-ef-plink" href="${esc(hrefFor(page.relPath))}" data-relpath="${esc(page.relPath)}">${esc(pageTitle(page))}</a>`
-    : `<span class="wiki-ef-conn-gone">${esc(stemOf(rel))}</span><span class="wiki-ef-meta">no longer in the wiki</span>`;
+    ? `<a class="wiki-ef-plink" href="${esc(hrefFor(page.relPath))}" data-relpath="${esc(page.relPath)}"${key === undefined ? "" : ` data-fk="${esc(key)}"`}>${esc(pageTitle(page))}</a>`
+    : `<span class="wiki-ef-conn-gone">${esc(stemOf(rel))}</span> <span class="wiki-ef-meta">no longer in the wiki</span>`;
 }
 
 /** Hub chips, every one of them (the card shows four). */
@@ -144,6 +149,7 @@ export function themeView<P extends ThemePageListing>(input: ThemeViewInput<P>):
     `<div class="wiki-meta-row wiki-ef-metarow">${meta.join("")}</div>` +
     "</div>" +
     inShort +
+    (input.story ? storySectionHtml(input.story, input.now, input.storyState ?? { fresh: new Set(), folded: turnsToFold(input.story.turns, new Set()) }, (rel, key) => pageRowLink(rel, byKey, input.hrefFor, key)) : "") +
     worthALookHtml(joined, input.map, e.id, input.done ?? new Set(), prose, byKey, input.hrefFor) +
     readFirst +
     disagreement +
