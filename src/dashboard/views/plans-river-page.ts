@@ -119,7 +119,7 @@ ${RIVER_COLORS.map((c) => `    .rv [data-c="${c}"] { --c: oklch(var(--rv-l) ${c 
     .rv-days { position: sticky; top: 0; z-index: 3; height: 18px; margin-bottom: -18px; background: var(--bg-page); font: 12px/18px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: var(--text-muted); white-space: nowrap; }
     .rv-days > * { position: absolute; top: 0; }
     .rv-days b { font-weight: 600; color: var(--text-primary); }
-    .rv-you { flex: none; font-size: 9px; font-style: normal; text-decoration: none; color: var(--accent-light); }
+    .rv-you { flex: none; font-size: 11px; font-style: normal; text-decoration: none; color: var(--accent-light); }
     .rv-bed { fill: var(--c); opacity: .11; }
     .rv-run, .rv-dot { fill: var(--c); }
     .rv-dot { stroke: var(--bg-page); stroke-width: 1; }

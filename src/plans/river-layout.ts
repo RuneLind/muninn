@@ -205,8 +205,8 @@ export function layoutRiver(input: RiverLayoutInput): RiverPicture {
     const lines = list.map((p): RiverLine => ({
       plan: p.plan, y: p.y, x0: p.left, x1: Math.max(p.right, p.left + 8),
       run: runPath(p, { x, x0, firstDay, dayWidth, spread, pad, max: rowH * (six ? 0.36 : 0.56) }),
-      mark: p.open && p.plan.state !== "still" ? null : { kind: p.plan.state === "shipped" ? "dot" : p.plan.state === "dropped" ? "cross" : "ring", x: p.markX, r: markR },
-      tail: !p.open ? null : p.plan.state === "still" ? { still: true, from: Math.min(p.markX + markR + 2, x1) } : { still: false, from: Math.min(Math.max(x(p.b), x0 - 2), x1) },
+      mark: p.open ? null : { kind: p.plan.state === "shipped" ? "dot" : p.plan.state === "dropped" ? "cross" : "ring", x: p.markX, r: markR },
+      tail: !p.open ? null : p.plan.state === "still" ? { still: true, from: Math.min(p.markX - markR + 1, x1) } : { still: false, from: Math.min(Math.max(x(p.b), x0 - 2), x1) },
     }));
 
     const labels: RiverLabel[] = six ? list.filter((p) => p.text).map((p) => ({ slug: p.plan.slug, text: p.text, x: p.textX, y: p.y, width: p.textW, leader: null }))

@@ -80,8 +80,15 @@ describe("the lines", () => {
   test("how each state ends", () => {
     const one = (state: RiverState) => lines(lay([{ ...crowd(1, 1)[0]!, state, stream: "boats", work: [[TODAY - 20, 50]] }], "all", 1392))[0]!;
     expect(Object.fromEntries(STATES.map((s) => { const l = one(s); return [s, [l.mark?.kind ?? null, l.tail ? (l.tail.still ? "dotted" : "whole") : null]]; }))).toEqual({
-      moving: [null, "whole"], still: ["ring", "dotted"], unknown: [null, "whole"], waiting: ["ring", null], blocked: ["ring", null], shipped: ["dot", null], dropped: ["cross", null],
+      moving: [null, "whole"], still: [null, "dotted"], unknown: [null, "whole"], waiting: ["ring", null], blocked: ["ring", null], shipped: ["dot", null], dropped: ["cross", null],
     });
+  });
+  test("a plan that stands still: the dots begin where the stroke ends", () => {
+    for (const zoom of ["all", "six"] as const) for (const width of [360, 1392]) {
+      const l = lines(lay([{ ...crowd(1, 1)[0]!, state: "still", stream: "boats", work: [[TODAY - 30, 50]] }], zoom, width))[0]!, end = Math.max(...l.run.slice(1).split("L").map((q) => Number(q.split(" ")[0])));
+      expect(l.tail!.from - end).toBeGreaterThanOrEqual(0);
+      expect(l.tail!.from - end).toBeLessThan(5);
+    }
   });
   test("work of today: the mark is inside the picture", () => {
     for (const zoom of ["all", "six"] as const) for (const width of [360, 1392]) {

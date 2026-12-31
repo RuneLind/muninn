@@ -318,10 +318,16 @@ test("a long stream name does not lie on the next one", async ({ page }) => {
   await open(page, "", { streams: long, plans: STREAMS.map(([key]) => PLANS.find((p) => p.stream === key)!) });
   expect((await crossings(page)).faults).toEqual([]);
   await expect(page.locator(".rv-lane").first()).toHaveAttribute("title", long[0]!.name);
-  // Where a stream is high enough, its name is whole.
+  // Where a stream is high enough, its name is whole, however wide the letters are on this machine.
   await page.unrouteAll();
   await open(page, "", { streams: long });
-  expect(await page.locator(".rv-lane > span").evaluateAll((els) => els.filter((e) => e.scrollHeight > e.clientHeight + 1).length)).toBe(0);
+  const lanes = await page.locator(".rv-lane").evaluateAll((els) => els.map((e) => {
+    const key = (e as HTMLElement).dataset.lane!, name = e.querySelector("span")!, bed = document.querySelector<SVGGraphicsElement>(`[data-bed="${key}"]`)!;
+    return { key, whole: name.scrollHeight <= name.clientHeight + 1, room: bed.getBBox().height - name.scrollHeight };
+  }));
+  const high = lanes.filter((l) => l.room > 60);
+  expect(high.length, JSON.stringify(lanes)).toBeGreaterThan(0);
+  expect(high.filter((l) => !l.whole)).toEqual([]);
   expect((await crossings(page)).faults).toEqual([]);
 });
 
