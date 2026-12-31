@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
   keepingText,
-  switchingLens,
   keptByPlace,
   READING_PLACE_KEY,
   readingPlaceIn,
@@ -68,115 +67,6 @@ describe("keepingText holds the first part of the page that shows below the edge
     at.set(second, [-20, 700]);
     keepingText(wrap, () => second.remove());
     expect(written).toEqual([]);
-  });
-});
-
-describe("keepingText over a switch of lens, where every part changes size", () => {
-  /** An open fold that starts above the edge (100), with two parts of its own, and a part after it. */
-  function open(edge = 100) {
-    const wrap = pane([]);
-    wrap.ownerDocument.body.append(wrap);
-    const article = wrap.querySelector(".wiki-article")!;
-    article.innerHTML = `<p id="a"></p><details open id="f"><p id="f1"></p><p id="f2"></p></details><p id="b"></p>`;
-    const $ = (id: string) => article.querySelector(`#${id}`)!;
-    const written: number[] = [];
-    Object.defineProperty(wrap, "scrollTop", { get: () => 1000, set: (v: number) => written.push(v) });
-    const at = new Map<Element, [number, number]>([[wrap, [edge, 900]], [article, [-900, 2000]], [$("a"), [-900, -500]], [$("f"), [-500, 700]], [$("f1"), [-500, 90]], [$("f2"), [90, 700]], [$("b"), [700, 2000]]]);
-    for (const n of at.keys()) n.getBoundingClientRect = () => { const [top, bottom] = at.get(n)!; return { top, bottom } as DOMRect; };
-    const put = (to: Record<string, [number, number]>) => { for (const [id, r] of Object.entries(to)) at.set(id === "article" ? article : $(id), r); };
-    return { wrap, put, written };
-  }
-
-  test("the part inside a tall one stands still, not the tall one", () => {
-    const { wrap, put, written } = open();
-    keepingText(wrap, () => put({ f: [-600, 300], f1: [-600, -200], f2: [-200, 300], b: [300, 900] }));
-    expect(written).toEqual([1000 - 290]);
-  });
-
-  test("a closed fold is one part: what it hides is no place", () => {
-    const { wrap, put, written } = open();
-    wrap.querySelector("details")!.open = false;
-    keepingText(wrap, () => put({ f: [-450, 300], f1: [0, 0], f2: [0, 0] }));
-    expect(written).toEqual([1050]);
-  });
-
-  test("the next part takes the edge when the new lens hides the one there", () => {
-    const { wrap, put, written } = open();
-    keepingText(wrap, () => put({ f: [0, 0], f1: [0, 0], f2: [0, 0], b: [-300, 1000] }));
-    expect(written).toEqual([1000 - 400]);
-  });
-
-  test("and the place of the hidden one when that stood below the edge", () => {
-    const { wrap, put, written } = open(60);
-    put({ f1: [-500, 50] });
-    keepingText(wrap, () => put({ f1: [-500, 100], f2: [0, 0], f: [-500, 100], b: [100, 1400] }));
-    expect(written).toEqual([1010]);
-  });
-
-  test("the fold round a part that is taken away stands still", () => {
-    const { wrap, put, written } = open();
-    keepingText(wrap, () => { wrap.querySelector("#f2")!.remove(); put({ f2: [0, 0], f: [-470, 90] }); });
-    expect(written).toEqual([1030]);
-  });
-
-  test("an article that is hidden, before or after, moves nothing", () => {
-    const none = { article: [0, 0], a: [0, 0], f: [0, 0], f1: [0, 0], f2: [0, 0], b: [0, 0] } as Record<string, [number, number]>;
-    const to = open();
-    keepingText(to.wrap, () => to.put(none));
-    expect(to.written).toEqual([]);
-    const from = open();
-    from.put(none);
-    keepingText(from.wrap, () => from.put({ article: [-900, 2000], a: [-900, 2000] }));
-    expect(from.written).toEqual([]);
-  });
-});
-
-describe("switchingLens", () => {
-  /** A pane at `top` whose lens hides the part being read: the switch leaves it at 400 and 3000 high, the way back at 900. */
-  function pane2(top: number) {
-    const wrap = pane([]);
-    wrap.ownerDocument.body.append(wrap);
-    const size = { top, height: 5000 };
-    Object.defineProperty(wrap, "scrollTop", { get: () => size.top, set: (v: number) => (size.top = v), configurable: true });
-    Object.defineProperty(wrap, "scrollHeight", { get: () => size.height });
-    const to = (t: number, h: number) => switchingLens(wrap, () => { size.top = t; size.height = h; });
-    return { wrap, size, to };
-  }
-
-  test("a switch and back, with no scroll between, ends where it began", () => {
-    const { size, to } = pane2(1500);
-    to(400, 3000);
-    expect(size.top).toBe(400);
-    to(900, 5000);
-    expect(size.top).toBe(1500);
-    to(900, 3000);
-    expect(size.top).toBe(400);
-  });
-
-  test("a reader who scrolled, or a page that changed its height, is not taken back", () => {
-    const scrolled = pane2(1500);
-    scrolled.to(400, 3000);
-    scrolled.size.top = 700;
-    scrolled.to(900, 5000);
-    expect(scrolled.size.top).toBe(900);
-    const opened = pane2(1500);
-    opened.to(400, 3000);
-    opened.to(900, 5600);
-    expect(opened.size.top).toBe(900);
-    const before = pane2(1500);
-    before.to(400, 3000);
-    before.size.height = 3200;
-    before.to(900, 5000);
-    expect(before.size.top).toBe(900);
-  });
-
-  test("nor is one on another page", () => {
-    const first = pane2(1500);
-    first.to(400, 3000);
-    const second = pane2(400);
-    second.size.height = 3000;
-    second.to(900, 5000);
-    expect(second.size.top).toBe(900);
   });
 });
 

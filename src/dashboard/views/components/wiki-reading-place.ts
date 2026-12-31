@@ -49,36 +49,6 @@ function articleIn(wrap: Element): Element | null {
   return wrap.querySelector(":scope > .wiki-article");
 }
 
-/** Whether `part` is drawn: what is hidden stands at 0. */
-function shows(part: Element | Range): boolean {
-  const { top, bottom } = part.getBoundingClientRect();
-  return top !== 0 || bottom !== 0;
-}
-
-/** The first thing in `el` that reaches below `edge`: a part of its own, or a letter, since a paragraph here is bare text. */
-function firstBelow(el: Element, edge: number): Element | Range | null {
-  const letter = el.ownerDocument.createRange();
-  for (const node of el.childNodes) {
-    if (node.nodeType === 1 && (node as Element).getBoundingClientRect().bottom > edge) return node as Element;
-    if (node.nodeType !== 3) continue;
-    letter.selectNodeContents(node);
-    if (letter.getBoundingClientRect().bottom <= edge) continue;
-    for (let i = 0; i < node.nodeValue!.length; i++) {
-      letter.setStart(node, i);
-      letter.setEnd(node, i + 1);
-      if (letter.getBoundingClientRect().bottom > edge) return letter;
-    }
-  }
-  return null;
-}
-
-/** The part of `article` after `el`, also when `el` is the last one in its fold or box. */
-function partAfter(el: Element, article: Element): Element | null {
-  let at: Element | null = el;
-  while (at && at !== article && !at.nextElementSibling) at = at.parentElement;
-  return at && at !== article ? at.nextElementSibling : null;
-}
-
 /** Until when {@link goToTop} may be under way. */
 let goingUntil = 0;
 
@@ -88,56 +58,104 @@ export function goToTop(wrap: HTMLElement): void {
   wrap.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-/** Run `paint`, which may put something above the article in `wrap`, make it
- *  taller there or change the size of every part (a switch of lens): what stands at
- *  the pane's top edge stays where it is on the screen, except on the way to the top.
- *  When `paint` hides it, the next part takes its place. */
+/** Run `paint`, which may put something above the article in `wrap` or make it
+ *  taller there: what stands at the pane's top edge stays where it is on the screen,
+ *  except on the way to the top. */
 export function keepingText(wrap: HTMLElement, paint: () => void): void {
   const article = articleIn(wrap);
   const edge = wrap.getBoundingClientRect().top;
-  // From the innermost part at the edge and out to the article, each with its top.
-  const parts: { part: Element | Range; top: number }[] = [];
-  for (let part: Element | Range | null = article && shows(article) ? article : null; part; ) {
-    const { top } = part.getBoundingClientRect();
-    parts.unshift({ part, top });
-    const whole: boolean = !("children" in part) || part.matches("details:not([open])");
-    part = whole ? null : firstBelow(part as Element, edge);
-  }
+  const at = article && ([...article.children].find((el) => el.getBoundingClientRect().bottom > edge) ?? article);
+  const top = at?.getBoundingClientRect().top ?? 0;
   paint();
-  let by = 0;
-  for (const { part, top } of parts) {
-    if (!("children" in part)) {
-      if (!part.startContainer.isConnected || !shows(part)) continue;
-      by = part.getBoundingClientRect().top - top;
-      break;
-    }
-    if (!part.isConnected) continue;
-    let next: Element | null = part;
-    while (next && !shows(next)) next = partAfter(next, article!);
-    if (next) by = next.getBoundingClientRect().top - (next === part ? top : Math.max(top, edge));
-    break;
-  }
+  const by = at?.isConnected ? at.getBoundingClientRect().top - top : 0;
   // Any write, also of the same place, ends a smooth scroll that is under way.
   if (by && performance.now() > goingUntil) wrap.scrollTop += by;
 }
 
-/** Where the last {@link switchingLens} began and ended. */
-let lastSwitch: { article: Element | null; from: PaneAt; to: PaneAt } | null = null;
-interface PaneAt { top: number; height: number }
+/** Something drawn in the article, and how far below the pane's top it stands. */
+interface Held {
+  part: Element | Range;
+  at: number;
+}
 
-/** Run `paint`, which shows the page in another lens, and keep the text in place.
- *  A reader who switches straight back is where they began, also when the part they
- *  read was hidden on the way. */
+/** What the last switch of lens held, and where it left the pane. */
+let lastHeld: (Held & { article: Element; scroll: number }) | null = null;
+
+function drawn(part: Element | Range): boolean {
+  const { width, height } = part.getBoundingClientRect();
+  return width > 0 || height > 0;
+}
+
+/** The first letter of `el`'s own text on the line at `y`. */
+function letterAt(el: Element, y: number): Range | null {
+  const range = el.ownerDocument.createRange();
+  const reaches = () => {
+    const { top, bottom } = range.getBoundingClientRect();
+    return top <= y && bottom > y;
+  };
+  for (const node of el.childNodes) {
+    if (node.nodeType !== 3) continue;
+    range.selectNodeContents(node);
+    if (!reaches()) continue;
+    for (let i = 0; i < node.nodeValue!.length; i++) {
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      if (reaches()) return range;
+    }
+  }
+  return null;
+}
+
+/** Whether `el` stays put when the pane scrolls. */
+function staysPut(el: Element, article: Element): boolean {
+  for (let at: Element | null = el; at && at !== article; at = at.parentElement) {
+    if (/sticky|fixed/.test(getComputedStyle(at).position)) return true;
+  }
+  return false;
+}
+
+/** The letters and pictures on the screen from the pane's top and down, a few of them: the other lens may hide the first. */
+function partsOnScreen(wrap: HTMLElement, article: Element): Held[] {
+  const pane = wrap.getBoundingClientRect();
+  const x = pane.left + pane.width / 2;
+  const parts: Held[] = [];
+  for (let y = pane.top + 4; y < pane.bottom && parts.length < 12; y += 12) {
+    // Also under a menu or the list of pages, which can lie over the text.
+    const el = article.ownerDocument.elementsFromPoint(x, y).find((e) => article.contains(e));
+    if (!el || staysPut(el, article)) continue;
+    const part = letterAt(el, y) ?? (el.childElementCount || el.textContent?.trim() ? null : el);
+    if (part) parts.push({ part, at: part.getBoundingClientRect().top - pane.top });
+  }
+  return parts;
+}
+
+/** Run `paint`, which shows the page in another lens, and keep what stands at the
+ *  pane's top where it is. The lenses differ in width and in the size of the letters,
+ *  so no browser does. A switch back holds the same letter, so the place never drifts. */
 export function switchingLens(wrap: HTMLElement, paint: () => void): void {
-  const at = (): PaneAt => ({ top: wrap.scrollTop, height: wrap.scrollHeight });
-  const same = (a: PaneAt, b: PaneAt) => a.top === b.top && a.height === b.height;
   const article = articleIn(wrap);
-  const from = at();
-  const back = lastSwitch?.article === article && same(lastSwitch.to, from) ? lastSwitch.from : null;
-  if (from.top > 0) keepingText(wrap, paint);
-  else paint();
-  if (back && wrap.scrollHeight === back.height) wrap.scrollTop = back.top;
-  lastSwitch = { article, from, to: at() };
+  const last = lastHeld && lastHeld.article === article ? lastHeld : null;
+  const unmoved = last !== null && wrap.scrollTop === last.scroll;
+  if (!article || (wrap.scrollTop === 0 && !unmoved)) {
+    lastHeld = null;
+    paint();
+    return;
+  }
+  const parts = partsOnScreen(wrap, article);
+  const below = (part: Element | Range) => part.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
+  if (last) {
+    // From where it was meant to stand: the pane rounds to whole pixels, which adds up,
+    // and at the page's end it could not go far enough.
+    const at = last.at - (wrap.scrollTop - last.scroll);
+    const near = drawn(last.part) && Math.abs(at) < 60 && Math.abs(below(last.part) - at) < 2;
+    if (unmoved || near) parts.unshift({ part: last.part, at });
+  }
+  paint();
+  const held = parts.find(({ part }) => drawn(part));
+  const by = held ? below(held.part) - held.at : 0;
+  if (by && performance.now() > goingUntil) wrap.scrollTop += by;
+  const keep = held ?? parts[0];
+  lastHeld = keep ? { ...keep, article, scroll: wrap.scrollTop } : null;
 }
 
 /** The place on the page shown in `wrap`; null when it shows no article
