@@ -1744,6 +1744,11 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
         barHost: document.getElementById("wikiBreadcrumb"),
+        keepPlace: (paint) => {
+          const wrap = document.getElementById("articleWrap")!;
+          if (wrap.scrollTop > 0) keepingText(wrap, paint);
+          else paint();
+        },
         onApply: (lens, had) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens, had),
         keptStatusRows: keptLens ? inPlace?.statusRows : keptByPlace(place, currentRelPath, currentPageHash)?.statusRows,
         initial: resolveLens({

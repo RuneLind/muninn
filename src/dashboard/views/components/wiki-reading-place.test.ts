@@ -70,6 +70,66 @@ describe("keepingText holds the first part of the page that shows below the edge
   });
 });
 
+describe("keepingText over a switch of lens, where every part changes size", () => {
+  /** An open fold that starts above the edge (100), with two parts of its own, and a part after it. */
+  function open(edge = 100) {
+    const wrap = pane([]);
+    wrap.ownerDocument.body.append(wrap);
+    const article = wrap.querySelector(".wiki-article")!;
+    article.innerHTML = `<p id="a"></p><details open id="f"><p id="f1"></p><p id="f2"></p></details><p id="b"></p>`;
+    const $ = (id: string) => article.querySelector(`#${id}`)!;
+    const written: number[] = [];
+    Object.defineProperty(wrap, "scrollTop", { get: () => 1000, set: (v: number) => written.push(v) });
+    const at = new Map<Element, [number, number]>([[wrap, [edge, 900]], [article, [-900, 2000]], [$("a"), [-900, -500]], [$("f"), [-500, 700]], [$("f1"), [-500, 90]], [$("f2"), [90, 700]], [$("b"), [700, 2000]]]);
+    for (const n of at.keys()) n.getBoundingClientRect = () => { const [top, bottom] = at.get(n)!; return { top, bottom } as DOMRect; };
+    const put = (to: Record<string, [number, number]>) => { for (const [id, r] of Object.entries(to)) at.set(id === "article" ? article : $(id), r); };
+    return { wrap, put, written };
+  }
+
+  test("the part inside a tall one stands still, not the tall one", () => {
+    const { wrap, put, written } = open();
+    keepingText(wrap, () => put({ f: [-600, 300], f1: [-600, -200], f2: [-200, 300], b: [300, 900] }));
+    expect(written).toEqual([1000 - 290]);
+  });
+
+  test("a closed fold is one part: what it hides is no place", () => {
+    const { wrap, put, written } = open();
+    wrap.querySelector("details")!.open = false;
+    keepingText(wrap, () => put({ f: [-450, 300], f1: [0, 0], f2: [0, 0] }));
+    expect(written).toEqual([1050]);
+  });
+
+  test("the next part takes the edge when the new lens hides the one there", () => {
+    const { wrap, put, written } = open();
+    keepingText(wrap, () => put({ f: [0, 0], f1: [0, 0], f2: [0, 0], b: [-300, 1000] }));
+    expect(written).toEqual([1000 - 400]);
+  });
+
+  test("and the place of the hidden one when that stood below the edge", () => {
+    const { wrap, put, written } = open(60);
+    put({ f1: [-500, 50] });
+    keepingText(wrap, () => put({ f1: [-500, 100], f2: [0, 0], f: [-500, 100], b: [100, 1400] }));
+    expect(written).toEqual([1010]);
+  });
+
+  test("the fold round a part that is taken away stands still", () => {
+    const { wrap, put, written } = open();
+    keepingText(wrap, () => { wrap.querySelector("#f2")!.remove(); put({ f2: [0, 0], f: [-470, 90] }); });
+    expect(written).toEqual([1030]);
+  });
+
+  test("an article that is hidden, before or after, moves nothing", () => {
+    const none = { article: [0, 0], a: [0, 0], f: [0, 0], f1: [0, 0], f2: [0, 0], b: [0, 0] } as Record<string, [number, number]>;
+    const to = open();
+    keepingText(to.wrap, () => to.put(none));
+    expect(to.written).toEqual([]);
+    const from = open();
+    from.put(none);
+    keepingText(from.wrap, () => from.put({ article: [-900, 2000], a: [-900, 2000] }));
+    expect(from.written).toEqual([]);
+  });
+});
+
 describe("snapshotReadingPlace", () => {
   test("the open folds by index, counting only `details.fold`", () => {
     const wrap = pane([false, true, false, true]);

@@ -334,6 +334,41 @@ test("All keeps its letters and its width, and so does the chat's source panel",
   expect(await as(p.frame({ name: "panel" })!)).toEqual(["14px", "22px", 0]);
 });
 
+test("a switch of lens keeps the text you read where it is on the screen", async ({ browser }) => {
+  const p = await browser.newPage();
+  /** Where the first place with these words stands below the pane's top edge; put there first when `to` is given. */
+  const place = (within: string, words: string, to: number | null) =>
+    p.evaluate(({ within, words, to }) => {
+      const pane = document.getElementById("articleWrap")!;
+      const walk = document.createTreeWalker(document.querySelector(within)!, NodeFilter.SHOW_TEXT);
+      let node = walk.nextNode()!;
+      while (!node.nodeValue!.includes(words)) node = walk.nextNode()!;
+      const range = document.createRange();
+      const top = () => (range.setStart(node, node.nodeValue!.lastIndexOf(words)), range.setEnd(node, range.startOffset + 1), range.getBoundingClientRect().top - pane.getBoundingClientRect().top);
+      if (to !== null) {
+        for (const d of document.querySelectorAll<HTMLDetailsElement>(".wiki-article details.fold")) d.open = true;
+        pane.scrollTop += top() - to;
+      }
+      return top();
+    }, { within, words, to });
+  // The lines break elsewhere, so a word can end up one line off. Deep in a paragraph, a list item, a table in a fold and a heading.
+  const texts = [[".wiki-article", "The stage follows the river"], [".wiki-article > ul", "The stage follows the river"], [".wiki-article details.fold .table-box", "Stage 2"], [".wiki-article > h4", "The three stages"]] as const;
+  for (const width of [1440, 390]) {
+    await open(p, "plans/path.mdx", width);
+    for (const [within, words] of texts) {
+      const before = await place(within, words, -2);
+      expect(Math.abs(before + 2), `${within} ${width}`).toBeLessThan(1);
+      for (const lens of ["all", "overview"]) {
+        await p.keyboard.press("v");
+        await expect(p.locator(`.wiki-article.lens-${lens}`)).toHaveCount(1);
+        await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        expect(Math.abs((await place(within, words, null)) - before), `${within} ${width} ${lens}`).toBeLessThanOrEqual(32);
+      }
+    }
+  }
+  await p.close();
+});
+
 const exported = (out: string, lens: string) =>
   new Promise<number | null>((done) => {
     spawn("bun", ["scripts/wiki-export-html.ts", WIKI, "plans/path.mdx", out, "--base", BASE, "--lens", lens], { cwd: REPO_ROOT, stdio: "ignore" }).on("exit", done);

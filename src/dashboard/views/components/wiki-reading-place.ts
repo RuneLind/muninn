@@ -49,6 +49,36 @@ function articleIn(wrap: Element): Element | null {
   return wrap.querySelector(":scope > .wiki-article");
 }
 
+/** Whether `part` is drawn: what is hidden stands at 0. */
+function shows(part: Element | Range): boolean {
+  const { top, bottom } = part.getBoundingClientRect();
+  return top !== 0 || bottom !== 0;
+}
+
+/** The first thing in `el` that reaches below `edge`: a part of its own, or a letter, since a paragraph here is bare text. */
+function firstBelow(el: Element, edge: number): Element | Range | null {
+  const letter = el.ownerDocument.createRange();
+  for (const node of el.childNodes) {
+    if (node.nodeType === 1 && (node as Element).getBoundingClientRect().bottom > edge) return node as Element;
+    if (node.nodeType !== 3) continue;
+    letter.selectNodeContents(node);
+    if (letter.getBoundingClientRect().bottom <= edge) continue;
+    for (let i = 0; i < node.nodeValue!.length; i++) {
+      letter.setStart(node, i);
+      letter.setEnd(node, i + 1);
+      if (letter.getBoundingClientRect().bottom > edge) return letter;
+    }
+  }
+  return null;
+}
+
+/** The part of `article` after `el`, also when `el` is the last one in its fold or box. */
+function partAfter(el: Element, article: Element): Element | null {
+  let at: Element | null = el;
+  while (at && at !== article && !at.nextElementSibling) at = at.parentElement;
+  return at && at !== article ? at.nextElementSibling : null;
+}
+
 /** Until when {@link goToTop} may be under way. */
 let goingUntil = 0;
 
@@ -58,16 +88,35 @@ export function goToTop(wrap: HTMLElement): void {
   wrap.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-/** Run `paint`, which may put something above the article in `wrap` or make it
- *  taller there: what stands at the pane's top edge stays where it is on the screen,
- *  except on the way to the top. */
+/** Run `paint`, which may put something above the article in `wrap`, make it
+ *  taller there or change the size of every part (a switch of lens): what stands at
+ *  the pane's top edge stays where it is on the screen, except on the way to the top.
+ *  When `paint` hides it, the next part takes its place. */
 export function keepingText(wrap: HTMLElement, paint: () => void): void {
   const article = articleIn(wrap);
   const edge = wrap.getBoundingClientRect().top;
-  const at = article && ([...article.children].find((el) => el.getBoundingClientRect().bottom > edge) ?? article);
-  const top = at?.getBoundingClientRect().top ?? 0;
+  // From the innermost part at the edge and out to the article, each with its top.
+  const parts: { part: Element | Range; top: number }[] = [];
+  for (let part: Element | Range | null = article && shows(article) ? article : null; part; ) {
+    const { top } = part.getBoundingClientRect();
+    parts.unshift({ part, top });
+    const whole: boolean = !("children" in part) || part.matches("details:not([open])");
+    part = whole ? null : firstBelow(part as Element, edge);
+  }
   paint();
-  const by = at?.isConnected ? at.getBoundingClientRect().top - top : 0;
+  let by = 0;
+  for (const { part, top } of parts) {
+    if (!("children" in part)) {
+      if (!part.startContainer.isConnected || !shows(part)) continue;
+      by = part.getBoundingClientRect().top - top;
+      break;
+    }
+    if (!part.isConnected) continue;
+    let next: Element | null = part;
+    while (next && !shows(next)) next = partAfter(next, article!);
+    if (next) by = next.getBoundingClientRect().top - (next === part ? top : Math.max(top, edge));
+    break;
+  }
   // Any write, also of the same place, ends a smooth scroll that is under way.
   if (by && performance.now() > goingUntil) wrap.scrollTop += by;
 }

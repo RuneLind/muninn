@@ -560,6 +560,9 @@ export interface LensOptions {
    *  focus before the lens hid anything: the quiet header follows it
    *  (`wiki-quiet-header.ts`). */
   onApply?: (lens: Lens, had: Element | null) => void;
+  /** Runs the switch to a lens the reader chose, and keeps the text they read in
+   *  place: the lenses differ in width, so the browser does not. */
+  keepPlace?: (paint: () => void) => void;
   /** An in-place reload's expanded status blocks ({@link statusRowsShown}). */
   keptStatusRows?: readonly boolean[];
 }
@@ -656,7 +659,9 @@ function fireLensChosen(lens: Lens): void {
  *  and shown. */
 function chooseLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   writeStoredLens(localStore(), lens);
-  applyLens(article, ctx, lens);
+  const paint = () => applyLens(article, ctx, lens);
+  if (ctx.opts.keepPlace) ctx.opts.keepPlace(paint);
+  else paint();
   fireLensChosen(lens);
 }
 
