@@ -124,17 +124,18 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
   /** On a phone the lines are no links, so the plans that do not run are links in a fold. While something is chosen, the list over the picture has them. */
   const othersHtml = (b: RiverBand) => {
     const others = b.lines.map((l) => l.plan).filter((p) => !b.names.some((n) => n.plan === p)).sort((x, y) => (workedOn(y) ?? 0) - (workedOn(x) ?? 0));
-    return !others.length ? "" : `<details class="rv-others" data-fold="${escHtml(b.stream.key)}"><summary>${others.length} that ${others.length === 1 ? "does" : "do"} not run</summary>${others.map((p) => `<a href="${escHtml(p.url)}">${escHtml(nameOf(p))}<small>${escHtml(stateShort(p))}</small></a>`).join("")}</details>`;
+    return !others.length ? "" : `<details class="rv-others" data-fold="${escHtml(b.stream.key)}"><summary>${others.length} that ${others.length === 1 ? "does" : "do"} not run</summary>${others.map((p) => `<a data-o="${escHtml(p.slug)}" href="${escHtml(p.url)}">${escHtml(nameOf(p))}<small>${escHtml(stateShort(p))}</small></a>`).join("")}</details>`;
   };
   const labelHtml = (b: RiverBand) => b.labels.map((l) => `<span class="rv-label" data-p="${escHtml(l.slug)}" style="left:${l.x}px;top:${l.y}px">${escHtml(l.text)}</span>`).join("");
 
-  let drawnWidth = 0, inPicture: RiverPlan[] = [];
-  const folds = () => (pic ? [...fig.querySelectorAll<HTMLElement>("details[open]")].map((e) => e.dataset.fold!) : kept?.open ?? []);
+  let drawnWidth = 0, inPicture: RiverPlan[] = [], unfolded = kept?.open ?? [];
+  /** The open folds. The wide picture has none, and leaves them as they were. */
+  const folds = () => (pic?.phone ? (unfolded = [...fig.querySelectorAll<HTMLElement>("details[open]")].map((e) => e.dataset.fold!)) : unfolded);
   function draw(): void {
     const width = fig.clientWidth;
     if (!width) return;
     drawnWidth = width;
-    const open = folds(), focus = focused();
+    const open = folds(), giveBack = focused();
     // Six weeks cannot show a stretch that began before them.
     if (choice.span && choice.zoom === "six" && choice.span[0] < today - SIX_WEEKS) choice = { ...choice, zoom: "all" };
     const p = (pic = layoutRiver({ plans, streams: data.streams, today, first, zoom: choice.zoom, width, names, measure }));
@@ -159,14 +160,24 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     }
     for (const key of open) fig.querySelector<HTMLDetailsElement>(`details[data-fold="${CSS.escape(key)}"]`)?.setAttribute("open", "");
     light();
-    focus?.()?.focus({ preventScroll: true });
+    giveBack();
   }
-  /** How to find what has the focus after the picture is drawn again: the same plan or stream, in whichever shape it then has. */
-  function focused(): (() => HTMLElement | null) | null {
-    const e = document.activeElement as HTMLElement | null, slug = e?.dataset?.p, lane = e?.dataset?.lane;
-    if (!e || !fig.contains(e)) return null;
-    if (lane) return () => fig.querySelector(`[data-lane="${CSS.escape(lane)}"]`);
-    return slug ? () => fig.querySelector<HTMLElement>(`a.rv-p[data-p="${CSS.escape(slug)}"]`) ?? fig.querySelector<HTMLElement>(`a.rv-name[data-p="${CSS.escape(slug)}"]`) ?? fig.querySelector<HTMLElement>(`[data-lane="${CSS.escape(by.get(slug)!.stream)}"]`) : null;
+  /** Gives the focus back after the picture is drawn again: to the same plan, fold or stream in whichever shape it then
+   *  has, else to the nearest thing that holds it. */
+  function focused(): () => void {
+    const e = document.activeElement as HTMLElement | null;
+    if (!e || !fig.contains(e)) return () => {};
+    const slug = e.dataset.p ?? e.dataset.o, lane = e.dataset.lane, is = (name: string, v: string) => `[data-${name}="${CSS.escape(v)}"]`;
+    const key = lane ?? (slug ? by.get(slug)!.stream : e.closest<HTMLElement>("details")!.dataset.fold!);
+    if (slug) at = slug;
+    const where = [...(slug ? [`a.rv-p${is("p", slug)}`, `a.rv-name${is("p", slug)}`, `details[open] a${is("o", slug)}`] : []), ...(lane ? [] : [`details${is("fold", key)} > summary`]), is("lane", key)];
+    return () => {
+      for (const s of where) {
+        const to = fig.querySelector<HTMLElement>(s);
+        to?.focus({ preventScroll: true });
+        if (to && document.activeElement === to) return;
+      }
+    };
   }
 
   // ---- what is lit ---------------------------------------------------------
@@ -258,8 +269,10 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     history.replaceState({ ...(history.state as object | null), river }, "", `${location.pathname}${writeChoice(location.search, choice)}`);
   };
   // Safari refuses more than a hundred of these in half a minute.
-  const keep = () => { clearTimeout(timer); timer = setTimeout(write, 250); };
+  const keep = () => { hold(); clearTimeout(timer); timer = setTimeout(write, 250); };
   window.addEventListener("scroll", keep, { passive: true, signal });
+  // A fold that opens moves what is under it. `toggle` does not bubble.
+  fig.addEventListener("toggle", keep, { capture: true, signal });
   window.addEventListener("pagehide", write, { signal });
 
   // ---- the card ------------------------------------------------------------
@@ -323,9 +336,8 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     if (card && !card.contains(e.target as Node)) hideCard();
   }, { capture: true, signal });
   window.addEventListener("keydown", (e) => { kind = "key"; if (e.key === "Escape") hideCard(); }, { signal });
-  window.addEventListener("wheel", () => { kind = "mouse"; }, { passive: true, signal });
-  // What was under the pointer is not there any more. The arrows scroll too, and their card stays.
-  window.addEventListener("scroll", () => { if (card && !pinned && kind !== "key") { over = null; hideCard(); } }, { passive: true, signal });
+  // What the card is about has moved. A plan that gets the focus and is scrolled to has its card after that, in the next frame.
+  window.addEventListener("scroll", () => { if (card && !pinned) { over = null; hideCard(); } }, { passive: true, signal });
 
   fig.addEventListener("click", (e) => {
     const lane = (e.target as Element).closest<HTMLElement>("[data-lane]");
@@ -398,13 +410,34 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
 
   // ---- the first drawing, and again when the width changes ------------------
 
-  /** The stream at the top of the window, and where. Noted before a width changes: after it the buttons over the picture may have wrapped. */
-  let held: { key: string; top: number } | null = null;
-  const hold = () => {
-    const lane = fig.getBoundingClientRect().top < 0 ? lanes().find((e) => e.getBoundingClientRect().bottom > 60) : undefined;
-    held = lane ? { key: lane.dataset.lane!, top: lane.getBoundingClientRect().top } : null;
-  };
-  window.addEventListener("scroll", hold, { passive: true, signal });
+  /** What stands at the top of the window and where, noted before a width changes: after it the buttons over the picture
+   *  may have wrapped. `row` is a stream's button in the upper half, else the row of the narrow layout that is there; with
+   *  neither it is the stream one is deep in. */
+  let held: { stream: string; row: string | null; top: number } | null = null;
+  const TOP = 60, topOf = (e: Element) => e.getBoundingClientRect().top;
+  const streamTop = (b: RiverBand) => (pic!.phone ? topOf(fig.querySelector(`[data-lane="${CSS.escape(b.stream.key)}"]`)!.closest("section")!) : topOf(fig) + b.top);
+  function hold(): void {
+    // A scroll can be told of between a new width and the drawing for it: what was noted before is what counts.
+    if (fig.clientWidth !== drawnWidth) return;
+    held = null;
+    if (!pic || topOf(fig) >= 0) return;
+    const under = (e: Element) => e.getBoundingClientRect().bottom > TOP;
+    const lane = lanes().find(under), band = pic.bands.findLast((b) => streamTop(b) <= TOP);
+    if (lane && topOf(lane) < innerHeight / 2) held = { stream: lane.dataset.lane!, row: `[data-lane="${CSS.escape(lane.dataset.lane!)}"]`, top: topOf(lane) };
+    else if (band) {
+      // The links in a closed fold have a place too, over what comes after it.
+      const row = pic.phone ? [...fig.querySelectorAll<HTMLElement>("a.rv-name, details, details[open] a")].find((e) => under(e.matches("details") ? e.firstElementChild! : e)) : undefined;
+      const [name, v] = row ? Object.entries(row.dataset).find(([k]) => k === "p" || k === "o" || k === "fold")! : [];
+      held = { stream: band.stream.key, row: row ? `${row.localName}[data-${name}="${CSS.escape(v!)}"]` : null, top: row ? topOf(row) : streamTop(band) };
+    }
+  }
+  function putBack(was: typeof held): void {
+    const band = was && pic?.bands.find((b) => b.stream.key === was.stream);
+    if (!was || !band) return;
+    // A row the new layout does not have, such as a link in a fold, becomes the top of its stream.
+    const row = was.row && fig.querySelector(was.row);
+    scrollBy(0, row ? topOf(row) - was.top : streamTop(band) - (was.row ? TOP : was.top));
+  }
 
   draw();
   if (kept) {
@@ -417,8 +450,7 @@ export function mountRiver(data: RiverPayload, signal: AbortSignal): void {
     const was = held;
     hideCard();
     draw();
-    const now = was && fig.querySelector(`[data-lane="${CSS.escape(was.key)}"]`)?.getBoundingClientRect().top;
-    if (was && typeof now === "number") scrollBy(0, now - was.top);
+    putBack(was);
     hold();
   });
   resized.observe(fig);
