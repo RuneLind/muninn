@@ -213,6 +213,17 @@ describe("the keeper", () => {
       b.wait(2000);
       expect(b.keeper.camera.sees(map.byPath.get(LONE)!.at, b.keeper.room())).toBe(true);
     }
+    // Also one that stands at the edge of the wide window.
+    b.resize(wide);
+    b.wait(2000);
+    b.act({ do: "page", path: HUB, from: "new:x", near: true });
+    b.wait(2000);
+    const at = map.byPath.get(HUB)!.at, room = b.keeper.room();
+    b.keeper.drag(room.left + 40 - project(b.keeper.camera.view(), wide.rest).x(at), 0);
+    expect(project(b.keeper.camera.view(), wide.rest).x(at)).toBeCloseTo(room.left + 40, 0);
+    b.resize(phone);
+    b.wait(2000);
+    expect(b.keeper.camera.sees(at, b.keeper.room())).toBe(true);
     b.act({ do: "lists" });
     b.resize(wide);
     b.resize(phone);

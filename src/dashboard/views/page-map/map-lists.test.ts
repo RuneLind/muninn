@@ -46,7 +46,7 @@ describe("the search", () => {
     expect(order("the crane", { path: "a", title: "The crane and its driver", ...person }, { path: "b", title: "The Crane" })).toEqual(["b", "a"]);
     expect(order("crane", { path: "a", title: "Old iron", tags: ["crane"], ...person }, { path: "b", title: "A crane at night" })).toEqual(["b", "a"]);
     expect(order("crane", { path: "a", title: "Crane in the rain", links: 40 }, { path: "b", title: "Mister Crane", kind: "entity", links: 2 })).toEqual(["b", "a"]);
-    expect(order("crane", { path: "a", title: "Miss Crane", kind: "entity", links: 2 }, { path: "b", title: "Mister Crane", ...person })).toEqual(["b", "a"]);
+    expect(order("crane", { path: "a", title: "Miss Crane", kind: "entity", links: 2, day: "2026-02-01" }, { path: "b", title: "Mister Crane", ...person })).toEqual(["b", "a"]);
     expect(order("crane", { path: "a", title: "Crane one", day: "2026-01-01" }, { path: "b", title: "Crane two", day: "2026-02-01" })).toEqual(["b", "a"]);
     // A person is found by another name as by the title; a page from one source is not.
     expect(order("crane", { path: "a", title: "Crane in the rain" }, { path: "b", title: "Ann Hook", names: ["Crane"], ...person }, { path: "c", title: "On hooks", names: ["Crane"], links: 90 })).toEqual(["b", "a", "c"]);
@@ -150,13 +150,13 @@ test("whatever stands in the wiki comes out as text", () => {
     pages: [...answer.pages.map((p) => (p.area === "a0" ? { ...p, area: `a"<0>` } : p)), { ...answer.pages[0]!, area: `a"<0>`, path: ref, title: bad, day: answer.newSince }],
   });
   const p = odd.byPath.get(ref)!, area = p.inArea, read = new Set([ref]);
-  const all = { new: newListHtml(odd, read), areas: areaListHtml(odd, area), hits: hitsHtml({ areas: [area], pages: [p] }, false, read), said: "", numbers: numbersHtml([area], false) + numbersHtml([area], true), where: whereHtml(area, p.inPlace, true) + whereHtml(area, p.inPlace, false), page: pageCardHtml(odd, p, read), area: areaCardHtml(odd, area, read, true), late: lateHtml({ path: ref, first: bad, picture: { src: `a"<`, id: `b"<`, second: 7 } }) };
+  const all = { new: newListHtml(odd, read), areas: areaListHtml(odd, area), hits: hitsHtml({ areas: [area], pages: [p] }, false, read), said: "", numbers: numbersHtml([area], false) + numbersHtml([area], true), where: whereHtml(area, p.inPlace, true) + whereHtml(area, p.inPlace, false), page: pageCardHtml(odd, p, read), area: areaCardHtml(odd, area, read, true), late: lateHtml({ path: ref, first: bad, picture: { src: `a"<`, id: `b"<`, second: `7"<` as unknown as number } }) };
   for (const [name, html] of Object.entries(all)) {
     // No element or attribute but those the page writes itself.
     expect({ name, bad: html.match(/<img src=x|onerror=1>[^&]|<i>|"<|'&(?!amp;|#|quot;)/g) }).toEqual({ name, bad: null });
     if (name !== "said") expect({ name, there: html.includes("&lt;") || html.includes("%3C") }).toEqual({ name, there: true });
   }
-  expect(all.late).toContain(`src="/api/frames/a%22%3C/b%22%3C/7.jpg"`);
+  expect(all.late).toContain(`src="/api/frames/a%22%3C/b%22%3C/NaN.jpg"`);
 });
 
 describe("the cards", () => {

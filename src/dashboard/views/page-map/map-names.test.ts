@@ -5,8 +5,8 @@ import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
 import { mapModel, type Box } from "./map-model.ts";
-import { namesOf, wrap, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
-import { hold, limitsOf, project, restingFrame, UNIT, wholeMap, type View } from "./map-view.ts";
+import { isClose, namesOf, wrap, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
+import { hold, limitsOf, project, radiusOf, restingFrame, UNIT, wholeMap, type View } from "./map-view.ts";
 
 const map = mapModel(await harbourAnswer());
 /** About as wide as the letters are, and always the same. */
@@ -197,4 +197,72 @@ test("a name is broken in lines of about the same length, and cut when it is too
   expect(wrap("The old town hall and its archives", 20, 3)).toEqual(["The old town hall", "and its archives"]);
   expect(wrap("Bread", 12, 3)).toEqual(["Bread"]);
   expect(wrap("One, two, three, four, five, six, seven", 10, 2)).toEqual(["One, two,", "three…"]);
+});
+
+/** Panels all around a box, this far from it. */
+const slot = ([l, t, r, b]: Box, gap: number): Box[] => [[-9e3, -9e3, 9e3, t - gap], [-9e3, b + gap, 9e3, 9e3], [-9e3, -9e3, l - gap, 9e3], [r + gap, -9e3, 9e3, 9e3]];
+/** A picture before this one, with these of its names only. */
+const before = (p: ReturnType<typeof picture>, ...keys: string[]): NamesMemory => ({ ...p.memory, names: new Map([...p.memory.names].filter(([k]) => keys.includes(k))), lost: new Map() });
+const looking = (path: string, zoom: number): View => ({ x: map.byPath.get(path)!.at[0], y: map.byPath.get(path)!.at[1], k: zoom * UNIT });
+
+test("a new name needs a little more room than one that is there, and one that takes over from its number more still", () => {
+  const view = looking(HUB, 6), key = `page:${HUB}`, first = picture(view, [1440, 850]), box = first.memory.names.get(key)!.box, other = [...first.memory.names.keys()].find((k) => k !== key)!;
+  const has = (gap: number, memory: NamesMemory | null) => names(view, [1440, 850], { covered: slot(box, gap), memory }).some((n) => n.key === key);
+  expect([has(3, null), has(3, before(first, key)), has(3, before(first, other)), has(5, before(first, other))]).toEqual([true, true, false, true]);
+
+  const whole = wholeMap(map.reach, restingFrame(1440, 850)), all = picture(whole, [1440, 850]), area = all.names.find((n) => "area" in n.of && n.number === undefined && n.form === 0 && n.lines.length === 1)!, id = area.key.slice(5);
+  const small = picture(whole, [390, 796], { frame: restingFrame(1440, 850) }).names.find((n) => n.number !== undefined)!, number = { ...small, key: `number:${id}` };
+  const told = (gap: number, memory: NamesMemory) => names(whole, [1440, 850], { covered: slot(area.box, gap), memory }).filter((n) => n.key.endsWith(`:${id}`)).map((n) => n.key);
+  const had = { ...before(all), names: new Map([[number.key, number]]) };
+  expect([told(4.5, before(all, area.key)), told(4.5, had).includes(area.key), told(12, had)]).toEqual([[area.key], false, [area.key]]);
+});
+
+test("a name stands clear of the large rings where it can", () => {
+  let over = 0, all = 0;
+  looks([1440, 850], (view) => {
+    const at = project(view, restingFrame(1440, 850)), rings = map.pages.filter((p) => p.kind !== "source" && radiusOf(p, at.zoom) >= 4.5).map((p): Box => { const r = radiusOf(p, at.zoom), x = at.x(p.at), y = at.y(p.at); return [x - r, y - r, x + r, y + r]; });
+    for (const n of names(view, [1440, 850])) if (!("page" in n.of)) {
+      all++;
+      if (rings.some((r) => crosses(r, n.box))) over++;
+    }
+  });
+  // Without that it is 0.146 of them.
+  expect(over / all).toBeLessThan(0.13);
+});
+
+test("at most fourteen hits have their title, and close by many pages have theirs", () => {
+  const hits = findOnMap(map, "the").pages, titled = (l: DrawnName[]) => l.filter((n) => "page" in n.of).length;
+  let most = 0, many = 0;
+  looks([1440, 850], (view) => {
+    most = Math.max(most, titled(names(view, [1440, 850], { hits })));
+    many = Math.max(many, titled(names(view, [1440, 850])));
+  });
+  expect(most).toBeLessThanOrEqual(14);
+  expect(most).toBeGreaterThan(6);
+  expect(many).toBeGreaterThan(20);
+});
+
+test("a name that is also a page's title is written once, whoever has it", () => {
+  const { answer } = map, hub = map.byPath.get(HUB)!, by = { name: hub.title, short: undefined, by: "page" as const, ref: HUB, at: [hub.at[0] + 0.12, hub.at[1] + 0.05] as [number, number] };
+  for (const what of ["areas", "places"] as const) {
+    const own = mapModel({ ...answer, [what]: answer[what].map((x) => (x.id === (what === "areas" ? hub.inArea.id : hub.inPlace.id) ? { ...x, ...by } : x)) }), page = own.byPath.get(HUB)!;
+    expect((what === "areas" ? page.inArea : page.inPlace).namesake).toBe(page);
+    let seen = 0;
+    for (const zoom of [0.9, 1.3, 1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6]) for (const chosen of [null, page]) {
+      const same = names({ x: page.at[0], y: page.at[1], k: zoom * UNIT }, [1440, 850], { map: own, chosen }).filter((n) => n.lines.join(" ") === hub.title);
+      seen += same.length;
+      expect({ what, zoom, chosen: chosen !== null, times: same.length > 1 }).toEqual({ what, zoom, chosen: chosen !== null, times: false });
+      if (chosen) expect(same.map((n) => n.key)).toEqual([`page:${HUB}`]);
+    }
+    expect(seen).toBeGreaterThan(7);
+  }
+});
+
+test("where no list explains the numbers an area is told by its name, also one that went away a moment ago", () => {
+  const view = wholeMap(map.reach, restingFrame(1440, 850)), first = picture(view, [1440, 850], { numbers: null }), key = first.names.find((n) => "area" in n.of)!.key;
+  expect(names(view, [1440, 850], { numbers: null, memory: { ...before(first), lost: new Map([[key, view]]) } }).map((n) => n.key)).toContain(key);
+});
+
+test("the line that says where one is has slack too", () => {
+  expect([isClose(2.6, false), isClose(2.6, true), isClose(2.5, true), isClose(2.7, false)]).toEqual([false, true, false, true]);
 });

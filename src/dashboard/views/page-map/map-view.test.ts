@@ -75,6 +75,8 @@ test("the card, the search and the numbers have room of their own at each size",
     expect(l.card.top + l.card.high).toBeLessThanOrEqual(h - 8);
   }
   expect(SIZES.map(([w, h]) => layoutOf(w, h).name)).toEqual(["wide", "below", "below", "phone", "phone", "low", "low", "low", "low"]);
+  // The wider of the low windows has room for three names beside each other.
+  expect(([[844, 341], [667, 326]] as const).map(([w, h]) => numbersRoom(layoutOf(w, h, true), { card: false, searching: false })!.columns)).toEqual([3, 2]);
 });
 
 test("a tap six pixels beside a lone page opens it", () => {
