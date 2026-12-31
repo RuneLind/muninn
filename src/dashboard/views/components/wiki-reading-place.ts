@@ -97,11 +97,19 @@ function letterAt(el: Element, y: number): Range | null {
     if (node.nodeType !== 3) continue;
     range.selectNodeContents(node);
     if (!reaches()) continue;
-    for (let i = 0; i < node.nodeValue!.length; i++) {
-      range.setStart(node, i);
-      range.setEnd(node, i + 1);
-      if (reaches()) return range;
+    // By halves: a code block can be one text of 20,000 letters.
+    let from = 0;
+    let to = node.nodeValue!.length - 1;
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      range.setStart(node, from);
+      range.setEnd(node, mid + 1);
+      if (range.getBoundingClientRect().bottom > y) to = mid;
+      else from = mid + 1;
     }
+    range.setStart(node, from);
+    range.setEnd(node, from + 1);
+    if (reaches()) return range;
   }
   return null;
 }
@@ -114,17 +122,20 @@ function staysPut(el: Element, article: Element): boolean {
   return false;
 }
 
-/** The letters and pictures on the screen from the pane's top and down, a few of them: the other lens may hide the first. */
+/** The letters and pictures on the screen from the pane's top and down: the other lens may hide the first. */
 function partsOnScreen(wrap: HTMLElement, article: Element): Held[] {
   const pane = wrap.getBoundingClientRect();
   const x = pane.left + pane.width / 2;
   const parts: Held[] = [];
-  for (let y = pane.top + 4; y < pane.bottom && parts.length < 12; y += 12) {
+  for (let y = pane.top + 4; y < pane.bottom; y += 12) {
     // Also under a menu or the list of pages, which can lie over the text.
     const el = article.ownerDocument.elementsFromPoint(x, y).find((e) => article.contains(e));
     if (!el || staysPut(el, article)) continue;
     const part = letterAt(el, y) ?? (el.childElementCount || el.textContent?.trim() ? null : el);
-    if (part) parts.push({ part, at: part.getBoundingClientRect().top - pane.top });
+    if (!part) continue;
+    const { top, bottom } = part.getBoundingClientRect();
+    parts.push({ part, at: top - pane.top });
+    y = Math.max(y, bottom - 12);
   }
   return parts;
 }
@@ -154,6 +165,7 @@ export function switchingLens(wrap: HTMLElement, paint: () => void): void {
   const held = parts.find(({ part }) => drawn(part));
   const by = held ? below(held.part) - held.at : 0;
   if (by && performance.now() > goingUntil) wrap.scrollTop += by;
+  // With nothing in common on the screen, the way back still finds the place.
   const keep = held ?? parts[0];
   lastHeld = keep ? { ...keep, article, scroll: wrap.scrollTop } : null;
 }

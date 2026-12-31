@@ -397,20 +397,79 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("when the lens hides what stands at the top, the next text on the screen stays where it is", async ({ browser }) => {
+/** A part only All shows, `lines` tall, and a text after it that both lenses show. Its first line is at the pane's top. */
+const hiddenPart = (p: Page, lines: number) =>
+  p.evaluate((lines) => {
+    const pane = document.getElementById("articleWrap")!;
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("afterend", `<div class="code-ref-group" style="display:block">${"<div>A line reference.</div>".repeat(lines)}</div><div id="next">The text after it.</div>`);
+    pane.scrollTop += document.querySelector(".code-ref-group")!.getBoundingClientRect().top - pane.getBoundingClientRect().top + 2;
+  }, lines);
+
+const press = (p: Page) => p.evaluate(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true })));
+
+for (const lines of [4, 22]) {
+  test(`when the lens hides ${lines} lines at the top, the next text on the screen stays where it is`, async ({ browser }) => {
+    const p = await browser.newPage();
+    await open(p, "plans/path.mdx", 1440, "all");
+    await hiddenPart(p, lines);
+    const next = () => p.locator("#next").evaluate((e) => e.getBoundingClientRect().top - document.getElementById("articleWrap")!.getBoundingClientRect().top);
+    const before = await next();
+    expect(before).toBeLessThan(700);
+    await press(p);
+    await expect(p.locator(".code-ref-group").first()).toBeHidden();
+    expect(Math.abs((await next()) - before)).toBeLessThanOrEqual(1);
+    await p.close();
+  });
+}
+
+test("when the lens hides all that is on the screen, the way back finds the place", async ({ browser }) => {
   const p = await browser.newPage();
   await open(p, "plans/path.mdx", 1440, "all");
-  const moved = await p.evaluate(async () => {
+  await hiddenPart(p, 80);
+  const place = () => p.locator("#articleWrap").evaluate((e) => e.scrollTop);
+  const before = await place();
+  await press(p);
+  await expect(p.locator(".code-ref-group").first()).toBeHidden();
+  await press(p);
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
+  await p.close();
+});
+
+test("a switch of lens in a long code block does not look at every letter", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 1440);
+  const looks = await p.evaluate(() => {
     const pane = document.getElementById("articleWrap")!;
-    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("afterend", `<div class="code-ref-group" style="display:block">${"<div>A line reference.</div>".repeat(4)}</div><div id="next">The text after it.</div>`);
-    const next = document.getElementById("next")!;
-    const below = () => next.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-    pane.scrollTop += below() - 70;
-    const before = below();
+    document.querySelector(".wiki-article > h4")!.insertAdjacentHTML("beforebegin", `<pre id="long">${"a line of forty letters, no more, no less\n".repeat(500)}</pre>`);
+    const pre = document.getElementById("long")!.getBoundingClientRect();
+    pane.scrollTop += pre.top + pre.height * 0.8;
+    let looks = 0;
+    const real = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = function () {
+      looks++;
+      return real.call(this);
+    };
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
-    return [document.querySelector(".code-ref-group")!.getBoundingClientRect().height, Math.abs(Math.round(below() - before))];
+    Range.prototype.getBoundingClientRect = real;
+    return looks;
   });
-  expect(moved).toEqual([0, 0]);
+  expect(looks).toBeGreaterThan(0);
+  expect(looks).toBeLessThan(1500);
+  await p.close();
+});
+
+test("a switch of lens on the way to the top does not stop it there", async ({ browser }) => {
+  const p = await browser.newPage();
+  await open(p, "plans/path.mdx", 1440);
+  const pane = p.locator("#articleWrap");
+  await pane.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect(p.locator(".wiki-bc-cur")).toHaveAttribute("role", "button");
+  await p.evaluate(async () => {
+    document.querySelector<HTMLElement>(".wiki-bc-cur")!.click();
+    await new Promise((done) => setTimeout(done, 120));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+  });
+  await expect.poll(() => pane.evaluate((e) => e.scrollTop)).toBe(0);
   await p.close();
 });
 
