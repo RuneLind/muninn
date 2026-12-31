@@ -70,3 +70,45 @@ test("a wiki that cannot be read is tried once a run, and the next one is read",
   await wait(PAUSE * 4);
   expect(w.reads).toEqual(["old1", "old2", "old1"]);
 });
+
+test("a question about one wiki reads that one only, and puts off what others asked for without dropping it", async () => {
+  const w = world();
+  w.r.asked(["old2"]);
+  await wait(PAUSE * 3);
+  expect(w.reads).toEqual(["old2"]);
+  // `apart` is not among the wikis that a question without a name is about.
+  let apart = 0;
+  const reads: string[] = [];
+  const r = createListRefresher({
+    roots: () => ["a"], readAt: (root) => (root === "apart" ? apart : 1000), failed: () => {},
+    read: async (root) => void (reads.push(root), (apart = 1000)), staleMs: 500, pauseMs: PAUSE, gapMs: 5, now: () => 1000,
+  });
+  r.asked(["apart"]);
+  await wait(PAUSE * 0.6);
+  r.asked();
+  await wait(PAUSE * 0.6);
+  expect([reads, r.busy()]).toEqual([[], true]);
+  await wait(PAUSE * 3);
+  expect([reads, r.busy()]).toEqual([["apart"], false]);
+});
+
+test("a wiki that could not be read is left alone by a question about another", async () => {
+  const w = world({ fails: "old1" });
+  w.r.asked();
+  await wait(PAUSE * 4);
+  w.r.asked(["fresh"]);
+  expect([w.reads, w.r.busy()]).toEqual([["old1", "old2"], false]);
+});
+
+test("what was asked about in an earlier round is not read by a later question about another wiki", async () => {
+  const w = world({ slow: 30 });
+  w.r.asked(["old1"]);
+  await wait(PAUSE + 15);
+  // While old1 is being read, so it is asked about once more and new when the clock runs out.
+  w.r.asked(["old1"]);
+  await wait(PAUSE * 4);
+  Object.assign(w.at, { old1: 0 });
+  w.r.asked(["old2"]);
+  await wait(PAUSE * 4);
+  expect(w.reads).toEqual(["old1", "old2"]);
+});

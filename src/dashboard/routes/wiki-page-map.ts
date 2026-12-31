@@ -11,10 +11,11 @@
  *
  * Reading a wiki again holds up the whole server for more than a second, so
  * both GETs answer from the index as it was last read, however old, and it is
- * read again when the questions have stopped (`src/wiki/list-refresh.ts`). They
- * wait for a reading only when there is no index, or once for each version of
- * the file when the index is older and lacks a page the map has, and never
- * longer than `INDEX_TIMEOUT_MS`.
+ * read again when the questions to the map and to the box that finds pages have
+ * stopped (`src/wiki/list-refresh.ts`). They wait for a reading only when there
+ * is no index, or once for each version of the file when the index was begun
+ * before it and lacks a page the map has, and never longer than
+ * `INDEX_TIMEOUT_MS`.
  *
  * In the `wiki` route group, so a nais pod has none.
  */
@@ -29,10 +30,9 @@ import { loggedError } from "../../observability/logged-error.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
 import { savedVideo } from "../../today/saves.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
-import { createListRefresher, type ListRefresher } from "../../wiki/list-refresh.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
-import { CACHE_TTL_MS, getWikiIndex, lastWikiIndex, readWikiPage, resolveWikiRoot, type WikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex, lastWikiIndex, readWikiPage, resolveWikiRoot, type WikiIndex } from "../../wiki/store.ts";
 import { readFileState } from "../../wiki/work-map/earlier.ts";
 import { osloDay } from "../../wiki/work-map/ids.ts";
 import { firstLines, missesPages, pageMapAnswer, pageOnMap } from "../../wiki/work-map/page-map-answer.ts";
@@ -43,8 +43,10 @@ import { bestSlideOf } from "../../wiki/work-map/theme-pictures.ts";
 import { wikiToolsRegistered } from "../route-groups.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { slidesShown } from "./slides-shown.ts";
+import { createWikiListRefresher, wikiListRefresher } from "./wiki-list-refresher.ts";
 
 const log = getLog("dashboard", "page-map");
+const NOT_ON_MAP = "No page with that path is on the map.";
 
 /** The map as one version of the file has it; null when that cannot be read. */
 interface StoredMap {
@@ -64,7 +66,8 @@ interface KeptAnswer {
 export interface PageMapRouteDeps {
   framesRoot?: string;
   now?: () => number;
-  /** How long the questions must have stopped before a wiki is read again. */
+  /** How long the questions must have stopped before a wiki is read again. With this
+   *  the routes have a clock of their own; without it, the one the find box has too. */
   pauseMs?: number;
   append?: (line: PageMapOpenedLine) => Promise<void>;
   readMapFile?: typeof readFileState;
@@ -83,27 +86,11 @@ export function registerWikiPageMapRoutes(
   const waits = new Map<string, { version: string; done: Promise<void> }>();
   /** The wait for a wiki with no index, until its reading has ended. */
   const firstWaits = new Map<string, Promise<void>>();
-  const refreshers = new Map<string, ListRefresher>();
+  const refresher = pauseMs === undefined ? wikiListRefresher : createWikiListRefresher(pauseMs);
 
   const wikiOf = (wiki: string | undefined) => {
     const { wiki: name, entry, unknownWiki } = resolveWikiRequest(getWikiRegistry(), wiki, undefined, process.env.WIKI_DIR);
     return unknownWiki ? null : { name, root: resolveWikiRoot(entry?.root) };
-  };
-
-  const asked = (root: string) => {
-    let refresher = refreshers.get(root);
-    if (!refresher) {
-      refresher = createListRefresher({
-        roots: () => [root],
-        readAt: (r) => lastWikiIndex(r)?.scannedAt ?? null,
-        read: (r, fresh) => getWikiIndex({ root: r, refresh: fresh }),
-        failed: (r, err) => log.warn("The wiki at {path} could not be read again, and its old list is kept: {error}", { path: r, error: loggedError(err) }),
-        staleMs: CACHE_TTL_MS,
-        pauseMs,
-      });
-      refreshers.set(root, refresher);
-    }
-    refresher.asked();
   };
 
   /** The map of a wiki; null without a file. A file that was read and did not change is not read again. */
@@ -149,7 +136,7 @@ export function registerWikiPageMapRoutes(
     }
     let wait = waits.get(root);
     if (wait?.version !== version) {
-      if (last.scannedAt >= mtimeMs || !missesPages(map, last)) return last;
+      if ((last.startedAt ?? last.scannedAt) >= mtimeMs || !missesPages(map, last)) return last;
       wait = { version, done: readAndWait(root, true) };
       waits.set(root, wait);
     }
@@ -164,7 +151,7 @@ export function registerWikiPageMapRoutes(
     const file = await readMap(wiki.root);
     if (!file) return c.json({ error: "This wiki has no map." }, 404);
     if (!file.map) return c.json({ error: "The map of this wiki cannot be read." }, 503);
-    asked(wiki.root);
+    refresher.asked([wiki.root]);
     const index = await indexFor(wiki.root, file, file.map);
     if (!index) return c.json({ error: "The pages of this wiki cannot be read." }, 503);
     return { ...wiki, map: file.map, version: file.version, index };
@@ -198,13 +185,15 @@ export function registerWikiPageMapRoutes(
     if (got instanceof Response) return got;
     const { name, root, map, index } = got;
     const page = pageOnMap(map, index, relPath);
-    if (!page) return c.json({ error: "No page with that path is on the map." }, 404);
+    if (!page) return c.json({ error: NOT_ON_MAP }, 404);
     const video = slidesShown(c, tools) ? savedVideo(page.url ?? "") : null;
     const [text, slide] = await Promise.all([
       readWikiPage(index, page),
       video && bestSlideOf(video, framesRoot).catch((err) => void log.warn("The picture for a page on the map of {wiki} could not be picked: {error}", { wiki: name, error: loggedError(err) })),
     ]);
-    const card: PageMapCard = { path: page.relPath, first: firstLines(text ?? ""), ...(slide ? { picture: slide.picture } : {}) };
+    // The list can be older than the page's end.
+    if (text === null) return c.json({ error: NOT_ON_MAP }, 404);
+    const card: PageMapCard = { path: page.relPath, first: firstLines(text), ...(slide ? { picture: slide.picture } : {}) };
     return c.json(card);
   });
 

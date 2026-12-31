@@ -1130,6 +1130,9 @@ export interface WikiIndex {
   /** Resolve a relPath (as stored in the graph's keys/values) back to its page. */
   resolveRelPath: (relPath: string) => WikiPageMeta | undefined;
   scannedAt: number;
+  /** When the reading of the disk began (`scannedAt` is when it ended): a file saved
+   *  after this may be missing. `getWikiIndex` always sets it. */
+  startedAt?: number;
   root: string;
   /**
    * Parsed `.wiki-reader.json` (per-wiki type ontology) for this root, or null
@@ -4690,6 +4693,7 @@ async function buildAndCache(root: string): Promise<WikiIndex | null> {
   const started = Date.now();
   buildsStarted++;
   const index = await buildImpl(root);
+  index.startedAt = started;
   caches.set(root, index);
   if (index.readerConfig) servedConfigs.set(root, index.readerConfig);
   else servedConfigs.delete(root);
