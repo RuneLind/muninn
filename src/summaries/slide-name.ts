@@ -34,15 +34,17 @@ const WORD = /\p{L}[\p{L}\p{M}'’‘ʼ´`′‛]*/gu;
 const wordsIn = (text: string) => (text.match(WORD) ?? []).map((word) => [fold(word).text, fold(word.replace(/['’‘ʼ´`′‛].*/u, "")).text] as const);
 const count = (text: string, sign: RegExp) => text.match(sign)?.length ?? 0;
 
-/** A small first letter in a word of prose: not in «iPhone», «main.ts» or «snake_case». */
-const SMALL_FIRST = /^\p{Ll}(?=[^\s\p{Lu}\d_./()]*(?:\s|$))/u;
+/** A small first letter in a word of prose: not in «iPhone», «main.ts», «snake_case», «gpt-4» or «call()». */
+const SMALL_FIRST = /^\p{Ll}(?=[^\s\p{Lu}\d_.()]*(?:\s|$))/u;
 
-/** A slide's description as its name: with a capital first, and cut after a word when it is long. */
+/** A slide's description as its name: with a capital first, and cut when it is long, after a word where that leaves half of it. */
 export function describedName(about: string): string {
   const text = about.replace(SMALL_FIRST, (letter) => letter.toUpperCase());
   if (text.length <= MAX_NAME) return text;
   const cut = text.slice(0, MAX_NAME - 1);
-  return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : undefined).replace(/[\s,;:.–—-]+$/, "")}…`;
+  const word = cut.lastIndexOf(" ");
+  // Half a sign, such as the first part of an emoji, goes too.
+  return `${cut.slice(0, word >= MAX_NAME / 2 ? word : undefined).replace(/(?:[\s,;:.–—-]+|[\uD800-\uDBFF])$/, "")}…`;
 }
 
 /** The words of a saved document, each as {@link slideName} looks it up. */

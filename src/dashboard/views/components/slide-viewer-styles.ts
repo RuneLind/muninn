@@ -67,7 +67,7 @@ export function slideViewerStyles(): string {
       .sv-more { grid-row: 3; }
       .sv-go { grid-area: 2 / 1; }
       .slide-viewer[data-rest="waiting"] .sv-thumbs { visibility: hidden; }
-      /* Two lines: a name that comes moves nothing. */
+      /* Two lines: a name that comes moves nothing, unless it is one of the few that need three. */
       .sv-time h3 { min-height: 2.7em; }
       .sv-btn { min-height: 44px; }
     }

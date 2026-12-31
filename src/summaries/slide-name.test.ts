@@ -24,6 +24,9 @@ describe("a description as a name", () => {
     ["crane.ts with its loop", "crane.ts with its loop"],
     ["load_crane and its test", "load_crane and its test"],
     ["$40 for each crane", "$40 for each crane"],
+    ["before/after cranes", "Before/after cranes"],
+    ["crane-2 at night", "crane-2 at night"],
+    ["crane(rope) and its test", "crane(rope) and its test"],
     ["cranes", "Cranes"],
     ["", ""],
   ])("%p is %p", (about, name) => expect(describedName(about)).toBe(name));
@@ -31,10 +34,14 @@ describe("a description as a name", () => {
   test("a long one is cut after a word, within a hundred characters", () => {
     const long = (n: number) => `Crane ${"x".repeat(n - 6)}`;
     expect(describedName(long(100))).toBe(long(100));
-    expect(describedName(`${long(99)} winch`)).toBe("Crane…");
+    expect(describedName(`${long(99)} winch`)).toBe(`${long(99)}…`);
     expect(describedName(`${long(98)} winch`)).toBe(`${long(98)}…`);
     expect(describedName(`${long(97)}, winch`)).toBe(`${long(97)}…`);
     expect(describedName("X".repeat(120))).toBe(`${"X".repeat(99)}…`);
+    // A name of one word says nothing, so a long word near the start is cut itself, and never inside a sign.
+    expect(describedName(`Crane ${"x".repeat(43)} ${"y".repeat(80)}`)).toBe(`Crane ${"x".repeat(43)} ${"y".repeat(49)}…`);
+    expect(describedName(`Crane ${"x".repeat(44)} ${"y".repeat(80)}`)).toBe(`Crane ${"x".repeat(44)}…`);
+    expect(describedName(`${"X".repeat(98)}🚢 and more`)).toBe(`${"X".repeat(98)}…`);
   });
 });
 
