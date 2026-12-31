@@ -300,29 +300,37 @@ test("another width: deep in a stream one stays in it, also in the last", async 
   }
 });
 
-for (const folded of [true, false]) {
-  test(`from narrow to wide: the stream that fills the window is in it afterwards, wherever one is, folds ${folded ? "closed" : "open"}`, async ({ page }) => {
-    const high = 400;
+for (const [from, to, search, open_] of [[700, 1300, "", false], [700, 1300, "", true], [1300, 700, "?zoom=six", false], [1300, 700, "?zoom=six", true], [908, 907, "?zoom=six", false], [907, 908, "?zoom=six", false]] as const) {
+  test(`from ${from} to ${to} px${search && ", six weeks"}: the stream that fills the window is at its top afterwards, wherever one is, folds ${open_ ? "open" : "closed"}`, async ({ page }) => {
+    const high = 400, TOP = 60;
     await page.setViewportSize({ width: 700, height: high });
-    await open(page);
-    if (!folded) for (const s of await page.locator(".rv-others summary").all()) await s.evaluate((e) => (e as HTMLElement).click());
-    const [from, to] = await page.evaluate(() => { const r = document.getElementById("rvFig")!.getBoundingClientRect(); return [scrollY + r.top + 80, document.documentElement.scrollHeight - innerHeight] as const; });
-    let looked = 0;
-    for (let i = 0; i < 14; i++) {
-      await widen(page, 700, high);
-      await page.evaluate((y) => scrollTo(0, y), from + ((to - from) * i) / 13);
+    await open(page, search);
+    if (open_) for (const s of await page.locator(".rv-others summary").all()) await s.evaluate((e) => (e as HTMLElement).click());
+    await widen(page, from, high);
+    /** Each stream's button, and what its lines take up: in the wide picture the bed, which is a little lower than the stream. */
+    const streams = () => page.evaluate(() => ({
+      y: Math.round(scrollY), end: document.documentElement.scrollHeight - innerHeight,
+      list: [...document.querySelectorAll<HTMLElement>("#rvFig [data-lane]")].map((e) => { const r = (e.closest("section") ?? document.querySelector(`[data-bed="${e.dataset.lane}"]`)!).getBoundingClientRect(), b = e.getBoundingClientRect(); return { key: e.dataset.lane!, top: r.top, bottom: r.bottom, button: b.top, buttonEnd: b.bottom }; }),
+    }));
+    // From where the top of the picture has left the window: before that nothing moves.
+    const start = (await streams()).list[0]!.top + (await streams()).y - TOP + 40, end = (await streams()).end;
+    let deep = 0;
+    for (let i = 0; i < 12; i++) {
+      await widen(page, from, high);
+      await page.evaluate((y) => scrollTo(0, y), start + ((end - start) * i) / 11);
       await page.waitForTimeout(60);
-      const seen = await page.evaluate(() => [...document.querySelectorAll("#rvFig section")].map((e) => { const r = e.getBoundingClientRect(); return { key: e.querySelector<HTMLElement>("[data-lane]")!.dataset.lane!, px: Math.min(r.bottom, innerHeight) - Math.max(r.top, 60) }; }).sort((a, b) => b.px - a.px));
+      const seen = (await streams()).list.map((s) => ({ ...s, px: Math.min(s.bottom, high) - Math.max(s.top, TOP) })).sort((a, b) => b.px - a.px), most = seen[0]!;
       // Two streams that share the window: either will do.
-      if (seen[0]!.px - seen[1]!.px < 80) continue;
-      looked++;
-      await widen(page, 1300, high);
-      const { top, bottom } = await page.locator(`[data-lane="${seen[0]!.key}"]`).evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
-      const what = `${seen[0]!.key} at place ${i}`;
-      expect(top, what).toBeGreaterThanOrEqual(0);
-      expect(bottom, what).toBeLessThanOrEqual(high);
+      if (most.px - seen[1]!.px < 80) continue;
+      await widen(page, to, high);
+      const now = await streams(), then = now.list.find((s) => s.key === most.key)!, what = `${most.key} at place ${i}: ${JSON.stringify({ most, then, y: now.y, end: now.end })}`;
+      expect(then.buttonEnd > 0 && then.button < high, `${what}: its button or its beginning is there`).toBe(true);
+      if (Math.abs(then.button - most.button) < 3) continue;
+      deep++;
+      // The bed begins up to 60 px under the top of its stream, where the names at its side need the room.
+      if (now.y < now.end - 1 && now.y > 0) { expect(then.top, what).toBeGreaterThanOrEqual(TOP - 2); expect(then.top, what).toBeLessThanOrEqual(TOP + (to < 908 ? 2 : 60)); }
     }
-    expect(looked).toBeGreaterThan(8);
+    expect(deep).toBeGreaterThan(0);
   });
 }
 
@@ -488,62 +496,172 @@ test("a mouse after the keys: the card goes when the page scrolls away under it"
   const was = (await page.locator(".rv-card h3").textContent())!, card = page.locator(".rv-card", { hasText: was });
   await page.mouse.wheel(0, 220);
   await expect(card).toHaveCount(0);
-  // And so does one that the keys opened.
-  await page.mouse.move(2, 300);
-  await page.locator("#rvFind").focus();
-  while (!(await page.evaluate(() => document.activeElement!.matches(".rv-p")))) await page.keyboard.press("Tab");
-  await expect(page.locator(".rv-card")).toHaveCount(1);
-  await page.mouse.wheel(0, -120);
-  await expect(page.locator(".rv-card")).toHaveCount(0);
 });
 
-test("a key that scrolls takes the card away, and the arrows, which scroll to a plan, leave its own", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 500 });
-  await open(page);
-  await page.mouse.move(2, 300);
-  await page.locator("#rvFind").focus();
-  while (!(await page.evaluate(() => document.activeElement!.matches(".rv-p")))) await page.keyboard.press("Tab");
-  const card = page.locator(".rv-card"), title = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.p!).then((slug) => PLANS.find((p) => p.slug === slug)!.title);
-  const y = () => page.evaluate(() => scrollY);
-  for (const key of ["End", "Home", "End"]) {
-    const before = await y();
-    await page.keyboard.press(key);
-    await expect.poll(y).not.toBe(before);
-    await expect(card.locator("h3")).toHaveText(await title());
-    await page.waitForTimeout(60);
-    await expect(card).toHaveCount(1);
-  }
-  const before = await y();
-  await page.keyboard.press("PageUp");
-  await expect.poll(y).not.toBe(before);
-  await expect(card).toHaveCount(0);
+/** The plan with the focus, how far its line is from the top of the window, and the plan of the card with the card's place. */
+const cardNow = async (page: Page) => {
   await atRest(page);
-  // Back to the plan that has the focus all the time.
-  await page.keyboard.press("End");
-  await expect.poll(y).toBe(before);
-  await expect(card.locator("h3")).toHaveText(await title());
-});
-
-test("a card that went with a scroll does not come back at another width", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 500 });
-  await open(page);
-  await page.mouse.move(2, 300);
+  await page.waitForTimeout(40);
+  const now = await page.evaluate(() => {
+    const line = document.activeElement?.closest<HTMLElement>(".rv-p"), card = document.querySelector(".rv-card"), r = line?.querySelector(".rv-hit")?.getBoundingClientRect();
+    return { focus: line?.dataset.p ?? null, y: r ? Math.round(r.top + r.height / 2) : null, title: card?.querySelector("h3")!.textContent ?? null, at: card ? Math.round(card.getBoundingClientRect().top) : null, cards: document.querySelectorAll(".rv-card").length };
+  });
+  return { ...now, own: now.title !== null && now.title === PLANS.find((p) => p.slug === now.focus)?.title };
+};
+async function tabToPlans(page: Page): Promise<void> {
   await page.locator("#rvFind").focus();
   while (!(await page.evaluate(() => document.activeElement!.matches(".rv-p")))) await page.keyboard.press("Tab");
-  const card = page.locator(".rv-card"), slug = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.p ?? null);
-  await page.keyboard.press("End");
-  await expect(card).toHaveCount(1);
-  const at = await slug();
+}
+
+test("the plan one went to with a key has its card, and has it as long as its line is in the window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await open(page);
+  await page.mouse.move(2, 300);
+  const press = async (...keys: string[]) => { for (const k of keys) await page.keyboard.press(k); return cardNow(page); };
+  const has = (n: Awaited<ReturnType<typeof cardNow>>, what: string) => { expect(n, what).toMatchObject({ own: true, cards: 1 }); expect(n.y, what).toBeGreaterThan(0); expect(n.y, what).toBeLessThan(400); expect(n.at, what).toBeGreaterThanOrEqual(0); expect(n.at, what).toBeLessThan(400); return n; };
+  const none = (n: Awaited<ReturnType<typeof cardNow>>, what: string) => { expect(n, `${what}, with the line at ${n.y}`).toMatchObject({ title: null, cards: 0 }); return n; };
+  await tabToPlans(page);
+  has(await cardNow(page), "Tab");
+  has(await press("ArrowDown"), "an arrow to another plan");
+  const last = has(await press("End"), "End").focus;
+  none(await press("PageUp"), "PageUp takes the line out of the window");
+  expect(has(await press("ArrowRight"), "an arrow where no plan is further on").focus).toBe(last);
+  none(await press("PageUp"), "PageUp again");
+  expect(has(await press("End"), "End where one is already").focus).toBe(last);
+  const first = has(await press("Home"), "Home").focus;
+  none(await press("PageDown"), "PageDown");
+  expect(has(await press("ArrowLeft"), "an arrow back from the first").focus).toBe(first);
+  // Two keys at once, the second while the page glides after the first.
+  expect(has(await press("PageDown", "End"), "a key while the page glides").focus).toBe(last);
+  has(await press("ArrowUp", "ArrowUp", "ArrowLeft", "ArrowUp"), "keys one after the other");
+  // A scroll that leaves the line in the window takes the card along; a longer one takes it away; back again it is there.
+  const before = has(await press("End"), "End");
+  await page.mouse.wheel(0, -60);
+  const moved = has(await cardNow(page), "a small scroll");
+  expect(moved.y! - before.y!).toBe(60);
+  expect(moved.at).not.toBe(before.at);
   await page.mouse.wheel(0, -2000);
-  await expect(card).toHaveCount(0);
-  await atRest(page);
+  none(await cardNow(page), "a long scroll");
+  await page.mouse.wheel(0, 4000);
+  expect(has(await cardNow(page), "and back").focus).toBe(last);
+  // Put away, it does not come with a scroll, but with a key.
+  none(await press("Escape"), "Escape");
+  await page.mouse.wheel(0, -40);
+  none(await cardNow(page), "a scroll after Escape");
+  has(await press("ArrowUp"), "a key after Escape");
+  // Shift and Tab leave the plans.
+  none(await press("Shift+Tab"), "the focus goes");
+  await page.mouse.wheel(0, -40);
+  none(await cardNow(page), "a scroll after the focus went");
+});
+
+test("a card does not come with a focus that no key moved: another width, or a press of the mouse", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await page.mouse.move(2, 300);
+  await tabToPlans(page);
+  await page.evaluate((y) => scrollBy(0, y! - 250), (await cardNow(page)).y);
+  const at = (await cardNow(page)).focus;
+  expect(await cardNow(page)).toMatchObject({ own: true, cards: 1 });
   await widen(page, 1200, 500);
-  await page.waitForTimeout(100);
-  expect(await slug()).toBe(at);
-  await expect(card).toHaveCount(0);
-  // The next key brings it.
+  const narrower = await cardNow(page);
+  expect(narrower).toMatchObject({ focus: at, title: null });
+  expect(Math.abs(narrower.y! - 250), "the line is still in the window").toBeLessThan(150);
+  await page.evaluate(() => scrollBy(0, -30));
+  expect(await cardNow(page)).toMatchObject({ focus: at, title: null });
   await page.keyboard.press("ArrowUp");
-  await expect(card).toHaveCount(1);
+  expect(await cardNow(page)).toMatchObject({ own: true, cards: 1 });
+  // A press on another line gives it the focus. Let go somewhere else, so it is no click.
+  await page.keyboard.press("Home");
+  const home = (await cardNow(page)).focus;
+  const spot = await page.evaluate((not) => {
+    for (const g of document.querySelectorAll<HTMLElement>("a.rv-p")) {
+      const r = g.querySelector(".rv-hit")!.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (g.dataset.p !== not && y > 60 && y < innerHeight - 60 && document.elementFromPoint(x, y)?.closest("a.rv-p") === g) return { x, y, slug: g.dataset.p! };
+    }
+    return null;
+  }, home);
+  await page.mouse.move(spot!.x, spot!.y);
+  await page.mouse.down();
+  // The press puts the mouse's card away, and the focus it gives brings none.
+  const down = await cardNow(page);
+  expect(down.focus).toBe(spot!.slug);
+  expect(down.title).toBeNull();
+  await page.mouse.move(2, 300);
+  await page.mouse.up();
+  const pressed = await cardNow(page);
+  expect(pressed.focus).not.toBeNull();
+  expect(pressed.title).toBeNull();
+  await page.keyboard.press("ArrowRight");
+  const next = await cardNow(page);
+  expect(next).toMatchObject({ own: true, cards: 1 });
+  expect(next.focus).not.toBe(pressed.focus);
+});
+
+test("a mouse that rests while the picture moves from under it leaves the keys' card alone", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await tabToPlans(page);
+  await page.keyboard.press("Home");
+  const rest = [640, 100] as const, inPicture = () => page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest("#rvFig")), rest);
+  /** Puts the top of the picture at a height in the window. */
+  const topAt = (y: number) => page.evaluate((y) => scrollBy(0, document.querySelector("#rvFig")!.getBoundingClientRect().top - y), y);
+  await topAt(80);
+  await page.mouse.move(...rest);
+  expect(await inPicture()).toBe(true);
+  expect(await cardNow(page)).toMatchObject({ own: true, cards: 1 });
+  await topAt(120);
+  await atRest(page);
+  expect(await inPicture()).toBe(false);
+  // As below: the browser tells of it by itself, some time after.
+  await page.mouse.move(...rest);
+  expect(await cardNow(page)).toMatchObject({ own: true, cards: 1 });
+});
+
+for (const key of ["Tab", "ArrowDown"]) {
+  test(`one who comes back to the window has the focus and no card: ${key}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await open(page);
+    await page.mouse.move(2, 300);
+    await tabToPlans(page);
+    if (key !== "Tab") await page.keyboard.press(key);
+    const was = await cardNow(page);
+    expect(was).toMatchObject({ own: true, cards: 1 });
+    // What a browser does when another window comes to the front, and when this one comes back.
+    await page.evaluate(() => { const e = document.activeElement as HTMLElement; e.blur(); window.dispatchEvent(new Event("blur")); (window as unknown as { was: HTMLElement }).was = e; });
+    expect((await cardNow(page)).title).toBeNull();
+    await page.evaluate(() => { window.dispatchEvent(new Event("focus")); (window as unknown as { was: HTMLElement }).was.focus(); });
+    expect(await cardNow(page)).toMatchObject({ focus: was.focus, title: null });
+    await page.keyboard.press("ArrowDown");
+    expect(await cardNow(page)).toMatchObject({ own: true, cards: 1 });
+  });
+}
+
+test("a mouse that rests in the picture leaves the keys' card alone, until it moves", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  const names = (await page.locator(".rv-name").first().boundingBox())!, rest = [names.x + 40, 260] as const;
+  await tabToPlans(page);
+  let onName = 0;
+  for (const key of ["End", "Home", "End", "ArrowUp"]) {
+    await page.keyboard.press(key);
+    await atRest(page);
+    // What a browser does by itself some time after a scroll: it tells of a move to where the mouse was.
+    await page.mouse.move(...rest);
+    onName += await page.evaluate(([x, y]) => Number(document.elementFromPoint(x, y)?.closest(".rv-name") !== null), rest);
+    expect(await cardNow(page), key).toMatchObject({ own: true, cards: 1 });
+  }
+  expect(onName).toBeGreaterThan(1);
+  const name = page.locator(".rv-name").filter({ visible: true }), n = await name.evaluateAll((els) => els.findIndex((e) => { const r = e.getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight - 60; }));
+  await name.nth(n).hover();
+  const slug = await name.nth(n).getAttribute("data-p");
+  expect((await cardNow(page)).title).toBe(PLANS.find((p) => p.slug === slug)!.title);
+  const on = (await name.nth(n).boundingBox())!;
+  await page.mouse.move(names.x - 8, on.y - 30);
+  await expect(page.locator(".rv-card")).toHaveCount(await page.evaluate(([x, y]) => Number(document.elementFromPoint(x!, y!)?.closest("a.rv-p, .rv-name") !== null), [names.x - 8, on.y - 30]));
+  await name.nth(n).hover();
+  await page.mouse.wheel(0, -200);
+  await expect(page.locator(".rv-card", { hasText: PLANS.find((p) => p.slug === slug)!.title })).toHaveCount(0);
 });
 
 test.describe("a finger on a wide window", () => {
