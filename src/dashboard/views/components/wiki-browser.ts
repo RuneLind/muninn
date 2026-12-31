@@ -141,7 +141,7 @@ import {
 } from "./wiki-lens.ts";
 import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
 import { placePageSlides } from "./wiki-page-slides.ts";
-import { documentCameBack, keepingText, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
+import { documentCameBack, keepingText, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, switchingLens, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -1744,11 +1744,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
         barHost: document.getElementById("wikiBreadcrumb"),
-        keepPlace: (paint) => {
-          const wrap = document.getElementById("articleWrap")!;
-          if (wrap.scrollTop > 0) keepingText(wrap, paint);
-          else paint();
-        },
+        keepPlace: (paint) => switchingLens(document.getElementById("articleWrap")!, paint),
         onApply: (lens, had) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens, had),
         keptStatusRows: keptLens ? inPlace?.statusRows : keptByPlace(place, currentRelPath, currentPageHash)?.statusRows,
         initial: resolveLens({

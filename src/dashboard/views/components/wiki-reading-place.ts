@@ -121,6 +121,25 @@ export function keepingText(wrap: HTMLElement, paint: () => void): void {
   if (by && performance.now() > goingUntil) wrap.scrollTop += by;
 }
 
+/** Where the last {@link switchingLens} began and ended. */
+let lastSwitch: { article: Element | null; from: PaneAt; to: PaneAt } | null = null;
+interface PaneAt { top: number; height: number }
+
+/** Run `paint`, which shows the page in another lens, and keep the text in place.
+ *  A reader who switches straight back is where they began, also when the part they
+ *  read was hidden on the way. */
+export function switchingLens(wrap: HTMLElement, paint: () => void): void {
+  const at = (): PaneAt => ({ top: wrap.scrollTop, height: wrap.scrollHeight });
+  const same = (a: PaneAt, b: PaneAt) => a.top === b.top && a.height === b.height;
+  const article = articleIn(wrap);
+  const from = at();
+  const back = lastSwitch?.article === article && same(lastSwitch.to, from) ? lastSwitch.from : null;
+  if (from.top > 0) keepingText(wrap, paint);
+  else paint();
+  if (back && wrap.scrollHeight === back.height) wrap.scrollTop = back.top;
+  lastSwitch = { article, from, to: at() };
+}
+
 /** The place on the page shown in `wrap`; null when it shows no article
  *  (an explainer, an Ask answer, the start page). */
 export function snapshotReadingPlace(wrap: Element, relPath: string, hash: string | null): ReadingPlace | null {

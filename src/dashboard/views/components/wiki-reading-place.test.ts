@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
   keepingText,
+  switchingLens,
   keptByPlace,
   READING_PLACE_KEY,
   readingPlaceIn,
@@ -127,6 +128,55 @@ describe("keepingText over a switch of lens, where every part changes size", () 
     from.put(none);
     keepingText(from.wrap, () => from.put({ article: [-900, 2000], a: [-900, 2000] }));
     expect(from.written).toEqual([]);
+  });
+});
+
+describe("switchingLens", () => {
+  /** A pane at `top` whose lens hides the part being read: the switch leaves it at 400 and 3000 high, the way back at 900. */
+  function pane2(top: number) {
+    const wrap = pane([]);
+    wrap.ownerDocument.body.append(wrap);
+    const size = { top, height: 5000 };
+    Object.defineProperty(wrap, "scrollTop", { get: () => size.top, set: (v: number) => (size.top = v), configurable: true });
+    Object.defineProperty(wrap, "scrollHeight", { get: () => size.height });
+    const to = (t: number, h: number) => switchingLens(wrap, () => { size.top = t; size.height = h; });
+    return { wrap, size, to };
+  }
+
+  test("a switch and back, with no scroll between, ends where it began", () => {
+    const { size, to } = pane2(1500);
+    to(400, 3000);
+    expect(size.top).toBe(400);
+    to(900, 5000);
+    expect(size.top).toBe(1500);
+    to(900, 3000);
+    expect(size.top).toBe(400);
+  });
+
+  test("a reader who scrolled, or a page that changed its height, is not taken back", () => {
+    const scrolled = pane2(1500);
+    scrolled.to(400, 3000);
+    scrolled.size.top = 700;
+    scrolled.to(900, 5000);
+    expect(scrolled.size.top).toBe(900);
+    const opened = pane2(1500);
+    opened.to(400, 3000);
+    opened.to(900, 5600);
+    expect(opened.size.top).toBe(900);
+    const before = pane2(1500);
+    before.to(400, 3000);
+    before.size.height = 3200;
+    before.to(900, 5000);
+    expect(before.size.top).toBe(900);
+  });
+
+  test("nor is one on another page", () => {
+    const first = pane2(1500);
+    first.to(400, 3000);
+    const second = pane2(400);
+    second.size.height = 3000;
+    second.to(900, 5000);
+    expect(second.size.top).toBe(900);
   });
 });
 

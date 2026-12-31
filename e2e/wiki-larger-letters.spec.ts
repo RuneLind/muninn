@@ -351,7 +351,7 @@ test("a switch of lens keeps the text you read where it is on the screen", async
       }
       return top();
     }, { within, words, to });
-  // The lines break elsewhere, so a word can end up one line off. Deep in a paragraph, a list item, a table in a fold and a heading.
+  // The lines break elsewhere, so a word can end up one line off; straight back is where it was. Deep in a paragraph, a list item, a table in a fold and a heading.
   const texts = [[".wiki-article", "The stage follows the river"], [".wiki-article > ul", "The stage follows the river"], [".wiki-article details.fold .table-box", "Stage 2"], [".wiki-article > h4", "The three stages"]] as const;
   for (const width of [1440, 390]) {
     await open(p, "plans/path.mdx", width);
@@ -362,7 +362,7 @@ test("a switch of lens keeps the text you read where it is on the screen", async
         await p.keyboard.press("v");
         await expect(p.locator(`.wiki-article.lens-${lens}`)).toHaveCount(1);
         await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-        expect(Math.abs((await place(within, words, null)) - before), `${within} ${width} ${lens}`).toBeLessThanOrEqual(32);
+        expect(Math.abs((await place(within, words, null)) - before), `${within} ${width} ${lens}`).toBeLessThanOrEqual(lens === "all" ? 32 : 1);
       }
     }
   }
