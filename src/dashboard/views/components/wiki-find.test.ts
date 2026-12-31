@@ -138,6 +138,7 @@ describe("the file name", () => {
   test("a page is found by any part of its file name, typed with its hyphens or without", () => {
     const pages = [pg("plans/2026-10-01-harbour-team-rollout.mdx", { title: "Everyone gets it" }), pg("plans/other.mdx", { title: "Other" })];
     for (const q of ["team-rollout", "rollout", "rollout team", "ROLLOUT"]) expect([q, order(pages, q)]).toEqual([q, [pages[0]!.relPath]]);
+    expect(order([pg("a/Om-Kjøring.mdx", { title: "X" })], "kjoring")).toEqual(["a/Om-Kjøring.mdx"]);
   });
 
   test("a number in the name is found as a word of its own, whole, and never in the date", () => {
@@ -146,6 +147,9 @@ describe("the file name", () => {
     for (const q of ["2", "#2", "10", "2026", "#4"]) expect([q, order([page], q)]).toEqual([q, []]);
     // Like the rest of the name: a tag's weight, below a number in the title.
     expect(order([page, pg("b.mdx", { title: "Round 22" })], "22")).toEqual(["b.mdx", page.relPath]);
+    const score = (p: WikiListing, q: string) => rankFind([p], q, { now: NOW }).rows[0]!.score;
+    expect(score(page, "22")).toBe(score(page, "audit") - find.FIND_WEIGHTS.title + find.FIND_WEIGHTS.tag);
+    expect(order([pg("22/x.mdx", { title: "X" })], "22")).toEqual([]);
   });
 
   test("its date, its ending and its folders are not part of the name", () => {
