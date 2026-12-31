@@ -2146,6 +2146,16 @@ test.describe("in the find box", () => {
     }
   });
 
+  test("Enter on the search of the texts among the slides opens it, also when the names have failed in All", async ({ page }) => {
+    await page.route("**/api/wiki/find-names?*", (r) => (new URL(r.request().url()).searchParams.get("q") ? r.fulfill({ status: 500, body: "" }) : r.continue()));
+    await find(page, "/traces", "zqzq");
+    await expect(page.locator(".wiki-find-names")).toContainText("Muninn does not answer.");
+    await tab(page, "slides").click();
+    await expect(page.locator("#wikiFindSlides")).toContainText("No slide says that.");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${BASE}/search?q=zqzq`);
+  });
+
   test("letters of a composition take an Enter back that waits for the slides", async ({ page }) => {
     const go = await held(page, SEARCH);
     await find(page, "/traces", "");

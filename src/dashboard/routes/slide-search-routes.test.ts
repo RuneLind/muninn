@@ -183,6 +183,12 @@ test("the find box gets the page about the video and the words around the line, 
   expect(hits.map((h) => [h.title, h.page])).toEqual([["Video from Vimeo", undefined], ["Cranes of the north", page]]);
   expect(hits[0]!.around).toBe("A crane");
   expect(hits[1]!.around!.length).toBeLessThanOrEqual(262);
+  expect(hits[1]!.around).toContain("word59 crane word0 ");
+});
+
+test("a line that itself starts or ends with the sign for a cut is found as it stands", async () => {
+  const ask = setupLines({ [`youtube/${id(1)}`]: { 5: ["b".repeat(300), "…crane and so on…", "after"] } });
+  expect((await ask({ q: "crane", for: "box" })).hits[0]!.around).toBe(`…${"b".repeat(37)} · …crane and so on… · after`);
 });
 
 test("the words around the line start a little before it, and say where they are cut", async () => {

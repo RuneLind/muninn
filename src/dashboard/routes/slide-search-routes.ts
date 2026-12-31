@@ -33,7 +33,9 @@ export interface SlideSearchRouteOptions {
 
 /** The words on the slide from a little before the line that answers: a word alone says little about a slide. */
 function wordsAround(lines: readonly SlideLine[], line: string): string {
-  const all = lines.map(([text]) => text).join(" · "), start = Math.max(all.indexOf(line) - AROUND_BEFORE, 0);
+  const all = lines.map(([text]) => text).join(" · ");
+  // A long line comes cut, with a sign for it at each end.
+  const at = all.includes(line) ? all.indexOf(line) : all.indexOf(line.replace(/^…|…$/g, "")), start = Math.max(at - AROUND_BEFORE, 0);
   return `${start ? "…" : ""}${all.slice(start, start + AROUND)}${start + AROUND < all.length ? "…" : ""}`;
 }
 

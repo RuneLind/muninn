@@ -1064,6 +1064,14 @@ describe("the slides", () => {
     expect(findFurther(own, "crane", true).map((p) => p.href)).toEqual(["/search/slides?q=crane", "/search?q=crane"]);
   });
 
+  test("Norwegian letters are marked however they are typed, and a word far into the text is in the row", async () => {
+    const { drawnSlides, findSideHtml, findSlidesHtml, slideWords } = await import("./wiki-find-view.ts");
+    const slides = drawnSlides(answer([hit(1, { line: `${"x ".repeat(80)}Ærlig båt på øya` })]), "k"), done = { key: "k", status: "done" as const, slides, videos: 1 };
+    for (const [query, marked] of [["ÆRLIG øya", ["Ærlig", "øya"]], ["båt", ["båt"]], ["bat type:plan", ["båt"]], ["OYA", ["øya"]]] as const) {
+      for (const html of [findSlidesHtml(done, "slides", query, 0, 0), findSideHtml({ slide: slides[0]!, words: slideWords(query) })]) expect([...html.matchAll(/<mark>(.*?)<\/mark>/g)].map((m) => m[1]!), query).toEqual([...marked]);
+    }
+  });
+
   test("while they are looked for, without an answer and with none: said in their own tab, and All has no heading over nothing", async () => {
     const { findSlidesHtml } = await import("./wiki-find-view.ts");
     const none = { key: "crane", status: "done" as const, slides: [], videos: 0 };

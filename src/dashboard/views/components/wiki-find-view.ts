@@ -9,7 +9,7 @@ import { frameWords } from "./wiki-frame-words.ts";
 import { articleUrl, displayTitleOf } from "./wiki-filter.ts";
 import { clock, slideAddress } from "./slide-picture.ts";
 import type { SlideSearchAnswer } from "./slide-search-answer.ts";
-import { FIND_SLIDES_IN_ALL, FIND_TABS, SLIDE_PARAM, findPiece, slideSearchHref, inFindTab, findSays, freeText, hasFindFilters, hasSlides, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type DrawnSlide, type FindLast, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
+import { FIND_SLIDES_IN_ALL, FIND_TABS, SLIDE_PARAM, findPiece, slideSearchHref, inFindTab, findSays, foldText, freeText, hasFindFilters, hasSlides, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type DrawnSlide, type FindLast, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
 import type {
   FindEverywhereResponse,
   FindEverywhereResult,
@@ -301,6 +301,9 @@ export function drawnSlides({ hits }: SlideSearchAnswer, words: string): DrawnSl
 /** Those on screen. */
 export const shownSlides = (s: FindSlidesState | null, tab: FindTab): DrawnSlide[] => (hasSlides(tab) && s?.status === "done" ? s.slides.slice(0, tab === "slides" ? undefined : FIND_SLIDES_IN_ALL) : []);
 
+/** The words to mark on a slide, as `highlightFind` compares them. */
+export const slideWords = (query: string): string[] => freeText(query).split(" ").filter(Boolean).map(foldText);
+
 const slideLabel = (): string => `<span class="wiki-find-type slide">${esc(frameWords().findSlide)}</span>`;
 
 function slideRowHtml(s: DrawnSlide, words: readonly string[], i: number, active: boolean): string {
@@ -318,7 +321,7 @@ export function findSlidesHtml(state: FindSlidesState | null, tab: FindTab, quer
     return tab === "slides" ? note(text) : headHtml(text);
   }
   if (!state.slides.length) return tab === "slides" ? note(w.findSlidesNone) : "";
-  const words = wordsOf(freeText(query));
+  const words = slideWords(query);
   return headHtml(w.findSlides(state.videos)) + shownSlides(state, tab).map((s, i) => slideRowHtml(s, words, start + i, start + i === active)).join("");
 }
 

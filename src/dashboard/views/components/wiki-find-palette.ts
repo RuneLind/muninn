@@ -52,7 +52,6 @@ import {
   drawnResult,
   everywhereRequestQuery,
   findLogBody,
-  freeText,
   hasNames,
   hasSlides,
   inFindTab,
@@ -113,6 +112,7 @@ import {
   pageFound,
   shownSlides,
   slidesPlan,
+  slideWords,
   type FindEverywhereState,
   type FindEverywhereView,
   type FindSide,
@@ -501,7 +501,7 @@ function paintSide(): void {
   if (!side || !port) return;
   const on = shownActive(), slide = on < 0 ? null : slideAt(on), page = on < 0 ? null : pageAt(on), place = on < 0 || page ? null : ownAt(on);
   let what: FindSide | null = null, about: { wiki: string; relPath: string; key: string } | null = null;
-  if (slide) what = { slide, words: typed() ? freeText(typed()).toLowerCase().split(" ") : [] };
+  if (slide) what = { slide, words: slideWords(typed()) };
   else if (page) {
     const wiki = page.wiki ?? port.selfWiki(), key = findPageKey(wiki, page.relPath), view = currentView();
     const opened = on < own.length + last.length, told = asTold(on, page, key);
