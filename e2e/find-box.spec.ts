@@ -722,6 +722,23 @@ test("in the reader another wiki's page has no button for its series, which woul
   await expect(page.locator("[data-find-chip]")).toHaveCount(0);
 });
 
+test("a very long wiki name leaves room for the title, and nothing runs out of the list", async ({ page }) => {
+  await page.route(NAMES, async (r) => {
+    const body = (await (await r.fetch()).json()) as FindNamesResponse;
+    for (const row of body.groups.flatMap((g) => g.rows)) Object.assign(row.page, { wiki: "a-wiki-with-a-very-long-name-that-someone-gave-it-one-day-in-spring", status: "in-flight" });
+    await r.fulfill({ json: body });
+  });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, "/traces");
+    await press(page);
+    await field(page).fill("harbour");
+    await expect(names(page)).toHaveCount(2);
+    const { title, over } = await names(page).first().evaluate((r) => ({ title: r.querySelector(".wiki-find-title")!.getBoundingClientRect().width, over: r.scrollWidth - r.clientWidth }));
+    expect([width, title > 150, over]).toEqual([width, true, 0]);
+  }
+});
+
 test("a page opened last says how it stands now, not how it stood then", async ({ page }) => {
   await page.route("**/api/wiki/find-card?*", async (r) => {
     const body = (await (await r.fetch()).json()) as { page: Record<string, unknown> };
@@ -748,6 +765,58 @@ test("Tab in an empty box before the first answer still brings how old the lists
   await expect(page.locator("#wikiFindLists")).toHaveText(/^Lists from/);
 });
 
+test("an arrow pressed before an empty answer has chosen nothing: the first page found everywhere is on top, not the search of the texts", async ({ page }) => {
+  await open(page, "/traces");
+  await page.route("**/api/wiki/find-everywhere?*", async (r) => {
+    await new Promise((f) => setTimeout(f, 500));
+    const body = (await (await r.fetch()).json()) as { results: unknown[] };
+    const found = { wiki: "box-north", relPath: "notes/meadow-gate.md", title: "Meadow gate", type: "note", score: 1, head: true, legs: { text: { rank: 1 } } };
+    await r.fulfill({ json: { ...body, results: [found] } });
+  });
+  await press(page);
+  await expect(page.locator("#wikiFindRead")).toBeVisible();
+  const { letGo, asked } = await holdNames(page);
+  await field(page).fill("zqzq");
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => asked.at(-1)).toBe("zqzq");
+  letGo();
+  await expect(page.locator(".wiki-find-names")).toContainText("No ");
+  await expect(page.locator(".wiki-find-every-row")).toHaveCount(1);
+  await expect(page.locator(".wiki-find-row.active")).toContainText("Meadow gate");
+});
+
+test("arrows in an empty box before its code has come walk the rows that come, and stop at the last", async ({ page }) => {
+  let go = () => {};
+  await page.route("**/find-box.js*", async (r) => { await new Promise<void>((f) => (go = f)); await r.continue(); });
+  for (const [times, want] of [[1, "1"], [40, "last"]] as const) {
+    await open(page, "/traces", "box-south");
+    await press(page);
+    await expect(field(page)).toBeFocused();
+    for (let i = 0; i < times; i++) await page.keyboard.press("ArrowDown");
+    go();
+    // Also when the server has told how old the lists are, which draws the rows again.
+    await expect(page.locator("#wikiFindRead")).toBeVisible();
+    await expect(page.locator(".wiki-find-row.active")).toHaveAttribute("data-find-row", want === "last" ? String((await rows(page).count()) - 1) : want);
+  }
+});
+
+test("a page the choice has left again is not asked about", async ({ page }) => {
+  const asked: (string | null)[] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname === "/api/wiki/find-card") asked.push(u.searchParams.get("relPath")); });
+  await page.clock.install();
+  await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [FIND_LAST_KEY, JSON.stringify([{ page: { title: "Orchard count", type: "plan", relPath: "plans/orchard.mdx", wiki: "box-south" } }])]);
+  await open(page, "/traces");
+  await press(page);
+  await expect(rows(page).first()).toContainText("Orchard count");
+  await page.keyboard.press("ArrowDown");
+  await page.clock.runFor(1000);
+  await page.waitForTimeout(100);
+  expect(asked).toEqual([]);
+  await page.keyboard.press("ArrowUp");
+  await page.clock.runFor(1000);
+  await expect.poll(() => asked).toEqual(["plans/orchard.mdx"]);
+});
+
 test("the panel tells about the chosen row, by the arrows and by the mouse, and a mouse that lies still chooses nothing", async ({ page }) => {
   await open(page, "/traces", "box-south");
   await page.mouse.move(500, 260);
@@ -759,8 +828,12 @@ test("the panel tells about the chosen row, by the arrows and by the mouse, and 
   await expect(side(page).locator("p")).toHaveText("x");
   await page.keyboard.press("ArrowDown");
   await expect(side(page).locator("h3")).toHaveText("Harbour plan of the north");
-  await names(page).nth(1).hover();
-  await names(page).nth(0).hover();
+  // Rows drawn again under a mouse that lies still are not chosen by it.
+  const at = (await names(page).nth(0).boundingBox())!;
+  await names(page).nth(0).dispatchEvent("mousemove", { clientX: 500, clientY: 260 });
+  await names(page).nth(0).dispatchEvent("mousemove", { clientX: 500, clientY: 260 });
+  await expect(side(page).locator("h3")).toHaveText("Harbour plan of the north");
+  await page.mouse.move(at.x + 40, at.y + 10);
   await expect(side(page).locator("h3")).toHaveText("Harbour plan of the south");
   await expect(names(page).nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(field(page)).toBeFocused();

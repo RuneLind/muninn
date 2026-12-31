@@ -646,6 +646,8 @@ async function askNames(how: "typed" | "again" | "read"): Promise<void> {
   if (how === "typed" || waited) {
     const names = result?.groups.reduce((n, g) => n + g.rows.length, 0) ?? 0;
     active = waited ? Math.min(active, Math.max(own.length + names - 1, 0)) : 0;
+    // Arrows pressed before the answer have chosen no row when there is none.
+    if (waited && !own.length && !names) chosen = false;
     render();
   } else render(true);
   // An Enter waits for the first answer to come, also when that is to another question than its own.
@@ -873,11 +875,13 @@ export function openFind(handed?: FindHandOver): void {
   // The focus is in the field already when the box was handed over, and an iPhone's keyboard with it.
   if (document.activeElement !== input()) input()!.focus();
   if (!anywhere()) return;
-  // With nothing typed: only how old the lists are, and no clock is started for reading them.
-  if (typed() === "") return void askNames("again");
   active = handed?.down ?? 0;
+  // With nothing typed the rows are here already.
+  if (typed() === "") active = Math.min(active, Math.max(rowCount() - 1, 0));
   chosen = active > 0;
   syncActive();
+  // With nothing typed: only how old the lists are, and no clock is started for reading them.
+  if (typed() === "") return void askNames("again");
   updateEverywhere();
   if (handed?.enter) pressEnter(false);
   else void askNames("typed");
