@@ -130,6 +130,8 @@ export function findBoxHtml(own: readonly OwnPage[], reader: boolean): string {
     function lost() {
       script.remove();
       script = null;
+      // Nothing waits any more: arrows count again.
+      enter = false;
       var list = document.getElementById(${JSON.stringify(FIND_LIST_ID)}), say = document.createElement('div');
       // Drawn once: a new try that fails must not take the link that has the focus.
       if (!list || list.querySelector('a')) return;

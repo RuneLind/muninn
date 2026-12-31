@@ -407,6 +407,44 @@ for (const [keys, at] of [["ArrowDown Enter", 1], ["Enter ArrowDown", 0], ["Arro
   }
 }
 
+test("arrows count again when the code an Enter waited for did not come", async ({ page }) => {
+  await open(page, "/traces");
+  await page.route("**/find-box.js", (r) => r.abort());
+  await press(page);
+  await expect(page.locator("#wikiFindList a").first()).toBeVisible();
+  await page.keyboard.type("harbour");
+  const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/find-box.js"));
+  await page.keyboard.press("Enter");
+  await failed;
+  await page.waitForTimeout(100);
+  await page.unroute("**/find-box.js");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toHaveText("Harbour plan of the south");
+});
+
+test("«Read them again» before the answer: the choice is at the top or where the arrows are, not at a row for the letters before", async ({ page }) => {
+  await open(page, "/traces");
+  await press(page);
+  await field(page).fill("harbour south");
+  await expect(names(page).first()).toContainText("Harbour plan of the south");
+  const { letGo, asked } = await holdNames(page);
+  const chosen = page.locator('.wiki-find-names:not(.waiting) .wiki-find-row[aria-selected="true"]');
+  await field(page).fill("harbour");
+  await expect.poll(() => asked.length).toBe(1);
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => asked.length).toBe(2);
+  letGo();
+  await expect(chosen).toContainText("Harbour plan of the north");
+  await field(page).fill("harbou");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
+  await expect.poll(() => asked.length).toBe(3);
+  await page.locator("#wikiFindRead").click();
+  await expect.poll(() => asked.length).toBe(4);
+  letGo();
+  await expect(chosen).toContainText("Harbour plan of the south");
+});
+
 test("arrows before the answer go from muninn's own page on top to the first name", async ({ page }) => {
   await page.route(NAMES, async (r) => {
     const body = (await (await r.fetch()).json()) as FindNamesResponse;
