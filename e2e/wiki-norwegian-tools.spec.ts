@@ -210,7 +210,7 @@ const TOOLS: [name: string, open: (p: Page, lang: string) => Promise<unknown>, h
   ["find a report in every wiki", async (p, l) => { await p.goto(url(l)); await settle(p); await p.keyboard.press("ControlOrMeta+k"); await p.keyboard.type("zqpier"); await settle(p); }, ".wiki-find-every-row .wiki-find-type"],
 ];
 /** The same word in both languages, or a name of a folder, a file or a model. */
-const SAME = ["plans", "plans/", "archive/", ".mdx", "-b.mdx", "Wiki", "Esc", "Ctrl K", "Jira", "Jira (1)", "ts", "const", "index", "log", "plan", "case"];
+const SAME = ["plans", "plans/", "archive/", ".mdx", "-b.mdx", "Wiki", "Esc", "Ctrl K", "Jira", "Jira (1)", "ts", "const", "index", "log", "plan", "Plan", "case", "Muninn", "Enter", "Ctrl", "Tab"];
 /** English that stays under `nb`: a hover on a row whose own words are Norwegian, and what the fact-check blocks write into the page itself. */
 const MIXED = [/^title\t(.*\s)?In the Zq\S+ work thread$/, /^title\t[\d-]+ \(worked\)$/, /\t(Claim 1 — corrected|❌ Claim 1\/1 — Zq|Fact-checked|[✓⚠✗] \d (confirmed|needs care|corrected))$/];
 

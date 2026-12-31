@@ -20,7 +20,7 @@ describe("the words of the frame", () => {
     const SAME = ["graphLaneOne: PR", "issuePlan: plan:", "issueEpic: epic"]; // the same word in both
     // The first arguments of an entry that takes something else than numbers and names.
     const TAKES: Record<string, unknown[]> = {
-      state: ["shipped"], type: ["concept"], roleWord: ["concept"], typeLabel: ["concept", "Concepts"], relation: ["link"], reason: ["cites this page"], age: ["3h"], ago: ["3h"], decimal: [1.5],
+      state: ["shipped"], type: ["concept"], roleWord: ["concept"], typeLabel: ["concept", "Concepts"], relation: ["link"], reason: ["cites this page"], age: ["3h"], ago: ["3h"], decimal: [1.5], findDay: ["saved", "zq"],
       activityWhy: [{ why: "zq", kind: "new", via: "", type: "", age: "3h" }], rollup: [[{ n: 1, word: "shipped" }]], graphCut: [["zq"]], withWhy: ["zq", "zq"], hubHead: ["zq"], sectionFold: [true, "zq"], effortNewest: ["3h", "earlier"],
     };
     const said = (word: unknown, key: string, n: number) => {

@@ -40,6 +40,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   // Living facts PR 4: the cross-page id hover renders ONE page off disk (its
   // own sibling files) and reads the asked ids off it.
   ["/api/wiki/ref", "renders one page from disk and reads its id targets: no outbound call, spawn, search or model spend"],
+  ["/api/wiki/find-card", "one page's row from the list the server holds already; it never reads a wiki: no outbound call, spawn, search or model spend"],
   // Its one write is idempotent and the caller's own: an empty list gets their «main» thread, as opening /chat does.
   ["/chat/threads/:userId/:botName", "lists threads from the DB and may insert the caller's own «main» thread: no outbound call, spawn or model spend"],
   // Discuss v2 PR 3: the page's wiki thread, its messages and old one-shot turns, read from the DB.

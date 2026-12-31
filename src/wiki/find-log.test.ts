@@ -32,6 +32,12 @@ test("a line from another page names it; the wiki may be unknown there, and what
   ]) expect(findLogLine(bad, NOW), JSON.stringify(bad)).toBeNull();
 });
 
+test("what was opened last and the shortcuts are lines with nothing typed; a page found by its name is not", () => {
+  const last = { ...open, section: "last" as const }, go = { section: "go" as const, href: "/chat", rank: 1 };
+  for (const opened of [last, go, { ...go, section: "page" as const }]) expect(findLogLine({ ...ok, q: "", shown: "", opened }, NOW)).toMatchObject({ q: "", opened });
+  for (const opened of [null, open, { ...open, section: "local" }, { ...go, href: "//evil.example" }]) expect(findLogLine({ ...ok, q: "", shown: "", opened }, NOW), JSON.stringify(opened)).toBeNull();
+});
+
 test("a body that is not a line is refused", () => {
   for (const bad of [
     null,

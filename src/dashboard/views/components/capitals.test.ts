@@ -18,7 +18,6 @@ const ALLOWED: Record<string, string> = {
 };
 const WIKI: Record<string, number> = {
   "components/wiki-discuss-tab-view.ts": 2,
-  "components/wiki-find-view.ts": 1,
   "components/wiki-key-sheet.ts": 1,
   "components/wiki-key-trace-model.ts": 1,
   "components/wiki-page-marks.ts": 1,

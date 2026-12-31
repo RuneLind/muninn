@@ -64,6 +64,7 @@ import { e2ePort } from "./ports.ts";
 import { drawWithoutTheNet, isCdnOutage } from "./cdn-outage.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { SLIM_NEVER, slimNeverInHtml, withoutEarlierDay } from "../src/test/slim-texts.ts";
+import { FIND_LAST_KEY } from "../src/dashboard/views/components/wiki-find.ts";
 import { FIND_EVERY_DEBOUNCE_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
 import {
   COUNT_PILL_CLASS, HISTORIC_PILL_CLASS,
@@ -768,9 +769,14 @@ test("the find palette ranks locally and never asks for the Everywhere section",
     const u = new URL(req.url());
     if (u.origin === BASE) paths.push(u.pathname);
   });
+  // Kept by a browser that has been on a muninn with more: here only the open wiki's page is a row, and nothing is asked about it.
+  const kept = [{ page: { title: "Elsewhere", type: "plan", relPath: "plans/x.mdx", wiki: "another" } }, { own: { href: "/traces", label: "Traces" } }, { page: { title: "Kept here", type: "plan", relPath: "plans/kept.mdx", wiki: WIKI } }];
+  await page.addInitScript(([k, v]) => { try { localStorage.setItem(k!, v!); } catch { /* a framed page has none */ } }, [FIND_LAST_KEY, JSON.stringify(kept)]);
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(PAGE_REL)}`);
   await expect(page.locator("#wikiList .wiki-list-item").first()).toBeVisible();
   await page.locator("body").press("/");
+  await expect(page.locator("#wikiFindSide h3")).toHaveText("Kept here");
+  await expect(page.locator("#wikiFindList .wiki-find-row")).toHaveCount(1);
   await page.locator("#wikiFindInput").fill("annen side");
   await expect(page.locator("#wikiFindList .wiki-find-row").first()).toBeVisible();
   // Past the Everywhere debounce, with margin: a fetch would have been sent by
@@ -779,7 +785,7 @@ test("the find palette ranks locally and never asks for the Everywhere section",
   expect(paths).not.toContain("/api/wiki/find-everywhere");
   // Nor is there the header's button, or anything of the box on the other pages.
   await expect(page.locator("#navFind")).toHaveCount(0);
-  expect(paths.filter((p) => /find-names|find-box/.test(p))).toEqual([]);
+  expect(paths.filter((p) => /find-(names|box|card)/.test(p))).toEqual([]);
   await expect(page.locator("#wikiFindEvery")).toBeEmpty();
   expect(seen.failed).toEqual([]);
   expect(seen.errors).toEqual([]);

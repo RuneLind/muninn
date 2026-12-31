@@ -7,7 +7,7 @@
 import { escHtml as esc } from "./escape.ts";
 import { frameWords } from "./wiki-frame-words.ts";
 import { articleUrl, displayTitleOf } from "./wiki-filter.ts";
-import { freeText, hasFindFilters, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type FindLists, type OwnPage } from "./wiki-find.ts";
+import { FIND_TABS, findPiece, inFindTab, findSays, freeText, hasFindFilters, highlightFind, type DrawnPage, type DrawnResult, type DrawnRow, type FindLists, type FindTab, type OwnPage } from "./wiki-find.ts";
 import type {
   FindEverywhereResponse,
   FindEverywhereResult,
@@ -18,7 +18,8 @@ export const FIND_ID = "wikiFind";
 export const FIND_SCRIM_ID = "wikiFindScrim";
 export const FIND_INPUT_ID = "wikiFindInput";
 export const FIND_LIST_ID = "wikiFindList";
-export const FIND_CHIPS_ID = "wikiFindChips";
+/** The panel about the chosen row. */
+export const FIND_SIDE_ID = "wikiFindSide";
 /** The Everywhere section's container, inside the list. */
 export const FIND_EVERY_ID = "wikiFindEvery";
 /** Outside the reader: how old the server's lists are, and the button that reads the wikis again. */
@@ -26,8 +27,6 @@ export const FIND_LISTS_ID = "wikiFindLists";
 export const FIND_READ_ID = "wikiFindRead";
 /** The header's button for the box, on every page that has it. */
 export const NAV_FIND_ID = "navFind";
-/** How many series chips the palette shows above the rows. */
-export const FIND_CHIPS_MAX = 6;
 
 /** Is this a Mac? Decides whether ⌘K or Ctrl-K opens the palette: on a Mac
  *  Ctrl-K is the text fields' native delete-to-end-of-line and stays theirs. */
@@ -45,27 +44,30 @@ export function isFindToggleKey(
   return mac ? !!e.metaKey && !e.ctrlKey : !!e.ctrlKey && !e.metaKey;
 }
 
-/** The dialog shell; the list and chips are filled per render. `anywhere` is the box outside the reader: it looks in
- *  all the wikis, and its foot says how old the server's lists are. */
-export function findPaletteHtml(anywhere = false): string {
+const GLASS = '<svg class="wiki-find-glass" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4.5 4.5"/></svg>';
+
+/** The dialog shell; the list and the panel are filled per render. `anywhere` is the box outside the reader: it looks in
+ *  all the wikis, and its foot says how old the server's lists are. Without `tabs` it has one wiki's pages to look in,
+ *  as on the read slice. */
+export function findPaletteHtml(anywhere = false, tabs = true): string {
+  const w = frameWords(), k = w.findKeys, key = (keys: string[], what: string) => `<span>${keys.map((x) => `<kbd>${x}</kbd>`).join("")} ${what}</span>`;
   return (
-    `<div class="wiki-find" id="${FIND_ID}" role="dialog" aria-modal="true" aria-label="${frameWords().find}" tabindex="-1">` +
-    `<div class="wiki-find-head"><input class="wiki-find-input" id="${FIND_INPUT_ID}" type="text" role="combobox" aria-expanded="true" ` +
-    `aria-controls="${FIND_LIST_ID}" aria-autocomplete="list" autocomplete="off" spellcheck="false" ` +
-    `placeholder="${esc(anywhere ? FIND_ANYWHERE_PLACEHOLDER : frameWords().findPlaceholder)}">` +
+    `<div class="wiki-find" id="${FIND_ID}" role="dialog" aria-modal="true" aria-label="${w.find}" tabindex="-1">` +
+    `<div class="wiki-find-head">${GLASS}<input class="wiki-find-input" id="${FIND_INPUT_ID}" type="text" role="combobox" aria-expanded="true" ` +
+    `aria-controls="${FIND_LIST_ID}" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" ` +
+    `aria-label="${w.find}" placeholder="${esc(w.findPlaceholder)}">` +
     // Shown on a phone only, where the box fills the screen and there is no Escape.
-    `<button type="button" class="wiki-find-close" data-find-close aria-label="${frameWords().close}">✕</button></div>` +
-    `<div class="wiki-find-chips" id="${FIND_CHIPS_ID}"></div>` +
-    `<div class="wiki-find-list" id="${FIND_LIST_ID}" role="listbox" aria-label="${frameWords().findResults}"></div>` +
-    `<div class="wiki-find-foot"><span class="wiki-find-keys">${frameWords().findKeys}</span>` +
+    `<button type="button" class="wiki-find-close" data-find-close aria-label="${w.close}">✕</button></div>` +
+    (tabs ? `<div class="wiki-find-tabs" role="group" aria-label="${w.findTabs}">${FIND_TABS.map((t) => `<button type="button" data-find-tab="${t}" aria-pressed="${t === "all"}">${t === "own" ? "Muninn" : w.findTab[t]}</button>`).join("")}</div>` : "") +
+    `<div class="wiki-find-mid"><div class="wiki-find-list" id="${FIND_LIST_ID}" role="listbox" aria-label="${w.findResults}"></div>` +
+    `<aside class="wiki-find-side" id="${FIND_SIDE_ID}"></aside></div>` +
+    `<div class="wiki-find-foot"><span class="wiki-find-keys">${key(["↑", "↓"], k.choose)}${key(["Enter"], k.open)}${key(["⌘", "Enter"], k.newTab)}${tabs ? key(["Tab"], k.tabs) : ""}${key(["Esc"], k.close)}</span>` +
     (anywhere ? `<span class="wiki-find-lists" id="${FIND_LISTS_ID}" role="status"></span><button type="button" class="wiki-find-read" id="${FIND_READ_ID}" hidden>Read them again</button>` : "") +
     `</div>` +
     `</div>`
   );
 }
 
-export const FIND_ANYWHERE_PLACEHOLDER = "Find a wiki page, a plan or a page in muninn";
-export const FIND_ANYWHERE_EMPTY = "Type to find a page in any of the wikis, or one of muninn's own pages.";
 export const FIND_ANYWHERE_UNREAD = "Muninn does not answer. ";
 export const FIND_BOX_LOST = "The rest of the box did not come. Enter tries once more. Muninn's own pages:";
 export const FIND_ANYWHERE_FAILED = "Muninn does not answer. Its own pages are still found.";
@@ -85,31 +87,78 @@ export function findListsText(l: FindLists, now: number): string {
   return out.join(" · ");
 }
 
-/** Muninn's own pages, above the wiki pages. Their numbering starts at 0. */
-export function findOwnHtml(pages: readonly OwnPage[], query: string, active: number): string {
-  const words = query.trim().split(/\s+/).filter(Boolean).map((w) => w.toLowerCase());
+const TONES: Readonly<Record<string, string>> = { source: "info", plan: "warning", entity: "cyan", concept: "accent", flow: "accent", integration: "accent", subsystem: "accent", repo: "accent" };
+/** A page's kind as a coloured label; the kinds that report something share one colour. */
+const REPORTS: ReadonlySet<string> = new Set(["analysis", "archive", "blog", "explainer", "handover", "report", "review"]);
+const kindHtml = (type: string, word: string, lang = ""): string =>
+  `<span class="wiki-find-type ${TONES[type] ?? (REPORTS.has(type) ? "success" : "plain")}"${lang}>${esc(word.charAt(0).toUpperCase() + word.slice(1))}</span>`;
+/** Another wiki's page has the built-in word, in English: this wiki may have words of its own for its kinds. */
+const pageKindHtml = (type: string, foreign: boolean): string => (foreign ? kindHtml(type, type, ' lang="en"') : kindHtml(type, frameWords().type(type)));
+const placeHtml = (word: string): string => `<span class="wiki-find-type place">${esc(word)}</span>`;
+
+const STATE_TONES: Readonly<Record<string, string>> = { "in-flight": "warning", ready: "warning", shipped: "success", blocked: "error", proposed: "info" };
+const stateHtml = (p: DrawnPage): string =>
+  p.culled
+    ? `<span class="wiki-find-state">${frameWords().findRetired}</span>`
+    : p.status
+      ? `<span class="wiki-find-state ${STATE_TONES[p.status] ?? ""}">${esc(frameWords().state(p.status).replace("-", " "))}</span>`
+      : "";
+
+function dayText(ms: number, long: boolean, now = new Date()): string {
+  const d = new Date(ms), locale = frameWords().locale === "nb-NO" ? "nb-NO" : "en-GB";
+  if (long) return d.toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" });
+  return d.toLocaleDateString(locale, d.getFullYear() === now.getFullYear() ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" });
+}
+
+/** One row. `at` is its place among all the rows, and `attrs` what tells its page apart. */
+function rowHtml(at: number, active: boolean, cls: string, attrs: string, href: string, kind: string, title: string, why: string, meta: string): string {
+  return (
+    `<a class="wiki-find-row${cls}${active ? " active" : ""}" id="${findRowId(at)}" role="option" tabindex="-1" ` +
+    `aria-selected="${active}" data-find-row="${at}" ${attrs}href="${esc(href)}">${kind}` +
+    `<span class="wiki-find-text"><span class="wiki-find-title">${title}</span>${why ? `<span class="wiki-find-why">${why}</span>` : ""}</span>` +
+    (meta ? `<span class="wiki-find-meta">${meta}</span>` : "") +
+    `</a>`
+  );
+}
+
+const headHtml = (text: string): string => `<div class="wiki-find-group" role="presentation">${esc(text)}</div>`;
+
+const wordsOf = (query: string): string[] => query.trim().split(/\s+/).filter(Boolean).map((w) => w.toLowerCase());
+
+/** Muninn's own pages and shortcuts to places on them, numbered from `start`. */
+export function findOwnHtml(pages: readonly OwnPage[], query: string, active: number, start = 0, go = false): string {
+  const w = frameWords();
   return pages
-    .map(
-      (p, i) =>
-        `<a class="wiki-find-row wiki-find-own-row${i === active ? " active" : ""}" id="${findRowId(i)}" role="option" ` +
-        `aria-selected="${i === active}" data-find-row="${i}" href="${esc(p.href)}">` +
-        `<span class="wiki-find-title">${highlightFind(p.label, words)}</span>` +
-        `<span class="wiki-find-meta"><span class="wiki-find-type">${esc(frameWords().findOwn)}</span></span></a>`,
-    )
+    .map((p, i) => rowHtml(start + i, start + i === active, go ? " wiki-find-go-row" : " wiki-find-own-row", "", p.href, placeHtml(go ? w.findGoTo : "Muninn"), go ? esc(p.label) : highlightFind(p.label, wordsOf(query)), "", ""))
     .join("");
 }
 
-/** The chip row: one button per series among the returned rows (row cap
- *  included, dropped partial rows not), at most `FIND_CHIPS_MAX`, count beside it. */
-export function findChipsHtml(result: Pick<DrawnResult, "chips">): string {
-  return result.chips
-    .slice(0, FIND_CHIPS_MAX)
-    .map(
-      (c) =>
-        `<button type="button" class="wiki-find-chip" data-find-chip="${esc(c.token)}" ` +
-        `title="${esc(frameWords().findChip(c.token))}">${esc(c.label)} <span class="wiki-find-chip-n">${c.count}</span></button>`,
-    )
-    .join("");
+/** What was opened last from the box, numbered from 0. */
+export function findLastHtml(rows: readonly ({ page: DrawnPage } | { own: OwnPage })[], active: number, hrefFor: (page: DrawnPage) => string, self: string): string {
+  if (!rows.length) return "";
+  return headHtml(frameWords().findLast) + rows.map((r, i) => ("own" in r ? findOwnHtml([r.own], "", active, i) : pageRowHtml(r.page, [], [], i, i === active, hrefFor(r.page), self))).join("");
+}
+
+export const findGoHtml = (pages: readonly OwnPage[], active: number, start: number, further: boolean): string =>
+  pages.length ? headHtml(further ? frameWords().findFurther : frameWords().findGoTo) + findOwnHtml(pages, "", active, start, true) : "";
+
+/** Shortcuts to places on muninn's own pages, for a box with nothing typed. Only where the page is served. */
+export function findGoPages(own: readonly OwnPage[], at: { wiki: string; bot: string; today: string }): OwnPage[] {
+  const w = frameWords(), has = (path: string) => own.some((p) => p.href.split("?")[0] === path);
+  return [
+    ...(own.some((p) => p.href === "/" && p.label === "Today") ? [{ href: `/?day=${at.today}`, label: w.findToday, what: w.findTodayWhat }] : []),
+    ...(has("/wiki/gardener") ? [{ href: "/wiki/gardener", label: w.findDrafts, what: w.findDraftsWhat }] : []),
+    ...(at.wiki && own.length ? [{ href: `/wiki?wiki=${encodeURIComponent(at.wiki)}`, label: w.findWaits(at.wiki), what: w.findWaitsWhat }] : []),
+    ...(has("/chat") ? [{ href: at.bot ? `/chat?bot=${encodeURIComponent(at.bot)}` : "/chat", label: w.findChat(at.bot), what: w.findChatWhat }] : []),
+  ];
+}
+
+/** The search in the texts, for the free words of what is typed. */
+export function findFurther(own: readonly OwnPage[], query: string): OwnPage[] {
+  const words = freeText(query);
+  return words && own.some((p) => p.href === "/search")
+    ? [{ href: `/search?q=${encodeURIComponent(words)}`, label: frameWords().findTexts(words), what: frameWords().findTextsWhat }]
+    : [];
 }
 
 export const findRowId = (i: number): string => `wikiFindRow-${i}`;
@@ -125,28 +174,22 @@ export function findFailedHtml(): string {
 }
 
 /**
- * The result list. `hrefFor` gives each row a real link (middle-click and
- * Shift-Enter open it in a new tab); `titleOf` gives the title of the page that
- * replaced a superseded one. The rows are numbered from `start`.
+ * The result list. `hrefFor` gives each row a real link (a middle click opens
+ * it in a new tab). The rows are numbered from `start`; `self` is the open
+ * wiki, whose name its rows do not carry.
  */
-export function findListHtml(
-  result: DrawnResult,
-  query: string,
-  active: number,
-  hrefFor: (page: DrawnPage) => string,
-  titleOf: (page: DrawnPage) => string | undefined,
-  start = 0,
-): string {
-  if (!query.trim()) return `<div class="wiki-find-empty">${frameWords().findEmpty}</div>`;
+export function findListHtml(result: DrawnResult, query: string, active: number, hrefFor: (page: DrawnPage) => string, start = 0, self = ""): string {
+  if (!query.trim()) return "";
   if (!result.groups.length) return `<div class="wiki-find-empty">${frameWords().noMatch("some")}</div>`;
-  let html = "";
-  let i = start;
-  for (const g of result.groups) {
-    if (g.seriesKey) html += `<div class="wiki-find-group" role="presentation">${esc(g.seriesLabel)}</div>`;
-    for (const r of g.rows) {
-      html += findRowHtml(r, result.terms.length, i, i === active, hrefFor(r.page), titleOf);
-      i++;
+  let html = "", i = start, full = false, parted = false;
+  for (const r of result.groups.flatMap((g) => g.rows)) {
+    if (r.partial && !parted) {
+      parted = true;
+      if (full) html += headHtml(frameWords().findPartials);
     }
+    full ||= !r.partial;
+    html += findRowHtml(r, result.terms, i, i === active, hrefFor(r.page), self);
+    i++;
   }
   const more = findMoreText(result);
   if (more) html += `<div class="wiki-find-more">${esc(more)}</div>`;
@@ -163,34 +206,63 @@ export function findMoreText(result: Pick<DrawnResult, "groups" | "total">): str
   return hidden > 0 ? frameWords().findMore(hidden) : "";
 }
 
-function findRowHtml(
-  r: DrawnRow,
-  words: number,
-  i: number,
-  active: boolean,
-  href: string,
-  titleOf: (page: DrawnPage) => string | undefined,
-): string {
-  const p = r.page;
-  const terms = r.terms;
-  const notes: string[] = [];
-  if (p.pairedBy === "superseded" && p.parent) {
-    notes.push(esc(frameWords().findSuperseded(titleOf(p) ?? p.parent)));
-  }
-  if (p.culled) notes.push(frameWords().findRetired);
+const quoted = (words: readonly string[]): string => words.map((w) => `«${esc(w)}»`).join(", ");
+
+function findRowHtml(r: DrawnRow, words: readonly string[], i: number, active: boolean, href: string, self: string): string {
+  return pageRowHtml(r.page, r.terms, words.filter((w) => !r.terms.includes(w)), i, active, href, self, { piece: r.piece });
+}
+
+/** Where the words stand that the title does not hold: the first of its other names, its series, what it is about, its
+ *  tags and its file that holds one. */
+function whyHtml(p: DrawnPage, terms: readonly string[], piece?: string): string {
+  const w = frameWords(), rest = terms.filter((t) => !findSays(displayTitleOf(p), t));
+  if (!rest.length) return "";
+  const holds = (x: string | undefined) => rest.some((t) => findSays(x, t)), mark = (x: string) => highlightFind(x, terms);
+  const alias = p.aliases?.find(holds);
+  if (alias) return w.findAlias(mark(alias));
+  if (holds(p.series?.label)) return w.findSeries(mark(p.series!.label));
+  for (const text of [p.about, p.note, piece]) if (holds(text)) return mark(findPiece(text!, rest));
+  const tags = p.tags?.filter(holds).slice(0, 3) ?? [];
+  if (tags.length) return w.findTagged(mark(tags.join(", ")));
+  return holds(p.relPath) ? w.findFile(mark(p.relPath)) : "";
+}
+
+function pageRowHtml(p: DrawnPage, terms: readonly string[], missing: readonly string[], i: number, active: boolean, href: string, self: string, more: { cls?: string; why?: string; piece?: string; foreign?: boolean } = {}): string {
+  const why = [
+    missing.length ? `<span class="wiki-find-partial">${frameWords().findPartial(quoted(missing))}</span>` : "",
+    p.replacedBy ? `<span class="wiki-find-note">${esc(frameWords().findSuperseded(p.replacedBy))}</span>` : "",
+    more.why ?? whyHtml(p, terms, more.piece),
+  ].filter(Boolean).join(" · ");
+  const meta =
+    stateHtml(p) +
+    (p.wiki && p.wiki !== self ? `<span class="wiki-find-wiki">${esc(p.wiki)}</span>` : "") +
+    (p.day ? `<span class="wiki-find-day">${dayText(p.day.ms, false)}</span>` : "");
+  return rowHtml(i, active, more.cls ?? "", `${p.wiki ? `data-wiki="${esc(p.wiki)}" ` : ""}data-relpath="${esc(p.relPath)}" `, href, pageKindHtml(p.type, more.foreign ?? (!!self && !!p.wiki && p.wiki !== self)), highlightFind(displayTitleOf(p), terms), why, meta);
+}
+
+/** What the panel tells: about a page (`elsewhere`: of a wiki the box's filters do not look in), or one of muninn's own or a shortcut. */
+export type FindSide = { page: DrawnPage; terms: readonly string[]; found?: FindEverywhereResult; inSeries: number | null; foreign?: boolean; elsewhere?: boolean } | { own: OwnPage; go: boolean };
+
+export function findSideHtml(s: FindSide | null): string {
+  if (!s) return "";
+  const w = frameWords();
+  if ("own" in s) return `<div class="wiki-find-side-top">${placeHtml(s.go ? w.findGoTo : "Muninn")}</div><h3>${esc(s.own.label)}</h3>${s.own.what ? `<p>${esc(s.own.what.charAt(0).toUpperCase() + s.own.what.slice(1))}</p>` : ""}`;
+  const { page: p, terms, found } = s;
+  const facts = [
+    p.day ? esc(w.findDay(p.day.kind, dayText(p.day.ms, true))) : "",
+    p.links ? esc(w.findLinks(p.links)) : "",
+    p.series && s.elsewhere ? esc(w.findInSeries(p.series.label)) : p.series ? `<button type="button" class="wiki-find-chip" data-find-chip="${esc(p.series.token)}" title="${esc(w.findChip(s.inSeries))}">${esc(w.findInSeries(p.series.label))}</button>` : "",
+    p.waits ? esc(w.findWaiting(p.waits)) : "",
+    p.replacedBy ? esc(w.findSuperseded(p.replacedBy)) : "",
+    // In English, as the section they come from.
+    ...(found?.legs.sessions ?? []).slice(0, 2).map((x) => `<span lang="en">${esc(x.title ? `from the session «${x.title}»` : "from a session about this")}</span>`),
+  ].filter(Boolean);
   return (
-    `<a class="wiki-find-row${active ? " active" : ""}" id="${findRowId(i)}" role="option" ` +
-    `aria-selected="${active}" data-find-row="${i}" ${p.wiki ? `data-wiki="${esc(p.wiki)}" ` : ""}data-relpath="${esc(p.relPath)}" href="${esc(href)}">` +
-    `<span class="wiki-find-title">${highlightFind(displayTitleOf(p), terms)}</span>` +
-    `<span class="wiki-find-meta">` +
-    (r.partial
-      ? `<span class="wiki-find-partial" title="${esc(frameWords().findPartialTitle(r.terms.join(", "), r.matched, words))}">${frameWords().findPartial(r.matched, words)}</span>`
-      : "") +
-    (p.wiki ? `<span class="wiki-find-wiki">${esc(p.wiki)}</span>` : "") +
-    `<span class="wiki-find-type">${esc(frameWords().type(p.type))}</span>` +
-    `<span class="wiki-find-path">${highlightFind(p.relPath, terms)}</span>` +
-    (notes.length ? `<span class="wiki-find-note">${notes.join(" · ")}</span>` : "") +
-    `</span></a>`
+    `<div class="wiki-find-side-top">${pageKindHtml(p.type, !!s.foreign)}${p.wiki ? `<span>${esc(p.wiki)}</span>` : ""}${stateHtml(p)}</div>` +
+    `<h3>${highlightFind(displayTitleOf(p), [])}</h3>` +
+    (p.about ? `<p>${highlightFind(p.about, terms)}</p>` : "") +
+    (p.aliases?.length ? `<p class="wiki-find-side-also">${w.findAlias(highlightFind(p.aliases.slice(0, 4).join(", "), terms)).replace(/^./, (c) => c.toUpperCase())}</p>` : "") +
+    (facts.length ? `<ul>${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : "")
   );
 }
 
@@ -258,9 +330,13 @@ export function everywhereHref(wiki: string, relPath: string): string {
 /** What a page is known by where several wikis meet: two of them can have the same path. */
 export const findPageKey = (wiki: string, relPath: string): string => `${wiki}\u0000${relPath}`;
 
-/** The Everywhere rows: fused rows not already shown by name (`shown` holds {@link findPageKey}s). */
-export function everywhereRows(data: FindEverywhereResponse, shown: ReadonlySet<string>): FindEverywhereResult[] {
-  return data.results.filter((r) => !shown.has(findPageKey(r.wiki, r.relPath)));
+/** A page found everywhere, with what the lists know of it. */
+export type FoundPage = FindEverywhereResult & { page?: DrawnPage };
+export const pageFound = (r: FoundPage): DrawnPage => r.page ?? { title: r.title, type: r.type, relPath: r.relPath, wiki: r.wiki };
+
+/** The Everywhere rows: fused rows of the tab not already shown by name (`shown` holds {@link findPageKey}s). */
+export function everywhereRows(data: FindEverywhereResponse, shown: ReadonlySet<string>, tab: FindTab = "all"): FoundPage[] {
+  return data.results.filter((r) => inFindTab(r.type, tab) && !shown.has(findPageKey(r.wiki, r.relPath)));
 }
 
 /** Fused rows by {@link findPageKey}: the reasons a row found by name gets. */
@@ -278,21 +354,6 @@ export function markedSnippetHtml(s: MarkedSnippet): string {
     at = b;
   }
   return out + esc(s.text.slice(at));
-}
-
-/** Why a fused row is here: one chip per leg that found it. */
-export function findReasonChipsHtml(r: FindEverywhereResult): string {
-  const chips: string[] = [];
-  if (r.head) chips.push(`<span class="wiki-find-reason head" title="First in at least one source">leg #1</span>`);
-  if (r.legs.text) chips.push(`<span class="wiki-find-reason" title="Title, tags or notes match">text #${r.legs.text.rank}</span>`);
-  if (r.legs.huginn) {
-    chips.push(`<span class="wiki-find-reason" title="${esc(r.legs.huginn.snippet || "Huginn search")}">huginn #${r.legs.huginn.rank}</span>`);
-  }
-  for (const s of r.legs.sessions ?? []) {
-    const tip = s.title ? `Session: ${s.title}` : `Session ${s.id}`;
-    chips.push(`<span class="wiki-find-reason session" title="${esc(tip)}">session ${esc(s.id.slice(0, 8))} #${s.rank}</span>`);
-  }
-  return chips.length ? `<span lang="en" class="wiki-find-reasons">${chips.join("")}</span>` : "";
 }
 
 /**
@@ -321,19 +382,24 @@ export function findDegradeNote(data: FindEverywhereResponse): string {
  */
 export function findEverywhereHtml(
   view: FindEverywhereView | null,
-  rows: readonly FindEverywhereResult[],
+  rows: readonly FoundPage[],
   start: number,
   active: number,
+  self = "",
   filteredNote = FIND_EVERY_FILTERED_NOTE,
 ): string {
   if (!view) return "";
-  const head = `<div class="wiki-find-group wiki-find-every-head" role="presentation">Everywhere</div>`;
-  if (view.kind === "filtered") return head + `<div class="wiki-find-every-note" data-find-filtered>${esc(filteredNote)}</div>`;
-  if (view.kind === "pending") return head + `<div class="wiki-find-every-note">Searching everywhere…</div>`;
-  if (view.kind === "failed") return head + `<div class="wiki-find-every-note">Couldn't search everywhere.</div>`;
+  // The section's own words are in English. Its rows are in the wiki's language, as all rows.
+  const head = `<div class="wiki-find-group wiki-find-every-head" role="presentation" lang="en">Everywhere</div>`;
+  const noteLine = (text: string, attr = "") => `<div class="wiki-find-every-note" lang="en"${attr}>${esc(text)}</div>`;
+  if (view.kind === "filtered") return head + noteLine(filteredNote, " data-find-filtered");
+  if (view.kind === "pending") return head + noteLine("Searching everywhere…");
+  if (view.kind === "failed") return head + noteLine("Couldn't search everywhere.");
   const note = findDegradeNote(view.data);
-  const noteHtml = note ? `<div class="wiki-find-every-note" data-find-degrade>${esc(note)}</div>` : "";
-  if (!rows.length) return head + noteHtml + `<div class="wiki-find-every-note">Nothing more in other wikis or sessions.</div>`;
+  const noteHtml = note ? noteLine(note, " data-find-degrade") : "";
+  // Under rows found by name an empty section says nothing.
+  if (!rows.length && start > 0) return note ? head + noteHtml : "";
+  if (!rows.length) return head + noteHtml + noteLine("Nothing more in other wikis or sessions.");
   let html = head;
   rows.forEach((r, j) => {
     const i = start + j;
@@ -343,16 +409,7 @@ export function findEverywhereHtml(
       : r.legs.huginn?.snippet
         ? esc(r.legs.huginn.snippet)
         : "";
-    html +=
-      `<a class="wiki-find-row wiki-find-every-row${on ? " active" : ""}" id="${findRowId(i)}" role="option" ` +
-      `aria-selected="${on}" data-find-row="${i}" data-find-every="${j}" data-relpath="${esc(r.relPath)}" ` +
-      `href="${esc(everywhereHref(r.wiki, r.relPath))}">` +
-      `<span class="wiki-find-title">${esc(r.title)}</span>` +
-      `<span class="wiki-find-meta"><span class="wiki-find-wiki">${esc(r.wiki)}</span>` +
-      `<span class="wiki-find-type">${esc(r.type)}</span>` + // English, as the section: also for this wiki's own pages in it
-      `<span class="wiki-find-path">${esc(r.relPath)}</span>${findReasonChipsHtml(r)}</span>` +
-      (snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "") +
-      `</a>`;
+    html += pageRowHtml(pageFound(r), [], [], i, on, everywhereHref(r.wiki, r.relPath), self, { cls: " wiki-find-every-row", foreign: true, why: snippet ? `<span class="wiki-find-snippet">${snippet}</span>` : "" });
   });
   return html + noteHtml;
 }
@@ -364,102 +421,132 @@ export function findEverywhereHtml(
 export function findFrameStyles(): string {
   return `
     .wiki-find-scrim {
-      position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, 0.45);
-      display: flex; justify-content: center; align-items: flex-start; padding: 10vh 16px 16px;
+      position: fixed; inset: 0; z-index: 70; background: color-mix(in srgb, #000 38%, transparent);
+      display: flex; justify-content: center; align-items: flex-start; padding: min(11vh, 96px) 20px 20px;
     }
     .wiki-find {
-      width: min(640px, 100%); max-height: 75vh; display: flex; flex-direction: column;
-      background: var(--bg-panel); color: var(--text-secondary);
-      border: 1px solid var(--border-secondary); border-radius: 10px;
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35); outline: none; overflow: hidden;
+      width: min(940px, 100%); height: min(600px, 78vh); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
+      background: var(--bg-panel); color: var(--text-secondary); font-size: 14px; line-height: 1.4; text-align: left;
+      border: 1px solid var(--border-secondary); border-radius: 14px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45); outline: none; overflow: hidden;
     }
-    .wiki-find-head { display: flex; flex: none; background: var(--bg-surface); border-bottom: 1px solid var(--border-secondary); }
+    .wiki-find:not(:has(.wiki-find-tabs)) { grid-template-rows: auto minmax(0, 1fr) auto; }
+    .wiki-find * { box-sizing: border-box; }
+    .wiki-find-head { display: flex; align-items: center; gap: 12px; padding: 0 18px; color: var(--text-muted); border-bottom: 1px solid var(--border-primary); }
+    .wiki-find-glass { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
     .wiki-find-input {
-      flex: 1; min-width: 0; font: inherit; font-size: 15px; padding: 12px 14px; border: none; border-radius: 0;
-      background: none; color: var(--text-primary); outline: none;
+      flex: 1; min-width: 0; height: 56px; margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none;
+      background: none; color: var(--text-primary); font: inherit; font-size: 19px; line-height: 1.2; outline: none;
     }
-    .wiki-find-input::placeholder { color: var(--text-muted); }
+    .wiki-find-input::placeholder { color: var(--text-muted); opacity: 1; }
     .wiki-find-close { display: none; }
-    .wiki-find-empty, .wiki-find-more { padding: 10px 14px; font-size: 12.5px; color: var(--text-muted); }
+    .wiki-find-tabs { display: flex; gap: 4px; padding: 8px 14px; border-bottom: 1px solid var(--border-primary); overflow-x: auto; scrollbar-width: none; }
+    .wiki-find-tabs button {
+      flex: none; padding: 7px 11px; border: none; border-radius: 999px; background: none; color: var(--text-muted);
+      font: inherit; font-weight: 500; font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer;
+    }
+    .wiki-find-tabs button:hover { color: var(--text-primary); background: var(--bg-hover); }
+    .wiki-find-tabs button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text-primary); font-weight: 600; }
+    .wiki-find-mid { display: grid; grid-template-columns: minmax(0, 1fr) 312px; min-height: 0; }
+    .wiki-find-list { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 6px 8px 14px; }
+    .wiki-find-side { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 16px; border-left: 1px solid var(--border-primary); background: var(--bg-page); }
+    .wiki-find-empty, .wiki-find-more { padding: 12px 10px; font-size: 13px; color: var(--text-muted); }
+    .wiki-find-foot {
+      display: flex; align-items: center; gap: 4px 12px; padding: 7px 18px; min-height: 38px; font-size: 12px; color: var(--text-muted);
+      border-top: 1px solid var(--border-primary); white-space: nowrap;
+    }
+    .wiki-find-keys { display: flex; gap: 18px; min-width: 0; overflow: hidden; }
+    .wiki-find-keys kbd {
+      display: inline-block; margin-right: 3px; padding: 3px 5px; border: 1px solid var(--border-secondary); border-radius: 4px; box-shadow: none;
+      background: var(--bg-surface); color: var(--text-secondary); font: inherit; font-weight: 500; font-size: 11px; line-height: 1;
+    }
+    @media (max-width: 860.98px) and (min-width: 701px) { .wiki-find-mid { grid-template-columns: minmax(0, 1fr) 240px; } }
     /* On a phone the box fills the screen. An iPhone zooms in on a field with letters under 16 px. */
-    @media (max-width: 600.98px) {
+    @media (max-width: 700.98px) {
       .wiki-find-scrim { padding: 0; }
-      .wiki-find { width: 100%; height: 100dvh; max-height: none; border: none; border-radius: 0; }
-      .wiki-find-input { font-size: 16px; }
+      .wiki-find { width: 100%; height: 100dvh; border: none; border-radius: 0; }
+      .wiki-find-head { padding: 0 0 0 14px; }
+      .wiki-find-input { height: 52px; font-size: 18px; }
       .wiki-find-close { display: block; flex: none; width: 48px; min-height: 48px; border: none; background: none; color: var(--text-secondary); font-size: 16px; }
+      .wiki-find-tabs { padding: 4px 10px; }
+      .wiki-find-tabs button { min-height: 44px; font-size: 14px; }
+      .wiki-find-mid { grid-template-columns: minmax(0, 1fr); }
+      .wiki-find-side, .wiki-find-keys { display: none; }
+      .wiki-find-foot:not(:has(.wiki-find-lists)) { display: none; }
     }
 `;
 }
 
-/** The rows, the chips and the foot. */
+/** The rows, the panel and the foot's button. */
 export function findRowStyles(): string {
   return `
-    .wiki-find-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
-    .wiki-find-chips:empty { display: none; }
-    .wiki-find-chip {
-      font: inherit; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
-      border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-secondary);
-    }
-    .wiki-find-chip:hover, .wiki-find-chip:focus-visible { border-color: var(--accent); outline: none; }
-    .wiki-find-chip-n { color: var(--text-muted); }
-    .wiki-find-list { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0; min-height: 0; }
     /* The rows still belong to the letters before. */
     .wiki-find-names.waiting { opacity: 0.55; }
-    .wiki-find-group {
-      font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--text-muted); padding: 8px 14px 2px;
-    }
+    .wiki-find-group { padding: 13px 10px 5px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+    .wiki-find-list > .wiki-find-group:first-child { padding-top: 6px; }
     .wiki-find-row {
-      display: flex; flex-direction: column; gap: 1px; padding: 6px 14px;
-      color: var(--text-secondary); text-decoration: none; border-left: 2px solid transparent;
+      display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; min-height: 38px; padding: 6px 10px;
+      border-radius: 8px; color: inherit; text-decoration: none; cursor: pointer; scroll-margin: 8px 0;
     }
-    .wiki-find-row:hover { background: var(--bg-hover); }
-    .wiki-find-row.active, .wiki-find-row:focus-visible {
-      background: var(--bg-hover); border-left-color: var(--accent); outline: none;
+    .wiki-find-row.active { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+    .wiki-find-row:focus-visible, .wiki-find :is(button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .wiki-find-type {
+      justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      padding: 5px 7px; border-radius: 5px; font-size: 11px; font-weight: 600; line-height: 1; background: var(--tint-neutral); color: var(--text-secondary);
     }
-    .wiki-find-title { font-size: 13.5px; color: var(--text-primary); }
-    .wiki-find-meta { display: flex; gap: 8px; font-size: 11px; color: var(--text-muted); min-width: 0; }
-    .wiki-find-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-    .wiki-find-type { flex-shrink: 0; }
-    .wiki-find-partial {
-      flex-shrink: 0; padding: 0 6px; border-radius: 999px; font-size: 10.5px;
-      border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-muted);
+    .wiki-find-type.info { background: var(--tint-info); color: var(--ink-info); }
+    .wiki-find-type.cyan { background: var(--tint-cyan); color: var(--ink-cyan); }
+    .wiki-find-type.warning { background: var(--tint-warning); color: var(--ink-warning); }
+    .wiki-find-type.success { background: var(--tint-success); color: var(--ink-success); }
+    .wiki-find-type.accent { background: color-mix(in srgb, var(--accent) 17%, transparent); color: var(--ink-accent); }
+    .wiki-find-type.place { background: none; box-shadow: inset 0 0 0 1px var(--border-secondary); }
+    .wiki-find-text { min-width: 0; }
+    .wiki-find-title, .wiki-find-why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wiki-find-title { font-weight: 500; color: var(--text-primary); }
+    .wiki-find-why { margin-top: 1px; font-size: 12px; color: var(--text-muted); }
+    .wiki-find mark {
+      background: none; color: inherit; font-weight: 700;
+      text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px;
     }
-    .wiki-find-note { flex-shrink: 0; color: var(--text-soft); }
-    .wiki-find mark { background: none; color: var(--accent-light); font-weight: 600; }
-    .wiki-find-every-head { border-top: 1px solid var(--border-secondary); margin-top: 4px; padding-top: 10px; }
-    .wiki-find-every-note { padding: 4px 14px 8px; font-size: 12px; color: var(--text-muted); }
-    .wiki-find-reasons { display: inline-flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
-    .wiki-find-reason {
-      padding: 0 6px; border-radius: 999px; font-size: 10.5px; white-space: nowrap;
-      border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-muted);
+    .wiki-find-wiki { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+    .wiki-find-meta { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+    .wiki-find-day { min-width: 46px; text-align: right; }
+    .wiki-find-state.warning { color: var(--ink-warning); }
+    .wiki-find-state.success { color: var(--ink-success); }
+    .wiki-find-state.error { color: var(--ink-error); }
+    .wiki-find-state.info { color: var(--ink-info); }
+    .wiki-find-every-note { padding: 4px 10px 8px; font-size: 12px; color: var(--text-muted); }
+    .wiki-find-side-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: 12px; color: var(--text-muted); }
+    .wiki-find-side h3 {
+      margin: 11px 0 8px; padding: 0; border: none; font: 700 18px/1.25 ui-serif, "New York", Georgia, "Times New Roman", serif;
+      color: var(--text-primary); text-wrap: balance; overflow-wrap: anywhere;
     }
-    .wiki-find-reason.head { border-color: var(--accent); color: var(--text-secondary); }
-    .wiki-find-wiki { flex-shrink: 0; color: var(--text-secondary); font-weight: 600; }
-    .wiki-find-snippet {
-      font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;
-      white-space: nowrap; min-width: 0;
-    }
-    .wiki-find-foot {
-      display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 10px;
-      padding: 6px 14px; font-size: 11px; color: var(--text-muted);
-      border-top: 1px solid var(--border-secondary);
-    }
-    .wiki-find-lists { margin-left: auto; }
+    .wiki-find-side p { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .wiki-find-side .wiki-find-side-also { font-size: 13px; color: var(--text-muted); }
+    .wiki-find-side ul { list-style: none; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--border-primary); font-size: 12px; line-height: 1.7; color: var(--text-muted); }
+    .wiki-find-side li { margin: 0; overflow-wrap: anywhere; }
+    .wiki-find-chip { padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    .wiki-find-chip:hover { color: var(--text-primary); }
+    .wiki-find-lists { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .wiki-find-read {
-      font: inherit; padding: 2px 6px; border: none; border-radius: 6px; background: none;
+      flex: none; font: inherit; padding: 2px 6px; border: none; border-radius: 6px; background: none;
       color: var(--text-secondary); text-decoration: underline; cursor: pointer;
     }
-    .wiki-find-read:hover, .wiki-find-read:focus-visible { background: var(--bg-hover); outline: none; }
-    @media (max-width: 600.98px) {
-      .wiki-find-row { min-height: 44px; justify-content: center; }
-      .wiki-find-chip, .wiki-find-read { min-height: 44px; }
-      /* On one line one pushes sideways: the keyboard leaves half the screen for the rows. */
-      .wiki-find-chips { flex: none; flex-wrap: nowrap; overflow-x: auto; }
-      .wiki-find-chip { flex: none; }
-      .wiki-find-keys { display: none; }
+    .wiki-find-read:hover { background: var(--bg-hover); }
+    @media (max-width: 860.98px) and (min-width: 701px) { .wiki-find-state, .wiki-find-wiki { display: none; } .wiki-find-side .wiki-find-state { display: inline; } }
+    @media (max-width: 700.98px) {
+      .wiki-find-row {
+        grid-template: "kind meta" auto "text text" auto / minmax(0, 1fr) auto; gap: 3px 10px; min-height: 52px; padding: 9px 8px;
+        border-radius: 0; border-bottom: 1px solid var(--border-subtle);
+      }
+      .wiki-find-row > .wiki-find-type { grid-area: kind; }
+      .wiki-find-meta { grid-area: meta; }
+      .wiki-find-text { grid-area: text; }
+      .wiki-find-title { white-space: normal; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
       .wiki-find-lists { margin-left: 0; margin-right: auto; }
+      .wiki-find-read { min-height: 44px; }
     }
+    @media (forced-colors: active) { .wiki-find-row.active { outline: 2px solid Highlight; } }
   `;
 }
 
