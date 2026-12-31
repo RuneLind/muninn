@@ -40,16 +40,38 @@ export function opening(blocks: readonly Block[]): string {
   return "";
 }
 
-/** Labels and dates of a paragraph that only says where a page comes from: «Source: …», and «Site, 2026-01-10 — "A title" …». */
 const SOURCE_LABEL = /^\W*(?:Sources?|(?:Primary )?URLs?)\W*:/;
-const DATE = /\b\d{4}-\d{2}-\d{2}\b/;
-const DATED_TITLE = /^[^,.!?]+, \d{4}-\d{2}-\d{2} [—–-] [*_]*["“«]/;
+const LINK = /\[([^[\]]*)\]\(https?:(?:[^\s()]|\([^\s()]*\))*\)/g;
+const ADDRESS = /https?:(?:[^\s<>()]|\([^\s<>()]*\))+/g;
+const TITLE = /(?<![*\w])\*([^*]+)\*(?!\*)|(?<!\w)_([^_]+)_(?!\w)|"([^"]*)"|“([^“”]*)”|«([^«»]*)»/g;
+/** «Site, 2026-01-10 — …», or nothing after the date. */
+const NAME_AND_DATE = /^([^\n]*?), \d{4}-\d{2}-\d{2}(?: \/ \d{4}-\d{2}-\d{2})?(?: [—–-]\s|\W*$)/;
 
-/** Some older pages begin with a paragraph that only says where they come from: an address or a source, and no sentence. */
+/** Three words with a small letter between two marks: a name, «by Someone» and «read on» have fewer, a sentence seldom has. */
+const says = (text: string): boolean =>
+  text.split(/[,;:.!?()—–\n]| - /).some((part) => (part.match(/(?<![\p{L}\p{N}@/_-])\p{Ll}[\p{L}'’-]*/gu)?.length ?? 0) >= 3);
+
+/**
+ * Whether a paragraph only tells where the page comes from. It does when it has
+ * a source label, an address, or a name and a date in front, and no sentence of
+ * it says anything once addresses, titles and code are taken away. After a name,
+ * a date and an address the rest is about the source too, so all of it goes.
+ */
 function isSourceLine(paragraph: string): boolean {
-  const rest = paragraph.replace(/https?:\S+/g, "");
-  if (SOURCE_LABEL.test(paragraph)) return DATE.test(rest) || !/[.!?]["'”’)»*_]*\s*$/.test(rest);
-  return rest !== paragraph && (DATED_TITLE.test(paragraph) || !/[.!?]["')»*_]*(?:\s|$)/.test(rest));
+  const name = NAME_AND_DATE.exec(paragraph)?.[1];
+  const dated = name !== undefined && !says(name);
+  const address = /https?:/.test(paragraph);
+  if (dated && address) return true;
+  if (!dated && !address && !SOURCE_LABEL.test(paragraph)) return false;
+  // What begins with a small letter is a part of the sentence and no title.
+  const unlessTitle = (all: string, text: string) => (/^[^\p{L}\p{N}]*\p{Ll}/u.test(text) ? all : "");
+  const rest = paragraph
+    .replace(/`[^`]*`/g, ",")
+    .replace(LINK, (_, text: string) => unlessTitle(text, text))
+    .replace(ADDRESS, (found) => /[.,;:!?'"*_»”]{0,5}$/.exec(found)![0])
+    .replace(TITLE, (all, ...texts: (string | undefined)[]) => unlessTitle(all, texts.find((t) => t !== undefined) ?? ""));
+  const ended = /[.!?]["'”’)»*_]*\s*$/.test(rest) ? rest.length : (sentenceEnds(rest).at(-1) ?? 0);
+  return !says(rest.slice(0, ended));
 }
 
 export const withoutSourceLines = (body: string): string => body.split(/\n\s*\n/).filter((p) => !isSourceLine(p)).join("\n\n");
