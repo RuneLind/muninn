@@ -10,7 +10,7 @@
  * elsewhere nothing changes. It never throws, and a slide it is in doubt about
  * stays as it was.
  *
- * The limits below were tried on 32 whole videos, 465 picked slides: 47 moves,
+ * The limits below were tried on 34 whole videos, 479 picked slides: 47 moves,
  * by eye 36 better, 10 about the same and 1 worse.
  */
 

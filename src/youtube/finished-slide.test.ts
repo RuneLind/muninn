@@ -211,7 +211,7 @@ describe("takeFinishedSlides", () => {
     expect(folder).toThrow("EISDIR");
   });
 
-  test("on a real clip, with ffmpeg's own pictures", async () => {
+  test.skipIf(!Bun.which("ffmpeg"))("on a real clip, with ffmpeg's own pictures", async () => {
     const root = testTempDirSync(join(tmpdir(), "finished-clip-"));
     const file = join(root, "clip.mp4");
     // A white page whose third line comes after 5 seconds, and which goes black after 7.
