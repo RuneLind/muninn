@@ -1,6 +1,8 @@
 /** The mouse, the fingers and the wheel on the map: what they mean, and nothing of what comes of it. */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 
+/** Two taps so near each other in time and place are one double tap. */
+const TWICE = { ms: 300, px: 30 };
 /** A click or a tap moves less than this. */
 const STILL = { mouse: 4, finger: 10 };
 
@@ -19,7 +21,7 @@ export interface Hand {
 
 export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand): void {
   const fingers = new Map<number, MapSpot>();
-  let moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
+  let tapped: { at: MapSpot; then: number } | null = null, moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
   const pointOf = (e: { clientX: number; clientY: number }): MapSpot => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
@@ -44,6 +46,7 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
   canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     hand.point(null);
+    if (e.pointerType !== "mouse") canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, pointOf(e));
     moved = fingers.size > 1 ? Infinity : 0;
@@ -77,7 +80,12 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
   canvas.addEventListener("pointerup", (e) => {
     const at = lift(e.pointerId), by = e.pointerType === "mouse" ? "mouse" : "finger";
     if (!at) return;
-    if (moved < STILL[by]) hand.tap(at, by);
+    if (moved < STILL[by]) {
+      const now = performance.now(), again = by === "finger" && tapped !== null && now - tapped.then < TWICE.ms && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE.px;
+      tapped = again ? null : { at, then: now };
+      hand.tap(at, by);
+      if (again) hand.twice(at);
+    }
     else if (moved !== Infinity && performance.now() - last < 60) hand.push(speed);
   });
   for (const type of ["pointercancel", "lostpointercapture"] as const) canvas.addEventListener(type, (e) => lift(e.pointerId));
@@ -86,6 +94,8 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     e.preventDefault();
     hand.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : e.deltaMode ? 0.05 : 0.0022)), pointOf(e));
   }, { passive: false });
+  // Else the browser sends a click after the tap, to what the tap has just opened under the finger.
+  canvas.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
   canvas.addEventListener("dblclick", (e) => hand.twice(pointOf(e)));
   // Safari sends a pinch on a trackpad as events of its own, and else it zooms the whole page. With fingers on the glass the pointers have it.
   let scale = 1;

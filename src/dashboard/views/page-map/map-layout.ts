@@ -53,7 +53,7 @@ const CARD_W = 330;
 export function layoutOf(w: number, h: number, coarse = false): Layout {
   const button = coarse || w <= PHONE ? FINGER : 36;
   if (h < LOW && w <= BESIDE) {
-    const side = Math.min(236, Math.round(w * 0.4)), card = Math.min(320, Math.round(w * 0.5));
+    const side = w >= 800 ? 300 : Math.min(236, Math.round(w * 0.4)), card = Math.min(320, Math.round(w * 0.5));
     return {
       name: "low", coarse, folded: true,
       rest: { w, h, left: side + 20, top: 8, right: 8, bottom: 8 },
@@ -106,7 +106,7 @@ export function numbersRoom(l: Layout, { card, searching }: Taken): NumbersRoom 
   if (l.name === "low") {
     if (card || searching) return null;
     const top = 8 + FINGER + 28, bottom = h - 8 - FINGER - 8, cell = l.coarse ? FINGER : 32, rows = Math.floor((bottom - top - pad) / cell);
-    return rows < 1 ? null : { box: [8, bottom - rows * cell - pad, 8 + l.side.w, bottom], columns: 2, rows, cell };
+    return rows < 1 ? null : { box: [8, bottom - rows * cell - pad, 8 + l.side.w, bottom], columns: l.side.w < 300 ? 2 : 3, rows, cell };
   }
   if (l.name === "phone") {
     if (card) return null;

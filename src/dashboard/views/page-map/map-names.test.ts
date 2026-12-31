@@ -37,8 +37,7 @@ function abroad(n: DrawnName, at: ReturnType<typeof project>): boolean {
       if (map.areas.some((a) => a !== own && insideRings(a.land[0], spot))) off++;
     });
   });
-  // Far out the names go by a grid of the land, which may take one letter wrong.
-  return off - (at.zoom > 1.2 ? 0 : 1) > all / 3;
+  return off > all / 3;
 }
 /** Pairs of names on top of each other, names with too much on others' land or under the numbers' list, and numbers it has no room for. */
 function faults(l: DrawnName[], view: View, screen: Screen, room: NumbersRoom | null = roomFor(screen)) {

@@ -7,6 +7,8 @@ import type { MapRing, MapSpot } from "../../../wiki/work-map/page-map-types.ts"
 export interface Ground {
   /** The index of the area whose land it is; -1 on the sea. */
   at(x: number, y: number): number;
+  /** The same where all the ground around is of one owner; null by a coast or a border, where the grid is too coarse to say. */
+  sure(x: number, y: number): number | null;
   /** Spots spread over an area's land with land of its own all around, for its number. */
   spots(area: number): readonly MapSpot[];
 }
@@ -39,10 +41,17 @@ export function groundOf(lands: readonly (readonly MapRing[])[], [x0, y0, x1, y1
     const i = Math.floor((x - x0) / cell), j = Math.floor((y - y0) / cell);
     return i < 0 || j < 0 || i >= w || j >= h ? -1 : owner[j * w + i]!;
   };
+  const sure = (x: number, y: number) => {
+    const i = Math.floor((x - x0) / cell), j = Math.floor((y - y0) / cell);
+    if (i < 1 || j < 1 || i >= w - 1 || j >= h - 1) return null;
+    const o = j * w + i, own = owner[o]!;
+    for (let row = o - w; row <= o + w; row += w) if (owner[row - 1] !== own || owner[row] !== own || owner[row + 1] !== own) return null;
+    return own;
+  };
   const spots: MapSpot[][] = lands.map(() => []);
   for (let y = y0; y <= y1; y += APART) for (let x = x0; x <= x1; x += APART) {
     const area = at(x, y);
     if (area >= 0 && at(x - CLEAR, y) === area && at(x + CLEAR, y) === area && at(x, y - CLEAR) === area && at(x, y + CLEAR) === area) spots[area]!.push([x, y]);
   }
-  return { at, spots: (area) => spots[area]! };
+  return { at, sure, spots: (area) => spots[area]! };
 }

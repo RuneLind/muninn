@@ -85,8 +85,8 @@ interface Form {
   line: number;
   w: number;
   h: number;
-  /** The width of each line. */
-  wide: number[];
+  /** The middle of each letter, from the middle of its line. */
+  letters: readonly (readonly number[])[];
   space: number;
 }
 /** From the name's own place on the screen to the left and the top of its box. */
@@ -104,8 +104,6 @@ const AROUND: Spots = [
 const NEAR: Spots = Array.from({ length: 21 * 21 }, (_, i): MapSpot => [((i % 21) - 10) * 3, (Math.floor(i / 21) - 10) * 3]).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
 
 const NUMBER_SIZE = 18;
-/** From this zoom the grid of the land is coarser than the letters. */
-const EXACT_FROM = 1.2;
 
 /** A limit of the zoom has slack downwards, so that a small move around it changes nothing. */
 const isPast = (zoom: number, limit: number, was = false): boolean => zoom >= (was ? limit * 0.94 : limit);
@@ -134,21 +132,20 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
 
   // Also a little outside the screen, where the end of a name may be.
   const inView = map.areas.filter((a) => at.x([a.reach[2], 0]) > -300 && at.x([a.reach[0], 0]) < frame.w + 300 && at.y([0, a.reach[1]]) > -100 && at.y([0, a.reach[3]]) < frame.h + 100);
-  // The grid is too coarse close by, and there few areas are in sight.
   const foreign = (area: MapArea, spot: MapSpot): boolean => {
-    if (zoom > EXACT_FROM) return inView.some((a) => a !== area && onLand(a, spot));
-    const owner = map.ground.at(spot[0], spot[1]);
-    return owner >= 0 && owner !== area.index;
+    const owner = map.ground.sure(spot[0], spot[1]);
+    return owner === null ? inView.some((a) => a !== area && onLand(a, spot)) : owner >= 0 && owner !== area.index;
   };
   /** The part of a name's letters that stand on another area's land. */
   const abroad = (area: MapArea, b: Box, f: Form): number => {
     let letters = 0, off = 0;
     f.lines.forEach((text, i) => {
-      const step = f.wide[i]! / text.length, from = (b[0] + b[2] - f.wide[i]!) / 2, y = b[1] + (i + 0.5) * f.line;
-      for (let c = 0; c < text.length; c++) if (text[c] !== " ") {
+      const middle = (b[0] + b[2]) / 2, y = b[1] + (i + 0.5) * f.line;
+      f.letters[i]!.forEach((x, c) => {
+        if (text[c] === " ") return;
         letters++;
-        if (foreign(area, at.spot(from + (c + 0.5) * step, y))) off++;
-      }
+        if (foreign(area, at.spot(middle + x, y))) off++;
+      });
     });
     return off / letters;
   };
@@ -191,7 +188,7 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
 
   const form = (text: string, font: (size: number) => string, size: number, wide: number, most: number, space: number): Form => {
     const lines = wrap(text, wide, most), f = font(size), line = size * 1.16, widths = lines.map((l) => asked.measure(f, l));
-    return { lines, font: f, line, w: Math.max(...widths), h: line * lines.length, wide: widths, space };
+    return { lines, font: f, line, w: Math.max(...widths), h: line * lines.length, letters: lines.map((l) => lettersOf(asked.measure, f, l)), space };
   };
   const serif = (size: number) => `700 ${size}px ${SERIF}`;
   const sans = (weight: number) => (size: number) => `${weight} ${size}px ${SANS}`;
@@ -328,17 +325,33 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
   }
   if (bands.pages && !hits) {
     const least = zoom > 13 ? -1 : 520 / zoom ** 2.25;
-    const known = (p: MapPage) => before.has(`page:${p.path}`);
-    const worth = (p: MapPage) => (p.links + (p.fresh ? 14 : 0)) * (known(p) ? 1.3 : 1) + (known(p) ? 12 : 0);
-    const some = map.pages.filter((p) => {
-      const [x, y] = [at.x(p.at), at.y(p.at)];
-      return worth(p) - (known(p) ? 12 : 0) >= least && x > frame.left - 40 && x < frame.w && y > 0 && y < frame.h;
+    const some = map.pages.flatMap((page) => {
+      // Where it is first: most pages are out of sight.
+      const [x, y] = [at.x(page.at), at.y(page.at)];
+      if (!(x > frame.left - 40 && x < frame.w && y > 0 && y < frame.h)) return [];
+      // One that had its title keeps it a little longer.
+      const had = before.has(`page:${page.path}`), w = (page.links + (page.fresh ? 14 : 0)) * (had ? 1.3 : 1);
+      return w >= least ? [{ page, w: w + (had ? 12 : 0) }] : [];
     });
-    for (const p of some.map((page) => ({ page, w: worth(page) })).sort((a, b) => b.w - a.w).slice(0, TITLES_MOST)) title(p.page, false);
+    for (const p of some.sort((a, b) => b.w - a.w).slice(0, TITLES_MOST)) title(p.page, false);
   }
   const lost = new Map([...(memory?.lost ?? [])].filter(([key]) => !drawn.has(key) && gone(key)));
   for (const [key] of before) if (!drawn.has(key) && !lost.has(key)) lost.set(key, view);
   return { names: [...drawn.values()], memory: { names: drawn, lost, bands } };
+}
+
+const spread = new WeakMap<NamesAsked["measure"], Map<string, number[]>>();
+/** Where the middle of each letter is, from the middle of the line. */
+function lettersOf(measure: NamesAsked["measure"], font: string, text: string): number[] {
+  let known = spread.get(measure);
+  if (!known) spread.set(measure, (known = new Map()));
+  const key = `${font}\n${text}`;
+  let at = known.get(key);
+  if (!at) {
+    const ends = Array.from({ length: text.length + 1 }, (_, i) => (i ? measure(font, text.slice(0, i)) : 0)), half = ends.at(-1)! / 2;
+    known.set(key, (at = Array.from({ length: text.length }, (_, i) => (ends[i]! + ends[i + 1]!) / 2 - half)));
+  }
+  return at;
 }
 
 /** Is the spot on the area's land? The box first: most areas are far away. */

@@ -12,59 +12,23 @@
  * whose first wiki has none. No model calls; nothing leaves the process.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
-import { harbourMap, HUB, LONE, NORWEGIAN, TWINS } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
+import { HUB, LONE, TWINS } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
-import { e2eEnv } from "./e2e-env.ts";
-import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { card, dot, drawn, harbourWikis, map, openMap, pages, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
 
-const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const BASE = `http://127.0.0.1:${e2ePort("wiki-page-map")}`, BARE = `http://127.0.0.1:${e2ePort("wiki-page-map/bare")}`;
 const MAP = `${BASE}/wiki/map?wiki=harbour`;
-const { map, pages } = harbourMap(new Date().toLocaleDateString("sv", { timeZone: "Europe/Oslo" }));
-const servers: ChildProcess[] = [], temp: string[] = [];
-let logDir = "";
-
-async function boot(name: "wiki-page-map" | "wiki-page-map/bare", wikis: [string, string][], bots: string): Promise<void> {
-  const port = e2ePort(name);
-  await assertPortFree(port);
-  const server = spawn("bun", ["run", "src/index.ts"], {
-    cwd: REPO_ROOT,
-    env: {
-      ...process.env, ...e2eEnv(),
-      DATABASE_URL: TEST_DB, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false",
-      WIKI_EXTRA: wikis.map(([n, r]) => `${n}=${r}`).join(","), WIKI_PAGE_MAP_LOG_DIR: logDir, MUNINN_BOTS_DIR: bots,
-    },
-    stdio: "ignore",
-  });
-  servers.push(server);
-  await waitForOwnServer(server, `http://127.0.0.1:${port}/api/live`);
-}
-
+const open = (page: Page, url = MAP) => openMap(page, url);
+let harbour: Harbour;
 test.beforeAll(async () => {
-  const dir = async (name: string) => { const d = await mkdtemp(path.join(tmpdir(), `muninn-e2e-map-${name}-`)); temp.push(d); return d; };
-  const harbour = await dir("harbour"), bare = await dir("bare"), bots = await dir("bots");
-  for (const folder of ["sources", "concepts"]) await mkdir(path.join(harbour, folder));
-  const list = (name: string, some: string[]) => (some.length ? [`${name}: [${some.join(", ")}]`] : []);
-  await Promise.all(pages.map((p) => writeFile(path.join(harbour, p.path), ["---", `title: "${p.title}"`, `created: ${p.day}`, ...list("aliases", p.names), ...list("tags", p.tags), "---", "", p.first, "", ...p.links.map((to) => `[[${to.split("/")[1]!.replace(".md", "")}]]`), ""].join("\n"))));
-  await writeFile(path.join(harbour, ".page-map.json"), JSON.stringify(map));
-  await writeFile(path.join(harbour, "sources", "not-yet.md"), "---\ntitle: Not yet\n---\n\nIt has no place.\n");
-  await writeFile(path.join(bare, "index.md"), "# Bare\n");
-  await mkdir(path.join(bots, "e2e-map-bot"));
-  await writeFile(path.join(bots, "e2e-map-bot", "CLAUDE.md"), "# throwaway e2e bot, no wiki\n");
-  logDir = await dir("log");
-  await boot("wiki-page-map", [["harbour", harbour], ["bare", bare]], bots);
-  await boot("wiki-page-map/bare", [["bare", bare], ["harbour", harbour]], bots);
+  harbour = await harbourWikis();
+  await harbour.boot("wiki-page-map", ["harbour", "bare"]);
+  await harbour.boot("wiki-page-map/bare", ["bare", "harbour"]);
 });
-test.afterAll(async () => {
-  for (const s of servers) s.kill("SIGTERM");
-  await Promise.all(temp.map((d) => rm(d, { recursive: true, force: true })));
-});
+test.afterAll(() => harbour.stop());
 
 let errors: string[];
 test.beforeEach(({ page }) => {
@@ -73,29 +37,6 @@ test.beforeEach(({ page }) => {
 });
 test.afterEach(() => expect(errors).toEqual([]));
 
-const drawn = (page: Page) => page.waitForFunction(() => (window.__pageMap?.ms.length ?? 0) > 0);
-const open = async (page: Page, url = MAP) => {
-  await page.goto(url);
-  await drawn(page);
-};
-const card = (page: Page) => page.locator("#mapCard");
-const view = (page: Page) => page.evaluate(() => window.__pageMap!.view());
-const hash = (page: Page) => page.evaluate(() => new URLSearchParams(location.hash.slice(1)).toString());
-/** The map stands still, and the address has what it shows. */
-const still = async (page: Page) => {
-  let last = "";
-  await expect.poll(async () => { const now = JSON.stringify([await view(page), await hash(page)]), same = now === last; last = now; return same; }, { intervals: [300] }).toBe(true);
-};
-/** Where a page's dot is in the window. */
-const dot = (page: Page, rel: string) => page.evaluate((rel) => {
-  const m = window.__pageMap!, f = m.frame(), v = m.view(), at = m.map.byPath.get(rel)!.at, r = document.getElementById("mapCanvas")!.getBoundingClientRect();
-  return { x: r.left + (f.left + f.w - f.right) / 2 + (at[0] - v.x) * v.k, y: r.top + (f.top + f.h - f.bottom) / 2 - (at[1] - v.y) * v.k };
-}, rel);
-/** Stand so close to a page that it is alone, a little beside the middle. */
-const standAt = async (page: Page, rel: string) => {
-  await page.evaluate((rel) => { const m = window.__pageMap!, [x, y] = m.map.byPath.get(rel)!.at; m.look({ x: x + 0.05, y: y + 0.05, k: 4 * 390 }); }, rel);
-  return dot(page, rel);
-};
 /** How many colours the drawing has on a coarse grid. */
 const colours = (page: Page) => page.evaluate(() => {
   const c = document.getElementById("mapCanvas") as HTMLCanvasElement, d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data, seen = new Set<number>();
@@ -108,12 +49,12 @@ test("the map comes with every area, the new pages and how it is made", async ({
   expect(await page.evaluate(() => new Set(window.__pageMap!.names().flatMap((n) => ("area" in n.of ? [n.of.area.name] : []))).size)).toBe(map.areas.length);
   expect(await colours(page)).toBeGreaterThan(20);
   await expect(page.locator("#mapLead")).toHaveText(`${pages.length} pages in the harbour wiki, 13 of them new.`);
-  await expect(page.locator("#mapWaiting")).toHaveText("1 page gets its place tonight.");
+  await expect(page.locator("#mapWaiting")).toHaveText("1 new page has no place on the map yet.");
   await expect(page.locator("#mapMade")).toContainText("Claude gave 12 of the 30 names. The last page was placed on ");
-  await expect(page.locator("#mapList .pm-new")).toHaveCount(13);
-  await expect(page.locator(`#mapList .pm-new a[href$="${encodeURIComponent(LONE)}"]`)).toHaveText("Read");
+  await expect(page.locator("#mapNew .pm-new")).toHaveCount(13);
+  await expect(page.locator(`#mapNew .pm-new a[href$="${encodeURIComponent(LONE)}"]`)).toHaveText("Read");
   await page.getByRole("button", { name: "Areas", exact: true }).click();
-  await expect(page.locator("#mapList [data-area]")).toHaveCount(map.areas.length);
+  await expect(page.locator("#mapAreas [data-area]")).toHaveCount(map.areas.length);
   // No scroll bar of the page's own.
   expect(await page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0]);
 });
@@ -135,7 +76,7 @@ test("Back takes away one choice at a time, and a reload comes back to the same 
   await open(page);
   const whole = await view(page);
   await page.getByRole("button", { name: "Areas", exact: true }).click();
-  await page.locator('#mapList [data-area="a4"]').click();
+  await page.locator('#mapAreas [data-area="a4"]').click();
   await expect(card(page).locator("h2")).toHaveText("Bread");
   await still(page);
   const area = await view(page);
@@ -194,7 +135,7 @@ test("with the keyboard only: search, open, close, and read every page of an are
 
   await page.locator('[data-tab="areas"]').focus();
   await page.keyboard.press("Enter");
-  await page.locator('#mapList [data-area="a11"]').focus();
+  await page.locator('#mapAreas [data-area="a11"]').focus();
   await page.keyboard.press("Enter");
   await expect(card(page).locator("h2")).toBeFocused();
   await card(page).locator("summary").focus();
@@ -262,7 +203,7 @@ test("while the wiki is still being read the page says so and asks again by itse
   await expect(page.locator("#mapSaid")).toBeVisible();
   await page.clock.runFor(2_000);
   await drawn(page);
-  await expect(page.locator("#mapSaid")).toHaveCount(0);
+  await expect(page.locator("#mapSaid")).toBeHidden();
 
   [asked, until] = [0, Infinity];
   await page.goto("about:blank");
@@ -313,6 +254,20 @@ test.describe("on a phone", () => {
     await expect(card(page)).toBeHidden();
   });
 
+  test("two quick taps beside the land go nearer, and one does not", async ({ page }) => {
+    await open(page);
+    const k = (await view(page)).k;
+    await page.touchscreen.tap(30, 180);
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(30, 180);
+    await page.waitForTimeout(500);
+    expect((await view(page)).k).toBe(k);
+    await page.touchscreen.tap(30, 180);
+    await page.touchscreen.tap(32, 181);
+    await still(page);
+    expect((await view(page)).k / k).toBeCloseTo(2, 1);
+  });
+
   test("a tap beside a lone page opens it, one between two goes nearer, and with one hand one finds, opens and goes back", async ({ page }) => {
     await open(page);
     const at = await standAt(page, LONE);
@@ -357,15 +312,15 @@ test.describe("on a phone", () => {
     await page.goBack();
     await page.getByRole("button", { name: "Lists" }).tap();
     await page.locator('[data-tab="new"]').tap();
-    await page.locator(`#mapList [data-page="${LONE}"]`).tap();
+    await page.locator(`#mapNew [data-page="${LONE}"]`).tap();
     await expect(card(page).locator("h2")).toHaveText("The lone buoy");
-    await expect(page.locator("#mapList")).toBeHidden();
+    await expect(page.locator("#mapNew")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   });
 });
 
 test("an opening is counted once, and a tester's not, also when the tester has been away", async ({ browser }) => {
-  const lines = async () => (await readFile(path.join(logDir, "opened.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { wiki: string }).wiki);
+  const lines = async () => (await readFile(path.join(harbour.logDir, "opened.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { wiki: string }).wiki);
   /** A tab, as a person's or as a driven browser's, and what it sends. */
   const tab = async (driven: boolean) => {
     const context = await browser.newContext(), page = await context.newPage(), sent: string[] = [];
@@ -377,7 +332,7 @@ test("an opening is counted once, and a tester's not, also when the tester has b
   await open(person.page);
   expect((await counted).status()).toBe(204);
   await person.page.locator('[data-tab="areas"]').click();
-  await person.page.locator('#mapList [data-area="a4"]').click();
+  await person.page.locator('#mapAreas [data-area="a4"]').click();
   await still(person.page);
   expect(person.sent).toEqual(['{"wiki":"harbour"}']);
   expect(await lines()).toEqual(["harbour"]);

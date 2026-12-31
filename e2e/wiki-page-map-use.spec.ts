@@ -1,0 +1,677 @@
+/**
+ * EVERYTHING ONE CAN DO on the map of a wiki's pages (`/wiki/map`). `wiki-page-map.spec.ts` holds the way in and the main road;
+ * the state, the steps and the flights are held by walks without a browser (`map-walk.test.ts`). Here is what the browser adds:
+ *
+ *  1. **Random walks** of real presses at 1440 and 390 px: after each a reload shows the same, and Back all the way each step.
+ *  2. **Every control** does what it says, and what one presses can be seen.
+ *  3. **The card's late answer** moves nothing one can press.
+ *  4. **What only a browser does:** the pixel ratio, a lost pointer, a turned phone, the finger's 44 pixels, the focus.
+ *
+ * One instance of its own with the made-up harbour wiki. No model calls; nothing leaves the process.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
+import { card, cardName, dot, drawn, focused, harbourWikis, hash, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
+import { e2ePort } from "./ports.ts";
+
+const MAP = `http://127.0.0.1:${e2ePort("wiki-page-map-use")}/wiki/map?wiki=harbour`;
+const open = (page: Page, hash = "") => openMap(page, `${MAP}${hash}`);
+const link = (rel: string) => `#page=${encodeURIComponent(rel)}`;
+const zoomOf = async (page: Page) => (await view(page)).k / 390;
+let harbour: Harbour;
+test.beforeAll(async () => {
+  harbour = await harbourWikis();
+  await harbour.boot("wiki-page-map-use", ["harbour"]);
+});
+test.afterAll(() => harbour.stop());
+
+let errors: string[], expected: RegExp | null;
+test.beforeEach(({ page }) => {
+  [errors, expected] = [[], null];
+  page.on("pageerror", (e) => errors.push(e.message));
+});
+test.afterEach(() => expect(errors.filter((e) => !expected?.test(e))).toEqual([]));
+
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+test.describe("a walk of real presses", () => {
+  /** What one sees. The view apart, since the finger is not exact to the last digit. */
+  const seen = async (page: Page) => page.evaluate(() => {
+    const shown = (q: string) => [...document.querySelectorAll<HTMLElement>(q)].filter((e) => e.checkVisibility());
+    return {
+      card: shown("#mapCard h2").map((e) => e.textContent), hits: shown("#mapHits [data-key]").map((e) => e.dataset.key).join(" "), said: document.getElementById("mapHitsSaid")!.textContent,
+      box: (document.getElementById("mapFind") as HTMLInputElement).value.trim(), lists: shown("#mapNew, #mapAreas").map((e) => e.id), fold: document.querySelector<HTMLDetailsElement>("#mapCard details")?.open ?? false,
+      names: window.__pageMap!.names().filter((n) => "area" in n.of).length > 0,
+    };
+  });
+  const near = (a: { x: number; y: number; k: number }, b: { x: number; y: number; k: number }) => Math.hypot(a.x - b.x, a.y - b.y) * a.k < 1 && Math.abs(a.k / b.k - 1) < 0.001;
+
+  async function walk(page: Page, seed: number, touch: boolean): Promise<void> {
+    const rnd = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647, one = <T,>(of: readonly T[]): T => of[Math.floor(rnd() * of.length)]!;
+    /** A press on one of these that can be seen and pressed. False when there is none. */
+    const press = (q: string) => async () => {
+      const some = page.locator(`#map :is(${q}):visible`), n = Math.min(12, await some.count());
+      if (!n) return false;
+      const e = some.nth(Math.floor(rnd() * n));
+      await e.scrollIntoViewIfNeeded();
+      // What lies under another panel is not there for a person.
+      if (!(await e.evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }))) return false;
+      await (touch ? e.tap() : e.click());
+      return true;
+    };
+    const at = ({ x, y }: { x: number; y: number }) => (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+    /** A spot of the canvas with nothing over it. */
+    const free = (p: { x: number; y: number }) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id === "mapCanvas", p);
+    const does: Record<string, () => Promise<boolean>> = {
+      "a dot": async () => {
+        for (let i = 0; i < 20; i++) { const p = await dot(page, one(pages).path); if (await free(p)) return await at(p), true; }
+        return false;
+      },
+      "a name": async () => {
+        const some = await page.evaluate(() => window.__pageMap!.names().map((n) => n.key));
+        for (let i = 0; i < 10 && some.length; i++) { const p = (await nameAt(page, one(some)))!; if (await free(p)) return await at(p), true; }
+        return false;
+      },
+      "a row": press(".pm-list [data-page], .pm-list [data-area]"), "a link in the card": press("#mapCard [data-area], #mapCard .pm-list [data-page]"),
+      "close": press("[data-close]"), "lists": press("#mapLists"), "tab": press("[data-tab]"), "all": press("[data-all]"), "fold": press("summary"), "whole": press('[data-zoom="0"]'), "zoom": press('[data-zoom]:not([data-zoom="0"])'),
+      "escape": async () => (await page.keyboard.press("Escape"), true),
+      "type": async () => {
+        const box = page.locator("#mapFind");
+        if (!(await box.isVisible())) return false;
+        await (touch ? box.tap() : box.click());
+        await page.keyboard.press("ControlOrMeta+a");
+        const text = one(["lantern", "the", "quay", "zzz", "bread"]);
+        await page.keyboard.type(text);
+        return true;
+      },
+      "clear": async () => { const box = page.locator("#mapFind"); if (!(await box.isVisible()) || !(await box.inputValue())) return false; await box.fill(""); return true; },
+      "drag": async () => {
+        if (touch) return false;
+        await page.mouse.move(700, 300);
+        await page.mouse.down();
+        await page.mouse.move(700 + rnd() * 120, 300 + rnd() * 90, { steps: 3 });
+        await page.waitForTimeout(80);
+        await page.mouse.up();
+        return true;
+      },
+    };
+    await open(page);
+    await page.locator("#mapCanvas").focus();
+    const length = () => page.evaluate(() => history.length);
+    const left = [{ s: await seen(page), v: await view(page) }], way: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      const before = await length();
+      let did = one(Object.keys(does));
+      while (!(await does[did]!())) did = one(Object.keys(does));
+      way.push(did);
+      await still(page);
+      const now = { s: await seen(page), v: await view(page) }, told = way.join(", ");
+      expect({ told, focus: await focused(page) }).not.toEqual({ told, focus: "BODY" });
+      expect({ told, one: (await length()) - before <= 1 }).toEqual({ told, one: true });
+      if ((await length()) === before) left.pop();
+      left.push(now);
+      await page.reload();
+      await drawn(page);
+      await still(page);
+      expect({ told, s: await seen(page) }).toEqual({ told, s: now.s });
+      expect({ told, near: near(await view(page), now.v) }).toEqual({ told, near: true });
+      if ((await focused(page)) === "BODY") await page.locator("#mapCanvas").focus();
+    }
+    expect(left.length).toBeGreaterThan(3);
+    for (const was of left.slice(0, -1).reverse()) {
+      await page.goBack();
+      await still(page);
+      const told = way.join(", ");
+      expect({ told, s: await seen(page) }).toEqual({ told, s: was.s });
+      expect({ told, near: near(await view(page), was.v) }).toEqual({ told, near: true });
+      expect(await focused(page)).not.toBe("BODY");
+    }
+  }
+  for (const seed of [11, 2_027, 90_210]) test(`at 1440 px, seed ${seed}`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await walk(page, seed, false);
+  });
+  test.describe("on a phone", () => {
+    test.use(PHONE);
+    for (const seed of [11, 2_027, 90_210]) test(`at 390 px, seed ${seed}`, async ({ page }) => {
+      test.setTimeout(90_000);
+      await walk(page, seed, true);
+    });
+  });
+});
+
+test.describe("every control", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("a press on a name goes there: an area, a place, a number and a page's title", async ({ page }) => {
+    await open(page);
+    const area = await page.evaluate(() => { const n = window.__pageMap!.names().find((n) => "area" in n.of && n.number === undefined)!; return { key: n.key, name: "area" in n.of ? n.of.area.name : "" }; });
+    const at = (await nameAt(page, area.key))!;
+    await page.mouse.click(at.x, at.y);
+    await expect(cardName(page)).toHaveText(area.name);
+    await still(page);
+    // Close by, a place's name goes nearer and opens nothing.
+    await page.keyboard.press("Escape");
+    await standAt(page, HUB, 1.8);
+    const place = await page.evaluate(() => {
+      const m = window.__pageMap!, c = document.getElementById("mapCanvas")!.getBoundingClientRect();
+      return m.names().find((n) => "place" in n.of && document.elementFromPoint(c.left + (n.box[0] + n.box[2]) / 2, c.top + (n.box[1] + n.box[3]) / 2)?.id === "mapCanvas")!.key;
+    });
+    const before = await zoomOf(page), p = (await nameAt(page, place))!;
+    await page.mouse.click(p.x, p.y);
+    await still(page);
+    expect(await zoomOf(page)).toBeGreaterThan(before * 1.2);
+    await expect(card(page)).toBeHidden();
+    await page.goBack();
+    await still(page);
+    expect(await zoomOf(page)).toBeCloseTo(before, 3);
+    await standAt(page, HUB, 8);
+    const title = (await nameAt(page, `page:${HUB}`))!;
+    await page.mouse.click(title.x, title.y);
+    await expect(cardName(page)).toHaveText("The long quay");
+  });
+
+  test("the numbers on the map are the ones in the list under it, and a row opens its area", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page);
+    const numbers = page.locator("#mapNumbers"), onMap = () => page.evaluate(() => window.__pageMap!.names().flatMap((n) => (n.number === undefined ? [] : [n.number])).sort((a, b) => a - b).join(" "));
+    await expect(numbers).toBeVisible();
+    expect(await numbers.locator(".pm-no").allInnerTexts()).toEqual((await onMap()).split(" "));
+    const row = numbers.locator("button").last(), no = Number(await row.locator(".pm-no").innerText());
+    await row.click();
+    await expect(cardName(page)).toHaveText(map.areas[no - 1]!.name);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Whole map" }).click();
+    await still(page);
+    // The same names and numbers as at first, whatever came between.
+    const first = await page.evaluate(() => JSON.stringify(window.__pageMap!.names().map((n) => [n.key, n.box])));
+    await page.mouse.move(200, 380);
+    await page.mouse.wheel(0, -900);
+    await page.mouse.wheel(0, 500);
+    await page.getByRole("button", { name: "Whole map" }).click();
+    await still(page);
+    expect(await page.evaluate(() => JSON.stringify(window.__pageMap!.names().map((n) => [n.key, n.box])))).toBe(first);
+  });
+
+  for (const [width, height] of [[375, 600], [390, 844], [844, 390], [1000, 700], [1440, 900]] as const) test(`no name is under the list of numbers, and each number on the map is in it, at ${width} × ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const wrong = () => page.evaluate(() => {
+      const m = window.__pageMap!, c = document.getElementById("mapCanvas")!.getBoundingClientRect(), list = document.getElementById("mapNumbers")!, l = list.getBoundingClientRect(), names = m.names();
+      const cut = [...list.querySelectorAll<HTMLElement>("button")].filter((b) => { const r = b.getBoundingClientRect(); return r.bottom > l.bottom + 1 || r.right > l.right + 1 || !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+      const under = l.width ? names.filter((n) => c.left + n.box[0] < l.right && c.left + n.box[2] > l.left && c.top + n.box[1] < l.bottom && c.top + n.box[3] > l.top).map((n) => n.key) : [];
+      const listed = new Set([...list.querySelectorAll<HTMLElement>("[data-area]")].filter((b) => b.checkVisibility()).map((b) => b.dataset.area)), unsaid = names.filter((n) => n.number !== undefined && "area" in n.of && !listed.has(n.of.area.id)).map((n) => n.key);
+      return { cut: cut.length, under, unsaid };
+    });
+    for (const zoom of [0, 0.5, 0.8, 1.2, 1.9]) {
+      if (zoom) await standAt(page, HUB, zoom);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      expect({ zoom, ...(await wrong()) }).toEqual({ zoom, cut: 0, under: [], unsaid: [] });
+    }
+  });
+
+  test("the wheel, the buttons, the keys and a double click zoom, each about its own point", async ({ page }) => {
+    await open(page);
+    /** The map's spot under a point, which a zoom about that point leaves there. */
+    const under = (x: number, y: number) => page.evaluate(([x, y]) => { const m = window.__pageMap!, f = m.frame(), v = m.view(), r = document.getElementById("mapCanvas")!.getBoundingClientRect(); return [v.x + (x! - r.left - (f.left + f.w - f.right) / 2) / v.k, v.y - (y! - r.top - (f.top + f.h - f.bottom) / 2) / v.k]; }, [x, y]);
+    const start = await zoomOf(page), spot = await under(1000, 300);
+    await page.mouse.move(1000, 300);
+    await page.mouse.wheel(0, -300);
+    expect(await zoomOf(page)).toBeCloseTo(start * Math.exp(0.66), 2);
+    const now = await under(1000, 300);
+    expect(Math.hypot(now[0]! - spot[0]!, now[1]! - spot[1]!)).toBeLessThan(0.001);
+    for (const [name, by] of [["Zoom in", 1.6], ["Zoom out", 0.625]] as const) {
+      const was = await zoomOf(page);
+      await page.getByRole("button", { name }).click();
+      await still(page);
+      expect((await zoomOf(page)) / was).toBeCloseTo(by, 2);
+    }
+    await page.locator("#mapCanvas").focus();
+    for (const [key, by] of [["+", 1.4], ["-", 1 / 1.4]] as const) {
+      const was = await zoomOf(page);
+      await page.keyboard.press(key);
+      await still(page);
+      expect((await zoomOf(page)) / was).toBeCloseTo(by, 2);
+    }
+    // In the sea beside the land, where there is nothing to open.
+    const sea = await zoomOf(page);
+    await page.mouse.dblclick(1400, 90);
+    await still(page);
+    expect((await zoomOf(page)) / sea).toBeCloseTo(2, 2);
+    const steps = await page.evaluate(() => history.length);
+    await page.getByRole("button", { name: "Whole map" }).click();
+    await still(page);
+    expect(await zoomOf(page)).toBeCloseTo(start, 3);
+    // None of the zooms was a step, and the whole map is one.
+    expect(await page.evaluate(() => history.length)).toBe(steps + 1);
+    await page.locator("#mapCanvas").focus();
+    await page.keyboard.press("+");
+    await page.keyboard.press("0");
+    await still(page);
+    expect(await zoomOf(page)).toBeCloseTo(start, 3);
+  });
+
+  test("a zoom button during a flight goes on from its goal, and a flight that is stopped stands there after a reload", async ({ page }) => {
+    await open(page);
+    await page.locator(`#mapNew [data-page="${LONE}"]`).first().click();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await still(page);
+    expect(await zoomOf(page)).toBeCloseTo(4.8, 1);
+    const at = await dot(page, LONE), middle = await page.evaluate(() => { const r = window.__pageMap!.room(), c = document.getElementById("mapCanvas")!.getBoundingClientRect(); return { x: c.left + (r.left + r.w - r.right) / 2, y: c.top + (r.top + r.h - r.bottom) / 2 }; });
+    expect(Math.hypot(at.x - middle.x, at.y - middle.y)).toBeLessThan(2);
+
+    await page.getByRole("button", { name: "Whole map" }).click();
+    await page.waitForTimeout(250);
+    await page.mouse.move(700, 80);
+    await page.mouse.down();
+    const stopped = await view(page);
+    await page.waitForTimeout(700);
+    expect(await view(page)).toEqual(stopped);
+    await page.mouse.move(702, 80);
+    await page.mouse.up();
+    await still(page);
+    const here = await view(page);
+    await page.reload();
+    await drawn(page);
+    const again = await view(page);
+    expect(Math.hypot(again.x - here.x, again.y - here.y) * here.k).toBeLessThan(1);
+    expect(again.k / here.k).toBeCloseTo(1, 3);
+  });
+
+  test("typing waits before the map goes to the hits, and what one does first wins", async ({ page }) => {
+    await open(page);
+    await page.locator("#mapFind").fill("lantern");
+    const at = await spotAt(page, map.places[0]!.at as [number, number]);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y, { steps: 3 });
+    const held = await view(page);
+    await page.waitForTimeout(800);
+    expect(await view(page)).toEqual(held);
+    await page.mouse.move(at.x + 80, at.y, { steps: 3 });
+    expect((held.x - (await view(page)).x) * held.k).toBeCloseTo(40, 0);
+    await page.waitForTimeout(100);
+    await page.mouse.up();
+  });
+
+  test("a card opened from the map while the search waits stays in the free part", async ({ page }) => {
+    await open(page);
+    await standAt(page, LONE);
+    await page.locator("#mapFind").fill("lantern");
+    const to = await dot(page, LONE);
+    await page.mouse.click(to.x, to.y);
+    await page.waitForTimeout(1200);
+    await expect(cardName(page)).toHaveText("The lone buoy");
+    const p = await dot(page, LONE), box = (await card(page).boundingBox())!;
+    expect(p.x).toBeLessThan(box.x);
+    expect(p.x).toBeGreaterThan(320);
+  });
+
+  test("the canvas, the panels and the card can be seen, and nothing scrolls the page", async ({ page }) => {
+    await open(page, link(LONE));
+    const seen = await page.evaluate(() => ["mapCanvas", "mapSide", "mapCard", "mapFind"].map((id) => {
+      let e: Element | null = document.getElementById(id)!, all = 1;
+      const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)!, over = id === "mapCanvas" || e.contains(hit);
+      for (; e; e = e.parentElement) all *= Number(getComputedStyle(e).opacity) * (getComputedStyle(e).visibility === "visible" ? 1 : 0);
+      return [id, all, over && r.width > 40 && r.height > 20];
+    }));
+    expect(seen).toEqual(["mapCanvas", "mapSide", "mapCard", "mapFind"].map((id) => [id, 1, true]));
+    expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe("hidden");
+    expect(await page.title()).toBe("Map — harbour — Muninn");
+  });
+
+  test("the sign beside a page goes when the button goes down", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { said: string[] }, fill = CanvasRenderingContext2D.prototype.fillText;
+      w.said = [];
+      CanvasRenderingContext2D.prototype.fillText = function (...a: Parameters<typeof fill>) { w.said.push(a[0]); return fill.apply(this, a); };
+    });
+    await open(page);
+    // Far out no page has its title but the one under the mouse.
+    const at = await dot(page, LONE), said = () => page.evaluate(() => (window as unknown as { said: string[] }).said.includes("The lone buoy")), forget = () => page.evaluate(() => void ((window as unknown as { said: string[] }).said.length = 0));
+    await page.mouse.move(at.x, at.y);
+    await expect.poll(said).toBe(true);
+    await page.mouse.down();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await forget();
+    await page.mouse.move(at.x + 100, at.y, { steps: 5 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(await said()).toBe(false);
+    await page.mouse.up();
+  });
+
+  test("a drag ends when the browser takes the pointer, and when the button is up without a word", async ({ page }) => {
+    await open(page);
+    await page.mouse.move(800, 400);
+    for (const how of ["lost", "up"] as const) {
+      await page.mouse.down();
+      await page.mouse.move(830, 400, { steps: 2 });
+      await page.evaluate((how) => {
+        const c = document.getElementById("mapCanvas")!;
+        if (how === "lost") c.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1, pointerType: "mouse" }));
+        else c.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, pointerType: "mouse", buttons: 0, clientX: 830, clientY: 400 }));
+      }, how);
+      const was = await view(page);
+      await page.mouse.move(700, 300, { steps: 3 });
+      expect({ how, x: (await view(page)).x }).toEqual({ how, x: was.x });
+      await expect(page.locator("#mapCanvas")).not.toHaveClass(/pm-drag/);
+      await page.mouse.up();
+      await page.mouse.move(800, 400);
+    }
+  });
+
+  test("a new pixel ratio and a new size draw the map again", async ({ page }) => {
+    // An emulated ratio changes the number and tells nobody, so the page is told here.
+    await page.addInitScript(() => {
+      const w = window as unknown as { told: MediaQueryList[] }, real = window.matchMedia.bind(window);
+      w.told = [];
+      window.matchMedia = (q) => { const m = real(q); if (q.includes("resolution")) w.told.push(m); return m; };
+    });
+    await open(page);
+    const size = () => page.evaluate(() => { const c = document.getElementById("mapCanvas") as HTMLCanvasElement; return [c.width / c.clientWidth, c.height / c.clientHeight].map((n) => Math.round(n * 100) / 100); });
+    expect(await size()).toEqual([1, 1]);
+    const cdp = await page.context().newCDPSession(page);
+    for (const deviceScaleFactor of [2, 1.5]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor, mobile: false });
+      await page.evaluate(() => (window as unknown as { told: MediaQueryList[] }).told.at(-1)!.dispatchEvent(new Event("change")));
+      await expect.poll(size).toEqual([deviceScaleFactor, deviceScaleFactor]);
+    }
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    const wide = await zoomOf(page);
+    await page.setViewportSize({ width: 900, height: 700 });
+    await expect.poll(() => page.evaluate(() => (document.getElementById("mapCanvas") as HTMLCanvasElement).clientWidth)).toBe(900);
+    await expect.poll(size).toEqual([1, 1]);
+    await expect.poll(() => zoomOf(page)).toBeLessThan(wide * 0.8);
+    // The whole map is still the whole map.
+    expect(await hash(page)).toBe("");
+  });
+});
+
+test.describe("the card", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  const late = async (page: Page, ms: number) => page.route("**/api/wiki/page-map/card?*", async (r) => {
+    await new Promise((done) => setTimeout(done, ms));
+    await r.continue().catch(() => {});
+  });
+
+  for (const ms of [400, 700]) test(`is there at once, and an answer ${ms} ms late moves nothing one can press`, async ({ page }) => {
+    await late(page, ms);
+    await open(page);
+    await page.locator(`#mapNew [data-page="${LONE}"]`).first().click();
+    await expect(cardName(page)).toHaveText("The lone buoy", { timeout: 300 });
+    const places = () => card(page).evaluate((c) => [".pm-go", ".pm-close", "h2"].map((q) => { const r = c.querySelector(q)!.getBoundingClientRect(); return [r.left, r.top]; }));
+    const was = await places();
+    expect(await card(page).locator("[data-late]").innerText()).toBe("");
+    const nearest = card(page).locator(".pm-list [data-page]").nth(2);
+    await nearest.focus();
+    const key = await focused(page);
+    await expect(card(page).locator("[data-late]")).toContainText("The lone buoy is a page about the harbour.");
+    expect(await places()).toEqual(was);
+    expect(await focused(page)).toBe(key);
+  });
+
+  test("an answer for a page one has left is not shown on the next, and a refused one is asked for again", async ({ page }) => {
+    let asked = 0;
+    await page.route("**/api/wiki/page-map/card?*", async (r) => {
+      const lone = r.request().url().includes(encodeURIComponent(LONE));
+      if (lone && asked++ === 0) return r.fulfill({ status: 500, body: "" });
+      if (lone) await new Promise((done) => setTimeout(done, 500));
+      await r.continue().catch(() => {});
+    });
+    await open(page, link(LONE));
+    await page.waitForTimeout(300);
+    await expect(card(page).locator("[data-late]")).toBeEmpty();
+    await card(page).locator(".pm-list [data-page]").first().click();
+    await page.goBack();
+    await expect(cardName(page)).toHaveText("The lone buoy");
+    await card(page).locator(".pm-list [data-page]").first().click();
+    const other = await cardName(page).innerText();
+    await expect(card(page).locator("[data-late]")).toContainText(other);
+    await page.waitForTimeout(700);
+    await expect(card(page).locator("[data-late]")).not.toContainText("The lone buoy is");
+    expect(asked).toBe(2);
+  });
+
+  test("no name is under it, also with the fold of every page open, and × stays in sight when it is scrolled", async ({ page }) => {
+    await open(page, "#area=a0");
+    await still(page);
+    await card(page).locator("summary").click();
+    await expect(card(page).locator(".pm-all li").first()).toBeVisible();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const under = await page.evaluate(() => { const o = document.getElementById("mapCanvas")!.getBoundingClientRect(), b = document.getElementById("mapCard")!.getBoundingClientRect(); return window.__pageMap!.names().filter((n) => n.box[2] + o.left > b.left && n.box[0] + o.left < b.right && n.box[3] + o.top > b.top && n.box[1] + o.top < b.bottom).map((n) => n.key); });
+    expect(under).toEqual([]);
+    const scroll = card(page).locator(".pm-scroll");
+    await scroll.evaluate((e) => (e.scrollTop = e.scrollHeight));
+    expect(await scroll.evaluate((e) => e.scrollTop)).toBeGreaterThan(100);
+    expect(await card(page).locator(".pm-close").evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })).toBe(true);
+    // A reload has it open, and as far down.
+    const was = await scroll.evaluate((e) => e.scrollTop);
+    await still(page);
+    await page.reload();
+    await drawn(page);
+    await expect(card(page).locator("details")).toHaveAttribute("open", "");
+    expect(await scroll.evaluate((e) => e.scrollTop)).toBeCloseTo(was, -1);
+  });
+
+  test("a card on the untouched whole map is there after a reload, with the map as it was", async ({ page }) => {
+    await open(page);
+    const at = await dot(page, LONE), was = await view(page);
+    await page.mouse.click(at.x, at.y);
+    await expect(card(page)).toBeVisible();
+    await still(page);
+    expect(await view(page)).toEqual(was);
+    await page.reload();
+    await drawn(page);
+    await still(page);
+    expect(await view(page)).toEqual(was);
+    await expect(card(page)).toBeVisible();
+  });
+
+  test("a page and an area that are gone are said once, and taken out of the address", async ({ page }) => {
+    for (const [hash_, said] of [["#page=gone.md", "The page in this link is no longer on the map."], ["#area=gone", "The area in this link is no longer on the map."]] as const) {
+      await page.goto("about:blank");
+      await open(page, hash_);
+      await expect(page.locator("#mapLost")).toHaveText(said);
+      expect(await hash(page)).toBe("");
+      await page.reload();
+      await drawn(page);
+      await expect(page.locator("#mapLost")).toHaveText("");
+    }
+  });
+});
+
+test.describe("the search", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("Back has the card that was open when it began, and the first letters are the only step", async ({ page }) => {
+    await open(page, link(LONE));
+    await still(page);
+    const steps = await page.evaluate(() => history.length);
+    await page.locator("#mapFind").click();
+    await page.keyboard.type("lantern", { delay: 40 });
+    await still(page);
+    await expect(card(page)).toBeHidden();
+    expect(await page.evaluate(() => history.length)).toBe(steps + 1);
+    await page.goBack();
+    await expect(cardName(page)).toHaveText("The lone buoy");
+    await expect(page.locator("#mapFind")).toHaveValue("");
+    await page.goForward();
+    await expect(page.locator("#mapFind")).toHaveValue("lantern");
+  });
+
+  test("an area comes first and opens, and none found leads to the search inside the pages", async ({ page }) => {
+    await open(page);
+    const { name, id } = map.areas[4]!;
+    await page.locator("#mapFind").fill(name);
+    const first = page.locator("#mapHits button").first();
+    await expect(first).toHaveAttribute("data-area", id);
+    await expect(first).toContainText(/An area with \d+ pages/);
+    await page.keyboard.press("Enter");
+    await expect(cardName(page)).toHaveText(name);
+
+    await page.locator("#mapFind").fill("zzzz");
+    await expect(page.locator("#mapHitsSaid")).toHaveText("No area has these words in its name, and no page in its title, other names or tags.");
+    await expect(page.locator("#mapNew, #mapAreas, #mapHits").filter({ visible: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Search inside the pages" }).click();
+    await expect(page.locator("#wikiFindInput")).toHaveValue("zzzz");
+    await expect(page.locator("#wikiFindInput")).toBeFocused();
+    await page.keyboard.press("Escape");
+    // The line for screen readers was there from the start.
+    await page.locator("#mapFind").fill("");
+    await expect(page.locator("#mapHitsSaid")).toHaveText("");
+    await expect(page.locator("#mapHitsSaid[role=status]")).toHaveCount(1);
+  });
+
+  test("the whole map with a card or hits is in the part that is free", async ({ page }) => {
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto("about:blank");
+      await open(page, "#at=0%2C0%2C4&find=lantern");
+      await page.getByRole("button", { name: "Whole map" }).click();
+      await still(page);
+      const reach = await page.evaluate(() => { const [l, b, r, t] = window.__pageMap!.map.reach; return [[l, t], [r, b]] as [number, number][]; });
+      const [a, b] = [await spotAt(page, reach[0]!), await spotAt(page, reach[1]!)], side = (await page.locator("#mapSide").boundingBox())!, zoom = (await page.locator(".pm-zoom").boundingBox())!;
+      expect({ width, clear: width > 700 ? a.x >= side.x + side.width : a.y >= side.y + side.height, over: b.y <= zoom.y + (width > 700 ? zoom.height : 0) }).toEqual({ width, clear: true, over: true });
+    }
+  });
+});
+
+test("the focus is never lost: the lists, Escape, × and Back, wide and on a phone", async ({ page }) => {
+  const row = `new:${LONE}`;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("about:blank");
+    await open(page);
+    const lists = page.locator("#mapLists");
+    if (width < 700) {
+      await lists.focus();
+      await page.keyboard.press("Enter");
+    }
+    await page.locator(`#mapNew [data-page="${LONE}"]`).focus();
+    await page.keyboard.press("Enter");
+    expect(await focused(page)).toBe("card");
+    await page.goBack();
+    expect([width, await focused(page)]).toEqual([width, row]);
+    await page.goForward();
+    // Where it was while that is there; on a phone the lists have closed again.
+    await expect.poll(() => focused(page)).toBe(width < 700 ? "card" : row);
+    await card(page).locator(".pm-close").focus();
+    await page.keyboard.press("Enter");
+    // On a phone the lists have closed, and their button stands in.
+    expect([width, await focused(page)]).toEqual([width, width < 700 ? "lists" : row]);
+    await page.locator("#mapFind").focus();
+    await page.keyboard.type("lantern");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    expect([width, await focused(page)]).toEqual([width, "box"]);
+    await page.keyboard.press("Escape");
+    expect([width, await focused(page)]).toEqual([width, "box"]);
+  }
+});
+
+test("Read in the list marks the page, and Back has the list where it was, on a phone open too", async ({ page }) => {
+  for (const [width, height] of [[1100, 420], [390, 500]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("about:blank");
+    await open(page);
+    await page.evaluate(() => localStorage.removeItem("muninn.map.read.v1:harbour"));
+    await page.reload();
+    await drawn(page);
+    if (width < 700) await page.getByRole("button", { name: "Lists" }).click();
+    const read = page.locator("#mapNew .pm-new").last(), rel = await read.locator("[data-page]").getAttribute("data-page");
+    await expect(page.locator("#mapNew .pm-read")).toHaveCount(0);
+    await read.locator("a").scrollIntoViewIfNeeded();
+    const was = (await read.boundingBox())!.y;
+    await read.locator("a").click();
+    await expect(page.locator(".wiki-article-head h1")).toBeVisible();
+    await page.goBack();
+    await drawn(page);
+    const again = page.locator(`#mapNew [data-page="${rel}"]`);
+    await expect(again.locator(".pm-read")).toHaveText("read");
+    expect(Math.abs((await page.locator("#mapNew .pm-new").last().boundingBox())!.y - was)).toBeLessThan(30);
+  }
+});
+
+test("a phone that is turned with the lists open has them closed, and an open page stays in sight", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByRole("button", { name: "Lists" }).click();
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await expect(page.locator("#mapSide")).not.toHaveClass(/pm-open/);
+  await expect(page.locator("#mapNew")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("#mapNew")).toBeHidden();
+  await expect(page.locator("#mapNumbers")).toBeVisible();
+
+  await page.locator("#mapFind").fill("lone buoy");
+  await page.keyboard.press("Enter");
+  await still(page);
+  for (const [width, height] of [[844, 390], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await still(page);
+    const p = await dot(page, LONE);
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, p)).toBe("mapCanvas");
+  }
+});
+
+for (const [width, height] of [[390, 844], [820, 1180], [844, 390]] as const) test.describe(`a finger at ${width} × ${height}`, () => {
+  test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+  test("has 44 pixels on every button, link and fold", async ({ page }) => {
+    await open(page);
+    const small = async (what: string) => {
+      const bad = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#map :is(button, a, summary, input)")].filter((e) => e.checkVisibility()).map((e) => [e.dataset.key ?? e.textContent, e.getBoundingClientRect()] as const).filter(([, r]) => r.height < 43.9 || r.width < 43.9).map(([name, r]) => `${name} ${Math.round(r.width)} × ${Math.round(r.height)}`));
+      expect({ what, bad }).toEqual({ what, bad: [] });
+    };
+    await small("the map");
+    const lists = page.getByRole("button", { name: "Lists" });
+    if (await lists.isVisible()) await lists.tap();
+    await small("new");
+    await page.locator('[data-tab="areas"]').tap();
+    await small("areas");
+    await page.locator('#mapAreas [data-area="a0"]').tap();
+    await still(page);
+    await card(page).locator("summary").scrollIntoViewIfNeeded();
+    await card(page).locator("summary").tap();
+    await small("an area");
+    await card(page).locator(".pm-list [data-page]").first().tap();
+    await small("a page");
+    await page.locator("[data-close]").tap();
+    await page.locator("#mapFind").fill("the");
+    await small("hits");
+    await page.locator("#mapFind").fill("zzzz");
+    await small("no hits");
+  });
+});
+
+test("a lost line, a broken answer and a drawing that throws are said in the page's own words", async ({ page }) => {
+  expected = /areas|undefined|broken/;
+  const said = page.locator("#mapSaid"), again = page.getByRole("button", { name: "Try again" });
+  await page.route("**/api/wiki/page-map?*", (r) => r.abort());
+  await page.goto(MAP);
+  await expect(said).toHaveText("The map did not come. Try again");
+  await page.unrouteAll();
+  await page.route("**/api/wiki/page-map?*", async (r) => {
+    const res = await r.fetch(), body = (await res.json()) as { areas: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, areas: body.areas.slice(1) } });
+  });
+  await again.click();
+  await expect(said).toHaveText("The map could not be drawn. Try again");
+  await page.unrouteAll();
+  await again.click();
+  await drawn(page);
+  await expect(said).toBeHidden();
+  // Also when it was drawn before.
+  await page.evaluate(() => { CanvasRenderingContext2D.prototype.fillRect = () => { throw new Error("broken"); }; });
+  await page.mouse.move(800, 400);
+  await page.mouse.wheel(0, -100);
+  await expect(said).toHaveText("The map could not be drawn. Try again");
+  await expect(again).toBeVisible();
+});
+
+test("the header's Wiki leads to the wiki of the map", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("muninn.wiki.last.v1", "another"));
+  await open(page);
+  const href = await page.locator('.nav-row > a[href^="/wiki"]', { hasText: "Wiki" }).getAttribute("href");
+  expect(new URL(href!, MAP).searchParams.get("wiki")).toBe("harbour");
+});

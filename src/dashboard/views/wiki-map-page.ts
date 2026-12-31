@@ -151,7 +151,9 @@ const STYLES = `
     .pm-numbers { display: grid; padding: 3px 4px; }
     .pm-numbers button { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 5px; font: inherit; font-size: 12px; line-height: 1.2; text-align: left; color: var(--text-secondary); background: none; border: 0; cursor: pointer; }
     .pm-numbers button:hover { color: var(--text-primary); }
-    .pm-numbers span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; }
+    .pm-numbers span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: break-word; }
+    .pm[data-layout="low"] .pm-numbers button { font-size: 11.5px; line-height: 1.15; }
+    .pm:not([data-coarse]) .pm-numbers span { -webkit-line-clamp: 2; }
     .pm:is([data-layout="wide"], [data-layout="below"]):not([data-coarse]) .pm-numbers span { -webkit-line-clamp: 1; }
     .pm-zoom { position: absolute; display: flex; gap: 6px; }
     .pm-zoom .pm-btn:not(:last-child) { padding: 0; font-size: 16px; }
@@ -181,7 +183,8 @@ const STYLES = `
     .pm-close:hover { background: var(--bg-surface); }
 
     .pm[data-layout="below"] .pm-card img { aspect-ratio: 16 / 6; }
-    .pm[data-layout="below"]:has(> .pm-card:not([hidden])) .pm-zoom { display: none; }
+    /* There the card lies over them. */
+    .pm:not([data-layout="wide"]):has(> .pm-card:not([hidden])) .pm-zoom { display: none; }
 
     /* The lists are behind a button, and open they lie over the map. */
     .pm[data-folded] .pm-side { padding: 8px; }
@@ -209,7 +212,8 @@ const STYLES = `
     .pm[data-coarse] .pm-new a { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
     .pm[data-coarse] .pm-close { width: 44px; height: 44px; }
     .pm[data-coarse] .pm-card :is(h2, h2 + .pm-small) { margin-right: 48px; }
-    .pm[data-coarse] .pm-all summary { display: list-item; list-style-position: inside; padding: 12px 0; }
-    .pm[data-coarse] .pm-link { min-height: 44px; }
+    .pm[data-coarse] .pm-all summary { display: list-item; list-style-position: inside; padding: 13px 0; }
+    /* Room for the finger, and the lines of the text as close as they were. */
+    .pm[data-coarse] .pm-link { min-height: 44px; padding-block: 13px; margin-block: -13px; }
     @media (forced-colors: active) { .pm-no, .pm-dot { forced-color-adjust: none; } }
 `;

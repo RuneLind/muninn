@@ -228,6 +228,9 @@ describe("the keeper", () => {
     expect(b.focus).toBe("card");
     b.scroll({ new: 0 });
     b.go(-1);
+    b.go(1);
+    expect(b.focus).toBe("card");
+    b.go(-1);
     expect([b.keeper.state().lists, b.focus, b.steps[b.at]!.kept!.scrolls]).toEqual([true, row, { new: 420 }]);
     b.focus = `read:${LONE}`;
     b.reload();

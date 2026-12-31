@@ -85,13 +85,15 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     stands();
   };
 
-  function read(address: string, was: Partial<Kept> | null): void {
+  function read(address: string, was: Partial<Kept> | null, focus: () => void): void {
     later = write = null;
     const { state: read, aim } = readAddress(map, address, was);
     state = { ...read, lists: layout.folded && read.lists };
     camera.stand(state.at);
     stands();
     ports.show();
+    // The scroll last: the focus brings its row into sight, and the row may have been left out of it.
+    focus();
     ports.scrollTo(was?.scrolls ?? {});
     if (aim) go(aim);
     // What is gone from the map goes from the address, a link from outside gets its place, and another window's place is brought within this one's limits.
@@ -112,13 +114,14 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       state = o.state;
       ports.show();
       if (o.aim) go(o.aim);
+      // Before the step is written, for it remembers what has the focus.
+      ports.focus({ had, go: o.go, back: o.back });
       const step = o.step && !same(was, state);
       if (step) {
         write = null;
         ports.push(writeAddress(state), kept());
       } else rests();
       if (o.later) later = { aim: o.later, due: ports.now() + TYPING_RESTS_MS };
-      ports.focus({ had, go: o.go, back: o.back });
     },
     press() {
       const flew = camera.moving();
@@ -144,14 +147,14 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       if (!ports.calm()) camera.push(speed, ports.now());
     },
     start(address, was) {
-      read(address, was);
-      // The search box would bring up a phone's keyboard, so only a row gets the focus back.
-      if (was?.focus?.includes(":")) ports.focus({ had: null, go: was.focus, back: null });
+      read(address, was, () => {
+        // The search box would bring up a phone's keyboard, so only a row gets the focus back.
+        if (was?.focus?.includes(":")) ports.focus({ had: null, go: was.focus, back: null });
+      });
     },
     back(address, was) {
       const had = ports.focused();
-      read(address, was);
-      ports.focus({ had, go: null, back: was?.focus ?? null });
+      read(address, was, () => ports.focus({ had, go: null, back: was?.focus ?? null }));
     },
     size(l) {
       const page = pageOf(map, state), seen = page !== null && cardShown(state, layout.folded) && camera.sees(page.at, room());
