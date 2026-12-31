@@ -19,9 +19,11 @@ import {
   READ_MAX_LINES,
   grepTracked,
   historyFor,
+  leftPageMapOut,
   readTracked,
   type TrackedOpts,
 } from "../wiki/tracked-files.ts";
+import { PAGE_MAP_FILE } from "../wiki/work-map/page-map.ts";
 
 export interface BotWiki {
   name: string;
@@ -59,6 +61,12 @@ export function resolveToolWiki(wikis: readonly BotWiki[], name: string | undefi
   return hit ?? `unknown wiki "${wanted}". Allowed: ${list}.`;
 }
 
+/** The line under an answer that is not about the page map, though the wiki has one. */
+async function leftOutLine(root: string, args: { glob?: string; path?: string }, how: "glob" | "path", deps: WikiToolDeps): Promise<string> {
+  if (!(await leftPageMapOut(root, { git: deps.git, glob: args.glob, path: args.path }))) return "";
+  return `\n(${PAGE_MAP_FILE}, each page's title and place on the map, was left out of this search. Pass ${how} "${PAGE_MAP_FILE}" to look there.)`;
+}
+
 export async function wikiGrepTool(
   wikis: readonly BotWiki[],
   args: { wiki?: string; pattern: string; regex?: boolean; glob?: string; maxResults?: number },
@@ -73,7 +81,8 @@ export async function wikiGrepTool(
     res.regexEngine === "ere"
       ? "\n(This git has no PCRE: the pattern ran as POSIX ERE, where backslash classes such as \\d are not portable. Use [0-9], [[:space:]] and [[:alnum:]_] instead.)"
       : "";
-  if (res.hits.length === 0) return text(`No tracked file in "${w.name}"${scope} has a line matching ${JSON.stringify(args.pattern)}.${ere}`);
+  const leftOut = await leftOutLine(w.root, { glob: args.glob }, "glob", deps);
+  if (res.hits.length === 0) return text(`No tracked file in "${w.name}"${scope} has a line matching ${JSON.stringify(args.pattern)}.${ere}${leftOut}`);
   const atLeast = res.atLeast ? "at least " : "";
   const lines = [`${atLeast}${res.totalLines} matching line(s) in ${atLeast}${res.totalFiles} file(s) of "${w.name}"${scope}:${ere}`];
   for (const h of res.hits) lines.push(`${h.relPath}:${h.line}: ${h.text}`);
@@ -85,7 +94,7 @@ export async function wikiGrepTool(
       `… ${atLeast}${pastLines} more line(s) past the cap of ${res.hits.length}, and ${atLeast}${pastFiles} more file(s) with no line shown. Narrow with glob or a longer pattern, or raise maxResults.`,
     );
   }
-  return text(lines.join("\n"));
+  return text(lines.join("\n") + leftOut);
 }
 
 export async function wikiReadTool(
@@ -114,9 +123,10 @@ export async function wikiHistoryTool(
   const res = await historyFor(w.root, args.term, { git: deps.git, path: args.path, limit: args.limit });
   if (!res.ok) return fail(`wiki_history on "${w.name}": ${res.error}`);
   const cut = res.partial ? "\n… output cut at its size bound: older commits may follow. Narrow with path or a longer term, or lower limit." : "";
+  const leftOut = await leftOutLine(w.root, { path: args.path }, "path", deps);
   if (res.commits.length === 0) {
-    if (res.partial) return fail(`wiki_history on "${w.name}": no whole commit fit in the output.${cut}`);
-    return text(`No commit in "${w.name}" added or removed ${JSON.stringify(args.term)}.`);
+    if (res.partial) return fail(`wiki_history on "${w.name}": no whole commit fit in the output.${cut}${leftOut}`);
+    return text(`No commit in "${w.name}" added or removed ${JSON.stringify(args.term)}.${leftOut}`);
   }
   const atLeast = res.partial ? "at least " : "";
   const lines = [`${atLeast}${res.commits.length} commit(s) in "${w.name}" that added or removed ${JSON.stringify(args.term)}, newest first:`];
@@ -125,7 +135,7 @@ export async function wikiHistoryTool(
     const more = c.fileCount > c.files.length ? `, … and ${c.fileCount - c.files.length} more` : "";
     if (c.files.length > 0) lines.push(`  files: ${c.files.join(", ")}${more}`);
   }
-  return text(lines.join("\n") + cut);
+  return text(lines.join("\n") + cut + leftOut);
 }
 
 const WIKI_ARG = (wikis: readonly BotWiki[]) =>
@@ -138,7 +148,7 @@ const WIKI_ARG = (wikis: readonly BotWiki[]) =>
 export function registerWikiTools(server: McpServer, wikis: readonly BotWiki[], deps: WikiToolDeps = {}): void {
   server.tool(
     "wiki_grep",
-    "Search the wiki's git-tracked files for a pattern, line by line. Use wiki_grep for an exact key, id or \"where else\" question (a Jira key, a MEL- id, a file name, a term): it finds every file that holds it, which semantic search does not. " +
+    "Search the wiki's git-tracked files for a pattern, line by line. Use wiki_grep for an exact key, id or \"where else\" question (a Jira key, a MEL- id, a file name, a term): it finds every file that holds it, which semantic search does not. Without glob the wiki's page map (`.page-map.json`) is left out. " +
       "Returns `relPath:line: text`; paths it returns are valid wiki_read paths. The pattern is a fixed string unless regex is true.",
     {
       wiki: WIKI_ARG(wikis),
@@ -167,7 +177,7 @@ export function registerWikiTools(server: McpServer, wikis: readonly BotWiki[], 
   );
   server.tool(
     "wiki_history",
-    "List the wiki's commits that added or removed a term (git log -S), newest first, with the files each touched. Use it to find when a key or fact entered or left the wiki; paths it returns are valid wiki_read paths while the file is still tracked.",
+    "List the wiki's commits that added or removed a term (git log -S), newest first, with the files each touched. Use it to find when a key or fact entered or left the wiki; paths it returns are valid wiki_read paths while the file is still tracked. Without path the wiki's page map (`.page-map.json`) is left out.",
     {
       wiki: WIKI_ARG(wikis),
       term: z.string().min(1).describe("The exact text whose occurrences a commit changed."),
