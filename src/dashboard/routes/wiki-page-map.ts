@@ -31,6 +31,7 @@ import { getLog } from "../../logging.ts";
 import { loggedError } from "../../observability/logged-error.ts";
 import { framesRootDir } from "../../summaries/frames.ts";
 import { savedVideo } from "../../today/saves.ts";
+import { appendOpened, openedLogDir } from "../../utils/opened-log.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -38,8 +39,7 @@ import { getWikiIndex, lastWikiIndex, readWikiPage, resolveWikiRoot, type WikiIn
 import { readFileState } from "../../wiki/work-map/earlier.ts";
 import { osloDay } from "../../wiki/work-map/ids.ts";
 import { firstLines, missesPages, pageMapAnswer, pageOnMap } from "../../wiki/work-map/page-map-answer.ts";
-import { appendPageMapOpened, type PageMapOpenedLine } from "../../wiki/work-map/page-map-opened.ts";
-import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapCard } from "../../wiki/work-map/page-map-types.ts";
+import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapCard, type PageMapOpened } from "../../wiki/work-map/page-map-types.ts";
 import { PAGE_MAP_FILE, parsePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { bestSlideOf } from "../../wiki/work-map/theme-pictures.ts";
 import { wikiToolsRegistered } from "../route-groups.ts";
@@ -51,6 +51,9 @@ const log = getLog("dashboard", "page-map");
 const NOT_ON_MAP = "No page with that path is on the map.";
 const NO_MAP = "This wiki has no map.";
 const MAP_UNREADABLE = "The map of this wiki cannot be read.";
+/** Where the openings are counted; read once at load. `e2eEnv()` and the `bun test`
+ *  preload point it at a temp dir. */
+export const WIKI_PAGE_MAP_LOG_DIR = openedLogDir(process.env.WIKI_PAGE_MAP_LOG_DIR, "page-map");
 /** Room for any wiki's name, and no more. */
 const openedLimit = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "The body is too large." }, 413) });
 
@@ -75,15 +78,15 @@ export interface PageMapRouteDeps {
   /** How long the questions must have stopped before a wiki is read again. With this
    *  the routes have a clock of their own; without it, the one the find box has too. */
   pauseMs?: number;
-  append?: (line: PageMapOpenedLine) => Promise<void>;
+  append?: (opened: PageMapOpened, nowMs: number) => Promise<void>;
   readMapFile?: typeof readFileState;
 }
 
-/** A TEST MUST pass `framesRoot` and `append`: the defaults are under the home folder. */
+/** A TEST MUST pass `framesRoot`: the default is under the home folder. */
 export function registerWikiPageMapRoutes(
   app: Hono,
   config: Pick<Config, "profile">,
-  { framesRoot = framesRootDir(), now = Date.now, pauseMs, append = appendPageMapOpened, readMapFile = readFileState }: PageMapRouteDeps = {},
+  { framesRoot = framesRootDir(), now = Date.now, pauseMs, append = (opened, nowMs) => appendOpened(WIKI_PAGE_MAP_LOG_DIR, { ...opened }, nowMs), readMapFile = readFileState }: PageMapRouteDeps = {},
 ): void {
   const tools = wikiToolsRegistered(config.profile ?? resolveServingProfile());
   const stored = new Map<string, StoredMap>();
@@ -214,7 +217,7 @@ export function registerWikiPageMapRoutes(
     if (!file) return c.json({ error: NO_MAP }, 404);
     if (!file.map) return c.json({ error: MAP_UNREADABLE }, 503);
     try {
-      await append({ at: new Date(now()).toISOString(), wiki: wiki.name });
+      await append({ wiki: wiki.name }, now());
       return c.body(null, 204);
     } catch (err) {
       log.warn("An opening of the page map could not be counted: {error}", { error: loggedError(err) });

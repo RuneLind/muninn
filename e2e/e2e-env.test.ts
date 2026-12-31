@@ -20,11 +20,12 @@ test("a spawned e2e muninn appends no palette query to the developer's log: WIKI
   expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
 });
 
-test("a spawned e2e muninn counts no opening of the page map among the developer's own: WIKI_PAGE_MAP_LOG_DIR is set, absolute, and not under the home dir", () => {
-  const dir = e2eEnv().WIKI_PAGE_MAP_LOG_DIR ?? "";
-  expect(dir).not.toBe("");
-  expect(path.isAbsolute(dir)).toBe(true);
-  expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
+test("no test counts as an opening of the page map: WIKI_PAGE_MAP_LOG_DIR is set and not under the home dir, here and for a spawned e2e muninn", () => {
+  for (const dir of [process.env.WIKI_PAGE_MAP_LOG_DIR ?? "", e2eEnv().WIKI_PAGE_MAP_LOG_DIR ?? ""]) {
+    expect(dir).not.toBe("");
+    expect(path.isAbsolute(dir)).toBe(true);
+    expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
+  }
 });
 
 test("no test counts as an opening of the plan board: PLAN_BOARD_LOG_DIR is set and not under the home dir, here and for a spawned e2e muninn", () => {

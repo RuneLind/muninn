@@ -2418,7 +2418,7 @@ A nightly, tool-less model run groups a wiki's recent activity into EFFORTS and 
 | `theme-finding.ts`, `theme-facts.ts` | what each source of a theme found, and its video's slides; the slide beside each turn of its story (below) |
 | `theme-story-schema.ts`, `theme-story-prompt.ts`, `theme-story-rules.ts`, `theme-story-run.ts` | the themes' stories, `.theme-stories.json` (below) |
 | `page-map.ts`, `page-map-place.ts`, `page-map-run.ts` | the page map, `.page-map.json`: its shape, the placing rule (pure) and the nightly run (below) |
-| `page-map-types.ts`, `page-map-answer.ts`, `page-map-land.ts`, `page-map-opened.ts` | what the map's page gets: the types (no imports), the join, the land (both pure) and the count of openings |
+| `page-map-types.ts`, `page-map-answer.ts`, `page-map-land.ts` | what the map's page gets: the types (no imports), the join and the land (both pure) |
 | `theme-order.ts`, `theme-pictures.ts` | the order of the themes on the start page's card, and a picture for each (below) |
 | `run-shared.ts` | the `Built` result all three kinds return; the model call and usage the work and themes kinds share |
 | `areas-config.ts`, `areas-schema.ts`, `areas-build.ts`, `areas-run.ts` | the `areas` kind (below) |

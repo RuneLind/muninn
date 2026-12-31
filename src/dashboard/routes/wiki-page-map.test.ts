@@ -5,17 +5,17 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { openedLogPath } from "../../utils/opened-log.ts";
 import { INDEX_TIMEOUT_MS } from "../../wiki/find-everywhere.ts";
 import { REFRESH_PAUSE_MS } from "../../wiki/list-refresh.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest, __setWikiIndexBuilderForTest, __wikiIndexBuildsStartedForTest as builds, getWikiIndex, lastWikiIndex, type WikiIndex, type WikiPageMeta } from "../../wiki/store.ts";
 import { readFileState } from "../../wiki/work-map/earlier.ts";
 import { gardenMap } from "../../wiki/work-map/page-map-fixture.ts";
-import { appendPageMapOpened, pageMapOpenedPath, type PageMapOpenedLine } from "../../wiki/work-map/page-map-opened.ts";
-import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard } from "../../wiki/work-map/page-map-types.ts";
+import { PAGE_MAP_CARD_PATH, PAGE_MAP_OPENED_PATH, PAGE_MAP_PATH, type PageMapAnswer, type PageMapCard, type PageMapOpened } from "../../wiki/work-map/page-map-types.ts";
 import { PAGE_MAP_FILE, serializePageMap, type PageMap } from "../../wiki/work-map/page-map.ts";
 import { FIND_NAMES_PATH, registerWikiFindNamesRoute } from "./wiki-find-names.ts";
-import { registerWikiPageMapRoutes, type PageMapRouteDeps } from "./wiki-page-map.ts";
+import { registerWikiPageMapRoutes, WIKI_PAGE_MAP_LOG_DIR, type PageMapRouteDeps } from "./wiki-page-map.ts";
 
 const HOUR = 3_600_000;
 const NOON = Date.parse("2026-06-20T10:00:00Z");
@@ -75,8 +75,8 @@ const readings = () => builds() - read0;
 
 function serve(deps: PageMapRouteDeps = {}) {
   const app = new Hono();
-  const lines: PageMapOpenedLine[] = [];
-  registerWikiPageMapRoutes(app, { profile: "default" }, { framesRoot: frames, now: () => NOON, pauseMs: 60_000, append: async (l) => void lines.push(l), ...deps });
+  const lines: (PageMapOpened & { at: number })[] = [];
+  registerWikiPageMapRoutes(app, { profile: "default" }, { framesRoot: frames, now: () => NOON, pauseMs: 60_000, append: async (l, at) => void lines.push({ ...l, at }), ...deps });
   const get = async (query = "wiki=garden") => {
     const res = await app.request(`${PAGE_MAP_PATH}?${query}`);
     const body = (await res.json()) as PageMapAnswer & { error?: string };
@@ -540,7 +540,7 @@ describe("the count of openings", () => {
   test("a line has the time and the wiki by its own name, and nothing else", async () => {
     const { app, lines } = serve();
     expect((await post(app, '{"wiki":"garden","page":"x"}')).status).toBe(204);
-    expect(lines).toEqual([{ at: "2026-06-20T10:00:00.000Z", wiki: "Garden" }]);
+    expect(lines).toEqual([{ at: NOON, wiki: "Garden" }]);
   });
 
   test("an empty or a blank name is 400 and not counted, also on a server with WIKI_DIR", async () => {
@@ -598,17 +598,19 @@ describe("the count of openings", () => {
     expect(lines).toEqual([]);
   });
 
-  test("the file is made with its folder, one line for each opening, and nothing under the home folder is touched", async () => {
-    const home = pageMapOpenedPath();
+  test("by itself it writes to the folder of its setting, one line for each opening, and nothing under the home folder", async () => {
+    const home = openedLogPath(path.join(homedir(), ".muninn", "page-map"));
     const state = () => (existsSync(home) ? statSync(home).size : null);
     const before = state();
-    const file = pageMapOpenedPath(path.join(frames, "a", "b"));
-    const { app } = serve({ append: (l) => appendPageMapOpened(l, file) });
-    await post(app, '{"wiki":"garden"}');
-    await post(app, '{"wiki":"garden"}');
-    expect(await readFile(file, "utf8")).toBe('{"at":"2026-06-20T10:00:00.000Z","wiki":"Garden"}\n'.repeat(2));
+    expect(WIKI_PAGE_MAP_LOG_DIR).toBe(process.env.WIKI_PAGE_MAP_LOG_DIR!);
+    try {
+      const { app } = serve({ append: undefined });
+      for (let i = 0; i < 2; i++) expect((await post(app, '{"wiki":"garden"}')).status).toBe(204);
+      expect(await readFile(openedLogPath(WIKI_PAGE_MAP_LOG_DIR), "utf8")).toBe('{"at":"2026-06-20T10:00:00.000Z","wiki":"Garden"}\n'.repeat(2));
+    } finally {
+      await rm(WIKI_PAGE_MAP_LOG_DIR, { recursive: true, force: true });
+    }
     expect(state()).toBe(before);
-    expect(home).toBe(path.join(process.env.WIKI_PAGE_MAP_LOG_DIR?.trim() || path.join(homedir(), ".muninn", "page-map"), "opened.jsonl"));
   });
 
   test("500 when the line cannot be written", async () => {

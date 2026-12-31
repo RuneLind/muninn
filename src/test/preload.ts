@@ -37,8 +37,9 @@ for (const name of Object.keys(process.env)) {
   }
 }
 
-// Unset means `~/.muninn/plan-board`, the count of real openings.
+// Unset means `~/.muninn/plan-board` and `~/.muninn/page-map`, the counts of real openings.
 process.env.PLAN_BOARD_LOG_DIR = path.join(tmpdir(), `muninn-test-plan-board-log-${process.pid}`);
+process.env.WIKI_PAGE_MAP_LOG_DIR = path.join(tmpdir(), `muninn-test-page-map-log-${process.pid}`);
 
 // No test asks a real model through the `claude` program.
 process.env.PATH = pathWithoutClaude();
