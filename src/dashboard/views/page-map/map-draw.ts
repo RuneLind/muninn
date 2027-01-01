@@ -1,7 +1,7 @@
 /** One picture of the map on a canvas: the land, the pages' marks and the names. It reads no element but the canvas it is given. */
 import type { MapRing, MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import type { Box, MapArea, MapModel, MapPage } from "./map-model.ts";
-import { SANS, wrap, type DrawnName } from "./map-names.ts";
+import { crosses, SANS, wrap, type DrawnName } from "./map-names.ts";
 import { middleOf, project, radiusOf, type Frame, type View } from "./map-view.ts";
 
 export interface MapInks {
@@ -54,7 +54,7 @@ export interface Picture {
   area: MapArea | null;
   hits: ReadonlySet<MapPage> | null;
   hover: MapPage | null;
-  /** The panels over the map. */
+  /** All that lies over the map, for the sign at `hover`. */
   covered: readonly Box[];
   /** The map is moved with the keys: then a cross shows the middle of what is free, where Enter opens the nearest page. */
   cross: MapSpot | null;
@@ -207,14 +207,15 @@ function drawNumber(cx: CanvasRenderingContext2D, n: DrawnName, inks: MapInks): 
   cx.fillText(n.lines[0]!, x, y + 0.5);
 }
 
-/** The title of the page under the pointer, on a sign over the map, so the names around it stay where they are. On the side where no panel hides it, or not at all. */
+/** The title of the page under the pointer, on a sign over the map, so the names around it stay where they are. Above to the right, above to the left or the same below: the first that is in the window and under no panel, or none. */
 function drawSign(cx: CanvasRenderingContext2D, page: MapPage, px: number, py: number, frame: Frame, covered: readonly Box[], inks: MapInks): void {
   const lines = wrap(page.title, 34, 3);
   cx.font = `600 13px ${SANS}`;
   const w = Math.max(...lines.map((l) => cx.measureText(l).width)) + 16, h = lines.length * 16 + 10;
-  const y = Math.max(4, Math.min(frame.h - h - 4, py - h - 8)), free = (l: number, t: number, r: number, b: number) => !covered.some((c) => l < c[2] && r > c[0] && t < c[3] && b > c[1]);
-  const x = [px + 12, px - 12 - w].map((x) => Math.max(4, Math.min(frame.w - w - 4, x))).find((x) => free(x, y, x + w, y + h));
-  if (x === undefined || !free(px, py, px, py)) return;
+  const places = [py - h - 8, py + 8].flatMap((y) => [px + 12, px - 12 - w].map((x) => [Math.max(4, Math.min(frame.w - w - 4, x)), y] as const));
+  const free = places.find(([x, y]) => y >= 4 && y + h <= frame.h - 4 && !covered.some((c) => crosses(c, [x, y, x + w, y + h])));
+  if (!free) return;
+  const [x, y] = free;
   cx.fillStyle = inks.text;
   cx.beginPath();
   cx.roundRect(x, y, w, h, 6);

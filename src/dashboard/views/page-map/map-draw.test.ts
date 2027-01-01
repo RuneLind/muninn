@@ -135,15 +135,26 @@ test("the title of the page under the mouse is on a sign with a box of its own i
   expect(signs({ hover: q, chosen: q })).toEqual([]);
 });
 
-test("the sign is never behind a panel: it stands on the page's other side then, and is left out where that is covered too or the page itself is", () => {
-  const q = page(LONE), { at } = look(), x = at.x(q.at), y = at.y(q.at), sign = (...covered: Box[]) => look({ hover: q, covered }).drawn.find((d) => d.how === "fillText")?.spots[0]![0];
-  const right: Box = [x + 20, y - 60, x + 300, y + 60], left: Box = [x - 300, y - 60, x - 20, y + 60];
-  expect(sign()).toBeGreaterThan(x);
-  expect(sign(left)).toBe(sign());
-  expect(sign(right)).toBeLessThan(x);
-  expect(sign(left, right)).toBeUndefined();
-  // Under a panel that leaves room for the sign above it.
-  expect(sign([x - 5, y - 5, x + 300, y + 60])).toBeUndefined();
+test("the sign is at the first of four places that is inside the window and under no panel, never over its own page, and at none where none is free", () => {
+  const q = page(LONE), k = whole.k, { w, h } = frame, [mx, my] = middleOf(frame), all: Box[] = [[300, 300, 440, 400], [160, 300, 300, 400], [300, 401, 440, 500], [160, 401, 300, 500]];
+  /** Where the sign is from a page at this spot of the window, and its box. */
+  const sign = (x: number, y: number, ...covered: Box[]) => {
+    const { drawn } = look({ hover: q, covered, view: { k, x: q.at[0] - (x - mx) / k, y: q.at[1] + (y - my) / k } }), i = drawn.findIndex((d) => d.how === "fillText");
+    if (i < 0) return "none";
+    const [[l, t], [r, b]] = drawn.slice(0, i).findLast((d) => d.how === "fill" && !d.round)!.spots as [MapSpot, MapSpot];
+    expect({ x, y, inside: l >= 0 && t >= 0 && r <= w && b <= h, own: l < x + 4 && r > x - 4 && t < y + 4 && b > y - 4, behind: covered.some((c) => l < c[2] && r > c[0] && t < c[3] && b > c[1]) }).toEqual({ x, y, inside: true, own: false, behind: false });
+    return `${b < y ? "above" : "below"} ${l >= x ? "right" : r <= x ? "left" : "slid in"}`;
+  };
+  const places = ["above right", "above left", "below right", "below left", "none"];
+  places.forEach((place, n) => expect([n, sign(300, 400, ...all.slice(0, n))]).toEqual([n, place]));
+  // Where only one is free it is that one, and a panel that only comes near takes nothing.
+  places.slice(0, 4).forEach((place, n) => expect(sign(300, 400, ...all.filter((_, i) => i !== n))).toBe(place));
+  expect(sign(300, 400, [0, 401, w, h], [0, 0, w, 300])).toBe("above right");
+  expect(sign(300, 400, [0, 320, w, h])).toBe("none");
+  // No room in the window on the free side.
+  expect([sign(700, h - 20, [0, 0, w, h - 40]), sign(700, 20, [0, 40, w, h])]).toEqual(["none", "none"]);
+  // The sides and the corners of the window.
+  for (const [x, y, place] of [[700, 5, "below right"], [700, h - 5, "above right"], [5, 400, "above right"], [w - 5, 400, "above slid in"], [5, 5, "below right"], [w - 5, 5, "below slid in"], [5, h - 5, "above right"], [w - 5, h - 5, "above slid in"]] as const) expect([x, y, sign(x, y)]).toEqual([x, y, place]);
 });
 
 const spotsOf = (rings: readonly MapRing[]): MapSpot[] => rings.flatMap((r) => Array.from({ length: r.length / 2 }, (_, i): MapSpot => [r[2 * i]!, r[2 * i + 1]!]));

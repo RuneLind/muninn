@@ -102,7 +102,7 @@ interface Form {
 /** From the name's own place on the screen to the left and the top of its box. */
 type Spots = readonly MapSpot[];
 
-const crosses = (a: Box, b: Box): boolean => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+export const crosses = (a: Box, b: Box): boolean => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 const wider = (b: Box, by: number): Box => [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
 
 /** In widths and heights of the name, from the middle outwards. */

@@ -117,6 +117,13 @@ test("on every small upright window the card shows its link, and the map has a q
   }
 });
 
+test("an upright phone has the list of numbers during a search from 740 px of map, and one row more of it with nothing open", () => {
+  for (const w of [320, 390, 430]) for (const coarse of [false, true]) {
+    const rows = [700, 739, 740, 795].map((h) => [false, true].map((searching) => numbersRoom(layoutOf(w, h, coarse), { card: false, searching })?.rows ?? 0));
+    expect([w, coarse, rows]).toEqual([w, coarse, [[3, 0], [3, 0], [4, 2], [4, 2]]]);
+  }
+});
+
 test("the other windows are as they were: the card, the search, and what is left of the map with nothing, a card and a search", () => {
   const now = ([[390, 795, 1], [390, 795, 0], [844, 341, 1], [667, 326, 1], [640, 350, 0], [820, 1131, 1], [820, 1051, 0], [1440, 851, 0], [1920, 1031, 0]] as const).map(([w, h, coarse]) => {
     const l = layoutOf(w, h, !!coarse), sides = (card: boolean, searching: boolean) => { const f = roomOf(l, { card, searching, sideHigh: 340 }); return [f.left, f.top, f.right, f.bottom].map(Math.round).join(" "); };

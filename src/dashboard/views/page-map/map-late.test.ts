@@ -7,9 +7,9 @@ import { mapModel } from "./map-model.ts";
 const [one, two] = mapModel(await harbourAnswer()).pages as [never, never], CARD = { path: "a", first: "It lies still." };
 const rest = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 /** Each question waits until the test answers it. */
-function cards(limitMs?: number) {
+function cards(limitMs?: number, tellMs = 80) {
   const asked: { answer(r: Response): void; lose(): void; stop: AbortSignal }[] = [], told: Late[] = [];
-  const late = askForCards((_, stop) => new Promise((answer, lose) => asked.push({ answer, lose: () => lose(new TypeError("Failed to fetch")), stop })), (what) => void told.push(what), limitMs);
+  const late = askForCards((_, stop) => new Promise((answer, lose) => asked.push({ answer, lose: () => lose(new TypeError("Failed to fetch")), stop })), (what) => void told.push(what), limitMs, tellMs);
   return { late, asked, told };
 }
 
@@ -30,7 +30,7 @@ test("a card that is closed stops its question, and nothing is said of it", asyn
   expect(asked.map((a) => a.stop.aborted)).toEqual([true, false]);
   asked[0]!.answer(Response.json(CARD));
   asked[1]!.lose();
-  await rest();
+  await rest(150);
   expect(told).toEqual(["failed"]);
 });
 test("a card that is closed while the wiki is read is not asked for again", async () => {
@@ -42,42 +42,48 @@ test("a card that is closed while the wiki is read is not asked for again", asyn
   await rest(AGAIN_MS + 200);
   expect([asked.length, told]).toEqual([1, []]);
 });
-test("a question that is lost because the page is left is no failure, an answer that comes all the same is told, and a question after that is lost as any other", async () => {
-  const { late, asked, told } = cards();
-  late.open(one);
-  late.leave();
-  asked[0]!.lose();
-  await rest();
-  expect(told).toEqual([]);
-  // The browser kept the page.
-  late.open(null);
-  late.open(one);
-  asked[1]!.lose();
-  await rest();
-  expect([asked.length, told]).toEqual([2, ["failed"]]);
-  late.open(two);
-  late.leave();
-  asked[2]!.answer(Response.json(CARD));
-  await rest();
-  expect(told.at(-1)).toEqual(CARD);
-});
-test("no answer in time, a lost line, a refusal and an answer that is no card are all said, and it is asked again on a press", async () => {
-  for (const what of ["never", "lost", "refused", "odd", "nothing"]) {
-    const { late, asked, told } = cards(20), reply = (i: number) => {
-      const a = asked[i]!;
-      if (what === "lost") a.lose();
-      else if (what !== "never") a.answer(what === "refused" ? new Response("", { status: 500 }) : Response.json(what === "odd" ? { first: 3 } : null));
-    };
+const ENDS = {
+  lost: (a) => a.lose(),
+  refused: (a) => a.answer(new Response("", { status: 500 })),
+  "no card": (a) => a.answer(Response.json({ first: 3 })),
+  nothing: (a) => a.answer(Response.json(null)),
+  "no answer in time": () => {},
+} satisfies Record<string, (a: ReturnType<typeof cards>["asked"][number]) => void>;
+test("a failure is told a moment later, whatever it came from, and «Try again» fails in the same way each time and then brings the text", async () => {
+  await Promise.all(Object.entries(ENDS).map(async ([how, end]) => {
+    const { late, asked, told } = cards(20, 300);
     late.open(one);
-    reply(0);
-    await rest(60);
-    expect([what, told]).toEqual([what, ["failed"]]);
-    expect(asked[0]!.stop.aborted).toBe(true);
-    late.again();
-    late.again();
-    expect([asked.length, told.at(-1)]).toEqual([2, "again"]);
+    for (const time of [0, 1, 2]) {
+      end(asked[time]!);
+      await rest(100);
+      const before: Late[] = time ? ["again"] : [];
+      // It counts as under way until it is told, so a press then asks nothing.
+      late.again();
+      expect([how, time, asked.length, told.splice(0), asked[time]!.stop.aborted]).toEqual([how, time, time + 1, before, true]);
+      await rest(500);
+      expect([how, time, told.splice(0)]).toEqual([how, time, ["failed"]]);
+      late.again();
+      late.again();
+      expect([how, time, asked.length]).toEqual([how, time, time + 2]);
+    }
+    asked[3]!.answer(Response.json(CARD));
+    await rest(10);
+    expect([how, told]).toEqual([how, ["again", CARD]]);
+  }));
+});
+test("closing the card or opening another ends the wait: that failure is never told, and the same page is asked for anew", async () => {
+  for (const then of ["closed", "another", "opened again"] as const) {
+    const { late, asked, told } = cards();
+    late.open(one);
+    asked[0]!.lose();
+    await rest(10);
+    late.open(then === "another" ? two : null);
+    if (then === "opened again") late.open(one);
+    await rest(150);
+    expect([then, asked.length, told]).toEqual([then, then === "closed" ? 1 : 2, []]);
+    if (then === "closed") continue;
     asked[1]!.answer(Response.json(CARD));
     await rest();
-    expect(told.at(-1)).toEqual(CARD);
+    expect([then, told]).toEqual([then, [CARD]]);
   }
 });

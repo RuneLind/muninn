@@ -21,8 +21,8 @@ export interface Panels {
   /** `measure`: how wide a text is in the list's letters, of a size in pixels. */
   numbers(areas: readonly MapArea[], room: NumbersRoom | null, hidden: boolean, measure: (size: number, text: string) => number): void;
   where(at: MapPage | null): void;
-  /** What lies over the map, in the drawing's pixels. */
-  covered(): Box[];
+  /** What lies over the map, in the drawing's pixels. `all`: with the list of numbers and the line that says where one is. */
+  covered(all?: boolean): Box[];
   focused(): Key | null;
   focus(asked: Omit<FocusAsked, "seen" | "used">): void;
   scrolls(): Scrolls;
@@ -177,9 +177,9 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       where.hidden = !at;
       if (at) put(where, html.whereHtml(at.inArea, at.inPlace, false));
     },
-    covered() {
+    covered(all) {
       const o = canvas.getBoundingClientRect();
-      return [...root.querySelectorAll<HTMLElement>("[data-over]")].flatMap((e): Box[] => {
+      return [...root.querySelectorAll<HTMLElement>(all ? "[data-over], #mapNumbers, #mapWhere" : "[data-over]")].flatMap((e): Box[] => {
         const r = e.getBoundingClientRect();
         return r.width && r.height ? [[r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]] : [];
       });

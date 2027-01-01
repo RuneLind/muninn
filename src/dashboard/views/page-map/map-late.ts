@@ -8,21 +8,23 @@ export type Late = PageMapCard | "failed" | "again";
 
 /** A card waits this long for its first lines, also while the wiki is read. */
 export const CARD_MS = 15_000;
+/** A failure is told so much later. Safari stops the open question when one goes to another page, and who goes should not see that as a failure. */
+export const TELL_MS = 1_000;
 
 const isCard = (answer: PageMapCard | null): answer is PageMapCard => typeof answer?.first === "string";
 
 /** `tell` hears of the open page only. */
-export function askForCards(ask: (page: MapPage, stop: AbortSignal) => Promise<Response>, tell: (what: Late) => void, limitMs = CARD_MS) {
+export function askForCards(ask: (page: MapPage, stop: AbortSignal) => Promise<Response>, tell: (what: Late) => void, limitMs = CARD_MS, tellMs = TELL_MS) {
   const known = new Map<MapPage, PageMapCard>();
-  let open: MapPage | null = null, asking: AbortController | null = null, left: AbortController | null = null;
+  let open: MapPage | null = null, asking: AbortController | null = null;
   async function begin(page: MapPage): Promise<void> {
     const mine = (asking = new AbortController()), once = () => ask(page, mine.signal);
     const answer = await within(askWhileReading<PageMapCard>(once(), once, { stop: mine.signal }), limitMs).catch(() => null);
     mine.abort();
     if (isCard(answer)) known.set(page, answer);
+    else await new Promise((told) => setTimeout(told, tellMs));
     if (asking !== mine) return;
     asking = null;
-    if (left === mine && !isCard(answer)) return;
     tell(isCard(answer) ? answer : "failed");
   }
   return {
@@ -35,8 +37,6 @@ export function askForCards(ask: (page: MapPage, stop: AbortSignal) => Promise<R
       if (has) tell(has);
       else if (page) void begin(page);
     },
-    /** The page is being left. Safari stops the open question then, and that is no failure. */
-    leave: () => void (left = asking),
     again(): void {
       if (!open || asking) return;
       tell("again");
