@@ -175,7 +175,7 @@ describe("finalizeDraft — the normalizer's warn line carries botName and topic
       error: () => {},
       debug: () => {},
     } as unknown as FinalizeDraftParams["log"];
-    const draft = `---\ntype: concept\ntitle: Plain\naliases: [Doe's Law, Other]\ntags: []\nsources: []\n---\n\n# Plain\n\nLead.\n`;
+    const draft = `---\ntype: concept\ntitle: Plain\naliases: ["Doe" Law, Other]\ntags: []\nsources: []\n---\n\n# Plain\n\nLead.\n`;
     await finalizeDraft(params(draft, { log, botName: "jarvis", topicKey: "topic-42" }));
     expect(props.length).toBe(2);
     for (const p of props) {

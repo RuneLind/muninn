@@ -69,6 +69,27 @@ describe("parseFrontmatter", () => {
     expect(fm.sources).toEqual(["[[A, with comma]]", "[[B]]"]);
   });
 
+  test.each([
+    [`The Baker's Dozen, Second Name, It's Third, Fourth`, ["The Baker's Dozen", "Second Name", "It's Third", "Fourth"]],
+    [`Plain, The Bakers' Dozen, Last`, ["Plain", "The Bakers' Dozen", "Last"]],
+    [`6" Ruler, Second Name`, [`6" Ruler`, "Second Name"]],
+    [`Class of:'99, Second Name`, ["Class of:'99", "Second Name"]],
+    [`"", Plain, ''`, ["Plain"]],
+    [`"Salt, Pepper", The Baker's Dozen, 'Oil, Vinegar', Last`, ["Salt, Pepper", "The Baker's Dozen", "Oil, Vinegar", "Last"]],
+  ])("a quote inside an unquoted list item is a letter of it: %p", (body, want) => {
+    expect(parseFrontmatter(`---\naliases: [${body}]\n---\n`).aliases).toEqual(want);
+  });
+
+  test("whatever stands beside it, a list item reads as it does alone", () => {
+    const items = ["Plain", "Baker's Dozen", "'Tis", `6" Ruler`, `"Salt, Pepper"`, "'Oil, Vinegar'", `"Baker's, Dozen"`, `"Foo" vs "Bar"`, "'It''s'", "[[Page]]", "[[Baker's Dozen]]", "{a: 'x}, y'}"];
+    const closed = items.filter((i) => i !== "'Tis"); // a quote that never closes takes the rest of the list with it
+    for (const a of closed) for (const b of closed) for (const c of items) {
+      for (const gap of [", ", ",", " ,  "]) {
+        expect(splitInlineArray([a, b, c].join(gap))).toEqual([a, b, c].flatMap(splitInlineArray));
+      }
+    }
+  });
+
   test("emits one nested level as parent.child, leaving the parent key dropped", () => {
     // The memory wiki's exact shape — note the trailing space after `metadata:`,
     // which is what the real generator writes.

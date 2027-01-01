@@ -617,6 +617,13 @@ describe("stripOwnedAliases", () => {
     expect(out.draft).toContain(`aliases: ["Say, hi", Conway's Law]`);
   });
 
+  test("an owned alias after a name with an apostrophe is stripped too", () => {
+    const idx = index([page({ title: "Taken" })]);
+    const out = stripOwnedAliases(draftWith(`Conway's Law, Taken, It's Mine`), { index: idx });
+    expect(out.stripped).toEqual(["Taken"]);
+    expect(out.draft).toContain(`aliases: [Conway's Law, It's Mine]`);
+  });
+
   test("quoted owned alias is stripped (comparison unquotes)", () => {
     const idx = index([page({ title: "Context Engineering" })]);
     const out = stripOwnedAliases(draftWith(`"Context Engineering", Mine`), { index: idx });
@@ -738,10 +745,21 @@ describe("normalizeFrontmatterScalars", () => {
   });
 
   test("a value no quoting fixes is left alone and reported", () => {
-    const input = fm(`title: Doe's "Law": a note\naliases: [Doe's Law, Other]`);
+    const input = fm(`title: Doe's "Law": a note\naliases: ["Doe" Law, Other]`);
     const out = normalizeFrontmatterScalars(input);
     expect(out.draft).toBe(input);
-    expect(out.cannotQuote).toEqual([`title: Doe's "Law": a note`, "aliases: Doe's Law, Other"]);
+    expect(out.cannotQuote).toEqual([`title: Doe's "Law": a note`, `aliases: "Doe" Law`]);
+  });
+
+  test("an unquoted list item with an apostrophe is fine as it is, and is quoted when something else in it needs that", () => {
+    const fine = fm(`aliases: [Doe's Law, Other, It's Third]`);
+    const kept = normalizeFrontmatterScalars(fine);
+    expect(kept.draft).toBe(fine);
+    expect(kept.cannotQuote).toEqual([]);
+    const out = normalizeFrontmatterScalars(fm(`aliases: [Doe's Law: a note, Other]`));
+    expect(out.draft).toContain(`aliases: ["Doe's Law: a note", Other]\n`);
+    expect(out.cannotQuote).toEqual([]);
+    expectBothParsersAgree(out.draft, { aliases: ["Doe's Law: a note", "Other"] });
   });
 
   test("the scalar wikilink form `sources: [[Page]]` is left for the relink step on the first pass", () => {
@@ -952,10 +970,10 @@ describe("fix round 2", () => {
     test("an appended URL no quoting holds is dropped and reported, not written raw mid-list", () => {
       const out = replaceUnresolvedSourceLinks(fm("title: Plain\nsources: [[[Gone]]]"), {
         index: null,
-        urls: [`https://e.com/a"b's`, "https://u/2"],
+        urls: [`https://e.com/a,b"c's`, `https://e.com/a"b's`, "https://u/2"],
       });
-      expect(readSources(out.draft)).toEqual({ ours: ["https://u/2"], yamlAgrees: true });
-      expect(out.unwritable).toEqual([`https://e.com/a"b's`]);
+      expect(readSources(out.draft)).toEqual({ ours: [`https://e.com/a"b's`, "https://u/2"], yamlAgrees: true });
+      expect(out.unwritable).toEqual([`https://e.com/a,b"c's`]);
     });
 
     test("two resolved links no quoting holds do not swallow each other", () => {

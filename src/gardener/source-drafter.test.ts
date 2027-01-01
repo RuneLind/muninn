@@ -1614,7 +1614,7 @@ describe("draftSourcePage — the normalizer's warn line carries botName and top
   });
 
   test("a cannot-quote alias is logged with botName and the source topic, on both passes", async () => {
-    const draft = mdxDraft().replace("aliases: [RAG]", "aliases: [Doe's Law, RAG]");
+    const draft = mdxDraft().replace("aliases: [RAG]", 'aliases: ["Doe" Law, RAG]');
     const out = await draftSourcePage(baseDeps({ callDrafter: async () => draft }));
     expect(out.outcome).toBe("drafted");
     const lines = records.filter((r) => r.message.map(String).join("").includes("reads differently"));

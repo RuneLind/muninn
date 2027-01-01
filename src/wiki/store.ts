@@ -1523,26 +1523,38 @@ function unquote(v: string): string {
   return t;
 }
 
-/** Split an inline-array body on top-level commas, honoring quoted strings. */
-export function splitInlineArray(body: string): string[] {
-  const items: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
+/**
+ * The items of an inline-array body, cut at its commas: each as written and as
+ * read, without its quotes. A quote opens first in an item or in something
+ * nested in it (`['x, y']`, `{a: 'x'}`), or later in an item that began with
+ * one; anywhere else it is a letter, as in `Baker's Dozen`.
+ */
+export function inlineArrayItems(body: string): { raw: string; value: string }[] {
+  const items: { raw: string; value: string }[] = [];
+  let raw = "";
+  let value = "";
+  let quote = "";
+  const end = () => {
+    if (raw.trim()) items.push({ raw: raw.trim(), value: value.trim() });
+    raw = value = "";
+  };
   for (const ch of body) {
-    if (quote) {
-      if (ch === quote) quote = null;
-      else current += ch;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ",") {
-      if (current.trim()) items.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
+    if (ch === "," && !quote) {
+      end();
+      continue;
     }
+    if (ch === quote) quote = "";
+    else if (!quote && (ch === '"' || ch === "'") && /^\s*(["']|$)|(:\s|[[{])\s*$/.test(raw)) quote = ch;
+    else value += ch;
+    raw += ch;
   }
-  if (current.trim()) items.push(current.trim());
+  end();
   return items;
+}
+
+/** What {@link inlineArrayItems} reads, empty items left out. */
+export function splitInlineArray(body: string): string[] {
+  return inlineArrayItems(body).map((i) => i.value).filter(Boolean);
 }
 
 /** Re-exported from the IO-free `wikilinks.ts`, which `frontmatter-lists.ts`
