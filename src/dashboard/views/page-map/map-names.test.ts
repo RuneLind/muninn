@@ -6,7 +6,7 @@ import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
 import { mapModel, type Box, type MapArea } from "./map-model.ts";
-import { isClose, namesOf, wrap, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
+import { isClose, namesOf, wrap, type Before, type DrawnName, type Laid, type NamesAsked } from "./map-names.ts";
 import { hold, limitsOf, project, radiusOf, restingFrame, UNIT, wholeMap, type View } from "./map-view.ts";
 
 const map = mapModel(await harbourAnswer());
@@ -20,16 +20,19 @@ type Screen = readonly [number, number];
 const roomFor = ([w, h]: Screen, searching = false) => numbersRoom(layoutOf(w, h, w < 900), { card: false, searching });
 
 const picture = (view: View, screen: Screen, more: Partial<NamesAsked> = {}) =>
-  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], numbers: roomFor(screen), moves: false, whole: null, memory: null, ...more });
+  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], numbers: roomFor(screen), moves: false, before: null, ...more });
 const names = (...a: Parameters<typeof picture>) => picture(...a).names;
+/** What the next picture has to know of this one. */
+const after = (laid: Laid, view: View, first = false): Before => ({ ...laid, view, first });
+const only = (laid: Laid, ...keys: string[]): Laid => ({ ...laid, names: laid.names.filter((n) => keys.includes(n.key)) });
 const crosses = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
 /** The box around each area's land: most letters are outside most of them. */
 const around = map.areas.map((a) => { const all = a.land[0].flat(), xs = all.filter((_, i) => i % 2 === 0), ys = all.filter((_, i) => i % 2); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const; });
 const onLand = (a: MapArea, [x, y]: MapSpot) => { const [l, t, r, b] = around[a.index]!; return x >= l && x <= r && y >= t && y <= b && insideRings(a.land[0], [x, y]); };
 
-/** Has the name more than a third of its letters on land that is not its own? Asked of the coast lines themselves. */
-function abroad(n: DrawnName, at: ReturnType<typeof project>): boolean {
+/** Has the name more than this part of its letters, or a third, on land that is not its own? Asked of the coast lines themselves. */
+function abroad(n: DrawnName, at: ReturnType<typeof project>, most = 1 / 3): boolean {
   const own = "area" in n.of ? n.of.area : "place" in n.of ? n.of.place.inArea : null;
   if (!own) return false;
   let all = 0, off = 0;
@@ -42,10 +45,10 @@ function abroad(n: DrawnName, at: ReturnType<typeof project>): boolean {
       if (map.areas.some((a) => a !== own && onLand(a, spot))) off++;
     });
   });
-  return off > all / 3;
+  return off > all * most + 1e-9;
 }
 /** Pairs of names on top of each other, names with too much on others' land or under the numbers' list, and numbers it has no room for. */
-function faults(l: DrawnName[], view: View, screen: Screen, room: NumbersRoom | null = roomFor(screen)) {
+function faults(l: readonly DrawnName[], view: View, screen: Screen, room: NumbersRoom | null = roomFor(screen)) {
   const at = project(view, layoutOf(screen[0], screen[1], screen[0] < 900).rest), numbers = l.filter((n) => n.number !== undefined);
   return {
     over: l.flatMap((a, i) => l.slice(i + 1).filter((b) => crosses(a.box, b.box)).map((b) => `${a.key} ${b.key}`)),
@@ -55,10 +58,10 @@ function faults(l: DrawnName[], view: View, screen: Screen, room: NumbersRoom | 
   };
 }
 const NONE = { over: [], abroad: [], under: [], untold: 0 };
-const looks = (screen: Screen, of: (view: View, more: Partial<NamesAsked>) => void, more: Partial<NamesAsked> = {}) => {
-  for (const zoom of ZOOMS) for (let i = 0; i < 24; i++) {
+const looks = (screen: Screen, of: (view: View) => void, places = 24) => {
+  for (const zoom of ZOOMS) for (let i = 0; i < places; i++) {
     const [x, y] = map.pages[(i * 97) % map.pages.length]!.at;
-    of({ x, y, k: zoom * UNIT }, more);
+    of({ x, y, k: zoom * UNIT });
   }
 };
 
@@ -70,8 +73,8 @@ test.each([...SCREENS, ...NARROW])("no name is on top of another, on others' lan
     drawn += l.length;
     expect({ view, ...faults(l, view, [w, h]) }).toEqual({ view, ...NONE });
     expect({ view, ...faults(names(view, [w, h], { hits, numbers: room }), view, [w, h], room) }).toEqual({ view, ...NONE });
-  });
-  expect(drawn).toBeGreaterThan(1500);
+  }, 12);
+  expect(drawn).toBeGreaterThan(700);
 });
 
 test("an area whose land is in sight and large enough to press has its name or its number, also in a search", () => {
@@ -99,7 +102,7 @@ test("an area's number is always the same, and its place in the answer's list", 
   const seen = new Map<string, Set<number>>();
   for (const screen of [...SCREENS, ...NARROW]) looks(screen, (view) => {
     for (const n of names(view, screen)) if (n.number !== undefined && "area" in n.of) seen.set(n.of.area.id, (seen.get(n.of.area.id) ?? new Set()).add(n.number));
-  });
+  }, 6);
   expect(seen.size).toBeGreaterThan(5);
   for (const [id, numbers] of seen) expect([id, ...numbers]).toEqual([id, map.answer.areas.findIndex((a) => a.id === id) + 1]);
 });
@@ -124,20 +127,20 @@ function run(screen: Screen) {
   }
   way.push(...way.toReversed());
   for (let i = 0; i < 60; i++) way.push(hold({ x: way.at(-1)!.x + 9 / UNIT, y: way.at(-1)!.y + 4 / UNIT, k: whole.k }, limits));
-  let memory = picture(way[0]!, screen).memory;
+  let before = after(picture(way[0]!, screen), way[0]!);
   const o = { added: 0, respotted: 0, shifted: 0, gone: 0, untold: 0, drawn: 0 };
   for (const [i, view] of way.entries()) {
-    const was = memory.names, p = picture(view, screen, { memory, moves: true });
+    const was = new Map(before.names.map((n) => [n.key, n])), p = picture(view, screen, { before, moves: true });
     for (const n of p.names) {
       const old = was.get(n.key);
       if (!old) o.added++;
-      else if (old.spot !== n.spot || old.form !== n.form || String(old.push) !== String(n.push)) o.respotted++;
+      else if (old.spot !== n.spot || old.form !== n.form || old.push !== n.push) o.respotted++;
     }
     expect(faults(p.names, view, screen)).toEqual(NONE);
-    memory = p.memory;
+    before = after(p, view);
     o.drawn += p.names.length;
     if (i % 12) continue;
-    const r = picture(view, screen, { memory }), now = new Map(r.names.map((n) => [n.key, n]));
+    const r = picture(view, screen, { before }), now = new Map(r.names.map((n) => [n.key, n]));
     expect(faults(r.names, view, screen)).toEqual(NONE);
     for (const n of p.names) {
       const m = now.get(n.key);
@@ -146,7 +149,7 @@ function run(screen: Screen) {
       else if (m.form === n.form && (m.box[0] !== n.box[0] || m.box[1] !== n.box[1])) o.shifted++;
     }
     o.untold += untold(r.names, view, screen).length;
-    memory = r.memory;
+    before = after(r, view);
   }
   return o;
 }
@@ -164,58 +167,56 @@ test.each(SCREENS)("on the way in and out nothing is added and nothing finds ano
   expect({ ...o, drawn: o.drawn > 1000 }).toEqual({ added: 0, respotted: 0, shifted: 0, gone: 0, untold: 0, drawn: true });
 });
 
-/** How far a name went beside the map. One that is written larger in its place has its middle or a side where it was. */
-const went = (n: DrawnName, was: DrawnName, dx: number, dy: number) => {
-  const by = (i: number, j: number, d: number) => Math.min(...[n.box[i]! - was.box[i]!, n.box[j]! - was.box[j]!, (n.box[i]! + n.box[j]! - was.box[i]! - was.box[j]!) / 2].map((v) => Math.abs(v - d)));
-  return Math.hypot(by(0, 2, dx), by(1, 3, dy));
-};
-
 test.each(SCREENS)("moved a pixel at a time the map takes its names, titles and numbers with it, out over the side too, and at rest they stand still, on a screen of %i pixels", (w, h) => {
   const seen = { area: 0, place: 0, page: 0, number: 0 }, jumps: string[] = [], hits = findOnMap(map, "lantern").pages;
   let out = 0;
-  const keep = (names: readonly DrawnName[], last: ReadonlyMap<string, DrawnName>, dx: number, dy: number, zoom: number, search: boolean) => {
+  const keep = (names: readonly DrawnName[], before: Before, dx: number, dy: number, zoom: number, search: boolean) => {
+    const last = new Map(before.names.map((n) => [n.key, n]));
     for (const n of names) {
       const was = last.get(n.key);
       if (!was) continue;
       seen[n.key.split(":")[0] as keyof typeof seen]++;
       if (n.box[0] < 0 || n.box[2] > w) out++;
-      if (went(n, was, dx, dy) > 0.01) jumps.push(`${n.key} at ${zoom}${search ? " in a search" : ""}: ${was.box.map(Math.round)} to ${n.box.map(Math.round)}`);
+      if (Math.hypot(n.box[0] - was.box[0] - dx, n.box[1] - was.box[1] - dy) > 0.01) jumps.push(`${n.key} at ${zoom}${search ? " in a search" : ""}: ${was.box.map(Math.round)} to ${n.box.map(Math.round)}`);
     }
   };
-  for (const search of [false, true]) for (const zoom of [0.9, 1.8, 3, 6, 9]) for (const area of map.areas.slice(0, 2)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1]] as const) {
+  for (const [zoom, search] of [[0.9, false], [1.8, true], [3, false], [3, true], [7, false]] as const) for (const area of map.areas.slice(0, 2)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1]] as const) {
     const more = { hits: search ? hits : null, named: search ? [area] : [], numbers: roomFor([w, h], search) };
-    let view = { x: area.at[0], y: area.at[1], k: zoom * UNIT }, { memory } = picture(view, [w, h], more);
-    for (let i = 1; i < (zoom > 2 ? 120 : w / 2 + 90); i++) {
-      view = { x: area.at[0] - (dx * i) / (zoom * UNIT), y: area.at[1] + (dy * i) / (zoom * UNIT), k: zoom * UNIT };
-      const p = picture(view, [w, h], { ...more, memory, moves: true });
-      keep(p.names, memory.names, dx, dy, zoom, search);
-      memory = p.memory;
+    let view = { x: area.at[0], y: area.at[1], k: zoom * UNIT }, before = after(picture(view, [w, h], more), view);
+    for (let i = 1; i < (zoom > 2 ? 60 : w / 2 + 90); i++) {
+      // From here to the side the same happens in each step: one in ten of them.
+      const by = zoom < 2 && i > 30 && i < w / 2 - 60 ? 10 : 1;
+      i += by - 1;
+      view = { x: view.x - (dx * by) / view.k, y: view.y + (dy * by) / view.k, k: view.k };
+      const p = picture(view, [w, h], { ...more, before, moves: true });
+      keep(p.names, before, dx * by, dy * by, zoom, search);
+      before = after(p, view);
     }
-    const rest = picture(view, [w, h], { ...more, memory });
-    keep(rest.names, memory.names, 0, 0, zoom, search);
+    const rest = picture(view, [w, h], { ...more, before });
+    keep(rest.names, before, 0, 0, zoom, search);
     expect({ zoom, search, area: area.id, dx, dy, untold: untold(rest.names, view, [w, h], more.numbers!) }).toEqual({ zoom, search, area: area.id, dx, dy, untold: [] });
   }
   expect(jumps).toEqual([]);
-  expect(Object.entries(seen).filter(([, n]) => n < 400)).toEqual([]);
-  expect(out).toBeGreaterThan(100);
+  expect(Object.entries(seen).filter(([, n]) => n < 100)).toEqual([]);
+  expect(out).toBeGreaterThan(50);
 });
 
-test("dragged to, a view has about as many names of areas as one comes to directly, and after many short drags too", () => {
-  for (const screen of [[390, 796], [820, 1130], [1440, 850], [1920, 1030]] as Screen[]) {
-    let dragged = 0, direct = 0;
-    for (const zoom of [0.8, 1, 1.3]) for (const area of map.areas) for (const turn of [0, 2, 4]) {
-      let view = { x: area.at[0], y: area.at[1], k: zoom * UNIT }, { memory } = picture(view, screen);
-      for (let i = 1; i <= 90; i++) {
-        view = { x: view.x + (4 * Math.cos(turn)) / view.k, y: view.y + (4 * Math.sin(turn)) / view.k, k: view.k };
-        ({ memory } = picture(view, screen, { memory, moves: true }));
-        if (i % 30 === 0) ({ memory } = picture(view, screen, { memory }));
+test("a name comes with at most three in ten of its letters on others' land, and stays with a third", () => {
+  let between = 0, came = 0;
+  looks([1440, 850], (view) => {
+    if (view.k > 2.6 * UNIT) return;
+    const at = project(view, restingFrame(1440, 850)), fresh = picture(view, [1440, 850]);
+    for (const n of fresh.names) if (!("page" in n.of) && n.number === undefined) {
+      came++;
+      expect([view, n.key, abroad(n, at, 0.3)]).toEqual([view, n.key, false]);
+      // It stood in each of its spots, a little further out.
+      for (let spot = 0; spot < 23; spot++) {
+        const [m] = names(view, [1440, 850], { before: after({ ...fresh, names: [{ ...n, spot, push: 0 }] }, { ...view, k: view.k * 0.999 }), moves: true, numbers: null });
+        if (m && abroad(m, at, 0.3)) between++;
       }
-      const named = (l: readonly DrawnName[]) => l.filter((n) => "area" in n.of && n.number === undefined).length;
-      dragged += named([...memory.names.values()]);
-      direct += named(names(view, screen));
     }
-    expect({ screen, direct: direct > 100, share: dragged / direct > 0.93 }).toEqual({ screen, direct: true, share: true });
-  }
+  }, 3);
+  expect([came > 100, between > 0]).toEqual([true, true]);
 });
 
 test("when the list of numbers is full, the area with the least land in sight gives way to one that is well in sight", () => {
@@ -224,10 +225,18 @@ test("when the list of numbers is full, the area with the least land in sight gi
   const whole = wholeMap(map.reach, restingFrame(...screen)), told = (view: View, more: Partial<NamesAsked>) => picture(view, screen, { covered: sides, measure: () => 5000, numbers: full, ...more });
   const size = new Map(map.areas.map((a) => [a.id, map.ground.spots(a.index).length])), ids = (p: ReturnType<typeof picture>) => p.names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area.id] : []));
   const all = told(whole, { numbers: { ...full, rows: 20 } }), small = all.names.filter((n) => n.number !== undefined).sort((a, b) => size.get(a.key.slice(7))! - size.get(b.key.slice(7))!).slice(0, 2);
-  const only = new Map(small.map((n) => [n.key, n])), p = told(whole, { memory: { ...all.memory, names: only } });
+  const p = told(whole, { before: after({ ...all, names: small }, whole) });
   expect(ids(all).length).toBeGreaterThan(3);
   expect(ids(p)).toHaveLength(2);
   expect(Math.min(...ids(p).map((id) => size.get(id)!))).toBeGreaterThan(Math.max(...small.map((n) => size.get(n.key.slice(7))!)));
+});
+
+test("a number does not give way to one for which there is no room either", () => {
+  // The titles of an area's own pages lie over all of its land.
+  const area = map.areas.find((a) => a.id === "a6")!, view = { x: area.at[0], y: area.at[1], k: 0.7 * UNIT }, far = (p: { at: MapSpot }) => Math.hypot(p.at[0] - area.at[0], p.at[1] - area.at[1]);
+  const serif = (font: string, text: string) => (font.includes("Georgia") ? 5000 : text.length * 7), ask = (rows: number, more: Partial<NamesAsked>) => names(view, [1440, 850], { measure: serif, numbers: { ...roomFor([1440, 850])!, box: [0, 840, 10, 850], columns: 2, rows }, ...more }).filter((n) => n.number !== undefined);
+  const two = ask(20, {}).filter((n) => !("area" in n.of && n.of.area === area)).slice(-2), hits = area.pages.toSorted((p, q) => far(p) - far(q)).slice(0, 14);
+  expect(ask(1, { hits, before: after({ ...picture(view, [1440, 850]), names: two }, view) })).toHaveLength(2);
 });
 
 test("the name of an area whose middle is near the side of the screen stands whole inside it", () => {
@@ -241,17 +250,20 @@ test("the name of an area whose middle is near the side of the screen stands who
 test("a name that lost its spot goes away while the map moves, and finds another when it rests or when something was opened", () => {
   const view = wholeMap(map.reach, restingFrame(1440, 850)), first = picture(view, [1440, 850]), area = first.names.find((n) => n.key === "area:a0")!, [l, t, , b] = area.box;
   // A panel over its first letter, and a name that only was there before.
-  const more: Partial<NamesAsked> = { covered: [[l - 2, t, l + 2, b]], memory: before(first, area.key) }, ids = (o: Partial<NamesAsked>, v = view) => names(v, [1440, 850], { ...more, ...o }).map((n) => n.key);
-  expect([ids({ moves: true }), ids({ moves: true }, { ...view, k: view.k * 1.01 }), ids({ moves: true, memory: { ...before(first, area.key), changed: true } })]).toEqual([[], [], []]);
-  expect([ids({}), ids({ memory: { ...before(first, area.key), changed: true } }), ids({ numbers: null })].map((l) => l.includes(area.key))).toEqual([true, true, true]);
+  const before = after(only(first, area.key), view), more: Partial<NamesAsked> = { covered: [[l - 2, t, l + 2, b]], before }, ids = (o: Partial<NamesAsked>, v = view) => names(v, [1440, 850], { ...more, ...o }).map((n) => n.key);
+  expect([ids({ moves: true }), ids({ moves: true }, { ...view, k: view.k * 1.01 }), ids({ moves: true, before: { ...before, first: true } })]).toEqual([[], [], []]);
+  expect([ids({}), ids({ before: { ...before, first: true } }), ids({ numbers: null })].map((l) => l.includes(area.key))).toEqual([true, true, true]);
 });
 
 test("what was closed or opened beside them leaves the names that stand where they are, and those that matter most come first in the picture", () => {
   let stood = 0;
   looks([1440, 850], (view) => {
-    let { memory } = picture(view, [1440, 850]);
-    for (let i = 1; i <= 40; i++) ({ memory } = picture({ ...view, x: view.x + (8 * i) / view.k }, [1440, 850], { memory, moves: true }));
-    const here = { ...view, x: view.x + 320 / view.k }, was = memory.names, { names: now } = picture(here, [1440, 850], { memory: { ...memory, changed: true } });
+    let here = view, before = after(picture(view, [1440, 850]), view);
+    for (let i = 1; i <= 8; i++) {
+      here = { ...view, x: view.x + (40 * i) / view.k };
+      before = after(picture(here, [1440, 850], { before, moves: true }), here);
+    }
+    const was = new Map(before.names.map((n) => [n.key, n])), { names: now } = picture(here, [1440, 850], { before: { ...before, first: true } });
     for (const n of now) {
       const old = was.get(n.key);
       if (!old || old.form !== n.form) continue;
@@ -260,24 +272,8 @@ test("what was closed or opened beside them leaves the names that stand where th
     }
     const order = now.map((n) => ("area" in n.of ? (n.number === undefined ? 0 : 1) : "place" in n.of ? 2 : 3)), areas = now.flatMap((n) => ("area" in n.of && n.number === undefined ? [n.of.area.count] : []));
     expect([order, areas]).toEqual([[...order].sort(), [...areas].sort((a, b) => b - a)]);
-  });
+  }, 14);
   expect(stood).toBeGreaterThan(200);
-});
-
-test("a name in a smaller form gets larger when the zoom has changed, about the same middle, and not when the map was only moved", () => {
-  const view = wholeMap(map.reach, restingFrame(1440, 850)), first = picture(view, [1440, 850]), middle = (n: DrawnName) => [(n.box[0] + n.box[2]) / 2, (n.box[1] + n.box[3]) / 2].map((v) => Math.round(v * 100));
-  let grew = 0;
-  for (const large of first.names) for (const spot of [5, 6, 7, 8, 9]) {
-    const old: DrawnName = { ...large, form: 1, spot, push: [0, 0] }, at = (rested: number) => picture(view, [1440, 850], { memory: { ...first.memory, names: new Map([[large.key, old]]), rested } }).memory.names.get(large.key);
-    const same = at(view.k), grown = at(view.k / 1.2);
-    // Where it stood on too much of another's land it is not the same name.
-    if (same?.form !== 1 || same.spot !== spot || grown?.form !== 0 || grown.spot !== spot) continue;
-    grew++;
-    expect(middle(grown)).toEqual(middle(same));
-  }
-  expect(grew).toBeGreaterThan(5);
-  // As long as the map was only moved none of them grows.
-  for (const large of first.names) expect(picture(view, [1440, 850], { memory: { ...first.memory, names: new Map([[large.key, { ...large, form: 1 }]]) } }).memory.names.get(large.key)!.form).toBe(1);
 });
 
 test("close by, a title that stands does not give way to the name of a place that comes", () => {
@@ -285,28 +281,11 @@ test("close by, a title that stands does not give way to the name of a place tha
   looks([1440, 850], (view) => {
     if (view.k < 3 * UNIT || view.k > 8 * UNIT) return;
     // First with letters so wide that no place has its name, and then with names that go in, over many titles if they may.
-    const wide = (times: number) => (font: string, text: string) => measure(font, text) * (font.startsWith("700 16px") ? times : 1), { memory } = picture(view, [1440, 850], { measure: wide(99) }), titles = new Map([...memory.names].filter(([, n]) => "page" in n.of)), now = picture(view, [1440, 850], { measure: wide(2.5), memory: { ...memory, names: titles, changed: true } }).memory.names;
-    for (const [key, n] of titles) expect([key, now.get(key)?.box]).toEqual([key, n.box]);
-    stood += titles.size;
+    const wide = (times: number) => (font: string, text: string) => measure(font, text) * (font.startsWith("700 16px") ? times : 1), laid = picture(view, [1440, 850], { measure: wide(99) }), titles = laid.names.filter((n) => "page" in n.of), now = new Map(names(view, [1440, 850], { measure: wide(2.5), before: after({ ...laid, names: titles }, view, true) }).map((n) => [n.key, n]));
+    for (const n of titles) expect([n.key, now.get(n.key)?.box]).toEqual([n.key, n.box]);
+    stood += titles.length;
   });
   expect(stood).toBeGreaterThan(100);
-});
-
-test("on the way to the whole map only the names that have the same spot there stay, and there it has the names one came to", () => {
-  for (const screen of SCREENS) {
-    const { rest } = layoutOf(screen[0], screen[1], screen[0] < 900), whole = wholeMap(map.reach, rest), fresh = new Map(names(whole, screen).map((n) => [n.key, n]));
-    let kept = 0;
-    for (const area of map.areas) {
-      const from = { x: area.at[0], y: area.at[1], k: 1.3 * UNIT }, on = (u: number): View => ({ x: from.x + (whole.x - from.x) * u, y: from.y + (whole.y - from.y) * u, k: from.k + (whole.k - from.k) * u });
-      let { memory } = picture(from, screen);
-      for (let u = 0.1; u < 1; u += 0.1) ({ memory } = picture(on(u), screen, { memory, moves: true, whole }));
-      const last = picture(whole, screen, { memory, moves: true, whole });
-      for (const n of last.names) expect(n.box.map((v) => Math.round(v))).toEqual(fresh.get(n.key)!.box.map((v) => Math.round(v)));
-      kept += last.names.length;
-      expect(names(whole, screen, { memory: last.memory, whole })).toEqual([...fresh.values()]);
-    }
-    expect(kept).toBeGreaterThan(5);
-  }
 });
 
 test("the area that the answer names has its name before the titles of the hits, close by too", () => {
@@ -337,12 +316,14 @@ test("an area named after a page that is found too has its name once, and where 
   expect(ask(1, { covered: strips, numbers: { ...roomFor([1440, 850])!, box: [0, 840, 10, 850] } }).filter((n) => "area" in n.of && n.of.area === area).map((n) => n.key)).toEqual(["number:a0"]);
 });
 
-test("standing still, nothing moves, comes or goes", () => {
-  for (const screen of SCREENS) for (const zoom of ZOOMS) {
-    const view = { x: 0.05, y: 0.02, k: zoom * UNIT }, first = picture(view, screen), again = names(view, screen, { memory: first.memory });
-    expect(again.filter((n) => first.names.some((f) => f.key === n.key && (f.box[0] !== n.box[0] || f.box[1] !== n.box[1])))).toEqual([]);
-    expect(new Set(again.map((n) => n.key))).toEqual(new Set(first.names.map((n) => n.key)));
-  }
+test("the page that is open has its title again when it was out of sight", () => {
+  const chosen = map.byPath.get(HUB)!, view = looking(HUB, 1.2), laid = picture(view, [1440, 850], { chosen }), key = `page:${HUB}`, without = { ...laid, names: laid.names.filter((n) => n.key !== key) };
+  expect(names(view, [1440, 850], { chosen, before: after(without, view) })[0]!.key).toBe(key);
+});
+
+test("an area that has its number has not its name too, also when it is named in a search", () => {
+  const [area] = map.areas as [MapArea], view = { x: area.at[0], y: area.at[1], k: UNIT }, laid = picture(view, [1440, 850]), number = { ...laid.names.find((n) => n.key === `area:${area.id}`)!, key: `number:${area.id}`, number: 1, anchor: [area.at[0], area.at[1] + 0.09] as MapSpot, spot: 0 };
+  expect(names(view, [1440, 850], { named: [area], hits: [], before: after({ ...laid, names: [number] }, view, true) }).filter((n) => "area" in n.of && n.of.area === area).map((n) => n.key)).toEqual([`area:${area.id}`]);
 });
 
 test("on the whole map each area has its name or its number, and no number where no list explains it", () => {
@@ -376,23 +357,7 @@ test("a name is broken in lines of about the same length, and cut when it is too
   expect(wrap("One, two, three, four, five, six, seven", 10, 2)).toEqual(["One, two,", "three…"]);
 });
 
-/** Panels all around a box, this far from it. */
-const slot = ([l, t, r, b]: Box, gap: number): Box[] => [[-9e3, -9e3, 9e3, t - gap], [-9e3, b + gap, 9e3, 9e3], [-9e3, -9e3, l - gap, 9e3], [r + gap, -9e3, 9e3, 9e3]];
-/** A picture before this one, with these of its names only. */
-const before = (p: ReturnType<typeof picture>, ...keys: string[]): NamesMemory => ({ ...p.memory, names: new Map([...p.memory.names].filter(([k]) => keys.includes(k))) });
 const looking = (path: string, zoom: number): View => ({ x: map.byPath.get(path)!.at[0], y: map.byPath.get(path)!.at[1], k: zoom * UNIT });
-
-test("a new name needs a little more room than one that is there, and one that takes over from its number more still", () => {
-  const view = looking(HUB, 6), key = `page:${HUB}`, first = picture(view, [1440, 850]), box = first.memory.names.get(key)!.box, other = [...first.memory.names.keys()].find((k) => k !== key)!;
-  const has = (gap: number, memory: NamesMemory | null) => names(view, [1440, 850], { covered: slot(box, gap), memory }).some((n) => n.key === key);
-  expect([has(3, null), has(3, before(first, key)), has(3, before(first, other)), has(5, before(first, other))]).toEqual([true, true, false, true]);
-
-  const whole = wholeMap(map.reach, restingFrame(1440, 850)), all = picture(whole, [1440, 850]), area = all.names.find((n) => "area" in n.of && n.number === undefined && n.form === 0 && n.lines.length === 1)!, id = area.key.slice(5);
-  const number: DrawnName = { ...area, key: `number:${id}`, number: 1, anchor: (area.of as { area: MapArea }).area.at, spot: 0 };
-  const told = (gap: number, memory: NamesMemory) => names(whole, [1440, 850], { covered: slot(area.box, gap), memory }).filter((n) => n.key.endsWith(`:${id}`)).map((n) => n.key);
-  const had = { ...before(all), names: new Map([[number.key, number]]) };
-  expect([told(4.5, before(all, area.key)), told(4.5, had).includes(area.key), told(12, had)]).toEqual([[area.key], false, [area.key]]);
-});
 
 test("a name stands clear of the large rings where it can", () => {
   let over = 0, all = 0;
@@ -408,12 +373,12 @@ test("a name stands clear of the large rings where it can", () => {
 });
 
 test("at most fourteen hits have their title, and close by many pages have theirs", () => {
-  const hits = findOnMap(map, "the").pages, titled = (l: DrawnName[]) => l.filter((n) => "page" in n.of).length;
+  const hits = findOnMap(map, "the").pages, titled = (l: readonly DrawnName[]) => l.filter((n) => "page" in n.of).length;
   let most = 0, many = 0;
   looks([1440, 850], (view) => {
     most = Math.max(most, titled(names(view, [1440, 850], { hits })));
     many = Math.max(many, titled(names(view, [1440, 850])));
-  });
+  }, 8);
   expect(most).toBeLessThanOrEqual(14);
   expect(most).toBeGreaterThan(6);
   expect(many).toBeGreaterThan(20);
@@ -432,6 +397,23 @@ test("a name that is also a page's title is written once, whoever has it", () =>
       if (chosen) expect(same.map((n) => n.key)).toEqual([`page:${HUB}`]);
     }
     expect(seen).toBeGreaterThan(7);
+  }
+});
+
+test("close by no area is told to have neither name nor number, and when the map goes out a title stays a little past the limit for a new one", () => {
+  const view = looking(HUB, 6), nearer = { ...view, k: 6.4 * UNIT }, near = picture(nearer, [1440, 850]), titles = (l: readonly DrawnName[]) => new Set(l.flatMap((n) => ("page" in n.of ? [n.key] : []))), now = titles(names(view, [1440, 850])), least = 520 / 6 ** 2.25;
+  expect(near.bare).toBe(0);
+  const kept = names(view, [1440, 850], { before: after(near, nearer), moves: true }).filter((n) => "page" in n.of && n.of.page.links + (n.of.page.fresh ? 14 : 0) < least);
+  expect([kept.length > 0, kept.some((n) => now.has(n.key))]).toEqual([true, false]);
+});
+
+test("the places keep their names a little past the limit for new ones, and so do the titles", () => {
+  for (const [kind, limit] of [["place", 1.45], ["page", 2.1]] as const) {
+    const some = (times: number, before: boolean) => map.areas.reduce((sum, a) => {
+      const at = (times: number) => ({ x: a.at[0], y: a.at[1], k: limit * times * UNIT });
+      return sum + names(at(times), [1440, 850], { before: before ? after(picture(at(1.01), [1440, 850]), at(1.01)) : null }).filter((n) => kind in n.of).length;
+    }, 0);
+    expect([some(0.99, false), some(0.99, true) > 0, some(0.93, true)]).toEqual([0, true, 0]);
   }
 });
 

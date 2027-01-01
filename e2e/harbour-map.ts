@@ -5,29 +5,34 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
-import { harbourMap } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
+import { crowdedMap, harbourMap } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
 
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
-export const { map, pages } = harbourMap(new Date().toLocaleDateString("sv", { timeZone: "Europe/Oslo" }));
+const today = new Date().toLocaleDateString("sv", { timeZone: "Europe/Oslo" });
+export const { map, pages } = harbourMap(today);
+export const valley = crowdedMap(today);
 
 export interface Harbour {
   logDir: string;
   /** A muninn on the named port with these wikis, in this order. */
-  boot(name: Parameters<typeof e2ePort>[0], wikis: ("harbour" | "bare")[]): Promise<void>;
+  boot(name: Parameters<typeof e2ePort>[0], wikis: ("harbour" | "bare" | "valley")[]): Promise<void>;
   stop(): Promise<void>;
 }
-/** Writes the harbour wiki, and a bare one with no map. */
+/** Writes the harbour wiki, a bare one with no map, and when it is asked for the crowded valley. */
 export async function harbourWikis(): Promise<Harbour> {
   const servers: ChildProcess[] = [], temp: string[] = [];
   const dir = async (name: string) => { const d = await mkdtemp(path.join(tmpdir(), `muninn-e2e-map-${name}-`)); temp.push(d); return d; };
-  const roots = { harbour: await dir("harbour"), bare: await dir("bare") }, bots = await dir("bots"), logDir = await dir("log");
-  for (const folder of ["sources", "concepts"]) await mkdir(path.join(roots.harbour, folder));
+  const roots = { harbour: await dir("harbour"), bare: await dir("bare"), valley: await dir("valley") }, bots = await dir("bots"), logDir = await dir("log");
   const list = (name: string, some: string[]) => (some.length ? [`${name}: [${some.join(", ")}]`] : []);
-  await Promise.all(pages.map((p) => writeFile(path.join(roots.harbour, p.path), ["---", `title: "${p.title}"`, `created: ${p.day}`, ...list("aliases", p.names), ...list("tags", p.tags), "---", "", p.first, "", ...p.links.map((to) => `[[${to.split("/")[1]!.replace(".md", "")}]]`), ""].join("\n"))));
-  await writeFile(path.join(roots.harbour, ".page-map.json"), JSON.stringify(map));
+  const write = async (root: string, { map, pages }: typeof valley) => {
+    for (const folder of ["sources", "concepts"]) await mkdir(path.join(root, folder));
+    await Promise.all(pages.map((p) => writeFile(path.join(root, p.path), ["---", `title: "${p.title}"`, `created: ${p.day}`, ...list("aliases", p.names), ...list("tags", p.tags), "---", "", p.first, "", ...p.links.map((to) => `[[${to.split("/")[1]!.replace(".md", "")}]]`), ""].join("\n"))));
+    await writeFile(path.join(root, ".page-map.json"), JSON.stringify(map));
+  };
+  await write(roots.harbour, { map, pages });
   await writeFile(path.join(roots.harbour, "sources", "not-yet.md"), "---\ntitle: Not yet\n---\n\nIt has no place.\n");
   await writeFile(path.join(roots.bare, "index.md"), "# Bare\n");
   await mkdir(path.join(bots, "e2e-map-bot"));
@@ -35,6 +40,7 @@ export async function harbourWikis(): Promise<Harbour> {
   return {
     logDir,
     async boot(name, wikis) {
+      if (wikis.includes("valley")) await write(roots.valley, valley);
       const port = e2ePort(name);
       await assertPortFree(port);
       const server = spawn("bun", ["run", "src/index.ts"], {

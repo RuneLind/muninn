@@ -58,7 +58,6 @@ export function createCamera(reach: Box, first: Layout, changed: () => void = ()
   let glide: { speed: MapSpot; then: number } | null = null;
 
   const set = (to: View) => {
-    if (to === view) return;
     view = to;
     changed();
   };

@@ -7,12 +7,12 @@
  *  3. **The card's late answer** moves nothing one can press.
  *  4. **What only a browser does:** the pixel ratio, a lost pointer, a turned phone, the finger's 44 pixels, the focus.
  *
- * One instance of its own with the made-up harbour wiki. No model calls; nothing leaves the process.
+ * One instance of its own with the made-up harbour wiki, and a crowded valley. No model calls; nothing leaves the process.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { areaInks, freshInks, SOURCE_ALPHA } from "../src/dashboard/views/page-map/map-draw.ts";
 import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
-import { card, cardName, countSteps, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, view, type Harbour } from "./harbour-map.ts";
+import { card, cardName, countSteps, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, valley, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
 
 /** On the runner's font every name of the made-up map fits at 390 px, and then no number is there to test. */
@@ -25,7 +25,7 @@ const zoomOf = async (page: Page) => (await view(page)).k / 390;
 let harbour: Harbour;
 test.beforeAll(async () => {
   harbour = await harbourWikis();
-  await harbour.boot("wiki-page-map-use", ["harbour"]);
+  await harbour.boot("wiki-page-map-use", ["harbour", "valley"]);
 });
 test.afterAll(() => harbour.stop());
 
@@ -269,14 +269,18 @@ test.describe("every control", () => {
     await still(page);
     // Close by, a place's name goes nearer and opens nothing.
     await page.keyboard.press("Escape");
-    await standAt(page, HUB, 1.8);
-    const place = await page.evaluate(() => {
+    const alonePlace = () => page.evaluate(() => {
       const m = window.__pageMap!, c = document.getElementById("mapCanvas")!.getBoundingClientRect();
       // With no page under its middle: a press there opens the page.
       const v = m.view(), f = m.frame(), alone = ([l, t, r, b]: readonly number[]) => !m.map.pages.some((q) => Math.hypot((f.left + f.w - f.right) / 2 + (q.at[0] - v.x) * v.k - (l! + r!) / 2, (f.top + f.h - f.bottom) / 2 - (q.at[1] - v.y) * v.k - (t! + b!) / 2) < 20);
-      return m.names().find((n) => "place" in n.of && alone(n.box) && document.elementFromPoint(c.left + (n.box[0] + n.box[2]) / 2, c.top + (n.box[1] + n.box[3]) / 2)?.id === "mapCanvas")!.key;
+      return m.names().find((n) => "place" in n.of && alone(n.box) && document.elementFromPoint(c.left + (n.box[0] + n.box[2]) / 2, c.top + (n.box[1] + n.box[3]) / 2)?.id === "mapCanvas")?.key;
     });
-    const before = await zoomOf(page), p = (await nameAt(page, place))!;
+    let place: string | undefined;
+    for (const zoom of [1.8, 1.6, 2, 2.2, 2.4]) {
+      await standAt(page, HUB, zoom);
+      if ((place = await alonePlace())) break;
+    }
+    const before = await zoomOf(page), p = (await nameAt(page, place!))!;
     await page.mouse.click(p.x, p.y);
     await still(page);
     expect(await zoomOf(page)).toBeGreaterThan(before * 1.2);
@@ -350,6 +354,37 @@ test.describe("every control", () => {
     const rest = await names();
     expect(Object.keys(rest).length).toBeGreaterThan(Object.keys(during).length);
     for (const [key, at] of Object.entries(during)) if (rest[key]) expect([key, same(rest[key], at)]).toEqual([key, true]);
+  });
+
+  test("on a crowded map the areas have their names as well when the map is zoomed out as when the same address is opened", async ({ page, context }) => {
+    await page.setViewportSize({ width: 820, height: 1100 });
+    const url = MAP.replace("harbour", "valley"), direct = await context.newPage();
+    await direct.setViewportSize({ width: 820, height: 1100 });
+    await openMap(page, url);
+    /** How many areas have their name, and how many well in sight have neither that nor a number. */
+    const areas = (page: Page) => page.evaluate(() => {
+      const m = window.__pageMap!, f = m.frame(), v = m.view(), names = m.names(), told = new Set(names.flatMap((n) => ("area" in n.of ? [n.of.area] : []))), c = document.getElementById("mapCanvas")!.getBoundingClientRect();
+      const neither = m.map.areas.filter((a) => {
+        const x = (f.left + f.w - f.right) / 2 + (a.at[0] - v.x) * v.k, y = (f.top + f.h - f.bottom) / 2 - (a.at[1] - v.y) * v.k;
+        // Also with some space around it there is only the map.
+        return !told.has(a) && [[0, 0], [-60, 0], [60, 0], [0, -60], [0, 60]].every(([dx, dy]) => document.elementFromPoint(c.left + x + dx!, c.top + y + dy!)?.id === "mapCanvas");
+      });
+      return { named: names.filter((n) => "area" in n.of && n.number === undefined).length, neither: neither.length };
+    });
+    const sum = { here: { named: 0, neither: 0 }, direct: { named: 0, neither: 0 } };
+    for (const a of [4, 6, 10, 13, 22, 25]) {
+      await page.evaluate(([x, y]) => window.__pageMap!.look({ x: x!, y: y!, k: 0.7 * 390 }), valley.map.areas[a]!.at);
+      for (let i = 0; i < 2; i++) await page.getByRole("button", { name: "Zoom out" }).click();
+      await still(page);
+      await direct.goto("about:blank");
+      await openMap(direct, `${url}#${await hash(page)}`);
+      for (const [of, now] of [[sum.here, await areas(page)], [sum.direct, await areas(direct)]] as const) {
+        of.named += now.named;
+        of.neither += now.neither;
+      }
+    }
+    expect(sum.here.neither, JSON.stringify(sum)).toBeLessThan(sum.direct.neither + 4);
+    expect(sum.here.named, JSON.stringify(sum)).toBeGreaterThan(sum.direct.named - 8);
   });
 
   test("with less motion one sees at once where the map has gone, and a press opens what one sees there", async ({ page }) => {

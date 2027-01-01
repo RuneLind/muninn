@@ -123,7 +123,6 @@ function run(map: MapModel, wiki: string): void {
       cover();
     },
     draw: () => draw(),
-    sent: () => pictures.changed(),
     sideHigh: () => el("mapSide").offsetHeight,
     focused: panels.focused,
     keys: () => usesKeys(root),
@@ -150,7 +149,8 @@ function run(map: MapModel, wiki: string): void {
     }
     return w;
   };
-  const pictures = createPictures(map, keeper, wide), ms: number[] = [];
+  const ms: number[] = [];
+  let pictures = createPictures(map, keeper, wide);
   let names: Shown["names"] = [], hover: MapPage | null = null, keys = false, frame = 0, stale = true;
   function draw(): void {
     stale = true;
@@ -167,7 +167,6 @@ function run(map: MapModel, wiki: string): void {
   /** What lies over the map, so that no name runs in under it. */
   function cover(): void {
     covered = panels.covered();
-    pictures.changed();
     draw();
   }
   function paint(): void {
@@ -328,8 +327,8 @@ function run(map: MapModel, wiki: string): void {
       camera.stand(v);
       keeper.release();
       keeper.tick(performance.now());
-      // At once, as an address does.
-      pictures.changed();
+      // At once and with no picture before it, as an address does.
+      pictures = createPictures(map, keeper, wide);
       paint();
       wake();
     },

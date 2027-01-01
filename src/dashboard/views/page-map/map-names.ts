@@ -1,10 +1,10 @@
 /**
  * The names on the map: which are drawn, and where. They are placed one at a
  * time, the most important first, never on top of another, and with at most a
- * third of the letters on another area's land. While the map moves a name, a
- * title or a number keeps its spot on the land or goes away, and nothing else
- * changes. When the map rests, what stands stays and what is missing is added
- * where there is room. No DOM: the letters are measured by the caller.
+ * third of the letters on another area's land. What was there before keeps its
+ * spot on the land or goes away; unless the map moves, what is missing is added
+ * where there is room. Which picture is shown at rest is said in `map-rest.ts`.
+ * No DOM: the letters are measured by the caller.
  */
 import { insideRings } from "../../../wiki/work-map/page-map-land.ts";
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
@@ -21,13 +21,9 @@ const PLACES_FROM = 1.45, PAGES_FROM = 2.1, AREAS_TO = 2.7;
 const ABROAD_NEW = 0.3, ABROAD = 1 / 3;
 /** The most hits that get their title on the map, and the most titles in all. */
 const HITS_NAMED = 14, TITLES_MOST = 260;
-/** What a new name needs on each side beyond what a drawn one keeps, in pixels. */
-const NEW_NEEDS = 2;
-/** The same for a name that takes over from its number, or the two would change places at each step. */
-const NAME_NEEDS = 6;
 /** How near the side of the screen a name is pushed in to, and how far outside its own spot can be before the push gives way. */
 const EDGE = 6, OUT_LEFT = 30, OUT_RIGHT = 10;
-/** An area whose middle is this far inside what is free is well in sight: it has a name or a number when the map rests. */
+/** An area whose middle is this far inside what is free is well in sight. */
 const WELL_IN = 40;
 
 export type NameOf = { page: MapPage } | { area: MapArea } | { place: MapPlace };
@@ -50,8 +46,8 @@ export interface DrawnName {
   /** Which of its forms and spots it has. */
   form: number;
   spot: number;
-  /** How far from that spot it is: pushed in from the side of the screen when it was placed, or with the middle it had in a smaller form. */
-  push?: MapSpot;
+  /** How far to the right of that spot it is: pushed in from the side of the screen when it was placed. */
+  push?: number;
 }
 
 export interface NamesAsked {
@@ -69,30 +65,27 @@ export interface NamesAsked {
   numbers: NumbersRoom | null;
   /** The map moves: nothing is added. */
   moves: boolean;
-  /** The whole map with nothing open, when it stands there or is on its way there: it always has the same names. */
-  whole: View | null;
-  /** From the picture before; null for the first. */
-  memory: NamesMemory | null;
+  /** The picture before; null to come to the view directly. */
+  before: Before | null;
 }
 
-/** What one picture has to know of the one before. */
-export interface NamesMemory {
+/** The names of one picture. */
+export interface Laid {
   /** The most important first. */
-  names: ReadonlyMap<string, DrawnName>;
-  view: View;
+  names: readonly DrawnName[];
   bands: Bands;
-  /** Something was opened, closed or typed, or the window has another size, and the map has not rested since. */
-  changed: boolean;
-  /** The zoom when it last rested. */
-  rested: number;
-  /** On the way to the whole map: the names it has there. */
-  there?: { whole: View; names: ReadonlyMap<string, DrawnName> };
+  /** How many areas well in sight have neither a name nor a number, and how many areas have their name. */
+  bare: number;
+  named: number;
+}
+export interface Before extends Pick<Laid, "names" | "bands"> {
+  view: View;
+  /** What is open or found has its name before those that stand. */
+  first: boolean;
 }
 interface Bands {
   places: boolean;
   pages: boolean;
-  /** So near that the areas have no names. */
-  close: boolean;
 }
 
 /** A way to write a name: its lines, its letters, and the empty space it wants around it. */
@@ -124,29 +117,19 @@ const NUMBER_SIZE = 18;
 
 /** A limit of the zoom has slack downwards, so that a small move around it changes nothing. */
 const isPast = (zoom: number, limit: number, was = false): boolean => zoom >= (was ? limit * 0.94 : limit);
-/** So near that the areas have no names: then a line says where one is. */
+/** So near that the areas have no names: then a line says where one is. The line has slack while the map moves. */
 export const isClose = (zoom: number, was: boolean): boolean => isPast(zoom, AREAS_TO, was);
 
-export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesMemory } {
-  const { map, view, frame, chosen, hits, named } = asked;
-  let memory = asked.memory, there: NamesMemory["there"];
-  if (asked.whole && memory) {
-    if (!asked.moves) memory = null;
-    else {
-      const { whole } = asked;
-      there = memory.there?.whole === whole ? memory.there : { whole, names: namesOf({ ...asked, view: whole, moves: false, memory: null }).memory.names };
-      // One that has another spot there goes now, or it would jump at the end.
-      memory = { ...memory, names: new Map([...memory.names].filter(([key, n]) => { const to = there!.names.get(key); return to && to.form === n.form && to.spot === n.spot && String(to.push) === String(n.push); })) };
-    }
-  }
-  const before = memory?.names ?? new Map<string, DrawnName>(), adds = !asked.moves || !memory, changed = !memory || memory.changed;
-  const sameZoom = memory?.view.k === view.k;
+export function namesOf(asked: NamesAsked): Laid {
+  const { map, view, frame, chosen, hits, named, before } = asked;
+  const old = new Map(before?.names.map((n) => [n.key, n])), adds = !asked.moves, first = !before || before.first;
+  const sameZoom = before?.view.k === view.k;
   const at = project(view, frame);
   const zoom = at.zoom;
   const past = (limit: number, was: boolean | undefined) => isPast(zoom, limit, was);
-  const bands: Bands = { places: past(PLACES_FROM, memory?.bands.places), pages: past(PAGES_FROM, memory?.bands.pages), close: past(AREAS_TO, memory?.bands.close) };
+  const bands: Bands = { places: past(PLACES_FROM, before?.bands.places), pages: past(PAGES_FROM, before?.bands.pages) }, close = isClose(zoom, false);
   const drawn = new Map<string, DrawnName>();
-  const numbers = bands.close ? null : asked.numbers;
+  const numbers = close ? null : asked.numbers;
   const taken: Box[] = [...asked.covered, ...(numbers ? [numbers.box] : [])];
   const rings: Box[] = [];
   /** Only what was there before, where it was. */
@@ -186,36 +169,27 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
       return Math.sign(push) * Math.max(0, Math.abs(push) - Math.abs(ax - held));
     };
     const all = forms.map(spots);
-    const put = (form: number, spot: number, more: number, overRings: boolean, push: MapSpot = [pushed(forms[form]!, all[form]![spot]?.[0] ?? 0), 0], stood = false): boolean => {
+    const put = (form: number, spot: number, overRings: boolean, push = pushed(forms[form]!, all[form]![spot]?.[0] ?? 0), stood = false): boolean => {
       const f = forms[form]!, s = all[form]![spot];
       if (!s) return false;
-      const x = ax + s[0] + push[0], y = ay + s[1] + push[1], box: Box = [x, y, x + f.w, y + f.h];
-      const room = wider(box, f.space + more);
+      const x = ax + s[0] + push, y = ay + s[1], box: Box = [x, y, x + f.w, y + f.h];
+      const room = wider(box, f.space);
       if (offScreen(box) || ("page" in of && (box[0] < 4 || box[2] > frame.w - 4)) || !free(room)) return false;
       if (!overRings && rings.some((r) => crosses(room, r))) return false;
       // At the same zoom it has the same letters on the same land.
       if (o.home && !(stood && sameZoom) && abroad(o.home, box, f) > (stood ? ABROAD : ABROAD_NEW)) return false;
-      taken.push(wider(box, f.space));
+      taken.push(room);
       drawn.set(key, { key, of, lines: f.lines, font: f.font, line: f.line, box, centred: o.centred ?? false, ink: o.ink, form, spot, push });
       return true;
     };
-    const old = before.get(key), stands = old && forms[old.form], own = stands && all[old!.form]![old!.spot];
-    if (old && stands && own) {
-      const push = old.push ?? [0, 0];
-      // A better form only where there is room to spare, about the same middle, and not for having been moved.
-      if (adds && (changed || memory!.rested !== view.k)) for (let form = 0; form < old.form; form++) {
-        const f = forms[form]!, s = all[form]![old.spot]!;
-        if (put(form, old.spot, 2 * NEW_NEEDS, false, [own[0] + push[0] + stands.w / 2 - f.w / 2 - s[0], own[1] + push[1] + stands.h / 2 - f.h / 2 - s[1]])) return true;
-      }
-      if (put(old.form, old.spot, 0, true, push, true)) return true;
-    }
+    const had = old.get(key);
+    if (had && forms[had.form] && put(had.form, had.spot, true, had.push, true)) return true;
     if (standing) return false;
-    const more = old || !before.size ? 0 : before.has(`number:${key.slice(5)}`) ? NAME_NEEDS : NEW_NEEDS;
     for (let form = 0; form < forms.length; form++) {
       // First clear of the large rings, but not far off for that; a name that must be there may lie over one.
-      const spots = all[form]!.length, close = "page" in of ? spots : Math.min(spots, 7);
-      for (let spot = 0; spot < close; spot++) if (put(form, spot, more, false)) return true;
-      if (o.overRings !== false) for (let spot = 0; spot < spots; spot++) if (put(form, spot, more, true)) return true;
+      const spots = all[form]!.length, near = "page" in of ? spots : Math.min(spots, 7);
+      for (let spot = 0; spot < near; spot++) if (put(form, spot, false)) return true;
+      if (o.overRings !== false) for (let spot = 0; spot < spots; spot++) if (put(form, spot, true)) return true;
     }
     return false;
   };
@@ -233,11 +207,11 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
 
   // ── Each kind of name: whether it may be there now, and how it is written ──
   const title = (page: MapPage, strong: boolean) => {
-    if (!bands.close && !strong && namesakes.has(page)) return;
+    if (!close && !strong && namesakes.has(page)) return;
     const [x, y] = [at.x(page.at), at.y(page.at)];
     if (x < frame.left - 60 || x > frame.w + 20 || y < -20 || y > frame.h + 20) return;
     // The page a place is named after has the place's letters.
-    const big = bands.close && page.inPlace.namesake === page;
+    const big = close && page.inPlace.namesake === page;
     const subject = page.kind !== "source";
     const wide = zoom > 7 || strong;
     const f = form(page.title, big ? serif : sans(strong || subject ? 600 : 400), big ? 16 : strong ? 14 : subject ? 13 : 12, wide ? 34 : 27, wide ? 3 : 2, 2);
@@ -251,7 +225,7 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
   const least = zoom > 13 ? -1 : 520 / zoom ** 2.25;
   /** How much a page's title is worth its room; null when it has none. One that had its title keeps it a little longer. */
   const worth = (page: MapPage): number | null => {
-    const had = before.has(`page:${page.path}`), w = (page.links + (page.fresh ? 14 : 0)) * (had ? 1.3 : 1);
+    const had = old.has(`page:${page.path}`), w = (page.links + (page.fresh ? 14 : 0)) * (had ? 1.3 : 1);
     return bands.pages && !hits && w >= least ? w + (had ? 12 : 0) : null;
   };
   const small = zoom < 0.8;
@@ -263,9 +237,9 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
   };
   const placeName = (place: MapPlace) => {
     const area = drawn.has(`area:${place.inArea.id}`);
-    if (!bands.places || written(place) || ((area || !bands.close) && place.inArea.single) || (area && place.name === place.inArea.name)) return;
-    if (bands.close && place.namesake) return title(place.namesake, false);
-    const f = bands.close ? form(place.name, serif, 16, 17, 3, 4) : form(place.name, sans(600), 13, 17, 3, 4);
+    if (!bands.places || written(place) || ((area || !close) && place.inArea.single) || (area && place.name === place.inArea.name)) return;
+    if (close && place.namesake) return title(place.namesake, false);
+    const f = close ? form(place.name, serif, 16, 17, 3, 4) : form(place.name, sans(600), 13, 17, 3, 4);
     add(`place:${place.id}`, { place }, place.at, [f], centred, { ink: place.inArea, centred: true, home: place.inArea });
   };
 
@@ -277,6 +251,7 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
     const x = at.x(s), y = at.y(s), box: Box = [x - by, y - by, x + by, y + by];
     return x > frame.left + by && x < frame.w - by - 4 && y > by + 4 && y < frame.h - by - 4 && !asked.covered.some((c) => crosses(c, box)) && !(numbers && crosses(numbers.box, box));
   };
+  const isBare = (area: MapArea) => !drawn.has(`area:${area.id}`) && !drawn.has(`number:${area.id}`) && !written(area);
   /** Where an area's number can be placed from: the parts of its land that are in sight. */
   const anchors = new Map<MapArea, MapSpot[]>();
   const anchorsOf = (area: MapArea): MapSpot[] => {
@@ -288,10 +263,10 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
     }
     return some;
   };
-  const asNumber = (area: MapArea): boolean => {
+  const asNumber = (area: MapArea, more = 0): boolean => {
     const key = `number:${area.id}`;
     if (drawn.has(key)) return true;
-    if (told().length >= most) return false;
+    if (told().length >= most + more) return false;
     const put = (anchor: MapSpot, spot: number, overRings: boolean): boolean => {
       const [dx, dy] = NEAR[spot]!, x = at.x(anchor) + dx, y = at.y(anchor) + dy, box: Box = [x - half, y - half, x + half, y + half];
       if (x < half || y < half || x > frame.w - half || y > frame.h - half || !free(box) || !onLand(area, at.spot(x, y)) || (!overRings && rings.some((r) => crosses(box, r)))) return false;
@@ -299,8 +274,8 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
       drawn.set(key, { key, of: { area }, lines: [String(area.number)], font: `700 11px ${SANS}`, line: NUMBER_SIZE, box, centred: true, ink: area, number: area.number, anchor, form: 0, spot });
       return true;
     };
-    const old = before.get(key);
-    if (old?.anchor && put(old.anchor, old.spot, true)) return true;
+    const had = old.get(key);
+    if (had?.anchor && put(had.anchor, had.spot, true)) return true;
     if (standing) return false;
     const some = anchorsOf(area).slice(0, 14);
     for (const overRings of [false, true]) for (const [i, anchor] of some.entries()) {
@@ -318,12 +293,12 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
 
   const stand = () => {
     standing = true;
-    for (const { of, number } of before.values()) {
+    for (const { of, number } of old.values()) {
       if ("place" in of) placeName(of.place);
-      else if ("area" in of) number !== undefined ? drawn.has(`area:${of.area.id}`) || asNumber(of.area) : (!bands.close || named.includes(of.area)) && asName(of.area);
+      else if ("area" in of) number !== undefined ? asNumber(of.area) : (!close || named.includes(of.area)) && asName(of.area);
       else if (of.page === chosen) title(chosen, true);
       else if (best.has(of.page)) hitTitle(of.page);
-      else if (worth(of.page) !== null || (bands.close && bands.places && of.page.inPlace.namesake === of.page)) title(of.page, false);
+      else if (worth(of.page) !== null || (close && bands.places && of.page.inPlace.namesake === of.page)) title(of.page, false);
     }
     standing = false;
   };
@@ -338,34 +313,32 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
     const [x, y] = [at.x(p.at), at.y(p.at)];
     rings.push([x - 4, y - 4, x + 4, y + 4]);
   }
-  if (chosen && adds && changed) title(chosen, true);
   if (chosen) {
     // No other name may cover the page one looks at.
     const r = radiusOf(chosen, zoom) + 3, [x, y] = [at.x(chosen.at), at.y(chosen.at)];
     taken.push([x - r, y - r, x + r, y + r]);
   }
   // What was just opened or found comes before what stands; else nothing does.
-  if (!adds || !changed) stand();
+  if (!adds || !first) stand();
   if (adds) {
     if (chosen) title(chosen, true);
-    if (bands.close) {
+    if (close) {
       for (const area of named) asName(area);
       for (const p of best) hitTitle(p);
-      if (changed) stand();
+      if (first) stand();
     } else {
       const largest = [...map.areas].sort((a, b) => b.count - a.count || a.index - b.index);
       const [takenBefore, drawnBefore] = [[...taken], [...drawn]];
-      // Those that had a number keep its place until there is room for the name.
-      const squeezed = new Set(most ? map.areas.filter((a) => before.has(`number:${a.id}`)) : []);
+      const squeezed = new Set<MapArea>();
       // An area left with neither a name nor a number gets its number first, and the new names go around it.
       for (let turn = 0; turn < 9; turn++) {
         taken.splice(0, taken.length, ...takenBefore);
         drawn.clear();
         for (const [key, n] of drawnBefore) drawn.set(key, n);
         for (const area of named) asName(area);
-        for (const area of largest) if (squeezed.has(area) && !drawn.has(`area:${area.id}`) && !asNumber(area)) asName(area);
+        for (const area of largest) if (squeezed.has(area) && !asNumber(area)) asName(area);
         for (const p of best) hitTitle(p);
-        if (changed) stand();
+        if (first) stand();
         const had = squeezed.size;
         for (const area of largest) {
           const held = drawn.get(`number:${area.id}`);
@@ -378,12 +351,10 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
       }
       // The list of numbers is full: the one with the least land in sight gives way, first among those whose middle is not well in sight.
       if (most > 0) for (const area of largest) {
-        if (written(area) || drawn.has(`area:${area.id}`) || drawn.has(`number:${area.id}`) || !clear(area.at, WELL_IN)) continue;
+        if (!isBare(area) || !clear(area.at, WELL_IN)) continue;
         const size = (n: DrawnName) => ("area" in n.of ? (clear(n.of.area.at, WELL_IN) ? 1e6 : 0) + anchorsOf(n.of.area).length : 0);
         const [last] = told().sort((a, b) => size(a) - size(b));
-        if (!last || told().length < most || size(last) >= 1e6 + anchorsOf(area).length) continue;
-        const back = without(last);
-        if (!asNumber(area)) back();
+        if (last && told().length >= most && size(last) < 1e6 + anchorsOf(area).length && asNumber(area, 1)) without(last);
       }
     }
     for (const place of [...map.places].sort((a, b) => b.count - a.count || a.index - b.index)) placeName(place);
@@ -398,7 +369,11 @@ export function namesOf(asked: NamesAsked): { names: DrawnName[]; memory: NamesM
     "page" in of ? [of.page === chosen ? 0 : best.has(of.page) ? 3 : 5, of.page.links] : "place" in of ? [4, of.place.count] : [number === undefined ? 1 : 2, of.area.count];
   // In this order they are kept when they come closer to each other.
   const names = adds ? [...drawn.values()].map((n) => ({ n, w: weight(n) })).sort((a, b) => a.w[0] - b.w[0] || b.w[1] - a.w[1]).map(({ n }) => n) : [...drawn.values()];
-  return { names, memory: { names: new Map(names.map((n) => [n.key, n])), view, bands, changed: asked.moves && changed, rested: adds ? view.k : memory!.rested, there } };
+  return {
+    names, bands,
+    bare: close ? 0 : map.areas.filter((a) => isBare(a) && clear(a.at, WELL_IN)).length,
+    named: names.filter((n) => "area" in n.of && n.number === undefined).length,
+  };
 }
 
 const spread = new WeakMap<NamesAsked["measure"], Map<string, number[]>>();

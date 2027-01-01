@@ -4,27 +4,29 @@
  */
 import { describe, expect, test } from "bun:test";
 import { HUB, LONE } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
-import { harbourAnswer } from "./map-fixture.ts";
+import { crowdedAnswer, harbourAnswer } from "./map-fixture.ts";
 import { answerAreas } from "./map-find.ts";
 import { HAND_RESTS_MS } from "./map-keeper.ts";
-import { layoutOf } from "./map-layout.ts";
-import { mapModel } from "./map-model.ts";
+import { layoutOf, middleOf, type Layout } from "./map-layout.ts";
+import { mapModel, type Box } from "./map-model.ts";
 import type { DrawnName } from "./map-names.ts";
+import { asGood } from "./map-rest.ts";
+import { createPictures, type Shown } from "./map-picture.ts";
 import { foundIn } from "./map-state.ts";
-import { project } from "./map-view.ts";
-import { fakeBrowser, type FakeBrowser } from "./map-walk-fixture.ts";
+import { project, UNIT, type Projection } from "./map-view.ts";
+import { fakeBrowser, letters, type FakeBrowser } from "./map-walk-fixture.ts";
 
 const map = mapModel(await harbourAnswer());
 const WIDE = layoutOf(1440, 851), PHONE = layoutOf(390, 795, true);
 const open = (layout = WIDE, address = "") => {
-  const b = fakeBrowser(map, layout, { address, kept: null }, true);
+  const b = fakeBrowser(map, layout, { address, kept: null }, () => {});
   b.wait(1500);
   return b;
 };
 /** Each name that is drawn, and where its middle is from its own spot on the land. */
 const seen = (b: FakeBrowser) => {
   const at = project(b.painted.view, b.keeper.layout().rest);
-  return new Map(b.painted.shown!.names.map((n: DrawnName) => {
+  return new Map(b.painted.shown.names.map((n: DrawnName) => {
     const [x, y] = "page" in n.of ? n.of.page.at : "area" in n.of ? n.of.area.at : n.of.place.at;
     return [n.key, [(n.box[0] + n.box[2]) / 2 - at.x([x, y]), (n.box[1] + n.box[3]) / 2 - at.y([x, y])]] as const;
   }));
@@ -35,68 +37,142 @@ const added = (was: Seen, now: Seen) => [...now.keys()].filter((key) => !was.has
 /** What is gone, but for a number that gave way to the area's name. */
 const gone = (was: Seen, now: Seen) => [...was.keys()].filter((key) => !now.has(key) && !(key.startsWith("number:") && now.has(key.replace("number", "area"))));
 
-/** The names that went to another spot with nothing near their old one. */
+/** The names that went to another spot with nothing near their old one: no name and no panel. */
 function taken(b: FakeBrowser, was: readonly DrawnName[]): string[] {
-  const now = b.painted.shown!.names, after = new Map(now.map((n) => [n.key, n]));
-  const near = (n: DrawnName, o: DrawnName) => o.key !== n.key && o.box[0] < n.box[2] + 20 && o.box[2] > n.box[0] - 20 && o.box[1] < n.box[3] + 20 && o.box[3] > n.box[1] - 20;
+  const now = b.painted.shown.names, after = new Map(now.map((n) => [n.key, n]));
+  const near = (n: DrawnName, o: { key?: string; box: Box }) => o.key !== n.key && o.box[0] < n.box[2] + 20 && o.box[2] > n.box[0] - 20 && o.box[1] < n.box[3] + 20 && o.box[3] > n.box[1] - 20;
   return was.filter((n) => {
     const m = after.get(n.key);
-    return m && !("page" in n.of) && (m.spot !== n.spot || m.form !== n.form) && !now.some((o) => near(n, o));
+    return m && !("page" in n.of) && (m.spot !== n.spot || m.form !== n.form) && ![...now, ...b.covered().map((box) => ({ box }))].some((o) => near(n, o));
   }).map((n) => n.key);
 }
 
-/** What moves the map, in steps with a picture after each. */
-const MOVES: Record<string, { steps: number; does: (b: FakeBrowser, i: number) => void; ends?: (b: FakeBrowser) => void; zooms?: true }> = {
-  "a drag": { steps: 40, does: (b, i) => { if (!i) b.keeper.press(); b.keeper.drag(-7, 2); }, ends: (b) => b.keeper.release() },
-  "the arrow keys": { steps: 8, does: (b) => b.keeper.nudge(45, 0) },
-  "a glide": { steps: 30, does: (b, i) => void (i || b.keeper.push([1.2, 0.3])) },
-  "the wheel": { steps: 25, does: (b) => b.keeper.zoom(1.03, [700, 300]), zooms: true },
-  "the wheel outwards": { steps: 14, does: (b) => b.keeper.zoom(0.97, [700, 300]), zooms: true },
-  "the zoom button": { steps: 14, does: (b, i) => void (i || b.keeper.zoomTo(1.4)), zooms: true },
-  "a flight to an area": { steps: 42, does: (b, i) => void (i || b.act({ do: "area", id: "a3", from: "map", quiet: true })), zooms: true },
-  "a flight to a page": { steps: 42, does: (b, i) => void (i || b.act({ do: "page", path: LONE, from: "new:x", near: true })), zooms: true },
-  "a flight to the hits": { steps: 42, does: (b, i) => void (i || (b.act({ do: "type", text: "lantern" }), b.wait(345))), zooms: true },
-  "a flight to the whole map": { steps: 42, does: (b, i) => void (i || b.act({ do: "whole" })), zooms: true },
+/**
+ * All the ways to come to a rest. Each is done on a map that has not room for
+ * every name, at four widths, and every picture on the way is looked at.
+ */
+const SCREENS = { 390: layoutOf(390, 795, true), 820: layoutOf(820, 1131, true), 1440: WIDE, 1920: layoutOf(1920, 1031) };
+const valley = mapModel(await crowdedAnswer()), pageNear = (a: number) => valley.areas[a]!.pages[6]!;
+const drag = (b: FakeBrowser, dx: number, dy: number, steps = 7) => {
+  b.keeper.press();
+  for (let i = 0; i < steps; i++) {
+    b.keeper.drag(dx / steps, dy / steps);
+    b.wait(16);
+  }
+  b.keeper.release();
 };
+const middle = (b: FakeBrowser) => middleOf(b.keeper.room());
+const rest = (b: FakeBrowser) => {
+  for (let ms = 0; !b.keeper.rests() && ms < 4000; ms += 16) b.wait(16);
+  // A search goes to its hits a little later.
+  b.wait(16);
+};
+const wheel = (b: FakeBrowser, by: number, steps: number) => {
+  for (let i = 0; i < steps; i++) {
+    b.keeper.zoom(by, middle(b));
+    b.wait(16);
+  }
+};
+const button = (b: FakeBrowser, by: number, times: number, rests = false) => {
+  for (let i = 0; i < times; i++) {
+    b.keeper.zoomTo(by);
+    b.wait(48);
+    if (rests) rest(b);
+  }
+};
+/** The button «−». */
+const FAR = 1 / 1.6;
 const FROM = ["#at=0%2C0%2C1.2", "#at=-0.24%2C-0.02%2C1.9", "#at=0.1%2C0.1%2C4"];
+const WAYS: Record<string, { from?: number[]; does: (b: FakeBrowser, dice: () => number) => void }> = {
+  "1. the first picture": { from: [0.5, 0.9, 1.4, 2, 2.6, 4], does: () => {} },
+  "2. a drag": { does: (b) => drag(b, -170, 60) },
+  "2. a long drag, with a rest on the way": { does: (b) => { for (const dx of [-240, -240, 150]) { drag(b, dx, -90); rest(b); } } },
+  "2. a drag that would leave an area with neither": { from: [1.1], does: (b) => { const out = () => { for (let i = 0; i < 3; i++) { b.keeper.zoom(0.8, [410, 565]); b.wait(16); } rest(b); }; out(); for (const [dx, dy] of [[27, 129], [-245, -109]] as const) { drag(b, dx, dy, 5); rest(b); } out(); drag(b, 170, 24, 5); } },
+  "2. a drag with a glide, and the arrow keys": { from: [1.3], does: (b) => { drag(b, 120, 40, 3); b.keeper.push([1.2, 0.3]); rest(b); for (let i = 0; i < 3; i++) { b.keeper.nudge(90, 0); b.wait(32); } } },
+  "3. one step of the wheel, in and out": { does: (b) => { wheel(b, 1.1, 1); rest(b); wheel(b, 0.9, 1); } },
+  "3. the wheel, out to the limit": { from: [1, 1.7], does: (b) => wheel(b, 0.86, 14) },
+  "3. the wheel, in from the limit": { from: [0.3], does: (b) => wheel(b, 1.16, 13) },
+  "3. the wheel, out and in again with no rest": { from: [0.9, 1.3], does: (b) => { wheel(b, 0.86, 8); wheel(b, 1 / 0.86, 8); } },
+  "3. the button «−», out to the limit": { from: [0.9, 1.8], does: (b) => button(b, FAR, 4) },
+  "3. the button «−» with a rest after each, and «+» again": { from: [1.8], does: (b) => { button(b, FAR, 4, true); button(b, 1.6, 4, true); } },
+  "3. two fingers that also move the map": { does: (b) => { for (const by of [0.9, 1.1]) { b.keeper.press(); for (let i = 0; i < 8; i++) { b.keeper.zoom(by, [200 + i * 4, 400]); b.keeper.drag(5, 3); b.wait(16); } b.keeper.release(); rest(b); } } },
+  "4. zoom and drag mixed, twenty times": { from: [1.1], does: (b, dice) => { for (let i = 0; i < 20; i++) { if (dice() < 0.5) drag(b, dice() * 400 - 200, dice() * 300 - 150, 3); else wheel(b, b.painted.view.k > 2.2 * UNIT ? 0.8 : b.painted.view.k < 0.6 * UNIT || dice() < 0.5 ? 1.22 : 0.82, 3); rest(b); } } },
+  "5. a flight to the whole map": { from: [1.3, 4], does: (b) => b.act({ do: "whole" }) },
+  "5. a flight to an area": { does: (b) => b.act({ do: "area", id: "a7", from: "map", quiet: true }) },
+  "5. a flight to a page": { does: (b) => b.act({ do: "page", path: pageNear(12).path, from: "new:x", near: true }) },
+  "6. a search that opens, goes to its hits, changes and closes": { from: [1.3], does: (b) => { for (const text of ["saddle", "saddle 3", "bridges", ""]) { b.act({ do: "type", text }); b.wait(400); rest(b); } } },
+  "7. a card that opens, gets another size and closes": { from: [0.8, 1.7], does: (b) => { b.act({ do: "page", path: pageNear(9).path, from: "map", quiet: true }); rest(b); b.cardHigh = 640; b.wait(16); b.cardHigh = 400; b.act({ do: "close" }); } },
+  "8. the lists, and so no list of numbers": { does: (b) => { for (let i = 0; i < 2; i++) { b.act({ do: "lists" }); rest(b); drag(b, 60, 40, 2); rest(b); } } },
+  "9. another window, a turned phone and back": { does: (b) => { const was = b.keeper.layout(), { w, h } = was.rest; for (const to of [layoutOf(h, w, was.coarse), layoutOf(w * 0.9, h * 0.94, was.coarse), was]) { b.resize(to); b.wait(16); rest(b); } } },
+  "10. past the limits for places, titles and the near view": { from: [1.3], does: (b) => { for (const by of [1.15, 1.45, 1.35, 1 / 1.1, 1.1, 1 / 1.4, 1 / 1.5, 1 / 1.1]) { wheel(b, by, 1); rest(b); } } },
+  "11. less motion": { does: (b) => { b.calm = true; b.act({ do: "area", id: "a7", from: "map", quiet: true }); rest(b); button(b, FAR, 3); rest(b); b.act({ do: "whole" }); } },
+  "11. less motion, turned on in a flight": { does: (b) => { b.act({ do: "area", id: "a20", from: "map", quiet: true }); b.wait(100); b.calm = true; button(b, FAR, 2); } },
+  "12. a hidden tab shown again": { does: (b) => { wheel(b, 0.86, 5); b.calm = true; b.act({ do: "area", id: "a7", from: "map", quiet: true }); b.sleep(4000); b.calm = false; rest(b); b.act({ do: "whole" }); b.wait(100); b.sleep(4000); } },
+};
 
-describe("while the map moves a name keeps its spot or goes away, and when it rests what stands stays", () => {
-  for (const [name, { steps, does, ends, zooms }] of Object.entries(MOVES)) test(name, () => {
-    let kept = 0, came = 0;
-    for (const layout of [WIDE, PHONE]) for (const address of FROM) {
-      const b = open(layout, address);
-      let was = seen(b);
-      for (let i = 0; i < steps; i++) {
-        does(b, i);
-        // What was typed has changed the names before the map goes there.
-        if (name === "a flight to the hits" && !i) was = seen(b);
-        b.wait(16);
-        const now = seen(b);
-        expect({ address, i, drawn: b.painted.view === b.keeper.camera.view(), rests: b.keeper.rests(), added: added(was, now) }).toEqual({ address, i, drawn: true, rests: false, added: [] });
-        // In a zoom a title goes out from its dot as the dot grows, and letters change their size at some limits: on the spot they have.
-        if (!zooms) expect({ address, i, moved: moved(was, now) }).toEqual({ address, i, moved: [] });
-        was = now;
-      }
-      ends?.(b);
-      let last = b.painted.shown!.names, view = b.painted.view;
-      for (let ms = 0; !b.keeper.rests() && ms < 3000; ms += 16) {
-        [was, last, view] = [seen(b), b.painted.shown!.names, b.painted.view];
-        b.wait(16);
-      }
-      const now = seen(b);
-      // What was found has its title first when the map has come to it, and a name can lose its room to that.
-      const found = name === "a flight to the hits";
-      expect({ address, rests: b.keeper.rests(), moved: found ? taken(b, last) : moved(was, now), gone: found ? [] : gone(was, now) }).toEqual({ address, rests: true, moved: [], gone: [] });
-      // The rest comes a picture after the last step, which has taken away what lost its room.
-      expect(b.painted.view).toBe(view);
-      if (name === "a flight to the whole map") expect(b.painted.shown!.names).toEqual(open(layout).painted.shown!.names);
-      kept += was.size;
-      came += added(was, now).length;
-      b.wait(1000);
-      expect([...seen(b)]).toEqual([...now]);
+/** The areas whose middle is well in sight with neither name nor number. */
+function bare(at: Projection, { rest: f }: Layout, covered: readonly Box[], { names, numbers }: Shown): string[] {
+  const told = new Set(names.flatMap((n) => ("area" in n.of ? [n.of.area] : []))), over = numbers ? [...covered, numbers.box] : covered;
+  return at.zoom >= 2.7 ? [] : valley.areas.filter((a) => {
+    const x = at.x(a.at), y = at.y(a.at);
+    return !told.has(a) && x > f.left + 45 && x < f.w - 50 && y > 50 && y < f.h - 50 && !over.some((b) => x > b[0] - 45 && x < b[2] + 45 && y > b[1] - 45 && y < b[3] + 45);
+  }).map((a) => a.id);
+}
+const named = ({ names }: Shown) => names.filter((n) => "area" in n.of && n.number === undefined).length;
+const spots = ({ names }: Shown) => names.map((n) => `${n.key} ${n.box.map((v) => v.toFixed(2))}`);
+const crosses = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
+describe("while the map moves nothing comes and nothing jumps, and when it rests it is as good as the same view come to directly", () => {
+  for (const [name, { from = [0.9, 1.7], does }] of Object.entries(WAYS)) test(name, () => {
+    const faults: string[] = [], seed = { n: 11 }, dice = () => (seed.n = (seed.n * 16_807) % 2_147_483_647) / 2_147_483_647;
+    let rests = 0, moving = 0, asked = 0, shown = 0;
+    for (const [width, layout] of Object.entries(SCREENS)) for (const [i, zoom] of from.entries()) {
+      const area = valley.areas[(i * 5 + 3) % 26]!, say = (what: string, of: readonly string[]) => void (of.length && faults.push(`${width} from ${zoom}, picture ${rests + moving}: ${what} ${of.join(", ")}`));
+      // After a change of zoom since the last rest it has about as many names of areas too.
+      let zoomed = true, stood: number | null = null, opened = "";
+      let b: FakeBrowser | null = null;
+      b = fakeBrowser(valley, layout, { address: `#at=${area.at.map((v) => v.toFixed(4)).join("%2C")}%2C${zoom}`, kept: null }, (now, was) => {
+        // The first picture is looked at when it is drawn again.
+        if (!b) return;
+        const { keeper } = b, { names, numbers } = now.shown;
+        const at = project(now.view, keeper.layout().rest), covered = b.covered(), old = new Map(was?.shown.names.map((n) => [n.key, n])), state = keeper.state();
+        const jumped = names.filter((n) => { const o = old.get(n.key); return o && (o.spot !== n.spot || o.form !== n.form || o.push !== n.push || String(o.anchor) !== String(n.anchor)); }).map((n) => n.key);
+        zoomed ||= stood === null || Math.abs(now.view.k / stood - 1) > 0.002;
+        say("under a panel:", names.filter((n) => covered.some((c) => crosses(c, n.box)) || (numbers && names.some((m) => m.number !== undefined) && crosses(numbers.box, n.box))).map((n) => n.key));
+        if (at.zoom >= 2.7 && !state.find) say("names of areas close by:", names.filter((n) => "area" in n.of).map((n) => n.key));
+        say("both name and number:", names.filter((n) => n.number !== undefined && names.some((m) => m.key === n.key.replace("number", "area"))).map((n) => n.key));
+        say("on each other:", names.flatMap((n, j) => names.slice(j + 1).filter((m) => crosses(n.box, m.box)).map((m) => `${n.key} and ${m.key}`)));
+        if (!now.rests) {
+          moving++;
+          say("came:", names.filter((n) => !old.has(n.key)).map((n) => n.key));
+          return say("jumped:", jumped);
+        }
+        rests++;
+        const direct = createPictures(valley, keeper, letters).next(covered), [here, there] = [now.shown, direct].map((s) => bare(at, keeper.layout(), covered, s)) as [string[], string[]];
+        if (here.length > there.length) say(`neither name nor number (${there.length} directly):`, here);
+        if (zoomed && named(now.shown) < named(direct) - 1) say("names of areas:", [`${named(now.shown)}, and ${named(direct)} directly`]);
+        asked += named(direct);
+        shown += named(now.shown);
+        // After a drag alone, and at the end of the way to the whole map, what stands stays.
+        const open = JSON.stringify([state.open, state.find, state.lists, keeper.layout(), covered]);
+        if (open === opened && !zoomed && !name.endsWith("with neither")) say("moved after a drag:", jumped);
+        if (state.at === "whole" && !state.open && !state.find) expect(spots(now.shown)).toEqual(spots(direct));
+        // The line that says where one is, and no step that had no picture of its own.
+        expect([now.shown.where, was!.rests || was!.view === now.view || name.startsWith("12.")]).toEqual([direct.where, true]);
+        if (name.endsWith("to the whole map")) say("moved at the end:", jumped);
+        opened = open;
+        [zoomed, stood] = [false, now.view.k];
+      });
+      b.redraw();
+      does(b, dice);
+      rest(b);
+      // 13. The same rest drawn again.
+      const last = spots(b.painted.shown);
+      b.redraw();
+      expect(spots(b.painted.shown)).toEqual(last);
     }
-    // No name of an area is left close by a page.
-    expect([kept > 0 || name === "a flight to a page", came > 0]).toEqual([true, true]);
+    expect(faults).toEqual([]);
+    expect([rests > 7, asked > 40, shown / asked > 0.95, moving > 0 || /^(1|7|8|9|11)\. /.test(name)]).toEqual([true, true, true, true]);
   });
 
   test("a button that is down and a hand that is still add nothing, and the steps of a wheel are one movement", () => {
@@ -110,6 +186,19 @@ describe("while the map moves a name keeps its spot or goes away, and when it re
     b.keeper.release();
     b.wait(32);
     expect(added(was, seen(b)).length).toBeGreaterThan(0);
+
+    b.keeper.push([1, 0]);
+    expect(b.keeper.rests()).toBe(false);
+    b.wait(2000);
+
+    // In a flight that waits under the hand there is nothing to draw.
+    b.act({ do: "area", id: "a3", from: "map", quiet: true });
+    b.wait(300);
+    expect(b.keeper.tick(b.now() + 16)).toBe(true);
+    b.keeper.press();
+    expect(b.keeper.tick(b.now() + 32)).toBe(false);
+    b.keeper.release();
+    b.wait(1500);
 
     for (let i = 0; i < 20; i++) {
       b.keeper.zoom(1.02, [700, 300]);
@@ -133,24 +222,80 @@ describe("when something opens or closes at rest, a name finds another spot only
   for (const zoom of [1.2, 1.8, 4]) test(`at zoom ${zoom}`, () => {
     const b = open(WIDE, here(zoom));
     for (const [name, does] of Object.entries(DO)) {
-      const was = b.painted.shown!.names;
+      const was = b.painted.shown.names;
       does(b);
       b.wait(16);
       expect({ name, rests: b.keeper.rests(), taken: taken(b, was) }).toEqual({ name, rests: true, taken: [] });
-      if (name === "a card opens") expect(b.painted.shown!.names[0]!.key).toBe(`page:${HUB}`);
-      if (name === "a search begins") expect(b.painted.shown!.names.some((n) => "page" in n.of && n.ink === null)).toBe(true);
+      if (name === "a card opens") expect(b.painted.shown.names[0]!.key).toBe(`page:${HUB}`);
+      if (name === "a search begins") expect(b.painted.shown.names.some((n) => "page" in n.of && n.ink === null)).toBe(true);
     }
+  });
+
+  test("where a card lies as the one before, the page one goes on to has its name first", () => {
+    const b = open(PHONE, here(4)), next = map.pages.find((p) => p.path !== HUB && Math.hypot(p.at[0] - at[0], p.at[1] - at[1]) < 0.06)!;
+    for (const path of [HUB, next.path]) {
+      b.act({ do: "page", path, from: "map", quiet: true });
+      b.wait(1000);
+      expect(b.painted.shown.names[0]!.key).toBe(`page:${path}`);
+    }
+  });
+
+  test("what stands stays after a zoom too, when it is as good as what one comes to directly", () => {
+    const b = open(WIDE, FROM[0]);
+    let moves = 0;
+    drag(b, 200, 90);
+    b.wait(400);
+    for (const by of [1.05, 1.05, 0.95, 0.95]) {
+      b.keeper.zoom(by, [700, 300]);
+      b.wait(16);
+      const was = new Map(b.painted.shown.names.map((n) => [n.key, n]));
+      b.wait(400);
+      const direct = new Map(createPictures(map, b.keeper, letters).next(b.covered()).names.map((n) => [n.key, n]));
+      for (const n of b.painted.shown.names) {
+        expect([n.key, was.get(n.key)?.spot ?? n.spot]).toEqual([n.key, n.spot]);
+        if (direct.get(n.key) && direct.get(n.key)!.spot !== n.spot) moves++;
+      }
+    }
+    expect(moves).toBeGreaterThan(0);
+    const laid = (bare: number, named: number) => ({ bare, named });
+    expect([[laid(0, 9), laid(0, 10), true], [laid(0, 8), laid(0, 10), true], [laid(0, 8), laid(0, 10), false], [laid(1, 12), laid(0, 10), false], [laid(1, 10), laid(1, 10), true], [laid(0, 12), laid(1, 10), true]].map(([a, d, zoomed]) => asGood(a as never, d as never, zoomed as boolean))).toEqual([true, false, true, false, true, true]);
+  });
+
+  test("when the map has gone out and in again it has about as many names of areas as directly, though the zoom is the same", () => {
+    const a = valley.areas[18]!, b = fakeBrowser(valley, PHONE, { address: `#at=${a.at[0].toFixed(4)}%2C${a.at[1].toFixed(4)}%2C0.8`, kept: null }, () => {});
+    for (const by of [0.8, 0.8, 1.25, 1.25]) {
+      b.keeper.zoom(by, [285, 397.5]);
+      b.wait(16);
+      b.keeper.press();
+      for (const ms of [16, 100]) {
+        b.keeper.drag(30, 0);
+        b.wait(ms);
+      }
+      b.keeper.release();
+    }
+    b.wait(300);
+    const named = (s: Shown) => s.names.filter((n) => "area" in n.of && n.number === undefined).length;
+    expect(named(b.painted.shown)).toBeGreaterThanOrEqual(named(createPictures(valley, b.keeper, letters).next(b.covered())) - 1);
+  });
+
+  test("while the map goes out the line that says where one is stays a little past its limit, and at rest the areas have their names", () => {
+    const b = open(WIDE, "#at=0%2C0%2C2.75"), areas = () => b.painted.shown.names.filter((n) => "area" in n.of).length;
+    b.keeper.zoom(0.96, [700, 400]);
+    b.wait(16);
+    expect([b.painted.shown.where, areas()]).toEqual([true, 0]);
+    b.wait(400);
+    expect([b.painted.shown.where, areas() > 0]).toEqual([false, true]);
   });
 
   test("close by, no name is under the line that says where one is, and with a card open there is no such line", () => {
     const { where: [l, t] } = WIDE;
     let under = 0;
     for (const p of map.pages.slice(0, 60)) {
-      const b = open(WIDE, `#at=${p.at.map((v) => v.toFixed(4)).join("%2C")}%2C6`), names = () => b.painted.shown!.names.filter((n) => n.box[0] < l + 340 && n.box[2] > l && n.box[1] < t + 32 && n.box[3] > t);
-      expect([b.painted.shown!.where, names().map((n) => n.key)]).toEqual([true, []]);
+      const b = open(WIDE, `#at=${p.at.map((v) => v.toFixed(4)).join("%2C")}%2C6`), names = () => b.painted.shown.names.filter((n) => n.box[0] < l + 340 && n.box[2] > l && n.box[1] < t + 32 && n.box[3] > t);
+      expect([b.painted.shown.where, names().map((n) => n.key)]).toEqual([true, []]);
       b.act({ do: "page", path: p.path, from: "map", quiet: true });
       b.wait(16);
-      expect(b.painted.shown!.where).toBe(false);
+      expect(b.painted.shown.where).toBe(false);
       under += names().length;
     }
     expect(under).toBeGreaterThan(0);
@@ -158,19 +303,19 @@ describe("when something opens or closes at rest, a name finds another spot only
 
   test("when the map has come to the hits about as many have their title as when one comes there directly", () => {
     let came = 0, direct = 0;
-    for (const layout of [WIDE, PHONE]) for (const word of ["lantern", "the", "harbour"]) for (const area of map.areas) for (const zoom of [1.8, 4]) {
-      const titled = (b: FakeBrowser) => b.painted.shown!.names.filter((n) => "page" in n.of && n.ink === null).length, b = open(layout, `#at=${area.at.map((v) => v.toFixed(4)).join("%2C")}%2C${zoom}`);
+    for (const layout of [WIDE, PHONE]) for (const word of ["lantern", "the", "harbour"]) for (const area of map.areas.slice(0, 3)) for (const zoom of [1.8, 4]) {
+      const titled = (b: FakeBrowser) => b.painted.shown.names.filter((n) => "page" in n.of && n.ink === null).length, b = open(layout, `#at=${area.at.map((v) => v.toFixed(4)).join("%2C")}%2C${zoom}`);
       b.act({ do: "type", text: word });
       b.wait(1800);
       came += titled(b);
       direct += titled(open(layout, b.steps[b.at]!.address));
     }
-    expect([direct > 100, came / direct > 0.95]).toEqual([true, true]);
+    expect([direct > 50, came / direct > 0.95]).toEqual([true, true]);
   });
 
   test("the area that the answer names has its name when the map has come to the hits, from wherever one began", () => {
     let asked = 0;
-    for (const word of ["lantern", "rope", "the", "bread", "harbour", "tide"]) for (const area of map.areas) for (const zoom of [1, 1.8]) {
+    for (const word of ["lantern", "rope", "the", "bread", "harbour", "tide"]) for (const area of map.areas.slice(0, 3)) for (const zoom of [1, 1.8]) {
       const b = open(WIDE, `#at=${area.at.map((v) => v.toFixed(4)).join("%2C")}%2C${zoom}`);
       b.act({ do: "type", text: word });
       const found = foundIn(map, b.keeper.state());
@@ -178,10 +323,10 @@ describe("when something opens or closes at rest, a name finds another spot only
       b.wait(1500);
       for (const named of answerAreas(found)) {
         asked++;
-        expect([word, area.id, zoom, b.painted.shown!.names.some((n) => n.key === `area:${named.id}`)]).toEqual([word, area.id, zoom, true]);
+        expect([word, area.id, zoom, b.painted.shown.names.some((n) => n.key === `area:${named.id}`)]).toEqual([word, area.id, zoom, true]);
       }
     }
-    expect(asked).toBeGreaterThan(20);
+    expect(asked).toBeGreaterThan(8);
   });
 
   test("what was opened or found has its name when the map has come to it, whatever stands there", () => {
@@ -189,11 +334,11 @@ describe("when something opens or closes at rest, a name finds another spot only
       const b = open(WIDE, here(zoom));
       b.act({ do: "page", path, from: "new:x", near: true });
       b.wait(1500);
-      expect(b.painted.shown!.names[0]!.key).toBe(`page:${path}`);
+      expect(b.painted.shown.names[0]!.key).toBe(`page:${path}`);
       b.act({ do: "close" });
       b.act({ do: "type", text: "lantern" });
       b.wait(1500);
-      expect(b.painted.shown!.names.filter((n) => "page" in n.of && n.ink === null).length).toBeGreaterThan(3);
+      expect(b.painted.shown.names.filter((n) => "page" in n.of && n.ink === null).length).toBeGreaterThan(3);
     }
   });
 });

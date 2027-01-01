@@ -164,7 +164,7 @@ test("with an area open the others' land is faint", () => {
 
 test("each name is written over the dots, inside its box, in its own ink with the ground's around it, and a number on a round in its area's ink", () => {
   const kinds = { area: 0, place: 0, page: 0, number: 0 };
-  const asked: NamesAsked = { map, view: whole, frame, measure: (font, text) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55, covered: [], chosen: null, hits: null, named: [], numbers: numbersRoom(layout, { card: false, searching: false }), moves: false, whole: null, memory: null };
+  const asked: NamesAsked = { map, view: whole, frame, measure: (font, text) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55, covered: [], chosen: null, hits: null, named: [], numbers: numbersRoom(layout, { card: false, searching: false }), moves: false, before: null };
   for (const zoom of [0.3, 0.7, 1.6, 5]) {
     const view = { x: 0, y: 0, k: zoom * UNIT }, names = namesOf({ ...asked, view }).names, { drawn } = look({ view, names });
     const dots = drawn.findLastIndex((d) => d.round && d.how === "stroke" && d.ink !== inks.page);

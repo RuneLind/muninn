@@ -1,6 +1,6 @@
 /**
- * A made-up wiki about a harbour town with some hundred pages on a map, for the
- * tests of the map's page. Only types are imported: Playwright loads it in Node.
+ * A made-up wiki about a harbour town with some hundred pages on a map, and a
+ * crowded one, for the tests of the map's page. Only types are imported: Playwright loads it in Node.
  */
 import type { MapSpot } from "./page-map-types.ts";
 import type { PageMap, PageMapLine } from "./page-map.ts";
@@ -86,4 +86,35 @@ export function harbourMap(today: string): { map: PageMap; pages: HarbourPage[] 
       pages: lines,
     },
   };
+}
+
+const CROWD = [
+  "Mills along the lower river", "The cattle fair and its rules", "Bridges", "Beekeeping in the high valley", "Stone walls and gates", "Cheese", "Schools before the railway", "Paths over the mountain",
+  "Ploughs, harrows and seed drills", "Weaving", "The long drought", "Wells and water rights", "Foxes", "Dances and fiddle tunes", "The post road", "Orchards on the south slope", "Snow clearing",
+  "Ghost stories", "The parish council", "Horses and harness", "Charcoal burning", "Hay", "Travelling tradesmen", "Weddings in three villages", "Medicine plants", "The quarry strike",
+];
+const PARTS = ["Old maps", "What the priest wrote", "The northern farms", "Tools"], TOOLS = ["ledger", "lantern", "gate", "saddle", "kettle", "bell", "fence", "basket"];
+
+/** As many areas, places and pages as on a large real map, so that there is not room for every name: a made-up valley. */
+export function crowdedMap(day: string): { map: PageMap; pages: HarbourPage[] } {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647, bell = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.7;
+  const middles: MapSpot[] = [];
+  for (let near = 0.34; middles.length < CROWD.length; near *= 0.999) {
+    const spot: MapSpot = [rnd() * 2.2 - 1.2, rnd() * 1.7 - 0.85];
+    if (middles.every(([x, y]) => Math.hypot(x - spot[0], y - spot[1]) > near)) middles.push(spot);
+  }
+  const map: PageMap = { version: 1, areas: [], places: [], pages: [] }, pages: HarbourPage[] = [];
+  CROWD.forEach((name, a) => {
+    const [x, y] = middles[a]!, count = 18 + Math.round(200 * rnd() ** 2), places = count > 90 ? 4 : 3, spread = 0.045 + 0.0055 * Math.sqrt(count);
+    map.areas.push({ id: `a${a}`, name, hue: (a * 137) % 360, at: [x, y], by: "claude" });
+    for (let i = 0; i < places; i++) map.places.push({ id: `a${a}-${i}`, area: `a${a}`, name: `${PARTS[i]} ${a + 1}`, at: [x + Math.cos(i * 1.7) * spread, y + Math.sin(i * 1.7) * spread], by: "page" });
+    for (let i = 0; i < count; i++) {
+      const at = map.places.at(-1 - (i % places))!.at.map((v) => Math.round((v + bell() * spread * 0.7) * 1000) / 1000) as MapSpot, subject = i % 6 === 0, thing = TOOLS[i % TOOLS.length]!;
+      const path = `${subject ? "concepts" : "sources"}/${a}-${i}.md`, title = subject ? `The ${thing} ${a}-${i}` : `How the ${thing} was mended before winter ${a}-${i}`;
+      map.pages.push({ path, title, at, area: `a${a}`, place: `a${a}-${places - 1 - (i % places)}`, day });
+      pages.push({ path, title, names: [], tags: [], day, links: [`concepts/${a}-${Math.floor((i % 36) / 6) * 6}.md`], first: "" });
+    }
+  });
+  return { map, pages };
 }

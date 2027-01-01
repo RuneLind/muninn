@@ -19,8 +19,6 @@ export interface KeeperPorts {
   show(): void;
   /** The picture of the map is stale. */
   draw(): void;
-  /** The map goes to what was opened or found: the names of that come first when it is there. */
-  sent(): void;
   /** The height of the panel with the search. */
   sideHigh(): number;
   /** What has the focus. */
@@ -58,6 +56,8 @@ export interface Keeper {
   act(e: MapEvent): void;
   /** The hand is up, nothing flies or glides, and the last picture had this view: then what is missing on the map is added. */
   rests(): boolean;
+  /** How many times the map was sent to what was opened or found: that has its name first when the map is there. */
+  sent(): number;
   /** A finger or the button goes down, and up. */
   press(): void;
   release(): void;
@@ -88,7 +88,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
   let write: number | null = null;
   let resting = true, hand = -Infinity;
   /** What the history has not got yet, the oldest first: most often nothing. */
-  let unsent: Write[] = [];
+  let unsent: Write[] = [], sent = 0;
 
   const room = () => roomOf(layout, { card: cardShown(state, layout.folded), searching: foundIn(map, state) !== null, sideHigh: ports.sideHigh() });
   const stands = (hand = false) => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place(), hand }).state);
@@ -125,7 +125,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     const to = camera.goal(aim, room());
     if (to) {
       fly(to);
-      ports.sent();
+      sent++;
     }
     stands();
   };
@@ -154,6 +154,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     state: () => state,
     layout: () => layout,
     rests: () => resting,
+    sent: () => sent,
     act(e) {
       later = null;
       const was = state, had = ports.focused(), o = next(map, layout.folded, was, e), before = o.step ? written(false) : null;
