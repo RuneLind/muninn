@@ -688,7 +688,7 @@ test.describe("in the frame", () => {
     const bare = await inFrame(page).locator("#articleWrap").evaluate((n) => n.getBoundingClientRect().top);
     const dates = inFrame(page).locator("#wikiBreadcrumb");
     // Its own text only: the row's tools are not there.
-    expect((await dates.innerText()).trim()).toBe("created 3 Jan · updated today");
+    expect((await dates.innerText()).trim()).toBe("created 3 Jan 2026 · updated today");
     await expect(dates).toBeInViewport();
     await page.getByRole("button", { name: "All sources" }).click();
 
@@ -725,7 +725,7 @@ test.describe("in the frame", () => {
       // As the reader puts it there when a merge came after the page's state.
       await f.locator(".wiki-sl-flags").evaluate((n) => n.insertAdjacentHTML("beforeend", '<span data-status-date="late">older than a merge</span>'));
       const above = f.locator(".wiki-cull-banner, .wiki-subtitle, .wiki-sl-flags, .wiki-bc-date, .wiki-bc-date-one").filter({ visible: true });
-      for (const [width, date] of [[1440, "created 3 Jan · updated today"], [320, "updated today"]] as const) {
+      for (const [width, date] of [[1440, "created 3 Jan 2026 · updated today"], [320, "updated today"]] as const) {
         await page.setViewportSize({ width, height: 800 });
         await expect(above).toHaveText([date, /the rules have moved/, "What a parcel may hold.", "older than a merge"]);
       }

@@ -205,7 +205,9 @@ describe("after a stop", () => {
       if (shutdown) killLiveProcessGroups();
       await stopSelfCheck();
       await until(() => !pids().some(alive), 500); // killed; the system may need a moment to clear them
-      expect((await running).items.filter((i) => i.detail.startsWith("muninn is shutting down.")).map((i) => i.kind)).toEqual(["chat-model", "helper-model"]);
+      // Only the two that start a `claude`: a slow database check may be under way too, and is then stopped as they are.
+      const ran = await running;
+      for (const kind of ["chat-model", "helper-model"] as const) expect(item(ran, kind).detail).toStartWith("muninn is shutting down.");
       expect(said()).toEqual([]);
     }
   });
