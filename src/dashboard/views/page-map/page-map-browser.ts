@@ -17,7 +17,7 @@ import { createKeeper, type Keeper } from "./map-keeper.ts";
 import { layoutOf, middleOf, numbersRoom, type Frame, type Layout } from "./map-layout.ts";
 import { madeText, pagesText, waitingText } from "./map-lists.ts";
 import { mapModel, type Box, type MapModel, type MapPage } from "./map-model.ts";
-import { isClose, namesOf, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
+import { isClose, namesOf, SANS, type DrawnName, type NamesAsked, type NamesMemory } from "./map-names.ts";
 import { el, mapPanels, searchInside } from "./map-panels.ts";
 import { readPages } from "./map-read.ts";
 import { usesKeys, watchUse } from "./map-used.ts";
@@ -190,7 +190,7 @@ function run(map: MapModel, wiki: string): void {
     }
     ({ names, memory } = namesOf(asked));
     drawMap(cx, { map, paths, inks, view, frame: layout.rest, dense, names, chosen: asked.chosen, area: areaOf(map, s), hits: hits && new Set(hits), hover, cross: keys ? middleOf(keeper.room()) : null });
-    panels.numbers(names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area] : [])), room, lists);
+    panels.numbers(names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area] : [])), room, lists, (size, text) => wide(`${size}px ${SANS}`, text));
     panels.where(close && !open && !lists && !(layout.folded && found) ? (nearest(map.pages, project(view, layout.rest), ...middleOf(layout.rest), 0.06 * view.k)?.page ?? null) : null);
     ms.push(performance.now() - from);
     if (ms.length > 600) ms.shift();

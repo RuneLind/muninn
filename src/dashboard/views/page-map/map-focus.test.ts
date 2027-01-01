@@ -37,7 +37,7 @@ test("text in a card counts as the card: when the card goes, what opened it has 
 });
 
 test("a page that comes back never has the focus in the search, which would bring up a phone's keyboard", () => {
-  const first = (focus: string) => ({ address: "", kept: { lists: true, all: false, fold: false, from: null, focus, keys: false, scrolls: {} } });
+  const first = (focus: string) => ({ address: "", kept: { hits: false, lists: true, all: false, fold: false, from: null, focus, keys: false, scrolls: {} } });
   expect([fakeBrowser(map, phone, first("box")).focus, fakeBrowser(map, phone, first(row)).focus]).toEqual([null, row]);
 });
 

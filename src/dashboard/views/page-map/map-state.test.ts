@@ -124,10 +124,95 @@ describe("the keeper", () => {
       expect(b.keeper.state()).toMatchObject({ open: null, lost });
       expect(b.steps[0]!.address).not.toContain("gone");
       b.keeper.drag(5, 5);
+      b.resize(phone);
       expect(b.keeper.state().lost).toBe(lost);
       b.act({ do: "list", list: "areas" });
       expect(b.keeper.state().lost).toBeNull();
     }
+  });
+
+  /** All hits are in the free room, and fill it one way or the other. */
+  const atHits = (b: ReturnType<typeof fakeBrowser>, spots: readonly (readonly [number, number])[]) => {
+    const at = project(b.keeper.camera.view(), b.keeper.layout().rest), r = b.keeper.room(), xs = spots.map((s) => at.x([...s])), ys = spots.map((s) => at.y([...s]));
+    const [l, right, t, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return { inside: l >= r.left && right <= r.w - r.right && t >= r.top && bottom <= r.h - r.bottom, middle: Math.abs(l + right - r.left - r.w + r.right) < 3 && Math.abs(t + bottom - r.top - r.h + r.bottom) < 3 };
+  };
+  const SIDE = layoutOf(844, 341, true), spotsOf = (find: string) => { const f = foundIn(map, { find })!; return (f.pages.length ? f.pages : f.areas).map((p) => p.at); };
+  test("a window that turns with a search open has the hits in its middle again, also after a reload and when it turns back", () => {
+    for (const find of ["lantern", "lone buoy", "old town hall"]) for (const [from, to] of [[SIDE, phone], [phone, SIDE], [wide, layoutOf(390, 461, true)]] as const) {
+      const b = fakeBrowser(map, from), steps = () => b.at;
+      b.act({ do: "type", text: find });
+      b.wait(2000);
+      expect({ find, ...atHits(b, spotsOf(find)) }).toEqual({ find, inside: true, middle: true });
+      const first = b.keeper.camera.place(), before = steps();
+      b.reload();
+      for (const layout of [to, from]) {
+        b.resize(layout);
+        b.wait(2000);
+        expect({ find, ...atHits(b, spotsOf(find)) }).toEqual({ find, inside: true, middle: true });
+      }
+      expect([b.keeper.camera.place(), steps()]).toEqual([first, before]);
+    }
+  });
+  test("and stays where one has put it", () => {
+    const others: Record<string, (b: ReturnType<typeof fakeBrowser>) => void> = {
+      drag: (b) => b.keeper.drag(9, 0), wheel: (b) => b.keeper.zoom(1.2, [300, 200]), arrow: (b) => b.keeper.nudge(9, 0), "zoom button": (b) => b.keeper.zoomTo(1.6),
+      whole: (b) => b.act({ do: "whole" }), place: (b) => b.act({ do: "place", id: "a0-1" }), nearer: (b) => b.act({ do: "nearer", spot: [0, 0], at: [300, 200] }),
+      "a card": (b) => { b.act({ do: "page", path: LONE, from: "new:x", near: true }); b.wait(2000); b.act({ do: "close" }); }, "an area": (b) => { b.act({ do: "area", id: "a3", from: "map" }); b.wait(2000); b.act({ do: "close" }); },
+      cleared: (b) => b.act({ do: "type", text: "" }),
+    };
+    for (const [name, other] of Object.entries(others)) {
+      const b = fakeBrowser(map, SIDE);
+      b.act({ do: "type", text: "lantern" });
+      b.wait(2000);
+      other(b);
+      b.wait(2000);
+      expect({ name, hits: b.keeper.state().hits }).toEqual({ name, hits: false });
+      const at = b.keeper.camera.place(), k = at === "whole" ? null : at.k;
+      b.resize(phone);
+      b.wait(2000);
+      const now = b.keeper.camera.place();
+      expect({ name, same: k === null ? now === "whole" : now !== "whole" && Math.abs(now.k / k - 1) < 1e-3 }).toEqual({ name, same: true });
+    }
+  });
+  test("turned under a finger it waits, and turned while the typing rests it goes once", () => {
+    const b = fakeBrowser(map, SIDE);
+    b.act({ do: "type", text: "lantern" });
+    b.wait(2000);
+    b.keeper.press();
+    b.resize(phone);
+    b.wait(1000);
+    expect(b.keeper.camera.moving()).toBe(false);
+    b.keeper.release();
+    b.wait(2000);
+    expect(atHits(b, spotsOf("lantern"))).toEqual({ inside: true, middle: true });
+    const c = fakeBrowser(map, SIDE);
+    c.act({ do: "type", text: "lone buoy" });
+    c.wait(2000);
+    c.act({ do: "type", text: "lantern" });
+    c.wait(100);
+    c.resize(phone);
+    c.wait(100);
+    expect(c.keeper.camera.moving()).toBe(false);
+    c.wait(2000);
+    expect(atHits(c, spotsOf("lantern"))).toEqual({ inside: true, middle: true });
+    // The lists of a phone take the place of the search.
+    c.act({ do: "lists" });
+    expect(c.keeper.state().hits).toBe(false);
+  });
+  test("a link with a search goes where the typing goes, also for words that only an area has", () => {
+    for (const find of ["lantern", "lone buoy", "old town hall"]) {
+      const typed = fakeBrowser(map, wide), link = fakeBrowser(map, wide, { address: `#find=${encodeURIComponent(find)}`, kept: null });
+      typed.act({ do: "type", text: find });
+      for (const b of [typed, link]) b.wait(2000);
+      expect({ find, at: link.keeper.camera.place() }).toEqual({ find, at: typed.keeper.camera.place() });
+      expect(link.keeper.camera.place()).not.toBe("whole");
+      link.resize(phone);
+      link.wait(2000);
+      expect({ find, ...atHits(link, spotsOf(find)) }).toEqual({ find, inside: true, middle: true });
+    }
+    // «Old town hall» is found in an area's name alone.
+    expect(foundIn(map, { find: "old town hall" })!.pages).toHaveLength(0);
   });
 
   test("the map goes to the hits when the typing rests, and not when one does something else first", () => {
@@ -267,7 +352,7 @@ test("the focus stays, else goes back to what opened it, else to what stands in"
 describe("the address", () => {
   const back = (s: MapState) => readAddress(map, writeAddress(s), null).state;
   test("there and back, as exact as one can see", () => {
-    for (const s of [START, { ...START, at: { x: 0.12345, y: -1.5, k: 2.5 * UNIT }, open: { page: TWINS[0] } }, { ...START, open: { area: "a3" }, list: "areas" }, { ...START, find: "løk & såing #2 100%", at: "whole" }] as MapState[]) expect(back(s)).toEqual(s);
+    for (const s of [START, { ...START, at: { x: 0.12345, y: -1.5, k: 2.5 * UNIT }, open: { page: TWINS[0] } }, { ...START, open: { area: "a3" }, list: "areas" }, { ...START, find: "løk & såing #2 100%", at: "whole" }, { ...START, find: "the ferry timetable of a whole winter, by hand" }] as MapState[]) expect(back(s)).toEqual(s);
     expect(writeAddress(START)).toBe("");
     // At the closest zoom a thousandth of the map is ten pixels.
     expect(back({ ...START, at: { x: 0.00004, y: 0, k: 26 * UNIT } }).at).toEqual({ x: 0.00004, y: 0, k: 26 * UNIT });

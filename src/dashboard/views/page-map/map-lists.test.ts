@@ -87,9 +87,12 @@ describe("the lists", () => {
   });
   test("an area's number is the same in every list, before its name", () => {
     const area = map.areas[11]!, mark = `<b class="pm-no pm-area-11" aria-hidden="true">12</b>`, lone = page(LONE), hits = { areas: [area], pages: [lone] };
-    for (const html of [newListHtml(map, none), areaListHtml(map, null), hitsHtml({ areas: [], pages: [lone] }, false, none), hitsHtml(hits, false, none), numbersHtml([area], false), pageCardHtml(map, lone, none), areaCardHtml(map, area, none, false), whereHtml(area, null, false)]) expect(html).toContain(mark);
-    expect(numbersHtml([area, map.areas[0]!], true)).toMatch(/>1<\/b><span>Boats and ferries<.*>12<\/b><span>Birds</);
-    expect(numbersHtml([area], false)).toContain("Birds of the far skerries");
+    for (const html of [newListHtml(map, none), areaListHtml(map, null), hitsHtml({ areas: [], pages: [lone] }, false, none), hitsHtml(hits, false, none), numbersHtml([area], new Set()), pageCardHtml(map, lone, none), areaCardHtml(map, area, none, false), whereHtml(area, null, false)]) expect(html).toContain(mark);
+    // In the list of numbers it is the short name, with the whole one as its title; one that is cut has it too.
+    const boats = map.areas[0]!;
+    expect(numbersHtml([area, boats], new Set())).toMatch(/>1<\/b><span>Boats and ferries<.* title="Birds of the far skerries">.*>12<\/b><span>Birds</);
+    expect(numbersHtml([boats], new Set())).not.toContain("title=");
+    expect(numbersHtml([boats], new Set([boats.name]))).toContain(`title="${boats.name}"`);
   });
   test("every page is in the list of its area, the newest first", () => {
     expect(map.areas.flatMap((a) => attrs(areaPagesHtml(map, a, none), "page")).toSorted()).toEqual(map.pages.map((p) => p.path).toSorted());
@@ -161,7 +164,7 @@ test("whatever stands in the wiki comes out as text", () => {
     pages: [...answer.pages.map((p) => (p.area === "a0" ? { ...p, area: `a"<0>` } : p)), { ...answer.pages[0]!, area: `a"<0>`, path: ref, title: bad, day: answer.newSince }],
   });
   const p = odd.byPath.get(ref)!, area = p.inArea, read = new Set([ref]);
-  const all = { new: newListHtml(odd, read), areas: areaListHtml(odd, area), hits: hitsHtml({ areas: [area], pages: [p] }, false, read), said: "", numbers: numbersHtml([area], false) + numbersHtml([area], true), where: whereHtml(area, p.inPlace, true) + whereHtml(area, p.inPlace, false), page: pageCardHtml(odd, p, read), area: areaCardHtml(odd, area, read, true), late: lateHtml({ path: ref, first: bad, picture: { src: `a"<`, id: `b"<`, second: `7"<` as unknown as number } }) };
+  const all = { new: newListHtml(odd, read), areas: areaListHtml(odd, area), hits: hitsHtml({ areas: [area], pages: [p] }, false, read), said: "", numbers: numbersHtml([area], new Set()) + numbersHtml([{ ...area, short: undefined }], new Set([area.name])), where: whereHtml(area, p.inPlace, true) + whereHtml(area, p.inPlace, false), page: pageCardHtml(odd, p, read), area: areaCardHtml(odd, area, read, true), late: lateHtml({ path: ref, first: bad, picture: { src: `a"<`, id: `b"<`, second: `7"<` as unknown as number } }) };
   for (const [name, html] of Object.entries(all)) {
     // No element or attribute but those the page writes itself.
     expect({ name, bad: html.match(/<img src=x|onerror=1>[^&]|<i>|"<|'&(?!amp;|#|quot;)/g) }).toEqual({ name, bad: null });

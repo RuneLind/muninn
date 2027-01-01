@@ -5,8 +5,8 @@
  */
 import type { Key } from "./map-focus.ts";
 import type { MapModel } from "./map-model.ts";
-import { areaAim, foundIn, pageOf, START, type Aim, type MapState } from "./map-state.ts";
-import { boxOfSpots, pathKey } from "./map-model.ts";
+import { areaAim, foundIn, hitsAim, pageOf, START, type Aim, type MapState } from "./map-state.ts";
+import { pathKey } from "./map-model.ts";
 import { UNIT } from "./map-view.ts";
 
 /** How far each list and the card are scrolled, by name. */
@@ -14,6 +14,7 @@ export type Scrolls = Record<string, number>;
 
 /** What a step remembers beside its address. */
 export interface Kept {
+  hits: boolean;
   lists: boolean;
   all: boolean;
   fold: boolean;
@@ -24,7 +25,7 @@ export interface Kept {
   scrolls: Scrolls;
 }
 
-export const keptOf = ({ lists, all, fold, from }: MapState, focus: Key | null, keys: boolean, scrolls: Scrolls): Kept => ({ lists, all, fold, from, focus, keys, scrolls });
+export const keptOf = ({ hits, lists, all, fold, from }: MapState, focus: Key | null, keys: boolean, scrolls: Scrolls): Kept => ({ hits, lists, all, fold, from, focus, keys, scrolls });
 
 export function writeAddress(s: MapState): string {
   const q = new URLSearchParams(), find = s.find.trim() ? s.find : "";
@@ -55,6 +56,7 @@ export function readAddress(map: MapModel, hash: string, kept: Partial<Kept> | n
     find: q.get("find") ?? "",
     list: q.get("list") === "areas" ? "areas" : "new",
     at: at ?? "whole",
+    hits: kept?.hits === true,
     lists: kept?.lists === true,
     all: kept?.all === true,
     fold: kept?.fold === true && area !== undefined,
@@ -64,6 +66,6 @@ export function readAddress(map: MapModel, hash: string, kept: Partial<Kept> | n
   if (at) return { state, aim: null };
   if (page) return { state, aim: { to: "page", page: pageOf(map, state)!, near: true } };
   if (area) return { state, aim: areaAim(area) };
-  const hits = foundIn(map, state)?.pages;
-  return { state, aim: hits?.length ? { to: "box", box: boxOfSpots(hits.map((p) => p.at)), most: 3.4, room: 0.03 } : null };
+  const aim = hitsAim(foundIn(map, state));
+  return { state: { ...state, hits: aim !== null }, aim };
 }

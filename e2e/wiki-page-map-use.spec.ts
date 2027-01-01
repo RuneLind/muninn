@@ -207,20 +207,30 @@ test.describe("every control", () => {
     }
   });
 
-  for (const [width, height] of [[375, 600], [390, 844], [844, 390], [1000, 700], [1440, 900]] as const) test(`no name is under the list of numbers, and each number on the map is in it, at ${width} × ${height}`, async ({ page }) => {
+  for (const [width, height] of [[320, 480], [375, 600], [390, 844], [844, 390], [1000, 700], [1440, 900]] as const) test(`no name is under the list of numbers, and each number on the map is in it with its whole name, at ${width} × ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
+    // Without the short names some are too long for one line. Longer still they are numbers on a wide map too, and some are cut at 320 px, which a title makes up for.
+    await page.route("**/api/wiki/page-map?*", async (r) => {
+      const res = await r.fetch(), answer = await res.json();
+      for (const a of answer.areas) {
+        delete a.short;
+        if (width > 1000 || width < 350) a.name += " beside the bay and the old mill";
+      }
+      await r.fulfill({ response: res, json: answer });
+    });
     await open(page);
     const wrong = () => page.evaluate(() => {
       const m = window.__pageMap!, c = document.getElementById("mapCanvas")!.getBoundingClientRect(), list = document.getElementById("mapNumbers")!, l = list.getBoundingClientRect(), names = m.names();
       const cut = [...list.querySelectorAll<HTMLElement>("button")].filter((b) => { const r = b.getBoundingClientRect(); return r.bottom > l.bottom + 1 || r.right > l.right + 1 || !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
       const under = l.width ? names.filter((n) => c.left + n.box[0] < l.right && c.left + n.box[2] > l.left && c.top + n.box[1] < l.bottom && c.top + n.box[3] > l.top).map((n) => n.key) : [];
       const listed = new Set([...list.querySelectorAll<HTMLElement>("[data-area]")].filter((b) => b.checkVisibility()).map((b) => b.dataset.area)), unsaid = names.filter((n) => n.number !== undefined && "area" in n.of && !listed.has(n.of.area.id)).map((n) => n.key);
-      return { cut: cut.length, under, unsaid };
+      const ended = [...list.querySelectorAll<HTMLElement>("button")].filter((b) => b.checkVisibility() && b.title !== b.innerText.replace(/^\d+\s*/, "")).map((b) => b.querySelector("span")!).filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+      return { cut: cut.length, under, unsaid, ended };
     });
     for (const zoom of [0, 0.5, 0.8, 1.2, 1.9]) {
       if (zoom) await standAt(page, HUB, zoom);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      expect({ zoom, ...(await wrong()) }).toEqual({ zoom, cut: 0, under: [], unsaid: [] });
+      expect({ zoom, ...(await wrong()) }).toEqual({ zoom, cut: 0, under: [], unsaid: [], ended: [] });
     }
   });
 
@@ -999,6 +1009,49 @@ test("what one has read says so in an open card too, at once and when the browse
   }, two);
   await expect(row(two)).toHaveText("read");
   await expect(card(page).locator(".pm-all .pm-read")).toHaveCount(2);
+});
+
+test("a small upright window has the search over the map and the card under it, and the map between them", async ({ page }) => {
+  for (const [width, height] of [[320, 480], [390, 510]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("about:blank");
+    await open(page);
+    const box = async (of: string) => (await page.locator(of).boundingBox())!, whole = await zoomOf(page);
+    expect((await box("#mapFind")).width).toBeGreaterThan(width / 2);
+    await page.locator("#mapFind").fill("lantern");
+    await expect(page.locator("#mapHits button").first()).toBeInViewport();
+    // The map waits a little for more letters before it goes to the hits.
+    await expect.poll(() => zoomOf(page)).not.toBe(whole);
+    await still(page);
+    const all = await page.evaluate(() => { const m = window.__pageMap!; return [...document.querySelectorAll<HTMLElement>("#mapHits [data-page]")].map((b) => m.map.byPath.get(b.dataset.page!)!.at); }), side = await box("#mapSide");
+    for (const at of all) expect((await spotAt(page, at)).y).toBeGreaterThan(side.y + side.height);
+    await page.locator("#mapHits [data-page]").first().click();
+    await still(page);
+    const [search, one, go, canvas] = [await box("#mapSide"), await box("#mapCard"), await box(".pm-go"), await box("#mapCanvas")];
+    expect({ width, wide: one.width > width * 0.9, third: one.y - search.y - search.height > canvas.height * 0.3, whole: go.y + go.height <= one.y + one.height }).toEqual({ width, wide: true, third: true, whole: true });
+    // On one line.
+    expect(await page.locator(".pm-go").evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; })).toBe(1);
+    await expect(page.locator("#mapHitsSaid")).toContainText("pages");
+  }
+});
+
+test("a phone that is turned with a search open has the hits in the middle of what is free", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await open(page);
+  await page.locator("#mapFind").fill("lantern");
+  await still(page);
+  const off = async () => {
+    const r = await page.evaluate(() => { const m = window.__pageMap!, f = m.room(), c = document.getElementById("mapCanvas")!.getBoundingClientRect(); return { x: c.left + (f.left + f.w - f.right) / 2, y: c.top + (f.top + f.h - f.bottom) / 2, at: [...document.querySelectorAll<HTMLElement>("#mapHits [data-page]")].map((b) => m.map.byPath.get(b.dataset.page!)!.at) }; });
+    const spots = await Promise.all(r.at.map((at) => spotAt(page, at))), middle = (of: number[]) => (Math.min(...of) + Math.max(...of)) / 2;
+    return Math.hypot(middle(spots.map((s) => s.x)) - r.x, middle(spots.map((s) => s.y)) - r.y);
+  };
+  // The map waits a little for more letters.
+  await expect.poll(off).toBeLessThan(10);
+  for (const [width, height] of [[390, 844], [844, 390]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(off).toBeLessThan(10);
+    await still(page);
+  }
 });
 
 test("a phone that is turned with the lists open has them closed, and an open page stays in sight", async ({ page }) => {

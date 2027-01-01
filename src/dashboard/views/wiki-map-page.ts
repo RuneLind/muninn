@@ -151,12 +151,9 @@ const STYLES = `
 
     .pm-where { padding: 5px 12px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
     .pm-numbers { display: grid; padding: 3px 4px; }
-    .pm-numbers button { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 5px; font: inherit; font-size: 12px; line-height: 1.2; text-align: left; color: var(--text-secondary); background: none; border: 0; cursor: pointer; }
+    .pm-numbers button { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 5px; font: inherit; line-height: 1.15; text-align: left; color: var(--text-secondary); background: none; border: 0; cursor: pointer; }
     .pm-numbers button:hover { color: var(--text-primary); }
-    .pm-numbers span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: break-word; }
-    .pm[data-layout="low"] .pm-numbers button { font-size: 11.5px; line-height: 1.15; }
-    .pm:not([data-coarse]) .pm-numbers span { -webkit-line-clamp: 2; }
-    .pm:is([data-layout="wide"], [data-layout="below"]):not([data-coarse]) .pm-numbers span { -webkit-line-clamp: 1; }
+    .pm-numbers span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--pm-lines); overflow-wrap: break-word; }
     .pm-zoom { position: absolute; display: flex; gap: 6px; }
     .pm-zoom .pm-btn:not(:last-child) { padding: 0; font-size: 16px; }
 
@@ -201,6 +198,8 @@ const STYLES = `
     .pm[data-folded] .pm-zoom .pm-btn { min-width: 44px; }
     .pm[data-layout="phone"] .pm-side:not(.pm-open) .pm-list { max-height: 30dvh; }
     .pm[data-layout="phone"] .pm-card img { aspect-ratio: 16 / 7; }
+    /* So low that the line about the hits would take the map's room over the card: it is still there to be read aloud. */
+    .pm[data-layout="phone"][data-short]:has(.pm-card:not([hidden])) #mapHitsSaid { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
     .pm[data-layout="low"] .pm-card { z-index: 1; }
     .pm[data-layout="low"] :is(.pm-row input, #mapLists) { padding: 0 9px; }
     /* So low that the lists have no room of their own: then the panel scrolls whole. */

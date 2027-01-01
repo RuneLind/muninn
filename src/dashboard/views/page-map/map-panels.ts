@@ -2,7 +2,7 @@
 import { FIND_INPUT_ID, NAV_FIND_ID } from "../components/wiki-find-view.ts";
 import type { Scrolls } from "./map-address.ts";
 import { focusAfter, type FocusAsked, type Key } from "./map-focus.ts";
-import { numbersRoom, type Layout, type NumbersRoom } from "./map-layout.ts";
+import { numbersFont, numbersGrid, type Layout, type NumbersRoom } from "./map-layout.ts";
 import type { Late } from "./map-late.ts";
 import * as html from "./map-lists.ts";
 import { pathKey, type Box, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
@@ -17,7 +17,8 @@ export interface Panels {
   late(what: Late): void;
   /** A picture has come, or is not there. */
   picture(img: Element, came: boolean): void;
-  numbers(areas: readonly MapArea[], room: NumbersRoom | null, hidden: boolean): void;
+  /** `measure`: how wide a text is in the list's letters, of a size in pixels. */
+  numbers(areas: readonly MapArea[], room: NumbersRoom | null, hidden: boolean, measure: (size: number, text: string) => number): void;
   where(at: MapPage | null): void;
   /** What lies over the map, in the drawing's pixels. */
   covered(): Box[];
@@ -156,13 +157,13 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       if (!came) img.remove();
       scrolls.settle();
     },
-    numbers(areas, room, hidden) {
-      const had = this.focused();
-      put(numbers, html.numbersHtml(areas, room?.columns !== undefined && laid!.folded));
+    numbers(areas, room, hidden, measure) {
+      const had = this.focused(), size = numbersFont(laid!), grid = room && numbersGrid(room, areas.map(html.numberName), (text) => measure(size, text));
+      put(numbers, html.numbersHtml(areas, grid?.cut ?? new Set()));
       numbers.hidden = hidden || !areas.length || !room;
-      if (room) place(numbers, {
-        left: room.box[0], bottom: laid!.rest.h - room.box[3], "max-width": room.box[2] - room.box[0],
-        "grid-template-columns": `repeat(${Math.max(1, Math.min(room.columns, areas.length))}, minmax(0, ${Math.floor((room.box[2] - room.box[0] - 10) / room.columns)}px))`, "grid-auto-rows": room.cell,
+      if (room && grid) place(numbers, {
+        left: room.box[0], bottom: laid!.rest.h - room.box[3], "max-width": room.box[2] - room.box[0], "font-size": size, "--pm-lines": String(room.lines),
+        "grid-template-columns": `repeat(${grid.columns}, minmax(0, ${grid.width}px))`, "grid-auto-rows": room.cell,
       });
       if (had?.startsWith("numbers:")) this.focus({ had, go: null, back: null });
     },

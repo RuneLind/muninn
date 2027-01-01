@@ -19,6 +19,8 @@ export interface MapState {
   find: string;
   list: "new" | "areas";
   at: Place;
+  /** The map went to what the search found, and nobody has moved it since: then it goes there again in a window of another size. */
+  hits: boolean;
   /** The lists behind «Lists» are open. Only on a phone. */
   lists: boolean;
   /** All hits are shown, and all pages of the open area. */
@@ -29,7 +31,7 @@ export interface MapState {
   /** The link one came by asked for something that is no longer on the map. */
   lost: "page" | "area" | null;
 }
-export const START: MapState = { open: null, find: "", list: "new", at: "whole", lists: false, all: false, fold: false, from: null, lost: null };
+export const START: MapState = { open: null, find: "", list: "new", at: "whole", hits: false, lists: false, all: false, fold: false, from: null, lost: null };
 
 /** Where the map should go. What it means on the screen depends on the room that is left (`map-camera.ts`). */
 export type Aim =
@@ -53,8 +55,10 @@ export type MapEvent =
   | { do: "all" }
   | { do: "fold"; open: boolean }
   | { do: "whole" }
-  /** Moved by hand: dragged, zoomed, or stopped on its way. */
-  | { do: "stands"; at: Place }
+  /** To what the search found. */
+  | { do: "hits" }
+  /** Where the map stands now. `hand`: dragged or zoomed there. */
+  | { do: "stands"; at: Place; hand?: boolean }
   | { do: "size" };
 
 export interface Outcome {
@@ -62,8 +66,8 @@ export interface Outcome {
   /** Back takes it away. */
   step: boolean;
   aim: Aim | null;
-  /** The map goes there when the typing rests. */
-  later: Aim | null;
+  /** The map has to go to the hits (`hits`), when the typing and the hand rest. */
+  later: boolean;
   /** The focus goes here (`go`), or here when what had it is gone (`back`). */
   go: Key | null;
   back: Key | null;
@@ -86,7 +90,8 @@ export const cardShown = (s: MapState, folded: boolean): boolean => s.open !== n
 
 const PLACE_PAD = 0.02;
 export const areaAim = (area: MapArea): Aim => ({ to: "box", box: area.reach, most: 3, room: PLACE_PAD });
-const hitsAim = (f: Found | null): Aim | null => {
+/** Where the hits are: the pages, or the areas when only they have the words. */
+export const hitsAim = (f: Found | null): Aim | null => {
   const spots = [...(f?.pages.map((p) => p.at) ?? []), ...(f?.pages.length ? [] : (f?.areas.map((a) => a.at) ?? []))];
   return spots.length ? { to: "box", box: boxOfSpots(spots), most: 3.4, room: 0.03 } : null;
 };
@@ -101,14 +106,14 @@ export function same(a: MapState, b: MapState): boolean {
 /** `folded`: the lists are behind a button (`Layout.folded`). An event that means nothing here gives the same state. */
 export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent): Outcome {
   const s: MapState = was.lost && e.do !== "stands" && e.do !== "size" ? { ...was, lost: null } : was;
-  const out = (state: Partial<MapState>, more: Partial<Outcome> = {}): Outcome => ({ state: { ...s, ...state }, step: false, aim: null, later: null, go: null, back: null, ...more });
+  const out = (state: Partial<MapState>, more: Partial<Outcome> = {}): Outcome => ({ state: { ...s, ...state }, step: false, aim: null, later: false, go: null, back: null, ...more });
   // A page opened from the card keeps what opened the card first: that is still there when it closes.
   const opener = (from: Key) => (from.startsWith("card") && s.open ? s.from : from);
   switch (e.do) {
     case "page": {
       const page = map.byPath.get(pathKey(e.path));
       if (!page) return out({});
-      return out({ open: { page: page.path }, lists: false, fold: false, from: opener(e.from) }, { step: true, aim: { to: "page", page, near: e.near === true }, go: e.quiet ? null : "card" });
+      return out({ open: { page: page.path }, hits: false, lists: false, fold: false, from: opener(e.from) }, { step: true, aim: { to: "page", page, near: e.near === true }, go: e.quiet ? null : "card" });
     }
     case "area": {
       const area = map.areas.find((a) => a.id === e.id);
@@ -116,14 +121,14 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
       // Its own row and number are switches.
       if (areaOf(map, s) === area && !listsShown(s, folded) && /^(areas|numbers):/.test(e.from)) return next(map, folded, s, { do: "close" });
       // The search greys out the area's other pages, so it gives way.
-      return out({ open: { area: area.id }, lists: false, fold: false, find: "", all: false, from: opener(e.from) }, { step: true, aim: areaAim(area), go: e.quiet ? null : "card" });
+      return out({ open: { area: area.id }, hits: false, lists: false, fold: false, find: "", all: false, from: opener(e.from) }, { step: true, aim: areaAim(area), go: e.quiet ? null : "card" });
     }
     case "place": {
       const place = map.places.find((p) => p.id === e.id);
-      return place ? out({}, { step: true, aim: { to: "box", box: boxOfSpots(place.pages.map((p) => p.at)), most: 4, room: PLACE_PAD } }) : out({});
+      return place ? out({ hits: false }, { step: true, aim: { to: "box", box: boxOfSpots(place.pages.map((p) => p.at)), most: 4, room: PLACE_PAD } }) : out({});
     }
     case "nearer":
-      return out({}, { step: true, aim: { to: "spot", spot: e.spot, at: e.at, factor: 2.6 } });
+      return out({ hits: false }, { step: true, aim: { to: "spot", spot: e.spot, at: e.at, factor: 2.6 } });
     case "close":
       return s.open ? out({ open: null, fold: false, from: null }, { step: true, back: s.from }) : out({});
     case "escape":
@@ -131,15 +136,15 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
       if (has(s.find)) return next(map, folded, s, { do: "type", text: "" });
       return listsShown(s, folded) ? next(map, folded, s, { do: "lists" }) : out({});
     case "type": {
-      if (!has(e.text)) return out({ find: "", all: false }, { step: has(s.find), back: "box" });
+      if (!has(e.text)) return out({ find: "", hits: false, all: false }, { step: has(s.find), back: "box" });
       // The first letters are a step, and the rest of the word goes with them.
       const step = !has(s.find) || s.open !== null || listsShown(s, folded);
-      return out({ find: e.text, open: null, from: null, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find: e.text })) });
+      return out({ find: e.text, open: null, from: null, hits: false, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find: e.text })) !== null });
     }
     case "lists":
       if (!folded) return out({});
       // The lists take the place of what was found.
-      return s.lists ? out({ lists: false }, { step: true, back: "lists" }) : out({ lists: true, find: "", all: false }, { step: true, back: "lists" });
+      return s.lists ? out({ lists: false }, { step: true, back: "lists" }) : out({ lists: true, find: "", hits: false, all: false }, { step: true, back: "lists" });
     case "list":
       return out({ list: e.list });
     case "all": {
@@ -149,10 +154,12 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
     case "fold":
       return out({ fold: areaOf(map, s) !== null && e.open });
     case "whole":
-      return out({}, { step: true, aim: { to: "whole" } });
+      return out({ hits: false }, { step: true, aim: { to: "whole" } });
+    case "hits":
+      return out({ hits: true }, { aim: hitsAim(foundIn(map, s)) });
     case "stands":
-      return out({ at: e.at });
+      return out({ at: e.at, hits: s.hits && !e.hand });
     case "size":
-      return out({ lists: folded && s.lists });
+      return out({ lists: folded && s.lists }, { later: s.hits });
   }
 }

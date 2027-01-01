@@ -1,8 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { HUB, LONE, TWINS } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { mapModel } from "./map-model.ts";
-import { layoutOf, numbersRoom, roomOf } from "./map-layout.ts";
+import { layoutOf, numbersGrid, numbersRoom, roomOf } from "./map-layout.ts";
 import { between, fit, hold, limitsOf, limitZoom, middleOf, nearest, neighbours, project, radiusOf, restingFrame, settled, tapped, UNIT, viewWith, wholeMap, zoomAt } from "./map-view.ts";
 
 const map = mapModel(await harbourAnswer());
@@ -77,6 +77,53 @@ test("the card, the search and the numbers have room of their own at each size",
   expect(SIZES.map(([w, h]) => layoutOf(w, h).name)).toEqual(["wide", "below", "below", "phone", "phone", "low", "low", "low", "low"]);
   // The wider of the low windows has room for three names beside each other.
   expect(([[844, 341], [667, 326]] as const).map(([w, h]) => numbersRoom(layoutOf(w, h, true), { card: false, searching: false })!.columns)).toEqual([3, 2]);
+});
+
+test("a small upright window has the upright phone's layout: the search over the map, the card under it, and a third of the height between them", () => {
+  for (const [w, h] of [[320, 431], [390, 461], [390, 470], [360, 400], [560, 470]] as const) for (const coarse of [false, true]) {
+    const l = layoutOf(w, h, coarse), searching = { card: false, searching: true, sideHigh: l.side.high }, found = roomOf(l, searching), rest = l.rest;
+    expect({ w, h, name: l.name, search: l.side.w, card: l.card.w }).toEqual({ w, h, name: "phone", search: w - 16, card: w - 16 });
+    expect(l.card.top - 72).toBeGreaterThanOrEqual(h / 3 - 1);
+    // «Open in the wiki» is in sight under a name of two lines.
+    expect(l.card.high).toBeGreaterThan(180);
+    // The hits end over the part of the map that is left for them, and that is not a strip.
+    expect(l.side.top + l.side.high).toBeLessThanOrEqual(found.top);
+    expect(found.h - found.top - found.bottom).toBeGreaterThan(h / 4);
+    expect(numbersRoom(l, searching)).toBeNull();
+    // Over the zoom buttons.
+    expect(found.bottom).toBeGreaterThanOrEqual(8 + 44);
+    expect(rest.h - rest.top - rest.bottom).toBeGreaterThan(h / 3);
+  }
+  // Low and wide, as a phone on its side.
+  for (const [w, h] of [[844, 341], [667, 326], [640, 350], [600, 431], [568, 270], [900, 470]] as const) expect({ w, h, name: layoutOf(w, h).name }).toEqual({ w, h, name: "low" });
+});
+
+describe("the list of numbers", () => {
+  const letters = (text: string) => text.length * 6.5, at = (w: number, h: number, coarse = false) => numbersRoom(layoutOf(w, h, coarse), { card: false, searching: false })!;
+  const long = "The weather over the outer islands", names = (n: number) => Array.from({ length: n }, (_, i) => `Boats and ferries ${i}`);
+  test("has room for two lines of a name in each row, and a finger's row for three", () => {
+    for (const [w, h] of SIZES) for (const coarse of [false, true]) expect(at(w, h, coarse).lines).toBe(coarse ? 3 : 2);
+    // And with a mouse the map is as large as when it had room for one.
+    expect(layoutOf(1440, 851).rest.bottom).toBe(84);
+  });
+  test("has fewer columns when a name is long, but never more rows than there is room for", () => {
+    const room = at(1440, 851);
+    expect(numbersGrid(room, names(5), letters)).toMatchObject({ columns: 5, cut: new Set() });
+    expect(numbersGrid(room, [...names(4), long], letters)).toMatchObject({ columns: 5, cut: new Set() });
+    const longer = `${long} and the far skerries`, some = numbersGrid(room, [...names(4), longer], letters);
+    expect([some.columns, some.cut.size]).toEqual([3, 0]);
+    expect(some.width * some.columns).toBeLessThanOrEqual(room.box[2] - room.box[0] - 10);
+    // Ten names need all five columns, and then it is said which is cut.
+    expect(numbersGrid(room, [...names(9), longer], letters)).toMatchObject({ columns: 5, cut: new Set([longer]) });
+    // A word is not broken where fewer columns would hold it.
+    expect(numbersGrid(at(320, 431, true), ["Kjøkkengårdsvekst", ...names(2)], letters)).toMatchObject({ columns: 2, cut: new Set() });
+    for (const [w, h] of SIZES) for (let n = 1; n <= 12; n++) {
+      const room = at(w, h, true), { columns } = numbersGrid(room, Array.from({ length: n }, (_, i) => `${long} ${i}`), letters);
+      if (n <= room.columns * room.rows) expect({ w, h, n, rows: Math.ceil(n / columns) <= room.rows, columns: columns <= room.columns }).toEqual({ w, h, n, rows: true, columns: true });
+    }
+    // One name has the width of its column and no more.
+    expect(numbersGrid(room, names(1), letters)).toMatchObject({ columns: 1, width: Math.floor((room.box[2] - room.box[0] - 10) / 5) });
+  });
 });
 
 test("a tap six pixels beside a lone page opens it", () => {

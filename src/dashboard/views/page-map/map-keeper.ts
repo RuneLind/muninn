@@ -75,14 +75,14 @@ export interface Keeper {
 export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): Keeper {
   const camera = createCamera(map.reach, first);
   let layout = first, state = START;
-  /** The flight to the hits, which any other thing one does takes away. */
-  let later: { aim: Aim; due: number } | null = null;
+  /** When the map goes to the hits, which any other thing one does takes away. */
+  let later: number | null = null;
   let write: number | null = null;
   /** What the history has not got yet, the oldest first: most often nothing. */
   let unsent: Write[] = [];
 
   const room = () => roomOf(layout, { card: cardShown(state, layout.folded), searching: foundIn(map, state) !== null, sideHigh: ports.sideHigh() });
-  const stands = () => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place() }).state);
+  const stands = (hand = false) => void (state = next(map, layout.folded, state, { do: "stands", at: camera.place(), hand }).state);
   const kept = () => keptOf(state, ports.focused(), ports.keys(), ports.scrolls());
   const written = (step: boolean): Write => ({ step, address: writeAddress(state), kept: kept() });
   const send = (one: Write) => {
@@ -103,7 +103,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
   const rests = () => (write = ports.now() + ADDRESS_RESTS_MS);
   const moved = () => {
     later = null;
-    stands();
+    stands(true);
     rests();
   };
   const go = (aim: Aim) => {
@@ -147,7 +147,7 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
         send(before);
         send(written(true));
       } else rests();
-      if (o.later) later = { aim: o.later, due: ports.now() + TYPING_RESTS_MS };
+      if (o.later) later = ports.now() + TYPING_RESTS_MS;
     },
     press() {
       camera.press(ports.now());
@@ -185,7 +185,9 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       const page = pageOf(map, state), seen = page !== null && cardShown(state, layout.folded) && camera.sees(page.at, room());
       const had = ports.focused();
       layout = l;
-      state = next(map, l.folded, state, { do: "size" }).state;
+      const o = next(map, l.folded, state, { do: "size" });
+      state = o.state;
+      if (o.later) later = ports.now();
       camera.size(l);
       stands();
       ports.show();
@@ -194,10 +196,11 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       ports.focus({ had, go: null, back: null });
     },
     tick(now) {
-      if (later && now >= later.due && !camera.held()) {
-        const { aim } = later;
+      if (later !== null && now >= later && !camera.held()) {
         later = null;
-        go(aim);
+        const o = next(map, layout.folded, state, { do: "hits" });
+        state = o.state;
+        if (o.aim) go(o.aim);
         rests();
       }
       const { at } = state;

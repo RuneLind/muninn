@@ -67,9 +67,11 @@ export function hitsText({ areas, pages }: Found): string {
   return `${named ? `${named} and ` : ""}${pagesText(pages.length)}${where}`;
 }
 
-/** What the numbers on the map are. `narrow`: the short names, where there are such. */
-export const numbersHtml = (some: readonly MapArea[], narrow: boolean): string =>
-  [...some].sort((a, b) => a.number - b.number).map((a) => `<button type="button" data-area="${escAttr(a.id)}" data-key="${escAttr(`numbers:${a.id}`)}">${mark(a)}<span>${escHtml((narrow && a.short) || a.name)}</span></button>`).join("");
+/** An area's name in the list of numbers: the short one, where there is such. */
+export const numberName = (a: MapArea): string => a.short || a.name;
+/** What the numbers on the map are. A name that is short, or in `cut`, has the whole one as its title. */
+export const numbersHtml = (some: readonly MapArea[], cut: ReadonlySet<string>): string =>
+  [...some].sort((a, b) => a.number - b.number).map((a) => `<button type="button" data-area="${escAttr(a.id)}" data-key="${escAttr(`numbers:${a.id}`)}"${numberName(a) !== a.name || cut.has(numberName(a)) ? ` title="${escAttr(a.name)}"` : ""}>${mark(a)}<span>${escHtml(numberName(a))}</span></button>`).join("");
 
 /** A page fits in its area more surely than in the smaller place, so that is only «near». */
 export function whereHtml(area: MapArea, place: { name: string } | null, asButton: boolean): string {
