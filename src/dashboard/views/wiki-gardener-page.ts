@@ -474,6 +474,7 @@ export async function renderWikiGardenerPage(opts?: {
       background: none; border: 1px solid var(--border-secondary); border-radius: 6px;
       color: var(--text-muted); font-size: 11.5px; font-family: inherit; padding: 4px 10px; cursor: pointer;
     }
+    .gard-more { display: block; margin: 16px auto 0; padding: 8px 16px; font-size: 13px; }
     .lint-refresh:hover { color: var(--text-primary); border-color: var(--accent); }
     .lint-propose-note { font-size: 11.5px; color: var(--text-muted); }
     .lint-group {

@@ -450,7 +450,7 @@ export async function renderResearchPage(): Promise<string> {
         try { selectedBot = localStorage.getItem('muninn-selected-bot') || ''; } catch {}
         // The selection is shared across pages, so it may point at a bot that
         // no longer exists (deleted folder / renamed). Drop it so the
-        // default-to-first below picks a real one.
+        // default below picks a real one.
         if (selectedBot && !bots.some(function(b) { return b.name === selectedBot; })) selectedBot = '';
 
         var container = document.getElementById('botSelector');
@@ -459,7 +459,7 @@ export async function renderResearchPage(): Promise<string> {
         }).join('');
 
         if (!selectedBot && bots.length > 0) {
-          selectedBot = bots[0].name;
+          selectedBot = data.firstBot || bots[0].name;
           var first = container.querySelector('[data-bot="' + selectedBot + '"]');
           if (first) first.classList.add('active');
         }

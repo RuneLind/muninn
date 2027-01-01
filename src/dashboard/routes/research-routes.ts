@@ -3,7 +3,7 @@ import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { loggedError, loggedText } from "../../observability/logged-error.ts";
 import { renderResearchPage } from "../views/research-page.ts";
-import { discoverAllBots, resolveResearchBot, DEFAULT_VARIANT_ID, DEFAULT_VARIANT_LABEL } from "../../bots/config.ts";
+import { discoverAllBots, findSummarizerBot, resolveResearchBot, DEFAULT_VARIANT_ID, DEFAULT_VARIANT_LABEL } from "../../bots/config.ts";
 import { streamResearchSSE } from "./research-sse.ts";
 import { jiraAnalysisPrompt, jiraAnalysisTurnText } from "../../jira/analysis-prompt.ts";
 import { resolveProfile } from "../../research/corpus.ts";
@@ -86,8 +86,9 @@ export function registerResearchRoutes(
   // Research: list available bots. Every connector can synthesize now (synthesis
   // routes through executeOneShot), so all discovered bots are pickable.
   app.get("/api/research/bots", (c) => {
-    const bots = discoverAllBots().map((b) => ({ name: b.name }));
-    return c.json({ bots });
+    const bots = discoverAllBots();
+    // `firstBot`: the one a browser with none remembered opens on, the same as /chat.
+    return c.json({ bots: bots.map((b) => ({ name: b.name })), firstBot: findSummarizerBot(bots).bot?.name ?? null });
   });
 
   // Research Q&A (Claude Learning Center, Research layer): retrieve across the

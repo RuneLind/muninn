@@ -53,14 +53,15 @@ const never = () => new Promise<Response>(() => {});
 async function start(limitMs = 4000, slowStartMs = 60_000) {
   const waits: number[] = [];
   const reasons: string[] = [];
+  const off: string[] = [];
   const started = startSlackApp(
     {} as Config,
     { name: "tidebot", dir: "/tmp/tidebot", slackBotToken: "xoxb-invented", slackAppToken: "xapp-invented" } as unknown as BotConfig,
-    (reason) => reasons.push(reason),
+    (reason, turnedOff) => { reasons.push(reason); if (turnedOff) off.push(reason); },
     { slackApiUrl: `http://127.0.0.1:${slack.port}/api/`, sleep: async (ms) => { waits.push(ms); }, askLimitMs: 200, slowStartMs },
   );
   app = await Promise.race([started, Bun.sleep(limitMs).then(() => { throw new Error(`still trying: ${reasons.join(" | ")}`); })]);
-  return { waits, reasons };
+  return { waits, reasons, off };
 }
 
 test("the start asks who the bot is and for a socket, each with its own token, before Bolt opens one", async () => {
@@ -72,7 +73,7 @@ test("the start asks who the bot is and for a socket, each with its own token, b
   const { authorize } = app as unknown as { authorize: (source: object) => Promise<object> };
   expect(await authorize({ isEnterpriseInstall: false })).toMatchObject({ botId: "B1", botUserId: "U1" });
   await Bun.sleep(400); // past the time a slow start is told at
-  expect(told).toEqual({ waits: [], reasons: [] });
+  expect(told).toEqual({ waits: [], reasons: [], off: [] });
 });
 
 const failures: [string, Answer, string][] = [
@@ -112,8 +113,10 @@ test("Slack's own waiting time is kept when it is longer", async () => {
 test("each reason is told once, also when two take turns, and the waits grow to 5 minutes", async () => {
   const turns = Array.from({ length: 11 }, (_, i) => no(i % 2 ? "token_revoked" : "account_inactive"));
   answers[WHO] = [...turns, who];
-  const { waits, reasons } = await start();
+  const { waits, reasons, off } = await start();
   expect(reasons).toHaveLength(2);
+  // Only the account that is turned off is no fault of muninn's.
+  expect(off).toEqual(["An API error occurred: account_inactive"]);
   expect(waits.map((ms) => ms / 1000)).toEqual([1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
 });
 
@@ -141,7 +144,7 @@ test("a socket that says hello late is told as not connected, gets no second app
   await Bun.sleep(800);
   expect(asked).toEqual([WHO, OPEN, OPEN]);
   sayHello!();
-  expect(await starting).toEqual({ waits: [], reasons: [SLOW] });
+  expect(await starting).toEqual({ waits: [], reasons: [SLOW], off: [] });
   expect(asked).toEqual([WHO, OPEN, OPEN]);
 });
 

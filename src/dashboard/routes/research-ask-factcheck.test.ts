@@ -6,10 +6,14 @@
  */
 
 import { test, expect, describe } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import { registerResearchRoutes, type ResearchRouteDeps } from "./research-routes.ts";
 import type { ResearchSseOptions } from "./research-sse.ts";
 import type { SummaryFactcheck } from "../../db/summary-factchecks.ts";
+import { testTempDirSync } from "../../test/temp-dir.ts";
 import { ASK_FACTCHECK_RIDER_MAX } from "../../summaries/factcheck-rider.ts";
 
 const config = { knowledgeApiUrl: "http://127.0.0.1:1" } as never;
@@ -108,4 +112,25 @@ describe("GET /api/research/ask — factcheck", () => {
       expect("factcheckNote" in seen.opts[0]!).toBe(false);
     }
   });
+});
+
+test("GET /api/research/bots names SUMMARIZER_BOT as the first bot, whatever order the folders come in", async () => {
+  const root = testTempDirSync(join(tmpdir(), "research-bots-"));
+  for (const name of ["aa", "mm", "zz"]) {
+    mkdirSync(join(root, name));
+    writeFileSync(join(root, name, "CLAUDE.md"), `# ${name}\n`);
+  }
+  const prev = { MUNINN_BOTS_DIR: process.env.MUNINN_BOTS_DIR, SUMMARIZER_BOT: process.env.SUMMARIZER_BOT };
+  try {
+    process.env.MUNINN_BOTS_DIR = root;
+    const app = new Hono();
+    registerResearchRoutes(app, config);
+    for (const name of ["aa", "zz"]) {
+      process.env.SUMMARIZER_BOT = name;
+      const body = (await (await app.request("/api/research/bots")).json()) as { bots: { name: string }[]; firstBot: string };
+      expect([body.firstBot, body.bots.map((b) => b.name).sort()]).toEqual([name, ["aa", "mm", "zz"]]);
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prev)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
 });

@@ -339,6 +339,19 @@ function factcheckNoteHtml(p: ProposalView): string {
 /** The section chip: "" for every section, else one section's drafts only. */
 let sectionFilter: BatchSection | "" = "";
 
+/** How many settled cards the list draws, and what «Show more» adds: with all
+ *  1,604 the page was 301,844 px tall (30 Dec 2026). */
+const HISTORY_STEP = 50;
+let historyShown = HISTORY_STEP;
+/** Rows settled from this page, by id: they stay in sight however old they are. */
+const settledHere = new Set<string>();
+
+/** Is this card history? Not while a row waits, was settled here or has a note. */
+function isHistory(rows: readonly ProposalView[]): boolean {
+  const note = rows[0]?.groupKey ? groupOutcomes.has(rows[0].groupKey) : rows.some((r) => cardNotes.has(r.id));
+  return !note && !rows.some((r) => isLiveGroupStatus(r.status) || settledHere.has(r.id));
+}
+
 function shownProposals(): ProposalView[] {
   return allProposals.filter(
     (p) =>
@@ -421,16 +434,18 @@ function render(): void {
   // never decide which rows a card holds, or a half-applied group renders as a
   // two-page fix with the applied member silently missing.
   const emitted = new Set<string>();
+  let history = 0;
   let html = batchSectionsHtml(shown);
   for (const p of shown) {
-    if (isBatchCard(p)) continue;
-    if (!p.groupKey) {
-      html += cardHtml(p);
-      continue;
-    }
-    if (emitted.has(p.groupKey)) continue;
-    emitted.add(p.groupKey);
-    html += groupCardHtml(allProposals.filter((r) => r.groupKey === p.groupKey));
+    if (isBatchCard(p) || (p.groupKey && emitted.has(p.groupKey))) continue;
+    if (p.groupKey) emitted.add(p.groupKey);
+    const rows = p.groupKey ? allProposals.filter((r) => r.groupKey === p.groupKey) : [p];
+    if (isHistory(rows) && ++history > historyShown) continue;
+    html += p.groupKey ? groupCardHtml(rows) : cardHtml(p);
+  }
+  const older = history - historyShown;
+  if (older > 0) {
+    html += `<button class="lint-refresh gard-more" data-more-history>Show ${older > HISTORY_STEP ? `${HISTORY_STEP} more of ${older} older` : `${older} more`}</button>`;
   }
   list.innerHTML = html;
   // Every card's lock and note live in module state, not on the card this
@@ -550,6 +565,7 @@ async function postAction(
     const p = allProposals.find((x) => x.id === id);
     if (p && ["applied", "stale", "rejected", "error"].includes(outcome)) {
       p.status = outcome;
+      settledHere.add(id);
       // The server's time is unknown here, and this browser's clock is not the
       // server's: null counts as later than any listed draft (`pageTargets`).
       p.resolvedAt = null;
@@ -753,6 +769,7 @@ async function actOnGroup(
       if (p.groupKey === groupKey && isLiveGroupStatus(p.status)) {
         p.status = action === "approve" || written.has(p.targetPath) ? "applied" : "rejected";
         p.resolvedAt = null; // server time unknown; see postAction
+        settledHere.add(p.id);
       }
     });
     const noopNote = action === "approve" && (data.noop?.length || 0) > 0 ? data.noop.length + " page(s) already carried the edit" : null;
@@ -780,6 +797,7 @@ document.getElementById("gardFilters")!.addEventListener("click", (e) => {
   if (attr === "data-kind") kindFilter = value;
   else if (attr === "data-section") sectionFilter = value as BatchSection | "";
   else statusFilter = value;
+  historyShown = HISTORY_STEP;
   document.querySelectorAll(`#gardFilters .gard-filter[${attr}]`).forEach((c) => c.classList.remove("active"));
   chipEl.classList.add("active");
   // A batch's result belongs to the view it ran in: a finished one goes now,
@@ -791,6 +809,19 @@ document.getElementById("gardFilters")!.addEventListener("click", (e) => {
 
 document.getElementById("gardList")!.addEventListener("click", (e) => {
   const target = e.target as HTMLElement;
+
+  if (target.closest("[data-more-history]")) {
+    const cards = () => [...document.querySelectorAll<HTMLElement>("#gardList .gard-card")];
+    const key = (c: HTMLElement) => c.dataset.id ?? c.dataset.group;
+    const had = new Set(cards().map(key));
+    historyShown += HISTORY_STEP;
+    render();
+    // The button is gone or has moved down: go on from the first card it brought.
+    const next = cards().find((c) => !had.has(key(c)));
+    if (next) next.tabIndex = -1;
+    next?.focus();
+    return;
+  }
 
   const toggle = target.closest("[data-toggle]");
   if (toggle) {
