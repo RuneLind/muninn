@@ -98,6 +98,44 @@ test("a small upright window has the upright phone's layout: the search over the
   for (const [w, h] of [[844, 341], [667, 326], [640, 350], [600, 431], [568, 270], [900, 470]] as const) expect({ w, h, name: layoutOf(w, h).name }).toEqual({ w, h, name: "low" });
 });
 
+/** What is open, and how much of the height is map then: under the search or its box, and over the card, the list of numbers or the zoom buttons. */
+const shares = (w: number, h: number, coarse: boolean) => {
+  const l = layoutOf(w, h, coarse), free = (t: { card: boolean; searching: boolean }) => { const f = roomOf(l, { ...t, sideHigh: l.side.high }); return f.h - f.top - f.bottom; };
+  return { l, nothing: free({ card: false, searching: false }), search: free({ card: false, searching: true }), card: l.card.top - l.rest.top };
+};
+test("on every small upright window the card shows its link, and the map has a quarter of the height with nothing open and in a search with many hits", () => {
+  for (const w of [320, 360, 390]) for (let h = 300; h <= 700; h++) for (const coarse of [false, true]) {
+    const { l, nothing, search, card } = shares(w, h, coarse), low = l.name === "low";
+    expect({ w, h, coarse, low, link: low || l.card.high >= 176, nothing: low || nothing >= h / 4, search: low || search >= h / 4, card: low || card >= 44 }).toEqual({ w, h, coarse, low: w > 1.25 * h, link: true, nothing: true, search: true, card: true });
+    // Over a search the card has the same place, for the hits are hidden then.
+    expect(roomOf(l, { card: true, searching: true, sideHigh: 60 })).toEqual(roomOf(l, { card: true, searching: false }));
+  }
+  // Lower still, as a phone with a split screen and its keyboard up, each has a little.
+  for (let h = 256; h < 300; h++) {
+    const { l, nothing, search, card } = shares(320, h, true);
+    expect({ h, name: l.name, link: l.card.high >= 130, nothing: nothing >= h / 4, search: search >= 50, card: card >= 44 }).toEqual({ h, name: "phone", link: true, nothing: true, search: true, card: true });
+  }
+});
+
+test("the other windows are as they were: the card, the search, and what is left of the map with nothing, a card and a search", () => {
+  const now = ([[390, 795, 1], [390, 795, 0], [844, 341, 1], [667, 326, 1], [640, 350, 0], [820, 1131, 1], [820, 1051, 0], [1440, 851, 0], [1920, 1031, 0]] as const).map(([w, h, coarse]) => {
+    const l = layoutOf(w, h, !!coarse), sides = (card: boolean, searching: boolean) => { const f = roomOf(l, { card, searching, sideHigh: 340 }); return [f.left, f.top, f.right, f.bottom].map(Math.round).join(" "); };
+    return [w, h, l.name, l.card.high, l.side.high, sides(false, false), sides(true, false), sides(false, true), numbersRoom(l, { card: false, searching: true })?.rows ?? 0].join(" | ");
+  });
+  // As the code said before small windows had a rule of their own.
+  expect(now).toEqual([
+    "390 | 795 | phone | 413 | 417 | 8 72 8 252 | 8 72 8 433 | 8 360 8 164 | 2",
+    "390 | 795 | phone | 413 | 417 | 8 72 8 204 | 8 72 8 433 | 8 360 8 140 | 2",
+    "844 | 341 | low | 325 | 265 | 320 8 8 8 | 340 8 8 8 | 320 8 8 8 | 0",
+    "667 | 326 | low | 310 | 250 | 256 8 8 8 | 340 8 8 8 | 256 8 8 8 | 0",
+    "640 | 350 | low | 334 | 274 | 256 8 8 8 | 340 8 8 8 | 256 8 8 8 | 0",
+    "820 | 1131 | below | 498 | 1099 | 292 24 24 172 | 292 24 24 526 | 292 24 24 172 | 2",
+    "820 | 1051 | below | 462 | 1019 | 292 24 24 128 | 292 24 24 490 | 292 24 24 128 | 2",
+    "1440 | 851 | wide | 751 | 819 | 336 24 24 84 | 336 24 366 84 | 336 24 24 84 | 2",
+    "1920 | 1031 | wide | 931 | 999 | 336 24 24 84 | 336 24 366 84 | 336 24 24 84 | 2",
+  ]);
+});
+
 describe("the list of numbers", () => {
   const letters = (text: string) => text.length * 6.5, at = (w: number, h: number, coarse = false) => numbersRoom(layoutOf(w, h, coarse), { card: false, searching: false })!;
   const long = "The weather over the outer islands", names = (n: number) => Array.from({ length: n }, (_, i) => `Boats and ferries ${i}`);

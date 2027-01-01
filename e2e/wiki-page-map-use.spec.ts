@@ -9,9 +9,9 @@
  *
  * One instance of its own with the made-up harbour wiki, and a crowded valley. No model calls; nothing leaves the process.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { areaInks, freshInks, SOURCE_ALPHA } from "../src/dashboard/views/page-map/map-draw.ts";
-import { HUB, LONE } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
+import { HUB, LONE, TWINS } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { card, cardName, countSteps, dot, drawn, focused, harbourWikis, hash, letters, map, nameAt, openMap, pages, spotAt, standAt, still, valley, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
 
@@ -688,6 +688,21 @@ test.describe("every control", () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     expect(await said()).toBe(false);
     await page.mouse.up();
+
+    // In the strip between the search box and the side of a narrow window the sign would be behind the box.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const box = (await page.locator("#mapSide").boundingBox())!, over = () => page.locator("#mapCanvas").evaluate((c) => c.classList.contains("pm-over"));
+    for (const [x, y, seen] of [[386, box.y + 20, false], [200, 500, true]] as const) {
+      await page.mouse.move(100, 700);
+      const now = await standAt(page, LONE, 1.3, 0);
+      await page.evaluate(({ dx, dy }) => { const m = window.__pageMap!, v = m.view(); m.look({ ...v, x: v.x - dx / v.k, y: v.y + dy / v.k }); }, { dx: x - now.x, dy: y - now.y });
+      const there = await dot(page, LONE);
+      await forget();
+      await page.mouse.move(there.x, there.y);
+      await expect.poll(over).toBe(true);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      expect([x, await said()]).toEqual([x, seen]);
+    }
   });
 
   test("the sign beside a page and the hand say what a press there opens", async ({ page }) => {
@@ -912,11 +927,21 @@ test.describe("the card", () => {
     await expect(slot).toHaveText(FAILED);
     expect(await focused(page)).toBe("card:again");
     how = "never";
+    // Who scrolls on while it is asked again stays there when that fails too.
+    await page.setViewportSize({ width: 700, height: 240 });
+    await again.click();
+    const text = card(page).locator(".pm-scroll"), end = await text.evaluate((e) => (e.scrollTop = 9999, e.scrollTop));
+    expect((await again.boundingBox())!.y + 20).toBeLessThan((await text.boundingBox())!.y);
+    await page.clock.runFor(16_000);
+    await expect(slot).toHaveText(FAILED);
+    expect(await text.evaluate((e) => e.scrollTop)).toBe(end);
+    expect(await focused(page)).toBe("card:again");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await again.click();
     await expect(slot).toHaveText("The first lines could not be read. Trying again…");
     await again.click({ force: true });
     expect(await places()).toEqual(was);
-    expect(asked).toBe(before + 2);
+    expect(asked).toBe(before + 3);
     await page.clock.runFor(16_000);
     await expect(slot).toHaveText(FAILED);
     how = "right";
@@ -935,6 +960,46 @@ test.describe("the card", () => {
     await page.clock.runFor(10_000);
     await page.evaluate(() => fetch("/api/live"));
     expect(asked).toBe(closed);
+  });
+
+  test("whose question is stopped because one leaves the page says nothing, and asks again when the browser kept the page", async ({ page, context }) => {
+    // Safari stops what is asked when one goes to another page; here the test does it. An iPhone says no `beforeunload`.
+    await page.addInitScript(() => addEventListener("beforeunload", (e) => (window as unknown as { iphone?: true }).iphone && e.stopImmediatePropagation()));
+    let ask: Route | null = null, answers = false;
+    await page.route("**/api/wiki/page-map/card?*", (r) => (answers ? r.continue() : void (ask = r)));
+    await open(page);
+    const slot = card(page).locator("[data-late]");
+    await page.route("**/*", async (r) => {
+      if (!r.request().isNavigationRequest()) return r.fallback();
+      await ask!.abort();
+      // The card has time to hear of it. Then the browser stays where it is.
+      await new Promise((done) => setTimeout(done, 500));
+      await r.fulfill({ status: 204 });
+      left++;
+    });
+    let left = 0;
+    const [one, two] = [LONE, HUB];
+    for (const [rel, iphone, link] of [[one, false, 'body > header a[href^="/wiki"]'], [two, true, ".pm-go"]] as const) {
+      await page.evaluate((iphone) => Object.assign(window, { iphone }), iphone);
+      [ask, answers] = [null, false];
+      await page.evaluate((rel) => { location.hash = `#page=${encodeURIComponent(rel)}`; }, rel);
+      await expect.poll(() => ask !== null).toBe(true);
+      await page.locator(link).filter({ visible: true }).first().click({ noWaitAfter: true });
+      await expect.poll(() => left).toBe(iphone ? 2 : 1);
+      expect([rel, await slot.innerText()]).toEqual([rel, ""]);
+      answers = true;
+      await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+      await expect(slot).toContainText(rel === one ? "The lone buoy is a page" : "The long quay is where");
+    }
+    // The page opened beside this one leaves nothing, so what is lost then is said.
+    [ask, answers] = [null, false];
+    await page.evaluate((rel) => { location.hash = `#page=${encodeURIComponent(rel)}`; }, TWINS[0]);
+    await expect.poll(() => ask !== null).toBe(true);
+    const beside = context.waitForEvent("page");
+    await page.locator(".pm-go").click({ modifiers: ["ControlOrMeta"] });
+    await (await beside).close();
+    await ask!.abort();
+    await expect(slot).toHaveText("The first lines could not be read. Try again");
   });
 
   test("no name is under it, also with the fold of every page open, and × stays in sight when it is scrolled", async ({ page }) => {
@@ -1011,6 +1076,10 @@ test.describe("the search", () => {
     const first = page.locator("#mapHits button").first();
     await expect(first).toHaveAttribute("data-area", id);
     await expect(first).toContainText(/An area with \d+ pages/);
+    // Safari's Enter for a letter that is being composed.
+    await page.locator("#mapFind").dispatchEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    await still(page);
+    await expect(card(page)).toBeHidden();
     await page.keyboard.press("Enter");
     await expect(cardName(page)).toHaveText(name);
 
@@ -1462,6 +1531,12 @@ test("Read in the list marks the page, and Back has the list where it was, on a 
 });
 
 test("what one has read says so in an open card too, at once and when the browser kept the page", async ({ page, context }) => {
+  // Paths with «å» as two signs, as a Mac may have them; what is remembered has it as one.
+  await page.route("**/api/wiki/page-map?*", async (r) => {
+    const res = await r.fetch(), answer = await res.json() as { pages: { path: string; area: string }[] };
+    for (const p of answer.pages) if (p.area === "a0") p.path = p.path.replace("/", "/a\u030a-");
+    await r.fulfill({ response: res, json: answer });
+  });
   await open(page, "#area=a0");
   await card(page).locator("summary").click();
   const [one, two] = await page.evaluate(() => window.__pageMap!.map.pages.filter((p) => p.area === "a0").sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2).map((p) => p.path)) as [string, string];
@@ -1474,7 +1549,7 @@ test("what one has read says so in an open card too, at once and when the browse
   await expect(page.locator(`#mapNew [data-page="${one}"] .pm-read`)).toHaveText("read");
   await expect(row(one)).toHaveText("read");
   await page.evaluate((two) => {
-    localStorage.setItem("muninn.map.read.v1:harbour", JSON.stringify([two]));
+    localStorage.setItem("muninn.map.read.v1:harbour", JSON.stringify([two.normalize("NFC")]));
     dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
   }, two);
   await expect(row(two)).toHaveText("read");
@@ -1482,7 +1557,7 @@ test("what one has read says so in an open card too, at once and when the browse
 });
 
 test("a small upright window has the search over the map and the card under it, and the map between them", async ({ page }) => {
-  for (const [width, height] of [[320, 480], [390, 510]] as const) {
+  for (const [width, height] of [[320, 480], [390, 510], [390, 361], [375, 553]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto("about:blank");
     await open(page);
@@ -1494,11 +1569,13 @@ test("a small upright window has the search over the map and the card under it, 
     await expect.poll(() => zoomOf(page)).not.toBe(whole);
     await still(page);
     const all = await page.evaluate(() => { const m = window.__pageMap!; return [...document.querySelectorAll<HTMLElement>("#mapHits [data-page]")].map((b) => m.map.byPath.get(b.dataset.page!)!.at); }), side = await box("#mapSide");
+    // A quarter of the height is map, also with a long list of hits.
+    expect(await page.evaluate(() => { const f = window.__pageMap!.room(); return (f.h - f.top - f.bottom) / f.h; })).toBeGreaterThan(0.24);
     for (const at of all) expect((await spotAt(page, at)).y).toBeGreaterThan(side.y + side.height);
     await page.locator("#mapHits [data-page]").first().click();
     await still(page);
     const [search, one, go, canvas] = [await box("#mapSide"), await box("#mapCard"), await box(".pm-go"), await box("#mapCanvas")];
-    expect({ width, wide: one.width > width * 0.9, third: one.y - search.y - search.height > canvas.height * 0.3, whole: go.y + go.height <= one.y + one.height }).toEqual({ width, wide: true, third: true, whole: true });
+    expect({ width, wide: one.width > width * 0.9, third: one.y - search.y - search.height > canvas.height * (height < 440 ? 0.15 : 0.3), whole: go.y + go.height <= one.y + one.height }).toEqual({ width, wide: true, third: true, whole: true });
     // On one line.
     expect(await page.locator(".pm-go").evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; })).toBe(1);
     await expect(page.locator("#mapHitsSaid")).toContainText("pages");

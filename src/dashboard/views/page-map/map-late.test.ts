@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { harbourAnswer } from "./map-fixture.ts";
+import { AGAIN_MS } from "./map-ask.ts";
 import { askForCards, type Late } from "./map-late.ts";
 import { mapModel } from "./map-model.ts";
 
@@ -31,6 +32,34 @@ test("a card that is closed stops its question, and nothing is said of it", asyn
   asked[1]!.lose();
   await rest();
   expect(told).toEqual(["failed"]);
+});
+test("a card that is closed while the wiki is read is not asked for again", async () => {
+  const { late, asked, told } = cards();
+  late.open(one);
+  asked[0]!.answer(Response.json({ error: "The wiki is still being read.", loading: true }, { status: 503 }));
+  await rest(50);
+  late.open(null);
+  await rest(AGAIN_MS + 200);
+  expect([asked.length, told]).toEqual([1, []]);
+});
+test("a question that is lost because the page is left is no failure, an answer that comes all the same is told, and a question after that is lost as any other", async () => {
+  const { late, asked, told } = cards();
+  late.open(one);
+  late.leave();
+  asked[0]!.lose();
+  await rest();
+  expect(told).toEqual([]);
+  // The browser kept the page.
+  late.open(null);
+  late.open(one);
+  asked[1]!.lose();
+  await rest();
+  expect([asked.length, told]).toEqual([2, ["failed"]]);
+  late.open(two);
+  late.leave();
+  asked[2]!.answer(Response.json(CARD));
+  await rest();
+  expect(told.at(-1)).toEqual(CARD);
 });
 test("no answer in time, a lost line, a refusal and an answer that is no card are all said, and it is asked again on a press", async () => {
   for (const what of ["never", "lost", "refused", "odd", "nothing"]) {

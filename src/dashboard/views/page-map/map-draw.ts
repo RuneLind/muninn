@@ -1,6 +1,6 @@
 /** One picture of the map on a canvas: the land, the pages' marks and the names. It reads no element but the canvas it is given. */
 import type { MapRing, MapSpot } from "../../../wiki/work-map/page-map-types.ts";
-import type { MapArea, MapModel, MapPage } from "./map-model.ts";
+import type { Box, MapArea, MapModel, MapPage } from "./map-model.ts";
 import { SANS, wrap, type DrawnName } from "./map-names.ts";
 import { middleOf, project, radiusOf, type Frame, type View } from "./map-view.ts";
 
@@ -54,6 +54,8 @@ export interface Picture {
   area: MapArea | null;
   hits: ReadonlySet<MapPage> | null;
   hover: MapPage | null;
+  /** The panels over the map. */
+  covered: readonly Box[];
   /** The map is moved with the keys: then a cross shows the middle of what is free, where Enter opens the nearest page. */
   cross: MapSpot | null;
 }
@@ -121,7 +123,7 @@ export function drawMap(cx: CanvasRenderingContext2D, p: Picture): void {
     cx.stroke();
   }
   for (const n of p.names) drawName(cx, n, inks);
-  if (p.hover && p.hover !== p.chosen && !p.names.some((n) => "page" in n.of && n.of.page === p.hover)) drawSign(cx, p.hover, at.x(p.hover.at), at.y(p.hover.at), frame, inks);
+  if (p.hover && p.hover !== p.chosen && !p.names.some((n) => "page" in n.of && n.of.page === p.hover)) drawSign(cx, p.hover, at.x(p.hover.at), at.y(p.hover.at), frame, p.covered, inks);
   if (p.cross) {
     cx.strokeStyle = inks.text;
     cx.lineWidth = 1.5;
@@ -205,12 +207,14 @@ function drawNumber(cx: CanvasRenderingContext2D, n: DrawnName, inks: MapInks): 
   cx.fillText(n.lines[0]!, x, y + 0.5);
 }
 
-/** The title of the page under the pointer, on a sign over the map, so the names around it stay where they are. */
-function drawSign(cx: CanvasRenderingContext2D, page: MapPage, px: number, py: number, frame: Frame, inks: MapInks): void {
+/** The title of the page under the pointer, on a sign over the map, so the names around it stay where they are. On the side where no panel hides it, or not at all. */
+function drawSign(cx: CanvasRenderingContext2D, page: MapPage, px: number, py: number, frame: Frame, covered: readonly Box[], inks: MapInks): void {
   const lines = wrap(page.title, 34, 3);
   cx.font = `600 13px ${SANS}`;
   const w = Math.max(...lines.map((l) => cx.measureText(l).width)) + 16, h = lines.length * 16 + 10;
-  const x = Math.max(4, Math.min(frame.w - w - 4, px + 12)), y = Math.max(4, Math.min(frame.h - h - 4, py - h - 8));
+  const y = Math.max(4, Math.min(frame.h - h - 4, py - h - 8)), free = (l: number, t: number, r: number, b: number) => !covered.some((c) => l < c[2] && r > c[0] && t < c[3] && b > c[1]);
+  const x = [px + 12, px - 12 - w].map((x) => Math.max(4, Math.min(frame.w - w - 4, x))).find((x) => free(x, y, x + w, y + h));
+  if (x === undefined || !free(px, py, px, py)) return;
   cx.fillStyle = inks.text;
   cx.beginPath();
   cx.roundRect(x, y, w, h, 6);

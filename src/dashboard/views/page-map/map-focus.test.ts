@@ -77,17 +77,20 @@ test("who taps the search box has it while typing, through Back, a turn and a cl
   }
 });
 
+/** A page the search has. */
+const HIT = foundIn(map, { find: "lantern" })!.pages[0]!.path;
 /** What is open, and how one comes there. */
 const OPEN: Record<string, (b: FakeBrowser) => void> = {
   nothing: () => {},
   "the lists": (b) => b.act({ do: "lists" }),
   "a search": (b) => b.act({ do: "type", text: "lantern" }),
   "a card": (b) => b.act({ do: "page", path: LONE, from: row }),
-  "a card over a search": (b) => (b.act({ do: "type", text: "lantern" }), b.act({ do: "page", path: LONE, from: `hits:${LONE}` })),
+  "a card over a search": (b) => (b.act({ do: "type", text: "lantern" }), b.act({ do: "page", path: HIT, from: `hits:${HIT}` })),
+  "the areas": (b) => (b.act({ do: "lists" }), b.act({ do: "list", list: "areas" })),
   "a card with its fold": (b) => (b.act({ do: "area", id: "a3", from: "areas:a3" }), b.act({ do: "fold", open: true })),
 };
 /** Null is all that is not the map's: a link or a menu of the header, its search, the find box and any other dialog. */
-const HOLDERS: (Key | null)[] = [null, "page", "map", "box", "lists", "tab:areas", "zoom:in", row, "areas:a3", `hits:${LONE}`, "card", "card:close", "card:text", "card:fold"];
+const HOLDERS: (Key | null)[] = [null, "page", "map", "box", "lists", "tab:areas", "zoom:in", row, "areas:a3", `hits:${HIT}`, "card", "card:close", "card:text", "card:fold"];
 const CHANGES: Record<string, (b: FakeBrowser, has: Key | null) => void> = {
   ...Object.fromEntries(([
     { do: "page", path: TWINS[0]!, from: row }, { do: "page", path: TWINS[0]!, from: "map", quiet: true }, { do: "area", id: "a3", from: "areas:a3" }, { do: "close" }, { do: "escape" }, { do: "type", text: "the" }, { do: "type", text: "" },
@@ -101,6 +104,7 @@ const CHANGES: Record<string, (b: FakeBrowser, has: Key | null) => void> = {
 };
 test.each(Object.keys(OPEN))("whatever had the focus and whatever is done, with %s: it is not taken from what is outside the map, not lost with the keys, and not in the search by a finger", (open) => {
   let tried = 0;
+  const had = new Set<Key | null>();
   for (const [screen, layout] of Object.entries(SCREENS)) for (const used of ["keys", "mouse", "finger"] as const) for (const has of HOLDERS) for (const [what, does] of Object.entries(CHANGES)) {
     const b = fakeBrowser(map, layout);
     b.used = used;
@@ -109,10 +113,14 @@ test.each(Object.keys(OPEN))("whatever had the focus and whatever is done, with 
     b.focus = has;
     does(b, has);
     tried++;
+    had.add(has);
     const at = b.focus, fault = has === null ? at !== null && "taken" : at === null || (at === "page" ? has !== "page" && "lost" : !b.seen(at) ? "hidden" : at === "box" && used === "finger" && has !== "box" && "the search");
     expect({ screen, used, has, what, at, fault }).toEqual({ screen, used, has, what, at, fault: false });
   }
   expect(tried).toBeGreaterThan(1000);
+  // The rows of what is open have had it too.
+  const rows: Record<string, Key> = { "a search": `hits:${HIT}`, "a card over a search": `hits:${HIT}`, "the areas": "areas:a3", "the lists": row };
+  expect(had).toContain(rows[open] ?? "map");
 });
 
 test("after a reload only a row or a button has the focus again, and only when nothing has it by then; a link from outside gives it to nothing", () => {
@@ -136,7 +144,7 @@ test("Escape is the map's with something of its own open, and not while a letter
   for (const [layout, screen] of [[wide, "wide"], [phone, "phone"]] as const) for (const [open, comes] of Object.entries(OPEN)) for (const has of HOLDERS) for (const [key, e, its] of KEYS) for (const over of [null, "menu", "dialog"] as const) {
     const b = fakeBrowser(map, layout);
     comes(b);
-    const s = b.keeper.state(), any = open !== "nothing" && !(open === "the lists" && layout === wide);
+    const s = b.keeper.state(), any = open !== "nothing" && !(["the lists", "the areas"].includes(open) && layout === wide);
     expect({ screen, open, has, key, over, its: isForMap(e, has, s, layout.folded, page(over)) }).toEqual({ screen, open, has, key, over, its: any && its && has !== null && over === null });
   }
   // A dialog that is in the page and not shown is not open.
@@ -145,7 +153,7 @@ test("Escape is the map's with something of its own open, and not while a letter
 
 test("one Escape closes one thing, the one on top, until nothing is open", () => {
   const opens = (b: FakeBrowser) => { const s = b.keeper.state(); return [s.open && "card", s.find && "search", listsShown(s, b.keeper.layout().folded) && "lists"].filter(Boolean).join(" "); };
-  const then: Record<string, string[]> = { nothing: [""], "the lists": ["lists", ""], "a search": ["search", ""], "a card": ["card", ""], "a card over a search": ["card search", "search", ""], "a card with its fold": ["card", ""] };
+  const then: Record<string, string[]> = { nothing: [""], "the lists": ["lists", ""], "the areas": ["lists", ""], "a search": ["search", ""], "a card": ["card", ""], "a card over a search": ["card search", "search", ""], "a card with its fold": ["card", ""] };
   for (const [open, all] of Object.entries(then)) {
     const b = fakeBrowser(map, phone), seen = [(OPEN[open]!(b), opens(b))];
     while (seen.at(-1) && seen.length < 5) seen.push((b.act({ do: "escape" }), opens(b)));

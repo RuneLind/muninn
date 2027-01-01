@@ -6,7 +6,7 @@ import { areaInks, drawMap, freshInks, mapPaths, type MapInks, type Picture } fr
 import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, middleOf, numbersRoom } from "./map-layout.ts";
-import { mapModel, type MapPage } from "./map-model.ts";
+import { mapModel, type Box, type MapPage } from "./map-model.ts";
 import { namesOf, type NamesAsked } from "./map-names.ts";
 import { project, UNIT, wholeMap } from "./map-view.ts";
 
@@ -67,7 +67,7 @@ const map = mapModel(await harbourAnswer()), paths = mapPaths(map);
 const inks: MapInks = { page: "page", text: "text", ground: "ground", ...freshInks(true), areas: map.areas.map((a) => areaInks(a.hue, true)) };
 const layout = layoutOf(1440, 851), frame = layout.rest, whole = wholeMap(map.reach, frame);
 const look = (more: Partial<Picture> = {}) => {
-  const p: Picture = { map, paths, inks, view: whole, frame, dense: 2, names: [], chosen: null, area: null, hits: null, hover: null, cross: null, ...more };
+  const p: Picture = { map, paths, inks, view: whole, frame, dense: 2, names: [], chosen: null, area: null, hits: null, hover: null, covered: [], cross: null, ...more };
   const { cx, drawn } = paper(p.dense), at = project(p.view, frame);
   drawMap(cx, p);
   /** The rounds with their middle on the page's spot, in the order they were drawn. */
@@ -133,6 +133,17 @@ test("the title of the page under the mouse is on a sign with a box of its own i
   const [[l, t], [r, b]] = box!.spots as [MapSpot, MapSpot];
   expect(l < x && x + width < r && t < y && y < b && l >= 0 && r <= frame.w && t >= 0 && b <= frame.h).toBe(true);
   expect(signs({ hover: q, chosen: q })).toEqual([]);
+});
+
+test("the sign is never behind a panel: it stands on the page's other side then, and is left out where that is covered too or the page itself is", () => {
+  const q = page(LONE), { at } = look(), x = at.x(q.at), y = at.y(q.at), sign = (...covered: Box[]) => look({ hover: q, covered }).drawn.find((d) => d.how === "fillText")?.spots[0]![0];
+  const right: Box = [x + 20, y - 60, x + 300, y + 60], left: Box = [x - 300, y - 60, x - 20, y + 60];
+  expect(sign()).toBeGreaterThan(x);
+  expect(sign(left)).toBe(sign());
+  expect(sign(right)).toBeLessThan(x);
+  expect(sign(left, right)).toBeUndefined();
+  // Under a panel that leaves room for the sign above it.
+  expect(sign([x - 5, y - 5, x + 300, y + 60])).toBeUndefined();
 });
 
 const spotsOf = (rings: readonly MapRing[]): MapSpot[] => rings.flatMap((r) => Array.from({ length: r.length / 2 }, (_, i): MapSpot => [r[2 * i]!, r[2 * i + 1]!]));

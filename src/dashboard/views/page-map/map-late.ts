@@ -14,7 +14,7 @@ const isCard = (answer: PageMapCard | null): answer is PageMapCard => typeof ans
 /** `tell` hears of the open page only. */
 export function askForCards(ask: (page: MapPage, stop: AbortSignal) => Promise<Response>, tell: (what: Late) => void, limitMs = CARD_MS) {
   const known = new Map<MapPage, PageMapCard>();
-  let open: MapPage | null = null, asking: AbortController | null = null;
+  let open: MapPage | null = null, asking: AbortController | null = null, left: AbortController | null = null;
   async function begin(page: MapPage): Promise<void> {
     const mine = (asking = new AbortController()), once = () => ask(page, mine.signal);
     const answer = await within(askWhileReading<PageMapCard>(once(), once, { stop: mine.signal }), limitMs).catch(() => null);
@@ -22,6 +22,7 @@ export function askForCards(ask: (page: MapPage, stop: AbortSignal) => Promise<R
     if (isCard(answer)) known.set(page, answer);
     if (asking !== mine) return;
     asking = null;
+    if (left === mine && !isCard(answer)) return;
     tell(isCard(answer) ? answer : "failed");
   }
   return {
@@ -34,6 +35,8 @@ export function askForCards(ask: (page: MapPage, stop: AbortSignal) => Promise<R
       if (has) tell(has);
       else if (page) void begin(page);
     },
+    /** The page is being left. Safari stops the open question then, and that is no failure. */
+    leave: () => void (left = asking),
     again(): void {
       if (!open || asking) return;
       tell("again");

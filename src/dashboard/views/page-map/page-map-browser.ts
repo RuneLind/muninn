@@ -174,7 +174,7 @@ function run(map: MapModel, wiki: string): void {
     stale = false;
     const from = performance.now(), s = keeper.state(), layout = keeper.layout(), now = pictures.next(covered), { view, hits } = now;
     names = now.names;
-    drawMap(cx, { map, paths, inks, view, frame: layout.rest, dense, names, chosen: now.chosen, area: areaOf(map, s), hits: hits && new Set(hits), hover, cross: keys ? middleOf(keeper.room()) : null });
+    drawMap(cx, { map, paths, inks, view, frame: layout.rest, dense, names, chosen: now.chosen, area: areaOf(map, s), hits: hits && new Set(hits), hover, covered, cross: keys ? middleOf(keeper.room()) : null });
     panels.numbers(names.flatMap((n) => (n.number !== undefined && "area" in n.of ? [n.of.area] : [])), now.numbers, now.lists, (size, text) => wide(`${size}px ${SANS}`, text));
     panels.where(now.where ? (nearest(map.pages, project(view, layout.rest), ...middleOf(layout.rest), 0.06 * view.k)?.page ?? null) : null);
     ms.push(performance.now() - from);
@@ -269,7 +269,11 @@ function run(map: MapModel, wiki: string): void {
     const b = (e.target as Element).closest<HTMLElement>("button, a[data-read]");
     if (!b) return;
     const { page, area, key = "", tab, zoom } = b.dataset, place = key.split(":")[0];
-    if (b.dataset.read) return opensInReader(b.dataset.read);
+    if (b.dataset.read) {
+      // An iPhone does not say `beforeunload`.
+      if (!(e.metaKey || e.ctrlKey || e.shiftKey)) late.leave();
+      return opensInReader(b.dataset.read);
+    }
     if (page) act({ do: "page", path: page, from: key, near: place === "new" || place === "hits" });
     else if (area) act({ do: "area", id: area, from: key });
     else if (tab === "new" || tab === "areas") act({ do: "list", list: tab });
@@ -339,7 +343,14 @@ function run(map: MapModel, wiki: string): void {
     draw();
   }));
   addEventListener("pagehide", keeper.flush);
-  addEventListener("pageshow", (e) => (e as PageTransitionEvent).persisted && redraw());
+  addEventListener("beforeunload", late.leave);
+  addEventListener("pageshow", said((e) => {
+    if (!(e as PageTransitionEvent).persisted) return;
+    redraw();
+    // The card may have lost its question when the page was left.
+    late.open(null);
+    late.open(pageOf(map, keeper.state()));
+  }));
 
   let sized = `${canvas.clientWidth} ${canvas.clientHeight}`;
   const resize = said((always: boolean) => {

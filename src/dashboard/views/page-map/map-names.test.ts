@@ -82,7 +82,8 @@ test("an area whose land is in sight and large enough to press has its name or i
   for (const screen of [...SCREENS, [375, 551], [1000, 651]] as Screen[]) for (const search of [false, true]) for (const zoom of [0.4, 0.55, 0.8, 1, 1.3, 1.8]) for (const [x, y] of [[-0.24, -0.02], [0.3, 0.2], [-0.5, -0.3]]) {
     const layout = layoutOf(screen[0], screen[1], screen[0] < 900), { rest } = layout, view = hold({ x: x!, y: y!, k: zoom * UNIT }, limitsOf(map.reach, layout)), room = roomFor(screen, search);
     const l = names(view, screen, { hits: search ? findOnMap(map, "lantern").pages : null, numbers: room }), at = project(view, rest);
-    if (l.filter((n) => n.number !== undefined).length === room!.columns * room!.rows) continue;
+    // A low phone has no list of numbers in a search.
+    if (!room || l.filter((n) => n.number !== undefined).length === room.columns * room.rows) continue;
     const told = new Set(l.flatMap((n) => ("area" in n.of ? [n.of.area.id] : [])));
     for (const a of map.areas) {
       // A round of 44 pixels of its own land, clear of the panels' room.

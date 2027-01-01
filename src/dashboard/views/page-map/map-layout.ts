@@ -52,8 +52,11 @@ export const FINGER = 44;
 const LOW = 480, PHONE = 700, BESIDE = 1000;
 /** So much wider than high a low window must be to have the card and the search beside the map. */
 const WIDE = 1.25;
-/** On a phone the search with its hits takes at most this much. */
-const SIDE_MOST = 0.55;
+/**
+ * How an upright phone's height is shared: the search with its hits takes at most `SIDE_MOST`, and the card is no lower than `CARD_LEAST`,
+ * so that its link is in sight. What is short of room gives way in this order: the list of numbers (under `LONG` in a search, and it has one row under `SHORT`), the hits, the map.
+ */
+const SIDE_MOST = 0.55, CARD_LEAST = 180, MAP_LEAST = 44, SHORT = 320, LONG = 740;
 /** The three zoom buttons side by side. */
 const ZOOM_W = 200;
 const CARD_W = 330;
@@ -72,8 +75,8 @@ export function layoutOf(w: number, h: number, coarse = false): Layout {
     };
   }
   if (w <= PHONE) {
-    // Under the search and over the card a third of the height is left for the map.
-    const high = Math.min(Math.round(h * 0.52), Math.round((h * 2) / 3) - 80), layout: Layout = {
+    // Under the search and over the card a third of the height is left for the map, where the card is not too low then.
+    const high = Math.max(Math.min(Math.round(h * 0.52), Math.round((h * 2) / 3) - 80), Math.min(CARD_LEAST, h - 80 - MAP_LEAST)), layout: Layout = {
       name: "phone", coarse, folded: true,
       rest: { w, h, left: 8, top: 72, right: 8, bottom: 0 },
       side: { left: 8, top: 8, w: w - 16, high: Math.round(h * SIDE_MOST) - 20, openW: w - 16 },
@@ -119,8 +122,8 @@ export function numbersRoom(l: Layout, { card, searching }: Taken): NumbersRoom 
     return rows < 1 ? null : { box: [8, bottom - rows * cell - pad, 8 + l.side.w, bottom], columns: l.side.w < 300 ? 2 : 3, rows, cell, lines: lines(cell) };
   }
   if (l.name === "phone") {
-    if (card || (searching && h < LOW)) return null;
-    const bottom = h - 8 - FINGER - 8, cell = l.coarse ? FINGER : 32, rows = searching || h < 600 ? 2 : h < 740 ? 3 : 4;
+    if (card || (searching && h < LONG)) return null;
+    const bottom = h - 8 - FINGER - 8, cell = l.coarse ? FINGER : 32, rows = h < SHORT ? 1 : searching || h < 600 ? 2 : h < LONG ? 3 : 4;
     return { box: [8, bottom - rows * cell - pad, w - 8, bottom], columns: 3, rows, cell, lines: lines(cell) };
   }
   if (l.name === "below" && card) return null;

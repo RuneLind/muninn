@@ -149,8 +149,12 @@ export function mapPanels(map: MapModel, root: HTMLElement, canvas: HTMLElement,
       what === "again" ? scrolls.stay("card") : scrolls.read();
       slot = what;
       put(card.querySelector<HTMLElement>("[data-late]")!, typeof what === "string" ? html.lateFailedHtml(what === "again") : html.lateHtml(what));
-      // The button one pressed may be gone. What scrolls around it takes the focus and nothing moves.
-      if (had === "card:again") this.focus({ had, go: null, back: "card:text" });
+      // The button one pressed is new or gone: it, or what scrolls around it, takes the focus. One may have scrolled on since, so nothing moves.
+      if (had === "card:again") {
+        const text = card.querySelector(".pm-scroll")!, at = text.scrollTop;
+        this.focus({ had, go: null, back: "card:text" });
+        text.scrollTop = at;
+      }
       scrolls.settle();
     },
     picture(img, came) {
