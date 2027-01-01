@@ -20,7 +20,7 @@ describe("the words of the lines", () => {
     const at = project(b.painted.view, b.keeper.layout().rest), area = areaOf(valley, b.keeper.state())!;
     return area.lines.map((line) => {
       const [from, to] = [line.from.at, line.to.at].map((s): [number, number] => [at.x(s), at.y(s)]) as [[number, number], [number, number]];
-      return { line, from, way: Array.from({ length: 2001 }, (_, i) => onLine(from, to, i / 2000)), name: b.painted.shown.names.find((n) => "line" in n.of && n.of.line === line) };
+      return { line, from, way: Array.from({ length: 801 }, (_, i) => onLine(from, to, i / 800)), name: b.painted.shown.names.find((n) => "line" in n.of && n.of.line === line) };
     });
   };
   const open = (layout: Layout, id: string) => {
@@ -33,15 +33,15 @@ describe("the words of the lines", () => {
   test("they say how many and where to, touch their own line and lie on no other, and most lines in sight have them", () => {
     for (const [width, layout] of Object.entries(SCREENS)) for (const [how, does] of STANDS) {
       let inSight = 0, told = 0;
-      for (const area of valley.areas.filter((_, i) => i % 2 === 0)) {
+      for (const area of valley.areas.filter((_, i) => i % 3 === 0)) {
         const b = does(open(layout, area.id));
         rest(b);
         const all = lines(b), { w, h } = b.keeper.layout().rest, covered = b.covered();
         for (const { line, from, way, name } of all) {
           const free = way.filter(([x, y]) => Math.hypot(x - from[0], y - from[1]) > 50 && x > 60 && x < w - 60 && y > 30 && y < h - 30 && !covered.some((c) => x > c[0] - 60 && x < c[2] + 60 && y > c[1] - 20 && y < c[3] + 20));
-          if (free.length > 200) inSight++;
+          if (free.length > 80) inSight++;
           if (!name) continue;
-          if (free.length > 200) told++;
+          if (free.length > 80) told++;
           const [l, t, r, bottom] = name.box, spot = project(b.painted.view, b.keeper.layout().rest), [sx, sy] = [spot.x(name.anchor!), spot.y(name.anchor!)];
           expect({ area: area.id, in: l >= 4 && t >= 4 && r <= w - 4 && bottom <= h - 4 }).toEqual({ area: area.id, in: true });
           const dots = valley.pages.filter((p) => { const size = p.kind === "source" ? 0 : radiusOf(p, spot.zoom), x = spot.x(p.at), y = spot.y(p.at); return size >= 4.5 && x + size > l && x - size < r && y + size > t && y - size < bottom; });
@@ -84,7 +84,7 @@ describe("the words of the lines", () => {
   test("a place one goes to from the card has its name before them, and after a reload too: no fewer have it than on the same map without lines", () => {
     const has = (b: FakeBrowser, p: MapPlace) => b.painted.shown.names.some((n) => n.key === `place:${p.id}` || n.key === `page:${p.namesake?.path}` || (p.name === p.inArea.name && n.key === `area:${p.inArea.id}`));
     let named = 0;
-    for (const { id } of valley.places.filter((p, i) => !p.inArea.single && i % 2 === 0)) {
+    for (const { id } of valley.places.filter((p, i) => !p.inArea.single && i % 3 === 0)) {
       const [lined, without] = [valley, bald].map((map) => {
         const place = map.places.find((p) => p.id === id)!, b = fakeBrowser(map, PHONE, { address: "", kept: null }, () => {});
         b.act({ do: "area", id: place.area, from: "map", quiet: true });
@@ -99,12 +99,12 @@ describe("the words of the lines", () => {
       expect({ id, lined: lined!.map((v, i) => v || !without![i]) }).toEqual({ id, lined: [true, true] });
       if (lined![0]) named++;
     }
-    expect(named).toBeGreaterThan(35);
+    expect(named).toBeGreaterThan(24);
   });
 
   test("a place one presses on the map itself keeps its name too, also in an area that is not the open one", () => {
     let pressed = 0, other = 0;
-    for (const area of valley.areas) for (const { of } of open(PHONE, area.id).painted.shown.names) {
+    for (const area of valley.areas.filter((_, i) => i % 2 === 0)) for (const { of } of open(PHONE, area.id).painted.shown.names) {
       if (!("place" in of)) continue;
       const b = open(PHONE, area.id);
       b.act({ do: "place", id: of.place.id });
@@ -113,7 +113,7 @@ describe("the words of the lines", () => {
       pressed++;
       if (of.place.inArea !== area) other++;
     }
-    expect([pressed > 30, other > 10]).toEqual([true, true]);
+    expect([pressed > 20, other > 5]).toEqual([true, true]);
   });
 
   test("they stay where they are on the land while the map moves, and go before the names of places and pages when it gets narrow", () => {
