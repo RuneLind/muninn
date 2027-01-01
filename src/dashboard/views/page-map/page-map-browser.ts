@@ -186,7 +186,7 @@ function run(map: MapModel, wiki: string): void {
   function tap(at: MapSpot, by: By): boolean {
     const what = under(at, by);
     if (what === "nearer") act({ do: "nearer", spot: spots().spot(...at), at });
-    else if (!what) keeper.state().open && act({ do: "close" });
+    else if (!what) byHand.beside();
     else if ("page" in what) act({ do: "page", path: what.page.path, from: "map", quiet: true });
     else if ("place" in what) act({ do: "place", id: what.place.id });
     else act({ do: "area", id: what.area.id, from: "map", quiet: true });
@@ -204,7 +204,7 @@ function run(map: MapModel, wiki: string): void {
     move(...a);
     wake();
   });
-  const byHand = { press: moves(keeper.press), release: moves(keeper.release), drag: moves(keeper.drag), zoom: moves(keeper.zoom), nudge: moves(keeper.nudge), push: moves(keeper.push), zoomTo: moves(keeper.zoomTo) };
+  const byHand = { press: moves(keeper.press), release: moves(keeper.release), drag: moves(keeper.drag), zoom: moves(keeper.zoom), nudge: moves(keeper.nudge), push: moves(keeper.push), zoomTo: moves(keeper.zoomTo), beside: moves(keeper.beside) };
   listenToHands(canvas, root, {
     ...byHand, tap, point,
     press() {

@@ -4,8 +4,8 @@ import { readAddress, writeAddress } from "./map-address.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf } from "./map-layout.ts";
 import { mapModel } from "./map-model.ts";
-import { same, type MapEvent, type MapState } from "./map-state.ts";
-import { settled } from "./map-view.ts";
+import { isFree, same, type MapEvent, type MapState } from "./map-state.ts";
+import { settled, wholeMap } from "./map-view.ts";
 import { fakeBrowser, type FakeBrowser } from "./map-walk-fixture.ts";
 
 const map = mapModel(await harbourAnswer());
@@ -77,10 +77,16 @@ function rests(b: FakeBrowser): void {
   // Where it stands is where the state says, and a small move that comes to nothing changes nothing.
   const view = camera.view(), at = s.at === "whole" ? camera.whole() : s.at;
   expect(Math.hypot(view.x - at.x, view.y - at.y) * view.k + Math.abs(view.k / at.k - 1)).toBeLessThan(0.2);
-  if (s.at !== "whole") expect(settled(s.at, camera.limits())).toEqual(s.at);
+  if (s.at !== "whole") expect({ ...settled(s.at, camera.limits()), ...(isFree(s.at) && { free: true }) }).toEqual(s.at);
+  // The whole map in the free room is that, whatever has come and gone over it since.
+  if (isFree(s.at)) {
+    const { rest } = keeper.layout(), to = settled(wholeMap(map.reach, rest, keeper.room()), camera.limits());
+    expect(Math.hypot(view.x - to.x, view.y - to.y) * view.k + Math.abs(view.k / to.k - 1)).toBeLessThan(0.2);
+  }
   expect(b.steps[b.at]!.address).toBe(writeAddress(s));
-  const read = readAddress(map, b.steps[b.at]!.address, b.steps[b.at]!.kept).state;
-  expect(same({ ...read, lists: read.lists && keeper.layout().folded }, s)).toBe(true);
+  const { state: read, aim } = readAddress(map, b.steps[b.at]!.address, b.steps[b.at]!.kept);
+  expect(aim?.to === "free").toBe(isFree(s.at));
+  expect(same({ ...read, at: aim ? s.at : read.at, lists: read.lists && keeper.layout().folded }, s)).toBe(true);
 }
 
 const looks = (s: MapState) => ({ open: s.open, find: s.find.trim() ? s.find : "", list: s.list, at: s.at, lists: s.lists, all: s.all, fold: s.fold });

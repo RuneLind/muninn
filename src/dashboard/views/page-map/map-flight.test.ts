@@ -5,7 +5,7 @@ import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf } from "./map-layout.ts";
 import { mapModel } from "./map-model.ts";
 import type { MapEvent } from "./map-state.ts";
-import { UNIT, type View } from "./map-view.ts";
+import { project, UNIT, type View } from "./map-view.ts";
 import { fakeBrowser, type FakeBrowser } from "./map-walk-fixture.ts";
 
 const map = mapModel(await harbourAnswer()), wide = layoutOf(1440, 851);
@@ -125,7 +125,65 @@ describe("what adds to a flight adds to its goal", () => {
   });
 });
 
+describe("what points at something in the picture counts from what one sees", () => {
+  const at: [number, number] = [900, 300];
+  const DO: Record<string, [number, (b: FakeBrowser) => void]> = {
+    "«nearer»": [2.6, (b) => b.act({ do: "nearer", spot: project(view(b), wide.rest).spot(...at), at })],
+    "a double click on nothing": [2, (b) => b.keeper.zoomTo(2, at)],
+  };
+  for (const [name, [by, does]] of Object.entries(DO)) test(`${name} during a flight outwards goes in, and the spot stays under the hand`, () => {
+    for (const ms of [100, 200, 300]) {
+      const b = fakeBrowser(map, wide, { address: "#at=0.1%2C0.1%2C8", kept: null });
+      b.act({ do: "whole" });
+      b.wait(ms);
+      press(b, 60);
+      const seen = view(b), spot = project(seen, wide.rest).spot(...at);
+      does(b);
+      b.wait(3000);
+      const now = project(view(b), wide.rest);
+      expect({ ms, by: Math.round((view(b).k / seen.k) * 100) / 100, off: Math.round(Math.hypot(now.x(spot) - at[0], now.y(spot) - at[1])) }).toEqual({ ms, by, off: 0 });
+    }
+  });
+});
+
+describe("a press on nothing", () => {
+  test("closes the card, but one that held a flight does no more than that: the card stays and the map goes on to it", () => {
+    for (const rested of [0, 2000]) {
+      const b = fakeBrowser(map, wide);
+      b.act(FLY.area!);
+      b.wait(300);
+      press(b, rested);
+      b.keeper.beside();
+      b.wait(3000);
+      expect([b.keeper.state().open, off(view(b), goalOf(FLY.area!)) < 0.2, b.at]).toEqual([{ area: "a3" }, true, 1]);
+      press(b, rested);
+      b.keeper.beside();
+      expect([b.keeper.state().open, b.at]).toEqual([null, 2]);
+      b.wait(1000);
+      const { writes } = b;
+      b.keeper.beside();
+      b.wait(1000);
+      expect([b.at, b.writes]).toEqual([2, writes]);
+    }
+  });
+});
+
 describe("a finger that is down", () => {
+  test("and a second one: the flight that waits goes on from where it was held, with no jump", () => {
+    const b = fakeBrowser(map, wide);
+    b.act(FLY.page!);
+    b.wait(250);
+    b.keeper.press();
+    const held = view(b);
+    b.wait(400);
+    b.keeper.press();
+    b.wait(400);
+    b.keeper.release();
+    b.wait(16);
+    expect([view(b) === held, off(view(b), held) < off(goalOf(FLY.page!), held) / 5]).toEqual([false, true]);
+    b.wait(3000);
+    expect(off(view(b), goalOf(FLY.page!))).toBeLessThan(0.2);
+  });
   test("holds back the flight to the hits, and the address", () => {
     const b = fakeBrowser(map, wide);
     b.keeper.press();

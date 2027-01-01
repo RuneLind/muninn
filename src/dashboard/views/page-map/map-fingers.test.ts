@@ -12,9 +12,11 @@ function hands(under: (at: MapSpot) => boolean) {
     drag: (x, y) => void did.push(`drag ${x},${y}`), zoom: (f) => void did.push(`zoom ${f.toFixed(2)}`),
     tap: (at) => (did.push(`tap ${at}`), under(at)), twice: () => void did.push("twice"),
   };
-  const root = new EventTarget() as unknown as HTMLElement;
-  listenToHands(canvas, root, hand);
-  const send = (type: string, more: object) => canvas.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, buttons: 1, button: 0, ...more }));
+  const root = new EventTarget() as unknown as HTMLElement, page = new EventTarget();
+  listenToHands(canvas, root, hand, page);
+  let now = 1000;
+  const event = (type: string, more: object) => Object.defineProperty(Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, buttons: 1, button: 0, ...more }), "timeStamp", { value: now });
+  const send = (type: string, more: object) => canvas.dispatchEvent(event(type, more));
   /** Down, over these points, and up at the last. `count`: which click of a double one the browser says it is. */
   const press = (pointerType: "mouse" | "touch", way: MapSpot[], count = 1) => {
     const at = ([clientX, clientY]: MapSpot) => ({ clientX, clientY, pointerType });
@@ -24,8 +26,50 @@ function hands(under: (at: MapSpot) => boolean) {
     send("pointerup", at(way.at(-1)!));
     if (pointerType === "mouse" && count === 2) send("dblclick", at(way.at(-1)!));
   };
-  return { did, press, send, elsewhere: () => root.dispatchEvent(new Event("pointerdown")) };
+  /** A press on a panel. True when it comes through to what lies there. `detail`: 0 for a key. */
+  const onPanel = (pointerType: "mouse" | "touch", [clientX, clientY]: MapSpot, detail = 1, clicks = true) => {
+    const at = { clientX, clientY, pointerType, detail };
+    if (detail) root.dispatchEvent(event("pointerdown", at));
+    if (!clicks) return null;
+    const focus = !detail || root.dispatchEvent(event("mousedown", at)), click = page.dispatchEvent(event("click", at));
+    expect(focus).toBe(click);
+    return click;
+  };
+  return { did, press, send, onPanel, wait: (ms: number) => void (now += ms), elsewhere: () => root.dispatchEvent(new Event("pointerdown")) };
 }
+
+test("the second half of a double press does nothing on the card that has come up under it, and a press one means is never lost", () => {
+  for (const [what, by, ms, dx, there, through] of [
+    ["a double click", "mouse", 90, 1, true, false], ["a slow double click", "mouse", 400, 0, true, false], ["a double tap", "touch", 150, 18, true, false],
+    ["half a second later", "mouse", 500, 0, true, true], ["half a second later", "touch", 500, 0, true, true],
+    ["a button beside the dot", "mouse", 90, 14, true, true], ["a button beside the dot", "touch", 150, 40, true, true], ["nothing was opened", "mouse", 90, 0, false, true],
+  ] as const) {
+    const h = hands(() => there);
+    h.press(by, [[50, 50]]);
+    h.wait(ms);
+    expect({ what, by, through: h.onPanel(by, [50 + dx, 50]) }).toEqual({ what, by, through });
+    // The next one is soon after, and in another spot: it is its own.
+    h.wait(40);
+    expect(h.onPanel(by, [150, 50])).toBe(true);
+  }
+  // Two quick ones on panels, as a row and then ×, or + and +.
+  const h = hands(() => true);
+  expect([h.onPanel("mouse", [50, 50]), h.onPanel("mouse", [50, 50], 2), h.onPanel("touch", [50, 50])]).toEqual([true, true, true]);
+  // However long one goes on, the card is not deaf.
+  h.press("mouse", [[50, 50]]);
+  expect([1, 2, 3, 4, 5].map(() => (h.wait(150), h.onPanel("mouse", [50, 50], 2)))).toEqual([false, false, true, true, true]);
+  // A press that became no click leaves nothing for a key.
+  h.press("touch", [[50, 50]]);
+  h.onPanel("touch", [50, 50], 1, false);
+  expect(h.onPanel("touch", [50, 50], 0)).toBe(true);
+});
+test("two taps are one double tap within 300 ms, and else two", () => {
+  for (const [ms, on, beside] of [[260, 1, "twice"], [340, 2, "tap 50,50"]] as const) {
+    const [h, n] = [hands(() => true), hands(() => false)];
+    for (const one of [h, n]) { one.press("touch", [[50, 50]]); one.wait(ms); one.press("touch", [[50, 50]]); }
+    expect([ms, h.did.length, n.did.at(-1)]).toEqual([ms, on, beside]);
+  }
+});
 
 for (const by of ["mouse", "touch"] as const) {
   test(`a double press by ${by} on something is one press, and on nothing it zooms`, () => {

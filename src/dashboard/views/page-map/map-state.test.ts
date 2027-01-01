@@ -6,7 +6,7 @@ import { focusAfter } from "./map-focus.ts";
 import { layoutOf, middleOf } from "./map-layout.ts";
 import { mapModel } from "./map-model.ts";
 import { cardShown, foundIn, next, same, START, type MapEvent, type MapState } from "./map-state.ts";
-import { project, UNIT } from "./map-view.ts";
+import { project, UNIT, wholeMap } from "./map-view.ts";
 import { fakeBrowser } from "./map-walk-fixture.ts";
 import { hitsHtml } from "./map-lists.ts";
 
@@ -63,7 +63,7 @@ test("each thing one can do, in each kind of state", () => {
     ["lists",   "",                         "card",                           "card",                           "search",                           "card, search",                     "step"],
     ["list",    "areas",                    "card, areas",                    "card, areas",                    "search, areas",                    "card, search, areas",              "lists, areas"],
     ["all",     "",                         "card",                           "card",                           "search",                           "card, search",                     "lists"],
-    ["whole",   "step, to whole",           "card, step, to whole",           "card, step, to whole",           "search, step, to whole",           "card, search, step, to whole",     "lists, step, to whole"],
+    ["whole",   "step, to whole",           "card, step, to free",            "card, step, to free",            "search, step, to free",            "card, search, step, to free",      "lists, step, to whole"],
     ["stands",  "",                         "card",                           "card",                           "search",                           "card, search",                     "lists"],
     ["size",    "",                         "card",                           "card",                           "search",                           "card, search",                     "lists"],
   ]);
@@ -158,7 +158,7 @@ describe("the keeper", () => {
   test("and stays where one has put it", () => {
     const others: Record<string, (b: ReturnType<typeof fakeBrowser>) => void> = {
       drag: (b) => b.keeper.drag(9, 0), wheel: (b) => b.keeper.zoom(1.2, [300, 200]), arrow: (b) => b.keeper.nudge(9, 0), "zoom button": (b) => b.keeper.zoomTo(1.6),
-      whole: (b) => b.act({ do: "whole" }), place: (b) => b.act({ do: "place", id: "a0-1" }), nearer: (b) => b.act({ do: "nearer", spot: [0, 0], at: [300, 200] }),
+      place: (b) => b.act({ do: "place", id: "a0-1" }), nearer: (b) => b.act({ do: "nearer", spot: [0, 0], at: [300, 200] }),
       "a card": (b) => { b.act({ do: "page", path: LONE, from: "new:x", near: true }); b.wait(2000); b.act({ do: "close" }); }, "an area": (b) => { b.act({ do: "area", id: "a3", from: "map" }); b.wait(2000); b.act({ do: "close" }); },
       cleared: (b) => b.act({ do: "type", text: "" }),
     };
@@ -175,6 +175,64 @@ describe("the keeper", () => {
       const now = b.keeper.camera.place();
       expect({ name, same: k === null ? now === "whole" : now !== "whole" && Math.abs(now.k / k - 1) < 1e-3 }).toEqual({ name, same: true });
     }
+  });
+  /** How far the map is from the whole map in what is free now, in pixels. */
+  const offWhole = (b: ReturnType<typeof fakeBrowser>) => {
+    const { rest } = b.keeper.layout(), now = b.keeper.camera.view(), to = wholeMap(map.reach, rest, b.keeper.room());
+    return Math.round(Math.hypot(now.x - to.x, now.y - to.y) * to.k + Math.abs(now.k / to.k - 1) * rest.w);
+  };
+  const WHOLE: Record<string, MapEvent> = { search: { do: "type", text: "lantern" }, page: { do: "page", path: LONE, from: "map" }, area: { do: "area", id: "a3", from: "map" } };
+  const wholeWith = (over: MapEvent, from = phone) => { const b = fakeBrowser(map, from); b.act(over); b.wait(2000); b.act({ do: "whole" }); b.wait(2000); return b; };
+  test("«Whole map» with a search or a card is whole in what is free: turned and back, after a reload, by its address, and when it closes", () => {
+    for (const [name, over] of Object.entries(WHOLE)) for (const [from, to] of [[phone, SIDE], [SIDE, phone], [wide, phone], [layoutOf(820, 1051, true), SIDE]] as const) {
+      const b = wholeWith(over, from), all = [offWhole(b)], steps = b.at;
+      for (const layout of [to, from, to]) { b.resize(layout); b.wait(2000); all.push(offWhole(b)); }
+      b.reload();
+      all.push(offWhole(b));
+      const link = fakeBrowser(map, from, { address: b.steps[b.at]!.address, kept: null });
+      all.push(offWhole(link));
+      b.resize(from);
+      b.wait(2000);
+      b.act(name === "search" ? { do: "type", text: "" } : { do: "close" });
+      b.wait(2000);
+      all.push(offWhole(b));
+      b.resize(to);
+      b.wait(2000);
+      all.push(offWhole(b));
+      expect({ name, all, steps: b.at - steps, at: b.keeper.camera.place() }).toEqual({ name, all: all.map(() => 0), steps: 1, at: "whole" });
+      b.go(-1);
+      expect(offWhole(b)).toBe(0);
+    }
+  });
+  test("a drag, a zoom or another page ends that, and the address has where the map stands", () => {
+    const others: Record<string, (b: ReturnType<typeof fakeBrowser>) => void> = {
+      drag: (b) => b.keeper.drag(9, 0), wheel: (b) => b.keeper.zoom(1.2, [300, 400]), arrow: (b) => b.keeper.nudge(9, 0), "zoom button": (b) => b.keeper.zoomTo(1.6),
+      "a page in sight": (b) => b.act({ do: "page", path: HUB, from: "map", quiet: true }), "a step back": (b) => void b.go(-1),
+    };
+    for (const over of Object.values(WHOLE)) for (const [name, other] of Object.entries(others)) {
+      const b = wholeWith(over);
+      expect(b.steps[b.at]!.address).toContain("at=free");
+      other(b);
+      b.wait(2000);
+      const { x, y, k } = b.keeper.camera.view(), { address } = b.steps[b.at]!;
+      expect({ name, at: /at=[-\d]/.test(address) }).toEqual({ name, at: true });
+      b.reload();
+      const again = b.keeper.camera.view();
+      expect(Math.hypot(again.x - x, again.y - y) * k).toBeLessThan(0.2);
+    }
+    // Closed with the keys while a finger holds the map, which then stays.
+    const held = wholeWith(WHOLE.page!), was = held.keeper.camera.view();
+    held.keeper.press();
+    held.act({ do: "escape" });
+    held.keeper.release();
+    held.wait(2000);
+    expect([held.keeper.camera.view().x, held.steps[held.at]!.address.includes("at=free")]).toEqual([was.x, false]);
+    // The lists of a phone lie over the card, and it is there again after them.
+    const under = wholeWith(WHOLE.page!);
+    for (let i = 0; i < 2; i++) { under.act({ do: "lists" }); under.wait(2000); expect(offWhole(under)).toBe(0); }
+    // Words that mean it with nothing over the map are the plain whole map.
+    const b = fakeBrowser(map, phone, { address: "#at=free&page=gone.md", kept: null });
+    expect([b.keeper.camera.place(), b.steps[0]!.address]).toEqual(["whole", ""]);
   });
   test("turned under a finger it waits, and turned while the typing rests it goes once", () => {
     const b = fakeBrowser(map, SIDE);
@@ -224,7 +282,7 @@ describe("the keeper", () => {
     b.wait(100);
     expect(b.keeper.camera.moving()).toBe(true);
     const others: Record<string, (b: ReturnType<typeof typed>) => void> = {
-      press: (b) => { b.keeper.press(); b.keeper.release(); }, wheel: (b) => b.keeper.zoom(1.1, [700, 400]), page: (b) => b.act({ do: "page", path: map.pages[3]!.path, from: "map", quiet: true }),
+      press: (b) => { b.keeper.press(); b.keeper.release(); }, wheel: (b) => b.keeper.zoom(1.1, [700, 400]), arrow: (b) => b.keeper.nudge(9, 0), page: (b) => b.act({ do: "page", path: map.pages[3]!.path, from: "map", quiet: true }),
       list: (b) => b.act({ do: "list", list: "areas" }), back: (b) => void b.go(-1),
     };
     for (const [name, other] of Object.entries(others)) {

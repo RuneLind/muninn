@@ -542,6 +542,38 @@ test.describe("every control", () => {
     }
   });
 
+  test("where the card comes up under the hand, a double press does nothing on it, and a press after a moment does what it says", async ({ browser }) => {
+    for (const { touch, ...viewport } of [{ width: 1440, height: 900, touch: false }, { width: 390, height: 844, touch: true }]) {
+      const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch }), page = await context.newPage();
+      await open(page, link(LONE));
+      await still(page);
+      const close = card(page).getByRole("button", { name: "Close the card" }), middle = async (e: typeof close) => { const b = (await e.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+      const spots = { close: await middle(close), link: await middle(card(page).locator("a[data-read]")) };
+      const press = (p: { x: number; y: number }, times: number) => (touch ? Promise.all(Array.from({ length: times }, () => page.touchscreen.tap(p.x, p.y))) : page.mouse.click(p.x, p.y, { clickCount: times }));
+      for (const [on, to] of Object.entries(spots)) {
+        await close.click();
+        // A lone page's dot where the card will have that button. Not each page can stand so far to the side.
+        const path = await page.evaluate(({ x, y }) => {
+          const m = window.__pageMap!, f = m.frame(), r = document.getElementById("mapCanvas")!.getBoundingClientRect(), k = 8 * 390, dx = x - r.left - (f.left + f.w - f.right) / 2, dy = y - r.top - (f.top + f.h - f.bottom) / 2;
+          return m.map.pages.find(({ at }) => {
+            if (m.map.pages.some((q) => q.at !== at && Math.hypot(q.at[0] - at[0], q.at[1] - at[1]) * k < 60)) return false;
+            m.look({ x: at[0] - dx / k, y: at[1] + dy / k, k });
+            const v = m.view();
+            return Math.hypot((at[0] - v.x) * k - dx, (v.y - at[1]) * k - dy) < 2;
+          })?.path;
+        }, to);
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, to)).toBe("mapCanvas");
+        const steps = await countSteps(page);
+        await press(to, 2);
+        await page.waitForTimeout(600);
+        expect({ touch, on, map: page.url().includes("/wiki/map"), steps: await steps(), open: await page.evaluate(() => window.__pageMap!.state().open) }).toEqual({ touch, on, map: true, steps: 1, open: { page: path! } });
+      }
+      await press(spots.close, 1);
+      await expect(card(page)).toBeHidden();
+      await context.close();
+    }
+  });
+
   test("a sideways swipe leaves the whole map whole and a flight on its way, and + + + with an arrow at once gives all four", async ({ page }) => {
     await open(page);
     const whole = await view(page);
@@ -1015,6 +1047,19 @@ test.describe("the search", () => {
       await page.goto("about:blank");
       await open(page, "#at=0%2C0%2C4&find=lantern");
       await page.getByRole("button", { name: "Whole map" }).click();
+      await still(page);
+      // Turned, and after a reload there, it is the whole map in what is free now.
+      const inside = () => page.evaluate(() => {
+        const m = window.__pageMap!, [l, b, r, t] = m.map.reach, f = m.frame(), room = m.room(), v = m.view(), x = (s: number) => (f.left + f.w - f.right) / 2 + (s - v.x) * v.k, y = (s: number) => (f.top + f.h - f.bottom) / 2 - (s - v.y) * v.k;
+        return [x(l) >= room.left - 1, x(r) <= room.w - room.right + 1, y(t) >= room.top - 1, y(b) <= room.h - room.bottom + 1];
+      });
+      await page.setViewportSize({ width: height, height: width });
+      await still(page);
+      expect([width, "turned", ...(await inside())]).toEqual([width, "turned", true, true, true, true]);
+      await page.reload();
+      await drawn(page);
+      expect([width, "loaded again", ...(await inside())]).toEqual([width, "loaded again", true, true, true, true]);
+      await page.setViewportSize({ width, height });
       await still(page);
       const reach = await page.evaluate(() => { const [l, b, r, t] = window.__pageMap!.map.reach; return [[l, t], [r, b]] as [number, number][]; });
       const [a, b] = [await spotAt(page, reach[0]!), await spotAt(page, reach[1]!)], side = (await page.locator("#mapSide").boundingBox())!, zoom = (await page.locator(".pm-zoom").boundingBox())!;

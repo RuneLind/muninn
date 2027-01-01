@@ -92,6 +92,7 @@ const WAYS: Record<string, { from?: number[]; does: (b: FakeBrowser, dice: () =>
   "3. one step of the wheel, in and out": { does: (b) => { wheel(b, 1.1, 1); rest(b); wheel(b, 0.9, 1); } },
   "3. the wheel, out to the limit": { from: [1, 1.7], does: (b) => wheel(b, 0.86, 14) },
   "3. the wheel, in from the limit": { from: [0.3], does: (b) => wheel(b, 1.16, 13) },
+  "3. the wheel, in a little from far out, with a rest after each step": { from: [0.4], does: (b) => { for (let i = 0; i < 4; i++) { wheel(b, 1.1, 1); rest(b); } } },
   "3. the wheel, out and in again with no rest": { from: [0.9, 1.3], does: (b) => { wheel(b, 0.86, 8); wheel(b, 1 / 0.86, 8); } },
   "3. the button «−», out to the limit": { from: [0.9, 1.8], does: (b) => button(b, FAR, 4) },
   "3. the button «−» with a rest after each, and «+» again": { from: [1.8], does: (b) => { button(b, FAR, 4, true); button(b, 1.6, 4, true); } },
@@ -173,6 +174,35 @@ describe("while the map moves nothing comes and nothing jumps, and when it rests
     }
     expect(faults).toEqual([]);
     expect([rests > 7, asked > 40, shown / asked > 0.95, moving > 0 || /^(1|7|8|9|11)\. /.test(name)]).toEqual([true, true, true, true]);
+  });
+
+  test("after a drag straight up, down or to a side each name that stood is at the same spot of its land, and what is missing comes", () => {
+    let come = 0;
+    for (const [dx, dy] of [[0, -150], [0, 150], [150, 0]] as const) {
+      const b = open(WIDE, FROM[1]);
+      drag(b, dx, dy);
+      const was = seen(b);
+      rest(b);
+      expect([dx, dy, was.size > 5, moved(was, seen(b))]).toEqual([dx, dy, true, []]);
+      come += added(was, seen(b)).length;
+    }
+    expect(come).toBeGreaterThan(0);
+  });
+
+  test("away and back to the very same view with the button down all the time: all the names are there again", () => {
+    const b = fakeBrowser(valley, WIDE, { address: "#at=0%2C0%2C1.2", kept: null }, () => {});
+    b.wait(500);
+    const { view, shown } = b.painted, was = spots(shown);
+    b.keeper.press();
+    for (const dx of [-256, -256, 256, 256]) {
+      b.keeper.drag(dx, 0);
+      b.wait(16);
+    }
+    // Some of them went on the way, and the hand that lies still brings none back.
+    expect([b.painted.view, b.painted.shown.names.length < was.length - 3]).toEqual([view, true]);
+    b.keeper.release();
+    rest(b);
+    expect(spots(b.painted.shown)).toEqual(was);
   });
 
   test("a button that is down and a hand that is still add nothing, and the steps of a wheel are one movement", () => {

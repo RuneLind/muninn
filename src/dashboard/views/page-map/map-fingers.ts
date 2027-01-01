@@ -1,9 +1,7 @@
 /** The mouse, the fingers and the wheel on the map: what they mean, and nothing of what comes of it. */
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
-import type { By } from "./map-hand.ts";
+import { isDouble, isLeftOver, type By, type Press } from "./map-hand.ts";
 
-/** Two taps so near each other in time and place are one double tap. */
-const TWICE = { ms: 300, px: 30 };
 /** A click or a tap moves less than this. */
 const STILL = { mouse: 4, finger: 10 };
 
@@ -22,13 +20,15 @@ export interface Hand {
   point(at: MapSpot | null): void;
 }
 
-export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand): void {
+/** `page` hears a click before anything in it does. */
+export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand, page: EventTarget = window): void {
   const fingers = new Map<number, MapSpot>();
-  let tapped: { at: MapSpot; then: number; opened: boolean } | null = null, clicks = 1, from: MapSpot = [0, 0], moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
+  let tapped: Press | null = null, leftOver = false, clicks = 1, from: MapSpot = [0, 0], moved = 0, pinch: { apart: number; middle: MapSpot } | null = null, speed: MapSpot = [0, 0], last = 0;
   const pointOf = (e: { clientX: number; clientY: number }): MapSpot => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
+  const byOf = (e: PointerEvent): By => (e.pointerType === "mouse" ? "mouse" : "finger");
   /** How far apart two fingers are, and what is between them. */
   const grip = () => {
     if (fingers.size !== 2) return null;
@@ -58,14 +58,23 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     canvas.classList.add("pm-drag");
     hand.press();
   });
-  // On the card or a list: what comes after it on the map is no second press.
+  // On the card or a list: the second half of a press on the map does nothing there, and after any other what comes on the map is no second press.
   root.addEventListener("pointerdown", (e) => {
-    if (e.target !== canvas) tapped = null;
+    leftOver = e.target !== canvas && isLeftOver(tapped, pointOf(e), e.timeStamp, byOf(e));
+    if (e.target !== canvas && !leftOver) tapped = null;
   });
+  // No focus, and no word of the card marked.
+  root.addEventListener("mousedown", (e) => leftOver && e.preventDefault());
+  page.addEventListener("click", (e) => {
+    // A click with no pointer is a key's. The next press says anew what it is.
+    if (!leftOver || !(e as MouseEvent).detail) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
   // The browser knows how quick a double click is on this machine.
   canvas.addEventListener("mousedown", (e) => void (clicks = e.detail));
   canvas.addEventListener("pointermove", (e) => {
-    const to = pointOf(e), mouse = e.pointerType === "mouse", least = STILL[mouse ? "mouse" : "finger"];
+    const to = pointOf(e), mouse = e.pointerType === "mouse", least = STILL[byOf(e)];
     // The browser kept the letting go to itself, as with the menu of a right click.
     if (mouse && !e.buttons) lift(e.pointerId);
     const was = fingers.get(e.pointerId);
@@ -90,10 +99,10 @@ export function listenToHands(canvas: HTMLElement, root: HTMLElement, hand: Hand
     }
   });
   canvas.addEventListener("pointerup", (e) => {
-    const at = lift(e.pointerId), by = e.pointerType === "mouse" ? "mouse" : "finger";
+    const at = lift(e.pointerId), by = byOf(e);
     if (!at) return;
     if (moved < STILL[by]) {
-      const now = performance.now(), again = tapped !== null && (by === "mouse" ? clicks > 1 : now - tapped.then < TWICE.ms && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE.px);
+      const now = e.timeStamp, again = by === "mouse" ? tapped !== null && clicks > 1 : isDouble(tapped, at, now);
       // What the first press opened has moved the map, so the second would hit something else.
       const opened = (again && tapped!.opened) || hand.tap(at, by);
       if (again && !opened) hand.twice(at);

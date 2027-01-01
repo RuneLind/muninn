@@ -6,7 +6,7 @@
 import { cutSearch } from "./map-find.ts";
 import type { Key } from "./map-focus.ts";
 import type { MapModel } from "./map-model.ts";
-import { areaAim, foundIn, hitsAim, pageOf, START, type Aim, type MapState } from "./map-state.ts";
+import { areaAim, foundIn, hitsAim, isFree, pageOf, START, wholeAim, type Aim, type MapState } from "./map-state.ts";
 import { pathKey } from "./map-model.ts";
 import { UNIT } from "./map-view.ts";
 
@@ -31,7 +31,7 @@ export const keptOf = ({ hits, lists, all, fold, from }: MapState, focus: Key | 
 export function writeAddress(s: MapState): string {
   const q = new URLSearchParams(), find = s.find.trim() ? s.find : "";
   // With nothing open the whole map needs no word. Else it does, for a link with no place flies to what it opens.
-  if (s.at !== "whole") q.set("at", [s.at.x.toFixed(5), s.at.y.toFixed(5), (s.at.k / UNIT).toFixed(4)].map((n) => String(Number(n))).join(","));
+  if (s.at !== "whole") q.set("at", isFree(s.at) ? "free" : [s.at.x.toFixed(5), s.at.y.toFixed(5), (s.at.k / UNIT).toFixed(4)].map((n) => String(Number(n))).join(","));
   else if (s.open || find) q.set("at", "whole");
   if (s.open) "page" in s.open ? q.set("page", s.open.page) : q.set("area", s.open.area);
   if (find) q.set("find", find);
@@ -46,7 +46,7 @@ const placeOf = (text: string | null): MapState["at"] | null => {
   return at.length === 3 && at.every(Number.isFinite) && zoom > 0 ? { x, y, k: zoom * UNIT } : null;
 };
 
-/** The state in an address, and where the map should fly when the address does not say where it stands: a link from outside. */
+/** The state in an address, and where the map should go when that depends on the room (`at=free`: at once) or is not said: a link from outside. */
 export function readAddress(map: MapModel, hash: string, kept: Partial<Kept> | null): { state: MapState; aim: Aim | null } {
   const q = new URLSearchParams(hash.replace(/^#/, "")), path = q.get("page"), id = q.get("area"), at = placeOf(q.get("at"));
   const page = path ? map.byPath.get(pathKey(path)) : undefined, area = path || !id ? undefined : map.areas.find((a) => a.id === id);
@@ -65,6 +65,7 @@ export function readAddress(map: MapModel, hash: string, kept: Partial<Kept> | n
     lost: path && !page ? "page" : id && !path && !area ? "area" : null,
   };
   if (at) return { state, aim: null };
+  if (q.get("at") === "free") return { state, aim: wholeAim(state) };
   if (page) return { state, aim: { to: "page", page: pageOf(map, state)!, near: true } };
   if (area) return { state, aim: areaAim(area) };
   const aim = hitsAim(foundIn(map, state));

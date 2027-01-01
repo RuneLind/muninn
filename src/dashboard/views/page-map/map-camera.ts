@@ -9,7 +9,7 @@
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import { middleOf, type Frame, type Layout } from "./map-layout.ts";
 import type { Box } from "./map-model.ts";
-import type { Aim, Place } from "./map-state.ts";
+import { isFree, type Aim, type Place } from "./map-state.ts";
 import { between, fit, hold, limitsOf, pad, project, settled, UNIT, viewWith, wholeMap, zoomAt, type Limits, type View } from "./map-view.ts";
 
 const CLOSE_LOOK = 3 * UNIT;
@@ -27,6 +27,8 @@ export interface Camera {
   size(layout: Layout): void;
   /** At once, as a step back or a reload does. */
   stand(at: Place): void;
+  /** Something was opened and the map stays: then it is an ordinary view, not the whole map in the free room. */
+  stay(): void;
   /** Where an aim leads in the room that is left; null when the map can stay. */
   goal(aim: Aim, room: Frame): { at: Place; ms: number } | null;
   /** Off it goes, or at once with `ms` 0. Refused while it is held. */
@@ -39,8 +41,8 @@ export interface Camera {
   zoom(factor: number, at: MapSpot): boolean;
   /** The arrow keys: as `drag`, but during a flight its goal moves. */
   nudge(dx: number, dy: number): boolean;
-  /** The zoom buttons and a double click: from where it was going. */
-  zoomTo(factor: number, about: MapSpot): { at: Place; ms: number };
+  /** The zoom buttons: from where it was going. `seen`: from where one sees it, as a double click, which points at something. */
+  zoomTo(factor: number, about: MapSpot, seen: boolean): { at: Place; ms: number };
   /** Let go in a quick push, in pixels for each millisecond. */
   push(speed: MapSpot, now: number): void;
   tick(now: number): boolean;
@@ -62,7 +64,10 @@ export function createCamera(reach: Box, first: Layout, changed: () => void = ()
     changed();
   };
   const viewOf = (at: Place) => (at === "whole" ? whole : at);
-  const kept = (at: Place): Place => (at === "whole" ? at : settled(at, limits));
+  const kept = (at: Place): Place => (at === "whole" ? at : isFree(at) ? { ...settled(at, limits), free: true } : settled(at, limits));
+  const stay = () => {
+    if (stands !== "whole" && isFree(stands)) stands = { x: stands.x, y: stands.y, k: stands.k };
+  };
   const stop = () => {
     // Stopped on its way: it stands where it is, and not where it was going.
     if (flight || glide) {
@@ -106,22 +111,28 @@ export function createCamera(reach: Box, first: Layout, changed: () => void = ()
       stands = kept(at);
       set(viewOf(stands));
     },
+    stay,
     goal(aim, room) {
       const { rest } = layout, from = viewOf(stands);
       switch (aim.to) {
         case "whole":
-          return { at: middleOf(room).every((v, i) => v === middleOf(rest)[i]) ? "whole" : kept(wholeMap(reach, rest, room)), ms: TIMES.far };
+          return { at: "whole", ms: TIMES.far };
+        case "free":
+          return { at: kept({ ...wholeMap(reach, rest, room), free: true }), ms: TIMES.far };
         case "box":
           return { at: kept(fit(pad(aim.box, aim.room), rest, room, aim.most)), ms: TIMES.far };
         case "spot":
-          return { at: kept(viewWith(aim.spot, aim.at, from.k * aim.factor, rest)), ms: TIMES.spot };
+          return { at: kept(viewWith(aim.spot, aim.at, view.k * aim.factor, rest)), ms: TIMES.spot };
         case "page":
           if (sees(aim.page.at, room, from) && !(aim.near && from.k < CLOSE_LOOK)) return null;
           return { at: kept(viewWith(aim.page.at, middleOf(room), aim.near ? Math.max(from.k, CLOSE_LOOK) : from.k, rest)), ms: aim.near ? TIMES.near : TIMES.page };
       }
     },
     fly({ at, ms }, now) {
-      if (held !== null) return stop();
+      if (held !== null) {
+        stop();
+        return stay();
+      }
       const to = viewOf(kept(at));
       glide = null;
       stands = kept(at);
@@ -144,7 +155,7 @@ export function createCamera(reach: Box, first: Layout, changed: () => void = ()
       return true;
     },
     zoom: (factor, at) => move(zoomAt(view, layout.rest, factor, at, limits)),
-    zoomTo: (factor, about) => ({ at: zoomAt(viewOf(stands), layout.rest, factor, about, limits), ms: TIMES.zoom }),
+    zoomTo: (factor, about, seen) => ({ at: zoomAt(seen ? view : viewOf(stands), layout.rest, factor, about, limits), ms: TIMES.zoom }),
     push(speed, now) {
       if (held === null && Math.hypot(...speed) > 0.15) glide = { speed, then: now };
     },

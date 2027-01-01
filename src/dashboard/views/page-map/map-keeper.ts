@@ -54,7 +54,7 @@ export interface Keeper {
   /** What the open card and the search leave free. */
   room(): Frame;
   act(e: MapEvent): void;
-  /** The hand is up, nothing flies or glides, and the last picture had this view: then what is missing on the map is added. */
+  /** The hand is up, nothing flies or glides, and the last picture had this view: then what is missing on the map is added, or all of it is laid out afresh (`map-rest.ts`). */
   rests(): boolean;
   /** How many times the map was sent to what was opened or found: that has its name first when the map is there. */
   sent(): number;
@@ -65,6 +65,8 @@ export interface Keeper {
   zoom(factor: number, at: MapSpot): void;
   /** The arrow keys. */
   nudge(dx: number, dy: number): void;
+  /** A press on nothing closes the card. One that held a flight does no more than that. */
+  beside(): void;
   /** The zoom buttons and keys, about the middle of the room, and a double click about its point. */
   zoomTo(factor: number, about?: MapSpot): void;
   push(speed: MapSpot): void;
@@ -126,7 +128,12 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     if (to) {
       fly(to);
       sent++;
-    }
+    } else camera.stay();
+    stands();
+  };
+  /** At once: the whole map in another room is the same map. */
+  const standAt = (aim: Aim) => {
+    camera.stand(camera.goal(aim, room())!.at);
     stands();
   };
 
@@ -138,16 +145,34 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     camera.stand(state.at);
     stands();
     ports.show();
+    // The room hangs on how high the search is, which is known when it is drawn.
+    if (aim?.to === "free" || aim?.to === "whole") standAt(aim);
     // The scroll last: the focus brings its row into sight, and the row may have been left out of it.
     focus();
     ports.scrollTo(was?.scrolls ?? {});
-    if (aim) go(aim);
+    if (aim && aim.to !== "free" && aim.to !== "whole") go(aim);
     // What is gone from the map goes from the address, a link from outside gets its place, and another window's place is brought within this one's limits.
     if (writeAddress(state) !== address) flush();
   }
 
+  function act(e: MapEvent): void {
+    later = null;
+    const was = state, had = ports.focused(), o = next(map, layout.folded, was, e), before = o.step ? written(false) : null;
+    state = o.state;
+    ports.show();
+    if (o.aim) go(o.aim);
+    // Before the step is written, for it remembers what has the focus.
+    ports.focus({ had, go: o.go, back: o.back });
+    if (before && !same(was, state)) {
+      send(before);
+      send(written(true));
+    } else rests();
+    if (o.later) later = ports.now() + TYPING_RESTS_MS;
+  }
+
   return {
     camera,
+    act,
     room,
     flush,
     touched: () => void rests(),
@@ -155,20 +180,6 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     layout: () => layout,
     rests: () => resting,
     sent: () => sent,
-    act(e) {
-      later = null;
-      const was = state, had = ports.focused(), o = next(map, layout.folded, was, e), before = o.step ? written(false) : null;
-      state = o.state;
-      ports.show();
-      if (o.aim) go(o.aim);
-      // Before the step is written, for it remembers what has the focus.
-      ports.focus({ had, go: o.go, back: o.back });
-      if (before && !same(was, state)) {
-        send(before);
-        send(written(true));
-      } else rests();
-      if (o.later) later = ports.now() + TYPING_RESTS_MS;
-    },
     press() {
       camera.press(ports.now());
       later = null;
@@ -183,8 +194,11 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
     nudge(dx, dy) {
       if (camera.nudge(dx, dy)) moved();
     },
-    zoomTo(factor, about = middleOf(room())) {
-      fly(camera.zoomTo(factor, about));
+    beside() {
+      if (state.open && !camera.moving()) act({ do: "close" });
+    },
+    zoomTo(factor, about) {
+      fly(camera.zoomTo(factor, about ?? middleOf(room()), about !== undefined));
       moved();
     },
     push(speed) {
@@ -212,7 +226,8 @@ export function createKeeper(map: MapModel, first: Layout, ports: KeeperPorts): 
       camera.size(l);
       stands();
       ports.show();
-      if (page && seen) go({ to: "page", page, near: false });
+      if (o.aim) standAt(o.aim);
+      else if (page && seen) go({ to: "page", page, near: false });
       rests();
       ports.focus({ had, go: null, back: null });
     },

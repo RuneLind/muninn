@@ -9,8 +9,11 @@ import { cutSearch, findOnMap, isSearch, pagesFirst, type Found } from "./map-fi
 import { boxOfSpots, pathKey, type Box, type MapArea, type MapModel, type MapPage } from "./map-model.ts";
 import type { View } from "./map-view.ts";
 
-/** Where the map stands. `whole` follows the window's size. */
-export type Place = "whole" | View;
+/**
+ * Where the map stands. `whole` follows the window's size. `free`: the whole map
+ * was asked for with a card or a search over it, so it follows what they leave free too.
+ */
+export type Place = "whole" | (View & { free?: true });
 
 export interface MapState {
   /** The path of the open page, or the id of the open area. */
@@ -36,6 +39,8 @@ export const START: MapState = { open: null, find: "", list: "new", at: "whole",
 /** Where the map should go. What it means on the screen depends on the room that is left (`map-camera.ts`). */
 export type Aim =
   | { to: "whole" }
+  /** The whole map in the room that is left. */
+  | { to: "free" }
   /** `near`: close enough to see what stands around it. Else the map moves only when the page is out of sight. */
   | { to: "page"; page: MapPage; near: boolean }
   | { to: "box"; box: Box; most: number; room: number }
@@ -97,6 +102,8 @@ export const hitsAim = (f: Found | null): Aim | null => {
 };
 
 const has = (text: string) => text.trim() !== "";
+export const isFree = (at: Place): boolean => at !== "whole" && at.free === true;
+export const wholeAim = (s: Pick<MapState, "open" | "find">): Aim => ({ to: s.open || has(s.find) ? "free" : "whole" });
 /** The same picture for who looks at it. */
 export function same(a: MapState, b: MapState): boolean {
   const of = ({ open, find, list, at, lists, all, fold }: MapState) => JSON.stringify([open, has(find) ? find : "", list, at, lists, all, fold]);
@@ -107,6 +114,8 @@ export function same(a: MapState, b: MapState): boolean {
 export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent): Outcome {
   const s: MapState = was.lost && e.do !== "stands" && e.do !== "size" ? { ...was, lost: null } : was;
   const out = (state: Partial<MapState>, more: Partial<Outcome> = {}): Outcome => ({ state: { ...s, ...state }, step: false, aim: null, later: false, go: null, back: null, ...more });
+  /** Something over the map goes or comes: the whole map in the free room follows, and another view stays. */
+  const over = (state: Partial<MapState>, more: Partial<Outcome>) => out(state, { aim: isFree(s.at) ? wholeAim({ ...s, ...state }) : null, ...more });
   // A page opened from the card keeps what opened the card first: that is still there when it closes.
   const opener = (from: Key) => (from.startsWith("card") && s.open ? s.from : from);
   switch (e.do) {
@@ -130,22 +139,22 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
     case "nearer":
       return out({ hits: false }, { step: true, aim: { to: "spot", spot: e.spot, at: e.at, factor: 2.6 } });
     case "close":
-      return s.open ? out({ open: null, fold: false, from: null }, { step: true, back: s.from }) : out({});
+      return s.open ? over({ open: null, fold: false, from: null }, { step: true, back: s.from }) : out({});
     case "escape":
       if (cardShown(s, folded)) return next(map, folded, s, { do: "close" });
       if (has(s.find)) return next(map, folded, s, { do: "type", text: "" });
       return listsShown(s, folded) ? next(map, folded, s, { do: "lists" }) : out({});
     case "type": {
       const find = cutSearch(e.text);
-      if (!has(find)) return out({ find: "", hits: false, all: false }, { step: has(s.find), back: "box" });
+      if (!has(find)) return over({ find: "", hits: false, all: false }, { step: has(s.find), back: "box" });
       // The first letters are a step, and the rest of the word goes with them.
       const step = !has(s.find) || s.open !== null || listsShown(s, folded);
-      return out({ find, open: null, from: null, hits: false, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find })) !== null });
+      return over({ find, open: null, from: null, hits: false, fold: false, lists: false, all: false }, { step, later: hitsAim(foundIn(map, { find })) !== null });
     }
     case "lists":
       if (!folded) return out({});
       // The lists take the place of what was found.
-      return s.lists ? out({ lists: false }, { step: true, back: "lists" }) : out({ lists: true, find: "", hits: false, all: false }, { step: true, back: "lists" });
+      return s.lists ? over({ lists: false }, { step: true, back: "lists" }) : over({ lists: true, find: "", hits: false, all: false }, { step: true, back: "lists" });
     case "list":
       return out({ list: e.list });
     case "all": {
@@ -155,12 +164,12 @@ export function next(map: MapModel, folded: boolean, was: MapState, e: MapEvent)
     case "fold":
       return out({ fold: areaOf(map, s) !== null && e.open });
     case "whole":
-      return out({ hits: false }, { step: true, aim: { to: "whole" } });
+      return out({ hits: false }, { step: true, aim: wholeAim(s) });
     case "hits":
       return out({ hits: true }, { aim: hitsAim(foundIn(map, s)) });
     case "stands":
       return out({ at: e.at, hits: s.hits && !e.hand });
     case "size":
-      return out({ lists: folded && s.lists }, { later: s.hits });
+      return over({ lists: folded && s.lists }, { later: s.hits });
   }
 }
