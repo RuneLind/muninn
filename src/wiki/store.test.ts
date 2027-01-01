@@ -5,6 +5,7 @@ import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   parseFrontmatter,
+  inlineArrayItems,
   splitInlineArray,
   extractWikilinks,
   extractMarkdownLinks,
@@ -75,9 +76,26 @@ describe("parseFrontmatter", () => {
     [`6" Ruler, Second Name`, [`6" Ruler`, "Second Name"]],
     [`Class of:'99, Second Name`, ["Class of:'99", "Second Name"]],
     [`"", Plain, ''`, ["Plain"]],
+    [`[ 'x, y' ], Last`, ["[ x, y ]", "Last"]],
+    [`{'a, b': c}, Last`, ["{a, b: c}", "Last"]],
+    [`{"a":"b, c"}, Last`, ["{a:b, c}", "Last"]],
+    [`{a: 1} It:'s, Last`, ["{a: 1} It:'s", "Last"]],
+    [`{a: 'It''s, x'}, Last`, ["{a: Its, x}", "Last"]],
+    [`Part 2: "Foo" for Bo's, Last`, ["Part 2: Foo for Bo's", "Last"]],
+    [`Note:, "B" or "C, D", Last`, ["Note:", "B or C, D", "Last"]],
     [`"Salt, Pepper", The Baker's Dozen, 'Oil, Vinegar', Last`, ["Salt, Pepper", "The Baker's Dozen", "Oil, Vinegar", "Last"]],
   ])("a quote inside an unquoted list item is a letter of it: %p", (body, want) => {
     expect(parseFrontmatter(`---\naliases: [${body}]\n---\n`).aliases).toEqual(want);
+  });
+
+  test("each item comes as written and as read, and an empty place is no item", () => {
+    expect(inlineArrayItems(`A, , 'B' , "",`)).toEqual([{ raw: "A", value: "A" }, { raw: "'B'", value: "B" }, { raw: `""`, value: "" }]);
+  });
+
+  test("a damaged line of many quotes is read in no time", () => {
+    const body = "a'".repeat(50_000), from = performance.now();
+    expect(splitInlineArray(body)).toEqual([body]);
+    expect(performance.now() - from).toBeLessThan(500);
   });
 
   test("whatever stands beside it, a list item reads as it does alone", () => {

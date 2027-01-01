@@ -624,6 +624,11 @@ describe("stripOwnedAliases", () => {
     expect(out.draft).toContain(`aliases: [Conway's Law, It's Mine]`);
   });
 
+  test("an empty item beside a stripped one is kept as it was written", () => {
+    const idx = index([page({ title: "Taken" })]);
+    expect(stripOwnedAliases(draftWith(`"", Taken, Mine`), { index: idx }).draft).toContain(`aliases: ["", Mine]`);
+  });
+
   test("quoted owned alias is stripped (comparison unquotes)", () => {
     const idx = index([page({ title: "Context Engineering" })]);
     const out = stripOwnedAliases(draftWith(`"Context Engineering", Mine`), { index: idx });
@@ -742,6 +747,13 @@ describe("normalizeFrontmatterScalars", () => {
     const out = normalizeFrontmatterScalars(fm(`title: ${title}`));
     expect(out.draft).toContain(`title: ${written}\n`);
     expectBothParsersAgree(out.draft, { title });
+  });
+
+  test("a list with an empty item in it is reported and left as it was", () => {
+    const draft = `---\ntype: concept\ntitle: Plain\naliases: ["", Law: a note]\n---\n\n# Plain\n`;
+    const r = normalizeFrontmatterScalars(draft);
+    expect(r.draft).toBe(draft);
+    expect(r.cannotQuote).toEqual([`aliases: ["", Law: a note]`]);
   });
 
   test("a value no quoting fixes is left alone and reported", () => {
