@@ -65,7 +65,7 @@ export interface NamesAsked {
   named: readonly MapArea[];
   /** The lines from the open area: each has its words where there is room, after the names of areas and before those of places and pages. */
   lines: readonly MapLine[];
-  /** The place of the open area that one looks at: named before the words of the lines. */
+  /** With an area open, the place that one looks at: named before the words of the lines. */
   place: MapPlace | null;
   /** Room for the list that explains the numbers; without it there are none. */
   numbers: NumbersRoom | null;

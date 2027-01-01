@@ -2,12 +2,13 @@
 import type { Kept, Scrolls } from "./map-address.ts";
 import { focusAfter, type Key } from "./map-focus.ts";
 import { createKeeper, type Keeper } from "./map-keeper.ts";
-import type { Layout } from "./map-layout.ts";
+import { middleOf, type Layout } from "./map-layout.ts";
 import type { Box, MapModel } from "./map-model.ts";
+import type { DrawnName } from "./map-names.ts";
 import { createPictures, type Pictures, type Shown } from "./map-picture.ts";
 import { cardShown, foundIn, listsShown, pageOf, type MapEvent } from "./map-state.ts";
 import type { Used } from "./map-used.ts";
-import type { View } from "./map-view.ts";
+import { project, type View } from "./map-view.ts";
 
 /** About as wide as the letters are, and always the same. */
 export const letters = (font: string, text: string) => text.length * Number(/([\d.]+)px/.exec(font)![1]) * 0.55;
@@ -159,3 +160,35 @@ export function fakeBrowser(map: MapModel, layout: Layout, first: Step = { addre
   };
 }
 export type FakeBrowser = ReturnType<typeof fakeBrowser>;
+
+/** Each name that is drawn, and where its middle is from its own spot on the land. */
+export const seen = (b: FakeBrowser) => {
+  const at = project(b.painted.view, b.keeper.layout().rest);
+  return new Map(b.painted.shown.names.map((n: DrawnName) => {
+    const [x, y] = "page" in n.of ? n.of.page.at : "area" in n.of ? n.of.area.at : "line" in n.of ? n.anchor! : n.of.place.at;
+    return [n.key, [(n.box[0] + n.box[2]) / 2 - at.x([x, y]), (n.box[1] + n.box[3]) / 2 - at.y([x, y])]] as const;
+  }));
+};
+export type Seen = ReturnType<typeof seen>;
+export const moved = (was: Seen, now: Seen) => [...now].filter(([key, [x, y]]) => was.has(key) && Math.hypot(x - was.get(key)![0]!, y - was.get(key)![1]!) > 0.01).map(([key]) => key);
+
+export const drag = (b: FakeBrowser, dx: number, dy: number, steps = 7) => {
+  b.keeper.press();
+  for (let i = 0; i < steps; i++) {
+    b.keeper.drag(dx / steps, dy / steps);
+    b.wait(16);
+  }
+  b.keeper.release();
+};
+export const middle = (b: FakeBrowser) => middleOf(b.keeper.room());
+export const rest = (b: FakeBrowser) => {
+  for (let ms = 0; !b.keeper.rests() && ms < 4000; ms += 16) b.wait(16);
+  // A search goes to its hits a little later.
+  b.wait(16);
+};
+export const wheel = (b: FakeBrowser, by: number, steps: number) => {
+  for (let i = 0; i < steps; i++) {
+    b.keeper.zoom(by, middle(b));
+    b.wait(16);
+  }
+};
