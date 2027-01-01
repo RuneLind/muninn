@@ -335,7 +335,7 @@ test.describe("every control", () => {
     const names = () => page.evaluate(() => {
       const m = window.__pageMap!, v = m.view();
       return Object.fromEntries(m.names().map((n) => {
-        const [x, y] = ("page" in n.of ? n.of.page : "area" in n.of ? n.of.area : n.of.place).at;
+        const [x, y] = "line" in n.of ? n.anchor! : ("page" in n.of ? n.of.page : "area" in n.of ? n.of.area : n.of.place).at;
         return [n.key, [Math.round((n.box[0] + n.box[2]) / 2 - (x - v.x) * v.k), Math.round((n.box[1] + n.box[3]) / 2 + (y - v.y) * v.k)]];
       }));
     });

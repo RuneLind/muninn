@@ -1,8 +1,9 @@
 /** One picture of the map on a canvas: the land, the pages' marks and the names. It reads no element but the canvas it is given. */
 import type { MapRing, MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import type { Box, MapArea, MapModel, MapPage } from "./map-model.ts";
+import { pullOf, thicknessOf } from "./map-lines.ts";
 import { crosses, SANS, wrap, type DrawnName } from "./map-names.ts";
-import { middleOf, project, radiusOf, type Frame, type View } from "./map-view.ts";
+import { middleOf, project, radiusOf, type Frame, type Projection, type View } from "./map-view.ts";
 
 export interface MapInks {
   page: string;
@@ -16,6 +17,8 @@ export interface MapInks {
 
 /** How much of the ink a page from one source has: a little of the land shows through. */
 export const SOURCE_ALPHA = 0.72;
+/** The lines let the land show through too. */
+const LINE_ALPHA = 0.5;
 
 /** An area's colours from its hue: the same in the two dark looks, and in the two light ones. */
 export const areaInks = (hue: number, dark: boolean): MapInks["areas"][number] =>
@@ -51,6 +54,7 @@ export interface Picture {
   dense: number;
   names: readonly DrawnName[];
   chosen: MapPage | null;
+  /** The open area: the others' land is faint, and its lines are drawn. */
   area: MapArea | null;
   hits: ReadonlySet<MapPage> | null;
   hover: MapPage | null;
@@ -70,6 +74,7 @@ export function drawMap(cx: CanvasRenderingContext2D, p: Picture): void {
   drawLand(cx, p, mx, my);
 
   cx.setTransform(dense, 0, 0, dense, 0, 0);
+  if (p.area) drawLines(cx, p.area, at, inks);
   const inSight = map.pages.filter((q) => {
     const x = at.x(q.at), y = at.y(q.at);
     return x > -30 && x < frame.w + 30 && y > -30 && y < frame.h + 30;
@@ -135,6 +140,21 @@ export function drawMap(cx: CanvasRenderingContext2D, p: Picture): void {
     cx.lineTo(x, y + 9);
     cx.stroke();
   }
+}
+
+/** Under the pages' marks, so that none is hidden. */
+function drawLines(cx: CanvasRenderingContext2D, area: MapArea, at: Projection, inks: MapInks): void {
+  cx.strokeStyle = inks.text;
+  cx.globalAlpha = LINE_ALPHA;
+  for (const { from, to, pairs } of area.lines) {
+    const a: MapSpot = [at.x(from.at), at.y(from.at)], b: MapSpot = [at.x(to.at), at.y(to.at)];
+    cx.lineWidth = thicknessOf(pairs);
+    cx.beginPath();
+    cx.moveTo(...a);
+    cx.quadraticCurveTo(...pullOf(a, b), ...b);
+    cx.stroke();
+  }
+  cx.globalAlpha = 1;
 }
 
 function drawLand(cx: CanvasRenderingContext2D, { paths, inks, view, dense, area, hits }: Picture, mx: number, my: number): void {

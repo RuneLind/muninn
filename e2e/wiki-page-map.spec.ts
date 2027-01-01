@@ -16,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { HUB, LONE, TWINS } from "../src/wiki/work-map/page-map-harbour-fixture.ts";
 import { PALETTES } from "../src/dashboard/views/components/palettes.ts";
-import { card, countSteps, dot, drawn, harbourWikis, map, openMap, pages, standAt, still, view, type Harbour } from "./harbour-map.ts";
+import { card, cardName, countSteps, dot, drawn, harbourWikis, map, nameAt, openMap, pages, standAt, still, view, type Harbour } from "./harbour-map.ts";
 import { e2ePort } from "./ports.ts";
 
 const BASE = `http://127.0.0.1:${e2ePort("wiki-page-map")}`, BARE = `http://127.0.0.1:${e2ePort("wiki-page-map/bare")}`;
@@ -113,6 +113,48 @@ test("Back takes away one choice at a time, and a reload comes back to the same 
   await expect(card(page)).toBeHidden();
   expect((await view(page)).k / whole.k).toBeCloseTo(1, 1);
   await expect(page.getByRole("button", { name: "Areas", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("an open area has lines to those it has most links with: their words and the card's rows lead there, its places are shown on the map, and Back goes the same way", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Areas", exact: true }).click();
+  await page.locator('#mapAreas [data-area="a0"]').click();
+  await still(page);
+  const words = () => page.evaluate(() => window.__pageMap!.names().flatMap((n) => ("line" in n.of ? [{ key: n.key, to: n.of.line.to.id, name: n.of.line.to.name, pairs: n.of.line.pairs, text: n.lines.join(" ") }] : [])));
+  const all = await words(), rows = card(page).locator('[data-key^="card:a"]');
+  expect(all.length).toBeGreaterThan(2);
+  await expect(rows).toHaveCount(6);
+  for (const w of all) {
+    expect(w.text).toBe(`${w.pairs} to ${w.name}`);
+    await expect(card(page).locator(`[data-key="card:${w.to}"]`)).toContainText(String(w.pairs));
+  }
+
+  const [first] = all, at = (await nameAt(page, first!.key))!;
+  await page.mouse.move(at.x, at.y);
+  await expect(page.locator("#mapCanvas")).toHaveClass(/pm-over/);
+  await page.mouse.click(at.x, at.y);
+  await expect(cardName(page)).toHaveText(first!.name);
+  await still(page);
+  expect((await words()).every((w) => w.key.startsWith(`line:${first!.to}:`))).toBe(true);
+  // By the row, and with the keys.
+  await card(page).locator('[data-key="card:a0"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(cardName(page)).toHaveText("Boats and ferries");
+  await expect(cardName(page)).toBeFocused();
+  await still(page);
+
+  const whole = await view(page), place = card(page).locator("[data-place]");
+  await expect(place).toHaveCount(3);
+  await place.last().click();
+  await still(page);
+  expect((await view(page)).k).toBeGreaterThan(whole.k * 1.1);
+  await expect(cardName(page)).toHaveText("Boats and ferries");
+  await page.goBack();
+  expect((await view(page)).k / whole.k).toBeCloseTo(1, 2);
+  await page.goBack();
+  await expect(cardName(page)).toHaveText(first!.name);
+  await page.goBack();
+  await expect(cardName(page)).toHaveText("Boats and ferries");
 });
 
 test("with the keyboard only: search, open, close, and read every page of an area", async ({ page }) => {

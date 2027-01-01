@@ -10,9 +10,10 @@ import { HAND_RESTS_MS } from "./map-keeper.ts";
 import { layoutOf, middleOf, type Layout } from "./map-layout.ts";
 import { mapModel, type Box } from "./map-model.ts";
 import type { DrawnName } from "./map-names.ts";
+import { onLine } from "./map-lines.ts";
 import { asGood } from "./map-rest.ts";
 import { createPictures, type Shown } from "./map-picture.ts";
-import { foundIn } from "./map-state.ts";
+import { areaOf, foundIn } from "./map-state.ts";
 import { project, UNIT, type Projection } from "./map-view.ts";
 import { fakeBrowser, letters, type FakeBrowser } from "./map-walk-fixture.ts";
 
@@ -27,7 +28,7 @@ const open = (layout = WIDE, address = "") => {
 const seen = (b: FakeBrowser) => {
   const at = project(b.painted.view, b.keeper.layout().rest);
   return new Map(b.painted.shown.names.map((n: DrawnName) => {
-    const [x, y] = "page" in n.of ? n.of.page.at : "area" in n.of ? n.of.area.at : n.of.place.at;
+    const [x, y] = "page" in n.of ? n.of.page.at : "area" in n.of ? n.of.area.at : "line" in n.of ? n.anchor! : n.of.place.at;
     return [n.key, [(n.box[0] + n.box[2]) / 2 - at.x([x, y]), (n.box[1] + n.box[3]) / 2 - at.y([x, y])]] as const;
   }));
 };
@@ -52,7 +53,8 @@ function taken(b: FakeBrowser, was: readonly DrawnName[]): string[] {
  * every name, at four widths, and every picture on the way is looked at.
  */
 const SCREENS = { 390: layoutOf(390, 795, true), 820: layoutOf(820, 1131, true), 1440: WIDE, 1920: layoutOf(1920, 1031) };
-const valley = mapModel(await crowdedAnswer()), pageNear = (a: number) => valley.areas[a]!.pages[6]!;
+/** Its pages link only inside their own area, so the lines are made up: to eight others, near and far. */
+const crowd = await crowdedAnswer(), valley = mapModel({ ...crowd, areas: crowd.areas.map((a, i, all) => ({ ...a, joined: [1, 3, 4, 7, 11, 16, 20, 23].map((by, n) => ({ area: all[(i + by) % all.length]!.id, pairs: 900 - n * 110 })) })) }), pageNear = (a: number) => valley.areas[a]!.pages[6]!;
 const drag = (b: FakeBrowser, dx: number, dy: number, steps = 7) => {
   b.keeper.press();
   for (let i = 0; i < steps; i++) {
@@ -101,6 +103,7 @@ const WAYS: Record<string, { from?: number[]; does: (b: FakeBrowser, dice: () =>
   "5. a flight to the whole map": { from: [1.3, 4], does: (b) => b.act({ do: "whole" }) },
   "5. a flight to an area": { does: (b) => b.act({ do: "area", id: "a7", from: "map", quiet: true }) },
   "5. a flight to a page": { does: (b) => b.act({ do: "page", path: pageNear(12).path, from: "new:x", near: true }) },
+  "5. an area, moved and seen from further out, then the one a line leads to, and closed": { from: [1.3, 4], does: (b) => { b.act({ do: "area", id: "a7", from: "map", quiet: true }); rest(b); drag(b, -160, 50); rest(b); wheel(b, 0.86, 5); rest(b); b.act({ do: "area", id: valley.areas[7]!.lines[1]!.to.id, from: "map", quiet: true }); b.wait(200); drag(b, 40, 40, 3); rest(b); b.act({ do: "whole" }); rest(b); b.act({ do: "close" }); } },
   "6. a search that opens, goes to its hits, changes and closes": { from: [1.3], does: (b) => { for (const text of ["saddle", "saddle 3", "bridges", ""]) { b.act({ do: "type", text }); b.wait(400); rest(b); } } },
   "7. a card that opens, gets another size and closes": { from: [0.8, 1.7], does: (b) => { b.act({ do: "page", path: pageNear(9).path, from: "map", quiet: true }); rest(b); b.cardHigh = 640; b.wait(16); b.cardHigh = 400; b.act({ do: "close" }); } },
   "8. the lists, and so no list of numbers": { does: (b) => { for (let i = 0; i < 2; i++) { b.act({ do: "lists" }); rest(b); drag(b, 60, 40, 2); rest(b); } } },
@@ -142,6 +145,7 @@ describe("while the map moves nothing comes and nothing jumps, and when it rests
         say("under a panel:", names.filter((n) => covered.some((c) => crosses(c, n.box)) || (numbers && names.some((m) => m.number !== undefined) && crosses(numbers.box, n.box))).map((n) => n.key));
         if (at.zoom >= 2.7 && !state.find) say("names of areas close by:", names.filter((n) => "area" in n.of).map((n) => n.key));
         say("both name and number:", names.filter((n) => n.number !== undefined && names.some((m) => m.key === n.key.replace("number", "area"))).map((n) => n.key));
+        say("words of a line that is not drawn:", names.filter((n) => "line" in n.of && !areaOf(valley, state)?.lines.includes(n.of.line)).map((n) => n.key));
         say("on each other:", names.flatMap((n, j) => names.slice(j + 1).filter((m) => crosses(n.box, m.box)).map((m) => `${n.key} and ${m.key}`)));
         if (!now.rests) {
           moving++;
@@ -237,6 +241,70 @@ describe("while the map moves nothing comes and nothing jumps, and when it rests
     }
     b.wait(80);
     expect(b.keeper.rests()).toBe(true);
+  });
+});
+
+describe("the words of the lines", () => {
+  const STANDS = [["card", (b: FakeBrowser) => b], ["dragged", (b: FakeBrowser) => (drag(b, -150, 60), b)], ["further out", (b: FakeBrowser) => (wheel(b, 0.86, 4), b)]] as const;
+  /** Each line of the open area with its way over the screen and its words, if it has them. */
+  const lines = (b: FakeBrowser) => {
+    const at = project(b.painted.view, b.keeper.layout().rest), area = areaOf(valley, b.keeper.state())!;
+    return area.lines.map((line) => {
+      const [from, to] = [line.from.at, line.to.at].map((s): [number, number] => [at.x(s), at.y(s)]) as [[number, number], [number, number]];
+      return { line, from, way: Array.from({ length: 2001 }, (_, i) => onLine(from, to, i / 2000)), name: b.painted.shown.names.find((n) => "line" in n.of && n.of.line === line) };
+    });
+  };
+  const open = (layout: Layout, id: string) => {
+    const b = fakeBrowser(valley, layout, { address: "", kept: null }, () => {});
+    b.act({ do: "area", id, from: "map", quiet: true });
+    rest(b);
+    return b;
+  };
+
+  test("they say how many and where to, touch their own line and lie on no other, and most lines in sight have them", () => {
+    for (const [width, layout] of Object.entries(SCREENS)) for (const [how, does] of STANDS) {
+      let inSight = 0, told = 0;
+      for (const area of valley.areas.filter((_, i) => i % 2 === 0)) {
+        const b = does(open(layout, area.id));
+        rest(b);
+        const all = lines(b), { w, h } = b.keeper.layout().rest, covered = b.covered();
+        for (const { line, from, way, name } of all) {
+          const free = way.filter(([x, y]) => Math.hypot(x - from[0], y - from[1]) > 50 && x > 60 && x < w - 60 && y > 30 && y < h - 30 && !covered.some((c) => x > c[0] - 60 && x < c[2] + 60 && y > c[1] - 20 && y < c[3] + 20));
+          if (free.length > 200) inSight++;
+          if (!name) continue;
+          if (free.length > 200) told++;
+          const wide: Box = [name.box[0] - 8, name.box[1] - 8, name.box[2] + 8, name.box[3] + 8], through = (o: readonly (readonly [number, number])[], [l, t, r, bottom]: Box) => o.some(([x, y]) => x > l && x < r && y > t && y < bottom);
+          expect({ width, how, area: area.id, text: name.lines.join(" "), own: through(way, wide), other: all.filter((o) => o.line !== line && through(o.way, name.box)).map((o) => o.line.to.id) }).toEqual({ width, how, area: area.id, text: `${line.pairs} to ${line.to.name}`, own: true, other: [] });
+        }
+      }
+      expect({ width, how, enough: inSight > 15 && told / inSight > (Number(width) < 800 ? 0.3 : 0.7) }).toEqual({ width, how, enough: true });
+    }
+  });
+
+  test("they take no area's name away: as many areas have theirs as on the same map without lines", () => {
+    const bald = mapModel({ ...valley.answer, areas: valley.answer.areas.map((a) => ({ ...a, joined: [] })) });
+    let areas = 0;
+    for (const layout of Object.values(SCREENS)) for (const id of ["a0", "a5", "a12", "a19"]) for (const zoom of [0.5, 0.9, 1.7, 2.4]) {
+      const [x, y] = valley.areas.find((a) => a.id === id)!.at, address = `#at=${x.toFixed(4)}%2C${y.toFixed(4)}%2C${zoom}&area=${id}`;
+      const told = (map: typeof valley) => { const b = fakeBrowser(map, layout, { address, kept: null }, () => {}); rest(b); return b.painted.shown.names.flatMap((n) => ("area" in n.of ? [`${n.key} ${n.box.map(Math.round)}`] : [])); };
+      const names = told(valley);
+      expect({ id, zoom, names }).toEqual({ id, zoom, names: told(bald) });
+      areas += names.length;
+    }
+    expect(areas).toBeGreaterThan(200);
+  });
+
+  test("with a card on another area, or none, its words are gone at once", () => {
+    const b = open(WIDE, "a7"), words = () => b.painted.shown.names.flatMap((n) => ("line" in n.of ? [n.of.line.from.id] : []));
+    expect(new Set(words())).toEqual(new Set(["a7"]));
+    b.act({ do: "area", id: "a8", from: "map", quiet: true });
+    b.wait(16);
+    expect(words()).toEqual([]);
+    rest(b);
+    expect(new Set(words())).toEqual(new Set(["a8"]));
+    b.act({ do: "close" });
+    b.wait(16);
+    expect(words()).toEqual([]);
   });
 });
 

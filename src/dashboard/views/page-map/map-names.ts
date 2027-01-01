@@ -1,7 +1,7 @@
 /**
  * The names on the map: which are drawn, and where. They are placed one at a
  * time, the most important first, never on top of another, and with at most a
- * third of the letters on another area's land. What was there before keeps its
+ * third of the letters on another area's land. The words of a line stand on any. What was there before keeps its
  * spot on the land or goes away; unless the map moves, what is missing is added
  * where there is room. Which picture is shown at rest is said in `map-rest.ts`.
  * No DOM: the letters are measured by the caller.
@@ -9,6 +9,7 @@
 import { insideRings } from "../../../wiki/work-map/page-map-land.ts";
 import type { MapSpot } from "../../../wiki/work-map/page-map-types.ts";
 import type { NumbersRoom } from "./map-layout.ts";
+import { goesThrough, wayOf, wordSpots, type MapLine } from "./map-lines.ts";
 import type { Box, MapArea, MapModel, MapPage, MapPlace } from "./map-model.ts";
 import { project, radiusOf, type Frame, type View } from "./map-view.ts";
 
@@ -26,7 +27,7 @@ const EDGE = 6, OUT_LEFT = 30, OUT_RIGHT = 10;
 /** An area whose middle is this far inside what is free is well in sight. */
 const WELL_IN = 40;
 
-export type NameOf = { page: MapPage } | { area: MapArea } | { place: MapPlace };
+export type NameOf = { page: MapPage } | { area: MapArea } | { place: MapPlace } | { line: MapLine };
 
 export interface DrawnName {
   key: string;
@@ -40,8 +41,9 @@ export interface DrawnName {
   centred: boolean;
   /** Whose ink it has; the text's own for the chosen page and for hits. */
   ink: MapArea | null;
-  /** The number that stands for an area's name, and the spot of the map it is placed from. */
+  /** The number that stands for an area's name. */
   number?: number;
+  /** The spot of the map that a number, or the words of a line, is placed from. */
   anchor?: MapSpot;
   /** Which of its forms and spots it has. */
   form: number;
@@ -61,6 +63,8 @@ export interface NamesAsked {
   hits: readonly MapPage[] | null;
   /** The areas that the line over the hits names: their names go before the titles of the hits. */
   named: readonly MapArea[];
+  /** The lines from the open area: each has its words where there is room, after the names of areas and before those of places and pages. */
+  lines: readonly MapLine[];
   /** Room for the list that explains the numbers; without it there are none. */
   numbers: NumbersRoom | null;
   /** The map moves: nothing is added. */
@@ -110,6 +114,8 @@ const AROUND: Spots = [
   [0, 0], [0, 0.2], [0, -0.2], [0, 0.4], [0, -0.4], [0.25, 0], [-0.25, 0], [0.12, 0.3], [-0.12, 0.3], [0.12, -0.3], [-0.12, -0.3],
   [0, 0.8], [0, -0.8], [0.25, 0.45], [-0.25, 0.45], [0.25, -0.45], [-0.25, -0.45], [0.35, 0.3], [-0.35, 0.3], [0.35, -0.3], [-0.35, -0.3], [0.45, 0], [-0.45, 0],
 ];
+/** For the words of a line: on it first, and then over, under and beside it. */
+const AT_LINE: Spots = [[-0.5, -0.5], [-0.3, -0.5], [-0.7, -0.5], [-0.5, -1.2], [-0.5, 0.2], [-0.1, -0.5], [-0.9, -0.5], [-0.1, -1.1], [-0.9, -1.1], [-0.1, 0.1], [-0.9, 0.1]];
 /** For a number, in pixels, nearest the middle of its area first. */
 const NEAR: Spots = Array.from({ length: 21 * 21 }, (_, i): MapSpot => [((i % 21) - 10) * 3, (Math.floor(i / 21) - 10) * 3]).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
 
@@ -291,10 +297,35 @@ export function namesOf(asked: NamesAsked): Laid {
     return () => void (taken.push(box!), drawn.set(n.key, n));
   };
 
-  const stand = () => {
+  // ── The words of the lines ──
+  const ways = new Map(asked.lines.map((l) => [l, wayOf([at.x(l.from.at), at.y(l.from.at)], [at.x(l.to.at), at.y(l.to.at)])]));
+  /** On another line they would be read as that one's. */
+  const isOnOther = (line: MapLine, box: Box) => asked.lines.some((l) => l !== line && goesThrough(ways.get(l)!, box));
+  const lineWords = (line: MapLine) => {
+    const key = `line:${line.from.id}:${line.to.id}`, words = (name: string) => form(`${line.pairs.toLocaleString("en")} to ${name}`, sans(600), 12, 22, 3, 3);
+    const forms = [words(line.to.name), ...(line.to.short ? [words(line.to.short)] : [])];
+    const put = (anchor: MapSpot, form: number, spot: number, overRings: boolean): boolean => {
+      const f = forms[form], [dx, dy] = AT_LINE[spot]!;
+      if (!f) return false;
+      const x = at.x(anchor) + dx * f.w, y = at.y(anchor) + dy * f.h, box: Box = [x, y, x + f.w, y + f.h], room = wider(box, f.space);
+      if (x < 4 || y < 4 || box[2] > frame.w - 4 || box[3] > frame.h - 4 || !free(room) || isOnOther(line, box) || (!overRings && rings.some((r) => crosses(room, r)))) return false;
+      taken.push(room);
+      drawn.set(key, { key, of: { line }, lines: f.lines, font: f.font, line: f.line, box, centred: true, ink: null, anchor, form, spot });
+      return true;
+    };
+    const had = old.get(key);
+    if (drawn.has(key) || (had?.anchor && put(had.anchor, had.form, had.spot, true)) || standing) return;
+    const seen = (x: number, y: number) => x > 12 && x < frame.w - 12 && y > 12 && y < frame.h - 12 && free([x, y, x, y]);
+    const some = wordSpots(ways.get(line)!, seen).map(([x, y]) => at.spot(x, y));
+    for (const overRings of [false, true]) for (let form = 0; form < forms.length; form++) for (let spot = 0; spot < AT_LINE.length; spot++) for (const anchor of some) if (put(anchor, form, spot, overRings)) return;
+  };
+
+  const stand = (some: (of: NameOf) => boolean = () => true) => {
     standing = true;
     for (const { of, number } of old.values()) {
+      if (!some(of)) continue;
       if ("place" in of) placeName(of.place);
+      else if ("line" in of) asked.lines.includes(of.line) && lineWords(of.line);
       else if ("area" in of) number !== undefined ? asNumber(of.area) : (!close || named.includes(of.area)) && asName(of.area);
       else if (of.page === chosen) title(chosen, true);
       else if (best.has(of.page)) hitTitle(of.page);
@@ -325,8 +356,11 @@ export function namesOf(asked: NamesAsked): Laid {
     if (close) {
       for (const area of named) asName(area);
       for (const p of best) hitTitle(p);
+      for (const line of asked.lines) lineWords(line);
       if (first) stand();
     } else {
+      // The words of the lines come between the names of areas and what stands of the others.
+      const isArea = (of: NameOf) => "area" in of, apart = asked.lines.length > 0;
       const largest = [...map.areas].sort((a, b) => b.count - a.count || a.index - b.index);
       const [takenBefore, drawnBefore] = [[...taken], [...drawn]];
       const squeezed = new Set<MapArea>();
@@ -338,7 +372,7 @@ export function namesOf(asked: NamesAsked): Laid {
         for (const area of named) asName(area);
         for (const area of largest) if (squeezed.has(area) && !asNumber(area)) asName(area);
         for (const p of best) hitTitle(p);
-        if (first) stand();
+        if (first) stand(apart ? isArea : undefined);
         const had = squeezed.size;
         for (const area of largest) {
           const held = drawn.get(`number:${area.id}`);
@@ -356,6 +390,8 @@ export function namesOf(asked: NamesAsked): Laid {
         const [last] = told().sort((a, b) => size(a) - size(b));
         if (last && told().length >= most && size(last) < 1e6 + anchorsOf(area).length && asNumber(area, 1)) without(last);
       }
+      for (const line of asked.lines) lineWords(line);
+      if (first && apart) stand((of) => !isArea(of));
     }
     for (const place of [...map.places].sort((a, b) => b.count - a.count || a.index - b.index)) placeName(place);
     const some = map.pages.flatMap((page) => {
@@ -366,7 +402,7 @@ export function namesOf(asked: NamesAsked): Laid {
     for (const p of some.sort((a, b) => b.w - a.w).slice(0, TITLES_MOST)) title(p.page, false);
   }
   const weight = ({ of, number }: DrawnName): [number, number] =>
-    "page" in of ? [of.page === chosen ? 0 : best.has(of.page) ? 3 : 5, of.page.links] : "place" in of ? [4, of.place.count] : [number === undefined ? 1 : 2, of.area.count];
+    "page" in of ? [of.page === chosen ? 0 : best.has(of.page) ? 3 : 5, of.page.links] : "place" in of ? [4, of.place.count] : "line" in of ? [3, of.line.pairs] : [number === undefined ? 1 : 2, of.area.count];
   // In this order they are kept when they come closer to each other.
   const names = adds ? [...drawn.values()].map((n) => ({ n, w: weight(n) })).sort((a, b) => a.w[0] - b.w[0] || b.w[1] - a.w[1]).map(({ n }) => n) : [...drawn.values()];
   return {

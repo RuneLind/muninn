@@ -163,12 +163,12 @@ test("whatever stands in the wiki comes out as text", () => {
   const bad = `<img src=x onerror=1>"'&`, ref = "concepts/bad\"><i>.md";
   const odd = mapModel({
     ...answer, wiki: `w"<b>' onx="`,
-    areas: answer.areas.map((a, i) => (i ? a : { ...a, name: bad, short: bad, by: "page", ref, id: `a"<0>`, subjects: [ref] })),
-    places: answer.places.map((p) => (p.area === "a0" ? { ...p, name: `near ${bad}`, area: `a"<0>` } : p)),
-    pages: [...answer.pages.map((p) => (p.area === "a0" ? { ...p, area: `a"<0>` } : p)), { ...answer.pages[0]!, area: `a"<0>`, path: ref, title: bad, day: answer.newSince }],
+    areas: answer.areas.map((a, i) => ({ ...a, joined: [{ area: `a"<0>`, pairs: 3 }], ...(i ? {} : { name: bad, short: bad, by: "page", ref, id: `a"<0>`, subjects: [ref] }) })),
+    places: answer.places.map((p) => (p.area === "a0" ? { ...p, id: `${p.id}"<`, name: `near ${bad}`, area: `a"<0>` } : p)),
+    pages: [...answer.pages.map((p) => (p.area === "a0" ? { ...p, area: `a"<0>`, place: `${p.place}"<` } : p)), { ...answer.pages[0]!, area: `a"<0>`, place: `${answer.pages[0]!.place}"<`, path: ref, title: bad, day: answer.newSince }],
   });
   const p = odd.byPath.get(ref)!, area = p.inArea, read = new Set([ref]);
-  const all = { new: newListHtml(odd, read), areas: areaListHtml(odd, area), hits: hitsHtml({ areas: [area], pages: [p] }, false, read), said: "", numbers: numbersHtml([area], new Set()) + numbersHtml([{ ...area, short: undefined }], new Set([area.name])), where: whereHtml(area, p.inPlace, true) + whereHtml(area, p.inPlace, false), page: pageCardHtml(odd, p, read), area: areaCardHtml(odd, area, read, true), late: lateHtml({ path: ref, first: bad, picture: { src: `a"<`, id: `b"<`, second: `7"<` as unknown as number } }) };
+  const all = { new: newListHtml(odd, read), areas: areaListHtml(odd, area), hits: hitsHtml({ areas: [area], pages: [p] }, false, read), said: "", numbers: numbersHtml([area], new Set()) + numbersHtml([{ ...area, short: undefined }], new Set([area.name])), where: whereHtml(area, p.inPlace, true) + whereHtml(area, p.inPlace, false), page: pageCardHtml(odd, p, read), area: areaCardHtml(odd, area, read, true), other: areaCardHtml(odd, odd.areas[1]!, none, false), late: lateHtml({ path: ref, first: bad, picture: { src: `a"<`, id: `b"<`, second: `7"<` as unknown as number } }) };
   for (const [name, html] of Object.entries(all)) {
     // No element or attribute but those the page writes itself.
     expect({ name, bad: html.match(/<img src=x|onerror=1>[^&]|<i>|"<|'&(?!amp;|#|quot;)/g) }).toEqual({ name, bad: null });
@@ -201,6 +201,24 @@ describe("the cards", () => {
     const named = mapModel({ ...answer, areas: answer.areas.map((a) => (a.id === "a0" ? { ...a, by: "page", ref: HUB } : a.id === "a1" ? { ...a, by: "theme" } : a)) });
     expect(areaCardHtml(named, named.areas[0]!, none, false)).toMatch(new RegExp(`The name is from the page <button[^>]* data-page="${HUB}"[^>]*>The long quay</button>\\.`));
     expect(areaCardHtml(named, named.areas[1]!, none, false)).toContain("The name is from one of your themes.");
+  });
+  test("an area's places, the largest first, each with how many pages it has; not for an area with one place", () => {
+    const html = areaCardHtml(map, map.areas[0]!, none, false), own = map.places.filter((p) => p.area === "a0").toSorted((a, b) => b.count - a.count);
+    expect([attrs(html, "place"), own.length]).toEqual([own.map((p) => p.id), 3]);
+    expect(html).toContain(`<h3>In it</h3><ul class="pm-list"><li><button type="button" data-place="${own[0]!.id}" data-key="card:place:${own[0]!.id}"><span>${own[0]!.name}</span><b>${own[0]!.count}</b></button></li>`);
+    const bread = areaCardHtml(map, map.areas[4]!, none, false);
+    expect([bread.includes("In it"), attrs(bread, "place")]).toEqual([false, []]);
+  });
+  test("the six areas it has most links with, the most first, and how many more there are", () => {
+    const joined = (n: number, pairs = 2) => map.areas.slice(1, n + 1).map((a, i) => ({ area: a.id, pairs: i < 6 ? 2000 - i : pairs })), card = (n: number, pairs?: number) => {
+      const own = mapModel({ ...answer, areas: answer.areas.map((a) => (a.id === "a0" ? { ...a, joined: joined(n, pairs) } : a)) });
+      return areaCardHtml(own, own.areas[0]!, none, false);
+    };
+    const html = card(9);
+    expect(attrs(html, "area")).toEqual(["a1", "a2", "a3", "a4", "a5", "a6"]);
+    expect(html).toContain(`<li><button type="button" data-area="a1" data-key="card:a1"><b class="pm-no pm-area-1" aria-hidden="true">2</b><span>Fish and the evening market</span><b>2,000</b></button></li>`);
+    expect(["How many pairs of pages link across. 6 more go to 3 other areas.", "link across. 1 more goes to 1 other area.", "link across.</p>"].map((t, i) => [card(9), card(7, 1), card(6)][i]!.includes(t))).toEqual([true, true, true]);
+    expect([card(0).includes("Most links with"), card(0).includes("pairs of pages"), attrs(card(0), "area")]).toEqual([false, false, []]);
   });
   test("a place with its area's name is not said twice", () => {
     const [area] = map.areas;

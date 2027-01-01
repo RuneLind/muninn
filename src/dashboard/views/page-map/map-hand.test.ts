@@ -14,7 +14,7 @@ const name = (of: DrawnName["of"], more: Partial<DrawnName> = {}) => ({ key: "k"
 /** What is under a point so far from the page's middle, with the page in the middle of the map. */
 const at = (path: string, zoom: number, dx: number, by: By, names: DrawnName[] = []) => {
   const [x, y] = page(path).at, what = underHand(map.pages, names, project({ x, y, k: zoom * UNIT }, rest), [mx + dx, my], by);
-  return what === null || what === "nearer" ? what : "page" in what ? what.page.path : "area" in what ? "area" : "place";
+  return what === null || what === "nearer" ? what : "page" in what ? what.page.path : "area" in what ? "area" : "line" in what ? `to ${what.line.to.id}` : "place";
 };
 
 test("a page is under a mouse within 8 pixels, and under a finger within 20", () => {
@@ -32,6 +32,11 @@ test("under a name of an area or a place the page's middle wins close by, and th
 test("a page's title is that page, but for another page whose middle is right under the hand", () => {
   const names = [name({ page: page(HUB) })];
   expect([at(LONE, 3, 0, "mouse", names), at(LONE, 3, 6, "mouse", names), at(LONE, 3, 6, "finger", names), at(LONE, 3, 14, "finger", names)]).toEqual([LONE, HUB, LONE, HUB]);
+});
+
+test("the words of a line lead to the area it goes to, but for a page whose middle is right under the hand, far out and close by", () => {
+  const line = map.areas[0]!.lines[2]!, names = [name({ line })], to = `to ${line.to.id}`;
+  for (const zoom of [1, 3]) expect([at(LONE, zoom, 0, "mouse", names), at(LONE, zoom, 6, "mouse", names), at(LONE, zoom, 14, "finger", names), at(LONE, zoom, 50, "mouse", names), at(LONE, zoom, 70, "mouse", names)]).toEqual([LONE, to, to, to, null]);
 });
 
 test("a number is small, so a finger has slack beside it", () => {

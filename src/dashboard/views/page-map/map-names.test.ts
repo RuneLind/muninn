@@ -20,7 +20,7 @@ type Screen = readonly [number, number];
 const roomFor = ([w, h]: Screen, searching = false) => numbersRoom(layoutOf(w, h, w < 900), { card: false, searching });
 
 const picture = (view: View, screen: Screen, more: Partial<NamesAsked> = {}) =>
-  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], numbers: roomFor(screen), moves: false, before: null, ...more });
+  namesOf({ map, view, frame: layoutOf(screen[0], screen[1], screen[0] < 900).rest, measure, covered: [], chosen: null, hits: null, named: [], lines: [], numbers: roomFor(screen), moves: false, before: null, ...more });
 const names = (...a: Parameters<typeof picture>) => picture(...a).names;
 /** What the next picture has to know of this one. */
 const after = (laid: Laid, view: View, first = false): Before => ({ ...laid, view, first });
