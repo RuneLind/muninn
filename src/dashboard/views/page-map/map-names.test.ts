@@ -5,7 +5,7 @@ import { HUB, LONE } from "../../../wiki/work-map/page-map-harbour-fixture.ts";
 import { findOnMap } from "./map-find.ts";
 import { harbourAnswer } from "./map-fixture.ts";
 import { layoutOf, numbersRoom, type NumbersRoom } from "./map-layout.ts";
-import { wayOf } from "./map-lines.ts";
+import { onLine, wayOf } from "./map-lines.ts";
 import { mapModel, type Box, type MapArea } from "./map-model.ts";
 import { isClose, namesOf, wrap, type Before, type DrawnName, type Laid, type NamesAsked } from "./map-names.ts";
 import { hold, limitsOf, project, radiusOf, restingFrame, UNIT, wholeMap, type View } from "./map-view.ts";
@@ -430,14 +430,37 @@ test("the words of a line have the other area's short name where its name has no
   expect([words([]), words([[0, 0, x - 50, 850], [x + 50, 0, 1440, 850]])]).toEqual([["1,200 to Fish and the evening market"], ["1,200 to Fish"]]);
 });
 
-test("where there is room for one only, the place one looks at has its name and not the line that goes there, far out and close by", () => {
+test("where there is room for one only, the place one looks at has its name and not the line that goes there, and the line before a place that only stood there, far out and close by", () => {
   const screen = [1440, 850] as const, { rest } = layoutOf(...screen), [from, to] = map.areas as [MapArea, MapArea], lines = [{ from, to, pairs: 1200 }];
   for (const [zoom, close] of [[1.9, false], [3.5, true]] as const) {
     const view: View = { x: from.at[0], y: from.at[1], k: zoom * UNIT }, at = project(view, rest), [ax, ay] = [at.x(from.at), at.y(from.at)];
     // On the line, 90 px from where it begins: on the area's own land.
     const [x, y] = wayOf([ax, ay], [at.x(to.at), at.y(to.at)]).find((s) => Math.hypot(s[0] - ax, s[1] - ay) > 90)!, place = { ...map.places.find((p) => p.inArea === from)!, name: "Ferries at night", namesake: null, at: at.spot(x, y) };
     const own = { ...map, places: [place] }, covered: Box[] = [[0, 0, 1440, y - 26], [0, y + 26, 1440, 850], [0, 0, x - 85, 850], [x + 85, 0, 1440, 850]];
-    const told = (place: NamesAsked["place"]) => names(view, screen, { map: own, lines, covered, numbers: null, place }).flatMap((n) => ("line" in n.of ? ["words"] : "place" in n.of ? ["place"] : []));
+    const laid = (place: NamesAsked["place"], before: Before | null = null) => picture(view, screen, { map: own, lines, covered, numbers: null, place, before });
+    const told = (...a: Parameters<typeof laid>) => laid(...a).names.flatMap((n) => ("line" in n.of ? ["words"] : "place" in n.of ? ["place"] : []));
     expect({ close: isClose(zoom, false), told: [told(null), told(place)] }).toEqual({ close, told: [["words"], ["place"]] });
+    // Another thing was opened, and then nothing was.
+    expect([true, false].map((opened) => told(null, after(laid(place), view, opened)))).toEqual([["words"], ["place"]]);
+    // With a big dot there and no other room they stand on it.
+    const big = { ...map.byPath.get(HUB)!, at: place.at };
+    expect(radiusOf(big, zoom)).toBeGreaterThan(4.5);
+    expect(names(view, screen, { map: { ...map, places: [], pages: [big] }, lines, covered, numbers: null }).filter((n) => "line" in n.of)).toHaveLength(1);
   }
+});
+
+test("the words of a line that leaves the window are inside it, at each of the four sides", () => {
+  const screen = [1440, 850] as const, { rest } = layoutOf(...screen), [from, to] = map.areas as [MapArea, MapArea], view: View = { x: 0, y: 0, k: 3.5 * UNIT }, at = project(view, rest), k = at.x([1, 0]) - at.x([0, 0]);
+  const seen = { left: 0, top: 0, right: 0, bottom: 0 };
+  for (let px = 0; px < 40; px += 2) for (const [side, tx, ty] of [["left", px, 400], ["right", 1440 - px, 400], ["top", 700, px], ["bottom", 700, 850 - px]] as const) {
+    // Each way the line bends to another side: into the window and not out of it.
+    const [a, b] = side === "bottom" ? [to, from] : [from, to], [x, y] = onLine([at.x(a.at), at.y(a.at)], [at.x(b.at), at.y(b.at)], 0.6);
+    const moved = { ...view, x: view.x - (tx - x) / k, y: view.y + (ty - y) / k };
+    for (const { of, box } of names(moved, screen, { map: { ...map, places: [], pages: [] }, lines: [{ from: a, to: b, pairs: 1200 }], numbers: null })) {
+      if (!("line" in of)) continue;
+      expect({ side, px, inside: box[0] >= 4 && box[1] >= 4 && box[2] <= 1436 && box[3] <= 846 }).toEqual({ side, px, inside: true });
+      seen[side]++;
+    }
+  }
+  expect(Object.entries(seen).filter(([, n]) => n < 6)).toEqual([]);
 });

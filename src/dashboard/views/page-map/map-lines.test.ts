@@ -19,6 +19,8 @@ test("a box is on the way also when it lies between two of its spots, and not wh
   expect(next - x).toBeGreaterThan(300);
   const box = (cx: number, cy: number) => [cx - 20, cy - 8, cx + 20, cy + 8] as const;
   expect([goesThrough(long, [...box(x + 150, y)]), goesThrough(long, [...box(x + 150, y + 40)]), goesThrough(long, [...box(x + 150, y - 40)])]).toEqual([true, false, false]);
+  // Aslant, with the box in the corner that the piece leaves empty.
+  expect([goesThrough([[0, 0], [400, 300]], [...box(200, 150)]), goesThrough([[0, 0], [400, 300]], [...box(330, 60)]), goesThrough([[0, 0], [400, 300]], [...box(70, 240)])]).toEqual([true, false, false]);
   const way = wayOf(A, B), [mx, my] = onLine(A, B, 0.5);
   expect([goesThrough(way, [...box(mx, my)]), goesThrough(way, [...box(mx + 60, my - 60)]), goesThrough(way, [...box(560, 440)])]).toEqual([true, false, false]);
 });
