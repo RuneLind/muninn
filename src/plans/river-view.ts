@@ -29,7 +29,14 @@ export const count = (n: number, word: string): string => `${n} ${word}${n === 1
 
 const utc = (day: number) => new Date(day * 864e5);
 const yearOf = (day: number) => utc(day).getUTCFullYear();
-const format = (day: number, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(utc(day));
+/** One for each form of a date: making one takes far longer than writing a name with it, and the picture asks for hundreds. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function format(day: number, o: Intl.DateTimeFormatOptions): string {
+  const form = JSON.stringify(o);
+  let f = formatters.get(form);
+  if (!f) formatters.set(form, (f = new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" })));
+  return f.format(utc(day));
+}
 
 /** «14 November», with the year when it is not today's. */
 export const dayText = (day: number, today: number): string =>
