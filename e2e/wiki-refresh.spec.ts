@@ -61,6 +61,7 @@ const LATE_PAGE = { file: "delta.md", name: "delta", body: wikiPage("Delta", "co
 
 /** With this file a wiki has a map. The listing looks only whether it is there. */
 const MAP_FILE = ".page-map.json";
+const READER_FILE = ".wiki-reader.json";
 
 let server: ChildProcess | undefined;
 let root = "";
@@ -71,6 +72,7 @@ let root = "";
 async function resetWiki(): Promise<void> {
   await rm(path.join(root, LATE_PAGE.file), { force: true });
   await rm(path.join(root, MAP_FILE), { force: true });
+  await rm(path.join(root, READER_FILE), { force: true });
   await fetch(`${BASE}/api/wiki/pages?wiki=${WIKI}&refresh=1`);
 }
 
@@ -185,10 +187,36 @@ test.describe("Wiki reader: listing refresh", () => {
     await expect(link).toHaveAttribute("href", `/wiki/map?wiki=${WIKI}`);
     await expect(page.locator(".wiki-tabs > *").last()).toHaveText("Map");
     expect(await kept()).toEqual([30, "timeline", 0]);
+    // Opened in a new tab, or kept from leaving as here, it is a link still and chooses no tab.
+    await page.evaluate(() => addEventListener("click", (e) => e.preventDefault(), { once: true }));
+    await link.dispatchEvent("click");
+    await expect(timeline).toHaveClass(/active/);
 
     await rm(path.join(root, MAP_FILE));
     await back();
     await expect(link).toHaveCount(0);
     expect(await kept()).toEqual([30, "timeline", 0]);
+  });
+
+  test("with «Stale» and «Map» in the row no phone's start view slides sideways, in English and in Norwegian", async ({ page }) => {
+    await writeFile(path.join(root, MAP_FILE), "{}", "utf8");
+    for (const [language, last] of [["en", "Timeline"], ["no", "Tidslinje"]] as const) {
+      await writeFile(path.join(root, READER_FILE), JSON.stringify({ language }), "utf8");
+      await fetch(`${BASE}/api/wiki/pages?wiki=${WIKI}&refresh=1`);
+      await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+      await expect(page.locator(".wiki-tabs")).toContainText(new RegExp(`${last}.*Stale.*Map`));
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const faults = await page.evaluate(() => {
+          const pane = document.getElementById("articleWrap")!, r = pane.getBoundingClientRect(), bad = pane.scrollWidth > pane.clientWidth ? [`the pane is ${pane.scrollWidth} px in ${pane.clientWidth}`] : [];
+          for (const tab of document.querySelectorAll<HTMLElement>(".wiki-tabs > *")) {
+            const t = tab.getBoundingClientRect();
+            if (!t.width || t.left < r.left || t.right > r.right || tab.scrollWidth > tab.clientWidth + 1) bad.push(`«${tab.textContent}» is cut`);
+          }
+          return bad;
+        });
+        expect.soft(faults, `${language}, ${width} px`).toEqual([]);
+      }
+    }
   });
 });

@@ -172,6 +172,37 @@ test("each look has its own land, and a change of look draws the map again", asy
   expect(PALETTES).toHaveLength(2);
 });
 
+test("on the map of another wiki than the first, «Map» is not marked and leads to the first wiki's, in the header and in the find box", async ({ page }) => {
+  const link = page.locator('.nav-more a[href="/wiki/map"]'), here = page.locator('.nav-row [aria-current="page"]');
+  const found = async () => {
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.locator("#wikiFindInput").fill("kart");
+    return page.locator("#wikiFindList .wiki-find-row", { hasText: "Map" });
+  };
+  await page.goto(`${BASE}/wiki/map?wiki=bare`);
+  await expect(link).toHaveCount(1);
+  await expect(link).not.toHaveAttribute("aria-current");
+  await expect(here).toHaveText("Wiki");
+  await expect(here).toHaveAttribute("href", "/wiki?wiki=bare");
+  await expect(await found()).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${BASE}/wiki/map`);
+  await drawn(page);
+  await expect(page.locator("#mapLead")).toContainText("the harbour wiki");
+  await expect(here.first()).toHaveText("Map");
+  const row = await found();
+  await expect(page.locator("#wikiFindList")).toContainText(/\S/);
+  await expect(row).toHaveCount(0);
+});
+
+test.describe("with a finger", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test("the way back from a wiki with no map is 44 px high", async ({ page }) => {
+    await page.goto(`${BASE}/wiki/map?wiki=bare`);
+    expect((await page.getByRole("link", { name: "Back to the wiki" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  });
+});
+
 test("a wiki with no map says so and has a way back, and one that does not read may be tried again", async ({ page }) => {
   const res = await page.goto(`${BASE}/wiki/map?wiki=bare`);
   expect(res!.status()).toBe(404);
@@ -384,6 +415,21 @@ test("an opening is counted once, and a tester's not, also when the tester has b
   }
   expect([tester.sent, await lines()]).toEqual([[], ["harbour"]]);
   await tester.end();
+
+  // Said where no map is drawn, it holds for the tab too: a wiki with none, an answer that fails, and one that is still on its way.
+  const ask = "**/api/wiki/page-map?*";
+  for (const [what, address, answer] of [["none", `${BASE}/wiki/map?wiki=bare`, undefined], ["fails", MAP, "fail"], ["left early", MAP, "hang"]] as const) {
+    const { page, sent, end } = await tab();
+    let asked = 0;
+    // The first question alone. Taking the route away would let one that hangs go through.
+    if (answer) await page.route(ask, (r) => (asked++ ? r.continue() : answer === "fail" ? r.fulfill({ status: 500, json: { error: "It broke." } }) : undefined));
+    await page.goto(`${address}&count=off`);
+    if (answer === "fail") await expect(page.locator("#mapSaid")).toContainText("It broke.");
+    await open(page);
+    await page.waitForTimeout(300);
+    expect.soft([what, sent]).toEqual([what, []]);
+    await end();
+  }
 });
 
 test("the menu, the find box and the wiki's start view lead to the map where the wiki has one, and only there", async ({ page }) => {

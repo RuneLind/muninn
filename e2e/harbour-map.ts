@@ -42,7 +42,7 @@ export async function harbourWikis(): Promise<Harbour> {
         env: {
           ...process.env, ...e2eEnv(),
           DATABASE_URL: TEST_DB, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false",
-          WIKI_EXTRA: wikis.map((n) => `${n}=${roots[n]}`).join(","), WIKI_PAGE_MAP_LOG_DIR: logDir, MUNINN_BOTS_DIR: bots,
+          WIKI_DIR: "", WIKI_EXTRA: wikis.map((n) => `${n}=${roots[n]}`).join(","), WIKI_PAGE_MAP_LOG_DIR: logDir, MUNINN_BOTS_DIR: bots,
         },
         stdio: "ignore",
       });

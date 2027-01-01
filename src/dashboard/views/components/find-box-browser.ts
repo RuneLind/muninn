@@ -20,6 +20,9 @@ function lastWiki(): string {
   }
 }
 
+/** The page one is on. Not where the header has an unmarked link to this path: on another wiki's map, «Map» is a page to go to. */
+const here = (): string => (document.querySelector(`body > header a[href="${location.pathname}"]:not([aria-current])`) ? "" : location.pathname);
+
 const style = document.createElement("style");
 style.textContent = findRowStyles();
 document.head.appendChild(style);
@@ -30,7 +33,7 @@ setFindPort({
   onOpen: () => {},
   selfWiki: lastWiki,
   everywhere: () => true,
-  ownPages: () => ownPagesOn(shared.own, location.pathname, lastWiki()),
+  ownPages: () => ownPagesOn(shared.own, here(), lastWiki()),
 });
 shared.code = {
   open: () => openFind(),

@@ -3,6 +3,7 @@ import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { PAGE_MAP_PATH } from "../../wiki/work-map/page-map-types.ts";
 import { pageMapShown } from "../page-map-shown.ts";
 import { PAGE_TITLE, SHARED_STYLES, renderNav } from "./shared-styles.ts";
+import { REMEMBER_COUNT_OFF } from "./components/count-opening.ts";
 import { escAttr, escHtml, escJsonScript } from "./components/escape.ts";
 import { withWikiParam } from "./components/wiki-param.ts";
 import { pageMapClientScript } from "./page-map/page-map-client.ts";
@@ -13,7 +14,10 @@ import { pageMapClientScript } from "./page-map/page-map-client.ts";
  * anything else. `refusal` is the page of a wiki with no map: only a way back.
  */
 export async function renderWikiMapPage({ wiki, refusal }: { wiki: string; refusal?: string }): Promise<string> {
-  const known = !resolveWikiRequest(getWikiRegistry(), wiki, undefined, process.env.WIKI_DIR).unknownWiki;
+  const resolve = (name?: string) => resolveWikiRequest(getWikiRegistry(), name, undefined, process.env.WIKI_DIR);
+  const known = !resolve(wiki).unknownWiki;
+  // The menu's «Map» is the first wiki's: on another's it is a page to go to, and the header marks the wiki.
+  const active = pageMapShown() && known && resolve(wiki).wiki === resolve().wiki ? "map" : "wiki";
   const reader = escAttr(known ? withWikiParam("/wiki", wiki) : "/wiki"), inWiki = wiki ? ` of ${escHtml(wiki)}` : "";
   // The header's «Wiki» leads to the wiki one looks at (`siteNavScript`), and an unknown one is no wiki.
   const names = known ? `<script>window.__WIKI_NAME__ = ${escJsonScript(wiki)}; window.__WIKI_ROOT__ = "";</script>` : "";
@@ -55,7 +59,7 @@ export async function renderWikiMapPage({ wiki, refusal }: { wiki: string; refus
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  ${head}
+  <script>${REMEMBER_COUNT_OFF}</script>${head}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>Map — ${wiki ? `${escHtml(wiki)} — ` : ""}Muninn</title>
   <style>
@@ -65,7 +69,7 @@ export async function renderWikiMapPage({ wiki, refusal }: { wiki: string; refus
   <style id="mapInks"></style>
 </head>
 <body>
-  ${renderNav(pageMapShown() ? "map" : "wiki")}
+  ${renderNav(active)}
   ${main}
 </body>
 </html>`;
@@ -82,6 +86,8 @@ const STYLES = `
     .pm-none h1 { ${PAGE_TITLE} margin-bottom: 8px; }
     .pm-none p { margin-bottom: 12px; }
     .pm-none a { color: var(--accent-light); }
+    @media (max-width: 700px) { .pm-none { max-width: none; padding-inline: 16px; } }
+    @media (pointer: coarse) { .pm-none a { display: inline-flex; align-items: center; min-height: 44px; } }
 
     body:has(> .pm) { overflow: hidden; }
     /* Its own layer: nothing in it lies over the header's menu. */

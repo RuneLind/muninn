@@ -49,6 +49,11 @@ describe("the menu", () => {
   test("the map has a row only where the wiki has one, and never on nais", () => {
     expect(row(header({ active: "map" })).at(-1)).toBe("/wiki/map Map *");
     expect(renderNav("chat", { profile: "nais" })).not.toContain("/wiki/map");
+    // Nor is the disk asked there.
+    let asked = 0;
+    setPageMapShown(() => (asked++, true));
+    renderNav("chat", { profile: "nais" });
+    expect(asked).toBe(0);
     setPageMapShown(() => false);
     expect(panel(header())[1]).toEqual(KNOWLEDGE.filter((l) => !l.includes("map")));
     expect(renderNav("chat")).not.toContain("/wiki/map");
