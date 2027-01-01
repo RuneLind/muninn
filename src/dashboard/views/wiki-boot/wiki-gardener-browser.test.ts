@@ -179,6 +179,7 @@ for (const [id, what, answer, note] of [
     await until(() => !card(id)?.querySelector(".gard-actions") && !card("last" + lists), "the reload");
     expect(ids()).toEqual([...H.slice(0, 50), id]);
     expect(outcome(id)).toBe(note);
+    expect(!!card(id).querySelector("[data-replaced-by]")).toBe(what === "replaced");
   });
 }
 
@@ -200,13 +201,14 @@ test("an old group one has just accepted stays on the page", async () => {
   expect(ids()).toEqual([...H.slice(0, 50), "g:pair"]);
 });
 
-test("«Show more» leaves an open preview open, and a closed one closed", async () => {
-  await list([draft("p1"), draft("p2")].map((d) => ({ ...d, previewHtml: "<p>The text</p>" })).concat(old60 as never));
-  const button = (id: string) => card(id).querySelector<HTMLElement>('[data-toggle="preview"]')!;
-  const state = () => ["p1", "p2"].map((id) => [card(id).querySelector('[data-section="preview"]')!.classList.contains("open"), button(id).textContent]);
-  click(button("p1"));
+test("«Show more» leaves open what was open on each card, and closed what was closed", async () => {
+  const text = { previewHtml: "<p>The text</p>", diff: [{ type: "add", text: "a line" }] };
+  await list([...["p1", "p2", "p3"].map((id) => ({ ...draft(id), ...text })), ...old60]);
+  const button = (id: string, part: string) => card(id).querySelector<HTMLElement>(`[data-toggle="${part}"]`)!;
+  const state = () => ["p1", "p2", "p3"].flatMap((id) => ["diff", "preview"].map((part) => [card(id).querySelector(`[data-section="${part}"]`)!.classList.contains("open"), button(id, part).textContent]));
+  for (const [id, part] of [["p1", "diff"], ["p1", "preview"], ["p3", "diff"]] as const) click(button(id, part));
   const before = state();
-  expect(before.map(([open]) => open)).toEqual([true, false]);
+  expect(before.map(([open]) => open)).toEqual([true, true, false, false, true, false]);
   click(more()!);
   expect(state()).toEqual(before);
 });
