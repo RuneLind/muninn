@@ -259,7 +259,8 @@ test("a card opens ?area= with three columns; windows and «Uten meg» change th
   await expect.soft(pane.locator('[data-area-col="wiki"] h3')).toHaveText(/^Sider \(\d+\)$/);
   await expect.soft(pane.getByRole("group", { name: "Tidsvindu og filter", exact: true })).toHaveCount(1);
   await expect(pane.locator('[data-area-col="jira"] [data-area-epic="DEMO-100"]')).toContainText("Invoice epic");
-  await expect(pane.locator('[data-area-col="jira"] h2')).toHaveText(/^Jira per \d\d\.\d\d$/);
+  // The seeded date is days ago: in the first days of January it is last year's, and has its year.
+  await expect(pane.locator('[data-area-col="jira"] h2')).toHaveText(/^Jira per \d\d\.\d\d(\.\d{4})?$/);
   await expect(pane.locator('[data-area-epic="DEMO-100"] .wiki-area-bar')).toHaveAttribute("title", /^\d+ ferdig · \d+ under arbeid · \d+ åpne$/);
   await expect(card(page, "billing")).toHaveClass(/\bsel\b/);
   await expect(pane.locator("[data-area-lead-counts]")).toContainText("2 Jira-saker i 30 d");
